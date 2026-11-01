@@ -244,6 +244,8 @@ def prepare(runtime, apk_path=None):
     require_user_zero(runtime)
     receipt_file = runtime.root / "research-setup.json"
     receipt = json.loads(receipt_file.read_text()) if receipt_file.exists() else {}
+    imported_file = runtime.root / "research-import.json"
+    imported = json.loads(imported_file.read_text()) if imported_file.exists() else {}
     android_id = secure_get(runtime, "android_id")
     if not re.fullmatch(r"[0-9a-fA-F]{16}", android_id):
         raise RuntimeError("研究设备标识未就绪")
@@ -284,18 +286,28 @@ def prepare(runtime, apk_path=None):
             time.sleep(1)
         else:
             raise RuntimeError("模拟器内置 Wi-Fi 未连接")
-    reuse = (receipt.get("schema") == 1 and receipt.get("templateSha256") == TEMPLATE_SHA256 and
-             receipt.get("apkSha256") == APK_SHA256 and receipt.get("serial") == runtime.device["serial"] and
-             receipt.get("deviceIdentitySha256") == identity)
+    def belongs(record, status):
+        return (record.get("schema") == 1 and record.get("status") == status and
+                record.get("templateSha256") == TEMPLATE_SHA256 and record.get("apkSha256") == APK_SHA256 and
+                record.get("serial") == runtime.device["serial"] and record.get("deviceIdentitySha256") == identity)
+    prepared = belongs(receipt, "prepared")
+    reuse = prepared or belongs(imported, "imported")
     ui = None
     if reuse:
         try:
             vpn_state(runtime)
-            ui = {"running": True, "profile": "研究入口", "u2Version": U2_VERSION}
+            ui = {"frameworkRunning": True, "profileReadback": "not_performed",
+                  "templateSource": "trusted_setup_receipt" if prepared else "trusted_import_receipt"}
         except RuntimeError:
             pass
     if ui is None:
         ui = ui_process(runtime, reuse)
+        checkpoint = {"schema": 1, "status": "imported", "serial": runtime.device["serial"],
+                      "deviceIdentitySha256": identity, "apkSha256": APK_SHA256,
+                      "templateSha256": TEMPLATE_SHA256, "ui": ui, "networkAcceptance": "not_performed"}
+        pending = runtime.root / ("research-import-" + uuid.uuid4().hex + ".json")
+        pending.write_text(json.dumps(checkpoint, ensure_ascii=False, indent=2) + "\n")
+        os.replace(pending, imported_file)
     old_app = secure_get(runtime, "always_on_vpn_app")
     old_lock = secure_get(runtime, "always_on_vpn_lockdown")
     old_whitelist = secure_get(runtime, "always_on_vpn_lockdown_whitelist")
@@ -307,6 +319,13 @@ def prepare(runtime, apk_path=None):
         checked(runtime, "shell", "settings", "--user", "0", "put", "secure", "always_on_vpn_lockdown", "1")
         if old_whitelist not in {"", "null"}:
             checked(runtime, "shell", "settings", "--user", "0", "delete", "secure", "always_on_vpn_lockdown_whitelist")
+        # SettingsProvider 异步保存设置（最大调度延迟 2 秒），给写盘留时间并回读后再正常重启。
+        time.sleep(2.2)
+        if (secure_get(runtime, "always_on_vpn_app") != PACKAGE or
+                secure_get(runtime, "always_on_vpn_lockdown") != "1" or
+                secure_get(runtime, "always_on_vpn_lockdown_whitelist") not in {"", "null"}):
+            raise RuntimeError("始终 VPN 与断线阻断设置写入后回读不符，未重启")
+        checked(runtime, "shell", "sync")
         checked(runtime, "reboot")
         deadline = time.monotonic() + 150
         while time.monotonic() < deadline:
@@ -347,7 +366,7 @@ def prepare(runtime, apk_path=None):
 def wait(d, **selector):
     item = d(**selector)
     if not item.wait(timeout=30):
-        raise RuntimeError("研究 VPN 未出现预期控件：" + str(selector))
+        raise RuntimeError("研究 VPN 未出现预期控件：" + str(selector) + "，当前页面 " + str(d.app_current()))
     return item
 
 
@@ -363,8 +382,46 @@ def tap(d, **selector):
             time.sleep(0.4)
 
 
+def wait_saved_profile_list(d):
+    import xml.etree.ElementTree as ET
+    deadline = time.monotonic() + 60
+    reopened = False
+    while time.monotonic() < deadline:
+        nodes = list(ET.fromstring(d.dump_hierarchy()).iter("node"))
+        for node in nodes:
+            if node.get("resource-id", "").endswith(":id/snackbar_text"):
+                raise RuntimeError("研究模板保存失败：" + node.get("text", "")[:240])
+            if node.get("resource-id") == "android:id/alertTitle" and "没有响应" in node.get("text", ""):
+                raise RuntimeError("研究手机系统界面无响应，请更换干净设备")
+        if any(node.get("resource-id") == PACKAGE + ":id/add_view" for node in nodes):
+            return
+        texts = {node.get("text") for node in nodes}
+        if not reopened and "配置" in texts and texts & {"已停止", "运行中"}:
+            tap(d, text="配置")
+            reopened = True
+        time.sleep(0.5)
+    raise RuntimeError("研究模板保存未确认，当前页面 " + str(d.app_current()))
+
+
+def confirm_vpn_request(d):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        current = d.app_current()
+        if current.get("package") == "com.android.vpndialogs" and current.get("activity") in {
+                ".ConfirmDialog", "com.android.vpndialogs.ConfirmDialog"}:
+            wait(d, resourceId="com.android.vpndialogs:id/warning", textContains="Clash Meta for Android")
+            tap(d, resourceId="android:id/button1", textMatches=r"确定|确认|允许|OK")
+            return
+        if d(text="运行中").exists:
+            return
+        time.sleep(0.5)
+    raise RuntimeError("研究 VPN 连接请求未就绪，未确认其他弹窗")
+
+
 def ui_prepare(d, reuse):
     d.click_post_delay = 0.4
+    if d.app_current().get("package") == "com.android.vpndialogs":
+        confirm_vpn_request(d)
     opened = d.shell(["am", "start", "-W", "-n", PACKAGE + "/com.github.kr328.clash.MainActivityAlias"], timeout=40)
     if opened.exit_code != 0 or "Error:" in opened.output:
         raise RuntimeError("研究 VPN 主界面启动失败")
@@ -407,7 +464,7 @@ def ui_prepare(d, reuse):
         wait(d, text="研究入口")
         tap(d, description="保存")
         # 属性页也有同名字段，必须先确认回到配置列表再选中。
-        wait(d, resourceId=PACKAGE + ":id/add_view")
+        wait_saved_profile_list(d)
         saved = wait(d, text="研究入口")
         if saved.count != 1:
             raise RuntimeError("保存后研究入口不唯一，保留现场")
@@ -416,9 +473,7 @@ def ui_prepare(d, reuse):
     stopped = d(text="已停止")
     if stopped.wait(timeout=2):
         stopped.click()
-        consent = d(resourceId="android:id/button1", textMatches=r"确定|允许|OK")
-        if consent.wait(timeout=3):
-            consent.click()
+        confirm_vpn_request(d)
     wait(d, text="运行中")
     wait(d, textMatches=r"研究入口\s*已激活")
     return {"running": True, "profile": "研究入口", "u2Version": U2_VERSION}

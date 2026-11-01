@@ -364,22 +364,26 @@ class Runtime:
                 self._start()
                 deadline = time.monotonic() + 180
                 configured = False
+                restarted_from = None
                 while True:
                     state = self.status()["state"]
                     if state not in {"ready", "starting"}:
                         raise RuntimeError("研究设备保护或连接状态异常：" + state)
                     boot = self.adb_run("shell", "getprop", "sys.boot_completed")
                     if not configured and boot.returncode == 0 and boot.stdout.strip() == b"1":
-                        self.configure_research_region(restart_framework=state != "ready")
+                        restarted_from = self.configure_research_region(restart_device=state != "ready")
                         configured = True
                         deadline = time.monotonic() + 180
                         continue
                     if state == "ready" and configured:
-                        break
-                    if state not in {"starting"} or time.monotonic() >= deadline:
+                        boot_id = self.adb_run("shell", "cat", "/proc/sys/kernel/random/boot_id")
+                        if restarted_from is None or (boot_id.returncode == 0 and boot_id.stdout.strip() and
+                                                       boot_id.stdout.strip() != restarted_from):
+                            break
+                    if time.monotonic() >= deadline:
                         raise RuntimeError("研究设备未在限定时间内完成开机：" + state)
                     time.sleep(2)
-                self.verify_research_region()
+                self.finish_research_region()
                 prepare(self)
                 result = verify_device(self)
                 return {**result, "networkIsolation": "research-proxy-only"}
@@ -394,28 +398,35 @@ class Runtime:
             finally:
                 signal.signal(signal.SIGTERM, previous)
 
-    def configure_research_region(self, restart_framework=False):
+    def configure_research_region(self, restart_device=False):
         # 由宿主管理端设置；隔离中的 QEMU 不需要获准访问宿主 ADB。
         commands = [
             ("shell", "su", "0", "setprop", "persist.sys.locale", "zh-CN"),
             ("shell", "settings", "--user", "0", "put", "system", "system_locales", "zh-CN"),
             ("shell", "su", "0", "setprop", "persist.sys.timezone", "Asia/Shanghai"),
-            ("shell", "settings", "put", "global", "auto_time_zone", "0"),
-            ("shell", "cmd", "location", "set-location-enabled", "false", "--user", "0"),
         ]
         for command in commands:
             result = self.adb_run(*command)
             if result.returncode:
                 raise RuntimeError("研究手机地区设置未成功：" + " ".join(command[1:]))
-        if restart_framework:
-            result = self.adb_run("shell", "su", "0", "stop")
+        if restart_device:
+            boot_id = self.adb_run("shell", "cat", "/proc/sys/kernel/random/boot_id")
+            if boot_id.returncode or not boot_id.stdout.strip():
+                raise RuntimeError("研究手机重启前启动标识未就绪")
+            result = self.adb_run("reboot")
             if result.returncode:
-                raise RuntimeError("研究手机语言切换未能停止框架")
-            result = self.adb_run("shell", "su", "0", "start")
+                raise RuntimeError("研究手机语言切换后未接受正常重启")
+            return boot_id.stdout.strip()
+
+    def finish_research_region(self):
+        for command in [
+            ("shell", "settings", "put", "global", "auto_time_zone", "0"),
+            ("shell", "cmd", "location", "set-location-enabled", "false", "--user", "0"),
+        ]:
+            result = self.adb_run(*command)
             if result.returncode:
-                raise RuntimeError("研究手机语言切换后框架未启动")
-        else:
-            self.verify_research_region()
+                raise RuntimeError("研究手机定位与时区设置失败：" + " ".join(command[1:]))
+        self.verify_research_region()
 
     def verify_research_region(self):
         for command, expected in [
@@ -424,7 +435,8 @@ class Runtime:
         ]:
             result = self.adb_run(*command)
             if result.returncode or result.stdout.strip() != expected:
-                raise RuntimeError("研究手机地区与定位设置回读失败")
+                raise RuntimeError("研究手机设置回读失败：" + " ".join(command[2:]) +
+                                   f"，退出码 {result.returncode}，当前值 {result.stdout.decode(errors='replace').strip()[:120]!r}")
 
     def _start(self):
         protected = self.research_network()

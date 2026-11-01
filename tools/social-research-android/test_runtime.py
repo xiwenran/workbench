@@ -211,7 +211,7 @@ class RuntimeBoundaryTests(unittest.TestCase):
         network = Mock(); network.verify_device.side_effect = lambda _: (phase() or {'state': 'ready', 'networkState': 'verified'})
         with patch.dict(sys.modules, {'research_setup': setup, 'research_network': network}), patch.object(
             self.runtime, 'research_network', return_value=True), patch.object(self.runtime, '_start', side_effect=phase), patch.object(
-            self.runtime, 'status', return_value={'state': 'ready'}), patch.object(self.runtime, 'configure_research_region'), patch.object(self.runtime, 'verify_research_region'), patch.object(
+            self.runtime, 'status', return_value={'state': 'ready'}), patch.object(self.runtime, 'configure_research_region', return_value=None), patch.object(self.runtime, 'finish_research_region'), patch.object(
             self.runtime, 'adb_run', return_value=subprocess.CompletedProcess([], 0, stdout=b'1')):
             self.assertEqual(self.runtime.launch()['networkState'], 'verified')
         setup.prepare.assert_called_once_with(self.runtime)
@@ -230,7 +230,7 @@ class RuntimeBoundaryTests(unittest.TestCase):
             with self.subTest(created=created), patch.dict(sys.modules, {'research_setup': setup, 'research_network': network}), patch.object(
                 self.runtime, 'research_network', return_value=True), patch.object(self.runtime, '_start', side_effect=start), patch.object(
                 self.runtime, 'status', return_value={'state': 'ready'}), patch.object(self.runtime, 'stop_created_process') as cleanup:
-                with patch.object(self.runtime, 'configure_research_region'), patch.object(self.runtime, 'verify_research_region'), patch.object(self.runtime, 'adb_run', return_value=subprocess.CompletedProcess([], 0, stdout=b'1')):
+                with patch.object(self.runtime, 'configure_research_region', return_value=None), patch.object(self.runtime, 'finish_research_region'), patch.object(self.runtime, 'adb_run', return_value=subprocess.CompletedProcess([], 0, stdout=b'1')):
                     with self.assertRaisesRegex(RuntimeError, 'setup failed'):
                         self.runtime.launch()
                 if created:
@@ -238,6 +238,23 @@ class RuntimeBoundaryTests(unittest.TestCase):
                 else:
                     cleanup.assert_not_called()
             self.assertFalse(json.loads((self.root / 'research-network-verification.json').read_text())['passed'])
+
+    def test_launch_waits_for_new_boot_identity_before_finishing_region(self):
+        import sys
+        from unittest.mock import Mock
+        setup, network = Mock(), Mock()
+        network.verify_device.return_value = {'state': 'ready', 'networkState': 'verified'}
+        ids = iter((b'old-boot', b'new-boot'))
+        def adb(*args):
+            return subprocess.CompletedProcess([], 0, stdout=next(ids) if args[-1] == '/proc/sys/kernel/random/boot_id' else b'1')
+        with patch.dict(sys.modules, {'research_setup': setup, 'research_network': network}), patch.object(
+            self.runtime, 'research_network', return_value=True), patch.object(self.runtime, '_start'), patch.object(
+            self.runtime, 'status', side_effect=[{'state':'starting'},{'state':'ready'},{'state':'ready'}]) as status, patch.object(
+            self.runtime, 'configure_research_region', return_value=b'old-boot'), patch.object(self.runtime, 'adb_run', side_effect=adb), patch.object(
+            self.runtime, 'finish_research_region') as finish, patch.object(module.time, 'sleep'):
+            self.runtime.launch()
+        self.assertEqual(status.call_count, 3)
+        finish.assert_called_once()
 
     def test_launch_sigterm_cleans_only_this_launch_and_restores_handler(self):
         import sys
@@ -287,6 +304,7 @@ class RuntimeBoundaryTests(unittest.TestCase):
         outputs += [subprocess.CompletedProcess([], 0, stdout=b'0'), subprocess.CompletedProcess([], 0, stdout=b'false')]
         with patch.object(self.runtime, 'adb_run', side_effect=outputs) as adb:
             self.runtime.configure_research_region()
+            self.runtime.finish_research_region()
         self.assertIn(unittest.mock.call('shell', 'su', '0', 'setprop', 'persist.sys.locale', 'zh-CN'), adb.call_args_list)
         self.assertIn(unittest.mock.call('shell', 'cmd', 'location', 'set-location-enabled', 'false', '--user', '0'), adb.call_args_list)
         with patch.object(self.runtime, 'adb_run', return_value=subprocess.CompletedProcess([], 1, stdout=b'')):
@@ -294,11 +312,13 @@ class RuntimeBoundaryTests(unittest.TestCase):
                 self.runtime.configure_research_region()
 
     def test_research_region_readback_waits_for_framework_restart_to_finish(self):
-        with patch.object(self.runtime, 'adb_run', return_value=subprocess.CompletedProcess([], 0, stdout=b'')) as adb, patch.object(
+        def response(*args):
+            return subprocess.CompletedProcess([], 0, stdout=b'old-boot' if args[-1] == '/proc/sys/kernel/random/boot_id' else b'')
+        with patch.object(self.runtime, 'adb_run', side_effect=response) as adb, patch.object(
             self.runtime, 'verify_research_region') as verify:
-            self.runtime.configure_research_region(restart_framework=True)
+            self.assertEqual(self.runtime.configure_research_region(restart_device=True), b'old-boot')
         verify.assert_not_called()
-        self.assertEqual(adb.call_args_list[-1], unittest.mock.call('shell', 'su', '0', 'start'))
+        self.assertEqual(adb.call_args_list[-1], unittest.mock.call('reboot'))
 
     def test_research_record_cannot_be_reused_as_evidence_without_actual_process_check(self):
         (self.root / "emulator-process.json").write_text(json.dumps({"pid":123,"isolationMode":"research-proxy-only"}))

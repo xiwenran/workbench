@@ -96,6 +96,9 @@ class PrepareTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.runtime = FakeRuntime(self.temporary.name)
+        sleeping = patch.object(setup.time, 'sleep')
+        sleeping.start()
+        self.addCleanup(sleeping.stop)
 
     def test_unprotected_refused_before_adb_or_ui(self):
         self.runtime.protected = False
@@ -192,7 +195,10 @@ class PrepareTests(unittest.TestCase):
         with patch.object(setup, "ui_process", return_value=UI) as ui, patch.object(setup, "obtain_apk") as download:
             first = setup.prepare(self.runtime)
             second = setup.prepare(self.runtime)
-        self.assertEqual(first, second)
+        self.assertEqual(first['templateSha256'], second['templateSha256'])
+        self.assertEqual(first['vpn'], second['vpn'])
+        self.assertEqual(second['ui'], {'frameworkRunning': True, 'profileReadback': 'not_performed',
+                                        'templateSource': 'trusted_setup_receipt'})
         self.assertEqual([call.args[1] for call in ui.call_args_list], [False])
         download.assert_not_called()
         self.assertFalse(any(call[0] == "reboot" for call in self.runtime.calls))
@@ -204,6 +210,33 @@ class PrepareTests(unittest.TestCase):
         with patch.object(setup, "ui_process", side_effect=RuntimeError("UI import failed")), self.assertRaisesRegex(RuntimeError, "import failed"):
             setup.prepare(self.runtime)
         self.assertFalse((self.runtime.root / "research-setup.json").exists())
+
+    def test_partial_import_is_retained_for_same_device_but_not_marked_prepared(self):
+        self.runtime.vpn_dump = VPN_DUMP.replace('type: 1', 'type: -1')
+        with patch.object(setup, 'ui_process', return_value=UI) as ui:
+            with self.assertRaisesRegex(RuntimeError, 'VPN 框架'):
+                setup.prepare(self.runtime)
+            checkpoint = json.loads((self.runtime.root / 'research-import.json').read_text())
+            self.assertEqual(checkpoint['status'], 'imported')
+            self.assertEqual(checkpoint['networkAcceptance'], 'not_performed')
+            self.assertFalse((self.runtime.root / 'research-setup.json').exists())
+            self.runtime.vpn_dump = VPN_DUMP
+            setup.prepare(self.runtime)
+        self.assertEqual([call.args[1] for call in ui.call_args_list], [False])
+
+    def test_vpn_settings_must_read_back_before_reboot(self):
+        self.runtime.settings['always_on_vpn_lockdown'] = '0'
+        original = self.runtime.adb_run
+        def adb(*args):
+            result = original(*args)
+            if args == ('shell', 'settings', '--user', '0', 'put', 'secure', 'always_on_vpn_lockdown', '1'):
+                self.runtime.settings['always_on_vpn_lockdown'] = '0'
+            return result
+        self.runtime.adb_run = adb
+        with patch.object(setup, 'ui_process', return_value=UI), self.assertRaisesRegex(RuntimeError, '回读不符'):
+            setup.prepare(self.runtime)
+        self.assertNotIn(('reboot',), self.runtime.calls)
+        self.assertFalse((self.runtime.root / 'research-setup.json').exists())
 
     def test_setting_failure_has_no_ready_receipt(self):
         self.runtime.fail = ("shell", "settings", "put", "global", "http_proxy", ":0")
@@ -344,18 +377,47 @@ class PrepareTests(unittest.TestCase):
 
     def test_import_file_name_and_dynamic_size(self):
         device = MagicMock()
+        device.dump_hierarchy.return_value = '<hierarchy><node resource-id="' + setup.PACKAGE + ':id/add_view"/></hierarchy>'
         device.shell.return_value = type("Shell", (), {"exit_code": 0, "output": ""})()
         item = device.return_value
         item.wait.return_value = True
         item.count = 1
         # 首次查询尚无 profile，保存后 wait 返回唯一新配置。
         item.exists = False
-        with patch.object(setup, "TEMPLATE", "changed-template"):
+        with patch.object(setup, "TEMPLATE", "changed-template"), patch.object(setup, 'confirm_vpn_request'):
             self.assertEqual(setup.ui_prepare(device, False), UI)
         selectors = [call.kwargs for call in device.call_args_list]
         self.assertIn({"text": "配置文件.yaml"}, selectors)
         self.assertIn({"textMatches": r"16\s*Bytes"}, selectors)
         self.assertNotIn({"text": "空配置文件.yaml"}, selectors)
+
+    def test_save_failure_reports_actual_snackbar(self):
+        device = MagicMock()
+        device.dump_hierarchy.return_value = '<hierarchy><node resource-id="app:id/snackbar_text" text="Unsupported url fixture"/></hierarchy>'
+        with self.assertRaisesRegex(RuntimeError, 'Unsupported url fixture'):
+            setup.wait_saved_profile_list(device)
+
+    def test_saved_profile_returning_to_main_reopens_list_once(self):
+        device = MagicMock()
+        device.dump_hierarchy.side_effect = [
+            '<hierarchy><node text="配置"/><node text="已停止"/></hierarchy>',
+            '<hierarchy><node resource-id="' + setup.PACKAGE + ':id/add_view"/></hierarchy>',
+        ]
+        with patch.object(setup, 'tap') as tap, patch.object(setup.time, 'sleep'):
+            setup.wait_saved_profile_list(device)
+        tap.assert_called_once_with(device, text='配置')
+
+    def test_vpn_confirmation_waits_for_own_system_dialog(self):
+        device = MagicMock()
+        device.app_current.side_effect = [
+            {'package': setup.PACKAGE, 'activity': 'MainActivity'},
+            {'package': 'com.android.vpndialogs', 'activity': '.ConfirmDialog'},
+        ]
+        device.return_value.exists = False
+        with patch.object(setup, 'tap') as tap, patch.object(setup, 'wait') as wait:
+            setup.confirm_vpn_request(device)
+        wait.assert_called_once_with(device, resourceId='com.android.vpndialogs:id/warning', textContains='Clash Meta for Android')
+        tap.assert_called_once_with(device, resourceId='android:id/button1', textMatches=r'确定|确认|允许|OK')
 
     def test_redirect_allowlist(self):
         request = urllib.request.Request(setup.APK_URL)
