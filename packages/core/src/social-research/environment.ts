@@ -264,7 +264,7 @@ export class ResearchEnvironmentManager {
       await fs.writeFile(path.join(profile, 'runtime-env.json'), JSON.stringify(Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('ANDROID_') || ['JAVA_HOME', 'ADB_SERVER_SOCKET', 'PATH', 'TMPDIR', 'TMP', 'TEMP'].includes(key)))));
       const file = path.join(profile, 'device.json');
       const previous = await this.exists(file) ? JSON.parse(await fs.readFile(file, 'utf8')) : {};
-      await fs.writeFile(file, JSON.stringify({ ...(previous.appPackage ? { appPackage: previous.appPackage } : {}), name, sdkRoot: sdk, python, emulatorPort: 5560 + index * 2, serial: `emulator-${5560 + index * 2}`, adbPort: 5038, personalAccounts: false, showWindow: true }));
+      await fs.writeFile(file, JSON.stringify({ ...(previous.appPackage ? { appPackage: previous.appPackage } : {}), name, sdkRoot: sdk, python, emulatorPort: 5560 + index * 2, serial: `emulator-${5560 + index * 2}`, adbPort: 5038, personalAccounts: false, showWindow: true, ...(typeof previous.researchNetwork === 'boolean' ? { researchNetwork: previous.researchNetwork } : process.platform === 'darwin' ? { researchNetwork: true } : {}) }));
     }
     this.progress = { status: 'running', message: '检查虚拟化准备情况' };
     await this.command(path.join(sdk, 'emulator', target.os === 'windows' ? 'emulator.exe' : 'emulator'), ['-accel-check'], env);

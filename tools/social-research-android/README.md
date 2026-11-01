@@ -35,6 +35,48 @@ python3 tools/social-research-android/runtime.py stop --platform xhs
 
 单台设备可在独立 `runtime-env.json` 中配置已有可信代理的 `http_proxy`，重启后由模拟器加载；Android 内的系统代理单独设置并回读。两者均只作用于选定研究设备，保留原值以便恢复。实际出口使用手机内的 HTTPS 回显核验；写入配置、电脑代理可用或仅一次 IPv4 测试均不能证明手机出口已切换。此方式不是完整 VPN；模拟器代理不支持 UDP 转发，IPv6 和应用实际路径分别核验，参见 [Android 官方代理说明](https://developer.android.com/studio/run/emulator-networking-proxy)。
 
+## 研究专用网络（macOS）
+
+研究网络由电脑统一管理订阅，手机只保留无凭据连接模板。电脑的「研究专用」组动态接收当前订阅节点，本机 `127.0.0.1:17897` 入口强制使用该组。节点首次选择、订阅更换或出口变化后，分别读取研究手机与日常代理的实际公网出口，确认不同后再开展采集。节点名称或国家标签不能代替出口核验。
+
+源码安装入口为新建 macOS 设备写入 `researchNetwork: true`，已有设备的显式选择保持。该设备正常启动时由 `sandbox-exec` 限制模拟器及其子进程，只允许连接本机研究端口，并阻断宿主 DNS 服务与剪贴板服务。旧的受保护启动记录会延续研究模式。`status` 结合受控启动记录，回读实际 PID 的默认外连及两个指定系统服务限制，这些是有限运行证据，不表示已枚举验证任意目的地址。保护核验失败返回 `isolation_unavailable`，仍可通过 `stop` 停止已核对归属的设备。
+
+只限制模拟器进程，不修改电脑其他代理组、全局 DNS 或防火墙。模拟器启动时不继承代理环境变量，关闭需要额外宿主通信的 Wi-Fi packet streamer，并关闭摄像头、音频、被动 GPS、指标与崩溃上报。严格网络目前仅有 macOS 实测；Windows 不提供同等保护声明。已安装工作台只有在更新包含这些源码的安装包后才会使用新入口。
+
+新手机初始化沿用以下顺序，由已授权的安卓控制接口操作，不向手机导入订阅：
+
+1. 在受保护进程中安装已核验的官方 Clash Meta for Android，拒绝通知等非必要权限。设置 Android「始终开启 VPN」和「无 VPN 时阻断」，由框架状态回读确认。
+2. 通过正常文件导入与保存流程激活下列模板，名称为「研究入口」。模板不含账号、密码、订阅地址或服务商节点名。旧 Android 系统代理需要移除，避免继续请求原端口。
+3. 核对模拟器内置 `AndroidWifi`，连接虚拟接入点。此底层网络只通本机代理，Android 直连联网探测会失败并可能禁用自动重连，因此仅在该研究手机设置 `captive_portal_mode=0`，停止不适用的直连探测。该值与系统联网图标均不作为真实联网证据，机制见 [AOSP NetworkMonitor](https://android.googlesource.com/platform/packages/modules/NetworkStack/+/18ce8bc/src/com/android/server/connectivity/NetworkMonitor.java)。
+4. 实测手机 HTTPS 出口与研究端口一致、与日常出口不同，再测试研究组阻断和恢复。冷启动后重新核对 VPN、断线阻断及实际请求。`ready` 只表示开机和地区就绪，不代表这些网络验收已通过。
+
+```yaml
+mixed-port: 0
+allow-lan: false
+mode: rule
+log-level: warning
+ipv6: false
+proxies:
+  - name: research-host
+    type: socks5
+    server: 10.0.2.2
+    port: 17897
+    udp: true
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  ipv6: false
+  respect-rules: true
+  proxy-server-nameserver:
+    - "https://1.1.1.1/dns-query#research-host"
+  nameserver:
+    - "https://1.1.1.1/dns-query#research-host"
+rules:
+  - MATCH,research-host
+```
+
+共享节点可能更换出口，不能据此承诺完全无法关联。数据落盘加密依赖设备目录所在卷的实际加密状态，需要另行回读。当前严格限制会阻断新式 modem 的内部连接，SIM／运营商属性可能缺失；中国语言、地区与时区继续单独核验，不将其表述为完整中国网络环境。
+
 ## 游客研究设备异常恢复
 
 已确认不登录账号的研究设备，遇到异常登录页、空白页或游客内容无法加载时，先检查网络和普通关闭／返回入口，再依次清缓存、重开验证，清应用数据、重开验证；仍未恢复则关闭旧设备，使用同一可信安装包新建干净设备，设置中国地区、简体中文和上海时区。每步恢复后即停止重置，以实际笔记正文和评论阅读确认结果，再切换平台映射并继续原任务。证据保存在设备目录之外，旧设备按授权移入废纸篓。

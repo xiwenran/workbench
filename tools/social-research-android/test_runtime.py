@@ -117,6 +117,69 @@ class RuntimeBoundaryTests(unittest.TestCase):
                                    env=self.runtime.env, capture_output=True)
         self.assertFalse((self.root / "emulator-process.json").exists())
 
+    def test_research_start_wraps_only_emulator_and_keeps_proxy_credentials_out_of_guest(self):
+        self.runtime.device["researchNetwork"] = True
+        self.runtime.env["http_proxy"] = "http://fixture.invalid:7897"
+        with patch.object(module.sys, "platform", "darwin"), patch.object(self.runtime, "owned_process", return_value=None), patch.object(
+            module.socket, "socket"
+        ), patch.object(module.subprocess, "run"), patch.object(module.subprocess, "Popen") as spawn:
+            spawn.return_value.pid = 123
+            self.runtime.start()
+        command = spawn.call_args.args[0]
+        self.assertEqual(command[:3], ["/usr/bin/sandbox-exec", "-p", module.RESEARCH_POLICY])
+        self.assertIn('-WiFiPacketStream', command)
+        self.assertNotIn("http_proxy", spawn.call_args.kwargs["env"])
+        self.assertEqual(self.runtime.env["http_proxy"], "http://fixture.invalid:7897")
+        record = json.loads((self.root / "emulator-process.json").read_text())
+        self.assertEqual(record["isolationMode"], "research-proxy-only")
+
+    def test_research_mode_refuses_unsupported_host_before_spawn(self):
+        self.runtime.device["researchNetwork"] = True
+        with patch.object(module.sys, "platform", "win32"), patch.object(self.runtime, "owned_process", return_value=None), patch.object(module.subprocess, "Popen") as spawn:
+            with self.assertRaisesRegex(RuntimeError, "macOS"):
+                self.runtime.start()
+            spawn.assert_not_called()
+
+    def test_research_record_cannot_be_reused_as_evidence_without_actual_process_check(self):
+        (self.root / "emulator-process.json").write_text(json.dumps({"pid":123,"isolationMode":"research-proxy-only"}))
+        with patch.object(self.runtime, "owned_process", return_value=123), patch.object(self.runtime, "isolation_active", return_value=False), patch.object(module.subprocess, "Popen") as spawn:
+            with self.assertRaisesRegex(RuntimeError, "隔离"):
+                self.runtime.start()
+            spawn.assert_not_called()
+
+    def test_unsafe_research_status_still_allows_owned_process_to_stop(self):
+        self.runtime.device["researchNetwork"] = True
+        with patch.object(self.runtime, "owned_process", side_effect=[123,123,None]), patch.object(self.runtime, "isolation_active", return_value=False), patch.object(module.os, "kill") as kill:
+            self.assertEqual(self.runtime.stop(), {"state":"stopped"})
+            kill.assert_called_once_with(123, module.signal.SIGTERM)
+
+    def test_research_adb_registration_uses_only_owned_console_port(self):
+        with patch.object(module.socket, "create_connection") as connection:
+            self.runtime.register_emulator()
+        connection.assert_called_once_with(("127.0.0.1",5038), timeout=2)
+        connection.return_value.__enter__.return_value.sendall.assert_called_once_with(b"0012host:emulator:5561")
+
+    def test_start_record_write_failure_cleans_the_new_process_even_without_record(self):
+        with patch.object(self.runtime, "owned_process", return_value=None), patch.object(module.socket, "socket"), patch.object(module.subprocess, "run"), patch.object(module.subprocess, "Popen") as spawn, patch.object(
+            Path, "write_text", side_effect=OSError("fixture disk full")
+        ), patch.object(self.runtime, "stop_created_process") as cleanup:
+            spawn.return_value.pid = 123
+            with self.assertRaisesRegex(OSError, "disk full"):
+                self.runtime.start()
+            cleanup.assert_called_once_with(spawn.return_value)
+
+    def test_created_process_cleanup_checks_group_ownership_and_waits_for_empty_group(self):
+        from unittest.mock import Mock
+        child = Mock(pid=123)
+        group = f"123 123 S {self.runtime.sdk / 'emulator/qemu'}\n"
+        with patch.object(module.subprocess, "run", side_effect=[subprocess.CompletedProcess([],0,stdout=group),subprocess.CompletedProcess([],0,stdout="")]), patch.object(module.os, "killpg") as kill:
+            self.runtime.stop_created_process(child)
+            kill.assert_called_once_with(123,module.signal.SIGTERM)
+        with patch.object(module.subprocess, "run", return_value=subprocess.CompletedProcess([],0,stdout="123 123 S /usr/bin/unrelated\n")), patch.object(module.os, "killpg") as kill:
+            with self.assertRaisesRegex(RuntimeError,"未知程序"):
+                self.runtime.stop_created_process(child)
+            kill.assert_not_called()
+
     def test_requested_region_waits_for_active_framework_locale_and_timezone(self):
         (self.root / "emulator-process.json").write_text(json.dumps({"pid": 123, "requestedRegionalDefaults": {"language": "zh", "country": "CN", "timezone": "Asia/Shanghai"}}))
         for config, zone, expected in [
