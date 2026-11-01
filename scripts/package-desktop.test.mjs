@@ -93,6 +93,7 @@ test('视频静态资源严格匹配固定清单，额外源码或缺项仍被�
   const forged={files:{...manifest.files,'scripts/video/extra.ts':'hash'}};
   assert.throws(()=>validateVideoEntries([...valid,'scripts/video/extra.ts'],forged),/清单外/);
   for(const file of ['tools/handdraw-production/assets/extra.py','skills/ip-handdraw-video/extra.sh'])assert.throws(()=>validateVideoEntries([...valid,file],{files:{...manifest.files,[file]:'hash'}}),/清单外/);
+  for(const file of ['tools/other/private.txt','skills/other/SKILL.md'])assert.throws(()=>validateVideoEntries([...valid,file],manifest),/清单外/);
 });
 
 test('构建在复制和下载前拒绝额外视频源码与来源链接',async()=>{

@@ -30,7 +30,7 @@ export async function verifyVideoSigning(directory,preSignPath){
 export function validateVideoEntries(entries,manifest){
   const sourcePrefixes=['scripts/video/','vendor/video/','tools/handdraw-production/assets/','skills/ip-handdraw-video/'];
   validateVideoSourceEntries(Object.keys(manifest.files).filter(file=>sourcePrefixes.some(prefix=>file.startsWith(prefix))));
-  const prefixes=[...sourcePrefixes,'video/','bin/','node_modules/'];
+  const prefixes=[...sourcePrefixes,'video/','bin/','node_modules/','tools/','skills/'];
   const actual=entries.filter(file=>prefixes.some(prefix=>file.startsWith(prefix))).sort();
   const expected=[...Object.keys(manifest.files),'video/runtime-manifest.json'].sort();
   if(JSON.stringify(actual)!==JSON.stringify(expected))throw new Error('视频运行资源含缺项或清单外文件');
@@ -156,7 +156,7 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
     validateProductWorkspaceEntries(externalEntries.filter(file => file.startsWith('product-workspace/')).map(file => file.slice('product-workspace/'.length)));
     validateMobileDouyinEntries(externalEntries.filter(file => file.startsWith('mobile-douyin/')).map(file => file.slice('mobile-douyin/'.length)));
   } else {
-  const roots = ["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research", "product-workspace", "mobile-douyin", "scripts", "video", "bin", "node_modules", "computer-use"];
+  const roots = ["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research", "product-workspace", "mobile-douyin", "scripts", "video", "bin", "node_modules", "computer-use", "tools", "skills"];
   const actualRoots = (await fs.readdir(external)).sort();
   if (JSON.stringify(actualRoots) !== JSON.stringify(roots.sort())) throw new Error("外置资源根不符合允许清单");
   const [echoPlatform, echoArch] = info.codexTarget.split('-');
@@ -170,7 +170,7 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   const researchRoot = path.join(external, "social-research");
   if (JSON.stringify(await fs.readdir(researchRoot)) !== JSON.stringify(["android"])) throw new Error("内容雷达资源目录不符合允许清单");
   const researchFiles = (await fs.readdir(path.join(researchRoot, "android"))).sort();
-  if (JSON.stringify(researchFiles) !== JSON.stringify(["collect_profile.py", "comments.py", "runtime.py"])) throw new Error("内容雷达资源文件不符合允许清单");
+  if (JSON.stringify(researchFiles) !== JSON.stringify(["collect_profile.py", "comments.py", "open_note.py", "runtime.py"])) throw new Error("内容雷达资源文件不符合允许清单");
   const vendorRoots = (await fs.readdir(path.join(external, "vendor"))).sort();
   if (JSON.stringify(vendorRoots) !== JSON.stringify(["codex","video"])) throw new Error("外置 vendor 不符合允许清单");
   const videoManifest=await verifyVideoSigning(external,videoPreSignPath);
