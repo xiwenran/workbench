@@ -9,6 +9,7 @@ APK 通过 SDK build-tools 35 的 apksigner 验签与 aapt 包名核验后才安
 ```bash
 python3 tools/social-research-android/runtime.py status
 python3 tools/social-research-android/runtime.py start
+python3 tools/social-research-android/runtime.py launch
 python3 tools/social-research-android/runtime.py capture
 python3 tools/social-research-android/runtime.py stop
 ```
@@ -25,6 +26,8 @@ python3 tools/social-research-android/runtime.py stop --platform xhs
 
 `start` 只返回启动已发起，需以 `status` 返回 `ready` 确认开机。`stop` 只操作本工具记录且可核验归属的模拟器进程，不停止其他 ADB 服务或设备。截图仅保存到本机运行目录。
 
+工作台的「启动设备」调用 `launch`：在同一个设备锁内完成开机、地区设置、无凭据 VPN 准备和独立出口验证。新建进程在失败或取消时由本次启动任务清理；复用已有设备时，失败保留该进程，并将网络验收标为未通过。`status` 中的网络通过表示当前进程上次启动验收结果，节点变化后的持续监控未实现。
+
 两平台研究设备正常启动时统一使用简体中文、中国地区和 `Asia/Shanghai` 时区，启动参数为 `-change-language zh -change-country CN -timezone Asia/Shanghai`。已运行的设备调用 `start` 时继续复用现有进程，默认参数在下一次正常启动时生效，不清除用户数据。语言和地区参数会在冷启动后重启 Android 框架，启动验收需回读当前生效的语言、地区和时区，不能仅凭启动命令或配置内容判断成功。系统地区默认值不代表 SIM／运营商国家或网络出口 IP 已变为中国。
 
 新启动记录中的 `requestedRegionalDefaults` 只表示已请求默认地区。记录与当前归属进程编号一致时，`status` 会等待 `am get-config` 的首选语言确认为中国简体中文、当前时区确认为 `Asia/Shanghai` 后才返回 `ready`，框架重启过渡期间返回 `starting`。没有该标记的旧进程继续沿用原就绪判定，不因此自动重启。
@@ -39,7 +42,7 @@ python3 tools/social-research-android/runtime.py stop --platform xhs
 
 研究网络由电脑统一管理订阅，手机只保留无凭据连接模板。电脑的「研究专用」组动态接收当前订阅节点，本机 `127.0.0.1:17897` 入口强制使用该组。节点首次选择、订阅更换或出口变化后，分别读取研究手机与日常代理的实际公网出口，确认不同后再开展采集。节点名称或国家标签不能代替出口核验。
 
-源码安装入口为新建 macOS 设备写入 `researchNetwork: true`，已有设备的显式选择保持。该设备正常启动时由 `sandbox-exec` 限制模拟器及其子进程，只允许连接本机研究端口，并阻断宿主 DNS 服务与剪贴板服务。旧的受保护启动记录会延续研究模式。`status` 结合受控启动记录，回读实际 PID 的默认外连及两个指定系统服务限制，这些是有限运行证据，不表示已枚举验证任意目的地址。保护核验失败返回 `isolation_unavailable`，仍可通过 `stop` 停止已核对归属的设备。
+源码安装入口为新建 macOS 设备写入 `researchNetwork: true`，已有设备的显式选择保持。该设备正常启动时由 `sandbox-exec` 限制模拟器及其子进程，只允许连接本机研究端口及当前设备固定的模拟基带内部端口，并阻断宿主 DNS 服务与剪贴板服务。基带端口由模拟器端口加 20000 得到，启动前检查未被占用；基带其他控制端口不放行。旧的受保护启动记录会延续研究模式。`status` 结合受控启动记录，回读实际 PID 的默认外连及两个指定系统服务限制，这些是有限运行证据，不表示已枚举验证任意目的地址。保护核验失败返回 `isolation_unavailable`，仍可通过 `stop` 停止已核对归属的设备。
 
 只限制模拟器进程，不修改电脑其他代理组、全局 DNS 或防火墙。模拟器启动时不继承代理环境变量，关闭需要额外宿主通信的 Wi-Fi packet streamer，并关闭摄像头、音频、被动 GPS、指标与崩溃上报。严格网络目前仅有 macOS 实测；Windows 不提供同等保护声明。已安装工作台只有在更新包含这些源码的安装包后才会使用新入口。
 
@@ -48,7 +51,9 @@ python3 tools/social-research-android/runtime.py stop --platform xhs
 1. 在受保护进程中安装已核验的官方 Clash Meta for Android，拒绝通知等非必要权限。设置 Android「始终开启 VPN」和「无 VPN 时阻断」，由框架状态回读确认。
 2. 通过正常文件导入与保存流程激活下列模板，名称为「研究入口」。模板不含账号、密码、订阅地址或服务商节点名。旧 Android 系统代理需要移除，避免继续请求原端口。
 3. 核对模拟器内置 `AndroidWifi`，连接虚拟接入点。此底层网络只通本机代理，Android 直连联网探测会失败并可能禁用自动重连，因此仅在该研究手机设置 `captive_portal_mode=0`，停止不适用的直连探测。该值与系统联网图标均不作为真实联网证据，机制见 [AOSP NetworkMonitor](https://android.googlesource.com/platform/packages/modules/NetworkStack/+/18ce8bc/src/com/android/server/connectivity/NetworkMonitor.java)。
-4. 实测手机 HTTPS 出口与研究端口一致、与日常出口不同，再测试研究组阻断和恢复。冷启动后重新核对 VPN、断线阻断及实际请求。`ready` 只表示开机和地区就绪，不代表这些网络验收已通过。
+4. 使用带本次随机标记的 HTTPS 回显，核对手机出口与研究端口一致、与该回显地址的日常出口不同。日常路径读取系统 HTTPS 代理与例外列表；关闭该代理时走正常默认路由，自动代理等无法准确复现的路径明确报错。工作台只有在完整验收后才显示就绪；裸 `status` 的 `ready` 仍只表示开机和地区就绪，网络结果单独保存。
+
+`research_setup.py` 固定官方 APK 的版本、长度和 SHA-256，每次核对手机已安装 APK 的字节身份，再经正常文件导入与保存激活模板。只支持当前用户 0；框架需确认全用户范围、禁止绕过、始终 VPN、断线阻断及空绕过清单。手机不保存电脑订阅或节点凭据。无可信准备回执却出现同名配置时保留现场并报错。首次地区设置由宿主管理端完成，不向隔离中的模拟器开放宿主 ADB。
 
 ```yaml
 mixed-port: 0
@@ -75,7 +80,7 @@ rules:
   - MATCH,research-host
 ```
 
-共享节点可能更换出口，不能据此承诺完全无法关联。数据落盘加密依赖设备目录所在卷的实际加密状态，需要另行回读。当前严格限制会阻断新式 modem 的内部连接，SIM／运营商属性可能缺失；中国语言、地区与时区继续单独核验，不将其表述为完整中国网络环境。
+共享节点可能更换出口，不能据此承诺完全无法关联。数据落盘加密依赖设备目录所在卷的实际加密状态，需要另行回读。新研究设备会从已登记 SDK 镜像复制独立基带配置，生成中国模拟 SIM，并由固定的内部端口恢复基带通信；共享 SDK 保持原字节。中国语言、地区、模拟运营商与公网出口分别核验，不将其表述为完整中国网络环境。
 
 ## 游客研究设备异常恢复
 

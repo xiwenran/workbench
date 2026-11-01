@@ -9,6 +9,7 @@ export function ResearchEnvironmentSettings() {
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [terms, setTerms] = useState(false);
   const [platform, setPlatform] = useState<'xhs' | 'douyin'>('xhs');
   const [device, setDevice] = useState('尚未检查'), [notice, setNotice] = useState('');
+  const [deviceOperation, setDeviceOperation] = useState<'status' | 'start' | 'stop' | null>(null);
   useEffect(() => {
     let stopped = false, timer: ReturnType<typeof setTimeout>;
     const load = async () => {
@@ -25,9 +26,21 @@ export function ResearchEnvironmentSettings() {
     const bridge = getNativeBridge(); if (!bridge) throw new Error('请选择桌面版工作台配置采集环境');
     const root = await bridge.selectDirectory(); if (root) { await socialResearchApi.directory(root, existing); setTerms(false); }
   }
+  async function operateDevice(action: 'status' | 'start' | 'stop') {
+    setDeviceOperation(action);
+    setDevice(action === 'start' ? '正在启动并检查研究网络，首次准备可能需要几分钟，请保持工作台打开' : action === 'status' ? '正在检查设备与研究网络…' : '正在停止设备…');
+    try {
+      await run(async () => {
+        try {
+          const result = action === 'status' ? await socialResearchApi.environment(platform) : await socialResearchApi.device(platform, action);
+          setDevice(deviceLabels[result.state] ?? '设备状态待确认');
+        } catch (e) { setDevice(action === 'start' ? '启动未完成，请查看错误提示' : '操作未完成，请重新检查状态'); throw e; }
+      });
+    } finally { setDeviceOperation(null); }
+  }
   const installing = setup?.progress.status === 'running';
   const disabled = busy || installing;
-  const deviceLabels: Record<string, string> = { ready: '已就绪', starting: '正在启动，请稍后检查', stopped: '未启动', stopping: '正在停止，请稍后检查', unavailable: '环境尚未安装', failed: '设备异常', adb_unavailable: '设备连接异常' };
+  const deviceLabels: Record<string, string> = { ready: '已就绪', starting: '正在启动，请稍后检查', network_pending: '研究网络尚未验证，请启动设备完成准备', isolation_unavailable: '设备保护检查未通过，请停止后重新启动', stopped: '未启动', stopping: '正在停止，请稍后检查', unavailable: '环境尚未安装', failed: '设备异常', adb_unavailable: '设备连接异常' };
   return <div className="settings-page-stack">
     {error && <p role="alert" className="sc__alert">{error}</p>}
     {notice && <SettingsStatus tone="ok">{notice}</SettingsStatus>}
@@ -48,11 +61,11 @@ export function ResearchEnvironmentSettings() {
       
     </SettingsCard>
     <SettingsCard title="官方 App 与设备" description="从平台官方渠道取得安卓 APK。每个平台使用独立虚拟手机，首次进入时可查看并处理正常引导。">
-      <SettingsRow label="平台"><WorkbenchSelect label="设备平台" value={platform} onChange={v => { setPlatform(v as 'xhs' | 'douyin'); setDevice('尚未检查'); }} options={[{ value: 'xhs', label: '小红书' }, { value: 'douyin', label: '抖音' }]} /></SettingsRow>
+      <SettingsRow label="平台"><WorkbenchSelect label="设备平台" value={platform} disabled={disabled} onChange={v => { setPlatform(v as 'xhs' | 'douyin'); setDevice('尚未检查'); }} options={[{ value: 'xhs', label: '小红书' }, { value: 'douyin', label: '抖音' }]} /></SettingsRow>
       <SettingsRow label="设备状态"><span>{device}</span></SettingsRow>
       <div className="sc-inline">
-        <button className="ghost-button" disabled={disabled} onClick={() => void run(async () => { const s = await socialResearchApi.environment(platform); setDevice(deviceLabels[s.state] ?? s.state); })}>检查状态</button>
-        {(['start', 'stop'] as const).map(action => <button key={action} className="ghost-button" disabled={disabled || !setup?.configured} onClick={() => void run(async () => { const r = await socialResearchApi.device(platform, action); setDevice(deviceLabels[r.state] ?? r.state); })}>{action === 'start' ? '启动设备' : '停止设备'}</button>)}
+        <button className="ghost-button" disabled={disabled} onClick={() => void operateDevice('status')}>{deviceOperation === 'status' ? '正在检查…' : '检查状态'}</button>
+        {(['start', 'stop'] as const).map(action => <button key={action} className="ghost-button" disabled={disabled || !setup?.configured} onClick={() => void operateDevice(action)}>{deviceOperation === action ? action === 'start' ? '正在启动并检查…' : '正在停止…' : action === 'start' ? '启动设备' : '停止设备'}</button>)}
         <button className="ghost-button" disabled={disabled || !setup?.configured} onClick={() => void run(async () => {
           const native = getNativeBridge(); if (!native?.selectConversationFiles) throw new Error('请在桌面版选择官方 APK');
           const files = await native.selectConversationFiles('files'); if (!files.length) return;

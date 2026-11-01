@@ -120,13 +120,15 @@ class RuntimeBoundaryTests(unittest.TestCase):
     def test_research_start_wraps_only_emulator_and_keeps_proxy_credentials_out_of_guest(self):
         self.runtime.device["researchNetwork"] = True
         self.runtime.env["http_proxy"] = "http://fixture.invalid:7897"
-        with patch.object(module.sys, "platform", "darwin"), patch.object(self.runtime, "owned_process", return_value=None), patch.object(
+        with patch.object(module.sys, "platform", "darwin"), patch.object(self.runtime, "network_preflight", return_value={}), patch.object(self.runtime, "owned_process", return_value=None), patch.object(
             module.socket, "socket"
         ), patch.object(module.subprocess, "run"), patch.object(module.subprocess, "Popen") as spawn:
             spawn.return_value.pid = 123
             self.runtime.start()
         command = spawn.call_args.args[0]
-        self.assertEqual(command[:3], ["/usr/bin/sandbox-exec", "-p", module.RESEARCH_POLICY])
+        self.assertEqual(command[:3], ["/usr/bin/sandbox-exec", "-p", self.runtime.network_policy()])
+        self.assertIn("localhost:25560", command[2])
+        self.assertEqual(command[command.index("-modem-simulator-port")+1], "25560")
         self.assertIn('-WiFiPacketStream', command)
         self.assertNotIn("http_proxy", spawn.call_args.kwargs["env"])
         self.assertEqual(self.runtime.env["http_proxy"], "http://fixture.invalid:7897")
@@ -139,6 +141,164 @@ class RuntimeBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "macOS"):
                 self.runtime.start()
             spawn.assert_not_called()
+
+    def test_research_preflight_failure_prevents_new_device_launch(self):
+        self.runtime.device["researchNetwork"] = True
+        with patch.object(module.sys,"platform","darwin"),patch.object(self.runtime,"owned_process",return_value=None),patch.object(self.runtime,"network_preflight",side_effect=RuntimeError("研究出口与日常相同")),patch.object(module.subprocess,"Popen") as spawn:
+            with self.assertRaisesRegex(RuntimeError,"出口"):
+                self.runtime.start()
+            spawn.assert_not_called()
+
+    def test_research_modem_port_is_bounded_and_device_specific(self):
+        self.assertEqual(self.runtime.modem_port(),25560)
+        for port in (True,1,45536,"5560"):
+            self.runtime.device["emulatorPort"]=port
+            with self.assertRaisesRegex(RuntimeError,"端口"):
+                self.runtime.modem_port()
+
+    def test_new_research_device_gets_cn_sim_without_changing_sdk_or_reusing_identity(self):
+        import xml.etree.ElementTree as ET
+        image=self.runtime.sdk/'system-images/android-35/google_apis/arm64-v8a'
+        source=image/'data/misc/modem_simulator';source.mkdir(parents=True)
+        original='<IccProfile><EF name="EF_IMSI"><CIMI>310260000000000</CIMI></EF><EF name="EF_AD"><SIMIO cmd="B0">144,0,00000003</SIMIO></EF></IccProfile>'
+        for name in ('iccprofile_for_sim0.xml','iccprofile_for_sim_tel_alaska.xml','iccprofile_for_carrierapitests.xml'):(source/name).write_text(original)
+        operators=source/'etc/modem_simulator/files/numeric_operator.xml';operators.parent.mkdir(parents=True);operators.write_text('<resources/>')
+        (image/'ramdisk.img').write_bytes(b'official fixture image')
+        avd=self.root/'test.avd';avd.mkdir();(avd/'config.ini').write_text('image.sysdir.1 = '+str(image)+'\n')
+        self.runtime.device.update(personalAccounts=False,avdPath=str(avd))
+        self.runtime.prepare_region()
+        profile=ET.parse(self.root/self.runtime.device['iccProfile'])
+        identity=profile.find('.//CIMI').text
+        self.assertRegex(identity,r'^46000\d{10}$')
+        self.assertEqual(profile.find('.//SIMIO').text,'144,0,00000002')
+        self.assertEqual((source/'iccprofile_for_sim0.xml').read_text(),original)
+        self.assertEqual(operators.read_text(),'<resources/>')
+        table=ET.parse(self.root/'research-radio/data/misc/modem_simulator/etc/modem_simulator/files/numeric_operator.xml')
+        self.assertEqual(table.find("item[@numeric='46000']").text,'China Mobile=CMCC')
+        self.runtime.prepare_region()
+        self.assertEqual(ET.parse(self.root/self.runtime.device['iccProfile']).find('.//CIMI').text,identity)
+
+    def test_registered_system_images_symlink_is_supported(self):
+        image = self.root / 'public-images/android-35/google_apis/arm64-v8a'
+        source = image / 'data/misc/modem_simulator'
+        source.mkdir(parents=True)
+        original = '<IccProfile><EF name="EF_IMSI"><CIMI>310260000000000</CIMI></EF><EF name="EF_AD"><SIMIO cmd="B0">144,0,00000003</SIMIO></EF></IccProfile>'
+        for name in ('iccprofile_for_sim0.xml', 'iccprofile_for_sim_tel_alaska.xml', 'iccprofile_for_carrierapitests.xml'):
+            (source / name).write_text(original)
+        operators = source / 'etc/modem_simulator/files/numeric_operator.xml'
+        operators.parent.mkdir(parents=True)
+        operators.write_text('<resources/>')
+        (image / 'ramdisk.img').write_bytes(b'public image')
+        self.runtime.sdk.mkdir()
+        (self.runtime.sdk / 'system-images').symlink_to(self.root / 'public-images', target_is_directory=True)
+        avd = self.root / 'test.avd'
+        avd.mkdir()
+        (avd / 'config.ini').write_text('image.sysdir.1=system-images/android-35/google_apis/arm64-v8a/\n')
+        self.runtime.device.update(personalAccounts=False, avdPath=str(avd))
+        self.runtime.prepare_region()
+        self.assertEqual((self.root / 'research-radio/ramdisk.img').read_bytes(), b'public image')
+        self.assertEqual((source / 'iccprofile_for_sim0.xml').read_text(), original)
+
+    def test_launch_holds_lock_through_preparation_and_verification(self):
+        import sys
+        from unittest.mock import Mock
+        other = module.Runtime(self.root)
+        def phase(*_args):
+            with self.assertRaisesRegex(RuntimeError, '另一个任务'):
+                with other.device_lease():
+                    pass
+        setup = Mock(); setup.prepare.side_effect = phase
+        network = Mock(); network.verify_device.side_effect = lambda _: (phase() or {'state': 'ready', 'networkState': 'verified'})
+        with patch.dict(sys.modules, {'research_setup': setup, 'research_network': network}), patch.object(
+            self.runtime, 'research_network', return_value=True), patch.object(self.runtime, '_start', side_effect=phase), patch.object(
+            self.runtime, 'status', return_value={'state': 'ready'}), patch.object(self.runtime, 'configure_research_region'), patch.object(self.runtime, 'verify_research_region'), patch.object(
+            self.runtime, 'adb_run', return_value=subprocess.CompletedProcess([], 0, stdout=b'1')):
+            self.assertEqual(self.runtime.launch()['networkState'], 'verified')
+        setup.prepare.assert_called_once_with(self.runtime)
+
+    def test_launch_failure_preserves_existing_device_but_cleans_created_child(self):
+        import sys
+        from unittest.mock import Mock
+        setup = Mock(); setup.prepare.side_effect = RuntimeError('fixture setup failed')
+        network = Mock()
+        for created in (False, True):
+            child = Mock(pid=123)
+            def start():
+                if created:
+                    self.runtime._created_child = child
+            (self.root / 'research-network-verification.json').write_text('{"passed":true}')
+            with self.subTest(created=created), patch.dict(sys.modules, {'research_setup': setup, 'research_network': network}), patch.object(
+                self.runtime, 'research_network', return_value=True), patch.object(self.runtime, '_start', side_effect=start), patch.object(
+                self.runtime, 'status', return_value={'state': 'ready'}), patch.object(self.runtime, 'stop_created_process') as cleanup:
+                with patch.object(self.runtime, 'configure_research_region'), patch.object(self.runtime, 'verify_research_region'), patch.object(self.runtime, 'adb_run', return_value=subprocess.CompletedProcess([], 0, stdout=b'1')):
+                    with self.assertRaisesRegex(RuntimeError, 'setup failed'):
+                        self.runtime.launch()
+                if created:
+                    cleanup.assert_called_once_with(child)
+                else:
+                    cleanup.assert_not_called()
+            self.assertFalse(json.loads((self.root / 'research-network-verification.json').read_text())['passed'])
+
+    def test_launch_sigterm_cleans_only_this_launch_and_restores_handler(self):
+        import sys
+        from unittest.mock import Mock
+        setup = Mock()
+        child = Mock(pid=123)
+        previous = module.signal.getsignal(module.signal.SIGTERM)
+        def start():
+            self.runtime._created_child = child
+            module.signal.getsignal(module.signal.SIGTERM)(module.signal.SIGTERM, None)
+        with patch.dict(sys.modules, {'research_setup': setup, 'research_network': Mock()}), patch.object(
+            self.runtime, 'research_network', return_value=True), patch.object(self.runtime, '_start', side_effect=start), patch.object(
+            self.runtime, 'stop_created_process') as cleanup:
+            with self.assertRaisesRegex(InterruptedError, '已取消'):
+                self.runtime.launch()
+            cleanup.assert_called_once_with(child)
+        self.assertEqual(module.signal.getsignal(module.signal.SIGTERM), previous)
+
+    def test_launch_rejects_unsafe_status_before_any_guest_configuration(self):
+        import sys
+        from unittest.mock import Mock
+        for state in ('isolation_unavailable', 'adb_unavailable', 'stopped'):
+            child = Mock(pid=123)
+            def start():
+                self.runtime._created_child = child
+            with self.subTest(state=state), patch.dict(sys.modules, {'research_setup': Mock(), 'research_network': Mock()}), patch.object(
+                self.runtime, 'research_network', return_value=True), patch.object(self.runtime, '_start', side_effect=start), patch.object(
+                self.runtime, 'status', return_value={'state': state}), patch.object(self.runtime, 'adb_run') as adb, patch.object(
+                self.runtime, 'configure_research_region') as configure, patch.object(self.runtime, 'stop_created_process') as cleanup:
+                with self.assertRaisesRegex(RuntimeError, state):
+                    self.runtime.launch()
+                adb.assert_not_called()
+                configure.assert_not_called()
+                cleanup.assert_called_once_with(child)
+
+    def test_start_preflight_failure_does_not_stop_existing_device(self):
+        self.runtime.device['researchNetwork'] = True
+        with patch.object(module.sys, 'platform', 'darwin'), patch.object(self.runtime, 'owned_process', return_value=123), patch.object(
+            self.runtime, 'isolation_active', return_value=True), patch.object(self.runtime, 'network_preflight', side_effect=RuntimeError('fixture failed')), patch.object(
+            self.runtime, '_stop') as stop:
+            with self.assertRaisesRegex(RuntimeError, 'fixture failed'):
+                self.runtime.start()
+            stop.assert_not_called()
+
+    def test_research_locale_is_applied_by_host_management_and_verified(self):
+        outputs = [subprocess.CompletedProcess([], 0, stdout=b'') for _ in range(5)]
+        outputs += [subprocess.CompletedProcess([], 0, stdout=b'0'), subprocess.CompletedProcess([], 0, stdout=b'false')]
+        with patch.object(self.runtime, 'adb_run', side_effect=outputs) as adb:
+            self.runtime.configure_research_region()
+        self.assertIn(unittest.mock.call('shell', 'su', '0', 'setprop', 'persist.sys.locale', 'zh-CN'), adb.call_args_list)
+        self.assertIn(unittest.mock.call('shell', 'cmd', 'location', 'set-location-enabled', 'false', '--user', '0'), adb.call_args_list)
+        with patch.object(self.runtime, 'adb_run', return_value=subprocess.CompletedProcess([], 1, stdout=b'')):
+            with self.assertRaisesRegex(RuntimeError, '地区设置未成功'):
+                self.runtime.configure_research_region()
+
+    def test_research_region_readback_waits_for_framework_restart_to_finish(self):
+        with patch.object(self.runtime, 'adb_run', return_value=subprocess.CompletedProcess([], 0, stdout=b'')) as adb, patch.object(
+            self.runtime, 'verify_research_region') as verify:
+            self.runtime.configure_research_region(restart_framework=True)
+        verify.assert_not_called()
+        self.assertEqual(adb.call_args_list[-1], unittest.mock.call('shell', 'su', '0', 'start'))
 
     def test_research_record_cannot_be_reused_as_evidence_without_actual_process_check(self):
         (self.root / "emulator-process.json").write_text(json.dumps({"pid":123,"isolationMode":"research-proxy-only"}))
@@ -179,6 +339,19 @@ class RuntimeBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,"未知程序"):
                 self.runtime.stop_created_process(child)
             kill.assert_not_called()
+
+    def test_cleanup_with_unknown_helper_only_signals_verified_popen_primary(self):
+        from unittest.mock import Mock
+        child = Mock(pid=123)
+        child.poll.return_value = None
+        group = f'123 123 S {self.runtime.sdk / "emulator/qemu"}\n124 123 S /bin/sh\n'
+        responses = [subprocess.CompletedProcess([], 0, stdout=group),
+                     subprocess.CompletedProcess([], 0, stdout=str(self.runtime.sdk / 'emulator/qemu')),
+                     subprocess.CompletedProcess([], 0, stdout='')]
+        with patch.object(module.subprocess, 'run', side_effect=responses), patch.object(module.os, 'killpg') as killpg, patch.object(module.os, 'kill') as kill:
+            self.runtime.stop_created_process(child)
+            killpg.assert_not_called()
+            kill.assert_called_once_with(123, module.signal.SIGTERM)
 
     def test_requested_region_waits_for_active_framework_locale_and_timezone(self):
         (self.root / "emulator-process.json").write_text(json.dumps({"pid": 123, "requestedRegionalDefaults": {"language": "zh", "country": "CN", "timezone": "Asia/Shanghai"}}))

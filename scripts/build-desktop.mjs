@@ -85,7 +85,7 @@ await fs.cp(path.join(root,'resources/mobile-douyin'),path.join(resourceRoot,'mo
 for(const file of ['SKILL.md','scripts/worker.py','scripts/android/DraftUiReader.jar'])
   await fs.access(path.join(resourceRoot,'mobile-douyin',file));
 await fs.mkdir(researchAdapters, { recursive: true });
-for (const file of ["runtime.py", "collect_profile.py", "comments.py", "open_note.py"])
+for (const file of ["runtime.py", "collect_profile.py", "comments.py", "open_note.py", "research_network.py", "research_setup.py"])
   await fs.copyFile(path.join(root, "tools/social-research-android", file), path.join(researchAdapters, file));
 if (mode.protectedMode) await copyRuntimeDirectory(path.join(root, "vendor/animation-effects"), path.join(resourceRoot, "animation-effects"));
 else await fs.cp(path.join(root, "vendor/animation-effects"), path.join(resourceRoot, "animation-effects"), { recursive: true, force: true });

@@ -173,7 +173,7 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   const researchRoot = path.join(external, "social-research");
   if (JSON.stringify(await fs.readdir(researchRoot)) !== JSON.stringify(["android"])) throw new Error("内容雷达资源目录不符合允许清单");
   const researchFiles = (await fs.readdir(path.join(researchRoot, "android"))).sort();
-  if (JSON.stringify(researchFiles) !== JSON.stringify(["collect_profile.py", "comments.py", "open_note.py", "runtime.py"])) throw new Error("内容雷达资源文件不符合允许清单");
+  if (JSON.stringify(researchFiles) !== JSON.stringify(["collect_profile.py", "comments.py", "open_note.py", "research_network.py", "research_setup.py", "runtime.py"])) throw new Error("内容雷达资源文件不符合允许清单");
   const vendorRoots = (await fs.readdir(path.join(external, "vendor"))).sort();
   if (JSON.stringify(vendorRoots) !== JSON.stringify(["codex","video"])) throw new Error("外置 vendor 不符合允许清单");
   const videoManifest=await verifyVideoSigning(external,videoPreSignPath);

@@ -10,8 +10,10 @@ import socket
 import subprocess
 import sys
 import re
+import shutil
 import uuid
 import time
+import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 
 # 来自已核验官方 APK 的签名证书，轮换时随工作台版本审查更新。
@@ -162,12 +164,69 @@ class Runtime:
         return subprocess.run(self.adb + list(args), env=self.env, capture_output=True, timeout=15)
 
     def research_network(self):
-        flag = self.device.get("researchNetwork", False)
+        flag = self.device.get("researchNetwork", sys.platform == "darwin" and self.device.get("personalAccounts") is False)
         if not isinstance(flag, bool):
             raise RuntimeError("研究网络配置必须为布尔值")
         file = self.root / "emulator-process.json"
         record = json.loads(file.read_text()) if file.exists() else {}
         return flag or record.get("isolationMode") == "research-proxy-only"
+
+    def modem_port(self):
+        port = self.device["emulatorPort"]
+        if isinstance(port, bool) or not isinstance(port, int) or not 1024 <= port <= 45535:
+            raise RuntimeError("研究设备端口不能生成有效的内部 modem 端口")
+        return port + 20000
+
+    def network_policy(self):
+        # modem 是 QEMU 同进程的回环服务，仅开放本设备固定 guest 端口。
+        # 动态 host 控制／短信端口继续阻断，不能改成放行整个 localhost。
+        return RESEARCH_POLICY + f'(allow network-outbound (remote ip "localhost:{self.modem_port()}"))\n'
+
+    def network_preflight(self):
+        from research_network import preflight
+        return preflight()
+
+    def prepare_region(self):
+        if self.device.get("personalAccounts") is not False or self.device.get("iccProfile") or self.device.get("ramdisk"):
+            return
+        avd = Path(self.device["avdPath"]) if self.device.get("avdPath") else Path(self.env["ANDROID_AVD_HOME"]) / (self.device["name"] + ".avd")
+        config = {key.strip(): value.strip() for line in (avd / "config.ini").read_text().splitlines() if "=" in line and not line.startswith("#") for key, value in [line.split("=", 1)]}
+        image = Path(config["image.sysdir.1"].strip())
+        image = (image if image.is_absolute() else self.sdk / image).resolve()
+        if not image.is_relative_to((self.sdk / "system-images").resolve()) or not (image / "ramdisk.img").is_file():
+            raise RuntimeError("研究设备系统镜像来源不在已配置 SDK 内")
+        target = self.root / "research-radio"
+        if target.exists():
+            raise RuntimeError("研究地区准备目录已存在但未登记，保留现场")
+        stage = self.root / ("research-radio-" + uuid.uuid4().hex)
+        stage.mkdir()
+        shutil.copyfile(image / "ramdisk.img", stage / "ramdisk.img")
+        source = image / "data/misc/modem_simulator"
+        destination = stage / "data/misc/modem_simulator"
+        destination.mkdir(parents=True)
+        for name in ("iccprofile_for_sim0.xml", "iccprofile_for_sim_tel_alaska.xml", "iccprofile_for_carrierapitests.xml"):
+            shutil.copyfile(source / name, destination / name)
+        profile = ET.parse(source / "iccprofile_for_sim0.xml")
+        identities = profile.findall(".//EF[@name='EF_IMSI']/CIMI")
+        lengths = profile.findall(".//EF[@name='EF_AD']/SIMIO[@cmd='B0']")
+        if len(identities) != 1 or len(lengths) != 1 or not re.fullmatch(r"144,0,[0-9A-Fa-f]{8}", lengths[0].text or ""):
+            raise RuntimeError("官方模拟 SIM 结构不符合中国地区准备要求")
+        identities[0].text = "46000" + f"{uuid.uuid4().int % 10**10:010d}"
+        lengths[0].text = (lengths[0].text or "")[:-1] + "2"
+        profile.write(stage / "sim-cn.xml", encoding="utf-8", xml_declaration=True)
+        relative = Path("etc/modem_simulator/files/numeric_operator.xml")
+        operators = ET.parse(source / relative)
+        if operators.getroot().tag != "resources":
+            raise RuntimeError("官方模拟运营商表格式不符合要求")
+        if operators.find(".//item[@numeric='46000']") is None:
+            ET.SubElement(operators.getroot(), "item", numeric="46000").text = "China Mobile=CMCC"
+        (destination / relative).parent.mkdir(parents=True)
+        operators.write(destination / relative, encoding="utf-8", xml_declaration=True)
+        os.replace(stage, target)
+        self.device.update(iccProfile="research-radio/sim-cn.xml", ramdisk="research-radio/ramdisk.img", researchNetwork=True)
+        pending = self.root / ("device-" + uuid.uuid4().hex + ".json")
+        pending.write_text(json.dumps(self.device, ensure_ascii=False, indent=2))
+        os.replace(pending, self.root / "device.json")
 
     def isolation_active(self, pid):
         if sys.platform != "darwin":
@@ -175,7 +234,7 @@ class Runtime:
         file = self.root / "emulator-process.json"
         record = json.loads(file.read_text()) if file.exists() else {}
         if (record.get("pid") != pid or record.get("isolationMode") != "research-proxy-only" or
-                record.get("sandboxPolicySha256") != hashlib.sha256(RESEARCH_POLICY.encode()).hexdigest()):
+                record.get("sandboxPolicySha256") != hashlib.sha256(self.network_policy().encode()).hexdigest()):
             return False
         check = ctypes.CDLL("/usr/lib/libsandbox.1.dylib").sandbox_check
         check.restype = ctypes.c_int
@@ -197,7 +256,7 @@ class Runtime:
             child.terminate()
             child.wait(timeout=20)
             return
-        def members():
+        def members(check_ownership=True):
             rows = subprocess.run(["ps", "-ax", "-o", "pid=,pgid=,state=,comm="],
                                   capture_output=True, text=True, check=True, timeout=15)
             found = []
@@ -206,17 +265,30 @@ class Runtime:
                 if len(parts) != 4 or int(parts[1]) != child.pid or parts[2].startswith("Z"):
                     continue
                 executable = Path(parts[3]).resolve()
-                if not (executable.is_relative_to((self.sdk / "emulator").resolve()) or
+                if check_ownership and not (executable.is_relative_to((self.sdk / "emulator").resolve()) or
                         executable == (self.sdk / "platform-tools/adb").resolve() or
                         (int(parts[0]) == child.pid and executable == Path("/usr/bin/sandbox-exec"))):
-                    raise RuntimeError("本轮进程组存在未知程序，未发送停止信号")
+                    raise RuntimeError("本轮进程组存在未知程序：" + parts[3])
                 found.append(int(parts[0]))
             return found
-        if members():
-            os.killpg(child.pid, signal.SIGTERM)
+        try:
+            current = members()
+        except RuntimeError:
+            # 模拟器可能用系统 shell 执行内部管理命令；不向未知成员发组信号。
+            # 仅在 Popen 主进程仍存活且真实可执行文件归属 SDK 时停止该主进程。
+            command = subprocess.run(["ps", "-p", str(child.pid), "-o", "comm="],
+                                     capture_output=True, text=True, check=True, timeout=5)
+            executable = Path(command.stdout.strip()).resolve()
+            if child.poll() is not None or not executable.is_relative_to((self.sdk / "emulator").resolve()):
+                raise RuntimeError("本轮进程组存在未知程序，未发送停止信号")
+            os.kill(child.pid, signal.SIGTERM)
+        else:
+            if current:
+                os.killpg(child.pid, signal.SIGTERM)
         for _ in range(40):
             child.poll()
-            if not members():
+            # 已发送一次停止信号后只等组退出；退出过渡中的 comm 不再触发新信号。
+            if not members(check_ownership=False):
                 return
             time.sleep(0.5)
         raise RuntimeError("本轮启动失败且进程尚未停止，请保留现场检查")
@@ -260,23 +332,114 @@ class Runtime:
                              locales[0] in {"zh-rCN", "b+zh+Hans+CN", "b+zh+CN"} and zone.stdout.strip() == b"Asia/Shanghai")
                 except subprocess.TimeoutExpired:
                     ready = False
+        network = {}
+        if protected:
+            verification = self.root / "research-network-verification.json"
+            receipt = json.loads(verification.read_text()) if verification.exists() else {}
+            verified = ready and receipt.get("schema") == 1 and receipt.get("pid") == pid and receipt.get("passed") is True and receipt.get("policySha256") == hashlib.sha256(self.network_policy().encode()).hexdigest()
+            network = {"networkIsolation": "research-proxy-only", "networkState": "verified" if verified else "unverified"}
         return {"state": "ready" if ready else ("starting" if self.owned_process() else "stopped"), "serial": self.device["serial"],
-                "deviceName": self.device["name"]}
+                "deviceName": self.device["name"], **network}
 
     def start(self):
         with self.device_lease():
             return self._start()
+
+    def launch(self):
+        """完整启动始终持有同一设备锁；失败只停止本次新建的进程。"""
+        from research_setup import prepare
+        from research_network import verify_device
+        with self.device_lease():
+            if not self.research_network():
+                return self._start()
+            self._created_child = None
+            previous = signal.getsignal(signal.SIGTERM)
+            def interrupted(_signum, _frame):
+                raise InterruptedError("设备启动已取消")
+            signal.signal(signal.SIGTERM, interrupted)
+            try:
+                # 同一 PID 的旧回执只是上次启动验证，不可跨初始化复用。
+                (self.root / "research-network-verification.json").write_text(
+                    json.dumps({"schema": 1, "passed": False, "checkedAt": time.time()}))
+                self._start()
+                deadline = time.monotonic() + 180
+                configured = False
+                while True:
+                    state = self.status()["state"]
+                    if state not in {"ready", "starting"}:
+                        raise RuntimeError("研究设备保护或连接状态异常：" + state)
+                    boot = self.adb_run("shell", "getprop", "sys.boot_completed")
+                    if not configured and boot.returncode == 0 and boot.stdout.strip() == b"1":
+                        self.configure_research_region(restart_framework=state != "ready")
+                        configured = True
+                        deadline = time.monotonic() + 180
+                        continue
+                    if state == "ready" and configured:
+                        break
+                    if state not in {"starting"} or time.monotonic() >= deadline:
+                        raise RuntimeError("研究设备未在限定时间内完成开机：" + state)
+                    time.sleep(2)
+                self.verify_research_region()
+                prepare(self)
+                result = verify_device(self)
+                return {**result, "networkIsolation": "research-proxy-only"}
+            except BaseException as error:
+                if self._created_child is not None:
+                    try:
+                        self.stop_created_process(self._created_child)
+                        self._created_child = None
+                    except Exception as cleanup:
+                        raise RuntimeError(f"{error}；本次设备停止未确认：{cleanup}") from error
+                raise
+            finally:
+                signal.signal(signal.SIGTERM, previous)
+
+    def configure_research_region(self, restart_framework=False):
+        # 由宿主管理端设置；隔离中的 QEMU 不需要获准访问宿主 ADB。
+        commands = [
+            ("shell", "su", "0", "setprop", "persist.sys.locale", "zh-CN"),
+            ("shell", "settings", "--user", "0", "put", "system", "system_locales", "zh-CN"),
+            ("shell", "su", "0", "setprop", "persist.sys.timezone", "Asia/Shanghai"),
+            ("shell", "settings", "put", "global", "auto_time_zone", "0"),
+            ("shell", "cmd", "location", "set-location-enabled", "false", "--user", "0"),
+        ]
+        for command in commands:
+            result = self.adb_run(*command)
+            if result.returncode:
+                raise RuntimeError("研究手机地区设置未成功：" + " ".join(command[1:]))
+        if restart_framework:
+            result = self.adb_run("shell", "su", "0", "stop")
+            if result.returncode:
+                raise RuntimeError("研究手机语言切换未能停止框架")
+            result = self.adb_run("shell", "su", "0", "start")
+            if result.returncode:
+                raise RuntimeError("研究手机语言切换后框架未启动")
+        else:
+            self.verify_research_region()
+
+    def verify_research_region(self):
+        for command, expected in [
+            (("shell", "settings", "get", "global", "auto_time_zone"), b"0"),
+            (("shell", "cmd", "location", "is-location-enabled", "--user", "0"), b"false"),
+        ]:
+            result = self.adb_run(*command)
+            if result.returncode or result.stdout.strip() != expected:
+                raise RuntimeError("研究手机地区与定位设置回读失败")
 
     def _start(self):
         protected = self.research_network()
         if protected and sys.platform != "darwin":
             raise RuntimeError("严格研究网络目前仅完成 macOS 实测，未启动设备")
         existing = self.owned_process()
+        if existing and protected and not self.isolation_active(existing):
+            raise RuntimeError("已有进程的研究隔离未通过核验，请先正常停止设备")
+        if protected:
+            self.network_preflight()
         if existing:
-            if protected and not self.isolation_active(existing):
-                raise RuntimeError("已有进程的研究隔离未通过核验，请先正常停止设备")
             subprocess.run(self.adb[:3] + ["start-server"], check=True, env=self.env, capture_output=True)
             return self.status()
+        if protected:
+            self.prepare_region()
         image_options = []
         for key, flag in (("iccProfile", "-icc-profile"), ("ramdisk", "-ramdisk")):
             value = self.device.get(key)
@@ -304,34 +467,56 @@ class Runtime:
         for port in (self.device["emulatorPort"], self.device["emulatorPort"] + 1):
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", port))
+        if protected:
+            for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+                with socket.socket(family) as sock:
+                    sock.bind((address, self.modem_port()))
         subprocess.run(self.adb[:3] + ["start-server"], check=True, env=self.env, capture_output=True)
-        with (self.root / "emulator.log").open("a") as log:
-            command = [str(self.sdk / "emulator" / ("emulator.exe" if self.windows else "emulator")), "-avd", self.device["name"],
-                       "-port", str(self.device["emulatorPort"]), "-no-snapshot", "-no-boot-anim", "-no-audio",
-                       "-change-language", "zh", "-change-country", "CN", "-timezone", "Asia/Shanghai"]
-            command.extend(image_options)
-            if not self.device.get("showWindow", False):
-                command.append("-no-window")
-            child_env = self.env.copy()
-            if protected:
-                command.extend(["-feature", "-WiFiPacketStream", "-no-metrics",
-                                "-crash-report-mode", "never", "-camera-back", "none",
-                                "-camera-front", "none", "-no-passive-gps"])
-                command = ["/usr/bin/sandbox-exec", "-p", RESEARCH_POLICY] + command
-                for key in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
-                    child_env.pop(key, None)
-            child = subprocess.Popen(command,
-                env=child_env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        child = None
         try:
+            with (self.root / "emulator.log").open("a") as log:
+                command = [str(self.sdk / "emulator" / ("emulator.exe" if self.windows else "emulator")), "-avd", self.device["name"],
+                           "-port", str(self.device["emulatorPort"]), "-no-snapshot", "-no-boot-anim", "-no-audio",
+                           "-change-language", "zh", "-change-country", "CN", "-timezone", "Asia/Shanghai"]
+                command.extend(image_options)
+                if not self.device.get("showWindow", False):
+                    command.append("-no-window")
+                child_env = self.env.copy()
+                if protected:
+                    command.extend(["-feature", "-WiFiPacketStream", "-no-metrics",
+                                    "-crash-report-mode", "never", "-camera-back", "none",
+                                    "-camera-front", "none", "-no-passive-gps",
+                                    "-wifi-user-mode-options", "ipv6=off",
+                                    "-network-user-mode-options", "ipv6=off"])
+                    command.extend(["-modem-simulator-port", str(self.modem_port())])
+                    command = ["/usr/bin/sandbox-exec", "-p", self.network_policy()] + command
+                    for key in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+                        child_env.pop(key, None)
+                child = subprocess.Popen(command,
+                    env=child_env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                self._created_child = child
             (self.root / "emulator-process.json").write_text(json.dumps({
                 "pid": child.pid, "serial": self.device["serial"], "startedAt": time.time(),
-                **({"isolationMode": "research-proxy-only", "sandboxPolicySha256": hashlib.sha256(RESEARCH_POLICY.encode()).hexdigest()} if protected else {}),
+                **({"isolationMode": "research-proxy-only", "modemPort": self.modem_port(), "sandboxPolicySha256": hashlib.sha256(self.network_policy().encode()).hexdigest()} if protected else {}),
                 "requestedRegionalDefaults": {"language": "zh", "country": "CN", "timezone": "Asia/Shanghai"}
             }, indent=2))
         except BaseException:
-            self.stop_created_process(child)
+            if child is not None:
+                self.stop_created_process(child)
+                self._created_child = None
             raise
-        return {"state": "starting", "pid": child.pid, "serial": self.device["serial"]}
+        return {"state": "starting", "pid": child.pid, "serial": self.device["serial"],
+                **({"networkIsolation": "research-proxy-only"} if protected else {})}
+
+    def prepare_network(self, apk=None):
+        from research_setup import prepare
+        with self.device_lease():
+            return prepare(self, apk)
+
+    def verify_network(self):
+        from research_network import verify_device
+        with self.device_lease():
+            return verify_device(self)
 
     def stop(self):
         with self.device_lease():
@@ -440,7 +625,7 @@ class Runtime:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["status", "start", "stop", "capture", "install-app"])
+    parser.add_argument("action", choices=["status", "start", "launch", "stop", "capture", "install-app", "prepare-network", "verify-network"])
     parser.add_argument("--runtime", default=str(Path.home() / "Library/Application Support/social-research-android"))
     parser.add_argument("--platform", choices=["xhs", "douyin"])
     parser.add_argument("--apk")
@@ -451,6 +636,10 @@ if __name__ == "__main__":
             if not args.apk or not args.platform:
                 raise ValueError("安装 App 需要选择平台及 APK")
             result = runtime.install_app(args.apk, args.platform)
+        elif args.action == "prepare-network":
+            result = runtime.prepare_network(args.apk)
+        elif args.action == "verify-network":
+            result = runtime.verify_network()
         else:
             result = getattr(runtime, args.action)()
         print(json.dumps(result, ensure_ascii=False))

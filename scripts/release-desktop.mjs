@@ -91,6 +91,8 @@ export async function restoreBase({ repository, catalogFile, target, baseApp, wo
   const direct = {
     'echo/echo-hook-runner.py': 'packages/core/src/echo-hook-runner.py',
     'social-research/android/runtime.py': 'tools/social-research-android/runtime.py',
+    'social-research/android/research_network.py': 'tools/social-research-android/research_network.py',
+    'social-research/android/research_setup.py': 'tools/social-research-android/research_setup.py',
     'social-research/android/collect_profile.py': 'tools/social-research-android/collect_profile.py',
     'social-research/android/comments.py': 'tools/social-research-android/comments.py',
     'wechat/LICENSE.txt': 'packages/core/src/vendor/wechat/LICENSE.txt',
