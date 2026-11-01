@@ -1,6 +1,6 @@
 /** Fixed public errors only: native exception messages never cross IPC or HTTP. */
 export const storageMessages = {
-  STORAGE_MIGRATION_REQUIRED: '旧登录信息需要升级为系统加密保存，请在设置中确认迁移后重试。',
+  STORAGE_MIGRATION_REQUIRED: '旧登录信息需要迁移到本机保存，请在设置中确认迁移，或重新登录、填写密钥。',
   STORAGE_UNAVAILABLE: '系统安全存储暂不可用，请解锁钥匙串后重试。',
   STORAGE_ACCESS_DENIED: '系统未允许访问钥匙串，请在系统授权窗口中允许工作台访问后重试。',
   STORAGE_DECRYPT_FAILED: '已保存的凭据无法解密。请先确认钥匙串已解锁并允许访问，再重试；仍失败时重新保存凭据。',

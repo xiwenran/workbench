@@ -27,11 +27,12 @@ export function CredentialMigrationNotice() {
     } catch { setError('登录信息保护操作未完成，请重试查询状态。'); }
     finally { setBusy(false); }
   }
-  return <SettingsCard title="登录信息保护" description="旧登录信息可升级为系统加密保存，系统可能要求一次授权。">
+  return <SettingsCard title="登录信息保存">
+    <p>旧登录信息可迁移到本机保存。读取旧加密记录可能需要钥匙串授权，迁移后不再通过钥匙串读取。同一账户下有读取权限的程序也可能取得这些信息。</p>
     {pending.length > 0 && <SettingsStatus tone="warn">待迁移：{pending.map(item => item.label).join('、')}</SettingsStatus>}
     {message && <p role="status">{message}</p>}
     {error && <p className="sc__alert" role="alert">{error}</p>}
-    <SettingsActions>{pending.length > 0 && <button className="primary-button" disabled={busy} onClick={() => void act(true)}>{busy ? '正在处理…' : '升级为系统加密保存'}</button>}
+    <SettingsActions>{pending.length > 0 && <button className="primary-button" disabled={busy} onClick={() => void act(true)}>{busy ? '正在处理…' : '迁移到本机保存'}</button>}
       <button className="ghost-button" disabled={busy} onClick={() => void act(false)}>刷新状态</button></SettingsActions>
   </SettingsCard>;
 }

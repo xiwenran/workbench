@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { LocalCredentialNotice } from './LocalCredentialNotice.js';
 import { SettingsActions, SettingsCard, SettingsRow } from "./SettingsKit.js";
 import { xiaohongshuProductApi, type ProductSettings, type ProductSecretName } from "../lib/xiaohongshu-product-api.js";
 
@@ -52,6 +53,7 @@ export function XiaohongshuProductSettings({ part }: { part?: "baidu" | "shop" }
     </SettingsRow>;
   }
   return <div className="xhs-product-settings settings-page-stack" aria-label="小红书商品设置">
+    <LocalCredentialNotice />
     {error && <p className="sc__alert" role="alert">{error}</p>}
     {message && <p className="sc__hint" role="status">{message}</p>}
     {!settings ? <p className="sc__hint">{error ? <button type="button" className="ghost-button" onClick={() => setRevision(value => value + 1)}>重新读取设置</button> : "正在读取设置…"}</p> : <>

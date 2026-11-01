@@ -19,7 +19,8 @@ test('旧凭据提示只查状态，用户点击后调用原生确认，取消�
   try {
     await act(async () => root.render(<CredentialMigrationNotice />));
     assert.equal(migrations, 0); assert.equal(queries, 1); assert.match(host.textContent ?? '', /待迁移：DeepSeek/);
-    const button = [...host.querySelectorAll('button')].find(item => item.textContent === '升级为系统加密保存')!;
+    assert.match(host.textContent ?? '', /同一账户下有读取权限的程序/);
+    const button = [...host.querySelectorAll('button')].find(item => item.textContent === '迁移到本机保存')!;
     await act(async () => button.click());
     assert.equal(migrations, 1); assert.equal(queries, 2); assert.match(host.textContent ?? '', /已取消，本次未迁移/);
     assert.match(host.textContent ?? '', /待迁移：DeepSeek/);

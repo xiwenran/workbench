@@ -101,12 +101,13 @@ export class LocalProviderSecretStore {
 
 const integrationNames = ["aiApiKey", "feishuAppSecret", "feishuAppToken", "xiaohongshuAppToken", "douyinAppToken", "aiWritingApiKey", "yixiaoerApiKey", "productMcpToken", "productBaiduAccessToken", "productFeishuAppSecret"] as const;
 type SecureRecord = { version: 2; revision: string; mode: "remember" | "session"; present: boolean; ciphertext: string | null; migrationSource: "plaintext" | "encrypted" | null; migrated: boolean };
-export type CredentialMigrationStatus = "absent" | "legacy-plaintext" | "encrypted" | "session" | "legacy-encrypted";
+type AccountRecord = { version: 3; slot: string; revision: string; mode: "remember" | "session"; key: string | null };
+export type CredentialMigrationStatus = "absent" | "legacy-plaintext" | "local" | "session" | "legacy-encrypted";
 const credentialQueues = new Map<string, Promise<unknown>>();
 
-/** All current credentials share one encrypted format; metadata inspection never decrypts. */
+/** Account-private files are authoritative. OS encryption is used only for explicit legacy migration. */
 export class UnifiedProviderSecretStore {
-  #session: { record: SecureRecord; value: string | null } | undefined;
+  #session: { record: AccountRecord; value: string | null } | undefined;
   readonly #name: string;
   constructor(readonly directory: string, readonly encryption: Encryption, private slot?: CredentialSlot) {
     if (slot !== undefined && slot !== "workbuddySession" && !integrationNames.includes(slot as typeof integrationNames[number])) throw new Error("凭据名称无效。");
@@ -115,8 +116,8 @@ export class UnifiedProviderSecretStore {
   #available() {
     if (!this.encryption.isEncryptionAvailable() || this.encryption.getSelectedStorageBackend?.() === "basic_text") throw new ProviderStorageError("STORAGE_UNAVAILABLE");
   }
-  async #root(create = false) {
-    const root = path.join(this.directory, "encrypted-credentials-v2");
+  async #root(create = false, folder = "local-credentials-v3") {
+    const root = path.join(this.directory, folder);
     try {
       if (create) {
         let existing = path.resolve(this.directory);
@@ -159,8 +160,19 @@ export class UnifiedProviderSecretStore {
       throw new ProviderStorageError("STORAGE_READ_FAILED");
     } finally { await handle?.close(); }
   }
-  async #disk(): Promise<SecureRecord | null> {
+  async #disk(): Promise<AccountRecord | null> {
     const root = await this.#root();
+    if (!root) return null;
+    const bytes = await this.#bytes(path.join(root, `${this.#name}.json`));
+    if (!bytes) return null;
+    try {
+      const data = JSON.parse(bytes.toString()) as AccountRecord;
+      if (data?.version !== 3 || data.slot !== this.#name || typeof data.revision !== 'string' || !data.revision || !['remember', 'session'].includes(data.mode) || data.key !== null && (typeof data.key !== 'string' || !data.key.trim() || data.key.length > 8192) || data.mode === 'session' && data.key !== null) throw new Error('invalid');
+      return data;
+    } catch { throw new ProviderStorageError('STORAGE_INVALID_DATA'); }
+  }
+  async #encryptedDisk(): Promise<SecureRecord | null> {
+    const root = await this.#root(false, "encrypted-credentials-v2");
     if (!root) return null;
     const bytes = await this.#bytes(path.join(root, `${this.#name}.json`));
     if (!bytes) return null;
@@ -185,15 +197,9 @@ export class UnifiedProviderSecretStore {
       return data.key as string;
     } catch { throw new ProviderStorageError("STORAGE_INVALID_DATA"); }
   }
-  #record(key: string | null, remember: boolean): SecureRecord {
+  #record(key: string | null, remember: boolean): AccountRecord {
     if (key !== null && (typeof key !== "string" || !key.trim() || key.length > 8192)) throw new ProviderStorageError("STORAGE_INVALID_DATA");
-    let ciphertext = null;
-    if (remember && key !== null) {
-      this.#available();
-      try { ciphertext = this.encryption.encryptString(JSON.stringify({ slot: this.#name, key })).toString("base64"); }
-      catch { throw new ProviderStorageError("STORAGE_WRITE_FAILED"); }
-    }
-    return { version: 2, revision: randomUUID(), mode: remember ? "remember" : "session", present: ciphertext !== null, ciphertext, migrated: false, migrationSource: null };
+    return { version: 3, slot: this.#name, revision: randomUUID(), mode: remember ? "remember" : "session", key: remember ? key : null };
   }
   #serialized<T>(action: () => Promise<T>): Promise<T> {
     const name = path.resolve(this.directory, this.#name), prior = credentialQueues.get(name) ?? Promise.resolve();
@@ -223,7 +229,7 @@ export class UnifiedProviderSecretStore {
     void settled.then(() => { if (credentialQueues.get(name) === settled) credentialQueues.delete(name); });
     return result;
   }
-  async #write(record: SecureRecord, exclusive = false) {
+  async #write(record: AccountRecord, exclusive = false) {
     const root = await this.#root(true), file = path.join(root!, `${this.#name}.json`);
     await this.#exists(file); // Validate ownership and links; an explicit save can repair damaged JSON.
     const temp = `${file}.${randomUUID()}.tmp`;
@@ -260,23 +266,25 @@ export class UnifiedProviderSecretStore {
     const record = await this.#disk();
     if (record) {
       if (record.mode === "session") return this.#session && JSON.stringify(record) === JSON.stringify(this.#session.record) ? this.#session.value : null;
-      return this.#decrypt(record);
+      return record.key;
     }
+    if (await this.#encryptedDisk()) throw new ProviderStorageError("STORAGE_MIGRATION_REQUIRED");
     const files = await this.#legacyFiles();
-    if (await this.#exists(files.plain)) throw new ProviderStorageError("STORAGE_MIGRATION_REQUIRED");
-    if (await this.#exists(files.encrypted)) return new ProviderSecretStore(this.directory, this.encryption, this.slot).read();
+    if (await this.#exists(files.plain) || await this.#exists(files.encrypted)) throw new ProviderStorageError("STORAGE_MIGRATION_REQUIRED");
     return null;
   }
   async has() {
     const record = await this.#disk();
-    if (record) return record.mode === "session" ? Boolean(this.#session && JSON.stringify(record) === JSON.stringify(this.#session.record) && this.#session.value) : record.present;
+    if (record) return record.mode === "session" ? Boolean(this.#session && JSON.stringify(record) === JSON.stringify(this.#session.record) && this.#session.value) : record.key !== null;
+    const encrypted = await this.#encryptedDisk();
+    if (encrypted) return encrypted.present;
     const files = await this.#legacyFiles();
     return await this.#exists(files.plain) || await this.#exists(files.encrypted);
   }
-  async remembered() { return (await this.#disk())?.mode !== "session"; }
+  async remembered() { return (await this.#disk() ?? await this.#encryptedDisk())?.mode !== "session"; }
   write(key: string | null, remember?: boolean) {
     return this.#serialized(async () => {
-      const previous = remember === undefined ? await this.#disk() : null;
+      const previous = remember === undefined ? await this.#disk() ?? await this.#encryptedDisk() : null;
       const record = this.#record(key, remember ?? previous?.mode !== "session");
       await this.#write(record);
       this.#session = record.mode === "session" ? { record, value: key } : undefined;
@@ -284,10 +292,8 @@ export class UnifiedProviderSecretStore {
   }
   async migrationStatus(): Promise<CredentialMigrationStatus> {
     const record = await this.#disk();
-    if (record) {
-      if (record.migrationSource && !record.migrated) return record.migrationSource === "plaintext" ? "legacy-plaintext" : "legacy-encrypted";
-      return record.mode === "session" ? "session" : "encrypted";
-    }
+    if (record) return record.mode === "session" ? "session" : "local";
+    if (await this.#encryptedDisk()) return "legacy-encrypted";
     const files = await this.#legacyFiles();
     if (await this.#exists(files.plain)) return "legacy-plaintext";
     return await this.#exists(files.encrypted) ? "legacy-encrypted" : "absent";
@@ -296,39 +302,35 @@ export class UnifiedProviderSecretStore {
     return this.#serialized(async () => {
       const status = await this.migrationStatus();
       if (status !== "legacy-plaintext" && status !== "legacy-encrypted") return status;
-      const pending = await this.#disk();
-      if (pending) {
-        this.#decrypt(pending);
-        await this.#write({ ...pending, migrated: true });
-        return pending.mode === "session" ? "session" : "encrypted";
-      }
-      const files = await this.#legacyFiles();
       let key: string | null, remember = true;
-      const bytes = await this.#bytes(files.plain);
-      if (bytes) {
-        try {
-          const data = JSON.parse(bytes.toString()) as LocalRecord;
-          if (data?.version !== 1 || !["remember", "session"].includes(data.mode) || data.mode === "session" && data.key !== null || data.key !== null && (typeof data.key !== "string" || !data.key.trim() || data.key.length > 8192)) throw new Error("invalid");
-          key = data.key; remember = data.mode === "remember";
-        } catch { throw new ProviderStorageError("STORAGE_INVALID_DATA"); }
-      } else key = await new ProviderSecretStore(this.directory, this.encryption, this.slot).read();
+      const encrypted = await this.#encryptedDisk();
+      if (encrypted) {
+        key = this.#decrypt(encrypted);
+        remember = encrypted.mode === 'remember';
+      } else {
+        const files = await this.#legacyFiles();
+        const bytes = await this.#bytes(files.plain);
+        if (bytes) {
+          try {
+            const data = JSON.parse(bytes.toString()) as LocalRecord;
+            if (data?.version !== 1 || !["remember", "session"].includes(data.mode) || data.mode === "session" && data.key !== null || data.key !== null && (typeof data.key !== "string" || !data.key.trim() || data.key.length > 8192)) throw new Error("invalid");
+            key = data.key; remember = data.mode === "remember";
+          } catch { throw new ProviderStorageError("STORAGE_INVALID_DATA"); }
+        } else key = await new ProviderSecretStore(this.directory, this.encryption, this.slot).read();
+      }
       const record = this.#record(key, remember);
-      record.migrationSource = bytes ? "plaintext" : "encrypted";
-      if (this.#decrypt(record) !== key) throw new ProviderStorageError("STORAGE_DECRYPT_FAILED");
       if (!await this.#write(record, true)) return this.migrationStatus();
       const saved = await this.#disk();
-      if (!saved || this.#decrypt(saved) !== key) throw new ProviderStorageError("STORAGE_DECRYPT_FAILED");
-      if (saved.revision !== record.revision) return this.migrationStatus();
-      await this.#write({ ...saved, migrated: true });
-      return saved.mode === "session" ? "session" : "encrypted";
+      if (!saved || saved.revision !== record.revision || saved.key !== record.key) throw new ProviderStorageError("STORAGE_WRITE_FAILED");
+      return saved.mode === "session" ? "session" : "local";
     });
   }
 }
-/** Fixed app-owned slots, encrypted with the same OS primitive as provider credentials. */
+/** Fixed app-owned slots with the same account-local storage and migration rules. */
 export class IntegrationSecretStore {
   #stores = new Map<string, UnifiedProviderSecretStore>();
   constructor(private directory: string, private encryption: Encryption, _local = false) {}
-  available(_purpose?: IntegrationRuntimePurpose) { return this.encryption.isEncryptionAvailable() && this.encryption.getSelectedStorageBackend?.() !== "basic_text"; }
+  available(_purpose?: IntegrationRuntimePurpose) { return true; }
   #slot(name: unknown) {
     if (typeof name !== "string" || !integrationNames.some(value => value === name)) throw new Error("凭据名称无效。");
     let store = this.#stores.get(name);

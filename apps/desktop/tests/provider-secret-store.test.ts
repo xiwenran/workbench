@@ -11,7 +11,7 @@ test('凭据仅加密持久化，失败不回显；明文后端拒绝',async()=>
  const unsafe=new ProviderSecretStore(dir,{...encryption,getSelectedStorageBackend:()=> 'basic_text'});await assert.rejects(unsafe.write('sample'),/安全存储/);
  await fs.writeFile(path.join(dir,'ai-provider-vault.bin'),'broken');await assert.rejects(store.read(),/无法解密/);
 });
-test('融景知发凭据固定槽位加密且彼此隔离，不接受任意名称或明文后端', async () => {
+test('融景知发本机凭据固定槽位且彼此隔离，不接受任意名称', async () => {
  const dir = await fs.mkdtemp(path.resolve('.tmp/daily-isolation-20261025/secure-store/integration-vault-test-'));
  const key = randomBytes(32);
  const encryption = { isEncryptionAvailable: () => true, encryptString: (s: string) => { const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', key, iv); return Buffer.concat([iv, c.update(s), c.final(), c.getAuthTag()]); }, decryptString: (b: Buffer) => { const d = createDecipheriv('aes-256-gcm', key, b.subarray(0,12)); d.setAuthTag(b.subarray(-16)); return Buffer.concat([d.update(b.subarray(12,-16)), d.final()]).toString(); } };
@@ -23,11 +23,11 @@ test('融景知发凭据固定槽位加密且彼此隔离，不接受任意名�
  assert.equal(await vault.has('feishuAppSecret'), false);
  const reopened = new IntegrationSecretStore(dir, encryption);
  assert.equal(await reopened.has('feishuAppToken'), true);
- for (const name of await fs.readdir(path.join(dir, 'encrypted-credentials-v2'))) { const bytes = await fs.readFile(path.join(dir, 'encrypted-credentials-v2', name)); assert.equal(bytes.includes('synthetic-'), false); }
+ for (const name of await fs.readdir(path.join(dir, 'local-credentials-v3'))) { const bytes = await fs.readFile(path.join(dir, 'local-credentials-v3', name)); assert.equal(bytes.includes('synthetic-'), true); }
  assert.throws(() => vault.has('../outside'), /凭据名称/);
  assert.throws(() => new ProviderSecretStore(dir, encryption, '../outside' as never), /凭据名称/);
- assert.equal(new IntegrationSecretStore(dir, { ...encryption, getSelectedStorageBackend: () => 'basic_text' }).available(), false);
- await assert.rejects(new IntegrationSecretStore(dir, { ...encryption, isEncryptionAvailable: () => false }).write('aiApiKey', 'synthetic'), /安全存储/);
+ assert.equal(new IntegrationSecretStore(dir, { ...encryption, getSelectedStorageBackend: () => 'basic_text' }).available(), true);
+ await new IntegrationSecretStore(dir, { ...encryption, isEncryptionAvailable: () => false }).write('aiApiKey', 'synthetic');
  await vault.write('aiApiKey', null); assert.equal(await vault.has('aiApiKey'), false); assert.equal(await vault.has('feishuAppToken'), true);
 });
 
@@ -43,7 +43,7 @@ test('固定业务用途读取只返回对应凭据，新蚁小二槽不混用�
  assert.deepEqual(await vault.readRuntime('zhifaFeishu'), { appSecret: null, appToken: null, xiaohongshuAppToken: null, douyinAppToken: null });
  await assert.rejects(vault.readRuntime('aiApiKey' as never), /凭据用途无效/);
  await assert.rejects(vault.readRuntime('../outside' as never), /凭据用途无效/);
- assert.equal((await fs.readFile(path.join(dir, 'encrypted-credentials-v2', 'yixiaoerApiKey.json'))).includes('synthetic-publisher-secret'), false);
+ assert.equal((await fs.readFile(path.join(dir, 'local-credentials-v3', 'yixiaoerApiKey.json'))).includes('synthetic-publisher-secret'), true);
 });
 
 test('存储错误按系统可用性、明确拒绝、解密、格式和文件访问分类，异常原文不外传',async()=>{
@@ -67,15 +67,15 @@ test('存储错误按系统可用性、明确拒绝、解密、格式和文件�
  await assert.rejects(new ProviderSecretStore(linkedDir,encryption).read(),verify('STORAGE_READ_FAILED'));
 });
 
-test('商品凭据使用三个独立加密槽，运行时只返回商品用途且不读取知发凭据', async () => {
+test('商品凭据使用三个独立本机槽，运行时只返回商品用途且不读取知发凭据', async () => {
  const dir = await fs.mkdtemp(path.resolve('.tmp/daily-isolation-20261025/secure-store/product-vault-test-')), key = randomBytes(32);
  const encryption = { isEncryptionAvailable: () => true, encryptString: (s: string) => { const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', key, iv); return Buffer.concat([iv, c.update(s), c.final(), c.getAuthTag()]); }, decryptString: (b: Buffer) => { const d = createDecipheriv('aes-256-gcm', key, b.subarray(0,12)); d.setAuthTag(b.subarray(-16)); return Buffer.concat([d.update(b.subarray(12,-16)), d.final()]).toString(); } };
  const vault = new IntegrationSecretStore(dir, encryption);
  await vault.write('productMcpToken', 'private-product-mcp'); await vault.write('productBaiduAccessToken', 'private-product-upload'); await vault.write('productFeishuAppSecret', 'private-product-feishu'); await vault.write('feishuAppSecret', 'private-zhifa-feishu');
  assert.deepEqual(await vault.readRuntime('product'), { mcpToken: 'private-product-mcp', baiduAccessToken: 'private-product-upload', feishuAppSecret: 'private-product-feishu' });
  assert.equal((await vault.readRuntime('zhifaFeishu')).appSecret, 'private-zhifa-feishu');
- for (const name of await fs.readdir(path.join(dir, 'encrypted-credentials-v2'))) assert.equal((await fs.readFile(path.join(dir, 'encrypted-credentials-v2', name))).includes('private-'), false);
+ for (const name of await fs.readdir(path.join(dir, 'local-credentials-v3'))) assert.equal((await fs.readFile(path.join(dir, 'local-credentials-v3', name))).includes('private-'), true);
  await vault.write('productFeishuAppSecret', null); assert.equal((await vault.readRuntime('product')).feishuAppSecret, null); assert.equal((await vault.readRuntime('zhifaFeishu')).appSecret, 'private-zhifa-feishu');
  const local = new IntegrationSecretStore(dir, encryption, true); await local.write('productMcpToken', 'private-product-replacement'); assert.equal((await fs.readdir(path.join(dir))).some(name => name === 'private-credentials'), false);
- const unavailable = new IntegrationSecretStore(dir, { ...encryption, isEncryptionAvailable: () => false }, true); assert.equal(unavailable.available(), false); assert.equal(unavailable.available('product'), false); await assert.rejects(unavailable.write('productMcpToken', 'private-no-plaintext'));
+ const unavailable = new IntegrationSecretStore(dir, { ...encryption, isEncryptionAvailable: () => false }, true); assert.equal(unavailable.available(), true); assert.equal(unavailable.available('product'), true); await unavailable.write('productMcpToken', 'private-local');
 });

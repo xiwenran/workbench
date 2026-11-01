@@ -1,4 +1,5 @@
 import { WorkBuddyPanel } from "./WorkBuddyPanel.js";
+import { LocalCredentialNotice } from './LocalCredentialNotice.js';
 import { readDefaultApproval, readUiPreference, writeDefaultApproval, writeUiPreference, type DefaultApproval } from "../lib/ui-preferences.js";
 import { useEffect, useRef, useState } from "react";
 import type { CodexAccountStatus } from "@core/codex-account-types.js";
@@ -129,7 +130,8 @@ function AiProviderPanel({ section }: { section: "default" | "deepseek" }) {
       <SettingsStatus tone={tone}>{providerStateLabel(status)}</SettingsStatus>
       <SettingsFold summary="如何获取密钥"><ol className="deepseek-setup-steps"><li>前往 <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">DeepSeek 官方平台</a> 创建 API 密钥。</li><li>在下方保存密钥，再测试连接。</li><li>选择模型与思考强度，保存后新建聊天。</li></ol></SettingsFold>
       <SettingsRow label="DeepSeek API 密钥"><input type="password" autoComplete="off" spellCheck={false} aria-label="DeepSeek API 密钥" placeholder={status?.configured ? "已保存，输入新密钥可替换" : "粘贴 API 密钥"} value={key} onChange={event => setKey(event.target.value)} /></SettingsRow>
-      <SettingsSwitch label="在这台电脑记住密钥" hint="勾选后由系统加密保存，首次使用可能需要系统授权。不勾选则只在本次运行中使用。" checked={remember} onChange={setRemember} />
+      <SettingsSwitch label="在这台电脑记住密钥" checked={remember} onChange={setRemember} />
+      <LocalCredentialNotice />
       <SettingsActions>
         <button className="primary-button" disabled={pending || !key.trim()} onClick={() => { const submitted = key.trim(); setKey(""); void act(() => aiProviderApi.saveKey(submitted, remember)); }}>保存密钥</button>
         <button className="ghost-button" disabled={pending || !status?.configured && !status?.errorCode} onClick={() => void act(aiProviderApi.test)}>{status?.errorCode ? '重试验证连接' : '测试连接'}</button>

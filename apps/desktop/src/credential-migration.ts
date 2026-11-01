@@ -15,7 +15,7 @@ export class CredentialMigration {
   constructor(private targets: MigrationTarget[]) {}
   async status(): Promise<MigrationSummary> {
     const pending: MigrationSummary['pending'] = [];
-    for (const target of this.targets) if (await target.status() === 'legacy-plaintext') pending.push({ id: target.id, label: target.label });
+    for (const target of this.targets) if (['legacy-plaintext', 'legacy-encrypted'].includes(await target.status())) pending.push({ id: target.id, label: target.label });
     return { pending };
   }
   async confirm(ask: (summary: MigrationSummary) => Promise<boolean>): Promise<MigrationResult> {
@@ -30,9 +30,9 @@ export class CredentialMigration {
         const target = this.targets.find(target => target.id === item.id)!;
         try {
           // A new login while the dialog was open supersedes the old migration.
-          if (await target.status() !== 'legacy-plaintext') { result.skipped.push(item.label); continue; }
+          if (!['legacy-plaintext', 'legacy-encrypted'].includes(await target.status())) { result.skipped.push(item.label); continue; }
           const state = await target.migrate();
-          if (!['encrypted', 'session'].includes(state)) throw new Error('未完成迁移');
+          if (!['local', 'session'].includes(state)) throw new Error('未完成迁移');
           result.migrated.push(item.label);
         } catch (error) { result.failed.push({ label: item.label, error: storageError(error).message }); }
       }

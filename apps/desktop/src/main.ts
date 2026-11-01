@@ -1,4 +1,4 @@
-import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, safeStorage, clipboard, nativeImage, systemPreferences, net } from "electron";
+import electron from "electron";
 import { DesktopComputerUse } from './computer-use.js';
 import type { ComputerUseMcpConnection } from '../../../packages/core/src/computer-use-types.js';
 import { storageError } from '../../../packages/core/src/provider-storage-error.js';
@@ -22,12 +22,20 @@ import { loadDesktopComponents, dispatchRuntimeComponentRequest, prepareOptional
 import type { RuntimeComponentManager } from '../../../packages/core/src/runtime-component-manager.js';
 import { createComponentFetch } from './component-fetch.js';
 
+const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, clipboard, nativeImage, systemPreferences, net } = electron;
+// Resolve the OS vault only when explicitly migrating old encrypted records.
+const legacyEncryption = {
+  isEncryptionAvailable: () => electron.safeStorage.isEncryptionAvailable(),
+  getSelectedStorageBackend: () => electron.safeStorage.getSelectedStorageBackend?.() ?? 'unknown',
+  encryptString: (value: string) => electron.safeStorage.encryptString(value),
+  decryptString: (value: Buffer) => electron.safeStorage.decryptString(value),
+};
 const dist = path.dirname(fileURLToPath(import.meta.url));
 // 仅本工作台进程及其驱动关闭上游匿名统计，不改用户机器上的全局偏好。
 process.env.CUA_DRIVER_RS_TELEMETRY_ENABLED = "false";
 process.env.CUA_TELEMETRY_ENABLED = "false";
 process.env.CUA_DRIVER_RS_UPDATE_CHECK = "false";
-let window: BrowserWindow | undefined;
+let window: Electron.BrowserWindow | undefined;
 let service: Electron.UtilityProcess | undefined;
 let serviceExited = false;
 let origin: string | undefined;
@@ -247,9 +255,9 @@ async function start(): Promise<void> {
     if (process.platform !== "darwin" || extra.length || kind !== "accessibility" && kind !== "screen") throw new Error("系统权限入口无效");
     await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${kind === "accessibility" ? "Privacy_Accessibility" : "Privacy_ScreenCapture"}`);
   });
-  const providerVault = new UnifiedProviderSecretStore(appData, safeStorage);
-  const workbuddyVault = new UnifiedProviderSecretStore(appData, safeStorage, 'workbuddySession');
-  const integrationVault = new IntegrationSecretStore(appData, safeStorage);
+  const providerVault = new UnifiedProviderSecretStore(appData, legacyEncryption);
+  const workbuddyVault = new UnifiedProviderSecretStore(appData, legacyEncryption, 'workbuddySession');
+  const integrationVault = new IntegrationSecretStore(appData, legacyEncryption);
   const migration = new CredentialMigration([
     { id: 'deepseek', label: 'DeepSeek', status: () => providerVault.migrationStatus(), migrate: () => providerVault.migrateLegacy() },
     { id: 'workbuddySession', label: 'WorkBuddy', status: () => workbuddyVault.migrationStatus(), migrate: () => workbuddyVault.migrateLegacy() },
@@ -266,9 +274,9 @@ async function start(): Promise<void> {
     if (args.length) throw new Error('凭据迁移不接收外部目标。');
     try { return await migration.confirm(async summary => {
       assertSender(event);
-      const result = await dialog.showMessageBox(window!, { type: 'question', title: '升级登录信息保护',
-        message: '将以下旧登录信息改为系统加密保存？',
-        detail: `${summary.pending.map(item => item.label).join('、')}\n\n系统可能要求一次授权。成功后核对新记录，旧文件保留，不自动删除。迁移不访问云端，也不上传凭据。`,
+      const result = await dialog.showMessageBox(window!, { type: 'question', title: '迁移登录信息',
+        message: '将以下登录信息改为本机保存？',
+        detail: `${summary.pending.map(item => item.label).join('、')}\n\n读取旧加密记录时，系统可能要求钥匙串授权；选择「始终允许」可完成本次迁移。迁移后读取这些信息不再访问钥匙串。信息将以未加密文件保存在当前账户的专用目录，同一账户下有读取权限的程序也可能取得。旧文件保留，迁移不访问云端，也不上传凭据。`,
         buttons: ['确认迁移', '取消'], defaultId: 1, cancelId: 1 });
       assertSender(event); return result.response === 0;
     }); } catch (error) { throw new Error(storageError(error).message); }
