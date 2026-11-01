@@ -87,3 +87,27 @@ node --test tools/material-video/manifest.test.mjs tools/material-video/render-w
 ```
 
 同一套工具应至少用不同文案、分镜与实际时长各生成一次，检查实际编码视频与镜头重点；再从干净工作目录、仅凭工具与输入重新运行。该验证证明技术入口不依赖旧聊天，不能冒充新的 AI 会话已理解任务或每个主题都已获用户认可。
+
+## MiniMax 本人音色试听
+
+`minimax_preview.py` 使用 macOS 系统钥匙串，固定记录为 `service=com.xili.minimax.voice`、`account=default`。首次由本人在交互终端运行：
+
+```bash
+python3 tools/material-video/minimax_preview.py --store-key
+python3 tools/material-video/minimax_preview.py --status
+```
+
+第一条命令通过系统工具无回显输入密钥，并在进程内回读验证；已有记录保留原值。密钥不写入项目文件、命令参数、环境变量或回执。第二条命令只检查记录是否存在，不读取密钥或调用云端。当前默认钥匙串已核对为登录钥匙串；系统可能要求解锁或授权。后续新会话可直接使用此入口，无需在聊天中提供密钥。
+
+先核对计划，取得录音上传与费用授权后再执行：
+
+```bash
+python3 tools/material-video/minimax_preview.py --sample /本人授权录音.wav
+python3 tools/material-video/minimax_preview.py --run --sample /本人授权录音.wav --out /本轮新试听目录 --approve-upload
+```
+
+参考录音为 10 秒至 5 分钟、最多 20 MB 的 WAV。执行时向 MiniMax 国内官方接口上传一次录音，分别生成 HD、Turbo 两条克隆接口内试听，保留平台水印。只调用 `/files/upload` 和 `/voice_clone`，当前入口没有正式配音调用，也不自动重试。中断、超时或返回不完整时，先核对输出目录的 `receipt.json`；结果未知不代表没有产生费用。
+
+按 2026-11-01 核对的[官方价格](https://platform.minimax.cn/docs/pricing/overview)，默认文案两条试听合计预计 0.10285 元。脚本拒绝预计超过 0.20 元的文案，此为本地估算，实际计费以平台为准；价格变化后须重新核对。首次正式使用克隆音色配音可能触发 9.9 元音色费，当前试听授权不包含该步骤。
+
+当前已验证入口及本地安全检查；实际密钥保存、云端试听和本人听感须以本机与平台结果分别确认。
