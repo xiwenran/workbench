@@ -3,6 +3,8 @@ import type { VideoDocument, VideoShot, VideoStatus } from '@core/video-types.js
 import { videoApi, type VideoWorkspace,type VideoUsage,type VideoTopics } from '../../lib/video-api.js';
 import { knowledgeApi, type KnowledgeSearch } from '../../lib/knowledge-api.js';
 import { WorkbenchSelect } from '../WorkbenchSelect.js';
+import { WorkbenchModal } from '../WorkbenchModal.js';
+import type { VideoVoiceEmotion, VideoVoiceQuote } from '@core/video-types.js';
 import {ConversationModule} from './ConversationModule.js';
 import type {BootstrapState,WorkspaceDirectory} from '../../shared/contracts.js';
 import {videoConversationEntries} from '../../lib/video-conversation-display.js';
@@ -43,12 +45,17 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
   const [usage,setUsage]=useState<VideoUsage|null>(null),[usageError,setUsageError]=useState('');
   const [topics,setTopics]=useState<VideoTopics|null>(null),[topicsLoading,setTopicsLoading]=useState(false);
   const [searching, setSearching] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [voiceEmotion,setVoiceEmotion]=useState<VideoVoiceEmotion>('auto');
+  const [voiceQuote,setVoiceQuote]=useState<{videoId:string;revision:number;quote:VideoVoiceQuote}|null>(null);
   const lock = useRef(false), mutationEpoch = useRef(0), alive = useRef(true), loadSequence = useRef(0), searchSequence = useRef(0);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const video = selected ? drafts[selected] ?? workspace?.videos.find(item => item.id === selected) : undefined;
   const templates = workspace?.templates.filter(template => template.id === 'handdraw') ?? [];
   const unsaved = !!dirty[selected], working = running(video), disabled = busy || working || !!video?.jobs.some(job=>job.state==='unknown');
+  const currentVoiceContext=useRef({id:selected,revision:video?.revision,active});
+  currentVoiceContext.current={id:selected,revision:video?.revision,active};
+  useEffect(()=>{setVoiceQuote(null);},[selected,video?.revision,active,voiceEmotion]);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
   function accept(document: VideoDocument) {
@@ -113,7 +120,24 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
     void mutate(() => videoApi.update(projectId, id, { revision, title, brief, audience, template, ratio, targetSeconds, shots,drawingTool,drawingOverlays,drawingActions }));
   }
   function action(kind: 'plan' | 'images' | 'preview' | 'approve' | 'render' | 'cancel' | 'recover' | 'voice', shotId?: string) {
+    if(kind==='voice'){void requestVoice();return;}
     if (video) void mutate(() => videoApi.action(projectId, video.id, video.revision, kind, shotId));
+  }
+  async function requestVoice(){
+    if(!video||disabled||unsaved||lock.current)return;
+    const id=video.id,revision=video.revision;
+    lock.current=true;setBusy(true);setError('');
+    try{
+      const quote=await videoApi.voiceQuote(projectId,id,revision,voiceEmotion);
+      const current=currentVoiceContext.current;
+      if(alive.current&&current.active&&current.id===id&&current.revision===revision&&!dirtyRef.current[id])setVoiceQuote({videoId:id,revision,quote});
+    }catch(failure){if(alive.current)setError(message(failure));}
+    finally{lock.current=false;if(alive.current)setBusy(false);}
+  }
+  function confirmVoice(){
+    const selectedQuote=voiceQuote;if(!selectedQuote||!video||video.id!==selectedQuote.videoId||video.revision!==selectedQuote.revision||unsaved)return;
+    setVoiceQuote(null);
+    void mutate(()=>videoApi.voice(projectId,selectedQuote.videoId,selectedQuote.revision,{quoteId:selectedQuote.quote.id,approvedMaxRmb:selectedQuote.quote.maxRmb,emotion:selectedQuote.quote.emotion}));
   }
   function startFromChat() {
     const text = initialMessage.trim();
@@ -166,6 +190,15 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
   const outputs = video?.outputs.map((output, index) => <article className="video-output" key={`${output.createdAt}-${index}`}><div className="video-section-heading"><h3>{output.kind === 'preview' ? '短样' : '整片'}{output.revision !== video.revision ? '（修改前版本）' : ''}</h3><time>{new Date(output.createdAt).toLocaleString('zh-CN')}</time></div><video controls preload="metadata" src={videoApi.outputUrl(projectId, video.id, index, 'video')} poster={videoApi.outputUrl(projectId, video.id, index, 'cover')} /><div className="video-actions"><a download href={videoApi.outputUrl(projectId, video.id, index, 'video')}>下载视频</a><a download href={videoApi.outputUrl(projectId, video.id, index, 'cover')}>下载封面</a><a download href={videoApi.outputUrl(projectId, video.id, index, 'subtitles')}>下载字幕</a></div></article>);
 
   return <section className="video-workspace" aria-label="视频工作区">
+    {active&&voiceQuote&&<WorkbenchModal label="确认本次配音" compact onClose={()=>setVoiceQuote(null)}>
+      <div className="video-notebook-form">
+      <p>本人音色 · Turbo · {voiceQuote.quote.emotion==='calm'?'中性语气（待试听）':'自然语气'}</p>
+      <p>{voiceQuote.quote.uncachedPhrases?`本次需生成 ${voiceQuote.quote.uncachedPhrases} 条语句，文字费用预计 ${voiceQuote.quote.textFeeRmb.toFixed(4)} 元。`:'本次全部复用已校验的音频，不调用云端。'}</p>
+      {voiceQuote.quote.firstUseFeeRmb>0&&<p>首次正式使用此音色可能产生 9.90 元音色费。已在其他入口启用的音色，以平台实际计费为准。</p>}
+      <p>本次预计最高 {voiceQuote.quote.maxRmb.toFixed(2)} 元。确认后才开始生成；超时或结果未知时不会自动重发。</p>
+      <footer><span/><button onClick={()=>setVoiceQuote(null)}>暂不生成</button><button className="video-primary" disabled={disabled||unsaved} onClick={confirmVoice}>{voiceQuote.quote.maxRmb?'确认费用并生成':'复用已有配音'}</button></footer>
+      </div>
+    </WorkbenchModal>}
     <aside className="video-sidebar">
       <header><strong>视频制作</strong><button type="button" disabled={busy} onClick={() => void load()}>刷新</button></header>
       {conversationContext ? <>
@@ -240,7 +273,9 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
           {video.template==='handdraw'&&<VideoNotebookEditor key={video.id} video={video} disabled={disabled} unsaved={unsaved} onChange={edit} onSave={save}/>}
           <section className="video-card"><h2>参考图、配音与字幕</h2><fieldset disabled={disabled || unsaved}>
             {video.template==='handdraw'&&<div className="video-row"><label className="video-upload">导入笔记截图<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{upload(e.target.files?.[0],'image');e.target.value='';}}/></label><label className="video-upload">导入波形音频<input type="file" accept="audio/*" onChange={e=>{upload(e.target.files?.[0],'audio',true);e.target.value='';}}/></label></div>}
-            <button disabled={!video.shots.length||video.shots.some(s=>!s.narration.trim())} onClick={()=>action('voice')}>{video.audioAssetId?'重新生成系统中文配音与字幕':'生成系统中文配音与字幕'}</button><p className="video-muted">使用本机中文声音逐句配音，按实际音频长度安排字幕和镜头；也可导入自己的旁白。</p>
+            <p>本人音色 · Turbo</p>
+            <label>配音语气<WorkbenchSelect label="配音语气" value={voiceEmotion} options={[{value:'auto',label:'自然（当前试听）'},{value:'calm',label:'中性（待试听）'}]} onChange={value=>setVoiceEmotion(value as VideoVoiceEmotion)}/></label>
+            <button disabled={!video.shots.length||video.shots.some(s=>!s.narration.trim())} onClick={()=>action('voice')}>{video.audioAssetId?'重新生成本人配音与字幕':'生成本人配音与字幕'}</button><p className="video-muted">生成前确认本次费用，字幕与镜头按实际音频安排。也可直接导入已有旁白。</p>
             <div className="video-row"><label className="video-upload">添加参考图<input aria-label="添加参考图" type="file" accept="image/png,image/jpeg,image/webp" onChange={event => { upload(event.target.files?.[0], 'image', true); event.target.value = ''; }} /></label><label className="video-upload">导入配音<input aria-label="导入配音" type="file" accept="audio/*" onChange={event => { upload(event.target.files?.[0], 'audio'); event.target.value = ''; }} /></label><label className="video-upload">导入 SRT 字幕<input aria-label="导入 SRT 字幕" type="file" accept=".srt" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void mutate(async () => videoApi.captions(projectId, video.id, video.revision, await file.text())); }} /></label></div>
             {video.referenceAssetIds.length > 0 && <div className="video-references">{video.referenceAssetIds.map(id => <img key={id} src={videoApi.mediaUrl(projectId, video.id, id)} alt="视频参考图" />)}</div>}
             {video.template==='characters'&&!video.referenceAssetIds.length&&<p className="video-muted">开始生图时自动读取已核对的公开角色参考；也可先导入自己的参考图。</p>}
@@ -255,7 +290,7 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
           <details className="video-card"><summary>本视频的模型与用量</summary>{usageError&&<p role="alert">{usageError}</p>}{usage?.reason&&<p>{usage.reason}</p>}{usage?.threads.map(thread=><p key={thread.threadId}>{thread.purpose==='creation'?'主创':'生图'} · {thread.model} · {thread.requests} 次请求<br/>{thread.usage?`累计输入 ${thread.usage.total.inputTokens.toLocaleString()}，缓存输入 ${thread.usage.total.cachedInputTokens.toLocaleString()}，输出 ${thread.usage.total.outputTokens.toLocaleString()}`:thread.reason||'暂未取得真实用量'}</p>)}</details>
         </>}
       </div>
-      {conversationContext && sidePanel === 'preview' && <aside className="video-preview-panel" aria-label="视频预览"><header className="video-panel-heading"><strong>画面与视频</strong><button aria-label="关闭视频预览" onClick={() => setSidePanel(null)}>×</button></header><div className="video-preview-scroll">{selectedShot?.imageAssetId && video ? <><img className="video-preview-image" src={videoApi.mediaUrl(projectId, video.id, selectedShot.imageAssetId)} alt={selectedShot.title || '当前分镜画面'} /><p className="video-preview-narration">{selectedShot.narration}</p></> : <div className="video-empty"><h2>画面将在这里呈现</h2></div>}{outputs}{video && <div className="video-preview-actions"><button disabled={disabled || unsaved || !video.shots.length || !workspace?.modelAvailable} onClick={() => action('voice')}>生成配音与字幕</button><button disabled={disabled || unsaved || !video.shots.length || video.shots.some(shot => !shot.imageAssetId && !(video.template === 'characters' && shot.characterLayers?.length)) || !video.audioAssetId} onClick={() => action('preview')}>制作短样</button><button disabled={disabled || unsaved || previewIndex < 0 || approved} onClick={() => action('approve')}>{approved ? '已确认当前短样' : '确认短样'}</button><button disabled={disabled || unsaved || !approved} onClick={() => action('render')}>制作整片</button></div>}</div></aside>}
+      {conversationContext && sidePanel === 'preview' && <aside className="video-preview-panel" aria-label="视频预览"><header className="video-panel-heading"><strong>画面与视频</strong><button aria-label="关闭视频预览" onClick={() => setSidePanel(null)}>×</button></header><div className="video-preview-scroll">{selectedShot?.imageAssetId && video ? <><img className="video-preview-image" src={videoApi.mediaUrl(projectId, video.id, selectedShot.imageAssetId)} alt={selectedShot.title || '当前分镜画面'} /><p className="video-preview-narration">{selectedShot.narration}</p></> : <div className="video-empty"><h2>画面将在这里呈现</h2></div>}{outputs}{video && <div className="video-preview-actions"><button disabled={disabled || unsaved || !video.shots.length || video.shots.some(s=>!s.narration.trim())} onClick={() => action('voice')}>生成配音与字幕</button><button disabled={disabled || unsaved || !video.shots.length || video.shots.some(shot => !shot.imageAssetId && !(video.template === 'characters' && shot.characterLayers?.length)) || !video.audioAssetId} onClick={() => action('preview')}>制作短样</button><button disabled={disabled || unsaved || previewIndex < 0 || approved} onClick={() => action('approve')}>{approved ? '已确认当前短样' : '确认短样'}</button><button disabled={disabled || unsaved || !approved} onClick={() => action('render')}>制作整片</button></div>}</div></aside>}
       </div>
     </main>
   </section>;

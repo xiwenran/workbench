@@ -16,7 +16,7 @@ function initProject(output){
 function run(file,args){return new Promise((resolve,reject)=>{const proc=spawn(process.execPath,[file,...args],{stdio:'inherit',env:process.env});proc.on('error',reject);proc.on('close',code=>code?reject(Error('制作命令退出码：'+code)):resolve())})}
 try{
  const [command,...args]=process.argv.slice(2);
- const additions=[path.dirname(process.execPath),...(process.platform==='darwin'?['/opt/homebrew/bin','/usr/local/bin']:[])].filter(p=>fs.existsSync(p));
+ const additions=[...(fs.existsSync(path.join(repo,'bundle.json'))?[path.resolve(repo,'../bin')]:[]),path.dirname(process.execPath),...(process.platform==='darwin'?['/opt/homebrew/bin','/usr/local/bin']:[])].filter(p=>fs.existsSync(p));
  process.env.PATH=[...additions,process.env.PATH||''].join(path.delimiter);
  if(['doctor','validate','render','serve'].includes(command))await run(path.join(tools,'cli.mjs'),[command,...args]);
  else if(command==='render-web'){

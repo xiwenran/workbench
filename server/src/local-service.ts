@@ -107,6 +107,7 @@ import { OperationsFeedbackService } from "../../packages/core/src/operations-fe
 import { YixiaoerFeedbackClient } from "../../packages/core/src/operations-feedback-yixiaoer.js";
 import { createOperationsFeedbackRouter } from "./routes/operations-feedback.js";
 import { VideoWorkspaceService } from '../../packages/core/src/video-workspace.js';
+import { MiniMaxVideoSpeech } from '../../packages/core/src/video-minimax-speech.js';
 import { createVideosRouter } from './routes/videos.js';
 
 import type { RuntimeComponentHost } from '../../packages/core/src/runtime-component-host.js';
@@ -499,6 +500,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   const videoResources = options.managedCodex?.resourceRoot ?? options.applicationRoot;
   const videoSessions = nativeWorkflow?.createVideoModelSessions({ stateDir: path.join(options.appDataDir, 'video-model-sessions') });
   const videos = new VideoWorkspaceService({
+    speech: new MiniMaxVideoSpeech({stateRoot:path.join(options.appDataDir,'video-speech'),runtimeRoot:videoResources}),
     ensureRuntime: components ? async () => {
       await components.ensure('video');
       if (!await verifyVideoRuntime(components.resourceRoot)) throw new Error('视频运行资源清单缺失');

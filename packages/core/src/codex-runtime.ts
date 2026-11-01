@@ -63,6 +63,26 @@ export async function installMobileDouyinSkill(resourceRoot: string, codexHome: 
   await fs.cp(source,target,{recursive:true,force:true,filter:file=>path.basename(file)!=='__pycache__'&&!file.endsWith('.pyc')});
 }
 
+/** 包内技能链接到工作台自己的引擎，保留用户已有同名技能。 */
+export async function installMaterialVideoSkill(resourceRoot: string, codexHome: string): Promise<void> {
+  const root=await fs.realpath(resourceRoot),source=path.join(root,'material-video/skills/ip-material-video');
+  try { await fs.access(source); } catch(error) { if((error as NodeJS.ErrnoException).code==='ENOENT')return;throw error; }
+  if(await fs.realpath(source)!==source)throw new Error('素材视频技能来源不能重定向。');
+  await fs.access(path.join(source,'SKILL.md'));
+  const bundle=JSON.parse(await fs.readFile(path.join(root,'material-video/bundle.json'),'utf8'));
+  if(bundle.version!==1||!bundle.files||typeof bundle.files!=='object')throw new Error('素材视频资源清单无效。');
+  for(const [relative,entry] of Object.entries(bundle.files) as Array<[string,{sha256:string;bytes:number}]>){
+    if(!/^(tools\/material-video\/|skills\/ip-material-video\/)/.test(relative)||relative.includes('\\')||relative.split('/').some(p=>!p||p==='.'||p==='..'))throw new Error('素材视频资源路径无效。');
+    const file=path.join(root,'material-video',relative);
+    if(await fs.realpath(file)!==file||!(await fs.lstat(file)).isFile()||(await fs.stat(file)).size!==entry.bytes||await codexFileSha256(file)!==entry.sha256)throw new Error('素材视频资源校验失败。');
+  }
+  const parent=path.join(codexHome,'skills');await fs.mkdir(parent,{recursive:true,mode:0o700});
+  if((await fs.lstat(parent)).isSymbolicLink())throw new Error('工作台技能目录不能重定向。');
+  const target=path.join(parent,'ip-material-video');
+  try { await fs.lstat(target); return; } catch(error) { if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error; }
+  await fs.symlink(source,target,process.platform==='win32'?'junction':'dir');
+}
+
 /** 固定资源是唯一入口；缺文件或损坏时由调用端报告不可用。 */
 export async function resolveBundledCodexRuntime(options: {
   resourceRoot: string; codexHome: string; platform?: string; arch?: string;
@@ -105,6 +125,7 @@ export async function resolveBundledCodexRuntime(options: {
     await fs.cp(source, skillHome, { recursive: true, force: true });
     await installProductWorkspaceSkills(options.resourceRoot, options.codexHome);
     await installMobileDouyinSkill(options.resourceRoot, options.codexHome);
+    await installMaterialVideoSkill(options.resourceRoot, options.codexHome);
   } catch (error) {
     throw new CodexRuntimeUnavailableError("内置 ChatGPT 引擎缺失、损坏或不可执行，请重新准备桌面资源。", { cause: error });
   }

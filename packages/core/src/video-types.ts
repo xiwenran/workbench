@@ -1,6 +1,12 @@
 import type { VideoNotebookLayer } from './video-notebook.js';
 export type VideoTemplate = 'characters' | 'handdraw';
 export type VideoStatus = 'draft' | 'planned' | 'making_images' | 'making_audio' | 'ready' | 'rendering' | 'preview_ready' | 'approved' | 'complete' | 'failed' | 'unknown';
+export type VideoVoiceEmotion = 'auto' | 'calm';
+export interface VideoVoiceQuote {
+  id: string; label: string; model: 'speech-2.8-turbo'; emotion: VideoVoiceEmotion;
+  maxRmb: number; firstUseFeeRmb: number; textFeeRmb: number; uncachedPhrases: number;
+  totalPhrases: number; expiresAt: string; priceChecked: string;
+}
 export interface VideoDrawingPart { id: string; polygon: number[][] }
 export interface VideoSourceRect { x: number; y: number; w: number; h: number }
 export interface VideoDrawingStyle { preset: 'xili-notes-v1'; layout?: { paperColor?: string; paperGrain?: boolean; captionSize?: number; captionBaseline?: number; labelBottom?: number }; hand?: { assetId: string; nib: [number,number]; wrist?: [number,number]; scale?: number; forearmToEdge?: boolean } }

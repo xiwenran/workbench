@@ -10,6 +10,7 @@ import { liveVideoRenderer, renderVideo, validateVideoRenderInput, type VideoRen
 import { acquireVideoLock } from './video-lock.js';
 import { resolveVideoTool } from './video-runtime.js';
 import { synthesizeVideoSpeech } from './video-speech.js';
+import type { MiniMaxVideoSpeech, VideoVoiceEmotion } from './video-minimax-speech.js';
 import { XILI_HANDDRAW_PRESET } from './video-handdraw-preset.js';
 import { notebookFrame, validateNotebookLayers } from './video-notebook.js';
 import { VIDEO_TEMPLATES, type VideoTemplate, type VideoDocument, type VideoCreateInput, type VideoUpdateInput, type VideoCaption, type VideoJob, type VideoAsset } from './video-types.js';
@@ -83,7 +84,7 @@ function readableFailure(error:unknown,kind:VideoJob['kind']){
   const message=error instanceof Error?error.message:String(error);
   if(message==='运行包契约不匹配')return '当前任务检查组件的版本不一致，已停止制作。';
   if(message.length<240&&!/[\\/\r\n]/.test(message)&&/[\u3400-\u9fff]/.test(message))return message;
-  return kind==='render'?'本地合成未完成，素材与诊断记录已保留。':kind==='voice'?'系统中文配音未完成，请检查本机中文声音或导入旁白。':'AI 请求未完成，请核对连接与原任务状态，诊断记录已保留。';
+  return kind==='render'?'本地合成未完成，素材与诊断记录已保留。':kind==='voice'?'配音未完成，请核对原任务或导入旁白。':'AI 请求未完成，请核对连接与原任务状态，诊断记录已保留。';
 }
 function text(value: unknown, label: string, max: number, empty = false): string {
   if (typeof value !== 'string' || value.length > max || (!empty && !value.trim())) return fail(`${label}无效。`);
@@ -106,6 +107,7 @@ export function parseVideoSrt(srt: string): VideoCaption[] {
   }));
 }
 interface Options {
+  speech?: MiniMaxVideoSpeech;
   ensureRuntime?: () => Promise<void>;
   getProject(id: string): Promise<{ path: string }>;
   sessions?: Pick<VideoModelSessions, 'text' | 'image' | 'hasActiveWork'>;
@@ -565,7 +567,8 @@ export class VideoWorkspaceService {
       if (!job) return d;
       if(job.revision!==d.revision&&job.recoveryRevision!==d.revision)return fail('原任务属于其他内容版本，已保留现场，请先核对版本。',409);
       if (job.kind === 'render') { const pid = await liveVideoRenderer(root); if (pid) return fail(`原视频渲染进程仍在运行（进程 ${pid}），请等待其结束或手动结束后再核对。`, 409); }
-      if (job.kind === 'render' || job.kind === 'voice') return this.#change(projectId, id, current => { const j = current.jobs.find(j => j.id === job.id)!; j.state = 'failed'; j.error = '本地制作已中断，已有完整缓存会在下次制作时核验复用。'; current.status = 'failed'; current.error = j.error; });
+      if (job.kind === 'voice' && this.options.speech) await this.options.speech.assertSettled();
+      if (job.kind === 'render' || job.kind === 'voice') return this.#change(projectId, id, current => { const j = current.jobs.find(j => j.id === job.id)!; j.state = 'failed'; j.error = '制作已中断，已有完整缓存会在下次制作时核验复用。'; current.status = 'failed'; current.error = j.error; });
       if (!this.options.recoverModel) return fail('原模型恢复服务不可用，请先恢复连接。', 409);
       const drawingStage=job.kind==='image'&&(job.stage==='drawing-parts'||job.stage==='character-layers');
       const requestId = job.kind === 'image' ? job.shotId ? drawingStage?`${job.id}:parts:${job.shotId}`:`${job.id}:${job.shotId}` : undefined : job.id;
@@ -606,11 +609,20 @@ export class VideoWorkspaceService {
       });
     } finally { await release(); }
   }
-  async voice(projectId:string,id:string,revision:number) {
+  async voiceQuote(projectId:string,id:string,revision:number,emotion:VideoVoiceEmotion='auto') {
+    if (!this.options.speech) return fail('当前入口尚未连接本人音色，请先导入旁白。');
+    const document=await this.get(projectId,id);this.#check(document,revision);
+    return this.options.speech.quote({projectRoot:await this.#root(projectId,id),shots:document.shots,emotion});
+  }
+  async voice(projectId:string,id:string,revision:number,confirmation?:{quoteId:string;approvedMaxRmb:number;emotion:VideoVoiceEmotion}) {
+    if (this.options.speech && !confirmation) return fail('请先查看并确认本次配音费用。');
     await this.options.ensureRuntime?.();
     return this.#start(projectId,id,revision,'voice',async(d,root,job,signal)=>{
       if(!d.shots.length)return fail('请先准备完整旁白与分镜。');
-      const result=await synthesizeVideoSpeech({projectRoot:root,shots:d.shots,runtimeRoot:this.options.runtimeRoot,signal,...(d.drawingStyle?{profile:d.drawingStyle.preset}:{})});
+      const result=this.options.speech
+        ? await this.options.speech.synthesize({projectRoot:root,shots:d.shots,quoteId:confirmation!.quoteId,approvedMaxRmb:confirmation!.approvedMaxRmb,emotion:confirmation!.emotion,signal,submitted:()=>{job.submitted=true;}})
+        : await synthesizeVideoSpeech({projectRoot:root,shots:d.shots,runtimeRoot:this.options.runtimeRoot,signal,...(d.drawingStyle?{profile:d.drawingStyle.preset}:{})});
+      job.modelCompleted=true;
       const duration=await this.#audioDuration(result.audioPath);
       this.#handdraw(d,duration);
       if(Math.abs(duration-result.duration)>.01)return fail('配音时长与字幕对齐记录不符。');

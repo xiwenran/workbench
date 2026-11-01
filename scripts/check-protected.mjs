@@ -10,6 +10,7 @@ import { verifyCodexResources, manifest } from "./prepare-codex-runtime.mjs";
 import { verifyComputerUseRuntime } from './prepare-computer-use-runtime.mjs';
 import { tsImport } from 'tsx/esm/api';
 import {validateVideoSourceEntries} from './prepare-video-runtime.mjs';
+import {validateMaterialVideoEntries} from './prepare-material-video.mjs';
 const { resolveEchoRuntimeBundle } = await tsImport('../packages/core/src/echo-runtime-bundle.ts', import.meta.url);
 const {verifyVideoRuntime}=await tsImport('../packages/core/src/video-runtime.ts',import.meta.url);
 
@@ -210,6 +211,12 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   }
   await walk(external);
   validateVideoEntries(externalEntries,videoManifest);
+  const materialRoot=path.join(external,'material-video'),materialBundle=JSON.parse(await fs.readFile(path.join(materialRoot,'bundle.json'),'utf8'));
+  validateMaterialVideoEntries(externalEntries.filter(f=>f.startsWith('material-video/')).map(f=>f.slice('material-video/'.length)),materialBundle);
+  for(const [relative,entry]of Object.entries(materialBundle.files)){
+    const bytes=await fs.readFile(path.join(materialRoot,relative));
+    if(bytes.length!==entry.bytes||createHash('sha256').update(bytes).digest('hex')!==entry.sha256)throw new Error('素材视频包内摘要不符：'+relative);
+  }
   validateProductWorkspaceEntries(externalEntries.filter(file => file.startsWith("product-workspace/")).map(file => file.slice("product-workspace/".length)));
   validateMobileDouyinEntries(externalEntries.filter(file => file.startsWith("mobile-douyin/")).map(file => file.slice("mobile-douyin/".length)));
   for (const prefix of externalRuntimeRoots) if (!externalEntries.some((file) => file.startsWith(prefix + "/"))) throw new Error(`外置资源缺项：${prefix}`);

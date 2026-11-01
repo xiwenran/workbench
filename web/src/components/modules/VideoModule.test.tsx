@@ -11,6 +11,36 @@ function fixture(projectId: string, revision = 7): VideoDocument {
   return { version: 1, id: `${projectId}-video`, projectId, title: `${projectId} 视频`, brief: '讲清一个原理', audience: '读者', template: 'science', ratio: '9:16', targetSeconds: 30, revision, status: 'draft', createdAt: '2026-10-23T00:00:00Z', updatedAt: '2026-10-23T00:00:00Z', sources: [], shots: [], assets: [], referenceAssetIds: [], captions: [], jobs: [], outputs: [] };
 }
 
+test('本人配音先报价，取消和 Esc 不生成，只有明确确认才传入本次预算',async context=>{
+  const window:any=parseHTML('<html><body></body></html>').window;window.document.oninput=null;
+  Object.defineProperty(window,'location',{configurable:true,value:{protocol:'http:'}});
+  Object.assign(globalThis,{React,window,document:window.document,HTMLElement:window.HTMLElement,Event:window.Event,Node:window.Node,IS_REACT_ACT_ENVIRONMENT:true});
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:window.navigator});
+  if(!window.HTMLElement.prototype.focus)window.HTMLElement.prototype.focus=function(){};
+  const d={...fixture('A'),template:'handdraw' as const,shots:[{id:'shot',narration:'这是我的声音。',imagePrompt:'测试'}]};
+  context.mock.method(videoApi,'workspace',async()=>({videos:[d],templates:VIDEO_TEMPLATES,modelAvailable:false}));
+  context.mock.method(videoApi,'usage',async()=>({threads:[]}));
+  let quoted=0,generated=0;
+  context.mock.method(videoApi,'voiceQuote',async()=>{quoted++;return {id:'bound-quote',label:'本人音色 · Turbo',model:'speech-2.8-turbo' as const,emotion:'auto' as const,maxRmb:9.91,firstUseFeeRmb:9.9,textFeeRmb:.0024,uncachedPhrases:1,totalPhrases:1,expiresAt:new Date(Date.now()+600000).toISOString(),priceChecked:'2026-11-01'};});
+  context.mock.method(videoApi,'voice',async(...[project,id,revision,confirmation]:Parameters<typeof videoApi.voice>)=>{
+    generated++;assert.equal(project,'A');assert.equal(id,d.id);assert.equal(revision,d.revision);
+    assert.deepEqual(confirmation,{quoteId:'bound-quote',approvedMaxRmb:9.91,emotion:'auto'});return d;
+  });
+  const {createRoot}=await import('react-dom/client');const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+  const button=(label:string)=>[...document.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent===label)!;
+  try{
+    await act(async()=>root.render(<VideoModule projectId="A"/>));
+    await act(async()=>button('生成本人配音与字幕').click());assert.equal(quoted,1);assert.equal(generated,0);
+    assert.match(document.querySelector('[role="dialog"]')!.textContent!,/9\.90/);
+    await act(async()=>button('暂不生成').click());assert.equal(document.querySelector('[role="dialog"]'),null);assert.equal(generated,0);
+    await act(async()=>button('生成本人配音与字幕').click());
+    const event=new window.Event('keydown',{bubbles:true});Object.defineProperty(event,'key',{value:'Escape'});
+    await act(async()=>document.querySelector('[role="dialog"]')!.dispatchEvent(event));assert.equal(generated,0);
+    await act(async()=>button('生成本人配音与字幕').click());
+    await act(async()=>button('确认费用并生成').click());assert.equal(generated,1);
+  }finally{await act(async()=>root.unmount());host.remove();}
+});
+
 test('空白视频从聊天创建选中模板，首次规划失败重试复用原视频', async context => {
   const { window } = parseHTML('<html><body></body></html>'); window.document.oninput = null;
   Object.defineProperty(window, 'location', { configurable: true, value: { protocol: 'http:' } });

@@ -11,6 +11,7 @@ import { prepareComputerUseRuntime } from './prepare-computer-use-runtime.mjs';
 import { prepareWindowsGitRuntime } from './prepare-windows-git-runtime.mjs';
 import { prepareEchoRuntime } from './prepare-echo-runtime.mjs';
 import {prepareVideoRuntime} from './prepare-video-runtime.mjs';
+import {prepareMaterialVideo} from './prepare-material-video.mjs';
 import { verifyWindowsRongjingWorker } from './windows-rongjing-runtime.mjs';
 import { tsImport } from 'tsx/esm/api';
 const { resolveEchoRuntimeBundle } = await tsImport('../packages/core/src/echo-runtime-bundle.ts', import.meta.url);
@@ -67,6 +68,7 @@ const integrationAfter = await verifyZhifaIntegration(root);
 if (integrationAfter.manifestSha256 !== zhifaIntegration.manifestSha256 || integrationAfter.bundleSha256 !== zhifaIntegration.bundleSha256) throw new Error("知发冻结资源在构建期间发生变化");
 if (mode.lightMode) {
   await copyCatalogBase({ catalogFile: mode.componentCatalog, destination: resourceRoot, target: `${codexPlatform}-${codexArch}` });
+  await fs.access(path.join(resourceRoot,'material-video/bundle.json'));
 } else {
 await prepareWindowsGitRuntime({ sourceRoot: root, resourceRoot, platform: codexPlatform });
 await prepareComputerUseRuntime({ sourceRoot: root, resourceRoot, platform: codexPlatform, arch: codexArch });
@@ -127,6 +129,7 @@ if (codexPlatform === 'darwin' || codexPlatform === 'win32') {
   await resolveEchoRuntimeBundle(resourceRoot, codexPlatform, codexArch);
 }
 await prepareVideoRuntime({sourceRoot:root,resourceRoot,platform:codexPlatform,arch:codexArch});
+await prepareMaterialVideo({sourceRoot:root,mediaRoot:repositoryRoot,resourceRoot});
 }
 await copyRuntimeDirectory(mode.isolatedMode ? path.join(mode.work, "web-dist") : path.join(root, "web/dist"), path.join(runtime, "resources/web/dist"));
 const workbuddyNotices=path.join(runtime,"resources/web/dist/licenses/workbuddy2api");

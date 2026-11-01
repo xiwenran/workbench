@@ -1,4 +1,5 @@
 import type { VideoCreateInput, VideoDocument, VideoTemplate, VideoUpdateInput } from '@core/video-types.js';
+import type { VideoVoiceEmotion, VideoVoiceQuote } from '@core/video-types.js';
 
 export interface VideoWorkspace {
   videos: VideoDocument[];
@@ -24,6 +25,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 const scope = (projectId: string) => `?${new URLSearchParams({ projectId })}`;
 const path = (id: string) => `/${encodeURIComponent(id)}`;
 export const videoApi = {
+  voiceQuote:(projectId:string,id:string,revision:number,emotion:VideoVoiceEmotion)=>request<VideoVoiceQuote>('POST',`${path(id)}/voice/quote`,{projectId,revision,emotion}),
+  voice:(projectId:string,id:string,revision:number,confirmation:{quoteId:string;approvedMaxRmb:number;emotion:VideoVoiceEmotion})=>request<VideoDocument>('POST',`${path(id)}/voice`,{projectId,revision,confirmation}),
   workspace: (projectId: string) => request<VideoWorkspace>('GET', `/workspace${scope(projectId)}`),
   topics:(projectId:string)=>request<VideoTopics>('GET',`/topics${scope(projectId)}`),
   topic:(projectId:string,id:string,revision:number,jobId:string,index:number)=>request<VideoDocument>('POST',`${path(id)}/topic`,{projectId,revision,jobId,index}),

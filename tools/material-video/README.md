@@ -90,6 +90,10 @@ node --test tools/material-video/manifest.test.mjs tools/material-video/render-w
 
 ## MiniMax 本人音色试听
 
+工作台正式制作使用 `packages/core/src/video-minimax-speech.ts`，从视频配音按钮先取得与当前文稿、语气绑定的费用预览，再经用户确认生成。新内容复用同一音色，关闭末尾节奏提示音；按实际 PCM 样本数安排短句字幕和镜头时间，缓存按音色、语气与文案隔离。结果未知时保留任务记录并停止重发。该流程已通过无真实扣费的服务、接口和组件检查；平台实际付费合成与中性语气效果尚未试听。
+
+下列 Python 入口保留为音色初次试验工具，不用于逐篇内容重新克隆。
+
 `minimax_preview.py` 使用 macOS 系统钥匙串，固定记录为 `service=com.xili.minimax.voice`、`account=default`。首次由本人在交互终端运行：
 
 ```bash

@@ -6,10 +6,20 @@ import os from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import manifest from "../../../vendor/codex/manifest.json" with { type: "json" };
-import { codexAppServerArgs, codexChildEnv, CodexRuntimeUnavailableError, resolveBundledCodexRuntime, installProductWorkspaceSkills } from "./codex-runtime.js";
+import { codexAppServerArgs, codexChildEnv, CodexRuntimeUnavailableError, resolveBundledCodexRuntime, installProductWorkspaceSkills, installMaterialVideoSkill } from "./codex-runtime.js";
 
 const runtime = { source: "bundled" as const, platform: "darwin", arch: "arm64", executablePath: "/fixed/bin/codex",
   codexHome: "/app-data/codex", version: "0.160.0" };
+
+test('素材视频技能从包内安装，保持相对工具路径且保留用户已有同名目录',async()=>{
+  const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'material-skill-'))),resources=path.join(root,'resources'),home=path.join(root,'engine');
+  const source=path.join(resources,'material-video/skills/ip-material-video');await fs.mkdir(source,{recursive:true});
+  await fs.writeFile(path.join(source,'SKILL.md'),'synthetic skill');
+  await fs.writeFile(path.join(resources,'material-video/bundle.json'),JSON.stringify({version:1,files:{}}));
+  await installMaterialVideoSkill(resources,home);assert.equal(await fs.realpath(path.join(home,'skills/ip-material-video')),source);
+  const other=path.join(root,'other/skills/ip-material-video');await fs.mkdir(other,{recursive:true});await fs.writeFile(path.join(other,'SKILL.md'),'user-owned');
+  await installMaterialVideoSkill(resources,path.join(root,'other'));assert.equal(await fs.readFile(path.join(other,'SKILL.md'),'utf8'),'user-owned');
+});
 
 test("商品技能真实复制到独立引擎并保持参考文件，拒绝来源重定向", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-product-skills-"));

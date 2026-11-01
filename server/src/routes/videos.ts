@@ -121,6 +121,11 @@ export function createVideosRouter(service: VideoWorkspaceService, options: Loca
     const data=object(await c.req.json());
     return c.json(await service.chat(required(data.projectId,'项目'),identifier(c.req.param('id'),'视频'),revision(data.revision),{text:data.text,threadId:required(data.threadId,'主创会话')}));
   });
+  app.post('/videos/:id/voice/quote',async c=>{
+    const data=object(await c.req.json());
+    if(data.emotion!==undefined&&!['auto','calm'].includes(data.emotion))throw new VideoWorkspaceError('配音语气无效。');
+    return c.json(await service.voiceQuote(required(data.projectId,'项目'),identifier(c.req.param('id'),'视频'),revision(data.revision),data.emotion??'auto'));
+  });
   for (const action of ['plan', 'images', 'preview', 'approve', 'render', 'cancel', 'recover', 'voice'] as const) app.post(`/videos/:id/${action}`, async c => {
     const data = object(await c.req.json()), projectId = required(data.projectId, '项目'), id = identifier(c.req.param('id'), '视频'), version = revision(data.revision);
     if (action === 'plan') return c.json(await service.plan(projectId, id, version));
@@ -130,7 +135,10 @@ export function createVideosRouter(service: VideoWorkspaceService, options: Loca
     }
     if (action === 'approve') return c.json(await service.approve(projectId, id, version));
     if (action === 'recover') return c.json(await service.recover(projectId, id, version));
-    if (action === 'voice') return c.json(await service.voice(projectId, id, version));
+    if (action === 'voice') {
+      if(data.confirmation!==undefined && (!data.confirmation || typeof data.confirmation.quoteId!=='string' || !Number.isFinite(data.confirmation.approvedMaxRmb) || data.confirmation.approvedMaxRmb<0 || !['auto','calm'].includes(data.confirmation.emotion)))throw new VideoWorkspaceError('配音费用确认无效。');
+      return c.json(await service.voice(projectId, id, version,data.confirmation));
+    }
     if (action === 'cancel') {
       if ((await service.get(projectId, id)).revision !== version) throw new VideoWorkspaceError('内容已更新，请刷新后再操作。', 409);
       return c.json(await service.cancel(projectId, id));
