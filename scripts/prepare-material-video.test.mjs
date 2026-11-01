@@ -4,6 +4,14 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {prepareMaterialVideo,validateMaterialVideoEntries} from './prepare-material-video.mjs';
+import {validateExternalResourceRoots} from './check-protected.mjs';
+import {externalRuntimeRoots} from './protection-config.mjs';
+test('新素材视频资源根被明确允许，额外目录与缺少目录仍被拒绝',()=>{
+ const roots=[...new Set([...externalRuntimeRoots.map(p=>p.split('/')[0]),'product-workspace','mobile-douyin'])];
+ validateExternalResourceRoots(roots);
+ assert.throws(()=>validateExternalResourceRoots([...roots,'private-data']),/允许清单/);
+ assert.throws(()=>validateExternalResourceRoots(roots.filter(r=>r!=='material-video')),/允许清单/);
+});
 test('素材解说包从固定文件和摘要复制，包含独立样例且没有会议录音和密钥',async()=>{
  const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'material-pack-')));
  const result=await prepareMaterialVideo({sourceRoot:process.cwd(),resourceRoot:root});

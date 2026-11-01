@@ -133,6 +133,10 @@ export function validatePlistIntegrity(headerString, plist) {
       entry?.algorithm !== "SHA256" || entry?.hash !== expectedHash) throw new Error("macOS ASAR 完整性条目缺失或 header 摘要不符");
   return { algorithm: entry.algorithm, hash: expectedHash, archive: "Resources/app.asar" };
 }
+export function validateExternalResourceRoots(entries){
+  const roots=["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research", "product-workspace", "mobile-douyin", "scripts", "video", "bin", "node_modules", "computer-use", "tools", "skills", "material-video"];
+  if(JSON.stringify([...entries].sort())!==JSON.stringify(roots.sort()))throw new Error('外置资源根不符合允许清单');
+}
 export async function inspectProtectedPackage(appPath, preSignPath = path.resolve(appPath, "../../../work/rongjing-pre-sign-manifest.json"),videoPreSignPath=path.resolve(appPath,'../../../work/video-pre-sign-manifest.json')) {
   if (!appPath.endsWith(".app")) throw new Error("首阶段检查仅支持 macOS .app");
   const resources = path.join(appPath, "Contents/Resources");
@@ -157,9 +161,7 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
     validateProductWorkspaceEntries(externalEntries.filter(file => file.startsWith('product-workspace/')).map(file => file.slice('product-workspace/'.length)));
     validateMobileDouyinEntries(externalEntries.filter(file => file.startsWith('mobile-douyin/')).map(file => file.slice('mobile-douyin/'.length)));
   } else {
-  const roots = ["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research", "product-workspace", "mobile-douyin", "scripts", "video", "bin", "node_modules", "computer-use", "tools", "skills"];
-  const actualRoots = (await fs.readdir(external)).sort();
-  if (JSON.stringify(actualRoots) !== JSON.stringify(roots.sort())) throw new Error("外置资源根不符合允许清单");
+  validateExternalResourceRoots(await fs.readdir(external));
   const [echoPlatform, echoArch] = info.codexTarget.split('-');
   const computerUseRoot = path.join(external, 'computer-use');
   if (JSON.stringify(await fs.readdir(computerUseRoot)) !== JSON.stringify([info.codexTarget])) throw new Error('电脑操作平台目录不符');
