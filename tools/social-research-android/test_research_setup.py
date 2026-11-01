@@ -193,7 +193,7 @@ class PrepareTests(unittest.TestCase):
             first = setup.prepare(self.runtime)
             second = setup.prepare(self.runtime)
         self.assertEqual(first, second)
-        self.assertEqual([call.args[1] for call in ui.call_args_list], [False, True])
+        self.assertEqual([call.args[1] for call in ui.call_args_list], [False])
         download.assert_not_called()
         self.assertFalse(any(call[0] == "reboot" for call in self.runtime.calls))
         receipt = json.loads((self.runtime.root / "research-setup.json").read_text())
@@ -322,7 +322,7 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(self.runtime.settings["always_on_vpn_lockdown_whitelist"], "null")
         self.assertIn(("shell", "settings", "--user", "0", "delete", "secure", "always_on_vpn_lockdown_whitelist"), self.runtime.calls)
         self.assertEqual(self.runtime.calls.count(("reboot",)), 1)
-        self.assertEqual([call.args[1] for call in ui.call_args_list], [False, True, True])
+        self.assertEqual([call.args[1] for call in ui.call_args_list], [False])
         secure_commands = [call for call in self.runtime.calls if call[:2] == ("shell", "settings") and "secure" in call]
         self.assertTrue(secure_commands)
         self.assertTrue(all(call[2:4] == ("--user", "0") for call in secure_commands))
@@ -365,7 +365,8 @@ class PrepareTests(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertEqual(handler.redirect_request(request, None, 302, "", {}, url).full_url, url)
         for url in ("https://example.com/asset", "https://github.com:444/asset",
-                    "https://user@github.com/asset", "https://" + "example-user:invalid-example@" + "github.com/asset",
+                    "https://" + "invalid-example-user@" + "github.com/asset",
+                    "https://" + "example-user:invalid-example@" + "github.com/asset",
                     "http://github.com/asset", "https://github.com.evil.test/asset",
                     "https://github.com:invalid/asset"):
             with self.subTest(url=url), self.assertRaisesRegex(RuntimeError, "官方资产"):
@@ -391,7 +392,7 @@ class PrepareTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "VPN 框架"):
             setup.vpn_state(self.runtime)
 
-    def test_first_lockdown_reboots_once_and_reconnects_ui(self):
+    def test_first_lockdown_reboots_once_then_reuses_healthy_framework_without_ui(self):
         self.runtime.settings["always_on_vpn_lockdown"] = "0"
         original = self.runtime.adb_run
         rebooted = False
@@ -407,7 +408,7 @@ class PrepareTests(unittest.TestCase):
             setup.prepare(self.runtime)
             setup.prepare(self.runtime)
         self.assertEqual(self.runtime.calls.count(("reboot",)), 1)
-        self.assertEqual([call.args[1] for call in ui.call_args_list], [False, True, True])
+        self.assertEqual([call.args[1] for call in ui.call_args_list], [False])
 
 
 if __name__ == "__main__":

@@ -287,7 +287,15 @@ def prepare(runtime, apk_path=None):
     reuse = (receipt.get("schema") == 1 and receipt.get("templateSha256") == TEMPLATE_SHA256 and
              receipt.get("apkSha256") == APK_SHA256 and receipt.get("serial") == runtime.device["serial"] and
              receipt.get("deviceIdentitySha256") == identity)
-    ui = ui_process(runtime, reuse)
+    ui = None
+    if reuse:
+        try:
+            vpn_state(runtime)
+            ui = {"running": True, "profile": "研究入口", "u2Version": U2_VERSION}
+        except RuntimeError:
+            pass
+    if ui is None:
+        ui = ui_process(runtime, reuse)
     old_app = secure_get(runtime, "always_on_vpn_app")
     old_lock = secure_get(runtime, "always_on_vpn_lockdown")
     old_whitelist = secure_get(runtime, "always_on_vpn_lockdown_whitelist")
@@ -314,7 +322,17 @@ def prepare(runtime, apk_path=None):
         else:
             raise RuntimeError("VPN 框架重启后设备未就绪")
         require_protected(runtime)
-        ui = ui_process(runtime, True)
+        # 始终 VPN 通常已由系统自动恢复，先核对框架；不必再次打开配置界面。
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                vpn_state(runtime)
+                break
+            except RuntimeError:
+                if time.monotonic() >= deadline:
+                    ui = ui_process(runtime, True)
+                    break
+                time.sleep(1)
     framework = vpn_state(runtime)
     result = {"schema": 1, "serial": runtime.device["serial"], "status": "prepared",
               "deviceIdentitySha256": identity,
