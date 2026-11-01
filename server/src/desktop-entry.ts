@@ -77,7 +77,34 @@ try {
   process.once("SIGINT", () => { void stop(); });
   process.once("SIGTERM", () => { void stop(); });
   process.once("disconnect", () => { void stop(); });
-  startup = startLocalService({...localServiceOptionsFromEnvironment(),runtimeComponents:runtimeComponents?.host,workbuddyVault:{read:()=>vaultRequest('read',undefined,true),has:()=>vaultRequest('has',undefined,true),remembered:()=>vaultRequest('remembered',undefined,true),write:(key,remember)=>vaultRequest('write',key,true,remember)},providerVault:{read:()=>vaultRequest('read'),has:()=>vaultRequest('has'),write:(key,remember)=>vaultRequest('write',key,false,remember)}, integrationVault: { available: purpose => integrationRequest("available", undefined, undefined, undefined, purpose), has: name => integrationRequest("has", name), write: (name, key, remember) => integrationRequest("write", name, key, remember), readRuntime: runtimeCredentialsRequest }});
+  startup = startLocalService({
+    ...localServiceOptionsFromEnvironment(),
+    performance: event => {
+      try {
+        parentPort.postMessage({
+          type: "performance", action: event.action, id: event.id, role: event.role,
+          pid: event.pid, spawned: event.spawned, status: event.status
+        });
+      } catch { /* Diagnostics never interrupt the service. */ }
+    },
+    runtimeComponents: runtimeComponents?.host,
+    workbuddyVault: {
+      read: () => vaultRequest('read', undefined, true),
+      has: () => vaultRequest('has', undefined, true),
+      remembered: () => vaultRequest('remembered', undefined, true),
+      write: (key, remember) => vaultRequest('write', key, true, remember)
+    },
+    providerVault: {
+      read: () => vaultRequest('read'), has: () => vaultRequest('has'),
+      write: (key, remember) => vaultRequest('write', key, false, remember)
+    },
+    integrationVault: {
+      available: purpose => integrationRequest("available", undefined, undefined, undefined, purpose),
+      has: name => integrationRequest("has", name),
+      write: (name, key, remember) => integrationRequest("write", name, key, remember),
+      readRuntime: runtimeCredentialsRequest
+    }
+  });
   service = await startup;
   if (!stopping) parentPort.postMessage({ type: "ready", origin: service.origin, sessionToken: service.sessionToken });
 } catch (error) {

@@ -21,6 +21,8 @@ import { getCloudPublisherInstallation } from "../../../packages/core/src/cloud-
 import { loadDesktopComponents, dispatchRuntimeComponentRequest, prepareOptionalComputerUse } from './runtime-components.js';
 import type { RuntimeComponentManager } from '../../../packages/core/src/runtime-component-manager.js';
 import { createComponentFetch } from './component-fetch.js';
+import { PerformanceDiagnostics } from './performance-diagnostics.js';
+import { PerformanceSampler } from './performance-sampler.js';
 
 const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, clipboard, nativeImage, systemPreferences, net } = electron;
 // Resolve the OS vault only when explicitly migrating old encrypted records.
@@ -38,6 +40,7 @@ process.env.CUA_DRIVER_RS_UPDATE_CHECK = "false";
 let window: Electron.BrowserWindow | undefined;
 let service: Electron.UtilityProcess | undefined;
 let serviceExited = false;
+let performanceServicePid:number|undefined;
 let origin: string | undefined;
 let nonce = "";
 let quitting = false;
@@ -92,6 +95,12 @@ const desktopProfile = await prepareDesktopProfile({ isPackaged: app.isPackaged,
   home: os.homedir(), systemAppData: app.getPath('appData'), documents: app.getPath('documents'),
   platform: process.platform, protectionCheckRoot: checkRoot });
 applyDesktopProfile(app, desktopProfile);
+const performanceLog = new PerformanceDiagnostics(
+  path.join(desktopProfile.appData, 'diagnostics/performance'),
+  { version: app.getVersion(), commit: buildInfo?.commit, platform: process.platform },
+  Date.now, undefined, () => app.requestSingleInstanceLock()
+);
+const performanceSampler = new PerformanceSampler(performanceLog, () => app.getAppMetrics());
 function errorPage(message: string): void {
   origin = undefined;
   nonce = "";
@@ -223,6 +232,9 @@ ipcMain.handle("tuyan:request-microphone", async (event) => {
 ipcMain.handle("tuyan:reveal-path", (event, filePath: unknown) => { assertSender(event); shell.showItemInFolder(absoluteFilePath(filePath)); });
 
 async function start(): Promise<void> {
+  void performanceLog.start().then(enabled => {
+    if (enabled && !quitting) performanceSampler.start();
+  });
   const bundledResourceRoot = protectedPackage ? path.join(process.resourcesPath, "runtime-resources") : path.join(app.getAppPath(), "resources");
   const webRoot = path.join(app.getAppPath(), "resources/web/dist");
   const appData = desktopProfile.appData;
@@ -305,7 +317,12 @@ async function start(): Promise<void> {
   window.webContents.on("will-navigate", guardNavigation);
   window.webContents.on("will-redirect", guardNavigation);
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
-  window.webContents.on("render-process-gone", () => { if (!quitting) errorPage("界面进程已退出。"); });
+  window.webContents.on("render-process-gone", () => {
+    performanceLog.event('renderer', 'failed');
+    if (!quitting) errorPage("界面进程已退出。");
+  });
+  window.webContents.on('destroyed', () => performanceLog.event('renderer', 'end'));
+  window.webContents.once('did-finish-load', () => performanceLog.event('renderer', 'start'));
   window.on("closed", () => { window = undefined; app.quit(); });
   startupTimer = setTimeout(() => { errorPage("本地服务启动超时。"); void (service && !serviceExited && stopService(service)); }, 30000);
   service = utilityProcess.fork(path.join(dist, "server.mjs"), [], { serviceName: "工作台本地服务", stdio: "pipe", env: {
@@ -325,9 +342,17 @@ async function start(): Promise<void> {
       CONTENT_WORKBENCH_COMPONENT_CATALOG_SHA256: buildInfo.runtimeComponents.catalogSha256
     } : {}),
   } });
+  service.once('spawn', () => {
+    performanceServicePid = service?.pid;
+    performanceLog.event('service', 'start');
+  });
   service.stdout?.on("data", (chunk) => console.log(String(chunk).trimEnd()));
   service.stderr?.on("data", (chunk) => console.error(String(chunk).trimEnd()));
   service.on("message", (value) => {
+    if (value?.type === 'performance') {
+      if (performanceServicePid) performanceSampler.receive(value, performanceServicePid);
+      return;
+    }
     if (value?.type === "computer-use-configure-result" && typeof value.id === "string") {
       const pending = computerUseRequests.get(value.id);
       if (pending) { clearTimeout(pending.timer); computerUseRequests.delete(value.id); value.error ? pending.reject(new Error(String(value.error))) : pending.resolve(); }
@@ -391,6 +416,9 @@ async function start(): Promise<void> {
     } catch (error) { errorPage(String(error)); }
   });
   service.on("exit", (code) => {
+    if (performanceServicePid) performanceSampler.clearOwner(performanceServicePid);
+    performanceServicePid = undefined;
+    performanceLog.event('service', code === 0 ? 'end' : 'failed');
     serviceExited = true;
     for (const request of computerUseRequests.values()) { clearTimeout(request.timer); request.reject(new Error("工作台服务已退出")); }
     computerUseRequests.clear();
@@ -402,8 +430,10 @@ async function start(): Promise<void> {
 app.on("before-quit", (event) => {
   if (quitting) return;
   event.preventDefault(); quitting = true; clearTimeout(startupTimer);
+  performanceSampler.stop();
   void Promise.resolve().then(() => computerUse?.dispose()).catch(error => console.error(error.message))
-    .then(() => service && !serviceExited ? stopService(service) : Promise.resolve()).finally(() => app.quit());
+    .then(() => service && !serviceExited ? stopService(service) : Promise.resolve())
+    .finally(async () => { await performanceLog.close(); app.quit(); });
 });
 app.on("window-all-closed", () => app.quit());
 app.on('activate', () => { window?.show(); });

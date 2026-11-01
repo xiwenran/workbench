@@ -9,6 +9,13 @@ import { spawnBundledCodexAppServer, type CodexRuntimeDescription } from "./code
 
 type RpcResponse = { id: number | string; result?: unknown; error?: { code?: number; message?: string } };
 type RpcIncoming = RpcResponse & { method?: string; params?: Record<string, unknown> };
+export interface CodexPerformanceEvent {
+  action: 'register' | 'exit' | 'turn';
+  id: string;
+  pid?: number;
+  spawned?: number;
+  status?: 'start' | 'end' | 'failed';
+}
 
 function withinRequested(granted: unknown, requested: unknown): boolean {
   if (granted === requested) return true;
@@ -56,6 +63,12 @@ export class CodexRpcError extends Error {
 }
 
 export class CodexConversationClient extends EventEmitter {
+  performance?: (event: CodexPerformanceEvent) => void;
+  #turns = new Map<string, { id: string; nativeId?: string }>();
+  #performance(event: CodexPerformanceEvent) {
+    try { this.performance?.(event); }
+    catch { /* Diagnostics never affect RPC handling. */ }
+  }
   constructor(public runtime?: CodexRuntimeDescription, readonly launchOptions: { getDeepSeekKey?: () => Promise<string | null>; deepseekCatalogPath?:string; beforeConnect?:()=>Promise<void>; resolveRuntime?:()=>Promise<CodexRuntimeDescription>; beforeRequest?:(method:string)=>Promise<void>; getWorkBuddyRuntime?:()=>Promise<{id:string;baseUrl:string;apiKey:string;catalogPath:string}> } = {}) { super(); }
   get connectionNonce(): string | undefined { return this.#connectionNonce; }
   #child?: ChildProcessWithoutNullStreams;
@@ -96,6 +109,7 @@ export class CodexConversationClient extends EventEmitter {
     this.#child = child;
     const connectionNonce = randomUUID();
     this.#connectionNonce = connectionNonce;
+    if (child.pid) this.#performance({ action: 'register', id: connectionNonce, pid: child.pid, spawned: Date.now() });
     readline.createInterface({ input: child.stdout }).on("line", (line) => {
       if (this.#child !== child) return;
       let message: RpcIncoming;
@@ -106,6 +120,18 @@ export class CodexConversationClient extends EventEmitter {
           method: message.method, params: message.params ?? {}, connectionNonce });
         this.emit("event", { method: message.method, params: message.params ?? {}, requestId, connectionNonce } satisfies ConversationEvent);
       } else if (message.method) {
+        if (message.method === 'turn/started' || message.method === 'turn/completed') {
+          const key = String(message.params?.threadId ?? '');
+          const tracked = this.#turns.get(key);
+          const turn = message.params?.turn as { id?: unknown; status?: unknown } | undefined;
+          if (tracked && typeof turn?.id === 'string') {
+            if (message.method === 'turn/started' && !tracked.nativeId) tracked.nativeId = turn.id;
+            if (message.method === 'turn/completed' && tracked.nativeId === turn.id) {
+              this.#performance({ action: 'turn', id: tracked.id, status: turn.status === 'failed' ? 'failed' : 'end' });
+              this.#turns.delete(key);
+            }
+          }
+        }
         if (message.method === "serverRequest/resolved" && message.params?.requestId !== undefined) {
           this.#approvals.delete(String(message.params.requestId));
         }
@@ -123,6 +149,7 @@ export class CodexConversationClient extends EventEmitter {
     child.stderr.on("data", (chunk: Buffer) => this.emit("diagnostic", chunk.toString()));
     child.on("error", (error) => { if (this.#child === child) this.#fail(error); });
     child.on("exit", (code, signal) => {
+      this.#performance({ action: 'exit', id: connectionNonce });
       if (this.#child === child) this.#fail(new Error(`Codex app-server 已退出（${signal ?? code}）`));
       if (!this.#disposed) void stopOwnedProcess(child).then(() => this.#owned.delete(child), (error) => this.emit("diagnostic", String(error)));
     });
@@ -141,6 +168,9 @@ export class CodexConversationClient extends EventEmitter {
   }
 
   #fail(error: Error): void {
+    if (this.#connectionNonce) this.#performance({ action: 'exit', id: this.#connectionNonce });
+    for (const turn of this.#turns.values()) this.#performance({ action: 'turn', id: turn.id, status: 'failed' });
+    this.#turns.clear();
     const oldNonce = this.#connectionNonce;
     if (oldNonce) for (const threadId of new Set([...this.#approvals.values()].map((entry) => entry.threadId).filter((id): id is string => !!id))) {
       this.emit("event", { method: "conversation/connectionLost", params: { threadId, connectionNonce: oldNonce },
@@ -170,9 +200,29 @@ export class CodexConversationClient extends EventEmitter {
   }
 
   async request<T>(method: string, params: object | null = {}, timeoutMs = 120_000): Promise<T> {
-    await this.connect();
-    await this.launchOptions.beforeRequest?.(method);
-    return this.#requestRaw<T>(method, params, timeoutMs);
+    const key = method === 'turn/start' ? String((params as { threadId?: unknown } | null)?.threadId ?? '') : undefined;
+    const id = key !== undefined ? randomUUID() : undefined;
+    if (id && this.#turns.size < 128) {
+      const previous = this.#turns.get(key!);
+      if (previous) this.#performance({ action: 'turn', id: previous.id, status: 'failed' });
+      this.#turns.set(key!, { id });
+      this.#performance({ action: 'turn', id, status: 'start' });
+    }
+    try {
+      await this.connect();
+      await this.launchOptions.beforeRequest?.(method);
+      const result = await this.#requestRaw<T>(method, params, timeoutMs);
+      const turn = (result as { turn?: { id?: unknown } } | null)?.turn;
+      const tracked = key !== undefined ? this.#turns.get(key) : undefined;
+      if (id && tracked?.id === id && typeof turn?.id === 'string') tracked.nativeId = turn.id;
+      return result;
+    } catch (error) {
+      if (id && this.#turns.get(key!)?.id === id) {
+        this.#turns.delete(key!);
+        this.#performance({ action: 'turn', id, status: 'failed' });
+      }
+      throw error;
+    }
   }
 
   respond(threadId: string, requestId: string, result: object, connectionNonce?: string): void {

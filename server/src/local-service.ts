@@ -114,6 +114,7 @@ import { createRuntimeComponentsRouter } from './routes/runtime-components.js';
 import { verifyVideoRuntime } from '../../packages/core/src/video-runtime.js';
 
 export interface LocalServiceOptions {
+  performance?:(event:import('../../packages/core/src/codex-conversation-client.js').CodexPerformanceEvent & {role:'codex'|'deepseek'|'workbuddy'})=>void;
   applicationRoot: string;
   webRoot: string;
   appDataDir: string;
@@ -238,6 +239,12 @@ export async function startLocalService(options: LocalServiceOptions) {
         busy:()=>Boolean(conversations?.hasActiveWork()||nativeWorkflow?.hasActiveWork()),restart:()=>workbuddyClient.restart()});
       workbuddyClient = new CodexConversationClient(runtime,{resolveRuntime,beforeRequest,getWorkBuddyRuntime:()=>workbuddy!.launch(),beforeConnect:()=>client!.connect()});
       conversationClient = new ProviderConversationClient(client,deepseek,workbuddyClient,{identity:()=>workbuddy!.identity(),assertThread:id=>workbuddy!.assertThread(id),recordThread:(id,identity)=>workbuddy!.recordThread(id,identity)});
+      for (const [engine, role] of [[client, 'codex'], [deepseek, 'deepseek'], [workbuddyClient, 'workbuddy']] as const) {
+        engine.performance = event => {
+          try { options.performance?.({ ...event, role }); }
+          catch { /* Diagnostics must not interrupt client events. */ }
+        };
+      }
       account = new CodexAccountService(client, options.appDataDir, {
         getImageCapability: () => nativeWorkflow?.imageCapability ?? "unverified"
       });
