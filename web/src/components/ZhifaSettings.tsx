@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { LocalCredentialNotice } from './LocalCredentialNotice.js';
 import type { IntegrationSecretName, ZhifaSettings as Settings, ZhifaSettingsPatch } from "@core/integration-settings-types.js";
 import { getWorkbenchApi } from "../lib/workbench-api.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
@@ -179,13 +178,11 @@ export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: s
       <div className="zf-row"><span className="zf-row__label">Team ID</span><div className="zf-row__control"><input className="zf-wide" aria-label="Team ID" disabled={busy} value={settings.yixiaoer.teamId} onChange={event => setSettings({ ...settings, yixiaoer: { ...settings.yixiaoer, teamId: event.target.value } })} /></div></div>
       <div className="zf-row"><span className="zf-row__label">Client ID</span><div className="zf-row__control"><input className="zf-wide" aria-label="Client ID" disabled={busy} value={settings.yixiaoer.clientId} placeholder="留空使用云端" onChange={event => setSettings({ ...settings, yixiaoer: { ...settings.yixiaoer, clientId: event.target.value } })} /></div></div>
       {secretField("蚁小二 API Key", "yixiaoerApiKey", settings.yixiaoer.apiKeyConfigured)}
-      <LocalCredentialNotice />
       <div className="zf-foot"><button type="button" disabled={busy || !projectId} title={!projectId ? "先在项目管理中选择项目" : undefined} onClick={() => void checkConnection("yixiaoer")}>检查蚁小二连接</button><button type="button" className="zf-primary" disabled={busy} onClick={() => void save("yixiaoer", { yixiaoer: { teamId: settings.yixiaoer.teamId, clientId: settings.yixiaoer.clientId } })}>保存蚁小二连接</button></div>
     </section></div>;
   const show = (key: string) => part ? (PARTS[part] as readonly string[]).includes(key) : pane === key || key === "host" && pane === "schedule";
   const sections = [{ key: "feishu", label: "飞书接入" }, { key: "accounts", label: "账号授权" }, { key: "schedule", label: "定时任务" }, { key: "import", label: "导入排期" }, { key: "music", label: "默认音乐" }, { key: "agent", label: "Agent 技能" }, { key: "cloud", label: "云端助手" }, { key: "backup", label: "数据与备份" }];
   return <div className="zhifa-settings">
-    {(show('feishu') || show('cloud')) && <LocalCredentialNotice />
     {restorePreview && <WorkbenchModal label="恢复项目工作草稿" onClose={() => setRestorePreview(undefined)}>
       <p>恢复会替换当前项目的账号池、时间窗、本地稿与安排。请核对变化后确认。</p>
       <dl className="zf-meta"><dt>账号池</dt><dd>{restorePreview.before?.accounts.length ?? 0} → {restorePreview.state.accounts.length}</dd><dt>时间窗</dt><dd>{restorePreview.before?.windows.length ?? 0} → {restorePreview.state.windows.length}</dd><dt>本地稿</dt><dd>{Object.keys(restorePreview.before?.noteDrafts ?? {}).length} → {Object.keys(restorePreview.state.noteDrafts).length}</dd><dt>安排</dt><dd>{Object.keys(restorePreview.before?.assignments ?? {}).length} → {Object.keys(restorePreview.state.assignments).length}</dd></dl>

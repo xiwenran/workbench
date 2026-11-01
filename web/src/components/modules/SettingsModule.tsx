@@ -1,5 +1,4 @@
 import { createPortal } from "react-dom";
-import { CredentialMigrationNotice } from '../CredentialMigrationNotice.js';
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { AppSettings, ImageProviderSecretConfig, ProviderSecretConfig } from "@core/types.js";
@@ -381,7 +380,6 @@ section === "project" ? (
         </div>
 
         <div className="studio-settings-main__body">
-          <CredentialMigrationNotice />
           {shownGroup.map((section) => <div key={section} className="settings-section-part">{renderSection(section)}</div>)}
         </div>
 
