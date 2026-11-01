@@ -118,7 +118,7 @@ export async function prepareComputerUseRuntime({ sourceRoot = repository, resou
     for (const name of ['LICENSE', 'NOTICE']) if (manifest.files[name] !== sha256(await fs.readFile(path.join(sourceRoot, 'vendor/computer-use', name)))) throw new Error('已有运行资源的许可文本已变化，请使用新的资源目录');
     return manifest;
   }
-  const cacheRoot = path.join(sourceRoot, 'vendor/computer-use/0.37.0/cache');
+  const cacheRoot = path.join(repository, 'vendor/computer-use/0.37.0/cache');
   const packages = lock.packages.filter(pkg => ['@trycua/cua-driver', '@ubjs/core', '@ubjs/node'].includes(pkg.name) || pkg.name.endsWith('-' + configuration.nativeSuffix));
   const contents = [];
   for (const pkg of packages) {
