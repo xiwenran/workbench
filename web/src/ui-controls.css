@@ -1457,7 +1457,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 
 /* 会话中栏：保留调整后的字号、间距与层级，恢复白色卡片及选中柔光效果。 */
 html:root .conversation__nav.conversation__nav--sample {
-  --nav-line: var(--f3, rgba(120,130,190,.16)); --nav-hover: rgba(120,130,190,.08); --nav-current: rgba(120,130,190,.12);
+  --nav-line: var(--f3, rgba(120,130,190,.16)); --nav-hover: rgba(120,130,190,.08);
   padding: 10px 8px 12px;
 }
 html:root .conversation__nav.conversation__nav--sample .conversation__search { margin: 4px 2px 0; }
@@ -1478,7 +1478,7 @@ html:root .conversation__nav.conversation__nav--sample .conversation__nav-headin
   color: var(--l3); font-size: 13px; font-weight: 500; letter-spacing: 0;
 }
 html:root .conversation__nav.conversation__nav--sample .conversation__nav-heading:has(+ .conversation__nav-project) { display: none; }
-/* 项目行：箭头在左随展开旋转，文件夹单色描边，当前项目淡蓝紫底 */
+/* 项目行保留已调整的排版，当前项目恢复透明底。 */
 html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle,
 html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle.is-current,
 html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle.is-current:hover {
@@ -1486,8 +1486,9 @@ html:root .conversation__nav.conversation__nav--sample [class].conversation__nav
   border-radius: 10px; background: transparent; box-shadow: none; color: var(--l2); font-size: 14px; font-weight: 400;
 }
 html:root .conversation__nav.conversation__nav--sample .conversation__nav-project + .conversation__nav-project { margin-top: 4px; }
-html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle:hover:not(:disabled) { background: var(--nav-hover); }
-html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle.is-current { background: var(--nav-current); color: var(--l1); }
+html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle:hover:not(:disabled) { background: rgba(255,255,255,.7); }
+html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle.is-current,
+html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle.is-current:hover { background: transparent; color: var(--l1); }
 html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle .conversation__project-name { color: inherit; font-size: 14px; font-weight: 500; }
 html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle.is-current .conversation__project-name { color: var(--l1); }
 html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle .conversation__project-folder { display: block; flex: none; width: 13px; height: 13px; color: var(--l3); }
