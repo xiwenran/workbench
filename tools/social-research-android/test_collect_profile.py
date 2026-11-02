@@ -1,9 +1,36 @@
 import unittest
+from types import SimpleNamespace
+from collect_profile import current_app
 from collect_profile import system_access_state
 from collect_profile import visible_rows, access_state, card_rows, comments_button, comment_summary, profile_intent, reply_expander, detail_activity, xhs_content_missing, xhs_video_matches
 
 
 class NativeReadTests(unittest.TestCase):
+    def test_android_15_foreground_overrides_stale_adbutils_result(self):
+        class Device:
+            def shell(self, args):
+                return SimpleNamespace(exit_code=0, output="  topResumedActivity=ActivityRecord{abc u0 com.ss.android.ugc.aweme.mobile/com.ss.android.ugc.aweme.splash.SplashActivity t37}\n")
+            def app_current(self):
+                raise AssertionError("Must not read historical Chrome task")
+        self.assertEqual(current_app(Device()), {
+            "package": "com.ss.android.ugc.aweme.mobile",
+            "activity": "com.ss.android.ugc.aweme.splash.SplashActivity"})
+
+    def test_foreground_falls_back_only_when_new_marker_is_absent(self):
+        class Device:
+            def shell(self, args):
+                return SimpleNamespace(exit_code=0, output="mResumedActivity: legacy")
+            def app_current(self):
+                return {"package": "legacy", "activity": "legacy.Main"}
+        self.assertEqual(current_app(Device())["package"], "legacy")
+
+    def test_foreground_shell_failure_is_not_hidden_by_fallback(self):
+        class Device:
+            def shell(self, args):
+                return SimpleNamespace(exit_code=1, output="Permission denied")
+        with self.assertRaisesRegex(RuntimeError, "前台应用"):
+            current_app(Device())
+
     def test_system_anr_is_distinct_from_loading_or_login(self):
         self.assertEqual(system_access_state('<hierarchy><node package="android" resource-id="android:id/aerr_close" text="Close app" /></hierarchy>'), "app_not_responding")
         self.assertIsNone(system_access_state('<hierarchy><node package="com.xingin.xhs" text="Close app" /></hierarchy>'))

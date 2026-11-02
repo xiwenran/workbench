@@ -40,7 +40,7 @@ class FakeRuntime:
         return self.protected
     def status(self):
         return {"state": "ready"}
-    def adb_run(self, *args):
+    def adb_run(self, *args, timeout=15):
         self.calls.append(args)
         output = ""
         code = 0
@@ -79,6 +79,19 @@ UI = {"running": True, "profile": "研究入口", "u2Version": setup.U2_VERSION}
 
 
 class PrepareTests(unittest.TestCase):
+    def test_ui_sets_supported_click_delay_before_navigating(self):
+        d = MagicMock()
+        d.settings = {}
+        d.app_current.return_value = {'package': setup.PACKAGE}
+        d.shell.return_value.exit_code = 0
+        d.shell.return_value.output = ''
+        d.return_value.wait.return_value = False
+        def first_tap(*args, **kwargs):
+            self.assertEqual(d.settings.get('operation_delay'), (0, 0.4))
+            raise RuntimeError('first navigation reached')
+        with patch.object(setup, 'tap', side_effect=first_tap), self.assertRaisesRegex(RuntimeError, 'first navigation reached'):
+            setup.ui_prepare(d, False)
+
     def test_tap_requeries_once_only_for_pre_click_stale_element(self):
         first, second = MagicMock(), MagicMock()
         first.click.side_effect = RuntimeError('androidx.test.uiautomator.StaleObjectException')
@@ -126,6 +139,40 @@ class PrepareTests(unittest.TestCase):
         with patch.object(setup, "ui_process", return_value=UI):
             setup.prepare(self.runtime)
         self.assertIn(("shell", "cmd", "wifi", "connect-network", "AndroidWifi", "open"), self.runtime.calls)
+
+    def test_disabled_wifi_is_enabled_before_reading_or_scanning_virtual_ap(self):
+        original = self.runtime.adb_run
+        enabled = False
+        def command(*args, **kwargs):
+            nonlocal enabled
+            if args == ("shell", "svc", "wifi", "enable"):
+                enabled = True
+            if args == ("shell", "cmd", "wifi", "status") and not enabled:
+                return subprocess.CompletedProcess(args, 0, stdout=b"Wifi is disabled", stderr=b"")
+            if args == ("shell", "cmd", "wifi", "list-scan-results") and not enabled:
+                return subprocess.CompletedProcess(args, 0, stdout=b"Wifi scanning is only available when wifi is enabled\nNo scan results", stderr=b"")
+            return original(*args, **kwargs)
+        self.runtime.adb_run = command
+        with patch.object(setup, "ui_process", return_value=UI):
+            setup.prepare(self.runtime)
+        self.assertTrue(enabled)
+
+    def test_first_vpn_install_waits_for_slow_emulator_then_verifies_package(self):
+        original = self.runtime.adb_run
+        installed = False
+        def command(*args, **kwargs):
+            nonlocal installed
+            if args[:3] == ("shell", "dumpsys", "package") and not installed:
+                return subprocess.CompletedProcess(args, 0, stdout=b"", stderr=b"")
+            if args[:2] == ("install", "-r"):
+                self.assertGreaterEqual(kwargs.get("timeout", 15), 120)
+                installed = True
+                return subprocess.CompletedProcess(args, 0, stdout=b"Success", stderr=b"")
+            return original(*args, **kwargs)
+        self.runtime.adb_run = command
+        with patch.object(setup, "obtain_apk", return_value=Path("fixture.apk")), patch.object(setup, "ui_process", return_value=UI):
+            setup.prepare(self.runtime)
+        self.assertTrue(installed)
 
     def test_unknown_wifi_never_connects_and_preserves_failure_evidence(self):
         original = self.runtime.adb_run

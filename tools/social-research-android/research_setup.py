@@ -47,8 +47,8 @@ TEMPLATE_SHA256 = hashlib.sha256(TEMPLATE.encode()).hexdigest()
 GUEST_TEMPLATE = "/sdcard/Download/research-host.yaml"
 
 
-def checked(runtime, *args):
-    result = runtime.adb_run(*args)
+def checked(runtime, *args, timeout=None):
+    result = runtime.adb_run(*args) if timeout is None else runtime.adb_run(*args, timeout=timeout)
     if result.returncode:
         raise RuntimeError("研究设备命令失败：" + " ".join(args[:3]))
     return result.stdout.decode("utf-8", errors="replace").strip()
@@ -265,7 +265,7 @@ def prepare(runtime, apk_path=None):
     package = checked(runtime, "shell", "dumpsys", "package", PACKAGE)
     if not re.search(r"versionCode=" + VERSION_CODE + r"\b", package):
         apk = obtain_apk(runtime, apk_path)
-        installed = checked(runtime, "install", "-r", str(apk))
+        installed = checked(runtime, "install", "-r", str(apk), timeout=120)
         if "Success" not in installed:
             raise RuntimeError("研究 VPN 安装未确认成功")
         package = checked(runtime, "shell", "dumpsys", "package", PACKAGE)
@@ -285,6 +285,7 @@ def prepare(runtime, apk_path=None):
     for key, expected in (("http_proxy", ":0"), ("captive_portal_mode", "0")):
         if checked(runtime, "shell", "settings", "get", "global", key) != expected:
             raise RuntimeError("研究设备网络设置回读不符：" + key)
+    checked(runtime, "shell", "svc", "wifi", "enable")
     wifi = checked(runtime, "shell", "cmd", "wifi", "status")
     if not (re.search(r'SSID:\s*"?AndroidWifi"?(?:[,\s]|$)', wifi) and "00:13:10:85:fe:01" in wifi.lower()):
         # Android 开机标记可能先于虚拟 AP 扫描就绪，有限等待同一个内置网络。
@@ -439,7 +440,7 @@ def confirm_vpn_request(d):
 
 
 def ui_prepare(d, reuse):
-    d.click_post_delay = 0.4
+    d.settings["operation_delay"] = (0, 0.4)
     if d.app_current().get("package") == "com.android.vpndialogs":
         confirm_vpn_request(d)
     opened = d.shell(["am", "start", "-W", "-n", PACKAGE + "/com.github.kr328.clash.MainActivityAlias"], timeout=40)

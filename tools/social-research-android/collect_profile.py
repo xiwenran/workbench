@@ -14,6 +14,20 @@ from runtime import Runtime, resolve_runtime
 from comments import extract_comments, merge_comment_samples
 
 
+def current_app(d):
+    # Android 15 uses topResumedActivity; older adbutils may pick a background task.
+    result = d.shell(["dumpsys", "activity", "activities"])
+    if result.exit_code:
+        raise RuntimeError("无法读取安卓前台应用")
+    match = re.search(r"topResumedActivity=ActivityRecord\{[^\n]*?\bu\d+\s+([^/\s]+)/([^\s}]+)", result.output)
+    if not match:
+        return d.app_current()
+    package, activity = match.groups()
+    if activity.startswith("."):
+        activity = package + activity
+    return {"package": package, "activity": activity}
+
+
 def visible_rows(xml, package):
     rows = []
     for node in ET.fromstring(xml).iter("node"):
@@ -155,7 +169,7 @@ def collect_locked(args, runtime):
               "warnings": warnings, "evidence": evidence}
 
     def capture(phase):
-        current = d.app_current()
+        current = current_app(d)
         xml = d.dump_hierarchy()
         index = len(evidence)
         xml_file, png_file = f"screen-{index}.xml", f"screen-{index}.png"
@@ -182,7 +196,7 @@ def collect_locked(args, runtime):
         if result.exit_code != 0 or "Error:" in result.output:
             raise RuntimeError("原生主页启动失败")
         for _ in range(12):
-            current = d.app_current()
+            current = current_app(d)
             rows = visible_rows(d.dump_hierarchy(), package)
             expected = "NewOtherUserActivity" if args.platform == "xhs" else "UserProfileActivity"
             if expected in current.get("activity", "") and card_rows(rows, args.platform):

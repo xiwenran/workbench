@@ -160,8 +160,8 @@ class Runtime:
         temporary.write_text(json.dumps(record))
         os.replace(temporary, file)
 
-    def adb_run(self, *args):
-        return subprocess.run(self.adb + list(args), env=self.env, capture_output=True, timeout=15)
+    def adb_run(self, *args, timeout=15):
+        return subprocess.run(self.adb + list(args), env=self.env, capture_output=True, timeout=timeout)
 
     def research_network(self):
         flag = self.device.get("researchNetwork", sys.platform == "darwin" and self.device.get("personalAccounts") is False)
@@ -452,19 +452,6 @@ class Runtime:
         if existing:
             subprocess.run(self.adb[:3] + ["start-server"], check=True, env=self.env, capture_output=True)
             return self.status()
-        if protected:
-            self.prepare_region()
-        image_options = []
-        for key, flag in (("iccProfile", "-icc-profile"), ("ramdisk", "-ramdisk")):
-            value = self.device.get(key)
-            if value is None:
-                continue
-            if not isinstance(value, str) or not value or Path(value).is_absolute():
-                raise RuntimeError("设备配置必须为当前运行目录内的相对文件")
-            file = (self.root / value).resolve()
-            if not file.is_relative_to(self.root) or not file.is_file():
-                raise RuntimeError("设备配置不存在或超出当前运行目录")
-            image_options.extend([flag, str(file)])
         storage_file = self.root / "native-storage.json"
         if storage_file.exists():
             storage = json.loads(storage_file.read_text())
@@ -478,6 +465,19 @@ class Runtime:
                     raise RuntimeError("挂载点包含其他文件，未挂载")
                 subprocess.run(["hdiutil", "attach", "-nobrowse", "-mountpoint", str(mount), str(image)],
                                check=True, capture_output=True)
+        if protected:
+            self.prepare_region()
+        image_options = []
+        for key, flag in (("iccProfile", "-icc-profile"), ("ramdisk", "-ramdisk")):
+            value = self.device.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, str) or not value or Path(value).is_absolute():
+                raise RuntimeError("设备配置必须为当前运行目录内的相对文件")
+            file = (self.root / value).resolve()
+            if not file.is_relative_to(self.root) or not file.is_file():
+                raise RuntimeError("设备配置不存在或超出当前运行目录")
+            image_options.extend([flag, str(file)])
         for port in (self.device["emulatorPort"], self.device["emulatorPort"] + 1):
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", port))

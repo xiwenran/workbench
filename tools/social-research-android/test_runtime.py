@@ -117,6 +117,26 @@ class RuntimeBoundaryTests(unittest.TestCase):
                                    env=self.runtime.env, capture_output=True)
         self.assertFalse((self.root / "emulator-process.json").exists())
 
+    def test_external_device_image_is_mounted_before_region_reads_avd_config(self):
+        self.runtime.device['researchNetwork'] = True
+        image = self.root / 'device.sparsebundle'
+        image.mkdir()
+        mount = self.root / 'device-data'
+        (self.root / 'native-storage.json').write_text(json.dumps({'diskImage': str(image), 'mountPoint': str(mount)}))
+        mounted = False
+        def run(command, **kwargs):
+            nonlocal mounted
+            if command[:2] == ['hdiutil', 'attach']:
+                mounted = True
+            return subprocess.CompletedProcess(command, 0)
+        def region():
+            self.assertTrue(mounted, '地区准备读取 AVD 前必须挂载原设备映像')
+            raise RuntimeError('region reached after mount')
+        with patch.object(self.runtime, 'owned_process', return_value=None), patch.object(self.runtime, 'network_preflight'), patch.object(
+            self.runtime, 'prepare_region', side_effect=region), patch.object(module.os.path, 'ismount', return_value=False), patch.object(
+            module.subprocess, 'run', side_effect=run), self.assertRaisesRegex(RuntimeError, 'region reached after mount'):
+            self.runtime.start()
+
     def test_research_start_wraps_only_emulator_and_keeps_proxy_credentials_out_of_guest(self):
         self.runtime.device["researchNetwork"] = True
         self.runtime.env["http_proxy"] = "http://fixture.invalid:7897"
