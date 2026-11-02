@@ -30,6 +30,12 @@ node tools/social-research-browser/probe.mjs --upstream --cases tools/social-res
 
 `--public-comments --cases courseware-samples.json` 验证另一条公开分享主评论路径及子评论响应。`--public-profile` 验证旧分享主页接口。二者均受原沙箱和代理约束；后者已返回空响应，未通过分页。评论中的回复计数不能当作已取得子评论正文。定点回归使用 `node --test tools/social-research-browser/public-comments.test.mjs`。
 
+`--sdk-contrast` 调用 `upstream-lock.json` 中记录的另外两套完整 SDK，依赖各自本机源码与虚拟环境。抖音直接调用 DTK 的请求构造、原生签名和传输层，关闭本地补造访客标识。小红书用完整 XHS SDK，通过内存行协议向同一匿名页面请求签名。两个调用器只允许指定官方读取接口，固定研究代理、开启证书校验并拒绝重定向，不启动上游登录、身份池、数据库或服务。完整探针要求主评论、子评论及主页翻页均取得归属匹配的数据；缺项返回非零。
+
+DTK 实测取得 4 条主评论，子评论与主页响应为空。XHS SDK 完成页面签名调用后，评论与主页均返回 `code=-101`，没有接受数据。首次 XHS 探针只到短链未解析，不能计作 API 实测。请求边界检查使用 `PYTHONDONTWRITEBYTECODE=1 python3 tools/social-research-browser/sdk-request-boundary.test.py`，验收判断检查使用 `node --test tools/social-research-browser/sdk-contrast.test.mjs`。这些项目仍只用于本机对照，尚未接入工作台。
+
+外层探针的 SIGTERM／SIGINT 会转发到本次内部采集进程。SDK 运行期间的真实停止复验返回 124，保存中止回执，Python 与 Chrome 均无残留；首次未保存完整回执的失败仍保留。此结论不覆盖强制杀死父进程或断电。
+
 脚本已增加独占目录、Cookie 平台域筛选、受控中止、浏览器进程回收核对和本轮磁盘明文扫描。`--self-test-abort` 在浏览器启动后、平台访问前触发中止测试，预期退出码 124。浏览器错误、上游未取得作品和实际媒体下载失败均返回非零。`allCasesSucceeded` 只表示样本详情编号匹配；分页和子评论必须单独查看，退出码 0 不代表整号采集验收通过。
 
 批次保留上游原有请求间隔，工作进程上限为 180 秒、总上限为 420 秒。单篇沿用较短上限。超时可能只留下部分样本 journal，应先回读实际进度再决定下一次操作。

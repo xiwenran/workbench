@@ -17,5 +17,27 @@
       "patch": "patches/xhs-isolation.patch",
       "mediaDownloadVerified": true
     }
+  ],
+  "contrasts": [
+    {
+      "name": "Douyin_TikTok_Download_API",
+      "repository": "https://github.com/Evil0ctal/Douyin_TikTok_Download_API",
+      "commit": "5aa03528d2e974a0de23faf86597b5af3420df55",
+      "license": "Apache-2.0",
+      "invocationVerified": true,
+      "profilePaginationVerified": false,
+      "replyCommentsVerified": false,
+      "distributed": false
+    },
+    {
+      "name": "xhs",
+      "repository": "https://github.com/ReaJason/xhs",
+      "commit": "f4b62d9f8e4078e631fc6e4ec8e430bc711ee9f0",
+      "license": "MIT",
+      "invocationVerified": true,
+      "profileDataAccepted": false,
+      "commentDataAccepted": false,
+      "distributed": false
+    }
   ]
 }

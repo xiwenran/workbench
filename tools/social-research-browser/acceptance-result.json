@@ -187,12 +187,44 @@
     "profileStatus": "HTTP 200, empty body; pagination not verified",
     "regressionTests": {"passed": 4, "failed": 0}
   },
+  "additionalCompleteSdkContrasts": {
+    "dtk": {
+      "directory": "/private/tmp/xhs-rb-20261103-dtk-sdk-01",
+      "mainComments": 4,
+      "mainCommentIdentityMatched": true,
+      "replyResponseBytes": 0,
+      "profileResponseBytes": 0,
+      "fabricatedVisitorDisabled": true,
+      "accepted": false
+    },
+    "xhs": {
+      "directory": "/private/tmp/xhs-rb-20261103-xhs-sdk-reviewed-02",
+      "pageSignatureCalls": 2,
+      "commentResponseCode": -101,
+      "profileResponseCode": -101,
+      "accepted": false
+    },
+    "requestBoundaryTests": {"passed": 2, "failed": 0},
+    "sdkAcceptanceTests": {"passed": 1, "failed": 0},
+    "receiptCaveat": "Real contrast runs predate strict probePassed exit-code handling; inspect their payloads rather than exit code 0."
+  },
   "controlledAbort": {
     "exitCode": 124,
     "timedOut": false,
     "remainingBrowserPids": [],
     "policySha256": "5bcd8c0dc45345b8a771ac0421998f21405bf304146b6e7a4c2d16cfc3fc3382",
     "stderrBytes": 0
+  },
+  "sdkControlledAbort": {
+    "receipt": "/private/tmp/xhs-sdk-controlled-abort-02-result.json",
+    "triggeredDuringSdk": true,
+    "outerProcessExitCode": 124,
+    "innerProcessExitCode": 124,
+    "aborted": true,
+    "sdkWorkerAlive": false,
+    "remainingBrowserPids": [],
+    "stderrBytes": 0,
+    "priorFailure": "/private/tmp/xhs-sdk-controlled-abort-01-result.json: exit 1 with no complete receipt; not accepted"
   },
   "knownFailedRuns": [
     "courseware-cold-01: worker terminated at old 40-second budget",
@@ -211,5 +243,5 @@
     "workbench integration"
   ],
   "auditScope": "current run regular files and diagnostic output, visitor values at least 16 characters; excludes swap, memory dumps, short values and unrelated system files",
-  "sourceChangesAfterDataRounds": "Added alternate public-route probes, XHS sequential batches, missing-case and missing-file failure status; ID-based media ownership configuration verified in xhs-batch-owned-01. Existing isolation checks not rerun."
+  "sourceChangesAfterDataRounds": "Added complete SDK contrast calls with constrained official HTTP routes, proxy/TLS/redirect enforcement and page signing. Strict SDK acceptance and parent-abort process ownership added after the recorded runs; covered by scoped offline acceptance/boundary checks, not a new successful live API run. Existing isolation checks not rerun."
 }

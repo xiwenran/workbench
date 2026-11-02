@@ -31,7 +31,9 @@ if(process.argv[2]!=='--child'){
  const {build}=await import('esbuild');
  await build({entryPoints:[path.resolve('packages/core/src/social-research/downloads.ts')],bundle:true,platform:'node',format:'esm',outfile:path.join(root,'download-core.mjs'),logLevel:'silent'});
  const node=await realpath(process.execPath);
- const policy=isolationPolicy({root,readPaths:[path.dirname(node),path.dirname(source),path.resolve('.tmp/research-browser-isolation-20261103/upstream/DouK-Downloader'),path.resolve('.tmp/research-browser-isolation-20261103/upstream/XHS-Downloader'),path.resolve('node_modules')]});
+ const contrast=process.argv.includes('--sdk-contrast');
+ const contrastPaths=contrast?[path.resolve('.tmp/research-browser-isolation-20261103/upstream/Download-API-contrast'),path.resolve('.tmp/research-browser-isolation-20261103/upstream/xhs-sdk-contrast')]:[];
+ const policy=isolationPolicy({root,readPaths:[path.dirname(node),path.dirname(source),path.resolve('.tmp/research-browser-isolation-20261103/upstream/DouK-Downloader'),path.resolve('.tmp/research-browser-isolation-20261103/upstream/XHS-Downloader'),...contrastPaths,path.resolve('node_modules')]});
  await writeFile(path.join(root,'sandbox.sb'),policy,{mode:0o600});
  await writeFile(path.join(root,'denied-read-canary.txt'),'synthetic canary',{mode:0o600});
  // The canary is outside the child's allowed read directory.
@@ -45,6 +47,9 @@ if(process.argv[2]!=='--child'){
  env.RESEARCH_SKIP_MEDIA=process.argv.includes('--metadata-only')?'1':'0';
  env.RESEARCH_PUBLIC_COMMENTS=process.argv.includes('--public-comments')?'1':'0';
  env.RESEARCH_PUBLIC_PROFILE=process.argv.includes('--public-profile')?'1':'0';
+ env.RESEARCH_SDK_CONTRAST=contrast?'1':'0';
+ env.RESEARCH_DTK_SDK=path.resolve('.tmp/research-browser-isolation-20261103/upstream/Download-API-contrast');
+ env.RESEARCH_XHS_SDK=path.resolve('.tmp/research-browser-isolation-20261103/upstream/xhs-sdk-contrast');
  env.XHS_VOLUME=path.join(root,'Volume');
  env.RESEARCH_XHS_PATH=path.resolve('.tmp/research-browser-isolation-20261103/upstream/XHS-Downloader');
  env.RESEARCH_SAMPLE_URL=sample.href;
@@ -53,8 +58,11 @@ if(process.argv[2]!=='--child'){
  const child=spawn('/usr/bin/sandbox-exec',['-f',path.join(root,'sandbox.sb'),node,source,'--child',root],{env,stdio:['ignore','pipe','pipe']});
  let output='',errors='';child.stdout.on('data',b=>output+=b);child.stderr.on('data',b=>errors+=b);
  let timedOut=false,hardStop;
- const timer=setTimeout(()=>{timedOut=true;child.kill('SIGTERM');hardStop=setTimeout(()=>{if(child.exitCode===null)child.kill('SIGKILL')},5000)},cases?420000:120000);
+ const stopChild=()=>{child.kill('SIGTERM');if(!hardStop)hardStop=setTimeout(()=>{if(child.exitCode===null)child.kill('SIGKILL')},5000)};
+ process.once('SIGTERM',stopChild);process.once('SIGINT',stopChild);
+ const timer=setTimeout(()=>{timedOut=true;stopChild()},cases?420000:120000);
  const code=await new Promise(r=>child.once('exit',r));clearTimeout(timer);clearTimeout(hardStop);server.close();
+ process.removeListener('SIGTERM',stopChild);process.removeListener('SIGINT',stopChild);
  let finalReceipt;try{finalReceipt=JSON.parse(output)}catch{}
  const alive=[];for(const pid of finalReceipt?.chromePids??[])try{process.kill(pid,0);alive.push(pid)}catch(e){if(e.code!=='ESRCH')alive.push(pid)}
  await writeFile(path.join(root,'process.json'),JSON.stringify({exitCode:code,timedOut,remainingBrowserPids:alive,policySha256:createHash('sha256').update(policy).digest('hex'),stderrBytes:Buffer.byteLength(errors)},null,2));
@@ -148,6 +156,11 @@ if(process.argv[2]!=='--child'){
   try{const d=createDecipheriv('aes-256-gcm',key,iv);d.setAuthTag(tag);d.update(corrupted);d.final();receipt.tamperingRejected=false}catch{receipt.tamperingRejected=true}
   receipt.loggedInMarkerAbsent=!auditCookies.some(c=>['sessionid','sessionid_ss','sid_guard','web_session'].includes(c.name));
   if(!receipt.loggedInMarkerAbsent||!receipt.cookieEncryptionRoundTrip||!receipt.tamperingRejected)throw Error('Visitor isolation or encrypted snapshot check failed');
+  if(process.env.RESEARCH_SDK_CONTRAST==='1'){
+   const {runSdkContrast}=await import('./sdk-contrast.mjs');
+   receipt.sdkContrast=await runSdkContrast({platform:isXhs?'xhs':'douyin',page,cookies,root,userAgent:await page.evaluate(()=>navigator.userAgent),visitorParams,trackVisitorValues:values=>visitorValues.push(...values),onProcess:child=>upstreamProcess=child});
+  }
+  if(aborted)throw Error('Collection aborted before next upstream call');
   if(process.env.RESEARCH_UPSTREAM==='1'){
    receipt.visitorParameterPresentBeforeTransfer=!!visitorParams.uifid;
    const upstream=isXhs?process.env.RESEARCH_XHS_PATH:process.env.RESEARCH_UPSTREAM_PATH;
@@ -187,5 +200,5 @@ if(process.argv[2]!=='--child'){
  if(containsVisitorValue(JSON.stringify(receipt),visitorValues))throw Error('Visitor value found in diagnostic output; receipt withheld');
  await writeFile(path.join(root,'receipt.json'),JSON.stringify(receipt,null,2),{mode:0o600});
  console.log(JSON.stringify(receipt));
- process.exitCode=aborted?124:!receipt.visitorValuesAbsentFromArtifacts?5:receipt.browserErrorClass?2:receipt.mediaFiles?.some(f=>f.state==='failed')||receipt.upstream?.mediaComplete===false?6:receipt.upstream?.allCasesReturned===false?3:receipt.upstream?.state==='case_results'&&!receipt.upstream.allCasesSucceeded?3:receipt.upstream&&!['data_returned','media_saved','case_results'].includes(receipt.upstream.state)?3:process.env.RESEARCH_PUBLIC_PROFILE==='1'&&!receipt.publicProfile?.paginationPassed?3:0;
+ process.exitCode=aborted?124:!receipt.visitorValuesAbsentFromArtifacts?5:receipt.browserErrorClass?2:receipt.mediaFiles?.some(f=>f.state==='failed')||receipt.upstream?.mediaComplete===false?6:receipt.upstream?.allCasesReturned===false?3:receipt.upstream?.state==='case_results'&&!receipt.upstream.allCasesSucceeded?3:receipt.upstream&&!['data_returned','media_saved','case_results'].includes(receipt.upstream.state)?3:process.env.RESEARCH_SDK_CONTRAST==='1'&&!receipt.sdkContrast?.probePassed?3:process.env.RESEARCH_PUBLIC_PROFILE==='1'&&!receipt.publicProfile?.paginationPassed?3:0;
 }
