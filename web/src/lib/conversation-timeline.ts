@@ -197,6 +197,22 @@ export function timelineEntries(turns: CodexTurn[], live: LiveTimeline, liveTurn
   return entries;
 }
 
+function visibleAgentText(value: string): string {
+  let text = value;
+  for (const name of ["collaboration", "lark"]) {
+    const open = `<workbench-${name}>`, close = `</workbench-${name}>`;
+    let start: number;
+    while ((start = text.indexOf(open)) >= 0) {
+      const end = text.indexOf(close, start + open.length);
+      text = text.slice(0, start) + (end < 0 ? "" : text.slice(end + close.length));
+    }
+    // A streamed opening tag can arrive across several deltas.
+    const tail = text.lastIndexOf("<");
+    if (tail >= 0 && open.startsWith(text.slice(tail))) text = text.slice(0, tail);
+  }
+  return text === value ? text : text.trimEnd();
+}
+
 export function timelineItemText(item: TimelineItem): string {
   if (item.type === "hostTask") return [string(item.name), string(item.error), string(item.agentThreadId)].filter(Boolean).join("\n");
   if (item.type === "hookRun") {
@@ -253,17 +269,20 @@ export function timelineItemText(item: TimelineItem): string {
     : userContent ? [item.content]
     : [item.text, item.content, item.message, item.output, item.result, item.summary];
   for (const value of fields) {
-    if (typeof value === "string" && value) return value;
-    if (Array.isArray(value) && value.length) return value.map((part, index) => {
-      if (typeof part === "string") return part;
-      const obj = record(part);
-      // Native turns append this host block after the user's own text, including steers.
-      if (item.type === "userMessage" && index > 0 && obj.type === "text" &&
-          /^Echo 管线只读入口（当前回合，新旧聊天共用）：本人输入 SHA-256=[a-f0-9]{64}。/.test(string(obj.text))) return "";
-      if (item.type === "userMessage" && obj.type === "skill") return "";
-      if (item.type === "userMessage" && ["localImage", "image", "input_image"].includes(string(obj.type))) return "";
-      return string(obj.text) || string(obj.path) || string(obj.diff) || "";
-    }).filter(Boolean).join("\n");
+    if (typeof value === "string" && value) return item.type === "agentMessage" ? visibleAgentText(value) : value;
+    if (Array.isArray(value) && value.length) {
+      const text = value.map((part, index) => {
+        if (typeof part === "string") return part;
+        const obj = record(part);
+        // Native turns append host blocks after the user's own text, including steers.
+        if (item.type === "userMessage" && index > 0 && obj.type === "text" &&
+            /^(?:Echo 管线只读入口（当前回合，新旧聊天共用）：本人输入 SHA-256=[a-f0-9]{64}。|本轮任务规则发现（流程约定，非机械权限拦截）：|工作台可选范围建议（只整理，不创建或移交）：)/.test(string(obj.text))) return "";
+        if (item.type === "userMessage" && obj.type === "skill") return "";
+        if (item.type === "userMessage" && ["localImage", "image", "input_image"].includes(string(obj.type))) return "";
+        return string(obj.text) || string(obj.path) || string(obj.diff) || "";
+      }).filter(Boolean).join("\n");
+      return item.type === "agentMessage" ? visibleAgentText(text) : text;
+    }
   }
   return "";
 }

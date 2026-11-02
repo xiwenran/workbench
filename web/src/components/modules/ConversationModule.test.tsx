@@ -990,6 +990,29 @@ test("所属intent聊天只显示本人原文和正常回复，内部整理合�
  }finally{await act(async()=>root.unmount());Object.assign(conversationApi,original);}
 });
 
+test("协作记录读取中或失败时，用户内部上下文和助手协议仍隐藏",async()=>{
+ const original={...conversationApi};
+ conversationApi.preferences=async()=>({pinnedThreads:[],collapsedCwds:[]});conversationApi.savePreferences=async value=>value;
+ conversationApi.clientState=async()=>({});conversationApi.saveClientState=async()=>({});conversationApi.skills=async cwd=>({cwd,skills:[],errors:[]});
+ conversationApi.list=async()=>({threads:[{id:'pending-display',cwd:'/work',name:'记录延迟测试'}],nextCursor:null});
+ conversationApi.readPage=async id=>({thread:{id,cwd:'/work'},link:{threadId:id,cwd:'/work',createdAt:'now'},turns:[{id:'turn',status:'completed',items:[{id:'u',type:'userMessage',content:[{type:'text',text:'完成了吗'},{type:'text',text:'本轮任务规则发现（流程约定，非机械权限拦截）：PRIVATE_RULE'},{type:'text',text:'工作台可选范围建议（只整理，不创建或移交）：PRIVATE_SCOPE'}]},{id:'a',type:'agentMessage',text:'已核对。<workbench-collaboration>{"nonce":"PRIVATE_PROTOCOL"}</workbench-collaboration>'}]}],nextCursor:null,eventCursor:0,eventEpoch:'test',historyMode:'native'});
+ let reject!:(reason:Error)=>void;
+ conversationApi.readCollaboration=()=>new Promise((_resolve,rejectPromise)=>{reject=rejectPromise;});
+ conversationApi.listCollaborationOutcomes=async()=>[];conversationApi.events=()=>()=>{};
+ const {window}=parseHTML('<html><body><div id="root"></div></body></html>');window.document.oninput=null;
+ Object.defineProperty(window,'location',{configurable:true,value:{protocol:'http:'}});
+ Object.assign(globalThis,{React,window,document:window.document,HTMLElement:window.HTMLElement,HTMLTextAreaElement:window.HTMLTextAreaElement,HTMLInputElement:window.HTMLInputElement,Event:window.Event,Node:window.Node,IS_REACT_ACT_ENVIRONMENT:true});Object.defineProperty(globalThis,'navigator',{configurable:true,value:window.navigator});
+ const host=document.getElementById('root')!,{createRoot}=await import('react-dom/client'),root=createRoot(host);
+ const check=()=>{assert.match(host.textContent!,/完成了吗/);assert.match(host.textContent!,/已核对/);assert.doesNotMatch(host.textContent!,/PRIVATE_RULE|PRIVATE_SCOPE|PRIVATE_PROTOCOL|workbench-collaboration/);};
+ try{
+  await act(async()=>root.render(<ConversationModule bootstrap={{settings:{projectRoot:'/work'},projects:[]} as unknown as BootstrapState} selectedProjectId=""/>));
+  await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(node=>node.textContent?.includes('记录延迟测试'))!.click());
+  check();
+  await act(async()=>reject(new Error('协作记录暂不可读')));
+  check();assert.match(host.textContent!,/协作记录暂不可读/);
+ }finally{await act(async()=>root.unmount());Object.assign(conversationApi,original);}
+});
+
 test("草稿来源保留程序片段，手动追加无需清空引用即可发起",()=>{
  const inserted="请新建一个独立会话检查材料";
  const initial={text:inserted,mask:"0".repeat(inserted.length)};

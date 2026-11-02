@@ -2,6 +2,33 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { applyTimelineEvent, emptyLiveTimeline, retainLiveChecks, timelineEntries, timelineItemText } from "./conversation-timeline.js";
 
+test("没有协作快照时也隐藏附加规则和范围建议，保留本人输入及工具原文", () => {
+  const rule = '本轮任务规则发现（流程约定，非机械权限拦截）：本人输入来源=composerText，内部查询参数';
+  const scope = '工作台可选范围建议（只整理，不创建或移交）：本人输入原文="完成了吗"。nonce=fixture';
+  const content = [{type:'text',text:'完成了吗'},{type:'localImage',path:'/synthetic/ref.png'},... [rule,scope].map(text=>({type:'text',text}))];
+  assert.equal(timelineItemText({type:'userMessage',content}), '完成了吗');
+  for (const text of [rule,scope]) {
+    assert.equal(timelineItemText({type:'userMessage',content:[{type:'text',text}]}), text);
+    assert.equal(timelineItemText({type:'commandExecution',command:text}), text);
+  }
+  assert.equal(content.length,4);
+});
+
+test("助手协议隐藏独立于协作快照，流式分段保持原记录并隐藏未闭合参数", () => {
+  const protocol = '<workbench-collaboration>{"nonce":"fixture-nonce"}</workbench-collaboration>';
+  assert.equal(timelineItemText({type:'agentMessage',text:`已整理。${protocol}\n后续正文。`}), '已整理。\n后续正文。');
+  assert.equal(timelineItemText({type:'agentMessage',content:[{type:'text',text:`已整理。${protocol}`}]}),'已整理。');
+  assert.equal(timelineItemText({type:'agentMessage',text:'已整理。<workbench-lark>{"nonce":"private"}</workbench-lark>'}),'已整理。');
+  let live = emptyLiveTimeline(), raw='';
+  for (const delta of ['已整理。', '<workbench-collab', 'oration>', '{"nonce":"fixture-nonce"}', '</workbench-collaboration>']) {
+    raw+=delta;
+    live=applyTimelineEvent(live,{method:'item/agentMessage/delta',params:{itemId:'answer',turnId:'turn',delta}});
+    const item=timelineEntries([],live,'turn')[0].item;
+    assert.equal(timelineItemText(item),'已整理。');
+    assert.equal(item.text,raw);
+  }
+});
+
 test("用户消息隐藏宿主追加的管线上下文，保留输入、附件和真实工具记录", () => {
   const context = `Echo 管线只读入口（当前回合，新旧聊天共用）：本人输入 SHA-256=${'a'.repeat(64)}。\npython bridge.py --bound-context '{"project":"/synthetic/project"}'`;
   const content = [{ type: 'text', text: '完成了吗' }, { type: 'localImage', path: '/synthetic/reference.png' }, { type: 'text', text: context }];

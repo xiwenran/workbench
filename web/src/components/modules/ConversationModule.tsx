@@ -1225,20 +1225,14 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const displayedUserTurns = new Set<string>();
   const items = sessionMessages(threadId, turns, liveTimeline, activeTurn, Number(eventAfterRef.current.split(":").at(-1) ?? -1)).map(entry => {
     const intent = (collaboration.snapshot.display ?? collaboration.snapshot.intents)?.find(value => value.turnId === entry.turnId);
-    if (!intent) return entry;
-    if (entry.item.type === "userMessage") {
+    if (intent && entry.item.type === "userMessage") {
       const first = !displayedUserTurns.has(entry.turnId);
       displayedUserTurns.add(entry.turnId);
+      if (!first) return entry;
       const content = Array.isArray(entry.item.content) ? entry.item.content : [];
-      const visible = content.filter(part => !part || typeof part !== "object" || part.type !== "text" ||
-        typeof part.text !== "string" || !/^(?:本轮任务规则发现（流程约定，非机械权限拦截）：|工作台可选范围建议（只整理，不创建或移交）：)/.test(part.text));
-      return {...entry,item:{...entry.item,...(first ? {truncated:false,detailUrl:undefined,
+      return {...entry,item:{...entry.item,truncated:false,detailUrl:undefined,
         ...(typeof entry.item.text === "string" ? {text:intent.userText} : {}),
-        content:[{type:"text",text:intent.userText},...content.filter(part => part && typeof part === "object" && part.type !== "text")]} : {content:visible})}};
-    }
-    if (entry.item.type === "agentMessage" && typeof entry.item.text === "string") {
-      const start = entry.item.text.indexOf("<workbench-collaboration>");
-      if (start >= 0) return {...entry,item:{...entry.item,truncated:false,detailUrl:undefined,text:entry.item.text.slice(0,start).trim() || "正在整理任务范围…"}};
+        content:[{type:"text",text:intent.userText},...content.filter(part => part && typeof part === "object" && part.type !== "text")]}};
     }
     return entry;
   });
@@ -1418,7 +1412,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {!items.length && !threadId && emptyMessage && <div className="conversation__empty-message">{emptyTitle && <h2>{emptyTitle}</h2>}<p>{emptyMessage}</p></div>}{!items.length && !threadId && !emptyMessage && (workflow ? <div className="conversation__empty"><span aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.4"><ellipse cx="24" cy="24" rx="19" ry="8" transform="rotate(52 24 24)"/><ellipse cx="24" cy="24" rx="19" ry="8" transform="rotate(-52 24 24)"/><circle cx="24" cy="24" r="5" fill="currentColor" stroke="none"/><circle cx="35.7" cy="9" r="3.2" fill="currentColor" stroke="none"/><circle cx="12.3" cy="39" r="3.2" fill="currentColor" stroke="none"/></svg></span><h2 className={workflow?.kind === "visual" ? "conversation__empty-title--gradient" : undefined}>{workflow ? workflow.kind === "visual" ? "把材料变成成套图片" : "开始处理内容" : workspaceName}</h2><p>{workflow ? workflow.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕。此入口仅支持 YouTube。" : workflow.kind === "visual" ? "拖入 Word 或正文，用自然语言说明张数、风格和要求。" : "添加内容或文件，描述处理要求。" : "选择项目，描述创作或处理要求。"}</p></div> : <div className="conversation__empty"><p>选择项目，描述创作或处理要求。</p></div>)}
         {turns.some((turn) => (turn.historyWarnings?.length ?? 0) > 0) && <p className="conversation__load-state" role="status">导入历史只展示公开文字，旧工具和图片记录尚未完整还原；过长文字会标为摘录。</p>}
         {threadId && <AuxWorkerTaskPanel key={`aux:${threadId}`} threadId={threadId} turnId={lastTurn?.id ?? ""} turnStatus={lastTurn?.status} onHandoff={text => setDraft(current => current.trim() ? `${current.trimEnd()}\n\n${text}` : text)} />}
-        <ConversationTimeline key={threadId} entries={(controlledWorkflow?.formatEntries?controlledWorkflow.formatEntries(items):items).map(entry=>entry.item.type === "agentMessage" && typeof entry.item.text === "string" ? {...entry,item:{...entry.item,text:entry.item.text.replace(/<workbench-lark>[\s\S]*?(?:<\/workbench-lark>|$)/g,"").trim()}} : entry)} taskTurnId={taskTurnId} focusedEntryKey={taskDetailFocus.key} focusRequest={taskDetailFocus.request} afterTurn={workflow?.kind === "visual" ? (turnId) => {
+        <ConversationTimeline key={threadId} entries={controlledWorkflow?.formatEntries?controlledWorkflow.formatEntries(items):items} taskTurnId={taskTurnId} focusedEntryKey={taskDetailFocus.key} focusRequest={taskDetailFocus.request} afterTurn={workflow?.kind === "visual" ? (turnId) => {
           const generated = items.filter((entry) => entry.turnId === turnId && entry.item.type === "imageGeneration" && entry.item.status === "completed").filter((entry) => conversationMediaUrl(entry.item.mediaUrl) || artifactPaths(entry.item).some(isImage));
           if (!generated.length) return null;
           return <section className="conversation__result-images" key={turnId} aria-label="本轮成品图片">{generated.map((entry, index) => {
