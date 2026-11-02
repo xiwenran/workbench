@@ -246,15 +246,20 @@ export function timelineItemText(item: TimelineItem): string {
     const states = item.agentsStates ?? item.agentStates;
     return states === undefined ? string(item.summary) || string(item.message) : JSON.stringify(states, null, 2);
   }
+  const userContent = item.type === "userMessage" && Array.isArray(item.content) && item.content.some(part => typeof record(part).text === "string");
   const fields = item.type === "commandExecution"
     ? [item.aggregatedOutput, item.output, item.command]
     : item.type === "fileChange" ? [item.changes, item.diff, item.path]
+    : userContent ? [item.content]
     : [item.text, item.content, item.message, item.output, item.result, item.summary];
   for (const value of fields) {
     if (typeof value === "string" && value) return value;
-    if (Array.isArray(value) && value.length) return value.map((part) => {
+    if (Array.isArray(value) && value.length) return value.map((part, index) => {
       if (typeof part === "string") return part;
       const obj = record(part);
+      // Native turns append this host block after the user's own text, including steers.
+      if (item.type === "userMessage" && index > 0 && obj.type === "text" &&
+          /^Echo 管线只读入口（当前回合，新旧聊天共用）：本人输入 SHA-256=[a-f0-9]{64}。/.test(string(obj.text))) return "";
       if (item.type === "userMessage" && obj.type === "skill") return "";
       if (item.type === "userMessage" && ["localImage", "image", "input_image"].includes(string(obj.type))) return "";
       return string(obj.text) || string(obj.path) || string(obj.diff) || "";

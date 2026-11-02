@@ -82,6 +82,19 @@ test("用户气泡隐藏随消息传入的技能路径，保留用户自己输�
   assert.match(doc.querySelector('[data-entry-key="typed-path"]')!.textContent!, /SKILL\.md/);
 });
 
+test("首条与追加用户气泡仅显示原话，管线参数不进入正文", () => {
+  const context = `Echo 管线只读入口（当前回合，新旧聊天共用）：本人输入 SHA-256=${'b'.repeat(64)}。\npython bridge.py --bound-context '{"vault":"/synthetic/vault"}'`;
+  const doc = render([
+    entry('initial', 'userMessage', { content: [{ type: 'text', text: '继续处理' }, { type: 'text', text: context }] }),
+    entry('steer', 'userMessage', { content: [{ type: 'text', text: '完成了吗' }, { type: 'text', text: context }] }),
+    entry('reply', 'agentMessage', { text: '还在处理。' })
+  ]);
+  assert.match(doc.querySelector('[data-entry-key="initial"]')!.textContent!, /继续处理/);
+  assert.match(doc.querySelector('[data-entry-key="steer"]')!.textContent!, /完成了吗/);
+  assert.match(doc.querySelector('[data-entry-key="reply"]')!.textContent!, /还在处理/);
+  assert.doesNotMatch(doc.toString(), /Echo 管线只读入口|bound-context|synthetic\/vault/);
+});
+
 test("空思考摘要不显示，真实摘要保留Markdown", () => {
   const doc = render([entry("empty", "reasoning", { status: "inProgress", summary: [] }), entry("space", "reasoningSummary", { summaryText: "  " }), entry("real", "reasoning", { status: "running", summary: [{ text: "核对 **来源**" }], rawContent: "内部正文" })]);
   assert.equal(doc.querySelector('[data-entry-key="empty"]'), null);

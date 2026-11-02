@@ -2,6 +2,21 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { applyTimelineEvent, emptyLiveTimeline, retainLiveChecks, timelineEntries, timelineItemText } from "./conversation-timeline.js";
 
+test("用户消息隐藏宿主追加的管线上下文，保留输入、附件和真实工具记录", () => {
+  const context = `Echo 管线只读入口（当前回合，新旧聊天共用）：本人输入 SHA-256=${'a'.repeat(64)}。\npython bridge.py --bound-context '{"project":"/synthetic/project"}'`;
+  const content = [{ type: 'text', text: '完成了吗' }, { type: 'localImage', path: '/synthetic/reference.png' }, { type: 'text', text: context }];
+  const item = { type: 'userMessage', text: `完成了吗\n${context}`, content };
+  assert.equal(timelineItemText(item), '完成了吗');
+  assert.equal(content.length, 3, '保留原生记录');
+  assert.equal(timelineItemText({ type: 'userMessage', content: [{ type: 'text', text: context }] }), context, '本人实际输入的同样文字保留');
+  assert.equal(timelineItemText({ type: 'userMessage', content: [{ type: 'text', text: '原话' }, { type: 'text', text: 'Echo 管线只读入口的相关问题' }] }), '原话\nEcho 管线只读入口的相关问题');
+  assert.equal(timelineItemText({ type: 'commandExecution', command: context }), context, '工具详情仍可核对');
+  const turn = { id: 'turn', status: 'completed', items: [item, { id: 'steer', type: 'userMessage', content }] };
+  assert.deepEqual(timelineEntries([turn], emptyLiveTimeline()).map(entry => timelineItemText(entry.item)), ['完成了吗', '完成了吗']);
+  const live = applyTimelineEvent(emptyLiveTimeline(), { method: 'item/started', params: { turnId: 'turn', item: { id: 'live', type: 'userMessage', content } } });
+  assert.equal(timelineItemText(timelineEntries([], live, 'turn')[0].item), '完成了吗');
+});
+
 test("宿主任务使用独立事件，刷新保留状态且更新已保存任务卡", () => {
   const item = { id: "tuyan-host:task", type: "hostTask", name: "核对", agentThreadId: "child", status: "running" };
   const stored = [{ id: "turn", status: "completed", items: [item] }];
