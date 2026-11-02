@@ -3,16 +3,16 @@
   "source": "冻结商品样机的14模块公共闭包，含完整主图变更回执、批准与恢复",
   "private_runtime_data_included": false,
   "files_sha256": {
-    "uploader.py": "b845002a647a89b21e41019d01ee1efe33a73ee4057d25533f664c7100c47b33",
-    "optimized_uploader.py": "2f74336f9fcf5c3aa838e4be08813c661b55417ad2c419b4f1528313b653a77b",
-    "product_updates.py": "6a408ba9e4bd3383c07c2ff1ac9cb014babf402e7f80ebb259f9bd3c30a6cb98",
-    "sku_updates.py": "f51ff65b1eed591d028d73778f5d8d3348a994d2161beaa6afe10c9b38b9f360",
+    "uploader.py": "f3eadb040a35805075708428d414537ffabc2219ab6a9d93dedcfb0fc27396e2",
+    "optimized_uploader.py": "9e7696226f153bb9bc84096e8a1a5bc87d9bd3784e3df1f843ae624fb522bd68",
+    "product_updates.py": "ef1dce24af4a38a513fbd559db46a382e408fa2ed6f187cca880559265773204",
+    "sku_updates.py": "d77218235cd9980ca15d8f2e725b1691b778a351efdef1289ac404da699aef4b",
     "promotions.py": "e0487e2e1b6f23a57b86a54aaebded1511488eec69fd4161f11c4745abab7bb8",
-    "promotion_browser.py": "8ce471c01e1f4811c636a594d04a739c05aec6358f90c814bacbfcbeffdfd5da",
+    "promotion_browser.py": "6e83e666046c750985bcf5cea7075479860a8ab4cc1d507d5bf17d6f9774a0d5",
     "promotion_results.py": "6eb15111f8118ee3430fb27299de8ddbe8ac2226f859b68c52f81abce2357996",
     "promotion_rules.py": "ce3868b1f383ec827fafca7e4af88fc38855ab60988dfab5cdc6fa77e071e49e",
     "product_state.py": "a47ee6a209644039092d95d7909e92301b78085c17e07715d841284618f2c01a",
-    "browser_pages.py": "fb46978b09b44ab39c33350242bc46a71eb512f70353a5e8a4bd486009f48304",
+    "browser_pages.py": "dc2651daa9c16e23ccc5eacb76cc68135a4783341dd1519f082f9d81c996e90b",
     "sku_order.py": "89c2be88841299de902e4883389c9cf960e720ce63ee7350ed214bfd1d487749",
     "delivery_shares.py": "de3d04d12d30a9405ec8064c2221753fe581fa1f78a71853f1b97e70eb7311db",
     "local_assets.py": "d0aa98d36cdae731151ec87bc0e1d1f5f541854cf4c0ea667724d6c47df8ae4b",
@@ -49,5 +49,18 @@
       "assets/product-marketing/teal-coral.png": "fdae8de6c595aa57385f729a7379bdbec686d61586afb31eb2a0017b70d6b77c"
     },
     "verification": "3 palettes x 3 real previews; no-overwrite verified; no platform write"
+  },
+  "workbench_patch": {
+    "revision": "20261102-background-session",
+    "files": [
+      "browser_pages.py",
+      "optimized_uploader.py",
+      "product_updates.py",
+      "sku_updates.py",
+      "promotion_browser.py",
+      "uploader.py"
+    ],
+    "purpose": "独立最小化工具页；操作前识别店铺状态变化弹框并保留表单",
+    "live_shop_write_verified": false
   }
 }

@@ -908,6 +908,8 @@ class FakeClient extends EventEmitter {
   status = "completed";
   cwd = "/tmp";
   runtimeStatus = "idle";
+  stringRuntimeStatus = false;
+  runtimeStatuses: string[] = [];
   unmaterialized = false;
   completeDuringStart = false;
   listGate?: Promise<void>;
@@ -925,7 +927,8 @@ class FakeClient extends EventEmitter {
     if (method === "thread/start") return { thread: { id: "thread-1", cwd: "/tmp", status: { type: this.runtimeStatus }, turns: [] } } as T;
     if (method === "thread/read") {
       if (this.unmaterialized) throw new Error("Codex -32600: thread thread-1 is not materialized yet; includeTurns is unavailable before first user message");
-      return { thread: { id: "thread-1", cwd: this.cwd, status: { type: this.runtimeStatus },
+      const status = this.runtimeStatuses.shift() ?? this.runtimeStatus;
+      return { thread: { id: "thread-1", cwd: this.cwd, status: this.stringRuntimeStatus ? status : { type: status },
         turns: this.pageTurns ?? [{ id: "turn-1", status: this.status }] } } as T;
     }
     if (method === "thread/turns/list") {
@@ -2088,6 +2091,48 @@ test("turn/completed 早于 turn/start 响应时不保留旧回合停止入口",
   assert.equal(fake.calls.at(-1)?.method, "thread/read");
 });
 
+test("原会话切换模型接受两种空闲状态格式，并复核过渡中的状态", async () => {
+  for (const stringRuntimeStatus of [false, true]) {
+    for (const status of ["idle", "notLoaded"]) {
+      const fake = new FakeClient();
+      fake.stringRuntimeStatus = stringRuntimeStatus;
+      fake.runtimeStatus = status;
+      const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient, undefined, {
+        getExecutionConfig: async (override) => override ?? { model: "old-model", effort: "medium" }
+      });
+      const result = await service.startTurn("thread-1", { text: "继续", model: "next-model", effort: "medium" });
+      assert.equal(result.turnId, "turn-2");
+      assert.equal(fake.calls.find(call => call.method === "turn/start")?.params.model, "next-model");
+      assert.equal(fake.calls.find(call => call.method === "turn/start")?.params.threadId, "thread-1");
+    }
+  }
+  const fake = new FakeClient();
+  fake.runtimeStatuses = ["active", "idle"];
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  await service.startTurn("thread-1", { text: "继续" });
+  assert.equal(fake.calls.filter(call => call.method === "thread/read").length, 2);
+});
+
+test("续接复核后仍异常或出现新活跃回合时不会发送", async () => {
+  for (const status of ["active", "systemError", "unknown"]) {
+    const fake = new FakeClient();
+    fake.stringRuntimeStatus = true; fake.runtimeStatus = status;
+    const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+    await assert.rejects(service.startTurn("thread-1", { text: "继续" }), /无法确认.*空闲/);
+    assert.equal(fake.calls.some(call => call.method === "turn/start" || call.method === "thread/resume"), false);
+  }
+  const fake = new FakeClient(); fake.runtimeStatuses = ["active", "idle"];
+  const request = fake.request.bind(fake);
+  fake.request = async function<T>(method: string, params: Record<string, unknown>): Promise<T> {
+    const result = await request<T>(method, params);
+    if (method === "thread/turns/list") this.status = "inProgress";
+    return result;
+  };
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  await assert.rejects(service.startTurn("thread-1", { text: "继续" }), /进行中的回合/);
+  assert.equal(fake.calls.some(call => call.method === "turn/start"), false);
+});
+
 test("复用原生 thread 前检查运行状态，且不会覆盖该 thread 的模型", async () => {
   const fake = new FakeClient();
   const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
@@ -2101,7 +2146,7 @@ test("复用原生 thread 前检查运行状态，且不会覆盖该 thread 的�
   fake.runtimeStatus = "idle";
   const result = await service.startTurn("thread-1", { text: "继续", skillPaths: [{ name: "demo", path: "/tmp/demo/SKILL.md" }] });
   assert.equal(result.turnId, "turn-2");
-  assert.deepEqual(fake.calls.slice(2).map((call) => call.method), ["thread/read", "thread/turns/list", "thread/read", "thread/turns/list", "skills/list", "thread/resume", "turn/start"]);
+  assert.deepEqual(fake.calls.slice(2).map((call) => call.method), ["thread/read", "thread/turns/list", "thread/read", "thread/turns/list", "thread/read", "thread/turns/list", "skills/list", "thread/resume", "turn/start"]);
   const sent = fake.calls.at(-1)!.params;
   assert.equal(sent.threadId, "thread-1");
   assert.equal("model" in sent, false);

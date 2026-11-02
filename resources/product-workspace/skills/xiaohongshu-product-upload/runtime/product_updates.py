@@ -417,6 +417,7 @@ class BrowserAdapter:
         return self.before_commit(data,sections,expected,recovery=True)
 
     def check_identity(self):
+        ui.assert_page_session(self.page)
         if not ui.guarded_editor(self.page.url,self.config):
             ui.invalidate_persisted_product(self.page)
             raise RuntimeError('当前页面不是指定商品')

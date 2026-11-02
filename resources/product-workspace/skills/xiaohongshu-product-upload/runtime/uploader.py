@@ -341,6 +341,8 @@ def existing_page(playwright, config):
         raise RuntimeError("必须唯一匹配当前商品创建页，不会自动创建重复商品")
     page = pages[0]
     page.set_default_timeout(12000)
+    from browser_pages import assert_page_session
+    assert_page_session(page)
     expect(page.get_by_text(config["shop_name"], exact=True)).to_be_visible()
     return page
 

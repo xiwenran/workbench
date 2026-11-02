@@ -11,7 +11,7 @@ from collections import Counter
 from playwright.sync_api import sync_playwright,expect,Error as PlaywrightError
 import optimized_uploader as ui
 from product_state import atomic_json,money
-from browser_pages import managed_page
+from browser_pages import managed_page,assert_page_session
 
 BASE='https://ark.xiaohongshu.com/app-promotion/single-item-special-price/'
 TASK_TIMEOUT_MS=120000
@@ -53,6 +53,7 @@ class PromotionBrowser:
         self._pricing_scroller=None
 
     def shop(self):
+        assert_page_session(self.page)
         expect(self.page.get_by_text(self.config['shop_name'],exact=True)).to_be_visible()
 
     def guard_scope(self,plan):

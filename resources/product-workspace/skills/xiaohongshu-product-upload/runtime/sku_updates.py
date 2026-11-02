@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from product_state import atomic_json, canonical, digest_file, money
 from uploader import inventory_text, delivery_url
-from browser_pages import managed_page,retain_for_review,close_review
+from browser_pages import managed_page,retain_for_review,close_review,assert_page_session
 from delivery_shares import prepare_deliveries
 
 DEFAULT_BUNDLE_NAME = '以下全部打包（95%老师选择🔥）'
@@ -60,6 +60,7 @@ class ProductBrowser:
         self.seller_id=None
 
     def guard_scope(self,plan):
+        assert_page_session(self.page)
         import optimized_uploader as ui
         from playwright.sync_api import expect
         if plan.get('product_id')!=self.product_id or plan.get('shop_name')!=self.config['shop_name']:
@@ -73,6 +74,7 @@ class ProductBrowser:
         import optimized_uploader as ui
         with self.page.expect_response(lambda r:urllib.parse.urlsplit(r.url).path.endswith('/product/publish_render'),timeout=30000) as response:
             self.page.goto('https://ark.xiaohongshu.com/app-item/good/edit/'+self.product_id)
+        assert_page_session(self.page)
         payload=response.value.json()
         if not payload.get('success'):raise RuntimeError('正式商品服务端读取失败')
         data=payload['data'];data=json.loads(data) if isinstance(data,str) else data

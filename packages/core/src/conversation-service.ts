@@ -2807,12 +2807,23 @@ export class ConversationService {
       const constraints = chatAnalysis ? { ...await this.#preparationConfig(preparationLink!.cwd), "features.hooks": false, "features.codex_hooks": false } : preparation ? await this.#preparationConfig(preparationLink!.cwd) : undefined;
       const newThread = this.#newThreads.get(threadId);
       const liveMetadata = action === "steer" && this.#ownTurns.get(threadId) === expectedTurnId ? this.#turnMetadata.get(threadId) : undefined;
-      const newStatus = newThread?.status;
-      const isNewIdleThread = newThread && Array.isArray(newThread.turns) && newThread.turns.length === 0 && newStatus &&
-        typeof newStatus === "object" && (newStatus.type === "idle" || newStatus.type === "notLoaded");
-      const current: ConversationReadResult = liveMetadata ? { thread: liveMetadata, turns: [] } : isNewIdleThread
+      const newStatus = newThread && nativeStatus(newThread);
+      const isNewIdleThread = newThread && Array.isArray(newThread.turns) && newThread.turns.length === 0 &&
+        (newStatus === "idle" || newStatus === "notLoaded");
+      let current: ConversationReadResult = liveMetadata ? { thread: liveMetadata, turns: [] } : isNewIdleThread
         ? { thread: newThread, turns: [] }
         : await this.readPage(threadId);
+      // Metadata and turns are separate native reads. Completion can land between
+      // them; verify one fresh pair before rejecting a terminal turn as still busy.
+      if (action !== "steer" && current.turns.at(-1) &&
+          ["completed", "failed", "interrupted", "cancelled"].includes(current.turns.at(-1)!.status) &&
+          !["idle", "notLoaded"].includes(nativeStatus(current.thread) ?? "")) {
+        const refreshed = await this.readPage(threadId);
+        if (refreshed.thread.id !== threadId || refreshed.thread.cwd !== current.thread.cwd) {
+          throw new Error("续接时会话身份或目录已变化，请重新打开会话");
+        }
+        current = refreshed;
+      }
       if (!preparation && !chatAnalysis && Array.isArray(current.thread.environments) && current.thread.environments.length === 0) {
         throw new Error("空执行环境会话缺少有效的只读准备绑定，无法恢复业务约束，已拒绝发送");
       }
@@ -2831,18 +2842,17 @@ export class ConversationService {
       }
       const last = current.turns.at(-1);
       if (expectedPreviousTurnId && last?.id !== expectedPreviousTurnId) throw new Error("前轮记录已变化，排队消息未发送");
-      const status = current.thread.status;
+      const status = nativeStatus(current.thread);
       if (action === "steer") {
         // A fresh accepted turn may not have a materialized rollout yet. Native steer
         // validates expectedTurnId; local ownership is only permission to attempt it.
         if (!liveMetadata && (!last || last.status !== "inProgress" || last.id !== expectedTurnId ||
-            typeof status !== "object" || !status || status.type !== "active")) throw new Error("当前活跃回合与追加要求的回合 ID 不匹配");
+            status !== "active")) throw new Error("当前活跃回合与追加要求的回合 ID 不匹配");
         if (this.options.ownsClient === false && this.#ownTurns.get(threadId) !== expectedTurnId) throw new Error("此服务没有正在运行的所属回合");
       } else if (last && !["completed", "failed", "interrupted", "cancelled"].includes(last.status)) {
         throw new Error("此 Codex 会话仍有进行中的回合，请等待完成后再发送");
       }
-      if (action !== "steer" && (typeof status !== "object" || !status || status.type === "active" || status.type === "systemError" ||
-          (status.type !== "idle" && status.type !== "notLoaded"))) {
+      if (action !== "steer" && status !== "idle" && status !== "notLoaded") {
         throw new Error("无法确认此 Codex 会话已空闲，请在原入口处理后再续接");
       }
       if (preparation && input.skillPaths?.some((skill) => skill.name !== preparation.rule.name || skill.path !== preparation.rule.path)) {

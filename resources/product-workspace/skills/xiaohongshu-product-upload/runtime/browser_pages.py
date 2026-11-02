@@ -9,6 +9,58 @@ from product_state import atomic_json
 PREFIX = 'codex-product-tool:'
 
 
+def background_page(context):
+    """只在独立最小化窗口新建工具页，不改变既有窗口状态。"""
+    connection = context.browser.new_browser_cdp_session()
+    target = None
+    try:
+        with context.expect_page(timeout=10000) as opened:
+            target = connection.send('Target.createTarget', {
+                'url': 'about:blank', 'background': True, 'newWindow': True,
+                'windowState': 'minimized'})['targetId']
+        page = opened.value
+        session = context.new_cdp_session(page)
+        try:
+            actual = session.send('Target.getTargetInfo')['targetInfo']['targetId']
+        finally:
+            session.detach()
+        if actual != target:
+            raise RuntimeError('新页面归属不符，停止操作并关闭本次工具页')
+        return page
+    except Exception as error:
+        if target:
+            try:
+                connection.send('Target.closeTarget', {'targetId': target})
+            except Exception as cleanup_error:
+                note = '本次工具页关闭未确认：' + str(cleanup_error)
+                if hasattr(error, 'add_note'): error.add_note(note)
+                else: print(note, file=sys.stderr)
+        raise
+    finally:
+        connection.detach()
+
+
+def assert_page_session(page):
+    """只检查页面公开状态，不读取登录凭据，不刷新或提交表单。"""
+    state = page.evaluate('''() => {
+        if (location.hostname === 'ark.xiaohongshu.com' &&
+            /^\\/(?:login|logout)(?:\\/|$)/.test(location.pathname)) return 'login';
+        const dialogs = document.querySelectorAll('.d-modal-mask,[role="dialog"]');
+        for (const dialog of dialogs) {
+            if (!dialog.getClientRects().length || getComputedStyle(dialog).visibility === 'hidden') continue;
+            const text = dialog.textContent || '';
+            if (text.includes('页面过期提醒') && text.includes('当前页面已失效')) return 'stale';
+        }
+        return 'ready';
+    }''')
+    if state == 'stale':
+        raise RuntimeError('千帆页面的店铺状态已变化，当前表单已失效；请先保留未保存内容并核对该窗口的店铺，再手动刷新。本次未自动刷新或提交')
+    if state == 'login':
+        raise RuntimeError('千帆页面已进入登录页，请先在该店铺窗口恢复登录；本次未自动刷新或提交')
+    if state != 'ready':
+        raise RuntimeError('千帆页面登录状态无法确认，保留页面并停止操作')
+
+
 def _marker(page):
     name = page.evaluate('() => window.name')
     if not isinstance(name, str) or not name.startswith(PREFIX):
@@ -77,7 +129,7 @@ def managed_page(context, role, run, review=False):
         page = existing
         break
     if page is None:
-        page = context.new_page()
+        page = background_page(context)
         _mark(page, {'role': role, 'run': key, 'review': False})
     failure = None
     try:

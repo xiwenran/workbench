@@ -19,6 +19,7 @@ from uploader import ROOT, bit_json, close_upload_drawers, field, log, prepare, 
 from product_state import atomic_json, ProductLock, assert_no_terminal
 from operation_control import operation
 from audit_log import record as audit_record
+from browser_pages import assert_page_session
 
 BOXES = '[id^="anchor-cell-variantValue"][id$="-value"]'
 TITLE = '系统已自动在商品标题前拼接品牌名称，请勿重复填写品牌名称。'
@@ -232,6 +233,7 @@ def editor_page(browser, config):
         raise RuntimeError('请先打开指定草稿或发布相似品页面')
     page = pages[0]
     page.set_default_timeout(15000)
+    assert_page_session(page)
     expect(page.get_by_text(config['shop_name'], exact=True)).to_be_visible()
     expect(page.get_by_placeholder(TITLE, exact=True)).to_be_visible()
     if '电子资源 > 课件/教案/手抄报' not in page.locator('body').first.inner_text():
@@ -414,6 +416,7 @@ def stage_material_file(item, staging):
 
 def _upload_missing(page, config, missing, cache, evidence):
     page.set_default_timeout(15000)
+    assert_page_session(page)
     expect(page.get_by_text(config['shop_name'], exact=True)).to_be_visible()
     if not cache.get('_seller_id'):
         raise RuntimeError('上传前缺少已核验的卖家身份；请先通过该店正式商品只读核验建立素材索引，或配置已核实的 seller_id 后重试')
@@ -973,6 +976,7 @@ def set_attributes(page, data, config):
 
 
 def verify(page, data, items, cache):
+    assert_page_session(page)
     expect(page.get_by_placeholder(TITLE, exact=True)).to_have_value(data['title'])
     expected_range = f"{min(s['pages'] for s in data['skus'])}-{max(s['pages'] for s in data['skus'])}页"
     expect(field(page, '页数范围').last.get_by_text(expected_range, exact=True)).to_have_count(1)

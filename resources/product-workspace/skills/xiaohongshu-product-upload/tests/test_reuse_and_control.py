@@ -452,6 +452,7 @@ class AssetReuseControlTests(unittest.TestCase):
                'invalidate_persisted_product','read_persisted_product','guarded_editor','parsed_product',
                'trusted_upload_receipt','trusted_resource_evidence','fetch_resource_fingerprint','stage_material_file','transfer_fingerprint','observe_product_reads']
         self.ui=asset_functions('optimized_uploader.py',names,{'operation':operation,'audit_record':lambda event,**fields:self.audit.append((event,fields)),
+              'assert_page_session':lambda page:None,
               'close_upload_drawers':lambda p:None,'write_json':lambda *a:None,'log':lambda *a,**k:None})
     def entry(self,resource='/arkgoods/fixture-one'):
         # Historical completion fixture binds an actual independent byte snapshot.
