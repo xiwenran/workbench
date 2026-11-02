@@ -1516,7 +1516,7 @@ html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread
 html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread-main,
 html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread-main:is(:hover, .is-active) {
   padding: 6px 10px; border-radius: 10px; background: transparent; box-shadow: none; line-height: 20px;
-  color: var(--l2); font-size: 14px; font-weight: 400;
+  color: var(--l2); font-size: 13px; font-weight: 400;
 }
 html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread-main.is-active { color: var(--l1); }
 html:root .conversation__nav.conversation__nav--sample .conversation__pinned-indicator { padding-right: 10px; color: var(--ac); font-size: 9px; }
