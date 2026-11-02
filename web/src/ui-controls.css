@@ -302,7 +302,7 @@
 .research-header h2, .research-nav h2, .xhs-product__header h2,
 .xhs-product__sidebar > h2, .animation-gallery__header h2,
 .video-sidebar header strong, .video-toolbar strong, .rj-office h2,
-.zhifa-module .zf-preview-hero h3, .video-chat-welcome h2, .video-empty h2,
+.zhifa-module .zf-preview-hero h3, .video-empty h2,
 .history-header h2 {
   font-size: var(--t-font-17); font-weight: var(--t-weight-semibold);
 }
@@ -319,7 +319,6 @@
 .conversation__timeline-row--user .conversation__timeline-text pre,
 .conversation__timeline-row--agent .conversation__timeline-text pre,
 .conversation .conversation__timeline-row--agent .conversation__prose,
-.video-chat-composer textarea { font-size: var(--t-font-13); }
 .studio-settings-main__body :is(small, .muted), .sc-row__text small,
 .sc__head p, .sc__hint, .settings-service-card .muted,
 .rj-settings .rj-hint, .zhifa-settings .zf-hint,
@@ -699,7 +698,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .conversation__header--new .conversation__header-title { position: static; left: auto; width: auto; transform: none; text-align: left; pointer-events: auto; }
 /* 输入框：左右各 24、底 20，宽度铺满主区，内边距 12×14，投影用原型的三层 */
 :root .conversation:not(.conversation--embedded) .conversation__main .conversation__composer {
-  width: auto; max-width: none; margin: 0 24px 20px; padding: 12px 14px; border-radius: 14px; background: var(--t-bg-raised);
+  width: auto; max-width: none; margin: 0 var(--conversation-gutter) 20px; padding: 12px 14px; border-radius: 14px; background: var(--t-bg-raised);
   box-shadow: var(--t-shadow-composer);
 }
 /* 输入框内部：项目选择那一行（功能保留）压成一行小字，重复的「新聊天保存到此项目」提示隐藏；文本区 40 高无内边距；工具条按钮 30 高 */
@@ -826,7 +825,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .xhs-product__main:has(.xhs-product__templates) > .xhs-product__templates { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; min-height: 0; padding: 12px; border: 0; }
 :root .xhs-product__main:has(.xhs-product__templates) > .xhs-product__conversation { grid-column: 2; grid-row: 2; }
 /* 商品模板页（原型）：输入框铺满右侧，左右各留 24px，不再按 840 居中在中栏旁留出空带 */
-:root .xhs-product__main:has(.xhs-product__templates) .xhs-product__conversation .conversation__composer { width: calc(100% - 48px); margin: 0 24px 20px; }
+:root .xhs-product__main:has(.xhs-product__templates) .xhs-product__conversation .conversation__composer { width: auto; margin: 0 var(--conversation-gutter) 20px; }
 :root .xhs-product__templates .xhs-product__template-heading h3 { font-size: 14px; }
 :root .xhs-product__templates .xhs-product__template-list { display: flex; flex-direction: column; gap: 8px; grid-auto-flow: row; overflow-y: auto; overflow-x: hidden; flex: 1; min-height: 0; padding: 0; }
 :root .xhs-product__template { flex-direction: row; align-items: center; gap: 10px; min-height: 74px; padding: 8px; border: 0; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--shc); flex-shrink: 0; }
@@ -881,10 +880,10 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .ops-feedback__pagination { font-size: 12px; color: var(--l2); }
 
 /* 标题字号对照规范（页面标题 17，区块标题 15）：空状态、预览主标题、资料导出标题不再用 20–23 的大字，字重统一 600 */
-:root .conversation__empty h2, :root .video-empty h2, :root .video-chat-welcome h2, :root .rj-office h2, :root .zhifa-module .zf-preview-hero h3 { font-size: 17px; font-weight: 600; line-height: 1.4; }
+:root .conversation__empty h2, :root .conversation__empty-message h2, :root .video-empty h2, :root .rj-office h2, :root .zhifa-module .zf-preview-hero h3 { font-size: 17px; font-weight: 600; line-height: 1.4; }
 
 /* ===== AI 对话消息区，照原型（app.css 的 .thread / .msg）：消息区边距 8×24；用户消息靠右、淡蓝白底、圆角 14、内边距 8×14、最宽 78%；助手消息无气泡；对话正文 14 号（会话气泡规范） ===== */
-:root .conversation:not(.conversation--embedded) .conversation__messages { padding: 12px 24px 10px; gap: 14px; }
+:root .conversation:not(.conversation--embedded) .conversation__messages { padding: 12px var(--conversation-gutter) 10px; gap: 14px; }
 :root .conversation__item--user, :root .conversation__timeline-row--user { max-width: 78%; padding: 8px 14px; border-radius: 14px; background: var(--ac-t); box-shadow: none; color: var(--l1); }
 :root .conversation__item--agent, :root .conversation__timeline-row--agent { padding: 0 2px; }
 :root .conversation .conversation__timeline-row--agent .conversation__prose, :root .conversation .conversation__timeline-row--user .conversation__prose,
@@ -983,13 +982,6 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .zhifa-module .zf-primary-rail > button { height: 28px; margin-left: 8px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--t-bg-raised); box-shadow: var(--sh1); color: var(--l1); font-size: 12px; cursor: pointer; }
 :root .publishing-workspace .conversation__header { display: none; }
 
-/* 视频制作新建前的输入框：与其他页统一的对话输入框外观（白底、圆角 24、柔影、无描边，内边距 12×14，文字 13） */
-:root .video-chat-composer { border: 0; border-radius: 24px 24px 20px 20px; padding: 12px 14px; box-shadow: var(--shc, 0 4px 18px rgba(60,70,130,.10)); }
-:root .video-chat-composer:focus-within { border-color: transparent; box-shadow: 0 0 0 3px rgba(90,124,255,.12), var(--shc, 0 4px 18px rgba(60,70,130,.10)); }
-:root .video-chat-composer textarea { font-size: 13px; min-height: 54px; resize: none; }
-:root .video-chat-composer button { border: 0; width: 30px; height: 30px; padding: 0; border-radius: 50%; background: var(--grad); color: #fff; }
-:root .video-chat-composer button:disabled { background: rgba(90,124,255,.25); color: #fff; }
-:root .video-chat-composer textarea, :root .video-chat-composer textarea:hover, :root .video-chat-composer textarea:focus { background: transparent; box-shadow: none; border: 0; padding: 4px 2px; }
 
 /* ===== 图文合成配置栏，照原型：标签在左（76 宽、13 号二级色）、控件在右；区块标题居中 15/600；并排按钮等分；不用分隔线 ===== */
 :root .rj-workspace .rj-parameter-scroll { gap: 10px; padding: 4px 2px 12px; }

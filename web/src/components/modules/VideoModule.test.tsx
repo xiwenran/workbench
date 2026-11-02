@@ -6,6 +6,8 @@ import type { VideoDocument } from '../../../../packages/core/src/video-types.js
 import { VIDEO_TEMPLATES } from '../../../../packages/core/src/video-types.js';
 import { videoApi } from '../../lib/video-api.js';
 import { VideoModule } from './VideoModule.js';
+import { conversationApi } from '../../lib/conversation-api.js';
+import { codexAccountApi } from '../../lib/codex-account-api.js';
 
 function fixture(projectId: string, revision = 7): VideoDocument {
   return { version: 1, id: `${projectId}-video`, projectId, title: `${projectId} 视频`, brief: '讲清一个原理', audience: '读者', template: 'science', ratio: '9:16', targetSeconds: 30, revision, status: 'draft', createdAt: '2026-10-23T00:00:00Z', updatedAt: '2026-10-23T00:00:00Z', sources: [], shots: [], assets: [], referenceAssetIds: [], captions: [], jobs: [], outputs: [] };
@@ -42,6 +44,14 @@ test('本人配音先报价，取消和 Esc 不生成，只有明确确认才传
 });
 
 test('空白视频从聊天创建选中模板，首次规划失败重试复用原视频', async context => {
+  context.mock.method(codexAccountApi, 'subscribe', () => () => {});
+  context.mock.method(conversationApi, 'preferences', async () => ({ pinnedThreads: [], collapsedCwds: [] }));
+  context.mock.method(conversationApi, 'savePreferences', async value => value);
+  context.mock.method(conversationApi, 'clientState', async () => ({}));
+  context.mock.method(conversationApi, 'saveClientState', async () => ({}));
+  context.mock.method(conversationApi, 'list', async () => ({ threads: [], nextCursor: null }));
+  let ordinaryThreads = 0;
+  context.mock.method(conversationApi, 'start', async () => { ordinaryThreads++; throw new Error('不应创建普通线程'); });
   const { window } = parseHTML('<html><body></body></html>'); window.document.oninput = null;
   Object.defineProperty(window, 'location', { configurable: true, value: { protocol: 'http:' } });
   Object.assign(globalThis, { React, window, document: window.document, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
@@ -59,13 +69,18 @@ test('空白视频从聊天创建选中模板，首次规划失败重试复用�
     assert.ok(host.querySelector('[aria-label="选择视频模板"]'));
     assert.doesNotMatch(host.querySelector('[aria-label="选择视频模板"]')!.textContent!, /草地牛|噜噜/);
     assert.equal(host.querySelector('.video-preview-panel'), null);
-    const input = host.querySelector<HTMLTextAreaElement>('[aria-label="视频创作消息"]')!;
+    assert.ok(host.querySelector('[aria-label="会话控制"]'));
+    assert.ok(host.querySelector('[aria-label="添加内容与操作"]'));
+    assert.ok(host.querySelector('.conversation__voice'));
+    assert.equal(host.querySelector('.video-chat-composer'), null);
+    const input = host.querySelector<HTMLTextAreaElement>('.conversation__composer textarea')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
     await act(async () => { setter.call(input, '用我的 IP 讲一个故事'); input.dispatchEvent(new window.Event('input', { bubbles: true })); });
-    await act(async () => host.querySelector('.video-chat-composer')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    await act(async () => host.querySelector<HTMLButtonElement>('.conversation__send')!.click());
     assert.match(host.textContent!, /模型暂不可用/); assert.equal(input.value, '用我的 IP 讲一个故事');
-    await act(async () => host.querySelector('.video-chat-composer')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    await act(async () => host.querySelector<HTMLButtonElement>('.conversation__send')!.click());
     assert.equal(creates, 1); assert.equal(plans, 2); assert.equal(input.value, '');
+    assert.equal(ordinaryThreads, 0);
     const preview = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '预览')!;
     await act(async () => preview.click()); assert.ok(host.querySelector('.video-preview-panel'));
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="关闭视频预览"]')!.click()); assert.equal(host.querySelector('.video-preview-panel'), null);
