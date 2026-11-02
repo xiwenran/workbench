@@ -1456,7 +1456,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 
 /* ===== 2026-11-02 会话中栏按 Grox 侧栏重排（覆盖上面「对照原型」的中栏数值；只改表现，置顶、右键菜单、折叠、搜索行为不变） =====
    参照 Grox apps/desktop/src/components/chrome/Sidebar.tsx：新建按钮白底 sh1、搜索 36 高圆角 10 细边框、分组标题 13 号中粗浅色；
-   项目行 32 高、左侧旋转箭头 + 文件夹、名称 14 号；会话行无卡片，圆角 10、14 号二级色，悬停与选中淡底；
+   项目行 32 高、左侧旋转箭头 + 文件夹、名称 14 号；会话行无卡片，圆角 10、14 号二级色，悬停淡底，选中白底 + sh3；
    项目下的会话用左侧细线缩进。颜色全部取 design-tokens.css 的蓝紫令牌。 */
 html:root .conversation__nav.conversation__nav--sample {
   --nav-line: var(--f3, rgba(120,130,190,.16)); --nav-hover: rgba(120,130,190,.08); --nav-current: rgba(120,130,190,.12);
@@ -1507,13 +1507,13 @@ html:root .conversation__nav.conversation__nav--sample .conversation__nav-projec
 html:root .conversation__nav.conversation__nav--sample .conversation__nav-project-threads {
   margin: 0 0 4px 11px; padding-left: 4px; border-left: 1px solid var(--nav-line);
 }
-/* 会话行保持平面，选中只用浅蓝紫底与文字强调。 */
+/* 会话行：去掉白色卡片，悬停淡底，选中白底 + sh3，不显示旋转光圈 */
 html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread {
   height: auto; min-height: 32px; margin: 0 0 1px; border: 0; border-radius: 10px; background: transparent; box-shadow: none; color: var(--l2);
 }
 html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread:is(:hover, :focus-within) { background: var(--nav-hover); box-shadow: none; }
 html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread:has(.is-active),
-html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread:has(.is-active):hover { background: var(--ac-t); box-shadow: none; }
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread:has(.is-active):hover { background: var(--t-bg-raised); box-shadow: var(--sh3); }
 html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread::after,
 html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread:has(.is-active)::after { content: none; display: none; }
 html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread-main,

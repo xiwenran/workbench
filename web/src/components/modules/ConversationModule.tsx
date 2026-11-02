@@ -1097,7 +1097,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       onClearProductTemplate?.();
 
       if (workflow) sentWorkflowByThread.current[id] = JSON.stringify(workflow);
-      setNotice(action === "steer" ? "要求已追加到当前回合。" : "消息已排队，原生前轮结束后执行。");
+      setNotice(action === "steer" ? "" : "消息已排队，原生前轮结束后执行。");
     } catch (cause) { if (epoch === threadEpoch.current) setError(conversationError(cause)); }
     finally { setWorking(false); }
   }
