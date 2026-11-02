@@ -25,6 +25,12 @@ export async function resolveAccountUrl(platform: NativePlatform, input: string)
     ? ['www.xiaohongshu.com', 'xiaohongshu.com'].includes(url.hostname) && /^\/user\/profile\/[a-fA-F0-9]{24}\/?$/.test(url.pathname)
     : ['www.douyin.com', 'www.iesdouyin.com'].includes(url.hostname) && /^\/(?:share\/)?user\/MS4wLjAB[A-Za-z0-9_-]+\/?$/.test(url.pathname);
   if (!valid) throw new Error('该链接不是所选平台的账号主页');
+  if (platform === 'douyin') {
+    const id = url.pathname.split('/').filter(Boolean).at(-1)!;
+    const supplied = url.searchParams.getAll('sec_uid');
+    if (supplied.some(value => value !== id)) throw new Error('主页链接中的账号标识不一致');
+    return `https://www.iesdouyin.com/share/user/${id}?sec_uid=${id}`;
+  }
   return url.origin + url.pathname.replace(/\/$/, '');
 }
 
@@ -100,6 +106,7 @@ export async function collectNativeProfile(platform: NativePlatform, input: stri
   let target = publicUrl(match[0].replace(/[。，！？；、）)]+$/u, '')).href;
   const url = new URL(target);
   if (platform === 'xhs' && ['xhslink.cn', 'xhslink.com'].includes(url.hostname)) target = (await readPublic(target)).url;
+  if (platform === 'douyin') target = await resolveAccountUrl(platform, target);
   const args = [path.join(options.adapterRoot, 'collect_profile.py'), platform, target, '--output', output,
     '--runtime', options.runtimeRoot, '--limit', String(options.limit ?? 2), '--max-pages', String(options.maxPages ?? 1)];
   let report: { status: string; directory: string; runId: string; itemsRead: number; warnings: string[] };

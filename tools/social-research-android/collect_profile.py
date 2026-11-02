@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import re
 import time
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 import uuid
 import xml.etree.ElementTree as ET
 from runtime import Runtime, resolve_runtime
@@ -26,6 +26,43 @@ def current_app(d):
     if activity.startswith("."):
         activity = package + activity
     return {"package": package, "activity": activity}
+
+
+def fresh_douyin_share(value, marker):
+    if not value or marker in value:
+        return None
+    links = re.findall(r"https://[^\s]+", value)
+    if any(urlsplit(link).hostname == "v.douyin.com" for link in links):
+        return value
+    return None
+
+
+def read_copied_share(d, marker, package):
+    value = fresh_douyin_share(d.clipboard, marker)
+    if value:
+        return value
+    # Android 15 blocks background clipboard reads; paste inside the source App.
+    before = current_app(d)
+    if before["package"] != package or "DetailActivity" not in before["activity"]:
+        raise RuntimeError("复制链接后不在原视频详情")
+    d(description="搜索").click(timeout=5)
+    field = d(resourceId=package + ":id/et_search_kw")
+    if not field.wait(timeout=10):
+        raise RuntimeError("未找到应用内链接读取输入框")
+    field.click()
+    field.clear_text()
+    result = d.shell(["input", "keyevent", "279"])
+    if result.exit_code:
+        raise RuntimeError("应用内粘贴链接失败")
+    time.sleep(0.5)
+    value = fresh_douyin_share(field.get_text(), marker)
+    field.clear_text()
+    for _ in range(3):
+        d.press("back")
+        time.sleep(0.5)
+        if current_app(d) == before:
+            return value
+    raise RuntimeError("读取链接后未返回原视频详情")
 
 
 def visible_rows(xml, package):
@@ -140,6 +177,11 @@ def profile_intent(platform, target):
         raise ValueError("抖音主页域名不正确")
     if u.hostname != "v.douyin.com" and not re.fullmatch(r"/(?:share/)?user/MS4wLjAB[A-Za-z0-9_-]+/?", u.path):
         raise ValueError("需要抖音账号主页")
+    if u.hostname != "v.douyin.com":
+        account = u.path.strip('/').split('/')[-1]
+        if any(value != account for value in parse_qs(u.query, keep_blank_values=True).get('sec_uid', [])):
+            raise ValueError("主页链接中的账号标识不一致")
+        return f"https://www.iesdouyin.com/share/user/{account}?sec_uid={account}"
     return target
 
 
@@ -282,8 +324,9 @@ def collect_locked(args, runtime):
                 if args.platform == "douyin":
                     share = next((r for r in detail["rows"] if re.fullmatch(r"分享[\d.万wWkK+]*，按钮", r["description"])), None)
                     if share:
-                        # 不主动写剪贴板，避免系统预览遮挡；值未变化时保持链接未知。
-                        previous_clipboard = d.clipboard
+                        marker = "research_" + uuid.uuid4().hex
+                        d.set_clipboard(marker)
+                        time.sleep(3)
                         d(descriptionMatches=r"^分享[\d.万wWkK+]*，按钮$").click(timeout=5)
                         time.sleep(2)
                         share_screen = capture("share-menu")
@@ -294,8 +337,8 @@ def collect_locked(args, runtime):
                         if any(r["text"] == "复制链接" for r in share_screen["rows"]):
                             d(text="复制链接").click(timeout=5)
                             time.sleep(2)
-                            clipboard = d.clipboard
-                            if clipboard and clipboard != previous_clipboard:
+                            clipboard = read_copied_share(d, marker, package)
+                            if clipboard:
                                 item["shareText"] = clipboard
                             else:
                                 item["linkStatus"] = "clipboard_unchanged"

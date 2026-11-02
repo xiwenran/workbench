@@ -1,11 +1,44 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 from collect_profile import current_app
+from collect_profile import fresh_douyin_share, read_copied_share
 from collect_profile import system_access_state
 from collect_profile import visible_rows, access_state, card_rows, comments_button, comment_summary, profile_intent, reply_expander, detail_activity, xhs_content_missing, xhs_video_matches
 
 
 class NativeReadTests(unittest.TestCase):
+    def test_copied_link_requires_fresh_official_share(self):
+        marker = 'research_fixture'
+        self.assertIsNone(fresh_douyin_share(None, marker))
+        self.assertIsNone(fresh_douyin_share(marker, marker))
+        self.assertIsNone(fresh_douyin_share('https://v.douyin.com.example.org/wrong', marker))
+        value = '作品 https://v.douyin.com/fixture/'
+        self.assertEqual(fresh_douyin_share(value, marker), value)
+
+    def test_paste_fallback_returns_to_detail_and_does_not_submit_search(self):
+        class Field:
+            def click(self, **kwargs): pass
+            def wait(self, **kwargs): return True
+            def clear_text(self): pass
+            def get_text(self): return '作品 https://v.douyin.com/fixture/'
+        class Device:
+            clipboard = None
+            def __call__(self, **kwargs): return Field()
+            def shell(self, args):
+                self.command = args
+                return SimpleNamespace(exit_code=0)
+            def press(self, key): self.key = key
+        device = Device()
+        detail = {'package': 'app', 'activity': 'DetailActivity'}
+        with patch('collect_profile.current_app', return_value=detail), patch('collect_profile.time.sleep'):
+            self.assertIn('v.douyin.com', read_copied_share(device, 'marker', 'app'))
+        self.assertEqual(device.command, ['input', 'keyevent', '279'])
+        self.assertEqual(device.key, 'back')
+        with patch('collect_profile.current_app', side_effect=[detail] + [{'package': 'other', 'activity': 'Other'}] * 3), patch('collect_profile.time.sleep'):
+            with self.assertRaisesRegex(RuntimeError, '未返回'):
+                read_copied_share(device, 'marker', 'app')
+
     def test_android_15_foreground_overrides_stale_adbutils_result(self):
         class Device:
             def shell(self, args):
@@ -91,6 +124,11 @@ class NativeReadTests(unittest.TestCase):
         self.assertFalse(result["repliesComplete"])
 
     def test_profile_inputs_are_restricted(self):
+        account = 'MS4wLjABfixture_123'
+        self.assertEqual(profile_intent('douyin', f'https://www.douyin.com/user/{account}'),
+                         f'https://www.iesdouyin.com/share/user/{account}?sec_uid={account}')
+        with self.assertRaisesRegex(ValueError, '不一致'):
+            profile_intent('douyin', f'https://www.iesdouyin.com/share/user/{account}?sec_uid=MS4wLjABother')
         self.assertEqual(profile_intent("xhs", "https://www.xiaohongshu.com/user/profile/" + "a"*24), "xhsdiscover://user/"+"a"*24)
         credential_url = "https://" + "synthetic-user" + ":" + "synthetic-password" + "@" + "v.douyin.com/x"
         for target in ["http://www.douyin.com/user/foo", "https://evil.example/profile", credential_url]:
