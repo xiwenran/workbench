@@ -466,6 +466,18 @@ class Runtime:
         if protected and sys.platform != "darwin":
             raise RuntimeError("严格研究网络目前仅完成 macOS 实测，未启动设备")
         existing = self.owned_process()
+        process_file = self.root / "emulator-process.json"
+        record = json.loads(process_file.read_text()) if process_file.exists() else {}
+        if existing and record.get("pid") == existing and record.get("state") == "stopping":
+            # A normal Android power-off can outlast stop()'s response window.
+            # Wait for this owned process to exit instead of reusing a dying device.
+            for _ in range(60):
+                time.sleep(0.5)
+                existing = self.owned_process()
+                if existing is None:
+                    break
+            else:
+                raise RuntimeError("研究手机仍在正常关机，请稍后启动")
         if existing and protected and not self.isolation_active(existing):
             raise RuntimeError("已有进程的研究隔离未通过核验，请先正常停止设备")
         if protected:

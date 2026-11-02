@@ -149,6 +149,17 @@ class RuntimeBoundaryTests(unittest.TestCase):
                                    env=self.runtime.env, capture_output=True)
         self.assertFalse((self.root / "emulator-process.json").exists())
 
+    def test_start_does_not_reuse_a_device_still_powering_off(self):
+        (self.root / 'emulator-process.json').write_text(json.dumps({'pid': 123, 'state': 'stopping'}))
+        with patch.object(self.runtime, 'owned_process', return_value=123), patch.object(module.time, 'sleep'), patch.object(module.subprocess, 'Popen') as spawn:
+            with self.assertRaisesRegex(RuntimeError, '仍在正常关机'):
+                self.runtime.start()
+            spawn.assert_not_called()
+        with patch.object(self.runtime, 'owned_process', side_effect=[123, 123, None]), patch.object(module.time, 'sleep') as sleep, patch.object(module, 'check_port_available', side_effect=RuntimeError('reached fresh start')):
+            with self.assertRaisesRegex(RuntimeError, 'reached fresh start'):
+                self.runtime.start()
+            self.assertEqual(sleep.call_count, 2)
+
     def test_external_device_image_is_mounted_before_region_reads_avd_config(self):
         self.runtime.device['researchNetwork'] = True
         image = self.root / 'device.sparsebundle'
