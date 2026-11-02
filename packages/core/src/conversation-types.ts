@@ -246,6 +246,7 @@ export interface ConversationTurnInput {
   /** 仅直接发送的输入框原文，参考与自动提示不填。 */
   composerText?: string;
   productTemplateId?: string;
+  productTemplateIds?: string[];
   skillPaths?: Array<{ name: string; path: string }>;
   model?: string;
   effort?: string;

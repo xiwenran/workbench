@@ -271,7 +271,9 @@ test("商品SSE拒绝跨域事件端点、错误请求ID和工具错误，分享
 test("上传独立查询自身token，浏览器连接通过不能冒充店铺已登录", async () => {
   const fixture = productFixture(); fixture.secrets.set("productMcpToken", "private-mcp-token");
   const calls: URL[] = [];
-  const mockFetch: typeof fetch = async (input, init) => { const url = new URL(String(input)); calls.push(url); assert.equal(init?.redirect, "error"); return Response.json(url.hostname === "pan.baidu.com" ? { errno: 0, uk: 456 } : { success: true }); };
+  const mockFetch: typeof fetch = async (input, init) => { const url = new URL(String(input)); calls.push(url); assert.equal(init?.redirect, "error");
+    if (url.hostname !== "pan.baidu.com") { assert.equal(init?.method, "POST"); assert.equal(new Headers(init?.headers).get("Content-Type"), "application/json"); assert.deepEqual(JSON.parse(String(init?.body)), {}); }
+    return Response.json(url.hostname === "pan.baidu.com" ? { errno: 0, uk: 456 } : { success: true }); };
   const adapter = createProductSettingsAdapter(fixture.store, fixture.vault, { fetch: mockFetch });
   assert.equal((await adapter.check("upload")).status, "unconfigured"); assert.equal(calls.length, 0);
   fixture.secrets.set("productBaiduAccessToken", "private-upload-token");

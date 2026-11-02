@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { ProjectRecord } from '@core/types.js';
 import type { BootstrapState, WorkspaceDirectory } from '../../shared/contracts.js';
 import type { ResearchAccount, ResearchEnvironment, ResearchJob } from '@core/social-research/workspace.js';
@@ -165,6 +165,16 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
     unavailable: '尚未配置', adb_unavailable: '连接异常', failed: '需要检查' };
   const result = selected?.projectId === projectId && selected.id === selectedId ? selected : null;
   const addingAccount = page === 'link' && libraryMode === 'accounts';
+  const [historyHost, setHistoryHost] = useState<HTMLDivElement | null>(null);
+  const conversationRef = useRef<HTMLDivElement>(null);
+  const [conversationHeight, setConversationHeight] = useState(200);
+  useEffect(() => {
+    const node = conversationRef.current;
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => setConversationHeight(Math.ceil(node.getBoundingClientRect().height)));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [addingAccount, projectId, page === 'feedback']);
   function chooseAccount(value: ResearchAccount) {
     setAccountId(value.id); setPage('account'); setError(''); setNotice('');
   }
@@ -192,8 +202,10 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
         className={page === item.id ? 'is-active' : ''} aria-current={page === item.id ? 'page' : undefined}
         onClick={() => { setPage(item.id); setError(''); setNotice(''); }}>{item.label}</button>)}</div>
       <p className="research-nav__note">收集账号、跟踪更新、分析作品。自动定时检查尚未启用。在创作会话中使用雷达，请新建聊天。</p>
+      <div className="research-nav__conversation-actions" ref={setHistoryHost} />
     </nav>
-    <main className="research-main">
+    <main className={`research-main${addingAccount ? ' research-main--accounts' : ''}`} style={{ '--research-conversation-height': `${conversationHeight}px` } as CSSProperties}>
+      <div className="research-page">
       <header className="research-header"><h2>{pages.find(item => item.id === page)?.label}</h2>
         {page === 'link' && <button className="ghost-button" type="button" onClick={() => setLibraryMode(mode => mode === 'accounts' ? 'link' : 'accounts')}>{addingAccount ? '采集单条内容' : '返回账号库'}</button>}
         {page === 'history' && <button className="ghost-button" type="button" onClick={() => setRevision(v => v + 1)} disabled={!projectId}>刷新记录</button>}
@@ -263,7 +275,8 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
           </> : <ResearchResult job={result} />}
         </div>
       </div>}
-      {projectId && page !== 'feedback' && <div className="research-conversation" aria-label="内容雷达会话"><ConversationModule key={projectId} embedded active={active}
+      </div>
+      {projectId && page !== 'feedback' && <div ref={conversationRef} className="research-conversation" aria-label="内容雷达会话"><ConversationModule key={projectId} embedded active={active} historyControlsHost={historyHost}
         bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={projectId}
         skillConfigurationRevision={skillConfigurationRevision} composerPlaceholder="描述要收集的账号、检查更新或分析采集结果…"
         onTurnCompleted={() => { setLibraryRevision(value => value + 1); setRevision(value => value + 1); }}

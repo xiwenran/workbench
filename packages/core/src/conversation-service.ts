@@ -2839,17 +2839,23 @@ export class ConversationService {
       const skills = preparation ? [{ name: preparation.rule.name, path: preparation.rule.path }] : input.skillPaths ?? [];
       if (!Array.isArray(skills)) throw new Error("Skill 列表格式无效");
       let productTemplateContext: string | undefined;
-      if (input.productTemplateId !== undefined) {
+      if (input.productTemplateId !== undefined || input.productTemplateIds !== undefined) {
         if (action === "steer") throw new Error("使用商品模板时请将消息加入下一轮。");
         if (preparation || !this.options.productWorkspace || !skills.some(skill => skill?.name === "xiaohongshu-product-upload") ||
-            typeof input.productTemplateId !== "string" || !input.productTemplateId.trim() || input.productTemplateId.length > 120) throw new Error("商品模板绑定无效。");
+            (input.productTemplateId !== undefined && input.productTemplateIds !== undefined)) throw new Error("商品模板绑定无效。");
+        const ids = input.productTemplateIds ?? [input.productTemplateId];
+        if (!Array.isArray(ids) || !ids.length || ids.length > 32 || ids.some(id => typeof id !== "string" || !id.trim() || id.length > 120)) throw new Error("商品模板绑定无效。");
         if (typeof current.thread.cwd !== "string" || !path.isAbsolute(current.thread.cwd)) throw new Error("无法确认商品项目目录。");
-        const selected = await this.options.productWorkspace.execute(current.thread.cwd, "resolve_template", { id: input.productTemplateId });
-        if (!selected || typeof selected !== "object") throw new Error("商品模板无法读取。");
-        const template = selected as { name?: unknown; referencePath?: unknown; referencePaths?: unknown; outputDirectory?: unknown };
-        if (typeof template.name !== "string" || typeof template.referencePath !== "string" || typeof template.outputDirectory !== "string") throw new Error("商品模板信息不完整。");
-        const references = Array.isArray(template.referencePaths) && template.referencePaths.length && template.referencePaths.every(value => typeof value === "string") ? template.referencePaths : [template.referencePath];
-        productTemplateContext = `本轮已在工作台选用成套商品图片模板「${template.name}」。整组参考图片：${references.join("、")}。请结合整组图片制作同一商品的主图、详情图和规格图，成品存入 ${template.outputDirectory}/商品名/批次/，按主图、详情图、规格图分类。`;
+        const contexts: string[] = [];
+        for (const id of new Set(ids)) {
+          const selected = await this.options.productWorkspace.execute(current.thread.cwd, "resolve_template", { id });
+          if (!selected || typeof selected !== "object") throw new Error("商品模板无法读取。");
+          const template = selected as { name?: unknown; referencePath?: unknown; referencePaths?: unknown; outputDirectory?: unknown };
+          if (typeof template.name !== "string" || typeof template.referencePath !== "string" || typeof template.outputDirectory !== "string") throw new Error("商品模板信息不完整。");
+          const references = Array.isArray(template.referencePaths) && template.referencePaths.length && template.referencePaths.every(value => typeof value === "string") ? template.referencePaths : [template.referencePath];
+          contexts.push(`模板组「${template.name}」；整组参考图片：${references.join("、")}；成品存入 ${template.outputDirectory}/商品名/批次/，按主图、详情图、规格图分类。`);
+        }
+        productTemplateContext = `本轮已在工作台选用 ${contexts.length} 组成套商品图片模板。请按各组完整参考分别制作，保持每组主图、详情图和规格图风格一致。\n${contexts.join("\n")}`;
       }
       const mobileSkill=skills.some(skill=>skill?.name==='mobile-douyin');
       const attachments = input.attachments ?? [];

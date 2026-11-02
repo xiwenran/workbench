@@ -20,6 +20,7 @@ export function MobileDouyinModule({bootstrap,workspaceDirectories,selectedProje
   const [musicDialog,setMusicDialog]=useState(false);const [song,setSong]=useState('');const [artist,setArtist]=useState('');const [version,setVersion]=useState('');
   const consumed=useRef(new Set<string>());
   const [picked,setPicked]=useState<string[]>([]);
+  const [pickedNotes,setPickedNotes]=useState<string[]>([]);
   const project=bootstrap?.projects.find(value=>value.id===selectedProjectId&&value.status!=='missing');
   const data=workspace?.projectId===project?.id?workspace?.value:null;
   useEffect(()=>{
@@ -32,7 +33,8 @@ export function MobileDouyinModule({bootstrap,workspaceDirectories,selectedProje
     };
     void refresh();return()=>{controller.abort();clearTimeout(timer);};
   },[project?.id,active,revision,skillConfigurationRevision]);
-  useEffect(()=>{setInsert(null);setPicked([]);},[project?.id]);
+  useEffect(()=>{setInsert(null);setPicked([]);setPickedNotes([]);},[project?.id]);
+  useEffect(()=>{if(data)setPickedNotes(current=>current.filter(id=>data.notes.some(note=>note.id===id)));},[data]);
   useEffect(()=>{
     if(!active||!incoming||incoming.projectId!==project?.id||consumed.current.has(incoming.requestId))return;
     consumed.current.add(incoming.requestId);setBusy(true);
@@ -59,8 +61,9 @@ export function MobileDouyinModule({bootstrap,workspaceDirectories,selectedProje
         {picked.length>0&&<div className="mobile-douyin__picked"><span>已选 {picked.length} 首</span><button type="button" onClick={()=>{const names=(data?.music??[]).filter(music=>picked.includes(music.id)).map(music=>`《${music.name}》`).join('、');setInsert({requestId:crypto.randomUUID(),text:`请从我选中的常用音乐里为本次笔记挑一首配乐：${names}。请先说明各自适合的情绪，再按我确认的一首继续。`});}}>带入对话</button></div>}
       </section>
       <section className="mobile-douyin__notes" aria-label="本次笔记">
-        {data?.notes.map(note=><button className="mobile-douyin__note" key={note.id} type="button" onClick={()=>setInsert({requestId:crypto.randomUUID(),text:note.runId?`请读取本次笔记 ${note.id} 的状态，沿用原任务处理，不重复传图、找歌或保存。`:phoneNoteDraft(note)})}>
-          <img src={note.previewUrl} alt=""/><span><strong>{note.name}</strong><small>{note.images.length}张 · {statusLabels[note.status]??'处理中'}</small>{note.actualMusic&&<small>{note.actualMusic.name}{note.actualMusic.seconds?` · ${note.actualMusic.seconds}秒`:''}</small>}{note.error&&<small className="mobile-douyin__error">{note.error}</small>}</span>
+        {pickedNotes.length>0&&<div className="mobile-douyin__picked"><span>已选 {pickedNotes.length} 篇</span><button type="button" onClick={()=>setInsert({requestId:crypto.randomUUID(),text:(data?.notes??[]).filter(note=>pickedNotes.includes(note.id)).map(note=>note.runId?`请读取本次笔记 ${note.id} 的状态，沿用原任务处理，不重复传图、找歌或保存。`:phoneNoteDraft(note)).join('\n\n')})}>带入对话</button><button type="button" onClick={()=>setPickedNotes([])}>清空</button></div>}
+        {data?.notes.map(note=><button className="mobile-douyin__note" key={note.id} type="button" aria-pressed={pickedNotes.includes(note.id)} onClick={()=>setPickedNotes(current=>current.includes(note.id)?current.filter(id=>id!==note.id):[...current,note.id])}>
+          <span className={`mobile-douyin__check${pickedNotes.includes(note.id)?' is-on':''}`} aria-hidden="true"/><img src={note.previewUrl} alt=""/><span><strong>{note.name}</strong><small>{note.images.length}张 · {statusLabels[note.status]??'处理中'}</small>{note.actualMusic&&<small>{note.actualMusic.name}{note.actualMusic.seconds?` · ${note.actualMusic.seconds}秒`:''}</small>}{note.error&&<small className="mobile-douyin__error">{note.error}</small>}</span>
         </button>)}
       </section>
       <p className="mobile-douyin__footnote">存入草稿并验收后，本次图片统一移入废纸篓。</p>

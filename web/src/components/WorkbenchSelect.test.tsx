@@ -43,5 +43,12 @@ test("短选择弹窗直接展示选项，并在选中、空白、Esc时关闭�
     await act(async () => triggers[0]!.click());
     await act(async () => document.getElementById("blank")!.dispatchEvent(new window.Event("mousedown", { bubbles: true })));
     assert.equal(document.querySelector('[role="dialog"]'), null); assert.equal(focused, triggers[0]);
+    await act(async () => root.render(<WorkbenchSelect label="会话记录" value="" options={[{ value: "", label: "正在读取会话…", disabled: true }]} onChange={() => {}} />));
+    await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
+    const loadingDialog = document.querySelector('[role="dialog"]')!;
+    assert.equal(focused, loadingDialog, "加载时无可选项也应将焦点放入面板");
+    const loadingEscape = new window.Event("keydown", { bubbles: true }); Object.defineProperty(loadingEscape, "key", { value: "Escape" });
+    await act(async () => loadingDialog.dispatchEvent(loadingEscape));
+    assert.equal(document.querySelector('[role="dialog"]'), null);
   } finally { await act(async () => root.unmount()); }
 });

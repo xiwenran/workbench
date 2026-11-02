@@ -72,10 +72,10 @@ test("商品三入口沿用嵌入会话、固定技能，创建模板和参考�
     await act(async () => (document.querySelector('[aria-label="关闭弹窗"]') as HTMLButtonElement).click());
     await click("方形参考");
     assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "");
-    assert.match(host.querySelector(".conversation__template-binding")?.textContent ?? "", /使用「方形参考」模板/);
+    assert.match(host.querySelector(".conversation__template-binding")?.textContent ?? "", /使用 1 组模板：「方形参考」/);
     assert.doesNotMatch(host.querySelector(".conversation__composer")?.textContent ?? "", /\/project\/references\/one.png/);
     await act(async () => (host.querySelector(".conversation__send") as HTMLButtonElement).click());
-    assert.equal(send.mock.calls[0]!.arguments[1]!.productTemplateId, "one");
+    assert.deepEqual(send.mock.calls[0]!.arguments[1]!.productTemplateIds, ["one"]);
     assert.equal(send.mock.calls[0]!.arguments[1]!.text, "请使用已选商品模板制作图片。");
     await click("＋ 创建");
     assert.match((host.querySelector("textarea") as HTMLTextAreaElement).value, /创建一个可复用的商品图片模板/);

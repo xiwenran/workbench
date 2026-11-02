@@ -8,9 +8,10 @@ export type ShortPopupRequest = { trigger: HTMLElement | null; restoreFocus: boo
 export function requestShortPopup(trigger: HTMLElement | null, restoreFocus = true) {
   document.dispatchEvent(new window.CustomEvent<ShortPopupRequest>(SHORT_POPUP_EVENT, { detail: { trigger, restoreFocus } }));
 }
-export function WorkbenchSelect({ label, value, options, disabled, onChange, title, displayLabel, footer, variant, icon }: {
+export function WorkbenchSelect({ label, value, options, disabled, onChange, onOpen, title, displayLabel, footer, variant, icon }: {
   label: string; value: string; options: SelectChoice[]; disabled?: boolean; title?: string;
   onChange: (value: string) => void;
+  onOpen?: () => void;
   displayLabel?: string; footer?: ReactNode;
   variant?: "toolbar"; icon?: ReactNode;
 }) {
@@ -38,7 +39,7 @@ export function WorkbenchSelect({ label, value, options, disabled, onChange, tit
   }, []);
   useEffect(() => {
     if (!open) return;
-    dialog.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]:not(:disabled), button:not(:disabled)')?.focus();
+    (dialog.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]:not(:disabled), button:not(:disabled)') ?? dialog.current)?.focus();
     const close = () => requestShortPopup(null);
     const scroll = (event: Event) => { if (!dialog.current?.contains(event.target as Node)) close(); };
     const outside = (event: Event) => {
@@ -62,12 +63,12 @@ export function WorkbenchSelect({ label, value, options, disabled, onChange, tit
   return <>
     <button ref={trigger} className={`workbench-select${variant === "toolbar" ? " workbench-select--toolbar" : ""}`} type="button" value={value} aria-label={label} aria-haspopup="dialog" aria-expanded={open} disabled={disabled} title={title ?? label} onClick={() => {
       if (open) { requestShortPopup(null); return; }
-      place(); requestShortPopup(trigger.current, false); restoreFocus.current = true; setOpen(true);
+      onOpen?.(); place(); requestShortPopup(trigger.current, false); restoreFocus.current = true; setOpen(true);
     }}>
       {icon && <span className="workbench-select__icon" aria-hidden="true">{icon}</span>}<span className="workbench-select__label">{displayLabel ?? selected?.label ?? (options.length ? "请选择" : "暂无可选项")}</span><svg className="workbench-select__chevron" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
     </button>
     {open && createPortal(<div className="workbench-choice-backdrop">
-      <section ref={dialog} role="dialog" aria-label={`选择${label}`} className={`workbench-choice workbench-choice--anchored${variant === "toolbar" ? " workbench-choice--toolbar" : ""}`} style={position} onKeyDown={(event) => {
+      <section ref={dialog} role="dialog" tabIndex={-1} aria-label={`选择${label}`} className={`workbench-choice workbench-choice--anchored${variant === "toolbar" ? " workbench-choice--toolbar" : ""}`} style={position} onKeyDown={(event) => {
         if (event.key === "Escape") { event.preventDefault(); requestShortPopup(null); return; }
         const buttons = [...(dialog.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
         const index = buttons.indexOf(document.activeElement as HTMLButtonElement);

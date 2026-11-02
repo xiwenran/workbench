@@ -834,10 +834,27 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .xhs-product__template > span:not(.xhs-product__check) { white-space: normal; padding: 0; width: auto; flex: 1; }
 :root .xhs-product__template[aria-pressed="true"] { background: var(--t-bg-raised); box-shadow: var(--sh3); border: 0; }
 
+/* 模块会话沿用公共按钮与选择弹窗，页内原地切换记录。 */
+:root .module-conversation-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-shrink: 0; }
+:root .module-conversation-actions > :is(button, .workbench-select) { width: auto; min-height: 30px; height: 30px; font-size: 13px; padding: 0 12px; }
+:root .conversation__main > .module-conversation-actions { padding: 12px 24px; }
+:root .conversation--embedded:has(.module-conversation-actions) .conversation__header { display: none; }
+:root .research-nav { flex-wrap: wrap; gap: 8px; }
+:root .research-nav__conversation-actions { margin-left: auto; }
+:root .research-module { grid-template-rows: auto minmax(0, 1fr); }
+:root .xhs-product__sidebar { padding-right: 232px; }
+@media (max-width: 760px) {
+  :root .xhs-product { grid-template-rows: auto minmax(0, 1fr); }
+  :root .xhs-product__sidebar { padding-right: 12px; padding-bottom: 50px; }
+  :root .xhs-product__header { top: 56px; right: 12px; }
+  :root .research-nav__items { max-width: 100%; overflow-x: auto; }
+}
+
 /* 抖音草稿：音乐条选中去掉旧的绿色描边，改纯白加 --sh3；勾选图标改强调色 */
 :root .mobile-douyin__song { border: 0; }
 :root .mobile-douyin__song[aria-pressed="true"] { border: 0; background: var(--t-bg-raised); box-shadow: var(--sh3); }
 :root .mobile-douyin__song[aria-pressed="true"] svg, :root .mobile-douyin__song [class*="check"] { color: var(--ac); }
+:root .mobile-douyin__note[aria-pressed="true"] { background: var(--t-bg-raised); box-shadow: var(--sh3); }
 
 /* 内容雷达、商品管理等页内嵌的对话：它的页头（固定在窗口顶部）会压在这些页的顶部标签条上，原型里没有这个页头，隐藏 */
 :root .research-module .conversation__header, :root .xhs-product .conversation__header, :root .rj-workspace .conversation__header, :root .third-party-skills .conversation__header { display: none; }

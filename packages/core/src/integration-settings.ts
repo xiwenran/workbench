@@ -425,7 +425,7 @@ export function createProductSettingsAdapter(store: SettingsStore, vault?: Integ
         }
         if (!value.qianfan.bitBrowserUrl) return { status: "unconfigured", message: "请先保存本机浏览器连接地址。" };
         const url = new URL(value.qianfan.bitBrowserUrl); url.pathname = "/health";
-        const response = await boundedJson(await send(url, { method: "GET", redirect: "error", signal: AbortSignal.timeout(10000) }));
+        const response = await boundedJson(await send(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", redirect: "error", signal: AbortSignal.timeout(10000) }));
         if (response.success !== true) throw productFailure();
         return { status: "connected", message: "仅验证本机浏览器服务连接，尚未核对窗口、店铺身份或登录状态。" };
       } catch { return { status: "error", message: "连接检查未通过，请检查已保存的设置、授权与服务状态。" }; }

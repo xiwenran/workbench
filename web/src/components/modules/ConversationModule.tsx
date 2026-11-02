@@ -1,4 +1,6 @@
 import { larkApi } from "../../lib/lark-api.js";
+import { createPortal } from "react-dom";
+import { ModuleConversationHistory } from "../ModuleConversationHistory.js";
 import { notifyTurnCompleted, readDefaultApproval } from "../../lib/ui-preferences.js";
 import { knowledgeChatRequest, type KnowledgeChatRequest } from '../../lib/knowledge-chat-request.js';
 import { LarkDocumentMessage } from "../LarkDocumentMessage.js";
@@ -132,16 +134,17 @@ export function composerSource(source:ComposerDraftSource): import("@core/conver
   return {text:source.text,userRanges};
 }
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onCaptureOutcome, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, onReviewPipelineTopic, onKnowledgeRequest, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, emptyTitle, emptyMessage, productTemplate, onClearProductTemplate, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope, controlledWorkflow }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onCaptureOutcome, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, onReviewPipelineTopic, onKnowledgeRequest, embedded = false, historyControlsHost, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, emptyTitle, emptyMessage, productTemplates = [], onClearProductTemplate, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope, controlledWorkflow }: {
   controlledWorkflow?: { threadId:string;disabled:boolean;send:(text:string)=>Promise<{turnId:string}>;stop:()=>Promise<unknown>;formatEntries?:(entries:import('../../lib/conversation-timeline.js').TimelineEntry[])=>import('../../lib/conversation-timeline.js').TimelineEntry[] };
   bootstrap: BootstrapState | null;
   embedded?: boolean;
+  historyControlsHost?: HTMLElement | null;
   pinnedSkill?: { name: string; path?: string };
   insertTextRequest?: { requestId: string; text: string; threadId?: string; cwd?: string } | null;
   composerPlaceholder?: string;
   emptyTitle?: string;
   emptyMessage?: string;
-  productTemplate?: { id: string; name: string } | null;
+  productTemplates?: Array<{ id: string; name: string }>;
   onClearProductTemplate?: () => void;
   attachmentLimit?: 16 | 18;
   messageReference?: import('../../lib/knowledge-reference.js').KnowledgeMessageReference | null;
@@ -176,6 +179,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   onContinueKnowledgeSave?: (value: import("../KnowledgeSavePanel.js").KnowledgeSaveHandoff) => void;
   onReviewPipelineTopic?: (value: Extract<import('@core/echo-pipeline-review.js').PipelineReviewHandoff, { kind: 'topic' }>) => void;
 }) {
+  const productTemplate = productTemplates.length > 0;
   const projects = bootstrap?.projects ?? [];
   const workspaceName = bootstrap?.settings.workspaceName?.trim() || "工作台";
   const [cwd, setCwd] = useState(() => (embedded ? bootstrap?.projects.find((project) => project.id === selectedProjectId && project.status !== "missing")?.path : "") || bootstrap?.settings.projectRoot || "");
@@ -365,7 +369,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }, [clientStateLoaded, insertTextRequest, threadId, threadLoading, cwd]);
   useEffect(() => {
     if (clientStateLoaded && productTemplate) setDraft(current => withoutLegacyTemplateDraft(current));
-  }, [clientStateLoaded, productTemplate?.id]);
+  }, [clientStateLoaded, productTemplates.map(template => template.id).join("|")]);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [subtaskView, setSubtaskView] = useState<{ parentId: string; childId: string } | null>(null);
@@ -624,6 +628,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }, [preferencesLoaded, pinnedThreads, openDirectories, hiddenDirectories, preferencesSaveRetry]);
 
   useEffect(() => {
+    if (embedded) return;
     let active = true;
     setThreadsLoading(true);
     void conversationApi.list(undefined, undefined, false, { searchTerm, archived: false }).then((result) => {
@@ -631,7 +636,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     }).catch((cause: unknown) => { if (active) setThreadsError(conversationError(cause)); })
       .finally(() => { if (active) setThreadsLoading(false); });
     return () => { active = false; };
-  }, [reloadKey, searchTerm]);
+  }, [embedded, reloadKey, searchTerm]);
 
   function applyCwd(next: string, moveDraft = true) {
     if (!isAbsoluteDirectory(next)) { setError("工作目录请输入绝对路径。"); return; }
@@ -752,6 +757,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     try {
       const result = await conversationApi.readPage(id, { signal: controller.signal });
       if (seq !== readSeq.current) return false;
+      if (embedded && result.thread.cwd !== cwd) throw new Error("会话不属于当前模块的保存位置。");
       if (typeof result.thread.cwd === "string") setCwd(result.thread.cwd);
       setTurns((current) => {
         if (replace) return result.turns;
@@ -1007,7 +1013,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         ...workflowInput(text + sourceHint),
         ...override,
         ...(!override && draft.trim() && !preparation && !controlledWorkflow ? {composerSource: composerSource(editComposerDraft(draftSource.current,text,false))} : {}),
-        ...(productTemplate ? { productTemplateId: productTemplate.id } : {}),
+        ...(productTemplate ? { productTemplateIds: productTemplates.map(template => template.id) } : {}),
         skillPaths: effectiveSkills.map(({ name, path }) => ({ name, path }))
       };
       input.text = messageWithKnowledgeReference(input.text, referenceSnapshot);
@@ -1061,7 +1067,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
     }
     const snapshot = draft, epoch = threadEpoch.current, referenceSnapshot = messageReference;
-    const input: ConversationTurnInput = { ...controls, ...(draft.trim() && !preparation ? {composerSource:composerSource(editComposerDraft(draftSource.current,text,false))} : {}), ...workflowInput(text + (selectedSource && !preparation && !chatAnalysis ? `\n\n参考本地文件：${selectedSource}` : "")), ...(productTemplate ? { productTemplateId: productTemplate.id } : {}), skillPaths: effectiveSkills };
+    const input: ConversationTurnInput = { ...controls, ...(draft.trim() && !preparation ? {composerSource:composerSource(editComposerDraft(draftSource.current,text,false))} : {}), ...workflowInput(text + (selectedSource && !preparation && !chatAnalysis ? `\n\n参考本地文件：${selectedSource}` : "")), ...(productTemplate ? { productTemplateIds: productTemplates.map(template => template.id) } : {}), skillPaths: effectiveSkills };
     const action = (productTemplate || researchAuthorizationPending) && inputAction === "steer" ? "queue" : inputAction;
     setWorking(true); setError("");
     try {
@@ -1370,11 +1376,14 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   useEffect(() => { const node = messagesRef.current; if (node && followMessages.current) node.scrollTop = node.scrollHeight; else if (node && items.length) setShowLatest(true); }, [liveTimeline, turns, threadLoading]);
   const showArtifact = (path: string) => { ++previewRequest.current;setFilePreview(null);setManageOpen(false); setSubtaskView(null); setSelectedArtifact(path); setPreviewOpen(true); };
   async function showFile(path:string){if(!threadId)return;const request=++previewRequest.current;setManageOpen(false);setSubtaskView(null);setFilePreview({path,loading:true});setPreviewOpen(true);try{const response=await fetch(`/api/conversations/${encodeURIComponent(threadId)}/file-preview?path=${encodeURIComponent(path)}`);if(!response.ok)throw new Error('文件无法预览，请确认它属于当前项目、不是受保护文件，且不超过 512 KB。');const value=await response.json() as {content:string;truncated:boolean};if(typeof value.content!=='string'||value.truncated)throw new Error('文件未完整读取，请在本机查看。');if(request===previewRequest.current)setFilePreview({path,content:value.content});}catch(cause){if(request===previewRequest.current)setFilePreview({path,error:conversationError(cause)});}}
+  const moduleActions = embedded && !controlledWorkflow ? <ModuleConversationHistory cwd={cwd} threadId={threadId} active={active} onSelect={id => void chooseThread(id)} onNew={() => { void chooseThread(""); setThreadLoading(false); setThreadError(""); }} /> : null;
   return <div className={`conversation${embedded ? " conversation--embedded" : ""}`} aria-hidden={!active}>
     {!embedded && nav}
+    {historyControlsHost && moduleActions && createPortal(moduleActions, historyControlsHost)}
     <section ref={mainRef} style={{ "--conversation-panel-width": `${visiblePanelWidth}px` } as CSSProperties} className={`conversation__main${rightPanelOpen ? " conversation__main--preview" : ""}${mainWidth >= 840 ? " conversation__main--split" : ""}`}
       onDragOver={event=>{if(Array.from(event.dataTransfer.types).includes('Files'))event.preventDefault();}}
       onDrop={event=>{const files=pastedFiles(event.dataTransfer);if(!files.length)return;event.preventDefault();void attachIncomingFiles(files);}}>
+{!historyControlsHost && moduleActions}
 <header className={`conversation__header${threadId ? "" : " conversation__header--new"}`} onContextMenu={(event) => openConversationMenu(event, threadId, cwd, originalThreadTitle(headerThread), true)}><div className="conversation__header-title"><strong title={threadId ? originalThreadTitle(headerThread) : undefined}>{threadId ? threadTitle(headerThread) : emptyTitle ?? "新会话"}</strong></div><button className="conversation__preview-toggle" onClick={() => { setConversationMenu(null); setManageOpen(false); setSubtaskView(null); setPreviewOpen(!rightPanelOpen); }} aria-pressed={rightPanelOpen} aria-label={rightPanelOpen ? "收起预览" : "打开预览"} title={rightPanelOpen ? "收起预览" : "打开预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button><button type="button" className="conversation__menu-trigger" aria-label="当前会话的更多操作" aria-haspopup="menu" aria-expanded={!!conversationMenu?.header} disabled={!threadId} onClick={(event) => conversationMenu?.header ? setConversationMenu(null) : openConversationMenu(event, threadId, cwd, originalThreadTitle(headerThread), true)}>⋯</button></header>
       {conversationMenu && <WorkbenchContextMenu anchor={{ x: conversationMenu.x, y: conversationMenu.y }} trigger={conversationMenu.trigger} actions={contextActions} onClose={() => setConversationMenu(null)} onSelect={(action) => {
         if (action === "pin") { setPinnedThreads((current) => { const next = { ...current }; if (next[conversationMenu.id]) delete next[conversationMenu.id]; else next[conversationMenu.id] = { cwd: conversationMenu.cwd, title: conversationMenu.title }; return next; }); return; }
@@ -1468,7 +1477,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           </div>)}
           {!skillsLoading && !skillsError && !skillReadErrors.length && !skillChoices.length && <p>没有匹配的技能，仍可直接发送文字。</p>}
         </div>}
-        {productTemplate && <div className="conversation__template-binding" role="status"><span>使用「{productTemplate.name}」模板</span><button type="button" aria-label="移除商品模板" onClick={onClearProductTemplate}>×</button></div>}
+        {productTemplate && <div className="conversation__template-binding" role="status"><span>使用 {productTemplates.length} 组模板：{productTemplates.map(template => `「${template.name}」`).join("、")}</span><button type="button" aria-label="移除商品模板" onClick={onClearProductTemplate}>×</button></div>}
         {messageReference && <div className="conversation__knowledge-reference"><div><span>引用 · {messageReference.title}</span><button type="button" aria-label="移除知识库引用" onClick={onClearMessageReference}>×</button></div><blockquote>{messageReference.text}</blockquote></div>}
         <textarea ref={composerTextarea} value={draft} onChange={(event) => updateDraft(event.target.value)} onPaste={(event) => { void attachPastedFiles(event); }} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => {
           if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
