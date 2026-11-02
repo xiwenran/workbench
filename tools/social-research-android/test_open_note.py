@@ -25,6 +25,9 @@ def xml(*nodes):
 VISIBLE = xml(node("测试作者", **{"resource-id": PACKAGE + ":id/nickNameTV"}), node("正文"), node(**{"content-desc": "评论 3"}))
 LOGIN = xml('<node package="' + PACKAGE + '" resource-id="login_dialog">' + node("请输入手机号") +
             node(**{"content-desc": "关闭", "clickable": "true"}) + "</node>")
+ANR = xml(node("小红书没有响应", package="android", **{"resource-id": "android:id/alertTitle"}),
+          node("关闭应用", package="android", **{"resource-id": "android:id/aerr_close", "clickable": "true"}),
+          node("等待", package="android", **{"resource-id": "android:id/aerr_wait", "clickable": "true"}))
 
 
 class OpenNoteTests(unittest.TestCase):
@@ -44,6 +47,23 @@ class OpenNoteTests(unittest.TestCase):
         self.assertEqual(module.ui_state(xml(node("加载失败")), DETAIL, PACKAGE)["status"], "blocked")
         self.assertEqual(module.ui_state(VISIBLE, {**DETAIL, "package": "other"}, PACKAGE)["status"], "blocked")
         self.assertEqual(module.ui_state(xml(node("Follow")), DETAIL, PACKAGE)["status"], "blocked")
+
+    def test_system_anr_blocks_even_when_detail_is_visible_and_never_clicks(self):
+        state = module.ui_state(ANR.replace("</hierarchy>", VISIBLE.removeprefix("<hierarchy>")), DETAIL, PACKAGE)
+        self.assertEqual(state["status"], "blocked")
+        self.assertEqual(state["reason"], "小红书没有响应，已停止，等待人工处理")
+        self.assertIsNone(state["close"])
+        # A quoted title in App content is not a system ANR dialog.
+        self.assertEqual(module.ui_state(ANR.replace('package="android"', 'package="' + PACKAGE + '"'), DETAIL, PACKAGE)["reason"], "作品界面未确认")
+        router = {"package": PACKAGE, "activity": ".routers.RouterPageActivity"}
+        report, device, _, _ = self.run_fake([xml(), ANR], activities=[router, {"package": "android", "activity": ".AppErrorDialog"}])
+        self.assertEqual(report["reason"], state["reason"])
+        self.assertEqual(report["status"], "blocked")
+        self.assertEqual(device.elapsed, .5)
+        device.shell.assert_called_once()
+        device.click.assert_not_called()
+        device.app_stop.assert_not_called()
+        device.press.assert_not_called()
 
     def test_only_identified_login_dialog_exact_close_can_be_clicked(self):
         self.assertEqual(module.ui_state(LOGIN, DETAIL, PACKAGE)["close"], (50, 50))
@@ -120,16 +140,60 @@ class OpenNoteTests(unittest.TestCase):
         self.assertEqual(device.screenshot.call_count, 1)
         device.click.assert_not_called()
 
+    def test_slow_cold_start_and_empty_detail_wait_until_content_ready(self):
+        index = {"package": PACKAGE, "activity": "com.xingin.xhs.index.v2.IndexActivityV2"}
+        router = {"package": PACKAGE, "activity": ".routers.RouterPageActivity"}
+        report, device, _, _ = self.run_fake([xml()] * 22 + [VISIBLE], activities=[index] * 10 + [router] * 10 + [DETAIL] * 3)
+        self.assertEqual(report["status"], "visible")
+        self.assertEqual(device.elapsed, 11)
+        device.shell.assert_called_once()
+        device.click.assert_not_called()
+
     def test_router_timeout_is_blocked_even_with_detail_like_texts(self):
         router = {"package": PACKAGE, "activity": ".routers.RouterPageActivity"}
-        report, device, _, _ = self.run_fake([VISIBLE] * 17, activities=[router] * 17)
+        report, device, _, _ = self.run_fake([VISIBLE] * 61, activities=[router] * 61)
         self.assertEqual(report["status"], "blocked")
         self.assertEqual(report["activity"], router["activity"])
-        self.assertEqual(device.elapsed, 8)
+        self.assertEqual(device.elapsed, 30)
+        self.assertIn("超时", report["reason"])
         device.shell.assert_called_once()
         device.click.assert_not_called()
         device.press.assert_not_called()
         self.assertEqual(device.screenshot.call_count, 1)
+
+    def test_empty_detail_is_bounded_and_not_reported_visible(self):
+        report, device, _, _ = self.run_fake([xml()] * 61)
+        self.assertEqual(report["status"], "blocked")
+        self.assertEqual(device.elapsed, 30)
+        self.assertIn("超时", report["reason"])
+        device.shell.assert_called_once()
+
+    def test_challenge_permission_and_network_failures_stop_during_routing(self):
+        router = {"package": PACKAGE, "activity": ".routers.RouterPageActivity"}
+        for screen, reason in [(xml(node("安全验证")), "安全验证"),
+                               (xml(node("允许", package="com.android.permissioncontroller")), "权限"),
+                               (xml(node("网络错误")), "加载失败")]:
+            report, device, _, _ = self.run_fake([xml(), screen], activities=[router] * 2)
+            self.assertEqual(report["status"], "blocked")
+            self.assertIn(reason, report["reason"])
+            self.assertEqual(device.elapsed, .5)
+            device.shell.assert_called_once()
+            device.click.assert_not_called()
+
+    def test_closing_login_waits_for_content_without_second_view(self):
+        report, device, _, _ = self.run_fake([LOGIN, xml(), VISIBLE])
+        self.assertEqual(report["status"], "visible")
+        device.click.assert_called_once_with(50, 50)
+        device.shell.assert_called_once()
+        self.assertEqual(device.elapsed, 1.5)
+
+    def test_late_login_close_uses_remaining_budget_without_resetting_deadline(self):
+        report, device, _, _ = self.run_fake([xml()] * 59 + [LOGIN, xml()])
+        self.assertEqual(report["status"], "blocked")
+        self.assertEqual(device.elapsed, 30)
+        self.assertIn("超时", report["reason"])
+        device.click.assert_called_once_with(50, 50)
+        device.shell.assert_called_once()
 
     def test_overseas_login_without_close_stops_without_back_or_login(self):
         login = {"package": PACKAGE, "activity": "com.xingin.login.OverseasLoginActivity"}

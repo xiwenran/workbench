@@ -58,12 +58,41 @@ export class PublishingCdp {
     if (typeof id !== 'string') throw new Error('浏览器未返回页面编号');
     const { sessionId } = await this.send('Target.attachToTarget', { targetId: id, flatten: true });
     if (typeof sessionId !== 'string') throw new Error('无法连接指定发布页，请保留原页面');
-    return new PublishingPage(this, id, sessionId);
+    return new PublishingPage(this, id, sessionId, !targetId);
   }
   close() { this.fail(); this.socket.close(); }
 }
 export class PublishingPage {
-  constructor(private cdp: PublishingCdp, readonly targetId: string, private sessionId: string) {}
+  constructor(private cdp: PublishingCdp, readonly targetId: string, private sessionId: string, private ownWindow = false) {}
+  async withInputWindow<T>(action: () => Promise<T>, confirmedTaskPage = false): Promise<T> {
+    if (!this.ownWindow && !confirmedTaskPage) return action();
+    const {windowId,bounds} = await this.cdp.send('Browser.getWindowForTarget',{targetId:this.targetId});
+    if (!Number.isSafeInteger(windowId) || !bounds || typeof bounds.windowState !== 'string') throw new Error('发布窗口状态无法确认，未输入');
+    const minimized = bounds.windowState === 'minimized';
+    if (minimized) {
+      const {targetInfos}=await this.cdp.send('Target.getTargets');
+      if(!Array.isArray(targetInfos)||!targetInfos.some(t=>t.targetId===this.targetId&&t.type==='page'))throw new Error('任务窗口归属无法确认，未输入');
+      for(const target of targetInfos.filter(t=>t.type==='page'&&t.targetId!==this.targetId)) {
+        const other=await this.cdp.send('Browser.getWindowForTarget',{targetId:target.targetId});
+        if(!Number.isSafeInteger(other.windowId))throw new Error('其他页面窗口归属无法确认，未输入');
+        if(other.windowId===windowId)throw new Error('任务页与其他标签共用最小化窗口，请将任务页移到独立窗口后继续');
+      }
+    }
+    let restoreRequested=false;
+    try {
+      if(minimized){restoreRequested=true;await this.cdp.send('Browser.setWindowBounds',{windowId,bounds:{windowState:'normal'}});}
+      return await action();
+    }
+    finally {
+      if (restoreRequested) {
+        try { await this.cdp.send('Browser.setWindowBounds',{windowId,bounds:{windowState:'minimized'}}); }
+        catch {
+          const {targetInfos} = await this.cdp.send('Target.getTargets');
+          if (!Array.isArray(targetInfos) || targetInfos.some(t=>t.targetId===this.targetId)) throw new Error('原发布窗口未能恢复最小化，请检查保留的页面');
+        }
+      }
+    }
+  }
   send(method: string, params: Result = {}) { return this.cdp.send(method, params, this.sessionId); }
   observe(listener: (method: string, params: Result) => void) { return this.cdp.observe(this.sessionId, listener); }
   async evaluate<T>(expression: string): Promise<T> {
@@ -121,13 +150,18 @@ export class PublishingPage {
     await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
     await this.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
   }
-  async type(expression: string, text: string) {
+  async type(expression: string, text: string, readbackExpression?: string) {
     await this.click(expression);
     // 首次填写不覆盖页面中已有的用户内容。
     const empty = await this.evaluate<boolean>(`(() => { const e=(${expression}); return e && !(e.value ?? e.innerText ?? '').trim(); })()`);
     if (!empty) throw new Error('编辑器已有内容，保留原内容并停止填写');
+    const focused = await this.evaluate<boolean>(`(() => {const e=(${expression});return !!e&&(document.activeElement===e||e.contains(document.activeElement));})()`);
+    if (!focused) throw new Error('输入目标未取得焦点，未输入文字');
     await this.assertSafe();
     await this.send('Input.insertText', { text });
+    const readback = readbackExpression || `(() => {const e=(${expression});return e?.value??e?.innerText??'';})()`;
+    const expected = JSON.stringify(text.replace(/\r\n/g,'\n'));
+    if (await this.evaluate<boolean>(String.raw`String((${readback})).replace(/\r\n/g,'\n') === ${expected}`) !== true) throw new Error('实际输入文字与任务不符，保留原页并停止');
   }
   async files(expression: string, files: string[]) {
     await this.assertSafe();

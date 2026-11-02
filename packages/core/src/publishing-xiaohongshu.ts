@@ -141,7 +141,10 @@ export function matchesPublishingCreateRequest(request: { url?: string; method?:
     const u=new URL(request.url || '');
     if(u.origin!=='https://edith.xiaohongshu.com' || u.pathname!=='/web_api/sns/v2/note' || u.search || request.method!=='POST' || !request.postData || request.postData.length>1024*1024)return false;
     const data=JSON.parse(request.postData);
-    return data.common?.note_id==='' && data.common?.title===task.title && publishingContentsEqual(task.content,data.common?.desc);
+    // 当前官方 customParser 将空 <p></p> 序列化成制表符加换行；其他空白仍精确比较。
+    const platformParagraphs=task.content.replace(/\r\n/g,'\n').replace(/\n(?=\n)/g,'\n\t');
+    return data.common?.note_id==='' && data.common?.title===task.title &&
+      (publishingContentsEqual(task.content,data.common?.desc)||publishingContentsEqual(platformParagraphs,data.common?.desc));
   } catch {return false;}
 }
 export function publishingCreateRequestDiagnostic(request:{url?:string;method?:string;postData?:string},task:PublishingTask):PublishingDiagnosticCode|undefined {
@@ -156,8 +159,8 @@ export function publishingCreateRequestDiagnostic(request:{url?:string;method?:s
 export function publishingCreateReceipt(body: string, requestId: string): PublishingSubmissionReceipt | undefined {
   try {
     if(body.length>1024*1024 || !requestId)return;
-    const data=JSON.parse(body), id=data.data?.note_id;
-    if(data.success===true && data.code===0 && typeof id==='string' && /^[a-f0-9]{24}$/.test(id))return {postId:id,requestId,source:'observed-create-response'};
+    const data=JSON.parse(body), ids=[data.data?.id,data.data?.noteId,data.data?.note_id].filter(v=>v!==undefined&&v!==null);
+    if(data.success===true && data.code===0 && ids.length && ids.every(id=>typeof id==='string'&&/^[a-f0-9]{24}$/.test(id)&&id===ids[0]))return {postId:ids[0],requestId,source:'observed-create-response'};
   } catch { /* 未知格式不能成为成功证据。 */ }
 }
 export const creatorAccount = `(() => {
@@ -226,9 +229,11 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
     if (!form.creator) throw new PublishingSafetyStop('page-changed');
     if (form.accountId !== task.accountId) throw new PublishingSafetyStop('identity');
     if(JSON.stringify(form.topics.map(t=>t.name))!==JSON.stringify(publishingTopicNames(task.content)))throw new Error('话题未完整绑定或与任务不一致，保留页面并停止');
-    await page.click(titleInput); // 身份核对后聚焦，平台标题计数仅在标题聚焦时显示。
-    await page.wait(publishingPageStateReady,3000);
-    const pageSettings=await page.evaluate<PublishingPageState>(publishingPageState);assertPublishingPageState(task,pageSettings);
+    const pageSettings=await page.withInputWindow(async()=>{
+      await page.click(titleInput); // 身份核对后聚焦，平台标题计数仅在标题聚焦时显示。
+      await page.wait(publishingPageStateReady,3000);
+      const state=await page.evaluate<PublishingPageState>(publishingPageState);assertPublishingPageState(task,state);return state;
+    },true);
     return { accountId: form.accountId, title: form.title, content: form.content, topics:form.topics, pageSettings, imageCount: form.imageCount, targetId: page.targetId, imageKeys: form.imageKeys,imageIdentities:form.imageIdentities };
   }
   async prepare(task: PublishingTask, imageHashes?:readonly string[]): Promise<PublishingPreview> {
@@ -269,7 +274,9 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
       if(existing.title.trim()&&existing.title!==task.title||existing.content.trim()&&!publishingContentsEqual(task.content,existing.content))throw new Error('原准备页已有不匹配文字，保留原页并停止');
       if(JSON.stringify(existing.imageKeys)!==JSON.stringify(imageHashes))throw new Error('原准备页图片与原任务不一致，停止恢复');
       existingText=existing;
-    }else{
+    }
+    return page.withInputWindow(async()=>{
+    if(!this.existingPreparationTarget){
       const tab = publishingImageTab;
       await page.wait(`Boolean(${tab})`);
       await page.click(tab);
@@ -286,11 +293,13 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
     await page.wait(`Boolean(${titleInput}) && Boolean(${contentInput})`);
     for (let i=0;i<2 && await page.evaluate(`Boolean(${publishingImageGuideButton})`);i++) {await page.click(publishingImageGuideButton);await page.wait(`!Boolean(${publishingImageGuideButton})`,5000);}
     if(!existingText?.title.trim())await page.type(titleInput, task.title);
-    if(!existingText?.content.trim())await page.type(contentInput, task.content);
+    if(!existingText?.content.trim())await page.type(contentInput, task.content, publishingContentText);
+    await page.click(titleInput); // 先收起输入触发的话题联想，再逐项绑定。
     for(const name of publishingTopicNames(task.content))await bindPublishingTopic(page,name);
     await configurePublishingDeclarations(page,task);
     await page.click(titleInput); // 正常切换焦点，收起正文话题联想等输入区外浮层。
     return {...await this.readForm(page, task),uploadSnapshot:{directory:snapshotDirectory,files:uploadFiles}};
+    },true);
   }
   async inspect(task: PublishingTask, preview: PublishingPreview) {
     await this.requireAccount(task);
@@ -303,6 +312,9 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
     try {
     const cdp = await this.connect(task.profileId);
     const page = await cdp.page(preview.targetId);
+    await page.assertSafe();
+    if(await page.evaluate<string>(creatorAccount)!==task.accountId)throw new PublishingSafetyStop('identity');
+    return await page.withInputWindow(async()=>{
     const final = await this.readForm(page, task);
     if (final.title !== preview.title || final.content !== preview.content || JSON.stringify(final.imageKeys) !== JSON.stringify(preview.imageKeys) || JSON.stringify(final.topics)!==JSON.stringify(preview.topics)||JSON.stringify(final.pageSettings)!==JSON.stringify(preview.pageSettings)||JSON.stringify(final.imageIdentities)!==JSON.stringify(preview.imageIdentities)) throw new PublishingSafetyStop('page-changed');
     await progress({stage:'validated',code:'validation-passed'});
@@ -342,6 +354,7 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
     });
     try {armed=true;await clickPublishingButton(page,progress);const receipt=await result;await observations;return receipt;}
     finally {off();clearTimeout(timeout);}
+    },true);
     }catch(error){
       if(!pointerIntent)throw new PublishingBeforeClickError(error instanceof PublishingSafetyStop?submissionFailureCode(error):error instanceof PublishingBeforeClickError?error.code:'preflight-failed');
       throw error;

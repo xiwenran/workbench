@@ -22,3 +22,12 @@ test('原生CLI退出2仍保留真实阻塞原因与截图，白名单排除私�
 test('错误作品归属、截图越界和无详情证据不能报可见',async()=>{
  for(const change of ["r['requestedPostId']='b'*24","r['screens'][0]['pngFile']='../private.png'","r['screens']=[]","r['activity']='RouterPageActivity'"])await assert.rejects(observeMobilePublication(id,await fixture('visible',change)));
 });
+test('调用中断时终止本机模拟Python任务并明确阻塞，不读取虚假可见回执',async()=>{
+ const options=await fixture('visible');
+ await writeFile(path.join(options.adapterRoot,'open_note.py'),'import time\ntime.sleep(10)\n');
+ const result=await observeMobilePublication(id,{...options,signal:AbortSignal.timeout(100)});
+ assert.equal(result.status,'blocked');
+ assert.match(result.reason!,/读取未完成/);
+ assert.equal(result.screens.length,0);
+ await assert.rejects(access(path.join(result.directory,'report.json')));
+});

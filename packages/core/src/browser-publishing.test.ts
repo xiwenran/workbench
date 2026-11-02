@@ -402,6 +402,7 @@ test('小红书适配器完整填写路径使用新页面，填写阶段零次�
   let accountId = f.task.accountId;
   const page = {
     targetId: 'new-owned-tab',
+    withInputWindow: async <T>(action:()=>Promise<T>) => action(),
     assertSafe: async () => {},
     navigate: async (url: string) => { const u=new URL(url);events.push(u.pathname);if(u.pathname==='/publish/publish')assert.equal(u.searchParams.get('target'),'image'); },
     closeOwnTab: async () => { events.push('close-account-probe'); },
@@ -440,7 +441,7 @@ test('原页逐图匹配时只补空字段，完整匹配文字保留，错页�
  const hash=createHash('sha256').update(bytes).digest('hex'),target='A'.repeat(32);
  let uploads=0,inputs=0,attached=false;
  let existing={creator:true,accountId:f.task.accountId,title:'',content:'\n',imageKeys:[hash]};
- const page={targetId:target,assertSafe:async()=>{},navigate:async(url:string)=>{assert.equal(new URL(url).pathname,'/new/note-manager');},closeOwnTab:async()=>{},
+ const page={targetId:target,withInputWindow:async <T>(action:()=>Promise<T>)=>action(),assertSafe:async()=>{},navigate:async(url:string)=>{assert.equal(new URL(url).pathname,'/new/note-manager');},closeOwnTab:async()=>{},
   wait:async(e:string)=>e.includes('return {id,name:')?{id:f.task.accountId,name:''}:e.includes('const ids=new Set')?f.task.accountId:true,
   evaluate:async(e:string)=>e===publishingPageState?safePageSettings:e.includes('resume:true')?existing:e.includes('creator:')?{accountId:f.task.accountId,title:f.task.title,content:f.task.content,topics:[],imageCount:1,imageKeys:[hash],creator:true}:0,
   click:async()=>{},files:async()=>{uploads++;},type:async()=>{inputs++;},
@@ -460,7 +461,7 @@ test('原页逐图匹配时只补空字段，完整匹配文字保留，错页�
 test('读回预览先核对站点和实际账号，再允许为平台计数聚焦标题',async()=>{
  const f=await fixture();let clicks=0;
  let form={creator:false,accountId:f.task.accountId,title:f.task.title,content:f.task.content,topics:[],imageCount:1,imageKeys:['0'.repeat(64)],imageIdentities:[]};
- const page={targetId:'target',assertSafe:async()=>{},evaluate:async(e:string)=>e===publishingPageState?safePageSettings:form,wait:async()=>true,click:async()=>{clicks++;}};
+ const page={targetId:'target',withInputWindow:async <T>(action:()=>Promise<T>)=>action(),assertSafe:async()=>{},evaluate:async(e:string)=>e===publishingPageState?safePageSettings:form,wait:async()=>true,click:async()=>{clicks++;}};
  const adapter=new XiaohongshuPublishingAdapter({} as any);Object.assign(adapter,{requireAccount:async()=>{},connect:async()=>({page:async()=>page})});
  const preview={targetId:'target'} as any;
  await assert.rejects(adapter.inspect(f.task,preview),PublishingSafetyStop);assert.equal(clicks,0);
@@ -666,8 +667,8 @@ test('实际适配器只在点击后读取匹配请求的完成响应，不构�
   const f=await fixture();let listener:(method:string,params:any)=>void=()=>{}, removed=false;
   const methods:string[]=[];
   const page={
-    targetId:'tab-test',assertSafe:async()=>{},wait:async()=>true,
-    evaluate:async(expression:string)=>expression===publishingPageState?safePageSettings:({accountId:f.task.accountId,title:f.task.title,content:f.task.content,topics:[],imageCount:1,imageKeys:[imageHash],creator:true}),
+    targetId:'tab-test',withInputWindow:async <T>(action:()=>Promise<T>)=>action(),assertSafe:async()=>{},wait:async()=>true,
+    evaluate:async(expression:string)=>expression===creatorAccount?f.task.accountId:expression===publishingPageState?safePageSettings:({accountId:f.task.accountId,title:f.task.title,content:f.task.content,topics:[],imageCount:1,imageKeys:[imageHash],creator:true}),
     send:async(method:string)=>{methods.push(method);return method==='Network.getResponseBody'?{body:JSON.stringify({success:true,code:0,data:{note_id:'a'.repeat(24)}}),base64Encoded:false}:{};},
     observe:(value:typeof listener)=>{listener=value;return()=>{removed=true;};},
     click:async()=>{

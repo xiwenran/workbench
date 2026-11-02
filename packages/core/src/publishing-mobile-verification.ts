@@ -18,7 +18,8 @@ export async function observeMobilePublication(postId:string,options:NativeOptio
  let python:string;
  try{python=await pythonExecutable(options.runtimeRoot);}catch{return blocked('虚拟手机运行环境不可用，请在内容雷达中检查已登记环境；未改用浏览器');}
  try{
-  await promisify(execFile)(python,[path.join(options.adapterRoot,'open_note.py'),'--runtime',options.runtimeRoot,'--post-id',postId,'--output',directory],{timeout:60_000,maxBuffer:1024*1024,signal:options.signal});
+  // VIEW is capped at 40s, content readiness at 30s; leave bounded room for device/status/evidence I/O.
+  await promisify(execFile)(python,[path.join(options.adapterRoot,'open_note.py'),'--runtime',options.runtimeRoot,'--post-id',postId,'--output',directory],{timeout:120_000,maxBuffer:1024*1024,signal:options.signal});
  }catch(error){if((error as {code?:unknown}).code!==2)return blocked('虚拟手机读取未完成，请检查设备状态或本机证据；未改用浏览器');}
  const raw=JSON.parse(await readFile(path.join(directory,'report.json'),'utf8')) as MobilePublicationObservation;
  if(raw.source!=='native-xhs'||raw.requestedPostId!==postId||!['visible','blocked','failed'].includes(raw.status)||!Number.isFinite(Date.parse(raw.observedAt))||!Array.isArray(raw.visibleTexts)||raw.visibleTexts.length>1000||raw.visibleTexts.some(t=>typeof t!=='string'||t.length>10000)||!Array.isArray(raw.screens)||raw.screens.length>3||raw.screens.some(s=>!s||!/^[-A-Za-z0-9]+\.xml$/.test(s.xmlFile)||!/^[-A-Za-z0-9]+\.png$/.test(s.pngFile)))throw new Error('虚拟手机观察结果结构或归属无效');

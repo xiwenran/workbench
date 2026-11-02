@@ -10,6 +10,8 @@ import xml.etree.ElementTree as ET
 from runtime import Runtime, resolve_runtime
 from collect_profile import visible_rows, detail_activity, xhs_content_missing
 
+CONTENT_WAIT_SECONDS = 30
+
 
 def note_uri(post_id):
     if not isinstance(post_id, str) or not re.fullmatch(r"[a-f0-9]{24}", post_id):
@@ -30,6 +32,11 @@ def ui_state(xml, current, package):
     if any(n.get("package", "") in {"com.android.permissioncontroller", "com.google.android.permissioncontroller", "com.android.packageinstaller"} or
            n.get("resource-id", "").startswith("android:id/permission") for n in nodes):
         result["reason"] = "出现系统权限请求，等待人工处理"
+        return result
+    system_nodes = [n for n in nodes if n.get("package") == "android"]
+    if (any(n.get("resource-id") == "android:id/alertTitle" and n.get("text", "").strip() == "小红书没有响应" for n in system_nodes)
+            and {"android:id/aerr_close", "android:id/aerr_wait"}.issubset({n.get("resource-id") for n in system_nodes})):
+        result["reason"] = "小红书没有响应，已停止，等待人工处理"
         return result
     if current.get("package") != package:
         result["reason"] = "当前前台不是已配置的小红书 App"
@@ -97,21 +104,24 @@ def open_locked(args, runtime, directory, report, connect=None, delay=time.sleep
     if result.exit_code != 0 or "Error:" in result.output:
         report["reason"] = "原生作品打开失败"
         return
-    # VIEW can first land in RouterPageActivity or the launcher. Wait without sending it again.
-    deadline = now() + 8
-    current, hierarchy = {}, ""
-    while True:
-        current = device.app_current()
-        hierarchy = device.dump_hierarchy()
-        state = ui_state(hierarchy, current, package)
-        activity = current.get("activity", "")
-        app_terminal = current.get("package") == package and (
-            detail_activity(activity, "xhs") or "login" in activity.lower() or "welcome" in activity.lower() or
-            state["reason"] == "普通登录界面，未找到可确认的关闭控件")
-        safety_terminal = state["reason"] in {"出现验证码或安全验证，已停止", "出现系统权限请求，等待人工处理"}
-        if app_terminal or safety_terminal or now() >= deadline:
-            break
-        delay(min(.5, max(0, deadline - now())))
+    # One shared budget covers cold startup, routing and empty detail loading,
+    # including loading after the single permitted login close. Never resend VIEW.
+    deadline = now() + CONTENT_WAIT_SECONDS
+
+    def wait_for_content():
+        while True:
+            current = device.app_current()
+            hierarchy = device.dump_hierarchy()
+            state = ui_state(hierarchy, current, package)
+            terminal = state["status"] == "visible" or state["reason"] in {
+                "普通登录界面，未找到可确认的关闭控件", "出现验证码或安全验证，已停止",
+                "出现系统权限请求，等待人工处理", "作品加载失败或当前不可查看",
+                "小红书没有响应，已停止，等待人工处理"}
+            if terminal or now() >= deadline:
+                return current, hierarchy
+            delay(min(.5, max(0, deadline - now())))
+
+    current, hierarchy = wait_for_content()
 
     def capture(stem, observed_current=None, observed_xml=None):
         current = observed_current if observed_current is not None else device.app_current()
@@ -126,8 +136,11 @@ def open_locked(args, runtime, directory, report, connect=None, delay=time.sleep
     if state["close"] is not None:
         # This is the only permitted input after VIEW: one explicit close in an identified login UI.
         device.click(*state["close"])
-        delay(1)
-        state = capture("opened-after-close")
+        delay(min(1, max(0, deadline - now())))
+        current, hierarchy = wait_for_content()
+        state = capture("opened-after-close", current, hierarchy)
+    if now() >= deadline and state["reason"] in {"作品界面未确认", "当前前台不是已配置的小红书 App"}:
+        state["reason"] = "等待作品内容就绪超时，作品界面未确认"
     report.update(status=state["status"], visibleTexts=state["visibleTexts"])
     if state["reason"]:
         report["reason"] = state["reason"]
