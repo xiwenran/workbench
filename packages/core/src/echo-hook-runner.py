@@ -21,15 +21,141 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def checked_file(file):
+def checked_path(file):
     file = Path(file)
     if not file.is_absolute() or file.resolve() != file or not file.is_file():
         raise ValueError("non-regular or redirected file")
     for part in (file, *file.parents):
         if part.is_symlink():
             raise ValueError("symlink rejected")
-    return file.read_bytes()
+    return file
 
+
+def checked_file(file):
+    return checked_path(file).read_bytes()
+
+
+def transcript_identity(file, deadline):
+    """Read native identities with bounded buffers, independent of conversation body size."""
+    max_record = 30_000_000
+    structural = re.compile(rb'["\\{}\[\],:]')
+
+    def read_range(stream, start, length):
+        stream.seek(start)
+        value = stream.read(length)
+        if len(value) != length:
+            raise ValueError("transcript changed during identity read")
+        return value
+
+    def record_type(stream, start, end):
+        depth, key, keys, expect_key, kind = 0, None, set(), False, None
+        in_string, string_start, capture = False, 0, None
+        slash_at, slash_count, nonblank = -2, 0, False
+        cursor = start
+        while cursor < end:
+            remaining_budget(deadline, "transcript identity")
+            block = read_range(stream, cursor, min(65_536, end - cursor))
+            nonblank = nonblank or bool(block.strip())
+            for token in structural.finditer(block):
+                at, char = cursor + token.start(), block[token.start()]
+                if in_string:
+                    if char == 92:
+                        slash_count = slash_count + 1 if at == slash_at + 1 else 1
+                        slash_at = at
+                    elif char == 34 and not (at == slash_at + 1 and slash_count % 2):
+                        in_string = False
+                        if capture:
+                            length = at - string_start + 1
+                            if length > 4096:
+                                raise ValueError("transcript record header size exceeded")
+                            value = json.loads(read_range(stream, string_start, length))
+                            if capture == "key":
+                                if value in keys:
+                                    raise ValueError("duplicate transcript record field")
+                                if len(keys) >= 256:
+                                    raise ValueError("transcript record header size exceeded")
+                                keys.add(value)
+                                key, expect_key = value, False
+                            else:
+                                kind, key = value, None
+                    continue
+                if char == 34:
+                    if depth == 0:
+                        raise ValueError("transcript record must be an object")
+                    in_string, string_start = True, at
+                    capture = ("key" if expect_key else "type" if key == "type" else None) if depth == 1 else None
+                elif char in (123, 91):
+                    if depth == 0 and char != 123:
+                        raise ValueError("transcript record must be an object")
+                    depth += 1
+                    if depth > 1000:
+                        raise ValueError("transcript record nesting exceeded")
+                    if depth == 1:
+                        expect_key = True
+                elif char in (125, 93):
+                    depth -= 1
+                    if depth < 0:
+                        raise ValueError("transcript record structure invalid")
+                elif depth == 1 and char == 44:
+                    expect_key = True
+                elif char == 92:
+                    raise ValueError("transcript record structure invalid")
+            cursor += len(block)
+        if not nonblank:
+            return None
+        if in_string or depth != 0 or not isinstance(kind, str):
+            raise ValueError("transcript record type invalid")
+        return kind
+
+    def records_backwards(stream, size):
+        cursor = end = size
+        while cursor > 0:
+            remaining_budget(deadline, "transcript identity")
+            start = max(0, cursor - 65_536)
+            block = read_range(stream, start, cursor - start)
+            limit = len(block)
+            while (index := block.rfind(b"\n", 0, limit)) >= 0:
+                boundary = start + index
+                if boundary + 1 < end:
+                    yield boundary + 1, end
+                end, limit = boundary, index
+            cursor = start
+        if end > 0:
+            yield 0, end
+
+    file = checked_path(file)
+    with file.open("rb") as stream:
+        for _attempt in range(3):
+            remaining_budget(deadline, "transcript identity")
+            before = os.fstat(stream.fileno())
+            error, rows = None, []
+            try:
+                stream.seek(0)
+                header = stream.readline(max_record + 1)
+                if len(header) > max_record:
+                    raise ValueError("transcript session identity record size exceeded")
+                meta = json.loads(header)
+                if not isinstance(meta, dict) or meta.get("type") != "session_meta" or not isinstance(meta.get("payload"), dict):
+                    raise ValueError("transcript session identity header invalid")
+                rows = [meta]
+                for start, end in records_backwards(stream, before.st_size):
+                    if record_type(stream, start, end) != "turn_context":
+                        continue
+                    if end - start > max_record:
+                        raise ValueError("transcript turn identity record size exceeded")
+                    row = json.loads(read_range(stream, start, end - start))
+                    if not isinstance(row.get("payload"), dict):
+                        raise ValueError("transcript turn identity payload invalid")
+                    rows.append(row)
+                    break
+            except (ValueError, OSError) as cause:
+                error = cause
+            after, current = os.fstat(stream.fileno()), file.lstat()
+            if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) and (current.st_dev, current.st_ino) == (after.st_dev, after.st_ino):
+                if error:
+                    raise error
+                return rows
+        raise ValueError("transcript changed during identity check; retry operation")
 
 def remaining_budget(deadline, stage):
     remaining = deadline - time.monotonic()
@@ -250,10 +376,7 @@ def main():
         sessions = root.parent.parent / "codex" / "sessions"
         if not transcript.is_absolute() or not transcript.is_relative_to(sessions) or sid not in transcript.name:
             raise ValueError("managed transcript identity/path invalid")
-        body = checked_file(transcript)
-        if len(body) > 30_000_000:
-            raise ValueError("transcript size exceeded")
-        rows = [json.loads(line) for line in body.splitlines() if line.strip()]
+        rows = transcript_identity(transcript, deadline)
         if not any(row.get("type") == "session_meta" and row.get("payload", {}).get("id") == sid for row in rows):
             raise ValueError("transcript session_meta mismatch")
         if manifest.get("adapterVersion") == 2 and check_id in ("self-claim", "skill-entry"):
@@ -330,7 +453,7 @@ if __name__ == "__main__":
         sys.exit(main())
     except Exception as error:
         if len(sys.argv) == 4 and sys.argv[3] == "push":
-            sys.stderr.write("推送检查不可用，已阻止推送，请检查本地待推送改动。\n")
+            sys.stderr.write("执行检查不可用，操作未执行：" + str(error) + "\n")
         else:
             sys.stderr.write("Echo runtime unavailable: " + str(error) + "\n")
         if len(sys.argv) == 4 and sys.argv[3] in ("closeout", "source", "language"):

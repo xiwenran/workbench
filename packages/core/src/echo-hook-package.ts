@@ -502,20 +502,25 @@ export class EchoHookPackageManager {
   }
   /** Derivation preserves source/check bytes and logical bindings; only execution paths
    * move to explicitly supplied, verified resources. The original package stays immutable. */
-  async #deriveAdapter(selected: string, original: Manifest, settings: Settings, updateApplication = false): Promise<EchoHookBinding> {
+  async #deriveAdapter(selected: string, original: Manifest, settings: Settings, updateApplication: boolean | "runner" = false): Promise<EchoHookBinding> {
     const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
     const pythonPath = this.options.pythonPath === undefined ? original.pythonPath : this.options.pythonPath ? await fs.realpath(this.options.pythonPath) : null;
     if (!pythonPath) throw new EchoHookPackageError('随包 Python 运行资源不可用，请更新工作台');
     await read(pythonPath);
     const runtimeMoved = pythonPath !== original.pythonPath || (this.options.platform ?? process.platform) === 'win32' && original.bashPath !== this.options.bashPath;
+    const originalRunner = await read(path.join(this.root, selected, 'runner.py'));
+    const applicationRunner = updateApplication ? await read(this.options.adapterSourcePath) : originalRunner;
+    const originalCode = originalRunner.toString().replace(/((?:hook_)?binding\.get\("sha256"\)) not in \(sha, "([a-f0-9]{64})"\)/g,
+      (match, comparison, parent) => parent === original.derivedFrom ? `${comparison} != sha` : match);
+    const refreshRunner = !!updateApplication && originalCode !== applicationRunner.toString();
     const bytes: Record<string, Buffer> = {};
     const selfClaim = 'scripts/shared/precheck-self-claim.sh';
     for (const relative of Object.keys(original.files)) {
-      bytes[relative] = updateApplication && relative === 'runner.py' ? await read(this.options.adapterSourcePath)
+      bytes[relative] = refreshRunner && relative === 'runner.py' ? applicationRunner
         : runtimeMoved && relative === 'bin/python3' ? Buffer.from(`#!/bin/sh\nexec ${quote((this.options.platform ?? process.platform) === 'win32' ? bashPath(pythonPath) : pythonPath)} -I -S -B${(this.options.platform ?? process.platform) === 'win32' ? ' -X utf8' : ''} "$@"\n`)
-        : updateApplication && relative === `adapted/${selfClaim}` && original.files[`source/${selfClaim}`] ? Buffer.from(adapt(selfClaim, (await read(path.join(this.root, selected, 'source', selfClaim))).toString()))
+        : updateApplication === true && relative === `adapted/${selfClaim}` && original.files[`source/${selfClaim}`] ? Buffer.from(adapt(selfClaim, (await read(path.join(this.root, selected, 'source', selfClaim))).toString()))
         : await read(path.join(this.root, selected, relative));
-      if (runtimeMoved && relative === 'runner.py') {
+      if ((runtimeMoved || refreshRunner) && relative === 'runner.py') {
         // The execution bundle has its own content SHA, while persisted sessions
         // retain the exact original binding. Accept only that immediate original.
         const runner = bytes[relative]!.toString();
@@ -581,7 +586,7 @@ export class EchoHookPackageManager {
       if (manifest.adapterVersion !== binding.adapterVersion || manifest.engineVersion !== binding.engineVersion) throw new Error("会话运行包版本不支持");
       const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
       if (settings.owned.filter(o => o.sha256 === binding.sha256).length !== manifest.checks.length) throw new Error("绑定运行包注册缺失");
-      execution = await this.#serial(async () => this.#deriveAdapter(binding.sha256, await this.#package(binding.sha256, false), await this.#settings()));
+      execution = await this.#serial(async () => this.#deriveAdapter(binding.sha256, await this.#package(binding.sha256, false), await this.#settings(), "runner"));
       settings = await this.#settings();
     }
     if (!path.isAbsolute(cwd) || !(await fs.stat(cwd)).isDirectory()) throw new Error("工作目录无效");

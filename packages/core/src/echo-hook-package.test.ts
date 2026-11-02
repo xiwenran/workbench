@@ -74,6 +74,66 @@ async function inputBudgetFixture(script = "printf CHECK_OK", eventName = "UserP
   return { root, sha, event, launch };
 }
 
+test("长会话只读取身份记录，超过旧总量上限的大正文不阻断普通检查", async () => {
+  const f = await inputBudgetFixture("printf CHECK_OK", "PreToolUse", "push");
+  const transcript = (f.event as typeof f.event & { transcript_path: string }).transcript_path;
+  const handle = await fs.open(transcript, "a");
+  try {
+    await handle.write('{"type":"response_item","payload":"');
+    for (let i = 0; i < 33; i++) await handle.write("x".repeat(1_000_000));
+    await handle.write('"}\n');
+  } finally { await handle.close(); }
+  const run = f.launch(); run.child.stdin!.end(JSON.stringify(f.event));
+  const result = await run.done;
+  assert.equal(result.code, 0, result.stderr); assert.equal(result.stdout, "CHECK_OK");
+  // 最新身份必须从尾部倒查，不能错用开头的旧身份。
+  await fs.appendFile(transcript, JSON.stringify({type:"turn_context",payload:{turn_id:"latest-turn"}}));
+  const read = await promisify(execFile)("python3", ["-I", "-B", "-c", "import json,runpy,sys,time; m=runpy.run_path(sys.argv[1]); print(json.dumps(m['transcript_identity'](sys.argv[2],time.monotonic()+25)))", adapterSourcePath, transcript]);
+  const rows = JSON.parse(read.stdout);
+  assert.equal(rows.length, 2); assert.equal(rows[1].payload.turn_id, "latest-turn");
+  // JSON 对象字段顺序不构成契约，正文在 type 前仍是普通大记录。
+  const reordered = await fs.open(transcript, "a");
+  try {
+    await reordered.write('\n{"payload":"');
+    for (let i = 0; i < 33; i++) await reordered.write("x".repeat(1_000_000));
+    await reordered.write('","type":"response_item"}\n');
+  } finally { await reordered.close(); }
+  const again = f.launch(); again.child.stdin!.end(JSON.stringify(f.event));
+  const reorderedResult = await again.done;
+  assert.equal(reorderedResult.code, 0, reorderedResult.stderr);
+});
+
+test("会话身份损坏时阻断且显示具体原因，不能伪称推送扫描失败", async () => {
+  const f = await inputBudgetFixture("printf MUST_NOT_RUN", "PreToolUse", "push");
+  const transcript = (f.event as typeof f.event & { transcript_path: string }).transcript_path;
+  await fs.writeFile(transcript, JSON.stringify({ type: "session_meta", payload: { id: "wrong-session" } }) + "\n");
+  const run = f.launch(); run.child.stdin!.end(JSON.stringify(f.event));
+  const result = await run.done;
+  assert.equal(result.code, 2); assert.equal(result.stdout, "");
+  assert.match(result.stderr, /transcript session_meta mismatch/);
+  assert.doesNotMatch(result.stderr, /MUST_NOT_RUN|已阻止推送/);
+  await fs.writeFile(transcript, JSON.stringify({type:"session_meta",payload:{id:"budget"}}) + '\n' + '{"type":"response_item","type":"turn_context","payload":{"turn_id":"latest"}}\n');
+  const duplicate=f.launch(); duplicate.child.stdin!.end(JSON.stringify(f.event));
+  const duplicateResult=await duplicate.done;
+  assert.equal(duplicateResult.code,2);assert.equal(duplicateResult.stdout,"");assert.match(duplicateResult.stderr,/duplicate transcript record field/);
+});
+
+test("倒查期间追加新回合时有界重读，不返回旧回合", async () => {
+  const f=await inputBudgetFixture("printf CHECK_OK","PreToolUse","push");
+  const transcript=(f.event as typeof f.event & {transcript_path:string}).transcript_path;
+  const script = `import json,runpy,sys,time\nm=runpy.run_path(sys.argv[1])\noriginal=m['os'].fstat\ncalls=[]\ndef changed(*args):\n value=original(*args)\n calls.append(1)\n if len(calls)==1:\n  with open(sys.argv[2],'a') as stream: stream.write(json.dumps({'type':'turn_context','payload':{'turn_id':'new-turn'}})+'\\n')\n return value\nm['os'].fstat=changed\nrows=m['transcript_identity'](sys.argv[2],time.monotonic()+25)\nprint(json.dumps({'rows':rows,'attempts':len(calls)//2}))`;
+  const result=JSON.parse((await promisify(execFile)("python3",["-I","-B","-c",script,adapterSourcePath,transcript])).stdout);
+  assert.equal(result.attempts,2);assert.equal(result.rows[1].payload.turn_id,"new-turn");
+});
+
+test("并发截断日志会明确失败，不会因内存映射收到信号退出", async () => {
+  const f=await inputBudgetFixture("printf CHECK_OK","PreToolUse","push");
+  const transcript=(f.event as typeof f.event & {transcript_path:string}).transcript_path;
+  const script=`import json,runpy,sys,time,os\nm=runpy.run_path(sys.argv[1])\noriginal=m['os'].fstat\ncalls=[]\ndef changed(*args):\n value=original(*args)\n calls.append(1)\n if len(calls)==1: os.truncate(sys.argv[2],0)\n return value\nm['os'].fstat=changed\ntry:\n m['transcript_identity'](sys.argv[2],time.monotonic()+25)\n print(json.dumps({'unexpected':True}))\nexcept ValueError as error:\n print(json.dumps({'rejected':True,'reason':str(error)}))`;
+  const result=JSON.parse((await promisify(execFile)("python3",["-I","-B","-c",script,adapterSourcePath,transcript])).stdout);
+  assert.equal(result.rejected,true);assert.ok(result.reason);
+});
+
 test("运行器输入预算：无EOF明确失败且不执行业务脚本", async () => {
   const f = await inputBudgetFixture('printf SHOULD_NOT_RUN');
   const { child, done } = f.launch(), started = performance.now();
@@ -343,8 +403,8 @@ test('服务适配只更新应用runner和派发适配，保留冻结来源、�
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'tuyan-adapter-')));
   const previous = path.join(scratch, 'previous.py');
   await fs.writeFile(previous, Buffer.concat([await fs.readFile(adapterSourcePath), Buffer.from('\n# previous application adapter\n')]));
-  const f = await fixture(previous); await f.manager.ensureDefault();
-  const initial = await f.manager.configForNew(f.cwd), original=initial.binding!.sha256;
+  const f = await fixture(previous); const initial = await f.manager.ensureDefault();
+  const original=initial.selectedSha256!;
   const base=path.join(f.appData,'echo-hook-packages',original), manifest=JSON.parse(await fs.readFile(path.join(base,'manifest.json'),'utf8'));
   const legacyBytes:Record<string,Buffer>={};
   for(const relative of Object.keys(manifest.files))legacyBytes[relative]=await fs.readFile(path.join(base,relative));
@@ -486,6 +546,37 @@ test("默认检查准备失败阻止无检查新会话，异常保留", async ()
   await assert.rejects(manager.configForNew(f.cwd), /受控目录/);
 });
 
+test("旧会话仅更新读取适配器，冻结规则、历史绑定和关闭状态保留", frozen, async () => {
+  const legacyRoot=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),"hook-old-app-"))),oldAdapter=path.join(legacyRoot,"runner.py");
+  const oldSource=(await fs.readFile(adapterSourcePath,'utf8'))+'\n# previous fixed application reader\n';
+  await fs.writeFile(oldAdapter,oldSource);
+  const f=await fixture(oldAdapter),status=await f.manager.importWorkflowBundle();await f.manager.setEnabled(false);
+  const binding={sha256:status.selectedSha256!,adapterVersion:2 as const,engineVersion:CODEX_ENGINE_VERSION};
+  const manager=new EchoHookPackageManager({appDataDir:f.appData,adapterSourcePath,sourceRoot,getClient:()=>f.client});
+  const config=await manager.configForBinding(binding,f.cwd),settings=JSON.parse(await fs.readFile(manager.settingsPath,'utf8'));
+  assert.deepEqual(config.binding,binding);assert.equal(settings.enabled,false);assert.equal(settings.selectedSha256,binding.sha256);
+  const active=settings.owned.filter((owned:any)=>(config.config['hooks.state'] as any)[`${f.target}:${({PreToolUse:'pre_tool_use',UserPromptSubmit:'user_prompt_submit',Stop:'stop'} as any)[owned.event]}:${owned.index}:0`]?.enabled);
+  assert.ok(active.length>0);assert.notEqual(active[0].sha256,binding.sha256);assert.ok(active.every((owned:any)=>owned.sha256===active[0].sha256));
+  const original=JSON.parse(await fs.readFile(path.join(manager.root,binding.sha256,'manifest.json'),'utf8'));
+  const derived=JSON.parse(await fs.readFile(path.join(manager.root,active[0].sha256,'manifest.json'),'utf8'));
+  assert.deepEqual(derived.sources,original.sources);assert.deepEqual(derived.checks,original.checks);
+  assert.deepEqual(Object.keys(original.files).filter(key=>original.files[key]!==derived.files[key]),['runner.py']);
+  const runner=await fs.readFile(path.join(manager.root,active[0].sha256,'runner.py'),'utf8');
+  assert.match(runner,/def transcript_identity/);assert.ok(runner.includes(`not in (sha, "${binding.sha256}")`));
+});
+
+test("刷新读取器不会将未登记的固定身份别名视为当前应用代码", frozen, async () => {
+  const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'hook-extra-alias-'))),adapter=path.join(root,'runner.py'),extra='e'.repeat(64);
+  const source=(await fs.readFile(adapterSourcePath,'utf8')).replace(/((?:hook_)?binding\.get\("sha256"\)) != sha/g,`$1 not in (sha, "${extra}")`);
+  await fs.writeFile(adapter,source);
+  const f=await fixture(adapter),status=await f.manager.importWorkflowBundle(),binding={sha256:status.selectedSha256!,adapterVersion:2 as const,engineVersion:CODEX_ENGINE_VERSION};
+  const manager=new EchoHookPackageManager({appDataDir:f.appData,adapterSourcePath,sourceRoot,getClient:()=>f.client});
+  const config=await manager.configForBinding(binding,f.cwd),settings=JSON.parse(await fs.readFile(manager.settingsPath,'utf8'));
+  const active=settings.owned.find((owned:any)=>(config.config['hooks.state'] as any)[`${f.target}:${({PreToolUse:'pre_tool_use',UserPromptSubmit:'user_prompt_submit',Stop:'stop'} as any)[owned.event]}:${owned.index}:0`]?.enabled);
+  const runner=await fs.readFile(path.join(manager.root,active.sha256,'runner.py'),'utf8');
+  assert.ok(!runner.includes(extra));assert.ok(runner.includes(`not in (sha, "${binding.sha256}")`));
+});
+
 test("固定包重复导入不重排非工作台项，会话只绑定当前包并关闭旧无绑定", frozen, async () => {
   const f = await fixture();
   assert.deepEqual(await f.manager.configForNew(f.cwd), { config: {} }); assert.equal(f.calls.length, 0);
@@ -497,9 +588,9 @@ test("固定包重复导入不重排非工作台项，会话只绑定当前包�
   await f.manager.setEnabled(true);
   const current = await f.manager.configForNew(f.cwd); assert.equal(current.binding?.sha256, imported.selectedSha256);
   const states = current.config["hooks.state"] as Record<string, any>;
-  assert.equal(Object.keys(states).length, 8); assert.ok(Object.values(states).every(s => s.enabled && s.trusted_hash)); assert.ok(!Object.keys(states).some(k => k.endsWith("pre_tool_use:0:0")));
+  assert.equal(Object.values(states).filter(s => s.enabled).length, 8); assert.ok(Object.values(states).filter(s => s.enabled).every(s => s.trusted_hash)); assert.ok(!Object.keys(states).some(k => k.endsWith("pre_tool_use:0:0")));
   await f.manager.setEnabled(false);
-  const oldBound = await f.manager.configForBinding(current.binding, f.cwd); assert.deepEqual(oldBound.binding, current.binding); assert.ok(Object.values(oldBound.config["hooks.state"] as any).every((s: any) => s.enabled));
+  const oldBound = await f.manager.configForBinding(current.binding, f.cwd); assert.deepEqual(oldBound.binding, current.binding); assert.equal(Object.values(oldBound.config["hooks.state"] as any).filter((s: any) => s.enabled).length, 8);
   const unbound = await f.manager.configForBinding(undefined, f.cwd); assert.equal(unbound.binding, undefined); assert.ok(Object.values(unbound.config["hooks.state"] as any).every((s: any) => s.enabled === false));
   assert.ok(!("features.hooks" in unbound.config));
   const disabledNew = await f.manager.configForNew(f.cwd); assert.equal(disabledNew.binding, undefined); assert.ok(!("features.hooks" in disabledNew.config));
