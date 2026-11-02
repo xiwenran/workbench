@@ -364,12 +364,13 @@ type TurnViewProps = {
   focusRequest: number;
   taskTurnId: string;
   lastInTurn: boolean;
+  onInspectEntry: (key: string) => void;
   onFileLink?: (path: string) => void;
   row: (entry: TimelineEntry) => ReactNode;
 };
 
 /** 追加输入从原生发送位置开始新段，用户消息保留在过程卡片外。 */
-function TurnView({ entries, running, waiting, runningStatus, sessionKey, focusedEntryKey, focusRequest, taskTurnId, lastInTurn, onFileLink, row }: TurnViewProps) {
+function TurnView({ entries, running, waiting, runningStatus, sessionKey, focusedEntryKey, focusRequest, taskTurnId, lastInTurn, onInspectEntry, onFileLink, row }: TurnViewProps) {
   const turnId = entries[0]?.turnId ?? "";
   const processKey = `${turnId}:${entries[0]?.key ?? ""}`;
   const complete = !running;
@@ -425,9 +426,16 @@ function TurnView({ entries, running, waiting, runningStatus, sessionKey, focuse
         {body.length ? body : <p className="conversation__process-waiting">等待第一个事件…</p>}
       </div>
     </section>}
-    {turn.attention.length > 0 && <p className="conversation__process-attention conversation__event-failure" role="status">
-      {turn.attention.map((entry) => `${title(entry.item)}：${failureReason(entry.item) || status(entry.item)}`).join("；")}
-    </p>}
+    {turn.attention.length > 0 && <details className="conversation__process-attention">
+      <summary><span role="status">有 {turn.attention.length} 项操作需要留意</span><span className="conversation__attention-hint">查看记录</span></summary>
+      <ul>{turn.attention.map((entry, index) => <li key={entry.key}>
+        <button type="button" onClick={() => onInspectEntry(entry.key)}>
+          <span className="conversation__attention-title">{index + 1}. {label(entry.item)} · {title(entry.item)}</span>
+          <span className="conversation__attention-reason">{failureReason(entry.item) || status(entry.item)}</span>
+          <span className="conversation__attention-locate">定位</span>
+        </button>
+      </li>)}</ul>
+    </details>}
     {turn.final && <div className="conversation__answer">
       <WorkbenchMark size={22} mood={streaming ? "busy" : "still"} className="conversation__answer-mark" />
       <div className="conversation__answer-body">
@@ -438,7 +446,7 @@ function TurnView({ entries, running, waiting, runningStatus, sessionKey, focuse
   </>;
 }
 
-export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAgent, onLoadDetail, initialCount = 80, taskTurnId = "", taskSummary, focusedEntryKey = "", focusRequest = 0, onSubtask, readOnly = false, mediaThreadId = "", afterTurn, running = false, runningStatus = "", sessionKey = "" }: {
+export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAgent, onLoadDetail, initialCount = 80, taskTurnId = "", taskSummary, focusedEntryKey: requestedEntryKey = "", focusRequest: requestedFocusRequest = 0, onSubtask, readOnly = false, mediaThreadId = "", afterTurn, running = false, runningStatus = "", sessionKey = "" }: {
   entries: TimelineEntry[];
   onArtifact: (path: string) => void;
   onFileLink?: (path: string) => void;
@@ -459,6 +467,11 @@ export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAg
   /** 记住每轮手动展开状态的会话身份。 */
   sessionKey?: string;
 }) {
+  const [inspected, setInspected] = useState<{ key: string; request: number; externalKey: string; externalRequest: number } | null>(null);
+  const localFocus = inspected?.externalKey === requestedEntryKey && inspected.externalRequest === requestedFocusRequest ? inspected : null;
+  const focusedEntryKey = localFocus?.key ?? requestedEntryKey;
+  const focusRequest = localFocus?.request ?? requestedFocusRequest;
+  const inspectEntry = (key: string) => setInspected({ key, request: focusRequest + 1, externalKey: requestedEntryKey, externalRequest: requestedFocusRequest });
   const subtasks = useMemo(() => conversationSubtasks(entries), [entries]);
   const [visibleCount, setVisibleCount] = useState(initialCount);
   useEffect(() => {
@@ -502,7 +515,7 @@ export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAg
       {index === summaryIndex && taskSummary}
       <TurnView entries={group.filter((entry) => entry.item.type !== "hookRun")} running={groupRunning(group, index)} waiting={index === groups.length - 1} lastInTurn={lastInTurn(index)}
         runningStatus={runningStatus} sessionKey={sessionKey || mediaThreadId} focusedEntryKey={focusedEntryKey} focusRequest={focusRequest}
-        taskTurnId={taskTurnId} onFileLink={readOnly ? undefined : onFileLink} row={row} />
+        taskTurnId={taskTurnId} onInspectEntry={inspectEntry} onFileLink={readOnly ? undefined : onFileLink} row={row} />
       {group.some((entry) => entry.item.type === "hookRun") && <CheckGroup entries={group.filter((entry) => entry.item.type === "hookRun")} focusedEntryKey={focusedEntryKey} focusRequest={focusRequest}>{group.filter((entry) => entry.item.type === "hookRun").map(row)}</CheckGroup>}
       {lastInTurn(index) && afterTurn?.(group[0].turnId)}
     </div>)}

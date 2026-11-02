@@ -42,7 +42,17 @@ button.conversation__process-head:hover { background: var(--conv-card-hover); }
 .conversation__process-body { padding: 2px 14px 12px 36px; min-width: 0; }
 .conversation__process-body[hidden], .conversation__thinking-body[hidden], .conversation__tool-batch-body[hidden], .conversation__thinking-preview[hidden] { display: none; }
 .conversation__process-waiting { margin: 4px 0; font-size: var(--conv-step-size); color: var(--conv-meta-color); }
-.conversation__process-attention { margin: -4px 0 10px; }
+.conversation__process-attention { margin: -4px 0 10px; min-width: 0; font-size: var(--conv-meta-size); color: var(--conv-step-color); }
+.conversation__process-attention > summary { display: flex; align-items: center; gap: 12px; min-height: 30px; cursor: pointer; list-style: none; }
+.conversation__process-attention > summary::-webkit-details-marker { display: none; }
+.conversation__process-attention > summary > [role="status"] { color: var(--conv-danger); }
+.conversation__attention-hint, .conversation__attention-locate { flex: none; color: var(--conv-meta-color); }
+.conversation__process-attention > ul { max-height: 180px; overflow-y: auto; list-style: none; margin: 0; padding: 0; }
+.conversation__process-attention li > button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 6px 0; border: 0; background: transparent; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.conversation__attention-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conversation__attention-reason { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--conv-danger); }
+.conversation__process-attention :is(summary, button):focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
+.conversation__process-attention button:hover .conversation__attention-locate { color: var(--ac); }
 .conversation__fold-chevron { flex: none; width: 7px; height: 7px; margin: 0 2px 0 auto; border-right: 1.5px solid var(--conv-meta-color); border-bottom: 1.5px solid var(--conv-meta-color); transform: rotate(-45deg); transition: transform var(--dur-fast, 120ms) ease; }
 .conversation__fold-chevron[data-open="true"] { transform: rotate(45deg); }
 

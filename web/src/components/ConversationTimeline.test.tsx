@@ -148,7 +148,21 @@ test("运行中卡片展开并显示状态，正在输出的正文与失败原�
   assert.ok(doc.querySelector(".conversation__answer .workbench-mark--busy"));
   const attention = doc.querySelector(".conversation__process-attention")!;
   assert.equal(attention.closest(".conversation__process"), null);
+  assert.equal(attention.hasAttribute("open"), false);
+  assert.equal(attention.querySelector("summary [role='status']")!.textContent, "有 1 项操作需要留意");
+  assert.doesNotMatch(attention.querySelector("summary")!.textContent!, /run|退出码/);
   assert.match(attention.textContent!, /退出码 2/);
+});
+
+test("多条失败只在摘要显示数量，完整原因和定位入口保留在展开列表", () => {
+  const doc = render(Array.from({ length: 8 }, (_, index) => entry(`failed-${index}`, "commandExecution", {
+    command: `export PATH=...\n读取资料 ${index}`, status: "failed", exitCode: index + 1, error: { message: `原始失败原因 ${index}` }
+  })));
+  const attention = doc.querySelector(".conversation__process-attention")!;
+  assert.match(attention.querySelector("summary")!.textContent!, /有 8 项操作需要留意/);
+  assert.doesNotMatch(attention.querySelector("summary")!.textContent!, /PATH|退出码|原始失败原因/);
+  assert.equal(attention.querySelectorAll("li button").length, 8);
+  assert.match(attention.querySelector("ul")!.textContent!, /原始失败原因 7/);
 });
 
 test("运行中尚无事件时只显示等待状态", () => {
