@@ -1,0 +1,191 @@
+{
+  "date": "2026-11-03",
+  "acceptance": "partial",
+  "workbenchConnected": false,
+  "cookieSource": "fresh anonymous isolated context per run; no personal profile",
+  "securityChecks": {
+    "positiveControls": true,
+    "tcp4": true,
+    "tcp6": true,
+    "udp4": true,
+    "udp6": true,
+    "controlledDnsNoPackets": true,
+    "systemResolverBlocked": true,
+    "userFile": true,
+    "tempFile": true,
+    "symlink": true,
+    "traversal": true,
+    "descendant": true,
+    "outsideWrite": true,
+    "allowedRead": true,
+    "reuseRejected": true
+  },
+  "browserChecks": {
+    "positiveCookieControl": true,
+    "contextCookieIsolated": true,
+    "contextStorageIsolated": true,
+    "freshContextEmpty": true,
+    "proxyPositiveControl": true,
+    "proxyDropFailedClosed": true,
+    "scannerPositiveControl": true,
+    "browserVisitorNotPersisted": true,
+    "browserProcessesExited": true
+  },
+  "tlsChecks": {
+    "browserCertificates": true,
+    "doukCertificates": true,
+    "xhsCertificates": true,
+    "browserProcessesExited": true
+  },
+  "douyinColdStarts": [
+    {
+      "directory": "/private/tmp/xhs-rb-20261103-courseware-cold-02",
+      "freshContextInitiallyEmpty": true,
+      "loggedInMarkerAbsent": true,
+      "cookieEncryptionRoundTrip": true,
+      "tamperingRejected": true,
+      "visitorValuesAbsentFromArtifacts": true,
+      "exitCode": 0,
+      "remainingBrowserPids": [],
+      "detailsMatched": 3,
+      "mainCommentCounts": [
+        1,
+        4,
+        2
+      ],
+      "paginationPassed": false,
+      "replyProbe": "HTTP 200 with empty body; not accepted as zero replies",
+      "receiptSha256": "5486fb0b59abe2f8ac719963923f447b91044c567ea542b6cacd6fabb00db46c"
+    },
+    {
+      "directory": "/private/tmp/xhs-rb-20261103-courseware-cold-03",
+      "freshContextInitiallyEmpty": true,
+      "loggedInMarkerAbsent": true,
+      "cookieEncryptionRoundTrip": true,
+      "tamperingRejected": true,
+      "visitorValuesAbsentFromArtifacts": true,
+      "exitCode": 0,
+      "remainingBrowserPids": [],
+      "detailsMatched": 3,
+      "mainCommentCounts": [
+        1,
+        4,
+        2
+      ],
+      "paginationPassed": false,
+      "replyProbe": "HTTP 200 with empty body; not accepted as zero replies",
+      "receiptSha256": "63a2dd025debe359687576c376351d5ed546dfc09dd48ded270583202c0f28f4"
+    }
+  ],
+  "douyinMediaVerification": [
+    {
+      "file": "7692693299932548371.mp4",
+      "bytes": 18289947,
+      "sha256": "31d1d005d6e86623d16ab4305dc8795ec2fd52e3ae4c9267b77e5eed4d80464f",
+      "probeExit": 0,
+      "decodeExit": 0,
+      "decodeError": "",
+      "seconds": 2.44,
+      "info": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "aac"
+          },
+          {
+            "codec_name": "h264",
+            "width": 1280,
+            "height": 720
+          }
+        ],
+        "format": {
+          "duration": "377.716644"
+        }
+      }
+    },
+    {
+      "file": "7694682279993868456.mp4",
+      "bytes": 8111264,
+      "sha256": "94690d95bc92d37e0c19eeb52035c9dff005b7b8860c06f22eb315b5f4902f74",
+      "probeExit": 0,
+      "decodeExit": 0,
+      "decodeError": "",
+      "seconds": 0.75,
+      "info": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "aac"
+          },
+          {
+            "codec_name": "h264",
+            "width": 720,
+            "height": 1280
+          }
+        ],
+        "format": {
+          "duration": "56.633333"
+        }
+      }
+    },
+    {
+      "file": "7695623718055300371.mp4",
+      "bytes": 17604625,
+      "sha256": "6b54ac4be794df3d475c48e0eb3fd74ec633a7a903f69623d371522a038fcbf2",
+      "probeExit": 0,
+      "decodeExit": 0,
+      "decodeError": "",
+      "seconds": 0.76,
+      "info": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "aac"
+          },
+          {
+            "codec_name": "h264",
+            "width": 1280,
+            "height": 720
+          }
+        ],
+        "format": {
+          "duration": "104.866667"
+        }
+      }
+    }
+  ],
+  "xhsMediaVerification": {
+    "fileCount": 6,
+    "bytes": 2887164,
+    "uniqueSha256": 4,
+    "allDecoded": true
+  },
+  "controlledAbort": {
+    "exitCode": 124,
+    "timedOut": false,
+    "remainingBrowserPids": [],
+    "policySha256": "5bcd8c0dc45345b8a771ac0421998f21405bf304146b6e7a4c2d16cfc3fc3382",
+    "stderrBytes": 0
+  },
+  "knownFailedRuns": [
+    "courseware-cold-01: worker terminated at old 40-second budget",
+    "tls-acceptance-oOHGLP: Python test worker used forbidden working directory"
+  ],
+  "unverifiedOrFailed": [
+    "full profile pagination",
+    "reply comments",
+    "cross-note XHS batch",
+    "fixed egress IP",
+    "difference from daily proxy egress",
+    "long-running monitoring",
+    "parent force-crash and power-loss cleanup",
+    "mounted external volume read denial",
+    "Windows isolation",
+    "workbench integration"
+  ],
+  "auditScope": "current run regular files and diagnostic output, visitor values at least 16 characters; excludes swap, memory dumps, short values and unrelated system files",
+  "sourceChangesAfterDataRounds": "CLI run-directory parsing and preflight case validation only; new default path and abort exercised separately"
+}

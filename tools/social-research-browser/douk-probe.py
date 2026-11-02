@@ -56,7 +56,7 @@ async def run():
     state.logger=Quiet()
     # Reuse upstream's initializer rather than implementing a separate signature path.
     state.set_uif_id()
-    if value:=payload.get('visitorParams',{}).get('uifid'):
+    if value:=payload.get('visitorParams',{}).get('uifid') or state.headers.get('uifid'):
         API.params['uifid']=value
     API.params['msToken']=state.cookie_dict.get('msToken','')
     user_agent=payload['userAgent']
@@ -67,6 +67,10 @@ async def run():
         API.params['engine_version']=version[1]
     async with AuditedSession(proxy='http://127.0.0.1:17897', verify=True, timeout=15, impersonate=IMPERSONATE) as client:
         params = SimpleNamespace(headers=state.headers, logger=Quiet(), douyin_params=DouYinParams(), console=Quiet(), max_retry=0, timeout=15, client=client, impersonate=IMPERSONATE, user_agent=user_agent, max_pages=1)
+        if payload.get('cases'):
+            from importlib.util import spec_from_file_location,module_from_spec
+            spec=spec_from_file_location('douk_cases',Path(__file__).with_name('douk-cases.py'));module=module_from_spec(spec);spec.loader.exec_module(module)
+            return await module.collect_cases(payload,params,cookie,responses)
         # Choose upstream's async client path. Its separate sync proxy branch disables TLS verification.
         # The supplied client still forces the research proxy; the OS also forbids direct connections.
         account = Account(params, cookie=cookie, proxy=None, sec_user_id=payload['userId'])
