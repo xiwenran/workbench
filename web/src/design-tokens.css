@@ -7,6 +7,8 @@
 
 :root {
   color-scheme: light;
+  --t-workbench-middle-width: 240px;
+  --t-workbench-middle-divider: color-mix(in srgb, var(--t-gray-4) 45%, transparent);
 
   /* 第 79 版：蓝紫强调、三级文字与白色填充。历史变量继续映射。 */
   --l1: rgba(24,26,52,.9);

@@ -542,10 +542,11 @@
   overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 
-/* 会话中栏沿用页面底色，两侧细线分区，目录缩进表达文件夹层级。 */
-:root .conversation__nav {
+/* 会话、视频和商品模板中栏沿用页面底色，两侧细线分区。 */
+:root :is(.conversation__nav, .video-sidebar, .xhs-product__templates) {
+  box-sizing: border-box;
   background: var(--t-bg-app);
-  border-inline: 1px solid color-mix(in srgb, var(--t-gray-4) 45%, transparent);
+  border-inline: 1px solid var(--t-workbench-middle-divider);
   box-shadow: none;
 }
 :root .conversation__nav--sample { padding-inline: 0; padding-bottom: 12px; }
@@ -660,7 +661,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .native-workflow__ratios.native-workflow__ratios--two { grid-template-columns: repeat(2, 1fr); }
 
 /* ===== AI 对话页，对照定稿原型的实测数值（窗口 1280×780：导航 128、中栏 240、页头 56）逐项一比一 ===== */
-:root .conversation { grid-template-columns: 240px minmax(0, 1fr); }
+:root .conversation { grid-template-columns: var(--t-workbench-middle-width) minmax(0, 1fr); }
 /* 搜索：整行 216×30，白 72% 底，圆角 8，12 号；放大镜在框里，提交按钮视觉隐藏（回车照常提交） */
 :root .conversation__nav--sample .conversation__search { position: relative; display: block; margin: 14px 12px 0; padding: 0; }
 :root .conversation__nav--sample .conversation__search input {
@@ -733,8 +734,8 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .nav-rail .nav-rail__group-btn { padding-right: 4px; gap: 10px; }
 :root .nav-rail .nav-rail__group-label { overflow: visible; text-overflow: clip; white-space: nowrap; flex: 1 1 auto; min-width: 0; }
 
-/* ===== 各页面左栏宽度对照原型：视频制作 216、抖音草稿 252、商品管理 236 ===== */
-:root .video-workspace { grid-template-columns: 216px minmax(0, 1fr); }
+/* 会话、视频和商品模板共用中栏宽度。 */
+:root .video-workspace { grid-template-columns: var(--t-workbench-middle-width) minmax(0, 1fr); }
 :root .video-sidebar { padding: 0 12px 16px; }
 :root .mobile-douyin { grid-template-columns: 252px minmax(0, 1fr); }
 :root .xhs-product { grid-template-columns: 236px minmax(0, 1fr); }
@@ -819,7 +820,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .zhifa-module .zf-toolbar-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 :root .zhifa-module .zf-toolbar-actions button { min-height: 30px; height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 12px; }
 
-/* ===== 商品管理页对照原型（依据真实界面截图）：顶部标签条；模板改为左侧竖排列表（236 宽），对话在右 ===== */
+/* ===== 商品管理页对照原型（依据真实界面截图）：顶部标签条；模板左侧竖排，与会话共用中栏宽度，对话在右 ===== */
 :root .xhs-product { position: relative; grid-template-columns: 1fr; grid-template-rows: 58px minmax(0, 1fr); background: transparent; }
 :root .xhs-product__sidebar { flex-direction: row; align-items: center; padding: 12px 24px; border: 0; background: transparent; }
 :root .xhs-product__sidebar > h2 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); padding: 0; border: 0; min-height: 0; }
@@ -828,9 +829,9 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .xhs-product__sidebar nav button[aria-current="page"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.22); font-weight: 400; }
 :root .xhs-product__header { position: absolute; top: 14px; right: 24px; min-height: 0; padding: 0; border: 0; }
 :root .xhs-product__header h2 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); }
-:root .xhs-product__main:has(.xhs-product__templates) { display: grid; grid-template-columns: 236px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+:root .xhs-product__main:has(.xhs-product__templates) { display: grid; grid-template-columns: var(--t-workbench-middle-width) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 :root .xhs-product__main:has(.xhs-product__templates) > :is(.xhs-product__header, .xhs-product__notice) { grid-column: 1 / -1; }
-:root .xhs-product__main:has(.xhs-product__templates) > .xhs-product__templates { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; min-height: 0; padding: 12px; border: 0; }
+:root .xhs-product__main:has(.xhs-product__templates) > .xhs-product__templates { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; min-height: 0; padding: 12px; border-block: 0; border-inline: 1px solid var(--t-workbench-middle-divider); }
 :root .xhs-product__main:has(.xhs-product__templates) > .xhs-product__conversation { grid-column: 2; grid-row: 2; }
 /* 商品模板页复用标准会话的阅读宽度。 */
 :root .xhs-product__main:has(.xhs-product__templates) .xhs-product__conversation .conversation__composer { width: var(--conversation-composer-width); margin: 0 auto 20px; }
@@ -1453,81 +1454,3 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 /* 会话列表（中栏）滚动条：细一档，滑块更淡 */
 :root .conversation__nav::-webkit-scrollbar { width: 4px; height: 4px; }
 :root .conversation__nav::-webkit-scrollbar-thumb { background: rgba(96,106,180,.2); border-radius: 2px; }
-
-/* ===== 2026-11-02 会话中栏按 Grox 侧栏重排（覆盖上面「对照原型」的中栏数值；只改表现，置顶、右键菜单、折叠、搜索行为不变） =====
-   参照 Grox apps/desktop/src/components/chrome/Sidebar.tsx：新建按钮白底 sh1、搜索 36 高圆角 10 细边框、分组标题 13 号中粗浅色；
-   项目行 32 高、左侧旋转箭头 + 文件夹、名称 14 号；会话行无卡片，圆角 10、14 号二级色，悬停淡底，选中白底 + sh3；
-   项目下的会话用左侧细线缩进。颜色全部取 design-tokens.css 的蓝紫令牌。 */
-html:root .conversation__nav.conversation__nav--sample {
-  --nav-line: var(--f3, rgba(120,130,190,.16)); --nav-hover: rgba(120,130,190,.08); --nav-current: rgba(120,130,190,.12);
-  padding: 10px 8px 12px;
-}
-html:root .conversation__nav.conversation__nav--sample .conversation__search { margin: 4px 2px 0; }
-html:root .conversation__nav.conversation__nav--sample .conversation__search input {
-  height: 36px; min-height: 36px; border: 1px solid var(--nav-line); border-radius: 10px; background-color: var(--t-bg-raised);
-  background-position: 11px center; padding-left: 32px; font-size: var(--conv-step-size, 13px); color: var(--l1); box-shadow: none;
-}
-html:root .conversation__nav.conversation__nav--sample .conversation__search input:focus { border-color: rgba(90,124,255,.45); outline: none; }
-html:root .conversation__nav.conversation__nav--sample .conversation__new-chat {
-  justify-content: flex-start; gap: 8px; width: calc(100% - 4px); height: 36px; min-height: 36px; margin: 8px 2px 0; padding: 0 12px;
-  border-radius: 10px; background: var(--t-bg-raised); box-shadow: var(--sh1); color: var(--l2); font-size: 14px; font-weight: 400;
-  transition: box-shadow 160ms ease, color 160ms ease;
-}
-html:root .conversation__nav.conversation__nav--sample .conversation__new-chat > span:first-child { color: var(--ac); font-size: 13px; }
-html:root .conversation__nav.conversation__nav--sample .conversation__new-chat:hover:not(:disabled) { color: var(--l1); box-shadow: var(--sh2); }
-html:root .conversation__nav.conversation__nav--sample .conversation__nav-heading {
-  display: flex; align-items: center; min-height: 28px; margin: 14px 0 2px; padding: 0 8px; line-height: 28px;
-  color: var(--l3); font-size: 13px; font-weight: 500; letter-spacing: 0;
-}
-html:root .conversation__nav.conversation__nav--sample .conversation__nav-heading:has(+ .conversation__nav-project) { display: none; }
-/* 项目行：箭头在左随展开旋转，文件夹单色描边，当前项目淡蓝紫底 */
-html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle,
-html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle.is-current,
-html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle.is-current:hover {
-  flex-direction: row; justify-content: flex-start; gap: 6px; width: 100%; height: 32px; min-height: 32px; margin: 0 0 1px; padding: 0 6px 0 2px;
-  border-radius: 10px; background: transparent; box-shadow: none; color: var(--l2); font-size: 14px; font-weight: 400;
-}
-html:root .conversation__nav.conversation__nav--sample .conversation__nav-project + .conversation__nav-project { margin-top: 4px; }
-html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle:hover:not(:disabled) { background: var(--nav-hover); }
-html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle.is-current { background: var(--nav-current); color: var(--l1); }
-html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle .conversation__project-name { color: inherit; font-size: 14px; font-weight: 500; }
-html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle.is-current .conversation__project-name { color: var(--l1); }
-html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle .conversation__project-folder { display: block; flex: none; width: 13px; height: 13px; color: var(--l3); }
-html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle.is-current .conversation__project-folder { color: var(--ac); }
-html:root .conversation__nav.conversation__nav--sample .conversation__chevron {
-  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 18px; height: 24px; font-size: 0; color: var(--l3);
-}
-html:root .conversation__nav.conversation__nav--sample .conversation__chevron::before {
-  content: ""; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
-  transform: rotate(-45deg); transition: transform 160ms ease;
-}
-html:root .conversation__nav.conversation__nav--sample [aria-expanded="true"] > .conversation__chevron::before { transform: rotate(45deg); }
-html:root .conversation__nav.conversation__nav--sample .conversation__nav-project-toggle:hover .conversation__chevron { color: var(--l1); }
-/* 项目下的会话：左侧细线缩进 */
-html:root .conversation__nav.conversation__nav--sample .conversation__nav-project-threads {
-  margin: 0 0 4px 11px; padding-left: 4px; border-left: 1px solid var(--nav-line);
-}
-/* 会话行：去掉白色卡片，悬停淡底，选中白底 + sh3，不显示旋转光圈 */
-html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread {
-  height: auto; min-height: 32px; margin: 0 0 1px; border: 0; border-radius: 10px; background: transparent; box-shadow: none; color: var(--l2);
-}
-html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread:is(:hover, :focus-within) { background: var(--nav-hover); box-shadow: none; }
-html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread:has(.is-active),
-html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread:has(.is-active):hover { background: var(--t-bg-raised); box-shadow: var(--sh3); }
-html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread::after,
-html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread:has(.is-active)::after { content: none; display: none; }
-html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread-main,
-html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread-main:is(:hover, .is-active) {
-  padding: 6px 10px; border-radius: 10px; background: transparent; box-shadow: none; line-height: 20px;
-  color: var(--l2); font-size: 14px; font-weight: 400;
-}
-html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread-main.is-active { color: var(--l1); }
-html:root .conversation__nav.conversation__nav--sample .conversation__pinned-indicator { padding-right: 10px; color: var(--ac); font-size: 9px; }
-html:root .conversation__nav.conversation__nav--sample .conversation__collaboration-related { margin: 0 10px 4px 18px; font-size: 12px; color: var(--l3); }
-/* 空状态、读取中与加载更多：13 号浅色，与会话行同一左对齐线 */
-html:root .conversation__nav.conversation__nav--sample .conversation__load-state { margin: 0; padding: 6px 10px; font-size: 13px; color: var(--l3); }
-html:root .conversation__nav.conversation__nav--sample .conversation__load-state--error { color: var(--t-danger); }
-html:root .conversation__nav.conversation__nav--sample .conversation__more { display: block; width: 100%; min-height: 0; margin: 0; padding: 6px 10px; border: 0; border-radius: 10px; background: transparent; box-shadow: none; text-align: left; font-size: 13px; line-height: 20px; color: var(--l3); }
-html:root .conversation__nav.conversation__nav--sample .conversation__more:hover { color: var(--l1); background: var(--nav-hover); }
-html.reduce-motion .conversation__nav .conversation__chevron::before { transition: none; }
-@media (prefers-reduced-motion: reduce) { .conversation__nav .conversation__chevron::before { transition: none; } }
