@@ -57,6 +57,9 @@ test("输入区粘贴图片与文件先成为可移除草稿，发送时才交�
     await act(async () => textarea.dispatchEvent(partial));
     assert.match(host.textContent!, /已附加 1 个文件，其余文件未附加/);
     assert.match(host.querySelector(".conversation__skill-chips")!.textContent!, /截图.png/);
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="预览附件截图.png"]')!.click());
+    assert.match(document.querySelector('[aria-label="图片预览"] img')!.getAttribute("src")!, /system\/image\?path=/);
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭弹窗"]')!.click());
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="移除附件截图.png"]')!.click());
     const paste = new window.Event("paste", { bubbles: true, cancelable: true });
     Object.defineProperty(paste, "clipboardData", { value: { files: [image, documentFile], items: [] } });

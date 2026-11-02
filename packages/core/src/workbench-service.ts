@@ -411,6 +411,17 @@ export class WorkbenchService {
     return this.#businessWorkspaceStore.getBusinessWorkspaces();
   }
 
+  async findConversationProject(cwd: string): Promise<ProjectRecord | undefined> {
+    const canonical = await fs.realpath(cwd);
+    const projects = [...Object.values(await this.getBusinessWorkspaces()), ...await this.listProjects()];
+    for (const project of projects) {
+      if (project.status === "missing") continue;
+      try { if (await fs.realpath(project.path) === canonical) return project; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
+    return undefined;
+  }
+
   async refreshProject(projectId: string): Promise<ProjectRecord> {
     return this.#projectStore.refreshProject(projectId);
   }

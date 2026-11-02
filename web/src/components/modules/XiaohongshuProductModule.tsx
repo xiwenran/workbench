@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
-import { xiaohongshuProductApi, type ProductEntry, type ProductWorkspace } from "../../lib/xiaohongshu-product-api.js";
+import { xiaohongshuProductApi, type ProductEntry, type ProductWorkspace, type ProductTemplate } from "../../lib/xiaohongshu-product-api.js";
 import { ConversationModule } from "./ConversationModule.js";
 import { WorkbenchModal } from "../WorkbenchModal.js";
+import { ImagePreview } from "../ImagePreview.js";
 
 const entries: Array<{ id: ProductEntry; label: string; placeholder: string }> = [
   { id: "templates", label: "模板生成", placeholder: "描述要制作的商品图片，或添加参考图…" },
@@ -28,12 +29,13 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState("");
+  const [preview, setPreview] = useState<ProductTemplate | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [insert, setInsert] = useState<{ requestId: string; text: string } | null>(null);
   const project = bootstrap?.projects.find(value => value.id === selectedProjectId && value.status !== "missing");
   useEffect(() => {
-    const controller = new AbortController(); setWorkspace(null); setError(""); setInsert(null);
+    const controller = new AbortController(); setWorkspace(null); setError(""); setInsert(null); setPreview(null);
     if (project) void xiaohongshuProductApi.workspace(project.id, controller.signal).then(value => {
       if (!controller.signal.aborted) {
         setWorkspace({ projectId: project.id, value });
@@ -59,16 +61,21 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
       {data && entry === "templates" && <section className="xhs-product__templates" aria-label="商品模板">
         <div className="xhs-product__template-heading"><h3>商品模板</h3><div><button type="button" className="xhs-product__link" onClick={() => { setSelected(""); addDraft(createTemplateDraft(data.outputDirectory)); }}>＋ 创建</button></div></div>
         <div className="xhs-product__template-list">{data.templates.map(template => <div key={template.id} className="xhs-product__template-item">
+          <button type="button" className="xhs-product__template-preview" aria-label={`预览模板组 ${template.name}`} onClick={() => setPreview(template)}>{template.previewUrl && <img src={template.previewUrl} alt="" />}</button>
           <button type="button" className="xhs-product__template" aria-pressed={selected === template.id} onClick={() => setSelected(template.id)}>
-            {template.previewUrl && <img src={template.previewUrl} alt="" />}<span>{template.name}<small>{template.custom ? "自建模板" : "商品参考"}</small></span>
+            <span>{template.name}<small>{template.images?.length ?? 1} 张 · {template.custom ? "自建模板" : "商品参考"}</small></span>
           </button>
-          {template.custom && <button type="button" className="xhs-product__template-delete" aria-label={`删除模板 ${template.name}`} title="删除模板" onClick={() => setPendingDelete(template)}>×</button>}
+          {template.custom && (template.images?.length ?? 1) === 1 && <button type="button" className="xhs-product__template-delete" aria-label={`删除模板 ${template.name}`} title="删除模板" onClick={() => setPendingDelete(template)}>×</button>}
         </div>)}</div>
         {!data.templates.length && <p>尚无模板，可创建模板并添加参考图。</p>}
       </section>}
       {data && binding?.name && binding.path && <div className="xhs-product__conversation"><ConversationModule key={project?.id} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} skillConfigurationRevision={skillConfigurationRevision} active={active} embedded pinnedSkill={binding} insertTextRequest={insert} composerPlaceholder={current.placeholder} productTemplate={entry === "templates" ? data.templates.find(template => template.id === selected) ?? null : null} onClearProductTemplate={() => setSelected("")} onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory} /></div>}
       {data && (!binding?.name || !binding.path) && <p className="xhs-product__notice" role="alert">当前功能的技能尚未就绪，请到设置检查。</p>}
     </main>
+    {preview && <ImagePreview images={(preview.images ?? [preview]).map(image => ({ src: image.previewUrl, name: image.name }))} onClose={() => setPreview(null)} renderActions={index => {
+      const image = (preview.images ?? [preview])[index];
+      return image.custom && <button type="button" className="ghost-button sc__danger" onClick={() => { setPreview(null); setPendingDelete(image); }}>删除这张模板</button>;
+    }} />}
     {pendingDelete && <WorkbenchModal label="删除商品模板" onClose={() => { if (!deleting) setPendingDelete(null); }}><p>将「{pendingDelete.name}」移入模板回收区，已生成的商品图片保留。</p><div className="zf-foot"><button type="button" disabled={deleting} onClick={() => setPendingDelete(null)}>取消</button><button type="button" className="zf-primary" disabled={deleting} onClick={() => { setDeleting(true); void xiaohongshuProductApi.trashTemplate(pendingDelete.id).then(() => { if (selected === pendingDelete.id) setSelected(""); setPendingDelete(null); setRevision(value => value + 1); }).catch(reason => setError(reason instanceof Error ? reason.message : String(reason))).finally(() => setDeleting(false)); }}>删除</button></div></WorkbenchModal>}
   </div>;
 }

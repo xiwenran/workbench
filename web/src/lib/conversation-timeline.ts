@@ -256,6 +256,7 @@ export function timelineItemText(item: TimelineItem): string {
       if (typeof part === "string") return part;
       const obj = record(part);
       if (item.type === "userMessage" && obj.type === "skill") return "";
+      if (item.type === "userMessage" && ["localImage", "image", "input_image"].includes(string(obj.type))) return "";
       return string(obj.text) || string(obj.path) || string(obj.diff) || "";
     }).filter(Boolean).join("\n");
   }

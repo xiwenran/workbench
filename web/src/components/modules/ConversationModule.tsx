@@ -29,6 +29,7 @@ import { aiProviderApi } from "../../lib/ai-provider-client.js";
 import type { AiProviderId } from "@core/ai-provider-types.js";
 import { getNativeBridge } from "../../lib/native-bridge.js";
 import { pastedAttachment, pastedFiles } from "../../lib/clipboard-attachments.js";
+import { ImagePreview, type PreviewImage } from "../ImagePreview.js";
 import { ConversationVisualInput } from "../ConversationVisualInput.js";
 import { applyTimelineEvent, emptyLiveTimeline, retainLiveChecks, timelineItemText } from "../../lib/conversation-timeline.js";
 import { mergeThreadMetadata, sessionMessages, sessionThreads, sessionTitle, turnIsTerminal, useConversationSession, type PendingTurn } from "../../lib/conversation-session-state.js";
@@ -276,6 +277,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }, [draft]);
   const [controlsByThread, setControlsByThread] = useState<Record<string, ConversationControls>>({});
   const [attachments, setAttachments] = useState<NonNullable<ConversationTurnInput["attachments"]>>([]);
+  const [attachmentPreview, setAttachmentPreview] = useState<{ images: PreviewImage[]; index: number } | null>(null);
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const [pasteBusy, setPasteBusy] = useState(false);
@@ -1442,7 +1444,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         </div>
         {lastExecution && <small className="conversation__execution-config">本轮已发送：{lastExecution.model} · {lastExecution.effort}{lastExecution.approvalMode && ` · ${{ request: "请求批准", auto: "帮我批准", full: "完全访问权限" }[lastExecution.approvalMode]}`}{lastExecution.permissions && ` · ${({ ":workspace": "当前项目", ":read-only": "只读", ":danger-full-access": "完全访问" } as Record<string, string>)[lastExecution.permissions] ?? lastExecution.permissions}`}</small>}
         {pasteBusy && <p role="status">正在附加剪贴板文件…</p>}
-        {attachments.length > 0 && <div className="conversation__skill-chips">{attachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.name}<button aria-label={`移除附件${file.name}`} onClick={() => removeAttachment(file.path)}>×</button></span>)}</div>}
+        {attachments.length > 0 && <div className="conversation__skill-chips">{attachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.type === "localImage" ? <button type="button" className="conversation__attachment-preview" aria-label={`预览附件${file.name}`} onClick={() => { const images = attachments.filter(value => value.type === "localImage").map(value => ({ src: toFileUrl(value.path), name: value.name })); setAttachmentPreview({ images, index: images.findIndex(value => value.src === toFileUrl(file.path)) }); }}><img src={toFileUrl(file.path)} alt="" />{file.name}</button> : file.name}<button aria-label={`移除附件${file.name}`} onClick={() => removeAttachment(file.path)}>×</button></span>)}</div>}
         {queuedMessage && <div className="conversation__queued"><span>待发送：{queuedMessage.text.slice(0, 120)}</span><button onClick={() => { void conversationApi.cancelQueue(threadId).then(() => { setDraft(queuedMessage.text); setAttachments(queuedMessage.attachments ?? []); setQueuedMessage(null); }).catch((cause) => setError(conversationError(cause))); }}>取消并编辑</button></div>}
         {skillSelectionNotice && <p role="status">{skillSelectionNotice}</p>}
         {selectedSkills.length > 0 && <div className="conversation__skill-chips">{selectedSkills.map((selected) => <span className="conversation__skill-chip" key={`${selected.name}:${selected.path}`} title={selected.path}>{selected.name}<small> · {selected.path}</small><button aria-label={`移除技能${selected.name}`} title="移除技能" onClick={() => setSelectedSkills((current) => current.filter((item) => item.name !== selected.name || item.path !== selected.path))}>×</button></span>)}</div>}
@@ -1510,6 +1512,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 <button className="ghost-button" disabled={captureSaving || working || !captureDraft || !captureTarget || !captureTitle.trim()} onClick={() => void prepareCapturePlan()}>生成分类与关联预览</button>
 {capturePlan?.key === captureViewKey && <><p>分类：{CAPTURE_TYPE_LABELS[capturePlan.preview.plan.record_type] ?? "知识记录"}；建议目录：{capturePlan.preview.plan.target_dir}</p><p className="muted">{capturePlan.preview.source === "确认概念" ? "概念已按确认清单整理；仅参考所选页面。保存位置仍需确认。" : "概念按正文关键词整理，可能不够准确；仅参考所选页面。保存位置仍需确认。"}</p>{capturePlan.preview.plan.concepts.map(concept => <p key={concept.name}>{concept.name}：{concept.reason.replace("[降级]", "").trim()}</p>)}{capturePlan.preview.plan.related_pages.length ? capturePlan.preview.plan.related_pages.map(page => <p key={page.path}>{page.path}：{page.reason}</p>) : <p>未找到明确关联页。</p>}<p>概念可在上方修改后重新预览；正文需要调整时可回到会话补充。确认后进入完整草稿预览。</p></>}
 </section><p>保存到项目：{captureTarget?.name || "请先选择目标项目"}</p><p className="muted">保存后继续选择知识库去向，本步只保存项目文稿。</p><button className="ghost-button" disabled={captureSaving || working || !captureTarget || !captureDraft || captureDraft.key !== captureKey || !onContinueKnowledgeSave} onClick={() => void saveCaptureDraft()}>{captureSaving ? "正在保存…" : capturePlan?.key === captureViewKey ? "确认计划，生成草稿并继续" : "保存为项目文稿并继续"}</button>{captureError && <p role="alert">{captureError}</p>}</section></>}</> : <>{filePreview ? <section aria-label="文件预览"><strong>{filePreview.path.split(/[\\/]/).at(-1)}</strong>{filePreview.loading ? <p role="status">正在读取文件…</p> : filePreview.error ? <p role="alert">{filePreview.error}</p> : <pre className="conversation__file-preview">{filePreview.content}</pre>}</section> : selectedArtifact ? <>{conversationMediaUrl(selectedArtifact) ? <img src={selectedArtifact} alt="会话结果" /> : isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</>}</aside>}
+      {attachmentPreview && <ImagePreview images={attachmentPreview.images} initialIndex={attachmentPreview.index} onClose={() => setAttachmentPreview(null)} />}
     </section>
   </div>;
 }

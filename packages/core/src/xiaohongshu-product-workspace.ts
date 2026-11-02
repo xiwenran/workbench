@@ -21,6 +21,17 @@ export interface ProductSettingsHooks {
   mcpCall?(tool: string, args: Record<string, unknown>): Promise<unknown>;
 }
 export interface ProductTemplate { id: string; name: string; previewUrl: string; referencePath: string; custom: boolean }
+export interface ProductTemplateSet extends ProductTemplate { images: ProductTemplate[] }
+export function groupProductTemplates(templates: ProductTemplate[]): ProductTemplateSet[] {
+  const groups = new Map<string, ProductTemplateSet>();
+  for (const template of templates) {
+    const name = template.name.split(/\s*·\s*/, 1)[0].trim();
+    const group = groups.get(name);
+    if (group) { group.images.push(template); group.custom = group.custom && template.custom; }
+    else groups.set(name, { ...template, name, images: [template] });
+  }
+  return [...groups.values()];
+}
 export interface ProductWorkspaceOptions {
   appDataDir: string;
   managedCodexHome: string;
@@ -95,7 +106,7 @@ export class XiaohongshuProductWorkspaceService {
     const temporary = `${configPath}.${randomUUID()}.tmp`;
     await fs.writeFile(temporary, JSON.stringify(await this.options.settings.read(), null, 2), { mode: 0o600, flag: "wx" });
     await fs.rename(temporary, configPath);
-    return { templates: await this.templates(), bindings: { templates: binding("xiaohongshu-product-upload"), drive: binding("baidu-netdisk"), upload: binding("xiaohongshu-product-upload") }, outputDirectory: path.join(root, "商品"), configPath };
+    return { templates: groupProductTemplates(await this.templates()), bindings: { templates: binding("xiaohongshu-product-upload"), drive: binding("baidu-netdisk"), upload: binding("xiaohongshu-product-upload") }, outputDirectory: path.join(root, "商品"), configPath };
   }
   async addTemplate(input: unknown) {
     const data = requestObject(input);
@@ -171,10 +182,10 @@ export class XiaohongshuProductWorkspaceService {
       case "workspace": return { projectId, ...await this.workspace(projectId) };
       case "resolve_template": {
         const id = requiredText(args.id, "模板");
-        const template = (await this.templates()).find(item => item.id === id);
+        const template = groupProductTemplates(await this.templates()).find(item => item.id === id || item.images.some(image => image.id === id));
         if (!template) throw new ProductWorkspaceError("所选模板已不存在，请刷新后重选。");
-        await this.preview(id);
-        return { name: template.name, referencePath: await fs.realpath(template.referencePath), outputDirectory: path.join(await fs.realpath(await this.options.getProjectRoot(projectId)), "商品") };
+        const referencePaths = await Promise.all(template.images.map(async image => { await this.preview(image.id); return fs.realpath(image.referencePath); }));
+        return { name: template.name, referencePath: referencePaths[0], referencePaths, outputDirectory: path.join(await fs.realpath(await this.options.getProjectRoot(projectId)), "商品") };
       }
       case "create_batch": return this.createBatch({ ...args, projectId });
       case "save_template": return this.addTemplate({ ...args, projectId });

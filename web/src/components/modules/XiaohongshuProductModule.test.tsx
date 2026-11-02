@@ -66,7 +66,10 @@ test("商品三入口沿用嵌入会话、固定技能，创建模板和参考�
     assert.equal(host.querySelector(".conversation__nav"), null);
     assert.equal(host.querySelectorAll(".conversation__composer").length, 1);
     assert.doesNotMatch(host.textContent!, /任务会话|提取码|有效期/);
-    assert.equal(host.querySelector(".xhs-product__template img")?.getAttribute("src"), "/reference-preview");
+    assert.equal(host.querySelector(".xhs-product__template-preview img")?.getAttribute("src"), "/reference-preview");
+    await act(async () => (host.querySelector(".xhs-product__template-preview") as HTMLButtonElement).click());
+    assert.equal(document.querySelector('[aria-label="图片预览"] img')?.getAttribute("src"), "/reference-preview");
+    await act(async () => (document.querySelector('[aria-label="关闭弹窗"]') as HTMLButtonElement).click());
     await click("方形参考");
     assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "");
     assert.match(host.querySelector(".conversation__template-binding")?.textContent ?? "", /使用「方形参考」模板/);

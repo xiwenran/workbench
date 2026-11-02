@@ -387,10 +387,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   });
   conversations = new ConversationService(options.appDataDir, conversationClient??client, svc, options.managedCodex ? {
     publishingAssistance: { execute: async (cwd, operation, raw) => {
-      const canonical = await fs.realpath(cwd);
-      const projects = await svc.listProjects();
-      let projectId: string | undefined;
-      for (const project of projects) if (project.status !== 'missing' && await fs.realpath(project.path) === canonical) { projectId = project.id; break; }
+      const projectId = (await svc.findConversationProject(cwd))?.id;
       if (!projectId) throw new Error('请先将 AI 对话目录登记为工作台项目，再整理填写建议');
       const args = raw as Record<string, unknown>;
       if (operation === 'context') return publishingAssistance.context(projectId);
@@ -400,27 +397,17 @@ export async function startLocalService(options: LocalServiceOptions) {
       throw new Error('该 AI 填写操作不在允许范围内');
     } },
     researchWorkspace: { execute: async (cwd, operation, args) => {
-      const canonical = await fs.realpath(cwd);
-      for (const project of await svc.listProjects()) {
-        if (project.status !== "missing" && await fs.realpath(project.path) === canonical) return research.conversationOperation(project.id, operation, args);
-      }
+      const project = await svc.findConversationProject(cwd);
+      if (project) return research.conversationOperation(project.id, operation, args);
       throw new Error("请先将当前会话目录加入工作台项目，再使用内容雷达。");
     } },
     mobileDouyin:{execute:async(cwd,operation,args)=>{
-      const canonical=await fs.realpath(cwd);
-      for(const project of await svc.listProjects()){
-        if(project.status!=='missing'&&await fs.realpath(project.path)===canonical)return mobileDouyin.execute(project.id,operation,args);
-      }
+      const project = await svc.findConversationProject(cwd);
+      if (project) return mobileDouyin.execute(project.id,operation,args);
       throw new MobileDouyinError('请先选择工作台项目，再处理本次笔记。');
     }},
     productWorkspace: { execute: async (cwd, operation, args) => {
-      const canonical = await fs.realpath(cwd);
-      const projects = await svc.listProjects();
-      let projectId: string | undefined;
-      for (const project of projects) {
-        if (project.status === "missing") continue;
-        if (await fs.realpath(project.path) === canonical) { projectId = project.id; break; }
-      }
+      const projectId = (await svc.findConversationProject(cwd))?.id;
       if (!projectId) throw new ProductWorkspaceError("请先将当前会话目录加入工作台项目。");
       return productWorkspace.execute(projectId, operation, args);
     } },

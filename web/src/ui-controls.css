@@ -96,7 +96,7 @@
 .studio-settings-main { background: #f7f8fa; }
 .studio-settings-main__header { padding: 18px 32px; background: #f7f8fa; box-shadow: none; }
 .studio-settings-main__body { padding: 8px 32px 32px; }
-.studio-settings-main__body > * { max-width: 840px; margin-inline: 0; }
+.studio-settings-main__body > * { max-width: none; min-width: 0; margin-inline: 0; }
 .settings-page-stack { display: grid; gap: 16px; }
 .studio-settings-main__body > .sc + .sc, .studio-settings-main__body > .settings-service-card + .settings-service-card { margin-top: 16px; }
 .studio-settings-footer { padding-inline: 32px; background: #f7f8fa; }
@@ -1249,12 +1249,35 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .zhifa-module .zf-toolbar-actions > button { width: 100%; height: 34px; margin: 0; }
 :root .zhifa-module .zf-toolbar-status > span:last-child { grid-column: auto; }
 /* 商品模板：自建模板悬停时右上角出现删除；选中不再挂对勾，整张卡浮起并带强调色描影 */
-:root .xhs-product__template-item { position: relative; flex-shrink: 0; }
+:root .xhs-product__template-item { position: relative; display: flex; align-items: stretch; gap: 0; flex-shrink: 0; border-radius: 10px; background: var(--c-card); box-shadow: var(--shc); }
+:root .xhs-product__template-item .xhs-product__template { flex: 1; width: auto; min-width: 0; padding-left: 8px; background: transparent; box-shadow: none; }
+:root .xhs-product__template-item .xhs-product__template > span:not(.xhs-product__check) small { display: block; margin-top: 4px; color: var(--l2); font-size: 12px; font-weight: 400; }
+:root .xhs-product__template-preview { flex: none; display: flex; align-items: center; padding: 10px 0 10px 10px; border: 0; border-radius: 10px 0 0 10px; background: transparent; cursor: zoom-in; }
+:root .xhs-product__template-preview img { width: 40px; height: 54px; border-radius: 6px; object-fit: cover; }
 :root .xhs-product__template-delete { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 11px; background: rgba(255,255,255,.9); box-shadow: var(--sh1); color: var(--l2); font-size: 14px; line-height: 22px; text-align: center; opacity: 0; transition: opacity 150ms; cursor: pointer; }
 :root .xhs-product__template-item:hover .xhs-product__template-delete, :root .xhs-product__template-delete:focus-visible { opacity: 1; }
 :root .xhs-product__template-delete:hover { color: #d94841; }
 :root .xhs-product__check { display: none; }
 :root .xhs-product__template[aria-pressed="true"] { background: var(--t-bg-raised); box-shadow: 0 6px 18px rgba(106,125,255,.28); }
+:root .xhs-product__template-item:has(> .xhs-product__template[aria-pressed="true"]) { background: var(--t-bg-raised); box-shadow: 0 6px 18px rgba(106,125,255,.28); }
+:root .xhs-product__template-item .xhs-product__template[aria-pressed="true"] { background: transparent; box-shadow: none; }
+.workbench-modal:has(.image-preview) { width: min(1120px, calc(100vw - 48px)); max-width: calc(100vw - 48px); max-height: calc(100vh - 48px); }
+.image-preview { min-height: 0; }
+.image-preview__canvas { display: flex; align-items: center; justify-content: center; min-height: 100px; height: min(72vh, 900px); overflow: auto; background: var(--c-field); border-radius: 8px; }
+.image-preview__canvas img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+.image-preview__controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+.image-preview__controls span { min-width: 0; overflow-wrap: anywhere; text-align: center; }
+.image-preview__controls button { flex: none; min-height: var(--c-control-h); padding: 6px 14px; border: 0; border-radius: var(--c-radius-control); background: var(--c-field); color: var(--c-ink); box-shadow: var(--sh1); font: inherit; cursor: pointer; }
+.image-preview__controls button:hover:not(:disabled) { background: var(--c-field-hover); box-shadow: var(--shch); }
+.image-preview__controls button:active:not(:disabled) { transform: scale(.97); }
+.image-preview__controls button:disabled { opacity: 1; background: var(--c-disabled-bg); color: var(--c-disabled-fg); cursor: not-allowed; box-shadow: none; }
+.image-preview__controls button:focus-visible, .image-thumbnails button:focus-visible, :root .xhs-product__template-preview:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+:root .xhs-product__template-preview:hover { background: var(--c-field-hover); }
+.image-thumbnails { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.image-thumbnails button { padding: 0; border: 0; border-radius: 8px; background: transparent; cursor: zoom-in; }
+.image-thumbnails img { display: block; width: 140px; height: 140px; border-radius: 8px; object-fit: contain; background: var(--c-field); }
+.conversation__skill-chip .conversation__attachment-preview { display: inline-flex; align-items: center; gap: 6px; width: auto; height: auto; padding: 0; border-radius: 4px; color: inherit; font-size: inherit; cursor: zoom-in; }
+.conversation__attachment-preview img { width: 36px; height: 36px; object-fit: cover; border-radius: 4px; }
 /* 内容雷达：账号库表单上下留白均匀；动态监控的读取环境一行显示状态，启动/停止/刷新三等分铺满；提交按钮铺满 */
 :root .research-workspace--accounts > .research-form { padding: 16px 18px; align-items: end; }
 :root .research-device { display: grid; gap: 10px; padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,.7); box-shadow: var(--shc); }

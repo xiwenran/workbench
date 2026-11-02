@@ -1935,6 +1935,41 @@ test("会话界面偏好拒绝正文、未知字段和无效路径，损坏文�
   await assert.rejects(service.getPreferences(), /会话偏好文件格式错误/);
 });
 
+test("普通和商品新会话首发前页面不请求尚未落盘的回合列表", async context => {
+  const fake = new FakeClient(); fake.pageTurns = [];
+  const original = fake.request.bind(fake);
+  context.mock.method(fake, "request", async (method: string, params: Record<string, unknown>) => {
+    if (method === "thread/turns/list") throw new Error("Codex -32601: list_turns is not supported yet");
+    return original(method, params);
+  });
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  try {
+    await service.start({ cwd: "/tmp" });
+    const page = await service.readPage("thread-1");
+    assert.deepEqual(page.turns, []); assert.equal(page.nextCursor, null);
+    await service.startTurn("thread-1", { text: "首发" });
+    await assert.rejects(service.readPage("thread-1"), /list_turns/);
+  } finally { await service.dispose(); }
+});
+
+test("消息内嵌图片经媒体接口预览，历史和实时消息均不回传原始图片数据", async () => {
+  const fake = new FakeClient();
+  const image = Buffer.alloc(64); Buffer.from([137,80,78,71,13,10,26,10]).copy(image); image.write("IHDR", 12); image.write("IEND", 56);
+  const item = { id: "user-image", type: "userMessage", content: [{ type: "text", text: "参考" }, { type: "image", url: `data:image/png;base64,${image.toString("base64")}` }] };
+  fake.pageTurns = [{ id: "t", status: "completed", items: [item] }];
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  try {
+    const page = await service.readPage("thread-1", "older");
+    const content = page.turns[0].items![0].content as Record<string, unknown>[];
+    assert.match(String(content[1].mediaUrl), /user-image%3Aimage%3A1$/);
+    assert.equal(content[1].url, undefined);
+    assert.deepEqual((await service.readMedia("thread-1", "user-image:image:1")).bytes, image);
+    fake.emit("event", { method: "item/completed", params: { threadId: "thread-1", turnId: "t", item: { ...item, id: "live-image" } } });
+    assert.deepEqual((await service.readMedia("thread-1", "live-image:image:1")).bytes, image);
+    await assert.rejects(service.readMedia("other", "user-image:image:1"), /未注册/);
+  } finally { await service.dispose(); }
+});
+
 test("本连接新建空闲 thread 首发不读取未落盘历史，后续及外部 thread 仍读取", async () => {
   const fake = new FakeClient();
   fake.unmaterialized = true;

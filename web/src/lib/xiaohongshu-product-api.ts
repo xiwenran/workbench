@@ -1,5 +1,5 @@
 export type ProductEntry = "templates" | "drive" | "upload";
-export interface ProductTemplate { id: string; name: string; previewUrl: string; referencePath: string; custom: boolean }
+export interface ProductTemplate { id: string; name: string; previewUrl: string; referencePath: string; custom: boolean; images?: Omit<ProductTemplate, "images">[] }
 export interface ProductWorkspace {
   templates: ProductTemplate[];
   bindings: Record<ProductEntry, { name: string; path: string }>;

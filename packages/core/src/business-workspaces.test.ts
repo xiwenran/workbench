@@ -27,6 +27,19 @@ async function project(root: string, name: string, state?: unknown): Promise<Pro
 }
 const nonempty = { version: 1, accounts: [{ id: "account", platform: "xhs" }], publications: [], snapshots: [], imports: [] };
 
+test("会话工具按真实目录识别独立业务项目和普通项目", async () => {
+  const { options } = await fixture();
+  const service = new WorkbenchService(options);
+  try {
+    const workspaces = await service.getBusinessWorkspaces();
+    assert.equal((await service.listProjects()).length, 0);
+    for (const project of Object.values(workspaces)) assert.equal((await service.findConversationProject(project.path))?.id, project.id);
+    const normal = await service.createProject({ name: "普通项目", primaryLanguage: "zh-CN" });
+    assert.equal((await service.findConversationProject(normal.path))?.id, normal.id);
+    assert.equal(await service.findConversationProject(options.appDataDir), undefined);
+  } finally { await service.dispose(); }
+});
+
 test("无反馈时创建固定业务目录；重复与并发初始化返回相同身份", async () => {
   const { options } = await fixture();
   const results = await Promise.all(Array.from({ length: 6 }, () => new BusinessWorkspaceStore(options).getBusinessWorkspaces()));

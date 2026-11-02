@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import MarkdownIt from "markdown-it";
+import { ImageThumbnails } from "./ImagePreview.js";
+import { toFileUrl } from "../lib/helpers.js";
 import type { TimelineEntry, TimelineItem } from "../lib/conversation-timeline.js";
 import { timelineItemText } from "../lib/conversation-timeline.js";
 import { conversationSubtasks, subtaskIds, subtaskStatus, type ConversationSubtask } from "../lib/conversation-subtasks.js";
@@ -192,6 +194,15 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
   const output = item.type === "commandExecution" || item.type === "fileChange" || item.type.includes("ToolCall");
   const paths = [item.path, item.outputPath, item.filePath].filter((value): value is string => typeof value === "string" && value.startsWith("/"));
   const contentItems = Array.isArray(displayItem.contentItems) ? displayItem.contentItems : [];
+  const messageImages = item.type === "userMessage" && Array.isArray(displayItem.content) ? displayItem.content.flatMap((part: unknown) => {
+    if (!part || typeof part !== "object") return [];
+    const value = part as Record<string, unknown>, file = text(value.path);
+    const media = text(value.mediaUrl);
+    if (/^\/api\/conversations\/[^/]+\/media\/[^/?#]+$/.test(media) && (!readOnly || media.startsWith(`/api/conversations/${encodeURIComponent(mediaThreadId)}/media/`))) return [{ src: media, name: "消息图片" }];
+    return !readOnly && value.type === "localImage" && localFilePath(file) && /\.(png|jpe?g|webp|gif)$/i.test(file) &&
+      !/(?:^|[\\/])(?:\.env[^\\/]*|\.ssh|\.git|[^\\/]*(?:credentials|secrets)[^\\/]*)(?:[\\/]|$)|\.(?:key|pem)$/i.test(file)
+      ? [{ src: toFileUrl(file), name: text(value.name) || file.split(/[\\/]/).at(-1) || "附件图片" }] : [];
+  }) : [];
   const mediaUrl = text(item.mediaUrl);
   const safeMediaUrl = /^\/api\/conversations\/[^/]+\/media\/[^/?#]+(?:\?[^#]*)?$/.test(mediaUrl) &&
     (!readOnly || mediaUrl.startsWith(`/api/conversations/${encodeURIComponent(mediaThreadId)}/media/`)) ? mediaUrl : "";
@@ -236,7 +247,8 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
   </div>;
   return <article ref={rowRef} className={`conversation__timeline-row conversation__timeline-row--${isMessage ? item.type === "userMessage" ? "user" : "agent" : "event"}${attention ? " conversation__timeline-row--attention" : ""}`} data-entry-key={entry.key}>
     {isMessage ? <>
-      {body || fullItem ? <TruncatedText value={hasWorkflowConfig ? messageBody.slice(0, configIndex) : messageBody} prose={!readOnly && item.type === "agentMessage"} onFileLink={readOnly ? undefined : onFileLink} /> : <p className="conversation__timeline-muted">处理中…</p>}
+      {messageImages.length > 0 && <ImageThumbnails images={messageImages} />}
+      {body || fullItem ? <TruncatedText value={hasWorkflowConfig ? messageBody.slice(0, configIndex) : messageBody} prose={!readOnly && item.type === "agentMessage"} onFileLink={readOnly ? undefined : onFileLink} /> : !messageImages.length && <p className="conversation__timeline-muted">处理中…</p>}
       {hasWorkflowConfig && <details className="conversation__message-config"><summary>本轮设置与参考</summary><TruncatedText value={messageBody.slice(configIndex + configSeparator.length)} /></details>}
       {detailControl}
       {!readOnly && item.type === "agentMessage" && (fullItem ? timelineItemText(fullItem).trim() : body.trim()) && !entry.live && <div className="conversation__reply-actions">
@@ -269,7 +281,7 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
         {(item.type === "collabAgentToolCall" || item.type === "collabToolCall" || item.type === "subAgentActivity") && <small>这里显示运行状态；业务结果请以最终回复和产物为准。</small>}
         {item.type === "hostTask" && <small>由工作台管理 · {text(item.model)}／{text(item.effort)}{item.execution ? " · 已回读实际执行身份" : " · 执行身份待回读"}</small>}
         {(item.type === "imageGeneration" || item.type === "imageView") && (safeMediaUrl
-          ? <img className="conversation__timeline-image" src={safeMediaUrl} alt={title(item)} loading="lazy" />
+          ? <ImageThumbnails images={[{ src: safeMediaUrl, name: title(item) }]} />
           : <small>图片预览暂不可用；当前显示公开状态与路径。</small>)}
       </div>}
     </>}

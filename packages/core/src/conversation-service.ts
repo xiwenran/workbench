@@ -572,11 +572,15 @@ export class ConversationService {
         ...(event.connectionNonce ? { connectionNonce: event.connectionNonce } : {}), sequence, epoch: this.#epoch,
         eventId: `${this.#epoch}:${sequence}` };
       const liveItem = event.params.item as Record<string, unknown> | undefined;
+      if (event.method === "turn/started" || liveItem?.type === "userMessage") this.#newThreads.delete(threadId);
       const natural = this.#naturalIntents.get(threadId);
       if (natural && liveItem?.type === "userMessage" && safe.params.item && typeof safe.params.item === "object") {
         (safe.params.item as Record<string, unknown>).content = [{type:"text",text:natural.userText}];
       }
       const cwd = this.#threadCwds.get(threadId);
+      if (cwd && liveItem?.type === "userMessage" && safe.params.item && typeof safe.params.item === "object") {
+        this.#registerMessageImages(threadId, liveItem, cwd, safe.params.item as Record<string, unknown>);
+      }
       if (cwd && liveItem && typeof liveItem === "object" && typeof liveItem.id === "string" &&
           (liveItem.type === "imageGeneration" || liveItem.type === "imageView")) {
         if (safe.params.item && typeof safe.params.item === "object") delete (safe.params.item as Record<string, unknown>).result;
@@ -2204,9 +2208,9 @@ export class ConversationService {
     if (typeof response.thread.cwd === "string" && path.isAbsolute(response.thread.cwd)) this.#threadCwds.set(threadId, response.thread.cwd);
     await this.#loadLinks();
     const newThread = this.#newThreads.get(threadId);
-    if ((this.#links.get(threadId)?.preparation || this.#links.get(threadId)?.chatAnalysis) && newThread && Array.isArray(newThread.turns) && newThread.turns.length === 0) {
-      if (cursor) throw new Error("尚未首发的准备会话没有历史分页游标");
-      assertEmptyEnvironments(response.thread);
+    if (newThread && Array.isArray(newThread.turns) && newThread.turns.length === 0) {
+      if (cursor) throw new Error("尚未首发的新会话没有历史分页游标");
+      if (this.#links.get(threadId)?.preparation || this.#links.get(threadId)?.chatAnalysis) assertEmptyEnvironments(response.thread);
       // thread/start 已真实返回空历史；首轮前 pending metadata 尚未物化，官方分页列表会拒绝。
       // startTurn 在真正发送前移除该缓存，后续分页失败正常传播。
       const { turns: _turns, ...metadata } = response.thread;
@@ -2221,6 +2225,7 @@ export class ConversationService {
     const turns = await Promise.all(restored.slice().reverse().map(async (turn) => {
       const items = await Promise.all((turn.items ?? []).map(async (item) => {
         const safe = publicValue(item) as Record<string, unknown>;
+        if (item.type === "userMessage" && typeof response.thread.cwd === "string") this.#registerMessageImages(threadId, item, response.thread.cwd, safe);
         if (item.type !== "imageGeneration" && item.type !== "imageView" && hasLongText(item) && typeof item.id === "string") {
           safe.truncated = true;
           safe.detailUrl = `/api/conversations/${encodeURIComponent(threadId)}/turns/${encodeURIComponent(turn.id)}/items/${encodeURIComponent(item.id)}`;
@@ -2290,6 +2295,22 @@ export class ConversationService {
     const contentType = imageType(bytes);
     if (!contentType || bytes.length > MAX_MEDIA_BYTES) throw new Error("图片格式不受支持");
     return { bytes, contentType };
+  }
+
+  #registerMessageImages(threadId: string, item: Record<string, unknown>, cwd: string, safe: Record<string, unknown>) {
+    if (typeof item.id !== "string" || !Array.isArray(item.content) || !Array.isArray(safe.content)) return;
+    item.content.slice(0, safe.content.length).forEach((part, index) => {
+      if (!part || typeof part !== "object" || !["image", "input_image"].includes(part.type)) return;
+      const raw = part.url ?? part.image_url;
+      if (typeof raw !== "string" || !/^data:image\/(?:png|jpeg|webp|gif);base64,/.test(raw)) return;
+      const mediaUrl = this.#registerMedia(threadId, { id: `${item.id}:image:${index}`, result: raw }, cwd);
+      const target = (safe.content as Record<string, unknown>[])[index];
+      if (target && typeof target === "object") {
+        delete target.url; delete target.image_url;
+        if (mediaUrl) target.mediaUrl = mediaUrl;
+        else target.mediaStatus = "unavailable";
+      }
+    });
   }
 
   #registerMedia(threadId: string, item: Record<string, unknown>, cwd: string): string | undefined {
@@ -2825,9 +2846,10 @@ export class ConversationService {
         if (typeof current.thread.cwd !== "string" || !path.isAbsolute(current.thread.cwd)) throw new Error("无法确认商品项目目录。");
         const selected = await this.options.productWorkspace.execute(current.thread.cwd, "resolve_template", { id: input.productTemplateId });
         if (!selected || typeof selected !== "object") throw new Error("商品模板无法读取。");
-        const template = selected as { name?: unknown; referencePath?: unknown; outputDirectory?: unknown };
+        const template = selected as { name?: unknown; referencePath?: unknown; referencePaths?: unknown; outputDirectory?: unknown };
         if (typeof template.name !== "string" || typeof template.referencePath !== "string" || typeof template.outputDirectory !== "string") throw new Error("商品模板信息不完整。");
-        productTemplateContext = `本轮已在工作台选用商品图片模板「${template.name}」。参考图片：${template.referencePath}。请按用户消息制作，成品存入 ${template.outputDirectory}/商品名/批次/，按主图、详情图、规格图分类。`;
+        const references = Array.isArray(template.referencePaths) && template.referencePaths.length && template.referencePaths.every(value => typeof value === "string") ? template.referencePaths : [template.referencePath];
+        productTemplateContext = `本轮已在工作台选用成套商品图片模板「${template.name}」。整组参考图片：${references.join("、")}。请结合整组图片制作同一商品的主图、详情图和规格图，成品存入 ${template.outputDirectory}/商品名/批次/，按主图、详情图、规格图分类。`;
       }
       const mobileSkill=skills.some(skill=>skill?.name==='mobile-douyin');
       const attachments = input.attachments ?? [];

@@ -57,6 +57,20 @@ Object.assign(globalThis, { React });
 const entry = (key: string, type: string, extra = {}, turnId = "turn"): TimelineEntry => ({ key, turnId, item: { id: key, type, ...extra } });
 const render = (entries: TimelineEntry[], props = {}) => parseHTML(renderToStaticMarkup(<ConversationTimeline entries={entries} onArtifact={() => {}} {...props} />)).document;
 
+test("消息图片显示预览入口，保留本地路径及只读媒体归属边界", () => {
+  const entries = [entry("pics", "userMessage", { content: [
+    { type: "localImage", path: "/project/截图.png" },
+    { type: "image", mediaUrl: "/api/conversations/own/media/item" },
+    { type: "image", mediaUrl: "https://example.test/private.png" },
+    { type: "localImage", path: "/project/.env.png" }
+  ] })];
+  const doc = render(entries);
+  assert.equal(doc.querySelectorAll(".image-thumbnails img").length, 2);
+  assert.match(doc.querySelector(".image-thumbnails img")!.getAttribute("src")!, /^\/api\/system\/image\?path=/);
+  assert.equal(render(entries, { readOnly: true, mediaThreadId: "own" }).querySelectorAll(".image-thumbnails img").length, 1);
+  assert.equal(render(entries, { readOnly: true, mediaThreadId: "other" }).querySelectorAll(".image-thumbnails img").length, 0);
+});
+
 test("用户气泡隐藏随消息传入的技能路径，保留用户自己输入的路径", () => {
   const skillPath = "/synthetic/workbench/codex/skills/mobile-douyin/SKILL.md";
   const doc = render([

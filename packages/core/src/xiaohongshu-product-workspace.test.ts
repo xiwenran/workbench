@@ -19,7 +19,7 @@ export async function fixture(settings?: ProductSettingsHooks) {
 test("registered templates preview actual bytes and custom templates persist independently of source", async () => {
   const { service, source, root } = await fixture();
   const workspace = await service.workspace("project");
-  assert.equal(workspace.templates.length, 7);
+  assert.equal(workspace.templates.length, 5);
   assert.equal(workspace.templates.find(template => template.id === "editorial")?.name, "黑白杂志");
   assert.deepEqual((await service.preview("editorial")).bytes, png);
   assert.equal(workspace.bindings.drive.path, path.join(root, "codex/skills/baidu-netdisk/SKILL.md"));
@@ -27,7 +27,7 @@ test("registered templates preview actual bytes and custom templates persist ind
   const template = await service.addTemplate({ projectId: "project", name: "新模板", referencePath: source });
   await fs.writeFile(source, "changed");
   assert.deepEqual((await service.preview(template.id)).bytes, png);
-  assert.equal((await service.workspace("project")).templates.length, 8);
+  assert.equal((await service.workspace("project")).templates.length, 6);
   await assert.rejects(service.preview("../../outside"));
 });
 test("会话模板绑定仅解析已登记的当前模板", async () => {
@@ -38,6 +38,17 @@ test("会话模板绑定仅解析已登记的当前模板", async () => {
   assert.equal(selected.outputDirectory, path.join(await fs.realpath(project), "商品"));
   await assert.rejects(service.execute("project", "resolve_template", { id: "../../outside" }), /所选模板已不存在/);
 });
+test("同系列模板成组选择并解析全部参考，兼容原单图标识", async () => {
+  const { service } = await fixture();
+  const group = (await service.workspace("project")).templates.find(value => value.id === "college")!;
+  assert.equal(group.name, "蓝黄学院");
+  assert.deepEqual(group.images.map(image => image.id), ["college", "college-panel", "college-note"]);
+  const selected = await service.execute("project", "resolve_template", { id: "college-panel" }) as { name: string; referencePaths: string[] };
+  assert.equal(selected.name, "蓝黄学院");
+  assert.equal(selected.referencePaths.length, 3);
+  for (const file of selected.referencePaths) assert.deepEqual(await fs.readFile(file), png);
+});
+
 test("workspace returns the injected public configuration snapshot path", async () => {
   const f = await fixture(); const configPath = path.join(f.root, "public-settings.json");
   const service = new XiaohongshuProductWorkspaceService({ appDataDir: path.join(f.root, "app"), managedCodexHome: path.join(f.root, "codex"), resourcesDir: path.join(f.root, "resources"), configPath, getProjectRoot: async () => f.project,
