@@ -8,7 +8,7 @@ import re
 import time
 import xml.etree.ElementTree as ET
 from runtime import Runtime, resolve_runtime
-from collect_profile import visible_rows, detail_activity, xhs_content_missing
+from collect_profile import visible_rows, detail_activity, xhs_content_missing, current_app
 
 CONTENT_WAIT_SECONDS = 30
 
@@ -110,7 +110,7 @@ def open_locked(args, runtime, directory, report, connect=None, delay=time.sleep
 
     def wait_for_content():
         while True:
-            current = device.app_current()
+            current = current_app(device)
             hierarchy = device.dump_hierarchy()
             state = ui_state(hierarchy, current, package)
             terminal = state["status"] == "visible" or state["reason"] in {
@@ -124,7 +124,7 @@ def open_locked(args, runtime, directory, report, connect=None, delay=time.sleep
     current, hierarchy = wait_for_content()
 
     def capture(stem, observed_current=None, observed_xml=None):
-        current = observed_current if observed_current is not None else device.app_current()
+        current = observed_current if observed_current is not None else current_app(device)
         xml = observed_xml if observed_xml is not None else device.dump_hierarchy()
         (directory / (stem + ".xml")).write_text(xml, encoding="utf-8")
         device.screenshot(str(directory / (stem + ".png")))

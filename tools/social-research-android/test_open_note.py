@@ -100,9 +100,26 @@ class OpenNoteTests(unittest.TestCase):
         def delay(seconds):
             elapsed[0] += seconds
 
-        module.open_locked(SimpleNamespace(post_id=POST_ID), runtime, directory, report, connect=connect, delay=delay, now=lambda: elapsed[0])
+        with patch.object(module, "current_app", side_effect=lambda d: d.app_current()):
+            module.open_locked(SimpleNamespace(post_id=POST_ID), runtime, directory, report, connect=connect, delay=delay, now=lambda: elapsed[0])
         device.elapsed = elapsed[0]
         return report, device, connect, directory
+
+    def test_real_foreground_reader_ignores_stale_background_task(self):
+        runtime = SimpleNamespace(status=lambda: {"state": "ready"}, package_for=lambda _: PACKAGE,
+                                  env={}, device={"serial": "fake-only"})
+        device = Mock()
+        device.shell.return_value = SimpleNamespace(exit_code=0, output=(
+            "topResumedActivity=ActivityRecord{abc u0 " + PACKAGE + "/" + DETAIL["activity"] + " t85}"))
+        device.app_current.return_value = {"package": "com.ss.android.ugc.aweme", "activity": "SearchResultActivity"}
+        device.dump_hierarchy.return_value = VISIBLE
+        report = {"status": "failed", "screens": []}
+        with TemporaryDirectory() as temporary:
+            module.open_locked(SimpleNamespace(post_id=POST_ID), runtime, Path(temporary), report,
+                               connect=lambda _: device)
+        self.assertEqual(report["status"], "visible")
+        self.assertEqual(report["activity"], DETAIL["activity"])
+        device.app_current.assert_not_called()
 
     def test_view_intent_only_no_login_interaction_swipe_download_or_back(self):
         report, device, _, directory = self.run_fake([VISIBLE])
