@@ -1,4 +1,7 @@
 import { KnowledgeRadarService } from "../../packages/core/src/knowledge-radar-service.js";
+import { BrowserAutomationService } from '../../packages/core/src/browser-automation-service.js';
+import { resolveBrowserAutomationLaunch } from '../../packages/core/src/browser-automation-runtime.js';
+import { createBrowserAutomationRouter } from './routes/browser-automation.js';
 import { configureComputerUse } from "../../packages/core/src/computer-use-connection.js";
 import type { ComputerUseMcpConnection } from "../../packages/core/src/computer-use-types.js";
 import { resolveWindowsGitRuntime } from '../../packages/core/src/windows-git-runtime.js';
@@ -143,6 +146,10 @@ export async function startLocalService(options: LocalServiceOptions) {
   const auxWorkers = new AuxWorkerService(options.appDataDir);
   const integrationStore = new SettingsStore({ appDataDir: options.appDataDir });
   const credentials = createIntegrationRuntimeCredentials(integrationStore, options.integrationVault);
+  let browserToolLaunch: Awaited<ReturnType<typeof resolveBrowserAutomationLaunch>>;
+  try { browserToolLaunch = await resolveBrowserAutomationLaunch(options.managedCodex?.resourceRoot); }
+  catch { console.error('浏览器操作组件不完整或版本不匹配，该功能暂不可用'); }
+  const browserAutomation = new BrowserAutomationService({ appDataDir: options.appDataDir, launch: browserToolLaunch });
   let client: CodexConversationClient | undefined;
   let conversationClient: CodexConversationClient | undefined;
   let account: CodexAccountService | undefined;
@@ -411,6 +418,7 @@ export async function startLocalService(options: LocalServiceOptions) {
       if (!projectId) throw new ProductWorkspaceError("请先将当前会话目录加入工作台项目。");
       return productWorkspace.execute(projectId, operation, args);
     } },
+    browserAutomation,
     auxWorkerInput: (threadId, turnId, text) => auxWorkers.recordUserInput(threadId, turnId, text),
     skillOwnershipAudit: skills => skillOwnershipAuditor.audit(skills),
     pipelineReviewExecutor: echoContentPipeline, echoContentPipeline, echoTaskRuleDiscovery, syncAudit: new EchoSyncAuditService(options.appDataDir), knowledgeLibrary, knowledgeCapturePlan: new KnowledgeCapturePlan(options.appDataDir, knowledgeLibrary, knowledgeSource, knowledgePython), knowledgeCurrentReader, knowledgePublication, knowledgeProfile, knowledgeSyncWrite: knowledgeSync, knowledgeWorkflowRules, knowledgeIngestContext: (binding) => knowledgeIngest.context(binding), knowledgeIntakeContext: (binding) => knowledgeIntake.context(binding), githubRepositories, larkConnection, larkDocuments, ownsClient: false, namespace: "codex-managed", managedCodexHome: options.managedCodex.codexHome, echoRulePackages, echoHooks,
@@ -583,6 +591,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     api.use("/conversations", guardRuntime);
   }
   api.route("/", createBootstrapRouter(svc));
+  api.route('/', createBrowserAutomationRouter(browserAutomation, authorization));
   api.route("/", createIntegrationSettingsRouter(integrationSettings, authorization));
   api.use("/rongjing/*", localSessionGuard(authorization));
   api.use("/projects/:projectId/rongjing/*", localSessionGuard(authorization));
@@ -694,6 +703,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     await githubRepositories.dispose();
     await larkConnection.dispose();
     await videos.dispose();
+    await browserAutomation.dispose();
     await nativeWorkflow?.dispose();
     account?.dispose();
     await conversations.dispose();
@@ -737,6 +747,7 @@ export async function startLocalService(options: LocalServiceOptions) {
           server.closeAllConnections();
         });
         await videos.dispose();
+        await browserAutomation.dispose();
         await nativeWorkflow?.dispose();
         await projectBackups.dispose();
         await githubRepositories.dispose();

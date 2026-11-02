@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import { prepareWechatChatShare } from './prepare-wechat-chat-share.mjs';
 import { copyCatalogBase } from './package-runtime-components.mjs';
+import { prepareBrowserAutomationRuntime } from './prepare-browser-automation-runtime.mjs';
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 import { prepareEchoPipelineResources } from "./prepare-echo-pipeline-resources.mjs";
 import { prepareComputerUseRuntime } from './prepare-computer-use-runtime.mjs';
@@ -70,6 +71,7 @@ if (mode.lightMode) {
   await copyCatalogBase({ catalogFile: mode.componentCatalog, destination: resourceRoot, target: `${codexPlatform}-${codexArch}` });
   await fs.access(path.join(resourceRoot,'material-video/bundle.json'));
 } else {
+await prepareBrowserAutomationRuntime({ sourceRoot: repositoryRoot, resourceRoot });
 await prepareWindowsGitRuntime({ sourceRoot: root, resourceRoot, platform: codexPlatform });
 await prepareComputerUseRuntime({ sourceRoot: root, resourceRoot, platform: codexPlatform, arch: codexArch });
 await fs.cp(path.join(root, "resources/product-workspace"), path.join(resourceRoot, "product-workspace"), {

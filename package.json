@@ -36,8 +36,10 @@
     "check:desktop:protected": "node scripts/check-protected.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@mozilla/readability": "^0.6.0",
     "@napi-rs/canvas": "0.1.100",
+    "@playwright/mcp": "0.0.84",
     "linkedom": "^0.18.12",
     "markdown-it": "^14.1.0",
     "pptxgenjs": "^4.0.1",
@@ -47,6 +49,9 @@
     "turndown-plugin-gfm": "^1.0.2"
   },
   "overrides": {
+    "@modelcontextprotocol/sdk": {
+      "zod": "4.6.7"
+    },
     "pptxgenjs": {
       "image-size": "2.0.4"
     }

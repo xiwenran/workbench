@@ -23,13 +23,14 @@ import { conversationApi } from "../../lib/conversation-api.js";
 import { SettingsNavIcon } from "../SettingsNavIcon.js";
 import { ResearchEnvironmentSettings } from "../ResearchEnvironmentSettings.js";
 import { ComputerUseSettings } from "../ComputerUseSettings.js";
+import { BrowserAutomationSettings } from "../BrowserAutomationSettings.js";
 import { SettingsCard } from "../SettingsKit.js";
 import { ZhifaBackupPanel } from "../ZhifaBackupPanel.js";
 import { PublishingAccountSettings } from '../PublishingWorkspacePanel.js';
 import type { PublishingConversationProps } from '../PublishingConversation.js';
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
-type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "publishing" | "products" | "research" | "computer" | "about";
+type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "publishing" | "products" | "research" | "computer" | "browser" | "about";
 
 const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "ai", name: "账号与额度", desc: "模型、额度与外观" },
@@ -42,6 +43,7 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "rongjing", name: "合成与排期", desc: "合成默认值、模板与扫描间隔" },
   { id: "research", name: "内容雷达", desc: "采集环境与官方 App" },
   { id: "computer", name: "电脑操作", desc: "允许 AI 操作本机应用" },
+  { id: "browser", name: "浏览器操作", desc: "连接 Chrome 中选定的网页" },
   { id: "about", name: "关于工作台", desc: "名称、保存位置与版本" },
 ];
 
@@ -222,6 +224,8 @@ section === "project" ? (
             </div>
           ) : section === "computer" ? (
             <ComputerUseSettings />
+          ) : section === "browser" ? (
+            <BrowserAutomationSettings />
           ) : section === "github" ? (
             <GitHubRepositoryPanel />
           ) : section === "lark" ? (

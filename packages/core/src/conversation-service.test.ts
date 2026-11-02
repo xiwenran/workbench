@@ -869,6 +869,39 @@ test("普通目录失效可见且拒绝启动与技能读取，登记格式和�
   await assert.rejects(service.listDirectories(), /文件格式错误/);
 });
 
+test('浏览器工具通过真实所属回合分发，拒绝过期连接与目录漂移，图片保持原生内容块', async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'browser-conversation-')));
+  const fake = new FakeClient(); fake.cwd = root;
+  const calls: unknown[] = [];
+  const service = new ConversationService(path.join(root, 'app'), fake as unknown as CodexConversationClient, undefined, {
+    namespace: 'codex-managed', browserAutomation: { execute: async (...args) => {
+      calls.push(args); return { content: [{ type: 'text', text: '网页标记' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }] };
+    } }
+  });
+  try {
+    await service.start({ cwd: root });
+    const specs = fake.calls.find(call => call.method === 'thread/start')!.params.dynamicTools as Array<{ name: string }>;
+    assert.ok(specs.some(tool => tool.name === 'tuyan_browser'));
+    const turn = await service.startTurn('thread-1', { text: '请读取我选定的网页' });
+    const send = async (id: string, nonce: string, operation = 'snapshot') => {
+      fake.emit('event', { method: 'item/tool/call', requestId: id, connectionNonce: nonce, params: {
+        threadId: 'thread-1', turnId: turn.turnId, callId: id, tool: 'tuyan_browser', arguments: { operation, arguments: {} }
+      } });
+      for (let i = 0; i < 100 && !fake.responses.some(value => value.requestId === id); i++) await new Promise(resolve => setImmediate(resolve));
+      const value = fake.responses.find(value => value.requestId === id); assert.ok(value, '工具必须返回结果'); return value.result;
+    };
+    assert.equal((await send('expired', 'old-connection')).success, false);
+    assert.equal((await send('bad-tool', fake.connectionNonce, 'evaluate')).success, false);
+    assert.equal(calls.length, 0);
+    assert.equal((await send('ok', fake.connectionNonce)).success, true);
+    assert.deepEqual(calls, [[{ threadId: 'thread-1', cwd: root }, 'snapshot', {}]]);
+    assert.deepEqual(fake.responses.find(value => value.requestId === 'ok')!.result.contentItems, [{ type: 'inputText', text: '网页标记' }, { type: 'inputImage', imageUrl: 'data:image/png;base64,AAAA' }]);
+    fake.cwd = path.dirname(root);
+    assert.equal((await send('moved', fake.connectionNonce)).success, false);
+    assert.equal(calls.length, 1);
+  } finally { await service.dispose(); }
+});
+
 class FakeClient extends EventEmitter {
   connectionNonce = "fixture-connection";
   calls: Array<{ method: string; params: Record<string, unknown> }> = [];
