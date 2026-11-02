@@ -1,7 +1,7 @@
 import type { CodexTurn, ConversationEvent } from "@core/conversation-types.js";
 
 export type TimelineItem = { id?: string; type: string; status?: string; [key: string]: unknown };
-export type TimelineEntry = { key: string; turnId: string; turnStatus?: string; item: TimelineItem; live?: boolean };
+export type TimelineEntry = { key: string; turnId: string; turnStatus?: string; turnDurationMs?: number; item: TimelineItem; live?: boolean };
 export type LiveTimeline = {
   order: string[];
   items: Record<string, TimelineItem>;
@@ -177,7 +177,7 @@ export function timelineEntries(turns: CodexTurn[], live: LiveTimeline, liveTurn
         }
       }
       const currentHost = item.type === "hostTask" && item.id ? live.items[item.id] : undefined;
-      entries.push({ key, turnId: turn.id, turnStatus: turn.status, item: currentHost ?? (item.type === "contextCompaction"
+      entries.push({ key, turnId: turn.id, turnStatus: turn.status, ...(typeof turn.durationMs === "number" ? { turnDurationMs: turn.durationMs } : {}), item: currentHost ?? (item.type === "contextCompaction"
         ? { ...item, status: ["failed", "interrupted"].includes(turn.status ?? "") ? turn.status : turn.status === "completed" ? "completed" : "inProgress" } : item) });
     });
     if (Array.isArray(turn.plan)) {

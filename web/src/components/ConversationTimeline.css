@@ -1,10 +1,8 @@
 .conversation__timeline-segment { min-width: 0; }
 .conversation__file-link { color: #007AFF; text-decoration: underline; display: inline; padding: 0; font: inherit; background: transparent; }
 .conversation__file-preview { white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.7; }
-.conversation__activities, .conversation__checks { margin: 10px 0; color: var(--studio-text-secondary); font-size: var(--studio-font-size-sm, 13px); }
-.conversation__activities > summary, .conversation__checks > summary { padding: 7px 0; cursor: pointer; }
-.conversation__activities > .conversation__timeline-row { margin-left: 8px; }
-.conversation__activities .conversation__activity-result { display: none; }
+.conversation__checks { margin: 10px 0; color: var(--studio-text-secondary); font-size: var(--studio-font-size-sm, 13px); }
+.conversation__checks > summary { padding: 7px 0; cursor: pointer; }
 .conversation__timeline-toggle { min-height: 34px; }
 .conversation__timeline-toggle small { flex: none; }
 .conversation__event-failure, .conversation__check-reason { margin: 5px 0 9px; color: #9d3030; font-size: var(--studio-font-size-xs, 12px); line-height: 1.7; overflow-wrap: anywhere; }
@@ -29,4 +27,70 @@
 .conversation__prose th, .conversation__prose td { padding: 9px 13px; border: 0; border-bottom: 1px solid #dfe2e5; min-width: 90px; vertical-align: top; }
 .conversation__prose th { font-weight: 600; background: var(--ui-rail, #f4f5f6); }
 .conversation__prose tbody tr:nth-child(even) { background: var(--ui-sidebar, #fafafa); }
-.conversation__activities summary:focus-visible, .conversation__checks summary:focus-visible, .conversation__code-toolbar button:focus-visible { outline: 2px solid var(--studio-success); outline-offset: 3px; }
+.conversation__checks summary:focus-visible, .conversation__code-toolbar button:focus-visible { outline: 2px solid var(--studio-success); outline-offset: 3px; }
+
+/* ===== 每轮过程卡片（参考 Grox「已处理」卡片，颜色与字号取自 ui-standard.css 的 --conv-* 令牌） ===== */
+.conversation__process { margin: 4px 0 10px; border-radius: var(--conv-card-radius); background: var(--conv-card-bg); box-shadow: var(--conv-card-shadow); min-width: 0; }
+.conversation__process-head { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 38px; padding: 0 14px; border: 0; border-radius: var(--conv-card-radius); background: transparent; text-align: left; font: inherit; color: var(--conv-status-color); }
+button.conversation__process-head { cursor: pointer; }
+button.conversation__process-head:hover { background: var(--conv-card-hover); }
+.conversation__process.is-open > .conversation__process-head { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.conversation__process-check { flex: none; color: var(--conv-success); font-size: var(--conv-meta-size); font-weight: 600; }
+.conversation__process-title { flex: none; font-size: var(--conv-status-size); font-weight: var(--conv-status-weight); color: var(--conv-status-color); }
+.conversation__process-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--conv-meta-size); color: var(--conv-meta-color); font-variant-numeric: tabular-nums; }
+.conversation__process-flag { flex: none; font-size: var(--conv-meta-size); color: var(--conv-danger); }
+.conversation__process-body { padding: 2px 14px 12px 36px; min-width: 0; }
+.conversation__process-body[hidden], .conversation__thinking-body[hidden], .conversation__tool-batch-body[hidden], .conversation__thinking-preview[hidden] { display: none; }
+.conversation__process-waiting { margin: 4px 0; font-size: var(--conv-step-size); color: var(--conv-meta-color); }
+.conversation__process-attention { margin: -4px 0 10px; }
+.conversation__fold-chevron { flex: none; width: 7px; height: 7px; margin: 0 2px 0 auto; border-right: 1.5px solid var(--conv-meta-color); border-bottom: 1.5px solid var(--conv-meta-color); transform: rotate(-45deg); transition: transform var(--dur-fast, 120ms) ease; }
+.conversation__fold-chevron[data-open="true"] { transform: rotate(45deg); }
+
+/* 思考：一行「思考 + 灰色预览」，展开看完整摘要 */
+.conversation__thinking { margin: 2px 0 6px; min-width: 0; }
+.conversation__thinking-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 28px; padding: 0; border: 0; background: transparent; text-align: left; font: inherit; cursor: pointer; }
+.conversation__thinking-label { flex: none; font-size: var(--conv-step-size); font-weight: var(--conv-status-weight); color: var(--conv-step-color); }
+.conversation__thinking-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--conv-preview-size); color: var(--conv-preview-color); }
+.conversation__thinking-body { max-height: 300px; overflow-y: auto; margin: 2px 0 4px 22px; color: var(--conv-step-color); }
+.conversation__thinking-body .conversation__prose { font-size: var(--conv-step-size); line-height: 1.7; color: var(--conv-step-color); }
+
+/* 中间文字：浅灰圆角底，与最终回答区分 */
+.conversation__process-text { margin: 4px 0 8px; padding: 8px 12px; border-radius: 10px; background: var(--conv-inner-bg); }
+:root .conversation .conversation__process-text .conversation__prose { font-size: var(--conv-step-size); line-height: 1.7; color: var(--conv-step-color); }
+
+/* 工具组：标题按类型汇总，组内每项一行 */
+.conversation__tool-batch { margin: 2px 0 8px; min-width: 0; }
+.conversation__tool-batch-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 0; border: 0; background: transparent; text-align: left; font: inherit; cursor: pointer; }
+.conversation__tool-batch-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--conv-step-size); font-weight: var(--conv-status-weight); color: var(--conv-step-color); }
+.conversation__tool-batch-live { flex: none; font-size: var(--conv-meta-size); color: var(--conv-live-color); }
+.conversation__tool-batch-body { max-height: 224px; overflow-y: auto; margin-left: 4px; padding-left: 12px; }
+.conversation__tool-batch-body > .conversation__timeline-row, .conversation__tool-batch-body > details > .conversation__timeline-row { margin: 0; }
+.conversation__tool-batch-body .conversation__timeline-toggle { min-height: 28px; padding: 2px 0; gap: 6px; }
+.conversation__tool-batch-body .conversation__timeline-name strong { font-size: var(--conv-step-size); font-weight: var(--conv-status-weight); color: var(--conv-step-color); }
+.conversation__tool-batch-body .conversation__timeline-name span { font-family: var(--conv-code-font); font-size: var(--conv-code-size); color: var(--conv-meta-color); }
+.conversation__tool-batch-body .conversation__timeline-toggle small { font-size: var(--conv-meta-size); color: var(--conv-meta-color); font-variant-numeric: tabular-nums; }
+.conversation__tool-batch-body .conversation__activity-result { display: none; }
+
+/* 最终回答：左侧小助手标记，正文保持原有阅读字号 */
+.conversation__answer { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.conversation__answer-mark { margin-top: 6px; }
+.conversation__answer-body { flex: 1; min-width: 0; }
+.conversation__answer-streaming { margin: 2px 0 0 2px; font-size: var(--conv-meta-size); color: var(--conv-meta-color); }
+.conversation__running { display: flex; align-items: center; gap: 8px; font-size: var(--conv-status-size); color: var(--conv-step-color); }
+.conversation__process-head:focus-visible, .conversation__thinking-toggle:focus-visible, .conversation__tool-batch-toggle:focus-visible { outline: 2px solid var(--t-accent, var(--studio-success)); outline-offset: 2px; border-radius: 6px; }
+
+/* ===== 小助手标记：蓝紫圆球 + 两道白色竖眼，移植自 Grox 的 GrokFace（tokens.css grok-face） =====
+   busy 轻跳 + 左右张望 + 眨眼，idle 只偶尔眨眼，still 静止；没有入场动画，重新渲染不重放。 */
+.workbench-mark { --mark-size: 16px; position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--mark-size); height: var(--mark-size); border-radius: 999px; background: var(--conv-mark-bg); box-shadow: inset 0 calc(var(--mark-size) * -0.06) calc(var(--mark-size) * 0.16) rgba(24,26,90,.18); vertical-align: middle; }
+.workbench-mark__gaze { display: inline-flex; align-items: center; justify-content: center; will-change: transform; }
+.workbench-mark__eyes { display: flex; align-items: center; gap: calc(var(--mark-size) * 0.14); transform: translateY(calc(var(--mark-size) * -0.02)); }
+.workbench-mark__eye { display: block; width: max(1.5px, calc(var(--mark-size) * 0.1)); height: max(3px, calc(var(--mark-size) * 0.3)); border-radius: 999px; background: var(--conv-mark-eye); transform-origin: 50% 50%; }
+.workbench-mark--idle .workbench-mark__eye { animation: workbenchMarkBlink 4.8s ease-in-out infinite; }
+.workbench-mark--busy { animation: workbenchMarkHop 1.6s ease-in-out infinite; }
+.workbench-mark--busy .workbench-mark__eyes { animation: workbenchMarkLook 2.4s ease-in-out infinite; }
+.workbench-mark--busy .workbench-mark__eye { animation: workbenchMarkBlink 3.2s ease-in-out infinite; }
+@keyframes workbenchMarkBlink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.12); } }
+@keyframes workbenchMarkLook { 0%, 100% { transform: translate(0, 0); } 20%, 35% { transform: translate(calc(var(--mark-size) * -0.1), 0); } 55%, 70% { transform: translate(calc(var(--mark-size) * 0.1), 0); } 85% { transform: translate(0, calc(var(--mark-size) * -0.04)); } }
+@keyframes workbenchMarkHop { 0%, 60%, 100% { transform: translateY(0); } 70% { transform: translateY(calc(var(--mark-size) * -0.07)); } 80% { transform: translateY(0); } }
+.reduce-motion .workbench-mark, .reduce-motion .workbench-mark * { animation: none !important; }
+@media (prefers-reduced-motion: reduce) { .workbench-mark, .workbench-mark * { animation: none !important; } .conversation__fold-chevron { transition: none; } }

@@ -5,6 +5,9 @@ import { toFileUrl } from "../lib/helpers.js";
 import type { TimelineEntry, TimelineItem } from "../lib/conversation-timeline.js";
 import { timelineItemText } from "../lib/conversation-timeline.js";
 import { conversationSubtasks, subtaskIds, subtaskStatus, type ConversationSubtask } from "../lib/conversation-subtasks.js";
+import { foldKind, formatElapsed, needsAttention, nextProcessOpenOnCompleteChange, processSegments, processSummary, rememberProcessOpen,
+  reportedFailure, resolveInitialProcessOpen, splitTurn, toolBatchTitle } from "../lib/conversation-turn-fold.js";
+import { WorkbenchMark } from "./WorkbenchMark.js";
 
 const TEXT_PREVIEW = 2400;
 const OUTPUT_PREVIEW = 800;
@@ -61,13 +64,6 @@ function activitySummary(value: string): string {
   } catch { /* 非 JSON 的工具正文继续按原文本展示。 */ }
   return summary.trim().split(/\r?\n/, 1)[0].slice(0, 120);
 }
-function reportedFailure(item: TimelineItem): boolean {
-  const result = item.result && typeof item.result === "object" ? item.result as Record<string, unknown> : {};
-  return item.success === false || item.isError === true || result.isError === true || result.success === false;
-}
-function needsAttention(item: TimelineItem): boolean {
-  return ["failed", "blocked", "declined", "error", "waitingForApproval", "waitingForUserInput"].includes(text(item.status)) || Boolean(item.failure || item.error) || reportedFailure(item) || typeof item.exitCode === "number" && item.exitCode !== 0;
-}
 const activity = (entry: TimelineEntry) => ["commandExecution", "mcpToolCall", "dynamicToolCall", "fileChange", "collabAgentToolCall", "collabToolCall", "subAgentActivity", "imageGeneration", "imageView"].includes(entry.item.type);
 function status(item: TimelineItem): string {
   if (item.type === "hookPrompt") return "";
@@ -77,7 +73,8 @@ function status(item: TimelineItem): string {
     return [state, item.hookAssociation === "unmatchedStart" || item.hookAssociation === "unmatchedCompletion" ? "未关联" : ""].filter(Boolean).join(" · ");
   }
   const state = ({ inProgress: "进行中", running: "进行中", completed: "已结束", failed: "失败", error: "失败", declined: "已拒绝", interrupted: "已中断" } as Record<string, string>)[value] ?? value;
-  return [state, reportedFailure(item) ? "工具报告失败" : "", typeof item.exitCode === "number" && item.exitCode !== 0 ? `退出码 ${item.exitCode}` : ""].filter(Boolean).join(" · ");
+  const duration = typeof item.durationMs === "number" && item.durationMs >= 0 ? formatElapsed(item.durationMs) : "";
+  return [state === "已结束" ? "✓" : state, reportedFailure(item) ? "工具报告失败" : "", typeof item.exitCode === "number" && item.exitCode !== 0 ? `退出码 ${item.exitCode}` : "", duration].filter(Boolean).join(" · ");
 }
 function label(item: TimelineItem): string {
   const labels: Record<string, string> = {
@@ -85,9 +82,10 @@ function label(item: TimelineItem): string {
     mcpToolCall: "工具调用", dynamicToolCall: "工具调用", collabAgentToolCall: "协作动作",
     collabToolCall: "协作", subAgentActivity: "子任务进度", hostTask: "工作台子任务", plan: "计划", turnPlan: "计划",
     diff: "变更摘要", turnDiff: "变更摘要", imageGeneration: "生成图片", imageView: "查看图片",
-    reasoning: "思考摘要", reasoningSummary: "思考摘要", hookRun: "操作检查", hookPrompt: "操作提示", contextCompaction: "压缩上下文"
+    reasoning: "思考", reasoningSummary: "思考", hookRun: "操作检查", hookPrompt: "操作提示", contextCompaction: "压缩上下文",
+    webSearch: "网页搜索", sleep: "等待", enteredReviewMode: "进入代码审查", exitedReviewMode: "结束代码审查"
   };
-  return labels[item.type] ?? `任务进度 · ${item.type}`;
+  return labels[item.type] ?? `工具 · ${item.type}`;
 }
 function title(item: TimelineItem): string {
   switch (item.type) {
@@ -113,6 +111,7 @@ function title(item: TimelineItem): string {
     }
     case "mcpToolCall": return [text(item.server), text(item.tool) || text(item.name)].filter(Boolean).join(" / ") || "调用工具";
     case "dynamicToolCall": return text(item.tool) || text(item.name) || "调用工具";
+    case "webSearch": return text(item.query) || label(item);
     case "hostTask":
     case "collabAgentToolCall": case "collabToolCall": case "subAgentActivity":
       return text(item.agentNickname) || text(item.name) ||
@@ -296,19 +295,6 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
   </article>;
 }
 
-function ActivityGroup({ entries, focusedEntryKey, focusRequest, children }: { entries: TimelineEntry[]; focusedEntryKey: string; focusRequest: number; children: ReactNode }) {
-  const ref = useRef<HTMLDetailsElement>(null);
-  const attention = entries.some((entry) => needsAttention(entry.item));
-  const running = entries.some((entry) => ["running", "inProgress"].includes(text(entry.item.status)));
-  const focused = entries.some((entry) => entry.key === focusedEntryKey);
-  useLayoutEffect(() => { if (ref.current && focused) ref.current.open = true; }, [focused, focusRequest]);
-  return <details ref={ref} className="conversation__activities">
-    <summary>{running ? "公开过程 · 进行中" : "公开过程 · 已完成"} {entries.length} 步{attention ? " · 需要留意" : ""}</summary>
-    {attention && <p className="conversation__event-failure">{entries.filter((entry) => needsAttention(entry.item)).map((entry) => `${title(entry.item)}：${failureReason(entry.item) || status(entry.item)}`).join("；")}</p>}
-    {children}
-  </details>;
-}
-
 function CheckGroup({ entries, children, focusedEntryKey, focusRequest }: { entries: TimelineEntry[]; children: ReactNode; focusedEntryKey: string; focusRequest: number }) {
   const ref = useRef<HTMLDetailsElement>(null);
   const focused = entries.some((entry) => entry.key === focusedEntryKey);
@@ -324,7 +310,133 @@ function CheckGroup({ entries, children, focusedEntryKey, focusRequest }: { entr
   </div>;
 }
 
-export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAgent, onLoadDetail, initialCount = 80, taskTurnId = "", taskSummary, focusedEntryKey = "", focusRequest = 0, onSubtask, readOnly = false, mediaThreadId = "", afterTurn }: {
+const terminalTurn = new Set(["completed", "failed", "interrupted", "cancelled"]);
+const liveStatus = (item: TimelineItem) => ["inProgress", "running", "pending"].includes(text(item.status));
+function plainPreview(value: string): string {
+  const lines = value.split(/\r?\n/).map((part) => part.replace(/[*_`#>]+/g, "").trim()).filter(Boolean);
+  const line = lines[lines.length - 1] ?? "";
+  return line.slice(0, 160);
+}
+
+/** 连续思考合并为一行：进行中展开，结束后收成一行灰色预览，点击可看全部摘要。 */
+function ThinkingRow({ entries, live, focusedEntryKey, focusRequest, onFileLink }: { entries: TimelineEntry[]; live: boolean; focusedEntryKey: string; focusRequest: number; onFileLink?: (path: string) => void }) {
+  const [open, setOpen] = useState<boolean | null>(null);
+  const focused = entries.some((entry) => entry.key === focusedEntryKey);
+  useEffect(() => { if (focused && focusRequest > 0) setOpen(true); }, [focused, focusRequest]);
+  const bodies = entries.map((entry) => ({ entry, body: timelineItemText(entry.item) })).filter(({ body }) => body.trim());
+  const preview = plainPreview(bodies[bodies.length - 1]?.body ?? "");
+  const expanded = open ?? live;
+  return <div className="conversation__thinking">
+    <button type="button" className="conversation__thinking-toggle" aria-expanded={expanded} onClick={() => setOpen(!expanded)}>
+      <WorkbenchMark size={14} mood={live ? "busy" : "still"} />
+      <span className="conversation__thinking-label">{live ? "思考中" : "思考"}</span>
+      <span className="conversation__thinking-preview" hidden={expanded}>{preview}</span>
+      <span className="conversation__fold-chevron" data-open={expanded} aria-hidden="true" />
+    </button>
+    <div className="conversation__thinking-body" hidden={!expanded}>
+      {bodies.map(({ entry, body }) => <div key={entry.key} data-entry-key={entry.key}><TruncatedText value={body} prose onFileLink={onFileLink} /></div>)}
+    </div>
+  </div>;
+}
+
+/** 连续工具成组：标题按类型汇总，组内每个工具一行，可逐项展开命令与输出。 */
+function ToolBatch({ entries, focusedEntryKey, children }: { entries: TimelineEntry[]; focusedEntryKey: string; children: ReactNode }) {
+  const [open, setOpen] = useState(true);
+  const busy = entries.some((entry) => liveStatus(entry.item));
+  const shown = open || entries.some((entry) => entry.key === focusedEntryKey);
+  return <div className="conversation__tool-batch">
+    <button type="button" className="conversation__tool-batch-toggle" aria-expanded={shown} onClick={() => setOpen(!shown)}>
+      <span className="conversation__tool-batch-title">{toolBatchTitle(entries)}</span>
+      {busy && <span className="conversation__tool-batch-live">执行中</span>}
+      <span className="conversation__fold-chevron" data-open={shown} aria-hidden="true" />
+    </button>
+    <div className="conversation__tool-batch-body" hidden={!shown}>{children}</div>
+  </div>;
+}
+
+type TurnViewProps = {
+  entries: TimelineEntry[];
+  running: boolean;
+  waiting: boolean;
+  runningStatus: string;
+  sessionKey: string;
+  focusedEntryKey: string;
+  focusRequest: number;
+  taskTurnId: string;
+  onFileLink?: (path: string) => void;
+  row: (entry: TimelineEntry) => ReactNode;
+};
+
+/** 一轮回答：本人消息 → 过程卡片（运行中展开，结束后折叠为「已处理」）→ 最终回答。 */
+function TurnView({ entries, running, waiting, runningStatus, sessionKey, focusedEntryKey, focusRequest, taskTurnId, onFileLink, row }: TurnViewProps) {
+  const turnId = entries[0]?.turnId ?? "";
+  const complete = !running;
+  const turn = splitTurn(entries, running);
+  const [open, setOpenState] = useState(() => resolveInitialProcessOpen(sessionKey, turnId, complete));
+  const [dismissedFocus, setDismissedFocus] = useState(-1);
+  const wasComplete = useRef(complete);
+  useEffect(() => {
+    setOpenState((current) => {
+      const next = nextProcessOpenOnCompleteChange({ wasComplete: wasComplete.current, complete, currentOpen: current });
+      wasComplete.current = complete;
+      rememberProcessOpen(sessionKey, turnId, next);
+      return next;
+    });
+  }, [complete, sessionKey, turnId]);
+  const focused = turn.process.some((entry) => entry.key === focusedEntryKey) && dismissedFocus !== focusRequest;
+  const shown = !complete || open || focused;
+  const toggle = () => {
+    const next = !shown;
+    if (!next) setDismissedFocus(focusRequest);
+    rememberProcessOpen(sessionKey, turnId, next);
+    setOpenState(next);
+  };
+  const durationMs = entries.find((entry) => typeof entry.turnDurationMs === "number")?.turnDurationMs;
+  const summary = processSummary(turn.process, durationMs);
+  const streaming = running && turn.final !== undefined;
+  const showCard = turn.process.length > 0 || running && waiting;
+  const body = processSegments(turn.process).map((segment) => {
+    const first = segment.entries[0];
+    if (segment.kind === "thinking") return <ThinkingRow key={first.key} entries={segment.entries} live={running && segment.entries.some((entry) => liveStatus(entry.item))}
+      focusedEntryKey={focusedEntryKey} focusRequest={focusRequest} onFileLink={onFileLink} />;
+    if (segment.kind === "text") return <div key={first.key} className="conversation__process-text">{row(first)}</div>;
+    return <ToolBatch key={first.key} entries={segment.entries} focusedEntryKey={focusedEntryKey}>
+      {segment.entries.map((entry) => taskTurnId && entry.turnId === taskTurnId && ["plan", "turnPlan"].includes(entry.item.type)
+        ? <details key={entry.key} className="conversation__plan-history"><summary>查看完整计划记录</summary>{row(entry)}</details> : row(entry))}
+    </ToolBatch>;
+  });
+  return <>
+    {turn.users.map(row)}
+    {showCard && <section className={`conversation__process${shown ? " is-open" : ""}${running ? " is-live" : ""}`} aria-label="本轮处理过程">
+      {running ? <div className="conversation__process-head" role="status">
+        <WorkbenchMark size={18} mood="busy" />
+        <span className="conversation__process-title">{runningStatus || "正在处理"}</span>
+        {turn.process.length > 0 && <span className="conversation__process-meta">{turn.process.length} 条事件</span>}
+      </div> : <button type="button" className="conversation__process-head" aria-expanded={shown} onClick={toggle}>
+        <span className="conversation__process-check" aria-hidden="true">✓</span>
+        <span className="conversation__process-title">已处理</span>
+        <span className="conversation__process-meta" title={summary}>{summary ? `· ${summary}` : ""}</span>
+        {turn.attention.length > 0 && <span className="conversation__process-flag">需要留意</span>}
+        <span className="conversation__fold-chevron" data-open={shown} aria-hidden="true" />
+      </button>}
+      <div className="conversation__process-body" hidden={!shown}>
+        {body.length ? body : <p className="conversation__process-waiting">等待第一个事件…</p>}
+      </div>
+    </section>}
+    {turn.attention.length > 0 && <p className="conversation__process-attention conversation__event-failure" role="status">
+      {turn.attention.map((entry) => `${title(entry.item)}：${failureReason(entry.item) || status(entry.item)}`).join("；")}
+    </p>}
+    {turn.final && <div className="conversation__answer">
+      <WorkbenchMark size={22} mood={streaming ? "busy" : "still"} className="conversation__answer-mark" />
+      <div className="conversation__answer-body">
+        {row(turn.final)}
+        {streaming && <p className="conversation__answer-streaming" role="status">正在输出…</p>}
+      </div>
+    </div>}
+  </>;
+}
+
+export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAgent, onLoadDetail, initialCount = 80, taskTurnId = "", taskSummary, focusedEntryKey = "", focusRequest = 0, onSubtask, readOnly = false, mediaThreadId = "", afterTurn, running = false, runningStatus = "", sessionKey = "" }: {
   entries: TimelineEntry[];
   onArtifact: (path: string) => void;
   onFileLink?: (path: string) => void;
@@ -339,6 +451,11 @@ export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAg
   readOnly?: boolean;
   mediaThreadId?: string;
   afterTurn?: (turnId: string) => ReactNode;
+  /** 当前会话仍有回合在执行；未结束的末尾回合展开过程并在卡片标题显示状态。 */
+  running?: boolean;
+  runningStatus?: string;
+  /** 记住每轮手动展开状态的会话身份。 */
+  sessionKey?: string;
 }) {
   const subtasks = useMemo(() => conversationSubtasks(entries), [entries]);
   const [visibleCount, setVisibleCount] = useState(initialCount);
@@ -349,7 +466,7 @@ export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAg
   }, [focusedEntryKey, entries]);
   const mainEntries = entries.filter((entry) => {
     if(entry.item.type === "hookRun" && !needsAttention(entry.item) && entry.key !== focusedEntryKey)return false;
-    return !["reasoning", "reasoningSummary"].includes(entry.item.type) || timelineItemText(entry.item).trim();
+    return foldKind(entry.item) !== "thinking" || timelineItemText(entry.item).trim();
   });
   const hidden = Math.max(0, mainEntries.length - visibleCount);
   const turns = new Map<string, TimelineEntry[]>();
@@ -361,14 +478,14 @@ export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAg
   const groups = [...turns.values()];
   const row = (entry: TimelineEntry) => <TimelineRow key={entry.key} entry={entry} focused={entry.key === focusedEntryKey} focusRequest={entry.key === focusedEntryKey ? focusRequest : 0} onArtifact={onArtifact} onFileLink={onFileLink} onSaveAgent={onSaveAgent} onLoadDetail={onLoadDetail} subtasks={subtasks} onSubtask={onSubtask} readOnly={readOnly} mediaThreadId={mediaThreadId} />;
   const summaryIndex = groups.findIndex((group) => taskTurnId && group.some((entry) => entry.turnId === taskTurnId));
+  const groupRunning = (group: TimelineEntry[]) => running && !group.some((entry) => terminalTurn.has(text(entry.turnStatus)));
   return <>
     {hidden > 0 && <button className="conversation__timeline-more" onClick={() => setVisibleCount((count) => count + initialCount)}>显示更早的 {Math.min(hidden, initialCount)} 条记录（还有 {hidden} 条已加载）</button>}
     {groups.map((group, index) => <div className="conversation__timeline-segment" key={group[0].turnId || group[0].key} data-turn-id={group[0].turnId}>
       {index === summaryIndex && taskSummary}
-      {group.map((entry) => entry.item.type === "hookRun" ? null : activity(entry)
-        ? entry === group.find(activity) && <ActivityGroup key="activities" entries={group.filter(activity)} focusedEntryKey={focusedEntryKey} focusRequest={focusRequest}>{group.filter(activity).map(row)}</ActivityGroup>
-        : taskTurnId && entry.turnId === taskTurnId && ["plan", "turnPlan"].includes(entry.item.type)
-        ? <details key={entry.key} className="conversation__plan-history"><summary>查看完整计划记录</summary>{row(entry)}</details> : row(entry))}
+      <TurnView entries={group.filter((entry) => entry.item.type !== "hookRun")} running={groupRunning(group)} waiting={index === groups.length - 1}
+        runningStatus={runningStatus} sessionKey={sessionKey || mediaThreadId} focusedEntryKey={focusedEntryKey} focusRequest={focusRequest}
+        taskTurnId={taskTurnId} onFileLink={readOnly ? undefined : onFileLink} row={row} />
       {group.some((entry) => entry.item.type === "hookRun") && <CheckGroup entries={group.filter((entry) => entry.item.type === "hookRun")} focusedEntryKey={focusedEntryKey} focusRequest={focusRequest}>{group.filter((entry) => entry.item.type === "hookRun").map(row)}</CheckGroup>}
       {!groups.slice(index + 1).some((later) => later[0].turnId === group[0].turnId) && afterTurn?.(group[0].turnId)}
     </div>)}

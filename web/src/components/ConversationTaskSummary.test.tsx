@@ -55,7 +55,8 @@ test("本轮变更成果隔离旧轮，点击复用详情预览，原生确认�
   const originalScroll = HTMLElement.prototype.scrollIntoView;
   HTMLElement.prototype.scrollIntoView = function (options) {
     scrollCalls.push({ key: this.getAttribute("data-entry-key"), options: options as ScrollIntoViewOptions });
-    assert.equal(this.closest(".conversation__activities")?.hasAttribute("open"), true);
+    assert.equal(this.closest(".conversation__process-body")?.hasAttribute("hidden"), false, "定位时所在过程卡片已展开");
+    assert.equal(this.closest(".conversation__tool-batch-body")?.hasAttribute("hidden"), false);
   };
   const entry = (key: string, turnId: string, type: string, extra = {}): TimelineEntry => ({ key, turnId, turnStatus: "completed", item: { id: key, type, ...extra } });
   const entries = [entry("old", "old-turn", "dynamicToolCall", { contentItems: [{ text: JSON.stringify({ artifactPaths: ["/workspace/old.png"] }) }], status: "completed" }),

@@ -504,3 +504,20 @@ button:hover:not(:disabled) { background-color: var(--ui-hover); }
 }
 :root :is(.native-workflow__settings-title, .workbench-choice__footer,
   .conversation__efforts + .conversation__efforts) { border: 0; }
+
+/* ===== 会话动态状态文字与小助手标记令牌（2026-11-02）=====
+   状态（运行状态、「已处理」标题）13px 中粗深色；步骤（思考、工具组与工具名）13px 常规灰；
+   预览与元信息（思考预览、计数、耗时、时间戳）12px 浅灰等宽数字；命令与参数 12px 等宽。
+   颜色取自 design-tokens.css 的 --l1/--l2/--l3，缺失时回落到本文件的旧值。 */
+:root {
+  --conv-status-size: var(--t-font-13, 13px); --conv-status-weight: var(--t-weight-medium, 500); --conv-status-color: var(--l1, var(--ui-ink));
+  --conv-step-size: var(--t-font-13, 13px); --conv-step-color: var(--l2, var(--ui-muted));
+  --conv-preview-size: var(--t-font-12, 12px); --conv-preview-color: var(--l3, #8A8F95);
+  --conv-meta-size: var(--t-font-12, 12px); --conv-meta-color: var(--l3, #8A8F95);
+  --conv-code-size: var(--t-font-12, 12px); --conv-code-font: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --conv-header-title-size: var(--t-font-14, 14px); --conv-header-title-weight: var(--t-weight-medium, 500); --conv-header-project-size: var(--t-font-13, 13px);
+  --conv-card-bg: var(--t-bg-raised, #FFFFFF); --conv-card-hover: var(--t-gray-6, #F2F2F7); --conv-card-shadow: var(--sh1, var(--ui-shadow-card)); --conv-card-radius: 12px;
+  --conv-inner-bg: var(--t-gray-6, #F2F2F7);
+  --conv-success: var(--t-success, #34C759); --conv-live-color: var(--ac, #5A7CFF); --conv-danger: var(--t-danger, #D93025);
+  --conv-mark-bg: var(--ac, #5A7CFF); --conv-mark-eye: #FFFFFF;
+}
