@@ -542,10 +542,10 @@
   overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 
-/* 会话、视频和商品模板中栏沿用页面底色，两侧细线分区。 */
+/* 中栏保留窗口色晕透出，以统一的半透明底和两侧细线分区。 */
 :root :is(.conversation__nav, .video-sidebar, .xhs-product__templates) {
   box-sizing: border-box;
-  background: var(--t-bg-app);
+  background: var(--t-bg-sidebar);
   border-inline: 1px solid var(--t-workbench-middle-divider);
   box-shadow: none;
 }
