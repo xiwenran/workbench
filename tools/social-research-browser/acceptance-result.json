@@ -163,6 +163,30 @@
     "uniqueSha256": 4,
     "allDecoded": true
   },
+  "xhsCrossNoteBatch": {
+    "acceptance": "two public notes verified; not all XHS content",
+    "noteIds": ["6a9d189b000000002502cb8f", "6ae58aed000000001200ebd6"],
+    "coldStarts": [
+      {"directory": "/private/tmp/xhs-rb-20261103-xhs-batch-01", "returned": 2, "attempted": 3, "files": 7, "bytes": 27040800, "allDecoded": true},
+      {"directory": "/private/tmp/xhs-rb-20261103-xhs-batch-02", "returned": 2, "attempted": 2, "files": 7, "bytes": 27040800, "allDecoded": true}
+    ],
+    "ownershipConfigurationVerified": {
+      "directory": "/private/tmp/xhs-rb-20261103-xhs-batch-owned-01",
+      "nameFormat": "作品ID",
+      "folderMode": true,
+      "perNoteMediaCounts": [1, 6],
+      "allDecoded": true,
+      "visitorValuesAbsentFromArtifacts": true
+    },
+    "partialBatchExitCaveat": "batch-01 predates missing-case exit-code correction; receipt allCasesReturned=false is authoritative"
+  },
+  "alternatePublicRoutes": {
+    "mainCommentCounts": [1, 4, 2],
+    "repeatColdStarts": 2,
+    "replyStatus": "HTTP 403, 7 bytes; no embedded reply text",
+    "profileStatus": "HTTP 200, empty body; pagination not verified",
+    "regressionTests": {"passed": 4, "failed": 0}
+  },
   "controlledAbort": {
     "exitCode": 124,
     "timedOut": false,
@@ -177,7 +201,7 @@
   "unverifiedOrFailed": [
     "full profile pagination",
     "reply comments",
-    "cross-note XHS batch",
+    "XHS account profile and comments",
     "fixed egress IP",
     "difference from daily proxy egress",
     "long-running monitoring",
@@ -187,5 +211,5 @@
     "workbench integration"
   ],
   "auditScope": "current run regular files and diagnostic output, visitor values at least 16 characters; excludes swap, memory dumps, short values and unrelated system files",
-  "sourceChangesAfterDataRounds": "CLI run-directory parsing and preflight case validation only; new default path and abort exercised separately"
+  "sourceChangesAfterDataRounds": "Added alternate public-route probes, XHS sequential batches, missing-case and missing-file failure status; ID-based media ownership configuration verified in xhs-batch-owned-01. Existing isolation checks not rerun."
 }

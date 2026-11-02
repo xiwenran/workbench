@@ -21,10 +21,12 @@ if(process.argv[2]!=='--child'){
  const casesArgument=process.argv.indexOf('--cases');
  let cases;
  if(casesArgument>=0){
-  if(process.argv.includes('--xhs'))throw Error('--cases is only supported for Douyin');
   cases=JSON.parse(await readFile(process.argv[casesArgument+1],'utf8'));
-  if(!Array.isArray(cases)||cases.length<1||cases.length>5||cases.some(u=>typeof u!=='string'||!/^https:\/\/www\.douyin\.com\/video\/\d{10,25}\/?$/.test(u)))throw Error('Expected 1–5 public Douyin video links');
+  const pattern=process.argv.includes('--xhs')?/^https:\/\/(?:xhslink\.(?:cn|com)\/[a-zA-Z0-9/]+|www\.xiaohongshu\.com\/(?:explore|discovery\/item)\/[a-f0-9]{24}(?:\?[^\s]+)?)$/:/^https:\/\/www\.douyin\.com\/video\/\d{10,25}\/?$/;
+  if(!Array.isArray(cases)||cases.length<1||cases.length>5||cases.some(u=>typeof u!=='string'||!pattern.test(u)))throw Error('Expected 1–5 public platform work links');
  }
+ if(process.argv.includes('--public-comments')&&(!cases||process.argv.includes('--xhs')))throw Error('--public-comments requires Douyin --cases');
+ if(process.argv.includes('--public-profile')&&process.argv.includes('--xhs'))throw Error('--public-profile requires Douyin');
  await createExclusiveRun(root);
  const {build}=await import('esbuild');
  await build({entryPoints:[path.resolve('packages/core/src/social-research/downloads.ts')],bundle:true,platform:'node',format:'esm',outfile:path.join(root,'download-core.mjs'),logLevel:'silent'});
@@ -41,15 +43,17 @@ if(process.argv[2]!=='--child'){
  const env={PATH:'/usr/bin:/bin',HOME:root,TMPDIR:root,MAC_CHROMIUM_TMPDIR:root,DOUK_VOLUME:path.join(root,'Volume'),LANG:'en_US.UTF-8',RESEARCH_CANARY:canary,RESEARCH_DENIED_PORT:String(port),RESEARCH_UPSTREAM:process.argv.includes('--upstream')?'1':'0',RESEARCH_UPSTREAM_PATH:path.resolve('.tmp/research-browser-isolation-20261103/upstream/DouK-Downloader')};
  env.RESEARCH_PLATFORM=process.argv.includes('--xhs')?'xhs':'douyin';
  env.RESEARCH_SKIP_MEDIA=process.argv.includes('--metadata-only')?'1':'0';
+ env.RESEARCH_PUBLIC_COMMENTS=process.argv.includes('--public-comments')?'1':'0';
+ env.RESEARCH_PUBLIC_PROFILE=process.argv.includes('--public-profile')?'1':'0';
  env.XHS_VOLUME=path.join(root,'Volume');
  env.RESEARCH_XHS_PATH=path.resolve('.tmp/research-browser-isolation-20261103/upstream/XHS-Downloader');
  env.RESEARCH_SAMPLE_URL=sample.href;
- if(cases)env.RESEARCH_DY_CASES=JSON.stringify(cases);
+ if(cases)env[process.argv.includes('--xhs')?'RESEARCH_XHS_CASES':'RESEARCH_DY_CASES']=JSON.stringify(cases);
  env.RESEARCH_SELF_ABORT=process.argv.includes('--self-test-abort')?'1':'0';
  const child=spawn('/usr/bin/sandbox-exec',['-f',path.join(root,'sandbox.sb'),node,source,'--child',root],{env,stdio:['ignore','pipe','pipe']});
  let output='',errors='';child.stdout.on('data',b=>output+=b);child.stderr.on('data',b=>errors+=b);
  let timedOut=false,hardStop;
- const timer=setTimeout(()=>{timedOut=true;child.kill('SIGTERM');hardStop=setTimeout(()=>{if(child.exitCode===null)child.kill('SIGKILL')},5000)},env.RESEARCH_DY_CASES?420000:120000);
+ const timer=setTimeout(()=>{timedOut=true;child.kill('SIGTERM');hardStop=setTimeout(()=>{if(child.exitCode===null)child.kill('SIGKILL')},5000)},cases?420000:120000);
  const code=await new Promise(r=>child.once('exit',r));clearTimeout(timer);clearTimeout(hardStop);server.close();
  let finalReceipt;try{finalReceipt=JSON.parse(output)}catch{}
  const alive=[];for(const pid of finalReceipt?.chromePids??[])try{process.kill(pid,0);alive.push(pid)}catch(e){if(e.code!=='ESRCH')alive.push(pid)}
@@ -116,9 +120,19 @@ if(process.argv[2]!=='--child'){
   const text=await page.locator('body').innerText();
   receipt.pageIndicators={serviceError:text.includes('服务异常'),verification:text.includes('验证后'),authorVisible:text.includes('绿宝不哭')};
   receipt.naturalBrowserRequests=naturalRequests;
+  if(process.env.RESEARCH_PUBLIC_COMMENTS==='1'){
+   const {probePublicComments}=await import('./public-comments.mjs');
+   receipt.publicComments=await probePublicComments(context,(fixtureCases??[]).map(u=>u.replace(/\/$/,'').split('/').pop()));
+  }
+  if(process.env.RESEARCH_PUBLIC_PROFILE==='1'){
+   const {probePublicProfile}=await import('./public-comments.mjs');
+   receipt.publicProfile=await probePublicProfile(context,'MS4wLjABAAAARBuOiv-dLNOCpwJ4P-GbqLHIoEzd5vx-hqWBhUiUoyg');
+  }
   const domain=isXhs?'xiaohongshu.com':'douyin.com';
-  const cookies=(await context.cookies()).filter(c=>c.domain.replace(/^\./,'')===domain||c.domain.endsWith('.'+domain));
-  visitorValues=[...cookies.map(c=>c.value),...Object.values(visitorParams)];
+  const allCookies=await context.cookies();
+  const cookies=allCookies.filter(c=>c.domain.replace(/^\./,'')===domain||c.domain.endsWith('.'+domain));
+  const auditCookies=allCookies.filter(c=>[domain,...(!isXhs?['iesdouyin.com']:[])].some(d=>c.domain.replace(/^\./,'')===d||c.domain.endsWith('.'+d)));
+  visitorValues=[...auditCookies.map(c=>c.value),...Object.values(visitorParams)];
   // Off-the-record context remains in memory; only authenticated ciphertext is saved.
   const key=randomBytes(32),iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv);
   const plaintext=Buffer.from(JSON.stringify(cookies));
@@ -132,7 +146,7 @@ if(process.argv[2]!=='--child'){
   receipt.cookieEncryptionRoundTrip=recovered.equals(plaintext);receipt.guestCookieCount=cookies.length;
   const corrupted=Buffer.from(encrypted);if(corrupted.length)corrupted[0]^=1;
   try{const d=createDecipheriv('aes-256-gcm',key,iv);d.setAuthTag(tag);d.update(corrupted);d.final();receipt.tamperingRejected=false}catch{receipt.tamperingRejected=true}
-  receipt.loggedInMarkerAbsent=!cookies.some(c=>['sessionid','sessionid_ss','sid_guard','web_session'].includes(c.name));
+  receipt.loggedInMarkerAbsent=!auditCookies.some(c=>['sessionid','sessionid_ss','sid_guard','web_session'].includes(c.name));
   if(!receipt.loggedInMarkerAbsent||!receipt.cookieEncryptionRoundTrip||!receipt.tamperingRejected)throw Error('Visitor isolation or encrypted snapshot check failed');
   if(process.env.RESEARCH_UPSTREAM==='1'){
    receipt.visitorParameterPresentBeforeTransfer=!!visitorParams.uifid;
@@ -140,9 +154,9 @@ if(process.argv[2]!=='--child'){
    const p=spawn(path.join(upstream,'.venv/bin/python'),[path.join(path.dirname(source),isXhs?'xhs-probe.py':'douk-probe.py'),upstream],{cwd:root,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'},stdio:['pipe','pipe','ignore']});
    upstreamProcess=p;
    let result='';p.stdout.on('data',b=>{result+=b});
-   p.stdin.end(JSON.stringify({cookies,visitorParams,url:sampleUrl,cases:JSON.parse(process.env.RESEARCH_DY_CASES??'null'),metadataOnly:process.env.RESEARCH_SKIP_MEDIA==='1',userAgent:await page.evaluate(()=>navigator.userAgent),userId:'MS4wLjABAAAARBuOiv-dLNOCpwJ4P-GbqLHIoEzd5vx-hqWBhUiUoyg'}));
+   p.stdin.end(JSON.stringify({cookies,visitorParams,url:sampleUrl,xhsCases:JSON.parse(process.env.RESEARCH_XHS_CASES??'null'),cases:JSON.parse(process.env.RESEARCH_DY_CASES??'null'),metadataOnly:process.env.RESEARCH_SKIP_MEDIA==='1',userAgent:await page.evaluate(()=>navigator.userAgent),userId:'MS4wLjABAAAARBuOiv-dLNOCpwJ4P-GbqLHIoEzd5vx-hqWBhUiUoyg'}));
    let upstreamTimedOut=false;
-   const timer=setTimeout(()=>{upstreamTimedOut=true;p.kill('SIGTERM')},fixtureCases?180000:40000);const code=await new Promise(r=>p.once('exit',r));clearTimeout(timer);
+   const timer=setTimeout(()=>{upstreamTimedOut=true;p.kill('SIGTERM')},fixtureCases||process.env.RESEARCH_XHS_CASES?180000:40000);const code=await new Promise(r=>p.once('exit',r));clearTimeout(timer);
    receipt.upstream=code===0?JSON.parse(result):{state:upstreamTimedOut?'timeout':'process_failed',exitCode:code,signal:p.signalCode};
    upstreamProcess=null;
    const candidates=receipt.upstream.mediaCandidates??[receipt.upstream.mediaCandidate].filter(Boolean);
@@ -173,5 +187,5 @@ if(process.argv[2]!=='--child'){
  if(containsVisitorValue(JSON.stringify(receipt),visitorValues))throw Error('Visitor value found in diagnostic output; receipt withheld');
  await writeFile(path.join(root,'receipt.json'),JSON.stringify(receipt,null,2),{mode:0o600});
  console.log(JSON.stringify(receipt));
- process.exitCode=aborted?124:!receipt.visitorValuesAbsentFromArtifacts?5:receipt.browserErrorClass?2:receipt.mediaFiles?.some(f=>f.state==='failed')?6:receipt.upstream?.state==='case_results'&&!receipt.upstream.allCasesSucceeded?3:receipt.upstream&&!['data_returned','media_saved','case_results'].includes(receipt.upstream.state)?3:0;
+ process.exitCode=aborted?124:!receipt.visitorValuesAbsentFromArtifacts?5:receipt.browserErrorClass?2:receipt.mediaFiles?.some(f=>f.state==='failed')||receipt.upstream?.mediaComplete===false?6:receipt.upstream?.allCasesReturned===false?3:receipt.upstream?.state==='case_results'&&!receipt.upstream.allCasesSucceeded?3:receipt.upstream&&!['data_returned','media_saved','case_results'].includes(receipt.upstream.state)?3:process.env.RESEARCH_PUBLIC_PROFILE==='1'&&!receipt.publicProfile?.paginationPassed?3:0;
 }
