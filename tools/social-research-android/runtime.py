@@ -312,7 +312,8 @@ class Runtime:
         result = self.adb_run("shell", "getprop", "sys.boot_completed")
         ready = result.returncode == 0 and result.stdout.strip() == b"1"
         if ready:
-            identity = self.adb_run("emu", "avd", "name")
+            # 只读启动属性不依赖调用者 HOME 下的模拟器控制台认证文件。
+            identity = self.adb_run("shell", "getprop", "ro.boot.qemu.avd_name")
             lines = identity.stdout.decode("utf-8", errors="replace").splitlines()
             if identity.returncode or not lines or lines[0].strip() != self.device["name"]:
                 raise RuntimeError("ADB 序列号对应其他虚拟设备，未操作")
@@ -542,7 +543,7 @@ class Runtime:
         # 已核对 AVD 后使用设备自己的停止入口，避免桌面宿主的进程信号权限差异。
         ready = self.status()
         if ready["state"] == "ready":
-            result = self.adb_run("emu", "kill")
+            result = self.adb_run("shell", "reboot", "-p")
             if result.returncode:
                 raise RuntimeError("设备未接受停止请求，请稍后重试")
         else:

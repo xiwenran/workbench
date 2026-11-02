@@ -389,7 +389,7 @@ class RuntimeBoundaryTests(unittest.TestCase):
         ]:
             with self.subTest(config=config, zone=zone):
                 def adb(*args):
-                    outputs = {("shell", "getprop", "sys.boot_completed"): b"1", ("emu", "avd", "name"): b"owned-avd\nOK\n",
+                    outputs = {("shell", "getprop", "sys.boot_completed"): b"1", ("shell", "getprop", "ro.boot.qemu.avd_name"): b"owned-avd\n",
                                ("shell", "am", "get-config"): ("config: mcc310-mnc260-" + config + "-ldltr-sw411dp\n").encode(),
                                ("shell", "getprop", "persist.sys.timezone"): zone.encode()}
                     return subprocess.CompletedProcess([], 0, stdout=outputs[args])
@@ -454,7 +454,7 @@ class RuntimeBoundaryTests(unittest.TestCase):
             self.runtime, "status", return_value={"state": "ready"}
         ), patch.object(self.runtime, "adb_run", return_value=subprocess.CompletedProcess([], 0)) as adb, patch.object(module.os, "kill") as kill:
             self.assertEqual(self.runtime.stop()["state"], "stopped")
-            adb.assert_called_once_with("emu", "kill")
+            adb.assert_called_once_with("shell", "reboot", "-p")
             kill.assert_not_called()
 
     def test_windows_process_verification_rejects_other_program(self):

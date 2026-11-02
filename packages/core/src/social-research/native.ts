@@ -72,7 +72,9 @@ export async function nativeDevice(action: DeviceAction, platform: NativePlatfor
   const run: DeviceRunner = async (operation, timeout, signal) => {
     try {
       const { stdout } = await exec(python, [path.join(options.adapterRoot, 'runtime.py'), operation,
-        '--runtime', options.runtimeRoot, '--platform', platform], { timeout, maxBuffer: 1024 * 1024, signal });
+        '--runtime', options.runtimeRoot, '--platform', platform], {
+        timeout, maxBuffer: 1024 * 1024, signal, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' }
+      });
       return JSON.parse(stdout) as DeviceResult;
     } catch (error) {
       const failure = error as { stdout?: string; code?: string; killed?: boolean };
@@ -102,7 +104,8 @@ export async function collectNativeProfile(platform: NativePlatform, input: stri
   let report: { status: string; directory: string; runId: string; itemsRead: number; warnings: string[] };
   try {
     const { stdout } = await exec(await pythonExecutable(options.runtimeRoot), args,
-      { timeout: 600_000, maxBuffer: 2 * 1024 * 1024, signal: options.signal });
+      { timeout: 600_000, maxBuffer: 2 * 1024 * 1024, signal: options.signal,
+        env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
     report = JSON.parse(stdout);
   } catch (error) {
     let result;
