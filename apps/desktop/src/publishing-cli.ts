@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import net from 'node:net';
 import http from 'node:http';
 import path from 'node:path';
+import { isNotesCommand, runNotesCommand, type NotesTransfer } from './notes-cli.js';
 
 const maxRequestBytes = 30 * 1024 * 1024;
 const maxResponseBytes = 20 * 1024 * 1024;
@@ -50,7 +51,8 @@ export async function startPublishingCli(options: PublishingCliOptions) {
   const operation = async (raw: unknown) => {
     const request = object(raw); keys(request, ['command', 'projectId', 'input', 'confirmed']);
     const command = text(request.command, '命令');
-    if (!commands.has(command)) throw new Error('此操作不属于工作台发布命令');
+    const making = isNotesCommand(command);
+    if (!commands.has(command) && !making) throw new Error('此操作不属于工作台制作或发布命令');
     const input = request.input === undefined ? {} : object(request.input);
     if (request.confirmed !== undefined && typeof request.confirmed !== 'boolean') throw new Error('确认参数无效');
     if (command === 'confirm' && request.confirmed !== true) throw new Error('建档须使用 --confirm，并沿用已审核的 previewId');
@@ -61,18 +63,20 @@ export async function startPublishingCli(options: PublishingCliOptions) {
     const controller = new AbortController(); requests.add(controller);
     const timer = setTimeout(() => controller.abort(), 300_000);
     let confirmationSent = false;
-    const api = async (route: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') => {
+    let makingTaskSent = false;
+    const api = async (route: string, body?: unknown, method = body === undefined ? 'GET' : 'POST', transfer?: NotesTransfer) => {
       if (closed || options.session()?.token !== session.token || options.session()?.origin !== session.origin) throw new Error('工作台连接已变化，请重新读取状态');
       // node:http makes a direct loopback request; it never forwards the session through an environment proxy.
       const value = await new Promise<any>((resolve, reject) => {
         const outgoing = http.request(new URL(route, session.origin), { method, signal: controller.signal,
-          headers: { 'X-Tuyan-Session': session.token, 'Content-Type': Buffer.isBuffer(body) ? 'application/octet-stream' : 'application/json' } }, response => {
+          headers: { 'X-Tuyan-Session': session.token, 'Content-Type': transfer?.upload || Buffer.isBuffer(body) ? 'application/octet-stream' : 'application/json', ...(transfer?.upload ? { 'Content-Length': String(transfer.upload.size) } : {}) } }, response => {
           const chunks: Buffer[] = []; let count = 0;
           response.on('error', reject);
           response.on('data', chunk => { count += chunk.length; if (count > maxResponseBytes) { reject(new Error('工作台返回过大，请缩小查询范围')); response.destroy(); } else chunks.push(chunk); });
           response.on('end', () => {
             try {
-              const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+              const bytes = Buffer.concat(chunks);
+              const result = transfer?.media && response.statusCode === 200 ? { base64: bytes.toString('base64'), contentType: String(response.headers['content-type'] ?? '') } : JSON.parse(bytes.toString('utf8'));
               if (!response.statusCode || response.statusCode < 200 || response.statusCode >= 300) throw Object.assign(new Error(typeof result?.error === 'string' ? result.error : `工作台返回 HTTP ${response.statusCode}`), { knownHttp: Boolean(response.statusCode && response.statusCode >= 400 && response.statusCode < 500 && ![408, 429].includes(response.statusCode)) });
               resolve(result);
             } catch (error) { reject(error); }
@@ -80,20 +84,25 @@ export async function startPublishingCli(options: PublishingCliOptions) {
         });
         outgoing.on('error', reject);
         if (route === '/api/zhifa/import/confirm') confirmationSent = true;
-        outgoing.end(body === undefined ? undefined : Buffer.isBuffer(body) ? body : JSON.stringify(body));
+        if (making && method === 'POST' && /\/rongjing\/(jobs|operations|preview-jobs)$/.test(route)) makingTaskSent = true;
+        if (transfer?.upload) {
+          const source = transfer.upload.file.createReadStream({ start: 0, end: transfer.upload.size - 1, autoClose: false });
+          source.on('error', error => outgoing.destroy(error)); outgoing.on('close', () => { if (!source.readableEnded) source.destroy(); }); source.pipe(outgoing);
+        } else outgoing.end(body === undefined ? undefined : Buffer.isBuffer(body) ? body : JSON.stringify(body));
       });
       if (closed || options.session()?.token !== session.token || options.session()?.origin !== session.origin) throw new Error('工作台连接已变化，请重新读取状态');
       return value;
     };
     try {
       let projectId = request.projectId === undefined ? '' : identifier(request.projectId, '项目编号');
-      if (command === 'context' || !projectId) {
+      if (command === 'context' || command === 'notes:context' || !projectId) {
         const bootstrap = await api('/api/bootstrap');
-        const project = bootstrap.businessWorkspaces?.publishing;
-        if (!project?.id) throw new Error('工作台发布工作区不可用，请在工作台检查业务工作区');
-        if (command === 'context') { keys(input, []); return { backend: 'workbench', project: { id: project.id, name: project.name }, protocolVersion: 1 }; }
+        const project = bootstrap.businessWorkspaces?.[making ? 'rongjing' : 'publishing'];
+        if (!project?.id) throw new Error(`工作台${making ? '制作' : '发布'}工作区不可用，请在工作台检查业务工作区`);
+        if (command === 'context' || command === 'notes:context') { keys(input, []); return { backend: 'workbench', workspace: making ? 'rongjing' : 'publishing', project: { id: project.id, name: project.name }, protocolVersion: 1 }; }
         projectId = identifier(project.id, '发布工作区编号');
       }
+      if (making) return await runNotesCommand(command, projectId, input, api, request.confirmed === true);
       const query = new URLSearchParams({ projectId });
       if (['status', 'accounts'].includes(command)) { keys(input, []); return await api(`/api/zhifa/${command}?${query}`); }
       if (command === 'workspace') { keys(input, []); return await api(`/api/zhifa/workspace-state?${query}`); }
@@ -127,6 +136,7 @@ export async function startPublishingCli(options: PublishingCliOptions) {
       return await api(`/api/zhifa/${route[0]}`, { ...input, projectId });
     } catch (error) {
       let message = error instanceof Error ? error.message : '工作台发布请求失败';
+      if (makingTaskSent) message = `制作请求未取得可核实结果：${message}。先查询 history 或原预览任务，无法确定时停止，不自动重建任务`;
       if (confirmationSent && !(error as { knownHttp?: boolean }).knownHttp) message = `建档确认结果待核实：${message}。若原批准仍有效，可显式使用原 previewId 再运行 confirm --confirm：已有任务时返回原 jobId，首次请求未到达时可能首次启动建档。取得编号后查 job；任务无进度、工作台重启或预览过期时停止并核对飞书记录，不重新预览或重传`;
       throw new Error(message.replaceAll(session.token, '[会话信息已隐藏]'));
     } finally { clearTimeout(timer); requests.delete(controller); }

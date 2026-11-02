@@ -215,6 +215,36 @@ node --import tsx --test packages/core/src/social-research/research.test.ts
 
 原生增量提供 `--max-pages` 有限滚动、结构化评论样本和 `compare-native` 两次记录比较。抖音三个视口实测读取到 2 个不同作品，编号来自官方复制链接；样本重复不会增加不同作品数量。小红书已在独立游客环境恢复主页、三屏笔记与评论读取，并通过一次冷启动复测；使用 `runtime.py start --platform xhs` 启动对应设备。小红书稳定编号、完整账号覆盖与持续监控仍未完成。
 
+## 工作台制作与发布命令
+
+制作与发布均通过正在运行的工作台本机授权连接调用：
+
+```bash
+node scripts/workbench-notes.mjs context
+node scripts/workbench-notes.mjs --help
+node scripts/workbench-publish.mjs context
+node scripts/workbench-publish.mjs --help
+```
+
+制作默认使用「融景」业务工作区，发布使用「发布管理」，不依赖界面当前选中项目。外部命令不持有应用会话令牌；私有连接只开放固定操作，不提供任意接口代理或凭据访问。
+
+制作支持模板查询、图片及 Office／音视频导入、资料导图、合成、拼图、双页封面、去水印、视频配乐、预览和成品导出。`source` 导入图片得到 `sourceId`，资料等经 `asset` 得到 `assetId`；目录用 `import-dir`，PPT／Word 通过 `--type` 分开。`batch --input` 提交合成，`operation --input` 提交其他处理，字段见 `packages/core/src/rongjing-workspace.ts` 的输入类型。
+
+```bash
+node scripts/workbench-notes.mjs templates
+node scripts/workbench-notes.mjs backends
+node scripts/workbench-notes.mjs source --file /绝对路径/页面.png
+node scripts/workbench-notes.mjs operation --input /绝对路径/制作参数.json
+node scripts/workbench-notes.mjs wait --id 实际任务编号 --timeout 300
+node scripts/workbench-notes.mjs export --id 实际任务编号 --output /已存在的本轮目录
+```
+
+教师双页封面用 `cover --input 参数.json --output /新封面.png`。参数为 `{sources:[{sourceId:"第一页"},{sourceId:"第二页"}],title:"课名",subtitle:"实际配套"}`，与拼图界面共用渲染器、模糊背景和黄底文字样式；构建时将 `dist/notes-renderer.js` 一起打包。`bg-prompt` 只返回统一提示词，不触发生图。`template-preview --input --output` 保存本次新建的模板预览，去水印／页面视频试样通过 `preview`、`preview-status`、`preview-file` 查看。
+
+任务失败、等待超时或响应未知时查询原任务及 `history`，不自动重建。输出目录已存在时仅创建新文件；同名成品由任务导出另命名，封面和预览则明确拒绝覆盖。交付以实际文件、页序和画面为准。将本轮 `export.result.files`、`cover.result.path` 交给发布命令的上传会话后，再扫描、预览并按本批授权确认建档；制作来源编号不能替代发布来源编号。命令不直接公开发布或启用调度。
+
+本机 CLI 当前支持 macOS／Linux。Office 后端须由 `backends` 核对，教师 PPT 明确选原生 `ppt_mac`／`ppt_com`；Windows 外部连接和 Windows 真机导图尚未验收。安装版须包含新连接与封面资源，源码测试不代表当前已安装应用更新。图片输入上限 20 MB，Office／音视频 512 MB；模板背景使用现有 JSON 图片接口。预览下载最多 20 MiB，超限明确失败，原预览任务保留。
+
 ## Architecture
 
 仓库单仓结构：

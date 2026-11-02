@@ -63,6 +63,9 @@ await fs.mkdir(path.join(runtime, "dist"), { recursive: true });
 const options = { bundle: true, platform: "node", target: "node24", sourcemap: false, logLevel: "info" };
 await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/main.ts")], outfile: path.join(runtime, "dist/main.mjs"), format: "esm", external: ["electron"], banner: { js: nodeEsmBanner } });
 await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/preload.ts")], outfile: path.join(runtime, "dist/preload.cjs"), format: "cjs", external: ["electron"] });
+await build({ bundle: true, platform: 'browser', format: 'iife', target: 'chrome140',
+  stdin: { contents: 'import {renderCollage} from "./web/src/components/rongjing/CollagePreview.tsx"; import {installNotesRenderer} from "./apps/desktop/src/notes-renderer.ts"; installNotesRenderer(renderCollage);', resolveDir: root },
+  alias: { '@core': path.join(root, 'packages/core/src') }, outfile: path.join(runtime, 'dist/notes-renderer.js') });
 const wechatRules = await fs.readFile(path.join(root, 'skills/wechat-chat-analysis/SKILL.md'), 'utf8') + '\n' + await fs.readFile(path.join(root, 'skills/wechat-chat-analysis/references/workflow.md'), 'utf8');
 await build({ ...options, plugins: [zhifaIntegrationPlugin(zhifaIntegration)], define: { "process.env.TUYAN_ZHIFA_PREPARATION_MODULE": "undefined", 'process.env.WORKBENCH_WECHAT_RULES': JSON.stringify(wechatRules) }, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: nodeEsmBanner } });
 const integrationAfter = await verifyZhifaIntegration(root);
