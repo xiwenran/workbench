@@ -1,0 +1,19 @@
+diff --git a/source/module/manager.py b/source/module/manager.py
+index 3664eaf..e534853 100644
+--- a/source/module/manager.py
++++ b/source/module/manager.py
+@@ -110 +110 @@ class Manager:
+-            verify=False,
++            verify=True,
+@@ -117 +117 @@ class Manager:
+-            verify=False,
++            verify=True,
+diff --git a/source/module/static.py b/source/module/static.py
+index d559912..035f081 100644
+--- a/source/module/static.py
++++ b/source/module/static.py
+@@ -1,0 +2 @@ import sys
++import os
+@@ -13 +14 @@ ROOT: Path = (
+-VOLUME: Path = ROOT / "Volume"
++VOLUME: Path = Path(os.environ.get("XHS_VOLUME", str(ROOT / "Volume")))

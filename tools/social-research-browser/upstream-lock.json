@@ -13,7 +13,9 @@
       "repository": "https://github.com/JoeanAmier/XHS-Downloader",
       "commit": "2ab2620b0dd35b04530e70f1e9c7ab3f78c5d6c5",
       "license": "GPL-3.0",
-      "executionVerified": false
+      "executionVerified": true,
+      "patch": "patches/xhs-isolation.patch",
+      "mediaDownloadVerified": true
     }
   ]
 }
