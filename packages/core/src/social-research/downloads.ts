@@ -1,12 +1,12 @@
-import http from 'node:http';
-import https from 'node:https';
 import { constants, createWriteStream } from 'node:fs';
 import { copyFile, unlink, statfs } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { publicUrl, resolvePublicAddress } from './http.js';
+import { publicUrl } from './http.js';
+import { mediaUrl, researchRequest } from './research-request.js';
+export { mediaUrl } from './research-request.js';
 
 export const maxVideoBytes = 64 * 1024 ** 2;
 export interface DownloadFile { name: string; mime: string; bytes: number; sha256: string }
@@ -24,14 +24,6 @@ export function downloadLinks(input: string): string[] {
       throw new Error('批量下载目前仅支持小红书和抖音分享链接');
     return url.href;
   });
-}
-export function mediaUrl(input: string, kind: 'video' | 'image') {
-  const url = publicUrl(input);
-  const domains = kind === 'video' ? ['xhscdn.com', 'douyinvod.com', 'amemv.com'] : ['xhscdn.com', 'douyinpic.com', 'byteimg.com', 'ibyteimg.com', 'pstatp.com'];
-  const officialPlay = kind === 'video' && ['www.iesdouyin.com', 'aweme.snssdk.com'].includes(url.hostname) && /^\/aweme\/v1\/play\/?$/.test(url.pathname);
-  if (!officialPlay && !domains.some(domain => url.hostname === domain || url.hostname.endsWith('.' + domain)))
-    throw new Error('媒体来源尚未支持，未开始下载');
-  return url;
 }
 export class MediaMeter extends Transform {
   bytes = 0;
@@ -59,7 +51,7 @@ export class MediaMeter extends Transform {
     return { bytes: this.bytes, sha256: this.hash.digest('hex'), extension, mime };
   }
 }
-/** 公共媒体流：逐跳核对官方域名及 DNS，固定连接 IP，不携带 Cookie，不自动重试。 */
+/** 公共媒体流：逐跳核对官方来源，通过固定研究代理验证 HTTPS，不携带 Cookie。 */
 export async function downloadMedia(input: string, destination: string, kind: 'video' | 'image', signal?: AbortSignal) {
   const maximum = kind === 'video' ? maxVideoBytes : 20 * 1024 ** 2;
   const space = await statfs(path.dirname(destination));
@@ -69,15 +61,7 @@ export async function downloadMedia(input: string, destination: string, kind: 'v
   let url = mediaUrl(input, kind);
   for (let hop = 0; hop <= 3; hop++) {
     signal?.throwIfAborted();
-    const address = await resolvePublicAddress(url);
-    const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
-      const request = (url.protocol === 'https:' ? https : http).get(url, { agent: false, signal,
-        lookup: (_host, options, callback) => options.all ? callback(null, [address]) : callback(null, address.address, address.family),
-        headers: { 'User-Agent': 'Mozilla/5.0', 'Accept-Encoding': 'identity', Accept: kind === 'video' ? 'video/mp4' : 'image/*' }
-      }, resolve);
-      const timer = setTimeout(() => request.destroy(new Error('媒体下载超时，未自动重试')), 90_000);
-      request.on('close', () => clearTimeout(timer)); request.on('error', reject);
-    });
+    const response = await researchRequest(url.href, kind, signal);
     const status = response.statusCode ?? 0;
     if ([301, 302, 303, 307, 308].includes(status)) {
       response.destroy();

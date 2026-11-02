@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile, writeFile, access } from 'node:fs/promises';
 import path from 'node:path';
-import { readPublic, publicUrl } from './http.js';
+import { publicUrl } from './http.js';
+import { readResearchPublic as readPublic } from './research-request.js';
 
 export type NativePlatform = 'xhs' | 'douyin';
 export interface NativeOptions { runtimeRoot: string; adapterRoot: string; signal?: AbortSignal }

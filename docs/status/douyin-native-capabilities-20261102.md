@@ -19,11 +19,28 @@
 
 源码依据为 `tools/social-research-android/collect_profile.py`、`packages/core/src/social-research/native.ts`、`workspace.ts`、`download-sources.ts` 与 `downloads.ts`。原生读取默认每屏 2 条，最多 3 个滚动视口，卡片可能重复，不能直接把尝试次数当成不同作品数量。
 
-现有下载由电脑端发出公开网页和媒体请求，手机研究网络核验不能证明这些电脑请求也走了同一研究出口。本轮只核对该边界，不以研究手机已就绪宣称下载网络已统一。
+下载请求由电脑端发出。后续统一入口修复已让分享解析和媒体请求显式使用同一既有研究代理，见下节；这与手机本身的网络验收分别核对，未借用个人登录态。
+
+## 统一入口修复与本轮复验
+
+首选入口为项目 `skills/social-research/SKILL.md`、统一 CLI 和工作台内容雷达。原生 App 负责发现与有限读取，作品分享链接交给匿名解析，选定后通过工作台已有批量下载服务保存。此前把这条路径归为 MediaCrawler，属于误判。
+
+真实复现表明，两条本轮抖音短链被电脑端的通用公网 DNS 检查拒绝，尚未访问分享页。现将已登记的平台页面与官方媒体请求接入已有的 `127.0.0.1:17897` 研究代理，按来源域名校验 TLS，检查每一跳官方来源，失败不回退直连。通用网页仍保留公网 DNS 检查，跳到平台后重新选择研究通道，并累计跳转次数。没有修改电脑代理配置、节点或研究手机网络方案。
+
+CLI `collect`、工作台链接采集与批量下载共用 `collectDownload` 的分享解析，前两者仅保存记录；`source: "downloads"` 才保存媒体。代理连接不发送 Cookie、认证头或个人社交登录态，旧 HTTP 媒体地址只尝试 HTTPS。
+
+本轮实物证据：
+
+- 小红书既有功能样本由统一 CLI 真实解析；工作台同一下载核心实际保存 1 个视频、22 张原图，重复输入跳过。23 个文件共 13,424,984 字节，大小、哈希及完整解码全部通过。证据为 `.tmp/public-share-recovery-20261102/live-download-receipt.json` 和 `media-verification.json`。
+- 抖音原生主页再读 1 条作品并解析官方复制链接，稳定作品编号已确认，回执为 `.tmp/public-share-recovery-20261102/native-profile/279518e2-e318-456b-90a8-50e349d2242c/observation.json`。
+- 两条 AI 选题短链可以跳转到对应抖音作品页，但页面仅返回界面配置，缺少 `videoInfoRes` 和原始媒体。解析器明确报告不可下载，未把外壳、封面或旧响应算成功。原始页面保存在 `.tmp/public-share-recovery-20261102/douyin-share.html`，未下载这两条候选的媒体。
+- 66 项采集核心与路由测试、项目类型检查和 Skill 格式检查通过。独立审查发现普通链接跳到平台时可能直连，已修复，新增混合跳转测试通过，原问题复核解除。未重新打包或更新桌面安装版。
+
+全局 MediaCrawler 的说明和描述已按授权标为非优先备用，只有明确要求时才单独核对使用。本机修改回执为 `.tmp/public-share-recovery-20261102/skill-priority-receipt.json`，未启动爬虫、扫码或读取个人 Cookie。
 
 ## 旧工具的主页批量入口
 
-本机已有 `~/MediaCrawler/main.py`。核对实际代码后确认，旧 MediaCrawler 确有创作者模式：从主页完整链接或 `sec_user_id` 取得账号，按接口游标遍历作品，读取详情及评论，并可保存图集或视频。因此「给主页批量采集／下载」在旧工具中有实现，不能因为工作台入口未接通就说旧功能不存在。
+本机已有 `~/MediaCrawler/main.py`，现标为非优先备用。核对实际代码后确认，旧 MediaCrawler 确有创作者模式：从主页完整链接或 `sec_user_id` 取得账号，按接口游标遍历作品，读取详情及评论，并可保存图集或视频。这只是该工具的代码能力，不是此前已验证的免个人登录态下载路径。
 
 源码位置为 `media_platform/douyin/core.py` 的 `get_creators_and_videos`、`fetch_creator_video_detail`、`get_aweme_media`，以及 `client.py` 的 `get_all_user_aweme_posts`。`help.py` 解析的是主页 `/user/` 后的 `sec_user_id`，不能把普通抖音号或昵称直接等同为该标识。
 

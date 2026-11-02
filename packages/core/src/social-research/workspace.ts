@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, lstat, realpath, readFile, writeFile, rename, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { collect, saveObservation } from './research.js';
+import { saveObservation } from './research.js';
 import { collectNativeProfile, nativeAvailable, nativeDevice, resolveAccountUrl, type NativeOptions, type NativePlatform } from './native.js';
 import { compareNativeSamples } from './native-compare.js';
 import { open } from 'node:fs/promises';
@@ -109,7 +109,7 @@ export class SocialResearchWorkspace {
   private nativeBusy = false;
   private disposed = false;
   private controller = new AbortController();
-  constructor(private options: Options, private collectPublic = collect, private saveMedia = downloadMedia,
+  constructor(private options: Options, private collectPublic = collectDownload, private saveMedia = downloadMedia,
     private collectMedia = collectDownload) {}
 
   private async root(projectId: string, create = true) {

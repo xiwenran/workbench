@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDouyinMedia } from './download-sources.js';
+import { collectDownload, parseDouyinMedia } from './download-sources.js';
 
 const id = '1234567890123456789';
 const page = (item: any) => `<script>window._ROUTER_DATA=${JSON.stringify({ loaderData: { 'video_(id)/page': { videoInfoRes: { item_list: [item] } } } })};</script>`;
@@ -14,4 +14,17 @@ test('抖音视频和图文分别解析原始媒体，封面不能当图文原�
 test('抖音缺失详情、其他作品、脚本表达式都不能视作成功', () => {
   for (const html of ['<script>window._ROUTER_DATA={"loaderData":{}};</script>', page({ aweme_id: '0000000000000000000' }), '<script>window._ROUTER_DATA=doSomething();</script>'])
     assert.throws(() => parseDouyinMedia(html, `https://www.iesdouyin.com/share/video/${id}/`));
+});
+
+test('公开采集与下载复用分享解析，保留跳转查询参数并清掉分享文字尾部标点', async () => {
+  const urls: string[] = [];
+  const target = `https://www.iesdouyin.com/share/video/${id}/?share_sign=synthetic`;
+  const result = await collectDownload('复制链接 https://v.douyin.com/fixture/。', async url => {
+    urls.push(url);
+    return { url: target, body: page({ aweme_id: id, desc: '同一作品', video: { play_addr: { url_list: ['https://example.douyinvod.com/video'] } } }), contentType: 'text/html' };
+  });
+  assert.deepEqual(urls, ['https://v.douyin.com/fixture/']);
+  assert.equal(result.kind, 'note'); assert.equal(result.data.id, id);
+  assert.equal(result.source, 'douyin-original-share');
+  assert.equal(result.target, target.split('?')[0]);
 });

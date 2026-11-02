@@ -47,9 +47,11 @@ export async function resolvePublicAddress(url: URL) {
 }
 
 /** DNS 解析结果校验后固定到连接，重定向逐跳重新检查；无 Cookie、无自动重试。 */
-export async function readPublic(input: string): Promise<HttpDocument> {
+export async function readPublic(input: string,
+  followRedirect?: (input: string, remaining: number) => Promise<HttpDocument>, remaining = 4): Promise<HttpDocument> {
+  if (!Number.isInteger(remaining) || remaining < 0 || remaining > 4) throw new Error('重定向范围无效');
   let url = publicUrl(input);
-  for (let hop = 0; hop <= 4; hop++) {
+  for (let hop = 0; hop <= remaining; hop++) {
     const address = await resolvePublicAddress(url);
     const response = await new Promise<{ status: number; location?: string; body: string; contentType: string }>((resolve, reject) => {
       const request = (url.protocol === 'https:' ? https : http).get(url, {
@@ -80,6 +82,8 @@ export async function readPublic(input: string): Promise<HttpDocument> {
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       if (!response.location) throw new Error('重定向缺少目标地址');
       url = publicUrl(new URL(response.location, url).href);
+      if (hop === remaining) break;
+      if (followRedirect) return followRedirect(url.href, remaining - hop - 1);
       continue;
     }
     if (response.status < 200 || response.status >= 300) throw new Error(`来源 HTTP ${response.status}，本次采集失败`);

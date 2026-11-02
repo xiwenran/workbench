@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { parseHTML } from 'linkedom';
-import { readPublic, publicUrl, type HttpDocument } from './http.js';
+import { publicUrl, type HttpDocument } from './http.js';
+import { readResearchPublic } from './research-request.js';
 import { collect, type Observation } from './research.js';
 
 export function parseDouyinMedia(html: string, target: string): Observation {
@@ -33,8 +34,8 @@ export function parseDouyinMedia(html: string, target: string): Observation {
     warnings: ['只保存分享页公开返回的媒体，未读取完整评论或执行转写。'],
     evidence: [{ url: url.origin + url.pathname, body: html, sha256: createHash('sha256').update(html).digest('hex') }] };
 }
-export async function collectDownload(input: string, read: (url: string) => Promise<HttpDocument> = readPublic) {
-  const url = publicUrl(input.match(/https?:\/\/[^\s<>"「」]+/)?.[0] ?? input);
+export async function collectDownload(input: string, read: (url: string) => Promise<HttpDocument> = readResearchPublic) {
+  const url = publicUrl((input.match(/https?:\/\/[^\s<>"「」]+/)?.[0] ?? input).replace(/[。，！？；、）)]+$/u, ''));
   if (!['v.douyin.com', 'www.douyin.com', 'www.iesdouyin.com'].includes(url.hostname)) return collect(input, read);
   let doc = await read(url.href);
   const final = publicUrl(doc.url);

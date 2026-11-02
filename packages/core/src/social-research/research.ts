@@ -3,7 +3,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseHTML } from 'linkedom';
 import { Readability } from '@mozilla/readability';
-import { readPublic, publicUrl, type HttpDocument } from './http.js';
+import { publicUrl, type HttpDocument } from './http.js';
+import { readResearchPublic } from './research-request.js';
 import { parseXhsProduct, parseXhsProfile, parseXhsNote } from './xhs.js';
 
 type Scope = 'cumulative' | 'rolling_30d';
@@ -78,7 +79,7 @@ function evidence(doc: HttpDocument) {
 function socialHost(host: string) {
   return ['xiaohongshu.com', 'xhslink.com', 'xhslink.cn', 'douyin.com', 'iesdouyin.com', 'x.com', 'twitter.com'].some(d => host === d || host.endsWith(`.${d}`));
 }
-export async function collect(input: string, read: (url: string) => Promise<HttpDocument> = readPublic): Promise<Observation> {
+export async function collect(input: string, read: (url: string) => Promise<HttpDocument> = readResearchPublic): Promise<Observation> {
   const url = inputUrl(input);
   let product = productTarget(url);
   let doc: HttpDocument | undefined;
