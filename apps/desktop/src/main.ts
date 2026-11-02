@@ -23,6 +23,7 @@ import type { RuntimeComponentManager } from '../../../packages/core/src/runtime
 import { createComponentFetch } from './component-fetch.js';
 import { PerformanceDiagnostics } from './performance-diagnostics.js';
 import { PerformanceSampler } from './performance-sampler.js';
+import { publishingCliPath, startPublishingCli } from './publishing-cli.js';
 
 const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, clipboard, nativeImage, systemPreferences, net } = electron;
 // Resolve the OS vault only when explicitly migrating old encrypted records.
@@ -43,6 +44,7 @@ let serviceExited = false;
 let performanceServicePid:number|undefined;
 let origin: string | undefined;
 let nonce = "";
+let publishingCli: Awaited<ReturnType<typeof startPublishingCli>> | undefined;
 let quitting = false;
 let startupTimer: NodeJS.Timeout | undefined;
 let microphoneAllowedUntil = 0;
@@ -102,6 +104,7 @@ const performanceLog = new PerformanceDiagnostics(
 );
 const performanceSampler = new PerformanceSampler(performanceLog, () => app.getAppMetrics());
 function errorPage(message: string): void {
+  void publishingCli?.close(); publishingCli = undefined;
   origin = undefined;
   nonce = "";
   const safe = message.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -403,6 +406,11 @@ async function start(): Promise<void> {
     try {
       const ready = readyMessage(value);
       origin = ready.origin; nonce = ready.sessionToken;
+      if (process.platform !== 'win32') void publishingCliPath(desktopProfile.channel).then(socketPath => startPublishingCli({
+        socketPath, session: () => !quitting && !serviceExited && origin && nonce ? { origin, token: nonce } : undefined,
+      })).then(async connection => {
+        if (quitting || serviceExited || !origin) await connection.close(); else publishingCli = connection;
+      }).catch(error => console.error('工作台发布命令入口未启动：', error.message));
       // 每次启动清除上一轮的连接；运行中的旧会话不能恢复电脑控制能力。
       computerUseReset = runtimeComponents ? Promise.resolve() : configureComputerUse(null);
       computerUseReady = runtimeComponents ? Promise.resolve() : computerUseReset.then(async () => { await computerUse!.prepare(); });
@@ -420,6 +428,7 @@ async function start(): Promise<void> {
     performanceServicePid = undefined;
     performanceLog.event('service', code === 0 ? 'end' : 'failed');
     serviceExited = true;
+    void publishingCli?.close(); publishingCli = undefined;
     for (const request of computerUseRequests.values()) { clearTimeout(request.timer); request.reject(new Error("工作台服务已退出")); }
     computerUseRequests.clear();
     void computerUse?.dispose().catch(error => console.error(error.message));
@@ -431,7 +440,7 @@ app.on("before-quit", (event) => {
   if (quitting) return;
   event.preventDefault(); quitting = true; clearTimeout(startupTimer);
   performanceSampler.stop();
-  void Promise.resolve().then(() => computerUse?.dispose()).catch(error => console.error(error.message))
+  void Promise.resolve().then(() => publishingCli?.close()).then(() => computerUse?.dispose()).catch(error => console.error(error.message))
     .then(() => service && !serviceExited ? stopService(service) : Promise.resolve())
     .finally(async () => { await performanceLog.close(); app.quit(); });
 });
