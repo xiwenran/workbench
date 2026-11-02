@@ -121,3 +121,73 @@ test('普通公网链接跳转平台后改走研究通道，总重定向预算�
     t.mock.restoreAll();
   }
 });
+
+function guestResponses(t: TestContext, reply: (index: number) => { body?: string; statusCode?: number; headers?: http.IncomingHttpHeaders }) {
+  const requests: Array<{ url: string; headers: Record<string, string> }> = [];
+  t.mock.method(https, 'get', ((url: URL, options: https.RequestOptions, callback: (r: http.IncomingMessage) => void) => {
+    const value = reply(requests.length);
+    requests.push({ url: url.href, headers: options.headers as Record<string, string> });
+    const response = Object.assign(Readable.from([Buffer.from(value.body ?? 'page')]), {
+      statusCode: value.statusCode ?? 200, headers: { 'content-type': 'text/html', ...value.headers }
+    });
+    const request = new EventEmitter();
+    queueMicrotask(() => { callback(response as unknown as http.IncomingMessage); request.emit('close'); });
+    return request as http.ClientRequest;
+  }) as typeof https.get);
+  return requests;
+}
+
+test('新访客标识只在内存中提供一次续读，不暴露或沿用个人会话字段', async t => {
+  const requests = guestResponses(t, index => ({ body: index ? 'media data' : 'empty page', headers: {
+    'set-cookie': ['ttwid=synthetic-visitor; Domain=.iesdouyin.com; Path=/; Secure', 'sessionid=ignored-personal-field; Path=/']
+  } }));
+  const first = await readResearchPublic('https://www.iesdouyin.com/share/video/1234567890123456789/');
+  assert.equal(requests[0]!.headers.Cookie, undefined);
+  assert.ok(first.withAnonymousVisitor);
+  assert.ok(!JSON.stringify(first).includes('synthetic-visitor'));
+  const second = await first.withAnonymousVisitor();
+  assert.equal(second.body, 'media data');
+  assert.equal(requests[1]!.headers.Cookie, 'ttwid=synthetic-visitor');
+  assert.equal(second.withAnonymousVisitor, undefined);
+  assert.throws(() => first.withAnonymousVisitor!(), /已使用/);
+  assert.equal(requests.length, 2);
+});
+
+test('访客续读的 Cookie 不随重定向转发到其他页面或域名', async t => {
+  const requests = guestResponses(t, index => index === 0
+    ? { headers: { 'set-cookie': ['ttwid=synthetic-visitor; Domain=.iesdouyin.com; Path=/'] } }
+    : index === 1 ? { statusCode: 302, headers: { location: 'https://www.douyin.com/video/1234567890123456789' } } : {});
+  const doc = await readResearchPublic('https://www.iesdouyin.com/share/video/1234567890123456789/');
+  await doc.withAnonymousVisitor!();
+  assert.deepEqual(requests.map(r => r.headers.Cookie), [undefined, 'ttwid=synthetic-visitor', undefined]);
+});
+
+test('匿名续读重定向回原地址时也不再次携带访客标识', async t => {
+  const original = 'https://www.iesdouyin.com/share/video/1234567890123456789/';
+  for (const detour of [false, true]) {
+    const requests = guestResponses(t, index => index === 0
+      ? { headers: { 'set-cookie': ['ttwid=synthetic-visitor; Path=/'] } }
+      : index === 1 ? { statusCode: 302, headers: { location: detour ? 'https://www.douyin.com/video/1234567890123456789' : original } }
+      : index === 2 && detour ? { statusCode: 302, headers: { location: original } } : {});
+    const first = await readResearchPublic(original);
+    await first.withAnonymousVisitor!();
+    assert.equal(requests[1]!.headers.Cookie, 'ttwid=synthetic-visitor');
+    assert.ok(requests.slice(2).every(request => request.headers.Cookie === undefined));
+    t.mock.restoreAll();
+  }
+});
+
+test('忽略其他 Cookie、错误来源范围、过期标识与非分享页，跨请求不保存访客值', async t => {
+  for (const cookie of ['sessionid=ignored', 'ttwid=fixture; Domain=evil.example', 'ttwid=fixture; Domain=com',
+    'ttwid=fixture; Path=/unrelated', 'ttwid=fixture; Max-Age=0', 'ttwid=fixture; Expires=Thu, 01 Jan 1970 00:00:00 GMT']) {
+    guestResponses(t, () => ({ headers: { 'set-cookie': [cookie] } }));
+    const doc = await readResearchPublic('https://www.iesdouyin.com/share/video/1234567890123456789/');
+    assert.equal(doc.withAnonymousVisitor, undefined);
+    t.mock.restoreAll();
+  }
+  const requests = guestResponses(t, () => ({ headers: { 'set-cookie': ['ttwid=synthetic-visitor'] } }));
+  const doc = await readResearchPublic('https://www.douyin.com/video/1234567890123456789');
+  assert.equal(doc.withAnonymousVisitor, undefined);
+  await readResearchPublic('https://www.iesdouyin.com/share/video/1234567890123456789/');
+  assert.ok(requests.every(r => r.headers.Cookie === undefined));
+});

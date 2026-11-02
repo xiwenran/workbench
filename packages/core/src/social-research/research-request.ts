@@ -10,8 +10,8 @@ const pageHosts = new Set(['xiaohongshu.com', 'www.xiaohongshu.com', 'mall.xiaoh
 
 export function mediaUrl(input: string, kind: 'video' | 'image') {
   const url = publicUrl(input);
-  const domains = kind === 'video' ? ['xhscdn.com', 'douyinvod.com', 'amemv.com'] : ['xhscdn.com', 'douyinpic.com', 'byteimg.com', 'ibyteimg.com', 'pstatp.com'];
-  const officialPlay = kind === 'video' && ['www.iesdouyin.com', 'aweme.snssdk.com'].includes(url.hostname) && /^\/aweme\/v1\/play\/?$/.test(url.pathname);
+  const domains = kind === 'video' ? ['xhscdn.com', 'douyinvod.com', 'amemv.com', 'zjcdn.com'] : ['xhscdn.com', 'douyinpic.com', 'byteimg.com', 'ibyteimg.com', 'pstatp.com'];
+  const officialPlay = kind === 'video' && ['www.iesdouyin.com', 'aweme.snssdk.com'].includes(url.hostname) && /^\/aweme\/v1\/play(?:wm)?\/?$/.test(url.pathname);
   if (!officialPlay && !domains.some(domain => url.hostname === domain || url.hostname.endsWith('.' + domain)))
     throw new Error('媒体来源尚未支持，未开始下载');
   return url;
@@ -27,6 +27,11 @@ export function researchUrl(input: string, kind: RequestKind): URL {
 
 /** 复用研究手机的固定本机 CONNECT 入口；不读取环境代理或 Cookie，不回退直连。 */
 export async function researchRequest(input: string, kind: RequestKind, signal?: AbortSignal): Promise<http.IncomingMessage> {
+  return request(input, kind, signal);
+}
+
+interface AnonymousVisitor { url: string; value: string }
+async function request(input: string, kind: RequestKind, signal?: AbortSignal, visitor?: AnonymousVisitor): Promise<http.IncomingMessage> {
   const url = researchUrl(input, kind);
   signal?.throwIfAborted();
   const timeout = kind === 'page' ? 20_000 : 90_000;
@@ -56,8 +61,9 @@ export async function researchRequest(input: string, kind: RequestKind, signal?:
   };
   return new Promise((resolve, reject) => {
     const request = https.get(url, { agent, signal, headers: {
-      'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148',
-      'Accept-Encoding': 'identity', Accept: kind === 'page' ? 'text/html,application/json;q=0.9,*/*;q=0.5' : kind === 'video' ? 'video/mp4' : 'image/*'
+      'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+      'Accept-Encoding': 'identity', Accept: kind === 'page' ? 'text/html,application/json;q=0.9,*/*;q=0.5' : kind === 'video' ? 'video/mp4' : 'image/*',
+      ...(kind === 'page' && visitor?.url === url.href ? { Cookie: 'ttwid=' + visitor.value } : {})
     } }, response => {
       response.once('close', () => agent.destroy());
       resolve(response);
@@ -71,6 +77,28 @@ export async function researchRequest(input: string, kind: RequestKind, signal?:
 }
 
 export async function readResearchPublic(input: string, remaining = 4): Promise<HttpDocument> {
+  return readResearchPage(input, remaining);
+}
+
+function newAnonymousVisitor(response: http.IncomingMessage, url: URL): AnonymousVisitor | undefined {
+  if (url.hostname !== 'www.iesdouyin.com' || !/^\/share\/(?:video|note|slides)\/\d{10,25}\/?$/.test(url.pathname)) return;
+  for (const header of response.headers['set-cookie'] ?? []) {
+    const parts = header.split(';').map(part => part.trim());
+    const match = /^ttwid=([A-Za-z0-9%._~|+=/-]{1,4096})$/.exec(parts[0] ?? '');
+    if (!match) continue;
+    const domain = parts.find(p => /^domain=/i.test(p))?.slice(7).toLowerCase().replace(/^\./, '');
+    if (domain && !['iesdouyin.com', 'www.iesdouyin.com'].includes(domain)) continue;
+    const path = parts.find(p => /^path=/i.test(p))?.slice(5);
+    if (path && !url.pathname.startsWith(path.endsWith('/') ? path : path + '/') && url.pathname !== path) continue;
+    const age = parts.find(p => /^max-age=/i.test(p))?.slice(8);
+    const expires = parts.find(p => /^expires=/i.test(p))?.slice(8);
+    if (age !== undefined && (!/^\d+$/.test(age) || Number(age) <= 0) ||
+      age === undefined && expires !== undefined && !(Date.parse(expires) > Date.now())) continue;
+    return { url: url.href, value: match[1]! };
+  }
+}
+
+async function readResearchPage(input: string, remaining: number, visitor?: AnonymousVisitor): Promise<HttpDocument> {
   if (!Number.isInteger(remaining) || remaining < 0 || remaining > 4) throw new Error('重定向范围无效');
   let url = publicUrl(input);
   if (!pageHosts.has(url.hostname)) {
@@ -80,7 +108,7 @@ export async function readResearchPublic(input: string, remaining = 4): Promise<
     return readPublic(input, readResearchPublic, remaining);
   }
   for (let hop = 0; hop <= remaining; hop++) {
-    const response = await researchRequest(url.href, 'page');
+    const response = await request(url.href, 'page', undefined, hop === 0 ? visitor : undefined);
     if ([301, 302, 303, 307, 308].includes(response.statusCode ?? 0)) {
       response.destroy();
       if (!response.headers.location) throw new Error('重定向缺少目标地址');
@@ -101,7 +129,17 @@ export async function readResearchPublic(input: string, remaining = 4): Promise<
         chunks.push(Buffer.from(chunk));
       }
     } finally { response.destroy(); }
-    return { url: url.href, body: Buffer.concat(chunks).toString('utf8'), contentType: String(response.headers['content-type'] ?? '') };
+    const result: HttpDocument = { url: url.href, body: Buffer.concat(chunks).toString('utf8'), contentType: String(response.headers['content-type'] ?? '') };
+    const offered = !visitor ? newAnonymousVisitor(response, url) : undefined;
+    if (offered) {
+      let used = false;
+      result.withAnonymousVisitor = () => {
+        if (used) throw new Error('本次匿名访客续读已使用，请重新解析分享链接');
+        used = true;
+        return readResearchPage(offered.url, remaining - hop, offered);
+      };
+    }
+    return result;
   }
   throw new Error('重定向超过 4 次');
 }

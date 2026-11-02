@@ -4,6 +4,8 @@ import { publicUrl, type HttpDocument } from './http.js';
 import { readResearchPublic } from './research-request.js';
 import { collect, type Observation } from './research.js';
 
+class DouyinMediaUnavailable extends Error {}
+
 export function parseDouyinMedia(html: string, target: string): Observation {
   const url = publicUrl(target);
   const id = url.pathname.match(/^\/(?:share\/)?(?:video|note|slides)\/(\d{10,25})\/?$/)?.[1];
@@ -17,7 +19,7 @@ export function parseDouyinMedia(html: string, target: string): Observation {
   const responses = ['video_(id)/page', 'note_(id)/page'].map(key => state?.loaderData?.[key]?.videoInfoRes).filter(Boolean);
   if (responses.some(response => response.status_code !== undefined && response.status_code !== 0)) throw new Error('抖音作品接口未返回成功状态');
   const entries = responses.flatMap(response => response.item_list ?? []);
-  if (!entries.length) throw new Error('抖音暂未返回可下载的原始媒体，此项未完成');
+  if (!entries.length) throw new DouyinMediaUnavailable('抖音暂未返回可下载的原始媒体，此项未完成');
   if (entries.length !== 1 || entries[0]?.aweme_id !== id) throw new Error('抖音返回的作品与请求不一致，已停止下载');
   const item = entries[0], images = item.images;
   const isImages = item.aweme_type === 68 || Array.isArray(images) && images.length > 0;
@@ -42,7 +44,22 @@ export async function collectDownload(input: string, read: (url: string) => Prom
   if (!['www.douyin.com', 'www.iesdouyin.com'].includes(final.hostname)) throw new Error('抖音分享链接未跳转到官方作品页面');
   const match = final.pathname.match(/^\/(?:share\/)?(?:video|note|slides)\/(\d{10,25})\/?$/);
   if (!match) throw new Error('请提供抖音视频或图文作品链接，账号主页不属于批量下载');
+  const expectedId = url.pathname.match(/^\/(?:share\/)?(?:video|note|slides)\/(\d{10,25})\/?$/)?.[1] ?? match[1];
+  if (match[1] !== expectedId) throw new Error('抖音跳转后的作品与请求不一致，已停止下载');
+  const parseExpected = (page: HttpDocument) => {
+    const result = parseDouyinMedia(page.body, page.url);
+    if (result.data.id !== expectedId) throw new Error('抖音续读后的作品与请求不一致，已停止下载');
+    return result;
+  };
   if (final.hostname !== 'www.iesdouyin.com' || !final.pathname.startsWith('/share/'))
     doc = await read(`https://www.iesdouyin.com/share/${final.pathname.includes('/note/') ? 'note' : 'video'}/${match[1]}/`);
-  return parseDouyinMedia(doc.body, doc.url);
+  try { return parseExpected(doc); }
+  catch (error) {
+    if (!(error instanceof DouyinMediaUnavailable) || !doc.withAnonymousVisitor) throw error;
+    const guest = await doc.withAnonymousVisitor();
+    const result = parseExpected(guest);
+    result.data.accessMode = 'new_anonymous_visitor';
+    result.warnings.push('本次使用平台新下发的匿名访客标识，仅在内存中续读一次；未读取个人登录态或浏览器 Cookie。');
+    return result;
+  }
 }

@@ -34,7 +34,11 @@ export function publicUrl(input: string): URL {
   return url;
 }
 
-export interface HttpDocument { url: string; body: string; contentType: string }
+export interface HttpDocument {
+  url: string; body: string; contentType: string;
+  /** 仅由本次官方响应提供的一次匿名访客续读；不暴露标识值。 */
+  withAnonymousVisitor?: () => Promise<HttpDocument>;
+}
 
 export async function resolvePublicAddress(url: URL) {
   const host = url.hostname.replace(/^\[|\]$/g, '');

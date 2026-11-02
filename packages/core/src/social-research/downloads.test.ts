@@ -19,6 +19,11 @@ test('媒体地址拒绝非官方、认证、内网和非标准端口，DNS 检�
     assert.throws(() => mediaUrl(url, 'video'));
   assert.equal(mediaUrl('http://sns-video-v2.xhscdn.com/a', 'video').hostname, 'sns-video-v2.xhscdn.com');
   assert.equal(mediaUrl('https://p3-sign.douyinpic.com/a', 'image').hostname, 'p3-sign.douyinpic.com');
+  assert.equal(mediaUrl('https://aweme.snssdk.com/aweme/v1/playwm/?video_id=synthetic', 'video').pathname, '/aweme/v1/playwm/');
+  assert.throws(() => mediaUrl('https://aweme.snssdk.com/aweme/v1/play-other/', 'video'));
+  assert.equal(mediaUrl('https://v3-dy-o.zjcdn.com/video', 'video').hostname, 'v3-dy-o.zjcdn.com');
+  assert.throws(() => mediaUrl('https://v3-dy-o.zjcdn.com.evil.example/video', 'video'));
+  assert.throws(() => mediaUrl('https://v3-dy-o.zjcdn.com/video', 'image'));
   assert.throws(() => mediaUrl('https://p3-sign.douyinpic.com/a', 'video'));
   await assert.rejects(resolvePublicAddress(new URL('http://127.0.0.1/a')), /非公网/);
 });
