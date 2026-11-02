@@ -1,0 +1,18 @@
+diff --git a/src/custom/internal.py b/src/custom/internal.py
+--- a/src/custom/internal.py
++++ b/src/custom/internal.py
+@@ -1,4 +1,5 @@
+ import sys
++import os
+ from pathlib import Path
+ 
+ ROOT = (
+@@ -6,7 +7,7 @@ ROOT = (
+     if getattr(sys, "frozen", False)
+     else Path(__file__).resolve().parent.parent.parent
+ )
+-VOLUME = ROOT.joinpath("Volume")
++VOLUME = Path(os.environ.get("DOUK_VOLUME", str(ROOT.joinpath("Volume"))))
+ VOLUME.mkdir(exist_ok=True)
+ VERSION_MAJOR = 5
+ VERSION_MINOR = 8
