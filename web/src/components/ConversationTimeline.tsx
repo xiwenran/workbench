@@ -468,9 +468,14 @@ export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAg
     if(entry.item.type === "hookRun" && !needsAttention(entry.item) && entry.key !== focusedEntryKey)return false;
     return foldKind(entry.item) !== "thinking" || timelineItemText(entry.item).trim();
   });
-  const hidden = Math.max(0, mainEntries.length - visibleCount);
+  const start = Math.max(0, mainEntries.length - visibleCount);
+  const recentEntries = mainEntries.slice(start);
+  const visibleTurns = new Set(recentEntries.map((entry) => entry.turnId));
+  // 过程可分页，本轮输入始终留在过程卡片外。
+  const users = mainEntries.slice(0, start).filter((entry) => foldKind(entry.item) === "user" && visibleTurns.has(entry.turnId));
+  const hidden = start - users.length;
   const turns = new Map<string, TimelineEntry[]>();
-  for (const entry of mainEntries.slice(-visibleCount)) {
+  for (const entry of [...users, ...recentEntries]) {
     const turn = turns.get(entry.turnId) ?? [];
     turn.push(entry);
     turns.set(entry.turnId, turn);

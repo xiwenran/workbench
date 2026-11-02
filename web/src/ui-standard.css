@@ -387,11 +387,11 @@ button:hover:not(:disabled) { background-color: var(--ui-hover); }
 @media (max-width: 1050px) { .conversation { grid-template-columns: 215px minmax(0, 1fr); } }
 @media (max-width: 800px) { .conversation__header { padding-inline: 18px; } .conversation__messages { padding-inline: 18px; } .conversation__composer { margin-inline: 18px; } .conversation__workspace { margin-inline: 18px; } }
 
-/* 消息列和输入框共用主区宽度与左右留白。 */
-.conversation { --conversation-gutter: 24px; }
-.conversation__message-column { width: 100%; min-width: 0; min-height: 100%; margin-inline: auto; display: flex; flex-direction: column; gap: 14px; }
+/* 消息列与输入框共用居中阅读宽度，窄窗保留左右留白。 */
+.conversation { --conversation-gutter: 24px; --conversation-reading-width: 840px; --conversation-composer-width: min(var(--conversation-reading-width), calc(100% - 2 * var(--conversation-gutter))); }
+.conversation__message-column { width: min(100%, var(--conversation-reading-width)); min-width: 0; min-height: 100%; margin-inline: auto; display: flex; flex-direction: column; gap: 14px; }
 .conversation__message-column > .conversation__empty { margin: auto; }
-.conversation .conversation__composer { width: auto; min-width: 0; margin: 0 var(--conversation-gutter) 18px; padding: 8px 8px 6px; border: 1px solid #E8E9EB; border-radius: 20px; }
+.conversation .conversation__composer { width: var(--conversation-composer-width); min-width: 0; margin: 0 auto 18px; padding: 8px 8px 6px; border: 1px solid #E8E9EB; border-radius: 20px; }
 .conversation .conversation__messages { padding: 24px var(--conversation-gutter) 18px; }
 .conversation .conversation__timeline-row--agent .conversation__prose { max-width: 100%; font-size: 14px; line-height: 1.8; }
 .conversation .conversation__workspace { margin: 0; padding: 0 8px 4px; }

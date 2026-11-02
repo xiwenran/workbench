@@ -699,9 +699,9 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .app-shell-v2 .conversation__header { min-height: 56px; height: 56px; padding: 8px 24px; }
 :root .app-shell-v2 .conversation:not(.conversation--embedded) .conversation__header { left: 240px; }
 :root .conversation__header--new .conversation__header-title { position: static; left: auto; width: auto; transform: none; text-align: left; pointer-events: auto; }
-/* 输入框：左右各 24、底 20，宽度铺满主区，内边距 12×14，投影用原型的三层 */
+/* 输入框与消息列居中等宽，底 20，内边距 12×14，投影沿用原型。 */
 :root .conversation:not(.conversation--embedded) .conversation__main .conversation__composer {
-  width: auto; max-width: none; margin: 0 var(--conversation-gutter) 20px; padding: 12px 14px; border-radius: 14px; background: var(--t-bg-raised);
+  width: var(--conversation-composer-width); max-width: none; margin: 0 auto 20px; padding: 12px 14px; border-radius: 14px; background: var(--t-bg-raised);
   box-shadow: var(--t-shadow-composer);
 }
 /* 输入框内部：项目选择那一行（功能保留）压成一行小字，重复的「新聊天保存到此项目」提示隐藏；文本区 40 高无内边距；工具条按钮 30 高 */
@@ -827,8 +827,8 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .xhs-product__main:has(.xhs-product__templates) > :is(.xhs-product__header, .xhs-product__notice) { grid-column: 1 / -1; }
 :root .xhs-product__main:has(.xhs-product__templates) > .xhs-product__templates { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; min-height: 0; padding: 12px; border: 0; }
 :root .xhs-product__main:has(.xhs-product__templates) > .xhs-product__conversation { grid-column: 2; grid-row: 2; }
-/* 商品模板页（原型）：输入框铺满右侧，左右各留 24px，不再按 840 居中在中栏旁留出空带 */
-:root .xhs-product__main:has(.xhs-product__templates) .xhs-product__conversation .conversation__composer { width: auto; margin: 0 var(--conversation-gutter) 20px; }
+/* 商品模板页复用标准会话的阅读宽度。 */
+:root .xhs-product__main:has(.xhs-product__templates) .xhs-product__conversation .conversation__composer { width: var(--conversation-composer-width); margin: 0 auto 20px; }
 :root .xhs-product__templates .xhs-product__template-heading h3 { font-size: 14px; }
 :root .xhs-product__templates .xhs-product__template-list { display: flex; flex-direction: column; gap: 8px; grid-auto-flow: row; overflow-y: auto; overflow-x: hidden; flex: 1; min-height: 0; padding: 0; }
 :root .xhs-product__template { flex-direction: row; align-items: center; gap: 10px; min-height: 74px; padding: 8px; border: 0; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--shc); flex-shrink: 0; }

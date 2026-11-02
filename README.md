@@ -326,6 +326,6 @@ node scripts/check-protected.mjs "$run_root/dist/工作台候选-darwin-arm64/�
 
 接手开发优先阅读：
 
-- [CLAUDE.md](CLAUDE.md) — AI 协作上下文入口
+- [AGENTS.md](AGENTS.md) — AI 协作上下文入口
 - [docs/roadmap.md](docs/roadmap.md) — 当前进度与完成依据
 - [docs/status/current-progress.md](docs/status/current-progress.md) — 简要进度入口

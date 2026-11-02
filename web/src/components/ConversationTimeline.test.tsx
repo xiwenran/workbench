@@ -184,6 +184,27 @@ test("多条通过检查不占正文或分页，原始输入记录保持",()=>{
   assert.equal(entries.length,35);assert.equal(checks[0].item.status,"completed");
 });
 
+test("长回合分页仍显示本轮全部用户输入，早期过程按需加载", () => {
+  const entries = [
+    entry("older-user", "userMessage", { content: [{ type: "text", text: "上一轮输入" }] }, "older"),
+    entry("ask", "userMessage", { content: [{ type: "text", text: "本轮制作要求" }] }),
+    entry("early-command", "commandExecution", { command: "早期命令" }),
+    entry("follow-up", "userMessage", { content: [{ type: "text", text: "补充要求" }] }),
+    entry("last-command", "commandExecution", { command: "末尾命令" }),
+    entry("answer", "agentMessage", { text: "最终正文" })
+  ];
+  const doc = render(entries, { initialCount: 2 });
+  for (const key of ["ask", "follow-up"]) {
+    const user = doc.querySelector(`[data-entry-key="${key}"]`)!;
+    assert.ok(user, "已显示回合的用户输入不能被过程分页截掉");
+    assert.equal(user.closest(".conversation__process"), null);
+  }
+  assert.equal(doc.querySelector('[data-entry-key="older-user"]'), null);
+  assert.equal(doc.querySelector('[data-entry-key="early-command"]'), null);
+  assert.match(doc.querySelector(".conversation__timeline-more")!.textContent!, /还有 2 条已加载/);
+  assert.equal(entries.length, 6);
+});
+
 test("Markdown表格、任务、代码语言与复制按钮，HTML和协议边界保持", () => {
   const body = '# 标题\n\n> 引用\n\n- [x] 完成\n- [ ] 待办\n\n| 左 | 右 |\n| :--- | ---: |\n| 内容 | 10 |\n\n~~~ts\nconst value = "<script>";\n~~~\n\n<script>bad()</script>\n\n[危险](javascript:bad()) [文件](file:///tmp/a) [邮件](mailto:a@b.c) [来源](https://example.com)\n\n![远程](https://example.com/a.png)';
   const doc = render([entry("md", "agentMessage", { text: body })]);
