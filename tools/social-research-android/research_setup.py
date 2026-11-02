@@ -172,7 +172,8 @@ def verify_installed_apk(runtime):
     if (not re.fullmatch(r"/data/app/(?:[A-Za-z0-9_+=.~\-]+/)+[A-Za-z0-9_+=.~\-]+\.apk", apk)
             or any(part in {".", ".."} for part in apk.split("/"))):
         raise RuntimeError("研究 VPN 已安装 APK 路径不受支持")
-    digest = checked(runtime, "shell", "sha256sum", apk).split()
+    # Installed APK hashing can exceed the short control-command timeout on cold boot.
+    digest = checked(runtime, "shell", "sha256sum", apk, timeout=90).split()
     if not digest or digest[0] != APK_SHA256:
         raise RuntimeError("研究 VPN 已安装 APK SHA-256 不符")
 

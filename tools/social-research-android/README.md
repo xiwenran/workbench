@@ -96,11 +96,13 @@ rules:
 
 已选定的单篇作品可使用 `open_note.py --runtime 运行根 --post-id 作品编号 --output 新证据目录` 查看。入口沿用设备锁，只发送一次标准 VIEW intent，最多等待 8 秒进入详情或明确阻塞界面，最多关闭一次已识别普通登录弹窗；不登录、互动或下载。报告的 `requestedPostId` 是请求编号，`visible` 仅表示读到详情界面，不证明页面实际作品编号、作者或图片一致。受限和失败返回退出码 2，原始截图与原因保留。此入口已接工作台发布核验，手机不可用时不退回比特浏览器。
 
-默认配置位于 `~/Library/Application Support/social-research-android/`，可通过 `--runtime` 指定另一目录。SDK、Java、独立 Python 与 uiautomator2 留在本机；镜像和设备数据放在已选外置目录。设备使用独立 ADB 端口 5038、模拟器端口 5560。
+默认配置位于 `~/Library/Application Support/social-research-android/`，可通过 `--runtime` 指定另一目录。SDK 工具、Java、独立 Python 与 uiautomator2 留在本机；系统镜像和设备数据的位置由当前设备配置决定。设备使用独立 ADB 端口 5038、模拟器端口 5560。执行完整启动使用该运行目录的 `python/bin/python`，其包含网络验证所需依赖。
 
-ExFAT 不支持模拟器所需的硬链接文件锁，因此设备数据使用外置盘上的可增长 APFS 映像，本机目录仅作为挂载点。运行时保持外置盘连接；先停止设备、推出名为 SocialResearchAndroid 的磁盘映像，再通过系统正常推出外置盘。`stop` 不自动卸载映像，`start` 会在需要时重新挂载。启动发现挂载点含其他文件时会停止，不覆盖。
+外置 ExFAT 存储不支持模拟器所需的硬链接文件锁，因此该方案使用可增长 APFS 映像，本机目录作为挂载点。使用外置方案时保持外置盘连接；先停止设备、推出名为 SocialResearchAndroid 的磁盘映像，再通过系统正常推出外置盘。`stop` 不自动卸载映像；`start` 只在当前设备数据位于登记挂载点内时检查和挂载映像。启动发现挂载点含其他文件时会停止，不覆盖。本机副本无需挂载旧设备映像，但仍须核对 `image.sysdir.1` 的实际目标，SDK 目录下的系统镜像可能是指向外置盘的链接。
 
 `device.json`、`runtime-env.json` 和 `native-storage.json` 是本机配置，不进入仓库；安装包和设备数据也不提交。后续工作台应通过安装检测与路径配置调用该入口，避免写死个人路径。Windows 安装、设备兼容、长期监控以及 App 登录与验证情况分别验收。
+
+macOS 立即重启时，端口预检允许旧连接的 `TIME_WAIT`，仍拒绝活动监听。隔离启动器切换为模拟器前最多等待 5 秒，随后照常核验进程归属及隔离。启动失败应查看当前 `emulator.log`：已退出进程不代表其他程序占用了设备；磁盘空间不足会直接导致模拟器退出。
 
 ## 本机验证边界
 

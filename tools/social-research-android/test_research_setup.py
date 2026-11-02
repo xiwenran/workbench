@@ -79,6 +79,20 @@ UI = {"running": True, "profile": "研究入口", "u2Version": setup.U2_VERSION}
 
 
 class PrepareTests(unittest.TestCase):
+    def test_installed_apk_hash_has_dedicated_timeout_and_still_checks_identity(self):
+        with tempfile.TemporaryDirectory() as root:
+            runtime = FakeRuntime(root)
+            original = runtime.adb_run
+            def slow_hash(*args, timeout=15):
+                if args[:2] == ('shell', 'sha256sum') and timeout <= 16.66:
+                    raise subprocess.TimeoutExpired(args, timeout)
+                return original(*args, timeout=timeout)
+            runtime.adb_run = slow_hash
+            setup.verify_installed_apk(runtime)
+            runtime.installed_hash = '0' * 64
+            with self.assertRaisesRegex(RuntimeError, 'SHA-256'):
+                setup.verify_installed_apk(runtime)
+
     def test_ui_sets_supported_click_delay_before_navigating(self):
         d = MagicMock()
         d.settings = {}
@@ -129,12 +143,12 @@ class PrepareTests(unittest.TestCase):
         original = self.runtime.adb_run
         scans = iter(["", "00:13:10:85:fe:01 2447 -50 AndroidWifi [ESS]"])
         statuses = iter(["Wifi is disconnected", "SSID: AndroidWifi, BSSID: 00:13:10:85:fe:01"])
-        def command(*args):
+        def command(*args, **kwargs):
             if args == ("shell", "cmd", "wifi", "list-scan-results"):
                 return subprocess.CompletedProcess(args, 0, stdout=next(scans).encode(), stderr=b"")
             if args == ("shell", "cmd", "wifi", "status"):
                 return subprocess.CompletedProcess(args, 0, stdout=next(statuses).encode(), stderr=b"")
-            return original(*args)
+            return original(*args, **kwargs)
         self.runtime.adb_run = command
         with patch.object(setup, "ui_process", return_value=UI):
             setup.prepare(self.runtime)
@@ -176,12 +190,12 @@ class PrepareTests(unittest.TestCase):
 
     def test_unknown_wifi_never_connects_and_preserves_failure_evidence(self):
         original = self.runtime.adb_run
-        def command(*args):
+        def command(*args, **kwargs):
             if args == ("shell", "cmd", "wifi", "status"):
                 return subprocess.CompletedProcess(args, 0, stdout=b"Wifi is disconnected", stderr=b"")
             if args == ("shell", "cmd", "wifi", "list-scan-results"):
                 return subprocess.CompletedProcess(args, 0, stdout=b"11:22:33:44:55:66 AndroidWifi [ESS]", stderr=b"")
-            return original(*args)
+            return original(*args, **kwargs)
         self.runtime.adb_run = command
         with patch.object(setup, "ui_process") as ui, self.assertRaisesRegex(RuntimeError, "未识别"):
             setup.prepare(self.runtime)
@@ -293,10 +307,10 @@ class PrepareTests(unittest.TestCase):
             setup.prepare(self.runtime)
         self.runtime.vpn_dump = VPN_DUMP.replace('type: 1', 'type: -1')
         original = self.runtime.adb_run
-        def adb(*args):
+        def adb(*args, **kwargs):
             if args[-1] == setup.PACKAGE + '.action.START_CLASH':
                 self.runtime.vpn_dump = VPN_DUMP
-            return original(*args)
+            return original(*args, **kwargs)
         self.runtime.adb_run = adb
         with patch.object(setup, 'ui_process') as ui:
             result = setup.prepare(self.runtime)
@@ -320,8 +334,8 @@ class PrepareTests(unittest.TestCase):
     def test_vpn_settings_must_read_back_before_reboot(self):
         self.runtime.settings['always_on_vpn_lockdown'] = '0'
         original = self.runtime.adb_run
-        def adb(*args):
-            result = original(*args)
+        def adb(*args, **kwargs):
+            result = original(*args, **kwargs)
             if args == ('shell', 'settings', '--user', '0', 'put', 'secure', 'always_on_vpn_lockdown', '1'):
                 self.runtime.settings['always_on_vpn_lockdown'] = '0'
             return result
@@ -339,10 +353,10 @@ class PrepareTests(unittest.TestCase):
 
     def test_framework_failure_has_no_ready_receipt(self):
         original = self.runtime.adb_run
-        def bad_framework(*args):
+        def bad_framework(*args, **kwargs):
             if args == ("shell", "dumpsys", "vpn_management"):
                 return subprocess.CompletedProcess(args, 0, stdout=b"lockdown=false alwaysOn=true type=1 package=other")
-            return original(*args)
+            return original(*args, **kwargs)
         self.runtime.adb_run = bad_framework
         with patch.object(setup, "ui_process", return_value=UI), self.assertRaisesRegex(RuntimeError, "VPN 框架"):
             setup.prepare(self.runtime)
@@ -537,10 +551,10 @@ class PrepareTests(unittest.TestCase):
     def test_real_framework_field_format_and_latest_lockdown(self):
         original = self.runtime.adb_run
         dump = VPN_DUMP
-        def framework(*args):
+        def framework(*args, **kwargs):
             if args == ("shell", "dumpsys", "vpn_management"):
                 return subprocess.CompletedProcess(args, 0, stdout=dump.encode())
-            return original(*args)
+            return original(*args, **kwargs)
         self.runtime.adb_run = framework
         self.assertTrue(setup.vpn_state(self.runtime)["lockdown"])
         dump = dump.replace("Mode changed: lockdown=true alwaysOn=true", "Mode changed: lockdown=false alwaysOn=false")
@@ -551,13 +565,13 @@ class PrepareTests(unittest.TestCase):
         self.runtime.settings["always_on_vpn_lockdown"] = "0"
         original = self.runtime.adb_run
         rebooted = False
-        def reboot(*args):
+        def reboot(*args, **kwargs):
             nonlocal rebooted
             if args == ("reboot",):
                 rebooted = True
             if args == ("shell", "cat", "/proc/sys/kernel/random/boot_id"):
                 return subprocess.CompletedProcess(args, 0, stdout=b"new-boot" if rebooted else b"old-boot")
-            return original(*args)
+            return original(*args, **kwargs)
         self.runtime.adb_run = reboot
         with patch.object(setup, "ui_process", return_value=UI) as ui:
             setup.prepare(self.runtime)

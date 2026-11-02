@@ -1,11 +1,12 @@
 import importlib.util
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location("android_runtime", Path(__file__).with_name("runtime.py"))
 module = importlib.util.module_from_spec(spec)
@@ -13,6 +14,37 @@ spec.loader.exec_module(module)
 
 
 class RuntimeBoundaryTests(unittest.TestCase):
+    def test_launcher_waits_for_exec_without_accepting_wrapper_as_device(self):
+        child = Mock(pid=123)
+        child.poll.return_value = None
+        with patch.object(module.subprocess, 'run', side_effect=[
+            subprocess.CompletedProcess([], 0, stdout='/usr/bin/sandbox-exec\n'),
+            subprocess.CompletedProcess([], 0, stdout=str(self.root / 'sdk/emulator/qemu')),
+        ]), patch.object(module.time, 'sleep') as sleep:
+            self.runtime.wait_launcher(child)
+            sleep.assert_called_once_with(.05)
+        with patch.object(module.subprocess, 'run', return_value=subprocess.CompletedProcess(
+            [], 0, stdout='/usr/bin/sandbox-exec')), patch.object(module.time, 'monotonic', side_effect=[0, 6]):
+            with self.assertRaisesRegex(RuntimeError, '未完成交接'):
+                self.runtime.wait_launcher(child)
+
+    @unittest.skipIf(os.name == 'nt', 'Windows retains its existing exclusive bind check')
+    def test_port_probe_rejects_active_listener_but_accepts_closed_connection(self):
+        with socket.socket() as listener, socket.socket() as client:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(('127.0.0.1', 0))
+            port = listener.getsockname()[1]
+            listener.listen(1)
+            with self.assertRaises(OSError):
+                module.check_port_available(socket.AF_INET, '127.0.0.1', port)
+            client.settimeout(2)
+            client.connect(('127.0.0.1', port))
+            connection, _ = listener.accept()
+            with connection:
+                connection.shutdown(socket.SHUT_WR)
+                self.assertEqual(client.recv(1), b'')
+        module.check_port_available(socket.AF_INET, '127.0.0.1', port)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -122,6 +154,7 @@ class RuntimeBoundaryTests(unittest.TestCase):
         image = self.root / 'device.sparsebundle'
         image.mkdir()
         mount = self.root / 'device-data'
+        self.runtime.device['avdPath'] = str(mount / 'avd/owned-avd.avd')
         (self.root / 'native-storage.json').write_text(json.dumps({'diskImage': str(image), 'mountPoint': str(mount)}))
         mounted = False
         def run(command, **kwargs):
@@ -136,6 +169,20 @@ class RuntimeBoundaryTests(unittest.TestCase):
             self.runtime, 'prepare_region', side_effect=region), patch.object(module.os.path, 'ismount', return_value=False), patch.object(
             module.subprocess, 'run', side_effect=run), self.assertRaisesRegex(RuntimeError, 'region reached after mount'):
             self.runtime.start()
+
+    def test_local_device_does_not_require_previous_external_image(self):
+        self.runtime.device['researchNetwork'] = True
+        self.runtime.device['avdPath'] = str(self.root / 'local-device-data/avd/owned-avd.avd')
+        (self.root / 'native-storage.json').write_text(json.dumps({
+            'diskImage': str(self.root / 'disconnected.sparsebundle'),
+            'mountPoint': str(self.root / 'device-data'),
+        }))
+        with patch.object(self.runtime, 'owned_process', return_value=None), patch.object(
+            self.runtime, 'network_preflight'), patch.object(self.runtime, 'prepare_region',
+            side_effect=RuntimeError('local region reached')), patch.object(module.subprocess, 'run') as run:
+            with self.assertRaisesRegex(RuntimeError, 'local region reached'):
+                self.runtime.start()
+            run.assert_not_called()
 
     def test_research_start_wraps_only_emulator_and_keeps_proxy_credentials_out_of_guest(self):
         self.runtime.device["researchNetwork"] = True
@@ -484,6 +531,13 @@ class RuntimeBoundaryTests(unittest.TestCase):
         with patch.object(module.subprocess, "run", return_value=result), patch.object(module.os, "kill") as kill:
             with self.assertRaisesRegex(RuntimeError, "其他程序"):
                 self.runtime.owned_process()
+            kill.assert_not_called()
+
+    def test_exited_zombie_is_not_misreported_as_an_unrelated_program(self):
+        (self.root / 'emulator-process.json').write_text('{"pid":123}')
+        with patch.object(module.subprocess, 'run', return_value=subprocess.CompletedProcess(
+            [], 0, stdout='<defunct>\n')), patch.object(self.runtime, 'matching_process', return_value=None), patch.object(module.os, 'kill') as kill:
+            self.assertIsNone(self.runtime.owned_process())
             kill.assert_not_called()
 
     def test_missing_adb_does_not_mean_running_emulator_stopped(self):

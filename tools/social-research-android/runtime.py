@@ -49,6 +49,14 @@ def resolve_runtime(root, platform=None):
     return target
 
 
+def check_port_available(family, address, port):
+    with socket.socket(family) as sock:
+        # Match the emulator listener: a closed connection in TIME_WAIT is not an active owner.
+        if os.name != "nt":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((address, port))
+
+
 class Runtime:
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve()
@@ -118,7 +126,7 @@ class Runtime:
         recovered = self.matching_process()
         if recovered:
             return recovered
-        if command and record.get("state") not in {"stopping", "stopped"}:
+        if command and command != "<defunct>" and record.get("state") not in {"stopping", "stopped"}:
             raise RuntimeError("记录中的进程已属于其他程序，未操作")
         return None
 
@@ -185,6 +193,19 @@ class Runtime:
     def network_preflight(self):
         from research_network import preflight
         return preflight()
+
+    def wait_launcher(self, child):
+        # sandbox-exec briefly owns the new PID before exec replaces it with QEMU.
+        deadline = time.monotonic() + 5
+        while child.poll() is None:
+            result = subprocess.run(["ps", "-p", str(child.pid), "-o", "comm="],
+                                    capture_output=True, text=True, timeout=2)
+            if result.returncode or result.stdout.strip() != "/usr/bin/sandbox-exec":
+                # The ordinary ownership check handles a detached launcher or any other program.
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError("研究设备隔离启动器未完成交接")
+            time.sleep(.05)
 
     def prepare_region(self):
         if self.device.get("personalAccounts") is not False or self.device.get("iccProfile") or self.device.get("ramdisk"):
@@ -457,9 +478,11 @@ class Runtime:
             storage = json.loads(storage_file.read_text())
             image = Path(storage["diskImage"])
             mount = Path(storage["mountPoint"])
-            if not image.exists():
+            avd = Path(self.device["avdPath"]) if self.device.get("avdPath") else Path(self.env["ANDROID_AVD_HOME"]) / (self.device["name"] + ".avd")
+            uses_image = avd.resolve().is_relative_to(mount.resolve())
+            if uses_image and not image.exists():
                 raise RuntimeError("设备映像不可用，请连接外置盘")
-            if not os.path.ismount(mount):
+            if uses_image and not os.path.ismount(mount):
                 mount.mkdir(exist_ok=True)
                 if any(mount.iterdir()):
                     raise RuntimeError("挂载点包含其他文件，未挂载")
@@ -479,12 +502,10 @@ class Runtime:
                 raise RuntimeError("设备配置不存在或超出当前运行目录")
             image_options.extend([flag, str(file)])
         for port in (self.device["emulatorPort"], self.device["emulatorPort"] + 1):
-            with socket.socket() as sock:
-                sock.bind(("127.0.0.1", port))
+            check_port_available(socket.AF_INET, "127.0.0.1", port)
         if protected:
             for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
-                with socket.socket(family) as sock:
-                    sock.bind((address, self.modem_port()))
+                check_port_available(family, address, self.modem_port())
         subprocess.run(self.adb[:3] + ["start-server"], check=True, env=self.env, capture_output=True)
         child = None
         try:
@@ -509,6 +530,8 @@ class Runtime:
                 child = subprocess.Popen(command,
                     env=child_env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
                 self._created_child = child
+                if protected:
+                    self.wait_launcher(child)
             (self.root / "emulator-process.json").write_text(json.dumps({
                 "pid": child.pid, "serial": self.device["serial"], "startedAt": time.time(),
                 **({"isolationMode": "research-proxy-only", "modemPort": self.modem_port(), "sandboxPolicySha256": hashlib.sha256(self.network_policy().encode()).hexdigest()} if protected else {}),
