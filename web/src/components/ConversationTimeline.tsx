@@ -494,7 +494,8 @@ export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAg
   const row = (entry: TimelineEntry) => <TimelineRow key={entry.key} entry={entry} focused={entry.key === focusedEntryKey} focusRequest={entry.key === focusedEntryKey ? focusRequest : 0} onArtifact={onArtifact} onFileLink={onFileLink} onSaveAgent={onSaveAgent} onLoadDetail={onLoadDetail} subtasks={subtasks} onSubtask={onSubtask} readOnly={readOnly} mediaThreadId={mediaThreadId} />;
   const summaryIndex = groups.findIndex((group) => taskTurnId && group.some((entry) => entry.turnId === taskTurnId));
   const lastInTurn = (index: number) => !groups.slice(index + 1).some(later => later[0].turnId === groups[index][0].turnId);
-  const groupRunning = (group: TimelineEntry[], index: number) => running && lastInTurn(index) && !group.some((entry) => terminalTurn.has(text(entry.turnStatus)));
+  const groupRunning = (group: TimelineEntry[], index: number) => running && !group.some((entry) => terminalTurn.has(text(entry.turnStatus))) &&
+    (lastInTurn(index) || group.some(entry => liveStatus(entry.item)));
   return <>
     {hidden > 0 && <button className="conversation__timeline-more" onClick={() => setVisibleCount((count) => count + initialCount)}>显示更早的 {Math.min(hidden, initialCount)} 条记录（还有 {hidden} 条已加载）</button>}
     {groups.map((group, index) => <div className="conversation__timeline-segment" key={group[0].key} data-turn-id={group[0].turnId}>

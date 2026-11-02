@@ -157,7 +157,7 @@ test("运行中尚无事件时只显示等待状态", () => {
   assert.match(doc.querySelector(".conversation__process")!.textContent!, /等待第一个事件/);
 });
 
-test("同轮追加消息按发送位置显示，只有最后一段过程保持运行", () => {
+test("同轮追加消息按发送位置显示，过程保留真实运行状态", () => {
   const entries = [
     entry("ask", "userMessage", { content: [{ type: "text", text: "开始制作" }] }),
     entry("before", "commandExecution", { command: "读取资料", status: "completed" }),
@@ -175,6 +175,8 @@ test("同轮追加消息按发送位置显示，只有最后一段过程保持�
     assert.equal(cards[1].classList.contains("is-live"), running);
     assert.equal(doc.querySelectorAll("[data-after-turn]").length, 1);
   }
+  const pending = render(entries.map(value => value.key === "before" ? { ...value, item: { ...value.item, status: "inProgress" } } : value), { running: true });
+  assert.equal(pending.querySelectorAll('.conversation__process.is-live').length, 2, "追加时尚未结束的前一条工具仍显示运行状态");
 });
 
 test("检查只显示异常和显式定位的记录，保留完整时间与阻止原因", () => {
