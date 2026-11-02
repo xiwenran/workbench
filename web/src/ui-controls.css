@@ -837,17 +837,12 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 /* 模块会话沿用公共按钮与选择弹窗，页内原地切换记录。 */
 :root .module-conversation-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-shrink: 0; }
 :root .module-conversation-actions > :is(button, .workbench-select) { width: auto; min-height: 30px; height: 30px; font-size: 13px; padding: 0 12px; }
-:root .conversation__main > .module-conversation-actions { padding: 12px 24px; }
+:root .conversation__workspace > .module-conversation-actions { margin-left: auto; }
 :root .conversation--embedded:has(.module-conversation-actions) .conversation__header { display: none; }
-:root .research-nav { flex-wrap: wrap; gap: 8px; }
-:root .research-nav__conversation-actions { margin-left: auto; }
 :root .research-module { grid-template-rows: auto minmax(0, 1fr); }
-:root .xhs-product__sidebar { padding-right: 232px; }
 @media (max-width: 760px) {
-  :root .xhs-product { grid-template-rows: auto minmax(0, 1fr); }
-  :root .xhs-product__sidebar { padding-right: 12px; padding-bottom: 50px; }
-  :root .xhs-product__header { top: 56px; right: 12px; }
   :root .research-nav__items { max-width: 100%; overflow-x: auto; }
+  :root .conversation__workspace:has(.module-conversation-actions) { flex-wrap: wrap; gap: 6px; }
 }
 
 /* 抖音草稿：音乐条选中去掉旧的绿色描边，改纯白加 --sh3；勾选图标改强调色 */

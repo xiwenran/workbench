@@ -29,7 +29,6 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<string[]>([]);
-  const [historyHost, setHistoryHost] = useState<HTMLDivElement | null>(null);
   const [preview, setPreview] = useState<ProductTemplate | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -55,7 +54,7 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
       <nav aria-label="商品功能">{entries.map(value => <button type="button" key={value.id} aria-current={entry === value.id ? "page" : undefined} onClick={() => setEntry(value.id)}>{value.label}</button>)}</nav>
     </aside>
     <main className="xhs-product__main">
-      <header className="xhs-product__header"><h2>{current.label}</h2><div ref={setHistoryHost} /></header>
+      <header className="xhs-product__header"><h2>{current.label}</h2></header>
       {!project && <p className="xhs-product__notice">商品保存位置尚未准备，请刷新工作台。</p>}
       {error && <p className="xhs-product__notice" role="alert">{error} <button type="button" onClick={() => setRevision(value => value + 1)}>重试</button></p>}
       {project && !data && !error && <p className="xhs-product__notice">正在读取商品工作区…</p>}
@@ -70,7 +69,7 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
         </div>)}</div>
         {!data.templates.length && <p>尚无模板，可创建模板并添加参考图。</p>}
       </section>}
-      {data && binding?.name && binding.path && <div className="xhs-product__conversation"><ConversationModule key={project?.id} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} skillConfigurationRevision={skillConfigurationRevision} active={active} embedded pinnedSkill={binding} insertTextRequest={insert} composerPlaceholder={current.placeholder} historyControlsHost={historyHost} productTemplates={entry === "templates" ? data.templates.filter(template => selected.includes(template.id)) : []} onClearProductTemplate={() => setSelected([])} onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory} /></div>}
+      {data && binding?.name && binding.path && <div className="xhs-product__conversation"><ConversationModule key={project?.id} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} skillConfigurationRevision={skillConfigurationRevision} active={active} embedded pinnedSkill={binding} insertTextRequest={insert} composerPlaceholder={current.placeholder} productTemplates={entry === "templates" ? data.templates.filter(template => selected.includes(template.id)) : []} onClearProductTemplate={() => setSelected([])} onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory} /></div>}
       {data && (!binding?.name || !binding.path) && <p className="xhs-product__notice" role="alert">当前功能的技能尚未就绪，请到设置检查。</p>}
     </main>
     {preview && <ImagePreview images={(preview.images ?? [preview]).map(image => ({ src: image.previewUrl, name: image.name }))} onClose={() => setPreview(null)} renderActions={index => {
