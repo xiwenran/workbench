@@ -37,6 +37,12 @@ def fresh_douyin_share(value, marker):
     return None
 
 
+def refresh_initial_entries(entries, candidates, limit):
+    """Before any detail is opened, freeze the now-loaded first viewport."""
+    entries[:] = [(0, index, card) for index, card in enumerate(candidates[:limit])] + [
+        entry for entry in entries if entry[0] != 0]
+
+
 def read_copied_share(d, marker, package):
     value = fresh_douyin_share(d.clipboard, marker)
     if value:
@@ -304,6 +310,14 @@ def collect_locked(args, runtime):
                 if current["access"] != "visible" or expected_activity not in current["activity"]:
                     warnings.append("主页状态发生变化，停止逐条读取")
                     break
+                if (not items and page == 0 and index == 0 and candidates and
+                        candidates[0]["description"] != initial_card["description"]):
+                    # Cold profile loading may add pinned works after the first viewport.
+                    # No detail has been opened yet, so freeze this loaded viewport once.
+                    refresh_initial_entries(entries, candidates, args.limit)
+                    initial_card = candidates[0]
+                    record["data"]["pages"][0].update({"cardCount": len(candidates),
+                        "xmlFile": current["xmlFile"], "progress": "initial_load_refreshed"})
                 if index >= len(candidates) or candidates[index]["description"] != initial_card["description"]:
                     warnings.append("卡片顺序或展示值变化，停止以避免串条目")
                     break

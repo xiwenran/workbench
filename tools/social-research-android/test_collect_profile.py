@@ -2,12 +2,20 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 from collect_profile import current_app
-from collect_profile import fresh_douyin_share, read_copied_share
+from collect_profile import fresh_douyin_share, read_copied_share, refresh_initial_entries
 from collect_profile import system_access_state
 from collect_profile import visible_rows, access_state, card_rows, comments_button, comment_summary, profile_intent, reply_expander, detail_activity, xhs_content_missing, xhs_video_matches
 
 
 class NativeReadTests(unittest.TestCase):
+    def test_initial_pinned_refresh_updates_remaining_first_page_entries(self):
+        entries = [(0, 0, {'description': 'old1'}), (0, 1, {'description': 'old2'}), (1, 0, {'description': 'next'})]
+        iterator = iter(entries)
+        next(iterator)
+        refresh_initial_entries(entries, [{'description': 'pinned1'}, {'description': 'pinned2'}], 2)
+        self.assertEqual(next(iterator), (0, 1, {'description': 'pinned2'}))
+        self.assertEqual(next(iterator), (1, 0, {'description': 'next'}))
+
     def test_copied_link_requires_fresh_official_share(self):
         marker = 'research_fixture'
         self.assertIsNone(fresh_douyin_share(None, marker))

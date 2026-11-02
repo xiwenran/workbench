@@ -112,6 +112,15 @@ macOS 立即重启时，端口预检允许旧连接的 `TIME_WAIT`，仍拒绝�
 
 ## 主页逐条读取
 
+Codex 桌面端沿用本节命令入口。启动使用 `launch`，它在同一设备租约内完成启动与研究出口验证；`start` 只启动进程，不能代替采集就绪检查。macOS 已有运行环境示例：
+
+```bash
+"$HOME/Library/Application Support/social-research-android/python/bin/python" tools/social-research-android/runtime.py launch --platform douyin
+"$HOME/Library/Application Support/social-research-android/python/bin/python" tools/social-research-android/runtime.py status --platform douyin
+```
+
+确认返回 `state: ready`、`networkState: verified` 后执行采集。若 Codex 沙箱拒绝 `ps` 或设备端口访问，使用正常的工具权限提升执行同一受控入口；该错误是宿主执行权限问题，不据此重建手机或清应用数据。命令返回运行会话时查询同一会话结果；采集中的设备只由该任务串行操作。
+
 ```bash
 node scripts/social-research.mjs collect-native xhs '<主页链接>' --output .tmp/social-research/native --limit 2
 node scripts/social-research.mjs collect-native douyin '<主页链接>' --output .tmp/social-research/native --limit 2 --max-pages 2
