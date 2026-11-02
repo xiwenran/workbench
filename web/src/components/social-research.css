@@ -13,10 +13,15 @@
 .research-main { display:flex; flex-direction:column; min-width:0; min-height:0; }
 .research-page { display:contents; }
 .research-main--accounts { position:relative; overflow:hidden; }
-.research-main--accounts > .research-page { display:block; flex:1; min-height:0; overflow-y:auto; scrollbar-gutter:stable; padding-bottom:calc(var(--research-conversation-height,200px) + 24px); }
-.research-main--accounts .research-workspace--accounts { overflow:visible; flex:none; }
-.research-main--accounts .research-workspace--accounts > .research-result-pane { overflow:visible; flex:none; }
-.research-main--accounts > .research-conversation { position:absolute; bottom:0; left:0; right:0; max-height:60%; border:0; background:var(--t-bg-app); }
+.research-main--accounts > .research-page { display:block; flex:1; min-height:0; overflow-y:auto; scrollbar-gutter:stable; }
+.research-main--accounts .research-workspace--accounts { overflow:visible; flex:none; min-height:100%; box-sizing:border-box; }
+.research-main--accounts .research-workspace--accounts > .research-result-pane { display:flex; flex-direction:column; overflow:visible; }
+.research-main--accounts .research-workspace--accounts .research-account-list { flex:1; padding-bottom:calc(var(--research-composer-height,180px) + 44px); }
+.research-main--accounts > .research-conversation { position:absolute; bottom:0; left:0; right:0; max-height:60%; border:0; background:transparent; pointer-events:none; z-index:5; }
+.research-main--accounts .research-conversation :is(.conversation,.conversation__main) { background:transparent; pointer-events:none; }
+.research-main--accounts .research-conversation :is(.conversation__composer,.conversation__preview,.conversation__error,.conversation__notice,.conversation__latest) { pointer-events:auto; }
+.research-main--accounts .research-conversation .conversation__messages { width:calc(100% - 48px); max-width:840px; margin:0 auto 12px; padding:16px; box-sizing:border-box; border-radius:var(--t-radius-md); background:var(--t-bg-raised); box-shadow:var(--shc); pointer-events:auto; }
+.research-main--accounts .research-conversation .conversation__messages:has(.conversation__empty) { display:none; }
 .research-conversation { display:flex; flex:0 1 auto; max-height:60%; min-height:0; min-width:0; border-top:1px solid var(--t-line-hairline); }
 .research-conversation > .conversation { height:auto; min-height:0; }
 .app-shell-v2 .research-conversation .conversation__main { padding-top:0; }

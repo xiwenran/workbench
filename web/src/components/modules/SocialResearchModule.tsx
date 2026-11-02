@@ -166,11 +166,11 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
   const result = selected?.projectId === projectId && selected.id === selectedId ? selected : null;
   const addingAccount = page === 'link' && libraryMode === 'accounts';
   const conversationRef = useRef<HTMLDivElement>(null);
-  const [conversationHeight, setConversationHeight] = useState(200);
+  const [composerHeight, setComposerHeight] = useState(180);
   useEffect(() => {
-    const node = conversationRef.current;
+    const node = conversationRef.current?.querySelector<HTMLElement>('.conversation__composer');
     if (!node || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => setConversationHeight(Math.ceil(node.getBoundingClientRect().height)));
+    const observer = new ResizeObserver(() => setComposerHeight(Math.ceil(node.getBoundingClientRect().height)));
     observer.observe(node);
     return () => observer.disconnect();
   }, [addingAccount, projectId, page === 'feedback']);
@@ -202,13 +202,13 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
         onClick={() => { setPage(item.id); setError(''); setNotice(''); }}>{item.label}</button>)}</div>
       <p className="research-nav__note">收集账号、跟踪更新、分析作品。自动定时检查尚未启用。在创作会话中使用雷达，请新建聊天。</p>
     </nav>
-    <main className={`research-main${addingAccount ? ' research-main--accounts' : ''}`} style={{ '--research-conversation-height': `${conversationHeight}px` } as CSSProperties}>
-      <div className="research-page">
+    <main className={`research-main${addingAccount ? ' research-main--accounts' : ''}`} style={{ '--research-composer-height': `${composerHeight}px` } as CSSProperties}>
       <header className="research-header"><h2>{pages.find(item => item.id === page)?.label}</h2>
         {page === 'link' && <button className="ghost-button" type="button" onClick={() => setLibraryMode(mode => mode === 'accounts' ? 'link' : 'accounts')}>{addingAccount ? '采集单条内容' : '返回账号库'}</button>}
         {page === 'history' && <button className="ghost-button" type="button" onClick={() => setRevision(v => v + 1)} disabled={!projectId}>刷新记录</button>}
         {page === 'downloads' && <button className="ghost-button" type="button" disabled={!result?.downloads?.some(item => item.files.length)} onClick={() => void copyDownloads()}>复制给会话处理</button>}
       </header>
+      <div className="research-page">
       {error && <p className="research-error" role="alert">{error}</p>}
       {notice && <p className="research-notice" role="status">{notice}</p>}
       {!(page === 'feedback' ? feedbackProjectId : projectId) && <p className="research-notice">{page === 'feedback' ? '运营数据' : '内容雷达'}资料空间正在准备，请稍后重试。</p>}
