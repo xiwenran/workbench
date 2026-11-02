@@ -543,7 +543,10 @@
 }
 
 /* 会话中栏用不透明浅灰与相邻区域分区，目录缩进表达文件夹层级。 */
-:root .conversation__nav { background: var(--t-gray-6); }
+:root .conversation__nav {
+  background: color-mix(in srgb, var(--t-bg-raised) 78%, var(--t-gray-6));
+  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--t-gray-4) 24%, transparent);
+}
 :root .conversation__nav--sample { padding-inline: 0; padding-bottom: 12px; }
 :root .conversation__nav--sample .conversation__nav-project-threads { padding-left: 0; }
 :root .conversation__nav--sample .conversation__nav-thread {
