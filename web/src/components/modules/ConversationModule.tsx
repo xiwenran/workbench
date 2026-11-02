@@ -374,10 +374,13 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [subtaskView, setSubtaskView] = useState<{ parentId: string; childId: string } | null>(null);
   useEffect(() => { setSubtaskView(null); }, [threadId]);
   const [selectedArtifact, setSelectedArtifact] = useState("");
-  const [filePreview,setFilePreview]=useState<{path:string;content?:string;error?:string;loading?:boolean}|null>(null);
+  const [filePreview,setFilePreview]=useState<{path:string;content?:string;imageUrl?:string;error?:string;loading?:boolean}|null>(null);
   const previewRequest=useRef(0);
-  useEffect(()=>{++previewRequest.current;setFilePreview(null);},[threadId]);
-  useEffect(()=>{if(!previewOpen)++previewRequest.current;},[previewOpen]);
+  const previewImage=useRef<string|null>(null);
+  function releasePreviewImage(){if(previewImage.current){URL.revokeObjectURL(previewImage.current);previewImage.current=null;}}
+  useEffect(()=>()=>{++previewRequest.current;releasePreviewImage();},[]);
+  useEffect(()=>{++previewRequest.current;releasePreviewImage();setFilePreview(null);},[threadId]);
+  useEffect(()=>{if(!previewOpen){++previewRequest.current;releasePreviewImage();}},[previewOpen]);
   const [taskDetailFocus, setTaskDetailFocus] = useState({ key: "", request: 0 });
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
@@ -1384,8 +1387,23 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }, [threadId]);
   useEffect(() => { followMessages.current = true; setShowLatest(false); }, [threadId]);
   useEffect(() => { const node = messagesRef.current; if (node && followMessages.current) node.scrollTop = node.scrollHeight; else if (node && items.length) setShowLatest(true); }, [liveTimeline, turns, threadLoading]);
-  const showArtifact = (path: string) => { ++previewRequest.current;setFilePreview(null);setManageOpen(false); setSubtaskView(null); setSelectedArtifact(path); setPreviewOpen(true); };
-  async function showFile(path:string){if(!threadId)return;const request=++previewRequest.current;setManageOpen(false);setSubtaskView(null);setFilePreview({path,loading:true});setPreviewOpen(true);try{const response=await fetch(`/api/conversations/${encodeURIComponent(threadId)}/file-preview?path=${encodeURIComponent(path)}`);if(!response.ok)throw new Error('文件无法预览，请确认它属于当前项目、不是受保护文件，且不超过 512 KB。');const value=await response.json() as {content:string;truncated:boolean};if(typeof value.content!=='string'||value.truncated)throw new Error('文件未完整读取，请在本机查看。');if(request===previewRequest.current)setFilePreview({path,content:value.content});}catch(cause){if(request===previewRequest.current)setFilePreview({path,error:conversationError(cause)});}}
+  const showArtifact = (path: string) => { releasePreviewImage(); ++previewRequest.current;setFilePreview(null);setManageOpen(false); setSubtaskView(null); setSelectedArtifact(path); setPreviewOpen(true); };
+  async function showFile(path:string){
+    if(!threadId)return;const request=++previewRequest.current;releasePreviewImage();setManageOpen(false);setSubtaskView(null);setFilePreview({path,loading:true});setPreviewOpen(true);
+    try{
+      const response=await fetch(`/api/conversations/${encodeURIComponent(threadId)}/file-preview?path=${encodeURIComponent(path)}`);
+      if(!response.ok){const value=await response.json().catch(()=>null);throw new Error(value?.error||'文件无法预览，请稍后重试。');}
+      const mime=response.headers.get('Content-Type')?.split(';')[0];
+      if(['image/png','image/jpeg','image/webp','image/gif'].includes(mime??'')){
+        const blob=await response.blob();if(request!==previewRequest.current)return;
+        const imageUrl=URL.createObjectURL(blob);previewImage.current=imageUrl;setFilePreview({path,imageUrl});
+      }else{
+        const value=await response.json() as {content:string;truncated:boolean};
+        if(typeof value.content!=='string'||value.truncated)throw new Error('文件未完整读取，请在本机查看。');
+        if(request===previewRequest.current)setFilePreview({path,content:value.content});
+      }
+    }catch(cause){if(request===previewRequest.current)setFilePreview({path,error:conversationError(cause)});}
+  }
   const moduleActions = embedded && !controlledWorkflow ? <ModuleConversationHistory cwd={cwd} threadId={threadId} active={active} onSelect={id => void chooseThread(id)} onNew={() => { void chooseThread(""); setThreadLoading(false); setThreadError(""); }} /> : null;
   return <div className={`conversation${embedded ? " conversation--embedded" : ""}`} aria-hidden={!active}>
     {!embedded && nav}
@@ -1530,7 +1548,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 <p>关联范围：{captureCandidates.length ? captureCandidates.join("、") : "未选择候选页，不读取库内页面"}。</p>
 <button className="ghost-button" disabled={captureSaving || working || !captureDraft || !captureTarget || !captureTitle.trim()} onClick={() => void prepareCapturePlan()}>生成分类与关联预览</button>
 {capturePlan?.key === captureViewKey && <><p>分类：{CAPTURE_TYPE_LABELS[capturePlan.preview.plan.record_type] ?? "知识记录"}；建议目录：{capturePlan.preview.plan.target_dir}</p><p className="muted">{capturePlan.preview.source === "确认概念" ? "概念已按确认清单整理；仅参考所选页面。保存位置仍需确认。" : "概念按正文关键词整理，可能不够准确；仅参考所选页面。保存位置仍需确认。"}</p>{capturePlan.preview.plan.concepts.map(concept => <p key={concept.name}>{concept.name}：{concept.reason.replace("[降级]", "").trim()}</p>)}{capturePlan.preview.plan.related_pages.length ? capturePlan.preview.plan.related_pages.map(page => <p key={page.path}>{page.path}：{page.reason}</p>) : <p>未找到明确关联页。</p>}<p>概念可在上方修改后重新预览；正文需要调整时可回到会话补充。确认后进入完整草稿预览。</p></>}
-</section><p>保存到项目：{captureTarget?.name || "请先选择目标项目"}</p><p className="muted">保存后继续选择知识库去向，本步只保存项目文稿。</p><button className="ghost-button" disabled={captureSaving || working || !captureTarget || !captureDraft || captureDraft.key !== captureKey || !onContinueKnowledgeSave} onClick={() => void saveCaptureDraft()}>{captureSaving ? "正在保存…" : capturePlan?.key === captureViewKey ? "确认计划，生成草稿并继续" : "保存为项目文稿并继续"}</button>{captureError && <p role="alert">{captureError}</p>}</section></>}</> : <>{filePreview ? <section aria-label="文件预览"><strong>{filePreview.path.split(/[\\/]/).at(-1)}</strong>{filePreview.loading ? <p role="status">正在读取文件…</p> : filePreview.error ? <p role="alert">{filePreview.error}</p> : <pre className="conversation__file-preview">{filePreview.content}</pre>}</section> : selectedArtifact ? <>{conversationMediaUrl(selectedArtifact) ? <img src={selectedArtifact} alt="会话结果" /> : isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</>}</aside>}
+</section><p>保存到项目：{captureTarget?.name || "请先选择目标项目"}</p><p className="muted">保存后继续选择知识库去向，本步只保存项目文稿。</p><button className="ghost-button" disabled={captureSaving || working || !captureTarget || !captureDraft || captureDraft.key !== captureKey || !onContinueKnowledgeSave} onClick={() => void saveCaptureDraft()}>{captureSaving ? "正在保存…" : capturePlan?.key === captureViewKey ? "确认计划，生成草稿并继续" : "保存为项目文稿并继续"}</button>{captureError && <p role="alert">{captureError}</p>}</section></>}</> : <>{filePreview ? <section aria-label="文件预览"><strong>{filePreview.path.split(/[\\/]/).at(-1)}</strong>{filePreview.loading ? <p role="status">正在读取文件…</p> : filePreview.error ? <p role="alert">{filePreview.error}</p> : filePreview.imageUrl ? <img src={filePreview.imageUrl} alt={filePreview.path.split(/[\\/]/).at(-1)} onError={()=>{releasePreviewImage();setFilePreview({path:filePreview.path,error:"图片无法解码，请在本机查看。"});}} /> : <pre className="conversation__file-preview">{filePreview.content}</pre>}</section> : selectedArtifact ? <>{conversationMediaUrl(selectedArtifact) ? <img src={selectedArtifact} alt="会话结果" /> : isImage(selectedArtifact) && canPreview(selectedArtifact) ? <img src={toFileUrl(selectedArtifact)} alt="会话结果" /> : <p>{selectedArtifact}</p>}</> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => setSelectedArtifact(path)}>{path.split("/").at(-1)}</button>)}</>}</aside>}
       {attachmentPreview && <ImagePreview images={attachmentPreview.images} initialIndex={attachmentPreview.index} onClose={() => setAttachmentPreview(null)} />}
     </section>
   </div>;

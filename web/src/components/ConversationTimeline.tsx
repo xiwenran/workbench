@@ -1,3 +1,4 @@
+import { getNativeBridge } from "../lib/native-bridge.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import MarkdownIt from "markdown-it";
 import { ImageThumbnails } from "./ImagePreview.js";
@@ -123,6 +124,14 @@ function title(item: TimelineItem): string {
   }
 }
 
+export async function copyConversationText(value: string) {
+  const native = getNativeBridge();
+  if (native) {
+    if (!native.copyText) throw new Error('当前安装版尚不支持复制，请更新工作台');
+    await native.copyText(value);
+  } else await navigator.clipboard.writeText(value);
+}
+
 function TruncatedText({ value, output = false, partial = false, prose = false, onFileLink, outputLabel = '结果' }: { value: string; output?: boolean; partial?: boolean; prose?: boolean; onFileLink?: (path: string) => void; outputLabel?: string }) {
   const [expanded, setExpanded] = useState(false);
   const [copyState, setCopyState] = useState("");
@@ -131,8 +140,8 @@ function TruncatedText({ value, output = false, partial = false, prose = false, 
   const shown = long && !expanded ? value.slice(0, limit) : value;
   const html = useMemo(() => prose ? markdown.render(shown, { fileLinks: Boolean(onFileLink) }) : "", [prose, shown, onFileLink]);
   async function copy(value: string, button?: HTMLButtonElement) {
-    try { await navigator.clipboard.writeText(value); if (button) button.textContent = "已复制"; else setCopyState("已复制"); }
-    catch { if (button) button.textContent = "复制失败"; else setCopyState("复制失败"); }
+    try { await copyConversationText(value); if (button) button.textContent = "已复制"; else setCopyState("已复制"); }
+    catch (cause) { const error = cause instanceof Error ? cause.message : "复制失败"; if (button) { button.textContent = "复制失败"; button.title = error; } else setCopyState(`复制失败：${error}`); }
   }
   return <div className={`conversation__timeline-text${output && !prose ? " conversation__output" : ""}`}>
     {prose ? <div className="conversation__prose" onClick={(event) => {
@@ -251,7 +260,7 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
       {hasWorkflowConfig && <details className="conversation__message-config"><summary>本轮设置与参考</summary><TruncatedText value={messageBody.slice(configIndex + configSeparator.length)} /></details>}
       {detailControl}
       {!readOnly && item.type === "agentMessage" && (fullItem ? timelineItemText(fullItem).trim() : body.trim()) && !entry.live && <div className="conversation__reply-actions">
-        <button type="button" className="conversation__reply-icon" aria-label="复制回复" title={replyCopied || "复制"} onClick={() => { void navigator.clipboard.writeText(fullItem ? timelineItemText(fullItem) : messageBody).then(() => setReplyCopied("已复制"), () => setReplyCopied("复制失败")); }}><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></svg></button>
+        <button type="button" className="conversation__reply-icon" aria-label="复制回复" title={replyCopied || "复制"} onClick={() => { void copyConversationText(fullItem ? timelineItemText(fullItem) : messageBody).then(() => setReplyCopied("已复制"), cause => setReplyCopied(`复制失败：${cause instanceof Error ? cause.message : "请重试"}`)); }}><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></svg></button>
         {onSaveAgent && (serverTruncated && !fullItem ? <small>读取完整正文后才能保存。</small>
           : <button className="conversation__artifact" onClick={() => onSaveAgent(fullItem ? { ...entry, item: fullItem } : entry)}>保存这段文字</button>)}
       </div>}

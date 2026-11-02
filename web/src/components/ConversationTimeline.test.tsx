@@ -3,7 +3,7 @@ import test from "node:test";
 import React, { act } from "react";
 import { parseHTML } from "linkedom";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ConversationTimeline } from "./ConversationTimeline.js";
+import { ConversationTimeline, copyConversationText } from "./ConversationTimeline.js";
 import type { TimelineEntry } from "../lib/conversation-timeline.js";
 
 test("子任务保持逐线程卡片，完成动作与线程状态分离", () => {
@@ -354,4 +354,15 @@ test("流式增量保留行身份和展开状态，复制完整输出与代码",
     assert.equal((host.querySelector(".conversation__checks") as HTMLDetailsElement).open, true);
     assert.equal(host.querySelector('[data-entry-key="focused-check"] button')?.getAttribute("aria-expanded"), "true");
   } finally { await act(async () => root.unmount()); }
+});
+
+test('会话复制优先原生写入，拒绝时不上报成功或借网页绕过；浏览器独立复制',async context=>{
+ const beforeWindow=Object.getOwnPropertyDescriptor(globalThis,'window'),beforeNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+ context.after(()=>{if(beforeWindow)Object.defineProperty(globalThis,'window',beforeWindow);else delete (globalThis as any).window;if(beforeNavigator)Object.defineProperty(globalThis,'navigator',beforeNavigator);else delete (globalThis as any).navigator;});
+ const writes:string[]=[];let browser=0;const native={copyText:async(value:string)=>{writes.push(value);}};
+ const win:any={location:new URL('http://127.0.0.1:48231'),tuyanDesktop:native};win.top=win;
+ Object.defineProperty(globalThis,'window',{value:win,configurable:true});Object.defineProperty(globalThis,'navigator',{value:{clipboard:{writeText:async()=>{browser++;}}},configurable:true});
+ await copyConversationText('完整路径与中文内容');assert.deepEqual(writes,['完整路径与中文内容']);assert.equal(browser,0);
+ native.copyText=async()=>{throw Error('来源被拒绝');};await assert.rejects(copyConversationText('不可复制'),/来源被拒绝/);assert.equal(browser,0);
+ delete win.tuyanDesktop;await copyConversationText('浏览器复制');assert.equal(browser,1);
 });

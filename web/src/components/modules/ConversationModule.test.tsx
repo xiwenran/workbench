@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
 import React, { act } from "react";
-import { parseHTML } from "linkedom";
+import { parseHTML as parseDocument } from "linkedom";
+function parseHTML(source:string){const result=parseDocument(source);result.window.requestAnimationFrame=(callback:FrameRequestCallback)=>setTimeout(()=>callback(Date.now()),16) as unknown as number;result.window.cancelAnimationFrame=(id:number)=>clearTimeout(id);return result;}
 import { editComposerDraft, composerSource, artifactPaths, conversationError, toolResult, threadTitle } from "./ConversationModule.js";
 import { ConversationModule } from "./ConversationModule.js";
 import { conversationApi } from "../../lib/conversation-api.js";
@@ -1123,4 +1124,23 @@ test("雷达只在消息区显示具体确认，不提供输入框或菜单整�
  assert.match(messages?.textContent ?? "",/需要确认本次采集 https:\/\/example.com/);
  assert.match(messages?.textContent ?? "",/同意或取消/);
  }finally{await act(async()=>root.unmount());Object.assign(conversationApi,original);}
+});
+
+test('结果链接展示大图片并在关闭时释放资源，错误使用服务端真实原因',async context=>{
+ const original={...conversationApi};context.after(()=>Object.assign(conversationApi,original));
+ conversationApi.preferences=async()=>({pinnedThreads:[],collapsedCwds:[]});conversationApi.savePreferences=async x=>x;conversationApi.skills=async cwd=>({cwd,skills:[],errors:[]});conversationApi.clientState=async()=>({});conversationApi.saveClientState=async()=>({});
+ conversationApi.list=async()=>({threads:[{id:'image-preview',cwd:'/work',name:'图片预览验证'}],nextCursor:null});
+ conversationApi.readPage=async id=>({thread:{id,cwd:'/work',name:'图片预览验证'},link:{threadId:id,cwd:'/work',createdAt:'now'},turns:[{id:'t',status:'completed',items:[{id:'a',type:'agentMessage',phase:'final_answer',text:'[示例图片](/work/example.png)'}]}],nextCursor:null,eventCursor:0,eventEpoch:'test',historyMode:'native'});
+ conversationApi.readCollaboration=async()=>({tasks:[],messages:[],questions:[]});conversationApi.listCollaborationOutcomes=async()=>[];conversationApi.events=()=>()=>{};
+ const {window}=parseHTML('<html><body></body></html>');window.document.oninput=null;Object.defineProperty(window,'location',{configurable:true,value:{protocol:'http:'}});
+ Object.assign(globalThis,{React,window,document:window.document,HTMLElement:window.HTMLElement,HTMLTextAreaElement:window.HTMLTextAreaElement,HTMLInputElement:window.HTMLInputElement,Event:window.Event,Node:window.Node,IS_REACT_ACT_ENVIRONMENT:true});
+ let fail=false,created=0,delay=false,unmounted=false;let resolveBlob:((value:Blob)=>void)|undefined;const revoked:string[]=[];
+ context.mock.method(globalThis,'fetch',async()=>delay?({ok:true,headers:new Headers({'Content-Type':'image/png'}),blob:()=>new Promise<Blob>(resolve=>{resolveBlob=resolve;})} as Response):fail?new Response(JSON.stringify({error:'只能预览当前项目文件'}),{status:400,headers:{'Content-Type':'application/json'}}):new Response(new Uint8Array(700*1024),{headers:{'Content-Type':'image/png'}}));
+ context.mock.method(URL,'createObjectURL',()=>{created++;return 'blob:fixture-image';});context.mock.method(URL,'revokeObjectURL',(url:string)=>{revoked.push(url);});
+ const host=document.createElement('div');document.body.append(host);const {createRoot}=await import('react-dom/client');const root=createRoot(host);
+ try{await act(async()=>root.render(<ConversationModule bootstrap={{settings:{projectRoot:'/work'},projects:[]} as unknown as BootstrapState} selectedProjectId=""/>));await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.textContent?.includes('图片预览验证'))!.click());
+ const click=async()=>act(async()=>host.querySelector<HTMLButtonElement>('button[data-file-path]')!.click());await click();assert.equal(host.querySelector('[aria-label="文件预览"] img')?.getAttribute('src'),'blob:fixture-image');assert.equal(created,1);
+ fail=true;await click();assert.deepEqual(revoked,['blob:fixture-image']);assert.match(host.querySelector('[aria-label="文件预览"]')!.textContent!,/只能预览当前项目文件/);assert.doesNotMatch(host.textContent!,/512 KB/);
+ fail=false;delay=true;await click();await act(async()=>root.unmount());unmounted=true;assert.ok(resolveBlob);await act(async()=>resolveBlob!(new Blob([new Uint8Array(700*1024)],{type:'image/png'})));assert.equal(created,1);
+ }finally{if(!unmounted)await act(async()=>root.unmount());}
 });

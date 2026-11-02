@@ -1,3 +1,6 @@
+import fs from "node:fs/promises";
+import vm from "node:vm";
+import { transform } from "esbuild";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { absoluteFilePath, externalUrl, headersForServiceOrigin, isTrustedSender, readyMessage } from "../src/security.js";
@@ -64,4 +67,16 @@ test("商品安全存储用途通过真实 IPC 请求和宿主分支传递，拒
   assert.deepEqual(calls, ["product", undefined]);
   const invalid = runInNewContext(transpileModule(branch + "action", {}).outputText, { Promise, value: { action: "available", purpose: "arbitrary" }, integrationVault: vault });
   await assert.rejects(invalid); assert.equal(calls.length, 2);
+});
+
+test('真实复制IPC处理函数验证来源和文本边界，不开放剪贴板读取',async()=>{
+ const source=await fs.readFile(new URL('../src/main.ts',import.meta.url),'utf8');
+ const match=source.match(/ipcMain\.handle\("tuyan:copy-text",[\s\S]*?\n\}\);/);assert.ok(match);
+ const handlers=new Map<string,Function>(),mainFrame={},contents={mainFrame,getURL:()=> 'http://127.0.0.1:48231/'},written:string[]=[];
+ const code=await transform(match[0],{loader:'ts'});
+ vm.runInNewContext(code.code,{ipcMain:{handle:(name:string,handler:Function)=>handlers.set(name,handler)},Buffer,assertSender:(event:any)=>{if(!isTrustedSender(event,contents,'http://127.0.0.1:48231'))throw Error('来源被拒绝');},clipboard:{writeText:async(value:string)=>{if(value==='写入失败')throw Error('系统剪贴板不可用');written.push(value);}}});
+ const copy=handlers.get('tuyan:copy-text')!,good={sender:contents,senderFrame:mainFrame};await copy(good,'真实文本');assert.deepEqual(written,['真实文本']);await assert.rejects(async()=>copy(good,'写入失败'),/系统剪贴板不可用/);
+ for(const event of [{sender:{},senderFrame:mainFrame},{sender:contents,senderFrame:{}}])await assert.rejects(async()=>copy(event,'拒绝'),/来源/);
+ for(const value of [null,{},Buffer.alloc(1),'x'.repeat(4*1024*1024+1)])await assert.rejects(async()=>copy(good,value),/4 MB/);
+ await assert.rejects(async()=>copy(good,'文本','额外参数'),/4 MB/);assert.deepEqual(written,['真实文本']);
 });

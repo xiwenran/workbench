@@ -433,3 +433,12 @@ test("辅助执行沿现有HTTP鉴权，仅从本人来源准备准确预览并�
   assert.equal((await app.request(url,{method:"POST",body:JSON.stringify({turnId:"turn",worker:"deepseek",input:"substituted input"}),headers})).status,200);
   assert.deepEqual(calls,[["thread","project",{...source,nonSensitive:true},"source-key","receipt"]]);
 });
+
+test('会话文件图片响应与文本、真实失败原因分流',async()=>{
+ const png=Buffer.alloc(700*1024);Buffer.from([137,80,78,71,13,10,26,10]).copy(png);
+ const service={readFilePreview:async(_id:string,file:string)=>{if(file==='/image')return {image:png,mimeType:'image/png'};if(file==='/denied')throw Error('此文件路径不允许预览。');return {content:'# 正文',truncated:false};}} as unknown as ConversationService;
+ const app=withLocalHttp(createConversationsRouter(service,{} as WorkbenchService,{port:3722,sessionToken:'fixture-token'}),3722);
+ const get=(file:string)=>app.request(`http://localhost:3722/conversations/thread/file-preview?path=${file}`,{headers:{'X-Tuyan-Session':'fixture-token'}});
+ const image=await get('/image');assert.equal(image.headers.get('Content-Type'),'image/png');assert.equal(image.headers.get('X-Content-Type-Options'),'nosniff');assert.equal((await image.arrayBuffer()).byteLength,png.length);
+ assert.equal((await (await get('/text')).json()).content,'# 正文');assert.equal((await (await get('/denied')).json()).error,'此文件路径不允许预览。');
+});

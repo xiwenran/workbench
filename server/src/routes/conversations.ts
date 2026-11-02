@@ -90,8 +90,11 @@ export function createConversationsRouter(
     catch (error) { return c.json({ error: error instanceof Error ? error.message : "模式目录不可用" }, 503); }
   });
   app.get('/conversations/:id/file-preview',async c=>{
-    try{return c.json(await service.readFilePreview(c.req.param('id'),c.req.query('path')??''));}
-    catch{return c.json({error:'文件无法预览，请确认它是当前项目内可读取的普通文本，且不超过 512 KB。'},400);}
+    try{
+      const result=await service.readFilePreview(c.req.param('id'),c.req.query('path')??'');
+      if(result.image&&result.mimeType)return new Response(new Uint8Array(result.image),{headers:{'Content-Type':result.mimeType,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}});
+      return c.json(result);
+    }catch(error){return c.json({error:error instanceof Error?error.message:'文件无法预览，请稍后重试。'},400);}
   });
   app.get("/conversations/native-capabilities", (c) => c.json({ actions: service.nativeCapabilities() }));
   app.get("/conversations/approval-requirements", async (c) => {

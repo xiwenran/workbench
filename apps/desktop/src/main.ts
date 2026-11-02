@@ -157,6 +157,11 @@ ipcMain.handle("tuyan:select-directory", async (event, title: unknown) => {
   return result.canceled ? null : result.filePaths[0] ?? null;
 });
 ipcMain.handle("tuyan:open-external", async (event, url: unknown) => { assertSender(event); await shell.openExternal(externalUrl(url)); });
+ipcMain.handle("tuyan:copy-text", async (event, value: unknown, ...extra: unknown[]) => {
+  assertSender(event);
+  if (extra.length || typeof value !== 'string' || Buffer.byteLength(value, 'utf8') > 4 * 1024 * 1024) throw new Error('复制内容须为 4 MB 以内的文本');
+  await clipboard.writeText(value);
+});
 ipcMain.handle("tuyan:copy-cloud-publisher-install", (event, ...args: unknown[]) => {
   assertSender(event);
   if (args.length) throw new Error("安装说明复制不接收额外参数");

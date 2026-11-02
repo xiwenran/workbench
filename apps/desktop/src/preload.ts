@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 contextBridge.exposeInMainWorld("tuyanDesktop", Object.freeze({
   platform: process.platform,
+  copyText: (text: string): Promise<void> => ipcRenderer.invoke("tuyan:copy-text", text),
   onRuntimeComponentsChanged: (listener: (snapshot: import('../../../packages/core/src/runtime-component-types.js').RuntimeComponentsSnapshot) => void): (() => void) => {
     const receive = (_event: Electron.IpcRendererEvent, snapshot: import('../../../packages/core/src/runtime-component-types.js').RuntimeComponentsSnapshot) => listener(snapshot);
     ipcRenderer.on('tuyan:runtime-components-changed', receive);
