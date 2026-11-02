@@ -17,7 +17,7 @@ class RequestBoundaryTests(unittest.TestCase):
             ('GET','https://example.com/api/sns/web/v2/comment/page'),
             ('GET','https://edith.xiaohongshu.com/api/sns/web/v1/user_posted?user_id=other'),
             ('GET','https://edith.xiaohongshu.com/api/sns/web/v2/comment/page?note_id=other'),
-            ('GET','https://edith.xiaohongshu.com@evil.example/api/sns/web/v2/comment/page'),
+            ('GET','https://edith.xiaohongshu.com'+'@'+'evil.example/api/sns/web/v2/comment/page'),
         ]:
             with self.subTest(url=url),self.assertRaises(ValueError):self.session.request(method,url)
         self.assertEqual(self.calls,[])
