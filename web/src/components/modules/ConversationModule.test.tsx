@@ -977,14 +977,16 @@ test("所属intent聊天只显示本人原文和正常回复，内部整理合�
  conversationApi.preferences=async()=>({pinnedThreads:[],collapsedCwds:[]});conversationApi.savePreferences=async value=>value;
  conversationApi.clientState=async()=>({});conversationApi.saveClientState=async()=>({});conversationApi.skills=async cwd=>({cwd,skills:[],errors:[]});
  conversationApi.list=async()=>({threads:[{id:"natural-display",cwd:"/work",name:"自然语言聊天"}],nextCursor:null});
- conversationApi.readPage=async id=>({thread:{id,cwd:"/work",name:"自然语言聊天"},link:{threadId:id,cwd:"/work",createdAt:"now"},turns:[{id:"natural-turn",status:"completed",items:[{id:"u",type:"userMessage",content:[{type:"text",text:"请新建独立会话\n工作台本轮范围整理 INTERNAL_HOST_ONLY"}]},{id:"a",type:"agentMessage",phase:"final_answer",text:'已整理只读范围\n<workbench-collaboration>{"intentId":"PRIVATE_INTENT_ID"}</workbench-collaboration>'}]}],nextCursor:null,eventCursor:0,eventEpoch:"test",historyMode:"native"});
+ conversationApi.readPage=async id=>({thread:{id,cwd:"/work",name:"自然语言聊天"},link:{threadId:id,cwd:"/work",createdAt:"now"},turns:[{id:"natural-turn",status:"completed",items:[{id:"u",type:"userMessage",content:[{type:"text",text:"请新建独立会话\n工作台本轮范围整理 INTERNAL_HOST_ONLY"},{type:"localImage",mediaUrl:"/api/conversations/natural-display/media/first-image"}]},{id:"cmd",type:"commandExecution",command:"读取材料",status:"completed"},{id:"followup",type:"userMessage",content:[{type:"text",text:"补充：使用新课件"},{type:"text",text:"本轮任务规则发现（流程约定，非机械权限拦截）：INTERNAL_RULE_CONTEXT"},{type:"localImage",mediaUrl:"/api/conversations/natural-display/media/followup-image"}]},{id:"a",type:"agentMessage",phase:"final_answer",text:'已整理只读范围\n<workbench-collaboration>{"intentId":"PRIVATE_INTENT_ID"}</workbench-collaboration>'}]}],nextCursor:null,eventCursor:0,eventEpoch:"test",historyMode:"native"});
  conversationApi.readCollaboration=async()=>({tasks:[],messages:[],questions:[],intents:[],display:[{turnId:"natural-turn",userText:"请新建独立会话"}]});conversationApi.listCollaborationOutcomes=async()=>[];conversationApi.events=()=>()=>{};
  const {window}=parseHTML("<html><body></body></html>");window.document.oninput=null;
  Object.defineProperty(window,"location",{configurable:true,value:{protocol:"http:"}});
  Object.assign(globalThis,{React,window,document:window.document,HTMLElement:window.HTMLElement,HTMLTextAreaElement:window.HTMLTextAreaElement,HTMLInputElement:window.HTMLInputElement,Event:window.Event,Node:window.Node,IS_REACT_ACT_ENVIRONMENT:true});Object.defineProperty(globalThis,"navigator",{configurable:true,value:window.navigator});
  const host=document.createElement("div");document.body.append(host);const {createRoot}=await import("react-dom/client");const root=createRoot(host);
  try {await act(async()=>root.render(<ConversationModule bootstrap={{settings:{projectRoot:"/work"},projects:[]} as unknown as BootstrapState} selectedProjectId=""/>));await act(async()=>[...host.querySelectorAll<HTMLButtonElement>("button")].find(node=>node.textContent?.includes("自然语言聊天"))!.click());
- assert.match(host.textContent!,/请新建独立会话/);assert.match(host.textContent!,/已整理只读范围/);assert.doesNotMatch(host.textContent!,/INTERNAL_HOST_ONLY|PRIVATE_INTENT_ID|workbench-collaboration/);
+ assert.match(host.textContent!,/请新建独立会话/);assert.match(host.textContent!,/已整理只读范围/);assert.doesNotMatch(host.textContent!,/INTERNAL_HOST_ONLY|PRIVATE_INTENT_ID|workbench-collaboration|INTERNAL_RULE_CONTEXT/);
+ assert.match(host.querySelector('[data-entry-key="natural-turn:followup"]')!.textContent!,/补充：使用新课件/);
+ assert.equal(host.querySelectorAll('.conversation__timeline-row--user img').length,2);
  }finally{await act(async()=>root.unmount());Object.assign(conversationApi,original);}
 });
 

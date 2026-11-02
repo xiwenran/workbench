@@ -157,6 +157,26 @@ test("运行中尚无事件时只显示等待状态", () => {
   assert.match(doc.querySelector(".conversation__process")!.textContent!, /等待第一个事件/);
 });
 
+test("同轮追加消息按发送位置显示，只有最后一段过程保持运行", () => {
+  const entries = [
+    entry("ask", "userMessage", { content: [{ type: "text", text: "开始制作" }] }),
+    entry("before", "commandExecution", { command: "读取资料", status: "completed" }),
+    entry("follow-up", "userMessage", { content: [{ type: "text", text: "用刚提供的课件" }] }),
+    entry("after", "commandExecution", { command: "生成图片", status: "inProgress" }),
+    entry("answer", "agentMessage", { text: "正在按新要求处理" })
+  ];
+  for (const running of [true, false]) {
+    const doc = render(entries, { running, afterTurn: () => <p data-after-turn>本轮成品</p> });
+    assert.deepEqual([...doc.querySelectorAll("[data-entry-key]")].map(n => n.getAttribute("data-entry-key")), ["ask", "before", "follow-up", "after", "answer"]);
+    assert.equal(doc.querySelector('[data-entry-key="follow-up"]')!.closest(".conversation__process"), null);
+    const cards = doc.querySelectorAll(".conversation__process");
+    assert.equal(cards.length, 2);
+    assert.equal(cards[0].classList.contains("is-live"), false);
+    assert.equal(cards[1].classList.contains("is-live"), running);
+    assert.equal(doc.querySelectorAll("[data-after-turn]").length, 1);
+  }
+});
+
 test("检查只显示异常和显式定位的记录，保留完整时间与阻止原因", () => {
   const doc = render([
     entry("check-a", "hookRun", { status: "completed", startedAt: "2026-10-15T01:02:03Z", entries: [{ text: "重复正文" }] }),

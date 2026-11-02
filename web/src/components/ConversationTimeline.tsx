@@ -363,35 +363,37 @@ type TurnViewProps = {
   focusedEntryKey: string;
   focusRequest: number;
   taskTurnId: string;
+  lastInTurn: boolean;
   onFileLink?: (path: string) => void;
   row: (entry: TimelineEntry) => ReactNode;
 };
 
-/** 一轮回答：本人消息 → 过程卡片（运行中展开，结束后折叠为「已处理」）→ 最终回答。 */
-function TurnView({ entries, running, waiting, runningStatus, sessionKey, focusedEntryKey, focusRequest, taskTurnId, onFileLink, row }: TurnViewProps) {
+/** 追加输入从原生发送位置开始新段，用户消息保留在过程卡片外。 */
+function TurnView({ entries, running, waiting, runningStatus, sessionKey, focusedEntryKey, focusRequest, taskTurnId, lastInTurn, onFileLink, row }: TurnViewProps) {
   const turnId = entries[0]?.turnId ?? "";
+  const processKey = `${turnId}:${entries[0]?.key ?? ""}`;
   const complete = !running;
   const turn = splitTurn(entries, running);
-  const [open, setOpenState] = useState(() => resolveInitialProcessOpen(sessionKey, turnId, complete));
+  const [open, setOpenState] = useState(() => resolveInitialProcessOpen(sessionKey, processKey, complete));
   const [dismissedFocus, setDismissedFocus] = useState(-1);
   const wasComplete = useRef(complete);
   useEffect(() => {
     setOpenState((current) => {
       const next = nextProcessOpenOnCompleteChange({ wasComplete: wasComplete.current, complete, currentOpen: current });
       wasComplete.current = complete;
-      rememberProcessOpen(sessionKey, turnId, next);
+      rememberProcessOpen(sessionKey, processKey, next);
       return next;
     });
-  }, [complete, sessionKey, turnId]);
+  }, [complete, sessionKey, processKey]);
   const focused = turn.process.some((entry) => entry.key === focusedEntryKey) && dismissedFocus !== focusRequest;
   const shown = !complete || open || focused;
   const toggle = () => {
     const next = !shown;
     if (!next) setDismissedFocus(focusRequest);
-    rememberProcessOpen(sessionKey, turnId, next);
+    rememberProcessOpen(sessionKey, processKey, next);
     setOpenState(next);
   };
-  const durationMs = entries.find((entry) => typeof entry.turnDurationMs === "number")?.turnDurationMs;
+  const durationMs = lastInTurn ? entries.find((entry) => typeof entry.turnDurationMs === "number")?.turnDurationMs : undefined;
   const summary = processSummary(turn.process, durationMs);
   const streaming = running && turn.final !== undefined;
   const showCard = turn.process.length > 0 || running && waiting;
@@ -480,19 +482,28 @@ export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAg
     turn.push(entry);
     turns.set(entry.turnId, turn);
   }
-  const groups = [...turns.values()];
+  const groups = [...turns.values()].flatMap((entries) => {
+    const segments: TimelineEntry[][] = [];
+    for (const entry of entries) {
+      const current = segments[segments.length - 1];
+      if (!current || foldKind(entry.item) === "user" && current.some(value => !["user", "check"].includes(foldKind(value.item)))) segments.push([entry]);
+      else current.push(entry);
+    }
+    return segments;
+  });
   const row = (entry: TimelineEntry) => <TimelineRow key={entry.key} entry={entry} focused={entry.key === focusedEntryKey} focusRequest={entry.key === focusedEntryKey ? focusRequest : 0} onArtifact={onArtifact} onFileLink={onFileLink} onSaveAgent={onSaveAgent} onLoadDetail={onLoadDetail} subtasks={subtasks} onSubtask={onSubtask} readOnly={readOnly} mediaThreadId={mediaThreadId} />;
   const summaryIndex = groups.findIndex((group) => taskTurnId && group.some((entry) => entry.turnId === taskTurnId));
-  const groupRunning = (group: TimelineEntry[]) => running && !group.some((entry) => terminalTurn.has(text(entry.turnStatus)));
+  const lastInTurn = (index: number) => !groups.slice(index + 1).some(later => later[0].turnId === groups[index][0].turnId);
+  const groupRunning = (group: TimelineEntry[], index: number) => running && lastInTurn(index) && !group.some((entry) => terminalTurn.has(text(entry.turnStatus)));
   return <>
     {hidden > 0 && <button className="conversation__timeline-more" onClick={() => setVisibleCount((count) => count + initialCount)}>显示更早的 {Math.min(hidden, initialCount)} 条记录（还有 {hidden} 条已加载）</button>}
-    {groups.map((group, index) => <div className="conversation__timeline-segment" key={group[0].turnId || group[0].key} data-turn-id={group[0].turnId}>
+    {groups.map((group, index) => <div className="conversation__timeline-segment" key={group[0].key} data-turn-id={group[0].turnId}>
       {index === summaryIndex && taskSummary}
-      <TurnView entries={group.filter((entry) => entry.item.type !== "hookRun")} running={groupRunning(group)} waiting={index === groups.length - 1}
+      <TurnView entries={group.filter((entry) => entry.item.type !== "hookRun")} running={groupRunning(group, index)} waiting={index === groups.length - 1} lastInTurn={lastInTurn(index)}
         runningStatus={runningStatus} sessionKey={sessionKey || mediaThreadId} focusedEntryKey={focusedEntryKey} focusRequest={focusRequest}
         taskTurnId={taskTurnId} onFileLink={readOnly ? undefined : onFileLink} row={row} />
       {group.some((entry) => entry.item.type === "hookRun") && <CheckGroup entries={group.filter((entry) => entry.item.type === "hookRun")} focusedEntryKey={focusedEntryKey} focusRequest={focusRequest}>{group.filter((entry) => entry.item.type === "hookRun").map(row)}</CheckGroup>}
-      {!groups.slice(index + 1).some((later) => later[0].turnId === group[0].turnId) && afterTurn?.(group[0].turnId)}
+      {lastInTurn(index) && afterTurn?.(group[0].turnId)}
     </div>)}
     {summaryIndex < 0 && taskSummary}
   </>;

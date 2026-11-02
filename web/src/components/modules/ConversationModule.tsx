@@ -1222,10 +1222,20 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
 
+  const displayedUserTurns = new Set<string>();
   const items = sessionMessages(threadId, turns, liveTimeline, activeTurn, Number(eventAfterRef.current.split(":").at(-1) ?? -1)).map(entry => {
     const intent = (collaboration.snapshot.display ?? collaboration.snapshot.intents)?.find(value => value.turnId === entry.turnId);
     if (!intent) return entry;
-    if (entry.item.type === "userMessage") return {...entry,item:{...entry.item,truncated:false,detailUrl:undefined,content:[{type:"text",text:intent.userText}]}};
+    if (entry.item.type === "userMessage") {
+      const first = !displayedUserTurns.has(entry.turnId);
+      displayedUserTurns.add(entry.turnId);
+      const content = Array.isArray(entry.item.content) ? entry.item.content : [];
+      const visible = content.filter(part => !part || typeof part !== "object" || part.type !== "text" ||
+        typeof part.text !== "string" || !/^(?:本轮任务规则发现（流程约定，非机械权限拦截）：|工作台可选范围建议（只整理，不创建或移交）：)/.test(part.text));
+      return {...entry,item:{...entry.item,...(first ? {truncated:false,detailUrl:undefined,
+        ...(typeof entry.item.text === "string" ? {text:intent.userText} : {}),
+        content:[{type:"text",text:intent.userText},...content.filter(part => part && typeof part === "object" && part.type !== "text")]} : {content:visible})}};
+    }
     if (entry.item.type === "agentMessage" && typeof entry.item.text === "string") {
       const start = entry.item.text.indexOf("<workbench-collaboration>");
       if (start >= 0) return {...entry,item:{...entry.item,truncated:false,detailUrl:undefined,text:entry.item.text.slice(0,start).trim() || "正在整理任务范围…"}};
