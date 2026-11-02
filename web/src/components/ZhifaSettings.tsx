@@ -10,7 +10,7 @@ import { ZhifaBackupPanel } from "./ZhifaBackupPanel.js";
 import { ZhifaImportPreferences } from './zhifa/ZhifaImportPreferences.js';
 import type { ZhifaAccounts, ZhifaMusicItem, ZhifaWorkspaceState } from "@core/zhifa-integration-types.js";
 
-const PARTS = { feishu: ["feishu"], schedule: ["schedule", "import", "music"], accounts: ["accounts", "host", "cloud"], backup: ["backup"] } as const;
+const PARTS = { feishu: ["feishu"], schedule: ["schedule", "import", "music"], accounts: ["accounts", "host"], backup: ["backup"] } as const;
 
 export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: string | null; onOpenSkills?: () => void; part?: "yixiaoer" | "draftExport" | "draftImport" | keyof typeof PARTS } = {}) {
   const api = getWorkbenchApi();
@@ -22,6 +22,18 @@ export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: s
   const [rememberSecrets, setRememberSecrets] = useState<Partial<Record<IntegrationSecretName, boolean>>>({});
   const [pane, setPane] = useState("feishu");
   const [accounts, setAccounts] = useState<ZhifaAccounts>();
+  const [accountsLoading, setAccountsLoading] = useState(false);
+  const [accountsError, setAccountsError] = useState("");
+  const [accountRevision, setAccountRevision] = useState(0);
+  useEffect(() => {
+    if (part !== "accounts" || !projectId) return;
+    let active = true;
+    setAccounts(undefined); setAccountsLoading(true); setAccountsError("");
+    void api.listZhifaAccounts(projectId).then(value => { if (active) setAccounts(value); })
+      .catch(cause => { if (active) setAccountsError(cause instanceof Error ? cause.message : String(cause)); })
+      .finally(() => { if (active) setAccountsLoading(false); });
+    return () => { active = false; };
+  }, [api, part, projectId, accountRevision]);
   const [musicPicker, setMusicPicker] = useState(false);
   const [musicAccountId, setMusicAccountId] = useState("");
   const [musicKeyword, setMusicKeyword] = useState("");
@@ -203,8 +215,12 @@ export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: s
       <details className="sc__fold"><summary>小红书、抖音分表</summary><div className="sc__fold-body">{(["xiaohongshu", "douyin"] as const).map((platform) => <div key={platform}><div className="zf-row"><span className="zf-row__label">{platform === "xiaohongshu" ? "小红书" : "抖音"} Table ID</span><div className="zf-row__control"><input className="zf-wide" aria-label={`${platform === "xiaohongshu" ? "小红书" : "抖音"} Table ID`} disabled={busy} value={settings.feishu.tables[platform].tableId} onChange={(event) => updateFeishu({ tables: { ...settings.feishu.tables, [platform]: { ...settings.feishu.tables[platform], tableId: event.target.value } } })} /></div></div>{secretField(`${platform === "xiaohongshu" ? "小红书" : "抖音"} App Token`, platform === "xiaohongshu" ? "xiaohongshuAppToken" : "douyinAppToken", settings.feishu.tables[platform].appTokenConfigured)}</div>)}</div></details>
       <div className="zf-foot"><button type="button" disabled={busy || !projectId} title={!projectId ? "先在项目管理中选择项目" : undefined} onClick={() => void checkConnection("feishu")}>检查飞书连接</button><button type="button" className="zf-primary" disabled={busy} onClick={() => void save("feishu", { feishu: { appId: settings.feishu.appId, tableId: settings.feishu.tableId, wikiUrl: settings.feishu.wikiUrl, tables: { xiaohongshu: { tableId: settings.feishu.tables.xiaohongshu.tableId }, douyin: { tableId: settings.feishu.tables.douyin.tableId } } } })}>保存飞书配置</button></div>
     </section>}
-    {part === "accounts" ? <section className="settings-card zf-settings-card"><h3>发布渠道</h3>
-      <div className="zf-row"><span className="zf-row__label">蚁小二账号</span><div className="zf-row__control"><span className="zf-row__value">{accounts ? `${accounts.accounts.length} 个 · 知发授权 ${accounts.authorization.xiaohongshu.length + accounts.authorization.douyin.length} 个` : "未读取"}</span><button type="button" disabled={busy || !projectId} onClick={() => projectId && void act(async () => { setAccounts(await api.listZhifaAccounts(projectId)); setNotice("账号状态已刷新，未更改授权。"); })}>刷新</button></div></div>
+    {part === "accounts" ? <section className="settings-card zf-settings-card"><h3>蚁小二账号</h3>
+      <div className="zf-row"><span className="zf-row__label">已连接账号</span><div className="zf-row__control"><span className="zf-row__value">{accountsLoading ? "正在读取…" : accounts ? `${accounts.accounts.length} 个` : "未取得账号列表"}</span><button type="button" disabled={busy || accountsLoading || !projectId} onClick={() => setAccountRevision(value => value + 1)}>刷新</button></div></div>
+      {accountsError && <p role="alert" className="zf-feedback zf-error">{accountsError}</p>}
+      {!projectId && <p className="sc__alert">发布工作区尚未准备好，请重新打开设置。</p>}
+      {accounts && !accounts.accounts.length && <p className="sc__hint">蚁小二当前没有返回账号，请检查连接设置。</p>}
+      {accounts?.accounts.map(account => <div className="zf-row" key={account.id}><span className="zf-row__label">{account.platformAccountName || account.id}</span><div className="zf-row__control"><span>{account.platformName}</span>{account.frozen && <span className="zf-tag is-warn">已冻结</span>}{account.operable === false && <span className="zf-tag is-warn">暂不可操作</span>}</div></div>)}
       <label className="zf-row zf-row--switch"><span className="zf-row__label">此设备作为发布主机</span><span className="sc-switch"><input type="checkbox" role="switch" aria-label="此设备作为发布主机" checked={settings.schedule.isMasterPublisher} disabled={busy} onChange={event => void save("schedule", { schedule: { periods: settings.schedule.periods, isMasterPublisher: event.target.checked } })} /><span className="sc-switch__track" /></span></label>
     </section> : <>
     {show("accounts") && <><section className="settings-card zf-settings-card"><h3>账号连接状态</h3><dl className="zf-meta"><dt>账号总数</dt><dd>{accounts?.accounts.length ?? "—"}</dd><dt>知发账号范围</dt><dd>{accounts ? accounts.authorization.xiaohongshu.length + accounts.authorization.douyin.length : "—"}</dd></dl><button type="button" disabled={busy || !projectId} onClick={() => projectId && void act(async () => { setAccounts(await api.listZhifaAccounts(projectId)); setNotice("账号状态已刷新，未更改授权。"); })}>刷新账号状态</button></section></>}

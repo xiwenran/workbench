@@ -37,7 +37,10 @@ test("知发设置使用固定业务空间，不随会话项目选择切换", as
   };
   const check = () => { const button = [...host.querySelectorAll("button")].find(button => button.textContent === "检查飞书连接"); assert.ok(button); return button; };
   try {
-    await render(""); await act(async () => [...host.querySelectorAll<HTMLElement>(".studio-settings-nav__item")].find(item => item.textContent?.includes("外部连接"))!.click()); assert.equal(check().disabled, false);
+    await render(""); await act(async () => [...host.querySelectorAll<HTMLElement>(".studio-settings-nav__item")].find(item => item.textContent?.includes("外部连接"))!.click());
+    await act(async () => host.querySelector<HTMLElement>('[role="tablist"][aria-label="外部连接设置"] [role="tab"]:nth-child(2)')!.click());
+    await act(async () => host.querySelector<HTMLElement>('[role="tablist"][aria-label="飞书用途"] [role="tab"]:nth-child(2)')!.click());
+    assert.equal(check().disabled, false);
     assert.doesNotMatch(host.textContent!, /先在工作台选择项目/);
     await act(async () => check().click()); assert.deepEqual(checked, ["current"]);
     await render("other"); await act(async () => check().click()); assert.deepEqual(checked, ["current", "current"]);
@@ -45,20 +48,19 @@ test("知发设置使用固定业务空间，不随会话项目选择切换", as
   } finally { await act(async () => root.unmount()); workbenchApi.getZhifaSettings = original.settings; workbenchApi.testZhifaConnection = original.check; hook.deregister(); }
 });
 
-test('发布账号在设置中登记，核对账号保留明确确认', async () => {
+test('发布账号直接显示蚁小二已有账号，切换标签保留填写内容', async () => {
   const hook = registerHooks({ load(url, context, next) { return url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context); } });
   const { window } = parseHTML('<html><body><div id="root"></div></body></html>');
   Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
   const { SettingsModule } = await import('./SettingsModule.js');
-  const { publishingWorkspaceApi } = await import('../../lib/publishing-workspace-api.js');
-  const { assistanceApi } = await import('../../lib/publishing-assistance-api.js');
   const { createRoot } = await import('react-dom/client');
-  const original = { ...publishingWorkspaceApi }, originalRead = assistanceApi.read;
-  const account = { id: 'b1', name: '测试账号', platform: 'xiaohongshu' as const, channel: 'bitbrowser' as const, accountId: 'uid', connectionId: 'window', enabled: true };
-  const view = { version: 1 as const, projectId: 'p1', projectRoot: '/project', revision: 1, bindings: [account], tasks: [], accountStates: [], schedulerRunning: false };
-  publishingWorkspaceApi.read = async () => view; assistanceApi.read = async () => ({ proposals: [] });
+  const original = { get: workbenchApi.getZhifaSettings, accounts: workbenchApi.listZhifaAccounts };
+  const settings = await new IntegrationSettingsService(new SettingsStore({ appDataDir: await fs.mkdtemp(path.join(os.tmpdir(), 'publishing-settings-tabs-')) })).read('zhifa');
+  settings.yixiaoer.teamId = 'saved-team';
+  settings.yixiaoer.apiKeyConfigured = true;
+  workbenchApi.getZhifaSettings = async () => settings;
   const calls: string[] = [];
-  publishingWorkspaceApi.mutate = async (_project, route) => { calls.push(route); return view; };
+  workbenchApi.listZhifaAccounts = async project => { calls.push(project); return { accounts: [{ id: 'a1', platformName: '小红书', platformAccountName: '语文账号', aliases: [] }], authorization: { xiaohongshu: [], douyin: [] } }; };
   const root = createRoot(document.getElementById('root')!);
   const project = { id: 'p1', name: '发布管理', path: '/project', status: 'active' };
   const props = { initialIntegration: 'publishing', selectedProjectId: 'p1', activeSection: 'workspace', workspaceDirectories: [], settingsDraft: EMPTY_SETTINGS, bootstrap: { settings: EMPTY_SETTINGS, projects: [project], businessWorkspaces: { publishing: project }, tasks: [], groups: [] } } as unknown as React.ComponentProps<typeof SettingsModule>;
@@ -66,14 +68,21 @@ test('发布账号在设置中登记，核对账号保留明确确认', async ()
   try {
     await act(async () => root.render(<SettingsModule {...props} />));
     assert.equal(document.querySelector('.studio-settings-nav__item[aria-current="page"] .studio-settings-nav__name')?.textContent, '发布账号');
-    assert.ok(button('登记账号'));
-    await act(async () => button('登记账号').click());
-    const forms = document.querySelectorAll('form');
-    await act(async () => forms[forms.length - 1]!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
-    assert.deepEqual(calls, ['/bindings']);
-    await act(async () => button('登录核对').click());
-    assert.deepEqual(calls, ['/bindings']);
-    await act(async () => button('确认继续').click());
-    assert.deepEqual(calls, ['/bindings', '/bindings/b1/verify']);
-  } finally { await act(async () => root.unmount()); Object.assign(publishingWorkspaceApi, original); assistanceApi.read = originalRead; hook.deregister(); }
+    assert.deepEqual(calls, ['p1']);
+    assert.match(document.body.textContent!, /语文账号/);
+    assert.doesNotMatch(document.body.textContent!, /登记账号|小红书真实账号 ID/);
+    await act(async () => button('连接设置').click());
+    const input = document.querySelector<HTMLInputElement>('[aria-label="Team ID"]')!;
+    assert.equal(input.value, 'saved-team');
+    assert.equal(document.querySelector('input[aria-label="蚁小二 API Key"]')?.getAttribute('placeholder'), '已保存，填写可替换');
+    await act(async () => button('蚁小二账号').click());
+    await act(async () => button('连接设置').click());
+    assert.equal(document.querySelector('[aria-label="Team ID"]'), input);
+    assert.equal(input.value, 'saved-team');
+    workbenchApi.listZhifaAccounts = async () => { throw new Error('账号服务不可达'); };
+    await act(async () => button('蚁小二账号').click());
+    await act(async () => button('刷新').click());
+    assert.match(document.body.textContent!, /账号服务不可达/);
+    assert.doesNotMatch(document.body.textContent!, /语文账号|当前没有返回账号/);
+  } finally { await act(async () => root.unmount()); workbenchApi.getZhifaSettings = original.get; workbenchApi.listZhifaAccounts = original.accounts; hook.deregister(); }
 });

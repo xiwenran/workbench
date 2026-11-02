@@ -26,7 +26,6 @@ import { ComputerUseSettings } from "../ComputerUseSettings.js";
 import { BrowserAutomationSettings } from "../BrowserAutomationSettings.js";
 import { SettingsCard } from "../SettingsKit.js";
 import { ZhifaBackupPanel } from "../ZhifaBackupPanel.js";
-import { PublishingAccountSettings } from '../PublishingWorkspacePanel.js';
 import type { PublishingConversationProps } from '../PublishingConversation.js';
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
@@ -48,7 +47,7 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
 ];
 
 /** 按原型合并后的分区：被并入的旧分区在所属分区里依次显示，外部跳转到旧分区时落到所属分区 */
-const SECTION_GROUPS: Partial<Record<SettingsNavSection, SettingsNavSection[]>> = { about: ["workspace"], publishing: ["publishing", "products"], rongjing: ["zhifa"] };
+const SECTION_GROUPS: Partial<Record<SettingsNavSection, SettingsNavSection[]>> = { about: ["workspace"], rongjing: ["zhifa"] };
 const MERGED_INTO: Partial<Record<SettingsNavSection, SettingsNavSection>> = { workspace: "about", products: "publishing", zhifa: "rongjing", presets: "rongjing", github: "connections", lark: "connections" };
 
 /** 外部（如「去配置 AI 连接」按钮）传入的 llm/image 都归到本模块的「AI 服务」虚拟分区 */
@@ -113,6 +112,9 @@ export function SettingsModule(props: {
   // 组件挂载时的初始 activeSection 不覆盖默认的「项目管理」。
   const [navSection, setNavSection] = useState<SettingsNavSection>(props.preparationRequest ? "workspace" : props.initialIntegration ?? (props.initialKnowledge ? "knowledge" : props.bootstrap?.managedCodex && props.activeSection === "llm" ? "ai" : "project"));
   const [guideOpen, setGuideOpen] = useState(false);
+  const [publishingTab, setPublishingTab] = useState(props.initialIntegration === "products" ? "shop" : "accounts");
+  const [connectionTab, setConnectionTab] = useState("github");
+  const [feishuTab, setFeishuTab] = useState("account");
   const [conversationDirectories, setConversationDirectories] = useState<string[]>([]);
   const [hiddenDirectories, setHiddenDirectories] = useState<string[]>([]);
   const [directoryError, setDirectoryError] = useState("");
@@ -194,12 +196,15 @@ section === "project" ? (
               onManageWorkspaceDirectory={props.onManageWorkspaceDirectory}
               directoryError={directoryError}
             />
-          ) : section === "products" ? (
-            <XiaohongshuProductSettings part="shop" />
           ) : section === "research" ? (
             <ResearchEnvironmentSettings />
           ) : section === "publishing" ? (
-            <div className="settings-page-stack"><PublishingAccountSettings projectId={integrationProjectId || null} onOpenSettings={() => setNavSection('zhifa')} conversation={props.conversation} /><ZhifaSettings projectId={integrationProjectId || null} part="accounts" /></div>
+            <div className="settings-page-stack">
+              <div className="studio-settings-tabs" role="tablist" aria-label="发布账号设置">{[["accounts", "蚁小二账号"], ["connection", "连接设置"], ["shop", "商品店铺"]].map(([value, label]) => <button type="button" role="tab" key={value} aria-selected={publishingTab === value} className={publishingTab === value ? "is-active" : ""} onClick={() => setPublishingTab(value!)}>{label}</button>)}</div>
+              <div hidden={publishingTab !== "accounts"}><ZhifaSettings projectId={integrationProjectId || null} part="accounts" /></div>
+              <div hidden={publishingTab !== "connection"}><ZhifaSettings projectId={integrationProjectId || null} part="yixiaoer" /></div>
+              <div hidden={publishingTab !== "shop"}><XiaohongshuProductSettings part="shop" /></div>
+            </div>
           ) : section === "zhifa" ? (
             <ZhifaSettings projectId={integrationProjectId || null} part="schedule" />
           ) : section === "wechat" ? (
@@ -215,7 +220,14 @@ section === "project" ? (
             </div>
           ) : section === "connections" ? (
             <div className="settings-page-stack">
-              <GitHubRepositoryPanel extraActions={<button type="button" className="ghost-button" aria-expanded={guideOpen} onClick={() => setGuideOpen(true)}>设置指南</button>} /><LarkConnectionPanel /><ZhifaSettings projectId={integrationProjectId || null} part="feishu" /><XiaohongshuProductSettings part="baidu" /><ZhifaSettings projectId={integrationProjectId || null} part="yixiaoer" />
+              <div className="studio-settings-tabs" role="tablist" aria-label="外部连接设置">{[["github", "GitHub"], ["feishu", "飞书"], ["baidu", "百度网盘"]].map(([value, label]) => <button type="button" role="tab" key={value} aria-selected={connectionTab === value} className={connectionTab === value ? "is-active" : ""} onClick={() => setConnectionTab(value!)}>{label}</button>)}</div>
+              <div hidden={connectionTab !== "github"}><GitHubRepositoryPanel extraActions={<button type="button" className="ghost-button" aria-expanded={guideOpen} onClick={() => setGuideOpen(true)}>设置指南</button>} /></div>
+              <div hidden={connectionTab !== "feishu"}><div className="settings-page-stack">
+                <div className="zf-seg" role="tablist" aria-label="飞书用途">{[["account", "账号授权"], ["publishing", "发布表格"]].map(([value, label]) => <button type="button" role="tab" key={value} aria-selected={feishuTab === value} aria-pressed={feishuTab === value} onClick={() => setFeishuTab(value!)}>{label}</button>)}</div>
+                <div hidden={feishuTab !== "account"}><LarkConnectionPanel /></div>
+                <div hidden={feishuTab !== "publishing"}><ZhifaSettings projectId={integrationProjectId || null} part="feishu" /></div>
+              </div></div>
+              <div hidden={connectionTab !== "baidu"}><XiaohongshuProductSettings part="baidu" /></div>
               {guideOpen && createPortal(<aside className="settings-guide" role="dialog" aria-label="外部连接设置指南" aria-modal="false">
                 <h5>外部连接设置指南<button type="button" className="settings-guide__close" aria-label="关闭设置指南" onClick={() => setGuideOpen(false)}>✕</button></h5>
                 <ol><li>GitHub：登录后授权只读仓库，再选择要关联的项目。</li><li>飞书：依次完成准备应用、账号授权、读取权限核对。</li><li>百度网盘：填写资料连接地址与凭据，保存后检查连接。</li><li>蚁小二：填写 Team ID 与 API Key，保存后检查连接。</li></ol>
