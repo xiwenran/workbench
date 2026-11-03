@@ -42,9 +42,14 @@ def platform_from_render(data,product_id):
     for sku in detail['skuList']:
         if sku['itemId']!=product_id or len(sku['skuVariantInfos'])!=1:
             raise RuntimeError('当前只支持单规格类型且商品归属一致')
-        image=sku['specImage']['path']
+        spec_image=sku.get('specImage')
+        if spec_image is not None and not isinstance(spec_image,dict):
+            raise RuntimeError('平台规格图结构异常，保留现场')
+        image=(spec_image or {}).get('path')
+        if image is not None and not isinstance(image,str):
+            raise RuntimeError('平台规格图路径异常，保留现场')
         rows.append({'product_id':product_id,'platform_sku_id':sku['skuId'],
-            'name':sku['skuVariantInfos'][0]['variantValue'],'image_id':'/'+image.lstrip('/'),
+            'name':sku['skuVariantInfos'][0]['variantValue'],'image_id':'/'+image.lstrip('/') if image else '',
             'price':money(sku['basePriceInfo']['price']/100),
             'stock':sum(s['stock'] for s in sku['baseStockInfos']),
             'link':sku['deliveryInfo']['deliveryLink'],'note':sku['deliveryInfo']['deliveryContent'],
@@ -315,6 +320,8 @@ def main(argv=None):
     parser.add_argument('--mode',choices=['snapshot','plan','fill','commit'],default='plan')
     parser.add_argument('--run')
     args=parser.parse_args(argv);config=json.loads(Path(args.config).read_text(encoding='utf-8'))
+    if args.mode=='snapshot' and (args.input or args.sku_record or args.delivery_status):
+        parser.error('snapshot 只读模式不能搭配新规格资料或发货准备参数')
     if args.input and args.sku_record:parser.error('--input 与 --sku-record 只能选一个')
     if args.sku_record and not args.delivery_status:parser.error('--sku-record 需明确 --delivery-status')
     product_id=config.get('product_id') or config.get('submitted_product_id')
@@ -338,7 +345,15 @@ def main(argv=None):
         with sync_playwright() as pw:
             browser=ui.connect(pw,config)
             with managed_page(browser.contexts[0],'product',run,review=args.mode=='fill') as page:
-                adapter=ProductBrowser(browser,page,config,run);baseline=adapter.snapshot()
+                adapter=ProductBrowser(browser,page,config,run)
+                if args.mode=='snapshot':
+                    from operation_control import operation
+                    with operation('read','sku_snapshot',recovery=True):
+                        baseline=adapter.snapshot()
+                    atomic_json(run/'snapshot.json',baseline)
+                    print(json.dumps({'run':str(run),'platform_skus':len(baseline['existing_skus']),'saved':False},ensure_ascii=False))
+                    return baseline
+                baseline=adapter.snapshot()
                 from uploader import record_set
                 mapping=existing_bindings(config,baseline['existing_skus'],record_set,
                                           [s['record_id'] for s in request['skus']])
@@ -346,7 +361,6 @@ def main(argv=None):
                 bindings={'product_record':config['product_record'],'product_id':product_id,
                           'sku_ids':{s['record_id']:s['platform_sku_id'] for s in mapping}}
                 atomic_json(run/'bindings.json',bindings);atomic_json(run/'mapped-skus.json',mapping)
-                if args.mode=='snapshot':print(json.dumps({'run':str(run),'mapped':len(mapping),'saved':False},ensure_ascii=False));return mapping
                 frozen=run/'new-sku-plan.json'
                 if frozen.exists():plan=json.loads(frozen.read_text(encoding='utf-8'))
                 else:

@@ -26,6 +26,9 @@ def main(argv=None):
     parser.add_argument('--sync-result', help='已获授权的上游成功同步结果；本命令不执行同步')
     parser.add_argument('--output', help='本地输出回执，须位于工作目录内')
     args, rest = parser.parse_known_args(argv)
+    sku_mode = argparse.ArgumentParser(add_help=False)
+    sku_mode.add_argument('--mode')
+    snapshot = args.command == 'sku' and sku_mode.parse_known_args(rest)[0].mode == 'snapshot'
     missing = [n + '.py' for n in MODULES if not (RUNTIME / (n + '.py')).is_file()]
     python_ok = sys.version_info >= (3, 10)
     playwright_ok = importlib.util.find_spec('playwright') is not None
@@ -43,7 +46,7 @@ def main(argv=None):
     control_command = args.command in ('control-status', 'acknowledge-stop')
     if not local_change and (args.sync_result or args.output):
         raise ValueError('--sync-result和--output仅用于prepare-main-change')
-    if missing or not python_ok or (not (local_change or control_command) and (not playwright_ok or not pillow_ok or not lark_ok)):
+    if missing or not python_ok or (not (local_change or control_command) and (not playwright_ok or (not snapshot and (not pillow_ok or not lark_ok)))):
         raise ValueError('本机依赖不完整，先运行 doctor')
     if not args.workdir or not args.config: raise ValueError('需显式 --workdir 和 --config')
     work = Path(args.workdir).expanduser().resolve()
@@ -53,7 +56,7 @@ def main(argv=None):
     config_path = config_path.resolve()
     if not config_path.is_relative_to(work): raise ValueError('配置必须位于本次工作目录内')
     config = json.loads(config_path.read_text(encoding='utf-8'))
-    required = ('shop_name','window_id','product_record') if control_command else ('base_id','product_table','product_record') if local_change else (
+    required = ('shop_name','window_id','product_record') if control_command else ('shop_name','window_id','product_record','bit_api') if snapshot else ('base_id','product_table','product_record') if local_change else (
         'base_id','product_table','sku_table','product_record','shop_name','source_shop','window_id','bit_api')
     for key in required:
         value = config.get(key)
@@ -108,7 +111,7 @@ def main(argv=None):
         print(json.dumps(result,ensure_ascii=False));return result
     call_args = ['--config',str(config_path),*rest]
     from operation_control import ProductRun
-    recovery = args.command == 'update' and any(value == '--resume' or value.startswith('--resume=') for value in rest)
+    recovery = snapshot or (args.command == 'update' and any(value == '--resume' or value.startswith('--resume=') for value in rest))
     allow_result_writeback = recovery and '--apply' in rest and '--writeback' in rest
     with ProductRun(config,work,args.command,recovery=recovery,allow_result_writeback=allow_result_writeback):
         if args.command == 'create':

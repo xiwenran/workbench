@@ -164,6 +164,7 @@ function adapt(relative: string, input: string): string {
 
 _INVALID_USER = "（本人消息来源无法核对，拒绝授权）"
 _authorization_paths = set()
+_authorization_active = False
 
 
 def extract_user_text(event: dict) -> str:
@@ -337,11 +338,41 @@ def unique_object(pairs):
     return result
 
 
+def scope_ended(text):
+    value = direct_authorization_text(text)
+    if re.search(r"另起|另一个任务|新任务|换个任务", value):
+        return True
+    for clause in re.split(r"[，。；\\n]", value):
+        leading = r"^\\s*(?:但|不过)?(?:请)?(?:先|暂时)?"
+        if re.match(leading + r"(?:撤销|取消|暂停|停止|只读)", clause):
+            return True
+        if re.match(leading + r"(?:别做|不要(?:再)?(?:写入|写|修改|改|做)|先不[写改做])", clause) and not authorization_paths(clause):
+            return True
+    return False
+
+
+def scoped_continuation(text):
+    value = direct_authorization_text(text).strip()
+    first = re.split(r"[，。；\\n]", value, maxsplit=1)[0]
+    if scope_ended(value):
+        return False
+    for clause in re.findall(r"[^，。；！？、,;!?\\n]+[，。；！？、,;!?]?", value):
+        if not _QUESTION_RE.search(clause) and re.fullmatch(r"(?:请|你)?(?:处理|修复)一下[，。；！,;!]?", clause.strip()):
+            prefix = value[:value.index(clause)].strip("，。；、,; \\n")
+            if prefix in ("", "这个问题", "这个问题如果要修复"):
+                return True
+    # Only an unambiguous reference to this approved task may inherit its scope.
+    # A named or changed object needs a fresh, explicit file-scope approval.
+    return not _QUESTION_RE.search(first) and bool(re.fullmatch(r"(?:你就|那就|请|就)?继续(?:执行|做|处理|完成|修复|上传)?(?:(?:原定|刚才|上述|已批准)的?(?:任务|工作|范围|修复)|(?:这个|这次|这批)(?:任务|工作|修复)?|(?:任务|工作|修复|商品上传)的这个)?(?:吧|下去)?", first))
+
+
 def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
-    global _authorization_paths
+    global _authorization_paths, _authorization_active
     _authorization_paths = set()
+    _authorization_active = False
     messages, proposal, manifest, receipts, calls = [], set(), None, {}, {}
     approved_manifest, exclusions = None, set()
+    accepted = None
     native_cwd = str(cwd)
     try:
         with Path(transcript_path).open(encoding="utf-8") as stream:
@@ -371,27 +402,46 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
                     if listed or referenced:
                         if (listed, referenced) != (proposal, manifest):
                             receipts, calls = {}, {}
+                            accepted = None
                         proposal, manifest = listed, referenced
                 text = extract_user_text(event)
                 if text:
                     messages.append(text)
                     messages = messages[-limit:]
+                    continuing = scoped_continuation(text)
+                    changed_continuation = re.match(r"^(?:你就|那就|请|就)?继续", direct_authorization_text(text).strip()) and not continuing
+                    ended = text == _INVALID_USER or scope_ended(text) or changed_continuation
+                    if ended:
+                        accepted = None
+                    current_exclusions = set()
+                    for clause in re.findall(r"[^，。；！？、,;!?\\n]+", direct_authorization_text(text)):
+                        if re.search(r"不要|不修改|不改|不写|排除|只读|禁止", clause):
+                            current_exclusions.update(authorization_paths(clause))
+                    if accepted and current_exclusions:
+                        paths, source, excluded = accepted
+                        accepted = (paths, source, excluded | current_exclusions)
+                    if continuing and accepted:
+                        paths, approved_manifest, excluded = accepted
+                        _authorization_paths, exclusions = set(paths), set(excluded)
+                        _authorization_active = True
+                        continue
                     if not list(approval_clauses(text)):
                         proposal, manifest, receipts, calls = set(), None, {}, {}
                     direct = set().union(*(authorization_paths(clause) for clause in approval_clauses(text)))
-                    _authorization_paths, approved_manifest, exclusions = direct or proposal, None, set()
+                    _authorization_paths, approved_manifest, exclusions = direct or proposal, None, current_exclusions
                     if not direct and manifest and list(approval_clauses(text)):
                         source, expected = manifest
                         expected = expected or receipts.get(Path(source).expanduser().parent)
                         approved_manifest = (source, expected)
-                    for clause in re.findall(r"[^，。；！？、,;!?\\n]+", direct_authorization_text(text)):
-                        if re.search(r"不要|不修改|不改|不写|排除|只读|禁止", clause):
-                            exclusions.update(authorization_paths(clause))
+                    _authorization_active = not ended and bool(list(approval_clauses(text)))
+                    if _authorization_active and (_authorization_paths or approved_manifest and approved_manifest[1]):
+                        accepted = (set(_authorization_paths), approved_manifest, set(exclusions))
         if approved_manifest:
             _authorization_paths = checked_manifest(*approved_manifest)
         _authorization_paths = _authorization_paths - exclusions
     except (OSError, ValueError, TypeError, AttributeError) as error:
         _authorization_paths = set()
+        _authorization_active = False
         print("授权来源或清单核对失败：" + str(error), file=sys.stderr)
         return [_INVALID_USER]
     return messages
@@ -400,7 +450,7 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
     const authStart = input.indexOf('def has_explicit_authorization(messages: list[str]) -> bool:');
     const authEnd = input.indexOf('\n\ndef is_forbidden_path(', authStart);
     if (authStart < 0 || authEnd < 0) throw new Error('授权判断适配定位失败');
-    input = input.slice(0, authStart) + 'def has_explicit_authorization(messages: list[str], target: Path) -> bool:\n    return str(target.resolve()) in _authorization_paths and bool(list(approval_clauses(messages[-1] if messages else "")))\n' + input.slice(authEnd);
+    input = input.slice(0, authStart) + 'def has_explicit_authorization(messages: list[str], target: Path) -> bool:\n    return _authorization_active and str(target.resolve()) in _authorization_paths\n' + input.slice(authEnd);
     replace('if has_explicit_authorization(_bash_messages):', 'if has_explicit_authorization(_bash_messages, _wt):');
     replace('or has_explicit_authorization(messages)):', 'or has_explicit_authorization(messages, target)):');
     replace('if has_explicit_authorization(messages):\n    allow()', 'if targets and all(has_explicit_authorization(messages, target) for target in targets):\n    allow()');

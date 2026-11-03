@@ -61,6 +61,16 @@
       "uploader.py"
     ],
     "purpose": "独立最小化工具页；操作前识别店铺状态变化弹框并保留表单",
-    "live_shop_write_verified": false
+    "live_shop_write_verified": false,
+    "readonly_sku_fix": {
+      "revision": "20261103-sku-read",
+      "purpose": "缺省规格图保持真实空值；只读快照独立于飞书规格绑定，写入路径原校验保留",
+      "files_sha256": {
+        "runtime/sku_updates.py": "1fbff4c6374fd9fdd8449758100255f85609aa4d9d4239f88eb8680c8a450b80",
+        "scripts/upload.py": "30b1497623cdc2728735a1df421c95eb6023d0bf1baeb0cdff0125353c5eade8"
+      },
+      "live_readonly_verified": false,
+      "live_upload_or_submit": false
+    }
   }
 }
