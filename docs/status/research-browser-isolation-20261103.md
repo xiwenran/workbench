@@ -2,7 +2,25 @@
 
 2026-11-03：本人批准保留工作台入口，底层改用完整开源项目，使用独立未登录环境和访客 Cookie，并要求复用研究手机的加密、网络与 IP 隔离思路。当前已接入源码服务，并完成独立资源候选的临时 Electron 业务验证；正式桌面构建和日用安装版尚未更新。下文按阶段保留原始失败、修正与验收边界，未修改虚拟手机、共享代理或 Obsidian。
 
-## 国内 API 二维码登录新进展（2026-11-03）
+## 免账号原项目继续对照（2026-11-04）
+
+本轮按本人最新要求继续，账号登录、扫码及个人浏览器会话导入保持停用。完整主页、主评论和子评论仍是目标，未降低验收。直接调用新候选的原函数，未新增工作台封装、修改生产采集代码或更新安装版。
+
+完整拉取 [rednote_downloader](https://github.com/SeanLi-Coder/rednote_downloader/tree/106966f552e45eb3af75055810ab51f940f767be)，固定版本 `106966f552e45eb3af75055810ab51f940f767be`，原源码工作区未修改。该项目默认读取个人 Chrome Cookie，故没有启动默认服务。研究调用采用其自带匿名单作品测试的空 CookieJar 方法，只调整研究调用环境：固定研究代理、禁止直连、全新浏览器、限制响应停止、关闭自动重试和放慢翻页。复用现有 Python／Playwright，并将原项目锁定的 yt-dlp `2026.8.19` 装入项目临时依赖目录，没有改全局依赖。
+
+| 原函数／路径 | 真实结果 | 能证明的范围 |
+| --- | --- | --- |
+| 抖音 `fetch_signed_profile_awemes` | 浏览器初始 Cookie 数为 0，出口与研究采样一致；在签名网页脚本发现阶段返回 `TemporaryAccessError`，原错误分类为 `signer-html`；没有观察到主页 API 响应、没有合法分页 | 原项目匿名签名入口在当前环境未通过；尚不能归因为主页接口拒绝 |
+| 抖音 `discover_profile(use_browser_cookies=False)` | 新建另一空白会话，出口核对通过；打开主页后返回 `TemporaryAccessError`，未进入原函数的滚动扫描，未观察到主页 API 响应 | 未取得完整主页；本次回执未保留异常正文，不能进一步断言限流、空白页或具体平台原因 |
+| 小红书 `discover_profile(use_browser_cookies=False)` | 源码只从 `INITIAL_STATE.user.notes` 和普通网页滚动读取，目标仍是先前发生跨域跳转的网页入口；仓库没有主／子评论采集实现 | 没有新的匿名评论或分页依据，本轮没有重复发送小红书平台请求 |
+
+签名入口最初一次研究调用在本地空 CookieJar 转换处停止，未启动浏览器或发送平台请求；补齐作者匿名测试同样使用的空转换后才取得表中线上结果。该离线失败回执不计为平台拒绝。两次真实浏览器运行最终均无残留浏览器 PID。证据位于 `.tmp/research-candidates-20261103/rednote-signed-1793721479105.json`、`rednote-signed-1793721530771.json`、`rednote-browser-1793721568536.json`；研究调用脚本为同目录 `rednote-profile.py` 和 `rednote-profile-run.mjs`。
+
+在线站路线继续只查原理和公开源码，没有运行付费或体验服务。[share_service 的公开源码](https://apify.com/share_service/xiaohongshu-user-post/source-code) 中，主入口读取一次主页 HTML，再用 `#userPostedFeeds .note-item` 提取卡片，没有分页和评论实现；导入的前端模块还带账号 Cookie 与顶层请求副作用，故没有运行该入口或复用其中的账号材料。该实现不能补齐目标。[memo23 的新服务](https://apify.com/memo23/xiaohongshu-all-in-one-scraper) 声称支持免登录完整评论，但本次公开页面没有提供源码入口，未找到可本地复现的核心；服务宣传不能代替匿名完整实测。[xiaohongshu-cli 当前原文档](https://github.com/tamnd/xiaohongshu-cli/blob/main/README.md#how-it-reads-data) 仍明确将评论列为需账号的签名接口，未据此重跑已有失败路径。另从 [tz-yang/douyin 原源码](https://github.com/tz-yang/douyin/blob/main/core/api_client.py) 提取浏览器主页函数，与已实测的 `DouYin-Downloader-contrast` 同一函数逐字符比较完全相同，未把换仓库名称算作新路径，也没有重复平台请求。
+
+结论：新增原项目对照仍未解除完整目标阻塞。现有公开链接正文和媒体样本保留有效，抖音主／子评论已有小样本末页证据；两平台完整主页及小红书完整主／子评论尚未通过。后续接入仍以可复现的本地匿名完整分页为条件，不能将首次成功、HTTP 200、缺列表或付费接口的说明算作通过。
+
+## 国内 API 二维码登录阶段记录（2026-11-03）
 
 ### 当前范围：只考虑免账号路线
 
