@@ -1,0 +1,585 @@
+{
+  "schemaVersion": 1,
+  "target": "darwin-arm64",
+  "python": {
+    "version": "3.13.17",
+    "release": "20261021",
+    "archive": "cpython-3.13.17+20261021-aarch64-apple-darwin-install_only.tar.gz",
+    "sha256": "9c985cbf327425873469896ce748c7134b6deca8edb81e93c589ad2fc5aff445",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.13.17%2B20261021-aarch64-apple-darwin-install_only.tar.gz"
+  },
+  "sdkPackages": {
+    "DouK-Downloader": [
+      {
+        "name": "aiofiles",
+        "version": "25.1.0",
+        "wheel": "aiofiles-25.1.0-py3-none-any.whl",
+        "bytes": 14668,
+        "sha256": "abe311e527c862958650f9438e859c1fa7568a141b22abcd015e120e86a85695",
+        "source": "pypi"
+      },
+      {
+        "name": "aiosqlite",
+        "version": "0.22.1",
+        "wheel": "aiosqlite-0.22.1-py3-none-any.whl",
+        "bytes": 17405,
+        "sha256": "21c002eb13823fad740196c5a2e9d8e62f6243bd9e7e4a1f87fb5e44ecb4fceb",
+        "source": "pypi"
+      },
+      {
+        "name": "annotated-doc",
+        "version": "0.0.5",
+        "wheel": "annotated_doc-0.0.5-py3-none-any.whl",
+        "bytes": 5302,
+        "sha256": "117bac03a25ede5df5440e855b32d556049ca169ead221505badf432fed4b101",
+        "source": "pypi"
+      },
+      {
+        "name": "annotated-types",
+        "version": "0.8.0",
+        "wheel": "annotated_types-0.8.0-py3-none-any.whl",
+        "bytes": 13427,
+        "sha256": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
+        "source": "pypi"
+      },
+      {
+        "name": "anyio",
+        "version": "4.15.1",
+        "wheel": "anyio-4.15.1-py3-none-any.whl",
+        "bytes": 132079,
+        "sha256": "6152fdbbf9a77fdec97731721bebf7c4c44f7c29b424b0065826173efc7ed101",
+        "source": "pypi"
+      },
+      {
+        "name": "certifi",
+        "version": "2026.7.22",
+        "wheel": "certifi-2026.7.22-py3-none-any.whl",
+        "bytes": 136983,
+        "sha256": "62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775",
+        "source": "pypi"
+      },
+      {
+        "name": "cffi",
+        "version": "2.1.1",
+        "wheel": "cffi-2.1.1-cp313-cp313-macosx_11_0_arm64.whl",
+        "bytes": 184764,
+        "sha256": "19ee6127ee34de7d83ce3d371ebc5ed91addbdcc39f9ab15ce4eb35a4e534971",
+        "source": "pypi"
+      },
+      {
+        "name": "click",
+        "version": "8.5.0",
+        "wheel": "click-8.5.0-py3-none-any.whl",
+        "bytes": 125251,
+        "sha256": "255bc9599cf7748b4b1a446ccc735421bd08a2ae529a8b88597d3de5664ee360",
+        "source": "pypi"
+      },
+      {
+        "name": "curl-cffi",
+        "version": "0.16.3",
+        "wheel": "curl_cffi-0.16.3-cp310-abi3-macosx_11_0_arm64.whl",
+        "bytes": 2784023,
+        "sha256": "f3b63da797912bc82911e34dfe449725514e4281527fb516931fc457087cfb44",
+        "source": "pypi"
+      },
+      {
+        "name": "emoji",
+        "version": "2.15.0",
+        "wheel": "emoji-2.15.0-py3-none-any.whl",
+        "bytes": 608433,
+        "sha256": "205296793d66a89d88af4688fa57fd6496732eb48917a87175a023c8138995eb",
+        "source": "pypi"
+      },
+      {
+        "name": "et-xmlfile",
+        "version": "2.0.0",
+        "wheel": "et_xmlfile-2.0.0-py3-none-any.whl",
+        "bytes": 18059,
+        "sha256": "7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa",
+        "source": "pypi"
+      },
+      {
+        "name": "fastapi",
+        "version": "0.141.1",
+        "wheel": "fastapi-0.141.1-py3-none-any.whl",
+        "bytes": 131954,
+        "sha256": "bfb91aa2d334c61cb35ba9a116fc123b3d3df31640b801cf57a7a78ec3f603b3",
+        "source": "pypi"
+      },
+      {
+        "name": "h11",
+        "version": "0.16.0",
+        "wheel": "h11-0.16.0-py3-none-any.whl",
+        "bytes": 37515,
+        "sha256": "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86",
+        "source": "pypi"
+      },
+      {
+        "name": "idna",
+        "version": "3.19",
+        "wheel": "idna-3.19-py3-none-any.whl",
+        "bytes": 68550,
+        "sha256": "815e7be7a7806d54abb586dc943addc79e8b2ee16915059658cbeff4b1b43bf4",
+        "source": "pypi"
+      },
+      {
+        "name": "javascript",
+        "version": "1!1.2.6",
+        "wheel": "javascript-1!1.2.6-py3-none-any.whl",
+        "bytes": 34802,
+        "sha256": "0c68af196d450715bb74e9a25f11db67435070d91ceaff5ef28c4b4c95235ebf",
+        "source": "pypi"
+      },
+      {
+        "name": "lxml",
+        "version": "6.1.3",
+        "wheel": "lxml-6.1.3-cp313-cp313-macosx_10_13_universal2.whl",
+        "bytes": 8590357,
+        "sha256": "3a48093cdb058a93af842ede9703520e810b05dcd0fc6d7190a06376c3bfb6bd",
+        "source": "pypi"
+      },
+      {
+        "name": "markdown-it-py",
+        "version": "4.2.0",
+        "wheel": "markdown_it_py-4.2.0-py3-none-any.whl",
+        "bytes": 91687,
+        "sha256": "9f7ebbcd14fe59494226453aed97c1070d83f8d24b6fc3a3bcf9a38092641c4a",
+        "source": "pypi"
+      },
+      {
+        "name": "mdurl",
+        "version": "0.1.2",
+        "wheel": "mdurl-0.1.2-py3-none-any.whl",
+        "bytes": 9979,
+        "sha256": "84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8",
+        "source": "pypi"
+      },
+      {
+        "name": "openpyxl",
+        "version": "3.1.5",
+        "wheel": "openpyxl-3.1.5-py2.py3-none-any.whl",
+        "bytes": 250910,
+        "sha256": "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2",
+        "source": "pypi"
+      },
+      {
+        "name": "pycparser",
+        "version": "3.0",
+        "wheel": "pycparser-3.0-py3-none-any.whl",
+        "bytes": 48172,
+        "sha256": "b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992",
+        "source": "pypi"
+      },
+      {
+        "name": "pydantic",
+        "version": "2.13.5",
+        "wheel": "pydantic-2.13.5-py3-none-any.whl",
+        "bytes": 472589,
+        "sha256": "346a034f080da3755d8e9cb5e00e8b07de1d39e4f6e2c87d8ab7cafa0b269a73",
+        "source": "pypi"
+      },
+      {
+        "name": "pydantic-core",
+        "version": "2.46.5",
+        "wheel": "pydantic_core-2.46.5-cp313-cp313-macosx_11_0_arm64.whl",
+        "bytes": 1922768,
+        "sha256": "f332f0e72a5a0400141f830744e141bf9f97917878dbe968669e8a7fefea78ff",
+        "source": "pypi"
+      },
+      {
+        "name": "pygments",
+        "version": "2.21.0",
+        "wheel": "pygments-2.21.0-py3-none-any.whl",
+        "bytes": 1250147,
+        "sha256": "2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9",
+        "source": "pypi"
+      },
+      {
+        "name": "pyperclip",
+        "version": "1.11.0",
+        "wheel": "pyperclip-1.11.0-py3-none-any.whl",
+        "bytes": 11063,
+        "sha256": "299403e9ff44581cb9ba2ffeed69c7aa96a008622ad0c46cb575ca75b5b84273",
+        "source": "pypi"
+      },
+      {
+        "name": "rich",
+        "version": "15.0.0",
+        "wheel": "rich-15.0.0-py3-none-any.whl",
+        "bytes": 310654,
+        "sha256": "33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb",
+        "source": "pypi"
+      },
+      {
+        "name": "starlette",
+        "version": "1.6.0",
+        "wheel": "starlette-1.6.0-py3-none-any.whl",
+        "bytes": 75969,
+        "sha256": "a86dd39d14bb45f85a3d18525215a9ef0cfd1f192ac793220e72598c90335f0c",
+        "source": "pypi"
+      },
+      {
+        "name": "typing-extensions",
+        "version": "4.16.0",
+        "wheel": "typing_extensions-4.16.0-py3-none-any.whl",
+        "bytes": 45571,
+        "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+        "source": "pypi"
+      },
+      {
+        "name": "typing-inspection",
+        "version": "0.4.4",
+        "wheel": "typing_inspection-0.4.4-py3-none-any.whl",
+        "bytes": 14750,
+        "sha256": "65b8397ba37ccbce054456aaccddfc91e6e3083c92824df348d96ca832f3f147",
+        "source": "pypi"
+      },
+      {
+        "name": "uvicorn",
+        "version": "0.52.4",
+        "wheel": "uvicorn-0.52.4-py3-none-any.whl",
+        "bytes": 79871,
+        "sha256": "f86e41a149d7d05a9969337e3946a9c171c06a5d42680896daaba624aeac8da1",
+        "source": "pypi"
+      }
+    ],
+    "XHS-Downloader": [
+      {
+        "name": "aiofiles",
+        "version": "25.1.0",
+        "wheel": "aiofiles-25.1.0-py3-none-any.whl",
+        "bytes": 14668,
+        "sha256": "abe311e527c862958650f9438e859c1fa7568a141b22abcd015e120e86a85695",
+        "source": "pypi"
+      },
+      {
+        "name": "aiosqlite",
+        "version": "0.22.1",
+        "wheel": "aiosqlite-0.22.1-py3-none-any.whl",
+        "bytes": 17405,
+        "sha256": "21c002eb13823fad740196c5a2e9d8e62f6243bd9e7e4a1f87fb5e44ecb4fceb",
+        "source": "pypi"
+      },
+      {
+        "name": "annotated-doc",
+        "version": "0.0.5",
+        "wheel": "annotated_doc-0.0.5-py3-none-any.whl",
+        "bytes": 5302,
+        "sha256": "117bac03a25ede5df5440e855b32d556049ca169ead221505badf432fed4b101",
+        "source": "pypi"
+      },
+      {
+        "name": "annotated-types",
+        "version": "0.8.0",
+        "wheel": "annotated_types-0.8.0-py3-none-any.whl",
+        "bytes": 13427,
+        "sha256": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
+        "source": "pypi"
+      },
+      {
+        "name": "anyio",
+        "version": "4.15.1",
+        "wheel": "anyio-4.15.1-py3-none-any.whl",
+        "bytes": 132079,
+        "sha256": "6152fdbbf9a77fdec97731721bebf7c4c44f7c29b424b0065826173efc7ed101",
+        "source": "pypi"
+      },
+      {
+        "name": "bottle",
+        "version": "0.13.4",
+        "wheel": "bottle-0.13.4-py2.py3-none-any.whl",
+        "bytes": 103807,
+        "sha256": "045684fbd2764eac9cdeb824861d1551d113e8b683d8d26e296898d3dd99a12e",
+        "source": "pypi"
+      },
+      {
+        "name": "certifi",
+        "version": "2026.7.22",
+        "wheel": "certifi-2026.7.22-py3-none-any.whl",
+        "bytes": 136983,
+        "sha256": "62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775",
+        "source": "pypi"
+      },
+      {
+        "name": "cffi",
+        "version": "2.1.1",
+        "wheel": "cffi-2.1.1-cp313-cp313-macosx_11_0_arm64.whl",
+        "bytes": 184764,
+        "sha256": "19ee6127ee34de7d83ce3d371ebc5ed91addbdcc39f9ab15ce4eb35a4e534971",
+        "source": "pypi"
+      },
+      {
+        "name": "click",
+        "version": "8.5.0",
+        "wheel": "click-8.5.0-py3-none-any.whl",
+        "bytes": 125251,
+        "sha256": "255bc9599cf7748b4b1a446ccc735421bd08a2ae529a8b88597d3de5664ee360",
+        "source": "pypi"
+      },
+      {
+        "name": "curl-cffi",
+        "version": "0.16.3",
+        "wheel": "curl_cffi-0.16.3-cp310-abi3-macosx_11_0_arm64.whl",
+        "bytes": 2784023,
+        "sha256": "f3b63da797912bc82911e34dfe449725514e4281527fb516931fc457087cfb44",
+        "source": "pypi"
+      },
+      {
+        "name": "emoji",
+        "version": "2.16.0",
+        "wheel": "emoji-2.16.0-py3-none-any.whl",
+        "bytes": 610912,
+        "sha256": "c4230d80640def9071599ff56b1b5950fe13a2a94c0da98c5deab12431b24330",
+        "source": "pypi"
+      },
+      {
+        "name": "fastapi",
+        "version": "0.143.3",
+        "wheel": "fastapi-0.143.3-py3-none-any.whl",
+        "bytes": 144849,
+        "sha256": "75e8bd68e2f52f77d29b2879749c257d64de2d85282d25270caf2bfccce5efe5",
+        "source": "pypi"
+      },
+      {
+        "name": "h11",
+        "version": "0.16.0",
+        "wheel": "h11-0.16.0-py3-none-any.whl",
+        "bytes": 37515,
+        "sha256": "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86",
+        "source": "pypi"
+      },
+      {
+        "name": "idna",
+        "version": "3.20",
+        "wheel": "idna-3.20-py3-none-any.whl",
+        "bytes": 69583,
+        "sha256": "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c",
+        "source": "pypi"
+      },
+      {
+        "name": "linkify-it-py",
+        "version": "2.2.0",
+        "wheel": "linkify_it_py-2.2.0-py3-none-any.whl",
+        "bytes": 21971,
+        "sha256": "3adc40eb5af300b2605fcfdb968c24e1d780a90f1f2221af7c15e5111e94d443",
+        "source": "pypi"
+      },
+      {
+        "name": "lxml",
+        "version": "6.1.3",
+        "wheel": "lxml-6.1.3-cp313-cp313-macosx_10_13_universal2.whl",
+        "bytes": 8590357,
+        "sha256": "3a48093cdb058a93af842ede9703520e810b05dcd0fc6d7190a06376c3bfb6bd",
+        "source": "pypi"
+      },
+      {
+        "name": "markdown-it-py",
+        "version": "4.2.0",
+        "wheel": "markdown_it_py-4.2.0-py3-none-any.whl",
+        "bytes": 91687,
+        "sha256": "9f7ebbcd14fe59494226453aed97c1070d83f8d24b6fc3a3bcf9a38092641c4a",
+        "source": "pypi"
+      },
+      {
+        "name": "mdit-py-plugins",
+        "version": "0.6.1",
+        "wheel": "mdit_py_plugins-0.6.1-py3-none-any.whl",
+        "bytes": 66663,
+        "sha256": "214c82fb2ac524472ab6a5bcab1de80f73b50443e187f401bfd77efbc7c6481d",
+        "source": "pypi"
+      },
+      {
+        "name": "mdurl",
+        "version": "0.1.2",
+        "wheel": "mdurl-0.1.2-py3-none-any.whl",
+        "bytes": 9979,
+        "sha256": "84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8",
+        "source": "pypi"
+      },
+      {
+        "name": "opentelemetry-api",
+        "version": "1.45.1",
+        "wheel": "opentelemetry_api-1.45.1-py3-none-any.whl",
+        "bytes": 60256,
+        "sha256": "b31553efa588ae44bc306f863c785c5333a9ecc091248c6ee68b4b6c87fdedfb",
+        "source": "pypi"
+      },
+      {
+        "name": "platformdirs",
+        "version": "4.13.4",
+        "wheel": "platformdirs-4.13.4-py3-none-any.whl",
+        "bytes": 32782,
+        "sha256": "502ce08e9d36cf90579ee44e1e764838842fa658e4975ef47344fd053011d2c8",
+        "source": "pypi"
+      },
+      {
+        "name": "proxy-tools",
+        "version": "0.1.0",
+        "wheel": "proxy_tools-0.1.0-py3-none-any.whl",
+        "bytes": 2935,
+        "sha256": "ecf3446df46e74cd610bd844c1480d7e05950755d93eba73fb3d99ed8f501cd1",
+        "source": "repacked-validated-pure-python",
+        "publishedBinary": false,
+        "payloadSha256": {
+          "proxy_tools/__init__.py": "d1539d95e1a713c068ca81d42e047b2c76568964cf277596d4e19efb22f476be",
+          "proxy_tools-0.1.0.dist-info/METADATA": "f47bce5f8e98d5c1ed8a44aee4168c6fcc9bd9bfc1dfc50aa7a5e5893d1be7a5",
+          "proxy_tools-0.1.0.dist-info/WHEEL": "98e75747d0b7c0c568bfb71263c3d8f970b3a374a6996087bc642be5cb09a1aa",
+          "proxy_tools-0.1.0.dist-info/top_level.txt": "5787cceffb627f279f0ca8c359b2a84462a455fee63525f3fbde19c2de0ff252"
+        }
+      },
+      {
+        "name": "pycparser",
+        "version": "3.11",
+        "wheel": "pycparser-3.11-py3-none-any.whl",
+        "bytes": 51178,
+        "sha256": "51d5a8ba2be0bbe440b99d2112604c95bbbc3c2748a64260186c541e1729cd80",
+        "source": "pypi"
+      },
+      {
+        "name": "pydantic",
+        "version": "2.14.1",
+        "wheel": "pydantic-2.14.1-py3-none-any.whl",
+        "bytes": 488106,
+        "sha256": "9195d967ec791692a04438115466764fb8b9a27b31f14a760437694f40d6b454",
+        "source": "pypi"
+      },
+      {
+        "name": "pydantic-core",
+        "version": "2.50.1",
+        "wheel": "pydantic_core-2.50.1-cp313-cp313-macosx_11_0_arm64.whl",
+        "bytes": 2024738,
+        "sha256": "0c003c3b7f49debb893d2d85ae099ac5959c9839e2f330fadb1fcdf7a6594482",
+        "source": "pypi"
+      },
+      {
+        "name": "pygments",
+        "version": "2.21.0",
+        "wheel": "pygments-2.21.0-py3-none-any.whl",
+        "bytes": 1250147,
+        "sha256": "2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9",
+        "source": "pypi"
+      },
+      {
+        "name": "pyobjc-core",
+        "version": "12.2.2",
+        "wheel": "pyobjc_core-12.2.2-cp313-cp313-macosx_10_13_universal2.whl",
+        "bytes": 6427113,
+        "sha256": "950bd2d9c74634398c4e3d24ef2f213d4e23d705083697464fa67afedc53c1ad",
+        "source": "pypi"
+      },
+      {
+        "name": "pyobjc-framework-cocoa",
+        "version": "12.2.2",
+        "wheel": "pyobjc_framework_cocoa-12.2.2-cp313-cp313-macosx_10_13_universal2.whl",
+        "bytes": 388181,
+        "sha256": "600b1723184ca094931330e79355274949965460e23de38628d601b5a967baf9",
+        "source": "pypi"
+      },
+      {
+        "name": "pyobjc-framework-quartz",
+        "version": "12.2.2",
+        "wheel": "pyobjc_framework_quartz-12.2.2-cp313-cp313-macosx_10_13_universal2.whl",
+        "bytes": 219404,
+        "sha256": "0ec9751904ef975bf0789d760dc4fadcb400edc4ffe4a736eb54971968babe5c",
+        "source": "pypi"
+      },
+      {
+        "name": "pyobjc-framework-security",
+        "version": "12.2.2",
+        "wheel": "pyobjc_framework_security-12.2.2-cp313-cp313-macosx_10_13_universal2.whl",
+        "bytes": 41303,
+        "sha256": "ca580d5f56e1222d63f1322a4fbf63be0bad77e77cca084290310df007b3fdde",
+        "source": "pypi"
+      },
+      {
+        "name": "pyobjc-framework-uniformtypeidentifiers",
+        "version": "12.2.2",
+        "wheel": "pyobjc_framework_uniformtypeidentifiers-12.2.2-py2.py3-none-any.whl",
+        "bytes": 5045,
+        "sha256": "1dc6a538df07c410e4bfd6457adcb0b663a5e0df331905dbe135bcfd3f89ae57",
+        "source": "pypi"
+      },
+      {
+        "name": "pyobjc-framework-webkit",
+        "version": "12.2.2",
+        "wheel": "pyobjc_framework_webkit-12.2.2-cp313-cp313-macosx_10_13_universal2.whl",
+        "bytes": 50395,
+        "sha256": "206f88451e1c3e152c72c16c2af2664646cd752a3007c9cda8029a9e3f0ec9a4",
+        "source": "pypi"
+      },
+      {
+        "name": "pyperclip",
+        "version": "1.11.0",
+        "wheel": "pyperclip-1.11.0-py3-none-any.whl",
+        "bytes": 11063,
+        "sha256": "299403e9ff44581cb9ba2ffeed69c7aa96a008622ad0c46cb575ca75b5b84273",
+        "source": "pypi"
+      },
+      {
+        "name": "pywebview",
+        "version": "6.2.1",
+        "wheel": "pywebview-6.2.1-py3-none-any.whl",
+        "bytes": 525463,
+        "sha256": "9d07275f53894ab4d5e2e0e996227193e7187dec276d9b624dccbce029216b46",
+        "source": "pypi"
+      },
+      {
+        "name": "rich",
+        "version": "15.0.0",
+        "wheel": "rich-15.0.0-py3-none-any.whl",
+        "bytes": 310654,
+        "sha256": "33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb",
+        "source": "pypi"
+      },
+      {
+        "name": "starlette",
+        "version": "1.8.0",
+        "wheel": "starlette-1.8.0-py3-none-any.whl",
+        "bytes": 79612,
+        "sha256": "dfdd6b29c26483288088d990eee59631dedadd66ce20d203402a7ca8e3c4656f",
+        "source": "pypi"
+      },
+      {
+        "name": "textual",
+        "version": "8.2.8",
+        "wheel": "textual-8.2.8-py3-none-any.whl",
+        "bytes": 731418,
+        "sha256": "267375fd402dc8d981457212efa71f0e3365fd17bba144ba9bb3ed7563cb374a",
+        "source": "pypi"
+      },
+      {
+        "name": "typing-extensions",
+        "version": "4.16.0",
+        "wheel": "typing_extensions-4.16.0-py3-none-any.whl",
+        "bytes": 45571,
+        "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+        "source": "pypi"
+      },
+      {
+        "name": "typing-inspection",
+        "version": "0.4.4",
+        "wheel": "typing_inspection-0.4.4-py3-none-any.whl",
+        "bytes": 14750,
+        "sha256": "65b8397ba37ccbce054456aaccddfc91e6e3083c92824df348d96ca832f3f147",
+        "source": "pypi"
+      },
+      {
+        "name": "uvicorn",
+        "version": "0.54.0",
+        "wheel": "uvicorn-0.54.0-py3-none-any.whl",
+        "bytes": 87427,
+        "sha256": "505bdb0f318731d45f1f712071fc781a8981f6847a31c902c9f5e652d4f67faf",
+        "source": "pypi"
+      },
+      {
+        "name": "websockets",
+        "version": "17.2",
+        "wheel": "websockets-17.2-cp313-cp313-macosx_11_0_arm64.whl",
+        "bytes": 215690,
+        "sha256": "cf8811d285acc91216368df7fb55cc8c9bf6fcd90eea42429c7186c7385a12b9",
+        "source": "pypi"
+      }
+    ]
+  },
+  "upstreamLockSha256": "18d01902a95ea396303eb374eb0ef4c7d6419207d8e3cf0bec7883199c184f6a"
+}

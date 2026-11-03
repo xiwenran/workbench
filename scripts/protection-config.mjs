@@ -39,17 +39,20 @@ export function desktopBuildMode(root, argv = process.argv.slice(2)) {
   const runId = argv.find((value) => value.startsWith("--run-id="))?.slice(9);
   const rongjingWorkerRoot = argv.find((value) => value.startsWith("--rongjing-worker-root="))?.slice(23);
   const echoRuntimeRoot = argv.find((value) => value.startsWith("--echo-runtime-root="))?.slice(20);
-  if (argv.some((value) => value.startsWith("--") && !['--protected', '--light'].includes(value) && !["--run-id=", "--source-root=", "--source-commit=", "--rongjing-worker-root=", "--echo-runtime-root=", '--component-catalog='].some((prefix) => value.startsWith(prefix)))) throw new Error("未知桌面构建参数");
+  const researchRuntimeRoot = argv.find(value => value.startsWith('--research-runtime-root='))?.slice('--research-runtime-root='.length);
+  if (argv.some((value) => value.startsWith("--") && !['--protected', '--light'].includes(value) && !["--run-id=", "--source-root=", "--source-commit=", "--rongjing-worker-root=", "--echo-runtime-root=", '--component-catalog=', '--research-runtime-root='].some((prefix) => value.startsWith(prefix)))) throw new Error("未知桌面构建参数");
   if (!isolatedMode && (runId || sourceRoot || sourceCommit)) throw new Error("--run-id 仅用于隔离保护构建或轻量构建");
   if (isolatedMode && (!runId || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(runId))) throw new Error("隔离构建须提供唯一 --run-id=<字母数字或连字符>");
   if (lightMode && (!componentCatalog || !path.isAbsolute(componentCatalog) || path.resolve(componentCatalog) !== componentCatalog)) throw new Error('轻量构建须提供 --component-catalog 规范绝对路径');
   if (!lightMode && componentCatalog) throw new Error('组件目录仅用于轻量构建');
   if (rongjingWorkerRoot && (!path.isAbsolute(rongjingWorkerRoot) || path.resolve(rongjingWorkerRoot) !== rongjingWorkerRoot)) throw new Error("融景冻结资源须提供规范绝对路径");
   if (echoRuntimeRoot && (!path.isAbsolute(echoRuntimeRoot) || path.resolve(echoRuntimeRoot) !== echoRuntimeRoot)) throw new Error('Echo 冻结资源须提供规范绝对路径');
+  if(researchRuntimeRoot&&(!path.isAbsolute(researchRuntimeRoot)||path.resolve(researchRuntimeRoot)!==researchRuntimeRoot))throw new Error('采集冻结资源须提供规范绝对路径');
+  if(researchRuntimeRoot&&(lightMode||platform!=='darwin'||arch!=='arm64'))throw new Error('采集冻结资源当前仅用于 macOS arm64 完整构建');
   const directory = isolatedMode ? path.join(root, ".tmp/protection", runId) : null;
   if (sourceRoot && (!path.isAbsolute(sourceRoot) || sourceRoot !== path.join(directory, "work/source"))) throw new Error("冻结源码入口必须位于本 run 的 work/source");
   if (sourceCommit && !/^[a-f0-9]{40}$/.test(sourceCommit)) throw new Error("冻结源码须提供完整 commit");
-  return { protectedMode, lightMode, isolatedMode, componentCatalog, platform, arch, runId, directory, sourceRoot, sourceCommit, rongjingWorkerRoot, echoRuntimeRoot,
+  return { protectedMode, lightMode, isolatedMode, componentCatalog, platform, arch, runId, directory, sourceRoot, sourceCommit, rongjingWorkerRoot, echoRuntimeRoot, researchRuntimeRoot,
     stage: directory && path.join(directory, "stage"),
     work: directory && path.join(directory, "work"),
     output: directory && path.join(directory, "dist"),

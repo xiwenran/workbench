@@ -90,3 +90,22 @@ test('商品未知月销量不补零，原生界面仅输出正文和评论样�
   assert.equal(items[0]?.likesRaw, '5'); assert.equal(items[0]?.comments[0]?.author, '读者');
   assert.ok(!JSON.stringify(items).includes('not-for-ui'));
 });
+test('评论层级保留原编号、父编号和时间，不截断已返回回复或把未知变成空列表',()=>{
+  const child={id:'child',parentId:'main',author:'回复者',text:'回复',time:'原时间',replies:null};
+  const value=researchItems({kind:'note',data:{comments:[{id:'main',parentId:null,text:'正文',replies:[child]}]}})[0]!.comments[0]!;
+  assert.equal(value.id,'main');assert.equal(value.parentId,null);assert.deepEqual(value.replies,[child]);
+  const many=Array.from({length:101},(_,i)=>({...child,id:'child-'+i}));
+  assert.equal(researchItems({kind:'note',data:{comments:[{id:'main',replies:many}]}})[0]!.comments[0]!.replies?.length,101);
+  assert.equal(researchItems({kind:'note',data:{comments:[{id:'main',replies:null}]}})[0]!.comments[0]!.replies,null);
+  for(const replies of ['invalid',[{...child,parentId:'other'}]])assert.throws(()=>researchItems({kind:'note',data:{comments:[{id:'main',replies}]}}),/评论回复/);
+});
+test('评论分页范围保留有效页与异常停止，不把缺失范围补成完整或零页',()=>{
+  const progress={pages:[{added:1}],requests:2,stopReason:'http_error'};
+  const coverage={main:{...progress,stopReason:'end_reached'},replies:[{parentId:'main',...progress}],replyParentsSkipped:1};
+  const record={source:'douyin-original-share',kind:'note',data:{comments:[{id:'main',text:'评论'}],commentsCoverage:coverage}};
+  assert.deepEqual(researchItems(record)[0]!.commentCoverage,{main:{pages:1,requests:2,stopReason:'end_reached'},replies:[{parentId:'main',pages:1,requests:2,stopReason:'http_error'}],skippedReplyGroups:1});
+  assert.equal(researchItems({kind:'note',data:{comments:[]}})[0]!.commentCoverage,undefined);
+  assert.equal(researchItems({source:'xhs-original-share',kind:'note',data:{commentsCoverage:'original_share_page'}})[0]!.commentCoverage,undefined);
+  for(const changes of [{main:{...progress,requests:0}},{replyParentsSkipped:-1},{replies:[{parentId:'other',...progress}]},{replies:[coverage.replies[0],coverage.replies[0]]}])
+    assert.throws(()=>researchItems({...record,data:{...record.data,commentsCoverage:{...coverage,...changes}}}),/评论采集范围/);
+});

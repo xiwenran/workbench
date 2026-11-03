@@ -40,7 +40,7 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "connections", name: "外部连接", desc: "GitHub、飞书、网盘、蚁小二" },
   { id: "wechat", name: "微信", desc: "绑定与会话" },
   { id: "rongjing", name: "合成与排期", desc: "合成默认值、模板与扫描间隔" },
-  { id: "research", name: "内容雷达", desc: "采集环境与官方 App" },
+  { id: "research", name: "内容雷达", desc: "独立采集环境与读取范围" },
   { id: "computer", name: "电脑操作", desc: "允许 AI 操作本机应用" },
   { id: "browser", name: "浏览器操作", desc: "连接 Chrome 中选定的网页" },
   { id: "about", name: "关于工作台", desc: "名称、保存位置与版本" },

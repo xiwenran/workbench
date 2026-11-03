@@ -111,11 +111,11 @@ if(process.argv[2]!=='--child'){
   let ip;
   receipt.egressProbeFailures=[];
   for(const target of ['https://api.ipify.org?format=json','https://api64.ipify.org?format=json']){
-   try{await page.goto(target,{timeout:8000});const value=JSON.parse(await page.locator('body').innerText()).ip;if(!net.isIP(value))throw Error('Invalid egress address');ip=value;break}
+   try{const response=await context.request.get(target,{timeout:8000,maxRedirects:0});try{if(response.status()!==200)throw Error('Invalid egress response');const value=(await response.json()).ip;if(!net.isIP(value))throw Error('Invalid egress address');ip=value;break}finally{await response.dispose()}}
    catch(e){receipt.egressProbeFailures.push({host:new URL(target).hostname,errorClass:e.name})}
   }
   if(!ip)throw Error('Research browser egress verification unavailable; collection not started');
-  receipt.browserEgressIpSha256=createHash('sha256').update(ip).digest('hex');
+  receipt.browserEgressVerified=true;
   receipt.browserEgressAddressFamily=net.isIP(ip);
   const isXhs=process.env.RESEARCH_PLATFORM==='xhs';
   const sampleUrl=process.env.RESEARCH_SAMPLE_URL;

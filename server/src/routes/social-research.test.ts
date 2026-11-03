@@ -5,6 +5,22 @@ import { Hono } from 'hono';
 import { createSocialResearchRouter } from './social-research.js';
 import type { SocialResearchWorkspace } from '../../../packages/core/src/social-research/workspace.js';
 import type { ResearchEnvironmentManager } from '../../../packages/core/src/social-research/environment.js';
+
+test('任务停止与重试沿用本机会话保护，不接受额外参数', async () => {
+  let cancels = 0, retries = 0;
+  const service = { cancel: async () => { cancels++; return { status: 'cancelled' }; }, retry: async () => { retries++; return { status: 'running' }; } } as unknown as SocialResearchWorkspace;
+  const app = new Hono().route('/api', createSocialResearchRouter(service, { port: 1234, sessionToken: 'synthetic-session' }));
+  withLocalHttp(app, 1234);
+  const url = 'http://127.0.0.1:1234/api/research/projects/owned/jobs/job/';
+  const headers = { host: '127.0.0.1:1234', 'x-tuyan-session': 'synthetic-session', 'content-type': 'application/json' };
+  assert.equal((await app.request(url + 'cancel', { method: 'POST', body: '{}' })).status, 401);
+  assert.equal((await app.request(url + 'cancel', { method: 'POST', headers: { ...headers, origin: 'https://other.example' }, body: '{}' })).status, 403);
+  assert.equal((await app.request(url + 'retry', { method: 'POST', headers, body: '{"command":"arbitrary"}' })).status, 400);
+  assert.equal(cancels + retries, 0);
+  assert.equal((await app.request(url + 'cancel', { method: 'POST', headers, body: '{}' })).status, 200);
+  assert.equal((await app.request(url + 'retry', { method: 'POST', headers, body: '{}' })).status, 202);
+  assert.equal(cancels, 1); assert.equal(retries, 1);
+});
 import { mkdtemp, writeFile, open } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';

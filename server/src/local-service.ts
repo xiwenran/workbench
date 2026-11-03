@@ -103,6 +103,8 @@ import { PublishingAssistanceService } from '../../packages/core/src/publishing-
 import { createPublishingAssistanceRouter } from './routes/publishing-assistance.js';
 import { createZhifaIntegrationRouter } from "./routes/zhifa-integration.js";
 import { SocialResearchWorkspace } from "../../packages/core/src/social-research/workspace.js";
+import { OpenSourceResearchCollector } from "../../packages/core/src/social-research/open-source.js";
+import { managedResearchCollector } from "../../packages/core/src/social-research/managed-collector.js";
 import { ResearchEnvironmentManager } from "../../packages/core/src/social-research/environment.js";
 import {observeMobilePublication} from '../../packages/core/src/publishing-mobile-verification.js';
 import { createSocialResearchRouter } from "./routes/social-research.js";
@@ -314,10 +316,18 @@ export async function startLocalService(options: LocalServiceOptions) {
     : fileURLToPath(new URL("../../tools/social-research-android/", import.meta.url));
   const researchEnvironment = new ResearchEnvironmentManager(options.appDataDir, researchAdapterRoot);
   await researchEnvironment.initialize();
+  const researchCollector = options.managedCodex
+    ? managedResearchCollector(options.managedCodex.resourceRoot,components)
+    : new OpenSourceResearchCollector({
+      entry: fileURLToPath(new URL('../../tools/social-research-browser/runtime.mjs', import.meta.url)),
+      upstreamRoot: fileURLToPath(new URL('../../.tmp/research-browser-isolation-20261103/upstream/', import.meta.url)),
+      moduleRoot: fileURLToPath(new URL('../../node_modules/', import.meta.url))
+    });
   const research = new SocialResearchWorkspace({
     projectPath: async id => (await svc.getProject(id)).path,
     get runtimeRoot() { return researchEnvironment.root; },
-    adapterRoot: researchAdapterRoot
+    adapterRoot: researchAdapterRoot,
+    collector: researchCollector
   });
   svc.rongjingWorkspace.setImageCredentialsReader(credentials.rongjingImage);
   svc.rongjingWorkspace.setCachePreferencesReader(async () => validateIntegrationSettings((await integrationStore.load()).integrations ?? {}).rongjing.cache);

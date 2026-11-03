@@ -1,32 +1,36 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, lstat, realpath, readFile, writeFile, rename, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { saveObservation } from './research.js';
-import { collectNativeProfile, nativeAvailable, nativeDevice, resolveAccountUrl, type NativeOptions, type NativePlatform } from './native.js';
+import { saveObservation, productTarget } from './research.js';
+import { resolveAccountUrl, type NativeOptions, type NativePlatform } from './native.js';
 import { compareNativeSamples } from './native-compare.js';
 import { open } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { downloadMedia, maxVideoBytes, downloadLinks, type DownloadResult } from './downloads.js';
 import { collectDownload } from './download-sources.js';
+import { ResearchRuntimeError, withoutMediaAddresses, type ResearchCollector, type CollectorState } from './open-source.js';
 
 export type ResearchSource = 'link' | 'downloads' | NativePlatform;
 export const RESEARCH_CONVERSATION_OPERATIONS = ['list_accounts', 'add_account', 'list_jobs', 'get_job', 'start_collection', 'environment', 'device'] as const;
-export interface ResearchComment { author: string; text: string; time: string | null }
+export interface ResearchComment { author: string; text: string; time: string | null; id?: string; parentId?: string | null; replies?: ResearchComment[] | null }
+export interface ResearchCommentProgress { pages: number; requests: number; stopReason: string }
+export interface ResearchCommentCoverage { main: ResearchCommentProgress; replies: Array<ResearchCommentProgress & { parentId: string }>; skippedReplyGroups: number }
 export interface ResearchItem { title: string; text: string; url: string | null; imageCount: number; comments: ResearchComment[];
-  author?: string; likesRaw?: string | null; savesRaw?: string | null; commentsRaw?: string | null; publishedLabel?: string | null }
+  author?: string; likesRaw?: string | null; savesRaw?: string | null; commentsRaw?: string | null; publishedLabel?: string | null; commentCoverage?: ResearchCommentCoverage }
 export interface ResearchAccount { id: string; projectId: string; name: string; platform: NativePlatform; url: string; createdAt: string }
 interface IdentitySnapshot { source: string; target: string; observedAt: string; status: string; data: { items: Array<{ id?: string; identity?: string }> } }
 export interface ResearchJob {
   id: string; projectId: string; source: ResearchSource; target: string; createdAt: string;
-  status: 'running' | 'complete' | 'partial' | 'blocked' | 'failed' | 'unknown';
+  status: 'running' | 'complete' | 'partial' | 'blocked' | 'failed' | 'unknown' | 'cancelled';
   title: string; message: string; warnings: string[]; items: ResearchItem[]; evidencePath?: string;
   accountId?: string; identitySnapshot?: IdentitySnapshot;
+  diagnostic?: { code: string; evidenceDirectory?: string };
   downloads?: DownloadResult[];
   comparison?: { status: string; explanation: string; newlyObservedIds: string[] };
 }
-export interface ResearchEnvironment { available: boolean; platform: NativePlatform; state: string; busy: boolean }
+export interface ResearchEnvironment extends CollectorState {}
 export interface ResearchInput { source: ResearchSource; input: string; maxPages?: number; accountId?: string }
-interface Options extends NativeOptions { projectPath: (id: string) => Promise<string> }
+interface Options extends NativeOptions { projectPath: (id: string) => Promise<string>; collector?: ResearchCollector }
 const idPattern = /^[a-f0-9-]{36}$/;
 const text = (v: unknown, limit = 100_000) => typeof v === 'string' ? v.slice(0, limit) : '';
 const raw = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? String(v) : text(v, 80) || null;
@@ -46,16 +50,45 @@ function cleanUrl(value: unknown): string | null {
     return u.origin + u.pathname;
   } catch { return null; }
 }
-function comments(rows: any): ResearchComment[] {
+function comments(rows: any, depth = 0, parent?: string): ResearchComment[] {
   if (!Array.isArray(rows)) return [];
-  return rows.slice(0, 100).map(row => ({
-    author: text(row?.author ?? row?.user?.nickname, 120) || '未提供作者',
-    text: text(row?.text, 8000) || '此条内容未取得文字',
-    time: text(row?.publishedAt ?? row?.publishedLabel, 120) || null
-  }));
+  if (rows.length && depth > 8) throw new Error('评论回复层级异常');
+  return (depth ? rows : rows.slice(0, 100)).map(row => {
+    const id = typeof row?.id === 'string' && row.id ? row.id : undefined;
+    const parentId = row?.parentId === null ? null : typeof row?.parentId === 'string' && row.parentId ? row.parentId : undefined;
+    if (parent && parentId !== undefined && parentId !== parent) throw new Error('评论回复归属异常');
+    if (row?.replies !== undefined && row.replies !== null && !Array.isArray(row.replies)) throw new Error('评论回复格式异常');
+    return {
+      author: text(row?.author ?? row?.user?.nickname, 120) || '未提供作者',
+      text: text(row?.text, 8000) || '此条内容未取得文字',
+      time: text(row?.publishedAt ?? row?.publishedLabel ?? row?.time, 120) || null,
+      ...(id ? { id } : {}), ...(parentId !== undefined ? { parentId } : {}),
+      ...(row?.replies === null ? { replies: null } : Array.isArray(row?.replies) ? { replies: comments(row.replies, depth + 1, id) } : {})
+    };
+  });
+}
+function commentCoverage(value: any, rows: any, stored = false): ResearchCommentCoverage {
+  const progress = (row: any): ResearchCommentProgress => {
+    const pages = stored ? row?.pages : Array.isArray(row?.pages) ? row.pages.length : undefined;
+    if (!row || !Number.isSafeInteger(pages) || pages < 0 || !Number.isSafeInteger(row.requests) || row.requests < pages ||
+      typeof row.stopReason !== 'string' || !row.stopReason || row.stopReason.length > 80) throw new Error('评论采集范围格式异常');
+    return { pages, requests: row.requests, stopReason: row.stopReason };
+  };
+  const skipped = stored ? value?.skippedReplyGroups : value?.replyParentsSkipped;
+  if (!value || !Array.isArray(value.replies) || !Number.isSafeInteger(skipped) || skipped < 0)
+    throw new Error('评论采集范围格式异常');
+  const ids = new Set<string>(), parents = new Set((Array.isArray(rows) ? rows : []).map(row => row?.id));
+  return { main: progress(value.main), replies: value.replies.map((row: any) => {
+    if (typeof row?.parentId !== 'string' || !row.parentId || ids.has(row.parentId) || !parents.has(row.parentId)) throw new Error('评论采集范围归属异常');
+    ids.add(row.parentId); return { parentId: row.parentId, ...progress(row) };
+  }), skippedReplyGroups: skipped };
 }
 export function researchItems(record: any): ResearchItem[] {
   const data = record?.data ?? {};
+  if (String(record?.source).startsWith('opensource-') && record.kind === 'profile')
+    return (Array.isArray(data.items) ? data.items : []).map((item: any) => ({ title: text(item.title, 400) || '账号作品', text: text(item.text),
+      url: cleanUrl(item.url), imageCount: Number.isSafeInteger(item.imageCount) ? item.imageCount : 0, author: text(item.author, 120),
+      publishedLabel: text(item.publishedAt, 120) || null, likesRaw: raw(item.likes), commentsRaw: raw(item.commentsCount), comments: comments(item.comments) }));
   if (String(record?.source).startsWith('native-')) {
     const profileNameRow = (data.profile?.rows ?? []).find((row: any) => /，复制名字$/.test(text(row.description)));
     const profileName = text(profileNameRow?.text || text(profileNameRow?.description).replace(/，复制名字$/, ''), 120);
@@ -96,13 +129,14 @@ export function researchItems(record: any): ResearchItem[] {
     url: cleanUrl(record.target), imageCount: 0, comments: [] }];
   return [{ title: text(data.title, 400) || '采集内容', text: text(data.text), url: cleanUrl(record?.target),
     imageCount: Array.isArray(data.images) ? data.images.length : 0, comments: comments(data.comments),
+    ...(record?.source === 'douyin-original-share' && data.commentsCoverage !== undefined ? { commentCoverage: commentCoverage(data.commentsCoverage, data.comments) } : {}),
     author: text(data.author?.name, 120), likesRaw: raw(data.likesRaw), savesRaw: raw(data.collectsRaw),
     commentsRaw: raw(data.commentsCountRaw), publishedLabel: raw(data.publishedAt) }];
 }
 
 /** 项目目录内保存记录；界面、CLI 和后续工作台共用采集核心。 */
 export class SocialResearchWorkspace {
-  private active = new Map<string, { projectId: string; promise: Promise<void> }>();
+  private active = new Map<string, { projectId: string; promise: Promise<void>; controller: AbortController }>();
   private starting = new Set<string>();
   private failures = new Map<string, ResearchJob>();
   private accountWrites = new Map<string, Promise<unknown>>();
@@ -172,15 +206,12 @@ export class SocialResearchWorkspace {
     try { return await work; } finally { if (this.accountWrites.get(projectId) === work) this.accountWrites.delete(projectId); }
   }
   async environment(platform: NativePlatform): Promise<ResearchEnvironment> {
-    const available = await nativeAvailable(this.options);
-    const state = available ? (await nativeDevice('status', platform, this.options)).state : 'unavailable';
-    return { available, platform, state, busy: this.nativeBusy };
+    const state = this.options.collector ? await this.options.collector.environment(platform) :
+      { available: false, platform, state: 'unavailable', busy: false, message: '独立采集组件尚未就绪' };
+    return { ...state, busy: this.nativeBusy };
   }
   async device(action: 'start' | 'stop', platform: NativePlatform) {
-    if (this.nativeBusy) throw new Error('账号正在读取，请完成后再操作设备');
-    this.nativeBusy = true;
-    try { return await nativeDevice(action, platform, this.options); }
-    finally { this.nativeBusy = false; }
+    throw new Error('内容雷达使用独立访客环境，采集时自动准备，无需启动手机');
   }
   async start(projectId: string, input: ResearchInput): Promise<ResearchJob> {
     if (this.disposed) throw new Error('采集服务正在关闭');
@@ -209,38 +240,43 @@ export class SocialResearchWorkspace {
         status: 'running', title: '正在采集', message: '采集进行中，结果将保存到当前项目。', warnings: [], items: [],
         ...(input.accountId ? { accountId: input.accountId } : {}) };
       // 先登记运行归属，再跨越异步写入，避免同项目并发启动。
-      this.active.set(id, { projectId, promise: Promise.resolve() });
-      try { await this.persist(directory, job); }
+      const controller = new AbortController(), signal = AbortSignal.any([this.controller.signal, controller.signal]);
+      this.active.set(id, { projectId, promise: Promise.resolve(), controller });
+      try {
+        await writeFile(path.join(directory, 'request.json'), JSON.stringify(input), { mode: 0o600, flag: 'wx' });
+        await this.persist(directory, job);
+      }
       catch (error) { this.active.delete(id); throw error; }
-      const promise = this.execute(directory, job, input).catch(() => {
+      const promise = this.execute(directory, job, input, signal).catch(() => {
         this.failures.set(id, { ...job, status: 'failed', message: '采集结果保存失败，请检查项目目录与磁盘空间' });
       }).finally(() => {
         this.active.delete(id);
         if (native) this.nativeBusy = false;
       });
-      this.active.set(id, { projectId, promise });
+      this.active.set(id, { projectId, promise, controller });
       return { ...job };
     } catch (error) {
       if (native) this.nativeBusy = false;
       throw error;
     } finally { this.starting.delete(projectId); }
   }
-  private async execute(directory: string, job: ResearchJob, input: ResearchInput) {
+  private async execute(directory: string, job: ResearchJob, input: ResearchInput, signal: AbortSignal) {
     try {
       if (input.source === 'downloads') {
-        await this.executeDownloads(directory, job, input.input);
+        await this.executeDownloads(directory, job, input.input, input.maxPages ?? 1, signal);
         await this.persist(directory, job); return;
       }
       let record: any, evidence: string;
       if (input.source === 'link') {
-        record = await this.collectPublic(input.input);
-        evidence = await saveObservation(path.join(directory, 'evidence'), record);
+        const platform = this.linkPlatform(input.input);
+        record = platform && this.options.collector ? await this.options.collector.collect(platform, 'detail', input.input, input.maxPages ?? 1, signal) : await this.collectPublic(input.input);
+        signal.throwIfAborted();
+        evidence = await saveObservation(path.join(directory, 'evidence'), withoutMediaAddresses(record));
       } else {
-        const status = await nativeDevice('status', input.source, this.options);
-        if (status.state !== 'ready') throw new Error('账号读取设备尚未就绪，请先启动并刷新状态');
-        const result = await collectNativeProfile(input.source, input.input, path.join(directory, 'evidence'),
-          { ...this.options, signal: this.controller.signal, limit: 2, maxPages: input.maxPages ?? 1 });
-        record = result.record; evidence = result.report.directory;
+        if (!this.options.collector) throw new ResearchRuntimeError('runtime_unavailable', '独立采集组件尚未就绪，请在设置中检查内容雷达');
+        record = await this.options.collector.collect(input.source, 'profile', input.input, input.maxPages ?? 1, signal);
+        signal.throwIfAborted();
+        evidence = await saveObservation(path.join(directory, 'evidence'), record);
       }
       job.items = researchItems(record);
       job.status = record.status === 'blocked' ? 'blocked' : record.status === 'ok' ? 'complete' : 'partial';
@@ -259,26 +295,39 @@ export class SocialResearchWorkspace {
           try { job.comparison = compareNativeSamples(previous.identitySnapshot, job.identitySnapshot); }
           catch { job.comparison = { status: 'incomparable', newlyObservedIds: [], explanation: '历史记录与本次采集无法直接比较' }; }
         } else {
-          const identified = job.identitySnapshot.data.items.some(item => item.identity === 'official_copy_link' && item.id);
+          const identified = job.identitySnapshot.data.items.some(item => ['official_copy_link', 'platform_response'].includes(item.identity ?? '') && item.id);
           job.comparison = { status: job.status === 'blocked' ? 'access_failed' : identified ? 'baseline' : 'insufficient_identity',
             newlyObservedIds: [], explanation: job.status === 'blocked' ? '本次访问失败，未判断更新' :
               identified ? '已建立首轮样本，下一次检查可比较已核验编号' : '内容已保存，尚缺稳定作品编号，暂不判断新增' };
         }
       }
     } catch (error) {
-      job.status = 'failed'; job.title = '采集未完成';
-      job.message = error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, '[链接]').slice(0, 300) : '采集未完成';
+      const stopUnverified = error instanceof ResearchRuntimeError && ['stop_unverified', 'browser_cleanup_incomplete'].includes(error.code);
+      if (error instanceof ResearchRuntimeError) job.diagnostic = { code: error.code, evidenceDirectory: error.evidenceDirectory };
+      job.status = stopUnverified ? 'unknown' : signal.aborted ? 'cancelled' : error instanceof ResearchRuntimeError && error.code === 'runtime_unavailable' ? 'blocked' : 'failed';
+      job.title = stopUnverified ? '停止状态待确认' : signal.aborted ? '采集已停止' : '采集未完成';
+      job.message = signal.aborted && !stopUnverified ? '采集已停止，已保存的文件保留。' : error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, '[链接]').slice(0, 300) : '采集未完成';
     }
     await this.persist(directory, job);
   }
-  private async executeDownloads(directory: string, job: ResearchJob, input: string) {
+  private linkPlatform(input: string): NativePlatform | null {
+    const match = input.match(/https?:\/\/[^\s<>"「」]+/); if (!match) return null;
+    if (productTarget(input)) return null;
+    const host = new URL(match[0]).hostname;
+    return ['www.xiaohongshu.com', 'xiaohongshu.com', 'xhslink.cn', 'xhslink.com'].includes(host) ? 'xhs' :
+      ['www.douyin.com', 'www.iesdouyin.com', 'v.douyin.com'].includes(host) ? 'douyin' : null;
+  }
+  private async executeDownloads(directory: string, job: ResearchJob, input: string, maxPages: number, signal: AbortSignal) {
     const links = downloadLinks(input), inputs = new Set<string>(), identities = new Set<string>();
-    let totalBytes = 0;
+    let totalBytes = 0, stopUnverified = false;
     job.downloads = links.map((url, index) => ({ index, title: `作品 ${index + 1}`, url: cleanUrl(url)!, status: 'pending', files: [] }));
     job.items = []; job.title = '批量下载';
     for (const row of job.downloads) {
-      if (this.controller.signal.aborted) {
-        row.status = 'failed'; row.error = '工作台正在关闭，未自动重试'; continue;
+      if (stopUnverified) {
+        row.status = 'failed'; row.error = '上一项采集退出状态尚未确认，本项未开始'; continue;
+      }
+      if (signal.aborted) {
+        row.status = 'failed'; row.error = '采集已停止，尚未处理此项'; continue;
       }
       const link = links[row.index]!;
       if (inputs.has(link)) { row.status = 'duplicate'; continue; }
@@ -286,8 +335,10 @@ export class SocialResearchWorkspace {
       job.message = `正在处理第 ${row.index + 1}／${links.length} 条作品`;
       await this.persist(directory, job);
       try {
-        const record = await this.collectMedia(link);
-        const evidence = await saveObservation(path.join(directory, 'evidence'), record);
+        const source = this.linkPlatform(link);
+        const record = source && this.options.collector ? await this.options.collector.collect(source, 'detail', link, maxPages, signal) : await this.collectMedia(link);
+        signal.throwIfAborted();
+        const evidence = await saveObservation(path.join(directory, 'evidence'), withoutMediaAddresses(record));
         job.evidencePath = path.relative(path.dirname(path.dirname(directory)), evidence);
         const note = record.data;
         row.title = text(note.title, 400) || row.title;
@@ -313,13 +364,17 @@ export class SocialResearchWorkspace {
           const reserved = 2 * (row.kind === 'video' ? maxVideoBytes : 20 * 1024 ** 2);
           if (totalBytes + reserved > 512 * 1024 ** 2) throw new Error('本批下载达到 512 MiB 容量上限，已完成文件保留');
           totalBytes += reserved;
-          const saved = await this.saveMedia(url, path.join(directory, `${platform}-${note.id}-${index + 1}`), row.kind === 'video' ? 'video' : 'image', this.controller.signal);
+          const saved = await this.saveMedia(url, path.join(directory, `${platform}-${note.id}-${index + 1}`), row.kind === 'video' ? 'video' : 'image', signal);
           row.files.push(saved); totalBytes += saved.bytes - reserved;
           job.message = `正在处理第 ${row.index + 1}／${links.length} 条作品，已保存 ${row.files.length}／${urls.length} 个文件`;
           await this.persist(directory, job);
         }
         row.status = 'downloaded';
       } catch (error) {
+        if (error instanceof ResearchRuntimeError) {
+          job.diagnostic = { code: error.code, evidenceDirectory: error.evidenceDirectory };
+          if (['stop_unverified', 'browser_cleanup_incomplete'].includes(error.code)) stopUnverified = true;
+        }
         row.status = row.files.length ? 'partial' : 'failed'; row.error = error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, '[链接]').slice(0, 300) : '下载未完成';
       }
       await this.persist(directory, job);
@@ -329,8 +384,12 @@ export class SocialResearchWorkspace {
     const repeated = job.downloads.filter(v => v.status === 'duplicate').length;
     job.status = failed ? saved ? 'partial' : 'failed' : 'complete';
     if (!saved && job.downloads.some(v => v.files.length)) job.status = 'partial';
+    if (signal.aborted) job.status = 'cancelled';
+    if (stopUnverified) job.status = 'unknown';
     job.title = `批量下载：完整保存 ${saved} 条`;
     job.message = `已保存 ${saved} 条，跳过重复 ${repeated} 条，失败 ${failed} 条。`;
+    if (signal.aborted) job.message = `下载已停止，完整保存 ${saved} 条，已有文件保留。`;
+    if (stopUnverified) job.message = '停止请求已发出，退出状态尚未确认，已有文件保留，请先核对本次任务。';
     job.warnings = ['仅下载分享页公开返回的媒体，不代表已读取完整账号。遇来源缺失或限制时明确报错。文件已核对格式、字节数并记录校验值，未执行转写。失败项不自动重试，未完成的临时文件保留在任务目录。'];
     await writeFile(path.join(directory, 'materials.json'), JSON.stringify({ collectedAt: job.createdAt, downloads: job.downloads, items: job.items }, null, 2), { mode: 0o600 });
   }
@@ -356,7 +415,7 @@ export class SocialResearchWorkspace {
       if (this.failures.has(job.id)) return this.failures.get(job.id)!;
       if (!Array.isArray(job.items) || !Array.isArray(job.warnings) || typeof job.createdAt !== 'string' ||
           !Number.isFinite(Date.parse(job.createdAt)) || !['link', 'downloads', 'xhs', 'douyin'].includes(job.source) ||
-          !['running', 'complete', 'partial', 'blocked', 'failed', 'unknown'].includes(job.status) ||
+          !['running', 'complete', 'partial', 'blocked', 'failed', 'unknown', 'cancelled'].includes(job.status) ||
           typeof job.title !== 'string' || typeof job.message !== 'string')
         throw new Error('采集记录格式无效');
       job.target = cleanUrl(job.target) || '';
@@ -384,6 +443,7 @@ export class SocialResearchWorkspace {
       job.items = job.items.map(item => ({ title: text(item.title, 400), text: text(item.text),
         url: cleanUrl(item.url), imageCount: Number.isSafeInteger(item.imageCount) && item.imageCount >= 0 ? item.imageCount : 0,
         author: text(item.author, 120), likesRaw: raw(item.likesRaw), savesRaw: raw(item.savesRaw), commentsRaw: raw(item.commentsRaw),
+        ...(item.commentCoverage !== undefined ? { commentCoverage: commentCoverage(item.commentCoverage, item.comments, true) } : {}),
         publishedLabel: raw(item.publishedLabel), comments: comments(item.comments.map(row => ({ ...row, publishedLabel: row.time }))) }));
       if (job.status === 'running' && !this.active.has(job.id))
         return { ...job, status: 'unknown' as const, message: '上次采集状态未确认，请检查设备和已保存的证据，勿直接重复运行。' };
@@ -442,6 +502,31 @@ export class SocialResearchWorkspace {
     }
   }
   async wait(id: string) { await this.active.get(id)?.promise; }
+  async cancel(projectId: string, id: string) {
+    await this.root(projectId, false);
+    const active = this.active.get(id);
+    if (active) {
+      if (active.projectId !== projectId) throw new Error('采集任务不属于当前项目');
+      active.controller.abort();
+      await active.promise;
+    }
+    return this.get(projectId, id);
+  }
+  async retry(projectId: string, id: string) {
+    const job = await this.get(projectId, id);
+    if (job.status === 'unknown') throw new Error('上一次任务的实际退出状态尚未确认，暂不自动重试');
+    if (job.status === 'running' || job.status === 'complete') throw new Error('此任务当前没有可重试的失败项');
+    const file = path.join(await this.root(projectId, false), id, 'request.json');
+    const info = await lstat(file);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 32_000) throw new Error('原始采集请求不可读取，请重新输入链接');
+    const input = JSON.parse(await readFile(file, 'utf8')) as ResearchInput;
+    if (input.source === 'downloads' && job.downloads) {
+      const links = downloadLinks(input.input);
+      input.input = job.downloads.filter(row => !['downloaded', 'duplicate'].includes(row.status)).map(row => links[row.index]).filter(Boolean).join('\n');
+      if (!input.input) throw new Error('此批没有可重试的失败项');
+    }
+    return this.start(projectId, input);
+  }
   async downloadFile(projectId: string, id: string, index: number, fileIndex: number) {
     const job = await this.get(projectId, id), row = job.downloads?.[index], entry = row?.files[fileIndex];
     if (!Number.isSafeInteger(index) || index < 0 || !Number.isSafeInteger(fileIndex) || fileIndex < 0 || !entry) throw new Error('没有找到已下载文件');

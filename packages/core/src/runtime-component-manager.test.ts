@@ -7,12 +7,12 @@ import { RuntimeComponentManager } from './runtime-component-manager.js';
 import { parseRuntimeComponentCatalog, parseRuntimeComponentManifest, sha256, validateFiles } from './runtime-component-catalog.js';
 import type { RuntimeComponentCatalog } from './runtime-component-types.js';
 const logs = path.resolve('.tmp/light-share-20261027/component/qa/logs');
-async function fixture(options: { target?: string; extra?: boolean; mode?: number; link?: string; video?: boolean } = {}) {
-  await fs.mkdir(logs, { recursive: true }); const root = await fs.mkdtemp(path.join(logs, 'fixture-')); const mount = options.video ? 'video' : 'vendor/codex/darwin-arm64'; const name = `${mount}/codex`; const body = Buffer.from('fixture runtime');
+async function fixture(options: { target?: string; extra?: boolean; mode?: number; link?: string; video?: boolean; research?:boolean } = {}) {
+  await fs.mkdir(logs, { recursive: true }); const root = await fs.mkdtemp(path.join(logs, 'fixture-')); const mount = options.research ? 'social-research/runtime/darwin-arm64' : options.video ? 'video' : 'vendor/codex/darwin-arm64'; const name = `${mount}/codex`; const body = Buffer.from('fixture runtime');
   const files: Record<string, any> = { [name]: { kind: 'file', bytes: body.length, sha256: sha256(body), mode: 0o755 } };
   if (options.link) files[`${mount}/alias`] = { kind: 'symlink', target: options.link };
   if (options.video) files['bin/codex'] = { ...files[name] };
-  const id = options.video ? 'video' : 'codex';
+  const id = options.research ? 'social-research' : options.video ? 'video' : 'codex';
   const manifest = Buffer.from(JSON.stringify({ schemaVersion: 1, id, target: options.target ?? 'darwin-arm64', sourceCommit: 'a'.repeat(40), files }));
   const zip = new JSZip(); zip.file('component-manifest.json', manifest); zip.file(name, body, { unixPermissions: options.mode ?? 0o100755 }); if (options.extra) zip.file(`${mount}/extra`, 'extra'); if (options.link) zip.file(`${mount}/alias`, options.link, { unixPermissions: 0o120777 });
   if (options.video) zip.file('bin/codex', body, { unixPermissions: 0o100755 });
@@ -27,6 +27,16 @@ function withArchive(f: Awaited<ReturnType<typeof fixture>>, archive: Buffer): R
   const bytes = Buffer.from(JSON.stringify(catalog));
   return new RuntimeComponentManager({ ...f.init, catalogBytes: bytes, expectedCatalogSha256: sha256(bytes), fetch: (async () => new Response(new Uint8Array(archive))) as typeof fetch });
 }
+test('采集组件复用下载和完整性检查，只允许自己的 macOS 挂载范围',async()=>{
+  const f=await fixture({research:true});
+  await Promise.all([f.manager.ensure('social-research'),f.manager.ensure('social-research')]);assert.equal(f.downloads(),1);
+  assert.equal(await fs.readFile(f.manager.binding('social-research','executable'),'utf8'),'fixture runtime');
+  const wrong=structuredClone(f.catalog);wrong.components[0].mounts=['vendor/codex/darwin-arm64'];
+  const bytes=Buffer.from(JSON.stringify(wrong));assert.throws(()=>parseRuntimeComponentCatalog(bytes,sha256(bytes)),{code:'MOUNT_CONFLICT'});
+  wrong.target='win32-x64';wrong.components[0].mounts=['social-research/runtime/win32-x64'];
+  const windows=Buffer.from(JSON.stringify(wrong));assert.throws(()=>parseRuntimeComponentCatalog(windows,sha256(windows)),{code:'MOUNT_CONFLICT'});
+  const extra=await fixture({research:true,extra:true});await assert.rejects(extra.manager.ensure('social-research'),{code:'EXTRA_MEMBER'});
+});
 test('prepares exact ZIP, singleflight, reuses verified cache across managers and detects corruption', async () => {
   const f = await fixture(); assert.equal((await f.manager.status()).components[0].state, 'not_prepared'); assert.equal(f.downloads(), 0);
   const a = f.manager.ensure('codex'); const b = f.manager.ensure('codex'); assert.equal(a, b); await a; assert.equal(f.downloads(), 1);

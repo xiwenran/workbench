@@ -1,9 +1,16 @@
 import {readdir,lstat} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import path from 'node:path';
+import {createHash} from 'node:crypto';
+import net from 'node:net';
 
-export async function scanPlaintext(root,values){
- const needles=[...new Set(values.filter(v=>typeof v==='string'&&v.length>=16))].map(v=>Buffer.from(v));
+export function sensitiveAddressValues(addresses){
+ const forms=addresses.filter(value=>typeof value==='string'&&net.isIP(value)).flatMap(value=>net.isIP(value)===6?[value,new URL('http://['+value+']/').hostname.slice(1,-1)]:[value]);
+ return [...new Set(forms.flatMap(value=>[value,createHash('sha256').update(value).digest('hex')]))];
+}
+
+export async function scanPlaintext(root,values,{minimumLength=16}={}){
+ const needles=[...new Set(values.filter(v=>typeof v==='string'&&v.length>=Math.max(1,minimumLength)))].map(v=>Buffer.from(v));
  if(needles.some(n=>n.length>65536))throw Error('Visitor value exceeds audit limit');
  const keep=Math.max(1,...needles.map(n=>n.length))-1;
  const result={filesScanned:0,matchedPaths:[],skippedSymlinks:0,forbiddenMaterialPaths:[]};
@@ -28,6 +35,6 @@ export async function scanPlaintext(root,values){
  await walk(root);return result;
 }
 
-export function containsVisitorValue(text,values){
- return values.some(v=>typeof v==='string'&&v.length>=16&&(text.includes(v)||text.includes(JSON.stringify(v).slice(1,-1))));
+export function containsVisitorValue(text,values,{minimumLength=16}={}){
+ return values.some(v=>typeof v==='string'&&v.length>=Math.max(1,minimumLength)&&(text.includes(v)||text.includes(JSON.stringify(v).slice(1,-1))));
 }

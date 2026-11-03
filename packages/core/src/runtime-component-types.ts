@@ -1,4 +1,4 @@
-export const RUNTIME_COMPONENT_IDS = ['codex', 'echo-runtime', 'windows-git', 'rongjing', 'video', 'computer-use'] as const;
+export const RUNTIME_COMPONENT_IDS = ['codex', 'echo-runtime', 'windows-git', 'rongjing', 'video', 'computer-use', 'social-research'] as const;
 export type RuntimeComponentId = typeof RUNTIME_COMPONENT_IDS[number];
 export type RuntimeComponentTarget = 'darwin-arm64' | 'win32-x64';
 export type RuntimeComponentState = 'not_prepared' | 'downloading' | 'verifying' | 'configuring' | 'ready' | 'failed' | 'unsupported';

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { ProjectRecord } from '@core/types.js';
 import type { BootstrapState, WorkspaceDirectory } from '../../shared/contracts.js';
-import type { ResearchAccount, ResearchEnvironment, ResearchJob } from '@core/social-research/workspace.js';
+import type { ResearchAccount, ResearchComment, ResearchEnvironment, ResearchJob } from '@core/social-research/workspace.js';
 import type { NativePlatform } from '@core/social-research/native.js';
 import { socialResearchApi, type ResearchJobSummary } from '../../lib/social-research-api.js';
 import { WorkbenchSelect } from '../WorkbenchSelect.js';
@@ -10,9 +10,25 @@ import { OperationsFeedbackPanel } from '../OperationsFeedbackPanel.js';
 
 const pages = [{ id: 'link', label: '账号库' }, { id: 'account', label: '动态监控' }, { id: 'history', label: '作品分析' }, { id: 'downloads', label: '采集与下载' }, { id: 'feedback', label: '后台分析' }] as const;
 const statusLabels: Record<ResearchJob['status'], string> = {
-  running: '采集中', complete: '已保存', partial: '已保存部分内容', blocked: '本次未取得内容', failed: '未完成', unknown: '状态待确认'
+  running: '采集中', complete: '已保存', partial: '已保存部分内容', blocked: '本次未取得内容', failed: '未完成', unknown: '状态待确认', cancelled: '已停止'
 };
 function time(value: string) { return new Date(value).toLocaleString('zh-CN', { hour12: false }); }
+function CommentSample({comment}:{comment:ResearchComment}) {
+  return <li><div><strong>{comment.author}</strong>{comment.time && <time>{comment.time}</time>}</div><p>{comment.text}</p>
+    {!!comment.replies?.length && <details><summary>{comment.replies.length} 条回复样本</summary>
+      <ol>{comment.replies.map((reply,index)=><CommentSample key={reply.id ?? index} comment={reply} />)}</ol>
+    </details>}
+  </li>;
+}
+const commentStopLabels: Record<string,string> = {
+  end_reached:'接口返回末页标记', page_limit:'达到本次页数上限', time_budget:'达到本次读取时间上限',
+  http_error:'网络响应异常', platform_error:'平台未返回正常状态', missing_list:'未返回评论列表',
+  response_unavailable:'未取得有效响应', sdk_response_incomplete:'返回的数据未能完整读取',
+  continuation_unknown:'未取得明确续页标记', no_new_items:'本页没有新增编号', cursor_not_advanced:'续页位置未有效推进', sdk_stopped:'读取提前结束'
+};
+function commentStopLabel(reason:string) {
+  return Object.hasOwn(commentStopLabels,reason) ? commentStopLabels[reason] : '停止原因尚未确认';
+}
 function ResearchResult({ job }: { job: ResearchJob | null }) {
   if (!job) return <div className="research-empty"><h3>采集结果会显示在这里</h3></div>;
   return <section className="research-result" aria-label="采集结果">
@@ -35,9 +51,14 @@ function ResearchResult({ job }: { job: ResearchJob | null }) {
       {item.imageCount > 0 && <p className="research-muted">取得 {item.imageCount} 个图片地址，尚未识别图中文字。</p>}
       <div className="research-original">{item.text || '本次未取得可展示的文字。'}</div>
       {item.comments.length > 0 && <details className="research-comments"><summary>{item.comments.length} 条评论样本</summary>
-        <ol>{item.comments.map((comment, commentIndex) => <li key={commentIndex}>
-          <div><strong>{comment.author}</strong>{comment.time && <time>{comment.time}</time>}</div><p>{comment.text}</p>
-        </li>)}</ol>
+        <ol>{item.comments.map((comment, commentIndex) => <CommentSample key={comment.id ?? commentIndex} comment={comment} />)}</ol>
+      </details>}
+      {item.commentCoverage && <details className="research-limits" aria-label="评论采集范围"><summary>评论采集范围</summary>
+        <p>以下仅说明本次读取情况，完整评论覆盖尚未核验。</p>
+        <ul><li>主评论：取得 {item.commentCoverage.main.pages} 页，{commentStopLabel(item.commentCoverage.main.stopReason)}。</li>
+          {item.commentCoverage.replies.filter(group=>group.requests>0).map((group,index)=><li key={group.parentId}>回复第 {index+1} 组：取得 {group.pages} 页，{commentStopLabel(group.stopReason)}。</li>)}
+        </ul>
+        {item.commentCoverage.skippedReplyGroups>0 && <p>另有 {item.commentCoverage.skippedReplyGroups} 组回复尚未请求。</p>}
       </details>}
     </article>)}
     {job.warnings.length > 0 && <details className="research-limits"><summary>本次范围与限制</summary>
@@ -58,14 +79,15 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
   const [accountId, setAccountId] = useState(''), [libraryRevision, setLibraryRevision] = useState(0);
   const [libraryMode, setLibraryMode] = useState<'accounts' | 'link'>('accounts');
   const [link, setLink] = useState(''), [accountDraft, setAccountDraft] = useState(''), [maxPages, setMaxPages] = useState('1');
+  const [commentPages,setCommentPages] = useState('1');
   const [jobs, setJobs] = useState<ResearchJobSummary[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [selected, setSelected] = useState<ResearchJob | null>(null);
   const [environment, setEnvironment] = useState<ResearchEnvironment | null>(null);
-  const [error, setError] = useState(''), [deviceError, setDeviceError] = useState('');
+  const [error, setError] = useState(''), [environmentError, setEnvironmentError] = useState('');
   const [notice, setNotice] = useState('');
-  const [pending, setPending] = useState(false), [devicePending, setDevicePending] = useState(false);
-  const [revision, setRevision] = useState(0), [deviceRevision, setDeviceRevision] = useState(0);
+  const [pending, setPending] = useState(false);
+  const [revision, setRevision] = useState(0), [environmentRevision, setEnvironmentRevision] = useState(0);
   const currentProject = useRef(projectId);
   currentProject.current = projectId;
   const selectedStatus = jobs.find(job => job.id === selectedId)?.status;
@@ -116,7 +138,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
   useEffect(() => {
     if (!active || page !== 'account') return;
     let stopped = false, timer: ReturnType<typeof setTimeout> | undefined;
-    setEnvironment(null); setDeviceError('');
+    setEnvironment(null); setEnvironmentError('');
     const refresh = async () => {
       try {
         const state = await socialResearchApi.environment(monitorPlatform);
@@ -125,12 +147,12 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
         if (state.state === 'starting') timer = setTimeout(refresh, 4000);
       } catch (cause) { if (!stopped) {
         setEnvironment({ available: false, platform: monitorPlatform, state: 'failed', busy: false });
-        setDeviceError(cause instanceof Error ? cause.message : '设备状态读取失败');
+        setEnvironmentError(cause instanceof Error ? cause.message : '采集环境状态读取失败');
       } }
     };
     void refresh();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [active, page, monitorPlatform, deviceRevision, selectedStatus]);
+  }, [active, page, monitorPlatform, environmentRevision, selectedStatus]);
 
   async function submit() {
     if (!projectId || pending || running) return;
@@ -146,7 +168,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
         return;
       }
       const job = await socialResearchApi.start(owner, { source: page === 'account' ? monitorPlatform : page === 'downloads' ? 'downloads' : 'link',
-        input: page === 'account' ? accountUrl : link, maxPages: Number(maxPages),
+        input: page === 'account' ? accountUrl : link, maxPages: Number(page === 'account' ? maxPages : commentPages),
         ...(page === 'account' && accountId ? { accountId } : {}) });
       if (currentProject.current === owner) {
         setJobs(list => [{ ...job, itemCount: 0 }, ...list]); setSelectedId(job.id); setSelected(job); setRevision(v => v + 1);
@@ -155,11 +177,15 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
       if (currentProject.current === owner) setError(cause instanceof Error ? cause.message : '采集未能启动');
     } finally { setPending(false); }
   }
-  async function device(action: 'start' | 'stop') {
-    setDevicePending(true); setDeviceError('');
-    try { await socialResearchApi.device(monitorPlatform, action); setDeviceRevision(v => v + 1); }
-    catch (cause) { setDeviceError(cause instanceof Error ? cause.message : '设备操作失败'); }
-    finally { setDevicePending(false); }
+  async function jobAction(action: 'cancel' | 'retry') {
+    if (!result || !projectId || pending) return;
+    setPending(true); setError('');
+    try {
+      const job = await socialResearchApi[action](projectId, result.id);
+      if (currentProject.current !== projectId) return;
+      setSelected(job); setSelectedId(job.id); setRevision(v => v + 1);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : '任务操作失败'); }
+    finally { setPending(false); }
   }
   const environmentLabels: Record<string, string> = { ready: '已就绪', starting: '启动中', stopped: '未启动',
     unavailable: '尚未配置', adb_unavailable: '连接异常', failed: '需要检查' };
@@ -231,17 +257,16 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
             <label className="research-field">关注账号<WorkbenchSelect label="关注账号" value={accountId}
               options={accounts.length ? accounts.map(value => ({ value: value.id, label: `${value.name} · ${value.platform === 'xhs' ? '小红书' : '抖音'}` })) : [{ value: '', label: '暂无关注账号' }]}
               onChange={id => { const value = accounts.find(value => value.id === id); if (value) chooseAccount(value); }}
-              disabled={pending || running || devicePending} /></label>
+              disabled={pending || running} /></label>
             {!accounts.length && <button className="ghost-button" type="button" onClick={() => { setPage('link'); setLibraryMode('accounts'); }}>先收集账号</button>}
             <section className="research-device" aria-label="账号读取环境">
               <div><strong>账号读取环境</strong><span>{environment ? environmentLabels[environment.state] || '状态待确认' : '检查中…'}</span></div>
               <div className="research-device__actions">
-                <button type="button" className="ghost-button" disabled={devicePending || running || !environment?.available || environment.state === 'ready' || environment.state === 'starting' || environment.busy} onClick={() => void device('start')}>启动</button>
-                <button type="button" className="ghost-button" disabled={devicePending || running || !environment?.available || environment.state !== 'ready' || environment.busy} onClick={() => void device('stop')}>停止</button>
-                <button type="button" className="ghost-button" disabled={devicePending} onClick={() => setDeviceRevision(v => v + 1)}>刷新状态</button>
+                <button type="button" className="ghost-button" onClick={() => setEnvironmentRevision(v => v + 1)}>刷新状态</button>
               </div>
-              {environment?.state === 'unavailable' && <p>当前电脑尚未配置账号读取环境，仍可使用链接采集。</p>}
-              {deviceError && <p className="research-error" role="alert">{deviceError}</p>}
+              {environment?.message && <p>{environment.message}</p>}
+              {environment?.capabilities?.profile === 'unimplemented' && <p>当前平台暂不支持账号主页读取，可使用公开作品链接。</p>}
+              {environmentError && <p className="research-error" role="alert">{environmentError}</p>}
             </section>
           </>}
           {page !== 'account' && <label className="research-field">{addingAccount ? null : page === 'downloads' ? '作品链接或分享文字' : '链接或分享文字'}
@@ -251,13 +276,23 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
               onChange={event => addingAccount ? setAccountDraft(event.target.value) : setLink(event.target.value)} maxLength={8000} />
           </label>}
           {page === 'account' && <label className="research-field">读取范围<WorkbenchSelect label="读取范围" value={maxPages}
-            options={[{ value: '1', label: '首屏' }, { value: '2', label: '最多 2 屏' }, { value: '3', label: '最多 3 屏' }]} onChange={setMaxPages} /></label>}
+            options={[{ value: '1', label: '第一页' }, { value: '2', label: '最多 2 页' }, { value: '3', label: '最多 3 页' }]} onChange={setMaxPages} /></label>}
+          {!addingAccount && page !== 'account' && <>
+            <label className="research-field">评论读取范围<WorkbenchSelect label="评论读取范围" value={commentPages}
+              options={[{ value:'1',label:'每组最多 1 页' },{ value:'2',label:'每组最多 2 页' },{ value:'3',label:'每组最多 3 页' }]}
+              onChange={setCommentPages} disabled={pending || running} /></label>
+            <p className="research-muted">抖音按主评论及每组回复分别计页；小红书评论尚未通过验证。访问受限或达到时间上限时会提前停止。</p>
+          </>}
           <button className="primary-button" type="submit" disabled={!projectId || pending || running ||
             !(addingAccount ? accountDraft : page === 'account' ? accountUrl : link).trim() || addingAccount && !accountName.trim() ||
-            page === 'account' && (!accountId || environment?.state !== 'ready' || environment.busy || devicePending)}>
+            page === 'account' && (!accountId || environment?.state !== 'ready' || environment.busy || environment.capabilities?.profile === 'unimplemented')}>
             {pending ? '处理中…' : running ? '任务进行中…' : addingAccount ? '收集账号' : page === 'downloads' ? '开始批量下载' : page === 'link' ? '开始采集' : '检查一次更新'}</button>
         </form>}
         <div className="research-result-pane">
+          {result && <div className="sc-inline">
+            {result.status === 'running' ? <button type="button" className="ghost-button" disabled={pending} onClick={() => void jobAction('cancel')}>停止本次采集</button> :
+              ['failed', 'partial', 'cancelled'].includes(result.status) && <button type="button" className="ghost-button" disabled={pending || running} onClick={() => void jobAction('retry')}>重试未完成项</button>}
+          </div>}
           {addingAccount ? <section className="research-account-list" aria-label="已收集账号"><h3>关注账号 <span>{accounts.length}</span></h3>
             {!accounts.length && <div className="research-empty"><h3>从第一个关注账号开始</h3><p>添加主页后，可在动态监控中检查作品更新。</p></div>}
             {accounts.map(value => <article key={value.id}><span className="research-account-list__avatar" aria-hidden="true">{Array.from(value.name)[0]}</span><div><strong>{value.name}</strong><p>{value.platform === 'xhs' ? '小红书' : '抖音'}</p></div>

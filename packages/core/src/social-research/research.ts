@@ -68,7 +68,7 @@ function displayUrl(input: string): string {
 }
 
 export interface Observation {
-  version: 1; runId: string; observedAt: string; status: 'ok' | 'partial';
+  version: 1; runId: string; observedAt: string; status: 'ok' | 'partial' | 'blocked';
   kind: 'webpage' | 'product_probe' | 'product' | 'profile' | 'note' | 'comments'; source: string; target: string;
   data: Record<string, any>; warnings: string[];
   evidence: Array<{ url: string; sha256: string; body: string }>;

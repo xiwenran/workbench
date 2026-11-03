@@ -20,7 +20,7 @@ export class RuntimeComponentManager {
     this.catalog = parseRuntimeComponentCatalog(options.catalogBytes, options.expectedCatalogSha256);
     const root = path.join(options.appDataDir, 'runtime-components', options.expectedCatalogSha256, this.catalog.target);
     this.resourceRoot = path.join(root, 'resources'); this.metadataRoot = path.join(root, 'metadata');
-    for (const id of RUNTIME_COMPONENT_IDS) { const e = this.catalog.components.find(e => e.id === id); this.snapshots.set(id, { id, label: e?.label ?? id, supported: !!e, state: e ? 'not_prepared' : 'unsupported', message: e ? '首次使用时准备组件' : '当前平台不支持', version: e?.version }); }
+    for (const id of RUNTIME_COMPONENT_IDS) { const e = this.catalog.components.find(e => e.id === id); this.snapshots.set(id, { id, label: e?.label ?? (id === 'social-research' ? '内容雷达采集' : id), supported: !!e, state: e ? 'not_prepared' : 'unsupported', message: e ? '首次使用时准备组件' : '当前平台不支持', version: e?.version }); }
   }
   private emit(id: RuntimeComponentId, change: Partial<RuntimeComponentSnapshot>): void { this.snapshots.set(id, { ...this.snapshots.get(id)!, ...change }); const now = Date.now(); if (!change.state && now - (this.progressAt.get(id) ?? 0) < 200) return; this.progressAt.set(id, now); try { this.options.onChange?.(this.overview()); } catch { /* UI listeners do not own installation. */ } }
   private overview(): RuntimeComponentsSnapshot { return { mode: 'light', components: structuredClone([...this.snapshots.values()]) }; }

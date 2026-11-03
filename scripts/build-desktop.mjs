@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { prepareWechatChatShare } from './prepare-wechat-chat-share.mjs';
 import { copyCatalogBase } from './package-runtime-components.mjs';
 import { prepareBrowserAutomationRuntime } from './prepare-browser-automation-runtime.mjs';
+import {verifySocialResearchSource,copySocialResearchRuntime} from './prepare-social-research-runtime.mjs';
 import { prepareCodexRuntime, manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 import { prepareEchoPipelineResources } from "./prepare-echo-pipeline-resources.mjs";
 import { prepareComputerUseRuntime } from './prepare-computer-use-runtime.mjs';
@@ -38,12 +39,22 @@ const runtime = mode.isolatedMode ? mode.stage : buildOutput ?? desktopRuntimeDi
 if (mode.isolatedMode) await requireFreshStage(mode);
 const resourceRoot = mode.protectedMode ? mode.external : path.join(runtime, 'resources');
 const runtimeComponents = mode.lightMode ? { ...await copyCatalogBase({ catalogFile: mode.componentCatalog, destination: resourceRoot, target: `${codexPlatform}-${codexArch}`, verifyOnly: true }), channel } : undefined;
+if(mode.researchRuntimeRoot)await verifySocialResearchSource({sourceResourceRoot:mode.researchRuntimeRoot,sourceRoot:root,platform:codexPlatform,arch:codexArch});
+let researchRuntime={available:false,target:`${codexPlatform}-${codexArch}`,reason:mode.lightMode?'component-catalog':'not-provided'};
+if(!mode.lightMode&&!mode.researchRuntimeRoot&&codexPlatform==='darwin'&&codexArch==='arm64'){
+  let existing=false;
+  try{await fs.lstat(path.join(resourceRoot,'social-research/runtime/darwin-arm64'));existing=true}catch(error){if(error.code!=='ENOENT')throw error}
+  if(existing){const bundle=await verifySocialResearchSource({sourceResourceRoot:resourceRoot,sourceRoot:root,platform:codexPlatform,arch:codexArch});researchRuntime={available:true,target:'darwin-arm64',manifestSha256:bundle.manifestSha256,fileCount:bundle.fileCount,reused:true}}
+}
 for (const key of Object.keys(codexManifest.targets)) {
   if (key === `${codexPlatform}-${codexArch}`) continue;
   let existing = false;
   try { await fs.access(path.join(runtime, "resources/vendor/codex", key)); existing = true; }
   catch (error) { if (error.code !== "ENOENT") throw error; }
   if (existing) throw new Error(`候选目录含其他平台引擎 ${key}，请先移走该旧候选目录。`);
+  let foreignResearch=false;
+  try{await fs.lstat(path.join(resourceRoot,'social-research/runtime',key));foreignResearch=true}catch(error){if(error.code!=='ENOENT')throw error}
+  if(foreignResearch)throw new Error(`候选目录含其他平台采集组件 ${key}，请使用独立候选目录。`);
 }
 // 原生依赖不进入 Git 源码快照；下面仍按冻结清单逐文件验证身份。
 const codexSource = mode.lightMode ? null : mode.protectedMode ? path.join(repositoryRoot, "vendor/codex", codexManifest.version, `${codexPlatform}-${codexArch}`) : await prepareCodexRuntime(codexPlatform, codexArch);
@@ -75,6 +86,7 @@ if (mode.lightMode) {
   await fs.access(path.join(resourceRoot,'material-video/bundle.json'));
 } else {
 await prepareBrowserAutomationRuntime({ sourceRoot: repositoryRoot, resourceRoot });
+if(mode.researchRuntimeRoot)researchRuntime=await copySocialResearchRuntime({sourceResourceRoot:mode.researchRuntimeRoot,resourceRoot,sourceRoot:root,platform:codexPlatform,arch:codexArch});
 await prepareWindowsGitRuntime({ sourceRoot: root, resourceRoot, platform: codexPlatform });
 await prepareComputerUseRuntime({ sourceRoot: root, resourceRoot, platform: codexPlatform, arch: codexArch });
 await fs.cp(path.join(root, "resources/product-workspace"), path.join(resourceRoot, "product-workspace"), {
@@ -158,6 +170,7 @@ const linkedZhifaHelpers = { status: "available", sourceSha256: zhifaIntegration
 await fs.writeFile(path.join(runtime, "build-info.json"), JSON.stringify({ version: pkg.version, commit, channel, ...(mode.isolatedMode ? { runId: mode.runId, sourceCommit: frozenSource.commit, sourceTrackedFiles: frozenSource.trackedFiles } : {}), ...(runtimeComponents ? { runtimeComponents, distributionMode: 'light' } : {}), codexTarget: `${codexPlatform}-${codexArch}`, codexVersion: codexManifest.version, zhifaIntegration: { status: "bundled", sourceCommit: zhifaIntegration.sourceCommit, bundleSha256: zhifaIntegration.bundleSha256, manifestSha256: zhifaIntegration.manifestSha256 }, zhifaPreparation: linkedZhifaHelpers, zhifaPlanning: linkedZhifaHelpers }, null, 2));
 const infoFile = path.join(runtime, 'build-info.json');
 const info = JSON.parse(await fs.readFile(infoFile, 'utf8')); info.wechatChatImport = wechatChatImport;
+info.socialResearch = researchRuntime;
 await fs.writeFile(infoFile, JSON.stringify(info, null, 2));
 if (mode.protectedMode) {
   const { default: JavaScriptObfuscator } = await import("javascript-obfuscator");

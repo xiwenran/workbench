@@ -1,5 +1,5 @@
 {
-  "phase": "isolated-validation-only",
+  "phase": "macOS-source-workbench-integration; not packaged",
   "upstreams": [
     {
       "name": "DouK-Downloader",

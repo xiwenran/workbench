@@ -12,6 +12,15 @@ const qa = path.resolve('.tmp/light-share-20261027/build/qa');
 async function fixture() { await fs.mkdir(qa, { recursive: true }); return fs.mkdtemp(path.join(qa, 'fixture-')); }
 async function write(root, name, bytes = 'fixture', mode = 0o644) { const file = path.join(root, name); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, bytes, { mode }); }
 const sourceCommit = 'a'.repeat(40);
+test('旧 Mac 目录可继续读取，新目录可登记独立采集组件',async()=>{
+ const root=await fixture(),mounts=componentMounts('darwin-arm64');
+ const components=Object.entries(mounts).filter(([id])=>!['windows-git','social-research'].includes(id)).map(([id,paths])=>({id,label:id,version:'test',requires:[],mounts:paths,archive:{url:'https://components.example.test/'+id+'.zip',sha256:'a'.repeat(64),bytes:1},manifestSha256:'b'.repeat(64),...(id==='codex'?{bindings:{executable:paths[0]+'/entry'}}:id==='echo-runtime'?{bindings:{python:paths[0]+'/python',source:paths[0]+'/source'}}:id==='rongjing'?{bindings:{executable:paths[0]+'/worker'}}:{})}));
+ const catalog={schemaVersion:1,target:'darwin-arm64',release:'test',sourceCommit,baseFiles:{},components};
+ const file=path.join(root,'catalog.json');await fs.writeFile(file,JSON.stringify(catalog));
+ assert.equal((await readComponentCatalog(file)).catalog.components.length,5);
+ catalog.components.push({id:'social-research',label:'内容雷达采集',version:'test',requires:[],mounts:mounts['social-research'],archive:{url:'https://components.example.test/social.zip',sha256:'a'.repeat(64),bytes:1},manifestSha256:'b'.repeat(64)});
+ await fs.writeFile(file,JSON.stringify(catalog));assert.equal((await readComponentCatalog(file)).catalog.components.length,6);
+});
 async function bindingFixture(resources, target) {
   const python = target === 'win32-x64' ? 'python/python.exe' : 'python/bin/python3';
   const executable = target === 'win32-x64' ? 'bin/codex.exe' : 'bin/codex';

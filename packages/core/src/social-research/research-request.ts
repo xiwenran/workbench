@@ -11,7 +11,8 @@ const pageHosts = new Set(['xiaohongshu.com', 'www.xiaohongshu.com', 'mall.xiaoh
 export function mediaUrl(input: string, kind: 'video' | 'image') {
   const url = publicUrl(input);
   const domains = kind === 'video' ? ['xhscdn.com', 'douyinvod.com', 'amemv.com', 'zjcdn.com'] : ['xhscdn.com', 'douyinpic.com', 'byteimg.com', 'ibyteimg.com', 'pstatp.com'];
-  const officialPlay = kind === 'video' && ['www.iesdouyin.com', 'aweme.snssdk.com'].includes(url.hostname) && /^\/aweme\/v1\/play(?:wm)?\/?$/.test(url.pathname);
+  const officialPlay = kind === 'video' && (['www.iesdouyin.com', 'aweme.snssdk.com'].includes(url.hostname) && /^\/aweme\/v1\/play(?:wm)?\/?$/.test(url.pathname) ||
+    url.hostname === 'www.douyin.com' && /^\/aweme\/v1\/play\/?$/.test(url.pathname));
   if (!officialPlay && !domains.some(domain => url.hostname === domain || url.hostname.endsWith('.' + domain)))
     throw new Error('媒体来源尚未支持，未开始下载');
   return url;

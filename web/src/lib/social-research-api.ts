@@ -24,6 +24,8 @@ export const socialResearchApi = {
     request<ResearchAccount>(`projects/${encodeURIComponent(id)}/accounts`, input),
   list: (id: string) => request<ResearchJobSummary[]>(project(id)),
   get: (id: string, jobId: string) => request<ResearchJob>(`${project(id)}/${encodeURIComponent(jobId)}`),
+  cancel: (id: string, jobId: string) => request<ResearchJob>(`${project(id)}/${encodeURIComponent(jobId)}/cancel`, {}),
+  retry: (id: string, jobId: string) => request<ResearchJob>(`${project(id)}/${encodeURIComponent(jobId)}/retry`, {}),
   start: (id: string, input: ResearchInput) => request<ResearchJob>(project(id), input),
   environment: (platform: NativePlatform) => request<ResearchEnvironment>(`environment/${platform}`),
   device: (platform: NativePlatform, action: 'start' | 'stop') => request<{ state: string }>(`device/${platform}/${action}`, {})

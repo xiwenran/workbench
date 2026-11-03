@@ -55,6 +55,14 @@ export function createSocialResearchRouter(service: SocialResearchWorkspace, opt
   });
   app.get('/research/projects/:projectId/jobs/:id', async c =>
     c.json(await service.get(c.req.param('projectId'), c.req.param('id'))));
+  app.post('/research/projects/:projectId/jobs/:id/:action', async c => {
+    const action = c.req.param('action');
+    if (!['cancel', 'retry'].includes(action)) throw new Error('采集操作无效');
+    const body = await c.req.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) throw new Error('任务操作不接收额外参数');
+    const result = action === 'cancel' ? await service.cancel(c.req.param('projectId'), c.req.param('id')) : await service.retry(c.req.param('projectId'), c.req.param('id'));
+    return c.json(result, action === 'retry' ? 202 : 200);
+  });
   app.get('/research/projects/:projectId/jobs/:id/downloads/:index/files/:fileIndex', async c => {
     if (!/^\d{1,2}$/.test(c.req.param('index')) || !/^\d{1,2}$/.test(c.req.param('fileIndex'))) throw new Error('文件编号无效');
     const file = await service.downloadFile(c.req.param('projectId'), c.req.param('id'), Number(c.req.param('index')), Number(c.req.param('fileIndex')));
