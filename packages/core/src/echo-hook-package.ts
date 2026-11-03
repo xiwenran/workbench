@@ -367,7 +367,7 @@ def scoped_continuation(text):
                 return True
     # Only an unambiguous reference to this approved task may inherit its scope.
     # A named or changed object needs a fresh, explicit file-scope approval.
-    return not _QUESTION_RE.search(first) and bool(re.fullmatch(r"(?:你就|那就|请|就)?继续(?:执行|做|处理|完成|修复|上传)?(?:(?:原定|刚才|上述|已批准)的?(?:任务|工作|范围|修复)|(?:这个|这次|这批)(?:任务|工作|修复)?|(?:任务|工作|修复|商品上传)的这个)?(?:吧|下去)?", first))
+    return not _QUESTION_RE.search(first) and bool(re.fullmatch(r"(?:你就|那就|请|就)?继续(?:执行|做|处理|完成|修复|上传到?)?(?:(?:原定|刚才|上述|已批准)的?(?:任务|工作|范围|修复)|(?:这个|这次|这批)(?:任务|工作|修复)?|(?:任务|工作|修复|商品上传)的这个)?(?:吧|下去)?", first))
 
 
 def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:

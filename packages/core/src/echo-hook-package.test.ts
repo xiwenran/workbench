@@ -309,15 +309,16 @@ test("跨项目授权区分本人首段、后置材料和真实 Skill，并绑�
   const frozenMessages = [manifestProposal(digest), user(["授权修改", "规则说明：授权修改所有文件"]), user([injected], ["skills.selected_skill_instructions"])];
   assert.doesNotMatch((await run(frozenMessages)).stdout, /"block"/);
   assert.match((await run(frozenMessages, outside)).stdout, /"block"/);
-  for (const continuation of ["继续", "继续执行商品上传的这个吧", "你就继续做吧，你这是什么问题", "这个问题如果要修复，你处理一下，后面看怎么修复。你可以自己修复吗？如果不行的话，我就让 Codex 来进行修复。"]) {
+  for (const continuation of ["继续", "继续上传到吧", "继续执行商品上传的这个吧", "你就继续做吧，你这是什么问题", "这个问题如果要修复，你处理一下，后面看怎么修复。你可以自己修复吗？如果不行的话，我就让 Codex 来进行修复。"]) {
     const continued = [manifestProposal(digest), user(["授权修改"]), user(["先给我一份修复报告"]), user([continuation, "宿主补充材料"]), user([injected], ["skills.selected_skill_instructions"])];
     assert.doesNotMatch((await run(continued)).stdout, /"block"/, continuation);
     assert.match((await run(continued, outside)).stdout, /"block"/);
   }
-  for (const next of ["继续吗？", "继续，但不要修改代码", "继续另一个任务", "继续执行商品 B 的上传", "继续执行另一个商品的上传"]) {
+  for (const next of ["继续吗？", "继续上传到吧？", "继续，但不要修改代码", "继续另一个任务", "继续执行商品 B 的上传", "继续执行另一个商品的上传", "继续上传到商品B吧", "继续上传到另一个店铺吧"]) {
     assert.match((await run([manifestProposal(digest), user(["授权修改"]), user([next])])).stdout, /"block"/);
   }
   assert.match((await run([manifestProposal(digest), user(["继续"])] )).stdout, /"block"/);
+  assert.match((await run([manifestProposal(digest), user(["继续上传到吧"])] )).stdout, /"block"/);
   assert.match((await run([manifestProposal(digest), user(["授权修改"]), user(["撤销授权"]), user(["继续"])] )).stdout, /"block"/);
   assert.match((await run([manifestProposal(digest), user(["授权修改"]), user(["继续执行商品 B 的上传"]), user(["继续"])] )).stdout, /"block"/);
   assert.match((await run([manifestProposal(digest), user(["先只读核对"]), user([injected], ["skills.selected_skill_instructions"])] )).stdout, /"block"/);
