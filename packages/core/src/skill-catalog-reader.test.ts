@@ -11,7 +11,7 @@ test("六个原创目录不依赖外部目录且未知入口明确失败", async
     assert.equal("basePromptFile" in item, false);
     const visible = item.dimensions.filter((dimension) => !["count", "slides", "density"].includes(dimension.key));
     assert.deepEqual(visible.map((dimension) => dimension.key), ["style"]);
-    assert.equal(visible[0]!.options.length, item.skillName === "tuyan-slides" ? 2 : 4);
+    assert.equal(visible[0]!.options.length, item.skillName === "tuyan-slides" ? 2 : item.skillName === "tuyan-cards" ? 5 : 4);
     for (const option of visible[0]!.options) {
       assert.match(option.previewUrl!, /\.png$/);
       assert.ok(option.description && option.description.length > 30);
