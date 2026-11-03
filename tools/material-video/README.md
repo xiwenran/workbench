@@ -10,10 +10,12 @@
 node <Skill目录>/scripts/video.mjs doctor
 node <Skill目录>/scripts/video.mjs init --out <新项目目录>
 node <Skill目录>/scripts/video.mjs reproduce --out <新的样例目录>
+node <Skill目录>/scripts/video.mjs init --profile keynote --out <旧五镜样例的新目录>
 node <Skill目录>/scripts/video.mjs render-web <项目>/project.json --html <项目>/compositions.html --out <项目>/scenes
+node <Skill目录>/scripts/video.mjs prepare-clips <项目>/project.json --out <项目>/compatible --plan <项目>/project-render.json
 ```
 
-`init` 复制已认可样例供编辑，`reproduce` 校验正式基线并一键重新导出。制作新选题时重新编排内容、分镜和图片。基线媒体保留在本机 Skill 资源目录，Git 仅保存源码与摘要；缺少媒体时明确停止，不用旧临时目录代替。完整步骤见 [复用说明](../../skills/ip-material-video/references/reuse.md)。
+`init` 默认复制已认可的 71 秒、18 镜叙事工程供编辑，`reproduce` 校验正式基线并一键重新导出，包含兼容片段准备。`--profile keynote` 保留旧 16 秒五镜样例，`--profile narrative` 显式选择默认样例。`prepare-clips` 保留源片段，生成 High／全范围／短 GOP 副本和新的渲染清单，用于后续 `validate` 与 `render`。制作新选题时按素材卡重新编排内容、分镜和图片。基线媒体保留在本机 Skill 资源目录，Git 保存源码与摘要；缺少媒体时明确停止，不用旧临时目录代替。完整步骤见 [复用说明](../../skills/ip-material-video/references/reuse.md)。
 
 在任意工作目录均可使用工具的完整路径：
 

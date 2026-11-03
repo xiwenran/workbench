@@ -4,11 +4,13 @@ import { createHash } from 'node:crypto';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 export const materialVideoFiles = [
   ...['cli.mjs','audio-peaks.mjs','manifest.mjs','render-web.mjs','runtime.js','preview.html','README.md','NOTICE','LICENSE'].map(f=>'tools/material-video/'+f),
-  ...['SKILL.md','agents/openai.yaml','references/reuse.md','references/production.md','scripts/video.mjs','scripts/video.sh','assets/keynote-reference/baseline.json'].map(f=>'skills/ip-material-video/'+f)
+  ...['SKILL.md','agents/openai.yaml','references/reuse.md','references/production.md','references/motion-recipes.md','references/approved-narrative.md','templates/production-brief.md','templates/shot-card.json','scripts/video.mjs','scripts/video.sh','assets/keynote-reference/baseline.json','assets/narrative-reference/baseline.json'].map(f=>'skills/ip-material-video/'+f)
 ];
 export const materialReferenceFiles=['accepted.mp4','assets/listening-cutout.png','assets/manbo-offline.html','assets/voice-cover-macro.png','audio/voice.mp3','compositions.html','image-prompts.json','peaks.js','project.json','storyboard.json'];
+export const narrativeReferenceFiles=['accepted.mp4','assets/devtools-add-source.png','assets/finance-check.png','assets/live-add.png','assets/live-home.png','assets/live-mine.png','assets/live-stats.png','assets/receipts-scene.png','audio/mix.wav','audio/voice.wav','audio/music.wav','compositions.html','storyboard-data.js','project.json','storyboard.json','words.json','image-prompt.txt','sources.md'];
+const references={'keynote-reference':materialReferenceFiles,'narrative-reference':narrativeReferenceFiles};
 export function validateMaterialVideoEntries(entries,bundle){
-  const expected=[...materialVideoFiles,...materialReferenceFiles.map(f=>'skills/ip-material-video/assets/keynote-reference/'+f)].sort();
+  const expected=[...materialVideoFiles,...Object.entries(references).flatMap(([name,files])=>files.map(f=>'skills/ip-material-video/assets/'+name+'/'+f))].sort();
   if(bundle.version!==1||JSON.stringify(Object.keys(bundle.files??{}).sort())!==JSON.stringify(expected)||JSON.stringify([...entries].sort())!==JSON.stringify([...expected,'bundle.json'].sort()))throw new Error('素材视频资源缺项或包含清单外文件');
 }
 /** 仅复制制作入口与已登记素材，API 密钥和会议原声不进入包。 */
@@ -27,10 +29,12 @@ export async function prepareMaterialVideo({sourceRoot,mediaRoot=sourceRoot,reso
     await fs.writeFile(target,bytes,{flag:'wx'});files[relative]={sha256,bytes:bytes.length};
   }
   for(const file of materialVideoFiles)await copy(sourceRoot,file);
-  const base='skills/ip-material-video/assets/keynote-reference/';
-  const baseline=JSON.parse(await fs.readFile(path.join(sourceRoot,base,'baseline.json'),'utf8'));
-  if(JSON.stringify(baseline.files.map(f=>f.path).sort())!==JSON.stringify([...materialReferenceFiles].sort()))throw new Error('素材视频基线文件集合发生变化');
-  for(const file of baseline.files)await copy(mediaRoot,base+file.path,file.sha256);
+  for(const [name,expected] of Object.entries(references)){
+    const base='skills/ip-material-video/assets/'+name+'/';
+    const baseline=JSON.parse(await fs.readFile(path.join(sourceRoot,base,'baseline.json'),'utf8'));
+    if(JSON.stringify(baseline.files.map(f=>f.path).sort())!==JSON.stringify([...expected].sort()))throw new Error('素材视频基线文件集合发生变化：'+name);
+    for(const file of baseline.files)await copy(mediaRoot,base+file.path,file.sha256);
+  }
   await fs.writeFile(path.join(destination,'bundle.json'),JSON.stringify({version:1,files},null,2),{flag:'wx'});
   return {directory:destination,files};
 }

@@ -2,7 +2,9 @@
 
 ## 已认可基线
 
-2026-10-30，用户认可 16.572 秒、五镜头的版本。正式资源在 `../assets/keynote-reference/`，包含原样片、原配音、分镜、网页源文件、两张生成图片、网页存档及完整提示。`baseline.json` 记录每项摘要和认可范围。媒体保留在本机，Git 只保存工具、模板源码和摘要；仅克隆仓库还需补齐登记的媒体。
+当前默认基线为 2026-11-04 用户认可的 71 秒、18 镜叙事样例，正式资源在 `../assets/narrative-reference/`，包含认可视频、旁白与音乐分轨、混音、计时词稿、分镜、网页源文件、真实截图、原型与生成场景。逐镜用途见 `approved-narrative.md`「18 镜怎么组织」。
+
+2026-10-30 认可的 16.572 秒五镜样例保留在 `../assets/keynote-reference/`，可用 `--profile keynote` 选择。两个样例各有 `baseline.json` 登记摘要与认可范围；不覆盖旧基线。媒体保留在本机，Git 保存源码与摘要，仅克隆仓库还需补齐登记媒体。
 
 复用的是原文、实际工具、作品和结果之间的关系，以及主体切边、大字留白、明暗章节、同主体特写、主图带动辅助格的排版。新选题重新选主体和画面，不固定使用耳机或这条口播。图片从分镜的用途、景别、留白与动作要求生成，生成文字交给网页排版。
 
@@ -15,6 +17,7 @@ macOS 工作台优先使用 `sh <Skill目录>/scripts/video.sh`，后面参数�
 ```bash
 node <Skill目录>/scripts/video.mjs doctor
 node <Skill目录>/scripts/video.mjs reproduce --out <新的样例目录>
+node <Skill目录>/scripts/video.mjs reproduce --profile keynote --out <旧五镜样例的新目录>
 ```
 
 该命令校验正式基线，复制独立输入，按当前清单导出网页片段，再合成配音、字幕与视频。复现直接使用已有素材与音轨，不再次生图或合成声音，也不依赖旧聊天或 `.tmp` 文件。
@@ -22,20 +25,23 @@ node <Skill目录>/scripts/video.mjs reproduce --out <新的样例目录>
 ## 制作新内容
 
 1. 读取完整口播和已有音轨、实际计时字幕，按语义写分镜表。每镜说明内容目的、参考构图、主素材、起止构图、动作与下一幕的关系。
-2. 用 `init --out <新项目目录>` 复制可编辑工程。此时是已认可样例副本，先换成本次内容，再用于交付。修改 `project.json` 的音轨、字幕、时长和镜头，重新设计 `compositions.html`，把本次素材放进 `assets/`。
+2. 用 `init --out <新项目目录>` 复制默认叙事样例的可编辑工程，也可显式选择 `--profile keynote`。填写 `templates/production-brief.md` 与逐镜卡，换成本次内容后再交付。修改 `project.json` 的音轨、字幕、时长和镜头、`storyboard.json` 的目的和动作、`storyboard-data.js` 的网页输入，重新设计 `compositions.html` 并把本次素材放进 `assets/`。后两个文件是叙事样例的本地约定，渲染器只认网页函数和 `project.json`。
 3. 按素材卡生图、截图或录屏。生图提示包含具体主题、对应镜头、主体进入方向与占比、标题留白、底色、材质、光线和后续裁切；同主体多景别保持身份与材质一致。记录图片来源与实际尺寸。
 4. 导出检查帧，核对画面与口播、参考构图及文字避让，再导出片段和成片。
 
 ```bash
 node <Skill目录>/scripts/video.mjs render-web <项目>/project.json --html <项目>/compositions.html --out <项目>/检查帧 --stills-only
 node <Skill目录>/scripts/video.mjs render-web <项目>/project.json --html <项目>/compositions.html --out <项目>/scenes
-node <Skill目录>/scripts/video.mjs validate <项目>/project.json
-node <Skill目录>/scripts/video.mjs render <项目>/project.json --out <项目>/final
+node <Skill目录>/scripts/video.mjs prepare-clips <项目>/project.json --out <项目>/compatible --plan <项目>/project-render.json
+node <Skill目录>/scripts/video.mjs validate <项目>/project-render.json
+node <Skill目录>/scripts/video.mjs render <项目>/project-render.json --out <项目>/final
 ```
 
 网页提供 `readyPromise` 和 `renderScene(sceneId, localSeconds)`。导出器按镜头清单计算时长与离场转场余量，逐帧导出并禁止页面网络连接。`window.PEAKS` 来自本次音轨，`window.MATERIAL_SCENES` 提供镜头起止时间，`project.json` 的 `webInput` 可替换示例的网页输入文字。镜头 ID 与网页渲染分支对应，镜头增减时同步调整。片段路径为 `scenes/clip-<镜头ID>.mp4`。
 
 网页演示使用授权存档或实际录屏，输入重现标明为演示。新的完整网页可按当前任务重新截图，既有存档不代表网站当前状态。
+
+网页视频片段先经 `prepare-clips` 生成标准 High、全范围、短 GOP 的兼容副本，核对帧数、时长与格式后写入新的渲染清单。源片段和原清单保留，音轨内容与计时不变；目标目录和新清单均须不存在。`reproduce` 已自动包含此步。实际编码帧和浏览器颜色仍要核对，不能只比 YUV 摘要。
 
 ## 工作台调用
 
@@ -55,4 +61,4 @@ node <Skill目录>/scripts/video.mjs render <项目>/project.json --out <项目>
 
 当前正式接口关闭末尾节奏提示音，按实际生成的 PCM 样本数安排短句字幕与分镜；不能按字数估算时间。音频缓存区分音色、语气、文案与输出参数。网络中断或结果未知时保留原请求现场，先核对平台记录，不重复发请求。
 
-独立 Codex 会话已有音轨时直接制作；需要新配音时先交工作台进行费用确认并生成，再使用返回的音轨与字幕。社区克隆试听脚本仅用于经批准的音色试验，不作为每篇内容重新克隆的生产入口。当前密钥连接仅在本人 Mac 验证，其他电脑需单独连接与验证。
+独立 Codex 会话已有音轨时直接制作。需要新配音时，先取得用户对本次金额的明确批准，再由工作台或本会话调用已连接的现有配音服务，保存任务与收费估算回执；只使用已有密钥连接，不读取或改写凭据文件。已有授权范围内继续生成，无须反复询问相同费用。社区克隆试听脚本仅用于经批准的音色试验，不作为逐篇重新克隆的生产入口。当前密钥连接仅在本人 Mac 验证，其他电脑需单独连接与验证。

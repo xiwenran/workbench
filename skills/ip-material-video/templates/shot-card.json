@@ -1,0 +1,13 @@
+{
+  "id": "内部制作索引",
+  "start": null,
+  "end": null,
+  "voiceText": "当前定稿里的完整意群",
+  "purpose": "看完这一镜，观众多理解什么",
+  "asset": {"path": "", "kind": "实际截图／录屏／原型／过程示意／生成场景", "source": "", "sourceLabel": "", "crop": null},
+  "composition": {"start": "主体在哪里、占多少、文字留白", "end": "落稳后保留什么、下一镜接什么"},
+  "motion": {"mainAction": "为什么变、变在哪里", "events": [{"at": null, "voiceAnchor": "实际音频里的触发意群", "action": "此时具体变化"}], "libraryId": null, "adaptation": "", "readingHold": ""},
+  "text": {"primary": "主画面主题或完整原句", "captionRole": "补全口述／主画面原句已完整呈现时省略同句字幕"},
+  "transition": {"type": "", "duration": null, "reason": "前后是共同对象、过程延续、对照还是换段"},
+  "verification": {"frame": "", "viewedAt": [], "audioChecked": "", "limitations": ""}
+}

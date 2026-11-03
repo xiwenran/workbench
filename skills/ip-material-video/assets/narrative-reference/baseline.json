@@ -1,0 +1,127 @@
+{
+  "version": 1,
+  "approval": {
+    "date": "2026-11-04",
+    "user_message": "这一版可以了，整体效果好很多",
+    "scope": "71秒样片的整体视觉；标题和第一句措辞后置，新完整片另待审阅"
+  },
+  "acceptedVideo": "accepted.mp4",
+  "acceptedVideoSha256": "dc9d71f4eced93c1c3e43883d60d56967725ba9975428f9f86756c3f455215ce",
+  "duration": 71.06452708333333,
+  "encodedDuration": 71.066667,
+  "viewport": [
+    1920,
+    1080
+  ],
+  "fps": 30,
+  "files": [
+    {
+      "path": "accepted.mp4",
+      "bytes": 19687903,
+      "sha256": "dc9d71f4eced93c1c3e43883d60d56967725ba9975428f9f86756c3f455215ce",
+      "copy": false
+    },
+    {
+      "path": "assets/devtools-add-source.png",
+      "bytes": 570635,
+      "sha256": "72b441c2c0ed4382c44f7d1980324d84c5d38b80c9dfbf417c3b71296b254647",
+      "copy": true
+    },
+    {
+      "path": "assets/finance-check.png",
+      "bytes": 56844,
+      "sha256": "915f1f1f6871e05ba48cccee7ee71dc30eff8194e4d38b8374f0780fdcd4a32b",
+      "copy": true
+    },
+    {
+      "path": "assets/live-add.png",
+      "bytes": 148927,
+      "sha256": "41db807d6c80c2ac841d4f31ff084db054a3f2efa2e6ee62916685addc9c3dde",
+      "copy": true
+    },
+    {
+      "path": "assets/live-home.png",
+      "bytes": 186331,
+      "sha256": "fd27a5243b3173ecdac0dd82e84ee180f0846a025c9385f1403aa79f28c75a40",
+      "copy": true
+    },
+    {
+      "path": "assets/live-mine.png",
+      "bytes": 97736,
+      "sha256": "cfe723dce92bbaa675bb9af8534c587347eb5c16e2fa12c69f46aeee27e67825",
+      "copy": true
+    },
+    {
+      "path": "assets/live-stats.png",
+      "bytes": 156030,
+      "sha256": "5b15c168f2b31bece8fa98b013228990291d8e13213e5d3aa03e48d4646a74ef",
+      "copy": true
+    },
+    {
+      "path": "assets/receipts-scene.png",
+      "bytes": 1858615,
+      "sha256": "f072c4567cfdc0b18f9566f1fefec82d867f4f94ef3e1f9ea7200d6904307687",
+      "copy": true
+    },
+    {
+      "path": "audio/mix.wav",
+      "bytes": 4548208,
+      "sha256": "34bca4ff0fb5b03dcd16d5b78dff01d388f9f8aa63e88668a48f09f6fb644f19",
+      "copy": true
+    },
+    {
+      "path": "audio/music.wav",
+      "bytes": 4548174,
+      "sha256": "4698fdc54560d6c23de635ad269147e94014e5aa6c952747da24b9783a87f38c",
+      "copy": true
+    },
+    {
+      "path": "audio/voice.wav",
+      "bytes": 4548174,
+      "sha256": "93ba521e27ac055d8092b319299fa4a11e2ee081d8204498c93199054b419202",
+      "copy": true
+    },
+    {
+      "path": "compositions.html",
+      "bytes": 13799,
+      "sha256": "9804215b10e6f3b11aacde38b5d4b01fdc2800c54b5116f877ae8aef361c342c",
+      "copy": true
+    },
+    {
+      "path": "image-prompt.txt",
+      "bytes": 1777,
+      "sha256": "52ffb75e21d6a409feff4153de956b401685be74bd2108e08973d4e5e9cc6381",
+      "copy": true
+    },
+    {
+      "path": "project.json",
+      "bytes": 11697,
+      "sha256": "2e0776787681f365ade4f95f87b5b133d4a50fabab83926a254d818408034054",
+      "copy": true
+    },
+    {
+      "path": "sources.md",
+      "bytes": 1377,
+      "sha256": "148c102ee3dd09e2167650a665b3414de16c3ea1aad77e3d3420058c414b7cc4",
+      "copy": true
+    },
+    {
+      "path": "storyboard-data.js",
+      "bytes": 8213,
+      "sha256": "74b7d71c41964bc75b180ee3767a794a7536e0cb7e3a8e79d422244a3b4ef175",
+      "copy": true
+    },
+    {
+      "path": "storyboard.json",
+      "bytes": 9146,
+      "sha256": "2b5eab2038e8a1fb2af72737f2fac186333849a6c8b51ca2645652f613f0c346",
+      "copy": true
+    },
+    {
+      "path": "words.json",
+      "bytes": 36982,
+      "sha256": "2d6083a2e92ce79af3dccb215e5fdba4808450b3ea0d723f8259a7e509611dde",
+      "copy": true
+    }
+  ]
+}

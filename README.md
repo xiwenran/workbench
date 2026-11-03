@@ -18,7 +18,7 @@ Mac 本机安装版已更新为 `v1.1.0 (074476b)` 并保留原有数据，整�
 
 已确认的统一 IP 手绘做法收录在[手绘制作包](tools/handdraw-production/README.md) ：含本人参考、握笔手、短语配音、主轮廓准备、统一预设及完整可迁移样例。新版源码支持在制作设置中用列表和弹窗编辑手写批注、图片、箭头、声音波形与主体移位；保存重开、CLI 导入与渲染使用同一编排。Codex 与工作台视频服务共用预设和 Skill 细则。跨电脑仍需对应系统运行组件；源码固化不代表已安装应用自动更新。
 
-素材解说视频通过 [制作 Skill](skills/ip-material-video/SKILL.md) 与 [独立制作工具](tools/material-video/README.md) 制作：按当前文案、音轨与素材规划分镜，生成图片并完成网页动画、转场、字幕和 MP4 导出。已认可的工程、素材与一键复现入口见 [复用说明](skills/ip-material-video/references/reuse.md) 。本机已安装为 Codex 与工作台可发现的个人 Skill，通过创作会话调用；视频专用界面的接入仍独立安排。
+素材解说视频通过 [制作 Skill](skills/ip-material-video/SKILL.md) 与 [独立制作工具](tools/material-video/README.md) 制作：从定稿、本人声音与 BGM 出发，按真实时间编排场景、截图、录屏、动态文字和转场。默认提供已认可的 71 秒叙事工程，保留旧五镜样例；素材卡、动画选择和复现步骤见 [复用说明](skills/ip-material-video/references/reuse.md) 。源码中的 Skill 可供 Codex 与工作台创作会话调用，已安装应用内的资源更新随单独打包安装交付。
 
 Apple 芯片 Mac 日用版已更新为 `v1.1.0 (cc4cddc)`：默认使用已认可的 MiniMax Turbo 音色，生成前确认本次费用，已有音频核验后直接复用；字幕和镜头按实际音频计时。自然语气为默认，中性语气仍需试听。密钥保留在 macOS 系统钥匙串，启动与费用预览不读取；结果未知时先核对，不自动重发或更换音色。安装版已正常进入原有会话与视频草稿，实际费用预览和 Esc 取消检查通过，素材解说 Skill 指向包内资源；本轮未执行收费配音，首次音色费仍需在实际生成前确认。
 

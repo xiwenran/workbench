@@ -1,0 +1,126 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>D04 新版分镜画面</title>
+<style>*{box-sizing:border-box}html,body{width:1920px;height:1080px;margin:0;overflow:hidden;background:#06070b}canvas{display:block;width:1920px;height:1080px}</style>
+<canvas id="stage" width="1920" height="1080"></canvas><script src="storyboard-data.js"></script>
+<script>
+// 图库适配：008的stretch/slam、016的分层位移、144的动态分割关系。
+// 使用叙述时长重排，不声称逐参数复刻；本页只负责本次产物，不更改共享引擎。
+const k=document.querySelector('canvas').getContext('2d'),W=1920,H=1080;
+const C={black:'#06070b',white:'#f5f5f7',ink:'#1d1d1f',blue:'#48a9ff',purple:'#8470ff',pink:'#e479cc',grey:'#86868b'};
+const P=(x,a,b)=>Math.max(0,Math.min(1,(x-a)/(b-a))),out=x=>1-(1-x)**3,io=x=>x<.5?4*x*x*x:1-(-2*x+2)**3/2;
+const lerp=(a,b,x)=>a+(b-a)*x;
+const images={};
+function bg(col){k.fillStyle=col;k.fillRect(0,0,W,H)}
+function gradient(x=0,y=0,w=W){const g=k.createLinearGradient(x,y,x+w,y);g.addColorStop(0,C.blue);g.addColorStop(.58,C.purple);g.addColorStop(1,C.pink);return g}
+function text(s,x,y,size=80,color=C.ink,align='left',weight=600){k.font=`${weight} ${size}px "PingFang SC",-apple-system,sans-serif`;k.textAlign=align;k.textBaseline='middle';k.fillStyle=color;k.fillText(s,x,y)}
+function lines(ss,x,y,size,color,align='left',gap=1.25,weight=600){ss.split('\n').forEach((s,i)=>text(s,x,y+i*size*gap,size,color,align,weight))}
+function rr(x,y,w,h,r,fill,stroke){k.beginPath();k.roundRect(x,y,w,h,r);if(fill){k.fillStyle=fill;k.fill()}if(stroke){k.strokeStyle=stroke;k.lineWidth=2;k.stroke()}}
+function pill(s,x,y,w,light=true){rr(x,y,w,62,31,light?'#ffffffdd':'#ffffff12');text(s,x+w/2,y+31,26,light?'#63636a':'#c4c6d1','center',500)}
+function source(s,light=true){text(s,1820,910,22,light?'#86868b':'#a1a4b3','right',400)}
+function shadow(fn,blur=45,alpha=.12){k.save();k.shadowColor=`rgba(35,40,65,${alpha})`;k.shadowBlur=blur;k.shadowOffsetY=22;fn();k.restore()}
+function image(name,x,y,w,h){k.drawImage(images[name],x,y,w,h)}
+function page(name,x,y,w,angle=0,alpha=1){const im=images[name],h=w*im.height/im.width;k.save();k.globalAlpha=alpha;k.translate(x+w/2,y+h/2);k.rotate(angle);shadow(()=>{rr(-w/2,-h/2,w,h,38,'#fff');k.save();k.beginPath();k.roundRect(-w/2,-h/2,w,h,38);k.clip();k.drawImage(im,-w/2,-h/2,w,h);k.restore()},45,.14);k.restore();return h}
+function glow(x,y,r,a=.18){k.save();const g=k.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,`rgba(132,112,255,${a})`);g.addColorStop(1,'rgba(132,112,255,0)');k.fillStyle=g;k.fillRect(x-r,y-r,2*r,2*r);k.restore()}
+function photo(t,dim=.35){k.save();const pan=25*Math.sin(t/4.7*Math.PI*2);k.translate(-40-pan*.28,-24);k.drawImage(images.scene,0,0,2010,1132);k.fillStyle=`rgba(6,7,11,${dim})`;k.fillRect(0,0,2010,1132);k.restore()}
+function paper(label,x,y,w=290,angle=0,type=0){k.save();k.translate(x,y);k.rotate(angle);shadow(()=>{rr(-w/2,-160,w,320,8,'#fafafa');text(label,0,-105,31,C.ink,'center');k.strokeStyle='#d9dbe1';k.lineWidth=2;for(let j=0;j<5;j++){k.beginPath();k.moveTo(-w*.35,-45+j*36);k.lineTo(w*.35,-45+j*36);k.stroke()}if(type===2){for(let j=0;j<3;j++){k.beginPath();k.moveTo(-w*.35+j*w*.23,-55);k.lineTo(-w*.35+j*w*.23,115);k.stroke()}}else if(type===0){rr(-w*.34,-55,w*.68,90,3,'#e5e8f5');text('¥',0,-10,48,'#858fb0','center',500)}});k.restore()}
+function stageLight(t,dark=false){bg(dark?C.black:C.white);glow(1320+Math.sin(t*.8)*120,450,680,dark?.22:.08);glow(500,760,520,dark?.13:.05)}
+function appInput(x,y,w){const im=images.home;k.drawImage(im,27,1222,630,118,x,y,w,w*118/630)}
+function pointer(x,y,t){const a=P(t,0,.25);k.save();k.globalAlpha=a;k.translate(x,y);k.fillStyle=C.blue;k.beginPath();k.moveTo(0,0);k.lineTo(8,42);k.lineTo(20,29);k.lineTo(34,25);k.closePath();k.fill();k.restore()}
+function beam(t,y=810){k.save();const g=gradient();k.strokeStyle=g;k.lineWidth=2;for(let l=0;l<7;l++){k.globalAlpha=.08+l*.035;k.beginPath();for(let x=0;x<=W;x+=12){const yy=y+Math.sin(x*.004+t*1.3+l*.22)*20*(1+Math.sin(x/W*Math.PI));x?k.lineTo(x,yy):k.moveTo(x,yy)}k.stroke()}k.restore()}
+
+const draw={
+ opening(t,s){
+  bg(C.black);glow(1390,560,650,.24);k.save();k.translate(1320,570);k.rotate(-.12+.11*Math.sin(t*.7));
+  for(let j=0;j<40;j++){const v=j/39;k.strokeStyle=gradient(-620,0,1240);k.globalAlpha=.2+.6*Math.sin(Math.PI*v);k.lineWidth=j%7===0?3:1.5;k.beginPath();for(let i=0;i<=160;i++){const a=i/160*Math.PI*2,rad=1+.065*Math.sin(j*.23+t*2),x=(535+90*v)*Math.cos(a)*rad,y=(180+110*v)*Math.sin(a*2+t*.7)+80*Math.sin(a+t)*(v-.5);i?k.lineTo(x,y):k.moveTo(x,y)}k.stroke()}k.restore();
+  const mask=k.createLinearGradient(0,0,1150,0);mask.addColorStop(0,C.black);mask.addColorStop(1,'#06070b00');k.fillStyle=mask;k.fillRect(0,0,W,H);
+  ['好点子，别停在','“我不会编程”'].forEach((z,i)=>{const e=out(P(t,.2+i*.15,.7+i*.15));k.save();k.globalAlpha=e;k.translate(0,(1-e)*70);text(z,150,355+i*178,146,i?gradient(150,0,850):C.white,'left');k.restore()});
+  k.save();k.globalAlpha=out(P(t,.9,1.1));rr(150,665,280,3,1,gradient(150,0,850));k.restore();
+ },
+ appfan(t,s){
+  stageLight(t);const e=out(P(t,0,.65));
+  page('stats',lerp(-360,305,e),380,326,-.14);page('mine',lerp(1960,1310,e),320,326,.13);
+  page('home',735,lerp(1100,290,e),450,0);source('有数小账 · 开发者工具实际截图');
+ },
+ split(t,s){
+  bg(C.white);const a=io(P(t,.2,.7));const b=lerp(1920,960,a);k.fillStyle='#e9eafb';k.fillRect(b,0,W-b,H);k.fillStyle='#fff';k.fillRect(b-3,0,6,H);
+  const e=out(P(t,0,.5));text('功能',b/2,330,120,C.ink,'center');text('想好了',b/2,535,94,gradient(200,0,700),'center');
+  if(a>.04){k.save();k.beginPath();k.rect(b,0,W-b,H);k.clip();text('名字',1440,330,120,C.ink,'center');text('也想好了',1440,535,94,gradient(1150,0,600),'center');k.restore()}
+  k.save();k.globalAlpha=e;rr(b/2-325,720,650,3,1,C.blue);if(a>.8)rr(1115,720,650,3,1,C.purple);k.restore();
+ },
+ stuck(t,s){
+  stageLight(t,true);const hit=.23,tt=t-hit,sc=tt<0?lerp(3.4,1,P(t,.02,hit)**3):1;const dx=tt>0?10*Math.exp(-9*tt)*Math.sin(38*tt):0;
+  k.save();k.translate(960+dx,515);k.scale(sc,tt>0?1-.12*Math.exp(-11*tt):1);text('可是我不会编程',0,0,128,gradient(-730,0,1460),'center');k.restore();
+  if(t>.23&&t<.53){k.save();k.globalAlpha=1-P(t,.23,.53);rr(170,345,1580,370,12,null,C.purple);k.restore()}
+  beam(t,810);
+ },
+ orbit(t,s){
+  stageLight(t);const e=out(P(t,.1,.8)),q=io(P(t,1.0,2.45));
+  const pos=[[-510,140],[0,-80],[510,140]];['账单截图','文字','表格账单'].forEach((s,i)=>{k.save();k.globalAlpha=1-q*.75;const ang=t*.24+i*2.1;paper(s,960+pos[i][0]*(1-.75*q)+Math.sin(ang)*12,470+pos[i][1]*(1-.65*q)+(1-e)*350,250,lerp((i-1)*.18,0,q),i);k.restore()});
+  k.save();k.globalAlpha=out(P(t,.25,.8));rr(815,716,290,112,56,C.black);text('AI',960,772,68,C.white,'center');k.restore();source('材料关系示意');
+ },
+ input(t,s){
+  stageLight(t);const e=out(P(t,0,.65));page('home',lerp(-500,180,e),85,390,0);
+  const f=out(P(t,.35,1));k.save();k.globalAlpha=f;k.translate((1-f)*160,0);
+  text('录入一笔',840,310,58,C.ink,'left');
+  shadow(()=>{rr(800,400,980,270,28,'#fff');appInput(840,445,900)},45,.10);
+  k.strokeStyle='#bfc7df';k.lineWidth=2;k.beginPath();k.moveTo(550,790);k.lineTo(720,790);k.lineTo(720,535);k.lineTo(790,535);k.stroke();
+  k.fillStyle=C.blue;k.beginPath();k.arc(550,790,7,0,Math.PI*2);k.fill();k.restore();source('实际首页与输入区 · 截图运镜');
+ },
+ start(t,s){
+  stageLight(t,true);const world=t+s.start;const beats=[0,1.05,2.25];
+  const tt=['你不用先把所有','编程知识学完','才有资格开始'];tt.forEach((z,i)=>{const e=out(P(t,beats[i],beats[i]+.42));k.save();k.globalAlpha=e;k.translate(0,(1-e)*60);text(z,960,295+i*174,i===2?130:104,i===2?gradient(340,0,1240):C.white,'center');k.restore()});
+  beam(t,900);
+ },
+ reveal(t,s){
+  stageLight(t);const e=out(P(t,0,.7));page('home',lerp(-600,170,e),-80,620,-.055);k.save();k.globalAlpha=e;text('有数小账',1310,400,150,gradient(880,0,760),'center');k.restore();source('本人开发版本 · 实际截图');
+ },
+ materials(t,s){
+  photo(t,.37);const intro=out(P(t,0,.7)),gather=io(P(t,3.2,4.6));
+  text(gather>.5?'整理成记录':'零散的材料',960,180,98,C.white,'center');
+  ['账单截图','文字','表格账单'].forEach((z,i)=>{const starts=[[-530,80],[0,-60],[540,100]],target=[[-260,60],[0,0],[260,60]];const x=960+lerp(starts[i][0],target[i][0],gather);const y=530+lerp(starts[i][1],target[i][1],gather)+(1-intro)*400;paper(z,x,y,310,lerp((i-1)*.2,0,gather),i)});
+  const e=out(P(t,4.5,5.1));k.save();k.globalAlpha=e;rr(560,790,800,96,48,'#0b101de8',C.purple);text('能查 · 能统计',960,837,58,gradient(680,0,580),'center');k.restore();source('账单材料场景示意 · 非真实交易数据',false);
+ },
+ desktop(t,s){
+  bg('#22242c');const q=io(P(t,.35,1.8));const scale=lerp(.717,1.16,q),x=lerp(0,-1360,q),y=lerp(-80,-800,q);k.save();k.translate(x,y);k.scale(scale,scale);image('desktopAdd',0,0,2678,1898);k.restore();
+  k.save();k.globalAlpha=q;const mask=k.createLinearGradient(0,0,820,0);mask.addColorStop(0,'#06070b');mask.addColorStop(.87,'#06070b');mask.addColorStop(1,'#06070b00');k.fillStyle=mask;k.fillRect(0,0,820,H);k.restore();
+  source('开发者工具实际截图 · 添加记录入口',false);
+ },
+ stats(t,s){
+  stageLight(t);const e=out(P(t,0,.65));k.save();k.translate(160,150);shadow(()=>{rr(0,0,1600,715,24,'#fff');k.save();k.beginPath();k.roundRect(0,0,1600,715,24);k.clip();const im=images.stats;k.drawImage(im,20,170,644,1100,0,lerp(-20,-100,P(t,0,2.5)),1600,2733);k.restore()});k.restore();
+  k.save();k.globalAlpha=e;rr(350,280,1220,150,75,'#06070bf3');text('统计响应偏慢',960,355,88,C.white,'center');k.restore();source('本人使用反馈；画面为实际空态截图');
+ },
+ problems(t,s){
+  stageLight(t,true);const e=out(P(t,0,.7));page('home',lerp(-500,110,e),320,310,-.16,.65);page('stats',lerp(2100,1450,e),130,360,.10,.65);
+  const phrases=['需求','试用','反馈'],times=[.4,1.8,3.1];
+  const i=t<times[1]?0:t<times[2]?1:2;const local=t-times[i];const sp=1-Math.exp(-4.2*Math.max(0,local))*Math.cos(12*Math.max(0,local));k.save();k.translate(960,505);k.scale(.3+.7*sp,1);text(phrases[i],0,0,118,gradient(-700,0,1400),'center');k.restore();beam(t,790);source('本人开发版本 · 实际截图',false);
+ },
+ journey(t,s){
+  stageLight(t);
+  const q=io(P(t,.8,3.4)),xs=[390,960,1530];['home','check','stats'].forEach((name,i)=>{const e=out(P(t,i*.2,i*.2+.75));const w=340+(i===0?40:0);page(name,xs[i]-w/2,lerp(1250,300,e),w,(i-1)*.035);text(['输入','核对候选','查看结果'][i],xs[i],235,35,i===1?C.purple:C.grey,'center',500)});
+  for(let i=0;i<2;i++){text('›',675+i*570,570,90,gradient(600,0,800),'center',400)}
+  source('输入与统计为实际截图；中间为交互原型示例');
+ },
+ boundary(t,s){
+  stageLight(t,true);const e=out(P(t,0,.6));text('开发版本',960,255,118,C.white,'center');
+  const y=lerp(1000,545,e);rr(300,y,1320,220,30,'#ffffff0b','#ffffff24');text('公开上架',610,y+110,66,gradient(350,0,1100),'center');text('面向别人交付',1280,y+110,66,gradient(650,0,1100),'center');beam(t,860);
+ },
+ chapter(t,s){
+  stageLight(t);const e=out(P(t,0,.6));k.save();k.beginPath();k.rect(140,200,1640,500*e);k.clip();text('先说清',960,330,100,'#74747c','center');text('你到底想解决什么',960,555,138,gradient(260,0,1400),'center');k.restore();
+  const p=out(P(t,1.5,1.7));k.save();k.globalAlpha=p;k.fillStyle=gradient(230,0,1460);k.fillRect(230,770,1460,5);k.restore();
+ },
+ compare(t,s){
+  stageLight(t);const q=io(P(t,.3,1.0)),b=lerp(1080,405,q);k.fillStyle='#fff';k.fillRect(0,0,W,b);k.fillStyle='#e9eafb';k.fillRect(0,b,W,H-b);k.fillStyle='#fff';k.fillRect(0,b-3,W,6);
+  text('帮我做一个记账 App',960,Math.min(b*.53,218),86,C.ink,'center');
+  const e=out(P(t,1.6,2.1));k.save();k.globalAlpha=e;k.translate(0,(1-e)*50);lines('我想把散落的账单整理起来\n核对后看清每月花在哪里',960,590,86,C.ink,'center',1.5,500);k.restore();source('两种需求表达示例');
+ },
+ difference(t,s){
+  stageLight(t,true);const e=out(P(t,0,.65));const x=lerp(960,510,e);text('产品名字',x,300,96,'#a9adba','center');text('真实需要',lerp(960,1410,e),300,96,gradient(1050,0,700),'center');
+  k.save();k.globalAlpha=e;rr(800,255,3,470,1,'#ffffff35');text('记账 App',510,565,94,C.white,'center');lines('材料\n动作\n结果',1410,475,62,C.white,'center',1.55);k.restore();
+ },
+ three(t,s){
+  stageLight(t);const a=io(P(t,.45,.95)),b=io(P(t,1.4,1.9));let x1=lerp(W,W/2,a),x2=W;x1=lerp(x1,W/3,b);x2=lerp(W,W*2/3,b);
+  const bounds=[[0,x1],[x1,x2],[x2,W]],col=['#e8f1ff','#efebff','#f4e8f2'];bounds.forEach(([l,r],i)=>{if(r-l<2)return;k.save();k.beginPath();k.rect(l,270,r-l,590);k.clip();k.fillStyle=col[i];k.fillRect(l,270,r-l,590);const cx=(l+r)/2;text(['材料','动作','结果'][i],cx,410,95,gradient(l,0,r-l),'center');lines(['散落的账单','整理\n核对','每月花在哪里'][i],cx,600,54,C.ink,'center',1.4,500);k.restore()});[x1,x2].forEach(x=>{if(x<W){k.fillStyle='#fff';k.fillRect(x-3,270,6,590)}});source('根据原文组织的需求关系示意');
+ }
+};
+window.readyPromise=(async()=>{await document.fonts.ready;const files={scene:'receipts-scene.png',home:'live-home.png',stats:'live-stats.png',mine:'live-mine.png',add:'live-add.png',check:'finance-check.png',desktopAdd:'devtools-add-source.png'};await Promise.all(Object.entries(files).map(async([name,path])=>{const im=new Image;im.src='assets/'+path;await im.decode();images[name]=im}));return true})();
+window.renderScene=(id,t)=>{const s=SHOTS[String(id)];if(!s||!draw[s.mode])throw Error('missing scene '+id+' '+s?.mode);k.save();k.clearRect(0,0,W,H);draw[s.mode](Math.max(0,t),s);k.restore()};
+</script></html>

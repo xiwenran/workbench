@@ -1,0 +1,449 @@
+{
+  "version": 1,
+  "title": "不会编程，也能做出自己的 App｜叙事样例",
+  "duration": 71.06452708333333,
+  "audio": {
+    "path": "audio/mix.wav",
+    "start": 0
+  },
+  "assets": {
+    "scene1": {
+      "kind": "video",
+      "path": "scenes/clip-1.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene2": {
+      "kind": "video",
+      "path": "scenes/clip-2.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene3": {
+      "kind": "video",
+      "path": "scenes/clip-3.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene4": {
+      "kind": "video",
+      "path": "scenes/clip-4.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene5": {
+      "kind": "video",
+      "path": "scenes/clip-5.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene6": {
+      "kind": "video",
+      "path": "scenes/clip-6.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene7": {
+      "kind": "video",
+      "path": "scenes/clip-7.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene8": {
+      "kind": "video",
+      "path": "scenes/clip-8.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene9": {
+      "kind": "video",
+      "path": "scenes/clip-9.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene10": {
+      "kind": "video",
+      "path": "scenes/clip-10.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene11": {
+      "kind": "video",
+      "path": "scenes/clip-11.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene12": {
+      "kind": "video",
+      "path": "scenes/clip-12.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene13": {
+      "kind": "video",
+      "path": "scenes/clip-13.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene14": {
+      "kind": "video",
+      "path": "scenes/clip-14.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene15": {
+      "kind": "video",
+      "path": "scenes/clip-15.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene16": {
+      "kind": "video",
+      "path": "scenes/clip-16.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene17": {
+      "kind": "video",
+      "path": "scenes/clip-17.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    },
+    "scene18": {
+      "kind": "video",
+      "path": "scenes/clip-18.mp4",
+      "source": "D04本次分镜：真实截图、AI概念场景和过程示意分别标识"
+    }
+  },
+  "scenes": [
+    {
+      "id": "1",
+      "start": 0,
+      "end": 3.1455999999999995,
+      "layout": "media",
+      "asset": "scene1",
+      "fullBleed": true,
+      "title": "好点子，别停在\n“我不会编程”",
+      "transition": {
+        "type": "cut",
+        "duration": 0
+      }
+    },
+    {
+      "id": "2",
+      "start": 3.1455999999999995,
+      "end": 5.739733333333333,
+      "layout": "media",
+      "asset": "scene2",
+      "fullBleed": true,
+      "title": "想做一个\n自己的 App",
+      "transition": {
+        "type": "iris",
+        "duration": 0.4
+      }
+    },
+    {
+      "id": "3",
+      "start": 5.739733333333333,
+      "end": 7.856000000000001,
+      "layout": "media",
+      "asset": "scene3",
+      "fullBleed": true,
+      "title": "功能想好了\n名字也想好了",
+      "transition": {
+        "type": "wipe",
+        "duration": 0.4
+      }
+    },
+    {
+      "id": "4",
+      "start": 7.856000000000001,
+      "end": 10.594133333333332,
+      "layout": "media",
+      "asset": "scene4",
+      "fullBleed": true,
+      "title": "可是我\n不会编程",
+      "transition": {
+        "type": "cut",
+        "duration": 0
+      }
+    },
+    {
+      "id": "5",
+      "start": 10.594133333333332,
+      "end": 13.461333333333332,
+      "layout": "media",
+      "asset": "scene5",
+      "fullBleed": true,
+      "title": "换一种\n起步方式",
+      "transition": {
+        "type": "whip",
+        "duration": 0.4
+      }
+    },
+    {
+      "id": "6",
+      "start": 13.461333333333332,
+      "end": 16.73813333333333,
+      "layout": "media",
+      "asset": "scene6",
+      "fullBleed": true,
+      "title": "先做出一个\n能完成具体\n事情的版本",
+      "transition": {
+        "type": "zoom",
+        "duration": 0.4
+      }
+    },
+    {
+      "id": "7",
+      "start": 16.73813333333333,
+      "end": 20.34410833333333,
+      "layout": "media",
+      "asset": "scene7",
+      "fullBleed": true,
+      "title": "你不用先把所有\n编程知识学完\n才有资格开始",
+      "transition": {
+        "type": "wipe",
+        "duration": 0.4
+      }
+    },
+    {
+      "id": "8",
+      "start": 20.34410833333333,
+      "end": 22.801708333333334,
+      "layout": "media",
+      "asset": "scene8",
+      "fullBleed": true,
+      "title": "我自己做的\n有数小账",
+      "transition": {
+        "type": "cut",
+        "duration": 0
+      }
+    },
+    {
+      "id": "9",
+      "start": 22.801708333333334,
+      "end": 29.041708333333332,
+      "layout": "media",
+      "asset": "scene9",
+      "fullBleed": true,
+      "title": "零散的账单\n整理成记录",
+      "transition": {
+        "type": "dissolve",
+        "duration": 0.4
+      }
+    },
+    {
+      "id": "10",
+      "start": 29.041708333333332,
+      "end": 32.386775,
+      "layout": "media",
+      "asset": "scene10",
+      "fullBleed": true,
+      "title": "开发版本\n试过手工记账",
+      "transition": {
+        "type": "whip",
+        "duration": 0.4
+      }
+    },
+    {
+      "id": "11",
+      "start": 32.386775,
+      "end": 34.571308333333334,
+      "layout": "media",
+      "asset": "scene11",
+      "fullBleed": true,
+      "title": "能用以后\n还有具体的小问题",
+      "transition": {
+        "type": "wipe",
+        "duration": 0.4
+      }
+    },
+    {
+      "id": "12",
+      "start": 34.571308333333334,
+      "end": 40.33130833333334,
+      "layout": "media",
+      "asset": "scene12",
+      "fullBleed": true,
+      "title": "能用以后\n还有具体的小问题",
+      "transition": {
+        "type": "cut",
+        "duration": 0
+      }
+    },
+    {
+      "id": "13",
+      "start": 40.33130833333334,
+      "end": 45.826775,
+      "layout": "media",
+      "asset": "scene13",
+      "fullBleed": true,
+      "title": "从需求到\n开发版本",
+      "transition": {
+        "type": "iris",
+        "duration": 0.4
+      }
+    },
+    {
+      "id": "14",
+      "start": 45.826775,
+      "end": 49.73503333333333,
+      "layout": "media",
+      "asset": "scene14",
+      "fullBleed": true,
+      "title": "公开上架\n面向别人交付",
+      "transition": {
+        "type": "wipe",
+        "duration": 0.4
+      }
+    },
+    {
+      "id": "15",
+      "start": 49.73503333333333,
+      "end": 52.041033333333324,
+      "layout": "media",
+      "asset": "scene15",
+      "fullBleed": true,
+      "title": "先说清\n你到底想解决什么",
+      "transition": {
+        "type": "cut",
+        "duration": 0
+      }
+    },
+    {
+      "id": "16",
+      "start": 52.041033333333324,
+      "end": 58.33601875,
+      "layout": "media",
+      "asset": "scene16",
+      "fullBleed": true,
+      "title": "从产品名字\n到真实需要",
+      "transition": {
+        "type": "zoom",
+        "duration": 0.4
+      }
+    },
+    {
+      "id": "17",
+      "start": 58.33601875,
+      "end": 63.688552083333335,
+      "layout": "media",
+      "asset": "scene17",
+      "fullBleed": true,
+      "title": "交给 AI\n可能很不一样",
+      "transition": {
+        "type": "cut",
+        "duration": 0
+      }
+    },
+    {
+      "id": "18",
+      "start": 63.688552083333335,
+      "end": 71.06452708333333,
+      "layout": "media",
+      "asset": "scene18",
+      "fullBleed": true,
+      "title": "材料、动作和结果",
+      "transition": {
+        "type": "wipe",
+        "duration": 0.4
+      }
+    }
+  ],
+  "subtitles": [
+    {
+      "start": 3.1455999999999995,
+      "end": 4.135466666666666,
+      "text": "想做一个自己的App，"
+    },
+    {
+      "start": 4.135466666666666,
+      "end": 5.739733333333333,
+      "text": "却在第一步就退了回来，"
+    },
+    {
+      "start": 10.594133333333332,
+      "end": 11.822933333333332,
+      "text": "现在可以换一种起步方式，"
+    },
+    {
+      "start": 11.822933333333332,
+      "end": 13.461333333333332,
+      "text": "把真实需求交给AI，"
+    },
+    {
+      "start": 13.461333333333332,
+      "end": 15.7824,
+      "text": "先做出一个能完成具体事情的版本，"
+    },
+    {
+      "start": 15.7824,
+      "end": 16.73813333333333,
+      "text": "再边用边改，"
+    },
+    {
+      "start": 20.34410833333333,
+      "end": 22.801708333333334,
+      "text": "我自己做的有数小账，起点就很具体，"
+    },
+    {
+      "start": 22.801708333333334,
+      "end": 26.010241666666666,
+      "text": "把零散的账单截图、文字和表格账单，"
+    },
+    {
+      "start": 26.010241666666666,
+      "end": 28.672641666666664,
+      "text": "整理成之后能查、能统计的记录"
+    },
+    {
+      "start": 29.041708333333332,
+      "end": 32.386775,
+      "text": "后来做出了开发版本，我在iPhone上试过手工记账，"
+    },
+    {
+      "start": 34.571308333333334,
+      "end": 38.018775000000005,
+      "text": "一个点子走到能用，中间会不断遇到具体的小问题，"
+    },
+    {
+      "start": 38.018775000000005,
+      "end": 39.964375000000004,
+      "text": "这篇就拿它讲讲怎么起步"
+    },
+    {
+      "start": 40.33130833333334,
+      "end": 42.754775,
+      "text": "下面讲的是从需求到开发版本的过程，"
+    },
+    {
+      "start": 42.754775,
+      "end": 44.905175,
+      "text": "先让一个常用动作能用起来，"
+    },
+    {
+      "start": 44.905175,
+      "end": 45.826775,
+      "text": "再继续打磨，"
+    },
+    {
+      "start": 45.826775,
+      "end": 47.90890833333333,
+      "text": "公开上架与面向别人交付，"
+    },
+    {
+      "start": 47.943041666666666,
+      "end": 49.717974999999996,
+      "text": "还需要各自完成后面的工作"
+    },
+    {
+      "start": 58.33601875,
+      "end": 60.07681875,
+      "text": "听起来像在说同一件事，"
+    },
+    {
+      "start": 60.07681875,
+      "end": 63.21708541666666,
+      "text": "交给AI，却可能长成很不一样的东西"
+    },
+    {
+      "start": 63.688552083333335,
+      "end": 65.12215208333333,
+      "text": "前一句只给了产品名字，"
+    },
+    {
+      "start": 65.12215208333333,
+      "end": 67.61388541666668,
+      "text": "后一句交代了材料、动作和结果，"
+    },
+    {
+      "start": 67.61388541666668,
+      "end": 69.96908541666667,
+      "text": "AI才知道第一版该往哪里用力"
+    }
+  ]
+}
