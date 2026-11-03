@@ -2,6 +2,14 @@
   "date": "2026-11-03",
   "acceptance": "partial",
   "goalExecutionStatus": "blocked",
+  "currentResearchScope": {
+    "mode": "anonymous_only",
+    "userClarification": "不要做登录态的了",
+    "accountLoginAndAccountSessionImportAllowed": false,
+    "commentFeatureRemovalApproved": false,
+    "completeHomepageAndCommentAcceptanceReduced": false,
+    "newPlatformRequestsInScopeReview": 0
+  },
   "researchStoppedAfterUserDeviceReport": {
     "userReportsAccountRegisteredToday": true,
     "userReportedPrompt": "更换设备",
