@@ -49,8 +49,6 @@ export function createZhifaIntegrationRouter(service: ZhifaIntegrationService, o
   app.get("/zhifa/music/categories", async c => c.json(await service.music(c.req.query("projectId") || "", "categories", c.req.query("accountId") || "")));
   app.post("/zhifa/music/library", async c => { const b = await c.req.json(); return c.json(await service.music(b.projectId, "library", b.accountId, { keyword: b.keyword, nextPage: b.nextPage, categoryId: b.categoryId, categoryName: b.categoryName })); });
   app.post("/zhifa/music/validate", async c => { const b = await c.req.json(); return c.json(await service.music(b.projectId, "validate", b.accountId, { music: b.music })); });
-  app.post("/zhifa/writing", async c => { const b = await c.req.json(); return c.json(await service.writing(b.projectId, b)); });
-  app.post("/zhifa/writing/test", async c => { const b = await c.req.json(); return c.json(await service.testWriting(b.projectId)); });
   app.get("/zhifa/workspace-state", async c => c.json(await service.getWorkspaceState(c.req.query("projectId") || "")));
   app.put("/zhifa/workspace-state", async c => { const b = await c.req.json(); return c.json(await service.saveWorkspaceState(b.projectId || c.req.query("projectId") || "", b.expectedRevision, b.state)); });
   return app;

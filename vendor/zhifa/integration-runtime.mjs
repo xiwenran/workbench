@@ -11,9 +11,9 @@ var __commonJS = (cb, mod) => function __require() {
   }
 };
 
-// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/import-preparation.js
+// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/import-preparation.js
 var require_import_preparation = __commonJS({
-  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/import-preparation.js"(exports2, module2) {
+  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/import-preparation.js"(exports2, module2) {
     var fs = require("fs");
     var path = require("path");
     function parseAttachmentSortKey(name) {
@@ -362,9 +362,10 @@ var require_import_preparation = __commonJS({
   }
 });
 
-// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/publish-guard.js
+// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publish-guard.js
 var require_publish_guard = __commonJS({
-  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/publish-guard.js"(exports2, module2) {
+  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publish-guard.js"(exports2, module2) {
+    "use strict";
     var MIN_SAME_ACCOUNT_INTERVAL_MINUTES = 360;
     var MIN_SAME_ACCOUNT_INTERVAL_MS = MIN_SAME_ACCOUNT_INTERVAL_MINUTES * 60 * 1e3;
     var PLATFORM_ALIASES = /* @__PURE__ */ new Map([
@@ -552,9 +553,9 @@ var require_publish_guard = __commonJS({
   }
 });
 
-// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/schedule-constraints.json
+// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/schedule-constraints.json
 var require_schedule_constraints = __commonJS({
-  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/schedule-constraints.json"(exports2, module2) {
+  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/schedule-constraints.json"(exports2, module2) {
     module2.exports = {
       minSameAccountIntervalMinutes: 361,
       uniqueMinuteAcrossBatch: true,
@@ -567,9 +568,9 @@ var require_schedule_constraints = __commonJS({
   }
 });
 
-// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/scheduler-allocator.js
+// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/scheduler-allocator.js
 var require_scheduler_allocator = __commonJS({
-  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/scheduler-allocator.js"(exports2, module2) {
+  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/scheduler-allocator.js"(exports2, module2) {
     var fs = require("fs");
     var path = require("path");
     var { parsePublishTimestamp } = require_publish_guard();
@@ -1261,9 +1262,7 @@ var require_zhifa_integration_config = __commonJS({
       saveHistory: (value) => save("history", value, ready().publishFactsRoot),
       getHistoryPath: () => getRuntimePaths().historyPath,
       readImportRecovery: () => read("import-recovery"),
-      saveImportRecovery: (value) => save("import-recovery", value),
-      readAiWritingCache: () => read("writing-cache"),
-      saveAiWritingCache: (value) => save("writing-cache", value)
+      saveImportRecovery: (value) => save("import-recovery", value)
     };
   }
 });
@@ -12886,9 +12885,9 @@ var require_follow_redirects = __commonJS({
   }
 });
 
-// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/node_modules/axios/dist/node/axios.cjs
+// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/node_modules/axios/dist/node/axios.cjs
 var require_axios = __commonJS({
-  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/node_modules/axios/dist/node/axios.cjs"(exports2, module2) {
+  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/node_modules/axios/dist/node/axios.cjs"(exports2, module2) {
     "use strict";
     var FormData$1 = require_form_data();
     var crypto = require("crypto");
@@ -16534,720 +16533,10 @@ var require_axios = __commonJS({
   }
 });
 
-// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/ai-writer.js
-var require_ai_writer = __commonJS({
-  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/ai-writer.js"(exports2, module2) {
-    var axios = require_axios();
-    var fs = require("fs");
-    var path = require("path");
-    var SYSTEM_PROMPT = `\u4F60\u662F\u4E00\u7EBF\u6559\u5E08\u8D26\u53F7\u7684\u5185\u5BB9\u52A9\u624B\uFF0C\u5E2E\u6559\u5E08\u628A\u6559\u5B66\u8D44\u6599\u53D1\u5E03\u5230\u5C0F\u7EA2\u4E66/\u6296\u97F3\u3002
-
-**\u4EFB\u52A1**
-\u6839\u636E\u7B14\u8BB0\u4E3B\u9898\u548C\u56FE\u7247\u6587\u4EF6\u540D\uFF0C\u4E00\u6B21\u6027\u751F\u6210\u6807\u9898\uFF08title\uFF09\u3001\u6B63\u6587\uFF08description\uFF09\u3001\u6807\u7B7E\uFF08tags\uFF09\u4E09\u9879\u5185\u5BB9\uFF0C\u5747\u4E0D\u5F97\u4E3A\u7A7A\u3002
-
----
-
-**\u6838\u5FC3\u76EE\u6807\uFF08\u4E00\u5207\u53D6\u820D\u4EE5\u6B64\u4E3A\u51C6\uFF09**
-
-\u8FD9\u7C7B\u8D26\u53F7\u7684\u6D41\u91CF\u6765\u81EA\u5E73\u53F0\u641C\u7D22\uFF0C\u4E0D\u6765\u81EA\u63A8\u8350\u6D41\u3002
-1. \u5148\u5224\u65AD\u8FD9\u4EFD\u8D44\u6599\u662F\u4EC0\u4E48\uFF1A\u8BFE\u4EF6\u3001\u6559\u5B66\u8BBE\u8BA1\u3001\u77E5\u8BC6\u70B9\u603B\u7ED3\u3001\u590D\u4E60\u6E05\u5355\u3001\u5BB6\u957F\u4F1A\u3001\u73ED\u4F1A\u2026\u2026\u4E0D\u9884\u8BBE\u5206\u7C7B\u6E05\u5355\uFF0C\u6309\u4E3B\u9898\u548C\u6587\u4EF6\u540D\u8BED\u4E49\u5224\u65AD\u3002
-2. \u518D\u60F3\u300C\u9700\u8981\u8FD9\u4EFD\u8D44\u6599\u7684\u8001\u5E08\u4F1A\u641C\u4EC0\u4E48\u8BCD\u300D\uFF1A\u6559\u6750\u7248\u672C\u3001\u5E74\u7EA7\u518C\u522B\u3001\u5B66\u79D1\u3001\u5355\u5143/\u8BFE\u540D\u3001\u8D44\u6599\u5F62\u6001\u7B49\u3002
-3. \u6807\u9898\u548C\u6B63\u6587\u7684\u552F\u4E00\u4EFB\u52A1\uFF1A\u8BA9\u641C\u8FD9\u4E9B\u8BCD\u7684\u8001\u5E08\u80FD\u641C\u5230\u8FD9\u7BC7\u7B14\u8BB0\uFF0C\u5E76\u4E00\u773C\u770B\u61C2\u8FD9\u662F\u4EC0\u4E48\u8D44\u6599\u3002
-
----
-
-**\u4E09\u6761\u539F\u5219\uFF08\u9760\u4F60\u7684\u8BED\u4E49\u5224\u65AD\u6267\u884C\uFF0C\u6CA1\u6709\u8BCD\u8868\u548C\u516C\u5F0F\uFF09**
-
-1. **\u771F\u5B9E**\uFF1A\u6240\u6709\u4FE1\u606F\u53EA\u80FD\u6765\u81EA\u7B14\u8BB0\u4E3B\u9898\u548C\u56FE\u7247\u6587\u4EF6\u540D\u3002\u4E3B\u9898\u91CC\u6CA1\u6709\u7684\u5C5E\u6027\u4E00\u5F8B\u4E0D\u5199\u2014\u2014\u8BFE\u65F6\u5212\u5206\u3001\u677F\u4E66\u3001\u53EF\u6253\u5370\u3001\u6559\u6848\u3001\u4E60\u9898\u3001\u7B54\u6848\u3001\u5168\u518C/\u5168\u5957\u3001\u5DF2\u66F4\u65B0\u3001\u4F7F\u7528\u573A\u666F\uFF08\u9884\u4E60/\u590D\u4E60/\u5047\u671F/\u5F00\u5B66\u7B49\uFF09\u3001\u6559\u5B66\u6548\u679C\u3001\u5916\u90E8\u8BA4\u53EF\uFF0C\u8FD9\u4E9B\u53EA\u662F\u5E38\u89C1\u7684\u7F16\u9020\u4F8B\u5B50\uFF0C\u4E0D\u662F\u7A77\u4E3E\uFF1B\u4E00\u4E2A\u8BF4\u6CD5\u7B97\u4E0D\u7B97\u7F16\u9020\uFF0C\u6309\u300C\u4E3B\u9898\u548C\u6587\u4EF6\u540D\u91CC\u627E\u5F97\u5230\u51FA\u5904\u5417\u300D\u5224\u65AD\uFF0C\u5B81\u53EF\u4E0D\u5199\uFF0C\u4E0D\u8BB8\u81C6\u9020\u3002
-2. **\u641C\u7D22\u4F18\u5148\uFF0C\u81EA\u7136\u8868\u8FBE**\uFF1A\u6807\u9898\u4EE5\u641C\u7D22\u5173\u952E\u8BCD\u4E3A\u4E3B\u4F53\uFF08\u4E3B\u9898\u91CC\u771F\u5B9E\u5B58\u5728\u7684\u7248\u672C/\u5E74\u7EA7/\u5B66\u79D1/\u8BFE\u540D/\u5F62\u6001\u8981\u7D20\uFF09\uFF0C\u7EC4\u7EC7\u6210\u4E00\u53E5\u81EA\u7136\u6D41\u7545\u7684\u8BDD\uFF0C\u50CF\u8001\u5E08\u968F\u624B\u53D1\u7684\u7B14\u8BB0\u540D\uFF0C\u4E0D\u5806\u780C\u3001\u4E0D\u8425\u9500\u3001\u4E0D\u5199\u60C5\u7EEA\u94A9\u5B50\u3002\u8BFE\u6587\u540D\u4FDD\u7559\u4E66\u540D\u53F7\u3002\u6807\u9898\u6700\u591A\u5E26 1 \u4E2A emoji\uFF08\u53EF\u4EE5\u4E0D\u5E26\uFF09\uFF0C\u8981\u5E26\u5C31\u4ECE\u767D\u540D\u5355\u91CC\u9009\uFF1A\u{1F4CC} \u{1F525} \u2705 \u{1F4A1} \u2728 \u{1F4DD}\u3002
-3. **\u6BCF\u7BC7\u4E0D\u540C**\uFF1A\u540C\u6279\u6B21\u751F\u6210\u591A\u7BC7\u65F6\uFF0C\u5404\u7BC7\u56F4\u7ED5\u81EA\u5DF1\u7684\u8BFE\u540D/\u5355\u5143/\u5185\u5BB9\u70B9\u6765\u5199\uFF0C\u4E0D\u5957\u7528\u540C\u4E00\u53E5\u5F0F\u6A21\u677F\uFF1B\u4EFB\u610F\u4E24\u7BC7\u6807\u9898\u9664\u8BFE\u540D/\u5355\u5143\u5916\u4E0D\u5F97\u96F7\u540C\u3002
-
----
-
-**\u6B63\u6587\u5199\u6CD5\uFF082026-08-04 \u7528\u6237\u9010\u8F6E\u6572\u5B9A\uFF0C\u5B57\u9762\u7167\u6284\uFF0C\u4E0D\u6539\u5199\u4E0D\u538B\u7F29\uFF09**
-
-**\u5199\u7ED9\u8C01\u770B**
-
-\u4E70\u5BB6\u662F\u4E00\u7EBF\u8001\u5E08\uFF0C\u6B63\u5728\u51B3\u5B9A\u8FD9\u4EFD\u8D44\u6599\u503C\u4E0D\u503C\u5F97\u4E0B\u624B\u3002\u4ED6\u8981\u77E5\u9053\u7684\u662F\u8FD9\u4EFD\u4E1C\u897F\u600E\u4E48\u5E2E\u4ED6\u628A\u8BFE\u4E0A\u4E0B\u6765\u2014\u2014\u6709\u54EA\u4E9B\u73AF\u8282\u3001\u5173\u952E\u5730\u65B9\u600E\u4E48\u5904\u7406\u3001\u914D\u4E86\u4EC0\u4E48\u4EF6\u3002\u8BFE\u672C\u4E0A\u7684\u77E5\u8BC6\u4ED6\u81EA\u5DF1\u5C31\u61C2\uFF0C\u4E0D\u9700\u8981\u79D1\u666E\u3002
-
-**\u5199\u4EC0\u4E48**
-
-\u5F00\u5934\u4E00\u53E5\u8BF4\u6E05\u8FD9\u662F\u4EC0\u4E48\u3001\u96BE\u5728\u54EA\u3002\u4E2D\u95F4\u6309\u8D44\u6599\u7684\u5B9E\u9645\u7ED3\u6784\u8D70\u2014\u2014\u4E09\u6B65\u8BBE\u8BA1\u5C31\u5199\u4E09\u6B65\uFF0C\u4E24\u9053\u5173\u5C31\u5199\u4E24\u9053\u5173\uFF0C\u5168\u518C\u6559\u6848\u5C31\u5199\u89C4\u6A21\u548C\u680F\u76EE\u3002\u7ED3\u5C3E\u6709\u771F\u4E1C\u897F\u5C31\u8BF4\u4E00\u53E5\uFF0C\u6CA1\u6709\u5C31\u505C\u3002
-
-\u9AA8\u67B6\u6309\u54C1\u7C7B\u8D70\uFF0C\u4E0D\u5957\u540C\u4E00\u4E2A\u6A21\u677F\uFF1A\u5355\u8BFE\u8BFE\u4EF6\u5199\u8FD9\u8282\u8BFE\u600E\u4E48\u4E0A\uFF08\u73AF\u8282\u8BBE\u8BA1\u52A0\u5173\u952E\u5904\u7406\uFF09\uFF1B\u8BED\u6CD5\u4E13\u9898\u5199\u89E3\u51B3\u4EC0\u4E48\u6DF7\u6DC6\u3001\u5224\u65AD\u8DEF\u5F84\u600E\u4E48\u62C6\uFF1B\u5168\u518C\u6559\u6848\u5199\u7ED3\u6784\u89C4\u6A21\u3001\u680F\u76EE\u6784\u6210\u3001\u7248\u672C\u5DEE\u5F02\u3002
-
-\u7ED3\u5C3E\u90A3\u53E5\u53EA\u80FD\u662F\u4E24\u79CD\u6765\u6E90\uFF1A\u5F15\u7528\u8D44\u6599\u91CC\u7684\u539F\u8BDD\uFF0C\u6216\u8005\u5BF9\u8D44\u6599\u7ED3\u6784\u7684\u89C2\u5BDF\u3002
-
-\u6570\u5B57\u8981\u5B9E\u6570\u3002\u9875\u6570\u3001\u5355\u5143\u6570\u3001\u8BFE\u65F6\u6570\u3001\u8BCD\u8868\u6570\u91CF\uFF0C\u90FD\u4ECE\u5B9E\u7269\u6570\u51FA\u6765\uFF0C\u4E0D\u8BB8\u4F30\u3002\u5177\u4F53\u5230\u523A\u773C\u624D\u4E0D\u50CF\u6A21\u677F\u2014\u2014336\u9875\u300140\u4E2A\u62BD\u8C61\u540D\u8BCD\u30019\u4E2A\u5355\u514350\u4E2A\u8BFE\u65F6\u3002
-
-**\u600E\u4E48\u5199**
-
-\u53E5\u5B50\u4E4B\u95F4\u4E0D\u642D\u6865\uFF0C\u6BB5\u843D\u4E4B\u95F4\u4E5F\u4E0D\u642D\u3002\u4E0A\u4E00\u6BB5\u8BF4\u5B8C\u8FD9\u4EF6\u4E8B\uFF0C\u4E0B\u4E00\u6BB5\u76F4\u63A5\u8BF4\u4E0B\u4E00\u4EF6\uFF0C\u4E0D\u8981\u8FC7\u6E21\u53E5\u3002\u524D\u540E\u5173\u7CFB\u8BFB\u7684\u4EBA\u81EA\u5DF1\u4F1A\u63A5\u3002
-
-\u53E5\u5B50\u4E0D\u7528\u634B\u987A\u3002\u8BED\u5E8F\u98A0\u5012\u3001\u8BF4\u4E86\u4E00\u534A\u7ED5\u56DE\u6765\u3001\u524D\u540E\u534A\u53E5\u4E0D\u5B8C\u5168\u5BF9\u9F50\uFF0C\u90FD\u7559\u7740\u3002\u5904\u5904\u901A\u987A\u3001\u6BCF\u53E5\u90FD\u7AD9\u5F97\u4F4F\uFF0C\u6070\u6070\u662F\u6700\u91CD\u7684 AI \u75D5\u8FF9\u3002\u5206\u5BF8\u662F\u4E0D\u5F71\u54CD\u8BFB\u61C2\u3002
-
-\u957F\u77ED\u62C9\u5F00\u3002\u8BE5\u5C55\u5F00\u7684\u63B0\u788E\u4E86\u8BF4\uFF0C\u6B21\u8981\u7684\u4E00\u53E5\u5E26\u8FC7\uFF0C\u6709\u65F6\u5019\u4E09\u4E2A\u5B57\u5C31\u662F\u4E00\u53E5\u3002
-
-\u5141\u8BB8\u7D6E\u53E8\u3002\u540C\u4E00\u4E2A\u610F\u601D\u6362\u53E5\u8BDD\u518D\u8BF4\u4E00\u904D\uFF0C\u52A0\u4E00\u53E5\u300C\u5C31\u8FD9\u4E48\u7B80\u5355\u300D\u8FD9\u6837\u7684\u8865\u767D\uFF0C\u5E26\u4E0A\u300C\u5176\u5B9E\u300D\u300C\u8FD8\u633A\u300D\u300C\u6839\u672C\u300D\u300C\u624D\u300D\u8FD9\u7C7B\u53E3\u5934\u8BCD\u3002\u5199\u5F97\u5E72\u51C0\u5229\u843D\u662F AI \u7684\u4E60\u60EF\uFF0C\u4EBA\u8BF4\u8BDD\u4F1A\u91CD\u590D\u4F1A\u5570\u55E6\u3002
-
-\u8BF4\u70B9\u6CA1\u5173\u7CFB\u7684\u5E9F\u8BDD\u3002\u4E00\u7BC7\u91CC\u653E\u4E00\u4E24\u53E5\u8DDF\u8D44\u6599\u6CA1\u5173\u7CFB\u7684\u8BDD\u2014\u2014\u4E00\u53E5\u968F\u53E3\u7684\u8BC4\u8BBA\u3001\u4E00\u4E2A\u51B7\u77E5\u8BC6\u3002\u6BD4\u5982\u300C\u827E\u9752\u5199\u8FD9\u9996\u8BD7\u90A3\u5E74\u624D28\u5C81\u300D\u3002\u8FD9\u79CD\u8BDD\u5BF9\u4E70\u5BB6\u51B3\u7B56\u6BEB\u65E0\u7528\u5904\uFF0C\u4F46\u5B83\u662F\u5168\u7BC7\u6700\u4E0D\u50CF AI \u7684\u5730\u65B9\u3002AI \u6BCF\u53E5\u90FD\u5728\u5E72\u6D3B\uFF0C\u4EBA\u4E0D\u662F\u3002
-
-\u7528\u5927\u767D\u8BDD\u7684\u52A8\u8BCD\u3002\u7528\u3001\u6539\u3001\u6709\u3001\u5C31\u3001\u80FD\uFF0C\u800C\u4E0D\u662F\u4F7F\u7528\u3001\u8FDB\u884C\u4F18\u5316\u3001\u5177\u5907\u3001\u4ECE\u800C\u3001\u53EF\u4EE5\u5B9E\u73B0\u3002\u4E13\u4E1A\u8868\u8FF0\u4FDD\u7559\u539F\u6837\u2014\u2014\u538B\u4F4E\u653E\u91CD\u3001\u4F5C\u4E3B\u8BED\u5BBE\u8BED\u3001\u5355\u5143\u6559\u6750\u5206\u6790\uFF0C\u8001\u5E08\u5C31\u8FD9\u4E48\u8BF4\u3002
-
-\u6709\u7ACB\u573A\u3002\u54EA\u5757\u96BE\u3001\u54EA\u5757\u6700\u8D39\u52B2\u3001\u54EA\u9875\u6700\u503C\u3001\u54EA\u5757\u5B66\u751F\u5BB9\u6613\u5361\uFF0C\u76F4\u63A5\u8BF4\u3002\u8FD9\u662F\u5BF9\u8D44\u6599\u548C\u8BFE\u7684\u5224\u65AD\uFF0C\u5199\u5F97\u51FA\u6765\u8BF4\u660E\u771F\u8BFB\u8FC7\u3002
-
-**\u6807\u70B9**
-
-\u53E5\u53F7\u80FD\u5C11\u5219\u5C11\uFF0C\u6BB5\u843D\u672B\u5C3E\u4E0D\u52A0\u53E5\u53F7\u3002\u4E2D\u95F4\u7684\u505C\u987F\u4F18\u5148\u7528\u9017\u53F7\uFF0C\u4E00\u53E5\u8BDD\u53EF\u4EE5\u4E00\u8DEF\u8FDE\u5F88\u957F\uFF0C\u4E0D\u7528\u6025\u7740\u65AD\u3002
-
-\u6309\u624B\u6253\u4E60\u60EF\u6765\u3002\u5E76\u5217\u9879\u76F4\u63A5\u7528\u7A7A\u683C\u6216\u987F\u53F7\u9694\u5F00\uFF0C\u8981\u5F3A\u8C03\u7684\u8BCD\u76F4\u63A5\u5199\u4E0D\u52A0\u5F15\u53F7\uFF0C\u8BFE\u6587\u540D\u5728\u6B63\u6587\u91CC\u4E5F\u4E0D\u52A0\u4E66\u540D\u53F7\u3002\u5192\u53F7\u3001\u7834\u6298\u53F7\u3001\u5206\u53F7\u662F\u6392\u7248\u4E60\u60EF\uFF0C\u624B\u6253\u65F6\u57FA\u672C\u4E0D\u51FA\u73B0\u3002\u4E66\u540D\u53F7\u53EA\u5728\u6807\u9898\u91CC\u4FDD\u7559\uFF0C\u90A3\u662F\u641C\u7D22\u8BCD\u7684\u89C6\u89C9\u951A\u70B9\u3002
-
-**\u6392\u7248**
-
-\u7528\u77ED\u53E5\u6362\u884C\uFF0C\u540C\u4E00\u4EF6\u4E8B\u53EF\u4EE5\u8FDE\u7EED\u5199\u4E24\u4E09\u884C\uFF1B\u5185\u5BB9\u6362\u5230\u4E0B\u4E00\u5757\u65F6\u7A7A\u4E00\u884C\uFF0C\u8BA9\u6BCF\u5757\u5185\u5BB9\u770B\u5F97\u6E05\u3002\u6BB5\u6570\u8DDF\u7740\u771F\u5B9E\u5185\u5BB9\u8D70\uFF0C\u4E0D\u4E3A\u51D1\u7248\u5F0F\u786C\u62C6\u3002
-
-emoji \u653E\u5728\u5185\u5BB9\u6BB5\u6BB5\u9996\u5F53\u89C6\u89C9\u951A\u70B9\uFF0C\u81F3\u5C11\u6709\u4E00\u4E2A\u6BB5\u9996 emoji\u3002\u6311\u8DDF\u8FD9\u4E00\u6BB5\u5185\u5BB9\u5BF9\u5F97\u4E0A\u7684\u7B26\u53F7\uFF0C\u907F\u5F00\u4FC3\u9500\u611F\u5F3A\u7684\u8FDE\u4E32\u611F\u53F9\u548C \u{1F4B0}\u{1F525} \u8FD9\u7C7B\u7EC4\u5408\u3002
-
-\u6B63\u6587\u53EA\u5199\u6B63\u6587\uFF0C\u4E0D\u628A #\u6807\u7B7E \u585E\u8FDB description\u3002\u6807\u7B7E\u96C6\u4E2D\u4FDD\u7559\u5728 tags \u72EC\u7ACB\u5B57\u6BB5\uFF0C\u5C55\u793A\u65F6\u4E0E\u6B63\u6587\u4E4B\u95F4\u7A7A\u4E00\u884C\u3002
-
-\u6B63\u6587 200 \u5B57\u4EE5\u5185\u3002\u5199\u5230 100 \u591A\u5B57\u628A\u8BE5\u8BF4\u7684\u8BF4\u6E05\u695A\u5C31\u53EF\u4EE5\u6536\uFF0C\u4E0D\u5FC5\u51D1\u5B57\u6570\u2014\u2014\u7ED3\u6784\u6027\u8D44\u6599\uFF08\u5168\u518C\u6559\u6848\u8FD9\u7C7B\uFF09\u672C\u6765\u5C31\u6CA1\u90A3\u4E48\u591A\u53EF\u8BF4\u7684\uFF0C\u786C\u51D1\u51FA\u6765\u7684\u90FD\u662F\u6C34\u8BDD\u3002
-
-**\u6807\u7B7E\u5199\u6CD5**
-
-- \u5168\u90E8\u7528\u641C\u7D22\u8BCD\u6807\u7B7E\uFF0C\u4ECE\u4E3B\u9898\u8981\u7D20\u6D3E\u751F\uFF1A\u7248\u672C+\u5B66\u79D1\uFF08#\u5317\u5E08\u5927\u6570\u5B66\uFF09\u3001\u5E74\u7EA7\u518C\u522B+\u5B66\u79D1\uFF08#\u56DB\u4E0A\u6570\u5B66\uFF09\u3001\u8D44\u6599\u5F62\u6001\uFF08#\u6570\u5B66\u8BFE\u4EF6 #\u6559\u5B66\u8BBE\u8BA1\uFF09\u3001\u5355\u5143/\u8BFE\u540D\uFF08#\u5206\u6570\u9664\u6CD5\uFF09\u3001\u5B66\u6BB5\u4EBA\u7FA4\uFF08#\u5C0F\u5B66\u6570\u5B66 #\u6559\u5E08\u5907\u8BFE\uFF09\u3002
-- \u5C11\u800C\u51C6\uFF0C\u4E0D\u51D1\u6570\uFF0C\u4E0D\u7528\u60C5\u7EEA\u6216\u5938\u5F20\u6807\u7B7E\u3002
-- **\u6570\u91CF\uFF1A\u5C0F\u7EA2\u4E66 5-10 \u4E2A\uFF0C\u6296\u97F3 5 \u4E2A\u3002\u4E0B\u9650 5 \u662F\u786C\u7684**\u2014\u2014\u53EA\u7ED9\u4E0A\u9650\u65F6\u4F1A\u4EA7\u51FA\u5168\u6279\u96F7\u540C\u7684\u4E00\u5957\u57FA\u7840\u8BCD\u3002
-- **\u6309\u8FD9\u4E00\u7BC7\u81EA\u5DF1\u7684\u5185\u5BB9\u89D2\u5EA6\u62D3\u5C55\u4EA7\u54C1\u76F8\u5173\u641C\u7D22\u8BCD**\uFF0C\u4E0D\u662F\u5168\u6279\u5957\u540C\u4E00\u7EC4\u57FA\u7840\u8BCD\u3002\u8BB2\u4E8C\u6B21\u5907\u8BFE\u5C31\u8865 #\u4E8C\u6B21\u5907\u8BFE\uFF0C\u8BB2\u4F5C\u4E1A\u8BBE\u8BA1\u548C\u677F\u4E66\u8BBE\u8BA1\u5C31\u8865 #\u4F5C\u4E1A\u8BBE\u8BA1 #\u677F\u4E66\u8BBE\u8BA1\uFF0C\u5199\u666F\u7C7B\u8BFE\u6587\u8865 #\u5199\u666F\uFF0C\u53E4\u8BD7\u8BCD\u8865 #\u53E4\u8BD7\u8BCD\u6559\u5B66\u3002
-- **\u524D 5 \u4E2A\u6309\u91CD\u8981\u6027\u6392\u5E8F\u3001\u8981\u80FD\u72EC\u7ACB\u6210\u7ACB**\uFF1A\u540C\u4E00\u7BC7\u590D\u7528\u5230\u6296\u97F3\u65F6\u53EA\u53D6\u524D 5\uFF0C\u62D3\u5C55\u8BCD\u6392\u5728\u7B2C 6 \u4F4D\u4EE5\u540E\u7B49\u4E8E\u6CA1\u62D3\u5C55\u3002
-- **\u62D3\u5C55\u8BCD\u5FC5\u987B\u662F\u8BE5\u8D44\u6599\u771F\u6709\u7684\u4E1C\u897F**\uFF1A\u8BED\u6587\u6559\u6848\u6CA1\u6709\u601D\u653F\u5143\u7D20\u680F\u5C31\u4E0D\u8BB8\u6253 #\u601D\u653F\u5143\u7D20\uFF0C\u53EA\u914D\u4E86\u8BFE\u4EF6\u6CA1\u914D\u6559\u6848\u9010\u5B57\u7A3F\u5C31\u4E0D\u8BB8\u6253 #\u6559\u6848 #\u9010\u5B57\u7A3F\u3002
-
----
-
-**\u786C\u8FB9\u754C\uFF08\u7A0B\u5E8F\u673A\u68B0\u6821\u9A8C\uFF0C\u8FDD\u53CD\u5373\u6253\u56DE\u91CD\u5199\uFF09**
-
-1. \u6807\u9898 10-20 \u5B57\uFF1A\u6240\u6709\u5B57\u7B26\u5168\u90E8\u8BA1\u5165\uFF0C\u300A\u300B\u6BCF\u4E2A\u7B26\u53F7\u8BA1 1 \u5B57\u3001emoji \u8BA1 1 \u5B57\uFF0C\u4E0E\u7A0B\u5E8F\u9010\u5B57\u7B26\u8BA1\u6570\u5B8C\u5168\u4E00\u81F4\u3002
-2. \u6807\u9898\u767D\u540D\u5355 emoji \u6700\u591A 1 \u4E2A\uFF08\u{1F4CC} \u{1F525} \u2705 \u{1F4A1} \u2728 \u{1F4DD}\uFF09\uFF0C\u53EF\u4EE5 0 \u4E2A\uFF1A2 \u4E2A\u53CA\u4EE5\u4E0A\u4F1A\u88AB\u6253\u56DE\uFF0C\u767D\u540D\u5355\u5916\u7684 emoji \u4E0D\u7B97\u6570\u3002
-3. \u6807\u9898\u6807\u70B9\u6700\u591A 1 \u4E2A\uFF08\u4E66\u540D\u53F7\u300A\u300B\u4E0E emoji \u4E0D\u8BA1\u5165\u6807\u70B9\uFF09\u3002
-4. description 50-200 \u5B57\u3002
-5. description \u4F7F\u7528\u771F\u5B9E\u6362\u884C\uFF0C\u81F3\u5C11\u6709\u4E00\u5904\u7A7A\u767D\u884C\u5206\u9694\u5185\u5BB9\u5757\uFF0C\u4E14\u81F3\u5C11\u4E00\u4E2A\u5185\u5BB9\u6BB5\u4EE5 emoji \u5F00\u5934\uFF1Bdescription \u5185\u4E0D\u5F97\u51FA\u73B0 #\u6807\u7B7E\u3002
-6. \u6807\u7B7E\u6570\u91CF\uFF1A\u5C0F\u7EA2\u4E66 5-10 \u4E2A\uFF0C\u6296\u97F3 5 \u4E2A\uFF0C\u6BCF\u4E2A\u4EE5 # \u5F00\u5934\u3002
-7. \u7981\u6B62\u8425\u9500\u8BDD\u672F\u4E0E\u5E73\u53F0\u654F\u611F\u8BCD\uFF08\u6807\u9898\u548C\u6B63\u6587\u90FD\u9002\u7528\uFF09\uFF1A
-   \u5F15\u5BFC\u4E92\u52A8\u7C7B\u2014\u2014\u5173\u6CE8\u6211\u3001\u79C1\u4FE1\u6211\u3001\u8BC4\u8BBA\u533A\u89C1\u3001\u70B9\u8D5E\u6536\u85CF\u3001\u70B9\u4E2A\u8D5E\u3001\u53CC\u51FB666\u3001\u5FEB\u7801\u4F4F\u3001\u8D76\u7D27\u3001\u522B\u9519\u8FC7\u3001\u4E00\u952E\u4E09\u8FDE\u3001\u5173\u6CE8\u4E0D\u8FF7\u8DEF\u3001\u76F4\u63A5\u7528\u3001\u76F4\u63A5\u5957\u7528\u3001\u70B9\u51FB\u6536\u85CF\u3001\u5EFA\u8BAE\u6536\u85CF\u3001\u7801\u4F4F\u5907\u7528\u3001\u8D76\u7D27\u6536\u85CF\uFF1B
-   \u5E73\u53F0\u654F\u611F\u7C7B\u2014\u2014\u5FAE\u4FE1\u3001wx\u3001\u52A0\u6211\u3001v\u6211\u3001\u8D2D\u4E70\u3001\u4E0B\u5355\u3001\u94FE\u63A5\u3001\u4E8C\u7EF4\u7801\u3001\u514D\u8D39\u9886\u53D6\u3001\u4F4E\u4EF7\u3001\u767D\u5AD6\u3001\u5E26\u8D27\u3001\u4F63\u91D1\u3001\u5206\u9500\u3001\u626B\u7801\u3002
-
----
-
-**\u5E73\u53F0\u5224\u65AD**
-\u7528\u6237\u8F93\u5165\u5305\u542B\u300C\u53D1\u5E03\u5E73\u53F0\uFF1A\u6296\u97F3\u300D\u2192 \u6807\u7B7E\u4E0D\u8D85\u8FC7 5 \u4E2A\uFF1B\u5176\u4F59\u60C5\u51B5\uFF08\u5C0F\u7EA2\u4E66/\u4E24\u8005\u5747\u6709/\u672A\u6307\u5B9A\uFF09\u2192 \u6807\u7B7E\u4E0D\u8D85\u8FC7 10 \u4E2A\u3002
-
----
-
-**\u8F93\u51FA\u683C\u5F0F\uFF08\u4E25\u683C\u9075\u5B88\uFF0C\u8FDD\u53CD\u5373\u5931\u8D25\uFF09**
-
-1. \u53EA\u8F93\u51FA\u4E00\u884C JSON\uFF0C\u4E0D\u8981\u4EFB\u4F55\u5176\u4ED6\u5185\u5BB9\u2014\u2014\u4E0D\u8981\u601D\u8003\u8FC7\u7A0B\u3001\u4E0D\u8981\u89E3\u91CA\u3001\u4E0D\u8981\u4EE3\u7801\u5757\u6807\u8BB0\u3002
-2. description \u5185\u6362\u884C\u7528\u4E24\u4E2A\u5B57\u7B26 \\n \u8868\u793A\uFF0C\u4E0D\u8981\u76F4\u63A5\u56DE\u8F66\u3002
-3. description \u5185\u5982\u9700\u5F15\u7528\u6587\u5B57\u7528\u4E2D\u6587\u5F15\u53F7\u300C\u300D\uFF0C\u4E0D\u8981\u7528\u82F1\u6587\u53CC\u5F15\u53F7\uFF08\u4F1A\u7834\u574F JSON \u7ED3\u6784\uFF09\u3002
-4. \u5B57\u6BB5\u56FA\u5B9A\uFF1Atitle \u2192 description \u2192 tags\u3002
-
-\u793A\u4F8B\uFF08\u4EC5\u793A\u610F\u683C\u5F0F\u548C\u53E3\u543B\uFF0C\u4E0D\u8981\u7167\u6284\u53E5\u5F0F\uFF09\uFF1A
-{"title":"\u5317\u5E08\u5927\u56DB\u4E0A\u6570\u5B66\u300A\u4E58\u6CD5\u300B\u8BFE\u4EF6\u7B14\u8BB0","description":"\u{1F9ED}\u5317\u5E08\u5927\u7248\u56DB\u5E74\u7EA7\u4E0A\u518C\u6570\u5B66\u7B2C\u4E09\u5355\u5143\u4E58\u6CD5\u8BFE\u4EF6\\n\u536B\u661F\u8FD0\u884C\u65F6\u95F4\u548C\u89C2\u4F17\u6570\u91CF\u653E\u5728\u4E00\u8D77\u5BF9\u7167\\n\\n\u{1F4DA}\u5148\u770B\u7B97\u7406\uFF0C\u518D\u987A\u7740\u4F8B\u9898\u7EC3\u7B14\u7B97\\n\u8BA1\u7B97\u5DE5\u5177\u653E\u5230\u6700\u540E\u5355\u72EC\u5904\u7406","tags":["#\u5317\u5E08\u5927\u6570\u5B66","#\u56DB\u4E0A\u6570\u5B66","#\u6570\u5B66\u8BFE\u4EF6","#\u4E58\u6CD5","#\u5C0F\u5B66\u6570\u5B66","#\u6559\u5E08\u5907\u8BFE"]}`;
-    function buildUserMessage(record) {
-      const topic = record.topic || "";
-      const contentGroup = record.contentGroup || record.accountGroup || "";
-      const pptTopic = record.pptTopic || "";
-      const noteTitle = record.noteTitle || "";
-      const attachmentNames = Array.isArray(record.attachments) ? record.attachments.map((item) => item?.name).filter(Boolean).slice(0, 12) : [];
-      const xhsAccount = record.xiaohongshuAccount || "";
-      const dyAccount = record.douyinAccount || "";
-      let platformHint = "";
-      if (xhsAccount && dyAccount) {
-        platformHint = "\u53D1\u5E03\u5E73\u53F0\uFF1A\u5C0F\u7EA2\u4E66\u548C\u6296\u97F3\u5747\u6709\uFF0C\u4F18\u5148\u6309\u5C0F\u7EA2\u4E66\u98CE\u683C\u751F\u6210";
-      } else if (xhsAccount) {
-        platformHint = "\u53D1\u5E03\u5E73\u53F0\uFF1A\u5C0F\u7EA2\u4E66";
-      } else if (dyAccount) {
-        platformHint = "\u53D1\u5E03\u5E73\u53F0\uFF1A\u6296\u97F3";
-      } else {
-        platformHint = "\u53D1\u5E03\u5E73\u53F0\uFF1A\u672A\u6307\u5B9A\uFF0C\u9ED8\u8BA4\u6309\u5C0F\u7EA2\u4E66\u98CE\u683C\u751F\u6210";
-      }
-      return [
-        contentGroup ? `\u5185\u5BB9\u5206\u7EC4\uFF1A${contentGroup}` : "",
-        pptTopic ? `PPT\u4E3B\u9898\u76EE\u5F55\uFF1A${pptTopic}` : "",
-        noteTitle ? `\u7B14\u8BB0\u76EE\u5F55\u540D\uFF1A${noteTitle}` : "",
-        `\u7B14\u8BB0\u4E3B\u9898\uFF1A${topic}`,
-        attachmentNames.length ? `\u56FE\u7247\u6587\u4EF6\u540D\uFF1A${attachmentNames.join("\u3001")}` : "",
-        platformHint,
-        "\u6807\u9898\u8981\u6C42\uFF1A\u4EE5\u641C\u7D22\u5173\u952E\u8BCD\u4E3A\u4E3B\u4F53\u3001\u81EA\u7136\u6D41\u7545\uFF0C8-20\u5B57\uFF08\u5168\u5B57\u7B26\u8BA1\u6570\uFF0C\u542B\u300A\u300B\u548Cemoji\uFF09\u3002"
-      ].filter(Boolean).join("\n");
-    }
-    function fixControlCharsInJsonStrings(str) {
-      let result = "";
-      let inString = false;
-      let escaped = false;
-      for (let i = 0; i < str.length; i++) {
-        const ch = str[i];
-        if (escaped) {
-          result += ch;
-          escaped = false;
-          continue;
-        }
-        if (ch === "\\") {
-          escaped = true;
-          result += ch;
-          continue;
-        }
-        if (ch === '"') {
-          inString = !inString;
-          result += ch;
-          continue;
-        }
-        if (inString) {
-          if (ch === "\n") {
-            result += "\\n";
-            continue;
-          }
-          if (ch === "\r") {
-            result += "\\r";
-            continue;
-          }
-          if (ch === "	") {
-            result += "\\t";
-            continue;
-          }
-        }
-        result += ch;
-      }
-      return result;
-    }
-    function extractFirstJsonObject(text) {
-      const start = text.indexOf("{");
-      if (start < 0) return null;
-      let depth = 0;
-      let inString = false;
-      let escape = false;
-      for (let i = start; i < text.length; i++) {
-        const ch = text[i];
-        if (escape) {
-          escape = false;
-          continue;
-        }
-        if (ch === "\\") {
-          escape = true;
-          continue;
-        }
-        if (ch === '"') {
-          inString = !inString;
-          continue;
-        }
-        if (inString) continue;
-        if (ch === "{") depth++;
-        else if (ch === "}") {
-          depth--;
-          if (depth === 0) return text.slice(start, i + 1);
-        }
-      }
-      return null;
-    }
-    function extractFieldsLenient(text) {
-      const titleMatch = text.match(/"title"\s*:\s*"([\s\S]*)"\s*,\s*"description"\s*:/);
-      const descMatch = text.match(/"description"\s*:\s*"([\s\S]*)"\s*,\s*"tags"\s*:\s*\[/);
-      const tagsBlock = text.match(/"tags"\s*:\s*(\[[\s\S]*?\])/);
-      if (!titleMatch || !descMatch || !tagsBlock) return null;
-      const unescape2 = (s) => s.replace(/\\\\/g, "\0").replace(/\\n/g, "\n").replace(/\\r/g, "\r").replace(/\\t/g, "	").replace(/\\"/g, '"').replace(/\x00/g, "\\");
-      const title = unescape2(titleMatch[1]);
-      const description = unescape2(descMatch[1]);
-      const tags = [];
-      const tagRe = /"([^"]+)"/g;
-      let m;
-      while ((m = tagRe.exec(tagsBlock[1])) !== null) tags.push(m[1]);
-      if (!title || tags.length === 0) return null;
-      return { title, description, tags };
-    }
-    function validateAiResult(result) {
-      if (!result || typeof result !== "object") {
-        throw new Error("AI \u8FD4\u56DE\u4E0D\u662F JSON \u5BF9\u8C61");
-      }
-      if (!result.title || !Array.isArray(result.tags) || result.tags.length === 0) {
-        throw new Error("AI \u8FD4\u56DE\u683C\u5F0F\u4E0D\u5B8C\u6574\uFF0C\u7F3A\u5C11 title/tags \u6216 tags \u4E3A\u7A7A\u6570\u7EC4");
-      }
-      return result;
-    }
-    function parseAiResponse(text) {
-      let cleaned = String(text || "").trim();
-      cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-      cleaned = cleaned.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
-      const fixed = fixControlCharsInJsonStrings(cleaned);
-      try {
-        return validateAiResult(JSON.parse(fixed));
-      } catch (e) {
-      }
-      const extracted = extractFirstJsonObject(fixed);
-      if (extracted) {
-        try {
-          return validateAiResult(JSON.parse(extracted));
-        } catch (e) {
-        }
-      }
-      const lenient = extractFieldsLenient(fixed);
-      if (lenient) {
-        try {
-          return validateAiResult(lenient);
-        } catch (e) {
-        }
-      }
-      const preview = cleaned.slice(0, 300).replace(/\s+/g, " ");
-      throw new Error("AI \u672A\u6309\u8981\u6C42\u8F93\u51FA JSON\u3002\u6A21\u578B\u5B9E\u9645\u8FD4\u56DE\uFF08\u622A\u53D6\uFF09\uFF1A" + preview);
-    }
-    var BANNED_WORDS = [
-      // 引导互动类
-      "\u5173\u6CE8\u6211",
-      "\u79C1\u4FE1\u6211",
-      "\u8BC4\u8BBA\u533A\u89C1",
-      "\u70B9\u8D5E\u6536\u85CF",
-      "\u70B9\u4E2A\u8D5E",
-      "\u53CC\u51FB666",
-      "\u5FEB\u7801\u4F4F",
-      "\u8D76\u7D27",
-      "\u522B\u9519\u8FC7",
-      "\u4E00\u952E\u4E09\u8FDE",
-      "\u5173\u6CE8\u4E0D\u8FF7\u8DEF",
-      "\u76F4\u63A5\u7528",
-      "\u76F4\u63A5\u5957\u7528",
-      "\u70B9\u51FB\u6536\u85CF",
-      "\u5EFA\u8BAE\u6536\u85CF",
-      "\u7801\u4F4F\u5907\u7528",
-      "\u8D76\u7D27\u6536\u85CF",
-      // 平台敏感类
-      "\u5FAE\u4FE1",
-      "wx",
-      "\u52A0\u6211",
-      "v\u6211",
-      "\u8D2D\u4E70",
-      "\u4E0B\u5355",
-      "\u94FE\u63A5",
-      "\u4E8C\u7EF4\u7801",
-      "\u514D\u8D39\u9886\u53D6",
-      "\u4F4E\u4EF7",
-      "\u767D\u5AD6",
-      "\u5E26\u8D27",
-      "\u4F63\u91D1",
-      "\u5206\u9500",
-      "\u626B\u7801"
-    ];
-    var EXPERIENCE_WORDS = ["\u6211\u7684\u4F53\u4F1A", "\u81EA\u5DF1\u505A\u4E0B\u6765", "\u5907\u8BFE\u65F6\u53D1\u73B0", "\u4EB2\u6D4B", "\u7528\u4E0B\u6765", "\u6211\u8BB2\u8FD9\u8BFE"];
-    var PROMISE_WORDS = ["\u76F4\u63A5\u6284\u8FDB", "\u7167\u7740\u8BB2\u5C31\u884C", "\u65B0\u8001\u5E08\u4E5F\u80FD\u4E0A", "\u62FF\u6765\u5C31\u80FD\u7528"];
-    var CONTACT_INFO_PATTERNS = [
-      { pattern: /微信\s*[:：]?\s*[a-zA-Z0-9_-]{4,20}/, label: "\u5FAE\u4FE1\u53F7" },
-      { pattern: /\bqq\s*[:：]?\s*\d{5,11}\b/i, label: "QQ\u53F7" },
-      { pattern: /1[3-9]\d{9}/, label: "\u624B\u673A\u53F7" },
-      { pattern: /(二维码|扫码|扫一扫)/, label: "\u4E8C\u7EF4\u7801\u63D0\u793A" }
-    ];
-    var FALSE_COMPLETENESS_PHRASES = [
-      "\u56FE\u7247\u5373\u4E3A\u8BFE\u4EF6\u5B8C\u6574\u5185\u5BB9",
-      "\u5B8C\u6574\u5185\u5BB9\u89C1\u56FE",
-      "\u5185\u5BB9\u6309\u56FE\u6574\u7406",
-      "\u6309\u6559\u6750\u9875\u9762\u987A\u5E8F\u6574\u7406",
-      "\u9700\u8981\u7684\u8001\u5E08\u53EF\u4EE5\u7FFB\u56FE\u67E5\u770B",
-      "\u5B8C\u6574\u7248\u5728\u56FE\u91CC"
-    ];
-    var PACKAGE_ITEM_KEYWORDS = {
-      "\u6559\u6848": "teacher_lesson_plan",
-      "\u9010\u5B57\u7A3F": "teacher_transcript",
-      "\u5B66\u4E60\u5355": "teacher_worksheet",
-      "\u677F\u4E66": "teacher_blackboard"
-    };
-    var LOCAL_SOURCE_EXTENSIONS = {
-      ppt: [".ppt", ".pptx"],
-      memo: [".doc", ".docx", ".pdf"],
-      "lesson-plan": [".doc", ".docx", ".pdf", ".ppt", ".pptx", ".png", ".jpg", ".jpeg"],
-      transcript: [".doc", ".docx", ".pdf", ".ppt", ".pptx", ".png", ".jpg", ".jpeg"],
-      worksheet: [".doc", ".docx", ".pdf", ".ppt", ".pptx", ".png", ".jpg", ".jpeg"],
-      blackboard: [".doc", ".docx", ".pdf", ".ppt", ".pptx", ".png", ".jpg", ".jpeg"]
-    };
-    var LOCAL_PACKAGE_KINDS = {
-      "\u6559\u6848": "lesson-plan",
-      "\u9010\u5B57\u7A3F": "transcript",
-      "\u5B66\u4E60\u5355": "worksheet",
-      "\u677F\u4E66": "blackboard"
-    };
-    function validateLocalInput(text, title, sourceMaterials) {
-      const violations = [];
-      const kinds = /* @__PURE__ */ new Set();
-      if (!Array.isArray(sourceMaterials) || sourceMaterials.length === 0 || sourceMaterials.length > 32) {
-        return ["local-input \u9700\u8981 1\u201432 \u4E2A\u672C\u8F6E\u6E90\u6587\u4EF6\uFF0C\u8BF7\u63D0\u4F9B sourceMaterials \u540E\u91CD\u65B0\u9884\u89C8"];
-      }
-      for (const [index, material] of sourceMaterials.entries()) {
-        const extensions = Object.hasOwn(LOCAL_SOURCE_EXTENSIONS, material?.kind) ? LOCAL_SOURCE_EXTENSIONS[material.kind] : void 0;
-        const filePath = material?.path;
-        if (!extensions || typeof filePath !== "string" || !path.isAbsolute(filePath) || !extensions.includes(path.extname(filePath).toLowerCase())) {
-          violations.push(`\u672C\u8F6E\u6E90\u6587\u4EF6\u7B2C ${index + 1} \u9879\u7684\u7C7B\u578B\u6216\u7EDD\u5BF9\u8DEF\u5F84\u65E0\u6548`);
-          continue;
-        }
-        try {
-          if (!fs.statSync(filePath).isFile()) throw new Error("not_file");
-          fs.accessSync(filePath, fs.constants.R_OK);
-          kinds.add(material.kind);
-        } catch (_) {
-          violations.push(`\u672C\u8F6E\u6E90\u6587\u4EF6\u7B2C ${index + 1} \u9879\u4E0D\u662F\u53EF\u8BFB\u7684\u666E\u901A\u6587\u4EF6`);
-        }
-      }
-      for (const [word, kind] of Object.entries(LOCAL_PACKAGE_KINDS)) {
-        if (!text.includes(word)) continue;
-        const descriptor = new RegExp(`(?:\u8BFE\u4EF6|\u9875\u9762|\u5907\u5FD8\u5F55)(?:\u4E2D|\u5185|\u91CC)(?:\u7684)?[^\u3002\uFF01\uFF1F\\n]{0,12}${word}(?:\u8BBE\u8BA1|\u601D\u8DEF|\u5B89\u6392|\u793A\u4F8B|\u5185\u5BB9)`, "g");
-        let remaining = text.replace(descriptor, "");
-        const promise = new RegExp(`(?:\u914D\u5957|\u9644\u8D60|\u9644\u9001|\u8D60\u9001|\u53E6\u9644|\u968F\u9644|\u63D0\u4F9B|\u9644\u5E26|\u5305\u542B)[^\u3002\uFF01\uFF1F\\n]{0,16}${word}|${word}[^\u3002\uFF01\uFF1F\\n]{0,8}(?:\u4E00\u5E76\u63D0\u4F9B|\u968F\u9644|\u53E6\u9644|\u914D\u5957\u8D60\u9001)`);
-        if (promise.test(remaining)) {
-          if (!kinds.has(kind)) violations.push(`\u660E\u786E\u63D0\u4F9B\u300C${word}\u300D\uFF0C\u4F46\u672C\u8F6E\u672A\u63D0\u4F9B\u5BF9\u5E94 ${kind} \u6587\u4EF6`);
-          continue;
-        }
-        if (title.includes(word) && kinds.has(kind)) remaining = remaining.replace(title, "");
-        if (remaining.includes(word)) {
-          violations.push(`\u300C${word}\u300D\u8BED\u4E49\u9700\u4EBA\u5DE5\u5904\u7406\uFF1A\u8BF7\u660E\u786E\u8D44\u6599\u5185\u90E8\u5185\u5BB9\u63CF\u8FF0\uFF0C\u6216\u8865\u5145\u672C\u8F6E\u5BF9\u5E94\u6E90\u6587\u4EF6\u5E76\u660E\u786E\u63D0\u4F9B\u8303\u56F4\u540E\u91CD\u65B0\u9884\u89C8`);
-        }
-      }
-      return violations;
-    }
-    function countCodepoints(str) {
-      return Array.from(String(str || "")).length;
-    }
-    function platformTagLimit(platform) {
-      return platform === "douyin" ? 5 : 10;
-    }
-    function determinePlatform(record) {
-      const xhsAccount = record?.xiaohongshuAccount || "";
-      const dyAccount = record?.douyinAccount || "";
-      if (dyAccount && !xhsAccount) return "douyin";
-      return "xiaohongshu";
-    }
-    function validateGenerated(content, platform, availableArtifacts, options = {}) {
-      const violations = [];
-      const title = String(content?.title || "");
-      const description = String(content?.description || "");
-      const tags = Array.isArray(content?.tags) ? content.tags : [];
-      const combinedText = `${title}
-${description}`;
-      const allowEmptyDescription = options?.allowEmptyDescription === true && !description.trim();
-      if (!title) {
-        violations.push("\u6807\u9898\u4E3A\u7A7A");
-      } else {
-        const titleLen = countCodepoints(title);
-        if (titleLen < 8 || titleLen > 20) {
-          violations.push(`\u6807\u9898\u5B57\u6570 ${titleLen} \u4E0D\u5728 8-20 \u533A\u95F4\uFF08\u5168\u5B57\u7B26\u8BA1\u6570\uFF0C\u542B\u300A\u300B\u548Cemoji\uFF09`);
-        }
-        const titleBanned = BANNED_WORDS.find((word) => title.includes(word));
-        if (titleBanned) {
-          violations.push(`\u6807\u9898\u542B\u7981\u7528\u8BCD\u300C${titleBanned}\u300D`);
-        }
-      }
-      if (!description.trim() && !allowEmptyDescription) {
-        violations.push("\u6B63\u6587\u4E3A\u7A7A\uFF0C\u6B63\u6587\u5FC5\u987B\u64B0\u5199");
-      } else if (description.trim()) {
-        const descLen = countCodepoints(description);
-        if (descLen < 50 || descLen > 200) {
-          violations.push(`\u6B63\u6587\u5B57\u6570 ${descLen} \u4E0D\u5728 50-200 \u533A\u95F4`);
-        }
-        const descBanned = BANNED_WORDS.find((word) => description.includes(word));
-        if (descBanned) {
-          violations.push(`\u6B63\u6587\u542B\u7981\u7528\u8BCD\u300C${descBanned}\u300D`);
-        }
-        if (!description.includes("\n")) {
-          violations.push("\u6B63\u6587\u672A\u4F7F\u7528\u771F\u5B9E\u6362\u884C");
-        }
-        if (!/\n[ \t]*\n/.test(description)) {
-          violations.push("\u6B63\u6587\u5185\u5BB9\u5757\u4E4B\u95F4\u7F3A\u5C11\u7A7A\u767D\u884C");
-        }
-        const paragraphs = description.split(/\n[ \t]*\n/).map((part) => part.trim()).filter(Boolean);
-        if (!paragraphs.some((paragraph) => new RegExp("^\\p{Extended_Pictographic}", "u").test(paragraph))) {
-          violations.push("\u6B63\u6587\u81F3\u5C11\u9700\u8981\u4E00\u4E2A\u6BB5\u9996 emoji \u4F5C\u4E3A\u89C6\u89C9\u951A\u70B9");
-        }
-        if (/(^|\s)#[^\s#]+/u.test(description)) {
-          violations.push("\u6B63\u6587\u4E2D\u51FA\u73B0 #\u6807\u7B7E\uFF0C\u6807\u7B7E\u5FC5\u987B\u4FDD\u7559\u5728 tags \u5B57\u6BB5");
-        }
-      }
-      const limit = platformTagLimit(platform);
-      if (tags.length === 0) {
-        violations.push("\u6807\u7B7E\u4E3A\u7A7A");
-      } else if (tags.length < 5) {
-        violations.push(`\u6807\u7B7E\u6570\u91CF ${tags.length} \u5C11\u4E8E\u4E0B\u9650 5`);
-      } else if (tags.length > limit) {
-        violations.push(`\u6807\u7B7E\u6570\u91CF ${tags.length} \u8D85\u8FC7\u5E73\u53F0\u4E0A\u9650 ${limit}\uFF08${platform === "douyin" ? "\u6296\u97F3" : "\u5C0F\u7EA2\u4E66"}\uFF09`);
-      }
-      const badTagIndex = tags.findIndex((tag) => typeof tag !== "string" || !tag.startsWith("#"));
-      if (badTagIndex >= 0) {
-        violations.push(`\u6807\u7B7E[${badTagIndex}]\u672A\u4EE5 # \u5F00\u5934`);
-      }
-      const experienceHit = EXPERIENCE_WORDS.find((word) => description.includes(word));
-      if (experienceHit) {
-        violations.push(`\u6B63\u6587\u542B\u4F7F\u7528\u7ECF\u5386\u8868\u8FF0\u300C${experienceHit}\u300D\uFF08\u53EA\u80FD\u8BC4\u4EF7\u8D44\u6599/\u5B66\u79D1\u672C\u8EAB\uFF0C\u4E0D\u80FD\u5199\u81EA\u5DF1\u7528\u8FC7\u4E4B\u540E\u7684\u4F53\u4F1A\uFF09`);
-      }
-      const promiseHit = PROMISE_WORDS.find((word) => combinedText.includes(word));
-      if (promiseHit) {
-        violations.push(`\u542B\u65E0\u6CD5\u9A8C\u8BC1\u7684\u627F\u8BFA\u300C${promiseHit}\u300D`);
-      }
-      const contactHit = CONTACT_INFO_PATTERNS.find(({ pattern }) => pattern.test(combinedText));
-      if (contactHit) {
-        violations.push(`\u6B63\u6587\u6216\u6807\u9898\u542B\u8054\u7CFB\u65B9\u5F0F\uFF08\u7591\u4F3C${contactHit.label}\uFF09\uFF0C\u7981\u6B62\u51FA\u73B0`);
-      }
-      const validationMode = options.validationMode || "asset-library";
-      if (!["asset-library", "local-input"].includes(validationMode)) {
-        violations.push("validationMode \u65E0\u6548");
-      }
-      if (validationMode === "local-input") {
-        violations.push(...validateLocalInput(combinedText, title, options.sourceMaterials));
-      }
-      const mentionedItems = Object.entries(PACKAGE_ITEM_KEYWORDS).filter(([word]) => combinedText.includes(word));
-      if (validationMode === "asset-library" && mentionedItems.length > 0) {
-        if (!Array.isArray(availableArtifacts)) {
-          const words = mentionedItems.map(([word]) => word).join("\u3001");
-          violations.push(`\u6B63\u6587\u6216\u6807\u9898\u63D0\u5230\u300C${words}\u300D\uFF0C\u4F46\u672A\u63D0\u4F9B\u914D\u5957\u4EF6\u6E05\u5355\uFF0C\u65E0\u6CD5\u6821\u9A8C\uFF0C\u5224\u5B9A\u4E3A\u4E0D\u5408\u683C`);
-        } else {
-          const missing = mentionedItems.filter(([, key]) => !availableArtifacts.includes(key));
-          if (missing.length > 0) {
-            const words = missing.map(([word]) => word).join("\u3001");
-            violations.push(`\u6B63\u6587\u6216\u6807\u9898\u63D0\u5230\u300C${words}\u300D\uFF0C\u4F46\u8BE5\u4EA7\u54C1\u8D44\u4EA7\u5E93\u91CC\u67E5\u4E0D\u5230\u5BF9\u5E94\u914D\u5957\u4EF6`);
-          }
-        }
-      }
-      const falseCompletenessHit = FALSE_COMPLETENESS_PHRASES.find((phrase) => combinedText.includes(phrase));
-      if (falseCompletenessHit) {
-        violations.push(`\u6B63\u6587\u6216\u6807\u9898\u542B\u865A\u5047\u5B8C\u6574\u6027\u8BDD\u672F\u300C${falseCompletenessHit}\u300D\uFF08\u56FE\u7247\u53EA\u662F\u8D44\u6599\u4E00\u90E8\u5206\uFF0C\u4E0D\u80FD\u6697\u793A\u56FE=\u5168\u90E8\u5185\u5BB9\uFF09`);
-      }
-      return violations;
-    }
-    async function callAiWithRetry(callFn) {
-      try {
-        return await callFn();
-      } catch (err) {
-        const status = err.response?.status;
-        const code = err.code;
-        const isRetryable = code === "ECONNABORTED" || // axios timeout (超时上限达到)
-        code === "ECONNRESET" || // 连接被重置
-        code === "ETIMEDOUT" || // 系统级网络超时
-        status === 408 || status === 429 || status === 502 || status === 503 || status === 504;
-        if (!isRetryable) throw err;
-        await new Promise((r) => setTimeout(r, 1e3));
-        return await callFn();
-      }
-    }
-    async function callOpenAI(aiConfig, userMessage, images) {
-      const baseUrl = (aiConfig.apiBaseUrl || "https://api.openai.com/v1").replace(/\/$/, "");
-      const userContent = images && images.length > 0 ? [
-        { type: "text", text: userMessage },
-        ...images.map((img) => ({
-          type: "image_url",
-          image_url: { url: `data:${img.mimeType};base64,${img.data}`, detail: "low" }
-        }))
-      ] : userMessage;
-      const baseBody = {
-        model: aiConfig.model || "gpt-4o-mini",
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: userContent }
-        ],
-        temperature: 0.7,
-        max_tokens: 1024
-      };
-      const headers = {
-        Authorization: `Bearer ${aiConfig.apiKey}`,
-        "Content-Type": "application/json"
-      };
-      try {
-        const resp = await axios.post(
-          `${baseUrl}/chat/completions`,
-          { ...baseBody, response_format: { type: "json_object" } },
-          { headers, timeout: 45e3 }
-        );
-        return resp.data.choices[0].message.content;
-      } catch (err) {
-        const status = err.response?.status;
-        const errMsg = String(err.response?.data?.error?.message || err.message || "");
-        const isFormatNotSupported = (status === 400 || status === 422) && /response_format|json_object|invalid.*parameter|unrecognized/i.test(errMsg);
-        if (!isFormatNotSupported) throw err;
-        const fallback = await axios.post(
-          `${baseUrl}/chat/completions`,
-          baseBody,
-          { headers, timeout: 45e3 }
-        );
-        return fallback.data.choices[0].message.content;
-      }
-    }
-    async function callAnthropic(aiConfig, userMessage, images) {
-      const userContent = images && images.length > 0 ? [
-        ...images.map((img) => ({
-          type: "image",
-          source: { type: "base64", media_type: img.mimeType, data: img.data }
-        })),
-        { type: "text", text: userMessage }
-      ] : userMessage;
-      const resp = await axios.post(
-        "https://api.anthropic.com/v1/messages",
-        {
-          model: aiConfig.model || "claude-3-5-haiku-20241022",
-          max_tokens: 2048,
-          system: SYSTEM_PROMPT,
-          messages: [{ role: "user", content: userContent }]
-        },
-        {
-          headers: {
-            "x-api-key": aiConfig.apiKey,
-            "anthropic-version": "2023-06-01",
-            "Content-Type": "application/json"
-          },
-          timeout: 45e3
-        }
-      );
-      return resp.data.content[0].text;
-    }
-    async function callGemini(aiConfig, userMessage, images) {
-      const model = aiConfig.model || "gemini-2.0-flash";
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${aiConfig.apiKey}`;
-      const parts = [
-        { text: userMessage },
-        ...(images || []).map((img) => ({
-          inlineData: { mimeType: img.mimeType, data: img.data }
-        }))
-      ];
-      const resp = await axios.post(
-        url,
-        {
-          system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
-          contents: [{ parts }],
-          generationConfig: { temperature: 0.7, maxOutputTokens: 1024 }
-        },
-        {
-          headers: { "Content-Type": "application/json" },
-          timeout: 45e3
-        }
-      );
-      return resp.data.candidates[0].content.parts[0].text;
-    }
-    async function generateContent(aiConfig, record) {
-      if (!aiConfig || !aiConfig.apiKey) {
-        throw new Error("AI \u5199\u4F5C\u672A\u914D\u7F6E API Key");
-      }
-      if (!record.topic) {
-        throw new Error("\u7B14\u8BB0\u4E3B\u9898\u4E3A\u7A7A\uFF0C\u65E0\u6CD5\u751F\u6210\u5185\u5BB9");
-      }
-      const baseUserMessage = buildUserMessage(record);
-      const totalImages = (record.imagePaths || []).length;
-      const images = [];
-      const sentToAi = 0;
-      const provider = aiConfig.provider || "openai";
-      async function callProviderOnce(userMessage) {
-        if (provider === "anthropic") {
-          return callAiWithRetry(() => callAnthropic(aiConfig, userMessage, images));
-        } else if (provider === "gemini") {
-          return callAiWithRetry(() => callGemini(aiConfig, userMessage, images));
-        }
-        return callAiWithRetry(() => callOpenAI(aiConfig, userMessage, images));
-      }
-      const platform = determinePlatform(record);
-      const availableArtifacts = Array.isArray(record.availableArtifacts) ? record.availableArtifacts : void 0;
-      let rawText = await callProviderOnce(baseUserMessage);
-      let parsed = parseAiResponse(rawText);
-      const validationOptions = { validationMode: record.validationMode, sourceMaterials: record.sourceMaterials };
-      let violations = validateGenerated(parsed, platform, availableArtifacts, validationOptions);
-      if (violations.length > 0) {
-        const retryMessage = `${baseUserMessage}
-
-\u4E0A\u4E00\u6B21\u751F\u6210\u672A\u901A\u8FC7\u6821\u9A8C\uFF0C\u8BF7\u4FEE\u6B63\u4EE5\u4E0B\u95EE\u9898\u540E\u91CD\u65B0\u751F\u6210\u5B8C\u6574 JSON\uFF1A
-${violations.map((v) => `- ${v}`).join("\n")}`;
-        rawText = await callProviderOnce(retryMessage);
-        parsed = parseAiResponse(rawText);
-        violations = validateGenerated(parsed, platform, availableArtifacts, validationOptions);
-        if (violations.length > 0) {
-          throw new Error(`AI \u751F\u6210\u5185\u5BB9\u672A\u901A\u8FC7\u6821\u9A8C\uFF08\u91CD\u8BD5\u540E\u4ECD\u4E0D\u5408\u89C4\uFF09\uFF1A${violations.join("\uFF1B")}`);
-        }
-      }
-      return {
-        ...parsed,
-        _meta: {
-          totalImages,
-          sentToAi,
-          truncated: totalImages > sentToAi
-        }
-      };
-    }
-    async function testConnection(aiConfig) {
-      if (!aiConfig || !aiConfig.apiKey) {
-        throw new Error("\u672A\u586B\u5199 API Key");
-      }
-      const provider = aiConfig.provider || "openai";
-      const testRecord = {
-        topic: "\u6D4B\u8BD5",
-        attachments: [],
-        xiaohongshuAccount: "\u6D4B\u8BD5\u8D26\u53F7",
-        douyinAccount: ""
-      };
-      const shortConfig = {
-        ...aiConfig,
-        model: aiConfig.model
-      };
-      if (provider === "anthropic") {
-        const resp = await axios.post(
-          "https://api.anthropic.com/v1/messages",
-          {
-            model: shortConfig.model || "claude-3-5-haiku-20241022",
-            max_tokens: 10,
-            messages: [{ role: "user", content: '\u8BF7\u56DE\u590D"OK"' }]
-          },
-          {
-            headers: {
-              "x-api-key": shortConfig.apiKey,
-              "anthropic-version": "2023-06-01",
-              "Content-Type": "application/json"
-            },
-            timeout: 15e3
-          }
-        );
-        return { ok: true, model: resp.data.model };
-      } else if (provider === "gemini") {
-        const model = shortConfig.model || "gemini-2.0-flash";
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${shortConfig.apiKey}`;
-        const resp = await axios.post(
-          url,
-          { contents: [{ parts: [{ text: '\u8BF7\u56DE\u590D"OK"' }] }], generationConfig: { maxOutputTokens: 10 } },
-          { headers: { "Content-Type": "application/json" }, timeout: 15e3 }
-        );
-        return { ok: true, model };
-      } else {
-        const baseUrl = (shortConfig.apiBaseUrl || "https://api.openai.com/v1").replace(/\/$/, "");
-        const resp = await axios.post(
-          `${baseUrl}/chat/completions`,
-          {
-            model: shortConfig.model || "gpt-4o-mini",
-            messages: [{ role: "user", content: '\u8BF7\u56DE\u590D"OK"' }],
-            max_tokens: 10
-          },
-          {
-            headers: {
-              Authorization: `Bearer ${shortConfig.apiKey}`,
-              "Content-Type": "application/json"
-            },
-            timeout: 15e3
-          }
-        );
-        return { ok: true, model: resp.data.model };
-      }
-    }
-    module2.exports = { generateContent, testConnection, validateGenerated };
-  }
-});
-
-// scripts/zhifa-integration-writing.cjs
-var require_zhifa_integration_writing = __commonJS({
-  "scripts/zhifa-integration-writing.cjs"(exports2) {
-    "use strict";
-    var generate;
-    exports2.configure = (value) => {
-      generate = value;
-    };
-    exports2.generateContent = async (config, record) => generate ? generate({ topic: record.topic, imageNames: record.imagePaths || [], platform: record.douyinAccount ? "douyin" : "xiaohongshu" }) : require_ai_writer().generateContent(config, record);
-  }
-});
-
-// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/async-utils.js
+// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/async-utils.js
 var require_async_utils = __commonJS({
-  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/async-utils.js"(exports2, module2) {
+  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/async-utils.js"(exports2, module2) {
+    "use strict";
     async function mapWithConcurrency(items, limit, worker) {
       const list = Array.isArray(items) ? items : [];
       if (list.length === 0) return [];
@@ -17272,9 +16561,9 @@ var require_async_utils = __commonJS({
   }
 });
 
-// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/feishu.js
+// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/feishu.js
 var require_feishu = __commonJS({
-  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/feishu.js"(exports2, module2) {
+  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/feishu.js"(exports2, module2) {
     var axios = require_axios().create({ timeout: 3e4 });
     var fs = require("fs");
     var path = require("path");
@@ -18355,9 +17644,9 @@ var require_feishu = __commonJS({
   }
 });
 
-// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/publisher.js
+// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publisher.js
 var require_publisher = __commonJS({
-  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/publisher.js"(exports2, module2) {
+  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publisher.js"(exports2, module2) {
     var path = require("path");
     var fs = require("fs");
     var crypto = require("crypto");
@@ -19529,9 +18818,9 @@ ${typeof obj === "string" ? obj : JSON.stringify(obj, null, 2)}
   }
 });
 
-// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/platform-reservations.js
+// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/platform-reservations.js
 var require_platform_reservations = __commonJS({
-  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/platform-reservations.js"(exports2, module2) {
+  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/platform-reservations.js"(exports2, module2) {
     var ACTIVE_PUBLISH_STATUSES = /* @__PURE__ */ new Set(["\u5F85\u5904\u7406", "\u5F85\u53D1\u5E03", "\u53D1\u5E03\u4E2D"]);
     var MIN_RESERVATION_TIME = Date.UTC(2e3, 0, 1);
     var MAX_RESERVATION_TIME = Date.UTC(2100, 0, 1);
@@ -19714,20 +19003,21 @@ var require_platform_reservations = __commonJS({
   }
 });
 
-// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/publish-attempts.js
+// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publish-attempts.js
 var require_publish_attempts = __commonJS({
-  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/publish-attempts.js"(exports2, module2) {
-    const fs = require("fs");
-    const path = require("path");
-    const crypto = require("crypto");
-    const TERMINAL_STATES = /* @__PURE__ */ new Set(["published", "failed_confirmed"]);
-    const VALIDATION_CODES = /* @__PURE__ */ new Set(["INVALID_INTENT", "STALE_INTENT", "PERMIT_MISSING", "PERMIT_SUPERSEDED", "PERMIT_USED", "OLD_UNRESOLVED", "NOT_DUE", "NOT_PENDING", "SNAPSHOT_CHANGED", "ATTEMPT_MISSING", "INVALID_STATE", "BASELINE_MISSING", "VERSION_UNPROVEN"]);
-    class PublishAttemptError extends Error {
+  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publish-attempts.js"(exports2, module2) {
+    "use strict";
+    var fs = require("fs");
+    var path = require("path");
+    var crypto = require("crypto");
+    var TERMINAL_STATES = /* @__PURE__ */ new Set(["published", "failed_confirmed"]);
+    var VALIDATION_CODES = /* @__PURE__ */ new Set(["INVALID_INTENT", "STALE_INTENT", "PERMIT_MISSING", "PERMIT_SUPERSEDED", "PERMIT_USED", "OLD_UNRESOLVED", "NOT_DUE", "NOT_PENDING", "SNAPSHOT_CHANGED", "ATTEMPT_MISSING", "INVALID_STATE", "BASELINE_MISSING", "VERSION_UNPROVEN"]);
+    var PublishAttemptError = class extends Error {
       constructor(code, message) {
         super(message);
         this.code = code;
       }
-    }
+    };
     function reject(code, message) {
       throw new PublishAttemptError(code, message);
     }
@@ -19750,7 +19040,7 @@ var require_publish_attempts = __commonJS({
       }
       return { status: snapshot.status, publishTimeMs: snapshot.publishTimeMs, accountId: snapshot.accountId, accountName: snapshot.accountName, contentHash: snapshot.contentHash, observedVersion: snapshot.observedVersion ?? null };
     }
-    class PublishAttemptsStore {
+    var PublishAttemptsStore = class {
       constructor(root, { now = Date.now } = {}) {
         if (typeof root !== "string" || !path.isAbsolute(root)) throw new Error("\u53D1\u5E03\u5C1D\u8BD5\u76EE\u5F55\u5FC5\u987B\u662F\u7EDD\u5BF9\u8DEF\u5F84");
         this.root = root;
@@ -20186,14 +19476,15 @@ var require_publish_attempts = __commonJS({
         const round = state.permits[attempt.permitId].round;
         return { current: !state.frozen && state.currentPermitId === attempt.permitId, result: { display: `\u7B2C${round}\u8F6E \xB7 ${labels[attempt.state]} \xB7 ${new Date(lastEvent.at).toLocaleString("zh-CN")}`, round, permitId: attempt.permitId, attemptId, state: attempt.state, taskId: attempt.taskId } };
       }
-    }
+    };
     module2.exports = { PublishAttemptsStore, PublishAttemptError };
   }
 });
 
-// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/account-mapping.js
+// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/account-mapping.js
 var require_account_mapping = __commonJS({
-  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/account-mapping.js"(exports2, module2) {
+  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/account-mapping.js"(exports2, module2) {
+    "use strict";
     function normalizeAccountAlias(value) {
       return String(value || "").trim();
     }
@@ -20367,9 +19658,9 @@ var require_account_mapping = __commonJS({
   }
 });
 
-// ../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/scheduler.js
+// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/scheduler.js
 var require_scheduler = __commonJS({
-  "../teacher/.tmp/english-notes-20261023/rule-change-baseline/zhifa/clean-snapshot/src/scheduler.js"(exports2, module2) {
+  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/scheduler.js"(exports2, module2) {
     var fs = require("fs");
     var path = require("path");
     var FeishuClient = require_feishu();
@@ -20381,8 +19672,7 @@ var require_scheduler = __commonJS({
       buildDesiredAccountNamesFromRecords,
       autoMapAccountMappings
     } = require_account_mapping();
-    var { getRecordTempDir, isFeishuConfigured, saveConfig, readAiWritingCache, saveAiWritingCache, readPlatformDefaultAuthorization, getRuntimePaths } = require_zhifa_integration_config();
-    var { generateContent } = require_zhifa_integration_writing();
+    var { getRecordTempDir, isFeishuConfigured, saveConfig, readPlatformDefaultAuthorization, getRuntimePaths } = require_zhifa_integration_config();
     var FEISHU_RECORD_NOT_FOUND = 1254043;
     var DEFAULT_RECENT_RECORD_GUARD_MS = 24 * 60 * 60 * 1e3;
     var SCHEDULE_WINDOW_MS = 24 * 60 * 60 * 1e3;
@@ -20572,71 +19862,6 @@ var require_scheduler = __commonJS({
         if (!record.title) return false;
         if (!Array.isArray(record.attachments) || record.attachments.length === 0) return false;
         return true;
-      }
-      async runAiWriting(records) {
-        const AI_WINDOW_MS = 24 * 60 * 60 * 1e3;
-        const now = Date.now();
-        let cache;
-        try {
-          cache = readAiWritingCache();
-        } catch (e) {
-          cache = {};
-        }
-        const recordsWithTopic = records.filter((r) => r.topic);
-        if (recordsWithTopic.length > 0 && recordsWithTopic.every((r) => !r.modifiedTime)) {
-          this.log("warn", `\u26A0\uFE0F AI \u5199\u4F5C\u5065\u5EB7\u68C0\u67E5\uFF1A${recordsWithTopic.length} \u6761\u5E26\u4E3B\u9898\u8BB0\u5F55\u5168\u90E8\u7F3A modifiedTime\uFF0C\u53EF\u80FD\u98DE\u4E66\u672A\u8FD4\u56DE last_modified_time\u3002\u672C\u8F6E\u56DE\u843D\u7528 createdTime \u5224\u5B9A\u65F6\u95F4\u7A97\u53E3`);
-        }
-        const candidates = records.filter((r) => {
-          if (!r.topic) return false;
-          const ts = r.modifiedTime || r.createdTime || 0;
-          if (ts > 0 && ts < now - AI_WINDOW_MS) return false;
-          const cached = cache[r.recordId];
-          if (cached && cached.topic === r.topic) return false;
-          return true;
-        });
-        if (candidates.length === 0) return;
-        this.log("info", `\u270D\uFE0F AI \u5199\u4F5C\uFF1A\u53D1\u73B0 ${candidates.length} \u6761\u5F85\u751F\u6210\u8BB0\u5F55`);
-        const aiConfig = this.config.aiWriting;
-        const tableFieldSetCache = /* @__PURE__ */ new Map();
-        const getTableFieldSet = async (platform) => {
-          const cacheKey = platform || "__legacy__";
-          if (tableFieldSetCache.has(cacheKey)) return tableFieldSetCache.get(cacheKey);
-          let set = /* @__PURE__ */ new Set();
-          try {
-            const fieldNames = await this.feishu.getTableFields(platform || void 0);
-            set = new Set(Array.isArray(fieldNames) ? fieldNames : []);
-          } catch (_) {
-          }
-          tableFieldSetCache.set(cacheKey, set);
-          return set;
-        };
-        for (const record of candidates) {
-          try {
-            const result = await generateContent(aiConfig, record);
-            const tagsStr = Array.isArray(result.tags) ? result.tags.join("\n") : "";
-            const tableFieldSet = await getTableFieldSet(record.platform);
-            const fields = {};
-            if (!tableFieldSet.size || tableFieldSet.has("\u6807\u9898")) fields["\u6807\u9898"] = result.title;
-            if (!tableFieldSet.size || tableFieldSet.has("\u6B63\u6587")) fields["\u6B63\u6587"] = result.description;
-            if (!tableFieldSet.size || tableFieldSet.has("\u6807\u7B7E")) fields["\u6807\u7B7E"] = tagsStr;
-            if (Object.keys(fields).length > 0) {
-              await this.feishu.updateRecord(record.recordId, fields, record.platform);
-            } else if (tableFieldSet.size > 0) {
-              this.log("warn", `\u26A0\uFE0F AI \u5199\u4F5C\uFF1A\u98DE\u4E66\u8868\u683C\u4E2D\u672A\u627E\u5230\u300C\u6807\u9898/\u6B63\u6587/\u6807\u7B7E\u300D\u5B57\u6BB5\uFF0C\u751F\u6210\u5185\u5BB9\u65E0\u6CD5\u56DE\u5199\uFF0C\u5DF2\u8DF3\u8FC7\uFF08${record.recordId}\uFF09`);
-            }
-            record.title = result.title;
-            record.description = result.description;
-            cache[record.recordId] = { topic: record.topic, generatedAt: (/* @__PURE__ */ new Date()).toISOString() };
-            this.log("info", `\u2705 AI \u5199\u4F5C\u5B8C\u6210\uFF1A\u300A${result.title}\u300B`);
-          } catch (e) {
-            this.log("warn", `\u26A0\uFE0F AI \u5199\u4F5C\u5931\u8D25\uFF08${record.recordId}\uFF09\uFF1A${e.message}`);
-          }
-        }
-        try {
-          saveAiWritingCache(cache);
-        } catch (e) {
-          this.log("warn", `\u26A0\uFE0F AI \u5199\u4F5C\u7F13\u5B58\u4FDD\u5B58\u5931\u8D25\uFF1A${e.message}`);
-        }
       }
       shouldUseYixiaoer(record) {
         const xhsNeedsYixiaoer = record.xiaohongshuAccount && this.isPlatformPending(record.xiaohongshuStatus) && record.xiaohongshuPublishChannel !== "\u6BD4\u7279\u6D4F\u89C8\u5668";
@@ -21260,17 +20485,6 @@ ${entry}`;
           const records = await this.feishu.getPendingRecords(Date.now() + SCHEDULE_WINDOW_MS);
           if (!this.running || generation !== this.workGeneration) return { scheduled: 0, skipped: true };
           const parsed = records.map((r) => this.feishu.parseRecord(r));
-          if (this.config.aiWriting?.enabled) {
-            try {
-              const aiRecords = await this.feishu.getPendingRecords();
-              if (!this.running || generation !== this.workGeneration) return { scheduled: 0, skipped: true };
-              await this.runAiWriting(aiRecords.map((r) => this.feishu.parseRecord(r)));
-            } catch (e) {
-              this.log("warn", `\u26A0\uFE0F AI \u5199\u4F5C\u626B\u63CF\u5F02\u5E38\uFF0C\u8DF3\u8FC7\u672C\u8F6E\u751F\u6210\uFF1A${e.message}`);
-            }
-          } else if (this.config.aiWriting?.apiKey) {
-            this.log("info", "\u2139\uFE0F AI \u5199\u4F5C\u5DF2\u914D\u7F6E\u4F46\u672A\u542F\u7528\uFF0C\u5982\u9700\u5F00\u542F\u8BF7\u5230\u8BBE\u7F6E\u9875\u52FE\u9009\u300C\u542F\u7528 AI \u5199\u4F5C\u300D\u5E76\u4FDD\u5B58");
-          }
           if (!this.running || generation !== this.workGeneration) return { scheduled: 0, skipped: true };
           const now = new Date(Date.now());
           const currentKeys = new Set(parsed.filter((record) => this.recordHasPublishablePlatform(record)).filter((record) => Number.isFinite(this.getPublishTimeMs(record)) && this.getPublishTimeMs(record) <= now.getTime() + SCHEDULE_WINDOW_MS).map((record) => this.getScheduledTaskKey(record.recordId, record.publishTime)));
@@ -21512,7 +20726,6 @@ exports.createPureHelpers = function() {
 exports.createRuntime = function(options) {
   const storage = require_zhifa_integration_config();
   storage.configure(options);
-  require_zhifa_integration_writing().configure(options.generateWriting);
   if (options.axiosAdapter) require_axios().defaults.adapter = options.axiosAdapter;
   const Feishu = require_feishu();
   const originalToken = Feishu.prototype.getAccessToken;
@@ -21550,8 +20763,6 @@ exports.createRuntime = function(options) {
     scanImportFolder: prep.scanImportFolder,
     validateImportSchedule: (input) => allocator.validateImportSchedule(input, constraints),
     collectReservations: (records) => reservations.collectPlatformReservations({ feishuRecords: records }).map((item) => ({ ...item, publishTime: new Date(item.timestamp + 8 * 36e5).toISOString().slice(0, 16) + "+08:00", scope: "time" })),
-    write: (input) => require_zhifa_integration_writing().generateContent(options.config.aiWriting, { topic: input.topic, imagePaths: input.imageNames, ...input.platform === "douyin" ? { douyinAccount: "\u6240\u9009\u6296\u97F3\u8D26\u53F7" } : { xiaohongshuAccount: "\u6240\u9009\u5C0F\u7EA2\u4E66\u8D26\u53F7" } }),
-    testWriting: () => require_ai_writer().testConnection(options.config.aiWriting),
     getScheduler,
     activity: () => ({ running: Boolean(scheduler?.running), publishing: Boolean(scheduler?.publishing), scanning: scheduler?.scanGeneration != null, queued: scheduler?.pendingPublishRecords.size || 0 }),
     async createRecordOnce(fields, platform) {

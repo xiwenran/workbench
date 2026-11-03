@@ -17,7 +17,7 @@ test("发布排期按原型为单页：左侧运行总览，右侧默认即将�
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, HTMLButtonElement: window.HTMLButtonElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
   const methods = ["getZhifaStatus", "getZhifaWorkspaceState", "saveZhifaWorkspaceState"] as const;
   const originals = Object.fromEntries(methods.map(name => [name, workbenchApi[name]]));
-  workbenchApi.getZhifaStatus = async () => ({ capabilities: { publisherControl: true, schedulerPlatforms: ["xiaohongshu"] }, configured: { feishu: false, yixiaoer: false, writing: false }, scheduler: { running: false, activePlatforms: [], nextCheck: null, scheduledCount: 0, recentLogs: [], currentProgress: null, schedule: {} }, imports: [] } as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
+  workbenchApi.getZhifaStatus = async () => ({ capabilities: { publisherControl: true, schedulerPlatforms: ["xiaohongshu"] }, configured: { feishu: false, yixiaoer: false }, scheduler: { running: false, activePlatforms: [], nextCheck: null, scheduledCount: 0, recentLogs: [], currentProgress: null, schedule: {} }, imports: [] } as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
   workbenchApi.getZhifaWorkspaceState = async () => ({ revision: 0, state: null });
   workbenchApi.saveZhifaWorkspaceState = async (_project, revision, state) => ({ revision: revision + 1, state });
   const root = createRoot(document.getElementById("root")!); let settings = 0;

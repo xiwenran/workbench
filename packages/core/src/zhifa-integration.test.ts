@@ -8,7 +8,7 @@ import { ZhifaIntegrationService, type ZhifaIntegrationOptions, type ZhifaRuntim
 const output = path.resolve(".tmp/full-integration-20261017/zhifa");
 const runtimeModule = await import(pathToFileURL(path.resolve("vendor/zhifa/integration-runtime.mjs")).href);
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6Xs8AAAAASUVORK5CYII=", "base64");
-const config = (): ZhifaRuntimeConfig => ({ feishu: { appId: "fixture-app", appSecret: "fixture-secret", appToken: "fixture-base", tableId: "fixture-table", tables: { xiaohongshu: { appToken: null, tableId: "" }, douyin: { appToken: null, tableId: "" } } }, writing: { enabled: true, provider: "openai", apiBaseUrl: "https://example.invalid/v1", model: "fixture-model", apiKey: "fixture-writing" }, yixiaoer: { teamId: "fixture-team", clientId: "", apiKey: "fixture-key" }, schedule: { periods: [], isMasterPublisher: false }, defaultMusic: null });
+const config = (): ZhifaRuntimeConfig => ({ feishu: { appId: "fixture-app", appSecret: "fixture-secret", appToken: "fixture-base", tableId: "fixture-table", tables: { xiaohongshu: { appToken: null, tableId: "" }, douyin: { appToken: null, tableId: "" } } }, yixiaoer: { teamId: "fixture-team", clientId: "", apiKey: "fixture-key" }, schedule: { periods: [], isMasterPublisher: false }, defaultMusic: null });
 function workspace(sourceIds: string[]): ZhifaWorkspaceState { return { schemaVersion: 1, sourceIds, activeTopic: "", selectedNoteKey: "", accounts: [{ label: "账号甲", platform: "xiaohongshu", storeGroup: "店铺甲" }], windows: [{ start: "09:00", end: "18:00" }], intervalMin: 30, startDate: "2026-11-01", assignments: {}, topicOverrides: {}, noteDrafts: {} }; }
 async function fixture(options: { unknownCreate?: boolean; fingerprintError?: boolean; fakeScheduler?: boolean; slowUploadMs?: number } = {}) {
   await fs.mkdir(output, { recursive: true }); const root = await fs.mkdtemp(path.join(output, "fixture-"));
@@ -127,6 +127,7 @@ test("冻结原服务：预览只读、确认幂等、导入不自动设待发�
   assert.ok(f.state.requests.every(r => !r.url.endsWith("/fields") || r.method === "get"));
   const [one, two] = await Promise.all([f.service.confirmImport("p1", preview.previewId), f.service.confirmImport("p1", preview.previewId)]); assert.equal(one.jobId, two.jobId);
   const job = await finished(f.service, one.jobId); assert.equal(job.state, "completed", JSON.stringify(job)); assert.equal(job.results[0].status, "created"); assert.equal(f.state.creates, 1);
+  assert.equal(f.state.rows[0].fields["标题"], input.title); assert.equal(f.state.rows[0].fields["正文"], input.body); assert.equal(f.state.rows[0].fields["标签"], input.tags!.join("\n"));
   assert.equal(f.state.rows[0].fields["小红书发布状态"], undefined); assert.equal(f.state.rows[0].fields["发布状态"], undefined);
   const repeated = await f.service.previewImport("p1", [input]); assert.equal(repeated.summary.skipped, 1); assert.equal(f.state.creates, 1);
   assert.equal((await f.service.status("p1")).scheduler.running, false);
@@ -249,7 +250,7 @@ test("发布租约：A1在途时A2与B拒绝，stop/draining不放行，顺序�
   const a1 = f.service.scheduler("p1", "publish", { recordId: "record-A" }); await until(() => f.submissions.length === 1);
   await assert.rejects(f.service.scheduler("p1", "publish", { recordId: "record-A" }), /已有发布任务/);
   await assert.rejects(f.service.scheduler("p2", "publish", { recordId: "record-A" }), /另一个项目/);
-  const changed = config(); changed.schedule.isMasterPublisher = true; changed.writing.model = "changed-while-busy"; f.setConfig(changed);
+  const changed = config(); changed.schedule.isMasterPublisher = true; changed.yixiaoer.clientId = "changed-while-busy"; f.setConfig(changed);
   await assert.rejects(f.service.status("p1"), /等待收尾/);
   const stopped = await f.service.scheduler("p1", "stop"); assert.equal(stopped.running, false); assert.equal(stopped.currentProgress?.active, true);
   await assert.rejects(f.service.scheduler("p2", "publish", { recordId: "record-A" }), /另一个项目/);
@@ -346,4 +347,24 @@ test("旧job同recordId可恢复模板，错recordId与无关联旧回执在相�
   assert.equal(result.ok, true);
   assert.ok(result.stats.warnings.some(warning => String(warning).includes("可信模板身份")));
   await f.service.dispose();
+});
+
+test("发布集成不暴露写作能力，缺文案明确退回会话且不生成或建单", async () => {
+  const f = await fixture();
+  try {
+    const { input } = await prepare(f);
+    assert.equal("writing" in f.service, false); assert.equal("testWriting" in f.service, false);
+    const status = await f.service.status("p1");
+    assert.equal("writing" in status.capabilities, false); assert.equal("writing" in status.configured, false);
+    assert.ok(f.state.configurations.every(config => !("aiWriting" in config)));
+    for (const patch of [{ title: "" }, { body: "  " }]) {
+      const preview = await f.service.previewImport("p1", [{ ...input, ...patch }]);
+      assert.equal(preview.summary.ready, 0); assert.equal(preview.summary.failed, 1);
+      assert.match(preview.records[0].error!, /回工作台会话.*补齐/);
+    }
+    assert.equal(f.state.uploads, 0); assert.equal(f.state.creates, 0);
+    const runtime = runtimeModule.createZhifaRuntime({ root: path.join(f.root, "isolated-runtime"), publishFactsRoot: path.join(f.root, "facts"), config: {} });
+    try { assert.equal("write" in runtime, false); assert.equal("testWriting" in runtime, false); assert.equal("runAiWriting" in runtime.getScheduler(), false); }
+    finally { runtime.dispose(); }
+  } finally { await f.service.dispose(); }
 });

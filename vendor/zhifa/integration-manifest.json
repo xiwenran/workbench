@@ -4,7 +4,7 @@
   "sources": {
     "feishu.js": "521c540ed70c74aeaed3200778e647227317b5dbe9f3a7d86a5f9365373edb72",
     "publisher.js": "1f5a43d204a9919b480cbc52143410b19c933b8cffdab70f54c994f016f55dbc",
-    "scheduler.js": "33d291fd1754d91c8c3e6c1136819c74766f2ce058de60258feccd8f965d803a",
+    "scheduler.js": "0b35820b7c3eab40e31a53e6819ba1e497c38d7c7d87fd26bf5482ec71c73962",
     "import-preparation.js": "d41fba38d32809b0436d3d90ccc1a92bf01d36f80d0b10be9d97bfd6bedf299a",
     "scheduler-allocator.js": "e1c7b505512227de7e18ade004a4b711259b3aed3f3c636829073aecce79854f",
     "schedule-constraints.json": "2cff2f0a73c0d9d84587299551e771ab765bd1b4e174fdd7a0fb473b6e6da22a",
@@ -13,13 +13,13 @@
     "async-utils.js": "918af37e17d3f6f29c6fb9bbbf47d24d756391600d5e9da2902e236e13edf8e6",
     "account-mapping.js": "8e0f41aa5bd7e2bfa9e9fac35191eabd6d091d8ac9cb5ce8572620192476cb68",
     "platform-reservations.js": "1b9c813451f301f44785a76beec1e954ace458650fe5cf1609eea89ac662f3c5",
-    "ai-writer.js": "4be5765c2798abef6b7502ad5ad27462291ddb4ff4df323c9467385236a7cc46"
+    "copywriting-validation.js": "cccb08949f04d95447e4620c59c625e0f22e9446542101633c50b9baa9b4b27f"
   },
   "adapterSources": {
-    "prepare-zhifa-integration.mjs": "72162812f62e677321d9d9663c43eb72acff608485098f1bd25239cd7dec65a9",
-    "zhifa-integration-entry.cjs": "ebeeff6bba89efe4f70ada2db83892347737666b9d54079632b2f5c4c84606bf",
-    "zhifa-integration-config.cjs": "e4643412a9da8fbd0a311c044723efb101738393f06c0efb961f7f9f79290b75",
-    "zhifa-integration-writing.cjs": "3ddbef583922558f8c400e9e923aa62dbbc3496a6c01e6a29b778c39123036cb"
+    "prepare-zhifa-integration.mjs": "6291c6ce0eb506e05915f9ea998b78619b845eaf56af9007253b11ae00d1f0bd",
+    "zhifa-integration-entry.cjs": "8deb1fe886c6bf5d351a7f6a24210dd4d71d21b561242f51b765db553a9d880b",
+    "zhifa-integration-config.cjs": "f8c56095d5b46798d5fb0a87bb2de4bb04242dab9b1201ed47a0e2411ae42025",
+    "zhifa-integration-writing.cjs": "ea4d4e837b662859617fd5d40a5a0b4d805b6c818099da48e343c4c032d3ee17"
   },
   "dependencies": {
     "delayed-stream/lib/delayed_stream.js": "05f147c24e59e1c538329711b6e4a389fbbf321290fe176cda18750298d77c72",
@@ -135,7 +135,7 @@
     "util",
     "zlib"
   ],
-  "bundleSha256": "493edc035ffcea4132135f48e2807845d1af2305daaf64d74fd44cf2a5e6c9a1",
+  "bundleSha256": "ec5ae188e2cda68334c7a55ad5936eec03debbb50fe96a7c5bb50d5a4a8b2c1b",
   "exclusions": [
     "server",
     "config-store",
@@ -148,6 +148,36 @@
     "publish-attempts.js": {
       "sourceCommit": "5c2727d17911fa1b40885ea561426907a6aa8dc5",
       "sha256": "1a0a2b7666295aa8ada1330da6f4fd764d37638819a56d40f8a697229cda0f52"
+    }
+  },
+  "sourceSnapshot": {
+    "kind": "frozen-base-with-writing-removal",
+    "baseCommit": "785041cec572919cb7576b4fa8263ebdececae62",
+    "baseSources": {
+      "feishu.js": "521c540ed70c74aeaed3200778e647227317b5dbe9f3a7d86a5f9365373edb72",
+      "publisher.js": "1f5a43d204a9919b480cbc52143410b19c933b8cffdab70f54c994f016f55dbc",
+      "scheduler.js": "33d291fd1754d91c8c3e6c1136819c74766f2ce058de60258feccd8f965d803a",
+      "import-preparation.js": "d41fba38d32809b0436d3d90ccc1a92bf01d36f80d0b10be9d97bfd6bedf299a",
+      "scheduler-allocator.js": "e1c7b505512227de7e18ade004a4b711259b3aed3f3c636829073aecce79854f",
+      "schedule-constraints.json": "2cff2f0a73c0d9d84587299551e771ab765bd1b4e174fdd7a0fb473b6e6da22a",
+      "publish-attempts.js": "1a0a2b7666295aa8ada1330da6f4fd764d37638819a56d40f8a697229cda0f52",
+      "publish-guard.js": "416f2d317fcb19538a86223b041e1ccddfb838fdee9648fe609e99aaf75ab5aa",
+      "async-utils.js": "918af37e17d3f6f29c6fb9bbbf47d24d756391600d5e9da2902e236e13edf8e6",
+      "account-mapping.js": "8e0f41aa5bd7e2bfa9e9fac35191eabd6d091d8ac9cb5ce8572620192476cb68",
+      "platform-reservations.js": "1b9c813451f301f44785a76beec1e954ace458650fe5cf1609eea89ac662f3c5",
+      "ai-writer.js": "4be5765c2798abef6b7502ad5ad27462291ddb4ff4df323c9467385236a7cc46"
+    },
+    "packageJsonSha256": "d5435e9b93634a6925da0a1c7e611ceb81931c9730e98320840c0b2769451eca",
+    "overlayPatchSha256": "a2ae34ee00426d1b44ee35a4e10b3373f00000ae8f4ba7d0a2fffe21aeb3b7d9",
+    "overlayFiles": {
+      "scheduler.js": "0b35820b7c3eab40e31a53e6819ba1e497c38d7c7d87fd26bf5482ec71c73962",
+      "ai-writer.js": "c1b7bc57c3722dbd148f8c7b43d8c30092026f34d8d084df6a738a085f0d20ec",
+      "copywriting-validation.js": "cccb08949f04d95447e4620c59c625e0f22e9446542101633c50b9baa9b4b27f"
+    },
+    "sharedWritingSpec": {
+      "path": "skills/_upload-chain/文案规范.md",
+      "sha256": "ce608486c75dd6a0bd763617e51cc88d14d98655f16c16b1e2b7f3e619d61aea",
+      "runtimeRequired": false
     }
   }
 }

@@ -21,7 +21,7 @@ import type { IntegrationConnectionResult, IntegrationSecretName, RongjingSettin
 import type { ZhifaBackup, ZhifaBackupPreview } from "@core/zhifa-backup.js";
 import type { RongjingWorkspace, RongjingTemplateInput, RongjingBatchInput, RongjingJob, RongjingOperationInput, RongjingAsset, RongjingCollageTemplate, RongjingPreviewInput, RongjingPreviewJob } from "@core/rongjing-workspace.js";
 import type { RongjingBackupResult, RongjingRestorePlan, RongjingRestoreResult, RongjingRestoreCommitInput, RongjingCacheStats, RongjingCachePlan, RongjingCacheResult } from "@core/rongjing-backup.js";
-import type { ZhifaPlatform, ZhifaSource, ZhifaScanResult, ZhifaAccounts, ZhifaRecordPage, ZhifaImportInput, ZhifaImportPreview, ZhifaImportJob, ZhifaIntegrationStatus, ZhifaWriting, ZhifaWorkspaceState, ZhifaWorkspaceSnapshot, ZhifaUploadSession, ZhifaMusicItem, ZhifaMusicLibrary, ZhifaMusicValidation, ZhifaScheduleValidation } from "@core/zhifa-integration-types.js";
+import type { ZhifaPlatform, ZhifaSource, ZhifaScanResult, ZhifaAccounts, ZhifaRecordPage, ZhifaImportInput, ZhifaImportPreview, ZhifaImportJob, ZhifaIntegrationStatus, ZhifaWorkspaceState, ZhifaWorkspaceSnapshot, ZhifaUploadSession, ZhifaMusicItem, ZhifaMusicLibrary, ZhifaMusicValidation, ZhifaScheduleValidation } from "@core/zhifa-integration-types.js";
 import type { ZhifaIntegrationService } from "@core/zhifa-integration.js";
 import type { DraftInput, LocalDraft, DraftImage } from "@core/zhifa-preparation.js";
 import type { LocalPlan, PlanInput, PlanPreview } from "@core/zhifa-planning.js";
@@ -125,8 +125,6 @@ export const workbenchApi = {
   startZhifaScheduler: (projectId: string, platforms: ZhifaPlatform[]) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/start", { projectId, platforms }),
   stopZhifaScheduler: (projectId: string) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/stop", { projectId }),
   publishZhifaRecord: (projectId: string, recordId?: string) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/publish", { projectId, recordId }),
-  generateZhifaWriting: (projectId: string, topic: string, imageNames: string[]) => api<ZhifaWriting>("POST", "/api/zhifa/writing", { projectId, topic, imageNames }),
-  testZhifaWriting: (projectId: string) => api<Awaited<ReturnType<ZhifaIntegrationService["testWriting"]>>>("POST", "/api/zhifa/writing/test", { projectId }),
   createRongjingBackup: () => api<RongjingBackupResult>("POST", "/api/rongjing/backups"),
   uploadRongjingRestoreArchive: (file: Blob, signal?: AbortSignal) => api<{ archiveId: string; bytes: number; sha256: string }>("POST", "/api/rongjing/restore-uploads", file, signal, "application/zip"),
   previewRongjingRestore: (input: { archiveId: string; mode: "merge" | "replace" }, signal?: AbortSignal) => api<RongjingRestorePlan>("POST", "/api/rongjing/restores/preview", input, signal),

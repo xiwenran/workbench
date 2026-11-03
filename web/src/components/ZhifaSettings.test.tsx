@@ -40,7 +40,7 @@ test("知发设置保留原分组，普通保存剔除密钥状态，未接入�
     assert.equal((document.querySelector('input[type="checkbox"]') as HTMLInputElement).disabled, false);
     await act(async () => button("保存更改").click()); assert.equal(patch?.schedule?.isMasterPublisher, false);
     await act(async () => button("默认音乐").click()); assert.ok(button("选择").disabled);
-    await act(async () => button("AI 写作").click()); assert.ok(button("测试写作").disabled);
+    assert.equal([...document.querySelectorAll("button")].some(entry => ["AI 写作", "测试写作"].includes(entry.textContent || "")), false);
     await act(async () => button("Agent 技能").click()); assert.ok(button("打开技能管理").disabled);
     await act(async () => button("云端助手").click()); assert.ok(document.querySelector('[aria-label="云端发布助手安装"]'));
     await act(async () => button("数据与备份").click()); assert.ok((document.querySelector('[aria-label="恢复项目工作草稿"]') as HTMLInputElement).disabled);
@@ -149,7 +149,7 @@ test("页内音乐选择离开当前设置分组时取消读取，晚响应不�
   let finish!: (items: unknown[]) => void;
   workbenchApi.getZhifaMusicCategories = (_project, _account, value) => { signal = value; return new Promise(resolve => { finish = resolve; }); };
   try {
-    await f.open(); await f.click("查看热门榜"); await f.click("AI 写作");
+    await f.open(); await f.click("查看热门榜"); await f.click("Agent 技能");
     assert.equal(signal?.aborted, true);
     await act(async () => finish([{ yixiaoerId: "late", yixiaoerName: "热门榜" }]));
     await f.click("默认音乐"); assert.equal(document.querySelector('[aria-label="音乐选择"]'), null);

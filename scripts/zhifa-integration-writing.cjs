@@ -1,3 +1,2 @@
-let generate;
-exports.configure = value => { generate = value; };
-exports.generateContent = async (config, record) => generate ? generate({ topic: record.topic, imageNames: record.imagePaths || [], platform: record.douyinAccount ? 'douyin' : 'xiaohongshu' }) : require('zhifa-source/ai-writer.js').generateContent(config, record);
+// 仅复用文案校验；完整文案由工作台会话与 Skill 提供。
+exports.validateGenerated = (...args) => require('zhifa-source/copywriting-validation.js').validateGenerated(...args);

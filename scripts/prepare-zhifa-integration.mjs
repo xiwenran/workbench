@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { isBuiltin } from 'node:module';
 import { build } from 'esbuild';
 
-export const sourceFiles = ['feishu.js','publisher.js','scheduler.js','import-preparation.js','scheduler-allocator.js','schedule-constraints.json','publish-attempts.js','publish-guard.js','async-utils.js','account-mapping.js','platform-reservations.js','ai-writer.js'];
+export const sourceFiles = ['feishu.js','publisher.js','scheduler.js','import-preparation.js','scheduler-allocator.js','schedule-constraints.json','publish-attempts.js','publish-guard.js','async-utils.js','account-mapping.js','platform-reservations.js','copywriting-validation.js'];
 const hash = value => createHash('sha256').update(value).digest('hex');
 export function patchZhifaTaskPagination(code) {
   const before = `      const tasks = [];

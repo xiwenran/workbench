@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { ZhifaBackupService, type ZhifaBackupSettings } from "./zhifa-backup.js";
 import type { ZhifaScheduleValidation, ZhifaUploadSession, ZhifaMusicLibrary, ZhifaMusicValidation, ZhifaMusicItem } from "./zhifa-integration-types.js";
-import type { ZhifaRuntimeConfig, ZhifaPlatform, ZhifaSource, ZhifaScanNote, ZhifaScanResult, ZhifaImportInput, ZhifaImportPreview, ZhifaImportResult, ZhifaImportJob, ZhifaAccounts, ZhifaAccount, ZhifaRecord, ZhifaRecordPage, ZhifaSchedulerStatus, ZhifaIntegrationStatus, ZhifaWritingInput, ZhifaWriting, ZhifaWorkspaceState, ZhifaWorkspaceSnapshot } from "./zhifa-integration-types.js";
+import type { ZhifaRuntimeConfig, ZhifaPlatform, ZhifaSource, ZhifaScanNote, ZhifaScanResult, ZhifaImportInput, ZhifaImportPreview, ZhifaImportResult, ZhifaImportJob, ZhifaAccounts, ZhifaAccount, ZhifaRecord, ZhifaRecordPage, ZhifaSchedulerStatus, ZhifaIntegrationStatus, ZhifaWorkspaceState, ZhifaWorkspaceSnapshot } from "./zhifa-integration-types.js";
 export * from "./zhifa-integration-types.js";
 
 type JsonObject = Record<string, unknown>;
@@ -24,8 +24,6 @@ export interface ZhifaRuntime {
   activity(): { running: boolean; publishing: boolean; scanning: boolean; queued: number };
   authorization(): Partial<Record<ZhifaPlatform, string[]>>;
   authorize(platform: ZhifaPlatform, names: string[], mappings: Record<string, string>): void;
-  write(input: ZhifaWritingInput): Promise<ZhifaWriting>;
-  testWriting(): Promise<{ ok: boolean; model?: string }>;
   dispose(): void;
 }
 export interface ZhifaIntegrationOptions {
@@ -35,8 +33,7 @@ export interface ZhifaIntegrationOptions {
   getProjectRoot(projectId: string): Promise<string>;
   getRuntimeConfig(): Promise<ZhifaRuntimeConfig>;
   runtimeModulePath?: string;
-  runtimeFactory?: (options: { root: string; publishFactsRoot: string; config: JsonObject; generateWriting?: ZhifaIntegrationOptions["generateWriting"] }) => ZhifaRuntime;
-  generateWriting?: (input: ZhifaWritingInput) => Promise<ZhifaWriting>;
+  runtimeFactory?: (options: { root: string; publishFactsRoot: string; config: JsonObject }) => ZhifaRuntime;
 }
 interface Context { root: string; dir: string; signature: string; config: ZhifaRuntimeConfig; runtime: ZhifaRuntime; notes: Map<string, RawNote & { sourceId: string; topic: string }>; sources: ZhifaSource[] }
 interface FrozenEntry { input: ZhifaImportInput; images: (RawImage & { hash: string })[]; videos: (RawImage & { hash: string })[]; fingerprint: string; fields: JsonObject }
@@ -52,9 +49,8 @@ function text(value: unknown, label: string, max = 500, empty = false): string {
 function inside(root: string, file: string) { const rel = path.relative(root, file); if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) fail("素材超出当前项目目录"); return file; }
 async function json<T>(file: string, fallback: T): Promise<T> { try { if (!(await fs.lstat(file)).isFile()) fail("知发记录含异常链接"); return JSON.parse(await fs.readFile(file, "utf8")) as T; } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return fallback; throw new ZhifaIntegrationError("知发记录无法读取，请检查文件后重试"); } }
 async function atomic(file: string, value: unknown) { const tmp = `${file}.${randomUUID()}.tmp`; await fs.writeFile(tmp, JSON.stringify(value), { mode: 0o600, flag: "wx" }); await fs.rename(tmp, file); }
-function configured(config: ZhifaRuntimeConfig, key: "feishu" | "yixiaoer" | "writing", selected?: ZhifaPlatform): boolean {
+function configured(config: ZhifaRuntimeConfig, key: "feishu" | "yixiaoer", selected?: ZhifaPlatform): boolean {
   if (key === "yixiaoer") return Boolean(config.yixiaoer.apiKey && config.yixiaoer.teamId);
-  if (key === "writing") return Boolean(config.writing.enabled && config.writing.apiKey);
   const f = config.feishu;
   const table = selected && f.tables?.[selected];
   return Boolean(f.appId && f.appSecret && ((table?.appToken && table.tableId) || (f.appToken && f.tableId)));
@@ -144,7 +140,7 @@ export class ZhifaIntegrationService {
       accountCache[selected] = entries ?? {};
     }
     saved.yixiaoerAccountCache = accountCache;
-    const runtimeOptions = { root: dir, publishFactsRoot: await this.#factsRoot(), config: { ...saved, feishu: config.feishu, yixiaoer: config.yixiaoer, aiWriting: config.writing, schedule: { periods: config.schedule.periods }, isMasterPublisher: config.schedule.isMasterPublisher, defaultMusic: config.defaultMusic }, generateWriting: this.options.generateWriting };
+    const runtimeOptions = { root: dir, publishFactsRoot: await this.#factsRoot(), config: { ...saved, feishu: config.feishu, yixiaoer: config.yixiaoer, schedule: { periods: config.schedule.periods }, isMasterPublisher: config.schedule.isMasterPublisher, defaultMusic: config.defaultMusic } };
     let factory = this.options.runtimeFactory;
     if (!factory) {
       const module = this.options.runtimeModulePath ? await import(pathToFileURL(this.options.runtimeModulePath).href) : await import("tuyan:zhifa-integration");
@@ -192,14 +188,14 @@ export class ZhifaIntegrationService {
     try { if (!(await fs.lstat(dir)).isDirectory() || (await fs.readdir(dir)).length) fail("当前项目存在旧发布尝试，须先人工核对；已阻止发布且未迁移或覆盖", 409); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
-  #require(context: Context, target: "feishu" | "yixiaoer" | "writing", selected?: ZhifaPlatform) { if (!configured(context.config, target, selected)) fail(`请先在工作台设置中连接${target === "feishu" ? "飞书" : target === "yixiaoer" ? "蚁小二" : "AI 写作"}`, 503); }
+  #require(context: Context, target: "feishu" | "yixiaoer", selected?: ZhifaPlatform) { if (!configured(context.config, target, selected)) fail(`请先在工作台设置中连接${target === "feishu" ? "飞书" : "蚁小二"}`, 503); }
   async status(projectId: string): Promise<ZhifaIntegrationStatus> {
     const c = await this.#context(projectId);
     const status = c.runtime.status();
     // 上游错误日志可能带HTTP配置；向浏览器只提供已去掉秘密值的消息。
-    const secrets = [c.config.feishu.appSecret, c.config.feishu.appToken, c.config.yixiaoer.apiKey, c.config.writing.apiKey, ...Object.values(c.config.feishu.tables || {}).map(t => t.appToken)].filter((s): s is string => Boolean(s));
+    const secrets = [c.config.feishu.appSecret, c.config.feishu.appToken, c.config.yixiaoer.apiKey, ...Object.values(c.config.feishu.tables || {}).map(t => t.appToken)].filter((s): s is string => Boolean(s));
     const clean = (value: string) => secrets.reduce((s, key) => s.split(key).join("[已隐藏]"), value);
-    return { capabilities: { sourceScan: true, remoteAccounts: true, remoteRecords: true, import: true, publisherControl: !this.options.publishingWorkspaceManaged, musicValidation: true, writing: Boolean(this.options.generateWriting || configured(c.config, "writing")), schedulerPlatforms: ["xiaohongshu"] }, configured: { feishu: configured(c.config, "feishu"), yixiaoer: configured(c.config, "yixiaoer"), writing: configured(c.config, "writing") }, scheduler: { ...status, recentLogs: status.recentLogs.map(log => ({ ...log, message: clean(log.message) })) }, imports: [...this.#jobs.values()].filter(job => job.projectId === projectId).map(({ projectId: _, ...job }) => structuredClone(job)) };
+    return { capabilities: { sourceScan: true, remoteAccounts: true, remoteRecords: true, import: true, publisherControl: !this.options.publishingWorkspaceManaged, musicValidation: true, schedulerPlatforms: ["xiaohongshu"] }, configured: { feishu: configured(c.config, "feishu"), yixiaoer: configured(c.config, "yixiaoer") }, scheduler: { ...status, recentLogs: status.recentLogs.map(log => ({ ...log, message: clean(log.message) })) }, imports: [...this.#jobs.values()].filter(job => job.projectId === projectId).map(({ projectId: _, ...job }) => structuredClone(job)) };
   }
   async registerSource(projectId: string, relativePath: string): Promise<ZhifaSource> {
     return this.#locked(projectId, async () => {
@@ -401,7 +397,9 @@ export class ZhifaIntegrationService {
     return validation;
   }
   async #freeze(c: Context, input: ZhifaImportInput): Promise<FrozenEntry> {
-    platform(input.platform); text(input.accountName, "目标账号", 200); text(input.title, "标题", 200); text(input.body, "正文", 30000, true);
+    platform(input.platform); text(input.accountName, "目标账号", 200);
+    if (typeof input.title !== "string" || !input.title.trim() || typeof input.body !== "string" || !input.body.trim()) fail("文案缺少标题或正文，请回工作台会话按 Skill 规范补齐后再导入");
+    text(input.title, "标题", 200); text(input.body, "正文", 30000);
     if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::00)?\+08:00$/.test(input.scheduledAt) || !Number.isFinite(Date.parse(input.scheduledAt)) || new Date(Date.parse(input.scheduledAt) + 8 * 3600000).toISOString().slice(0, 16) !== input.scheduledAt.slice(0, 16)) fail("排期须为有效的北京时间，精确到分钟");
     const note = c.notes.get(input.noteKey);
     if (!note || note.sourceId !== input.sourceId) fail("素材已变化，请重新扫描");
@@ -581,12 +579,6 @@ export class ZhifaIntegrationService {
     if (typeof result?.valid !== "boolean") fail("音乐校验返回无效");
     return { valid: result.valid, ...(typeof result.reason === "string" ? { reason: result.reason } : {}), ...(result.music?.id && result.music?.text ? { music: { id: String(result.music.id), text: String(result.music.text) } } : {}) };
   }
-  async writing(projectId: string, input: ZhifaWritingInput) {
-    const c = await this.#context(projectId); if (!this.options.generateWriting) this.#require(c, "writing");
-    text(input.topic, "笔记主题", 2000); if (!Array.isArray(input.imageNames) || input.imageNames.length > 100 || input.imageNames.some(n => typeof n !== "string" || n.length > 500 || /[\\/]/.test(n))) fail("素材文件名无效");
-    return c.runtime.write(input);
-  }
-  async testWriting(projectId: string) { const c = await this.#context(projectId); this.#require(c, "writing"); const result = await c.runtime.testWriting(); if (!result.ok) fail("AI 测试写作未成功"); return { connected: true as const, generated: true as const, model: typeof result.model === "string" ? result.model : c.config.writing.model }; }
   async getWorkspaceState(projectId: string): Promise<ZhifaWorkspaceSnapshot> { const c = await this.#context(projectId); return json(path.join(path.dirname(c.dir), "workspace.json"), { revision: 0, state: null }); }
   async saveWorkspaceState(projectId: string, expectedRevision: number, state: ZhifaWorkspaceState): Promise<ZhifaWorkspaceSnapshot> {
     return this.#locked(projectId, async () => {

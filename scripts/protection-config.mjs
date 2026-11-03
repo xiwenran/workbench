@@ -163,7 +163,7 @@ export async function verifyZhifaIntegration(root) {
   const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
   const hashes = (items) => items && Object.keys(items).length > 0 && Object.values(items).every((value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value));
   if (manifest.schemaVersion !== 1 || !/^[a-f0-9]{40}$/.test(manifest.sourceCommit) || !hashes(manifest.sources) || !hashes(manifest.dependencies) || !hashes(manifest.adapterSources) || !Array.isArray(manifest.externalImports) || manifest.externalImports.some((name) => typeof name !== "string" || !isBuiltin(name))) throw new Error("知发冻结清单身份或运行依赖不符");
-  const sources = ["feishu.js", "publisher.js", "scheduler.js", "import-preparation.js", "scheduler-allocator.js", "schedule-constraints.json", "publish-attempts.js", "publish-guard.js", "async-utils.js", "account-mapping.js", "platform-reservations.js", "ai-writer.js"];
+  const sources = ["feishu.js", "publisher.js", "scheduler.js", "import-preparation.js", "scheduler-allocator.js", "schedule-constraints.json", "publish-attempts.js", "publish-guard.js", "async-utils.js", "account-mapping.js", "platform-reservations.js", "copywriting-validation.js"];
   const exclusions = ["server", "config-store", "bitbrowser", "playwright", "private-settings", "account-data"];
   const externals = ["assert", "crypto", "events", "fs", "http", "http2", "https", "node:crypto", "node:fs", "node:path", "os", "path", "stream", "tty", "url", "util", "zlib"];
   if (JSON.stringify(Object.keys(manifest.sources).sort()) !== JSON.stringify(sources.sort())) throw new Error("知发原模块来源清单不完整或超出允许范围");
@@ -176,7 +176,7 @@ export async function verifyZhifaIntegration(root) {
     if (!(await fs.lstat(file)).isFile() || await fs.realpath(file) !== file || sha256(await fs.readFile(file)) !== expected) throw new Error(`知发适配来源摘要不符：${name}`);
   }
   const manifestSha256 = sha256(manifestBytes);
-  if (manifestSha256 !== "eca1f583cbea6fa5e7139934ac5b9edc41e8333889a6ce56aa26004276ccee05") throw new Error("知发冻结清单摘要不符");
+  if (manifestSha256 !== "cdc24adbd42febd227e46c4fe8a3fccf341dab4a4937171b3d95f55a6ecba5ee") throw new Error("知发冻结清单摘要不符");
   const bundleSha256 = sha256(await fs.readFile(runtimePath));
   if (bundleSha256 !== manifest.bundleSha256) throw new Error("知发冻结业务资源摘要不符");
   return { runtimePath, sourceCommit: manifest.sourceCommit, bundleSha256, manifestSha256 };

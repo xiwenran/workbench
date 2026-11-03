@@ -375,8 +375,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     getRuntimeConfig: async () => {
       const config = validateIntegrationSettings((await integrationStore.load()).integrations ?? {}).zhifa;
       const [feishu, yixiaoer] = await Promise.all([credentials.zhifaFeishu(), credentials.zhifaYixiaoer()]);
-      const writing = { ...config.aiWriting, enabled: false, apiKey: null };
-      return { feishu, writing, yixiaoer, schedule: config.schedule, defaultMusic: config.defaultMusic };
+      return { feishu, yixiaoer, schedule: config.schedule, defaultMusic: config.defaultMusic };
     }
   });
   const githubRepositories = new GitHubRepositoryService(options.appDataDir, { listLocalProjects: async () => {

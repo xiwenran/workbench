@@ -43,5 +43,4 @@ module.exports = {
   readLedger: () => readFact('ledger'), saveLedger: value => save('ledger', value, ready().publishFactsRoot),
   readHistory: () => readFact('history'), saveHistory: value => save('history', value, ready().publishFactsRoot), getHistoryPath: () => getRuntimePaths().historyPath,
   readImportRecovery: () => read('import-recovery'), saveImportRecovery: value => save('import-recovery', value),
-  readAiWritingCache: () => read('writing-cache'), saveAiWritingCache: value => save('writing-cache', value),
 };

@@ -6,7 +6,6 @@ exports.createPureHelpers = function() {
 exports.createRuntime = function(options) {
   const storage = require('./zhifa-integration-config.cjs');
   storage.configure(options);
-  require('./zhifa-integration-writing.cjs').configure(options.generateWriting);
   if (options.axiosAdapter) require('axios').defaults.adapter = options.axiosAdapter;
   const Feishu = require('zhifa-source/feishu.js');
   const originalToken = Feishu.prototype.getAccessToken;
@@ -37,8 +36,6 @@ exports.createRuntime = function(options) {
     feishu, publisher, scanImportFolder: prep.scanImportFolder,
     validateImportSchedule: input => allocator.validateImportSchedule(input, constraints),
     collectReservations: records => reservations.collectPlatformReservations({ feishuRecords: records }).map(item => ({ ...item, publishTime: new Date(item.timestamp + 8 * 3600000).toISOString().slice(0, 16) + '+08:00', scope: 'time' })),
-    write: input => require('./zhifa-integration-writing.cjs').generateContent(options.config.aiWriting, { topic: input.topic, imagePaths: input.imageNames, ...(input.platform === 'douyin' ? { douyinAccount: '所选抖音账号' } : { xiaohongshuAccount: '所选小红书账号' }) }),
-    testWriting: () => require('zhifa-source/ai-writer.js').testConnection(options.config.aiWriting),
     getScheduler,
     activity: () => ({ running: Boolean(scheduler?.running), publishing: Boolean(scheduler?.publishing), scanning: scheduler?.scanGeneration != null, queued: scheduler?.pendingPublishRecords.size || 0 }),
     async createRecordOnce(fields, platform) {
