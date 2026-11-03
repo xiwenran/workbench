@@ -1,6 +1,79 @@
 {
   "date": "2026-11-03",
   "acceptance": "partial",
+  "localOpenSourceContinuation": {
+    "date": "2026-11-03",
+    "scope": "local source implementations, not hosted free parser services; full homepage and comment acceptance still required before workbench integration",
+    "workbenchChanged": false,
+    "accountLoginUsed": false,
+    "proxyChanged": false,
+    "fullGoalAccepted": false,
+    "localOnlineParser": {
+      "repository": "https://github.com/jiuhunwl/short_videos",
+      "revision": "474e310bd6b2015533c08d1ecdcaab2af7221175",
+      "originalWorkersSourceExecutedLocally": true,
+      "hostedParserServiceUsedForPassingResult": false,
+      "cookieSent": false,
+      "responseCode": 200,
+      "mediaLinkPresent": true,
+      "fullHomepageOrCommentsImplied": false,
+      "evidence": ".tmp/research-candidates-20261103/online-result-1793699065066.json"
+    },
+    "parsehubNative": {
+      "repository": "https://github.com/z-mio/ParseHub",
+      "revision": "75a99d6fc46e15c4b994d5245ea4518404088c99",
+      "originalAnonymousDeviceRegistrationPassed": true,
+      "originalAppDetailMatched": true,
+      "appCommentEndpointAdaptationIsDiagnosticOnly": true,
+      "mainComments": 4,
+      "mainHasMore": 0,
+      "replyRequestMethod": "POST",
+      "replyComments": 2,
+      "replyHasMore": 0,
+      "replyIds": ["7693230430136550181", "7693275189186642715"],
+      "replyParentId": "7692753851758297906",
+      "replyAwemeId": "7692693299932548371",
+      "bothReplyBodiesPresent": true,
+      "fullHomepagePassed": false,
+      "sdkHighLevelFullCollectorImplied": false,
+      "profileDomainContrastEvidence": [
+        ".tmp/research-candidates-20261103/parsehubhosts-result-1793700566779.json",
+        ".tmp/research-candidates-20261103/parsehubhosts2-result-1793700720818.json"
+      ],
+      "evidence": ".tmp/research-candidates-20261103/parsehubprofile-result-1793700501196.json"
+    },
+    "amagiXhs": {
+      "version": "7.0.0-beta.10",
+      "sourceRevision": "f33c1a8c10113c27a625afb0c08ee9e344e1ecfe",
+      "firstShareRedirectPreserved": true,
+      "noteDetailPassed": true,
+      "noteReportedCommentCount": 83,
+      "mainCommentsFirstPage": 10,
+      "mainSecondPageHttpStatus": 461,
+      "inlineReplyBodiesPresent": true,
+      "fullRepliesPassed": false,
+      "profilePassed": false,
+      "isolatedSourcePatch": "one cursor schema field in research copy; no signature or workbench change",
+      "evidence": ".tmp/research-candidates-20261103/amagixhsdetail-result-1793699262550.json",
+      "subCursorEvidence": ".tmp/research-candidates-20261103/amagixhscursor-result-1793700110575.json"
+    },
+    "originalBrowserTraversal": {
+      "project": "Mintnoii/DouYin-Downloader",
+      "selectedPageIds": 8,
+      "verifiedAuthorItems": 0,
+      "fullHomepagePassed": false,
+      "browserInitiallyEmpty": true,
+      "browserExitVerified": true,
+      "remainingBrowserPids": [],
+      "evidence": ".tmp/research-candidates-20261103/mint-result-1793699865880.json"
+    },
+    "mobileShareOriginalFunctions": {
+      "mainComments": 4,
+      "replyPlatformCode": 1,
+      "upstreamEmptyReplySuccessRejected": true,
+      "evidence": ".tmp/research-candidates-20261103/mobile-result-1793699435912.json"
+    }
+  },
   "upstreamFirstScreening": {
     "date": "2026-11-03",
     "workbenchIntegrationPausedUntilFullUpstreamAcceptance": true,

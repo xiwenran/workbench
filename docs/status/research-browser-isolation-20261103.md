@@ -2,6 +2,34 @@
 
 2026-11-03：本人批准保留工作台入口，底层改用完整开源项目，使用独立未登录环境和访客 Cookie，并要求复用研究手机的加密、网络与 IP 隔离思路。当前已接入源码服务，并完成独立资源候选的临时 Electron 业务验证；正式桌面构建和日用安装版尚未更新。下文按阶段保留原始失败、修正与验收边界，未修改虚拟手机、共享代理或 Obsidian。
 
+## 在线站源码本地运行与匿名 App 对照（2026-11-03）
+
+本人进一步明确：「在线网站免登录下载」指研究其实现、寻找类似开源源码并在本地运行，不是使用免费解析服务、体验额度或会员接口。当前继续以原项目、教程和 issue 为依据，完整主页、主评论与子评论通过前不接工作台、不做外围封装。本轮曾额外探测公开站主页入口，返回 404；该历史探测不作为可用能力，后续停止此类托管服务调用。
+
+### 已放到本地的原源码与实际结果
+
+- [short_videos](https://github.com/jiuhunwl/short_videos)，固定 `474e310bd6b2015533c08d1ecdcaab2af7221175`，MIT。完整仓库保留于 `.tmp/research-browser-isolation-20261103/upstream/short-videos-contrast/`。原 `api/douyin-cloudflare workers/workers.js` 在本机 Node 的标准 Request／Response／fetch 环境执行，未部署 Cloudflare，也未请求作者的解析服务。原代码直接请求抖音 `api.amemv.com` 详情接口、官方播放入口及媒体 CDN，全程无 Cookie；真实返回 `code=200` 和媒体地址，播放入口与媒体 HEAD 成功。证据 `online-result-1793699065066.json`。这证明本地单作品解析路径可用，不证明主页或完整评论。仓库另有小红书 PHP 原解析器，通过分享重定向和页面 `__INITIAL_STATE__` 提取媒体；其 PHP 入口未在本机执行，未把源码存在当成实测通过。
+- [ParseHub](https://github.com/z-mio/ParseHub)，固定 `75a99d6fc46e15c4b994d5245ea4518404088c99`，完整仓库与独立依赖保留于同级 `ParseHub-contrast/`。原 `DouyinMobileCrawler.register_device()` 成功取得服务端匿名设备标识，原 `fetch_one_video()` 的原生 App 签名请求取得目标 `7692693299932548371` 的真实详情。没有读取手机、个人账号或现存设备凭据。证据 `parsehubnative-result-1793700313128.json`。
+- 在上述本地 ParseHub 原设备初始化与签名基础上，按公开 App 接口契约增加私有诊断调用，实际取得 **4 条主评论和 2 条子评论**，两接口均 `status_code=0`、`has_more=0`。子评论使用 **POST** `/aweme/v1/comment/list/reply/`，两个 ID 为 `7693230430136550181`、`7693275189186642715`，父评论均为 `7692753851758297906`、作品均为 `7692693299932548371`，正文非空，与此前网页样本身份相符。该结果是原设备／签名复用后的 App 接口对照，不是声称 ParseHub 原包已经提供完整主页与评论采集器。证据 `parsehubapp-result-1793700429446.json`、`parsehubprofile-result-1793700501196.json`。
+- [Amagi](https://github.com/ikenxuan/amagi)，原发布包 `7.0.0-beta.10`，另保留完整源码 `f33c1a8c10113c27a625afb0c08ee9e344e1ecfe`。按原源码教程显式完成游客握手后，原抖音主评论取得 4 条；回复仍为空。原主页自动翻页后虽给成功信封，但只累计 21 条且末页缺 `has_more`，不验收为完整。证据 `amagiguest-result-1793699263196.json`。
+- 小红书改为保留分享短链的**首个**重定向，实际取得有效笔记定位与令牌，解决了此前只看最终 `rednote.com` 页面造成的定位缺失。Amagi 原游客初始化与原签名取得详情：样本显示评论数 83；原主评论分页第一页取得 10 条、第二页 HTTP 461。主评论内附有真实子评论正文，但仍有明确未展开的回复；原独立子评论请求 HTTP 461，不能拿内嵌样本替代全部子评论。原详情返回的作者用户令牌也用于主页对照，仍为 461。证据 `amagixhsdetail-result-1793699262550.json`。
+
+原 App 主页另按同次详情服务端返回的作者 `uid`／`sec_uid` 对照，不把其他作者或旧主页目标混为一人。`api.amemv.com` 为空正文；随后按原源码域名列表在 `api3-core-c.amemv.com`、`aweme.snssdk.com`、`api5-normal-lf.amemv.com`、`api3-normal-c.amemv.com` 请求同一主页路径，均返回空列表。作者已有本次读取的公开作品，不能把这些空列表验收为完整主页。证据 `parsehubhosts-result-1793700566779.json`、`parsehubhosts2-result-1793700720818.json`。原生注册及详情在这些轮次仍通过，主页失败与匿名设备初始化失败分开。
+
+### 已区分的失败与未通过项
+
+小红书子评论又做了两类有区别的对照：先取主评论首屏后立即请求子评论，避开前序分页失败；以及核对原 SDK 参数构造器后，在研究副本入参校验中补一行 `cursor`，传入主评论真实返回的续读游标。前者和后者仍返回 461，后者最终选定 `sub_comment_has_more=true` 的父评论，不能归因仅为漏传游标。补丁仅在 `amagi-contrast/packages/core/src/platforms/xiaohongshu/endpoints/subComments.ts`，未改签名算法或工作台。证据 `amagixhssubfirst-result-1793699485567.json`、`amagixhscursor-result-1793700110575.json`；早一次游标诊断选中内嵌回复已齐的父评论，不作为剩余回复覆盖证据。
+
+另外两套原项目的移动分享接口已实测：`risingjerry/social-media-toolkit` 的原主评论函数无 Cookie 取得 4 条；`juziguai/douyin-mcp-server` 的原回复函数收到 `status_code=1`、缺评论列表，却把结果表示为零回复，原 HTTP 回执已否定该成功口径。旧移动分享主页返回空正文；无设备的旧 App 主页对照返回空列表，也不能据此认定作者没有作品。证据 `mobile-result-1793699435912.json`、`legacyhome-result-1793699416387.json`、`apphome-result-1793699740448.json`。
+
+完整 Mintnoii `DouYin-Downloader` 的原浏览器主页滚动函数已运行，仅为启动补充研究代理、系统 Chrome 路径与隔离参数。空白访客、浏览器出口核验通过，结束后跟踪浏览器剩余 0。原函数收集 8 个页面编号，但作品 API 未返回有效 JSON，没有任何可核验作者归属的作品对象，因此不能验收成完整主页。证据 `mint-result-1793699865880.json`。首次缺依赖未调用浏览器；补齐原 requirements 后的真实轮次才是该结果。
+
+### 教程与 issue 核对
+
+[F2 #435 作者回复](https://github.com/Johnserf-Seed/f2/issues/435#issuecomment-5830674233)明确记录其游客主页首屏限制；[F2 #467 提问者后续](https://github.com/Johnserf-Seed/f2/issues/467#issuecomment-6075285220)记录主评论正常而子评论空响应。没有把机器人建议当成作者已验证方案。[App 接口分析原文](https://github.com/yudigaga/DouAi/blob/f751fde0202a53c96cb14905e620ad5982d1be8f/docs/2026-10-17_reverse-douyin-comment-reply-report.md)给出了读取子评论的 POST 契约；本轮只借用该读取契约，未使用它的宿主登录态、通知、自动回复或发布功能。
+
+本节证据均位于 `.tmp/research-candidates-20261103/`。除明确的一行 Amagi 研究补丁外，各本轮运行的原仓库跟踪源码保持不变。现阶段已证明本地免 Cookie 单作品解析和一个抖音样本的完整主／子评论读取；完整主页及小红书全部评论仍未通过。保持原研究出口、禁止直连与 TLS 验证，不切节点、不接账号、不安装替换工作台。独立研究依赖不是工作台运行资源，未将局部成功并入产品能力声明。
+
 ## 原项目优先筛选与实测（2026-11-03）
 
 当前按本人最新要求暂停外围封装、资源打包与工作台接入，先证明原项目能够在匿名、研究专用出口及禁止直连条件下完整采集。此前已有调用原 SDK，但在完整能力尚未证明前投入适配与外围施工，执行顺序应纠正为「原项目实测通过，再接入」。
