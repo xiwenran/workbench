@@ -2,10 +2,40 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
+import { finished } from 'node:stream/promises';
 import http from 'node:http';
 import https from 'node:https';
 import tls from 'node:tls';
 import { researchUrl, researchRequest, readResearchPublic } from './research-request.js';
+
+test('媒体传输超过原 90 秒时限仍继续，无进度停止保留明确原因', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let idle: (() => void) | undefined;
+  const response=Object.assign(new PassThrough(), {statusCode:200,headers:{},setTimeout(ms:number,callback:()=>void){assert.equal(ms,90_000);idle=callback;return this;}});
+  t.mock.method(https,'get',((_url:URL,_options:https.RequestOptions,callback:(r:http.IncomingMessage)=>void)=>{
+    const request=Object.assign(new EventEmitter(),{destroy(){request.emit('close');return request;}});
+    queueMicrotask(()=>callback(response as unknown as http.IncomingMessage));
+    return request as unknown as http.ClientRequest;
+  }) as typeof https.get);
+  const stream=await researchRequest('https://sns-video-v2.xhscdn.com/fixture','video');
+  assert.equal(stream,response);
+  t.mock.timers.tick(90_001);
+  assert.equal(response.destroyed,false,'收到媒体后不再沿用首包总时限');
+  const done=finished(response);
+  idle!();
+  await assert.rejects(done,/超过 90 秒无进度/);
+});
+
+test('连续媒体请求仍有 15 分钟总上限，不无限占用任务', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const response=Object.assign(new PassThrough(),{statusCode:200,headers:{},setTimeout(){return this;}});
+  t.mock.method(https,'get',((_url:URL,_options:https.RequestOptions,callback:(r:http.IncomingMessage)=>void)=>{
+    const request=new EventEmitter();queueMicrotask(()=>callback(response as unknown as http.IncomingMessage));return request as http.ClientRequest;
+  }) as typeof https.get);
+  await researchRequest('https://sns-video-v2.xhscdn.com/fixture','video');
+  const done=finished(response);t.mock.timers.tick(15*60_000);
+  await assert.rejects(done,/超过 15 分钟/);
+});
 
 function tunnelFixture(t: TestContext, end: (request: EventEmitter) => void) {
   const targets: http.RequestOptions[] = [];

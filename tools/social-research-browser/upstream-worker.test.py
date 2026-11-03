@@ -289,4 +289,74 @@ class PythonRuntime(unittest.TestCase):
                     worker.verify_python_runtime({'mode':'portable','root':sys.prefix,'version':sys.version.split()[0],'packages':folder,'expectedPackages':[{'name':'synthetic-missing-distribution-998877','version':'1.0'}]})
         finally:sys.path[:]=previous
 
+class DeferredComments(unittest.IsolatedAsyncioTestCase):
+    async def test_douyin_media_returns_without_constructing_comment_clients(self):
+        from types import ModuleType
+        modules={}
+        def module(name,**values):
+            value=ModuleType(name);value.__dict__.update(values);value.__path__=[];modules[name]=value
+            if '.' in name:
+                parent,child=name.rsplit('.',1)
+                if parent not in modules:module(parent)
+                setattr(modules[parent],child,value)
+            return value
+        class Session:
+            def __init__(self,**options):pass
+            async def __aenter__(self):return self
+            async def __aexit__(self,*args):pass
+            async def request(self,*args,**kwargs):raise AssertionError('unexpected network request')
+        class Parameter:
+            CLEANER=None
+            def set_uif_id(self):pass
+        class Detail:
+            def __init__(self,*args,**kwargs):
+                self.response={'aweme_id':'1234567890123456789','desc':'完整正文','images':[{'url_list':['https://p3.douyinpic.com/image.jpg']}],'author':{'nickname':'作者'},'statistics':{'comment_count':9}}
+            async def run(self,**options):pass
+        class ForbiddenComment:
+            def __init__(self,*args,**kwargs):raise AssertionError('comment request must be deferred')
+        module('curl_cffi.requests',AsyncSession=Session)
+        module('src.encrypt',DouYinParams=lambda:None)
+        module('src.encrypt.douyin_params',DOUYIN_SIGNED_PATHS=set(),_normalize_query=lambda x:x)
+        module('src.interface.account',Account=object)
+        module('src.interface.detail',Detail=Detail)
+        module('src.interface.comment',Comment=ForbiddenComment,Reply=ForbiddenComment)
+        module('src.interface.template',API=type('API',(),{'params':{}}))
+        module('src.extract',Extractor=object)
+        module('src.config',Parameter=Parameter)
+        module('src.custom',DATA_HEADERS={},IMPERSONATE='',IMAGE_INDEX=0)
+        previous=list(sys.path)
+        try:
+            with patch.dict(sys.modules,modules):
+                result=await worker.douyin({'upstream':'/unused','url':'https://www.douyin.com/video/1234567890123456789','operation':'detail','cookies':[],'userAgent':'synthetic','maxPages':3})
+        finally:sys.path[:]=previous
+        self.assertEqual(result['data']['text'],'完整正文')
+        self.assertEqual(result['data']['images'],['https://p3.douyinpic.com/image.jpg'])
+        self.assertEqual(result['data']['commentsCountRaw'],9)
+        self.assertEqual(result['data']['comments'],[])
+        self.assertNotIn('commentsCoverage',result['data'])
+
+    async def test_xhs_ignores_broken_embedded_comments_when_media_is_available(self):
+        from types import ModuleType
+        identifier='a'*24
+        source=ModuleType('source');source.__path__=[]
+        expansion=ModuleType('source.expansion');expansion.__path__=[]
+        converter=ModuleType('source.expansion.converter');converter.Converter=object
+        class XHS:
+            def __init__(self,**options):pass
+            async def __aenter__(self):return self
+            async def __aexit__(self,*args):pass
+            async def extract(self,*args,**kwargs):
+                self.convert.states.append({'invalid':'comment data'})
+                return [{'作品ID':identifier,'作品描述':'完整正文','作品类型':'图文','下载地址':['https://sns-img.xhscdn.com/image.jpg']}]
+        source.XHS=XHS
+        previous=list(sys.path)
+        try:
+            with patch.dict(sys.modules,{'source':source,'source.expansion':expansion,'source.expansion.converter':converter}),patch.object(worker,'xhs_page_comments',side_effect=AssertionError('comments must be deferred')):
+                result=await worker.xhs({'upstream':'/unused','url':'https://www.xiaohongshu.com/explore/'+identifier,'operation':'detail','cookies':[]})
+        finally:sys.path[:]=previous
+        self.assertEqual(result['data']['text'],'完整正文')
+        self.assertEqual(result['data']['images'],['https://sns-img.xhscdn.com/image.jpg'])
+        self.assertEqual(result['data']['comments'],[])
+        self.assertEqual(result['warnings'],['本次读取作品正文与媒体，评论采集暂缓。'])
+
 if __name__=='__main__':unittest.main()

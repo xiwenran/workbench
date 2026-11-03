@@ -390,7 +390,7 @@ export class SocialResearchWorkspace {
     job.message = `已保存 ${saved} 条，跳过重复 ${repeated} 条，失败 ${failed} 条。`;
     if (signal.aborted) job.message = `下载已停止，完整保存 ${saved} 条，已有文件保留。`;
     if (stopUnverified) job.message = '停止请求已发出，退出状态尚未确认，已有文件保留，请先核对本次任务。';
-    job.warnings = ['仅下载分享页公开返回的媒体，不代表已读取完整账号。遇来源缺失或限制时明确报错。文件已核对格式、字节数并记录校验值，未执行转写。失败项不自动重试，未完成的临时文件保留在任务目录。'];
+    job.warnings = ['仅下载分享页公开返回的媒体，不代表已读取完整账号。遇来源缺失或限制时明确报错。仅将通过格式、字节数与校验值检查的文件标为已保存，未执行转写。失败项不自动重试，未完成的临时文件保留在任务目录。'];
     await writeFile(path.join(directory, 'materials.json'), JSON.stringify({ collectedAt: job.createdAt, downloads: job.downloads, items: job.items }, null, 2), { mode: 0o600 });
   }
   async list(projectId: string, limit = 50): Promise<ResearchJob[]> {

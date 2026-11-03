@@ -65,7 +65,30 @@ if(!childMode){
  const stop=()=>{aborted=true;if(python?.exitCode===null)python.kill('SIGTERM');void browser?.close().catch(()=>{})};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
  process.stderr.write('collector-child-ready\n');
+ const runUpstream=async payload=>{
+  if(aborted)throw Error('aborted');
+  python=spawn(message.pythonRuntime.executable,[...(message.pythonRuntime.mode==='portable'?['-I','-B']:[]),path.join(here,'upstream-worker.py')],{cwd:root,env:process.env,stdio:['pipe','pipe','pipe']});
+  let output='',workerStderrBytes=0;
+  python.stdin.on('error',()=>{});python.stdout.on('data',b=>{output+=b;if(output.length>4000000)python.kill('SIGTERM')});python.stderr.on('data',b=>workerStderrBytes+=b.length);
+  python.stdin.end(JSON.stringify({...request,...payload,collectComments:false,upstream:message.upstream,pythonRuntime:message.pythonRuntime}));
+  let workerTimeout=false,killTimer;
+  const timer=setTimeout(()=>{workerTimeout=true;python.kill('SIGTERM');killTimer=setTimeout(()=>python.kill('SIGKILL'),3000)},180000);
+  const code=await new Promise((resolve,reject)=>{python.once('exit',resolve);python.once('error',reject)});clearTimeout(timer);clearTimeout(killTimer);
+  diagnostics.workerStderrBytes=workerStderrBytes;python=null;
+  if(aborted)throw Error('aborted');
+  if(workerTimeout)throw Error('upstream_timeout');
+  if(code!==0)throw Error('upstream_process_failed');
+  return JSON.parse(output);
+ };
  try{
+  let target=request.url,data;
+  if(request.platform==='xhs'&&request.operation==='detail'){
+   // 原 XHS 项目可直接读取公开分享页；该路径不创建浏览器，也不传入任何 Cookie。
+   delete diagnostics.freshContextInitiallyEmpty;
+   diagnostics.cookieSource='none';diagnostics.browserUsed=false;diagnostics.commentCollection='deferred';
+   diagnostics.networkIsolation={...message.networkEvidence.report,transport:'sdk_fixed_research_proxy',kernelSandboxUsed:true};
+   data=await runUpstream({url:target,cookies:[]});
+  }else{
   const {chromium}=await runtimePlaywright(message.moduleRoot);
   if(aborted)throw Error('aborted');
   browser=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,proxy:{server:'http://127.0.0.1:17897'},args:['--disable-quic','--force-webrtc-ip-handling-policy=disable_non_proxied_udp','--disable-background-networking','--disable-crash-reporter'],timeout:25000});
@@ -77,6 +100,9 @@ if(!childMode){
   diagnostics.freshContextInitiallyEmpty=(await context.cookies()).length===0;
   if(!diagnostics.freshContextInitiallyEmpty)throw Error('context_not_empty');
   const page=await context.newPage();
+  // 暂缓评论时也拦住网页自动发起的评论请求，正文与媒体照常读取。
+  await context.route(/\/(?:api\/sns\/web\/v\d+\/comment\/|aweme\/v1\/web\/comment\/)/,route=>route.abort());
+  diagnostics.commentCollection='deferred';
   const response=await context.request.get('https://api.ipify.org?format=json&research='+randomUUID(),{timeout:8000,maxRedirects:0,headers:{'Cache-Control':'no-cache'}});
   try{
    diagnostics.networkIsolation={...message.networkEvidence?.report,browserProbeStatus:response.status(),browserProbeCacheAgePositive:Number(response.headers().age)>0};
@@ -94,7 +120,6 @@ if(!childMode){
    const failure=platformPageFailure(request.platform,page.url(),await page.locator('body').innerText({timeout:5000}));
    if(failure){diagnostics.platformPageFailure=failure;throw Error(failure.code)}
   };
-  let target=request.url;
   const visitorParams={},browserParams={},browserHeaders={},browserSnapshots=[];
   diagnostics.browserProfileRequests=[];
   page.on('request',r=>{const u=new URL(r.url());if(u.hostname==='www.douyin.com'&&u.pathname.startsWith('/aweme/v1/web/'))for(const key of ['uifid','msToken'])if(u.searchParams.get(key))visitorParams[key]=u.searchParams.get(key);
@@ -133,21 +158,8 @@ if(!childMode){
   if(request.platform==='xhs')await checkXhsVisitor(page,{...visitorEvidence,onCheck:onVisitorCheck});
   else if(diagnostics.sessionMarkers.detected)throw Error('authenticated_marker_found');
   if(aborted)throw Error('aborted');
-  let data;
   if(request.platform==='xhs'&&request.operation==='profile')data=await collectXhsProfile(page,{...request,url:target},{isAborted:()=>aborted,visitorEvidence,onVisitorCheck});
-  else{
-  python=spawn(message.pythonRuntime.executable,[...(message.pythonRuntime.mode==='portable'?['-I','-B']:[]),path.join(here,'upstream-worker.py')],{cwd:root,env:process.env,stdio:['pipe','pipe','pipe']});
-  let output='',workerStderrBytes=0;
-  python.stdin.on('error',()=>{});python.stdout.on('data',b=>{output+=b;if(output.length>4000000)python.kill('SIGTERM')});python.stderr.on('data',b=>workerStderrBytes+=b.length);
-  python.stdin.end(JSON.stringify({...request,url:target,upstream:message.upstream,pythonRuntime:message.pythonRuntime,cookies,visitorParams,browserParams,browserHeaders,userAgent:await page.evaluate(()=>navigator.userAgent)}));
-  let workerTimeout=false,killTimer;
-  const timer=setTimeout(()=>{workerTimeout=true;python.kill('SIGTERM');killTimer=setTimeout(()=>python.kill('SIGKILL'),3000)},180000);
-  const code=await new Promise((resolve,reject)=>{python.once('exit',resolve);python.once('error',reject)});clearTimeout(timer);clearTimeout(killTimer);
-  diagnostics.workerStderrBytes=workerStderrBytes;python=null;
-  if(aborted)throw Error('aborted');
-  if(workerTimeout)throw Error('upstream_timeout');
-  if(code!==0)throw Error('upstream_process_failed');
-  data=JSON.parse(output);
+  else data=await runUpstream({url:target,cookies,visitorParams,browserParams,browserHeaders,userAgent:await page.evaluate(()=>navigator.userAgent)});
   }
   if(!['partial','blocked','failed'].includes(data.status))throw Error('invalid_upstream_contract');
   diagnostics.responses=data.diagnostics??[];

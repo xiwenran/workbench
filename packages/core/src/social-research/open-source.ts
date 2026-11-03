@@ -85,8 +85,8 @@ export class OpenSourceResearchCollector implements ResearchCollector {
       await Promise.all([access(this.options.entry), access(path.join(this.options.moduleRoot, 'playwright/package.json')), access(python ? path.join(python.root, 'bin/python3') : path.join(this.options.upstreamRoot, platform === 'xhs' ? 'XHS-Downloader' : 'DouK-Downloader', '.venv/bin/python')), ...(python ? [access(path.join(python.packages[platform], 'curl_cffi/__init__.py'))] : []), access('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')]);
     } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') available = false; else throw error; }
     return { available, platform, state: available ? 'ready' : 'unavailable', busy: false, mode: 'isolated-visitor',
-      message: available ? platform === 'xhs' ? '可读取公开作品链接；主页仅接入页面样本，真实读取尚未通过，完整评论暂不支持。' : '可读取公开作品和部分账号样本，暂不支持完整主页与子评论。' : '独立采集组件尚未就绪，当前平台无法开始采集。',
-      capabilities: { detail: 'verified_samples', profile: platform === 'douyin' ? 'partial' : 'unverified', comments: platform === 'douyin' ? 'partial' : 'unimplemented', replies: 'unverified', pagination: 'unverified', monitoring: 'manual_samples' } };
+      message: available ? '可读取公开作品正文与媒体；评论采集暂缓，完整主页仍待验证。' : '独立采集组件尚未就绪，当前平台无法开始采集。',
+      capabilities: { detail: 'verified_samples', profile: platform === 'douyin' ? 'partial' : 'unverified', comments: 'deferred', replies: 'deferred', pagination: 'unverified', monitoring: 'manual_samples' } };
   }
   async collect(platform: NativePlatform, operation: 'detail' | 'profile', input: string, maxPages = 1, signal?: AbortSignal): Promise<Observation> {
     if (![1, 2, 3].includes(maxPages)) throw new Error('读取范围无效');

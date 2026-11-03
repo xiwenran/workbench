@@ -79,7 +79,6 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
   const [accountId, setAccountId] = useState(''), [libraryRevision, setLibraryRevision] = useState(0);
   const [libraryMode, setLibraryMode] = useState<'accounts' | 'link'>('accounts');
   const [link, setLink] = useState(''), [accountDraft, setAccountDraft] = useState(''), [maxPages, setMaxPages] = useState('1');
-  const [commentPages,setCommentPages] = useState('1');
   const [jobs, setJobs] = useState<ResearchJobSummary[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [selected, setSelected] = useState<ResearchJob | null>(null);
@@ -168,7 +167,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
         return;
       }
       const job = await socialResearchApi.start(owner, { source: page === 'account' ? monitorPlatform : page === 'downloads' ? 'downloads' : 'link',
-        input: page === 'account' ? accountUrl : link, maxPages: Number(page === 'account' ? maxPages : commentPages),
+        input: page === 'account' ? accountUrl : link, maxPages: page === 'account' ? Number(maxPages) : 1,
         ...(page === 'account' && accountId ? { accountId } : {}) });
       if (currentProject.current === owner) {
         setJobs(list => [{ ...job, itemCount: 0 }, ...list]); setSelectedId(job.id); setSelected(job); setRevision(v => v + 1);
@@ -277,12 +276,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
           </label>}
           {page === 'account' && <label className="research-field">读取范围<WorkbenchSelect label="读取范围" value={maxPages}
             options={[{ value: '1', label: '第一页' }, { value: '2', label: '最多 2 页' }, { value: '3', label: '最多 3 页' }]} onChange={setMaxPages} /></label>}
-          {!addingAccount && page !== 'account' && <>
-            <label className="research-field">评论读取范围<WorkbenchSelect label="评论读取范围" value={commentPages}
-              options={[{ value:'1',label:'每组最多 1 页' },{ value:'2',label:'每组最多 2 页' },{ value:'3',label:'每组最多 3 页' }]}
-              onChange={setCommentPages} disabled={pending || running} /></label>
-            <p className="research-muted">抖音按主评论及每组回复分别计页；小红书评论尚未通过验证。访问受限或达到时间上限时会提前停止。</p>
-          </>}
+          {!addingAccount && page !== 'account' && <p className="research-muted">采集作品正文及图片、视频，评论采集暂缓。</p>}
           <button className="primary-button" type="submit" disabled={!projectId || pending || running ||
             !(addingAccount ? accountDraft : page === 'account' ? accountUrl : link).trim() || addingAccount && !accountName.trim() ||
             page === 'account' && (!accountId || environment?.state !== 'ready' || environment.busy || environment.capabilities?.profile === 'unimplemented')}>

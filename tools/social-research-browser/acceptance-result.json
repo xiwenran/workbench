@@ -1,7 +1,7 @@
 {
   "date": "2026-11-04",
   "acceptance": "partial",
-  "goalExecutionStatus": "blocked",
+  "goalExecutionStatus": "in_progress",
   "anonymousOriginalContinuation": {
     "reviewDate": "2026-11-04",
     "sourceRepository": "https://github.com/SeanLi-Coder/rednote_downloader",
@@ -25,11 +25,31 @@
   },
   "currentResearchScope": {
     "mode": "anonymous_only",
-    "userClarification": "不要做登录态的了",
+    "userClarification": "不要做登录态的了；评论区先不做，先做其他",
     "accountLoginAndAccountSessionImportAllowed": false,
     "commentFeatureRemovalApproved": false,
+    "commentsDeferredByUser": true,
+    "commentsRequiredForCurrentStage": false,
+    "currentStage": "public_detail_and_media_then_complete_profiles",
     "completeHomepageAndCommentAcceptanceReduced": false,
-    "newPlatformRequestsInScopeReview": 0
+    "platformValidation": "anonymous_detail_and_media_only"
+  },
+  "deferredCommentsMilestone": {
+    "date": "2026-11-04",
+    "commentRequestsDisabledInDefaultRuntime": true,
+    "historicalCommentRecordsRetained": true,
+    "xhsDetailUsesBrowser": false,
+    "xhsDetailCookieSource": "none",
+    "mediaTimeout": {"idleSeconds": 90, "totalSeconds": 900},
+    "runtimeManifest": "2c6cfd11970a1c667106c46d3fa4243d8e8749b7c3c02fe975bdc1795ae67d44",
+    "douyinVideo": {"bytes": 8111264, "fullDecodePassed": true, "matchesEarlierSample": true, "historyReopened": true},
+    "xhsImages": {"originalSdkCoreDownloadPassed": true, "files": 6, "bytes": 2887164, "allDecoded": true, "historyReopened": true},
+    "managedXhsDetailContrast": {"videoMetadataPassed": true, "imageNoteDetailReturned": false, "failedReason": "detail_not_returned", "stableCoverageVerified": false},
+    "finalRuntimeMetadata": {"douyinPassed": true, "xhsVideoPassed": true, "commentSamples": 0, "processCleanupVerified": true},
+    "uiValidation": "isolated Electron, real HTTP route and core task, synthetic collector only",
+    "installedApplicationUpdated": false,
+    "completeHomepagePassed": false,
+    "evidenceDirectory": ".tmp/research-media-only-20261104/"
   },
   "researchStoppedAfterUserDeviceReport": {
     "userReportsAccountRegisteredToday": true,
@@ -499,7 +519,7 @@
     "installedApplicationUpdated": false
   },
   "workbenchConnected": true,
-  "workbenchConnectionScope": "macOS source UI with prepared local complete upstreams; installed application and Windows not updated",
+  "workbenchConnectionScope": "macOS source UI and isolated runtime; XHS public share detail without browser or Cookie; installed application and Windows not updated",
   "sourceWorkbench": {
     "uiEvidence": ".tmp/research-workbench-live-20261103/ui-result.json",
     "restartEvidence": ".tmp/research-workbench-live-20261103/ui-history-result.json",
@@ -707,7 +727,7 @@
       "candidateContainsApprovedGuestPredicate": false
     }
   },
-  "cookieSource": "fresh anonymous isolated context per run; no personal profile",
+  "cookieSource": "XHS detail: none; browser paths: fresh anonymous isolated context per run, no personal profile",
   "securityChecks": {
     "positiveControls": true,
     "tcp4": true,

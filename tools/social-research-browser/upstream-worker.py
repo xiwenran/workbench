@@ -251,6 +251,9 @@ async def douyin(payload):
         if video_urls:
             selected_url=urlsplit(video_urls[0])
             responses.append({'mediaSelection':{'source':'upstream_extractor','scheme':selected_url.scheme,'host':selected_url.hostname,'route':'official_play' if selected_url.path.rstrip('/') in {'/aweme/v1/play','/aweme/v1/playwm'} else 'other'}})
+        data={'id':identifier,'title':row.get('desc') or '抖音作品','text':row.get('desc') or '', 'author':{'name':row.get('author',{}).get('nickname'),'id':row.get('author',{}).get('sec_uid')},'publishedAt':timestamp(row.get('create_time')),'likesRaw':row.get('statistics',{}).get('digg_count'),'commentsCountRaw':row.get('statistics',{}).get('comment_count'),'mediaType':'normal' if is_images else 'video','images':image_urls if is_images else [],'video':None if is_images else {'streams':[{'url':video_urls[0],'codec':'unknown'}]},'comments':[]}
+        if payload.get('collectComments') is not True:
+            return {'status':'partial','kind':'note','data':data,'warnings':['本次读取作品正文与媒体，评论采集暂缓。'],'diagnostics':responses}
         comments=Comment(params,cookie=cookie,proxy=None,detail_id=identifier,pages=payload['maxPages'],count=20,reply=False)
         # Keep a bounded task below the outer worker timeout and return collected
         # data when the remaining parents cannot be visited in this task.
@@ -272,7 +275,7 @@ async def douyin(payload):
         coverage={'main':main_coverage,'replies':reply_coverage,'replyParentsSkipped':len(wanted)-sum(c['requests']>0 for c in reply_coverage)}
         warnings=['已取得作品详情及有限公开评论，子评论与完整评论覆盖尚未通过。']
         if coverage['replyParentsSkipped']:warnings.append(f"本次有 {coverage['replyParentsSkipped']} 组回复尚未请求，已保留取得的评论；因读取时间或响应异常提前停止，具体原因保留在本次诊断。")
-        return {'status':'partial','kind':'note','data':{'id':identifier,'title':row.get('desc') or '抖音作品','text':row.get('desc') or '', 'author':{'name':row.get('author',{}).get('nickname'),'id':row.get('author',{}).get('sec_uid')},'publishedAt':timestamp(row.get('create_time')),'likesRaw':row.get('statistics',{}).get('digg_count'),'commentsCountRaw':row.get('statistics',{}).get('comment_count'),'mediaType':'normal' if is_images else 'video','images':image_urls if is_images else [],'video':None if is_images else {'streams':[{'url':video_urls[0],'codec':'unknown'}]},'comments':normalized,'commentsCoverage':coverage},'warnings':warnings,'diagnostics':responses}
+        return {'status':'partial','kind':'note','data':data|{'comments':normalized,'commentsCoverage':coverage},'warnings':warnings,'diagnostics':responses}
 
 async def xhs(payload):
     if payload['operation']=='profile':return {'status':'blocked','kind':'profile','data':{'items':[]},'warnings':['当前匿名采集器尚未接入小红书主页读取；已有 SDK 对照未取得有效数据，未回退个人登录态。'],'diagnostics':[]}
@@ -301,12 +304,13 @@ async def xhs(payload):
     if row.get('作品类型') not in {'视频','图文'}:raise ValueError('unsupported_media_type')
     video=row.get('作品类型')=='视频'
     page_comments=None
-    for state in converter.states:
+    for state in converter.states if payload.get('collectComments') is True else []:
         found=xhs_page_comments(state,identifier)
         if found is not None:
             if page_comments is not None:raise ValueError('comment_snapshot_ambiguous')
             page_comments=found
-    return {'status':'partial','kind':'note','data':{'id':identifier,'title':row.get('作品标题') or '小红书笔记','text':row.get('作品描述') or '', 'author':{'name':row.get('作者昵称'),'id':row.get('作者ID')},'publishedAt':timestamp(row.get('时间戳')),'likesRaw':row.get('点赞数量'),'commentsCountRaw':row.get('评论数量'),'mediaType':'video' if video else 'normal','images':[] if video else addresses,'video':{'streams':[{'url':addresses[0],'codec':'unknown'}]} if video else None,**(page_comments or {'comments':[]})},'warnings':['评论仅限本次公开分享页内嵌样本，完整评论与主页尚未接入。' if page_comments is not None else '已取得公开笔记详情与媒体列表，本次页面未返回评论样本，完整主页尚未接入。'],'diagnostics':[{'pageStates':len(converter.states),'embeddedCommentsPresent':page_comments is not None}]}
+    warning='本次读取作品正文与媒体，评论采集暂缓。' if payload.get('collectComments') is not True else '评论仅限本次公开分享页内嵌样本，完整评论与主页尚未接入。' if page_comments is not None else '已取得公开笔记详情与媒体列表，本次页面未返回评论样本，完整主页尚未接入。'
+    return {'status':'partial','kind':'note','data':{'id':identifier,'title':row.get('作品标题') or '小红书笔记','text':row.get('作品描述') or '', 'author':{'name':row.get('作者昵称'),'id':row.get('作者ID')},'publishedAt':timestamp(row.get('时间戳')),'likesRaw':row.get('点赞数量'),'commentsCountRaw':row.get('评论数量'),'mediaType':'video' if video else 'normal','images':[] if video else addresses,'video':{'streams':[{'url':addresses[0],'codec':'unknown'}]} if video else None,**(page_comments or {'comments':[]})},'warnings':[warning],'diagnostics':[{'pageStates':len(converter.states),'embeddedCommentsPresent':page_comments is not None}]}
 
 if __name__=='__main__':
     payload=json.load(sys.stdin)

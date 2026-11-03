@@ -61,16 +61,25 @@ async function request(input: string, kind: RequestKind, signal?: AbortSignal, v
     return undefined;
   };
   return new Promise((resolve, reject) => {
+    let received: http.IncomingMessage | undefined;
+    let timer: ReturnType<typeof setTimeout>;
     const request = https.get(url, { agent, signal, headers: {
       'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
       'Accept-Encoding': 'identity', Accept: kind === 'page' ? 'text/html,application/json;q=0.9,*/*;q=0.5' : kind === 'video' ? 'video/mp4' : 'image/*',
       ...(kind === 'page' && visitor?.url === url.href ? { Cookie: 'ttwid=' + visitor.value } : {})
     } }, response => {
-      response.once('close', () => agent.destroy());
+      received = response;
+      if (kind !== 'page') {
+        // 媒体已开始传输后按无进度时间判断，持续下载不受首包时限截断。
+        clearTimeout(timer);
+        response.setTimeout(timeout, () => response.destroy(new Error('媒体传输超过 90 秒无进度，已停止；未自动重试')));
+        timer = setTimeout(() => response.destroy(new Error('媒体下载超过 15 分钟，已停止；未自动重试')), 15 * 60_000);
+      }
+      response.once('close', () => { clearTimeout(timer); agent.destroy(); });
       resolve(response);
     });
-    const timer = setTimeout(() => request.destroy(new Error('研究请求超时，未回退直连')), timeout);
-    request.once('close', () => clearTimeout(timer));
+    timer = setTimeout(() => request.destroy(new Error('研究请求超时，未回退直连')), timeout);
+    request.once('close', () => { if (!received) clearTimeout(timer); });
     request.once('error', error => {
       tunnel?.destroy(); secure?.destroy(); agent.destroy(); reject(error);
     });
