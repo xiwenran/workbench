@@ -6,7 +6,7 @@ import path from 'node:path';
 import { SocialResearchWorkspace } from './workspace.js';
 import type { Observation } from './research.js';
 
-export async function downloadFixture(partial = false) {
+export async function downloadFixture(partial = false, videoSize = 20) {
   const base = path.resolve('.tmp/research-downloads/tests'); await mkdir(base, { recursive: true });
   const root = await mkdtemp(path.join(base, 'case-'));
   const options = { runtimeRoot: root, adapterRoot: root, projectPath: async (id: string) => { if (id !== 'owned') throw new Error('项目不存在'); return root; } };
@@ -20,7 +20,7 @@ export async function downloadFixture(partial = false) {
       data: { id: dy ? images ? '1234567890123456789' : '2234567890123456789' : (images ? 'a' : 'b').repeat(24),
         title: `${dy ? '抖音' : '小红书'}${images ? '图文' : '视频'}`, text: '样本正文', mediaType: images ? 'normal' : 'video',
         images: images ? ['https://sns-webpic.xhscdn.com/1', 'https://sns-webpic.xhscdn.com/2'] : [],
-        video: images ? null : { streams: [{ url: 'http://sns-video-v2.xhscdn.com/clip', codec: 'h264', sizeBytes: 20 }] } },
+        video: images ? null : { streams: [{ url: 'http://sns-video-v2.xhscdn.com/clip', codec: 'h264', sizeBytes: videoSize }] } },
       warnings: [], evidence: [{ url: url.origin + url.pathname, body: 'synthetic-media-page', sha256: 'fixture' }] };
   };
   const saver = async (url: string, destination: string, kind: 'video' | 'image') => {
@@ -43,6 +43,8 @@ test('四类内容串行保存、保留图序，别名去重，失败不阻断�
   const job = await f.service.start('owned', { source: 'downloads', input }); await f.service.wait(job.id);
   const saved = await new SocialResearchWorkspace(f.options).get('owned', job.id);
   assert.equal(saved.status, 'partial');
+  assert.ok(saved.warnings.some(warning => warning.includes('原画')));
+  assert.match(saved.message, /原画/);
   assert.deepEqual(saved.downloads?.map(item => item.status), ['downloaded', 'downloaded', 'downloaded', 'downloaded', 'duplicate', 'failed']);
   assert.equal(saved.downloads?.[0]?.files.length, 2);
   assert.equal(saved.downloads?.[0]?.files[1]?.name, 'xhs-' + 'a'.repeat(24) + '-2.webp');
@@ -57,6 +59,13 @@ test('图文只保存部分图片时明确标为部分，不覆盖成完整成�
   const saved = await f.service.get('owned', job.id);
   assert.equal(saved.status, 'partial'); assert.equal(saved.downloads?.[0]?.status, 'partial');
   assert.equal(saved.downloads?.[0]?.files.length, 1); assert.equal(saved.downloads?.[0]?.expectedFiles, 2);
+});
+test('可处理超过旧限制的视频，保存结果可重开', async () => {
+  const f = await downloadFixture(false, 300_039_200);
+  const job = await f.service.start('owned', { source: 'downloads', input: 'https://xhslink.cn/o/video' });
+  await f.service.wait(job.id);
+  const saved = await new SocialResearchWorkspace(f.options).get('owned', job.id);
+  assert.equal(saved.status, 'complete'); assert.equal(saved.downloads?.[0]?.status, 'downloaded');
 });
 test('下载文件只属于当前项目、任务与登记文件，拒绝软链和非法索引', async () => {
   const f = await downloadFixture();
@@ -76,7 +85,7 @@ test('失败后遗留的媒体与临时文件仍占批次配额，不能累积�
     attempts++;
     for (const suffix of ['.part', '.mp4']) {
       const file = destination + suffix, handle = await open(file, 'wx');
-      await handle.truncate(64 * 1024 ** 2); await handle.close(); files.push(file);
+      await handle.truncate(512 * 1024 ** 2); await handle.close(); files.push(file);
     }
     throw new Error('复制后清理临时文件失败');
   }, async input => {
@@ -87,8 +96,8 @@ test('失败后遗留的媒体与临时文件仍占批次配额，不能累积�
   });
   const job = await service.start('owned', { source: 'downloads', input: Array.from({ length: 10 }, (_, i) => `https://xhslink.cn/${i + 1}`).join('\n') });
   await service.wait(job.id);
-  assert.equal(attempts, 4);
+  assert.equal(attempts, 2);
   const sizes = await Promise.all(files.map(async file => (await stat(file)).size));
-  assert.equal(sizes.reduce((a, b) => a + b, 0), 512 * 1024 ** 2);
+  assert.equal(sizes.reduce((a, b) => a + b, 0), 2 * 1024 ** 3);
   assert.equal((await service.get('owned', job.id)).status, 'failed');
 });

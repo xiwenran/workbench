@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { finished } from 'node:stream/promises';
-import { downloadLinks, mediaUrl, MediaMeter } from './downloads.js';
+import { downloadLinks, mediaUrl, MediaMeter, requiredDownloadSpace, maxVideoBytes } from './downloads.js';
 import { resolvePublicAddress } from './http.js';
 
 test('批量输入只接受有界的小红书链接，不把分享文字里的标点当地址', () => {
@@ -40,6 +40,10 @@ test('视频校验拒绝 HTML、截断响应和超限，记录实际字节与哈
   assert.throws(() => html.result(), /类型不一致/);
   const large = new MediaMeter('video', 12); large.resume(); const stopped = finished(large); large.end(data);
   await assert.rejects(stopped, /超过/);
+});
+test('磁盘预留使用已声明的文件大小，未知时按上限保守预留双份', () => {
+  assert.equal(requiredDownloadSpace(maxVideoBytes, 10 * 1024 ** 2), 148 * 1024 ** 2);
+  assert.equal(requiredDownloadSpace(maxVideoBytes), 1152 * 1024 ** 2);
 });
 test('图片依据文件头识别格式，不把网页或视频冒充图片', async () => {
   for (const [data, extension] of [[Buffer.from([255, 216, 255, ...Array(20).fill(0)]), 'jpg'], [Buffer.from('RIFF0000WEBP1234'), 'webp']] as const) {

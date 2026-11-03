@@ -6,7 +6,7 @@ import { resolveAccountUrl, type NativeOptions, type NativePlatform } from './na
 import { compareNativeSamples } from './native-compare.js';
 import { open } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { downloadMedia, maxVideoBytes, downloadLinks, type DownloadResult } from './downloads.js';
+import { downloadMedia, maxVideoBytes, maxBatchBytes, downloadLinks, type DownloadResult } from './downloads.js';
 import { collectDownload } from './download-sources.js';
 import { ResearchRuntimeError, withoutMediaAddresses, type ResearchCollector, type CollectorState } from './open-source.js';
 
@@ -356,13 +356,13 @@ export class SocialResearchWorkspace {
         const urls: string[] = row.kind === 'video' ? typeof stream?.url === 'string' ? [stream.url] : [] :
           Array.isArray(note.images) && note.images.every((url: unknown) => typeof url === 'string') ? note.images : [];
         if (!urls.length || urls.length > 50) throw new Error('媒体列表缺失或超过单篇 50 个文件上限，未使用封面代替');
-        if (row.kind === 'video' && typeof stream.sizeBytes === 'number' && stream.sizeBytes > maxVideoBytes) throw new Error('单条视频超过 64 MiB 限制');
+        if (row.kind === 'video' && typeof stream.sizeBytes === 'number' && stream.sizeBytes > maxVideoBytes) throw new Error('单条视频超过 512 MiB 限制');
         row.expectedFiles = urls.length;
         job.items.push(...researchItems(record));
         for (const [index, url] of urls.entries()) {
           // 预留媒体与排他复制的最大占用，失败后仍保留配额，覆盖残留临时文件。
           const reserved = 2 * (row.kind === 'video' ? maxVideoBytes : 20 * 1024 ** 2);
-          if (totalBytes + reserved > 512 * 1024 ** 2) throw new Error('本批下载达到 512 MiB 容量上限，已完成文件保留');
+          if (totalBytes + reserved > maxBatchBytes) throw new Error('本批下载达到 2 GiB 容量上限，已完成文件保留');
           totalBytes += reserved;
           const saved = await this.saveMedia(url, path.join(directory, `${platform}-${note.id}-${index + 1}`), row.kind === 'video' ? 'video' : 'image', signal);
           row.files.push(saved); totalBytes += saved.bytes - reserved;
@@ -390,7 +390,8 @@ export class SocialResearchWorkspace {
     job.message = `已保存 ${saved} 条，跳过重复 ${repeated} 条，失败 ${failed} 条。`;
     if (signal.aborted) job.message = `下载已停止，完整保存 ${saved} 条，已有文件保留。`;
     if (stopUnverified) job.message = '停止请求已发出，退出状态尚未确认，已有文件保留，请先核对本次任务。';
-    job.warnings = ['仅下载分享页公开返回的媒体，不代表已读取完整账号。遇来源缺失或限制时明确报错。仅将通过格式、字节数与校验值检查的文件标为已保存，未执行转写。失败项不自动重试，未完成的临时文件保留在任务目录。'];
+    if (job.downloads.some(v => v.kind === 'video' && v.files.length)) job.message += '视频未核实为原画。';
+    job.warnings = ['仅下载分享页公开返回的媒体，不代表已读取完整账号。匿名来源返回的视频画质可能低于原片，无法保证原画。遇来源缺失或限制时明确报错。仅将通过格式、字节数与校验值检查的文件标为已保存，未执行转写。失败项不自动重试，未完成的临时文件保留在任务目录。'];
     await writeFile(path.join(directory, 'materials.json'), JSON.stringify({ collectedAt: job.createdAt, downloads: job.downloads, items: job.items }, null, 2), { mode: 0o600 });
   }
   async list(projectId: string, limit = 50): Promise<ResearchJob[]> {

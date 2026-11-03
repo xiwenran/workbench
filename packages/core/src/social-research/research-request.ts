@@ -73,7 +73,8 @@ async function request(input: string, kind: RequestKind, signal?: AbortSignal, v
         // 媒体已开始传输后按无进度时间判断，持续下载不受首包时限截断。
         clearTimeout(timer);
         response.setTimeout(timeout, () => response.destroy(new Error('媒体传输超过 90 秒无进度，已停止；未自动重试')));
-        timer = setTimeout(() => response.destroy(new Error('媒体下载超过 15 分钟，已停止；未自动重试')), 15 * 60_000);
+        const totalLimit = kind === 'video' ? 120 : 15;
+        timer = setTimeout(() => response.destroy(new Error(`媒体下载超过 ${kind === 'video' ? '2 小时' : '15 分钟'}，已停止；未自动重试`)), totalLimit * 60_000);
       }
       response.once('close', () => { clearTimeout(timer); agent.destroy(); });
       resolve(response);

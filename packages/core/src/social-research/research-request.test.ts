@@ -26,7 +26,7 @@ test('媒体传输超过原 90 秒时限仍继续，无进度停止保留明确�
   await assert.rejects(done,/超过 90 秒无进度/);
 });
 
-test('连续媒体请求仍有 15 分钟总上限，不无限占用任务', async t => {
+test('视频可持续传输超过 15 分钟，仍在两小时后停止', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const response=Object.assign(new PassThrough(),{statusCode:200,headers:{},setTimeout(){return this;}});
   t.mock.method(https,'get',((_url:URL,_options:https.RequestOptions,callback:(r:http.IncomingMessage)=>void)=>{
@@ -34,7 +34,9 @@ test('连续媒体请求仍有 15 分钟总上限，不无限占用任务', asyn
   }) as typeof https.get);
   await researchRequest('https://sns-video-v2.xhscdn.com/fixture','video');
   const done=finished(response);t.mock.timers.tick(15*60_000);
-  await assert.rejects(done,/超过 15 分钟/);
+  assert.equal(response.destroyed,false);
+  t.mock.timers.tick(105*60_000);
+  await assert.rejects(done,/超过 2 小时/);
 });
 
 function tunnelFixture(t: TestContext, end: (request: EventEmitter) => void) {

@@ -8,7 +8,11 @@ import { publicUrl } from './http.js';
 import { mediaUrl, researchRequest } from './research-request.js';
 export { mediaUrl } from './research-request.js';
 
-export const maxVideoBytes = 64 * 1024 ** 2;
+export const maxVideoBytes = 512 * 1024 ** 2;
+export const maxBatchBytes = 2 * 1024 ** 3;
+export function requiredDownloadSpace(maximum: number, expected?: number) {
+  return 2 * (expected ?? maximum) + 128 * 1024 ** 2;
+}
 export interface DownloadFile { name: string; mime: string; bytes: number; sha256: string }
 export interface DownloadResult {
   index: number; title: string; url: string;
@@ -54,10 +58,6 @@ export class MediaMeter extends Transform {
 /** 公共媒体流：逐跳核对官方来源，通过固定研究代理验证 HTTPS，不携带 Cookie。 */
 export async function downloadMedia(input: string, destination: string, kind: 'video' | 'image', signal?: AbortSignal) {
   const maximum = kind === 'video' ? maxVideoBytes : 20 * 1024 ** 2;
-  const space = await statfs(path.dirname(destination));
-  const required = maximum * 2 + 128 * 1024 ** 2;
-  if (Number(space.bavail) * Number(space.bsize) < required)
-    throw new Error(`项目磁盘空间不足，请至少保留 ${required / 1024 ** 2} MiB 可用空间`);
   let url = mediaUrl(input, kind);
   for (let hop = 0; hop <= 3; hop++) {
     signal?.throwIfAborted();
@@ -77,7 +77,14 @@ export async function downloadMedia(input: string, destination: string, kind: 'v
     if (expected !== undefined && (!Number.isSafeInteger(expected) || expected < 12 || expected > maximum)) {
       response.destroy(); throw new Error('媒体大小无效或超过单文件限制');
     }
-    const meter = new MediaMeter(kind);
+    const required = requiredDownloadSpace(maximum, expected);
+    try {
+      const space = await statfs(path.dirname(destination));
+      if (Number(space.bavail) * Number(space.bsize) < required)
+        throw new Error(`项目磁盘空间不足，请至少保留 ${Math.ceil(required / 1024 ** 2)} MiB 可用空间`);
+    } catch (error) { response.destroy(); throw error; }
+    // 有长度声明时同时限制实际流量，防止响应超过预留的磁盘空间。
+    const meter = new MediaMeter(kind, expected ?? maximum);
     await pipeline(response, meter, createWriteStream(destination + '.part', { flags: 'wx', mode: 0o600 }), { signal });
     const result = meter.result(expected);
     const final = destination + '.' + result.extension;
