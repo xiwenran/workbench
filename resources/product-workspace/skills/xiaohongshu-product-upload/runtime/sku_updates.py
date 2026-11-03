@@ -132,7 +132,7 @@ class ProductBrowser:
             self.expected_new.append({**sku,'image_id':image_id,'enabled':True})
             expect(row.get_by_placeholder(ui.LINK)).to_have_value(sku['link'])
         ui.persist_material_cache(self.config,self.cache)
-        if self.ordering_records is not None:
+        if self.ordering_records is not None and not any(s.get('kind') == 'preserve_only' for s in self.ordering_records):
             from sku_order import apply_spec_order
             apply_spec_order(self.page,[*self.ordering_records,*plan['ready']],self.run)
 
@@ -230,6 +230,10 @@ def existing_bindings(config, platform, read_set, excluded=()):
     rows = read_set(config, config['sku_table'], ids)
     by_id = {row['platform_sku_id']: row for row in platform}
     if len(by_id) != len(platform): raise ValueError('平台规格ID重复')
+    preserve = config.get('preserve_only_sku_ids', [])
+    if (not isinstance(preserve, list) or any(not isinstance(sid, str) or not sid.strip() for sid in preserve)
+            or len(set(preserve)) != len(preserve) or set(preserve) - set(by_id)):
+        raise ValueError('仅保留规格必须明确为当前商品内唯一的平台规格ID列表')
     result = []; seen = set()
     from promotion_rules import KINDS
     for rid in ids:
@@ -238,9 +242,10 @@ def existing_bindings(config, platform, read_set, excluded=()):
             raise ValueError('既有规格归属或平台ID缺失/冲突：' + rid)
         kind = sku.get('规格类型')
         if isinstance(kind, list): kind = kind[0] if len(kind) == 1 else None
-        kind = KINDS.get(kind)
+        kind = 'preserve_only' if sid in preserve else KINDS.get(kind)
         if not kind: raise ValueError('需明确既有规格类型：' + rid)
-        seen.add(sid); result.append({**by_id[sid], 'record_id':rid, 'kind':kind, 'kind_source':'explicit'})
+        seen.add(sid); result.append({**by_id[sid], 'record_id':rid, 'kind':kind,
+                                    'kind_source':'preserve_only_platform_id' if sid in preserve else 'explicit'})
     if seen != set(by_id): raise ValueError('配置的既有规格集合与当前平台不完整对应')
     return result
 

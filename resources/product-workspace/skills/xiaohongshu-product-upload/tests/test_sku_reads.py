@@ -204,4 +204,70 @@ class MainTests(unittest.TestCase):
         self.assertEqual(json.loads((self.run / 'sku-checkpoint.json').read_text())['stage'], 'save_attempted')
 
 
+
+
+class PreserveOnlyTests(unittest.TestCase):
+    def setUp(self):
+        self.platform = [dict(product_id='product-one', platform_sku_id=sid, name=name,
+                              price=price, stock=stock, image_id='', link='https://example.test/' + sid,
+                              note='existing note', available=available, buyable=available)
+                         for sid, name, price, stock, available in (
+                             ('bundle', '全部打包', '99.00', 13, True),
+                             ('lesson', '第一课', '19.90', 7, True),
+                             ('customer', '联系客服', '0.01', 1, False))]
+        self.rows = {'record-' + row['platform_sku_id']: {
+            '商品记录ID': 'product-record', '平台规格ID': row['platform_sku_id'],
+            '规格类型': {'bundle': 'bundle', 'lesson': 'single_ppt'}.get(row['platform_sku_id'])}
+            for row in self.platform}
+        self.config = dict(product_record='product-record', sku_table='sku-table',
+                           existing_sku_records=list(self.rows), preserve_only_sku_ids=['customer'])
+
+    def bind(self, config=None, rows=None):
+        return sku.existing_bindings(config or self.config, self.platform,
+                                     lambda *args: rows if rows is not None else self.rows)
+
+    def test_preserves_all_original_fields_and_input_order(self):
+        original = deepcopy(self.platform)
+        mapped = self.bind()
+        self.assertEqual(self.platform, original)
+        self.assertEqual([r['platform_sku_id'] for r in mapped], ['bundle', 'lesson', 'customer'])
+        for before, after in zip(original, mapped):
+            self.assertEqual(before, {key: after[key] for key in before})
+        self.assertEqual(mapped[-1]['kind'], 'preserve_only')
+
+    def test_unknown_type_requires_explicit_preservation(self):
+        with self.assertRaisesRegex(ValueError, '规格类型'):
+            self.bind({**self.config, 'preserve_only_sku_ids': []})
+
+    def test_rejects_invalid_duplicate_and_foreign_preserve_ids(self):
+        for value in (None, 'customer', [''], [{}], ['customer', 'customer'], ['foreign']):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.bind({**self.config, 'preserve_only_sku_ids': value})
+
+    def test_preserved_record_still_requires_matching_product(self):
+        rows = deepcopy(self.rows); rows['record-customer']['商品记录ID'] = 'foreign-product'
+        with self.assertRaisesRegex(ValueError, '归属'):
+            self.bind(rows=rows)
+
+    def test_all_platform_skus_still_require_complete_bindings(self):
+        with self.assertRaisesRegex(ValueError, '完整对应'):
+            self.bind({**self.config, 'existing_sku_records': list(self.rows)[:-1]})
+
+    def test_preserved_items_keep_order_and_legacy_items_still_sort(self):
+        import sku_order
+        for kind in ('preserve_only', 'single_ppt'):
+            adapter = sku.ProductBrowser(object(), Mock(), {}, Path(tempfile.mkdtemp(prefix='preserve-sku-test-')))
+            adapter.guard_scope = Mock(); adapter.seller_id = 'seller-one'
+            adapter.baseline = {'existing_skus': []}; adapter.ordering_records = [{'kind': kind}]
+            with patch.object(ui, 'load_material_cache', return_value={}), patch.object(ui, 'persist_material_cache'), patch.object(sku_order, 'apply_spec_order') as order:
+                adapter.fill({'ready': []})
+            self.assertEqual(order.call_count, 0 if kind == 'preserve_only' else 1)
+
+    def test_new_preserve_only_sku_is_rejected(self):
+        item = dict(record_id='new-record', kind='preserve_only', name='new item', price='1.00',
+                    image='unused.png', link='https://example.test/new', note='note', inventory=1000)
+        with self.assertRaisesRegex(ValueError, '规格类型'):
+            sku.plan_new_skus([item], [], 'product-one', 'shop-one')
+
+
 if __name__ == '__main__': unittest.main()
