@@ -2,6 +2,28 @@
   "date": "2026-11-03",
   "acceptance": "partial",
   "goalExecutionStatus": "blocked",
+  "researchExitRegionAudit": {
+    "date": "2026-11-03",
+    "countryChecks": [{"service":"api.country.is","country":"AU","exitMatchesResearch":true},{"service":"ipinfo.io","country":"AU","exitMatchesResearch":true}],
+    "actualTransportNodeCount": 32,
+    "mainlandLabelCandidateCount": 0,
+    "allNodeCountriesProbed": false,
+    "accountUsed": false,
+    "proxyChanged": false,
+    "domesticExitAbComparisonCompleted": false,
+    "independentMainlandResourceAvailable": false,
+    "pending": "Mainland exit comparison unavailable; native domestic QR API route is being tested independently",
+    "evidence": [".tmp/research-candidates-20261103/route-region-1793711339681.json",".tmp/research-candidates-20261103/mainland-node-catalog.json"]
+  },
+  "nativeDomesticQrAudit": {
+    "sourceCommit": "f33c1a8c10113c27a625afb0c08ee9e344e1ecfe",
+    "qrCreated": true,
+    "firstPollState": "pending",
+    "apiHost": "edith.xiaohongshu.com",
+    "authenticatedAccountConfirmed": false,
+    "completeCollectionConfirmed": false,
+    "evidence": ".tmp/research-candidates-20261103/native-qr-stage.json"
+  },
   "domesticEntryRedirectAudit": {
     "date": "2026-11-03",
     "requestedPage": "https://www.xiaohongshu.com/explore",
