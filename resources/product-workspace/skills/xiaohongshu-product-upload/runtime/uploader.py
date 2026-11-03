@@ -153,7 +153,7 @@ def lark(args, cwd=ROOT, binary=False):
         matches = [args[index + 1] for index, value in enumerate(args[:-1]) if value == flag]
         if len(matches) == 1 and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', matches[0]):
             fields[key] = matches[0]
-    with operation(kind, 'lark_request', **fields):
+    with operation(kind, 'lark_request', service='lark', **fields):
         return _lark(args, cwd, binary)
 
 
@@ -307,7 +307,7 @@ def prepare(config, output=None, assets=None):
     return data
 
 
-@controlled('read', 'bitbrowser_ports_read')
+@controlled('local', 'bitbrowser_ports_read')
 def bit_json(config, route):
     if route != '/browser/ports':
         raise ValueError('未登记的比特读取路径')
@@ -323,7 +323,7 @@ def bit_json(config, route):
     return result.get("data")
 
 
-@controlled('read', 'browser_connection_read')
+@controlled('local', 'browser_connection_read')
 def existing_page(playwright, config):
     ports = bit_json(config, "/browser/ports")
     port = ports.get(config["window_id"])

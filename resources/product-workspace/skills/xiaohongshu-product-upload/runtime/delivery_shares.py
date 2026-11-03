@@ -31,7 +31,7 @@ def prepare_deliveries(config, rows, read_set):
             raise ValueError('SKU ' + rid + '：' + str(error)) from error
     unique_ids = list(dict.fromkeys(ids))
     record('delivery_registry_read_started', count=len(unique_ids), stage='batch_read')
-    with operation('read', 'share_registry_read', count=len(unique_ids)):
+    with operation('read', 'share_registry_read', service='lark', count=len(unique_ids)):
         cached = deepcopy(read_set(config, table, unique_ids))
     record('delivery_registry_frozen', count=len(unique_ids), reason='same_run_only')
     frozen_config = dict(config)
