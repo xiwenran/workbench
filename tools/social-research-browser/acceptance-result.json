@@ -19,10 +19,25 @@
     "sourceCommit": "f33c1a8c10113c27a625afb0c08ee9e344e1ecfe",
     "qrCreated": true,
     "firstPollState": "pending",
+    "lastSessionStatus": "expired_without_scan",
     "apiHost": "edith.xiaohongshu.com",
     "authenticatedAccountConfirmed": false,
     "completeCollectionConfirmed": false,
     "evidence": ".tmp/research-candidates-20261103/native-qr-stage.json"
+  },
+  "spiderDomesticLoginAudit": {
+    "sourceCommit": "23dab803a0465e35e01cf87137353a900b47e93d",
+    "userScanConfirmed": true,
+    "originalLoginMethodReturnedCookie": true,
+    "originalMethodGuestFalseGuardVerified": true,
+    "authenticatedAccountConfirmed": true,
+    "handoffFailure": "Research script treated returned Cookie string as dict; AttributeError before collection",
+    "handoffTypeCorrected": true,
+    "latestSessionStatus": "expired_without_scan_after_handoff_fix",
+    "pending": "User readiness to scan a freshly generated QR; do not auto-repeat login",
+    "latestEvidence": ".tmp/research-candidates-20261103/spider-native-qr-1793713800690.json",
+    "completeCollectionConfirmed": false,
+    "evidence": ".tmp/research-candidates-20261103/spider-native-qr-1793713396607.json"
   },
   "domesticEntryRedirectAudit": {
     "date": "2026-11-03",

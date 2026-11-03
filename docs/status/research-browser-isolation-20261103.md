@@ -14,6 +14,14 @@
 
 来源：[redbook 原源码](https://github.com/lucasygu/redbook/tree/801a09847699a2bae5560eeefd901e3afdde469b)、[Amagi 原二维码策略](https://github.com/ikenxuan/amagi/blob/f33c1a8c10113c27a625afb0c08ee9e344e1ecfe/packages/core/src/platforms/xiaohongshu/qrcodeLogin.ts)、[OpenCLI 原适配 PR](https://github.com/jackwener/OpenCLI/pull/1475)。以上是研究原项目实测与源码边界，未接入生产工作台。
 
+### 国内原项目登录已通过，采集交接返修
+
+首张 Amagi 二维码未在独立窗口显示，本人未看到；到期前两次状态均为等待扫码。其后两次刷新初始化失败，其中一次明确为 `webprofile` 的 `UND_ERR_CONNECT_TIMEOUT`，未进入账号认证。回执 `native-qr-1793712588887.json`、`native-qr-1793712689894.json`、`native-qr-1793712774441.json`，不把连接超时归为账号风控。
+
+转用完整 Spider_XHS 原 `XHSLoginApi.qrcode_login()`。补齐研究虚拟环境的二维码及登录模块依赖，并按原签名子进程要求接入既有 Node 路径后，原初始化、二维码生成、首次状态检查与 `webprofile` 均成功。新码已在 macOS「预览」打开，实际窗口与截图确认显示 `login.png`；本人随后回复已扫码并确认登录。原 API 轮询返回 `codeStatus=2`，正式会话交换与 `user/me` 均 HTTP 200/code 0，原登录方法已通过自身 `guest=false` 检查并返回 Cookie 字符串。证据 `spider-native-qr-1793713396607.json`；非游客判断同时核对固定版本原函数返回前的实际检查逻辑。
+
+采集尚未在该轮启动：研究交接脚本误将上述字符串当作字典调用 `.items()`，触发 `AttributeError`，属于本地测试脚本错误。已按原返回类型修正，并增加只在隔离进程内存中保留登录会话的续测方式，未保存 Cookie。旧会话进程已经退出，故需一次新码确认。修正后的新码已在「预览」实际更新，后续轮询始终为 `codeStatus=0`，等待到期后正常退出，未发生第二次登录，证据 `spider-native-qr-1793713800690.json`。当前等待本人方便扫码后即时刷新，不循环生成，也不声称已完成主页或评论采集。登录初始化的额外观察等待已缩短，原二维码轮询间隔 10 秒与后续采集请求间隔 3 秒保持。
+
 ## 国内入口被重定向的实际证据（2026-11-03）
 
 本人提供国内入口 `https://www.xiaohongshu.com/explore`，并截图指出研究窗口地址栏实际为 `rednote.com`。本轮可见浏览器回执也确认请求地址为上述国内入口，实际到达 `www.rednote.com/`，没有确认有效登录，未发送 `COLLECT` 或启动 SDK 采集。此前把该现象仅解释为页面品牌字样的判断错误，以本节实际地址和请求证据为准。本人另报告过登录被风控退出；尚无该风控提示原文，不将风控原因归因于重定向、账号或采集频率。
