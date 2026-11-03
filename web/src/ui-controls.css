@@ -976,11 +976,6 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .sc__danger.primary-button:not(:disabled), :root .sc__danger.primary-button:not(:disabled):hover { background: #E5484D; color: #fff; box-shadow: 0 4px 12px rgba(229,72,77,.28); }
 
 
-/* ===== 知识库：AI 输入框悬浮在阅读区底部，随输入向上长，不再占 40% 高度挤压阅读区；无底色（第五轮 11、第六轮 10） ===== */
-:root .knowledge-reader__chat-dock { position: absolute; left: 24px; right: 24px; bottom: 20px; flex: none; height: auto; max-height: 60%; width: auto; padding: 0; background: transparent; pointer-events: none; z-index: 5; }
-:root .knowledge-reader__chat-dock .conversation, :root .knowledge-reader__chat { height: auto; pointer-events: none; }
-:root .knowledge-reader__chat-dock .conversation__composer, :root .knowledge-reader__chat-dock .conversation__messages { pointer-events: auto; }
-:root .knowledge-reader__reading { padding-bottom: 150px; }
 /* 阅读正文里的旧绿色链接、引用线、引用条统一为蓝紫 */
 :root .knowledge-reader__article a { color: var(--ac-tx); }
 :root .knowledge-reader__article blockquote { border-left: 3px solid rgba(90,124,255,.35); }
