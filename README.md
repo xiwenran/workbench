@@ -234,6 +234,8 @@ node scripts/workbench-publish.mjs --help
 
 制作默认使用「融景」业务工作区，发布使用「发布管理」，不依赖界面当前选中项目。外部命令不持有应用会话令牌；私有连接只开放固定操作，不提供任意接口代理或凭据访问。
 
+工作台启动和重开时自动建立本机连接；确认属于本用户且没有进程监听的旧连接会自动恢复。仍在使用的连接保留，同一数据目录仅允许一个工作台实例运行。退出时只清理本实例的连接，其他实例接管后的连接保留。
+
 制作任务以 `job`、`wait`、`cancel`、`export` 查询进度、等待、取消和导出。封面用 `cover`，拼图用 `operation.kind=collage`，视频嵌入用 `video`，页面翻页及配乐用 `page-video`；每步读取成功回执后再交下一步。这里使用已有制作任务管理，不启动定时发布调度，也不因超时自动重建任务。
 
 制作支持模板查询、图片及 Office／音视频导入、资料导图、合成、拼图、双页封面、去水印、视频配乐、预览和成品导出。`source` 导入图片得到 `sourceId`，资料等经 `asset` 得到 `assetId`；目录用 `import-dir`，PPT／Word 通过 `--type` 分开。`batch --input` 提交合成，`operation --input` 提交其他处理，字段见 `packages/core/src/rongjing-workspace.ts` 的输入类型。
