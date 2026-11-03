@@ -209,7 +209,7 @@ class MainTests(unittest.TestCase):
 class PreserveOnlyTests(unittest.TestCase):
     def setUp(self):
         self.platform = [dict(product_id='product-one', platform_sku_id=sid, name=name,
-                              price=price, stock=stock, image_id='', link='https://example.test/' + sid,
+                              price=price, stock=stock, stock_parts=[stock], image_id='', link='https://example.test/' + sid,
                               note='existing note', available=available, buyable=available)
                          for sid, name, price, stock, available in (
                              ('bundle', '全部打包', '99.00', 13, True),
@@ -268,6 +268,70 @@ class PreserveOnlyTests(unittest.TestCase):
                     image='unused.png', link='https://example.test/new', note='note', inventory=1000)
         with self.assertRaisesRegex(ValueError, '规格类型'):
             sku.plan_new_skus([item], [], 'product-one', 'shop-one')
+
+
+
+    def test_stock_breakdown_is_frozen_without_losing_total(self):
+        item = sku.platform_from_render(render(), 'product-one')[0]
+        self.assertEqual(item['stock'], 5)
+        self.assertEqual(item['stock_parts'], [3, 2])
+
+    def baseline_adapter(self):
+        run = Path(tempfile.mkdtemp(prefix='preserve-baseline-regression-'))
+        baseline = dict(freeReturn=2, expectedPurchaseTime=0, existing_skus=deepcopy(self.platform))
+        (run / 'server-baseline.json').write_text(json.dumps(baseline))
+        (run / 'sku-checkpoint.json').write_text(json.dumps({'expected_new': []}))
+        adapter = sku.ProductBrowser(object(), Mock(), {'product_id': 'product-one'}, run)
+        adapter.ordering_records = [{'platform_sku_id': 'customer', 'kind': 'preserve_only'}]
+        return adapter, baseline
+
+    def test_same_total_with_changed_stock_breakdown_is_rejected(self):
+        self.platform[-1].update(stock=5, stock_parts=[3, 2])
+        adapter, baseline = self.baseline_adapter()
+        now = deepcopy(baseline); now['existing_skus'][-1]['stock_parts'] = [4, 1]
+        adapter.snapshot = Mock(return_value=now)
+        with self.assertRaisesRegex(RuntimeError, '既有规格不符'):
+            adapter.confirm({'ready': []})
+
+    def test_unverifiable_customer_stock_stops_before_form_changes(self):
+        self.platform[-1].update(stock=5, stock_parts=[3, 2])
+        adapter, baseline = self.baseline_adapter()
+        with patch.object(ui, 'set_services') as services:
+            with self.assertRaisesRegex(RuntimeError, '库存明细'):
+                adapter.preserve_baseline(baseline)
+        services.assert_not_called()
+
+    def test_changed_existing_order_is_rejected_after_save(self):
+        adapter, baseline = self.baseline_adapter()
+        now = deepcopy(baseline); now['existing_skus'][0:2] = list(reversed(now['existing_skus'][0:2]))
+        adapter.snapshot = Mock(return_value=now)
+        with self.assertRaisesRegex(RuntimeError, '顺序'):
+            adapter.confirm({'ready': []})
+
+    def test_unchanged_existing_order_can_be_confirmed(self):
+        adapter, baseline = self.baseline_adapter()
+        adapter.snapshot = Mock(return_value=deepcopy(baseline))
+        self.assertEqual(adapter.confirm({'ready': []}), [])
+
+    def test_changed_existing_order_stops_before_save(self):
+        adapter, baseline = self.baseline_adapter()
+        adapter.page.get_by_placeholder.return_value.evaluate_all.return_value = [s['name'] for s in reversed(self.platform)]
+        def row_for(page, name):
+            old = next(s for s in self.platform if s['name'] == name)
+            row = Mock()
+            def field(placeholder, **kwargs):
+                value = Mock()
+                if placeholder == '请输入':
+                    value.first.input_value.return_value = old['price']
+                    value.nth.return_value.input_value.return_value = str(old['stock'])
+                else:
+                    value.input_value.return_value = old['link'] if placeholder == ui.LINK else old['note']
+                return value
+            row.get_by_placeholder.side_effect = field
+            return row
+        with patch.object(ui, 'set_services'), patch.object(ui, 'field', return_value=types.SimpleNamespace(count=lambda: 0)), patch.object(ui, 'sku_row', side_effect=row_for), patch.object(ui, 'reset_row_search'):
+            with self.assertRaisesRegex(RuntimeError, '顺序'):
+                adapter.preserve_baseline(baseline)
 
 
 if __name__ == '__main__': unittest.main()

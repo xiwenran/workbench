@@ -52,6 +52,7 @@ def platform_from_render(data,product_id):
             'name':sku['skuVariantInfos'][0]['variantValue'],'image_id':'/'+image.lstrip('/') if image else '',
             'price':money(sku['basePriceInfo']['price']/100),
             'stock':sum(s['stock'] for s in sku['baseStockInfos']),
+            'stock_parts':[s['stock'] for s in sku['baseStockInfos']],
             'link':sku['deliveryInfo']['deliveryLink'],'note':sku['deliveryInfo']['deliveryContent'],
             'available':sku['available'],'buyable':sku['buyable']})
     return rows
@@ -138,6 +139,10 @@ class ProductBrowser:
 
     def preserve_baseline(self,baseline):
         import optimized_uploader as ui
+        preserved={s['platform_sku_id'] for s in self.ordering_records or [] if s.get('kind')=='preserve_only'}
+        for old in baseline['existing_skus']:
+            if old['platform_sku_id'] in preserved and len(old.get('stock_parts',[]))!=1:
+                raise RuntimeError('客服库存明细无法由当前表单逐项核对，停止保存')
         # 该值来自本轮正常publish_render，修正重开默认勾选的已知错显。
         if baseline['freeReturn'] not in (1,2):raise RuntimeError('未知七天服务保存值，不猜测')
         ui.set_services(self.page,{'settings':{'seven_day_returns':baseline['freeReturn']==1}})
@@ -153,6 +158,10 @@ class ProductBrowser:
                     or row.get_by_placeholder(ui.NOTE).input_value()!=old['note']):
                 raise RuntimeError('已有规格值发生变化，拒绝保存：'+old['platform_sku_id'])
         ui.reset_row_search(self.page)
+        if preserved:
+            expected=[s['name'] for s in baseline['existing_skus']]
+            actual=[name for name in self.page.get_by_placeholder('请输入规格值',exact=True).evaluate_all('es=>es.map(e=>e.value)') if name in set(expected)]
+            if actual!=expected:raise RuntimeError('既有规格顺序发生变化，停止保存')
 
     def read_form(self,plan):
         import optimized_uploader as ui
@@ -187,6 +196,10 @@ class ProductBrowser:
         byid={s['platform_sku_id']:s for s in now['existing_skus']}
         if any(byid.get(s['platform_sku_id'])!=s for s in original['existing_skus']):
             raise RuntimeError('保存后既有规格不符')
+        if any(s.get('kind')=='preserve_only' for s in self.ordering_records or []):
+            expected_order=[s['platform_sku_id'] for s in original['existing_skus']]
+            actual_order=[s['platform_sku_id'] for s in now['existing_skus'] if s['platform_sku_id'] in set(expected_order)]
+            if actual_order!=expected_order:raise RuntimeError('保存后既有规格顺序不符')
         expected=self.expected_new
         if not expected:
             saved=json.loads((self.run/'sku-checkpoint.json').read_text(encoding='utf-8'))
