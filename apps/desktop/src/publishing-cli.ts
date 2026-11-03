@@ -2,6 +2,8 @@ import fs from 'node:fs/promises';
 import net from 'node:net';
 import http from 'node:http';
 import path from 'node:path';
+import { lstatSync, unlinkSync, type Stats } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
 import { isNotesCommand, runNotesCommand, type NotesTransfer } from './notes-cli.js';
 
 const maxRequestBytes = 30 * 1024 * 1024;
@@ -29,22 +31,54 @@ function identifier(value: unknown, name: string) {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(result)) throw new Error(`${name}无效`);
   return result;
 }
-export async function publishingCliPath(channel: string) {
+export async function publishingCliPath(channel: string, isolationRoot?: string) {
   if (process.platform === 'win32' || !process.getuid) throw new Error('发布命令暂只支持 macOS 和 Linux 本机工作台');
   if (!['production', 'candidate', 'development'].includes(channel)) throw new Error('工作台通道无效');
-  return path.join(await fs.realpath('/tmp'), `workbench-publish-${process.getuid()}`, `${channel}.sock`);
+  if (isolationRoot && channel !== 'candidate') throw new Error('隔离检查连接仅适用于候选通道');
+  const suffix = isolationRoot ? `-${createHash('sha256').update(isolationRoot).digest('hex').slice(0, 12)}` : '';
+  return path.join(await fs.realpath('/tmp'), `workbench-publish-${process.getuid()}`, `${channel}${suffix}.sock`);
+}
+
+function sameFile(a: Stats, b: Stats) { return a.dev === b.dev && a.ino === b.ino; }
+function privateEntry(file: string, kind: 'socket' | 'file') {
+  const value = lstatSync(file);
+  if (!(kind === 'socket' ? value.isSocket() : value.isFile()) || value.uid !== process.getuid!() || (value.mode & 0o077)) throw new Error('发布命令连接类型或权限无效');
+  return value;
+}
+async function endpointIsLive(socketPath: string) {
+  return new Promise<boolean>((resolve, reject) => {
+    const socket = net.createConnection(socketPath);
+    const done = (error?: NodeJS.ErrnoException) => {
+      clearTimeout(timer); socket.removeAllListeners(); socket.on('error', () => {}); socket.destroy();
+      if (!error) resolve(true);
+      else if (['ECONNREFUSED', 'ENOENT'].includes(error.code ?? '')) resolve(false);
+      else reject(new Error('无法核实工作台连接是否仍在使用，保留现有连接'));
+    };
+    const timer = setTimeout(() => done(Object.assign(new Error(), { code: 'ETIMEDOUT' })), 1500);
+    socket.once('connect', () => done()); socket.once('error', done);
+  });
+}
+
+const starting = new Set<string>();
+/** The desktop owns Electron's profile-wide instance lock before calling this function. */
+export async function startPublishingCli(options: PublishingCliOptions) {
+  if (starting.has(options.socketPath)) throw new Error('工作台命令入口正在启动，请稍后重试');
+  starting.add(options.socketPath);
+  try { return await openPublishingCli(options); }
+  finally { starting.delete(options.socketPath); }
 }
 
 /** A private, same-user socket. The app keeps its HTTP session; callers never receive it. */
-export async function startPublishingCli(options: PublishingCliOptions) {
+async function openPublishingCli(options: PublishingCliOptions) {
   if (!process.getuid) throw new Error('本机发布连接不支持此系统');
   const dir = path.dirname(options.socketPath);
   await fs.mkdir(dir, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error; });
   const directory = await fs.lstat(dir);
   if (!directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== process.getuid() || (directory.mode & 0o077) || await fs.realpath(dir) !== dir) throw new Error('发布命令目录权限无效');
-  // Refuse stale or occupied endpoints instead of deleting another process's socket.
-  try { await fs.lstat(options.socketPath); throw new Error('发布命令连接已被占用，请检查其他工作台实例'); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  const assertDirectory = () => {
+    const current = lstatSync(dir);
+    if (!sameFile(directory, current) || !current.isDirectory() || current.isSymbolicLink() || current.uid !== process.getuid!() || (current.mode & 0o077)) throw new Error('发布命令目录已变化');
+  };
   const sockets = new Set<net.Socket>();
   const requests = new Set<AbortController>();
   let closed = false;
@@ -154,9 +188,43 @@ export async function startPublishingCli(options: PublishingCliOptions) {
     });
   });
   server.maxConnections = 4;
-  await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(options.socketPath, () => { server.removeListener('error', reject); resolve(); }); });
-  try { await fs.chmod(options.socketPath, 0o600); }
-  catch (error) { await new Promise<void>(resolve => server.close(() => resolve())); throw error; }
+  // libuv unlinks its bound name on close, even if that name was replaced.
+  // Bind a private instance name and publish a hard link; close never owns a replacement at the public name.
+  const instancePath = path.join(dir, `.${randomBytes(4).toString('base64url')}`);
+  let endpoint: Stats | undefined;
+  const removeOwnedEndpoint = () => {
+    if (!endpoint) return;
+    assertDirectory();
+    try { if (sameFile(endpoint, lstatSync(options.socketPath))) { privateEntry(options.socketPath, 'socket'); unlinkSync(options.socketPath); } }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  };
+  try {
+    assertDirectory();
+    let previous: Stats | undefined;
+    try { previous = privateEntry(options.socketPath, 'socket'); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    if (previous) {
+      if (await endpointIsLive(options.socketPath)) throw new Error('发布命令连接已被占用，请检查其他工作台实例');
+      assertDirectory();
+      if (!sameFile(previous, privateEntry(options.socketPath, 'socket'))) throw new Error('发布命令连接已变化，保留现有连接');
+      unlinkSync(options.socketPath);
+    }
+    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(instancePath, () => { server.removeListener('error', reject); resolve(); }); });
+    await fs.chmod(instancePath, 0o600);
+    endpoint = privateEntry(instancePath, 'socket'); assertDirectory();
+    await fs.link(instancePath, options.socketPath);
+  } catch (error) {
+    closed = true;
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    throw error;
+  }
   server.on('error', () => { closed = true; for (const controller of requests) controller.abort(); });
-  return { async close() { closed = true; for (const controller of requests) controller.abort(); for (const socket of sockets) socket.destroy(); await new Promise<void>(resolve => server.close(() => resolve())); } };
+  let closing: Promise<void> | undefined;
+  return { close() {
+    return closing ??= (async () => {
+      closed = true; for (const controller of requests) controller.abort(); for (const socket of sockets) socket.destroy();
+      try { removeOwnedEndpoint(); }
+      finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+    })();
+  } };
 }

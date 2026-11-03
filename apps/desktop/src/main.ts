@@ -97,10 +97,12 @@ const desktopProfile = await prepareDesktopProfile({ isPackaged: app.isPackaged,
   home: os.homedir(), systemAppData: app.getPath('appData'), documents: app.getPath('documents'),
   platform: process.platform, protectionCheckRoot: checkRoot });
 applyDesktopProfile(app, desktopProfile);
+// The CLI endpoint and application state have exactly one writer per profile.
+if (!app.requestSingleInstanceLock()) app.exit(0);
 const performanceLog = new PerformanceDiagnostics(
   path.join(desktopProfile.appData, 'diagnostics/performance'),
   { version: app.getVersion(), commit: buildInfo?.commit, platform: process.platform },
-  Date.now, undefined, () => app.requestSingleInstanceLock()
+  Date.now, undefined, () => app.hasSingleInstanceLock()
 );
 const performanceSampler = new PerformanceSampler(performanceLog, () => app.getAppMetrics());
 function errorPage(message: string): void {
@@ -411,7 +413,7 @@ async function start(): Promise<void> {
     try {
       const ready = readyMessage(value);
       origin = ready.origin; nonce = ready.sessionToken;
-      if (process.platform !== 'win32') void publishingCliPath(desktopProfile.channel).then(socketPath => startPublishingCli({
+      if (process.platform !== 'win32') void publishingCliPath(desktopProfile.channel, checkRoot).then(socketPath => startPublishingCli({
         socketPath, session: () => !quitting && !serviceExited && origin && nonce ? { origin, token: nonce } : undefined,
       })).then(async connection => {
         if (quitting || serviceExited || !origin) await connection.close(); else publishingCli = connection;
