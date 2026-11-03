@@ -344,7 +344,7 @@ def main(argv=None):
     with ProductLock(ROOT/'runs/locks',config['shop_name'],config['product_record']):
         with sync_playwright() as pw:
             browser=ui.connect(pw,config)
-            with managed_page(browser.contexts[0],'product',run,review=args.mode=='fill') as page:
+            with managed_page(browser.contexts[0],'product',run,review=args.mode=='fill',readonly=args.mode=='snapshot') as page:
                 adapter=ProductBrowser(browser,page,config,run)
                 if args.mode=='snapshot':
                     from operation_control import operation

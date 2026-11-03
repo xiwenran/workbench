@@ -156,6 +156,10 @@ function adapt(relative: string, input: string): string {
     replace('_lib_resolve_target_repo_log_error() {', '_lib_resolve_target_repo_log_error() {\n    [ "${ECHO_ACTIVE_CHECK:-}" = "push" ] && return 0');
   }
   if (relative.endsWith("pretool-cross-project-check.sh")) {
+    // The runner pins TMPDIR to its verified session state. Asking tempfile to
+    // enumerate fallbacks also calls getcwd(), which can stall in business folders.
+    replace('for raw_base in ("/tmp", tempfile.gettempdir()):', 'for raw_base in ("/tmp", os.environ["TMPDIR"]):');
+    replace('            bases.append(Path(raw_base).resolve())', '            if Path(raw_base).is_absolute():\n                bases.append(Path(raw_base).resolve())');
     const start = input.indexOf('def extract_user_text(event: dict) -> str:');
     const end = input.indexOf('\n\ndef update_capture_scope(', start);
     if (start < 0 || end < 0) throw new Error('授权消息适配定位失败');

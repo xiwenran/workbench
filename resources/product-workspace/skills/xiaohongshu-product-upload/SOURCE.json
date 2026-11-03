@@ -64,9 +64,10 @@
     "live_shop_write_verified": false,
     "readonly_sku_fix": {
       "revision": "20261103-sku-read",
-      "purpose": "缺省规格图保持真实空值；只读快照独立于飞书规格绑定，写入路径原校验保留",
+      "purpose": "缺省规格图保持真实空值；只读快照独立于飞书绑定并保留故障页；写入路径原校验保留",
       "files_sha256": {
-        "runtime/sku_updates.py": "1fbff4c6374fd9fdd8449758100255f85609aa4d9d4239f88eb8680c8a450b80",
+        "runtime/sku_updates.py": "aaa7cfe7284cfd9c4a1cd93ea7d3984077d4e42aacb5eea3dbbfef57e4400ca8",
+        "runtime/browser_pages.py": "87fd12281b7250c2a97dfe3eed98204fef582aa68375361f73ad815599a2f8bb",
         "scripts/upload.py": "30b1497623cdc2728735a1df421c95eb6023d0bf1baeb0cdff0125353c5eade8"
       },
       "live_readonly_verified": false,

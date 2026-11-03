@@ -111,9 +111,11 @@ def close_review(context, role, run):
 
 
 @contextmanager
-def managed_page(context, role, run, review=False):
+def managed_page(context, role, run, review=False, readonly=False):
     if role not in ('product', 'promotion'):
         raise ValueError('页面用途必须为 product 或 promotion')
+    if readonly and review:
+        raise ValueError('只读页面不能复用待核对表单')
     key = str(Path(run).resolve())
     page = None
     for existing in list(context.pages):
@@ -121,6 +123,8 @@ def managed_page(context, role, run, review=False):
             continue
         marker = _marker(existing)
         if not marker or marker['role'] != role or not marker.get('review'):
+            continue
+        if readonly:
             continue
         if marker['run'] != key:
             raise RuntimeError('已有同类待核对页面，保留原页，不再新增重复窗口')

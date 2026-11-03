@@ -147,7 +147,7 @@ class MainTests(unittest.TestCase):
             stack.enter_context(patch.object(uploader, 'ROOT', self.root))
             stack.enter_context(patch.object(ui, 'connect', return_value=types.SimpleNamespace(contexts=[object()])))
             stack.enter_context(patch('playwright.sync_api.sync_playwright', return_value=contextlib.nullcontext(object())))
-            stack.enter_context(patch.object(sku, 'managed_page', return_value=contextlib.nullcontext(object())))
+            managed = stack.enter_context(patch.object(sku, 'managed_page', return_value=contextlib.nullcontext(object())))
             stack.enter_context(patch.object(sku, 'ProductBrowser', return_value=adapter))
             for module, name in ((sku, 'prepare_new_record'), (sku, 'prepare_deliveries'),
                                  (sku, 'execute'), (sku, 'plan_new_skus'),
@@ -157,6 +157,7 @@ class MainTests(unittest.TestCase):
             stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
             with ProductRun(self.config, self.root, 'sku', recovery=mode == 'snapshot'):
                 result = sku.main(['--config', str(self.config_path), '--mode', mode, '--run', str(self.run), *extra])
+            self.assertEqual(managed.call_args.kwargs.get('readonly'), mode == 'snapshot')
         forbidden.assert_not_called()
         return result
 

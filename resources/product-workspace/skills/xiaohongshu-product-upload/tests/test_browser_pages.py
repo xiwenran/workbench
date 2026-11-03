@@ -85,6 +85,33 @@ class BrowserPageTests(unittest.TestCase):
             self.assertFalse(page.closed)
         self.assertEqual(context.calls, [])
 
+    def test_readonly_page_preserves_existing_review_and_write_stays_blocked(self):
+        context = Context()
+        marker = browser_pages.PREFIX + json.dumps({'role': 'product', 'run': '/prior-failed-run', 'review': True})
+        retained = Page(marker=marker); context.pages.append(retained)
+        with tempfile.TemporaryDirectory() as run:
+            with self.assertRaisesRegex(RuntimeError, '已有同类待核对页面'):
+                with browser_pages.managed_page(context, 'product', run): self.fail('write must stop')
+            with browser_pages.managed_page(context, 'product', run, readonly=True) as actual:
+                self.assertIsNot(actual, retained)
+            self.assertTrue(actual.closed)
+            self.assertFalse(retained.closed)
+            self.assertEqual(retained.marker, marker)
+            with self.assertRaisesRegex(ValueError, '只读'):
+                with browser_pages.managed_page(context, 'product', run, review=True, readonly=True):
+                    self.fail('readonly cannot reuse a form')
+
+    def test_failed_readonly_page_keeps_old_review_and_closes_only_new_page(self):
+        context = Context()
+        retained = Page(marker=browser_pages.PREFIX + json.dumps({'role': 'product', 'run': '/prior-failed-run', 'review': True}))
+        context.pages.append(retained)
+        with tempfile.TemporaryDirectory() as run:
+            with self.assertRaisesRegex(RuntimeError, 'read failed'):
+                with browser_pages.managed_page(context, 'product', run, readonly=True) as actual:
+                    raise RuntimeError('read failed')
+            self.assertTrue(actual.closed)
+            self.assertFalse(retained.closed)
+
     def test_concurrent_foreign_page_event_closes_only_owned_target(self):
         context = Context(); foreign = Page(target='foreign')
         context.pages.append(foreign); context.foreign_event = foreign
