@@ -2,6 +2,37 @@
 
 2026-11-03：本人批准保留工作台入口，底层改用完整开源项目，使用独立未登录环境和访客 Cookie，并要求复用研究手机的加密、网络与 IP 隔离思路。当前已接入源码服务，并完成独立资源候选的临时 Electron 业务验证；正式桌面构建和日用安装版尚未更新。下文按阶段保留原始失败、修正与验收边界，未修改虚拟手机、共享代理或 Obsidian。
 
+## 英文资料扩展与原浏览器入口对照（2026-11-03）
+
+本轮扩大到中英文网页、项目文档、issue 和视频教程检索，优先核对可本地运行的原代码。目标模式已经建立，完整主页、主评论、子评论及原有下载／工作台目标保持在役；本节只记录新增实测，不代表全部目标完成。视频检索尚未取得可核验的新原教程，未声称观看过视频。
+
+### openweb 原函数与页面行为
+
+完整 [openweb](https://github.com/imoonkey/openweb) 固定在 `a387b50c829d871839a613732e1b97bfa1946124`，MIT，保留于 `.tmp/research-browser-isolation-20261103/upstream/openweb-contrast/`。直接导入原 `xiaohongshu-web.ts` 的默认适配器，传入独占、初始无 Cookie 的研究浏览器，不启动其默认个人浏览器连接。原仓库跟踪文件未改。
+
+- 原 `getNoteComments` 将分享链接定位转换为仅带 `xsec_source=pc_search` 和原分享 `xsec_token` 的入口。实际页面完成游客初始化，`user/me` 返回 `guest=true`，原主评论 API 返回 10 条、`has_more=true`、非空游标，作品归属匹配。此前仅见页面而未触发评论的两次观察，不再概括成所有浏览器入口都失败。证据 `openweb-result-1793701938131.json`。
+- 源码 `getNoteComments` 只监听一次响应；未发出评论请求、解析失败等情况会返回空数组及 `hasMore=false`。它没有主评论翻页循环或子评论读取，`getUserNotes` 也只读现有 SSR 笔记卡，不提供主页游标。原文档的功能描述不能替代完整分页证据。
+- 在原函数完成后，用页面已有「展开回复」控件进行只读操作，弹出手机号登录窗口，没有发出子评论 API 请求；本次 10 条主评论含 9 条去重内嵌回复，仍有父评论缺回复。证据 `openweb-result-1793702080464.json`。回执中的 `captcha` 仅表示出现「验证码」文字，不能据此声称遇到独立验证码挑战。
+- 为区分回复点击的影响，另一独占游客轮次先只滚动主评论，不点回复，仍没有下一页请求；`has_more=true`，因此不是末页。证据 `mainfirst-openweb-result-1793702370748.json`。
+- 后续原主页函数对照在评论页实际读取到 `comments-login` 提示「登录查看全部评论内容」。以该笔记 SSR 中的真实作者调用原 `getUserNotes`，取得 11 张卡片且作者均匹配，但原函数无游标、没有明确分页终态，页面出现手机号登录窗口，按首批卡片记录，不验收完整主页。证据 `profile-openweb-result-1793702548241.json`。
+
+### XhsService 原签名及请求对照
+
+完整 [XhsService](https://github.com/pys0126/XhsService) 固定在 `b359339974c6a37cdbe33fd5cfa558093466adef`，GPL-3.0，保留于同级 `XhsService-contrast/`。已安装其原 Python 依赖，复用本项目研究副本的 Python 环境；未装全局依赖，未启动 API 服务。原仓库跟踪文件未改。
+
+原代码默认会读 Cookie 文件、自动浏览器获取并记录 Cookie；私有诊断将 Cookie 输入替换为本轮新鲜游客态的内存对象，不读取仓库自带 Cookie 或个人资料。原 `_request` 未把实例代理传给底层请求，且 GET 使用 `verify=False`，诊断仅在传输层强制现有研究代理、超时及 TLS 证书验证；原签名、参数、主／子评论方法保持。上述适配不计作原项目默认网络隔离已安全。
+
+原 `get_comment_list` 使用本轮真实主评论下一页游标，原 `get_sub_comment_list` 使用实际尚缺回复的父评论与其子游标。两个请求均 HTTP 200、`code=-100`，未返回列表；原函数随后将失败数据变为 `{}`。这排除了「函数返回空对象就视为没有评论」的误判，但仅凭该代码不归因具体登录或签名问题。证据 `xhsservice-openweb-result-1793702407037.json`。首次依赖缺失发生于平台 API 调用前，已补齐并核对导入，不作为接口失败证据。
+
+### 新线索的实际边界
+
+- [tamnd/xiaohongshu-cli 原 README](https://github.com/tamnd/xiaohongshu-cli/blob/main/README.md) 明确评论等签名接口需要登录 Cookie，公开 SSR 路径不等于完整评论。未以其「匿名会话初始化」宣传代替接口权限。
+- [nuttle 原 README](https://github.com/shiyue1250/nuttle) 明确客户端闭源、仅被动保存浏览器已加载的数据；不是本地完整采集源码，未安装或接管个人浏览器。
+- [63can/xiaohongshu-spider 原教程](https://github.com/63can/xiaohongshu-spider) 使用电脑微信小程序与 Fiddler，要求修改系统抓包／代理环境，未执行，不改变当前研究出口。
+- [OpenCLI issue #557](https://github.com/jackwener/OpenCLI/issues/557) 记录已登录环境也可能因详情入口异常而静默返回空评论，不能将 issue 的登录或自动化推测直接套成本机根因。[XHS-Downloader issue #339](https://github.com/JoeanAmier/XHS-Downloader/issues/339) 仍是评论采集的功能请求，不能把下载能力自动算成完整评论能力。
+
+本节实际浏览器轮次均确认初始空上下文、研究出口与日用出口采样不同，运行于禁止直连沙箱，退出后无跟踪浏览器残留。未登录账号、未改代理、未调用付费解析服务或消费体验额度，未改工作台采集实现。所有本节回执和复现脚本位于 `.tmp/research-candidates-20261103/`。当前仍缺两平台完整主页和小红书完整主／子评论证据；此前 ParseHub 抖音样本的 4 条主评论、2 条子评论末页通过结果保持有效。
+
 ## 在线站源码本地运行与匿名 App 对照（2026-11-03）
 
 本人进一步明确：「在线网站免登录下载」指研究其实现、寻找类似开源源码并在本地运行，不是使用免费解析服务、体验额度或会员接口。当前继续以原项目、教程和 issue 为依据，完整主页、主评论与子评论通过前不接工作台、不做外围封装。本轮曾额外探测公开站主页入口，返回 404；该历史探测不作为可用能力，后续停止此类托管服务调用。
