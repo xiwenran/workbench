@@ -2895,7 +2895,19 @@ export class ConversationService {
         if (!attachmentStat.isFile() && !(attachment.type === "mention" && attachmentStat.isDirectory())) throw new Error("附件必须是已有文件或文件夹");
         if (attachment.type === "localImage" && !/\.(?:png|jpe?g|webp|gif)$/i.test(resolved)) throw new Error("图片附件格式不支持");
       }
-      const nativeInput = [{ type: "text", text: input.text }, ...skills.map(({ name, path }) => ({ type: "skill", name, path })),
+      // The hook reads only the first text item as direct speech. Preserve the
+      // composer's provenance instead of promoting prefilled material to speech.
+      const directText = input.composerSource ? input.composerText ?? "" : input.composerText ?? input.text;
+      let materialText = "";
+      if (input.composerSource) {
+        let end = 0;
+        for (const range of input.composerSource.userRanges) {
+          materialText += input.text.slice(end, range.start); end = range.end;
+        }
+        materialText += input.text.slice(end);
+      } else if (input.composerText !== undefined) materialText = input.text.slice(input.composerText.length);
+      const nativeInput = [{ type: "text", text: directText || "（本轮仅附加资料）" },
+        ...(materialText ? [{ type: "text", text: materialText }] : []), ...skills.map(({ name, path }) => ({ type: "skill", name, path })),
         ...attachments.map(({ type, path: filePath, name }) => type === "localImage" ? { type, path: filePath } : { type, path: filePath, name })];
       if (naturalContext) nativeInput.push({type:"text", text:naturalContext});
       if (taskRulesContext) nativeInput.push({ type: "text", text: taskRulesContext });

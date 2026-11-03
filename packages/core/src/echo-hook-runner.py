@@ -401,7 +401,7 @@ def main():
                 raise ValueError("state symlink rejected")
         target.mkdir(parents=True, exist_ok=True, mode=0o700)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ECHO_", "PRETOOL_", "STOP_", "CROSS_PROJECT_", "LANG_DRIFT_", "BASH_FUNC_", "PYTHON")) and k not in ("BASH_ENV", "ENV", "CDPATH", "SHELLOPTS", "BASHOPTS", "DEEPSEEK_API_KEY")}
-    env.update(CODEX="1", PWD=str(cwd), TMPDIR=str(state / "tmp"), ECHO_RUNTIME_STATE_ROOT=str(state), ECHO_WRITE_AUTH_DIR=str(state / "auth"), ECHO_CORRECTION_STATE_DIR=str(state / "correction-log"), ECHO_SOURCE_DEDUPE_DIR=str(state / "source-dedupe"), STOP_CLOSEOUT_DEDUPE_DIR=str(state / "closeout-dedupe"), ECHO_AUDIT_ROOT=str(state / "audit"), ECHO_ACTIVE_CHECK=check_id)
+    env.update(CODEX="1", PWD=str(cwd), TMPDIR=str(state / "tmp"), ECHO_RUNTIME_STATE_ROOT=str(state), ECHO_WRITE_AUTH_DIR=str(state / "auth"), ECHO_CORRECTION_STATE_DIR=str(state / "correction-log"), ECHO_SOURCE_DEDUPE_DIR=str(state / "source-dedupe"), STOP_CLOSEOUT_DEDUPE_DIR=str(state / "closeout-dedupe"), ECHO_AUDIT_ROOT=str(state / "audit"), ECHO_ACTIVE_CHECK=check_id, ECHO_NATIVE_SKILL_ROOT=str(root.parent.parent / "codex" / "skills"))
     runtime_paths = [str(root / "bin")]
     if os.name == "nt":
         bash = manifest.get("bashPath")

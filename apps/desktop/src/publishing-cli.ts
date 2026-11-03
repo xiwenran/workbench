@@ -163,7 +163,7 @@ async function openPublishingCli(options: PublishingCliOptions) {
         'upload-start': ['sources/upload-session', ['label']],
         'upload-complete': ['sources/upload/complete', ['uploadId']],
         scan: ['scan', ['sourceIds']], validate: ['schedule/validate', ['schedule', 'allowPartialSchedule', 'confirmation', 'minBatchIntervalMinutes']],
-        preview: ['import/preview', ['records']], confirm: ['import/confirm', ['previewId']],
+        preview: ['import/preview', ['records']], confirm: ['import/confirm', ['previewId', 'approvalFingerprint']],
       };
       const route = routes[command]; if (!route) throw new Error('发布命令无效');
       keys(input, route[1]);

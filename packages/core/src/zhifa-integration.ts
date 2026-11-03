@@ -1,5 +1,6 @@
 /// <reference path="./zhifa-integration-runtime.d.ts" />
 import fs from "node:fs/promises";
+import { constants, createReadStream } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -43,6 +44,7 @@ interface PublishLease { token: string; projectId: string; context: Context | nu
 export class ZhifaIntegrationError extends Error { constructor(message: string, public status: 400 | 409 | 404 | 503 = 400) { super(message); } }
 function fail(message: string, status: 400 | 409 | 404 | 503 = 400): never { throw new ZhifaIntegrationError(message, status); }
 const sha = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
+async function fileHash(file: string) { const hash = createHash("sha256"); for await (const chunk of createReadStream(file)) hash.update(chunk); return hash.digest("hex"); }
 const platforms: ZhifaPlatform[] = ["xiaohongshu", "douyin"];
 function platform(value: unknown): ZhifaPlatform { if (!platforms.includes(value as ZhifaPlatform)) fail("请选择小红书或抖音"); return value as ZhifaPlatform; }
 function text(value: unknown, label: string, max = 500, empty = false): string { if (typeof value !== "string" || value.length > max || (!empty && !value.trim()) || /[\x00]/.test(value)) fail(`${label}不正确`); return value; }
@@ -388,10 +390,12 @@ export class ZhifaIntegrationService {
     }
     return existing;
   }
-  async validateSchedule(projectId: string, input: JsonObject) {
+  async validateSchedule(projectId: string, input: JsonObject, entries?: FrozenEntry[]) {
     const c = await this.#context(projectId);
     const existingReservations = await this.#reservations(c, projectId);
-    const validation = c.runtime.validateImportSchedule({ ...input, ...await this.#scheduleContext(c), existingReservations });
+    const context = await this.#scheduleContext(c);
+    const currentItems = [...context.currentItems, ...(entries || []).map(entry => ({ noteKey: entry.input.noteKey, topicKey: String(entry.fields["笔记主题"]) }))];
+    const validation = c.runtime.validateImportSchedule({ ...input, ...context, currentItems, existingReservations });
     const unknown = existingReservations.filter(item => !item.noteKey);
     if (unknown.length) validation.stats.warnings.push("部分历史记录缺少可信模板身份；有选题的相关 7 天窗口按保守规则校验，无选题记录仅核对时间占用。");
     return validation;
@@ -410,18 +414,52 @@ export class ZhifaIntegrationService {
     const videos = await Promise.all((note.videos || []).map(freeze));
     if (!images.length && !videos.length) fail("笔记没有可用素材");
     if (input.tags && (!Array.isArray(input.tags) || input.tags.length > 30 || input.tags.some(t => typeof t !== "string" || t.length > 100))) fail("标签格式无效");
-    const topic = input.topic || note.topic;
+    const workspace = await json<ZhifaWorkspaceSnapshot>(path.join(path.dirname(c.dir), "workspace.json"), { revision: 0, state: null });
+    const topic = input.topic || workspace.state?.topicOverrides?.[note.topic] || note.topic;
+    text(topic, "笔记主题", 500);
     const all = [...images, ...videos];
-    const fingerprint = sha([topic, note.folderName, input.platform, input.accountName, all.map(i => i.name).sort().join(","), all.slice().sort((a, b) => a.name.localeCompare(b.name)).map(i => i.size).join(",")].join("|"));
+    // 导入身份沿用既有算法；工作区主题映射只影响最终主题与审批。
+    const fingerprint = sha([input.topic || note.topic, note.folderName, input.platform, input.accountName, all.map(i => i.name).sort().join(","), all.slice().sort((a, b) => a.name.localeCompare(b.name)).map(i => i.size).join(",")].join("|"));
     const fields: JsonObject = { "笔记主题": topic, "标题": input.title, "正文": input.body, "标签": (input.tags || []).join("\n"), "导入指纹": fingerprint, "发布时间": Date.parse(input.scheduledAt), "内容类型": videos.length ? "视频" : "图文", [input.platform === "xiaohongshu" ? "小红书账号" : "抖音账号"]: input.accountName };
     if (input.platform === "xiaohongshu") fields["小红书发布渠道"] = "蚁小二";
-    return { input: structuredClone(input), images, videos, fingerprint, fields };
+    return { input: structuredClone({ ...input, topic }), images, videos, fingerprint, fields };
+  }
+  #topicApprovalFingerprint(previewId: string, entries: FrozenEntry[], approvals: unknown[]) {
+    return sha(JSON.stringify({ previewId, entries: entries.map(entry => ({ input: entry.input, fingerprint: entry.fingerprint, images: entry.images.map(image => image.hash), videos: entry.videos.map(video => video.hash) })), approvals }));
+  }
+  async #snapshotEntries(c: Context, previewId: string, entries: FrozenEntry[]) {
+    const runId = randomUUID();
+    const root = path.join(c.dir, `preview-${previewId}-${runId}`);
+    await fs.mkdir(root, { mode: 0o700 });
+    const frozen: FrozenEntry[] = [];
+    try {
+      for (const [index, entry] of entries.entries()) {
+        const dir = path.join(root, String(index)); await fs.mkdir(dir, { mode: 0o700 });
+        const copy = async (media: FrozenEntry["images"][number], kind: string, index: number) => {
+          const target = path.join(dir, `${kind}-${index}${path.extname(media.name)}`);
+          await fs.copyFile(media.path, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+          if (await fileHash(target) !== media.hash) fail("预览后素材发生变化，请重新预览", 409);
+          await fs.chmod(target, 0o400);
+          return { ...media, path: target };
+        };
+        const images = []; for (const [i, image] of entry.images.entries()) images.push(await copy(image, "image", i));
+        const videos = []; for (const [i, video] of entry.videos.entries()) videos.push(await copy(video, "video", i));
+        frozen.push({ ...entry, images, videos });
+      }
+      return { entries: frozen, root };
+    } catch (error) {
+      // 只释放本次调用刚创建并持有的精确目录，不扫描历史副本。
+      try { await fs.rm(root, { recursive: true, force: true }); }
+      catch { fail(`素材冻结失败，临时副本未能释放，请核对 ${root}`, 503); }
+      throw error;
+    }
   }
   async previewImport(projectId: string, records: ZhifaImportInput[]): Promise<ZhifaImportPreview> {
     const c = await this.#context(projectId);
     if (!Array.isArray(records) || !records.length || records.length > 500) fail("请选择 1 至 500 条笔记");
     this.#require(c, "feishu");
     const entries: FrozenEntry[] = []; const results: ZhifaImportResult[] = [];
+    const previewId = randomUUID(); let approvals: ZhifaScheduleValidation["approvals"] = [];
     const fields = new Map<ZhifaPlatform, string[]>();
     for (const input of records) {
       try {
@@ -437,26 +475,41 @@ export class ZhifaIntegrationService {
     }
     // 同批和远端/本地占用使用同一原始规则，不相信客户端提供的reservation。
     if (entries.length) {
-      try { const validation = await this.validateSchedule(projectId, { schedule: entries.map(e => ({ noteKey: e.input.noteKey, platform: e.input.platform, account: e.input.accountName, publishTime: `${e.input.scheduledAt.slice(0, 16)}+08:00` })), allowPartialSchedule: true }); if (validation.approvals.length) fail("排期需要人工审批，请调整后重新预览"); }
+      try { const validation = await this.validateSchedule(projectId, { schedule: entries.map(e => ({ noteKey: e.input.noteKey, platform: e.input.platform, account: e.input.accountName, publishTime: `${e.input.scheduledAt.slice(0, 16)}+08:00` })), allowPartialSchedule: true }, entries); approvals = validation.approvals; }
       catch (error) { const message = error instanceof Error ? error.message : "排期校验失败"; for (const item of results) if (item.status === "preview") { item.status = "failed"; item.error = message; } entries.length = 0; }
     }
-    const view: ZhifaImportPreview = { previewId: randomUUID(), records: results, summary: { total: results.length, ready: entries.length, skipped: results.filter(r => r.status === "skipped").length, failed: results.filter(r => r.status === "failed").length } };
+    const view: ZhifaImportPreview = { previewId, ...(approvals.length && entries.length ? { approvals, approvalFingerprint: this.#topicApprovalFingerprint(previewId, entries, approvals) } : {}), records: results, summary: { total: results.length, ready: entries.length, skipped: results.filter(r => r.status === "skipped").length, failed: results.filter(r => r.status === "failed").length } };
     this.#previews.set(view.previewId, { projectId, signature: c.signature, workspaceRevision: (await this.getWorkspaceState(projectId)).revision, entries, view, createdAt: Date.now() });
     return structuredClone(view);
   }
-  async confirmImport(projectId: string, previewId: string) {
+  async confirmImport(projectId: string, previewId: string, approvalFingerprint?: string) {
     return this.#locked(projectId, async () => {
       const c = await this.#context(projectId); const preview = this.#previews.get(previewId);
       if (!preview || preview.projectId !== projectId || preview.signature !== c.signature || Date.now() - preview.createdAt > 30 * 60 * 1000) fail("预览已过期，请重新预览", 409);
       if (preview.jobId) return { jobId: preview.jobId };
       if (preview.workspaceRevision !== (await this.getWorkspaceState(projectId)).revision) fail("工作草稿已变化，请重新预览", 409);
       if (!preview.entries.length || preview.view.summary.failed) fail("请先修正预览中的失败项");
-      const validation = await this.validateSchedule(projectId, { schedule: preview.entries.map(e => ({ noteKey: e.input.noteKey, platform: e.input.platform, account: e.input.accountName, publishTime: `${e.input.scheduledAt.slice(0, 16)}+08:00` })), allowPartialSchedule: true });
-      if (validation.approvals.length) fail("排期需要人工审批，请调整后重新预览");
-      const job = { id: randomUUID(), projectId, state: "running" as const, progress: { done: 0, total: preview.entries.length, imageDone: 0, imageTotal: 0 }, results: [] as ZhifaImportResult[] };
+      const validation = await this.validateSchedule(projectId, { schedule: preview.entries.map(e => ({ noteKey: e.input.noteKey, platform: e.input.platform, account: e.input.accountName, publishTime: `${e.input.scheduledAt.slice(0, 16)}+08:00` })), allowPartialSchedule: true }, preview.entries);
+      if (validation.approvals.length || preview.view.approvalFingerprint) {
+        const expected = this.#topicApprovalFingerprint(previewId, preview.entries, validation.approvals);
+        if (!preview.view.approvalFingerprint || expected !== preview.view.approvalFingerprint) fail("同主题审批内容已变化，请重新预览并确认", 409);
+        if (typeof approvalFingerprint !== "string" || approvalFingerprint !== expected) fail("同店铺同主题跨账号排期需要明确确认，请核对预览后提供 approvalFingerprint");
+      }
+      // 整批素材先核对，再创建任务，避免后一条失效时前面的记录已写入。
+      for (const entry of preview.entries) {
+        const current = await this.#freeze(c, entry.input);
+        if (JSON.stringify(current.images.map(i => i.hash)) !== JSON.stringify(entry.images.map(i => i.hash)) || JSON.stringify(current.videos.map(i => i.hash)) !== JSON.stringify(entry.videos.map(i => i.hash))) fail("预览后素材发生变化，请重新预览", 409);
+      }
+      const snapshot = await this.#snapshotEntries(c, previewId, preview.entries);
+      const job = { id: randomUUID(), projectId, state: "running" as const, progress: { done: 0, total: preview.entries.length, imageDone: 0, imageTotal: 0 }, results: [] as ZhifaImportResult[], materialSnapshot: { previewId, root: snapshot.root, state: "retained" as const } };
+      try { await atomic(path.join(c.dir, `job-${job.id}.json`), job); }
+      catch (error) {
+        try { await fs.rm(snapshot.root, { recursive: true, force: true }); }
+        catch { fail(`任务未启动，临时副本未能释放，请核对 ${snapshot.root}`, 503); }
+        throw error;
+      }
       preview.jobId = job.id; this.#jobs.set(job.id, job);
-      await atomic(path.join(c.dir, `job-${job.id}.json`), job);
-      void this.#runImport(c, preview, job).catch(() => { const current = this.#jobs.get(job.id); if (current) current.state = "failed"; });
+      void this.#runImport(c, { ...preview, entries: snapshot.entries }, job).catch(() => { const current = this.#jobs.get(job.id); if (current) current.state = "failed"; });
       return { jobId: job.id };
     });
   }
@@ -470,8 +523,7 @@ export class ZhifaIntegrationService {
       try {
         if (this.#claimedFingerprints.has(claim)) fail("相同内容正在另一导入任务中处理，已跳过以免重复建单", 409);
         this.#claimedFingerprints.add(claim); claimed = true;
-        const current = await this.#freeze(c, entry.input);
-        if (JSON.stringify(current.images.map(i => i.hash)) !== JSON.stringify(entry.images.map(i => i.hash)) || JSON.stringify(current.videos.map(i => i.hash)) !== JSON.stringify(entry.videos.map(i => i.hash))) fail("预览后素材发生变化，请重新预览", 409);
+        for (const media of [...entry.images, ...entry.videos]) if (await fileHash(media.path) !== media.hash) fail("已批准素材副本发生变化，请重新预览", 409);
         const existing = await c.runtime.feishu.findRecordByFingerprint(entry.fingerprint, entry.input.platform);
         if (existing) { result.status = "skipped"; result.recordId = existing; }
         else {
@@ -495,7 +547,12 @@ export class ZhifaIntegrationService {
       await atomic(path.join(c.dir, `job-${job.id}.json`), job);
       if (result.status === "unknown") break;
     }
-    job.state = job.results.some(r => r.status === "failed" || r.status === "unknown") ? "failed" : "completed";
+    const failed = job.results.some(r => r.status === "failed" || r.status === "unknown");
+    if (!failed && job.materialSnapshot) {
+      try { await fs.rm(job.materialSnapshot.root, { recursive: true, force: true }); job.materialSnapshot.state = "released"; }
+      catch { job.materialSnapshot.cleanupError = "建档已完成，冻结副本未能释放，请按本任务路径核对"; }
+    }
+    job.state = failed ? "failed" : "completed";
     await atomic(path.join(c.dir, `job-${job.id}.json`), job);
   }
   async importJob(projectId: string, jobId: string): Promise<ZhifaImportJob> {

@@ -15,7 +15,8 @@ const help = `工作台笔记上传命令（复用正在运行的工作台授权
 默认使用正式工作台的「发布管理」工作区，无需在界面选择项目。
 upload-file：--upload-id <编号> --relative-path <相对路径> --file <图片或视频>
 job：--job-id <编号>
-confirm：--preview-id <已审预览编号> --confirm
+confirm：--preview-id <已审预览编号> --confirm [--approve-topics <该预览返回的 approvalFingerprint>]
+同店铺同主题跨账号须核对 preview.approvals 后，显式传入该预览的 approvalFingerprint；不跳过其他排期约束。
 
 先 context → upload-start/逐文件上传/upload-complete → scan → validate → preview。
 确认成品、文案、账号和时间并完成审查后，才执行 confirm；通过 job 和 records 核验结果。
@@ -54,7 +55,7 @@ export async function sendPublishingRequest(socketPath, request) {
 export async function runPublishingCli(args, options = {}) {
   if (!args.length || args[0] === '--help') return { help };
   const [command, ...rest] = args;
-  const flags = {}; const permitted = new Set(['input', 'project', 'channel', 'preview-id', 'job-id', 'upload-id', 'relative-path', 'file']);
+  const flags = {}; const permitted = new Set(['input', 'project', 'channel', 'preview-id', 'job-id', 'upload-id', 'relative-path', 'file', 'approve-topics']);
   for (let i = 0; i < rest.length; i++) {
     const name = rest[i].startsWith('--') ? rest[i].slice(2) : '';
     if (name === 'confirm') { if (flags.confirm) throw new Error('确认选项重复'); flags.confirm = true; continue; }
@@ -72,7 +73,7 @@ export async function runPublishingCli(args, options = {}) {
     input = JSON.parse(await fs.readFile(flags.input, 'utf8'));
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('业务参数须为 JSON 对象');
   }
-  for (const [flag, key, forCommand] of [['preview-id', 'previewId', 'confirm'], ['job-id', 'jobId', 'job'], ['upload-id', 'uploadId', 'upload-file'], ['relative-path', 'relativePath', 'upload-file']]) {
+  for (const [flag, key, forCommand] of [['approve-topics', 'approvalFingerprint', 'confirm'], ['preview-id', 'previewId', 'confirm'], ['job-id', 'jobId', 'job'], ['upload-id', 'uploadId', 'upload-file'], ['relative-path', 'relativePath', 'upload-file']]) {
     if (!flags[flag]) continue;
     if (command !== forCommand || input[key] !== undefined) throw new Error(`选项 --${flag} 不适用或重复`);
     input[key] = flags[flag];

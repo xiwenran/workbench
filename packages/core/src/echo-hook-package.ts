@@ -122,11 +122,13 @@ const nativeSkillParser = `def loaded_native_skill(text):
     name, raw_path, content = match.groups()
     target = Path(raw_path)
     roots = [Path.home() / "Echo/.agents/skills", Path.home() / ".codex/skills", Path.home() / ".agents/skills"]
+    if os.environ.get("ECHO_NATIVE_SKILL_ROOT"):
+        roots.append(Path(os.environ["ECHO_NATIVE_SKILL_ROOT"]))
     try:
         resolved = target.resolve(strict=True)
         if not target.is_absolute() or resolved.name != "SKILL.md" or resolved.parent.name != name:
             return None
-        if not any(resolved.is_relative_to(root.resolve()) for root in roots):
+        if not any(target.is_relative_to(root) and resolved.is_relative_to(root.resolve()) for root in roots):
             return None
         if resolved.stat().st_size > 500000 or resolved.read_text(encoding="utf-8").strip() != content.strip():
             return None
@@ -154,6 +156,254 @@ function adapt(relative: string, input: string): string {
     replace('_lib_resolve_target_repo_log_error() {', '_lib_resolve_target_repo_log_error() {\n    [ "${ECHO_ACTIVE_CHECK:-}" = "push" ] && return 0');
   }
   if (relative.endsWith("pretool-cross-project-check.sh")) {
+    const start = input.indexOf('def extract_user_text(event: dict) -> str:');
+    const end = input.indexOf('\n\ndef update_capture_scope(', start);
+    if (start < 0 || end < 0) throw new Error('授权消息适配定位失败');
+    input = input.slice(0, start) + nativeSkillParser + `
+
+
+_INVALID_USER = "（本人消息来源无法核对，拒绝授权）"
+_authorization_paths = set()
+
+
+def extract_user_text(event: dict) -> str:
+    if not isinstance(event, dict) or event.get("isMeta") is True:
+        return ""
+    # Native response items carry the original content boundary. Derived event
+    # summaries and tool/attachment text cannot stand in for direct user speech.
+    payload = event.get("payload", {})
+    if event.get("type") != "response_item" or not isinstance(payload, dict):
+        return ""
+    if payload.get("type") != "message" or payload.get("role") != "user":
+        return ""
+    content = payload.get("content")
+    if not isinstance(content, list) or not content or not all(isinstance(item, dict) for item in content):
+        return _INVALID_USER
+    text = content[0].get("text")
+    if content[0].get("type") != "input_text" or not isinstance(text, str):
+        return _INVALID_USER
+    metadata = payload.get("internal_chat_message_metadata_passthrough", {})
+    if not isinstance(metadata, dict):
+        return _INVALID_USER
+    kinds = metadata.get("content_item_kinds")
+    if loaded_native_skill(text) and len(content) == 1 and (kinds is None or kinds == ["skills.selected_skill_instructions"] or kinds == ["user.text"]):
+        return ""
+    if text.lstrip().startswith("<skill>"):
+        return _INVALID_USER
+    if kinds is not None and (not isinstance(kinds, list) or len(kinds) != len(content) or not kinds or kinds[0] != "user.text" or any(kind not in ("user.text", "user.image", "user.mention") for kind in kinds)):
+        return _INVALID_USER
+    if kinds is None and len(content) != 1:
+        return _INVALID_USER
+    return text.strip() or _INVALID_USER
+
+
+def direct_authorization_text(text):
+    lines, fenced = [], False
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if not fenced and re.search(r"(?:原文|材料|报告|引用|示例|例句|以下内容)[：:]\\s*$", stripped):
+            break
+        if stripped.startswith(("~~~", "\x60\x60\x60")):
+            fenced = not fenced
+            continue
+        if not fenced and not stripped.startswith(">") and not re.match(r"(?:报告原文|引用|示例|例句|材料)[：:]", stripped):
+            lines.append(line)
+    return "\\n".join(lines)
+
+
+def authorization_paths(text):
+    # Exact files only. A folder, a glob, or a referenced list file never grants
+    # implicit access to its descendants or contents.
+    values = re.findall(r"(?:\x60|(?<![\\w/]))((?:/|~/)[^\x60\\s，。；！？、,;!?：:<>\\\"'“”「」]+)", text)
+    return {str(Path(value).expanduser().resolve()) for value in values if not any(char in value for char in "*?[]")}
+
+
+def approval_clauses(text):
+    negative = re.compile(r"(?:不|勿|莫|没|未|别|先不|暂不)")
+    for clause in re.findall(r"[^，。；！？、,;!?\\n]+[，。；！？、,;!?]?", direct_authorization_text(text)):
+        if _is_negative_or_question(clause, negative):
+            continue
+        clause = clause.strip().rstrip("，。；！？、,.;!?")
+        # Approval is an instruction, not a mention or explanation of a phrase.
+        if re.match(r"^(?:请)?(?:现在|本轮|本次)?(?:明确)?(?:" + "|".join(map(re.escape, AUTH_WORDS)) + r")(?=$|[\\s/\x60~]|的吧$|吧$|上述|以上|这些|这[0-9一二两三四五六七八九十]|本轮|本次)", clause):
+            yield clause
+
+
+def proposed_authorization_paths(text):
+    paths = set()
+    for line in direct_authorization_text(text).splitlines():
+        # A proposal must actually list files and explain their changes. Prose
+        # references and exclusions are not an approved file list.
+        match = re.fullmatch(r"\\s*(?:[-*]|[0-9]+[.)、])\\s+\x60?((?:/|~/)[^\x60\\s：:]+)\x60?\\s*[：:]\\s*(.+)", line)
+        if match and not re.search(r"不要|不修改|不改|不写|排除|只读|禁止", match[2]):
+            paths.update(authorization_paths(match[1]))
+    return paths
+
+
+def manifest_proposal(text):
+    if not re.search(r"确认|授权|允许", text):
+        return None
+    matches = re.findall(r"\\[[^\\]\\n]*(?:文件清单|修改清单|授权清单|范围清单)[^\\]\\n]*\\]\\(<?((?:/|~/)[^)<>\\n]+)>?\\)", text)
+    if len(matches) != 1:
+        return None
+    hashes = re.findall(r"(?:SHA-256|sha256|摘要)\\s*[=:：]\\s*([a-f0-9]{64})", text)
+    return (matches[0], hashes[0] if len(hashes) == 1 else None)
+
+
+def checked_manifest(raw_path, expected):
+    target = Path(raw_path).expanduser()
+    if not target.is_absolute() or target.resolve() != target or is_forbidden_path(target):
+        raise ValueError("清单路径不是可核验的普通来源")
+    if any(part.is_symlink() for part in (target, *target.parents)):
+        raise ValueError("清单来源包含符号链接")
+    if not re.fullmatch(r"[a-f0-9]{64}", expected or ""):
+        raise ValueError("清单缺少批准前的固定摘要")
+    with target.open("rb") as stream:
+        raw = stream.read(1_000_001)
+    if len(raw) > 1_000_000 or hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError("清单内容已变化或超过读取上限")
+    document = json.loads(raw, object_pairs_hook=unique_object)
+    entries = document.get("write_targets", document.get("files"))
+    if not isinstance(entries, list) or not 1 <= len(entries) <= 500:
+        raise ValueError("清单必须列出具体文件及改动说明")
+    paths = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not isinstance(entry.get("purpose", entry.get("change")), str) or not entry.get("purpose", entry.get("change")).strip():
+            raise ValueError("清单文件缺少路径或改动说明")
+        file = Path(entry["path"]).expanduser()
+        if not file.is_absolute() or str(file) != str(file.resolve()) or file.is_dir() or any(char in str(file) for char in "*?[]") or is_forbidden_path(file) or str(file) in paths:
+            raise ValueError("清单包含目录、重复项或不可授权的文件路径")
+        paths.add(str(file))
+    excluded = document.get("explicitly_excluded", [])
+    if not isinstance(excluded, list) or any(not isinstance(item, str) for item in excluded):
+        raise ValueError("清单排除项格式无效")
+    for item in excluded:
+        for excluded_path in authorization_paths(item):
+            paths = {file for file in paths if file != excluded_path and not Path(file).is_relative_to(Path(excluded_path))}
+    if not paths:
+        raise ValueError("清单没有可授权文件")
+    return paths
+
+
+def output_documents(value, depth=0, successful=False):
+    if depth > 8:
+        return
+    if isinstance(value, str):
+        try:
+            yield from output_documents(json.loads(value), depth + 1, successful)
+        except (ValueError, TypeError):
+            return
+    elif isinstance(value, list):
+        for item in value:
+            yield from output_documents(item, depth + 1, successful)
+    elif isinstance(value, dict):
+        if "exit_code" in value and value["exit_code"] != 0:
+            return
+        successful = successful or value.get("exit_code") == 0
+        if successful:
+            yield value
+        for key in ("text", "output", "content"):
+            yield from output_documents(value.get(key), depth + 1, successful)
+
+
+def receipt_read_path(payload, cwd):
+    # Legacy native evidence may contain a source digest receipt. Only an actual
+    # successful read is data evidence; its user_text field never grants consent.
+    code = payload.get("input", payload.get("arguments", ""))
+    if not isinstance(code, str):
+        return None
+    match = re.search(r'\\bcmd\\s*:\\s*("(?:[^"\\\\]|\\\\.)*")', code)
+    try:
+        command = json.loads(match[1]) if match else json.loads(code).get("cmd", "")
+        tokens = shlex.split(command)
+        if len(tokens) != 2 or tokens[0] != "cat":
+            return None
+        file = Path(tokens[1]).expanduser()
+        if not file.is_absolute():
+            file = Path(cwd) / file
+        if file.name != "authorization.json":
+            return None
+        return file.resolve().parent
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("原生记录存在重复字段")
+        result[key] = value
+    return result
+
+
+def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
+    global _authorization_paths
+    _authorization_paths = set()
+    messages, proposal, manifest, receipts, calls = [], set(), None, {}, {}
+    approved_manifest, exclusions = None, set()
+    native_cwd = str(cwd)
+    try:
+        with Path(transcript_path).open(encoding="utf-8") as stream:
+            for line in stream:
+                if not line.strip():
+                    continue
+                event = json.loads(line, object_pairs_hook=unique_object)
+                payload = event.get("payload", {})
+                if event.get("type") == "turn_context" and isinstance(payload, dict):
+                    native_cwd = payload.get("cwd", native_cwd)
+                if event.get("type") == "response_item" and isinstance(payload, dict):
+                    if payload.get("type") in ("custom_tool_call", "function_call"):
+                        source = receipt_read_path(payload, native_cwd)
+                        if source and manifest:
+                            if payload.get("call_id") in calls:
+                                raise ValueError("清单来源读取身份重复")
+                            calls[payload.get("call_id")] = source
+                    if payload.get("type") in ("custom_tool_call_output", "function_call_output") and payload.get("call_id") in calls:
+                        for document in output_documents(payload.get("output")):
+                            digest = document.get("manifest_sha256")
+                            if isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest):
+                                receipts[calls[payload["call_id"]]] = digest
+                if event.get("type") == "response_item" and isinstance(payload, dict) and payload.get("type") == "message" and payload.get("role") == "assistant":
+                    assistant_text = content_text(payload.get("content"))
+                    listed = proposed_authorization_paths(assistant_text)
+                    referenced = manifest_proposal(assistant_text)
+                    if listed or referenced:
+                        if (listed, referenced) != (proposal, manifest):
+                            receipts, calls = {}, {}
+                        proposal, manifest = listed, referenced
+                text = extract_user_text(event)
+                if text:
+                    messages.append(text)
+                    messages = messages[-limit:]
+                    if not list(approval_clauses(text)):
+                        proposal, manifest, receipts, calls = set(), None, {}, {}
+                    direct = set().union(*(authorization_paths(clause) for clause in approval_clauses(text)))
+                    _authorization_paths, approved_manifest, exclusions = direct or proposal, None, set()
+                    if not direct and manifest and list(approval_clauses(text)):
+                        source, expected = manifest
+                        expected = expected or receipts.get(Path(source).expanduser().parent)
+                        approved_manifest = (source, expected)
+                    for clause in re.findall(r"[^，。；！？、,;!?\\n]+", direct_authorization_text(text)):
+                        if re.search(r"不要|不修改|不改|不写|排除|只读|禁止", clause):
+                            exclusions.update(authorization_paths(clause))
+        if approved_manifest:
+            _authorization_paths = checked_manifest(*approved_manifest)
+        _authorization_paths = _authorization_paths - exclusions
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        _authorization_paths = set()
+        print("授权来源或清单核对失败：" + str(error), file=sys.stderr)
+        return [_INVALID_USER]
+    return messages
+` + input.slice(end);
+    replace('IS_CODEX_ENV = os.environ.get("CODEX", "") == "1"', 'AUTH_WORDS = (*AUTH_WORDS, "允许修改")\nIS_CODEX_ENV = os.environ.get("CODEX", "") == "1"');
+    const authStart = input.indexOf('def has_explicit_authorization(messages: list[str]) -> bool:');
+    const authEnd = input.indexOf('\n\ndef is_forbidden_path(', authStart);
+    if (authStart < 0 || authEnd < 0) throw new Error('授权判断适配定位失败');
+    input = input.slice(0, authStart) + 'def has_explicit_authorization(messages: list[str], target: Path) -> bool:\n    return str(target.resolve()) in _authorization_paths and bool(list(approval_clauses(messages[-1] if messages else "")))\n' + input.slice(authEnd);
+    replace('if has_explicit_authorization(_bash_messages):', 'if has_explicit_authorization(_bash_messages, _wt):');
+    replace('or has_explicit_authorization(messages)):', 'or has_explicit_authorization(messages, target)):');
+    replace('if has_explicit_authorization(messages):\n    allow()', 'if targets and all(has_explicit_authorization(messages, target) for target in targets):\n    allow()');
     replace('os.environ.get("ECHO_WRITE_AUTH_DIR", "") or str(Path.home() / "Echo" / ".echo" / "write-authorizations")', 'os.environ["ECHO_WRITE_AUTH_DIR"]');
     const captureSources = Object.fromEntries([
       "scripts/obsidian_capture/capture.py", "scripts/obsidian_capture/types.yml", "scripts/obsidian_lint/graph.py",
@@ -500,8 +750,8 @@ export class EchoHookPackageManager {
     const adapted = this.#providerAdapter && this.#providerAdapter.selected === settings.selectedSha256 ? this.#providerAdapter.binding : undefined;
     return this.configForBinding(binding ? adapted ?? binding : undefined, cwd);
   }
-  /** Derivation preserves source/check bytes and logical bindings; only execution paths
-   * move to explicitly supplied, verified resources. The original package stays immutable. */
+  /** Derivation preserves frozen sources, selected checks and logical bindings;
+   * application-owned execution adapters refresh in a new immutable package. */
   async #deriveAdapter(selected: string, original: Manifest, settings: Settings, updateApplication: boolean | "runner" = false): Promise<EchoHookBinding> {
     const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
     const pythonPath = this.options.pythonPath === undefined ? original.pythonPath : this.options.pythonPath ? await fs.realpath(this.options.pythonPath) : null;
@@ -514,11 +764,14 @@ export class EchoHookPackageManager {
       (match, comparison, parent) => parent === original.derivedFrom ? `${comparison} != sha` : match);
     const refreshRunner = !!updateApplication && originalCode !== applicationRunner.toString();
     const bytes: Record<string, Buffer> = {};
-    const selfClaim = 'scripts/shared/precheck-self-claim.sh';
+    const applicationChecks = [
+      ...(updateApplication === true ? ['scripts/shared/precheck-self-claim.sh'] : []),
+      ...(updateApplication ? ['scripts/shared/pretool-cross-project-check.sh', 'scripts/shared/pretool-skill-entry-check.sh'] : [])
+    ];
     for (const relative of Object.keys(original.files)) {
       bytes[relative] = refreshRunner && relative === 'runner.py' ? applicationRunner
         : runtimeMoved && relative === 'bin/python3' ? Buffer.from(`#!/bin/sh\nexec ${quote((this.options.platform ?? process.platform) === 'win32' ? bashPath(pythonPath) : pythonPath)} -I -S -B${(this.options.platform ?? process.platform) === 'win32' ? ' -X utf8' : ''} "$@"\n`)
-        : updateApplication === true && relative === `adapted/${selfClaim}` && original.files[`source/${selfClaim}`] ? Buffer.from(adapt(selfClaim, (await read(path.join(this.root, selected, 'source', selfClaim))).toString()))
+        : applicationChecks.some(name => relative === `adapted/${name}` && original.files[`source/${name}`]) ? Buffer.from(adapt(relative.slice('adapted/'.length), (await read(path.join(this.root, selected, 'source', relative.slice('adapted/'.length)))).toString()))
         : await read(path.join(this.root, selected, relative));
       if ((runtimeMoved || refreshRunner) && relative === 'runner.py') {
         // The execution bundle has its own content SHA, while persisted sessions

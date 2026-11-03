@@ -41,7 +41,7 @@ export function createZhifaIntegrationRouter(service: ZhifaIntegrationService, o
   app.get("/zhifa/records", async c => c.json(await service.records(c.req.query("projectId") || "", c.req.query("platform"), c.req.query("cursor") || "", Number(c.req.query("limit") || "80"), c.req.query("status") || "")));
   app.post("/zhifa/schedule/validate", async c => { const b = await c.req.json(); return c.json(await service.validateSchedule(b.projectId, b)); });
   app.post("/zhifa/import/preview", async c => { const b = await c.req.json(); return c.json(await service.previewImport(b.projectId, b.records)); });
-  app.post("/zhifa/import/confirm", async c => { const b = await c.req.json(); return c.json(await service.confirmImport(b.projectId, b.previewId)); });
+  app.post("/zhifa/import/confirm", async c => { const b = await c.req.json(); return c.json(await service.confirmImport(b.projectId, b.previewId, b.approvalFingerprint)); });
   app.get("/zhifa/import/jobs/:jobId", async c => c.json(await service.importJob(c.req.query("projectId") || "", c.req.param("jobId"))));
   app.post("/zhifa/scheduler/start", async c => { const b = await c.req.json(); return c.json(await service.scheduler(b.projectId, "start", b)); });
   app.post("/zhifa/scheduler/stop", async c => { const b = await c.req.json(); return c.json(await service.scheduler(b.projectId, "stop")); });
