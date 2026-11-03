@@ -1,6 +1,56 @@
 {
   "date": "2026-11-03",
   "acceptance": "partial",
+  "upstreamFirstScreening": {
+    "date": "2026-11-03",
+    "workbenchIntegrationPausedUntilFullUpstreamAcceptance": true,
+    "personalLoginUsed": false,
+    "dedicatedRouteVerified": true,
+    "differentFromDailyObserved": true,
+    "directNetworkBlockedByExistingSandbox": true,
+    "trackedCandidateSourceDiffEmpty": true,
+    "fullAnonymousAcceptancePassed": false,
+    "f2": {
+      "repository": "https://github.com/Johnserf-Seed/f2",
+      "revision": "f6be8c0ffba9a127075bbeafe4838716650b6325",
+      "originalGuestInitializationSucceeded": true,
+      "mainComments": 4,
+      "mainHasMore": 0,
+      "replyHttpStatus": 200,
+      "replyResponseBytes": 0,
+      "replyAcceptedAsEmptyList": false,
+      "originalProfilePaginationExecuted": true,
+      "profileFirstPageCount": 21,
+      "profileSecondPageListPresent": false,
+      "profileSecondPageHasMorePresent": false,
+      "evidence": ".tmp/research-candidates-20261103/f2native-result-1793698190603.json"
+    },
+    "redcrack": {
+      "repository": "https://github.com/Cialle/RedCrack",
+      "revision": "a557e328b6e723f63dcd75f1c52640794f2c84b5",
+      "originalGuestInitializationSucceeded": true,
+      "profileHttpStatus": 461,
+      "allCommentsSubcommentTraversalCommentedOut": true,
+      "evidence": ".tmp/research-candidates-20261103/redcrack-result-1793698103173.json"
+    },
+    "spiderXhs": {
+      "repository": "https://github.com/cv-cat/Spider_XHS",
+      "revision": "23dab803a0465e35e01cf87137353a900b47e93d",
+      "originalVisitorBootstrapSucceeded": true,
+      "userMeGuest": true,
+      "profileHttpStatus": 461,
+      "commentApiActuallyCalled": false,
+      "commentPreparationStoppedBecause": "share_redirect_to_rednote_without_note_identity",
+      "profileEvidence": ".tmp/research-candidates-20261103/spider-result-1793698316379.json",
+      "commentPreparationEvidence": ".tmp/research-candidates-20261103/spidercomments-result-1793698483014.json"
+    },
+    "mediaCrawler": {
+      "repository": "https://github.com/NanmiCoder/MediaCrawler",
+      "readmeChecked": true,
+      "defaultRuntimeExecuted": false,
+      "documentedApproachUsesLoginState": true
+    }
+  },
   "currentContinuation": {
     "scope": "full visitor collection goal remains in progress; no account integration or downgrade",
     "originalSdkBatchActuallyCalled": true,

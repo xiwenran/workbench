@@ -2,6 +2,27 @@
 
 2026-11-03：本人批准保留工作台入口，底层改用完整开源项目，使用独立未登录环境和访客 Cookie，并要求复用研究手机的加密、网络与 IP 隔离思路。当前已接入源码服务，并完成独立资源候选的临时 Electron 业务验证；正式桌面构建和日用安装版尚未更新。下文按阶段保留原始失败、修正与验收边界，未修改虚拟手机、共享代理或 Obsidian。
 
+## 原项目优先筛选与实测（2026-11-03）
+
+当前按本人最新要求暂停外围封装、资源打包与工作台接入，先证明原项目能够在匿名、研究专用出口及禁止直连条件下完整采集。此前已有调用原 SDK，但在完整能力尚未证明前投入适配与外围施工，执行顺序应纠正为「原项目实测通过，再接入」。
+
+本轮从 GitHub 官方仓库筛选候选，拉取完整源码并固定版本。实际运行代码及结果如下：
+
+| 原项目 | 固定版本与实际调用 | 实测结论 |
+| --- | --- | --- |
+| [F2](https://github.com/Johnserf-Seed/f2) | `f6be8c0ffba9a127075bbeafe4838716650b6325`；`TokenManager.gen_ttwid`／`gen_real_msToken`、`DouyinCrawler` 三个原接口、`DouyinHandler.fetch_user_post_videos` 原分页 | 原生游客初始化成功；主评论 4 条且 `has_more=0`；回复 HTTP 200、0 字节；主页首屏 21 条、第二页只有状态而缺列表及翻页信息。原分页自行停止，不能算完整主页。 |
+| [RedCrack](https://github.com/Cialle/RedCrack) | `a557e328b6e723f63dcd75f1c52640794f2c84b5`；`XHS_Session._initialize`、`search_user_notes` | 自带游客初始化三次请求均成功；原主页接口 HTTP 461。其 `get_all_comments` 的子评论遍历源码被注释，只有底层子评论接口，不能把函数名称当作完整实现。 |
+| [Spider_XHS](https://github.com/cv-cat/Spider_XHS) | `23dab803a0465e35e01cf87137353a900b47e93d`；本次 RedCrack 原生游客 Cookie 仅在内存交给 `XHSPcAuth.from_cookie`，随后调用 `get_user_all_notes` | 原生本地签名运行；`user/me` HTTP 200、`guest=true`，原主页接口 HTTP 461。未登录，也没有把游客值改写为登录凭据。 |
+| [MediaCrawler](https://github.com/NanmiCoder/MediaCrawler) | 仅核对当前 README，未执行默认入口 | 文档以登录和保留登录态浏览器为核心，并默认可复用既有 Chrome。该声明不证明匿名全功能可用，本轮未借用个人浏览器或账号验证。 |
+
+Spider_XHS 的独立评论测试使用此前已选定的公开分享样本。链接实际落在 `www.rednote.com`，缺有效笔记定位与 `xsec_token`，在调用原评论函数前停止。因此本轮没有取得它的主评论、子评论响应，不能将准备失败写成评论接口失败。首次诊断额外要求 `xsec_token`，随后按原函数允许空值的契约复核；实际仍缺笔记定位，不再重复该分享路径。
+
+F2 的首次浏览器准备未等到评论控件，尚未调用 SDK；随后改用其自带游客初始化，得到上表真实接口与分页结果。前一次控件超时不计作 F2 接口失败。主页第二页缺列表的结论来自原分页生成器产物，回复空响应来自原客户端 HTTP 回执。
+
+本轮只在项目内安装各候选自己的运行依赖，未增加工作台依赖。三套候选的受 Git 跟踪源码 diff 均为空；原签名、请求与分页实现未重写。私有执行脚本只负责研究代理、现有 macOS 沙箱、参数传递和脱敏观测。各轮出口核验均通过，研究与日用采样不同；浏览器轮次首次为空且退出后跟踪进程剩余 0。未输出 Cookie、IP 或节点身份，未切换节点、放开直连、关闭 TLS 验证、接账号或写入 Obsidian。
+
+必要证据：`.tmp/research-candidates-20261103/f2native-result-1793698190603.json`、`redcrack-result-1793698103173.json`、`spider-result-1793698316379.json`、`spidercomments-result-1793698483014.json`。脱敏概要同步在 `tools/social-research-browser/acceptance-result.json` 的 `upstreamFirstScreening`。本轮结果说明这些固定候选在当前条件下均未通过完整验收，不证明所有开源实现都无法匿名采集，也不把改为登录作为默认下一步。
+
 ## 接手后整改（2026-11-03）
 
 Git 状态：52 个采集专项文件已提交为 `f249063` 并推送当前 `origin/main`，两个无关缓存未纳入。后续完整固定 DTK 的 browser-RPC 对照已真正执行：修正私有诊断器在 Node 中传递函数字符串的调用差异后，原上游签名脚本首次即返回 `a_bogus`，但同一访客的原 SDK 客户端回复请求仍为 HTTP 200、0 字节。该轮主评论 4 条、回复未取得，研究出口检查通过、浏览器剩余 0。证据 `.tmp/research-comment-upstream-rpc-ready-20261103/latest-result.json`。此前 TypeError 属于未执行签名的诊断错误，已排除。当前不能把签名路径或查询编码遗漏视为全部失败根因，也没有将 RPC 对照接入生产或宣称完整评论已完成。
