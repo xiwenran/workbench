@@ -217,7 +217,7 @@ class ProductBrowser:
                     images[0]['name']=name;break
             box=ui.sku_box(self.page,sku['name']);opener=box.locator('.upload-anchor:visible').last
             ui.probe_materials(self.page,opener,images,self.cache,self.run)
-            ui.upload_materials(self.browser,self.config,images,self.cache,self.run)
+            ui.upload_materials(self.browser,self.config,images,self.cache,self.run,target_box=box)
             ui.sync_images(self.page,box,images,self.cache,self.run)
             image_id=self.cache[images[0]['name']]['image_id']
             action=row.locator('.sku-enabled-btn')

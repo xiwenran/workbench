@@ -543,6 +543,8 @@ class SameEditorUploadTests(unittest.TestCase):
         self.cache = {'_scope': 'fixture-scope'}
         self.browser = Mock()
         self.page = Mock()
+        self.box = Mock()
+        self.box.evaluate.return_value = True
         self.browser.contexts = [Mock(pages=[self.page])]
         self.page.url = 'https://ark.xiaohongshu.com/app-item/good/edit/product-one'
 
@@ -552,17 +554,19 @@ class SameEditorUploadTests(unittest.TestCase):
             stack.enter_context(patch.object(ui, 'expect'))
             stack.enter_context(patch.object(ui, 'operation', side_effect=lambda *a, **k: contextlib.nullcontext()))
             stack.enter_context(patch.object(ui, 'image_field', return_value=Mock()))
-            stack.enter_context(patch.object(ui, 'previews', side_effect=preview_values or [['/arkgoods/old']] * 3))
+            stack.enter_context(patch.object(ui, 'previews', side_effect=preview_values or [[], ['/arkgoods/old'], ['/arkgoods/old'], ['/arkgoods/old'], ['/arkgoods/new']]))
             stack.enter_context(patch.object(ui, 'material_file_identity', return_value=('fixture-sha', 10, 10)))
             stack.enter_context(patch.object(ui, 'persist_material_cache'))
             self.close = stack.enter_context(patch.object(ui, 'close_upload_drawers'))
             self.upload = stack.enter_context(patch.object(ui, '_upload_missing', side_effect=upload_error))
-            self.resolve = stack.enter_context(patch.object(ui, '_select_material_batch'))
-            ui.upload_materials(self.browser, self.config, [self.item], self.cache, self.root)
+            def resolve(*args, **kwargs):
+                self.cache[self.item['name']] = {'image_id': '/arkgoods/new'}
+            self.resolve = stack.enter_context(patch.object(ui, '_select_material_batch', side_effect=resolve))
+            ui.upload_materials(self.browser, self.config, [self.item], self.cache, self.root, target_box=self.box)
 
     def test_upload_stays_in_editor_and_only_resolves_resources(self):
         self.run_upload()
-        self.upload.assert_called_once_with(self.page, self.config, [self.item], self.cache, self.root)
+        self.upload.assert_called_once_with(self.page, self.config, [self.item], self.cache, self.root, local_drawer=True)
         self.browser.contexts[0].new_page.assert_not_called()
         self.page.goto.assert_not_called()
         self.resolve.assert_called_once()
@@ -571,7 +575,7 @@ class SameEditorUploadTests(unittest.TestCase):
 
     def test_unintended_main_image_change_stops_before_resource_selection(self):
         with self.assertRaisesRegex(RuntimeError, '主图'):
-            self.run_upload(preview_values=[['/arkgoods/old'], ['/arkgoods/accidental']])
+            self.run_upload(preview_values=[[], ['/arkgoods/old'], ['/arkgoods/accidental']])
         self.upload.assert_called_once()
         self.resolve.assert_not_called()
 
@@ -588,7 +592,7 @@ class SameEditorUploadTests(unittest.TestCase):
                 self.page.is_closed.return_value = False
                 with patch.object(ui, 'material_file_identity', return_value=('fixture-sha', 10, 10)), patch.object(ui, '_upload_missing') as upload:
                     with self.assertRaisesRegex(RuntimeError, '编辑页|指定草稿'):
-                        ui.upload_materials(self.browser, self.config, [self.item], self.cache, self.root)
+                        ui.upload_materials(self.browser, self.config, [self.item], self.cache, self.root, target_box=self.box)
                     upload.assert_not_called()
 
     def test_uploaded_but_unresolved_receipt_never_uploads_again(self):
@@ -596,7 +600,7 @@ class SameEditorUploadTests(unittest.TestCase):
                                        'platform_name': self.item['name']}
         with patch.object(ui, 'material_file_identity', return_value=('fixture-sha', 10, 10)), patch.object(ui, '_upload_missing') as upload:
             with self.assertRaisesRegex(RuntimeError, '禁止再次上传'):
-                ui.upload_materials(self.browser, self.config, [self.item], self.cache, self.root)
+                ui.upload_materials(self.browser, self.config, [self.item], self.cache, self.root, target_box=self.box)
             upload.assert_not_called()
 
 
@@ -686,6 +690,70 @@ class DynamicFormBrowserTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, '有限值'):
                     ui.fill_if_changed(self.page.locator('input'), value)
                 self.assertEqual(self.page.evaluate('window.writes||0'), 0)
+
+
+    def test_native_upload_drawer_assigns_only_target_sku_and_cancel_keeps_image(self):
+        from PIL import Image
+        evidence = Path(tempfile.mkdtemp(prefix='native-upload-drawer-'))
+        source = evidence / 'source.jpg'
+        Image.new('RGB', (12, 8), (10, 20, 30)).save(source)
+        item = {'path': str(source), 'name': 'fixture.jpg', 'kind': 'sku', 'key': 'sku:fixture',
+                'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}
+        payload = {'success': True, 'data': {'total': 1, 'directoryManageables': [
+            {'name': 'fixture', 'sellerId': 'fixture-seller', 'additionalData':
+             {'extension': '.jpg', 'width': 12, 'height': 8, 'link': 'https://ci.xhscdn.com/arkgoods/new'}}]}}
+        self.page.route('**/search_directory_manageable', lambda route: route.fulfill(
+            content_type='application/json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps(payload)))
+        self.page.set_content('''<div>fixture-shop</div>
+            <div id="main"><div class="upload-image"><img data-src="/arkgoods/original"></div></div>
+            <div id="anchor-cell-variantValue-fixture-value"><button class="upload-anchor"
+                onclick="document.querySelector('.material-space-drawer').style.display='block'">选择规格图</button></div>
+            <div class="material-space-drawer" style="display:none">
+                <button onclick="document.querySelector('.material-upload-drawer').style.display='block'">上传本地图片</button>
+                <input placeholder="输入关键词"><button id="search">搜索</button><div id="cards"></div>
+                <button onclick="this.parentElement.style.display='none'">取消</button>
+                <button onclick="window.confirmed=true">确认</button>
+            </div>
+            <div class="material-upload-drawer" style="display:none"><h3>本地上传</h3>
+                <input type="file" multiple accept=".jpg,.jpeg,.png"><input type="checkbox" checked>
+                <div id="upload-status"></div><table><tbody></tbody></table>
+                <button onclick="this.parentElement.style.display='none'">取消</button>
+                <button onclick="window.confirmed=true">确认</button>
+            </div>
+            <script>
+            window.confirmed=false;
+            document.querySelector('input[type=file]').onchange=e=>{
+                const file=e.target.files[0];
+                document.getElementById('upload-status').textContent='本次共成功上传 1 个文件，0 个文件上传失败';
+                document.querySelector('tbody').innerHTML='<tr><td>'+file.name+'</td><td>上传成功</td></tr>';
+                document.getElementById('anchor-cell-variantValue-fixture-value').insertAdjacentHTML('beforeend',
+                    '<div class="upload-image"><img data-src="/arkgoods/new"></div>');
+            };
+            document.getElementById('search').onclick=async()=>{
+                await fetch('https://ark.xiaohongshu.com/search_directory_manageable',{method:'POST',
+                    body:JSON.stringify({filter:{keyword:document.querySelector('input[placeholder="输入关键词"]').value}})});
+                document.getElementById('cards').innerHTML='<div class="material-image-card"><span>fixture.jpg</span><img data-src="https://ci.xhscdn.com/arkgoods/new"></div>';
+            };
+            </script>''')
+        def cancel_space(page):
+            drawer = page.locator('.material-space-drawer:visible')
+            if drawer.count():
+                drawer.get_by_role('button', name='取消', exact=True).click()
+        cache = {'_scope': {'shop_name': 'fixture-shop'}, '_seller_id': 'fixture-seller'}
+        config = {'shop_name': 'fixture-shop'}
+        box = self.page.locator('#anchor-cell-variantValue-fixture-value')
+        with patch.object(ui, 'editor_page', return_value=self.page), \
+             patch.object(ui, 'image_field', return_value=self.page.locator('#main')), \
+             patch.object(ui, 'assert_page_session', create=True), patch.object(ui, 'close_upload_drawers', side_effect=cancel_space), \
+             patch.object(ui, 'persist_material_cache'), \
+             patch.object(ui, 'operation', side_effect=lambda *a, **k: contextlib.nullcontext()):
+            ui.upload_materials(object(), config, [item], cache, evidence, target_box=box)
+        self.assertEqual(ui.previews(self.page.locator('#main')), ['/arkgoods/original'])
+        self.assertEqual(ui.previews(box), ['/arkgoods/new'])
+        self.assertEqual(cache['fixture.jpg']['upload_state'], 'resolved')
+        self.assertEqual(cache['fixture.jpg']['upload_receipt']['transfer']['sha256'], item['sha256'])
+        self.assertFalse(self.page.evaluate('window.confirmed'))
+        self.assertFalse(self.page.locator('input[type=checkbox]').is_checked())
 
 
 class RecoveryEntryTests(unittest.TestCase):

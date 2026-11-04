@@ -549,14 +549,14 @@ class AssetReuseControlTests(unittest.TestCase):
             for item in items:
                 entry=self.entry();entry['platform_name']=item['name'];entry['upload_receipt']['platform_name']=item['name'];cache[item['name']]=entry
         def select(page,opener,items,*args,**kwargs):resolved.extend(items)
-        editor=MagicMock();main=MagicMock();browser=SimpleNamespace(contexts=[SimpleNamespace(pages=[editor])])
-        config={'product_id':'a'*24}
         namespace.update(_upload_missing=upload,_select_material_batch=select,persist_material_cache=lambda *a:None,
-            editor_page=lambda *a:editor,image_field=lambda *a:main,previews=lambda *a:['/arkgoods/original'],
-            close_upload_drawers=lambda *a:None,expect=lambda *a:MagicMock())
-        namespace['upload_materials'](browser,config,[first,second],cache,self.root)
-        main.locator.return_value.last.click.assert_called_once()
-        editor.goto.assert_not_called()
+            image_field=lambda *a:SimpleNamespace(locator=lambda *a:SimpleNamespace(last=object())))
+        config={'product_id':'a'*24};editor=SimpleNamespace(url='https://ark.xiaohongshu.com/app-item/good/edit/'+'a'*24,is_closed=lambda:False)
+        browser=SimpleNamespace(contexts=[SimpleNamespace(pages=[editor])])
+        @contextmanager
+        def managed(*a):yield SimpleNamespace(goto=lambda url:None)
+        with patch.dict(sys.modules,{'browser_pages':SimpleNamespace(managed_page=managed)}):
+            namespace['upload_materials'](browser,config,[first,second],cache,self.root)
         self.assertEqual(len(uploaded),1);self.assertEqual(len(resolved),1)
         self.assertEqual(cache[first['name']]['image_id'],cache[second['name']]['image_id'])
         self.assertEqual(cache[second['name']]['platform_name'],first['name'])
@@ -585,7 +585,8 @@ class AssetReuseControlTests(unittest.TestCase):
         namespace=asset_functions('optimized_uploader.py',['_upload_missing'],dict(self.ui))
         namespace.update(expect=lambda node:MagicMock(),persist_material_cache=lambda *a:None)
         original=self.second.read_bytes();inputs=[];cache={'_seller_id':'seller-fixture'}
-        def batches(files):
+        def batches(files, max_count=50):
+            self.assertEqual(max_count, 50)
             Image.new('RGB',(12,8),(0,0,0)).save(self.second)
             yield files
         namespace['file_batches']=batches

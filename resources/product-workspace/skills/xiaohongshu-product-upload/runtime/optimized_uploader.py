@@ -317,8 +317,8 @@ def platform_name_pattern(name):
     return re.compile('^' + re.escape(name) + '$')
 
 
-def upload_materials(browser, config, items, cache, evidence):
-    """在当前编辑页上传素材并取消选择，保留原字段和店铺上下文。"""
+def upload_materials(browser, config, items, cache, evidence, *, target_box=None):
+    """新规格在自己的图片控件上传；其他调用保留既有图片空间路径。"""
     checkpoint = Path(evidence) / 'material-cache.json'
     if checkpoint.exists():
         prior = json.loads(checkpoint.read_text(encoding='utf-8'))
@@ -348,25 +348,45 @@ def upload_materials(browser, config, items, cache, evidence):
         else:
             by_identity[identity] = item['name']
             representatives.append(item)
-    editor = editor_page(browser, config)
-    main = image_field(editor, 'main')
-    original_main = previews(main)
-    close_upload_drawers(editor)
-    with operation('read', 'open_material_library'):
-        main.locator('.upload-anchor:visible').last.click()
-        drawer = editor.locator('.material-space-drawer:visible')
-        expect(drawer).to_be_visible()
-        expect(drawer.locator('.d-v-loading:visible')).to_have_count(0, timeout=20000)
-    _upload_missing(editor, config, representatives, cache, evidence)
-    close_upload_drawers(editor)
-    if previews(main) != original_main:
-        raise RuntimeError('素材上传意外改变商品主图，保留现场，禁止保存')
+    if target_box is not None:
+        if len(items) != 1 or len(representatives) != 1 or items[0]['kind'] != 'sku':
+            raise RuntimeError('同页上传只接受一个已定位的新规格图片控件')
+        editor = editor_page(browser, config)
+        expect(target_box).to_have_count(1)
+        if target_box.evaluate('(element, selector) => element.matches(selector)', BOXES) is not True or previews(target_box):
+            raise RuntimeError('新规格图片控件不是唯一空白目标，停止上传')
+        main = image_field(editor, 'main')
+        original_main = previews(main)
+        close_upload_drawers(editor)
+        with operation('read', 'open_material_library'):
+            target_box.locator('.upload-anchor:visible').last.click()
+            drawer = editor.locator('.material-space-drawer:visible')
+            expect(drawer).to_be_visible()
+            expect(drawer.locator('.d-v-loading:visible')).to_have_count(0, timeout=20000)
+        _upload_missing(editor, config, representatives, cache, evidence, local_drawer=True)
+        close_upload_drawers(editor)
+        if previews(main) != original_main:
+            raise RuntimeError('素材上传意外改变商品主图，保留现场，禁止保存')
+    else:
+        from browser_pages import managed_page
+        with managed_page(browser.contexts[0], 'product', evidence) as page:
+            with operation('read', 'open_picture_space'):
+                page.goto('https://ark.xiaohongshu.com/app-system/pictureSpace')
+            _upload_missing(page, config, representatives, cache, evidence)
+        editors = [p for p in browser.contexts[0].pages if not p.is_closed() and guarded_editor(p.url, config)]
+        if len(editors) != 1:
+            raise RuntimeError('上传成功，但原编辑页不唯一；保留断点先只读核对')
+        editor = editors[0]
     for item in representatives:
-        _select_material_batch(editor, image_field(editor, item['kind'] if item['kind'] != 'sku' else 'main')
-                               .locator('.upload-anchor:visible').last, [item], cache, evidence, resolve_only=True)
+        container = target_box if target_box is not None else image_field(editor, item['kind'] if item['kind'] != 'sku' else 'main')
+        _select_material_batch(editor, container.locator('.upload-anchor:visible').last,
+                               [item], cache, evidence, resolve_only=True)
         persist_material_cache(config, cache)
-    if previews(main) != original_main:
-        raise RuntimeError('素材查询意外改变商品主图，保留现场，禁止保存')
+    if target_box is not None:
+        if previews(main) != original_main:
+            raise RuntimeError('素材查询意外改变商品主图，保留现场，禁止保存')
+        if previews(target_box) != [cache[items[0]['name']]['image_id']]:
+            raise RuntimeError('本地上传的新规格图片资源未按唯一目标保留，禁止保存')
     for item in missing:
         if item['name'] in aliases:
             cache[item['name']] = {**cache[aliases[item['name']]], 'key': item['key']}
@@ -420,13 +440,13 @@ def stage_material_file(item, staging):
     return str(destination), fingerprint
 
 
-def _upload_missing(page, config, missing, cache, evidence):
+def _upload_missing(page, config, missing, cache, evidence, *, local_drawer=False):
     page.set_default_timeout(15000)
     assert_page_session(page)
     expect(page.get_by_text(config['shop_name'], exact=True)).to_be_visible()
     if not cache.get('_seller_id'):
         raise RuntimeError('上传前缺少已核验的卖家身份；请先通过该店正式商品只读核验建立素材索引，或配置已核实的 seller_id 后重试')
-    upload = page.get_by_role('dialog').filter(visible=True)
+    upload = page.locator('.material-upload-drawer:visible') if local_drawer else page.get_by_role('dialog').filter(visible=True)
     if not upload.count():
         page.get_by_role('button', name='上传本地图片', exact=True).click()
     expect(upload).to_be_visible()
@@ -441,7 +461,7 @@ def _upload_missing(page, config, missing, cache, evidence):
         automatic_close.uncheck()
     completed = 0
     by_name = {i['name']: i for i in missing}
-    for batch in file_batches(files):
+    for batch in file_batches(files, max_count=30 if local_drawer else 50):
         with operation('upload', 'upload_material_batch', count=len(batch)):
             batch_id = uuid.uuid4().hex
             for path in batch:
@@ -477,7 +497,7 @@ def _upload_missing(page, config, missing, cache, evidence):
             expect(row).to_contain_text('上传成功')
     # 成功项先落盘，确认窗口失败时不自动重复上传。
     write_json(evidence / 'material-cache.json', cache)
-    upload.get_by_role('button', name='关闭', exact=True).click()
+    upload.get_by_role('button', name='取消' if local_drawer else '关闭', exact=True).click()
     expect(upload).not_to_be_visible()
     log('materials_uploaded_once', count=len(missing))
 
