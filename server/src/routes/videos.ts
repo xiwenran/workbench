@@ -103,14 +103,14 @@ export function createVideosRouter(service: VideoWorkspaceService, options: Loca
   app.post('/videos/:id/assets', async c => {
     if (!c.req.header('content-type')?.toLowerCase().startsWith('multipart/form-data;')) return c.json({ error: '请选择图片或音频文件上传。' }, 415);
     const data = await c.req.formData();
-    const file = data.get('file'), kind = data.get('kind'), reference = data.get('reference');
+    const file = data.get('file'), kind = data.get('kind'), reference = data.get('reference'), music = data.get('music');
     const version = data.get('revision');
     if (typeof version !== 'string' || !/^[1-9]\d*$/.test(version)) throw new VideoWorkspaceError('内容版本无效。');
     if (!(file instanceof File) || !['image', 'audio'].includes(String(kind)) || (reference !== null && reference !== 'true' && reference !== 'false') ||
-      [...data.keys()].some(key => !['projectId', 'revision', 'kind', 'reference', 'file'].includes(key)) || [...data.keys()].some(key => data.getAll(key).length !== 1)) throw new VideoWorkspaceError('上传素材格式无效。');
+      (music !== null && music !== 'true') || [...data.keys()].some(key => !['projectId', 'revision', 'kind', 'reference', 'music', 'file'].includes(key)) || [...data.keys()].some(key => data.getAll(key).length !== 1)) throw new VideoWorkspaceError('上传素材格式无效。');
     if (!file.size || file.size > (kind === 'image' ? 20 : 100) * 1024 * 1024) throw new VideoWorkspaceError('素材格式或大小不支持。');
     return c.json(await service.addAsset(required(data.get('projectId'), '项目'), identifier(c.req.param('id'), '视频'), {
-      revision: revision(Number(version)), kind: kind as 'image' | 'audio', filename: file.name, bytes: Buffer.from(await file.arrayBuffer()), reference: reference === 'true'
+      revision: revision(Number(version)), kind: kind as 'image' | 'audio', filename: file.name, bytes: Buffer.from(await file.arrayBuffer()), reference: reference === 'true', music: music === 'true'
     }), 201);
   });
   app.post('/videos/:id/captions', async c => {

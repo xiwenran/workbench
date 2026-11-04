@@ -76,3 +76,38 @@ test('预设缺本人参考时明确提示；规划与生图使用同一IP风格
  assert.match(planPrompt,/字幕区域深色且干净时/);
  assert.match(planPrompt,/批注、箭头、框线与划线围绕当前事实生长/);
 });
+
+test('普通手绘读取共用规范，重排保留已确认的动作和批注',async()=>{
+ const f=await fixture();let prompt='';
+ const service=new VideoWorkspaceService({...f.options,sessions:{
+  hasActiveWork:()=>false,image:async()=>{throw new Error('不需要生图');},
+  text:async input=>{
+   prompt=input.prompt;
+   return {threadId:'test',turnId:'test',requestId:'test',value:JSON.stringify({
+    shots:[{narration:f.d.shots[0]!.narration,imagePrompt:f.d.shots[0]!.imagePrompt,drawingParts:f.action.drawingParts}],
+    drawingActions:[],drawingOverlays:[]
+   })};
+  }
+ }});
+ let d=await service.addAsset('test',f.d.id,{revision:f.d.revision,kind:'audio',filename:'voice.wav',bytes:wav()});
+ const action={...f.action,settleFrame:{x:.02,y:.2,w:.4,h:.5},settleEnd:6};
+ const overlay={id:'note',kind:'handwriting' as const,text:'先听再决定',size:38,start:6,drawEnd:8,end:10,frame:{x:.55,y:.2,w:.4,h:.2}};
+ d=await service.update('test',d.id,{revision:d.revision,drawingActions:[action],drawingOverlays:[overlay],captions:[{start:0,end:10,text:'核对共用设置'}]});
+ const voice=d.audioAssetId;
+ d=await service.addAsset('test',d.id,{revision:d.revision,kind:'audio',filename:'music.wav',bytes:wav(),music:true});
+ assert.equal(d.audioAssetId,voice);
+ await service.plan('test',d.id,d.revision);await service.idle();
+ d=await service.get('test',d.id);
+ assert.equal(d.error,undefined);
+ assert.match(prompt,/字幕区域深色且干净时/);
+ assert.match(prompt,/已保存的动作和图层由项目保留/);
+ assert.deepEqual(d.drawingActions,[action]);
+ assert.deepEqual(d.drawingOverlays,[overlay]);
+ assert.equal(d.audioAssetId,voice);
+ await service.preview('test',d.id,d.revision);await service.idle();
+ assert.deepEqual(f.manifest().music,{path:d.assets.at(-1)!.path,gain:.16});
+ d=await service.get('test',d.id);
+ d=await service.update('test',d.id,{revision:d.revision,music:null});
+ assert.equal(d.music,undefined);
+ assert.equal(d.audioAssetId,voice);
+});

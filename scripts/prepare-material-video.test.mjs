@@ -23,6 +23,9 @@ test('素材解说包从固定文件和摘要复制，包含独立样例且没�
  const shared = 'skills/ip-handdraw-video/references/common-production.md';
  assert.ok(result.files[shared]);
  assert.deepEqual(await fs.readFile(path.join(result.directory,shared)),await fs.readFile(shared));
+ const renderer = 'scripts/video/production-output.mjs';
+ assert.ok(result.files[renderer]);
+ assert.equal(typeof (await import(path.join(result.directory,'tools/material-video/manifest.mjs'))).validatePlan,'function');
  assert.ok(!Object.keys(result.files).some(f=>/minimax_preview|本人音色参考|\.key|credentials|secrets/.test(f)));
  validateMaterialVideoEntries([...Object.keys(result.files),'bundle.json'],{version:1,files:result.files});
  assert.throws(()=>validateMaterialVideoEntries([...Object.keys(result.files),'bundle.json','extra.py'],{version:1,files:{...result.files,'extra.py':{sha256:'0'.repeat(64),bytes:0}}}),/清单外/);

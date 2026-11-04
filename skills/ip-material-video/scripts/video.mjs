@@ -36,6 +36,11 @@ async function prepareClips(source,output,planOutput){
   if(['width','height','r_frame_rate'].some(k=>before[k]!==after[k])||(before.nb_frames&&after.nb_frames!==before.nb_frames)||Math.abs(+before.duration-+after.duration)>.001||after.profile!=='High'||after.color_range!=='pc')throw Error('兼容片段身份或时长不符：'+id);
   a.path=path.relative(path.dirname(target),dest);records.push({id,source:src,sourceSha256:sha(fs.readFileSync(src)),cacheSha256:sha(fs.readFileSync(dest)),before,after});
  }
+ if(plan.music){
+  const music=fs.realpathSync(path.resolve(base,plan.music.path));
+  if(protectedPath(music))throw Error('受保护文件不能用作配乐');
+  plan.music.path=path.relative(path.dirname(target),music);
+ }
  plan.audio.path=path.relative(path.dirname(target),audio);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,JSON.stringify(plan,null,2)+'\n',{flag:'wx'});
  fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify({sourcePlanSha256:sha(raw),recipe:'H.264 High, full range, GOP15, no B frames, QP1',records},null,2));console.log('兼容片段准备完成：'+records.length+' 项；渲染清单：'+target);
 }
@@ -56,7 +61,7 @@ try{
   if(command==='reproduce'){
    await run(script,['render-web',path.join(out,'project.json'),'--html',path.join(out,'compositions.html'),'--out',path.join(out,'scenes')]);
    await prepareClips(path.join(out,'project.json'),path.join(out,'compatible'),path.join(out,'project-render.json'));
-   await run(script,['render',path.join(out,'project-render.json'),'--out',path.join(out,'final')]);
+   await run(script,['render',path.join(out,'project-render.json'),'--out',path.join(out,'final'),'--legacy-captions']);
   }
  }else if(command==='baseline')console.log(fs.readFileSync(path.join(referenceFor(args),'baseline.json'),'utf8'));
  else throw Error('命令：doctor | init --out 新项目 | reproduce --out 新项目 | render-web | prepare-clips | validate | render | serve | baseline');

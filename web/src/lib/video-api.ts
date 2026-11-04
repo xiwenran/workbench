@@ -37,9 +37,10 @@ export const videoApi = {
   update: (projectId: string, id: string, input: VideoUpdateInput) => request<VideoDocument>('PATCH', path(id), { projectId, ...input }),
   source: (projectId: string, id: string, input: { revision: number; title: string; text?: string; url?: string; knowledgePath?: string;knowledgeSection?:string;knowledgeExcerpt?:string }) => request<VideoDocument>('POST', `${path(id)}/source`, { projectId, ...input }),
   action: (projectId: string, id: string, revision: number, action: 'plan' | 'images' | 'preview' | 'approve' | 'render' | 'cancel' | 'recover' | 'voice', shotId?: string) => request<VideoDocument>('POST', `${path(id)}/${action}`, { projectId, revision, ...(shotId ? { shotId } : {}) }),
-  upload: (projectId: string, id: string, revision: number, kind: 'image' | 'audio', file: File, reference = false) => {
+  upload: (projectId: string, id: string, revision: number, kind: 'image' | 'audio', file: File, reference = false, music = false) => {
     const data = new FormData();
     data.set('projectId', projectId); data.set('revision', String(revision)); data.set('kind', kind); data.set('reference', String(reference)); data.set('file', file);
+    if (music) data.set('music', 'true');
     return request<VideoDocument>('POST', `${path(id)}/assets`, data);
   },
   captions: (projectId: string, id: string, revision: number, srt: string) => request<VideoDocument>('POST', `${path(id)}/captions`, { projectId, revision, srt }),

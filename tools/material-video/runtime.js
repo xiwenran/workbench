@@ -47,7 +47,53 @@ function raw(k,t){const tr=transitionAt(t);if(!tr){const s=D.scenes.find(s=>t>=s
  else if(effect.type==='match'){scene(k,s,Math.max(0,t-s.start),t)}
  else{k.drawImage(A,0,0);k.globalAlpha=io(x);k.drawImage(B,0,0);k.globalAlpha=1}
 }
-function caption(t){const c=D.subtitles.find(v=>t>=v.start&&t<v.end);if(!c)return;const lines=wrap(ctx,c.text,40,1660,500);if(lines.length>2)throw Error('字幕超过两行，请拆句');const w=Math.max(...lines.map(l=>ctx.measureText(l).width))+42,h=lines.length*49+20,x=(W-w)/2,y=H-62-h;ctx.fillStyle='#202027ef';ctx.beginPath();ctx.roundRect(x,y,w,h,9);ctx.fill();words(ctx,lines.join('\n'),W/2,y+10,1660,{size:40,maxLines:2,align:'center',color:'#fff',leading:1.225})}
+const captionSample=document.createElement('canvas');captionSample.width=24;captionSample.height=6;
+const captionSampleContext=captionSample.getContext('2d',{willReadFrequently:true});
+function captionLines(text){
+ ctx.font=`500 40px ${font}`;
+ return text.split('\n').flatMap(paragraph=>{
+  const units=[];
+  for(const char of paragraph){
+   if(D.captionClosingMarks.includes(char)&&units.length){
+    while(units.length>1&&!units.at(-1).trim())units.pop();
+    units[units.length-1]+=char;
+   }else units.push(char);
+  }
+  const lines=[];let line='';
+  for(const unit of units){
+   if(line&&ctx.measureText(line+unit).width>1660){lines.push(line.trimEnd());line='';}
+   line+=line?unit:unit.trimStart();
+  }
+  if(line)lines.push(line.trimEnd());
+  return lines;
+ });
+}
+function darkCaptionRegion(x,y,w,h){
+ captionSampleContext.drawImage(cv,x,y,w,h,0,0,24,6);
+ const {data}=captionSampleContext.getImageData(0,0,24,6);
+ let min=255,max=0;
+ for(let i=0;i<data.length;i+=4){
+  const luma=.2126*data[i]+.7152*data[i+1]+.0722*data[i+2];
+  min=Math.min(min,luma);max=Math.max(max,luma);
+ }
+ return max<=104&&max-min<=36;
+}
+function caption(t){
+ const c=D.subtitles.find(v=>t>=v.start&&t<v.end);if(!c)return;
+ const lines=D.legacyCaptions?wrap(ctx,c.text,40,1660,500):captionLines(c.text);
+ if(lines.length>2||lines.some(line=>ctx.measureText(line).width>1660))throw Error('字幕超过两行或宽度不足，请拆句');
+ const w=Math.max(...lines.map(l=>ctx.measureText(l).width))+42,h=lines.length*49+20,x=(W-w)/2,y=H-62-h;
+ if(!D.legacyCaptions&&darkCaptionRegion(x,y,w,h)){
+  const top=y-38,fade=ctx.createLinearGradient(0,top,0,H);
+  fade.addColorStop(0,'rgba(0,0,0,0)');fade.addColorStop(1,'rgba(0,0,0,.34)');
+  ctx.fillStyle=fade;ctx.fillRect(0,top,W,H-top);
+ }else{
+  ctx.fillStyle=D.legacyCaptions?'#202027ef':'rgba(32,34,41,.66)';
+  ctx.beginPath();ctx.roundRect(x,y,w,h,9);ctx.fill();
+ }
+ ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='top';
+ lines.forEach((line,i)=>ctx.fillText(line,W/2,y+10+i*49));
+}
 async function videoAt(t){const tr=transitionAt(t),active=tr?[D.scenes[tr.i-1],tr.s]:[D.scenes.find(s=>t>=s.start&&t<s.end)||D.scenes.at(-1)];await Promise.all(active.flatMap(s=>Object.keys(D.assets).filter(id=>D.assets[id].kind==='video'&&(s.asset===id||s.assets?.includes(id))).map(async id=>{const v=videos[s.id+':'+id],at=Math.max(0,t-s.start)+(D.assets[id].start||0);if(at>v.duration+.001)throw Error('录屏素材不足：'+id);if(Math.abs(v.currentTime-at)<.0001&&v.readyState>=2)return;await new Promise((r,j)=>{const timer=setTimeout(()=>j(Error('视频定位超时：'+id)),10000);v.addEventListener('seeked',()=>{clearTimeout(timer);r()},{once:true});v.currentTime=Math.min(at,v.duration-.001)})}))) }
 window.readyPromise=(async()=>{await document.fonts.ready;await Promise.all(Object.entries(D.assets).map(async([id,a])=>{if(a.kind==='video'){await Promise.all(D.scenes.filter(s=>s.asset===id||s.assets?.includes(id)).map(async s=>{const v=document.createElement('video');v.muted=true;v.preload='auto';const ready=new Promise((r,j)=>{v.onloadeddata=r;v.onerror=()=>j(Error('视频无法加载：'+id))});v.src=a.url;await ready;videos[s.id+':'+id]=v}))}else{const im=document.createElement('img');im.src=a.url;await im.decode();loaded[id]=im}}));await window.drawFrame(0,false);return true})();
 window.drawFrame=async(t,blur=true)=>{t=Math.max(0,Math.min(D.duration-.00001,t));const tr=transitionAt(t);ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;if(blur&&tr?.tr.type==='whip'){const sk=sum.getContext('2d');sk.clearRect(0,0,W,H);for(let j=0;j<9;j++){const st=Math.max(0,Math.min(D.duration-.00001,t+(j/8*3.2-1.6)/30));await videoAt(st);raw(sample.getContext('2d'),st);sk.globalAlpha=1/(j+1);sk.drawImage(sample,0,0)}ctx.drawImage(sum,0,0)}else{await videoAt(t);raw(ctx,t)}caption(t);return true};

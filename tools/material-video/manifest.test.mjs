@@ -13,3 +13,17 @@ test('视频匹配的时间连续性未实现时明确拒绝',()=>{const p=plan(
 test('硬切不作为重复同类动效的绕过方式',()=>{const p=plan();p.duration=14;p.scenes[2].transition={type:'cut',duration:0};p.scenes.push({id:'d',start:12,end:14,layout:'wave',title:'继续',transition:{type:'whip',duration:.5}});assert.throws(()=>validatePlan(p),/连续.*whip/)});
 test('带右侧图片的文字与配音镜头仍检查素材引用',()=>{for(const layout of['quote','wave']){const p=plan();p.scenes[1]={...p.scenes[1],layout,asset:'page'};assert.equal(validatePlan(p).scenes[1].asset,'page');p.scenes[1].asset='missing';assert.throws(()=>validatePlan(p),/素材缺失/)}});
 test('网页整幅分镜可接入 media，其他布局不接收 fullBleed',()=>{const p=plan();p.scenes[2].fullBleed=true;assert.equal(validatePlan(p).scenes[2].fullBleed,true);p.scenes[0].fullBleed=true;assert.throws(()=>validatePlan(p),/fullBleed/)});
+
+test('清理单条行首标点，断行标点回归上一行，保留引号、时间和原清单',()=>{
+ const p=plan();p.subtitles[0].text=' ， 「先试一次」\n 。再决定';
+ assert.deepEqual(validatePlan(p).subtitles,[{start:0,end:2,text:'「先试一次」。\n再决定'}]);
+ assert.equal(validatePlan(p,{legacyCaptions:true}).subtitles[0].text,p.subtitles[0].text);
+ p.subtitles[0].text='，。';assert.throws(()=>validatePlan(p),/字幕需要正文/);
+});
+
+test('独立 BGM 支持可选增益，拒绝错误路径和超限音量',()=>{
+ const p=plan();p.music={path:'music.wav'};
+ assert.deepEqual(validatePlan(p).music,{path:'music.wav',gain:.16});
+ p.music.gain=1;assert.throws(()=>validatePlan(p),/music.gain/);
+ p.music={gain:.1};assert.throws(()=>validatePlan(p),/music.path/);
+});

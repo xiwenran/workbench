@@ -25,6 +25,7 @@ export interface VideoDocument {
   revision: number; status: VideoStatus; createdAt: string; updatedAt: string;
   sources: VideoSource[]; shots: VideoShot[]; assets: VideoAsset[];
   referenceAssetIds: string[]; audioAssetId?: string; captions: VideoCaption[];
+  music?: { assetId: string; gain: number };
   sfx?: Array<{kind:'tap'|'paper'|'pop'|'chime';time:number;gain:number}>;
   audioScriptSha256?: string;
   drawingTool?:'hand'|'none';
@@ -37,7 +38,7 @@ export interface VideoDocument {
   error?: string;
 }
 export interface VideoCreateInput { handdrawPreset?: 'xili-notes-v1'; title: string; brief?: string; audience?: string; template?: VideoTemplate; ratio?: '16:9' | '9:16'; targetSeconds?: number }
-export interface VideoUpdateInput { drawingOverlays?: VideoNotebookLayer[]; revision: number; sfx?: VideoDocument['sfx']; title?: string; brief?: string; audience?: string; template?: VideoTemplate; ratio?: '16:9' | '9:16'; targetSeconds?: number; shots?: VideoShot[]; referenceAssetIds?: string[]; audioAssetId?: string; captions?: VideoCaption[];drawingStyle?: VideoDrawingStyle;drawingTool?:'hand'|'none'; drawingActions?: VideoDrawingAction[]; drawingLabels?: VideoDrawingLabel[] }
+export interface VideoUpdateInput { drawingOverlays?: VideoNotebookLayer[]; revision: number; sfx?: VideoDocument['sfx']; title?: string; brief?: string; audience?: string; template?: VideoTemplate; ratio?: '16:9' | '9:16'; targetSeconds?: number; shots?: VideoShot[]; referenceAssetIds?: string[]; audioAssetId?: string; music?: VideoDocument['music'] | null; captions?: VideoCaption[];drawingStyle?: VideoDrawingStyle;drawingTool?:'hand'|'none'; drawingActions?: VideoDrawingAction[]; drawingLabels?: VideoDrawingLabel[] }
 export const VIDEO_TEMPLATES: Array<{ id: VideoTemplate; name: string; description: string }> = [
   { id: 'characters', name: '草地牛＋噜噜', description: '角色插画、动作与讲解' },
   { id: 'handdraw', name: '手绘讲解', description: '逐笔描绘、填色与口播' },

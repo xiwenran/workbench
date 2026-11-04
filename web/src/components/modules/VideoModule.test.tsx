@@ -32,6 +32,7 @@ test('本人配音先报价，取消和 Esc 不生成，只有明确确认才传
   const button=(label:string)=>[...document.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent===label)!;
   try{
     await act(async()=>root.render(<VideoModule projectId="A"/>));
+    assert.ok(document.querySelector('input[aria-label="导入配乐"]'));
     await act(async()=>button('生成本人配音与字幕').click());assert.equal(quoted,1);assert.equal(generated,0);
     assert.match(document.querySelector('[role="dialog"]')!.textContent!,/9\.90/);
     await act(async()=>button('暂不生成').click());assert.equal(document.querySelector('[role="dialog"]'),null);assert.equal(generated,0);

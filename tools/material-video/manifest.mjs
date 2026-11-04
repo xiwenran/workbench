@@ -1,13 +1,20 @@
+import {normalizeCaptionText} from '../../scripts/video/production-output.mjs';
+
 const layouts=new Set(['hero','wave','media','focus','compare','quote']);
 const motions=new Set(['cut','whip','zoom','iris','wipe','match','dissolve']);
 const finite=x=>typeof x==='number'&&Number.isFinite(x);
 const fail=s=>{throw Error(s)};
-export function validatePlan(input){
+export function validatePlan(input,{legacyCaptions=false}={}){
  const p=structuredClone(input);
  if(p.version!==1)fail('version 必须为 1');
  if(!finite(p.duration)||p.duration<=0)fail('duration 必须为正数');
  if(!p.audio||typeof p.audio.path!=='string'||!p.audio.path.trim())fail('必须提供原配音 audio.path');
  p.audio.start??=0;if(!finite(p.audio.start)||p.audio.start<0)fail('audio.start 无效');
+ if(p.music!==undefined){
+  if(!p.music||typeof p.music.path!=='string'||!p.music.path.trim())fail('music.path 必须是独立 BGM 文件');
+  p.music.gain??=.16;
+  if(!finite(p.music.gain)||p.music.gain<0||p.music.gain>.2)fail('music.gain 应在 0—0.2 之间');
+ }
  if(!Array.isArray(p.scenes)||!p.scenes.length)fail('至少提供一个分镜');
  p.assets??={};p.subtitles??=[];const ids=new Set();let end=0,previousMotion;
  for(const [i,s]of p.scenes.entries()){
@@ -39,7 +46,12 @@ export function validatePlan(input){
  }
  if(Math.abs(end-p.duration)>.001)fail('镜头总时长与 duration 不一致');
  let subEnd=0;
- for(const c of p.subtitles){if(!finite(c.start)||!finite(c.end)||c.start<subEnd-.001||c.end<=c.start||c.end>p.duration+.001||typeof c.text!=='string'||!c.text.trim()||c.text.length>70)fail('字幕时间重叠、越界或文字无效/过长');subEnd=c.end}
+ for(const c of p.subtitles){
+  if(!finite(c.start)||!finite(c.end)||c.start<subEnd-.001||c.end<=c.start||c.end>p.duration+.001||typeof c.text!=='string'||!c.text.trim()||c.text.length>70)fail('字幕时间重叠、越界或文字无效/过长');
+  if(!legacyCaptions)c.text=normalizeCaptionText(c.text);
+  if(!c.text||c.text.split('\n').length>2)fail('字幕需要正文且最多两行，请整理标点或拆句');
+  subEnd=c.end;
+ }
  for(const [key,a]of Object.entries(p.assets)){if(!/^[A-Za-z][A-Za-z0-9_-]*$/.test(key)||['constructor','prototype'].includes(key))fail('素材名称应为字母开头的简单标识');if(!a||typeof a.path!=='string'||!['image','video'].includes(a.kind))fail(`素材 ${key} 应含 path 与 kind(image/video)`);if(a.start!==undefined&&(!finite(a.start)||a.start<0))fail(`素材 ${key} start 无效`)}
  p.title??='素材解说视频';return p;
 }

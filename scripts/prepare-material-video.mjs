@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 export const materialVideoFiles = [
+  'scripts/video/production-output.mjs',
   'skills/ip-handdraw-video/references/common-production.md',
   ...['cli.mjs','audio-peaks.mjs','manifest.mjs','render-web.mjs','runtime.js','preview.html','README.md','NOTICE','LICENSE'].map(f=>'tools/material-video/'+f),
   ...['SKILL.md','agents/openai.yaml','references/reuse.md','references/production.md','references/motion-recipes.md','references/approved-narrative.md','templates/production-brief.md','templates/shot-card.json','scripts/video.mjs','scripts/video.sh','assets/keynote-reference/baseline.json','assets/narrative-reference/baseline.json'].map(f=>'skills/ip-material-video/'+f)

@@ -282,7 +282,7 @@ export class VideoWorkspaceService {
       this.#check(d, input.revision);
       for (const [key, max] of [['title', 200], ['brief', 20000], ['audience', 500]] as const) if (input[key] !== undefined) d[key] = text(input[key], key, max, key === 'brief');
       for (const key of ['template', 'ratio', 'targetSeconds','drawingTool'] as const) if (input[key] !== undefined) (d as any)[key] = input[key];
-      if(input.template==='characters'){delete d.drawingActions;delete d.drawingLabels;delete d.drawingStyle;delete d.drawingOverlays;}
+      if(input.template==='characters'){delete d.drawingActions;delete d.drawingLabels;delete d.drawingStyle;delete d.drawingOverlays;delete d.music;}
       this.#settings(d);
       if (input.shots !== undefined) {
         if (!Array.isArray(input.shots) || input.shots.length > 500) return fail('分镜格式无效。');
@@ -296,6 +296,13 @@ export class VideoWorkspaceService {
       }
       if (input.referenceAssetIds !== undefined) { if (!Array.isArray(input.referenceAssetIds) || input.referenceAssetIds.some(a => !d.assets.some(v => v.id === a && v.kind === 'image'))) return fail('角色参考不属于本视频。'); d.referenceAssetIds = [...new Set(input.referenceAssetIds)]; }
       if (input.audioAssetId !== undefined) { if (!d.assets.some(a => a.id === input.audioAssetId && a.kind === 'audio')) return fail('旁白不属于本视频。'); d.audioAssetId = input.audioAssetId;delete d.audioScriptSha256; }
+      if (input.music === null) delete d.music;
+      else if (input.music !== undefined) {
+        const {assetId, gain} = input.music;
+        if (d.template !== 'handdraw' || !d.assets.some(asset => asset.id === assetId && asset.kind === 'audio') || !Number.isFinite(gain) || gain < 0 || gain > .2) return fail('手绘配乐素材或音量无效。');
+        d.music = {assetId, gain};
+      }
+      if (d.music && d.music.assetId === d.audioAssetId) return fail('配乐和旁白需要使用独立音轨。');
       if (input.captions !== undefined) d.captions = captions(input.captions);
       if(input.sfx!==undefined){if(!Array.isArray(input.sfx)||input.sfx.length>500)return fail('角色音效数量无效。');d.sfx=input.sfx.map(s=>{if(!s||!['tap','paper','pop','chime'].includes(s.kind)||!Number.isFinite(s.time)||s.time<0||s.time>d.shots.reduce((n,s)=>n+(s.seconds??0),0)||!Number.isFinite(s.gain)||s.gain<0||s.gain>.3)return fail('角色音效参数无效。');return {kind:s.kind,time:s.time,gain:s.gain};});}
       if(d.audioScriptSha256&&d.audioScriptSha256!==digest(JSON.stringify(d.shots.map(s=>s.narration)))){delete d.audioAssetId;delete d.audioScriptSha256;d.captions=[];d.shots.forEach(s=>{delete s.seconds;});}
@@ -342,24 +349,26 @@ export class VideoWorkspaceService {
     if(!item?.text.trim())return fail('该采集记录尚未取得正文，请补充原文后使用。');
     return this.addSource(projectId,id,{revision,title:item.title,text:`来源作者：${item.author??'未取得'}\n采集时间：${job.createdAt}\n\n${item.text}`,...(item.url?{url:item.url}:{})});
   }
-  async addAsset(projectId: string, id: string, input: { revision: number; kind: 'image' | 'audio'; filename: string; bytes: Buffer; reference?: boolean }) {
+  async addAsset(projectId: string, id: string, input: { revision: number; kind: 'image' | 'audio'; filename: string; bytes: Buffer; reference?: boolean; music?: boolean }) {
     const extension = path.extname(input.filename).toLowerCase();
     if (!['image', 'audio'].includes(input.kind) || !input.bytes.length || input.bytes.length > (input.kind === 'image' ? 20 : 100) * 1024 * 1024 || !(input.kind === 'image' ? ['.png', '.jpg', '.jpeg', '.webp'] : ['.wav', '.mp3', '.m4a', '.aac', '.ogg']).includes(extension)) return fail('素材格式或大小不支持。');
     if (input.kind === 'image' && !(input.bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])) || input.bytes.subarray(0, 3).equals(Buffer.from([255,216,255])) || input.bytes.toString('ascii', 0, 4) === 'RIFF' && input.bytes.toString('ascii', 8, 12) === 'WEBP')) return fail('图片内容与格式不符。');
     return this.#change(projectId, id, async (d, root) => {
       this.#check(d, input.revision);
+      if (input.music && (input.kind !== 'audio' || input.reference || d.template !== 'handdraw')) return fail('配乐需要独立的手绘视频音频素材。');
       const asset = await this.#storeAsset(root, input.kind, extension, input.bytes);
       try {
         if(input.kind==='audio'){
           const duration=await this.#audioDuration(await this.#file(root,asset.path));
-          if(!input.reference&&(d.drawingActions?.length||d.drawingLabels?.length||d.drawingOverlays?.length))this.#handdraw(d,duration);
+          if(!input.reference&&!input.music&&(d.drawingActions?.length||d.drawingLabels?.length||d.drawingOverlays?.length))this.#handdraw(d,duration);
         }
       } catch(error) {
         await fs.unlink(path.join(root,asset.path));
         throw error;
       }
       d.assets.push(asset);
-      if (input.kind === 'audio') {if(!input.reference){d.audioAssetId = asset.id;delete d.audioScriptSha256;}} else if (input.reference) d.referenceAssetIds.push(asset.id);
+      if (input.music) d.music = {assetId: asset.id, gain: .16};
+      else if (input.kind === 'audio') {if(!input.reference){d.audioAssetId = asset.id;delete d.audioScriptSha256;}} else if (input.reference) d.referenceAssetIds.push(asset.id);
       this.#edited(d);
     });
   }
@@ -442,12 +451,12 @@ export class VideoWorkspaceService {
           : '角色镜头另含characterLayers数组，使用image/text/arrow/line/underline分层；支持bold、lineWidth、points及keys:{t,x,y,w,angle,alpha,progress}。image的assetId固定为shot，crop为真实成图的0到1裁区，1280宽设计平面，底部110像素留字幕。imagePrompt描述透明背景、独立角色姿态和道具的分区素材板，保持草地牛与水豚噜噜身份，每个姿态中的角色都由完整连贯的头颈、躯干和四肢构成；正在接触的人物和道具在同一幅完整情境图中生成，表演通过完整姿态精灵和from/to切换实现。按讲述设计疑惑、认真、明白等表情、视线和全身姿态，手要实际抓握道具，安排坐姿或侧向动作及必要道具近景，关键短语与动作互相配合；局部表演推进含义。';
       const locked = !!d.audioAssetId && d.captions.length > 0 && d.shots.length > 0;
       let guidance = '';
-      if (d.drawingStyle) {
+      if (d.template === 'handdraw') {
         const directory = path.join(this.options.runtimeRoot ?? process.cwd(), 'skills/ip-handdraw-video/references');
         const guides = ['common-production.md', 'handdraw-notebook.md'];
         guidance = (await Promise.all(guides.map(file => fs.readFile(path.join(directory, file), 'utf8')))).join('\n\n');
       }
-      const notebook = d.template==='handdraw'&&locked ? `\n同时返回drawingOverlays数组：kind为handwriting/image/stroke/waveform；id唯一；start/drawEnd/end为真实秒数；frame为归一化x/y/w/h，y+h<=0.82。手写text单行短句，size18..80；image/waveform引用当前assets中的对应assetId；stroke使用0..1的points与lineWidth。按原字幕安排前十秒的绘制、写重点和材料展开。可返回drawingActions，每个动作使用当前图片assetId、id/start/end/sceneEnd/drawingFrame/drawingParts；画完缩入侧面时增加settleFrame及settleEnd，end<settleEnd<=sceneEnd。手绘主体与真实材料彼此补充，批注必须放在主体之外。已有素材与编排：${JSON.stringify({assets:d.assets.map(a=>({id:a.id,kind:a.kind,path:a.path})),shots:d.shots,actions:d.drawingActions,overlays:d.drawingOverlays})}` : '';
+      const notebook = d.template==='handdraw'&&locked ? `\n已保存的动作和图层由项目保留。只为尚未编排的类别返回 drawingOverlays 或 drawingActions。drawingOverlays 支持 handwriting/image/stroke/waveform；id 唯一；start/drawEnd/end 为真实秒数；frame 为归一化 x/y/w/h，y+h<=0.82。手写 text 单行短句，size18..80；image/waveform 引用当前 assets 中的对应 assetId；stroke 使用 0..1 的 points 与 lineWidth。按原字幕安排前十秒的绘制、写重点和材料展开。drawingActions 使用当前图片 assetId、id/start/end/sceneEnd/drawingFrame/drawingParts；主体画完后移位使用 settleFrame 和 settleEnd，end<settleEnd<=sceneEnd。手绘主体与真实材料彼此补充，批注放在主体之外。已有素材与编排：${JSON.stringify({assets:d.assets.map(a=>({id:a.id,kind:a.kind,path:a.path})),shots:d.shots,actions:d.drawingActions,overlays:d.drawingOverlays})}` : '';
       const timing = locked ? '\n已锁定真实旁白，本轮逐字保留各幕narration及顺序，只完善视觉和动作，seconds必须沿用实测值。按各幕字幕真实起止安排动作。'+JSON.stringify({shots:d.shots.map(s=>({narration:s.narration,seconds:s.seconds})),captions:d.captions}) : '\n此轮为口播与画面设计，声音生成后再按真实时间完善视觉；动作时间不能声称已对词。';
       job.submitted = true;
       await this.#checkpoint(projectId, id, job);
@@ -479,8 +488,8 @@ export class VideoWorkspaceService {
     const shots=this.#parseShots(value,d),next={...d,shots};
     if(d.template==='handdraw'&&d.audioAssetId&&d.captions.length&&d.shots.length){
       const parsed=JSON.parse(value.replace(/^```(?:json)?\s*|\s*```$/g,''));
-      if(parsed.drawingOverlays!==undefined)next.drawingOverlays=parsed.drawingOverlays;
-      if(parsed.drawingActions!==undefined)next.drawingActions=parsed.drawingActions;
+      if(!d.drawingOverlays?.length&&parsed.drawingOverlays!==undefined)next.drawingOverlays=parsed.drawingOverlays;
+      if(!d.drawingActions?.length&&parsed.drawingActions!==undefined)next.drawingActions=parsed.drawingActions;
       this.#handdraw(next,shots.reduce((n,s)=>n+(s.seconds??0),0));
       await this.#drawingImages(next,root);
     }
@@ -684,6 +693,15 @@ export class VideoWorkspaceService {
       hand={path:relative,nib:[94,16],wrist:[454,552]};
     }
     if(d.template==='handdraw'){
+      const configuredMusic = d.music;
+      let music;
+      if (configuredMusic) {
+        const asset = d.assets.find(asset => asset.id === configuredMusic.assetId && asset.kind === 'audio');
+        if (!asset || asset.id === audio.id) return fail('找不到独立的手绘配乐，请重新导入。');
+        const file = await this.#file(root, asset.path);
+        if (digest(await fs.readFile(file)) !== asset.sha256) return fail('配乐素材已变化，请重新导入。');
+        music = {path: asset.path, gain: configuredMusic.gain};
+      }
       const overlays=await Promise.all((d.drawingOverlays??[]).map(async layer=>{
         const {assetId,...value}=layer;
         if(!assetId)return value;
@@ -695,7 +713,7 @@ export class VideoWorkspaceService {
         return {...value,path:asset.path};
       }));
       const actions=d.drawingActions?.length?d.drawingActions.map(a=>({s:{...a,imageAssetId:a.assetId},start:a.start,end:a.end,sceneEnd:a.sceneEnd,explicit:true})):timeline.map(item=>({...item,sceneEnd:item.end,explicit:false}));
-      return {...common,style:'HANDDRAW',overlays,...(preset?{layout:{...preset.layout,...d.drawingStyle?.layout}}:{}),...(hand?{hand}:{}),labels:d.drawingLabels?.map(label=>({...label,x:Math.round(label.x*width),y:Math.round(label.y*height)}))??[],actions:await Promise.all(actions.map(async({s,start,end,sceneEnd,explicit})=>{
+      return {...common,style:'HANDDRAW',overlays,...(music?{music}:{}),...(preset?{layout:{...preset.layout,...d.drawingStyle?.layout}}:{}),...(hand?{hand}:{}),labels:d.drawingLabels?.map(label=>({...label,x:Math.round(label.x*width),y:Math.round(label.y*height)}))??[],actions:await Promise.all(actions.map(async({s,start,end,sceneEnd,explicit})=>{
       if(!s.drawingParts?.length)return fail('手绘镜头需要按画面划分语义部件，请补充分镜。');
       const asset=d.assets.find(a=>a.id===s.imageAssetId&&a.kind==='image');if(!asset)return fail('手绘画面不存在。');
       const frame=s.drawingFrame??{x:.06,y:.16,w:.88,h:.64};

@@ -3,11 +3,16 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
+import { duckedMusicFilters } from './production-output.mjs';
 
-export function run(executable, args) {
+export function run(executable, args, input) {
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, args, { shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(executable, args, { shell: false, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
     let stdout = '', stderr = '';
+    if (input !== undefined) {
+      child.stdin.on('error', error => { if (error.code !== 'EPIPE') reject(error); });
+      child.stdin.end(input);
+    }
     child.stdout.on('data', b => { stdout = (stdout + b).slice(-1000000); });
     child.stderr.on('data', b => { stderr = (stderr + b).slice(-4000); });
     child.on('error', reject); child.on('close', code => code === 0 ? resolve(stdout) : reject(new Error(stderr)));
@@ -33,9 +38,12 @@ export async function finishVideo(p, picturePath, output, fingerprint, duration,
   const videoPath = path.join(output, 'film.mp4'), coverPath = path.join(output, 'cover.png'), subtitlePath = path.join(output, 'captions.srt');
   const args = ['-v', 'error', '-y', '-i', picturePath, '-i', p.voicePath];
   const filters = [`[1:a]adelay=${Math.round((p.lead || 0) * 1000)}:all=1,apad,atrim=0:${count / p.fps}[voice]`];
-  const mixes = ['[voice]'];
-  if (p.music) { args.push('-stream_loop', '-1', '-i', p.music.path); filters.push(`[2:a]volume=${p.music.gain}[music]`); mixes.push('[music]'); }
-  filters.push(`${mixes.join('')}amix=inputs=${mixes.length}:normalize=0:duration=first,alimiter=limit=0.97:level=false:latency=true[a]`);
+  if (p.music) {
+    args.push('-stream_loop', '-1', '-i', p.music.path);
+    filters.push(...duckedMusicFilters('[voice]', '[2:a:0]', p.music.gain));
+  } else {
+    filters.push('[voice]amix=inputs=1:normalize=0:duration=first,alimiter=limit=0.97:level=false:latency=true[a]');
+  }
   args.push('-filter_complex', filters.join(';'), '-map', '0:v:0', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-t', String(count / p.fps), '-movflags', '+faststart', videoPath);
   await run(process.env.FFMPEG || 'ffmpeg', args);
   const probe = JSON.parse(await run(process.env.FFPROBE || 'ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', videoPath]));
@@ -46,5 +54,6 @@ export async function finishVideo(p, picturePath, output, fingerprint, duration,
   fs.writeFileSync(subtitlePath, p.captions.filter(c => c.start < duration).map((c, i) => `${i + 1}\n${stamp(c.start)} --> ${stamp(Math.min(c.end, duration))}\n${c.text}\n`).join('\n'));
   const result = { videoPath, coverPath, subtitlePath, duration: Number(probe.format.duration), cacheHit: false };
   const hashes = Object.fromEntries([videoPath, coverPath, subtitlePath].map(f => [path.basename(f), createHash('sha256').update(fs.readFileSync(f)).digest('hex')]));
-  fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify({ fingerprint, result, hashes, frames: count, fullDecode: 'pass', narrationSpeed: 'unchanged', humanReview: 'required', renderer }, null, 2));
+  const audioMix = p.music ? { musicGain: p.music.gain, ducking: 'sidechain' } : { mode: 'provided-audio' };
+  fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify({ fingerprint, result, hashes, frames: count, fullDecode: 'pass', narrationSpeed: 'unchanged', audioMix, humanReview: 'required', renderer }, null, 2));
 }

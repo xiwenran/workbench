@@ -16,7 +16,7 @@ const runtime=path.resolve(option('--runtime')??process.env.WORKBENCH_VIDEO_RUNT
 const project=path.resolve(arg??'.');
 const json=async(file:string)=>JSON.parse(await fs.readFile(file,'utf8'));
 async function currentRuntime(){
- for(const file of ['render-handdraw.py','handdraw_notebook.py','render-native.mjs','render-common.mjs','render-autopilot.mjs']){
+ for(const file of ['render-handdraw.py','handdraw_notebook.py','render-native.mjs','render-common.mjs','render-autopilot.mjs','production-output.mjs']){
   const digest=(p:string)=>fs.readFile(p).then(b=>createHash('sha256').update(b).digest('hex'));
   if(await digest(path.join(runtime,'scripts/video',file))!==await digest(path.join(repo,'scripts/video',file)))throw Error('视频运行组件与当前源码不一致，请准备对应版本资源；不能直接使用旧安装包的渲染器');
  }
@@ -46,6 +46,11 @@ async function importWorkbench(){
   const audio=await owned(project,m.voice.path);if(m.voice.tail||m.voice.lead)throw Error('导入前请把片头/片尾留白写入真实音轨，避免估算时间');
   const probe=await resolveVideoTool('ffprobe',runtime),duration=Number(JSON.parse((await execute(probe,['-v','error','-show_entries','format=duration','-of','json',audio])).stdout).format.duration);
   d=await service.addAsset(projectId,d.id,{revision:d.revision,kind:'audio',filename:path.basename(audio),bytes:await fs.readFile(audio)});
+  if(m.music){
+   const music=await owned(project,m.music.path);
+   d=await service.addAsset(projectId,d.id,{revision:d.revision,kind:'audio',filename:path.basename(music),bytes:await fs.readFile(music),music:true});
+   if(m.music.gain!==undefined)d=await service.update(projectId,d.id,{revision:d.revision,music:{assetId:d.music!.assetId,gain:m.music.gain}});
+  }
   const mapped=(file:string)=>{const id=map.get(file);if(!id)throw Error('素材未登记');return id;};
   for(const rel of new Set<string>((m.overlays??[]).filter((l:any)=>l.kind==='waveform').map((l:any)=>l.path))){d=await service.addAsset(projectId,d.id,{revision:d.revision,kind:'audio',filename:path.basename(rel),bytes:await fs.readFile(await owned(project,rel)),reference:true});map.set(rel,d.assets.at(-1)!.id);}
   const actions=m.actions.map((a:any,i:number)=>({...((a.settleFrame)?{settleFrame:a.settleFrame,settleEnd:a.settleEnd}:{}),id:a.id??`action-${i}`,assetId:mapped(a.path),...(a.title?{title:a.title}:{}),...(a.crop?{drawingSourceRect:a.crop}:{}),...(a.polygon?{drawingSourcePolygon:a.polygon}:{}),...(a.outlineMask?{outlineAssetId:mapped(a.outlineMask)}:{}),start:a.start,end:a.end,sceneEnd:a.sceneEnd,drawingFrame:{x:a.x/m.width,y:a.y/m.height,w:a.w/m.width,h:a.h/m.height},drawingParts:a.parts,drawingSpeed:a.drawingSpeed??preset.drawing.speed,drawingPlaybackRate:a.drawingPlaybackRate??preset.drawing.playbackRate}));
@@ -77,7 +82,7 @@ else if(command==='prepare'){await script('prepare.py');}
 else if(command==='export'){
  if(!rest[0])throw Error('export 需要新的导出目录');const target=path.resolve(rest[0]);if(target===project||target.startsWith(project+path.sep))throw Error('导出目录应位于制作项目之外');
  const raw=await fs.readFile(await owned(project,'manifest.json')),m=JSON.parse(raw.toString('utf8'));if(m.style!=='HANDDRAW'||m.version!==1)throw Error('仅导出手绘制作项目');
- const files=new Set<string>(['manifest.json',m.voice.path,m.captionFont,...(m.overlays??[]).filter((l:any)=>l.path).map((l:any)=>l.path),...(m.font?[m.font]:[]),...(m.hand?.path?[m.hand.path]:[]),...m.actions.flatMap((a:any)=>[a.path,...(a.outlineMask?[a.outlineMask]:[]),...(a.context?.path?[a.context.path]:[])])]);
+ const files=new Set<string>(['manifest.json',m.voice.path,m.captionFont,...(m.music?[m.music.path]:[]),...(m.overlays??[]).filter((l:any)=>l.path).map((l:any)=>l.path),...(m.font?[m.font]:[]),...(m.hand?.path?[m.hand.path]:[]),...m.actions.flatMap((a:any)=>[a.path,...(a.outlineMask?[a.outlineMask]:[]),...(a.context?.path?[a.context.path]:[])])]);
  for(const rel of ['project-info.json','preset.json','narration.json','scenes.json','speech.json','README.md','prompt-template.md','font.OFL.txt','assets/font.OFL.txt','accepted-preview.mp4']){try{await fs.lstat(path.join(project,rel));files.add(rel);}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}}
  if(files.has('project-info.json'))for(const rel of (await json(await owned(project,'project-info.json'))).references??[])files.add(rel);
  const sources=new Map<string,string>();for(const rel of files)sources.set(rel,await owned(project,rel));await fs.mkdir(target);const hashes:Record<string,string>={};

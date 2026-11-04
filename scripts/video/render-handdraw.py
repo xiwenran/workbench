@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 import subprocess
 import sys
+from functools import lru_cache
 packages = os.environ.get('VIDEO_PYTHON_PACKAGES')
 if packages:
     sys.path.insert(0, packages)
@@ -23,7 +24,9 @@ from video_renderer import asset_tip
 from handdraw_notebook import Notebook, rect, number
 
 manifest, output, duration = Path(sys.argv[1]), Path(sys.argv[2]), float(sys.argv[3])
+closing_marks = sys.argv[4]
 p = json.loads(manifest.read_text())
+p['captions'] = json.load(sys.stdin)
 base = manifest.parent
 width, height, fps = p['width'], p['height'], p['fps']
 font = base / p['captionFont'] if p.get('captionFont') else RESOURCE / 'vendor/video/stickman/assets/fonts/NotoSans.ttf'
@@ -36,6 +39,55 @@ label_bottom = layout.get('labelBottom', height * .82)
 if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in (caption_size, caption_baseline, label_bottom)) or not (12 if 'captionSize' in layout else 1) <= caption_size <= 96 or not height * .7 <= caption_baseline <= height - 8 or not height * .6 <= label_bottom <= caption_baseline - caption_size:
     raise ValueError('Invalid handdraw layout dimensions')
 caption_font = ImageFont.truetype(str(font), round(caption_size))
+caption_anchor = 'ms' if 'captionBaseline' in layout else 'mb'
+
+@lru_cache(maxsize=512)
+def caption_layout(text):
+    def fits(line):
+        return caption_font.getlength(line) <= width * .9
+
+    lines = text.split('\n')
+    if all(fits(line) for line in lines):
+        return lines
+    if len(lines) == 1:
+        candidates = []
+        for index in range(1, len(text)):
+            left, right = text[:index].rstrip(), text[index:].lstrip()
+            if not left or not right or right[0] in closing_marks or not (fits(left) and fits(right)):
+                continue
+            balance = abs(caption_font.getlength(left) - caption_font.getlength(right))
+            if left[-1] not in closing_marks:
+                balance += width * .35
+            candidates.append((balance, left, right))
+        if candidates:
+            _, left, right = min(candidates)
+            return [left, right]
+    raise ValueError('字幕超过两行或宽度不足，请拆句')
+
+def draw_caption(image, text):
+    lines = caption_layout(text)
+    draw = ImageDraw.Draw(image)
+    points = [(width / 2, caption_baseline - (len(lines) - i - 1) * caption_size * 1.2) for i in range(len(lines))]
+    boxes = [draw.textbbox(point, line, font=caption_font, anchor=caption_anchor) for point, line in zip(points, lines)]
+    x0 = max(0, math.floor(min(box[0] for box in boxes) - caption_size * .45))
+    y0 = max(0, math.floor(min(box[1] for box in boxes) - caption_size * .23))
+    x1 = min(width, math.ceil(max(box[2] for box in boxes) + caption_size * .45))
+    y1 = min(height, math.ceil(max(box[3] for box in boxes) + caption_size * .23))
+    sample = np.asarray(image.crop((x0, y0, x1, y1)).resize((24, 6)).convert('RGB'))
+    luma = sample @ np.array([.2126, .7152, .0722])
+    if luma.max() <= 104 and luma.max() - luma.min() <= 36:
+        top = max(0, y0 - round(caption_size))
+        fade = Image.new('RGBA', (width, height - top))
+        alpha = Image.fromarray(np.linspace(0, 87, height - top, dtype=np.uint8).reshape(-1, 1))
+        fade.putalpha(alpha.resize(fade.size))
+        image.alpha_composite(fade, (0, top))
+    else:
+        pill = Image.new('RGBA', (x1 - x0, y1 - y0))
+        ImageDraw.Draw(pill).rounded_rectangle((0, 0, pill.width - 1, pill.height - 1), radius=round(caption_size * .22), fill=(32, 34, 41, 168))
+        image.alpha_composite(pill, (x0, y0))
+    for point, line in zip(points, lines):
+        draw.text(point, line, font=caption_font, fill='white', anchor=caption_anchor)
+
 labels = p.get('labels', [])
 if not isinstance(labels, list) or len(labels) > 100:
     raise ValueError('Handdraw supports at most 100 text labels')
@@ -300,31 +352,7 @@ def frame(t):
                 ImageDraw.Draw(image).text((label['x'], label['y']), label['text'], fill=label['color'], **style)
     cue = next((c for c in p['captions'] if c['start'] <= t < c['end']), None)
     if cue:
-        draw = ImageDraw.Draw(image)
-        lines, line = [], ''
-        for char in cue['text']:
-            next_width = draw.textlength(line + char, font=caption_font)
-            if next_width > width * .9 and line and (char not in '，。！？；：、）》」』】' or next_width > width * .96):
-                lines.append(line)
-                line = ''
-            line += char
-        if line:
-            lines.append(line)
-        if len(lines) > 2:
-            raise ValueError('Caption exceeds two lines')
-        if len(lines) == 2:
-            text = cue['text']
-            candidates = []
-            for split in range(1, len(text)):
-                left, right = text[:split], text[split:]
-                widths = [draw.textlength(value, font=caption_font) for value in (left, right)]
-                if max(widths) <= width * .9 and right[0] not in '，。！？；：、）》」』】':
-                    cost = abs(widths[0] - widths[1]) + (0 if left[-1] in '，。！？；：、' else width * .35)
-                    candidates.append((cost, [left, right]))
-            if candidates:
-                lines = min(candidates, key=lambda item: item[0])[1]
-        for i, text in enumerate(lines):
-            draw.text((width / 2, caption_baseline - (len(lines) - i - 1) * caption_size * 1.2), text, font=caption_font, fill='#303432' if layout else '#20242b', stroke_width=0 if layout else 2, stroke_fill='white', anchor='ms' if 'captionBaseline' in layout else 'mb')
+        draw_caption(image, cue['text'])
     return image.convert('RGB')
 # Use the completed first scene, after the pen has left the illustration.
 first_action = min((action for action, _, _, _ in prepared), key=lambda action: action['start'])

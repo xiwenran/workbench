@@ -154,8 +154,8 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
       return videoApi.action(projectId, document.id, document.revision, 'plan');
     }, () => { void load(); }, true);
   }
-  function upload(file: File | undefined, kind: 'image' | 'audio', reference = false) {
-    if (file && video) void mutate(() => videoApi.upload(projectId, video.id, video.revision, kind, file, reference));
+  function upload(file: File | undefined, kind: 'image' | 'audio', reference = false, music = false) {
+    if (file && video) void mutate(() => videoApi.upload(projectId, video.id, video.revision, kind, file, reference, music));
   }
   function importShotImage(file: File | undefined, shotId: string) {
     if (!file || !video || unsaved || disabled) return;
@@ -276,6 +276,10 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
             {video.referenceAssetIds.length > 0 && <div className="video-references">{video.referenceAssetIds.map(id => <img key={id} src={videoApi.mediaUrl(projectId, video.id, id)} alt="视频参考图" />)}</div>}
             {video.template==='characters'&&!video.referenceAssetIds.length&&<p className="video-muted">开始生图时自动读取已核对的公开角色参考；也可先导入自己的参考图。</p>}
             {video.audioAssetId && <audio controls src={videoApi.mediaUrl(projectId, video.id, video.audioAssetId)} />}
+            {video.template === 'handdraw' && <div className="video-row">
+              <label className="video-upload">{video.music ? '更换配乐' : '导入配乐'}<input aria-label="导入配乐" type="file" accept="audio/*" onChange={event => { upload(event.target.files?.[0], 'audio', false, true); event.target.value = ''; }} /></label>
+              {video.music && <><audio controls aria-label="配乐试听" src={videoApi.mediaUrl(projectId, video.id, video.music.assetId)} /><button type="button" onClick={() => void mutate(() => videoApi.update(projectId, video.id, {revision: video.revision, music: null}))}>移除配乐</button></>}
+            </div>}
             <p className="video-muted">{video.audioAssetId ? '配音已导入。' : '请导入配音文件。'}{video.captions.length ? `已导入 ${video.captions.length} 条字幕。` : '可导入 SRT 字幕；合成前请检查旁白与音频是否一致。'}</p>
           </fieldset></section>
           <section className="video-card"><h2>先看短样，再制作整片</h2>

@@ -65,6 +65,19 @@ async function prepared(f:Awaited<ReturnType<typeof fixture>>,template:'characte
   return f.service.update('p',d.id,{revision:d.revision,captions:[{start:0,end:.8,text:'测试'}],shots:[{id:randomUUID(),narration:'测试',imagePrompt:'简明示意',seconds:1,imageAssetId:d.assets.find(a=>a.kind==='image')!.id,drawingParts:[{id:'object',polygon:[[0,0],[1,0],[1,1],[0,1]]}]}]});
 }
 
+test('手绘配乐上传独立登记，原旁白和字幕时间保持',async()=>{
+ const f=await fixture();let d=await prepared(f,'handdraw');
+ const voice=d.audioAssetId, captions=d.captions;
+ const response=await f.upload(d,'audio',wav(),'music.wav',['music','true']);
+ assert.equal(response.status,201);
+ d=await response.json() as VideoDocument;
+ assert.equal(d.audioAssetId,voice);assert.deepEqual(d.captions,captions);
+ assert.deepEqual(d.music,{assetId:d.assets.at(-1)!.id,gain:.16});
+ const cleared=await f.json('PATCH',`/${d.id}`,{projectId:'p',revision:d.revision,music:null});
+ assert.equal(cleared.status,200);
+ assert.equal((await cleared.json() as VideoDocument).music,undefined);
+});
+
 test('短样保持完整镜头：超长首镜头保留，其他镜头维持六十秒目标',async()=>{
   const f=await fixture(),previews:Array<number|undefined>=[],render=f.service.options.render!;
   f.service.options.render=async input=>{previews.push(input.previewSeconds);return render(input);};
