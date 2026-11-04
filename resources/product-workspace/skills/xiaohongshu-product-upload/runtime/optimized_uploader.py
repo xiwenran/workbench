@@ -63,7 +63,8 @@ def load_material_cache(config):
 
 
 def persist_material_cache(config, cache):
-    with ProductLock(ROOT/'runs/locks',config['shop_name'],'material-index'):
+    # 所有店共用一个索引文件，读改写必须共用同一把锁。
+    with ProductLock(ROOT/'runs/locks','shared-material-index','material-index'):
         path=ROOT/'runs/material-index.json'
         index=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
         key=material_scope(config)
