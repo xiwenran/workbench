@@ -216,16 +216,31 @@ def direct_authorization_text(text):
     return "\\n".join(lines)
 
 
-def authorization_paths(text):
+def authorization_paths(text, *, literal=False):
     # Exact files only. A folder, a glob, or a referenced list file never grants
     # implicit access to its descendants or contents.
-    values = re.findall(r"(?:\x60|(?<![\\w/]))((?:/|~/)[^\x60\\s，。；！？、,;!?：:<>\\\"'“”「」]+)", text)
-    return {str(Path(value).expanduser().resolve()) for value in values if not any(char in value for char in "*?[]")}
+    if literal:
+        values = [text]
+    else:
+        quoted = r"\x60([^\x60\\r\\n]*)\x60"
+        unquoted = r"(?<![\\w/])((?:/|~/)[^\x60\\s，。；！？、,;!?：:<>\\\"'“”「」]+)"
+        values = [code or bare for code, bare in re.findall(quoted + "|" + unquoted, text)]
+    return {str(Path(value).expanduser().resolve()) for value in values
+            if value.startswith(("/", "~/")) and not any(char in value for char in "*?[]")}
+
+
+def authorization_clauses(text):
+    # A code span is one path even when it contains punctuation.
+    return re.findall(r"(?:\x60[^\x60\\r\\n]*\x60|[^\x60，。；！？、,;!?\\r\\n])+[，。；！？、,;!?]?", text)
+
+
+def without_excluded(paths, excluded):
+    return {file for file in paths if not any(Path(file).is_relative_to(Path(parent)) for parent in excluded)}
 
 
 def approval_clauses(text):
     negative = re.compile(r"(?:不|勿|莫|没|未|别|先不|暂不)")
-    for clause in re.findall(r"[^，。；！？、,;!?\\n]+[，。；！？、,;!?]?", direct_authorization_text(text)):
+    for clause in authorization_clauses(direct_authorization_text(text)):
         if _is_negative_or_question(clause, negative):
             continue
         clause = clause.strip().rstrip("，。；！？、,.;!?")
@@ -239,9 +254,9 @@ def proposed_authorization_paths(text):
     for line in direct_authorization_text(text).splitlines():
         # A proposal must actually list files and explain their changes. Prose
         # references and exclusions are not an approved file list.
-        match = re.fullmatch(r"\\s*(?:[-*]|[0-9]+[.)、])\\s+\x60?((?:/|~/)[^\x60\\s：:]+)\x60?\\s*[：:]\\s*(.+)", line)
-        if match and not re.search(r"不要|不修改|不改|不写|排除|只读|禁止", match[2]):
-            paths.update(authorization_paths(match[1]))
+        match = re.fullmatch(r"\\s*(?:[-*]|[0-9]+[.)、])\\s+(?:\x60([^\x60]+)\x60|((?:/|~/)[^\x60：:]+?))\\s*[：:]\\s*(.+)", line)
+        if match and not re.search(r"不要|不修改|不改|不写|排除|只读|禁止", match[3]):
+            paths.update(authorization_paths(match[1] or match[2], literal=True))
     return paths
 
 
@@ -282,9 +297,11 @@ def checked_manifest(raw_path, expected):
     excluded = document.get("explicitly_excluded", [])
     if not isinstance(excluded, list) or any(not isinstance(item, str) for item in excluded):
         raise ValueError("清单排除项格式无效")
+    excluded_paths = set()
     for item in excluded:
-        for excluded_path in authorization_paths(item):
-            paths = {file for file in paths if file != excluded_path and not Path(file).is_relative_to(Path(excluded_path))}
+        # A bare path in JSON is a complete value, including internal spaces.
+        excluded_paths.update(authorization_paths(item, literal=item.startswith(("/", "~/"))))
+    paths = without_excluded(paths, excluded_paths)
     if not paths:
         raise ValueError("清单没有可授权文件")
     return paths
@@ -346,7 +363,7 @@ def scope_ended(text):
     value = direct_authorization_text(text)
     if re.search(r"另起|另一个任务|新任务|换个任务", value):
         return True
-    for clause in re.split(r"[，。；\\n]", value):
+    for clause in authorization_clauses(value):
         leading = r"^\\s*(?:但|不过)?(?:请)?(?:先|暂时)?"
         if re.match(leading + r"(?:撤销|取消|暂停|停止|只读)", clause):
             return True
@@ -418,8 +435,8 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
                     if ended:
                         accepted = None
                     current_exclusions = set()
-                    for clause in re.findall(r"[^，。；！？、,;!?\\n]+", direct_authorization_text(text)):
-                        if re.search(r"不要|不修改|不改|不写|排除|只读|禁止", clause):
+                    for clause in authorization_clauses(direct_authorization_text(text)):
+                        if re.search(r"不要|不允许|不修改|不改|不写|排除|只读|禁止", clause):
                             current_exclusions.update(authorization_paths(clause))
                     if accepted and current_exclusions:
                         paths, source, excluded = accepted
@@ -442,7 +459,7 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
                         accepted = (set(_authorization_paths), approved_manifest, set(exclusions))
         if approved_manifest:
             _authorization_paths = checked_manifest(*approved_manifest)
-        _authorization_paths = _authorization_paths - exclusions
+        _authorization_paths = without_excluded(_authorization_paths, exclusions)
     except (OSError, ValueError, TypeError, AttributeError) as error:
         _authorization_paths = set()
         _authorization_active = False
@@ -827,17 +844,15 @@ export class EchoHookPackageManager {
         : runtimeMoved && relative === 'bin/python3' ? Buffer.from(`#!/bin/sh\nexec ${quote((this.options.platform ?? process.platform) === 'win32' ? bashPath(pythonPath) : pythonPath)} -I -S -B${(this.options.platform ?? process.platform) === 'win32' ? ' -X utf8' : ''} "$@"\n`)
         : applicationChecks.some(name => relative === `adapted/${name}` && original.files[`source/${name}`]) ? Buffer.from(adapt(relative.slice('adapted/'.length), (await read(path.join(this.root, selected, 'source', relative.slice('adapted/'.length)))).toString()))
         : await read(path.join(this.root, selected, relative));
-      if ((runtimeMoved || refreshRunner) && relative === 'runner.py') {
-        // The execution bundle has its own content SHA, while persisted sessions
-        // retain the exact original binding. Accept only that immediate original.
-        const runner = bytes[relative]!.toString();
-        const relocated = runner.replace(/((?:hook_)?binding\.get\("sha256"\)) (?:!= sha|not in \(sha, "[a-f0-9]{64}"\))/g, `$1 not in (sha, "${selected}")`);
-        if (original.adapterVersion === 2 && relocated === runner && !runner.includes(`not in (sha, "${selected}")`)) throw new Error('运行包绑定适配位置无法核对');
-        bytes[relative] = Buffer.from(relocated);
-      }
     }
     let sha = selected;
     if (runtimeMoved || Object.entries(bytes).some(([relative, value]) => original.files[relative] !== hash(value))) {
+      // Any changed check gives the execution bundle a new SHA. The old session
+      // still presents its original binding, even when runner.py was unchanged.
+      const runner = bytes['runner.py']!.toString();
+      const relocated = runner.replace(/((?:hook_)?binding\.get\("sha256"\)) (?:!= sha|not in \(sha, "[a-f0-9]{64}"\))/g, `$1 not in (sha, "${selected}")`);
+      if (original.adapterVersion === 2 && relocated === runner && !runner.includes(`not in (sha, "${selected}")`)) throw new Error('运行包绑定适配位置无法核对');
+      bytes['runner.py'] = Buffer.from(relocated);
       const manifest: Manifest = { ...original, pythonPath, ...((this.options.platform ?? process.platform) === 'win32' ? { bashPath: this.options.bashPath! } : {}), derivedFrom: selected, files: Object.fromEntries(Object.entries(bytes).map(([name, value]) => [name, hash(value)])) };
       const raw = Buffer.from(JSON.stringify(manifest, null, 2)); sha = hash(raw);
       const directory = path.join(this.root, sha); await safePath(directory, true);

@@ -291,6 +291,18 @@ test("跨项目授权区分本人首段、后置材料和真实 Skill，并绑�
   assert.match((await run([user([`授权修改 \`${allowed}\`，但不要修改代码`])])).stdout, /"block"/);
   const plain = await run([user([`授权修改 ${allowed}`])]);
   assert.doesNotMatch(plain.stdout, /"block"/);
+  const spaced = "/echo-authorization-fixture/with space/report, draft.ts";
+  const prefix = "/echo-authorization-fixture/with";
+  const spacedProposal = { type: "response_item", payload: { type: "message", role: "assistant",
+    content: [{ type: "output_text", text: `本轮修改文件：\n- \`${spaced}\`：修复样本。` }] } };
+  for (const messages of [[spacedProposal, user(["授权修改"])], [user([`授权修改 \`${spaced}\``])]]) {
+    assert.doesNotMatch((await run(messages, spaced)).stdout, /"block"/);
+    assert.match((await run(messages, prefix)).stdout, /"block"/);
+  }
+  for (const excludedPath of [spaced, path.dirname(spaced)]) {
+    const reply = `授权修改，但不要修改 \`${excludedPath}\``;
+    assert.match((await run([spacedProposal, user([reply])], spaced)).stdout, /"block"/);
+  }
   const proposal = (description: string) => ({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: `本轮修改文件：\n- ${allowed}：修复样本。\n- ${outside}：${description}` }] } });
   for (const messages of [
     [proposal("不修改，保留原样"), user(["授权修改"])],
@@ -347,6 +359,16 @@ test("跨项目授权区分本人首段、后置材料和真实 Skill，并绑�
   await fs.writeFile(manifest, JSON.stringify({ write_targets: [{ path: allowed, purpose: "排除测试" }], explicitly_excluded: [allowed] }));
   const excludedDigest = createHash("sha256").update(await fs.readFile(manifest)).digest("hex");
   assert.match((await run([manifestProposal(excludedDigest), user(["授权修改"])] )).stdout, /"block"/);
+  for (const excludedPath of [spaced, path.dirname(spaced)]) {
+    const scope = JSON.stringify({
+      write_targets: [{ path: spaced, purpose: "排除含空格路径" }, { path: allowed, purpose: "批准样本" }],
+      explicitly_excluded: [excludedPath]
+    });
+    await fs.writeFile(manifest, scope);
+    const messages = [manifestProposal(createHash("sha256").update(scope).digest("hex")), user(["授权修改"])];
+    assert.match((await run(messages, spaced)).stdout, /"block"/);
+    assert.doesNotMatch((await run(messages, allowed)).stdout, /"block"/);
+  }
   await fs.writeFile(manifest, initial);
   const alias = path.join(f.cwd, "alias.json"); await fs.symlink(manifest, alias);
   assert.match((await run([{ ...manifestProposal(digest), payload: { ...manifestProposal(digest).payload, content: [{ type: "input_text", text: `请确认按[正式修复文件清单](${alias}) 修改。SHA-256=${digest}` }] } }, user(["授权修改"])] )).stdout, /"block"/);
@@ -527,11 +549,8 @@ test("旧版检查关闭时不依赖来源，重新启用时才迁移到当前�
   assert.equal(migrated.engineVersion, "0.163.0");
   assert.notEqual(migrated.selectedSha256, legacySha);
 });
-test('服务适配只更新应用runner和派发适配，保留冻结来源、规则选择、关闭状态和旧绑定', frozen, async () => {
-  const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'tuyan-adapter-')));
-  const previous = path.join(scratch, 'previous.py');
-  await fs.writeFile(previous, Buffer.concat([await fs.readFile(adapterSourcePath), Buffer.from('\n# previous application adapter\n')]));
-  const f = await fixture(previous); const initial = await f.manager.ensureDefault();
+test('仅更新检查脚本也能使用旧会话绑定，保留冻结来源、规则选择和关闭状态', frozen, async () => {
+  const f = await fixture(); const initial = await f.manager.ensureDefault();
   const original=initial.selectedSha256!;
   const base=path.join(f.appData,'echo-hook-packages',original), manifest=JSON.parse(await fs.readFile(path.join(base,'manifest.json'),'utf8'));
   const legacyBytes:Record<string,Buffer>={};
@@ -562,6 +581,35 @@ test('服务适配只更新应用runner和派发适配，保留冻结来源、�
   const oldSettings = JSON.parse(await fs.readFile(manager.settingsPath, 'utf8'));
   const oldActive = oldSettings.owned.find((owned: any) => (oldConfig.config['hooks.state'] as any)[`${f.target}:${({PreToolUse:'pre_tool_use',UserPromptSubmit:'user_prompt_submit',Stop:'stop'} as any)[owned.event]}:${owned.index}:0`]?.enabled);
   assert.match(await fs.readFile(path.join(manager.root, oldActive.sha256, cross), 'utf8'), /def approval_clauses/);
+  const resumedRunner = await fs.readFile(path.join(manager.root, oldActive.sha256, 'runner.py'), 'utf8');
+  assert.ok(resumedRunner.includes(`not in (sha, "${before.binding!.sha256}")`));
+  const sid = 'resumed-authorization', turn = 'resumed-turn';
+  const transcript = path.join(f.appData, 'codex/sessions', `rollout-${sid}.jsonl`);
+  await fs.mkdir(path.dirname(transcript), { recursive: true });
+  await fs.writeFile(path.join(f.appData, 'codex-managed-conversation-links.json'), JSON.stringify([
+    { threadId: sid, provider: 'openai', cwd: f.cwd, echoHooks: before.binding }
+  ]));
+  const approved = '/echo-authorization-fixture/with space/resume draft.ts';
+  await fs.writeFile(transcript, [
+    { type: 'session_meta', payload: { id: sid, model_provider: 'openai' } },
+    { type: 'response_item', payload: { type: 'message', role: 'user', content: [
+      { type: 'input_text', text: `授权修改 \`${approved}\`` }
+    ], internal_chat_message_metadata_passthrough: { content_item_kinds: ['user.text'] } } },
+    { type: 'turn_context', payload: { turn_id: turn, cwd: f.cwd } }
+  ].map(row => JSON.stringify(row)).join('\n') + '\n');
+  const execution = path.join(manager.root, oldActive.sha256);
+  const run = (target: string) => new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
+    const child = execFile('python3', [path.join(execution, 'runner.py'), execution, oldActive.sha256, 'cross-project'],
+      { env: { ...process.env, HOME: f.root }, timeout: 30000 },
+      (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, stdout, stderr }));
+    child.stdin!.end(JSON.stringify({ hook_event_name: 'PreToolUse', session_id: sid, turn_id: turn,
+      cwd: f.cwd, transcript_path: transcript, tool_name: 'apply_patch',
+      tool_input: { command: `*** Begin Patch\n*** Add File: ${target}\n+fixture\n*** End Patch` } }));
+  });
+  const allowed = await run(approved);
+  assert.equal(allowed.code, 0, allowed.stderr);
+  assert.doesNotMatch(allowed.stdout, /"block"/);
+  assert.match((await run(approved + '.other')).stdout, /"block"/);
   const oldManifest = JSON.parse(await fs.readFile(path.join(f.appData, 'echo-hook-packages', selected, 'manifest.json'), 'utf8'));
   const newManifest = JSON.parse(await fs.readFile(path.join(f.appData, 'echo-hook-packages', adapted.binding!.sha256, 'manifest.json'), 'utf8'));
   assert.equal(newManifest.derivedFrom, selected);
