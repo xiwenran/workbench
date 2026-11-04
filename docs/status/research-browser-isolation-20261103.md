@@ -24,6 +24,12 @@ YouTube 进程只可连接本次回环入口，由入口校验域名与端口后
 
 原 `rednote_downloader` 固定版本 `106966f5` 的小红书主页函数以全新零 Cookie 浏览器、原项目公开示例及固定研究出口执行一次：初始会话为空、出口匹配、进程退出；函数返回 `DiscoveryError`，没有观察到主页分页响应，回执未保留更具体的错误正文，原因未定位。证据 `.tmp/research-large-video-20261104/xhs-profile-1793727339140.json`。完整主页仍未验收。`yt-dlp` 通用核心尚未接入工作台；本轮不调整登录边界、网络或发布排期。
 
+## 主页分页断点对照（2026-11-04）
+
+抖音同一公开主页首批仍返回 15 条作者匹配作品、游标 `1791368041000` 和 `has_more: 1`。第二页使用该游标，在原版签名前补齐参考实现的时间列表、直播回放和裁切参数，实际响应只有 `status_code: 0`，无列表、续页位置或末页标记。缺参数假设未在这轮修复，平台返回空壳的原因未确认。证据 `.tmp/direct-download-20261104-JJtvkF/gdshay-profile-contract-nAj6xE/result.json`。
+
+小红书原主页请求跳转到 `www.rednote.com`，页面首屏作品位于 `profile.noteData`，旧提取器检查的是 `user.notes`。样本 8 张卡片的作者编号均匹配输入主页，主页摘要的作者编号字段未匹配；多次读取的 32 位卡片编号集合不相交，且 HTML 未找到可直接用的笔记详情链接。页面初始状态 `notePage=1`、`canShowExpand=true`，所引用的公开脚本含移动网页 `/api/sns/h5/v1/user_posted` 路径，尚未确认它是当前页面展开时实际使用的调用，也未实测得到下一页。证据为同目录 `gdshay-xhs-rednote-YcXJ3R/result.json`、`gdshay-xhs-assets-O2VuF5/result.json` 和 `gdshay-xhs-assets-DwMrk1/result.json`。
+
 ## 分享链接下载器与主页对照（2026-11-04）
 
 复用工作台三条既有公开样本。固定研究出口、独立沙箱、未导入登录态。yt-dlp 2026.08.19 与 Lux 0.24.1 均未保存样本文件。专用下载器 `gdSHAY/douyin-wm-downloader` 固定 `a47a6bd` 的抖音解析器给出 4 档，测试下载文件与工作台样本哈希一致，两条小红书短链均在该候选的解析阶段停止。
