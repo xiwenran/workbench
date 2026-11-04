@@ -175,15 +175,17 @@
 :root .zhifa-module--single .zf-nav-list > button span:first-child { flex:none; }
 :root .zhifa-module--single .zf-nav-list > button span:last-child { min-width:0; flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 :root .zhifa-module--single .zf-overview-scroll { flex:1; min-height:0; overflow:auto; padding:16px 24px 24px; }
-:root .zhifa-module--single .zf-overview-scroll > .zf-feedback { max-width:960px; margin:0 0 12px; }
-:root .zhifa-module--single .zf-overview-details { max-width:960px; padding:16px 20px; border-radius:var(--t-radius-md); background:var(--t-bg-raised); box-shadow:var(--shc); overflow-wrap:anywhere; }
+:root .zhifa-module--single .zf-overview-scroll > .zf-feedback { margin:0 0 12px; }
+:root .zhifa-module--single .zf-overview-details { container:zf-overview / inline-size; padding:16px 20px; border-radius:var(--t-radius-md); background:var(--t-bg-raised); box-shadow:var(--shc); overflow-wrap:anywhere; }
 :root .zhifa-module--single .zf-overview-details > h3 { margin:0 0 10px; font-size:var(--t-font-14); }
-.zhifa-module--single .zf-activity-list { margin:0; padding:0; list-style:none; }
-.zhifa-module--single .zf-activity-list li { display:grid; grid-template-columns:142px minmax(0,1fr); gap:4px 12px; padding:8px 0; border-top:1px solid var(--t-line-hairline); }
+.zhifa-module--single .zf-activity-list { display:grid; grid-template-columns:fit-content(34%) minmax(0,1fr); column-gap:var(--t-space-3); margin:0; padding:0; list-style:none; }
+.zhifa-module--single .zf-activity-list li { display:grid; grid-column:1/-1; grid-template-columns:subgrid; row-gap:var(--t-space-1); padding:var(--t-space-2) 0; border-top:1px solid var(--t-line-hairline); }
 .zhifa-module--single .zf-activity-time { color:var(--t-text-secondary); font-size:var(--t-font-12); font-variant-numeric:tabular-nums; }
+@container zf-overview (max-width:384px) {
+  .zhifa-module--single .zf-activity-list { grid-template-columns:minmax(0,1fr); }
+}
 @media(max-width:800px) {
   :root .zhifa-module--single .zf-shell { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(120px,38%) minmax(0,1fr); }
   :root .zhifa-module--single .zf-workspace-main { border-inline-end:0; }
   :root .zhifa-module--single :is(.zf-page-head,.zf-overview-scroll) { padding-inline:16px; }
-  .zhifa-module--single .zf-activity-list li { grid-template-columns:minmax(0,1fr); }
 }
