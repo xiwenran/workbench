@@ -88,7 +88,7 @@ def capture_evidence(page, run):
         return result
 
 
-def validate_input_rows(config, skus, rows):
+def validate_input_rows(config, skus, rows, spec_images=True):
     """本地批量图片以登记的字节摘要绑定；字段不得脱离真实规格记录。"""
     from promotion_rules import KINDS
     for item in skus:
@@ -105,8 +105,8 @@ def validate_input_rows(config, skus, rows):
                 or money(item.get('price')) != money(source.get('商品规格价', source.get('价格')))
                 or inventory_text(item.get('inventory')) != inventory_text(inventory)):
             raise ValueError('本地输入与规格登记不符：' + item['record_id'])
-        image = Path(item.get('image') or '')
-        if not image.is_file() or source.get('规格图版本') != digest_file(image):
+        image = Path(item.get('image') or '') if spec_images else None
+        if spec_images and (not image.is_file() or source.get('规格图版本') != digest_file(image)):
             raise ValueError('规格图字节与该记录登记版本不符：' + item['record_id'])
         item['source_versions'] = source_version(source, image)
 
@@ -121,7 +121,7 @@ def source_version(row, image):
             'image_sha256': digest_file(image) if image else None}
 
 
-def prepare_new_record(config,record_id,assets,delivery_status):
+def prepare_new_record(config,record_id,assets,delivery_status,spec_images=True):
     from uploader import record,record_set,owned_download
     from promotion_rules import KINDS
     product=record(config,config['product_table'],config['product_record'])
@@ -134,7 +134,7 @@ def prepare_new_record(config,record_id,assets,delivery_status):
         kind=kind[0]
     kind=KINDS.get(kind)
     images=sku.get('规格图') or []
-    image=owned_download(images[0],Path(assets).resolve(),record_id,config) if len(images)==1 else None
+    image=owned_download(images[0],Path(assets).resolve(),record_id,config) if spec_images and len(images)==1 else None
     if delivery_status not in ('test','ready'):raise ValueError('发货资料状态必须明确为test或ready')
     delivery = prepare_deliveries(config, {record_id:sku}, record_set)[record_id]
     inventory=sku.get('库存')
@@ -354,8 +354,9 @@ class ProductBrowser:
         rows = record_set(self.config, self.config['sku_table'], [item['record_id'] for item in plan['ready']])
         deliveries = prepare_deliveries(self.config, rows, record_set)
         for item in plan['ready']:
-            if (source_version(rows[item['record_id']], item['image']) != item.get('source_versions')
-                    or digest_file(item['image']) != item['sha256']
+            image = item.get('image') if spec_images_enabled(plan) else None
+            if (source_version(rows[item['record_id']], image) != item.get('source_versions')
+                    or (spec_images_enabled(plan) and digest_file(image) != item['sha256'])
                     or any(deliveries[item['record_id']][key] != item[key] for key in ('link', 'note'))):
                 raise RuntimeError('提交前规格来源或发货资料已变化，停止保存')
         with managed_page(self.browser.contexts[0], 'product', self.run, readonly=True) as page:
@@ -452,7 +453,7 @@ def existing_bindings(config, platform, read_set, excluded=()):
     return result
 
 
-def plan_new_skus(skus,existing,product_id=None,shop_name=None):
+def plan_new_skus(skus,existing,product_id=None,shop_name=None,spec_images=True):
     if not product_id or not shop_name:raise ValueError('新增规格计划必须明确商品和店铺')
     known={s['record_id']:s for s in existing};names={s['name'] for s in existing}
     ready=[];dependencies=[];seen=set()
@@ -463,14 +464,15 @@ def plan_new_skus(skus,existing,product_id=None,shop_name=None):
         if rid in known: continue
         if sku.get('kind') == 'bundle' and not sku.get('name'):
             sku = {**sku, 'name': DEFAULT_BUNDLE_NAME}
-        missing=[k for k in ('kind','name','price','image','link','note','inventory') if sku.get(k) in (None,'')]
+        required=('kind','name','price','link','note','inventory') + (('image',) if spec_images else ())
+        missing=[k for k in required if sku.get(k) in (None,'')]
         if missing: dependencies.append({'record_id':rid,'missing':missing});continue
         if sku['kind'] not in ('single_ppt','bundle'): raise ValueError('规格类型必须明确')
         if sku['name'] in names: raise RuntimeError('新记录名称与已有规格冲突，不能猜测绑定')
-        image=Path(sku['image'])
-        if not image.is_file(): dependencies.append({'record_id':rid,'missing':['image_file']});continue
+        image=Path(sku['image']) if spec_images else None
+        if spec_images and not image.is_file(): dependencies.append({'record_id':rid,'missing':['image_file']});continue
         value={**sku,'price':money(sku['price']),'inventory':inventory_text(sku['inventory']),
-               'link':delivery_url(sku['link']),'image':str(image.resolve()),'sha256':digest_file(image)}
+               'link':delivery_url(sku['link']),'image':str(image.resolve()) if image else None,'sha256':digest_file(image) if image else None}
         ready.append(value);names.add(sku['name'])
     return {'product_id':product_id,'shop_name':shop_name,'ready':ready,'dependencies':dependencies,'existing_record_ids':sorted(known)}
 
@@ -597,12 +599,12 @@ def main(argv=None):
                     atomic_json(run / 'recovery-result.json', result)
                     print(json.dumps({'run': str(run), 'stage': result['stage'], 'saved': result['saved']}, ensure_ascii=False))
                     return result
-    request=json.loads(Path(args.input).read_text(encoding='utf-8')) if args.input else ({'skus':[prepare_new_record(config,args.sku_record,run/'assets',args.delivery_status)]} if args.sku_record else {'skus':[]})
+    request=json.loads(Path(args.input).read_text(encoding='utf-8')) if args.input else ({'skus':[prepare_new_record(config,args.sku_record,run/'assets',args.delivery_status,spec_images=not args.without_spec_images)]} if args.sku_record else {'skus':[]})
     if args.input:
         from uploader import record, record_set
         ids = [s['record_id'] for s in request['skus']]
         rows = record_set(config, config['sku_table'], ids)
-        validate_input_rows(config, request['skus'], rows)
+        validate_input_rows(config, request['skus'], rows, spec_images=not args.without_spec_images)
         deliveries = prepare_deliveries(config, rows, record_set)
         for sku in request['skus']:
             sku.update(deliveries[sku['record_id']])
@@ -648,7 +650,7 @@ def main(argv=None):
                           'sku_ids':{s['record_id']:s['platform_sku_id'] for s in mapping}}
                 atomic_json(run/'bindings.json',bindings);atomic_json(run/'mapped-skus.json',mapping)
                 frozen=run/'new-sku-plan.json'
-                plan=plan_new_skus(request['skus'],mapping,product_id,config['shop_name'])
+                plan=plan_new_skus(request['skus'],mapping,product_id,config['shop_name'],spec_images=not args.without_spec_images)
                 if args.without_spec_images:plan['spec_images']=False
                 if frozen.exists():
                     if json.loads(frozen.read_text(encoding='utf-8')) != plan:
