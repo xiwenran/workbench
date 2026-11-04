@@ -10,6 +10,42 @@ export function defaultAppDataDir(platform = process.platform, home = os.homedir
     : path.join(home, ".config", "content-workbench");
 }
 
+function assistantDemo(env: NodeJS.ProcessEnv, appDataDir: string): Pick<LocalServiceOptions, "assistantPreview" | "assistantPreviewSetupError" | "assistantPreviewDemoProjectPath"> {
+  const root = env["CONTENT_WORKBENCH_ASSISTANT_PREVIEW_DEMO_ROOT"];
+  if (env["CONTENT_WORKBENCH_DESKTOP"] !== "1" || !root) return {};
+  const mode = env["CONTENT_WORKBENCH_ASSISTANT_PREVIEW_DEMO_MODE"];
+  try {
+    const outside = (left: string, right: string) => {
+      const relative = path.relative(left, right);
+      return relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative);
+    };
+    const disjoint = (base: string) => outside(base, root) && outside(root, base);
+    if (!path.isAbsolute(root) || fs.realpathSync(root) !== root ||
+        (mode === "isolated" ? path.join(root, "appData") !== appDataDir :
+          mode !== "production" || !disjoint(appDataDir) || !disjoint(env["CONTENT_WORKBENCH_PROJECTS_ROOT"]!))) {
+      throw new Error("demo root mismatch");
+    }
+    const file = path.join(root, "assistant-preview-demo.json");
+    if (fs.realpathSync(file) !== file || !fs.statSync(file).isFile() || fs.statSync(file).size > 4096) {
+      throw new Error("demo settings invalid");
+    }
+    const input = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (!input || typeof input !== "object" || Object.keys(input).length !== 3 ||
+        typeof input.projectPath !== "string" || !path.isAbsolute(input.projectPath) || fs.realpathSync(input.projectPath) !== input.projectPath ||
+        typeof input.pythonPath !== "string" || !path.isAbsolute(input.pythonPath) ||
+        typeof input.projectId !== "string" || !/^[a-f0-9-]{36}$/.test(input.projectId)) {
+      throw new Error("demo binding invalid");
+    }
+    return { assistantPreviewDemoProjectPath: input.projectPath, assistantPreview: { pythonPath: input.pythonPath, bindings: [{
+      projectId: input.projectId, caller: "fixture-owner", bundleRoot: path.join(root, "assistant-preview-demo"),
+      entrySha256: "1ae3b39c6b8054c1ee2de55c0a5150da8f1ef288396cd4e5f091161f44e9459b",
+      manifestSha256: "a2b3a1f23ea83d0dfcb112de46ecb398d83e52555f75abf51c9d5ffe39dc9e17",
+    }] } };
+  } catch {
+    return { assistantPreviewSetupError: "助理演示绑定不可用，请核对隔离目录和项目编号" };
+  }
+}
+
 export function localServiceOptionsFromEnvironment(env: NodeJS.ProcessEnv = process.env): LocalServiceOptions {
   const desktop = env["CONTENT_WORKBENCH_DESKTOP"] === "1";
   const applicationRoot = env["CONTENT_WORKBENCH_WORKSPACE_ROOT"];
@@ -40,6 +76,7 @@ export function localServiceOptionsFromEnvironment(env: NodeJS.ProcessEnv = proc
       resourceRoot: env["CONTENT_WORKBENCH_CODEX_RESOURCE_ROOT"] ?? "",
       codexHome: env["CONTENT_WORKBENCH_CODEX_HOME"] ?? path.join(env["CONTENT_WORKBENCH_APP_DATA_DIR"]!, "codex")
     } } : {}),
+    ...assistantDemo(env, env["CONTENT_WORKBENCH_APP_DATA_DIR"] ?? defaultAppDataDir()),
     ...(!desktop && env["TUYAN_SESSION_TOKEN"] ? { sessionToken: env["TUYAN_SESSION_TOKEN"] } : {})
   };
 }

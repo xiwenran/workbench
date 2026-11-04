@@ -335,6 +335,10 @@ async function start(): Promise<void> {
   window.webContents.once('did-finish-load', () => performanceLog.event('renderer', 'start'));
   window.on("closed", () => { window = undefined; app.quit(); });
   startupTimer = setTimeout(() => { errorPage("本地服务启动超时。"); void (service && !serviceExited && stopService(service)); }, 30000);
+  const demoFlags = process.argv.filter(value => value.startsWith("--assistant-preview-demo-root="));
+  const formalDemoRoot = desktopProfile.channel === "production" && protectedPackage && demoFlags.length === 1
+    ? demoFlags[0]!.slice("--assistant-preview-demo-root=".length) : "";
+  const isolatedDemoRoot = checkRoot && desktopProfile.channel === "candidate" && process.argv.includes("--assistant-preview-demo") ? checkRoot : "";
   service = utilityProcess.fork(path.join(dist, "server.mjs"), [], { serviceName: "工作台本地服务", stdio: "pipe", env: {
     ...desktopServiceEnvironment(desktopProfile, process.env), CONTENT_WORKBENCH_DESKTOP: "1", CONTENT_WORKBENCH_PACKAGED: "1", CONTENT_WORKBENCH_NODE_PATH: process.execPath, PORT: "0", NO_OPEN: "1",
     CONTENT_WORKBENCH_APP_DATA_DIR: appData,
@@ -344,6 +348,8 @@ async function start(): Promise<void> {
     CONTENT_WORKBENCH_COLLABORATION_PUBLIC_KEY: collaborationConsent.publicKey,
     CONTENT_WORKBENCH_CODEX_RESOURCE_ROOT: resourceRoot,
     CONTENT_WORKBENCH_CODEX_HOME: desktopProfile.codexHome,
+    CONTENT_WORKBENCH_ASSISTANT_PREVIEW_DEMO_ROOT: formalDemoRoot || isolatedDemoRoot,
+    CONTENT_WORKBENCH_ASSISTANT_PREVIEW_DEMO_MODE: formalDemoRoot ? "production" : isolatedDemoRoot ? "isolated" : "",
     CONTENT_WORKBENCH_PROJECTS_ROOT: desktopProfile.projectsRoot,
     CONTENT_WORKBENCH_WORKSPACE_ROOT: resourceRoot,
     CONTENT_WORKBENCH_WEB_ROOT: webRoot,
