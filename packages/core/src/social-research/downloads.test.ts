@@ -11,6 +11,13 @@ test('批量输入只接受有界的小红书链接，不把分享文字里的�
     assert.throws(() => downloadLinks(input));
   assert.equal(downloadLinks('https://v.douyin.com/example/').length, 1);
 });
+test('YouTube 只接收单条公开视频链接，清理跟踪参数并统一作品身份', () => {
+  const canonical = 'https://www.youtube.com/watch?v=jNQXAC9IVRw';
+  assert.deepEqual(downloadLinks('https://youtu.be/jNQXAC9IVRw?si=sample\nhttps://m.youtube.com/shorts/jNQXAC9IVRw'), [canonical, canonical]);
+  for (const input of ['https://www.youtube.com/playlist?list=sample', 'https://www.youtube.com/@sample',
+    'https://www.youtube.com/watch?v=jNQXAC9IVRw&v=aaaaaaaaaaa', 'https://youtube.com:8443/watch?v=jNQXAC9IVRw',
+    'https://www.youtube.com.example.invalid/watch?v=jNQXAC9IVRw']) assert.throws(() => downloadLinks(input));
+});
 test('媒体地址拒绝非官方、认证、内网和非标准端口，DNS 检查不放行内网', async () => {
   const authenticated = new URL('https://sns-video-v2.xhscdn.com/a');
   authenticated.username = 'synthetic-user'; authenticated.password = 'synthetic-value';

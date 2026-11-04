@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {tsImport} from 'tsx/esm/api';
 const {researchInventory,sameResearchFiles,researchBundleRelative,resolveResearchRuntimeBundle}=await tsImport('../packages/core/src/social-research/runtime-bundle.ts',import.meta.url);
+const {YOUTUBE_TOOL_SHA256,YOUTUBE_LICENSE_SHA256}=await tsImport('../packages/core/src/social-research/runtime-pins.ts',import.meta.url);
 const repository=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const browserFiles=['runtime.mjs','runtime-dependencies.mjs','network-preflight.mjs','isolation.mjs','artifact-audit.mjs','request-contract.mjs','upstream-worker.py','python-lock.json','upstream-lock.json'];
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -50,7 +51,7 @@ export async function copySocialResearchRuntime({sourceResourceRoot,resourceRoot
 }
 
 /** 只消费已核验的本机输入，不下载、不安装依赖，不更新应用。 */
-export async function prepareSocialResearchRuntime({resourceRoot,pythonRoot,packages,upstreamRoot,sourceRoot=repository}){
+export async function prepareSocialResearchRuntime({resourceRoot,pythonRoot,packages,upstreamRoot,youtubeTool,sourceRoot=repository}){
  const started=Date.now(),target=`${process.platform}-${process.arch}`;
  if(target!=='darwin-arm64')throw Error('当前只准备macOS arm64采集资源');
  await resourceDirectory(resourceRoot);await bundleParent(resourceRoot);
@@ -74,6 +75,16 @@ export async function prepareSocialResearchRuntime({resourceRoot,pythonRoot,pack
   await fs.copyFile(source,path.join(browser,name),constants.COPYFILE_EXCL);
   if(!bytes.equals(await fs.readFile(source)))throw Error('复制期间适配器输入发生变化');
   const info=await fs.stat(source);expected[`browser/${name}`]={kind:'file',sha256:hash(bytes),bytes:bytes.length,mode:info.mode&0o777};
+ }
+ if(youtubeTool){
+  await fs.mkdir(path.join(root,'youtube'));
+  for(const [name,sha256] of Object.entries({'yt-dlp':YOUTUBE_TOOL_SHA256,...YOUTUBE_LICENSE_SHA256})){
+   const bytes=await fs.readFile(name==='yt-dlp'?youtubeTool:path.join(path.dirname(youtubeTool),name));
+   if(hash(bytes)!==sha256)throw Error('YouTube 下载组件文件摘要不符：'+name);
+   const relative=`youtube/${name}`,file=path.join(root,relative);
+   await fs.writeFile(file,bytes,{flag:'wx',mode:0o644});
+   expected[relative]={kind:'file',sha256,bytes:bytes.length,mode:(await fs.stat(file)).mode&0o777};
+  }
  }
  const files=await researchInventory(root);if(!sameResearchFiles(expected,files))throw Error('资源副本与输入不一致');
  const lock=JSON.parse(await fs.readFile(path.join(browser,'python-lock.json'),'utf8'));

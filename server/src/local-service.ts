@@ -105,6 +105,7 @@ import { createZhifaIntegrationRouter } from "./routes/zhifa-integration.js";
 import { SocialResearchWorkspace } from "../../packages/core/src/social-research/workspace.js";
 import { OpenSourceResearchCollector } from "../../packages/core/src/social-research/open-source.js";
 import { managedResearchCollector } from "../../packages/core/src/social-research/managed-collector.js";
+import { downloadYoutubeVideo } from "../../packages/core/src/social-research/youtube-download.js";
 import { ResearchEnvironmentManager } from "../../packages/core/src/social-research/environment.js";
 import {observeMobilePublication} from '../../packages/core/src/publishing-mobile-verification.js';
 import { createSocialResearchRouter } from "./routes/social-research.js";
@@ -128,6 +129,7 @@ export interface LocalServiceOptions {
   port?: number;
   sessionToken?: string;
   managedCodex?: { resourceRoot: string; codexHome: string };
+  researchResourceRoot?: string;
   desktopBundleId?: string;
   wechatChatImportAvailable?: boolean;
   runtimeComponents?: RuntimeComponentHost;
@@ -327,7 +329,19 @@ export async function startLocalService(options: LocalServiceOptions) {
     projectPath: async id => (await svc.getProject(id)).path,
     get runtimeRoot() { return researchEnvironment.root; },
     adapterRoot: researchAdapterRoot,
-    collector: researchCollector
+    collector: researchCollector,
+    downloadYoutube: async (id, directory, signal) => {
+      const resourceRoot = options.managedCodex?.resourceRoot ?? options.researchResourceRoot;
+      if (!resourceRoot) throw new Error('当前工作台未准备 YouTube 下载组件');
+      if (components) {
+        await components.ensure('social-research');
+        signal.throwIfAborted();
+        await components.ensure('video');
+        signal.throwIfAborted();
+      }
+      if (options.managedCodex && !await verifyVideoRuntime(resourceRoot)) throw new Error('视频运行资源清单缺失');
+      return downloadYoutubeVideo(id, directory, resourceRoot, signal);
+    }
   });
   svc.rongjingWorkspace.setImageCredentialsReader(credentials.rongjingImage);
   svc.rongjingWorkspace.setCachePreferencesReader(async () => validateIntegrationSettings((await integrationStore.load()).integrations ?? {}).rongjing.cache);

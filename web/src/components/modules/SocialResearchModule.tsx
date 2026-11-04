@@ -43,7 +43,9 @@ function ResearchResult({ job }: { job: ResearchJob | null }) {
       {!!item.files.length && <details className="research-download-files" open={item.files.length <= 3}>
         <summary>已保存 {item.files.length}／{item.expectedFiles ?? item.files.length} 个文件</summary>
         {item.files.map((file, index) => <p key={file.name}><a href={socialResearchApi.downloadUrl(job.projectId, job.id, item.index, index)} download>
-          {file.mime.startsWith('video/') ? '视频' : `图片 ${index + 1}`}副本</a> · {(file.bytes / 1024 ** 2).toFixed(1)} MiB</p>)}
+          {file.mime.startsWith('video/') ? '视频' : file.mime.startsWith('audio/') ? '音频' :
+            file.mime === 'text/vtt' ? `字幕 · ${file.name.split('.').at(-2)}` :
+            file.mime === 'application/json' ? '作品信息' : `图片 ${index + 1}`}</a> · {(file.bytes / 1024 ** 2).toFixed(1)} MiB</p>)}
       </details>}
     </li>)}</ol>}
     {job.items.map((item, index) => <article key={index} className="research-item">
@@ -245,7 +247,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
             onClick={() => setSelectedId(job.id)}><strong>{job.title}</strong><span>{statusLabels[job.status]} · {time(job.createdAt)}</span></button>)}
         </div> : <form className="research-form" onSubmit={event => { event.preventDefault(); void submit(); }}>
           <p className="research-intro">{addingAccount ? '收集自己或同行的账号，统一保存主页，后续检查更新和比较作品。' :
-            page === 'downloads' ? '粘贴小红书或抖音的图文、视频分享文字，依次保存到内容雷达资料目录。图文保留图片顺序，相同作品在本批中只处理一次。' :
+            page === 'downloads' ? '依次保存作品文件，重复链接只处理一次。' :
             page === 'link' ? '采集公开网页、笔记或商品链接，作为研究资料保存。' :
               '检查所选账号并保存本次作品样本；有可靠编号时与历史记录比较。当前需手动发起，尚未自动定时检查。'}</p>
           {addingAccount && <>
@@ -276,7 +278,9 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
           </label>}
           {page === 'account' && <label className="research-field">读取范围<WorkbenchSelect label="读取范围" value={maxPages}
             options={[{ value: '1', label: '第一页' }, { value: '2', label: '最多 2 页' }, { value: '3', label: '最多 3 页' }]} onChange={setMaxPages} /></label>}
-          {!addingAccount && page !== 'account' && <p className="research-muted">采集作品正文及图片、视频，评论采集暂缓。</p>}
+          {!addingAccount && page !== 'account' && <p className="research-muted">{page === 'downloads'
+            ? '支持小红书、抖音作品分享及 YouTube 单条公开视频链接。YouTube 可保存视频、音频、作品信息及可取得的中英文字幕。'
+            : '采集作品正文及图片、视频，评论采集暂缓。'}</p>}
           <button className="primary-button" type="submit" disabled={!projectId || pending || running ||
             !(addingAccount ? accountDraft : page === 'account' ? accountUrl : link).trim() || addingAccount && !accountName.trim() ||
             page === 'account' && (!accountId || environment?.state !== 'ready' || environment.busy || environment.capabilities?.profile === 'unimplemented')}>

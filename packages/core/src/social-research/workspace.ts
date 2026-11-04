@@ -6,7 +6,8 @@ import { resolveAccountUrl, type NativeOptions, type NativePlatform } from './na
 import { compareNativeSamples } from './native-compare.js';
 import { open } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { downloadMedia, maxVideoBytes, maxBatchBytes, downloadLinks, type DownloadResult } from './downloads.js';
+import { downloadMedia, maxVideoBytes, maxBatchBytes, downloadLinks, youtubeVideoId, youtubeVideoUrl, youtubeIdPattern, type DownloadResult } from './downloads.js';
+import { youtubeReservation, youtubeFileTypes, type YoutubeDownload } from './youtube-download.js';
 import { collectDownload } from './download-sources.js';
 import { ResearchRuntimeError, withoutMediaAddresses, type ResearchCollector, type CollectorState } from './open-source.js';
 
@@ -30,7 +31,11 @@ export interface ResearchJob {
 }
 export interface ResearchEnvironment extends CollectorState {}
 export interface ResearchInput { source: ResearchSource; input: string; maxPages?: number; accountId?: string }
-interface Options extends NativeOptions { projectPath: (id: string) => Promise<string>; collector?: ResearchCollector }
+interface Options extends NativeOptions {
+  projectPath: (id: string) => Promise<string>;
+  collector?: ResearchCollector;
+  downloadYoutube?: (id: string, directory: string, signal: AbortSignal) => Promise<YoutubeDownload>;
+}
 const idPattern = /^[a-f0-9-]{36}$/;
 const text = (v: unknown, limit = 100_000) => typeof v === 'string' ? v.slice(0, limit) : '';
 const raw = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? String(v) : text(v, 80) || null;
@@ -47,6 +52,8 @@ function cleanUrl(value: unknown): string | null {
   try {
     const u = new URL(String(value));
     if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return null;
+    const videoId = youtubeVideoId(u);
+    if (videoId) return youtubeVideoUrl(videoId);
     return u.origin + u.pathname;
   } catch { return null; }
 }
@@ -335,6 +342,24 @@ export class SocialResearchWorkspace {
       job.message = `正在处理第 ${row.index + 1}／${links.length} 条作品`;
       await this.persist(directory, job);
       try {
+        const videoId = youtubeVideoId(new URL(link));
+        if (videoId) {
+          if (!this.options.downloadYoutube) throw new Error('当前工作台未准备 YouTube 下载组件');
+          if (totalBytes + youtubeReservation > maxBatchBytes) throw new Error('本批下载达到 2 GiB 容量上限，已完成文件保留');
+          totalBytes += youtubeReservation;
+          row.platform = 'youtube';
+          row.kind = 'video';
+          row.noteId = videoId;
+          const result = await this.options.downloadYoutube(videoId, directory, signal);
+          row.title = result.title;
+          row.files = result.files;
+          row.expectedFiles = result.files.length;
+          row.status = 'downloaded';
+          totalBytes += result.stagingBytes - youtubeReservation;
+          job.items.push({ title: result.title, text: result.description, author: result.author, url: row.url, imageCount: 0, comments: [] });
+          await this.persist(directory, job);
+          continue;
+        }
         const source = this.linkPlatform(link);
         const record = source && this.options.collector ? await this.options.collector.collect(source, 'detail', link, maxPages, signal) : await this.collectMedia(link);
         signal.throwIfAborted();
@@ -392,6 +417,8 @@ export class SocialResearchWorkspace {
     if (stopUnverified) job.message = '停止请求已发出，退出状态尚未确认，已有文件保留，请先核对本次任务。';
     if (job.downloads.some(v => v.kind === 'video' && v.files.length)) job.message += '视频未核实为原画。';
     job.warnings = ['仅下载分享页公开返回的媒体，不代表已读取完整账号。匿名来源返回的视频画质可能低于原片，无法保证原画。遇来源缺失或限制时明确报错。仅将通过格式、字节数与校验值检查的文件标为已保存，未执行转写。失败项不自动重试，未完成的临时文件保留在任务目录。'];
+    if (job.downloads.some(v => v.platform === 'youtube' && v.status === 'downloaded' && !v.files.some(f => f.mime === 'text/vtt')))
+      job.warnings.push('部分 YouTube 视频未取得中文或英文字幕。');
     await writeFile(path.join(directory, 'materials.json'), JSON.stringify({ collectedAt: job.createdAt, downloads: job.downloads, items: job.items }, null, 2), { mode: 0o600 });
   }
   async list(projectId: string, limit = 50): Promise<ResearchJob[]> {
@@ -424,12 +451,19 @@ export class SocialResearchWorkspace {
         if (!Array.isArray(job.downloads) || job.downloads.length > 10) throw new Error('下载记录格式无效');
         job.downloads = job.downloads.map((v, index) => {
           if (!v || !['pending', 'downloading', 'downloaded', 'partial', 'duplicate', 'failed'].includes(v.status) || !Array.isArray(v.files) || v.files.length > 50) throw new Error('下载状态无效');
-          const validId = v.platform === 'xhs' ? /^[a-f0-9]{24}$/.test(v.noteId ?? '') : v.platform === 'douyin' && /^\d{10,25}$/.test(v.noteId ?? '');
+          const validId = v.platform === 'youtube' ? youtubeIdPattern.test(v.noteId ?? '') :
+            v.platform === 'xhs' ? /^[a-f0-9]{24}$/.test(v.noteId ?? '') : v.platform === 'douyin' && /^\d{10,25}$/.test(v.noteId ?? '');
           if (v.files.length && (!validId || !['video', 'images'].includes(v.kind ?? ''))) throw new Error('下载文件的作品归属无效');
           if (v.status === 'downloaded' && (!Number.isSafeInteger(v.expectedFiles) || v.expectedFiles! < 1 || v.expectedFiles! > 50 || v.files.length !== v.expectedFiles)) throw new Error('完整下载的文件数量不一致');
           const files = v.files.map(file => {
-            if (!file || !new RegExp(`^${v.platform}-${v.noteId}-([1-9]|[1-4]\\d|50)\\.(mp4|jpg|png|webp|avif)$`).test(file.name) ||
-              !['video/mp4', 'image/jpeg', 'image/png', 'image/webp', 'image/avif'].includes(file.mime) ||
+            const prefix = `youtube-${v.noteId}.`;
+            const suffix = typeof file?.name === 'string' && file.name.startsWith(prefix) ? file.name.slice(prefix.length) : '';
+            const validFile = v.platform === 'youtube'
+              ? (['mkv', 'mp4', 'webm', 'mp3', 'json', 'en.vtt', 'zh.vtt', 'zh-Hans.vtt', 'zh-Hant.vtt'].includes(suffix) &&
+                youtubeFileTypes[path.extname(file.name).slice(1)] === file.mime)
+              : file && new RegExp(`^${v.platform}-${v.noteId}-([1-9]|[1-4]\\d|50)\\.(mp4|jpg|png|webp|avif)$`).test(file.name) &&
+                ['video/mp4', 'image/jpeg', 'image/png', 'image/webp', 'image/avif'].includes(file.mime);
+            if (!file || !validFile ||
               !Number.isSafeInteger(file.bytes) || file.bytes < 12 || file.bytes > maxVideoBytes || !/^[a-f0-9]{64}$/.test(file.sha256)) throw new Error('下载文件名称或校验记录无效');
             return { name: file.name, mime: file.mime, bytes: file.bytes, sha256: file.sha256 };
           });

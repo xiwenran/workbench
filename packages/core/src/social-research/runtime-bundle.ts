@@ -5,7 +5,7 @@ import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {safeRelative,validateFiles} from '../runtime-component-catalog.js';
 import type {RuntimeComponentFileEntry} from '../runtime-component-types.js';
-import {RESEARCH_RUNTIME_PINS} from './runtime-pins.js';
+import {RESEARCH_RUNTIME_PINS, RESEARCH_YOUTUBE_PINS, YOUTUBE_LICENSE_SHA256, YOUTUBE_TOOL_SHA256} from './runtime-pins.js';
 
 export const researchBundleRelative = (target: string) => `social-research/runtime/${target}`;
 export async function researchInventory(root: string, filter?: (relative: string) => boolean, skipManifest = false) {
@@ -37,7 +37,7 @@ export function sameResearchFiles(a: Record<string,RuntimeComponentFileEntry>,b:
   return JSON.stringify(keys)===JSON.stringify(Object.keys(b).sort())&&keys.every(key=>isDeepStrictEqual(a[key],b[key]));
 }
 
-export async function resolveResearchRuntimeBundle(resourceRoot: string, platform=process.platform, arch=process.arch, expected=RESEARCH_RUNTIME_PINS[`${platform}-${arch}`]) {
+export async function resolveResearchRuntimeBundle(resourceRoot: string, platform=process.platform, arch=process.arch, expected?: string) {
   const target=`${platform}-${arch}`;
   if(target!=='darwin-arm64') throw new Error('当前平台尚未准备独立采集组件');
   if(!path.isAbsolute(resourceRoot)||path.resolve(resourceRoot)!==resourceRoot)throw new Error('采集资源路径无效');
@@ -47,7 +47,8 @@ export async function resolveResearchRuntimeBundle(resourceRoot: string, platfor
     const info=await fs.stat(manifestFile);
     if(!info.isFile()||info.size>8*1024*1024)throw new Error('采集组件清单无效');
     const bytes=await fs.readFile(manifestFile),digest=createHash('sha256').update(bytes).digest('hex');
-    if(!expected||!/^[a-f0-9]{64}$/.test(expected)||digest!==expected)throw new Error('采集组件不属于当前已核验版本');
+    const pins=expected ? [expected] : [RESEARCH_RUNTIME_PINS[target],RESEARCH_YOUTUBE_PINS[target]];
+    if(!pins.includes(digest))throw new Error('采集组件不属于当前已核验版本');
     const manifest=JSON.parse(bytes.toString());
     if(manifest.schemaVersion!==1||manifest.target!==target||manifest.pythonVersion!=='3.13.17')throw new Error('采集组件清单或版本不兼容');
     validateFiles(manifest.files,undefined,target);
@@ -59,7 +60,13 @@ export async function resolveResearchRuntimeBundle(resourceRoot: string, platfor
     const pythonLock=JSON.parse(await fs.readFile(path.join(root,'browser/python-lock.json'),'utf8'));
     const upstreamHash=createHash('sha256').update(await fs.readFile(path.join(root,'browser/upstream-lock.json'))).digest('hex');
     if(pythonLock.target!==target||pythonLock.python.version!==manifest.pythonVersion||pythonLock.upstreamLockSha256!==upstreamHash)throw new Error('采集组件依赖锁不匹配');
-    return {root,manifestSha256:digest,fileCount:keys.length,entry:path.join(root,'browser/runtime.mjs'),upstreamRoot:path.join(root,'upstream'),moduleRoot:path.join(resourceRoot,'browser-automation/node_modules'),portablePython:{root:path.join(root,'python'),packages:{douyin:path.join(root,'packages/douyin'),xhs:path.join(root,'packages/xhs')}}};
+    const youtubeFile=actual['youtube/yt-dlp'];
+    if(youtubeFile && (youtubeFile.kind!=='file'||youtubeFile.sha256!==YOUTUBE_TOOL_SHA256))throw new Error('YouTube 下载组件摘要不符');
+    if(youtubeFile)for(const [name,sha256] of Object.entries(YOUTUBE_LICENSE_SHA256)){
+      const license=actual[`youtube/${name}`];
+      if(license?.kind!=='file'||license.sha256!==sha256)throw new Error('YouTube 下载组件缺少上游许可证');
+    }
+    return {root,manifestSha256:digest,fileCount:keys.length,entry:path.join(root,'browser/runtime.mjs'),upstreamRoot:path.join(root,'upstream'),moduleRoot:path.join(resourceRoot,'browser-automation/node_modules'),youtubeTool:youtubeFile?path.join(root,'youtube/yt-dlp'):undefined,portablePython:{root:path.join(root,'python'),packages:{douyin:path.join(root,'packages/douyin'),xhs:path.join(root,'packages/xhs')}}};
   } catch(error) {
     if((error as NodeJS.ErrnoException).code==='ENOENT')throw new Error('独立采集组件缺失，请先准备运行资源');
     if(error instanceof SyntaxError)throw new Error('采集组件清单格式无效');

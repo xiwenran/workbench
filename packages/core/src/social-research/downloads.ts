@@ -17,15 +17,29 @@ export interface DownloadFile { name: string; mime: string; bytes: number; sha25
 export interface DownloadResult {
   index: number; title: string; url: string;
   status: 'pending' | 'downloading' | 'downloaded' | 'partial' | 'duplicate' | 'failed';
-  platform?: 'xhs' | 'douyin'; kind?: 'video' | 'images'; noteId?: string; files: DownloadFile[]; expectedFiles?: number; error?: string;
+  platform?: 'xhs' | 'douyin' | 'youtube'; kind?: 'video' | 'images'; noteId?: string; files: DownloadFile[]; expectedFiles?: number; error?: string;
 }
+const youtubeHosts = new Set(['www.youtube.com', 'youtube.com', 'm.youtube.com', 'youtu.be']);
+export const youtubeIdPattern = /^[A-Za-z0-9_-]{11}$/;
+export function youtubeVideoId(url: URL): string | null {
+  if (!youtubeHosts.has(url.hostname)) return null;
+  const id = url.hostname === 'youtu.be' ? url.pathname.slice(1) :
+    url.pathname === '/watch' && url.searchParams.getAll('v').length === 1 ? url.searchParams.get('v') :
+    /^\/(?:shorts|live)\/([A-Za-z0-9_-]{11})\/?$/.exec(url.pathname)?.[1];
+  if (url.protocol !== 'https:' || url.port || !id || !youtubeIdPattern.test(id))
+    throw new Error('请提供 YouTube 公开视频的单条 HTTPS 链接');
+  return id;
+}
+export const youtubeVideoUrl = (id: string) => 'https://www.youtube.com/watch?v=' + id;
 export function downloadLinks(input: string): string[] {
   const links = input.match(/https?:\/\/[^\s<>"「」]+/g) ?? [];
   if (!links.length || links.length > 10) throw new Error('每批请提供 1 至 10 条作品分享链接');
   return links.map(link => {
     const url = publicUrl(link.replace(/[。，！？；、）)]+$/u, ''));
+    const video = youtubeVideoId(url);
+    if (video) return youtubeVideoUrl(video);
     if (!['xiaohongshu.com', 'www.xiaohongshu.com', 'xhslink.cn', 'xhslink.com', 'v.douyin.com', 'www.douyin.com', 'www.iesdouyin.com'].includes(url.hostname))
-      throw new Error('批量下载目前仅支持小红书和抖音分享链接');
+      throw new Error('批量下载支持小红书、抖音分享链接及 YouTube 单条视频');
     return url.href;
   });
 }
