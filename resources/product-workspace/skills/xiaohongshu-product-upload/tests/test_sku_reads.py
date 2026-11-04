@@ -593,6 +593,36 @@ class DynamicFormBrowserTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate('window.events'), ['switch', 'name'])
 
 
+    def test_numeric_control_accepts_equivalent_decimal_format(self):
+        self.page.set_content('<div class="d-input-number"><input onchange="this.value=String(Number(this.value))"></div>')
+        field = self.page.locator('input')
+        self.assertTrue(ui.fill_if_changed(field, '19.90'))
+        self.assertEqual(field.input_value(), '19.9')
+        self.assertFalse(ui.fill_if_changed(field, '19.90'))
+
+    def test_numeric_control_rejects_changed_value_and_integer_rounding(self):
+        for expected, actual in (('19.90', '19.8'), ('9007199254740993', '9007199254740992')):
+            with self.subTest(expected=expected):
+                self.page.set_content('<div class="d-input-number"><input></div>')
+                self.page.locator('input').evaluate('(e,v)=>e.onchange=()=>e.value=v', actual)
+                with self.assertRaisesRegex(RuntimeError, '未按预期保留'):
+                    ui.fill_if_changed(self.page.locator('input'), expected)
+
+    def test_plain_text_does_not_accept_numeric_equivalence(self):
+        self.page.set_content('<input onchange="this.value=String(Number(this.value))">')
+        with self.assertRaisesRegex(RuntimeError, '未按预期保留'):
+            ui.fill_if_changed(self.page.locator('input'), '001')
+
+    def test_nonfinite_numeric_values_stop_before_input_events(self):
+        for value in ('NaN', 'Infinity', '-Infinity'):
+            with self.subTest(value=value):
+                self.page.set_content('<div class="d-input-number"><input oninput="window.writes=(window.writes||0)+1"></div>')
+                self.page.locator('input').evaluate('(e,v)=>e.value=v', value)
+                with self.assertRaisesRegex(ValueError, '有限值'):
+                    ui.fill_if_changed(self.page.locator('input'), value)
+                self.assertEqual(self.page.evaluate('window.writes||0'), 0)
+
+
 class RecoveryEntryTests(unittest.TestCase):
     def test_recover_uses_readonly_control_even_with_writeback_flags(self):
         from test_sku_entry import SnapshotEntryTests

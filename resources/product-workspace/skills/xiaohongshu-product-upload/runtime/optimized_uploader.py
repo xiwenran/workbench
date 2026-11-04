@@ -852,16 +852,29 @@ def default_values(skus):
 
 
 def fill_if_changed(locator, value, numeric=False, expected_before=None):
+    from decimal import Decimal, InvalidOperation
     if not isinstance(value, str):
         raise ValueError('填写值必须是字符串')
     expect(locator).to_have_count(1)
+    numeric = numeric or locator.evaluate("element => element.tagName === 'INPUT' && Boolean(element.closest('.d-input-number'))") is True
+    if numeric and value:
+        try:
+            if not Decimal(value).is_finite():
+                raise ValueError('数值填写要求有限值')
+        except InvalidOperation:
+            raise ValueError('数值填写要求有效数字') from None
+    def same_value(actual):
+        if not numeric or not actual or not value:
+            return actual == value
+        try:
+            before, requested = Decimal(actual), Decimal(value)
+            return before.is_finite() and requested.is_finite() and before == requested
+        except InvalidOperation:
+            return False
     current = locator.input_value()
     if expected_before is not None and current != expected_before:
         raise RuntimeError('目标输入已变化，停止填写')
-    equal = current == value
-    if numeric and current:
-        equal = price_text(float(current)) == price_text(float(value))
-    if equal:
+    if same_value(current):
         return False
     # 动态表单会自动聚焦新规格。把值写入已定位的控件，避免浏览器
     # insertText 在焦点切换期间落到另一个输入框；仍走页面原生输入事件。
@@ -880,7 +893,11 @@ def fill_if_changed(locator, value, numeric=False, expected_before=None):
         element.blur();
     }''', {'before': current, 'value': value})
     try:
-        expect(locator).to_have_value(value, timeout=5000)
+        if numeric:
+            if not same_value(locator.input_value()):
+                raise AssertionError('数值控件回读不符')
+        else:
+            expect(locator).to_have_value(value, timeout=5000)
     except AssertionError:
         raise RuntimeError('字段填写后未按预期保留，停止后续操作') from None
     return True
