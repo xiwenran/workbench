@@ -21,7 +21,7 @@ const running = (video?: VideoDocument | null) => video?.jobs.some(job => job.st
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const templateSamples = [
   { id: 'handdraw', name: '手绘讲解', description: '逐笔描绘、上色和手写批注' },
-  { id: 'material', name: '素材解说', description: '真实画面、动效文字和口播' },
+  { id: 'material', name: '动效讲解', description: '真实画面、动效文字和口播' },
 ] as const;
 
 /** Keep each visited project's drafts mounted; leaving a project never cancels its jobs. */
