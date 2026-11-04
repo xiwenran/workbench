@@ -102,6 +102,7 @@
 .conversation-question fieldset { min-width: 0; display: grid; gap: 6px; margin: 0; padding: 0; border: 0; }
 .conversation-question legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
 .conversation-question p { margin: 0 0 4px; }
+.conversation-question__write-preview { max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .conversation-question__option { display: flex; align-items: flex-start; gap: 8px; border-radius: var(--t-radius-sm); padding: 8px 10px; background: var(--t-bg-subtle); cursor: pointer; }
 .conversation-question__option:has(:checked) { background: var(--t-accent-tint); color: var(--t-accent-text); }
 .conversation-question__option input { margin: 3px 0 0; accent-color: var(--t-accent-solid); }

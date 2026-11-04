@@ -247,7 +247,7 @@ test("跨项目授权区分本人首段、后置材料和真实 Skill，并绑�
     internal_chat_message_metadata_passthrough: { content_item_kinds: kinds }
   } });
   const run = async (messages: unknown[], target = allowed, sessionId = sid,
-    handoff?: { root: string; contextTurn?: string; bash?: boolean }) => {
+    handoff?: { root: string; contextTurn?: string; bash?: boolean }, patch?: string) => {
     await fs.writeFile(transcript, [
       { type: "session_meta", payload: { id: sid } },
       { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: `本轮修改文件：\n- \`${allowed}\`：修复测试样本。` }] } },
@@ -261,9 +261,34 @@ test("跨项目授权区分本人首段、后置材料和真实 Skill，并绑�
         (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, stdout, stderr }));
       child.stdin!.end(JSON.stringify({ hook_event_name: "PreToolUse", session_id: sessionId, turn_id: "authorization-turn", cwd: f.cwd, transcript_path: transcript,
         tool_name: handoff?.bash ? "Bash" : "apply_patch", tool_input: { command: handoff?.bash
-          ? `touch '${target}'` : `*** Begin Patch\n*** Add File: ${target}\n+fixture\n*** End Patch` } }));
+          ? `touch '${target}'` : patch ?? `*** Begin Patch\n*** Add File: ${target}\n+fixture\n*** End Patch` } }));
     });
   };
+  await t.test("长补丁仍逐文件发出审批，批准绑定完整正文", async () => {
+    const first = path.resolve(".tmp/long-patch-approval-fixture/new file.ts");
+    const second = path.resolve(".tmp/long-patch-approval-fixture/second.ts");
+    const patch = `*** Begin Patch\n*** Add File: ${first}\n+${"a".repeat(23_000)}\n+tail\n*** Add File: ${second}\n+fixture\n*** End Patch`;
+    const messages = [user(["授权允许写入修改"])];
+    const request = await run(messages, first, sid, undefined, patch);
+    const { reason } = JSON.parse(request.stdout);
+    const card = JSON.parse(reason.split("\n").at(-1)).questions[0];
+    assert.ok(card.question.includes(`新建文件 ${first}\n新建文件 ${second}`));
+    assert.ok(card.question.endsWith(patch));
+    assert.match((await run(messages, first, sid, undefined, patch.replace("a".repeat(23_000), "a".repeat(32_000)))).stdout, /完整预览上限/);
+    const approve = card.options.find((option: { label: string }) => option.label === "批准本次写入");
+    const call = { type: "response_item", metadata: { client_authored: false }, payload: {
+      type: "function_call", name: "request_user_input", namespace: "functions", call_id: "long-patch",
+      arguments: JSON.stringify({ questions: [card] }), internal_chat_message_metadata_passthrough: { turn_id: "authorization-turn" }
+    } };
+    const answer = { type: "retained_context", payload: {
+      type: "verified_answer", call_id: "long-patch", turn_id: "authorization-turn",
+      questions: [{ question: `${card.question}\n${approve.label}: ${approve.description}`, answer: approve.label }]
+    } };
+    const accepted = [...messages, call, answer];
+    assert.match((await run(accepted, first, sid, undefined, patch.replace("+tail", "+different tail"))).stdout, /等候本人确认/);
+    assert.doesNotMatch((await run(accepted, first, sid, undefined, patch)).stdout, /"block"/);
+    assert.match((await run(accepted, first, sid, undefined, patch)).stdout, /批准已经使用/);
+  });
   for (const text of ["授权修改", "允许修改", "什么意思？授权写入的吧", "先核对。\n授权修改"]) {
     await t.test(`直接授权：${text}`, async () => {
       const result = await run([user([text, "规则发现说明", "管线只读说明"])]);

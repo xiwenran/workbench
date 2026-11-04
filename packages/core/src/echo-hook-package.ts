@@ -7,6 +7,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { CODEX_ENGINE_VERSION, isSupportedCodexEngineVersion, type CodexEngineVersion } from "./codex-engine-version.js";
 
+export const MAX_WRITE_APPROVAL_PREVIEW = 32_000;
+
 export interface EchoHookBinding { sha256: string; adapterVersion: 1 | 2; engineVersion: CodexEngineVersion }
 export interface EchoHookPackageClient {
   runtime?: { source: string; version: string; codexHome: string };
@@ -152,7 +154,9 @@ def confirm_write_in_turn(raw, operations, fingerprints=(), preview="", prepared
     )
     if preview:
         question += "\n\n" + preview
-    if len(question) > 2400:
+    if tool_name == "apply_patch" and len(question.encode("utf-16-le")) // 2 > ${MAX_WRITE_APPROVAL_PREVIEW}:
+        block("补丁超过审批卡的完整预览上限。请按文件或逻辑变更拆分补丁后继续审批。")
+    if tool_name != "apply_patch" and len(question) > 2400:
         return False
     identity = json.dumps([turn_id, str(cwd), tool_name, raw, fingerprints], ensure_ascii=False)
     question_id = "echo_write_" + hashlib.sha256(identity.encode()).hexdigest()

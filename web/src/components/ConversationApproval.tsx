@@ -112,7 +112,7 @@ export function ConversationQuestion({ approval, active, onRespond }: {
       <form className="conversation-question" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         {valid ? questions.map((q) => <fieldset key={q.id} disabled={busy}>
           <legend>{q.header || q.question}</legend>
-          {q.header && q.header !== q.question && <p>{q.question}</p>}
+          {q.header && q.header !== q.question && <p className={q.id.startsWith("echo_write_") ? "conversation-question__write-preview" : undefined}>{q.question}</p>}
           {q.options.map((option, index) => <label className="conversation-question__option" key={index}>
             <input type="radio" name={q.id} checked={choices[q.id] === index} onChange={() => setChoices(current => ({ ...current, [q.id]: index }))} />
             <span>{asText(option.label)}{asText(option.description) && <small>{asText(option.description)}</small>}</span>

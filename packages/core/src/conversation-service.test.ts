@@ -1892,6 +1892,27 @@ test("会话刷新和事件丢失后只回读仍待处理的审批", async () =>
   assert.deepEqual(replay(), []);
 });
 
+test("写入审批的完整长补丁随实时事件和刷新快照送达，普通问题仍截断", () => {
+  const fake = new FakeClient();
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  const full = `确认本次写入？\n新建文件 /fixture/file.py\n\n*** Begin Patch\n+${"a".repeat(23_000)}\n*** End Patch`;
+  const card = { id: "echo_write_" + "a".repeat(64), header: "写入审批", question: full };
+  const live: any[] = [];
+  const stop = service.onEvent("thread-1", event => live.push(event));
+  fake.emit("event", {
+    method: "item/tool/requestUserInput", requestId: "long", connectionNonce: "conn",
+    params: { threadId: "thread-1", questions: [card, { ...card, id: "ordinary" }] }
+  });
+  const request = live.at(-1);
+  assert.equal(request.params.questions[0].question, full);
+  assert.ok(request.params.questions[1].question.length < full.length);
+  stop();
+  const replay: any[] = [];
+  service.onEvent("thread-1", event => replay.push(event), request.eventId)();
+  const snapshot = replay.find(event => event.method === "conversation/approvalSnapshot");
+  assert.equal(snapshot.params.requests[0].params.questions[0].question, full);
+});
+
 test("原生请求解除通知只进入所属会话事件流", () => {
   const fake = new FakeClient();
   const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);

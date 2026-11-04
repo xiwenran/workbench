@@ -33,7 +33,7 @@ import { nativeActions, nativeParams, publicNativeResult, isPrivateNativeField }
 import { assertChatAnalysisBinding, assertChatAnalysisTurn, WECHAT_ANALYSIS_INSTRUCTIONS } from "./wechat-analysis-policy.js";
 import { allowedApprovalMode, approvalPresets, type ApprovalRequirements } from "./conversation-permissions.js";
 import type { EchoRulePackageManager } from "./echo-rule-package.js";
-import type { EchoHookBinding, EchoHookPackageManager } from "./echo-hook-package.js";
+import { MAX_WRITE_APPROVAL_PREVIEW, type EchoHookBinding, type EchoHookPackageManager } from "./echo-hook-package.js";
 import type { WorkbenchService } from "./workbench-service.js";
 import type { KnowledgeLibrary } from "./knowledge-library.js";
 import type { KnowledgeCapturePlan, CapturePlanPreview } from "./knowledge-capture-plan.js";
@@ -122,6 +122,24 @@ function publicValue(value: unknown, depth = 0, preserveLarkDelta = false): unkn
   return Object.fromEntries(Object.entries(value as Record<string, unknown>)
     .filter(([key]) => !isPrivateNativeField(key) && !["savedPath", "imagePath"].includes(key))
     .map(([key, part]) => [key, publicValue(part, depth + 1, preserveLarkDelta)]));
+}
+
+function publicEventParams(event: ConversationEvent): Record<string, unknown> {
+  if (event.method === "conversation/larkDocument") return structuredClone(event.params);
+  const safe = publicValue(event.params, 0, event.method === "item/agentMessage/delta") as Record<string, unknown>;
+  if (event.method !== "item/tool/requestUserInput" || !event.requestId ||
+      !Array.isArray(event.params.questions) || !Array.isArray(safe.questions)) return safe;
+  for (const [index, original] of event.params.questions.entries()) {
+    const displayed = safe.questions[index];
+    if (!original || !displayed || typeof displayed !== "object" ||
+        typeof original.id !== "string" || !/^echo_write_[a-f0-9]{64}$/.test(original.id) ||
+        original.header !== "写入审批" || typeof original.question !== "string" ||
+        !original.question.startsWith("确认本次写入？\n")) continue;
+    const question = original.question;
+    // An approval must show every byte the hook bound to the decision.
+    displayed.question = question.length <= MAX_WRITE_APPROVAL_PREVIEW && stripLarkProtocol(question) === question ? question : "";
+  }
+  return safe;
 }
 
 function hasLongText(value: unknown, depth = 0): boolean {
@@ -595,7 +613,7 @@ export class ConversationService {
         return;
       }
       const sequence = ++this.#sequence;
-      const safe: ConversationEvent = { method: event.method, params: (event.method === "conversation/larkDocument" ? structuredClone(event.params) : publicValue(event.params,0,event.method === "item/agentMessage/delta")) as Record<string, unknown>,
+      const safe: ConversationEvent = { method: event.method, params: publicEventParams(event),
         ...(event.requestId ? { requestId: event.requestId } : {}),
         ...(event.connectionNonce ? { connectionNonce: event.connectionNonce } : {}), sequence, epoch: this.#epoch,
         eventId: `${this.#epoch}:${sequence}` };
