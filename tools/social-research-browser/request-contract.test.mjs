@@ -34,6 +34,15 @@ test('国际站访客会话须匹配当前页面域族，跨域族或混合会�
  await assert.rejects(checkXhsVisitor(profilePage([],{location:international,cookies:[cookie('.rednote.com')],guest:null}),visitorEvidence),/visitor_identity_unverified/);
 });
 const collectXhsProfile=(page,input,options={})=>rawCollectXhsProfile(page,input,{visitorEvidence,...options});
+test('缺会话标记与页面来源阻断分开报告，不读取尚未放行的guest字段或输出地址',async()=>{
+ for(const [location,stage,family,kind] of [[profileRequest.url,'session_missing','main','profile'],['https://www.rednote.com/explore/'+'a'.repeat(24)+'?xsec_token=synthetic-private-query','session_missing','international','detail'],['about:blank','page_origin_or_route','other','other']]){
+  const page=profilePage([],{location,cookies:[]}),reports=[];
+  await assert.rejects(checkXhsVisitor(page,{...visitorEvidence,onCheck:r=>reports.push(r)}),/visitor_identity_unverified/);
+  assert.equal(reports[0].stopStage,stage);assert.equal(reports[0].pageOriginFamily,family);assert.equal(reports[0].pageRouteKind,kind);
+  assert.equal(reports[0].guestStateChecked,false);assert.equal(page.seen.identityEvaluations,0);
+  assert.equal(JSON.stringify(reports).includes('synthetic-private-query'),false);
+ }
+});
 const card=(id='b'.repeat(24))=>({id,title:'合成标题',author:'合成作者',xsecToken:'not-for-records'});
 function profilePage(states,{location=profileRequest.url,cookies=[{name:'web_session',domain:'.xiaohongshu.com',value:'synthetic-guest-session'}],guest=true}={}){
  let index=0;const seen={evaluations:0,identityEvaluations:0,scrolls:0,waits:[]};

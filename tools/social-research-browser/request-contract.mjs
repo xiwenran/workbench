@@ -65,23 +65,26 @@ export function xhsVisitorState(){
 export async function checkXhsVisitor(page,{freshContextInitiallyEmpty=false,networkVerified=false,onCheck=()=>{}}={}){
  const cookies=await page.context().cookies(),markers=sessionMarkerSummary(cookies,'xhs');
  const report={...markers,freshContextInitiallyEmpty:freshContextInitiallyEmpty===true,networkVerified:networkVerified===true,targetSessionOriginVerified:false,guestStateChecked:false,guestStateAvailable:false,guest:null,guestEvaluationFailed:false,pageChangedDuringCheck:false};
- const stop=code=>{onCheck(report);throw Error(code)};
+ const stop=(code,stage)=>{report.stopStage=stage;onCheck(report);throw Error(code)};
  const ownSession=cookies.filter(cookie=>cookie?.name==='web_session');
- if(markers.otherDomainMarkerPresent||markers.unknownDomainMarkerPresent||markers.recognizedNames.some(name=>name!=='web_session'))stop('authenticated_marker_found');
+ if(markers.otherDomainMarkerPresent||markers.unknownDomainMarkerPresent||markers.recognizedNames.some(name=>name!=='web_session'))stop('authenticated_marker_found','session_marker');
  const location=new URL(page.url());
  const root=['www.xiaohongshu.com','xiaohongshu.com'].includes(location.hostname)?'xiaohongshu.com':location.hostname==='www.rednote.com'?'rednote.com':null;
- if(location.protocol!=='https:'||location.port||!root||location.pathname.startsWith('/website-login/'))stop('visitor_identity_unverified');
+ report.pageOriginFamily=root==='xiaohongshu.com'?'main':root==='rednote.com'?'international':'other';
+ report.pageRouteKind=location.pathname.startsWith('/website-login/')?'login_or_error':/^\/(?:explore|discovery\/item)\//.test(location.pathname)?'detail':location.pathname.startsWith('/user/profile/')?'profile':location.pathname==='/'?'home':'other';
+ if(location.protocol!=='https:'||location.port||!root||location.pathname.startsWith('/website-login/'))stop('visitor_identity_unverified','page_origin_or_route');
  report.targetSessionOriginVerified=ownSession.length>0&&ownSession.every(cookie=>{const domain=cookie.domain.replace(/^\./,'');return domain===root||domain.endsWith('.'+root)});
- if(ownSession.length&&!report.targetSessionOriginVerified)stop('visitor_session_origin_unverified');
- if(!report.freshContextInitiallyEmpty||!report.networkVerified||!markers.detected)stop('visitor_identity_unverified');
+ if(ownSession.length&&!report.targetSessionOriginVerified)stop('visitor_session_origin_unverified','session_origin');
+ if(!report.freshContextInitiallyEmpty||!report.networkVerified)stop('visitor_identity_unverified','environment_evidence');
+ if(!markers.detected)stop('visitor_identity_unverified','session_missing');
  let state;
  report.guestStateChecked=true;
- try{state=await page.evaluate(xhsVisitorState)}catch{report.guestEvaluationFailed=true;stop('visitor_identity_unverified')}
- if(page.url()!==location.href){report.pageChangedDuringCheck=true;stop('visitor_identity_unverified')}
+ try{state=await page.evaluate(xhsVisitorState)}catch{report.guestEvaluationFailed=true;stop('visitor_identity_unverified','guest_read_failed')}
+ if(page.url()!==location.href){report.pageChangedDuringCheck=true;stop('visitor_identity_unverified','page_changed')}
  report.guestStateAvailable=state?.available===true&&typeof state.guest==='boolean';
  report.guest=report.guestStateAvailable?state.guest:null;
- if(report.guest===false)stop('authenticated_context_detected');
- if(report.guest!==true)stop('visitor_identity_unverified');
+ if(report.guest===false)stop('authenticated_context_detected','non_guest');
+ if(report.guest!==true)stop('visitor_identity_unverified','guest_unknown');
  onCheck(report);return report;
 }
 
