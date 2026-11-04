@@ -283,7 +283,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
       <div className="research-nav__items">{pages.map(item => <button key={item.id} type="button"
         className={page === item.id ? 'is-active' : ''} aria-current={page === item.id ? 'page' : undefined}
         onClick={() => { setPage(item.id); setError(''); setNotice(''); }}>{item.label}</button>)}</div>
-      <p className="research-nav__note">收集账号、跟踪更新、分析作品。自动定时检查尚未启用。在创作会话中使用雷达，请新建聊天。</p>
+      <p className="research-nav__note">通过作品分享链接采集、下载和分析资料。评论区与主页采集暂未实现。</p>
     </nav>
     <main className={`research-main${addingAccount ? ' research-main--accounts' : ''}`} style={{ '--research-composer-height': `${composerHeight}px` } as CSSProperties}>
       <header className="research-header"><h2>{pages.find(item => item.id === page)?.label}</h2>
@@ -298,15 +298,15 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
       {!(page === 'feedback' ? feedbackProjectId : projectId) && <p className="research-notice">{page === 'feedback' ? '运营数据' : '内容雷达'}资料空间正在准备，请稍后重试。</p>}
       {page === 'feedback' ? feedbackProjectId && <OperationsFeedbackPanel key={feedbackProjectId} projectId={feedbackProjectId}/> : <div className={`research-workspace ${page === 'history' ? 'research-workspace--history' : addingAccount ? 'research-workspace--accounts' : ''}`}>
         {page === 'history' ? <div className="research-history" aria-label="最近采集记录">
-          <p className="research-muted">选择采集记录，查看作品与评论</p>
+          <p className="research-muted">选择采集记录，查看已保存作品与历史资料</p>
           {!jobs.length && <p className="research-empty-list">还没有采集记录。</p>}
           {jobs.map(job => <button type="button" key={job.id} className={selectedId === job.id ? 'is-active' : ''}
             onClick={() => setSelectedId(job.id)}><strong>{job.title}</strong><span>{statusLabels[job.status]} · {time(job.createdAt)}</span></button>)}
         </div> : <form className="research-form" onSubmit={event => { event.preventDefault(); void submit(); }}>
-          <p className="research-intro">{addingAccount ? '收集自己或同行的账号，统一保存主页，后续检查更新和比较作品。' :
+          <p className={page === 'account' ? 'research-notice' : 'research-intro'}>{addingAccount ? '保存自己或同行的账号主页。主页进入笔记暂未实现，采集请使用作品分享链接。' :
             page === 'downloads' ? '依次保存作品文件，重复链接只处理一次。' :
             page === 'link' ? '采集公开网页、笔记或商品链接，作为研究资料保存。' :
-              '检查所选账号并保存本次作品样本；有可靠编号时与历史记录比较。当前需手动发起，尚未自动定时检查。'}</p>
+              '主页进入笔记、完整分页与自动监控暂未实现。可在「采集与下载」粘贴作品分享链接，已有账号和历史记录保留。'}</p>
           {addingAccount && <>
             <label className="research-field"><input aria-label="账号名称" maxLength={80} value={accountName} onChange={event => setAccountName(event.target.value)} placeholder="例如：重点关注的语文资料账号" /></label>
             <label className="research-field"><WorkbenchSelect label="账号平台" value={platform} options={[{ value: 'xhs', label: '小红书' }, { value: 'douyin', label: '抖音' }]} onChange={value => setPlatform(value as NativePlatform)} /></label>
@@ -337,10 +337,10 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
             options={[{ value: '1', label: '第一页' }, { value: '2', label: '最多 2 页' }, { value: '3', label: '最多 3 页' }]} onChange={setMaxPages} /></label>}
           {!addingAccount && page !== 'account' && <p className="research-muted">{page === 'downloads'
             ? '支持小红书、抖音作品分享及 YouTube 单条公开视频链接。YouTube 可保存视频、音频、作品信息及可取得的中英文字幕。'
-            : '采集作品正文及图片、视频，评论采集暂缓。'}</p>}
+            : '采集作品正文及图片、视频；评论区采集、主页进入笔记暂未实现。'}</p>}
           <button className="primary-button" type="submit" disabled={!projectId || pending || running ||
             !(addingAccount ? accountDraft : page === 'account' ? accountUrl : link).trim() || addingAccount && !accountName.trim() ||
-            page === 'account' && (!accountId || environment?.state !== 'ready' || environment.busy || environment.capabilities?.profile === 'unimplemented')}>
+            page === 'account'}>
             {pending ? '处理中…' : running ? '任务进行中…' : addingAccount ? '收集账号' : page === 'downloads' ? '开始批量下载' : page === 'link' ? '开始采集' : '检查一次更新'}</button>
         </form>}
         <div className="research-result-pane">
@@ -366,7 +366,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
       </div>
       {projectId && page !== 'feedback' && <div ref={conversationRef} className="research-conversation" aria-label="内容雷达会话"><ConversationModule key={projectId} embedded active={active}
         bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={projectId}
-        skillConfigurationRevision={skillConfigurationRevision} composerPlaceholder="描述要收集的账号、检查更新或分析采集结果…"
+        skillConfigurationRevision={skillConfigurationRevision} composerPlaceholder="粘贴作品分享链接，采集下载或分析已保存资料…"
         onTurnCompleted={() => { setLibraryRevision(value => value + 1); setRevision(value => value + 1); }}
         onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory} /></div>}
     </main>

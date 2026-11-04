@@ -52,7 +52,9 @@ test("动态监控沿用账号库链接，内容雷达底部复用真实会话",
     await act(async () => (host.querySelectorAll(".research-nav__items button")[1] as HTMLButtonElement).click());
     assert.equal(host.querySelector('textarea[aria-label="账号主页链接"]'), null);
     assert.equal(host.querySelectorAll(".research-conversation textarea").length, 1);
-    assert.match((host.querySelector(".research-conversation textarea") as HTMLTextAreaElement).placeholder, /检查更新/);
+    assert.match((host.querySelector(".research-conversation textarea") as HTMLTextAreaElement).placeholder, /作品分享链接/);
+    assert.match(host.textContent ?? "", /主页进入笔记、完整分页与自动监控暂未实现/);
+    assert.equal(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, true);
     assert.equal(host.querySelector('[aria-label="关注账号"] .workbench-select__label')?.textContent, "木子老师 · 小红书");
 
     await act(async () => (host.querySelectorAll(".research-nav__items button")[2] as HTMLButtonElement).click());

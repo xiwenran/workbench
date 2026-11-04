@@ -228,6 +228,8 @@ export class SocialResearchWorkspace {
     if (this.starting.has(projectId) || [...this.active.values()].some(job => job.projectId === projectId)) throw new Error('此项目已有采集任务正在运行');
     if (input.source === 'downloads') downloadLinks(input.input);
     const native = input.source === 'xhs' || input.source === 'douyin';
+    if (native && (await this.environment(input.source as NativePlatform)).capabilities?.profile === 'unimplemented')
+      throw new Error('主页进入笔记暂未实现，请提供作品链接或完整分享文字');
     if (native && this.nativeBusy) throw new Error('账号正在读取，请稍后再试');
     this.starting.add(projectId);
     if (native) this.nativeBusy = true;

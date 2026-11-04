@@ -85,6 +85,26 @@ export async function installMaterialVideoSkill(resourceRoot: string, codexHome:
   await fs.symlink(source,target,process.platform==='win32'?'junction':'dir');
 }
 
+/** 采集说明随主程序更新，运行组件另行准备；只写工作台独立引擎目录。 */
+export async function installSocialResearchSkill(resourceRoot: string, codexHome: string): Promise<void> {
+  const root = await fs.realpath(resourceRoot), source = path.join(root, 'social-research/skill');
+  try { await fs.access(source); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
+  const home = await fs.realpath(codexHome);
+  for (const relative of ['skills', 'skills/social-research', 'skills/social-research/references']) {
+    const directory = path.join(home, relative);
+    await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+    if (await fs.realpath(directory) !== directory) throw new Error('采集技能目录不能重定向');
+  }
+  for (const relative of ['SKILL.md', 'references/capabilities.md']) {
+    const from = path.join(source, relative), to = path.join(home, 'skills/social-research', relative);
+    if (await fs.realpath(from) !== from || !(await fs.lstat(from)).isFile()) throw new Error('采集技能来源无效');
+    try {
+      if (!(await fs.lstat(to)).isFile() || await fs.realpath(to) !== to) throw new Error('采集技能目标无效');
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    await fs.copyFile(from, to);
+  }
+}
+
 /** 固定资源是唯一入口；缺文件或损坏时由调用端报告不可用。 */
 export async function resolveBundledCodexRuntime(options: {
   resourceRoot: string; codexHome: string; platform?: string; arch?: string;
@@ -128,6 +148,7 @@ export async function resolveBundledCodexRuntime(options: {
     await installProductWorkspaceSkills(options.resourceRoot, options.codexHome);
     await installMobileDouyinSkill(options.resourceRoot, options.codexHome);
     await installMaterialVideoSkill(options.resourceRoot, options.codexHome);
+    await installSocialResearchSkill(options.resourceRoot, options.codexHome);
   } catch (error) {
     throw new CodexRuntimeUnavailableError("内置 ChatGPT 引擎缺失、损坏或不可执行，请重新准备桌面资源。", { cause: error });
   }

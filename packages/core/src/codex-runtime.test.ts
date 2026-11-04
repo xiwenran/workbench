@@ -6,7 +6,24 @@ import os from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import manifest from "../../../vendor/codex/manifest.json" with { type: "json" };
-import { codexAppServerArgs, codexChildEnv, codexFileSha256, CodexRuntimeUnavailableError, resolveBundledCodexRuntime, installProductWorkspaceSkills, installMaterialVideoSkill } from "./codex-runtime.js";
+import { codexAppServerArgs, codexChildEnv, codexFileSha256, CodexRuntimeUnavailableError, resolveBundledCodexRuntime, installProductWorkspaceSkills, installMaterialVideoSkill, installSocialResearchSkill } from "./codex-runtime.js";
+
+test('采集 Skill 从包内装入独立引擎，更新正文和细则且保留其他文件', async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'research-skill-')));
+  const resources = path.join(root, 'resources'), home = path.join(root, 'home');
+  await fs.mkdir(path.join(resources, 'social-research/skill/references'), { recursive: true });
+  await fs.mkdir(home);
+  for (const file of ['SKILL.md', 'references/capabilities.md'])
+    await fs.copyFile(path.resolve('skills/social-research', file), path.join(resources, 'social-research/skill', file));
+  await installSocialResearchSkill(resources, home);
+  const target = path.join(home, 'skills/social-research');
+  assert.equal(await fs.readFile(path.join(target, 'SKILL.md'), 'utf8'), await fs.readFile('skills/social-research/SKILL.md', 'utf8'));
+  await fs.writeFile(path.join(target, 'personal.md'), '保留');
+  await fs.writeFile(path.join(resources, 'social-research/skill/references/capabilities.md'), '更新细则');
+  await installSocialResearchSkill(resources, home);
+  assert.equal(await fs.readFile(path.join(target, 'references/capabilities.md'), 'utf8'), '更新细则');
+  assert.equal(await fs.readFile(path.join(target, 'personal.md'), 'utf8'), '保留');
+});
 
 const runtime = { source: "bundled" as const, platform: "darwin", arch: "arm64", executablePath: "/fixed/bin/codex",
   codexHome: "/app-data/codex", version: "0.160.0" };

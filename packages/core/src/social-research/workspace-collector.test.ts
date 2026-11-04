@@ -8,6 +8,20 @@ import { OpenSourceResearchCollector, ResearchRuntimeError, type ResearchCollect
 import type { Observation } from './research.js';
 
 const user = 'MS4wLjABsynthetic';
+test('主页能力未实现时拒绝新任务，保留账号且不调用采集器', async () => {
+  let calls = 0;
+  const collector: ResearchCollector = {
+    environment: async platform => ({ available: true, platform, state: 'ready', busy: false,
+      capabilities: { detail: 'verified_samples', profile: 'unimplemented', comments: 'deferred', replies: 'deferred', pagination: 'deferred', monitoring: 'deferred' } }),
+    collect: async () => { calls++; throw new Error('不应访问平台'); }
+  };
+  const f = await fixture(collector);
+  const account = await f.service.addAccount('owned', { name: '保留账号', platform: 'douyin', url: `https://www.douyin.com/user/${user}` });
+  await assert.rejects(f.service.start('owned', { source: 'douyin', input: account.url, accountId: account.id }), /主页进入笔记暂未实现/);
+  assert.equal(calls, 0);
+  assert.equal((await f.service.accounts('owned')).length, 1);
+  assert.equal((await f.service.list('owned')).length, 0);
+});
 test('单篇与批量下载按所选页数调用采集器，失败项重试保留范围',async()=>{
   const calls:number[]=[];
   const collector:ResearchCollector={environment,collect:async(_p,_o,url,maxPages)=>{
