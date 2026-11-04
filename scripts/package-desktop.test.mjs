@@ -65,9 +65,22 @@ test("本机候选保持默认入口，另一平台使用独立候选目录", ()
 import fs from "node:fs/promises";
 import { protectedFuses } from "./protection-config.mjs";
 import { FuseV1Options } from "@electron/fuses";
-import { validateArchiveEntries, validatePlistIntegrity } from "./check-protected.mjs";
+import { validateArchiveEntries, validatePlistIntegrity, verifyResearchSkill } from "./check-protected.mjs";
 import {validateVideoEntries} from './check-protected.mjs';
 import {videoSourceFiles,verifyVideoSources,prepareVideoRuntime} from './prepare-video-runtime.mjs';
+
+test("随包采集说明固定文件清单和内容摘要", async () => {
+  const { tmpdir } = await import("node:os");
+  const { createHash } = await import("node:crypto");
+  const root = await fs.realpath(await fs.mkdtemp(path.join(tmpdir(), "research-skill-")));
+  await fs.mkdir(path.join(root, "references"));
+  const files = ["SKILL.md", "references/capabilities.md"];
+  const expected = Object.fromEntries(files.map(file => [file, createHash("sha256").update(file).digest("hex")]));
+  await Promise.all(files.map(file => fs.writeFile(path.join(root, file), file)));
+  await verifyResearchSkill(root, expected);
+  await fs.writeFile(path.join(root, "SKILL.md"), "changed");
+  await assert.rejects(verifyResearchSkill(root, expected), /摘要不符/);
+});
 
 test("保护签名仍忽略外置官方引擎，宿主保持签名", () => {
   const app = path.resolve(".tmp/工作台.app");

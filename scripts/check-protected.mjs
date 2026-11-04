@@ -139,6 +139,22 @@ export function validateExternalResourceRoots(entries){
   const roots=["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research", "product-workspace", "mobile-douyin", "scripts", "video", "bin", "node_modules", "browser-automation", "computer-use", "tools", "skills", "material-video"];
   if(JSON.stringify([...entries].sort())!==JSON.stringify(roots.sort()))throw new Error('外置资源根不符合允许清单');
 }
+export async function verifyResearchSkill(root, expected) {
+  const files = ["SKILL.md", "references/capabilities.md"];
+  if (JSON.stringify(Object.keys(expected).sort()) !== JSON.stringify(files) ||
+      JSON.stringify((await fs.readdir(root)).sort()) !== JSON.stringify(["SKILL.md", "references"]) ||
+      JSON.stringify(await fs.readdir(path.join(root, "references"))) !== JSON.stringify(["capabilities.md"])) {
+    throw new Error("采集说明目录或文件不符合允许清单");
+  }
+  for (const relative of files) {
+    const file = path.join(root, relative);
+    if (await fs.realpath(file) !== file || !(await fs.lstat(file)).isFile() ||
+        createHash("sha256").update(await fs.readFile(file)).digest("hex") !== expected[relative]) {
+      throw new Error("采集说明文件身份或摘要不符：" + relative);
+    }
+  }
+}
+
 export async function inspectProtectedPackage(appPath, preSignPath = path.resolve(appPath, "../../../work/rongjing-pre-sign-manifest.json"),videoPreSignPath=path.resolve(appPath,'../../../work/video-pre-sign-manifest.json')) {
   if (!appPath.endsWith(".app")) throw new Error("首阶段检查仅支持 macOS .app");
   const resources = path.join(appPath, "Contents/Resources");
@@ -177,8 +193,9 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   if (!echoResources.capabilities.includes('knowledge-current') || !echoResources.capabilities.includes('knowledge-lint')) throw new Error('Echo 随包能力缺项');
   const researchRoot = path.join(external, "social-research");
   const researchInfo = info.socialResearch;
-  const researchDirectories = researchInfo?.available ? ["android", "runtime"] : ["android"];
+  const researchDirectories = ["android", ...(researchInfo?.available ? ["runtime"] : []), ...(researchInfo?.skillFiles ? ["skill"] : [])];
   if (JSON.stringify((await fs.readdir(researchRoot)).sort()) !== JSON.stringify(researchDirectories)) throw new Error("内容雷达资源目录不符合允许清单");
+  if (researchInfo?.skillFiles) await verifyResearchSkill(path.join(researchRoot, "skill"), researchInfo.skillFiles);
   let researchEntries = [];
   if (researchInfo?.available) {
     if (researchInfo.target !== info.codexTarget || !/^[a-f0-9]{64}$/.test(researchInfo.manifestSha256)) {

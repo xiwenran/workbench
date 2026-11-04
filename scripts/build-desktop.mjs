@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { prepareWechatChatShare } from './prepare-wechat-chat-share.mjs';
 import { copyCatalogBase } from './package-runtime-components.mjs';
 import { prepareBrowserAutomationRuntime } from './prepare-browser-automation-runtime.mjs';
@@ -40,6 +41,7 @@ if (mode.isolatedMode) await requireFreshStage(mode);
 const resourceRoot = mode.protectedMode ? mode.external : path.join(runtime, 'resources');
 const runtimeComponents = mode.lightMode ? { ...await copyCatalogBase({ catalogFile: mode.componentCatalog, destination: resourceRoot, target: `${codexPlatform}-${codexArch}`, verifyOnly: true }), channel } : undefined;
 if(mode.researchRuntimeRoot)await verifySocialResearchSource({sourceResourceRoot:mode.researchRuntimeRoot,sourceRoot:root,platform:codexPlatform,arch:codexArch});
+const researchSkillFiles = {};
 let researchRuntime={available:false,target:`${codexPlatform}-${codexArch}`,reason:mode.lightMode?'component-catalog':'not-provided'};
 if(!mode.lightMode&&!mode.researchRuntimeRoot&&codexPlatform==='darwin'&&codexArch==='arm64'){
   let existing=false;
@@ -97,8 +99,11 @@ for (const skill of ["xiaohongshu-product-upload", "baidu-netdisk"])
   await fs.access(path.join(resourceRoot, "product-workspace/skills", skill, "SKILL.md"));
 const researchAdapters = path.join(resourceRoot, "social-research/android");
 await fs.mkdir(path.join(resourceRoot, 'social-research/skill/references'), { recursive: true });
-for (const file of ['SKILL.md', 'references/capabilities.md'])
-  await fs.copyFile(path.join(root, 'skills/social-research', file), path.join(resourceRoot, 'social-research/skill', file));
+for (const file of ['SKILL.md', 'references/capabilities.md']) {
+  const bytes = await fs.readFile(path.join(root, 'skills/social-research', file));
+  await fs.writeFile(path.join(resourceRoot, 'social-research/skill', file), bytes);
+  researchSkillFiles[file] = createHash('sha256').update(bytes).digest('hex');
+}
 await fs.cp(path.join(root,'resources/mobile-douyin'),path.join(resourceRoot,'mobile-douyin'),{
   recursive:true,filter:source=>allowedVendorEntry(path.basename(source))&&path.basename(source)!=='__pycache__'&&!source.endsWith('.pyc')
 });
@@ -173,7 +178,7 @@ const linkedZhifaHelpers = { status: "available", sourceSha256: zhifaIntegration
 await fs.writeFile(path.join(runtime, "build-info.json"), JSON.stringify({ version: pkg.version, commit, channel, ...(mode.isolatedMode ? { runId: mode.runId, sourceCommit: frozenSource.commit, sourceTrackedFiles: frozenSource.trackedFiles } : {}), ...(runtimeComponents ? { runtimeComponents, distributionMode: 'light' } : {}), codexTarget: `${codexPlatform}-${codexArch}`, codexVersion: codexManifest.version, zhifaIntegration: { status: "bundled", sourceCommit: zhifaIntegration.sourceCommit, bundleSha256: zhifaIntegration.bundleSha256, manifestSha256: zhifaIntegration.manifestSha256 }, zhifaPreparation: linkedZhifaHelpers, zhifaPlanning: linkedZhifaHelpers }, null, 2));
 const infoFile = path.join(runtime, 'build-info.json');
 const info = JSON.parse(await fs.readFile(infoFile, 'utf8')); info.wechatChatImport = wechatChatImport;
-info.socialResearch = researchRuntime;
+info.socialResearch = { ...researchRuntime, ...(!mode.lightMode ? { skillFiles: researchSkillFiles } : {}) };
 await fs.writeFile(infoFile, JSON.stringify(info, null, 2));
 if (mode.protectedMode) {
   const { default: JavaScriptObfuscator } = await import("javascript-obfuscator");
