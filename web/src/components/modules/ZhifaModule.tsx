@@ -4,7 +4,11 @@ import { useZhifaWorkspaceState } from "../zhifa/zhifa-workspace-types.js";
 import { useZhifaRemoteWorkspace } from "../zhifa/ZhifaRemoteWorkspace.js";
 import type { PublishingConversationProps } from '../PublishingConversation.js';
 
-type Overview = "status" | "task" | "upcoming" | "window" | "activity";
+type Overview = "status" | "task" | "schedule" | "window";
+const scheduleDetails = [
+  { key: "upcoming", label: "即将发布" },
+  { key: "activity", label: "最近动态" },
+] as const;
 function windowMinutes(windows: { start: string; end: string }[], interval: number): number[] {
   const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
   if (!Number.isFinite(interval) || interval < 5 || interval > 480) throw new Error("请选择有效发布间隔");
@@ -40,19 +44,19 @@ export function zhifaTimeSlots(count: number, windows: { start: string; end: str
 
 export function ZhifaModule(props: { projectId: string | null; onOpenSettings: () => void; onOpenLegacySettings?: () => void; conversation?: PublishingConversationProps }) {
   const workspace = useZhifaWorkspaceState(props.projectId);
-  const [overview, setOverview] = useState<Overview>("upcoming");
+  const [overview, setOverview] = useState<Overview>("schedule");
+  const [scheduleDetail, setScheduleDetail] = useState<(typeof scheduleDetails)[number]["key"]>("upcoming");
   const detailId = useId();
   const openScheduleSettings = props.onOpenLegacySettings || props.onOpenSettings;
   const remote = useZhifaRemoteWorkspace({ projectId: props.projectId, tab: "overview", workspace, onOpenSettings: openScheduleSettings, onSelectRemote: () => undefined });
   const rows: { key: Overview; label: string; value: string }[] = [
     { key: "status", label: "运行概况", value: remote.status ? remote.status.scheduler.running ? "运行中" : "已停止" : "尚未读取" },
     { key: "task", label: "当前任务", value: remote.stageLabel },
-    { key: "upcoming", label: "即将发布", value: remote.status ? `${remote.status.scheduler.scheduledCount} 条` : "—" },
+    { key: "schedule", label: "排期与动态", value: remote.status ? `${remote.status.scheduler.scheduledCount} 条待发布` : "—" },
     { key: "window", label: "扫描窗口", value: "查看设置" },
-    { key: "activity", label: "最近动态", value: remote.status?.scheduler.recentLogs.at(-1)?.time || "—" },
   ];
-  const paired = overview === "upcoming" || overview === "activity";
-  const details = rows.filter(row => paired ? row.key === "upcoming" || row.key === "activity" : row.key === overview);
+  const paired = overview === "schedule";
+  const details = paired ? scheduleDetails : rows.filter(row => row.key === overview);
   return <section className="zhifa-module zhifa-module--single" aria-label="发布排期">
     <div className="zf-content">
       <div className="zf-shell">
@@ -70,10 +74,16 @@ export function ZhifaModule(props: { projectId: string | null; onOpenSettings: (
             {remote.feedback}
             {workspace.error && <p className="zf-feedback zf-error" role="alert">{workspace.error}<button type="button" onClick={workspace.retry}>重试保存</button></p>}
             {!props.projectId && <p className="zf-feedback">请先选择工作台项目。</p>}
+            {paired && <div className="zf-seg zf-overview-switch" role="group" aria-label="排期与动态视图">
+              {scheduleDetails.map(({ key, label }) => <button key={key} type="button" aria-pressed={scheduleDetail === key}
+                aria-controls={`${detailId}-${key}`} onClick={() => setScheduleDetail(key)}>{label}</button>)}
+            </div>}
             <div className={paired ? "zf-overview-pair" : undefined}>
               {details.map(({ key, label }) => {
-                const titleId = `${detailId}-${key}`;
-                return <section className="zf-overview-details" key={key} data-current={key === overview} aria-labelledby={titleId}>
+                const panelId = `${detailId}-${key}`;
+                const titleId = `${panelId}-title`;
+                return <section className="zf-overview-details" key={key} id={panelId}
+                  data-current={paired ? key === scheduleDetail : undefined} aria-labelledby={titleId}>
                   <h3 id={titleId}>{label}</h3>
                   <div className="zf-overview-body" tabIndex={paired ? 0 : undefined}>
                     {remote.overviewPreview(key)}

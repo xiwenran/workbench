@@ -12,7 +12,7 @@ test("时间窗口跨日分配按北京时间，拒绝无效窗口", () => {
   assert.throws(() => zhifaTimeSlots(1, [{ start: "10:00", end: "11:00" }], 30, "2026-02-30"), /日期无效/);
 });
 
-test("发布排期按原型为单页：左侧运行总览，右侧默认即将发布，无顶部标签与页内导航", async () => {
+test("发布排期合并为一个入口，内容区默认显示即将发布", async () => {
   const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, HTMLButtonElement: window.HTMLButtonElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
   const methods = ["getZhifaStatus", "getZhifaWorkspaceState", "saveZhifaWorkspaceState"] as const;
@@ -29,7 +29,12 @@ test("发布排期按原型为单页：左侧运行总览，右侧默认即将�
     assert.equal(button("总览"), undefined, "不再有页内导航");
     assert.ok(document.querySelector('[aria-label="发布预览"]'));
     assert.match(document.body.textContent!, /运行总览/);
-    assert.equal(document.querySelector('.zf-nav-list button[aria-pressed="true"]')?.textContent?.startsWith("即将发布"), true, "默认显示即将发布");
+    const navigation = [...document.querySelectorAll('.zf-nav-list button')].map(node => node.firstElementChild?.textContent);
+    assert.deepEqual(navigation, ["运行概况", "当前任务", "排期与动态", "扫描窗口"]);
+    assert.equal(document.querySelector('.zf-nav-list button[aria-pressed="true"]')?.firstElementChild?.textContent, "排期与动态");
+    assert.equal(document.querySelector('.zf-overview-switch button[aria-pressed="true"]')?.textContent, "即将发布");
+    await act(async () => button("最近动态").click());
+    assert.equal(document.querySelector('.zf-overview-switch button[aria-pressed="true"]')?.textContent, "最近动态");
     assert.doesNotMatch(document.body.textContent!, /本地排期计划|导入计划 JSON|加入账号池|工作台项目作品|一键自动分配/);
     assert.equal(document.querySelector('[role="dialog"]'), null);
     await act(async () => button("发布账号设置").click()); assert.equal(settings, 1);

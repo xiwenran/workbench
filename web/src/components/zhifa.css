@@ -179,17 +179,14 @@
 :root .zhifa-module--single .zf-overview-details { container:zf-overview / inline-size; padding:16px 20px; border-radius:var(--t-radius-md); background:var(--t-bg-raised); box-shadow:var(--shc); overflow-wrap:anywhere; }
 :root .zhifa-module--single .zf-overview-details > h3 { margin:0 0 10px; font-size:var(--t-font-14); }
 .zf-overview-pair > .zf-overview-details[data-current="false"] { display:none; }
+.zf-overview-pair { display:grid; flex:1; min-height:0; align-items:start; grid-template-rows:minmax(0,1fr); }
+.zf-overview-pair > .zf-overview-details { display:flex; flex-direction:column; min-width:0; max-height:100%; }
+.zf-overview-pair .zf-overview-body { min-height:0; overflow:auto; }
+:root .zhifa-module--single .zf-overview-switch { align-self:flex-start; flex:none; margin-bottom:var(--t-space-3); }
 @container zf-publishing-main (min-width:880px) {
-  .zf-overview-pair {
-    display:grid; flex:1; min-height:0; align-items:start;
-    grid-template-columns:minmax(0,2fr) minmax(0,3fr); grid-template-rows:minmax(0,1fr); gap:var(--t-space-4);
-  }
-  .zf-overview-pair > .zf-overview-details,
-  .zf-overview-pair > .zf-overview-details[data-current="false"] {
-    display:flex; flex-direction:column; min-width:0; max-height:100%;
-  }
-  .zf-overview-pair > .zf-overview-details[data-current="true"] > h3 { color:var(--t-accent-text); }
-  .zf-overview-pair .zf-overview-body { min-height:0; overflow:auto; }
+  :root .zhifa-module--single .zf-overview-switch { display:none; }
+  .zf-overview-pair { grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:var(--t-space-4); }
+  .zf-overview-pair > .zf-overview-details[data-current="false"] { display:flex; }
 }
 .zhifa-module--single .zf-activity-list { display:grid; grid-template-columns:fit-content(34%) minmax(0,1fr); column-gap:var(--t-space-3); margin:0; padding:0; list-style:none; }
 .zhifa-module--single .zf-activity-list li { display:grid; grid-column:1/-1; grid-template-columns:subgrid; row-gap:var(--t-space-1); padding:var(--t-space-2) 0; border-top:1px solid var(--t-line-hairline); }
