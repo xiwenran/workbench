@@ -714,6 +714,12 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
     await act(async () => onEvent?.({ method: "item/commandExecution/requestApproval", requestId: "8", connectionNonce: "new", params: { threadId: thread.id, command: "second" } }));
     await act(async () => onEvent?.({ method: "conversation/connectionLost", connectionNonce: "new", params: { threadId: thread.id, connectionNonce: "new" } }));
     assert.equal(host.querySelectorAll('[aria-label="需要确认"]').length, 0);
+    await act(async () => onEvent?.({ method: "conversation/approvalSnapshot", params: { threadId: thread.id, requests: [
+      { method: "item/commandExecution/requestApproval", requestId: "9", connectionNonce: "next", params: { threadId: thread.id, command: "pending" } }
+    ] } }));
+    assert.match(host.querySelector('[aria-label="需要确认"]')?.textContent ?? "", /pending/);
+    await act(async () => onEvent?.({ method: "conversation/approvalSnapshot", params: { threadId: thread.id, requests: [] } }));
+    assert.equal(host.querySelectorAll('[aria-label="需要确认"]').length, 0);
     assert.equal(reads, 0);
     const stop = host.querySelector('button[aria-label="暂停"]');
     assert.ok(stop);

@@ -1628,6 +1628,34 @@ test("Hook 新会话保存创建前绑定并保留paginated；已加载会话不
   assert.deepEqual(fake.calls.findLast((entry) => entry.method === "thread/resume")!.params.config, { "hooks.state": { owned: { enabled: true, trusted_hash: "a".repeat(64) } } });
 });
 
+test("原生普通续聊给已打开和已登记项目分配专用交接目录", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "handoff-workspaces-")));
+  const cwd = path.join(root, "newly opened"), registered = path.join(root, "registered project");
+  const rejected = path.join(root, "redirected project"), outside = path.join(root, "outside");
+  await Promise.all([cwd, registered, rejected, outside].map(dir => fs.mkdir(dir)));
+  await fs.symlink(outside, path.join(rejected, ".tmp"));
+  const fake = new class extends FakeClient {
+    async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
+      const result = await super.request<T>(method, params);
+      return method === "thread/resume" ? { ...result, activePermissionProfile: { id: ":workspace" } } : result;
+    }
+  }();
+  fake.cwd = cwd;
+  const hooks = hookFixture();
+  const service = new ConversationService(root, fake as unknown as CodexConversationClient, undefined,
+    { namespace: "codex-managed", echoHooks: hooks.manager });
+  await fs.writeFile(path.join(root, "codex-managed-conversation-links.json"), JSON.stringify([
+    { threadId: "thread-1", cwd, createdAt: "fixture", echoHooks: hookBinding() }
+  ]));
+  await service.registerDirectory({ cwd: registered, name: "registered" });
+  await service.registerDirectory({ cwd: rejected, name: "redirected" });
+  await service.startTurn("thread-1", { text: "保存临时交接" });
+  const turn = fake.calls.findLast(call => call.method === "turn/start")!;
+  assert.deepEqual(turn.params.runtimeWorkspaceRoots, [cwd, path.join(cwd, ".tmp/cross-project"),
+    path.join(registered, ".tmp/cross-project")]);
+  await assert.rejects(fs.stat(path.join(outside, "cross-project")), /ENOENT/);
+});
+
 test("Hook 旧无绑定冷续接显式禁用；损坏绑定、缺包或缺服务不发送resume与turn", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "hook-old-")); const fake = new FakeClient(); fake.cwd = root;
   const hooks = hookFixture();
@@ -1812,17 +1840,56 @@ test("事件按进程纪元和序号回放，过期游标明确报告缺口", as
   emit(1); emit(2);
   const first: any[] = [];
   const stop = service.onEvent("thread-1", (event) => first.push(event));
-  assert.deepEqual(first.map((event) => event.sequence), [1, 2]);
+  assert.deepEqual(first.filter(event => event.method !== "conversation/approvalSnapshot").map(event => event.sequence), [1, 2]);
   stop();
   const replay: any[] = [];
   service.onEvent("thread-1", (event) => replay.push(event), first[0]!.eventId);
-  assert.deepEqual(replay.map((event) => event.sequence), [2]);
+  assert.deepEqual(replay.filter(event => event.method !== "conversation/approvalSnapshot").map(event => event.sequence), [2]);
   for (let i = 3; i < 105; i++) emit(i);
   const gap: any[] = [];
   service.onEvent("thread-1", (event) => gap.push(event), first[0]!.eventId);
   assert.equal(gap[0]?.method, "conversation/eventsGap");
   assert.equal(gap[0]?.params.reloadRecent, true);
   assert.equal(gap[0]?.epoch, first[0]?.epoch);
+});
+
+test("会话刷新和事件丢失后只回读仍待处理的审批", async () => {
+  const fake = new class extends FakeClient {
+    respondApproval() { throw new Error("Codex app-server 未连接"); }
+  }();
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  const observed: Array<{ eventId?: string }> = [];
+  const stop = service.onEvent("thread-1", event => observed.push(event));
+  const request = (threadId: string, requestId: string) => fake.emit("event", {
+    method: "item/fileChange/requestApproval", params: { threadId }, requestId, connectionNonce: "conn"
+  });
+  request("thread-1", "open");
+  request("thread-1", "done");
+  request("thread-2", "other");
+  fake.emit("event", { method: "serverRequest/resolved", params: { threadId: "thread-1", requestId: "done" }, connectionNonce: "conn" });
+  stop();
+  const replay = (after?: string) => {
+    const cards: string[] = [];
+    service.onEvent("thread-1", event => {
+      if (event.method === "conversation/approvalSnapshot") {
+        cards.push(...(event.params.requests as Array<{ requestId: string }>).map(request => request.requestId));
+      }
+    }, after)();
+    return cards;
+  };
+  assert.deepEqual(replay(observed.at(-1)?.eventId), ["open"]);
+  for (let index = 0; index < 110; index++) {
+    fake.emit("event", { method: "item/updated", params: { threadId: "thread-1" } });
+  }
+  assert.deepEqual(replay(observed[0]?.eventId), ["open"]);
+  fake.emit("event", { method: "conversation/connectionLost", params: { threadId: "thread-1" }, connectionNonce: "conn" });
+  assert.deepEqual(replay(), []);
+  request("thread-1", "last");
+  await assert.rejects(service.approve("thread-1", "last", { decision: "accept", connectionNonce: "conn" }), /未连接/);
+  assert.deepEqual(replay(), []);
+  request("thread-1", "disconnect");
+  fake.emit("disconnect", new Error("native stdin closed"));
+  assert.deepEqual(replay(), []);
 });
 
 test("原生请求解除通知只进入所属会话事件流", () => {
@@ -1833,9 +1900,9 @@ test("原生请求解除通知只进入所属会话事件流", () => {
   service.onEvent("thread-1", (event) => one.push(event));
   service.onEvent("thread-2", (event) => other.push(event));
   fake.emit("event", { method: "serverRequest/resolved", params: { threadId: "thread-1", requestId: 42 } });
-  assert.equal(one[0]?.method, "serverRequest/resolved");
-  assert.equal(one[0]?.params.requestId, 42);
-  assert.deepEqual(other, []);
+  const resolved = one.find(event => event.method === "serverRequest/resolved");
+  assert.equal(resolved?.params.requestId, 42);
+  assert.deepEqual(other.filter(event => event.method !== "conversation/approvalSnapshot"), []);
 });
 
 test("媒体只允许已注册且位于会话工作目录内的真实图片", async () => {

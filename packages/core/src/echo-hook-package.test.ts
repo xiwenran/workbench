@@ -246,17 +246,22 @@ test("跨项目授权区分本人首段、后置材料和真实 Skill，并绑�
     type: "message", role: "user", content: texts.map(text => ({ type: "input_text", text })),
     internal_chat_message_metadata_passthrough: { content_item_kinds: kinds }
   } });
-  const run = async (messages: unknown[], target = allowed, sessionId = sid) => {
+  const run = async (messages: unknown[], target = allowed, sessionId = sid,
+    handoff?: { root: string; contextTurn?: string; bash?: boolean }) => {
     await fs.writeFile(transcript, [
       { type: "session_meta", payload: { id: sid } },
       { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: `本轮修改文件：\n- \`${allowed}\`：修复测试样本。` }] } },
-      ...messages, { type: "turn_context", payload: { turn_id: "authorization-turn", cwd: f.cwd } }
+      ...messages, { type: "turn_context", payload: { turn_id: handoff?.contextTurn ?? "authorization-turn", cwd: f.cwd,
+        ...(handoff ? { active_permission_profile: { id: ":workspace" }, file_system_sandbox_policy: { kind: "restricted",
+          entries: [{ access: "write", path: { type: "path", path: handoff.root } }] } } : {})
+      } }
     ].map(row => JSON.stringify(row)).join("\n") + "\n");
     return new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
       const child = execFile("python3", ["-I", "-S", "-B", path.join(directory, "runner.py"), directory, sha, "cross-project"], { env: { ...process.env, HOME: f.root }, timeout: 30000 },
         (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, stdout, stderr }));
       child.stdin!.end(JSON.stringify({ hook_event_name: "PreToolUse", session_id: sessionId, turn_id: "authorization-turn", cwd: f.cwd, transcript_path: transcript,
-        tool_name: "apply_patch", tool_input: { command: `*** Begin Patch\n*** Add File: ${target}\n+fixture\n*** End Patch` } }));
+        tool_name: handoff?.bash ? "Bash" : "apply_patch", tool_input: { command: handoff?.bash
+          ? `touch '${target}'` : `*** Begin Patch\n*** Add File: ${target}\n+fixture\n*** End Patch` } }));
     });
   };
   for (const text of ["授权修改", "允许修改", "什么意思？授权写入的吧", "先核对。\n授权修改"]) {
@@ -285,6 +290,25 @@ test("跨项目授权区分本人首段、后置材料和真实 Skill，并绑�
   }
   const grouped = { type: "response_item", payload: { type: "message", role: "assistant",
     content: [{ type: "output_text", text: `落地只涉及以下两份文件的素材索引锁：\n\n- \`${allowed}\`\n- \`${outside}\`\n\n请回复「允许修改上述两份文件」。` }] } };
+  const commonReason = { type: "response_item", payload: { type: "message", role: "assistant",
+    content: [{ type: "output_text", text: `请授权修改以下两份文件，使关闭规格图时跳过图片下载和读取，保留商品、价格、库存、发货校验：\n\n- \`${allowed}\`\n- \`${outside}\`\n\n可直接回复「授权修改上述两份文件」。` }] } };
+  for (const target of [allowed, outside]) {
+    assert.doesNotMatch((await run([commonReason, user(["允许修改，继续吧"]), user(["继续"])], target)).stdout, /"block"/);
+    assert.match((await run([commonReason, user(["授权修改上述三份 allowed.ts"])], target)).stdout, /"block"/);
+  }
+  assert.match((await run([commonReason, user(["允许修改，继续吧"])], "/echo-authorization-fixture/third.ts")).stdout, /"block"/);
+  const root = "/echo-authorization-fixture/active project/.tmp/cross-project";
+  const handoffFile = root + "/proof.md";
+  const ordinaryInput = user(["生成交接报告"]);
+  for (const bash of [false, true]) {
+    const result = await run([ordinaryInput], handoffFile, sid, { root, bash });
+    assert.equal(result.code, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, /"block"/);
+    assert.match((await run([ordinaryInput], handoffFile, sid, { root, bash, contextTurn: "old-turn" })).stdout, /"block"/);
+    assert.match((await run([user([`排除 \`${handoffFile}\``])], handoffFile, sid, { root, bash })).stdout, /"block"/);
+    assert.match((await run([ordinaryInput], root + "/.env", sid, { root, bash })).stdout, /"block"/);
+  }
+  assert.match((await run([ordinaryInput], "/echo-authorization-fixture/active project/source.ts", sid, { root })).stdout, /"block"/);
   const unrelated = "/echo-authorization-fixture/unrelated.ts";
   for (const reply of ["授权写入", "允许你写入执行啊"]) {
     for (const target of [allowed, outside]) {

@@ -467,6 +467,7 @@ export class ConversationService {
   #loadedThreads = new Set<string>();
   #newThreads = new Map<string, CodexThread>();
   #turnMetadata = new Map<string, CodexThread>();
+  #nativePermissionProfiles = new Map<string, string>();
   #turnLocks = new Map<string, Promise<void>>();
   #ownTurns = new Map<string, string>();
   #recovery?: ConversationRecoveryStore;
@@ -482,6 +483,7 @@ export class ConversationService {
   #clientStateSaving: Promise<void> = Promise.resolve();
   #completedBeforeStart = new Map<string, string>();
   #events = new Map<string, ConversationEvent[]>();
+  #pendingApprovalEvents = new Map<string, ConversationEvent>();
   #eventListeners = new Map<string, Set<(event: ConversationEvent) => void>>();
   #evictedSequence = new Map<string, number>();
   #epoch = randomUUID();
@@ -617,6 +619,18 @@ export class ConversationService {
           (safe.params.item as Record<string, unknown>).mediaStatus = "unavailable";
         }
       }
+      if (safe.connectionNonce) {
+        const requestKey = (id: string) => JSON.stringify([threadId, safe.connectionNonce, id]);
+        if (safe.requestId) this.#pendingApprovalEvents.set(requestKey(safe.requestId), safe);
+        if (["serverRequest/resolved", "conversation/approvalExpired"].includes(safe.method) && safe.params.requestId != null) {
+          this.#pendingApprovalEvents.delete(requestKey(String(safe.params.requestId)));
+        }
+        if (safe.method === "conversation/connectionLost") {
+          for (const [key, pending] of this.#pendingApprovalEvents) {
+            if (pending.connectionNonce === safe.connectionNonce) this.#pendingApprovalEvents.delete(key);
+          }
+        }
+      }
       const buffer = this.#events.get(threadId) ?? [];
       buffer.push(safe);
       if (buffer.length > EVENT_BUFFER_SIZE) this.#evictedSequence.set(threadId, buffer.shift()?.sequence ?? 0);
@@ -680,11 +694,17 @@ export class ConversationService {
     };
     this.client.on("event", this.#eventHandler);
     this.#disconnectHandler = (_error,provider) => {
+      for (const pending of [...this.#pendingApprovalEvents.values()]) {
+        const id = pending.params.threadId;
+        if (typeof id === "string" && (!provider || (this.#links.get(id)?.provider ?? "openai") === provider)) {
+          this.#eventHandler({ method: "conversation/connectionLost", params: { threadId: id }, connectionNonce: pending.connectionNonce });
+        }
+      }
       if(provider){
         const owns=(id:string)=>(this.#links.get(id)?.provider??'openai')===provider;
         this.#researchAuthorization.clear(owns);
         for(const entries of [this.#preparationSupplemented,this.#loadedThreads,this.#pendingCompact,this.#goalThreads,this.#realtimeThreads,this.#liveHostTasks])for(const id of entries)if(owns(id))entries.delete(id);
-        for(const entries of [this.#newThreads,this.#turnMetadata,this.#ownTurns,this.#captureSuggestionPending,this.#maintenancePending,this.#maintenanceContexts,this.#queuedTurns,this.#naturalIntents,this.#trackedRecovery] as Array<Map<string,unknown>>)for(const id of entries.keys())if(owns(id))entries.delete(id);
+        for(const entries of [this.#newThreads,this.#turnMetadata,this.#nativePermissionProfiles,this.#ownTurns,this.#captureSuggestionPending,this.#maintenancePending,this.#maintenanceContexts,this.#queuedTurns,this.#naturalIntents,this.#trackedRecovery] as Array<Map<string,unknown>>)for(const id of entries.keys())if(owns(id))entries.delete(id);
         return;
       }
       this.#preparationSupplemented.clear();
@@ -692,6 +712,7 @@ export class ConversationService {
       this.#loadedThreads.clear();
       this.#newThreads.clear();
       this.#turnMetadata.clear();
+      this.#nativePermissionProfiles.clear();
       this.#ownTurns.clear();
       this.#trackedRecovery.clear();
       this.#captureSuggestionPending.clear();
@@ -1904,6 +1925,37 @@ export class ConversationService {
     throw new Error("只读准备目录未在工作台登记，请先选择或登记工作目录");
   }
 
+  async #handoffWorkspaceRoots(cwd: string): Promise<string[]> {
+    const vaultRoot = path.join(await fs.realpath(os.homedir()), "Obsidian");
+    const projects = await this.#workbench?.listProjects() ?? [];
+    const business = Object.values(await this.#workbench?.getBusinessWorkspaces?.() ?? {});
+    const opened = [...this.#links.values()].filter(link => !link.hostTask && !link.collaboration &&
+      !link.controllerContinuation && !link.preparation && !link.chatAnalysis).map(link => link.cwd);
+    const registered = (await this.listDirectories()).filter(entry => entry.status === "available").map(entry => entry.cwd);
+    const projectRoots = new Set([cwd, ...registered, ...opened, ...[...projects, ...business]
+      .filter(project => project.status !== "missing").map(project => project.path)]);
+    const handoffs = await Promise.all([...projectRoots].map(async project => {
+      if (!path.isAbsolute(project) || project === path.parse(project).root || project === os.homedir() ||
+          project === vaultRoot || project.startsWith(vaultRoot + path.sep) ||
+          project.split(path.sep).some(part => /^\.(?:git|agents|codex|aws|ssh|config|tmp)$/i.test(part) ||
+            /(?:credentials|secrets)/i.test(part))) return null;
+      try {
+        if (await fs.realpath(project) !== project || !(await fs.stat(project)).isDirectory()) return null;
+        for (const directory of [path.join(project, ".tmp"), path.join(project, ".tmp", "cross-project")]) {
+          try { await fs.mkdir(directory, { mode: 0o700 }); }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+          if (await fs.realpath(directory) !== directory || !(await fs.stat(directory)).isDirectory()) return null;
+        }
+        return path.join(project, ".tmp", "cross-project");
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code && ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "EROFS"].includes(code)) return null;
+        throw error;
+      }
+    }));
+    return [cwd, ...handoffs.filter((value): value is string => value !== null)];
+  }
+
   async #preparationConfig(cwd: string) {
     if (this.client.runtime?.version !== CODEX_ENGINE_VERSION || this.options.namespace !== "codex-managed") throw new Error(`只读准备仅支持固定版本内置 Codex ${CODEX_ENGINE_VERSION}`);
     const result = await this.client.request<{ config: Record<string, unknown> }>("config/read", { cwd, includeLayers: true });
@@ -2053,7 +2105,7 @@ export class ConversationService {
       ...(this.options.larkConnection ? LARK_TOOL_SPECS : []), ...(this.#hostTasks && echo ? ECHO_TASK_TOOL_SPECS : [])];
     if (preparation?.ingest) await this.#ingestContext(preparation);
     if (preparation?.intake) await this.#intakeContext(preparation);
-    const response = await this.client.request<{ thread: CodexThread; sandbox?: unknown; approvalPolicy?: unknown; approvalsReviewer?: unknown }>("thread/start", {
+    const response = await this.client.request<{ thread: CodexThread; sandbox?: unknown; approvalPolicy?: unknown; approvalsReviewer?: unknown; activePermissionProfile?: { id: string } }>("thread/start", {
       ...(developerInstructions ? { developerInstructions } : {}),
       cwd: input.cwd,
       model: execution?.model ?? input.model ?? DEFAULT_MODEL,
@@ -2081,6 +2133,7 @@ export class ConversationService {
     if (preparation) this.#preparationSupplemented.add(link.threadId);
     this.#loadedThreads.add(link.threadId);
     this.#threadCwds.set(link.threadId, input.cwd);
+    if (response.activePermissionProfile?.id) this.#nativePermissionProfiles.set(link.threadId, response.activePermissionProfile.id);
     this.#newThreads.set(link.threadId, response.thread);
     return { thread: response.thread, link };
   }
@@ -3100,7 +3153,7 @@ export class ConversationService {
         const provider = preparationLink?.provider ?? (current.thread.modelProvider === 'workbuddy' ? 'workbuddy' : current.thread.modelProvider === 'deepseek' ? 'deepseek' : 'openai');
         if (current.thread.modelProvider && current.thread.modelProvider !== provider) throw new Error('会话服务归属不一致，已拒绝继续。');
         const providerConfig = await this.options.providerConfig?.(provider);
-        const resumed = await this.client.request<{ thread: CodexThread; sandbox?: { type?: string; networkAccess?: boolean }; approvalPolicy?: string; approvalsReviewer?: string }>("thread/resume", { threadId, modelProvider: provider, ...(recovery ? { deferGoalContinuation: true } : {}), ...(developerInstructions ? { developerInstructions } : {}),
+        const resumed = await this.client.request<{ thread: CodexThread; sandbox?: { type?: string; networkAccess?: boolean }; approvalPolicy?: string; approvalsReviewer?: string; activePermissionProfile?: { id: string } }>("thread/resume", { threadId, modelProvider: provider, ...(recovery ? { deferGoalContinuation: true } : {}), ...(developerInstructions ? { developerInstructions } : {}),
           ...(preparation || chatAnalysis ? { ...PREPARATION_POLICY, environments: [], excludeTurns: true } : {}),
           ...(!preparation && !chatAnalysis && !knownWorkflow ? { excludeTurns: true } : {}),
           ...(hooks || constraints || providerConfig ? { config: { ...providerConfig, ...hooks?.config, ...constraints } } : {}) });
@@ -3114,6 +3167,8 @@ export class ConversationService {
         if (!preparation && !chatAnalysis && !knownWorkflow && resumed.sandbox?.type === "readOnly" && resumed.approvalPolicy === "never") {
           throw new Error("原生只读会话缺少有效的准备绑定或已登记工作流，无法恢复业务约束，已拒绝发送");
         }
+        if (resumed.activePermissionProfile?.id) this.#nativePermissionProfiles.set(threadId, resumed.activePermissionProfile.id);
+        else this.#nativePermissionProfiles.delete(threadId);
         this.#loadedThreads.add(threadId);
       } else {
         const hookBinding = this.#links.get(threadId)?.echoHooks;
@@ -3190,8 +3245,13 @@ export class ConversationService {
           }
         } else if (recovery) throw new Error("无法确认续做记录，未发送请求。");
         if (naturalIntent) this.#naturalIntents.set(threadId, naturalIntent);
+        const activeProfile = permissions ?? this.#nativePermissionProfiles.get(threadId);
+        const handoffRoots = !preparation && !chatAnalysis && provider === "openai" && preparationLink?.echoHooks &&
+          !preparationLink.workflowKind && activeProfile === ":workspace" && preparationLink.cwd === current.thread.cwd
+          ? await this.#handoffWorkspaceRoots(preparationLink.cwd) : undefined;
         const response = await this.client.request<{ turn: { id: string } }>("turn/start", {
           threadId,
+          ...(handoffRoots?.length ? { runtimeWorkspaceRoots: handoffRoots } : {}),
           ...(preparation || chatAnalysis ? { environments: [], approvalPolicy: "never", approvalsReviewer: "user", sandboxPolicy: { type: "readOnly", networkAccess: false } } : {}),
           ...(execution ? { model: execution.model, effort: execution.effort } : {}),
           ...(input.mode && execution ? { collaborationMode: { mode: input.mode, settings: {
@@ -3208,6 +3268,7 @@ export class ConversationService {
           input: nativeInput
         });
         const turnId = response.turn.id;
+        if (permissions) this.#nativePermissionProfiles.set(threadId, permissions);
         if (recordId && typeof turnId === "string" && turnId) {
           const tracked = this.#trackedRecovery.get(threadId);
           if (tracked?.id === recordId) tracked.turnId = turnId;
@@ -3808,7 +3869,17 @@ export class ConversationService {
       : input.permissions ? { permissions: input.permissions, scope: input.scope ?? "turn" }
       : { decision: input.decision };
     if (!input.action && !input.answers && !input.permissions && !input.decision) throw new Error("审批决定不能为空");
-    this.client.respondApproval(threadId, requestId, result, input.connectionNonce);
+    const requestKey = JSON.stringify([threadId, input.connectionNonce, requestId]);
+    try {
+      this.client.respondApproval(threadId, requestId, result, input.connectionNonce);
+    } catch (error) {
+      if (input.connectionNonce && error instanceof Error && (error.message === "Codex app-server 未连接" ||
+          ["EPIPE", "ERR_STREAM_DESTROYED", "ERR_STREAM_WRITE_AFTER_END"].includes((error as NodeJS.ErrnoException).code ?? ""))) {
+        this.#eventHandler({ method: "conversation/approvalExpired", params: { threadId, requestId }, connectionNonce: input.connectionNonce });
+      }
+      throw error;
+    }
+    this.#pendingApprovalEvents.delete(requestKey);
   }
 
   onEvent(threadId: string, listener: (event: ConversationEvent) => void, lastEventId?: string): () => void {
@@ -3824,8 +3895,13 @@ export class ConversationService {
         listener({ method: "conversation/eventsGap", params: { threadId, reloadRecent: true,
           currentEpoch: this.#epoch, earliest: buffer[0]?.sequence ?? this.#sequence, latest: this.#sequence },
           eventId: `${this.#epoch}:${this.#sequence}`, epoch: this.#epoch, sequence: this.#sequence });
-      } else for (const event of buffer) if ((event.sequence ?? 0) > sequence) listener(event);
-    } else for (const event of buffer) listener(event);
+      } else for (const event of buffer) if (!event.requestId && (event.sequence ?? 0) > sequence) listener(event);
+    } else for (const event of buffer) if (!event.requestId) listener(event);
+    // A fresh history cursor already includes earlier request events. Rehydrate only
+    // still-open requests, independently of the cursor and bounded event buffer.
+    const requests = [...this.#pendingApprovalEvents.values()].filter(event => event.params.threadId === threadId)
+      .map(({ requestId, connectionNonce, method, params }) => ({ requestId, connectionNonce, method, params }));
+    listener({ method: "conversation/approvalSnapshot", params: { threadId, requests } });
     return () => { listeners.delete(listener); if (!listeners.size) this.#eventListeners.delete(threadId); };
   }
 
@@ -3843,6 +3919,7 @@ export class ConversationService {
     await Promise.allSettled(this.#naturalPreparing.values());
     this.#eventListeners.clear();
     this.#events.clear();
+    this.#pendingApprovalEvents.clear();
     if (this.options.ownsClient !== false) await this.client.dispose();
   }
 }

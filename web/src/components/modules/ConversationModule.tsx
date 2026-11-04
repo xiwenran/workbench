@@ -870,7 +870,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         setResearchAuthorizationPending(params.pending === true);
         return;
       }
-      if (event.method === "serverRequest/resolved") {
+      if (event.method === "conversation/approvalSnapshot") {
+        if (Array.isArray(params.requests)) setApprovals(params.requests as ApprovalRequest[]);
+        return;
+      }
+      if (event.method === "serverRequest/resolved" || event.method === "conversation/approvalExpired") {
         const resolvedId = typeof params.requestId === "string" || typeof params.requestId === "number" ? String(params.requestId) : "";
         if (resolvedId && event.connectionNonce) setApprovals((current) => current.filter((entry) =>
           entry.requestId !== resolvedId || entry.connectionNonce !== event.connectionNonce));

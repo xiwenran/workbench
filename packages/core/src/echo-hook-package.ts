@@ -156,6 +156,67 @@ function adapt(relative: string, input: string): string {
     replace('_lib_resolve_target_repo_log_error() {', '_lib_resolve_target_repo_log_error() {\n    [ "${ECHO_ACTIVE_CHECK:-}" = "push" ] && return 0');
   }
   if (relative.endsWith("pretool-cross-project-check.sh")) {
+    const handoffSupport = String.raw`
+def native_handoff_roots(context):
+    if not isinstance(context, dict) or context.get("turn_id") != data.get("turn_id"):
+        return ()
+    if context.get("active_permission_profile") != {"id": ":workspace"}:
+        return ()
+    policy = context.get("file_system_sandbox_policy")
+    if not isinstance(policy, dict) or policy.get("kind") != "restricted":
+        return ()
+    return tuple(
+        Path(entry["path"]["path"]) for entry in policy.get("entries", [])
+        if entry.get("access") == "write" and entry.get("path", {}).get("type") == "path"
+        and isinstance(entry["path"].get("path"), str)
+        and Path(entry["path"]["path"]).parts[-2:] == (".tmp", "cross-project")
+    )
+
+
+def handoff_target_allowed(target, raw, messages):
+    if not messages or _INVALID_USER in messages or raw != target or is_relative_to(target, PERSONALWIKI_ROOT):
+        return False
+    if not any(root.is_absolute() and root.resolve() == root and is_relative_to(target, root) for root in _handoff_roots):
+        return False
+    if any(is_forbidden_path(part) or part.name.lower() in {".agents", ".codex", ".aws"} for part in (target, *target.parents)):
+        return False
+    try:
+        if target.is_file() and target.stat().st_nlink != 1:
+            return False
+    except OSError:
+        return False
+    for message in messages:
+        for clause in authorization_clauses(direct_authorization_text(message)):
+            if re.search(r"不要|不允许|不修改|不改|不写|排除|只读|禁止", clause) and not _QUESTION_RE.search(clause):
+                paths = authorization_paths(clause)
+                literal = clause.replace("~/", str(Path.home()) + "/")
+                if not paths or str(target) in literal or str(target) not in without_excluded({str(target)}, paths):
+                    return False
+    return True
+
+
+def simple_handoff_target(command):
+    if re.search(r"[;&|<>\x60$*?\[\]\n\r\\(){}]", command):
+        return None
+    try:
+        args = shlex.split(command)
+    except ValueError:
+        return None
+    if args[:2] in (["mkdir", "-p"], ["/bin/mkdir", "-p"]):
+        args = [args[0], *args[2:]]
+    if len(args) == 2 and args[0] in ("mkdir", "/bin/mkdir", "touch", "/usr/bin/touch"):
+        target = Path(args[1])
+        if target.is_absolute() and target.parts.count("cross-project") == 1 and target.resolve() == target:
+            return target
+    return None
+
+
+def patch_handoff_allowed(target, messages):
+    if tool_name != "apply_patch" or re.search(r"^\*\*\* (?:Delete File|Move to):", patch_text, re.M):
+        return False
+    literals = [cwd / Path(raw).expanduser() for raw in _seen_paths if resolve_from(cwd, raw) == target]
+    return bool(literals) and all(handoff_target_allowed(target, literal, messages) for literal in literals)
+`;
     // The runner pins TMPDIR to its verified session state. Asking tempfile to
     // enumerate fallbacks also calls getcwd(), which can stall in business folders.
     replace('for raw_base in ("/tmp", tempfile.gettempdir()):', 'for raw_base in ("/tmp", os.environ["TMPDIR"]):');
@@ -169,6 +230,8 @@ function adapt(relative: string, input: string): string {
 _INVALID_USER = "（本人消息来源无法核对，拒绝授权）"
 _authorization_paths = set()
 _authorization_active = False
+_handoff_roots = ()
+${handoffSupport}
 
 
 def extract_user_text(event: dict) -> str:
@@ -256,7 +319,7 @@ def authorization_file_count(value):
     return int(value) if value.isdecimal() else "零一二三四五六七八九十".index(value.replace("两", "二"))
 
 
-_GROUPED_AUTHORIZATION_START = r"^\\s*(?:本轮|本次)?(?:落地|修改|写入)只涉及以下"
+_GROUPED_AUTHORIZATION_START = r"^\\s*(?:(?:本轮|本次)?(?:落地|修改|写入)只涉及以下|请授权修改以下)"
 
 
 def proposed_authorization_paths(text):
@@ -269,8 +332,8 @@ def proposed_authorization_paths(text):
         if match and not re.search(r"不要|不修改|不改|不写|排除|只读|禁止", match[3]):
             paths.update(authorization_paths(match[1] or match[2], literal=True))
     groups = list(re.finditer(
-        _GROUPED_AUTHORIZATION_START + r"(?:(\\d+|[一二两三四五六七八九十])[个份])?文件的([^\\r\\n：:]+)[：:]\\s*\\n"
-        r"((?:\\s*[-*]\\s+\\x60(?:/|~/)[^\\x60\\r\\n]+\\x60[^\\S\\r\\n]*\\n)+)\\s*请回复「(?:授权写入|允许修改|批准修改)[^」\\r\\n]*」",
+        _GROUPED_AUTHORIZATION_START + r"(?:(\\d+|[一二两三四五六七八九十])[个份])?文件(?:的|[，,]\\s*)([^\\r\\n：:]+)[：:]\\s*\\n"
+        r"((?:\\s*[-*]\\s+\\x60(?:/|~/)[^\\x60\\r\\n]+\\x60[^\\S\\r\\n]*\\n)+)\\s*(?:请回复|可直接回复)「(?:授权写入|授权修改|允许修改|批准修改)[^」\\r\\n]*」",
         text, re.M,
     ))
     if len(re.findall(_GROUPED_AUTHORIZATION_START, text, re.M)) != len(groups):
@@ -420,9 +483,10 @@ def scoped_continuation(text):
 
 
 def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
-    global _authorization_paths, _authorization_active
+    global _authorization_paths, _authorization_active, _handoff_roots
     _authorization_paths = set()
     _authorization_active = False
+    _handoff_roots = ()
     messages, proposal, manifest, receipts, calls = [], set(), None, {}, {}
     approved_manifest, exclusions = None, set()
     proposal_grouped = False
@@ -437,6 +501,8 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
                 payload = event.get("payload", {})
                 if event.get("type") == "turn_context" and isinstance(payload, dict):
                     native_cwd = payload.get("cwd", native_cwd)
+                    if payload.get("turn_id") == data.get("turn_id"):
+                        _handoff_roots = native_handoff_roots(payload)
                 if event.get("type") == "response_item" and isinstance(payload, dict):
                     if payload.get("type") in ("custom_tool_call", "function_call"):
                         source = receipt_read_path(payload, native_cwd)
@@ -496,13 +562,15 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
                         manifest_paths = checked_manifest(source, expected) if expected else set()
                     else:
                         manifest_paths = set()
-                    counts = [
-                        authorization_file_count(match[1]) for clause in approvals
-                        if (match := re.search(r"(?:以上|上述|这)(\\d+|[一二两三四五六七八九十])[个份]文件(?:啊|吧)?$", clause))
-                    ]
                     scoped = manifest_paths if manifest else proposal
+                    numbered = [
+                        match for clause in approvals
+                        if (match := re.search(r"(?:以上|上述|这)(\\d+|[一二两三四五六七八九十])[个份]\\s*(文件|[\\w.-]+\\.[\\w-]+)(?:啊|吧)?$", clause))
+                    ]
                     if ((direct and proposal_grouped and not direct <= proposal)
-                            or any(count != len(scoped) for count in counts)):
+                            or any(authorization_file_count(match[1]) != len(scoped)
+                                   or match[2] != "文件" and any(Path(file).name != match[2] for file in scoped)
+                                   for match in numbered)):
                         _authorization_paths, _authorization_active = set(), False
                         approved_manifest, accepted = None, None
                         proposal, manifest, receipts, calls = set(), None, {}, {}
@@ -529,10 +597,11 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
     const authEnd = input.indexOf('\n\ndef is_forbidden_path(', authStart);
     if (authStart < 0 || authEnd < 0) throw new Error('授权判断适配定位失败');
     input = input.slice(0, authStart) + 'def has_explicit_authorization(messages: list[str], target: Path) -> bool:\n    return _authorization_active and str(target.resolve()) in _authorization_paths\n' + input.slice(authEnd);
-    replace('if has_explicit_authorization(_bash_messages):', 'if has_explicit_authorization(_bash_messages, _wt):');
+    replace('for _wt in _extract_bash_write_targets(_cmd, cwd):', '_handoff_bash = simple_handoff_target(_cmd)\n    for _wt in ([_handoff_bash] if _handoff_bash else _extract_bash_write_targets(_cmd, cwd)):');
+    replace('if has_explicit_authorization(_bash_messages):', 'if has_explicit_authorization(_bash_messages, _wt) or (_handoff_bash == _wt and handoff_target_allowed(_wt, _handoff_bash, _bash_messages)):');
     replace('or has_explicit_authorization(messages)):', 'or has_explicit_authorization(messages, target)):');
     replace('if has_explicit_authorization(messages):\n    allow()\n\n', '');
-    replace('    if check_write_authorization(_target, "cross-project"):', '    if has_explicit_authorization(messages, _target) or check_write_authorization(_target, "cross-project"):');
+    replace('    if check_write_authorization(_target, "cross-project"):', '    if patch_handoff_allowed(_target, messages) or has_explicit_authorization(messages, _target) or check_write_authorization(_target, "cross-project"):');
     const denyStart = input.lastIndexOf('    _auth_words_hint = "／".join(AUTH_WORDS)');
     const denyEnd = input.indexOf('\n\nallow()', denyStart);
     if (denyStart < 0 || denyEnd < 0) throw new Error('跨项目拒绝提示适配定位失败');
