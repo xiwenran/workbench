@@ -283,6 +283,37 @@ test("跨项目授权区分本人首段、后置材料和真实 Skill，并绑�
     const result = await run(messages);
     assert.ok(result.code === 2 || result.stdout.includes('"block"'), JSON.stringify({ messages, result }));
   }
+  const grouped = { type: "response_item", payload: { type: "message", role: "assistant",
+    content: [{ type: "output_text", text: `落地只涉及以下两份文件的素材索引锁：\n\n- \`${allowed}\`\n- \`${outside}\`\n\n请回复「允许修改上述两份文件」。` }] } };
+  const unrelated = "/echo-authorization-fixture/unrelated.ts";
+  for (const reply of ["授权写入", "允许你写入执行啊"]) {
+    for (const target of [allowed, outside]) {
+      assert.doesNotMatch((await run([grouped, user([reply, "宿主只读规则"])], target)).stdout, /"block"/);
+    }
+    const rejected = await run([grouped, user([reply])], unrelated);
+    assert.match(rejected.stdout, /该文件不在本轮批准的清单内/);
+    assert.ok(rejected.stdout.includes(unrelated));
+  }
+  for (const reply of ["允许你写入执行吗？", "不允许你写入执行啊", "先看看", "授权写入，但不允许你写入执行啊", "授权写入，但是先不要执行"]) {
+    assert.match((await run([grouped, user([reply])])).stdout, /"block"/);
+  }
+  for (const reply of [`授权写入 \`${unrelated}\``, "允许修改上述三份文件"]) {
+    assert.match((await run([grouped, user([reply])], reply.includes(unrelated) ? unrelated : allowed)).stdout, /"block"/);
+  }
+  const linkedTarget = path.join(f.root, "linked-target.ts");
+  const link = path.join(f.root, "link.ts");
+  await fs.writeFile(linkedTarget, "fixture");
+  await fs.symlink(linkedTarget, link);
+  const groupText = grouped.payload.content[0]!.text;
+  for (const text of [
+    groupText.replace("两份", "三份"),
+    groupText + `\n\n落地只涉及以下一份文件的新范围：\n- \`${unrelated}\``,
+    groupText.replace(allowed, link),
+  ]) {
+    const malformed = { ...grouped, payload: { ...grouped.payload, content: [{ type: "output_text", text }] } };
+    const rejected = await run([malformed, user(["授权写入"])], text.includes(link) ? linkedTarget : allowed);
+    assert.match(rejected.stdout, /没有绑定到本轮文件清单/);
+  }
   const out = await run([user(["授权修改"])], outside);
   assert.match(out.stdout, /"block"/); assert.ok(out.stdout.includes(outside));
   const narrowed = await run([user([`授权修改 \`${allowed}\`，不要修改 \`${outside}\``])], outside);

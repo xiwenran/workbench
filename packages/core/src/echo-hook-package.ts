@@ -244,20 +244,52 @@ def approval_clauses(text):
         if _is_negative_or_question(clause, negative):
             continue
         clause = clause.strip().rstrip("，。；！？、,.;!?")
+        if re.fullmatch(r"允许(?:你)?写入(?:并)?执行(?:啊|吧)?", clause):
+            yield clause
+            continue
         # Approval is an instruction, not a mention or explanation of a phrase.
         if re.match(r"^(?:请)?(?:现在|本轮|本次)?(?:明确)?(?:" + "|".join(map(re.escape, AUTH_WORDS)) + r")(?=$|[\\s/\x60~]|的吧$|吧$|上述|以上|这些|这[0-9一二两三四五六七八九十]|本轮|本次)", clause):
             yield clause
 
 
+def authorization_file_count(value):
+    return int(value) if value.isdecimal() else "零一二三四五六七八九十".index(value.replace("两", "二"))
+
+
+_GROUPED_AUTHORIZATION_START = r"^\\s*(?:本轮|本次)?(?:落地|修改|写入)只涉及以下"
+
+
 def proposed_authorization_paths(text):
+    text = direct_authorization_text(text)
     paths = set()
-    for line in direct_authorization_text(text).splitlines():
+    for line in text.splitlines():
         # A proposal must actually list files and explain their changes. Prose
         # references and exclusions are not an approved file list.
         match = re.fullmatch(r"\\s*(?:[-*]|[0-9]+[.)、])\\s+(?:\x60([^\x60]+)\x60|((?:/|~/)[^\x60：:]+?))\\s*[：:]\\s*(.+)", line)
         if match and not re.search(r"不要|不修改|不改|不写|排除|只读|禁止", match[3]):
             paths.update(authorization_paths(match[1] or match[2], literal=True))
-    return paths
+    groups = list(re.finditer(
+        _GROUPED_AUTHORIZATION_START + r"(?:(\\d+|[一二两三四五六七八九十])[个份])?文件的([^\\r\\n：:]+)[：:]\\s*\\n"
+        r"((?:\\s*[-*]\\s+\\x60(?:/|~/)[^\\x60\\r\\n]+\\x60[^\\S\\r\\n]*\\n)+)\\s*请回复「(?:授权写入|允许修改|批准修改)[^」\\r\\n]*」",
+        text, re.M,
+    ))
+    if len(re.findall(_GROUPED_AUTHORIZATION_START, text, re.M)) != len(groups):
+        return set()
+    if not groups:
+        return paths
+    if len(groups) != 1 or paths:
+        return set()
+    count, purpose, rows = groups[0].groups()
+    listed = re.findall(r"\\x60([^\\x60\\r\\n]+)\\x60", rows)
+    expected = len(listed) if not count else authorization_file_count(count)
+    if len(listed) != expected or re.search(r"不要|不修改|不改|不写|排除|只读|禁止|暂缓|暂不|无需", purpose):
+        return set()
+    for raw in listed:
+        path = Path(raw).expanduser()
+        if path.resolve() != path or path.is_dir():
+            return set()
+        paths.update(authorization_paths(raw, literal=True))
+    return paths if len(paths) == expected else set()
 
 
 def manifest_proposal(text):
@@ -364,10 +396,10 @@ def scope_ended(text):
     if re.search(r"另起|另一个任务|新任务|换个任务", value):
         return True
     for clause in authorization_clauses(value):
-        leading = r"^\\s*(?:但|不过)?(?:请)?(?:先|暂时)?"
+        leading = r"^\\s*(?:但是|但|不过)?(?:请)?(?:先|暂时)?"
         if re.match(leading + r"(?:撤销|取消|暂停|停止|只读)", clause):
             return True
-        if re.match(leading + r"(?:别做|不要(?:再)?(?:写入|写|修改|改|做)|先不[写改做])", clause) and not authorization_paths(clause):
+        if re.match(leading + r"(?:别做|(?:不要|不允许|别|不再)(?:你)?(?:再)?(?:写入|写|修改|改|执行|做)|先不[写改做])", clause) and not authorization_paths(clause):
             return True
     return False
 
@@ -393,6 +425,7 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
     _authorization_active = False
     messages, proposal, manifest, receipts, calls = [], set(), None, {}, {}
     approved_manifest, exclusions = None, set()
+    proposal_grouped = False
     accepted = None
     native_cwd = str(cwd)
     try:
@@ -420,11 +453,15 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
                     assistant_text = content_text(payload.get("content"))
                     listed = proposed_authorization_paths(assistant_text)
                     referenced = manifest_proposal(assistant_text)
-                    if listed or referenced:
+                    grouped = re.search(_GROUPED_AUTHORIZATION_START, direct_authorization_text(assistant_text), re.M)
+                    if grouped and referenced:
+                        listed, referenced = set(), None
+                    if listed or referenced or grouped:
                         if (listed, referenced) != (proposal, manifest):
                             receipts, calls = {}, {}
                             accepted = None
                         proposal, manifest = listed, referenced
+                        proposal_grouped = bool(grouped)
                 text = extract_user_text(event)
                 if text:
                     messages.append(text)
@@ -434,6 +471,8 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
                     ended = text == _INVALID_USER or scope_ended(text) or changed_continuation
                     if ended:
                         accepted = None
+                        proposal, manifest, receipts, calls = set(), None, {}, {}
+                        proposal_grouped = False
                     current_exclusions = set()
                     for clause in authorization_clauses(direct_authorization_text(text)):
                         if re.search(r"不要|不允许|不修改|不改|不写|排除|只读|禁止", clause):
@@ -441,20 +480,38 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
                     if accepted and current_exclusions:
                         paths, source, excluded = accepted
                         accepted = (paths, source, excluded | current_exclusions)
-                    if continuing and accepted:
+                    if continuing and accepted and not ended:
                         paths, approved_manifest, excluded = accepted
                         _authorization_paths, exclusions = set(paths), set(excluded)
                         _authorization_active = True
                         continue
-                    if not list(approval_clauses(text)):
+                    approvals = list(approval_clauses(text))
+                    if not approvals:
                         proposal, manifest, receipts, calls = set(), None, {}, {}
-                    direct = set().union(*(authorization_paths(clause) for clause in approval_clauses(text)))
-                    _authorization_paths, approved_manifest, exclusions = direct or proposal, None, current_exclusions
-                    if not direct and manifest and list(approval_clauses(text)):
+                        proposal_grouped = False
+                    direct = set().union(*(authorization_paths(clause) for clause in approvals))
+                    if manifest and approvals:
                         source, expected = manifest
                         expected = expected or receipts.get(Path(source).expanduser().parent)
+                        manifest_paths = checked_manifest(source, expected) if expected else set()
+                    else:
+                        manifest_paths = set()
+                    counts = [
+                        authorization_file_count(match[1]) for clause in approvals
+                        if (match := re.search(r"(?:以上|上述|这)(\\d+|[一二两三四五六七八九十])[个份]文件(?:啊|吧)?$", clause))
+                    ]
+                    scoped = manifest_paths if manifest else proposal
+                    if ((direct and proposal_grouped and not direct <= proposal)
+                            or any(count != len(scoped) for count in counts)):
+                        _authorization_paths, _authorization_active = set(), False
+                        approved_manifest, accepted = None, None
+                        proposal, manifest, receipts, calls = set(), None, {}, {}
+                        proposal_grouped = False
+                        continue
+                    _authorization_paths, approved_manifest, exclusions = direct or scoped, None, current_exclusions
+                    if not direct and manifest and manifest_paths:
                         approved_manifest = (source, expected)
-                    _authorization_active = not ended and bool(list(approval_clauses(text)))
+                    _authorization_active = not ended and bool(approvals)
                     if _authorization_active and (_authorization_paths or approved_manifest and approved_manifest[1]):
                         accepted = (set(_authorization_paths), approved_manifest, set(exclusions))
         if approved_manifest:
@@ -474,7 +531,21 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
     input = input.slice(0, authStart) + 'def has_explicit_authorization(messages: list[str], target: Path) -> bool:\n    return _authorization_active and str(target.resolve()) in _authorization_paths\n' + input.slice(authEnd);
     replace('if has_explicit_authorization(_bash_messages):', 'if has_explicit_authorization(_bash_messages, _wt):');
     replace('or has_explicit_authorization(messages)):', 'or has_explicit_authorization(messages, target)):');
-    replace('if has_explicit_authorization(messages):\n    allow()', 'if targets and all(has_explicit_authorization(messages, target) for target in targets):\n    allow()');
+    replace('if has_explicit_authorization(messages):\n    allow()\n\n', '');
+    replace('    if check_write_authorization(_target, "cross-project"):', '    if has_explicit_authorization(messages, _target) or check_write_authorization(_target, "cross-project"):');
+    const denyStart = input.lastIndexOf('    _auth_words_hint = "／".join(AUTH_WORDS)');
+    const denyEnd = input.indexOf('\n\nallow()', denyStart);
+    if (denyStart < 0 || denyEnd < 0) throw new Error('跨项目拒绝提示适配定位失败');
+    input = input.slice(0, denyStart) + [
+      '    if _authorization_active and _authorization_paths:',
+      '        reason = "该文件不在本轮批准的清单内。"',
+      '    elif _authorization_active:',
+      '        reason = "已识别明确确认，但没有绑定到本轮文件清单。"',
+      '    else:',
+      '        reason = "没有识别到适用于本轮清单的直接确认。"',
+      '    emit_stderr_summary("block", "cross-project-write", f"写入 {_target}：{reason}", "先核对本轮文件清单及逐文件改动。")',
+      '    block(f"检测到跨项目写入【{_target}】，超出当前项目【{cwd}】；{reason}")',
+    ].join('\n') + input.slice(denyEnd);
     replace('os.environ.get("ECHO_WRITE_AUTH_DIR", "") or str(Path.home() / "Echo" / ".echo" / "write-authorizations")', 'os.environ["ECHO_WRITE_AUTH_DIR"]');
     const captureSources = Object.fromEntries([
       "scripts/obsidian_capture/capture.py", "scripts/obsidian_capture/types.yml", "scripts/obsidian_lint/graph.py",
