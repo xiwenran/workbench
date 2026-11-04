@@ -68,8 +68,8 @@ def register_many(store, entries, apply=False):
             fields = {'分享名称': request.get('expected_sku_name') or path.rstrip('/').split('/')[-1],
                       '分享唯一键': key, '网盘账号标识': account, '网盘对象ID': oid, '网盘完整路径': path,
                       '对象类型': envelope['object_type'], '分享链接': link, '提取码': pwd, '有效天数': days,
-                      '分享状态': '有效', '最近核验时间': now.isoformat(), '备注': json.dumps(response, ensure_ascii=False),
-                      '到期时间': (now + timedelta(days=days)).isoformat() if days else None}
+                      '分享状态': '有效', '最近核验时间': now.isoformat(timespec='milliseconds'), '备注': json.dumps(response, ensure_ascii=False),
+                      '到期时间': (now + timedelta(days=days)).isoformat(timespec='milliseconds') if days else None}
             if response.get('request_id') is not None: fields['请求ID'] = str(response['request_id'])
             if data.get('share_id') is not None: fields['分享ID'] = str(data['share_id'])
             if product: fields['关联商品'] = [{'id': product}]

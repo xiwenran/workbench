@@ -136,12 +136,23 @@ python scripts/upload.py create --workdir /本人的商品工作目录 --config 
 python scripts/upload.py sku --workdir /本人的商品工作目录 --config config.json --sku-record 本人的新规格记录ID --delivery-status ready --mode plan
 python scripts/upload.py sku --workdir /本人的商品工作目录 --config config.json --sku-record 本人的新规格记录ID --delivery-status ready --mode commit
 
+# 新增规格结果未知：沿用原运行目录只读回验，不重新填写或提交
+python scripts/upload.py sku --workdir /本人的商品工作目录 --config config.json --mode recover --run 原运行目录
+
 # 单品特价：显式填好自己的活动输入，先计划再按授权提交
 python scripts/upload.py promotion --workdir /本人的商品工作目录 --config config.json --input 本人的特价输入.json --mode plan
 python scripts/upload.py promotion --workdir /本人的商品工作目录 --config config.json --input 本人的特价输入.json --mode commit
 ```
 
 名称修改后，本轮 `runs/.../bindings-after.json` 保存更新后的名称绑定，后续用 `--bindings` 指定该文件或更新本人的 `sku_bindings`。名称碰撞会在填写前停止。程序不改变平台 SKU ID。
+
+新增规格使用 `--input` 批量资料时，名称、类型、价格和库存须与对应规格记录一致。本地规格图按文件字节核对记录中的「规格图版本」；准备程序生成并登记摘要，使用者无需手填。提交前重新读取来源和已登记分享；`delivery_status=test` 仅供预览，提交要求 `ready`。
+
+新增前开启并核对规格图入口，填写后核对完整规格集合及顺序，保留全部旧规格。保存前后比较服务端完整 SKU 字段；多仓库存等无法从当前表单逐项验证的情况会停止保存。提交前检查不是平台原子比较写入，同店仍须串行操作。
+
+`fill` 完成后，同一运行目录的 `commit` 仅核验保留表单和新鲜服务端基线，不重新添加规格。部分填写失败时，`recover` 只核对后台并保留原现场；确认后台未变后，才可处理该任务自己的未保存页面。需重新准备时沿用原工作目录、缓存和连续任务记录。已有保存尝试的断点只能先只读回验，结果不符时保留待核对状态，不自动重提。
+
+`verified` 表示商品保存并通过回读，审核及上架状态以平台为准。截图超时单独记录诊断警告，已持久化的业务结果仍可读取。
 
 同一店铺的编辑与提交串行，一轮一个受控标签页；同事不要对同店同时启动两份任务。程序在同一显式工作目录内持有同机商品锁与同店串行锁，不提供跨目录或跨机器锁，跨商品任务使用原工作目录排队。目录和分享由百度网盘 Skill 使用四路请求池，商品平台不并发编辑。特价回写独立记录最多两路，并按批统一回读。保存结果未知先核对原断点和后台状态，不能换目录重复提交。
 

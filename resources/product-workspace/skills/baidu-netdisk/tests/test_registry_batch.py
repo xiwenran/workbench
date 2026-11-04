@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
+from datetime import datetime, timezone
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from registry_batch import register_many
@@ -57,6 +58,26 @@ def entries(count=4, associated=True):
 
 
 class RegistryBatchTests(unittest.TestCase):
+    def test_millisecond_service_time_is_confirmed_on_first_write(self):
+        class FixedClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(2026, 11, 4, 1, 2, 3, 123456, tzinfo=timezone.utc)
+        class MillisecondStore(BatchStore):
+            def records(self):
+                rows = super().records()
+                for row in rows:
+                    for key in ('最近核验时间', '到期时间'):
+                        if row['fields'].get(key):
+                            row['fields'][key] = datetime.fromisoformat(row['fields'][key]).isoformat(timespec='milliseconds')
+                return rows
+        store = MillisecondStore(1)
+        with patch('registry_batch.datetime', FixedClock):
+            result = register_many(store, entries(1), True)
+        self.assertEqual(result['task-0']['status'], 'registered')
+        self.assertEqual(store.calls['write-shares'], 1)
+        self.assertEqual(store.calls['write-skus'], 1)
+
     def test_fixed_read_counts_and_once_per_record_write(self):
         for count in (1, 12):
             store = BatchStore(count)

@@ -1,13 +1,80 @@
 """新增规格的局部计划、已保存身份绑定与提交断点。"""
 import hashlib
 import json
+from copy import deepcopy
 from pathlib import Path
 from product_state import atomic_json, canonical, digest_file, money
 from uploader import inventory_text, delivery_url
 from browser_pages import managed_page,retain_for_review,close_review,assert_page_session
 from delivery_shares import prepare_deliveries
+from operation_control import operation
 
 DEFAULT_BUNDLE_NAME = '以下全部打包（95%老师选择🔥）'
+
+
+def load_sku_checkpoint(path):
+    if not Path(path).exists():
+        return None
+    value = json.loads(Path(path).read_text(encoding='utf-8'))
+    if (not isinstance(value, dict) or value.get('stage') not in ('filling', 'filled', 'save_attempted', 'verified')
+            or not isinstance(value.get('fingerprint'), str) or not value['fingerprint']):
+        raise RuntimeError('规格断点阶段或指纹无效，保留现场并停止操作')
+    return value
+
+
+def baseline_matches(current, frozen):
+    """旧断点仅按其原有字段只读核对；新断点额外冻结完整SKU原始字段。"""
+    if any(current.get(key) != value for key, value in frozen.items() if key != 'existing_skus'):
+        return False
+    rows, original = current['existing_skus'], frozen['existing_skus']
+    return len(rows) == len(original) and all(
+        {key: row.get(key) for key in before} == before for row, before in zip(rows, original))
+
+
+def capture_evidence(page, run):
+    from playwright.sync_api import TimeoutError as ScreenshotTimeout
+    from audit_log import record
+    try:
+        page.screenshot(path=str(Path(run) / 'sku-form.png'), full_page=True, timeout=5000)
+        return {'status': 'captured'}
+    except ScreenshotTimeout:
+        result = {'status': 'unavailable', 'reason': 'screenshot-timeout'}
+        atomic_json(Path(run) / 'screenshot-status.json', result)
+        record('diagnostic_unavailable', stage='screenshot', reason_code='timeout')
+        return result
+
+
+def validate_input_rows(config, skus, rows):
+    """本地批量图片以登记的字节摘要绑定；字段不得脱离真实规格记录。"""
+    from promotion_rules import KINDS
+    for item in skus:
+        source = rows[item['record_id']]
+        kind = source.get('规格类型')
+        if isinstance(kind, list):
+            kind = kind[0] if len(kind) == 1 else None
+        inventory = source.get('库存')
+        if inventory is None:
+            inventory = config.get('default_inventory', 1000)
+        if (source.get('商品记录ID') != config['product_record']
+                or item.get('kind') != KINDS.get(kind)
+                or item.get('name') != source.get('规格名称')
+                or money(item.get('price')) != money(source.get('商品规格价', source.get('价格')))
+                or inventory_text(item.get('inventory')) != inventory_text(inventory)):
+            raise ValueError('本地输入与规格登记不符：' + item['record_id'])
+        image = Path(item.get('image') or '')
+        if not image.is_file() or source.get('规格图版本') != digest_file(image):
+            raise ValueError('规格图字节与该记录登记版本不符：' + item['record_id'])
+        item['source_versions'] = source_version(source, image)
+
+
+def source_version(row, image):
+    import hashlib
+    fields = {key: row.get(key) for key in ('商品记录ID', '规格名称', '规格类型',
+              '商品规格价', '价格', '库存', '规格图版本', '发货分享记录',
+              '网盘账号标识', '网盘对象ID', '网盘完整路径')}
+    fields['attachment_tokens'] = [item.get('file_token') for item in (row.get('规格图') or [])]
+    return {'record_sha256': hashlib.sha256(canonical(fields).encode()).hexdigest(),
+            'image_sha256': digest_file(image) if image else None}
 
 
 def prepare_new_record(config,record_id,assets,delivery_status):
@@ -32,7 +99,7 @@ def prepare_new_record(config,record_id,assets,delivery_status):
     return {'record_id':record_id,'kind':kind,'name':sku.get('规格名称'),'price':sku.get('商品规格价',sku.get('价格')),
             'image':image,**delivery,
             'inventory':inventory,
-            'delivery_status':delivery_status,'source_versions':{'mode':'unversioned/legacy'}}
+            'delivery_status':delivery_status,'source_versions':source_version(sku,image)}
 
 
 def platform_from_render(data,product_id):
@@ -54,7 +121,7 @@ def platform_from_render(data,product_id):
             'stock':sum(s['stock'] for s in sku['baseStockInfos']),
             'stock_parts':[s['stock'] for s in sku['baseStockInfos']],
             'link':sku['deliveryInfo']['deliveryLink'],'note':sku['deliveryInfo']['deliveryContent'],
-            'available':sku['available'],'buyable':sku['buyable']})
+            'available':sku['available'],'buyable':sku['buyable'],'raw':deepcopy(sku)})
     return rows
 
 
@@ -90,10 +157,16 @@ class ProductBrowser:
         if not seller or self.seller_id not in (None,seller):
             raise RuntimeError('正式商品卖家身份缺失或变化，停止新增规格')
         self.seller_id=seller
+        owner = {'product_id': self.product_id, 'seller_id': seller, 'shop_name': self.config.get('shop_name')}
+        owner_path = self.run / 'product-owner.json'
+        if owner_path.exists() and json.loads(owner_path.read_text(encoding='utf-8')) != owner:
+            raise RuntimeError('冻结商品卖家归属发生变化，停止操作')
+        if not owner_path.exists():
+            atomic_json(owner_path, owner)
         self.baseline={'product_id':self.product_id,'freeReturn':item['freeReturn'],
                        'expectedPurchaseTime':item['expectedPurchaseTime'],'existing_skus':rows}
         if not force and (self.run/'server-baseline.json').exists():
-            if json.loads((self.run/'server-baseline.json').read_text(encoding='utf-8'))!=self.baseline:
+            if not baseline_matches(self.baseline, json.loads((self.run/'server-baseline.json').read_text(encoding='utf-8'))):
                 raise RuntimeError('商品已在后台变化，不能沿用旧的新增规格计划')
         if not (self.run/'server-baseline.json').exists():atomic_json(self.run/'server-baseline.json',self.baseline)
         return self.baseline
@@ -106,18 +179,37 @@ class ProductBrowser:
         if not self.seller_id or self.cache.get('_seller_id') not in (None,self.seller_id):
             raise RuntimeError('规格素材缓存与已核验的商品卖家不符')
         self.cache['_seller_id']=self.seller_id
+        self.assert_spec_names([])
+        if plan['ready']:
+            control = self.page.get_by_text('添加规格图', exact=True).locator('..').locator('.d-switch')
+            expect(control).to_have_count(1)
+            switch = control.locator('input[type=checkbox]')
+            expect(switch).to_have_count(1)
+            if not switch.is_checked():
+                control.click()
+            expect(switch).to_be_checked()
+        progress = {}
+        def checkpoint(item, stage):
+            progress[item['record_id']] = {'stage': stage, 'name': item['name']}
+            atomic_json(self.run / 'sku-progress.json',
+                        {'items': progress, 'expected_new': self.expected_new, 'saved': False})
         existing={r['name'] for r in self.baseline['existing_skus']}
         for sku in plan['ready']:
             if sku['name'] in existing:raise RuntimeError('页面已有同名新规格，不能重复添加')
             values=self.page.get_by_placeholder('请输入规格值',exact=True)
             blank=[i for i,v in enumerate(values.evaluate_all('es=>es.map(e=>e.value)')) if not v]
             if len(blank)!=1:raise RuntimeError('未唯一识别新增规格输入，不修改已有规格')
-            values.nth(blank[0]).fill(sku['name']);values.nth(blank[0]).blur()
+            checkpoint(sku, 'name-attempted')
+            ui.fill_if_changed(values.nth(blank[0]), sku['name'], expected_before='')
+            names = [item['name'] for item in self.expected_new] + [sku['name']]
+            self.assert_spec_names(names)
             row=ui.sku_row(self.page,sku['name'])
             ui.fill_if_changed(row.get_by_placeholder('请输入',exact=True).first,sku['price'])
             ui.fill_if_changed(row.get_by_placeholder('请输入',exact=True).nth(1),sku['inventory'])
             ui.fill_if_changed(row.get_by_placeholder(ui.LINK),sku['link'])
             ui.fill_if_changed(row.get_by_placeholder(ui.NOTE),sku['note'])
+            self.assert_spec_names(names)
+            checkpoint(sku, 'fields-filled')
             # 本轮可复用商品主图的已有素材，按实际字节识别；其他新图沿用现有上传链。
             images=ui.manifest({'main':[],'details':[],'skus':[{'record_id':sku['record_id'],'image':sku['image']}]},self.config['product_record'])
             for name,cached in self.cache.items():
@@ -131,18 +223,23 @@ class ProductBrowser:
             action=row.locator('.sku-enabled-btn')
             if action.count() and action.inner_text().strip()=='启用':action.click()
             self.expected_new.append({**sku,'image_id':image_id,'enabled':True})
+            ui.persist_material_cache(self.config,self.cache)
+            checkpoint(sku, 'image-bound')
             expect(row.get_by_placeholder(ui.LINK)).to_have_value(sku['link'])
         ui.persist_material_cache(self.config,self.cache)
-        if self.ordering_records is not None and not any(s.get('kind') == 'preserve_only' for s in self.ordering_records):
-            from sku_order import apply_spec_order
-            apply_spec_order(self.page,[*self.ordering_records,*plan['ready']],self.run)
+
+    def assert_spec_names(self, new_names):
+        expected = [item['name'] for item in self.baseline['existing_skus']] + list(new_names)
+        actual = self.page.get_by_placeholder('请输入规格值', exact=True).evaluate_all(
+            'es=>es.map(e=>e.value).filter(Boolean)')
+        if len(set(expected)) != len(expected) or actual != expected:
+            raise RuntimeError('完整规格集合或顺序与冻结计划不符，停止保存')
 
     def preserve_baseline(self,baseline):
         import optimized_uploader as ui
-        preserved={s['platform_sku_id'] for s in self.ordering_records or [] if s.get('kind')=='preserve_only'}
         for old in baseline['existing_skus']:
-            if old['platform_sku_id'] in preserved and len(old.get('stock_parts',[]))!=1:
-                raise RuntimeError('客服库存明细无法由当前表单逐项核对，停止保存')
+            if len(old.get('stock_parts',[]))!=1:
+                raise RuntimeError('既有库存明细无法由当前表单逐项核对，停止保存')
         # 该值来自本轮正常publish_render，修正重开默认勾选的已知错显。
         if baseline['freeReturn'] not in (1,2):raise RuntimeError('未知七天服务保存值，不猜测')
         ui.set_services(self.page,{'settings':{'seven_day_returns':baseline['freeReturn']==1}})
@@ -155,16 +252,21 @@ class ProductBrowser:
             if (money(row.get_by_placeholder('请输入',exact=True).first.input_value())!=old['price']
                     or row.get_by_placeholder('请输入',exact=True).nth(1).input_value()!=str(old['stock'])
                     or row.get_by_placeholder(ui.LINK).input_value()!=old['link']
-                    or row.get_by_placeholder(ui.NOTE).input_value()!=old['note']):
+                    or row.get_by_placeholder(ui.NOTE).input_value()!=old['note']
+                    or ui.previews(ui.sku_box(self.page, old['name'])) != ([old['image_id']] if old['image_id'] else [])):
                 raise RuntimeError('已有规格值发生变化，拒绝保存：'+old['platform_sku_id'])
+            action = row.locator('.sku-enabled-btn')
+            text = action.inner_text().strip() if action.count() == 1 else None
+            if text not in ('启用', '不启用') or (text != '启用') != old['available']:
+                raise RuntimeError('已有规格启用状态无法保留，停止保存')
         ui.reset_row_search(self.page)
-        if preserved:
-            expected=[s['name'] for s in baseline['existing_skus']]
-            actual=[name for name in self.page.get_by_placeholder('请输入规格值',exact=True).evaluate_all('es=>es.map(e=>e.value)') if name in set(expected)]
-            if actual!=expected:raise RuntimeError('既有规格顺序发生变化，停止保存')
+        self.assert_spec_names([item['name'] for item in self.expected_new])
 
     def read_form(self,plan):
         import optimized_uploader as ui
+        if len(self.expected_new) != len(plan['ready']):
+            raise RuntimeError('新增规格尚未全部完成，停止保存')
+        self.assert_spec_names([item['name'] for item in plan['ready']])
         rows=[]
         for sku in self.expected_new:
             row=ui.sku_row(self.page,sku['name'])
@@ -183,23 +285,41 @@ class ProductBrowser:
         from playwright.sync_api import expect
         self.guard_scope(plan);self.preserve_baseline(self.baseline)
         button=self.page.get_by_role('button',name='提交商品',exact=True)
-        expect(button).to_have_count(1);button.click()
+        expect(button).to_have_count(1)
+        self.page._product_progress = {'step': 'submit', 'submit_clicked': True}
+        button.click()
         expect(self.page.get_by_text('商品发布成功',exact=True)).to_be_visible(timeout=30000)
+
+    def verify_sources(self, plan):
+        from uploader import record_set
+        rows = record_set(self.config, self.config['sku_table'], [item['record_id'] for item in plan['ready']])
+        deliveries = prepare_deliveries(self.config, rows, record_set)
+        for item in plan['ready']:
+            if (source_version(rows[item['record_id']], item['image']) != item.get('source_versions')
+                    or digest_file(item['image']) != item['sha256']
+                    or any(deliveries[item['record_id']][key] != item[key] for key in ('link', 'note'))):
+                raise RuntimeError('提交前规格来源或发货资料已变化，停止保存')
+        with managed_page(self.browser.contexts[0], 'product', self.run, readonly=True) as page:
+            probe = ProductBrowser(self.browser, page, self.config, self.run)
+            with operation('read', 'verify_old_skus_before_submit'):
+                probe.snapshot()
+            probe.guard_scope(plan)
 
     def confirm(self,plan):
         source=self.run/'server-baseline.json'
         if not source.exists():raise RuntimeError('恢复缺少已冻结的服务端基线')
         original=json.loads(source.read_text(encoding='utf-8'))
-        now=self.snapshot(force=True)
+        with operation('read', 'confirm_added_skus', recovery=True):
+            now=self.snapshot(force=True)
         if now['freeReturn']!=original['freeReturn'] or now['expectedPurchaseTime']!=original['expectedPurchaseTime']:
             raise RuntimeError('保存后服务或开售策略发生变化')
         byid={s['platform_sku_id']:s for s in now['existing_skus']}
-        if any(byid.get(s['platform_sku_id'])!=s for s in original['existing_skus']):
+        if any({key: byid.get(s['platform_sku_id'], {}).get(key) for key in s} != s
+               for s in original['existing_skus']):
             raise RuntimeError('保存后既有规格不符')
-        if any(s.get('kind')=='preserve_only' for s in self.ordering_records or []):
-            expected_order=[s['platform_sku_id'] for s in original['existing_skus']]
-            actual_order=[s['platform_sku_id'] for s in now['existing_skus'] if s['platform_sku_id'] in set(expected_order)]
-            if actual_order!=expected_order:raise RuntimeError('保存后既有规格顺序不符')
+        expected_order=[s['platform_sku_id'] for s in original['existing_skus']]
+        actual_order=[s['platform_sku_id'] for s in now['existing_skus'] if s['platform_sku_id'] in set(expected_order)]
+        if actual_order!=expected_order:raise RuntimeError('保存后既有规格顺序不符')
         expected=self.expected_new
         if not expected:
             saved=json.loads((self.run/'sku-checkpoint.json').read_text(encoding='utf-8'))
@@ -290,7 +410,7 @@ def execute(plan,adapter,run,mode='plan'):
     if mode not in ('plan','fill','commit'): raise ValueError('未知执行阶段')
     run=Path(run);run.mkdir(parents=True,exist_ok=True)
     fingerprint=hashlib.sha256(canonical(plan).encode()).hexdigest();path=run/'sku-checkpoint.json'
-    prior=json.loads(path.read_text(encoding='utf-8')) if path.exists() else None
+    prior=load_sku_checkpoint(path)
     if prior and prior['fingerprint']!=fingerprint: raise RuntimeError('新增规格断点与输入不符')
     atomic_json(run/'sku-plan.json',plan)
     if not plan.get('product_id') or not plan.get('shop_name'):raise ValueError('新增规格缺少商品店铺范围')
@@ -298,29 +418,37 @@ def execute(plan,adapter,run,mode='plan'):
     if mode=='plan':return {'stage':'planned','dependencies':plan.get('dependencies',[])}
     if plan.get('dependencies'): raise RuntimeError('新增规格资料待补齐，不能填写或提交')
     if not plan.get('ready'):return {'stage':'matched_current','saved':False}
+    if mode == 'commit' and any(item.get('delivery_status') != 'ready' for item in plan['ready']):
+        raise RuntimeError('仅允许提交已核验就绪的发货资料')
     if mode=='commit':
         from promotions import reject_unknown
         from uploader import ROOT
         reject_unknown(ROOT/'promotion-integration/browser',plan,run)
     if prior and prior['stage'] in ('save_attempted','verified'):
-        mapping=adapter.confirm(plan)
-        if not mapping:raise RuntimeError('新增规格保存结果未知，禁止重建')
-        state={**prior,'stage':'verified','mapping':mapping};atomic_json(path,state);return state
+        raise RuntimeError('已有保存断点，请先用 --mode recover 只读确认，禁止重填或重提')
+    if prior and prior['stage'] == 'filling':
+        raise RuntimeError('已有部分填写现场，请先只读恢复核查，禁止自动重填')
     baseline=adapter.snapshot();atomic_json(run/'sku-baseline.json',baseline)
-    state={'stage':'filling','fingerprint':fingerprint,'scope':{k:plan[k] for k in ('product_id','shop_name')},'saved':False}
-    atomic_json(path,state)
-    adapter.fill(plan)
+    if prior and prior['stage'] == 'filled':
+        adapter.expected_new = prior.get('expected_new', [])
+        state = dict(prior)
+    else:
+        state={'stage':'filling','fingerprint':fingerprint,'scope':{k:plan[k] for k in ('product_id','shop_name')},'saved':False}
+        atomic_json(path,state)
+        adapter.fill(plan)
     # 根据真实服务端基线修复已知重开错显，同时验证既有规格保持原值。
     adapter.preserve_baseline(baseline)
     expected=getattr(adapter,'expected_new',[])
     state.update(stage='filled',preview=adapter.read_form(plan),expected_new=expected if isinstance(expected,list) else [])
     atomic_json(path,state)
     if mode=='commit':
-        state['stage']='save_attempted';atomic_json(path,state)
-        adapter.commit(plan)
-        mapping=adapter.confirm(plan)
-        if not mapping:raise RuntimeError('提交后平台SKU身份尚待核对，禁止加入活动')
-        state.update(stage='verified',saved=True,mapping=mapping);atomic_json(path,state)
+        adapter.verify_sources(plan)
+        with operation('write', 'submit_added_skus'):
+            state['stage']='save_attempted';atomic_json(path,state)
+            adapter.commit(plan)
+            mapping=adapter.confirm(plan)
+            if not mapping:raise RuntimeError('提交后平台SKU身份尚待核对，禁止加入活动')
+            state.update(stage='verified',saved=True,mapping=mapping);atomic_json(path,state)
     return state
 
 
@@ -335,11 +463,11 @@ def main(argv=None):
     parser.add_argument('--input',help='已准备的新规格资料JSON；含skus数组')
     parser.add_argument('--sku-record',help='仅从明确飞书新规格记录读取资料，不列全表')
     parser.add_argument('--delivery-status',choices=['test','ready'],help='显式标记本次新规格发货资料状态')
-    parser.add_argument('--mode',choices=['snapshot','plan','fill','commit'],default='plan')
+    parser.add_argument('--mode',choices=['snapshot','plan','fill','commit','recover'],default='plan')
     parser.add_argument('--run')
     args=parser.parse_args(argv);config=json.loads(Path(args.config).read_text(encoding='utf-8'))
-    if args.mode=='snapshot' and (args.input or args.sku_record or args.delivery_status):
-        parser.error('snapshot 只读模式不能搭配新规格资料或发货准备参数')
+    if args.mode in ('snapshot', 'recover') and (args.input or args.sku_record or args.delivery_status):
+        parser.error('只读模式不接受新规格、发货或重新填写参数')
     if args.input and args.sku_record:parser.error('--input 与 --sku-record 只能选一个')
     if args.sku_record and not args.delivery_status:parser.error('--sku-record 需明确 --delivery-status')
     product_id=config.get('product_id') or config.get('submitted_product_id')
@@ -347,13 +475,63 @@ def main(argv=None):
     root=ROOT/'promotion-integration/browser';run=Path(args.run).resolve() if args.run else root/('sku-'+time.strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex)
     if not run.is_relative_to(root.resolve()):raise RuntimeError('规格运行目录必须位于固定browser目录')
     run.mkdir(parents=True,exist_ok=True)
+    checkpoint_path = run / 'sku-checkpoint.json'
+    previous = None if args.mode == 'snapshot' else load_sku_checkpoint(checkpoint_path)
+    if args.mode == 'recover' and previous is None:
+        raise RuntimeError('恢复要求原运行目录和保存的规格断点')
+    if args.mode not in ('snapshot', 'recover') and previous:
+        if previous['stage'] in ('save_attempted', 'verified'):
+            raise RuntimeError('已有保存断点，请先用 --mode recover 只读核验')
+        if previous['stage'] == 'filling':
+            raise RuntimeError('已有部分填写现场，请先 --mode recover，不自动重填')
+    if args.mode == 'recover':
+        plan = json.loads((run / 'new-sku-plan.json').read_text(encoding='utf-8'))
+        if (plan.get('product_id') != product_id or plan.get('shop_name') != config['shop_name']
+                or previous.get('fingerprint') != hashlib.sha256(canonical(plan).encode()).hexdigest()):
+            raise RuntimeError('恢复计划与断点或商品身份不符')
+        identity = json.loads((run / 'sku-request.json').read_text(encoding='utf-8'))
+        scope = {'product_id': product_id, 'shop_name': config['shop_name'], 'window_id': config['window_id']}
+        if any(identity.get(key) != value for key, value in scope.items()):
+            raise RuntimeError('恢复窗口或商品归属不符')
+        with ProductLock(ROOT/'runs/locks',config['shop_name'],config['product_record']):
+            with sync_playwright() as pw:
+                browser = ui.connect(pw, config)
+                with managed_page(browser.contexts[0], 'product', run, readonly=True) as page:
+                    adapter = ProductBrowser(browser, page, config, run)
+                    adapter.baseline = json.loads((run / 'server-baseline.json').read_text(encoding='utf-8'))
+                    adapter.expected_new = previous.get('expected_new', [])
+                    if previous['stage'] in ('save_attempted', 'verified'):
+                        mapping = adapter.confirm(plan)
+                        if not mapping:
+                            raise RuntimeError('保存结果未能完整确认，禁止重提')
+                        adapter.guard_scope(plan)
+                        result = {**previous, 'stage': 'verified', 'saved': True, 'mapping': mapping}
+                        atomic_json(checkpoint_path, result)
+                    else:
+                        original = adapter.baseline
+                        with operation('read', 'inspect_unsubmitted_skus', recovery=True):
+                            current = adapter.snapshot(force=True)
+                        adapter.guard_scope(plan)
+                        if not baseline_matches(current, original):
+                            raise RuntimeError('服务端已变化，不能丢弃表单或重新填写')
+                        result = {'stage': 'unsubmitted', 'saved': False, 'server_unchanged': True,
+                                  'checkpoint_sha256': digest_file(checkpoint_path)}
+                    result['preservation_coverage'] = ('full-sku-fields' if all(
+                        'raw' in row for row in json.loads((run / 'server-baseline.json').read_text())['existing_skus'])
+                        else 'legacy-selected-fields')
+                    atomic_json(run / 'recovery-result.json', result)
+                    print(json.dumps({'run': str(run), 'stage': result['stage'], 'saved': result['saved']}, ensure_ascii=False))
+                    return result
     request=json.loads(Path(args.input).read_text(encoding='utf-8')) if args.input else ({'skus':[prepare_new_record(config,args.sku_record,run/'assets',args.delivery_status)]} if args.sku_record else {'skus':[]})
     if args.input:
         from uploader import record, record_set
         ids = [s['record_id'] for s in request['skus']]
-        deliveries = prepare_deliveries(config, record_set(config, config['sku_table'], ids), record_set)
+        rows = record_set(config, config['sku_table'], ids)
+        validate_input_rows(config, request['skus'], rows)
+        deliveries = prepare_deliveries(config, rows, record_set)
         for sku in request['skus']:
             sku.update(deliveries[sku['record_id']])
+            sku.setdefault('delivery_status', 'ready')
     identity={'product_id':product_id,'shop_name':config['shop_name'],'window_id':config['window_id'],
               'input_fingerprint':hashlib.sha256(canonical(request).encode()).hexdigest()}
     request_path=run/'sku-request.json'
@@ -362,16 +540,30 @@ def main(argv=None):
     with ProductLock(ROOT/'runs/locks',config['shop_name'],config['product_record']):
         with sync_playwright() as pw:
             browser=ui.connect(pw,config)
-            with managed_page(browser.contexts[0],'product',run,review=args.mode=='fill',readonly=args.mode=='snapshot') as page:
+            resumed_form = previous and previous['stage'] == 'filled'
+            retained_baseline = None
+            if resumed_form:
+                with managed_page(browser.contexts[0], 'product', run, readonly=True) as probe_page:
+                    probe = ProductBrowser(browser, probe_page, config, run)
+                    with operation('read', 'verify_before_form_resume', recovery=True):
+                        retained_baseline = probe.snapshot()
+                    probe.guard_scope({'product_id': product_id, 'shop_name': config['shop_name']})
+            with managed_page(browser.contexts[0],'product',run,review=args.mode=='fill' or bool(resumed_form),readonly=args.mode=='snapshot') as page:
                 adapter=ProductBrowser(browser,page,config,run)
                 if args.mode=='snapshot':
-                    from operation_control import operation
                     with operation('read','sku_snapshot',recovery=True):
                         baseline=adapter.snapshot()
                     atomic_json(run/'snapshot.json',baseline)
                     print(json.dumps({'run':str(run),'platform_skus':len(baseline['existing_skus']),'saved':False},ensure_ascii=False))
                     return baseline
-                baseline=adapter.snapshot()
+                if resumed_form:
+                    adapter.baseline = retained_baseline
+                    adapter.expected_new = previous.get('expected_new', [])
+                with operation('read', 'read_existing_skus'):
+                    baseline=adapter.snapshot()
+                original = json.loads((run / 'server-baseline.json').read_text(encoding='utf-8'))
+                if not all('raw' in row for row in original['existing_skus']):
+                    raise RuntimeError('旧版本断点缺完整SKU基线，仅允许只读恢复，不沿用它提交')
                 from uploader import record_set
                 mapping=existing_bindings(config,baseline['existing_skus'],record_set,
                                           [s['record_id'] for s in request['skus']])
@@ -380,11 +572,14 @@ def main(argv=None):
                           'sku_ids':{s['record_id']:s['platform_sku_id'] for s in mapping}}
                 atomic_json(run/'bindings.json',bindings);atomic_json(run/'mapped-skus.json',mapping)
                 frozen=run/'new-sku-plan.json'
-                if frozen.exists():plan=json.loads(frozen.read_text(encoding='utf-8'))
-                else:
-                    plan=plan_new_skus(request['skus'],mapping,product_id,config['shop_name']);atomic_json(frozen,plan)
+                plan=plan_new_skus(request['skus'],mapping,product_id,config['shop_name'])
+                if frozen.exists():
+                    if json.loads(frozen.read_text(encoding='utf-8')) != plan:
+                        raise RuntimeError('冻结计划与当前输入或规格来源不符，停止操作')
+                else:atomic_json(frozen,plan)
                 result=execute(plan,adapter,run,args.mode)
-                page.screenshot(path=str(run/'sku-form.png'),full_page=True)
+                atomic_json(run/'result.json',result)
+                result['screenshot'] = capture_evidence(page, run)
                 if result['stage']=='filled':retain_for_review(page)
                 elif result['stage']=='verified':close_review(browser.contexts[0],'product',run)
                 atomic_json(run/'result.json',result);print(json.dumps({'run':str(run),**result},ensure_ascii=False));return result

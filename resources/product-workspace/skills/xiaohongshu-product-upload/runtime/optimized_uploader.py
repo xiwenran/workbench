@@ -851,15 +851,38 @@ def default_values(skus):
     return {key: Counter(s[key] for s in skus).most_common(1)[0][0] for key in ('price', 'note')}
 
 
-def fill_if_changed(locator, value, numeric=False):
+def fill_if_changed(locator, value, numeric=False, expected_before=None):
+    if not isinstance(value, str):
+        raise ValueError('填写值必须是字符串')
+    expect(locator).to_have_count(1)
     current = locator.input_value()
+    if expected_before is not None and current != expected_before:
+        raise RuntimeError('目标输入已变化，停止填写')
     equal = current == value
     if numeric and current:
         equal = price_text(float(current)) == price_text(float(value))
     if equal:
         return False
-    locator.fill(value)
-    locator.blur()
+    # 动态表单会自动聚焦新规格。把值写入已定位的控件，避免浏览器
+    # insertText 在焦点切换期间落到另一个输入框；仍走页面原生输入事件。
+    locator.evaluate('''(element, input) => {
+        if (!element.isConnected || element.disabled || element.readOnly ||
+            !['INPUT', 'TEXTAREA'].includes(element.tagName) || element.value !== input.before)
+            throw new Error('目标控件不可填写');
+        element.focus();
+        if (!element.isConnected || element.value !== input.before)
+            throw new Error('目标控件在聚焦后发生变化');
+        const prototype = element.tagName === 'TEXTAREA'
+            ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(prototype, 'value').set.call(element, input.value);
+        element.dispatchEvent(new Event('input', {bubbles: true}));
+        element.dispatchEvent(new Event('change', {bubbles: true}));
+        element.blur();
+    }''', {'before': current, 'value': value})
+    try:
+        expect(locator).to_have_value(value, timeout=5000)
+    except AssertionError:
+        raise RuntimeError('字段填写后未按预期保留，停止后续操作') from None
     return True
 
 

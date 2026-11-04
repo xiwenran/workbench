@@ -28,7 +28,9 @@ def main(argv=None):
     args, rest = parser.parse_known_args(argv)
     sku_mode = argparse.ArgumentParser(add_help=False)
     sku_mode.add_argument('--mode')
-    snapshot = args.command == 'sku' and sku_mode.parse_known_args(rest)[0].mode == 'snapshot'
+    selected_sku_mode = sku_mode.parse_known_args(rest)[0].mode
+    snapshot = args.command == 'sku' and selected_sku_mode == 'snapshot'
+    sku_recovery = args.command == 'sku' and selected_sku_mode == 'recover'
     missing = [n + '.py' for n in MODULES if not (RUNTIME / (n + '.py')).is_file()]
     python_ok = sys.version_info >= (3, 10)
     playwright_ok = importlib.util.find_spec('playwright') is not None
@@ -111,8 +113,8 @@ def main(argv=None):
         print(json.dumps(result,ensure_ascii=False));return result
     call_args = ['--config',str(config_path),*rest]
     from operation_control import ProductRun
-    recovery = snapshot or (args.command == 'update' and any(value == '--resume' or value.startswith('--resume=') for value in rest))
-    allow_result_writeback = recovery and '--apply' in rest and '--writeback' in rest
+    recovery = snapshot or sku_recovery or (args.command == 'update' and any(value == '--resume' or value.startswith('--resume=') for value in rest))
+    allow_result_writeback = args.command == 'update' and recovery and '--apply' in rest and '--writeback' in rest
     with ProductRun(config,work,args.command,recovery=recovery,allow_result_writeback=allow_result_writeback):
         if args.command == 'create':
             import optimized_uploader
@@ -132,7 +134,7 @@ if __name__ == '__main__':
     try:
         result = main()
         sys.exit(result if isinstance(result,int) else 0)
-    except (ValueError, OSError, RuntimeError) as error:
+    except Exception as error:
         # Raw exceptions can contain platform request URLs or pasted delivery values.
         code = getattr(error, 'code', None)
         if code not in ('previous-result-needs-review', 'cooldown', 'clock-changed', 'continuous-budget', 'recovery-is-readonly'):

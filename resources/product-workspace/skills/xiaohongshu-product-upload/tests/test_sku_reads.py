@@ -140,6 +140,7 @@ class MainTests(unittest.TestCase):
             control = ACTIVE.get()
             if mode == 'snapshot':
                 self.assertEqual((control.depth, control.active_kind), (1, 'read'))
+            atomic_json(self.run / 'server-baseline.json', self.baseline)
             return deepcopy(self.baseline)
         adapter.snapshot.side_effect = snapshot
         adapter.fill = adapter.commit = forbidden
@@ -198,9 +199,10 @@ class MainTests(unittest.TestCase):
         fingerprint = hashlib.sha256(canonical(plan).encode()).hexdigest()
         atomic_json(self.run / 'sku-checkpoint.json', {'stage': 'save_attempted', 'fingerprint': fingerprint})
         adapter = Mock(); adapter.confirm.return_value = []
-        with self.assertRaisesRegex(RuntimeError, '保存结果未知'):
+        with self.assertRaisesRegex(RuntimeError, 'recover'):
             sku.execute(plan, adapter, self.run, 'fill')
         adapter.fill.assert_not_called(); adapter.commit.assert_not_called()
+        adapter.confirm.assert_not_called()
         self.assertEqual(json.loads((self.run / 'sku-checkpoint.json').read_text())['stage'], 'save_attempted')
 
 
@@ -253,15 +255,16 @@ class PreserveOnlyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '完整对应'):
             self.bind({**self.config, 'existing_sku_records': list(self.rows)[:-1]})
 
-    def test_preserved_items_keep_order_and_legacy_items_still_sort(self):
+    def test_all_existing_items_keep_order_without_implicit_sort(self):
         import sku_order
         for kind in ('preserve_only', 'single_ppt'):
             adapter = sku.ProductBrowser(object(), Mock(), {}, Path(tempfile.mkdtemp(prefix='preserve-sku-test-')))
             adapter.guard_scope = Mock(); adapter.seller_id = 'seller-one'
             adapter.baseline = {'existing_skus': []}; adapter.ordering_records = [{'kind': kind}]
+            adapter.page.get_by_placeholder.return_value.evaluate_all.return_value = []
             with patch.object(ui, 'load_material_cache', return_value={}), patch.object(ui, 'persist_material_cache'), patch.object(sku_order, 'apply_spec_order') as order:
                 adapter.fill({'ready': []})
-            self.assertEqual(order.call_count, 0 if kind == 'preserve_only' else 1)
+            self.assertEqual(order.call_count, 0)
 
     def test_new_preserve_only_sku_is_rejected(self):
         item = dict(record_id='new-record', kind='preserve_only', name='new item', price='1.00',
@@ -282,7 +285,11 @@ class PreserveOnlyTests(unittest.TestCase):
         (run / 'server-baseline.json').write_text(json.dumps(baseline))
         (run / 'sku-checkpoint.json').write_text(json.dumps({'expected_new': []}))
         adapter = sku.ProductBrowser(object(), Mock(), {'product_id': 'product-one'}, run)
+        adapter.baseline = baseline
         adapter.ordering_records = [{'platform_sku_id': 'customer', 'kind': 'preserve_only'}]
+        control = ProductRun({**self.config, 'shop_name': 'fixture-shop', 'window_id': 'fixture-window'}, run, 'sku', recovery=True)
+        control.__enter__()
+        self.addCleanup(control.__exit__, None, None, None)
         return adapter, baseline
 
     def test_same_total_with_changed_stock_breakdown_is_rejected(self):
@@ -313,6 +320,23 @@ class PreserveOnlyTests(unittest.TestCase):
         adapter.snapshot = Mock(return_value=deepcopy(baseline))
         self.assertEqual(adapter.confirm({'ready': []}), [])
 
+    def test_unprojected_existing_barcode_change_is_rejected(self):
+        self.platform[0]['raw'] = {'barcode': 'original-barcode', 'whcode': 'original-warehouse'}
+        adapter, baseline = self.baseline_adapter()
+        changed = deepcopy(baseline)
+        changed['existing_skus'][0]['raw']['barcode'] = 'changed-barcode'
+        adapter.snapshot = Mock(return_value=changed)
+        with self.assertRaisesRegex(RuntimeError, '既有规格不符'):
+            adapter.confirm({'ready': []})
+
+    def test_unmarked_non_customer_stock_parts_are_also_preserved(self):
+        self.platform[1].update(stock=7, stock_parts=[3, 4])
+        adapter, baseline = self.baseline_adapter()
+        with patch.object(ui, 'set_services') as services:
+            with self.assertRaisesRegex(RuntimeError, '库存明细'):
+                adapter.preserve_baseline(baseline)
+        services.assert_not_called()
+
     def test_changed_existing_order_stops_before_save(self):
         adapter, baseline = self.baseline_adapter()
         adapter.page.get_by_placeholder.return_value.evaluate_all.return_value = [s['name'] for s in reversed(self.platform)]
@@ -328,10 +352,261 @@ class PreserveOnlyTests(unittest.TestCase):
                     value.input_value.return_value = old['link'] if placeholder == ui.LINK else old['note']
                 return value
             row.get_by_placeholder.side_effect = field
+            row.locator.return_value.count.return_value = 1
+            row.locator.return_value.inner_text.return_value = '不启用' if old['available'] else '启用'
             return row
-        with patch.object(ui, 'set_services'), patch.object(ui, 'field', return_value=types.SimpleNamespace(count=lambda: 0)), patch.object(ui, 'sku_row', side_effect=row_for), patch.object(ui, 'reset_row_search'):
+        with patch.object(ui, 'set_services'), patch.object(ui, 'field', return_value=types.SimpleNamespace(count=lambda: 0)), patch.object(ui, 'sku_row', side_effect=row_for), patch.object(ui, 'reset_row_search'), patch.object(ui, 'sku_box'), patch.object(ui, 'previews', return_value=[]):
             with self.assertRaisesRegex(RuntimeError, '顺序'):
                 adapter.preserve_baseline(baseline)
+
+
+class ChainRegressionTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix='sku-chain-regression-'))
+        self.config = dict(product_record='product-record', product_id='product-one',
+                           shop_name='fixture-shop', window_id='fixture-window', sku_table='fixture-skus')
+
+    def test_extra_url_spec_stops_before_commit(self):
+        page = Mock()
+        page.get_by_placeholder.return_value.evaluate_all.return_value = ['旧规格', '新规格', 'https://example.test/fixture']
+        adapter = sku.ProductBrowser(object(), page, self.config, self.root)
+        adapter.baseline = {'existing_skus': [{'name': '旧规格'}]}
+        with self.assertRaisesRegex(RuntimeError, '完整规格集合'):
+            adapter.assert_spec_names(['新规格'])
+
+    def test_swapping_images_between_records_is_rejected(self):
+        image = self.root / 'fixture.png'; image.write_bytes(b'fixture-one')
+        rows = {'new': {'商品记录ID': 'product-record', '规格名称': '新规格',
+                        '规格类型': ['单个PPT'], '商品规格价': 19.9,
+                        '规格图版本': hashlib.sha256(b'other-image').hexdigest()}}
+        request = [dict(record_id='new', name='新规格', kind='single_ppt', price='19.90',
+                        inventory=1000, image=str(image))]
+        with self.assertRaisesRegex(ValueError, '字节'):
+            sku.validate_input_rows(self.config, request, rows)
+
+    def test_screenshot_timeout_does_not_replace_saved_result(self):
+        from playwright.sync_api import TimeoutError as ScreenshotTimeout
+        page = Mock(); page.screenshot.side_effect = ScreenshotTimeout('fixture timeout')
+        with patch('audit_log.record'):
+            result = sku.capture_evidence(page, self.root)
+        self.assertEqual(result['status'], 'unavailable')
+        self.assertEqual(json.loads((self.root / 'screenshot-status.json').read_text()), result)
+
+    def test_test_delivery_never_reaches_filling_or_submit(self):
+        adapter = Mock()
+        plan = dict(product_id='product-one', shop_name='fixture-shop', dependencies=[],
+                    ready=[{'record_id': 'new', 'delivery_status': 'test'}])
+        with self.assertRaisesRegex(RuntimeError, '就绪'):
+            sku.execute(plan, adapter, self.root, 'commit')
+        adapter.fill.assert_not_called(); adapter.commit.assert_not_called()
+
+    def test_partial_fill_is_not_automatically_repeated(self):
+        adapter = Mock()
+        plan = dict(product_id='product-one', shop_name='fixture-shop', dependencies=[],
+                    ready=[{'record_id': 'new', 'delivery_status': 'ready'}])
+        atomic_json(self.root / 'sku-checkpoint.json', {'stage': 'filling',
+                    'fingerprint': hashlib.sha256(canonical(plan).encode()).hexdigest()})
+        with self.assertRaisesRegex(RuntimeError, '部分填写'):
+            sku.execute(plan, adapter, self.root, 'fill')
+        adapter.fill.assert_not_called(); adapter.commit.assert_not_called()
+
+    def test_empty_or_unknown_checkpoint_never_starts_filling(self):
+        plan = dict(product_id='product-one', shop_name='fixture-shop', dependencies=[],
+                    ready=[{'record_id': 'new', 'delivery_status': 'ready'}])
+        for value in ({}, {'stage': 'future-stage', 'fingerprint': 'unexpected'}):
+            with self.subTest(value=value):
+                atomic_json(self.root / 'sku-checkpoint.json', value)
+                adapter = Mock()
+                with self.assertRaisesRegex(RuntimeError, '断点'):
+                    sku.execute(plan, adapter, self.root, 'fill')
+                adapter.fill.assert_not_called(); adapter.commit.assert_not_called()
+
+    def test_failed_submit_leaves_shop_pending_and_save_checkpoint(self):
+        plan = dict(product_id='product-one', shop_name='fixture-shop', dependencies=[],
+                    ready=[{'record_id': 'new', 'delivery_status': 'ready'}])
+        adapter = Mock(); adapter.expected_new = [{'record_id': 'new'}]
+        adapter.snapshot.return_value = {'existing_skus': []}
+        adapter.read_form.return_value = {'saved': False}
+        def fail_submit(_):
+            self.assertEqual(ACTIVE.get().state['pending']['name'], 'submit_added_skus')
+            self.assertEqual(json.loads((self.root / 'sku-checkpoint.json').read_text())['stage'], 'save_attempted')
+            raise RuntimeError('fixture lost response')
+        adapter.commit.side_effect = fail_submit
+        with self.assertRaisesRegex(RuntimeError, 'lost response'):
+            with ProductRun(self.config, self.root, 'sku'):
+                sku.execute(plan, adapter, self.root, 'commit')
+        state = json.loads(state_file(self.root, self.config).read_text())
+        self.assertEqual(state['pending']['name'], 'submit_added_skus')
+        self.assertEqual(json.loads((self.root / 'sku-checkpoint.json').read_text())['stage'], 'save_attempted')
+        adapter.confirm.assert_not_called()
+
+    def test_filled_form_is_verified_without_filling_again(self):
+        plan = dict(product_id='product-one', shop_name='fixture-shop', dependencies=[],
+                    ready=[{'record_id': 'new', 'delivery_status': 'ready'}])
+        atomic_json(self.root / 'sku-checkpoint.json', {'stage': 'filled',
+                    'fingerprint': hashlib.sha256(canonical(plan).encode()).hexdigest(),
+                    'expected_new': [{'record_id': 'new'}]})
+        adapter = Mock(); adapter.snapshot.return_value = {'existing_skus': []}
+        adapter.read_form.return_value = {'saved': False}
+        result = sku.execute(plan, adapter, self.root, 'fill')
+        self.assertEqual(result['stage'], 'filled')
+        adapter.fill.assert_not_called(); adapter.commit.assert_not_called()
+        adapter.preserve_baseline.assert_called_once()
+
+    def test_cached_baseline_never_navigates_retained_form(self):
+        page = Mock()
+        adapter = sku.ProductBrowser(object(), page, self.config, self.root)
+        adapter.baseline = {'existing_skus': []}
+        self.assertIs(adapter.snapshot(), adapter.baseline)
+        page.goto.assert_not_called()
+        page.expect_response.assert_not_called()
+
+    def recover_fixture(self, stage, server_has_new):
+        run = self.root / 'promotion-integration/browser/recovery'
+        run.mkdir(parents=True)
+        config_path = self.root / 'config.json'; atomic_json(config_path, self.config)
+        data = render(); data['product']['productDetail']['item'].update(
+            sellerId='fixture-seller', freeReturn=2, expectedPurchaseTime=0)
+        baseline = {'product_id': 'product-one', 'freeReturn': 2, 'expectedPurchaseTime': 0,
+                    'existing_skus': sku.platform_from_render(data, 'product-one')}
+        new = deepcopy(data['product']['productDetail']['skuList'][0])
+        new.update(skuId='new-sku', skuVariantInfos=[{'variantValue': '新规格'}],
+                   specImage={'path': 'image/new'})
+        new['baseStockInfos'] = [{'stock': 1000}]
+        if server_has_new:
+            data['product']['productDetail']['skuList'].append(new)
+        plan = dict(product_id='product-one', shop_name='fixture-shop',
+                    ready=[{'record_id': 'new-record'}], dependencies=[])
+        expected = dict(record_id='new-record', name='新规格', image_id='/image/new',
+                        price='1.99', inventory='1000', link='https://example.test/one',
+                        note='说明', enabled=True)
+        checkpoint = {'stage': stage, 'saved': False,
+                      'fingerprint': hashlib.sha256(canonical(plan).encode()).hexdigest(),
+                      'expected_new': [expected] if stage == 'save_attempted' else []}
+        for filename, value in [('server-baseline.json', baseline), ('new-sku-plan.json', plan),
+                                ('sku-checkpoint.json', checkpoint), ('sku-request.json',
+                                 {key: self.config[key] for key in ('product_id', 'shop_name', 'window_id')})]:
+            atomic_json(run / filename, value)
+        pending = {'kind': 'write', 'name': 'submit_added_skus', 'run_id': 'prior-run',
+                   'product_record': 'product-record'}
+        atomic_json(state_file(self.root, self.config), {'version': 1, 'last_steps': {},
+                    'products': [], 'pending': pending, 'safety_stop': 'task-needs-review'})
+        page = Mock(); response = types.SimpleNamespace(value=Mock())
+        page.evaluate.return_value = 'ready'
+        response.value.json.return_value = {'success': True, 'data': data}
+        page.expect_response.return_value = contextlib.nullcontext(response)
+        forbidden = Mock(side_effect=AssertionError('只读恢复触发写入或新资料准备'))
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(uploader, 'ROOT', self.root))
+            stack.enter_context(patch.object(ui, 'connect', return_value=types.SimpleNamespace(contexts=[object()])))
+            stack.enter_context(patch('playwright.sync_api.sync_playwright', return_value=contextlib.nullcontext(object())))
+            manager = stack.enter_context(patch.object(sku, 'managed_page', return_value=contextlib.nullcontext(page)))
+            stack.enter_context(patch.object(sku.ProductBrowser, 'guard_scope'))
+            stack.enter_context(patch.object(sku.ProductBrowser, 'fill', forbidden))
+            stack.enter_context(patch.object(sku.ProductBrowser, 'commit', forbidden))
+            stack.enter_context(patch.object(uploader, 'record_set', forbidden))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            with ProductRun(self.config, self.root, 'sku', recovery=True):
+                result = sku.main(['--config', str(config_path), '--mode', 'recover', '--run', str(run)])
+        forbidden.assert_not_called()
+        self.assertTrue(manager.call_args.kwargs['readonly'])
+        self.assertEqual(page.goto.call_count, 1)
+        self.assertEqual(json.loads((run / 'server-baseline.json').read_text()), baseline)
+        self.assertEqual(json.loads(state_file(self.root, self.config).read_text())['pending'], pending)
+        return result, run, checkpoint
+
+    def test_recover_successful_unknown_save_without_baseline_rejection(self):
+        result, run, _ = self.recover_fixture('save_attempted', True)
+        self.assertEqual(result['stage'], 'verified')
+        self.assertTrue(result['saved'])
+        self.assertEqual(result['mapping'][0]['platform_sku_id'], 'new-sku')
+
+    def test_recover_partial_fill_does_not_discard_or_rewrite_checkpoint(self):
+        result, run, checkpoint = self.recover_fixture('filling', False)
+        self.assertEqual(result['stage'], 'unsubmitted')
+        self.assertEqual(json.loads((run / 'sku-checkpoint.json').read_text()), checkpoint)
+
+    def test_recover_unknown_not_saved_stops_instead_of_submitting(self):
+        with self.assertRaisesRegex(RuntimeError, '无法唯一核对'):
+            self.recover_fixture('save_attempted', False)
+
+    def test_recover_partial_fill_rejects_changed_server(self):
+        with self.assertRaisesRegex(RuntimeError, '服务端已变化'):
+            self.recover_fixture('filling', True)
+
+
+class DynamicFormBrowserTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import shutil
+        chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+        if not Path(chrome).is_file():
+            chrome = shutil.which('google-chrome') or shutil.which('chromium')
+        if not chrome:
+            raise unittest.SkipTest('真实控件回归缺少本机Chrome，此项未验证')
+        cls.playwright = playwright.sync_api.sync_playwright().start()
+        cls.browser = cls.playwright.chromium.launch(executable_path=chrome, headless=True,
+                                                    args=['--disable-background-networking'])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close(); cls.playwright.stop()
+
+    def setUp(self):
+        self.page = self.browser.new_page()
+        self.page.route('**/*', lambda route: route.abort())
+        self.addCleanup(self.page.close)
+
+    def test_focused_field_change_does_not_fill_another_spec(self):
+        self.page.set_content('''<input id="spec" placeholder="请输入规格值">
+            <textarea placeholder="发货链接" onfocus="document.getElementById('spec').focus()"></textarea>
+            <script>window.model='';document.querySelector('textarea').addEventListener('input',e=>window.model=e.target.value);</script>''')
+        target = self.page.get_by_placeholder('发货链接', exact=True)
+        ui.fill_if_changed(target, 'https://example.test/fixture')
+        self.assertEqual(target.input_value(), 'https://example.test/fixture')
+        self.assertEqual(self.page.locator('#spec').input_value(), '')
+        self.assertEqual(self.page.evaluate('window.model'), 'https://example.test/fixture')
+
+    def test_disabled_field_is_not_written(self):
+        self.page.set_content('<input placeholder="fixture" disabled value="original">')
+        with self.assertRaises(playwright.sync_api.Error):
+            ui.fill_if_changed(self.page.get_by_placeholder('fixture'), 'replacement')
+        self.assertEqual(self.page.locator('input').input_value(), 'original')
+
+    def test_new_name_never_overwrites_a_now_nonempty_input(self):
+        self.page.set_content('<input placeholder="请输入规格值" value="原有规格">')
+        with self.assertRaisesRegex(RuntimeError, '目标输入已变化'):
+            ui.fill_if_changed(self.page.get_by_placeholder('请输入规格值'), '新规格', expected_before='')
+        self.assertEqual(self.page.locator('input').input_value(), '原有规格')
+
+    def test_spec_image_switch_opens_before_any_new_name(self):
+        self.page.set_content('''<div><div class="d-switch" onclick="this.querySelector('input').checked=true;window.events.push('switch')"><input type="checkbox"></div><span>添加规格图</span></div>
+            <input placeholder="请输入规格值" oninput="window.events.push('name')">
+            <script>window.events=[];</script>''')
+        adapter = sku.ProductBrowser(object(), self.page, {'product_record': 'fixture'}, Path(tempfile.mkdtemp(prefix='sku-image-switch-')))
+        adapter.guard_scope = Mock(); adapter.seller_id = 'fixture-seller'
+        adapter.baseline = {'existing_skus': []}
+        with patch.object(ui, 'load_material_cache', return_value={}), patch.object(ui, 'sku_row', side_effect=RuntimeError('fixture stops before fields')):
+            with self.assertRaisesRegex(RuntimeError, 'fixture stops'):
+                adapter.fill({'ready': [{'record_id': 'new', 'name': '新规格'}]})
+        self.assertTrue(self.page.locator('.d-switch input').is_checked())
+        self.assertEqual(self.page.evaluate('window.events'), ['switch', 'name'])
+
+
+class RecoveryEntryTests(unittest.TestCase):
+    def test_recover_uses_readonly_control_even_with_writeback_flags(self):
+        from test_sku_entry import SnapshotEntryTests
+        helper = SnapshotEntryTests()
+        _, called, runs = helper.run_entry(['--mode', 'recover', '--apply', '--writeback'], minimal=False)
+        self.assertEqual(called.call_count, 1)
+        self.assertTrue(runs[0]['recovery'])
+        self.assertFalse(runs[0]['allow_result_writeback'])
+
+    def test_last_mode_cannot_keep_readonly_permissions_for_commit(self):
+        from test_sku_entry import SnapshotEntryTests
+        helper = SnapshotEntryTests()
+        _, _, runs = helper.run_entry(['--mode', 'recover', '--mode=commit'], minimal=False)
+        self.assertFalse(runs[0]['recovery'])
 
 
 if __name__ == '__main__': unittest.main()

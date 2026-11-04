@@ -71,11 +71,8 @@ class ControlTests(unittest.TestCase):
 
     def test_continuous_limit_stops_new_steps_but_allows_readonly_recovery(self):
         with self.run_control():
-            with operation('read', 'fixture_read'): pass
-            self.clock.value += 1201
-            # Frequent work keeps the continuous window alive rather than the idle reset.
-            current = __import__('operation_control').ACTIVE.get()
-            current.state['last_activity'] = self.clock.value - 1
+            with operation('read', 'fixture_read'):
+                self.clock.value += 1201
             with self.assertRaises(ControlStop):
                 with operation('upload', 'fixture_upload'): self.fail('new upload must stop')
             with operation('read', 'fixture_after_save', recovery=True): pass
