@@ -20,8 +20,8 @@ const statusLabels: Record<VideoStatus, string> = { draft: '草稿', planned: '�
 const running = (video?: VideoDocument | null) => video?.jobs.some(job => job.state === 'running') ?? false;
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const templateSamples = [
-  { id: 'handdraw', name: '手绘讲解', description: '逐笔描绘、上色和手写批注' },
-  { id: 'material', name: '动效讲解', description: '真实画面、动效文字和口播' },
+  { id: 'handdraw', name: '手绘讲解', description: '描线、上色、手写批注' },
+  { id: 'material', name: '动效讲解', description: '真实画面、动效口播' },
 ] as const;
 
 /** Keep each visited project's drafts mounted; leaving a project never cancels its jobs. */
@@ -291,21 +291,23 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
         <button className="video-new-chat" disabled={busy || working} onClick={() => { newVideoIntent.current = true; setSelected(''); setComposerSession(value => value + 1); setSidePanel(null); setError(''); }}>＋ 新建视频</button>
         <section className="video-template-list" aria-label="选择视频模板">
           <h2>视频模板</h2>
-          <div className="native-workflow__references">
+          <div className="video-template-cards">
             {templateSamples.map(template => {
               const selected = template.id === (video?.template ?? newTemplate);
-              return <article key={template.id} className={selected ? 'is-selected' : undefined} aria-current={selected ? 'true' : undefined}>
-                <div className="native-workflow__style-choice">
-                  <span className="native-workflow__thumbnail"><img src={`/workflow-previews/video-${template.id}.jpg`} alt="" /></span>
-                  <div className="native-workflow__reference-details">
-                    <div className="native-workflow__reference-heading">
-                      <strong className="native-workflow__reference-name">{template.name}</strong>
-                      {template.id === 'material' && <span className="video-template-status">仅预览</span>}
-                    </div>
-                    <span className="native-workflow__reference-description">{template.description}</span>
+              return <article key={template.id} className="video-template-card" aria-current={selected ? 'true' : undefined}>
+                <button type="button" className="video-template-preview" aria-label={`看${template.name}样片`} title="查看样片" onClick={() => setSample(template)}>
+                  <span className="video-template-cover">
+                    <img src={`/workflow-previews/video-${template.id}.jpg`} alt="" />
+                    <svg className="video-template-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4.5v7l5.5-3.5z" /></svg>
+                  </span>
+                </button>
+                <div className="video-template-copy">
+                  <div className="video-template-heading">
+                    <strong>{template.name}</strong>
+                    {template.id === 'material' && <span className="video-template-status">仅预览</span>}
                   </div>
+                  <small>{template.description}</small>
                 </div>
-                <button type="button" className="native-workflow__reference-preview" aria-label={`看${template.name}样片`} onClick={() => setSample(template)}>看样片</button>
               </article>;
             })}
           </div>

@@ -1253,17 +1253,18 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .zhifa-module .zf-toolbar-actions > button { width: 100%; height: 34px; margin: 0; }
 :root .zhifa-module .zf-toolbar-status > span:last-child { grid-column: auto; }
 /* 商品模板：自建模板悬停时右上角出现删除；选中不再挂对勾，整张卡浮起并带强调色描影 */
-:root .xhs-product__template-item { position: relative; display: flex; align-items: stretch; gap: 0; flex-shrink: 0; border-radius: 10px; background: var(--c-card); box-shadow: var(--shc); }
+:root :is(.xhs-product__template-item, .video-template-card) { position: relative; display: flex; align-items: stretch; gap: 0; flex-shrink: 0; border-radius: 10px; background: var(--c-card); box-shadow: var(--shc); }
 :root .xhs-product__template-item .xhs-product__template { flex: 1; width: auto; min-width: 0; padding-left: 8px; background: transparent; box-shadow: none; }
 :root .xhs-product__template-item .xhs-product__template > span:not(.xhs-product__check) small { display: block; margin-top: 4px; color: var(--l2); font-size: 12px; font-weight: 400; }
-:root .xhs-product__template-preview { flex: none; display: flex; align-items: center; padding: 10px 0 10px 10px; border: 0; border-radius: 10px 0 0 10px; background: transparent; cursor: zoom-in; }
+:root .xhs-product__template-preview, :root .video-template-list .video-template-preview { flex: none; display: flex; align-items: center; padding: 10px 0 10px 10px; border: 0; border-radius: 10px 0 0 10px; background: transparent; cursor: zoom-in; }
 :root .xhs-product__template-preview img { width: 40px; height: 54px; border-radius: 6px; object-fit: cover; }
+:root .video-template-preview img { width: 56px; height: 54px; border-radius: 6px; object-fit: contain; background: var(--t-bg-subtle); }
 :root .xhs-product__template-delete { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 11px; background: rgba(255,255,255,.9); box-shadow: var(--sh1); color: var(--l2); font-size: 14px; line-height: 22px; text-align: center; opacity: 0; transition: opacity 150ms; cursor: pointer; }
 :root .xhs-product__template-item:hover .xhs-product__template-delete, :root .xhs-product__template-delete:focus-visible { opacity: 1; }
 :root .xhs-product__template-delete:hover { color: #d94841; }
 :root .xhs-product__check { display: none; }
 :root .xhs-product__template[aria-pressed="true"] { background: var(--t-bg-raised); box-shadow: 0 6px 18px rgba(106,125,255,.28); }
-:root .xhs-product__template-item:has(> .xhs-product__template[aria-pressed="true"]) { background: var(--t-bg-raised); box-shadow: 0 6px 18px rgba(106,125,255,.28); }
+:root .xhs-product__template-item:has(> .xhs-product__template[aria-pressed="true"]), :root .video-template-card[aria-current="true"] { background: var(--t-bg-raised); box-shadow: 0 6px 18px rgba(106,125,255,.28); }
 :root .xhs-product__template-item .xhs-product__template[aria-pressed="true"] { background: transparent; box-shadow: none; }
 .workbench-modal:has(.image-preview) { width: min(1120px, calc(100vw - 48px)); max-width: calc(100vw - 48px); max-height: calc(100vh - 48px); }
 .image-preview { min-height: 0; }
@@ -1276,7 +1277,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 .image-preview__controls button:active:not(:disabled) { transform: scale(.97); }
 .image-preview__controls button:disabled { opacity: 1; background: var(--c-disabled-bg); color: var(--c-disabled-fg); cursor: not-allowed; box-shadow: none; }
 .image-preview__controls button:focus-visible, .image-thumbnails button:focus-visible, :root .xhs-product__template-preview:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
-:root .xhs-product__template-preview:hover { background: var(--c-field-hover); }
+:root .xhs-product__template-preview:hover, :root .video-template-list .video-template-preview:hover { background: var(--c-field-hover); }
 .image-thumbnails { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .image-thumbnails button { padding: 0; border: 0; border-radius: 8px; background: transparent; cursor: zoom-in; }
 .image-thumbnails img { display: block; width: 140px; height: 140px; border-radius: 8px; object-fit: contain; background: var(--c-field); }

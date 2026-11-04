@@ -101,6 +101,14 @@
 .video-conversation .conversation__preview-toggle { display: none; }
 .video-sidebar .video-new-chat { margin: 18px 0 24px; color: var(--t-accent-text); background: var(--t-accent-tint); border-color: var(--t-accent-line); }
 .video-template-list h2, .video-list-heading { font-size: var(--t-font-12); font-weight: var(--t-weight-medium); color: var(--t-text-secondary); margin: 0 0 4px; }
+.video-template-cards { display: grid; gap: 8px; }
+.video-template-cover { display: grid; place-items: center; }
+.video-template-cover > * { grid-area: 1 / 1; }
+.video-template-play { place-self: end; width: 14px; height: 14px; margin: 0 2px 2px 0; border-radius: 50%; fill: #fff; background: rgba(24, 27, 40, .62); pointer-events: none; }
+.video-template-copy { flex: 1; display: grid; align-content: center; gap: 4px; min-width: 0; padding: 10px 12px 10px 8px; }
+.video-template-heading { display: flex; align-items: baseline; gap: 6px; }
+.video-template-heading strong { font-weight: var(--t-weight-medium); white-space: nowrap; }
+.video-template-copy small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .video-template-status { color: var(--t-text-secondary); font-size: var(--t-font-12); white-space: nowrap; }
 .video-format { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 15px 0 3px; padding: 0 6px; }
 .video-format h2 { font-size: var(--t-font-12); font-weight: var(--t-weight-medium); color: var(--t-text-secondary); }

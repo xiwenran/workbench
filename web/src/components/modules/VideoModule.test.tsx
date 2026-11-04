@@ -74,6 +74,12 @@ test('空白视频从聊天创建选中模板，首次规划失败重试复用�
   try {
     await act(async () => root.render(<VideoModule projectId="A" conversationContext={{ bootstrap: null, workspaceDirectories: [], skillConfigurationRevision: 0, onSelectProject: () => {} }} />));
     assert.ok(host.querySelector('[aria-label="选择视频模板"]'));
+    const templateCards = [...host.querySelectorAll('.video-template-card')];
+    assert.equal(templateCards.length, 2);
+    for (const card of templateCards) {
+      assert.equal(card.querySelectorAll('button').length, 1);
+      assert.ok(card.querySelector('button img'));
+    }
     assert.doesNotMatch(host.querySelector('[aria-label="选择视频模板"]')!.textContent!, /草地牛|噜噜/);
     assert.equal(host.querySelector('.video-preview-panel'), null);
     assert.ok(host.querySelector('[aria-label="会话控制"]'));
