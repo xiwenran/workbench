@@ -457,7 +457,12 @@ def _upload_missing(page, config, missing, cache, evidence, *, local_drawer=Fals
         file, fingerprint = stage_material_file(item, staging)
         files.append(file); transfers[file] = fingerprint
     automatic_close = upload.locator('input[type=checkbox]')
-    if automatic_close.count() == 1:
+    if local_drawer:
+        expect(automatic_close).to_have_count(1)
+        if automatic_close.is_checked():
+            upload.get_by_text('勾选开启图片自动压缩', exact=True).click()
+        expect(automatic_close).not_to_be_checked()
+    elif automatic_close.count() == 1:
         automatic_close.uncheck()
     completed = 0
     by_name = {i['name']: i for i in missing}

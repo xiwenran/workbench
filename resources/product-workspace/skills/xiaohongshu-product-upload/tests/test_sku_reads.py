@@ -715,7 +715,9 @@ class DynamicFormBrowserTests(unittest.TestCase):
                 <button onclick="window.confirmed=true">确认</button>
             </div>
             <div class="material-upload-drawer" style="display:none"><h3>本地上传</h3>
-                <input type="file" multiple accept=".jpg,.jpeg,.png"><input type="checkbox" checked>
+                <input type="file" multiple accept=".jpg,.jpeg,.png">
+                <div class="d-checkbox" onclick="const i=this.querySelector('input');i.checked=!i.checked">
+                    <input type="checkbox" checked style="display:none"><span>勾选开启图片自动压缩</span></div>
                 <div id="upload-status"></div><table><tbody></tbody></table>
                 <button onclick="this.parentElement.style.display='none'">取消</button>
                 <button onclick="window.confirmed=true">确认</button>
@@ -723,6 +725,7 @@ class DynamicFormBrowserTests(unittest.TestCase):
             <script>
             window.confirmed=false;
             document.querySelector('input[type=file]').onchange=e=>{
+                if(document.querySelector('input[type=checkbox]').checked)throw Error('compression enabled before transfer');
                 const file=e.target.files[0];
                 document.getElementById('upload-status').textContent='本次共成功上传 1 个文件，0 个文件上传失败';
                 document.querySelector('tbody').innerHTML='<tr><td>'+file.name+'</td><td>上传成功</td></tr>';
