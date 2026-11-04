@@ -516,6 +516,24 @@ class ChainRegressionTests(unittest.TestCase):
         self.assertEqual(json.loads(state_file(self.root, self.config).read_text())['pending'], pending)
         return result, run, checkpoint
 
+    def test_filled_commit_without_refresh_never_appends_again(self):
+        plan=dict(product_id='product-one',shop_name='fixture-shop',dependencies=[],ready=[{'record_id':'new','delivery_status':'ready'}])
+        atomic_json(self.root/'sku-checkpoint.json',{'stage':'filled','fingerprint':hashlib.sha256(canonical(plan).encode()).hexdigest(),'expected_new':[{'record_id':'new'}]})
+        adapter=Mock();adapter.verify_sources.return_value=False;adapter.snapshot.return_value={'existing_skus':[]};adapter.read_form.return_value={'saved':False};adapter.confirm.return_value=[{'platform_sku_id':'new'}]
+        with ProductRun(self.config,self.root,'sku'):
+            result=sku.execute(plan,adapter,self.root,'commit')
+        adapter.fill.assert_not_called();self.assertEqual(result['stage'],'verified')
+
+    def test_commit_verifies_fresh_sources_before_final_fill(self):
+        plan=dict(product_id='product-one',shop_name='fixture-shop',dependencies=[],ready=[{'record_id':'new','delivery_status':'ready'}])
+        adapter=Mock();adapter.snapshot.return_value={'existing_skus':[]};adapter.read_form.return_value={'saved':False};adapter.confirm.return_value=[{'platform_sku_id':'new'}]
+        with ProductRun(self.config,self.root,'sku'):
+            result=sku.execute(plan,adapter,self.root,'commit')
+        names=[call[0] for call in adapter.mock_calls]
+        self.assertLess(names.index('verify_sources'),names.index('fill'))
+        self.assertLess(names.index('fill'),names.index('commit'))
+        self.assertEqual(result['stage'],'verified')
+
     def test_recover_successful_unknown_save_without_baseline_rejection(self):
         result, run, _ = self.recover_fixture('save_attempted', True)
         self.assertEqual(result['stage'], 'verified')

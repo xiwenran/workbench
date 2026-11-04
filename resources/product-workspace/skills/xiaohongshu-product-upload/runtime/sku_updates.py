@@ -363,6 +363,14 @@ class ProductBrowser:
             with operation('read', 'verify_old_skus_before_submit'):
                 probe.snapshot()
             probe.guard_scope(plan)
+        # 新核验页可能使旧编辑页失效；同页重新读取身份与完整基线，再按冻结计划填写。
+        original=json.loads((self.run/'server-baseline.json').read_text(encoding='utf-8'))
+        with operation('read', 'refresh_verified_editor'):
+            current=self.snapshot(force=True)
+        if not baseline_matches(current,original):
+            raise RuntimeError('核验后服务端发生变化，停止恢复填写')
+        self.guard_scope(plan)
+        return True  # 已刷新为空白原规格表单，调用者须按冻结计划恢复新规格。
 
     def confirm(self,plan):
         source=self.run/'server-baseline.json'
@@ -476,6 +484,9 @@ def execute(plan,adapter,run,mode='plan'):
     if prior and prior['fingerprint']!=fingerprint: raise RuntimeError('新增规格断点与输入不符')
     atomic_json(run/'sku-plan.json',plan)
     if not plan.get('product_id') or not plan.get('shop_name'):raise ValueError('新增规格缺少商品店铺范围')
+    if prior and prior.get('needs_form_restore'):
+        with operation('read', 'restore_expired_editor', recovery=True):
+            adapter.snapshot(force=True)
     adapter.guard_scope(plan)
     if mode=='plan':return {'stage':'planned','dependencies':plan.get('dependencies',[])}
     if plan.get('dependencies'): raise RuntimeError('新增规格资料待补齐，不能填写或提交')
@@ -490,11 +501,13 @@ def execute(plan,adapter,run,mode='plan'):
         raise RuntimeError('已有保存断点，请先用 --mode recover 只读确认，禁止重填或重提')
     if prior and prior['stage'] == 'filling':
         raise RuntimeError('已有部分填写现场，请先只读恢复核查，禁止自动重填')
+    refreshed = mode=='commit' and adapter.verify_sources(plan) is True
     baseline=adapter.snapshot();atomic_json(run/'sku-baseline.json',baseline)
-    if prior and prior['stage'] == 'filled':
+    if prior and prior['stage'] == 'filled' and not refreshed:
         adapter.expected_new = prior.get('expected_new', [])
         state = dict(prior)
     else:
+        adapter.expected_new=[]
         state={'stage':'filling','fingerprint':fingerprint,'scope':{k:plan[k] for k in ('product_id','shop_name')},'saved':False}
         atomic_json(path,state)
         adapter.fill(plan)
@@ -504,7 +517,6 @@ def execute(plan,adapter,run,mode='plan'):
     state.update(stage='filled',preview=adapter.read_form(plan),expected_new=expected if isinstance(expected,list) else [])
     atomic_json(path,state)
     if mode=='commit':
-        adapter.verify_sources(plan)
         with operation('write', 'submit_added_skus'):
             state['stage']='save_attempted';atomic_json(path,state)
             adapter.commit(plan)
