@@ -73,7 +73,8 @@ test("子进程仅继承系统环境，清除旧身份、路由和服务 token",
   assert.deepEqual(codexChildEnv(runtime, parent), { PATH: "/fixed/codex-path:/usr/bin", HOME: "/home/user", HTTPS_PROXY: "http://proxy:1234",
     SYSTEMROOT: "C:\\Windows", CODEX_HOME: "/app-data/codex", SHELL: "/bin/sh" });
   assert.equal(parent.CODEX_HOME, "/old");
-  assert.ok(codexAppServerArgs.includes('forced_login_method="chatgpt"'));
+  assert.ok(codexAppServerArgs.includes('cli_auth_credentials_store="file"'));
+  assert.ok(codexAppServerArgs.every((argument) => !argument.startsWith("forced_login_method=")));
   assert.ok(codexAppServerArgs.includes("features.remote_plugin=false"));
   assert.ok(codexAppServerArgs.includes('model_provider="openai"'));
   assert.deepEqual(codexAppServerArgs.slice(-3), ["app-server", "--listen", "stdio://"]);
