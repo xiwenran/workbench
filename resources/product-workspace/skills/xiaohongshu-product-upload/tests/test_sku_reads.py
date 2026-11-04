@@ -535,6 +535,71 @@ class ChainRegressionTests(unittest.TestCase):
             self.recover_fixture('filling', True)
 
 
+class SameEditorUploadTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix='material-editor-regression-'))
+        self.config = {'shop_name': 'fixture-shop', 'product_id': 'product-one'}
+        self.item = {'name': 'fixture.jpg', 'sha256': 'fixture-sha', 'key': 'fixture-key', 'kind': 'sku'}
+        self.cache = {'_scope': 'fixture-scope'}
+        self.browser = Mock()
+        self.page = Mock()
+        self.browser.contexts = [Mock(pages=[self.page])]
+        self.page.url = 'https://ark.xiaohongshu.com/app-item/good/edit/product-one'
+
+    def run_upload(self, *, preview_values=None, upload_error=None):
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(ui, 'editor_page', return_value=self.page))
+            stack.enter_context(patch.object(ui, 'expect'))
+            stack.enter_context(patch.object(ui, 'operation', side_effect=lambda *a, **k: contextlib.nullcontext()))
+            stack.enter_context(patch.object(ui, 'image_field', return_value=Mock()))
+            stack.enter_context(patch.object(ui, 'previews', side_effect=preview_values or [['/arkgoods/old']] * 3))
+            stack.enter_context(patch.object(ui, 'material_file_identity', return_value=('fixture-sha', 10, 10)))
+            stack.enter_context(patch.object(ui, 'persist_material_cache'))
+            self.close = stack.enter_context(patch.object(ui, 'close_upload_drawers'))
+            self.upload = stack.enter_context(patch.object(ui, '_upload_missing', side_effect=upload_error))
+            self.resolve = stack.enter_context(patch.object(ui, '_select_material_batch'))
+            ui.upload_materials(self.browser, self.config, [self.item], self.cache, self.root)
+
+    def test_upload_stays_in_editor_and_only_resolves_resources(self):
+        self.run_upload()
+        self.upload.assert_called_once_with(self.page, self.config, [self.item], self.cache, self.root)
+        self.browser.contexts[0].new_page.assert_not_called()
+        self.page.goto.assert_not_called()
+        self.resolve.assert_called_once()
+        self.assertTrue(self.resolve.call_args.kwargs['resolve_only'])
+        self.assertEqual(self.close.call_count, 2)
+
+    def test_unintended_main_image_change_stops_before_resource_selection(self):
+        with self.assertRaisesRegex(RuntimeError, '主图'):
+            self.run_upload(preview_values=[['/arkgoods/old'], ['/arkgoods/accidental']])
+        self.upload.assert_called_once()
+        self.resolve.assert_not_called()
+
+    def test_upload_failure_keeps_drawer_and_receipt_for_recovery(self):
+        with self.assertRaisesRegex(RuntimeError, 'fixture upload unknown'):
+            self.run_upload(upload_error=RuntimeError('fixture upload unknown'))
+        self.assertEqual(self.close.call_count, 1)
+        self.resolve.assert_not_called()
+
+    def test_missing_or_ambiguous_editor_stops_before_upload(self):
+        for pages in ([], [self.page, self.page]):
+            with self.subTest(page_count=len(pages)):
+                self.browser.contexts[0].pages = pages
+                self.page.is_closed.return_value = False
+                with patch.object(ui, 'material_file_identity', return_value=('fixture-sha', 10, 10)), patch.object(ui, '_upload_missing') as upload:
+                    with self.assertRaisesRegex(RuntimeError, '编辑页|指定草稿'):
+                        ui.upload_materials(self.browser, self.config, [self.item], self.cache, self.root)
+                    upload.assert_not_called()
+
+    def test_uploaded_but_unresolved_receipt_never_uploads_again(self):
+        self.cache[self.item['name']] = {'sha256': self.item['sha256'], 'upload_state': 'uploaded',
+                                       'platform_name': self.item['name']}
+        with patch.object(ui, 'material_file_identity', return_value=('fixture-sha', 10, 10)), patch.object(ui, '_upload_missing') as upload:
+            with self.assertRaisesRegex(RuntimeError, '禁止再次上传'):
+                ui.upload_materials(self.browser, self.config, [self.item], self.cache, self.root)
+            upload.assert_not_called()
+
+
 class DynamicFormBrowserTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -318,7 +318,7 @@ def platform_name_pattern(name):
 
 
 def upload_materials(browser, config, items, cache, evidence):
-    """从独立图片空间一次上传，不把所有素材误带入某个商品字段。"""
+    """在当前编辑页上传素材并取消选择，保留原字段和店铺上下文。"""
     checkpoint = Path(evidence) / 'material-cache.json'
     if checkpoint.exists():
         prior = json.loads(checkpoint.read_text(encoding='utf-8'))
@@ -348,19 +348,25 @@ def upload_materials(browser, config, items, cache, evidence):
         else:
             by_identity[identity] = item['name']
             representatives.append(item)
-    from browser_pages import managed_page
-    with managed_page(browser.contexts[0], 'product', evidence) as page:
-        with operation('read', 'open_picture_space'):
-            page.goto('https://ark.xiaohongshu.com/app-system/pictureSpace')
-        _upload_missing(page, config, representatives, cache, evidence)
-    editors = [p for p in browser.contexts[0].pages if not p.is_closed() and guarded_editor(p.url, config)]
-    if len(editors) != 1:
-        raise RuntimeError('上传成功，但原编辑页不唯一；保留断点先只读核对')
+    editor = editor_page(browser, config)
+    main = image_field(editor, 'main')
+    original_main = previews(main)
+    close_upload_drawers(editor)
+    with operation('read', 'open_material_library'):
+        main.locator('.upload-anchor:visible').last.click()
+        drawer = editor.locator('.material-space-drawer:visible')
+        expect(drawer).to_be_visible()
+        expect(drawer.locator('.d-v-loading:visible')).to_have_count(0, timeout=20000)
+    _upload_missing(editor, config, representatives, cache, evidence)
+    close_upload_drawers(editor)
+    if previews(main) != original_main:
+        raise RuntimeError('素材上传意外改变商品主图，保留现场，禁止保存')
     for item in representatives:
-        editor = editors[0]
         _select_material_batch(editor, image_field(editor, item['kind'] if item['kind'] != 'sku' else 'main')
                                .locator('.upload-anchor:visible').last, [item], cache, evidence, resolve_only=True)
         persist_material_cache(config, cache)
+    if previews(main) != original_main:
+        raise RuntimeError('素材查询意外改变商品主图，保留现场，禁止保存')
     for item in missing:
         if item['name'] in aliases:
             cache[item['name']] = {**cache[aliases[item['name']]], 'key': item['key']}
