@@ -26,6 +26,8 @@ YouTube 进程只可连接本次回环入口，由入口校验域名与端口后
 
 ## 主页分页断点对照（2026-11-04）
 
+本地隔离 Chrome 使用空白移动浏览器上下文和固定研究出口进行真实交互。RedNote 主页点击「展开」后，实际发出的请求是 `GET oia.rednote.com/oia`，浏览器观察到 App 拉起导航中止，未见作品列表请求。用实际指针点击首屏一张作品卡片，只观察到 `POST as.rednote.com/api/sec/v1/shield/webprofile`，没有打开网页详情、没有得到作品链接。抖音切换到 `www.iesdouyin.com/share/user/` 移动分享主页，页面返回 HTTP 200，内嵌 `postListData` 为空，页面提示打开抖音查看更多，三次滚动均未触发作品请求。本轮未再次直接调用原桌面第二页接口。回执 `.tmp/direct-download-20261104-JJtvkF/` 下的 `browser-xhs-SFgNc6/result.json`、`browser-xhs-card-QEZ4F6/result.json` 和 `browser-douyin-LGuw01/result.json`。结果仅覆盖这两个主页样本与当前研究出口。
+
 抖音同一公开主页首批仍返回 15 条作者匹配作品、游标 `1791368041000` 和 `has_more: 1`。第二页使用该游标，在原版签名前补齐参考实现的时间列表、直播回放和裁切参数，实际响应只有 `status_code: 0`，无列表、续页位置或末页标记。缺参数假设未在这轮修复，平台返回空壳的原因未确认。证据 `.tmp/direct-download-20261104-JJtvkF/gdshay-profile-contract-nAj6xE/result.json`。
 
 小红书原主页请求跳转到 `www.rednote.com`，页面首屏作品位于 `profile.noteData`，旧提取器检查的是 `user.notes`。样本 8 张卡片的作者编号均匹配输入主页，主页摘要的作者编号字段未匹配；多次读取的 32 位卡片编号集合不相交，且 HTML 未找到可直接用的笔记详情链接。页面初始状态 `notePage=1`、`canShowExpand=true`，所引用的公开脚本含移动网页 `/api/sns/h5/v1/user_posted` 路径，尚未确认它是当前页面展开时实际使用的调用，也未实测得到下一页。证据为同目录 `gdshay-xhs-rednote-YcXJ3R/result.json`、`gdshay-xhs-assets-O2VuF5/result.json` 和 `gdshay-xhs-assets-DwMrk1/result.json`。
