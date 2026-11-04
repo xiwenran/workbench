@@ -2,7 +2,7 @@
  * 每轮回答的过程折叠策略（移植自 Grox `lib/processFold.ts`，类型判断改为 Codex 原生 item.type）。
  *
  * 运行中的回合展开过程；回合结束后，思考、中间文字和工具统一收进一张
- * 「已处理 · N 段思考 · N 段文字 · N 个工具 · 耗时」卡片并默认折叠，最终回答留在卡片外。
+ * 「已处理 · N 段思考 · N 段文字 · N 个工具 · 耗时」卡片并默认折叠，最终回答独立于折叠的过程区。
  * 手动展开／收起按「会话 + 回合」记住，优先于默认策略，滚动重挂载时不回弹。
  */
 import type { TimelineEntry, TimelineItem } from "./conversation-timeline.js";
@@ -34,9 +34,9 @@ export type SplitTurn = {
   users: TimelineEntry[];
   /** 卡片内容：思考、中间文字与工具，保持原生顺序。 */
   process: TimelineEntry[];
-  /** 卡片外的最终回答；运行中只有末尾正在输出的正文。 */
+  /** 折叠区外的最终回答；运行中只有末尾正在输出的正文。 */
   final?: TimelineEntry;
-  /** 需要留意的过程项，标题和原因留在卡片外可见。 */
+  /** 需要留意的过程项，提示不随过程折叠隐藏。 */
   attention: TimelineEntry[];
   checks: TimelineEntry[];
 };

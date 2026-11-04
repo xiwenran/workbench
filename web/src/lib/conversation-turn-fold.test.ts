@@ -28,7 +28,7 @@ test("结束回合最后一段正文是最终回答，其余进入过程；失�
   assert.deepEqual(turn.checks.map(e => e.key), ["h"]);
 });
 
-test("运行中只有末尾正在输出的正文放在卡片外", () => {
+test("运行中只有末尾正在输出的正文归为回复", () => {
   const streaming = splitTurn([entry("t1", "agentMessage", { text: "说明" }), entry("c1", "commandExecution", { status: "inProgress" })], true);
   assert.equal(streaming.final, undefined);
   assert.deepEqual(streaming.process.map(e => e.key), ["t1", "c1"]);

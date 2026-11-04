@@ -127,7 +127,7 @@ test("空思考摘要不显示，真实摘要保留Markdown", () => {
   assert.doesNotMatch(doc.textContent ?? "", /内部正文|正在整理思路/);
 });
 
-test("每轮过程收进一张卡片，最终回答留在卡片外，跨轮隔离", () => {
+test("每轮过程与最终回答同卡，过程默认折叠而结果可见", () => {
   const doc = render([
     entry("before", "agentMessage", { text: "准备读取" }),
     entry("cmd", "commandExecution", { command: "pwd", status: "completed" }),
@@ -139,9 +139,11 @@ test("每轮过程收进一张卡片，最终回答留在卡片外，跨轮隔�
   ]);
   const cards = doc.querySelectorAll(".conversation__process");
   assert.equal(cards.length, 2);
-  assert.deepEqual([...cards[0].querySelectorAll("[data-entry-key]")].map(n => n.getAttribute("data-entry-key")), ["before", "cmd", "middle", "tool"]);
-  assert.equal(cards[0].querySelector('[data-entry-key="last"]'), null);
-  assert.equal(doc.querySelector('[data-entry-key="last"]')!.closest(".conversation__answer") !== null, true);
+  assert.deepEqual([...cards[0].querySelectorAll(".conversation__process-body [data-entry-key]")].map(n => n.getAttribute("data-entry-key")), ["before", "cmd", "middle", "tool"]);
+  const answer = cards[0].querySelector('.conversation__answer [data-entry-key="last"]')!;
+  assert.equal(answer.textContent?.includes("最终结果"), true);
+  assert.equal(answer.closest("[hidden]"), null);
+  assert.equal(cards[1].querySelector('[data-entry-key="last"]'), null);
   assert.equal(cards[0].querySelector(".conversation__process-body")!.hasAttribute("hidden"), true, "结束回合默认折叠");
   assert.match(cards[0].querySelector(".conversation__process-head")!.textContent!, /已处理\s*· 2 段文字 · 2 个工具/);
   assert.match(doc.querySelector('[data-entry-key="unknown"]')!.textContent!, /futureEvent/);
@@ -166,7 +168,7 @@ test("结束回合标题统计思考、文字、工具与耗时，连续工具�
   assert.ok(doc.querySelector(".conversation__answer .workbench-mark--still"));
 });
 
-test("运行中卡片展开并显示状态，正在输出的正文与失败原因留在卡片外", () => {
+test("运行中正文与失败提示在同卡，且独立于折叠的执行过程", () => {
   const doc = render([
     entry("ask", "userMessage", { content: [{ type: "text", text: "开始" }] }),
     entry("think", "reasoning", { status: "inProgress", summary: ["Checking"] }),
@@ -178,10 +180,11 @@ test("运行中卡片展开并显示状态，正在输出的正文与失败原�
   assert.match(card.querySelector(".conversation__process-head")!.textContent!, /正在处理/);
   assert.ok(card.querySelector(".conversation__process-head .workbench-mark--busy"));
   assert.equal(card.querySelector(".conversation__thinking-label")!.textContent, "思考中");
-  assert.equal(card.querySelector('[data-entry-key="draft"]'), null);
-  assert.ok(doc.querySelector(".conversation__answer .workbench-mark--busy"));
-  const attention = doc.querySelector(".conversation__process-attention")!;
-  assert.equal(attention.closest(".conversation__process"), null);
+  assert.ok(card.querySelector('.conversation__answer [data-entry-key="draft"]'));
+  assert.equal(card.querySelector('.conversation__process-body [data-entry-key="draft"]'), null);
+  assert.ok(card.querySelector(".conversation__answer .workbench-mark--busy"));
+  const attention = card.querySelector(".conversation__process-attention")!;
+  assert.equal(attention.closest(".conversation__process-body"), null);
   assert.equal(attention.hasAttribute("open"), false);
   assert.equal(attention.querySelector("summary [role='status']")!.textContent, "有 1 项操作需要留意");
   assert.doesNotMatch(attention.querySelector("summary")!.textContent!, /run|退出码/);
@@ -221,6 +224,8 @@ test("同轮追加消息按发送位置显示，过程保留真实运行状态",
     assert.equal(cards.length, 2);
     assert.equal(cards[0].classList.contains("is-live"), false);
     assert.equal(cards[1].classList.contains("is-live"), running);
+    assert.equal(cards[0].querySelector(".conversation__answer"), null);
+    assert.ok(cards[1].querySelector('.conversation__answer [data-entry-key="answer"]'));
     assert.equal(doc.querySelectorAll("[data-after-turn]").length, 1);
   }
   const pending = render(entries.map(value => value.key === "before" ? { ...value, item: { ...value.item, status: "inProgress" } } : value), { running: true });

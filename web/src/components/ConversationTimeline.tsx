@@ -419,39 +419,43 @@ function TurnView({ entries, running, waiting, runningStatus, sessionKey, focuse
   });
   return <>
     {turn.users.map(row)}
-    {showCard && <section className={`conversation__process${shown ? " is-open" : ""}${running ? " is-live" : ""}`} aria-label="本轮处理过程">
-      {running ? <div className="conversation__process-head" role="status">
-        <WorkbenchMark size={18} mood="busy" />
-        <span className="conversation__process-title">{runningStatus || "正在处理"}</span>
-        {turn.process.length > 0 && <span className="conversation__process-meta">{turn.process.length} 条事件</span>}
-      </div> : <button type="button" className="conversation__process-head" aria-expanded={shown} onClick={toggle}>
-        <span className="conversation__process-check" aria-hidden="true">✓</span>
-        <span className="conversation__process-title">已处理</span>
-        <span className="conversation__process-meta" title={summary}>{summary ? `· ${summary}` : ""}</span>
-        {turn.attention.length > 0 && <span className="conversation__process-flag">需要留意</span>}
-        <span className="conversation__fold-chevron" data-open={shown} aria-hidden="true" />
-      </button>}
-      <div className="conversation__process-body" hidden={!shown}>
-        {body.length ? body : <p className="conversation__process-waiting">等待第一个事件…</p>}
-      </div>
+    {(showCard || turn.final || turn.attention.length > 0) && <section
+      className={showCard ? `conversation__process${shown ? " is-open" : ""}${running ? " is-live" : ""}` : undefined}
+      aria-label={showCard ? "本轮处理过程" : "本轮回复"}>
+      {showCard && <>
+        {running ? <div className="conversation__process-head" role="status">
+          <WorkbenchMark size={18} mood="busy" />
+          <span className="conversation__process-title">{runningStatus || "正在处理"}</span>
+          {turn.process.length > 0 && <span className="conversation__process-meta">{turn.process.length} 条事件</span>}
+        </div> : <button type="button" className="conversation__process-head" aria-expanded={shown} onClick={toggle}>
+          <span className="conversation__process-check" aria-hidden="true">✓</span>
+          <span className="conversation__process-title">已处理</span>
+          <span className="conversation__process-meta" title={summary}>{summary ? `· ${summary}` : ""}</span>
+          {turn.attention.length > 0 && <span className="conversation__process-flag">需要留意</span>}
+          <span className="conversation__fold-chevron" data-open={shown} aria-hidden="true" />
+        </button>}
+        <div className="conversation__process-body" hidden={!shown}>
+          {body.length ? body : <p className="conversation__process-waiting">等待第一个事件…</p>}
+        </div>
+      </>}
+      {turn.attention.length > 0 && <details className="conversation__process-attention">
+        <summary><span role="status">有 {turn.attention.length} 项操作需要留意</span><span className="conversation__attention-hint">查看记录</span></summary>
+        <ul>{turn.attention.map((entry, index) => <li key={entry.key}>
+          <button type="button" onClick={() => onInspectEntry(entry.key)}>
+            <span className="conversation__attention-title">{index + 1}. {label(entry.item)} · {title(entry.item)}</span>
+            <span className="conversation__attention-reason">{failureReason(entry.item) || status(entry.item)}</span>
+            <span className="conversation__attention-locate">定位</span>
+          </button>
+        </li>)}</ul>
+      </details>}
+      {turn.final && <div className="conversation__answer">
+        <WorkbenchMark size={22} mood={streaming ? "busy" : "still"} className="conversation__answer-mark" />
+        <div className="conversation__answer-body">
+          {row(turn.final)}
+          {streaming && <p className="conversation__answer-streaming" role="status">正在输出…</p>}
+        </div>
+      </div>}
     </section>}
-    {turn.attention.length > 0 && <details className="conversation__process-attention">
-      <summary><span role="status">有 {turn.attention.length} 项操作需要留意</span><span className="conversation__attention-hint">查看记录</span></summary>
-      <ul>{turn.attention.map((entry, index) => <li key={entry.key}>
-        <button type="button" onClick={() => onInspectEntry(entry.key)}>
-          <span className="conversation__attention-title">{index + 1}. {label(entry.item)} · {title(entry.item)}</span>
-          <span className="conversation__attention-reason">{failureReason(entry.item) || status(entry.item)}</span>
-          <span className="conversation__attention-locate">定位</span>
-        </button>
-      </li>)}</ul>
-    </details>}
-    {turn.final && <div className="conversation__answer">
-      <WorkbenchMark size={22} mood={streaming ? "busy" : "still"} className="conversation__answer-mark" />
-      <div className="conversation__answer-body">
-        {row(turn.final)}
-        {streaming && <p className="conversation__answer-streaming" role="status">正在输出…</p>}
-      </div>
-    </div>}
   </>;
 }
 

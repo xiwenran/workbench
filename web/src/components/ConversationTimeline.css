@@ -34,7 +34,7 @@
 .conversation__process-head { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 38px; padding: 0 14px; border: 0; border-radius: var(--conv-card-radius); background: transparent; text-align: left; font: inherit; color: var(--conv-status-color); }
 button.conversation__process-head { cursor: pointer; }
 button.conversation__process-head:hover { background: var(--conv-card-hover); }
-.conversation__process.is-open > .conversation__process-head { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.conversation__process:is(.is-open, :has(> .conversation__answer)) > .conversation__process-head { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .conversation__process-check { flex: none; color: var(--conv-success); font-size: var(--conv-meta-size); font-weight: 600; }
 .conversation__process-title { flex: none; font-size: var(--conv-status-size); font-weight: var(--conv-status-weight); color: var(--conv-status-color); }
 .conversation__process-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--conv-meta-size); color: var(--conv-meta-color); font-variant-numeric: tabular-nums; }
@@ -83,6 +83,8 @@ button.conversation__process-head:hover { background: var(--conv-card-hover); }
 
 /* 最终回答：左侧小助手标记，正文保持原有阅读字号 */
 .conversation__answer { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.conversation__process > .conversation__answer { padding: 10px 14px 12px; border-top: 1px solid var(--conv-inner-bg); }
+.conversation__process > .conversation__process-attention { margin: 0 14px 4px 36px; }
 .conversation__answer-mark { margin-top: 6px; }
 .conversation__answer-body { flex: 1; min-width: 0; }
 .conversation__answer-streaming { margin: 2px 0 0 2px; font-size: var(--conv-meta-size); color: var(--conv-meta-color); }
