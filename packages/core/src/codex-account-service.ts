@@ -146,9 +146,10 @@ export class CodexAccountService {
       const r = await this.client.request<{ data: Array<Record<string, unknown>>; nextCursor: string | null }>('model/list', { limit: 20, includeHidden: false, ...(cursor ? { cursor } : {}) });
       for (const m of r.data) {
         if (typeof m.id !== 'string' || typeof m.model !== 'string') continue;
+        const supportedReasoningEfforts = Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts.flatMap((e) => e && typeof e === 'object' && typeof e.reasoningEffort === 'string' ? [e.reasoningEffort] : []) : [];
         models.push({ id: m.id, model: m.model, displayName: typeof m.displayName === 'string' ? m.displayName : m.model, isDefault: m.isDefault === true,
-          defaultReasoningEffort: typeof m.defaultReasoningEffort === 'string' ? m.defaultReasoningEffort : null,
-          supportedReasoningEfforts: Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts.flatMap((e) => e && typeof e === 'object' && typeof e.reasoningEffort === 'string' ? [e.reasoningEffort] : []) : [],
+          defaultReasoningEffort: supportedReasoningEfforts.includes('high') ? 'high' : typeof m.defaultReasoningEffort === 'string' ? m.defaultReasoningEffort : null,
+          supportedReasoningEfforts,
           inputModalities: Array.isArray(m.inputModalities) ? m.inputModalities.filter((v): v is string => typeof v === 'string') : ['text', 'image'],
           serviceTiers: Array.isArray(m.serviceTiers) ? m.serviceTiers.flatMap((v) => v && typeof v === 'object' && typeof v.id === 'string' && typeof v.name === 'string' ? [{ id: v.id, name: v.name, ...(typeof v.description === 'string' ? { description: v.description } : {}) }] : []) : [],
           defaultServiceTier: typeof m.defaultServiceTier === 'string' ? m.defaultServiceTier : null });

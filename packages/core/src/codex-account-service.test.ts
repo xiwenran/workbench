@@ -114,6 +114,18 @@ test('API key账户可执行但不冒充ChatGPT身份或泄露密钥，未知身
   assert.ok(await service.getExecutionConfig());
   fake.account = { type: 'unknown' }; assert.equal((await service.refresh()).state, 'unsupported-account'); await assert.rejects(service.getExecutionConfig());
 });
+test('两种 OpenAI 登录方式均优先使用高强度，并保留明确保存的偏好', async () => {
+  const { fake, service } = await setup();
+  fake.models[0].supportedReasoningEfforts.push({ reasoningEffort: 'high' });
+  for (const type of ['chatgpt', 'apiKey']) {
+    fake.account = { type };
+    assert.deepEqual(await service.getExecutionConfig(), { model: 'one', effort: 'high' });
+    assert.equal(service.readStatus().models[0].defaultReasoningEffort, 'high');
+  }
+  await service.setPreference({ model: 'one', effort: 'medium' });
+  assert.deepEqual(await service.getExecutionConfig(), { model: 'one', effort: 'medium' });
+  service.dispose();
+});
 test('登录完成通知早于RPC响应时仍匹配当前登录，disconnect中断刷新不能恢复旧身份', async () => {
   const { fake, service } = await setup();
   const original = fake.request.bind(fake);

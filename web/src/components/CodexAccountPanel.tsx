@@ -25,6 +25,7 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [loginChoice, setLoginChoice] = useState<"chatgpt" | "apiKey" | null>(null);
   const actualPreference = accountPreference(status);
   useEffect(() => {
     setModel(actualPreference?.model ?? ""); setEffort(actualPreference?.effort ?? "");
@@ -35,43 +36,61 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
     locked.current = true; setPending(label); setError("");
     try { await action(); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "账户操作失败，请重试。"); }
-    finally { await refresh(); locked.current = false; setPending(""); }
+    finally {
+      try { await refresh(); }
+      catch { setError("账号状态刷新失败，请重试。"); }
+      finally { locked.current = false; setPending(""); }
+    }
   }
   const [account, setAccount] = useState<"openai" | "deepseek" | "workbuddy">("openai");
   const selected = status?.models.find((item) => item.model === model);
   const connected = !disconnected && status?.state === "ready";
   const waiting = status?.state === "logging-in";
+  const activeLogin = status?.account?.type === "apiKey" ? "apiKey" : "chatgpt";
+  const loginChoiceShown = waiting ? "chatgpt" : loginChoice ?? activeLogin;
+  const loginDisabled = Boolean(pending) || waiting || !status || status.state === "unavailable" || disconnected;
+  const switching = connected && activeLogin !== loginChoiceShown;
+  useEffect(() => { setLoginChoice(null); }, [status?.account?.type]);
   return <><div className="settings-account-switch" role="tablist" aria-label="选择要设置的账号">
-    {([["openai", "ChatGPT"], ["workbuddy", "WorkBuddy"], ["deepseek", "DeepSeek"]] as const).map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={account === id} className={account === id ? "is-active" : ""} onClick={() => setAccount(id)}>{name}</button>)}
+    {([["openai", "ChatGPT"], ["workbuddy", "WorkBuddy"], ["deepseek", "DeepSeek"]] as const).map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={account === id} className={account === id ? "is-active" : ""} onClick={() => { setAccount(id); if (id !== "openai") setApiKey(""); }}>{name}</button>)}
   </div>
   <AiProviderPanel section="default" />
   {account === "deepseek" && <AiProviderPanel section="deepseek" />}
   {account === "workbuddy" && <WorkBuddyPanel />}
-  {account === "openai" && <SettingsCard title="ChatGPT 账号" description="在系统浏览器登录个人账号。本地导入、格式转换与历史记录可继续使用。">
-    <SettingsStatus tone={disconnected || status?.state === "unavailable" || status?.state === "unsupported-account" ? "warn" : connected ? "ok" : "off"}>{disconnected ? "账户连接中断，请刷新状态。" : status ? STATE_LABEL[status.state] : "正在读取账号状态…"}</SettingsStatus>
+  {account === "openai" && <SettingsCard title="OpenAI 连接">
+    <SettingsStatus tone={disconnected || status?.state === "unavailable" || status?.state === "unsupported-account" ? "warn" : connected ? "ok" : "off"}>{connected ? activeLogin === "apiKey" ? "当前使用 OpenAI API" : "当前使用 ChatGPT 账号" : disconnected ? "账户连接中断，请刷新状态。" : status ? STATE_LABEL[status.state] : "正在读取账号状态…"}</SettingsStatus>
     {status?.account?.email && <SettingsRow label="登录账号"><span className="sc-row__value">{status.account.email}{status.account.planType ? ` · ${status.account.planType}` : ""}</span></SettingsRow>}
+    <SettingsRow label="连接方式">
+      <WorkbenchSelect label="连接方式" value={loginChoiceShown} disabled={loginDisabled} options={[{ value: "chatgpt", label: "ChatGPT 账号" }, { value: "apiKey", label: "OpenAI API 密钥" }]} onChange={(value) => {
+        setLoginChoice(value === "apiKey" ? "apiKey" : "chatgpt"); setApiKey(""); setError("");
+      }} />
+    </SettingsRow>
+    {loginChoiceShown === "apiKey" && <>
+      <p className="sc__hint">API 用量由 OpenAI 平台单独计费，不占用 ChatGPT 套餐额度。</p>
+      <SettingsRow label="API 密钥"><input type="password" autoComplete="off" aria-label="OpenAI API 密钥" placeholder={connected && activeLogin === "apiKey" ? "输入新密钥以更换" : "输入 OpenAI API 密钥"} disabled={loginDisabled} value={apiKey} onChange={(event) => setApiKey(event.target.value)} /></SettingsRow>
+    </>}
+    {switching && <p className="sc__hint">连接后，工作台的 OpenAI 请求将使用新方式。切回时需重新登录或输入密钥。</p>}
     <SettingsActions>
-      {!connected && <button className="primary-button" disabled={Boolean(pending) || waiting || !status || status.state === "unavailable" || disconnected}
+      {loginChoiceShown === "chatgpt" && (!connected || switching) && <button className="primary-button" disabled={loginDisabled}
         onClick={() => void act("登录", async () => {
           const result = await codexAccountApi.login(); loginId.current = result.loginId;
           try { await workbenchApi.openExternal(result.authUrl); }
           catch { throw new Error("系统浏览器未能打开，请取消本次登录后重试。"); }
         })}>{pending === "登录" ? "正在打开浏览器…" : "登录 ChatGPT"}</button>}
+      {loginChoiceShown === "apiKey" && <button className="primary-button" disabled={!apiKey.trim() || loginDisabled} onClick={() => void act("API 登录", async () => {
+        try { await codexAccountApi.loginApiKey(apiKey); } finally { setApiKey(""); }
+      })}>{pending === "API 登录" ? "正在连接…" : connected && !switching ? "更换密钥" : "连接 OpenAI API"}</button>}
       {waiting && <button className="ghost-button" disabled={Boolean(pending) || !loginId.current}
         onClick={() => void act("取消", () => codexAccountApi.cancel(loginId.current!))}>{pending === "取消" ? "正在取消…" : "取消登录"}</button>}
       <button className="ghost-button" disabled={Boolean(pending)} onClick={() => void act("刷新", refresh)}>刷新状态</button>
-      {connected && <button className="ghost-button sc__danger" disabled={Boolean(pending)} onClick={() => void act("退出", () => codexAccountApi.logout())}>退出账号</button>}
+      {connected && !switching && <button className="ghost-button sc__danger" disabled={Boolean(pending)} onClick={() => void act("退出", () => codexAccountApi.logout())}>{activeLogin === "apiKey" ? "断开 API 连接" : "退出账号"}</button>}
     </SettingsActions>
     {waiting && !loginId.current && <p className="sc__hint">这次登录由此前窗口发起，无法在此取消。请完成浏览器登录，或等待请求结束后刷新。</p>}
     {error && <p className="sc__alert" role="alert">{error}</p>}
-    <SettingsFold summary="使用 OpenAI API 账户">
-      <input type="password" autoComplete="off" aria-label="OpenAI API key" value={apiKey} onChange={(event) => setApiKey(event.target.value)} />
-      <SettingsActions><button className="ghost-button" disabled={!apiKey.trim() || Boolean(pending)} onClick={() => void act("API 登录", async () => { try { await codexAccountApi.loginApiKey(apiKey); } finally { setApiKey(""); } })}>连接 API 账户</button></SettingsActions>
-    </SettingsFold>
-    {connected && <>
+    {connected && activeLogin === "chatgpt" && <>
       <hr className="sc__divider" />
       <h5 className="sc__subtitle">账号额度</h5>
-      {status.account?.type === "apiKey" ? null : status.rateLimits.length ? status.rateLimits.map((bucket) => <article key={bucket.limitId} className="sc-quota">
+      {status.rateLimits.length ? status.rateLimits.map((bucket) => <article key={bucket.limitId} className="sc-quota">
         <strong>{bucket.limitName ?? "账号额度"}</strong>
         {([bucket.primary, bucket.secondary] as const).map((window, index) => <p key={index}>{window?.usedPercent != null && <span className="sc-quota__bar" aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(100, 100 - window.usedPercent))}%` }} /></span>}{window
           ? `${rateLimitPeriodLabel(window)}${rateLimitPeriodLabel(window) === "额度窗口" ? "" : "额度"} · 剩余 ${remainingPercent(window)} · ${window.resetsAt === null ? resetTime(window) : `${resetTime(window)} 重置`}`
@@ -83,7 +102,7 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
   </SettingsCard>}
   <SettingsCard title="默认值">
   {account === "openai" && connected && <>
-      <SettingsRow label="模型"><WorkbenchSelect label="默认模型" value={selected ? model : ""} disabled={Boolean(pending)} onChange={(value) => { setModel(value); setEffort(""); }} options={[{ value: "", label: "请选择模型" }, ...status.models.map(item => ({ value: item.model, label: item.displayName }))]} /></SettingsRow>
+      <SettingsRow label="模型"><WorkbenchSelect label="默认模型" value={selected ? model : ""} disabled={Boolean(pending)} onChange={(value) => { setModel(value); setEffort(status.models.find(item => item.model === value)?.defaultReasoningEffort ?? ""); }} options={[{ value: "", label: "请选择模型" }, ...status.models.map(item => ({ value: item.model, label: item.displayName }))]} /></SettingsRow>
       <SettingsRow label="思考强度"><WorkbenchSelect label="默认思考强度" value={selected?.supportedReasoningEfforts.includes(effort) ? effort : ""} disabled={Boolean(pending) || !selected} onChange={setEffort} options={[{ value: "", label: "请选择强度" }, ...(selected?.supportedReasoningEfforts ?? []).map(value => ({ value, label: ({ none: "无", minimal: "最少", low: "低", medium: "中", high: "高", xhigh: "更高" } as Record<string, string>)[value] ?? value }))]} /></SettingsRow>
       {!validPreference(status) && <p className="sc__alert" role="alert">当前没有有效模型选择，请选择模型和支持的思考强度。</p>}
       <SettingsActions><button className="ghost-button" disabled={Boolean(pending) || !validPreference(status, { model, effort })} onClick={() => void act("保存模型", () => codexAccountApi.preferences({ model, effort }))}>保存模型选择</button></SettingsActions>

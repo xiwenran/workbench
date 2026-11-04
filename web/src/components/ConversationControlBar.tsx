@@ -95,7 +95,8 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
   const customPermission = value.permissions && value.permissions !== approvalPresets[value.approvalMode ?? "request"].permissions ? value.permissions : undefined;
   const approvalChoices: SelectChoice[] = (Object.keys(approvalPresets) as ApprovalMode[]).map(mode => ({value:mode,label:approvalPresets[mode].label,description:approvalPresets[mode].description,disabled:!requirements || !allowedApprovalMode(mode,requirements) || !profiles.some(profile=>profile.id===approvalPresets[mode].permissions&&profile.allowed)}));
   approvalChoices.splice(2,0,...profiles.filter(profile=>profile.id!==":workspace"&&profile.id!==":danger-full-access").map(profile=>({value:`permission:${profile.id}`,label:permissionLabel(profile.id),description:profile.id===":read-only"?"只查看文件，不修改项目内容。":profile.description??"使用已配置的访问范围。",disabled:!profile.allowed})));
-  const buckets = account?.rateLimits ?? [];
+  const usesOpenAiApi = account?.account?.type === "apiKey";
+  const buckets = usesOpenAiApi ? [] : account?.rateLimits ?? [];
   const bucket = buckets.find((entry) => entry.limitId === "codex") ?? buckets[0];
   const windows = [bucket?.primary, bucket?.secondary].filter((window): window is NonNullable<typeof window> => Boolean(window));
   const contextRatio = runtime.usage?.modelContextWindow ? Math.min(1, Math.max(0, runtime.usage.last.totalTokens / runtime.usage.modelContextWindow)) : 0;
@@ -103,7 +104,7 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
   const modelChoices = (['openai','deepseek','workbuddy'] as const).flatMap(id => {
     const state = providers?.providers.find(entry => entry.id === id);
     const entries = id === 'openai' ? account?.models ?? [] : state?.models ?? [];
-    return entries.map(entry => ({value:`${id}:${entry.model}`,label:entry.displayName,group:id==='openai'?'ChatGPT':id==='deepseek'?'DeepSeek':'WorkBuddy',disabled:(id!==provider && (providerLocked||locked||Boolean(runtime.threadId))) || id!=='openai'&&!state?.configured,description:id!==provider&&(providerLocked||runtime.threadId)?'切换服务请新建聊天':id!=='openai'&&!state?.configured?'请先在设置中连接':undefined}));
+    return entries.map(entry => ({value:`${id}:${entry.model}`,label:entry.displayName,group:id==='openai'?(usesOpenAiApi?'OpenAI API':'ChatGPT'):id==='deepseek'?'DeepSeek':'WorkBuddy',disabled:(id!==provider && (providerLocked||locked||Boolean(runtime.threadId))) || id!=='openai'&&!state?.configured,description:id!==provider&&(providerLocked||runtime.threadId)?'切换服务请新建聊天':id!=='openai'&&!state?.configured?'请先在设置中连接':undefined}));
   });
   return <div className="conversation__controls" aria-label="会话控制">
     <details ref={add} className="conversation__input-menu"><summary aria-label="添加内容与操作" title="添加内容与操作" onClick={event=>{event.preventDefault();toggleDetails(add.current);}}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></summary><div onClick={event=>{if((event.target as HTMLElement).closest('button:not(:disabled)'))requestShortPopup(null);}}>
@@ -126,8 +127,8 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
       <details ref={context} className="conversation__context">
         <summary aria-label="额度与上下文" title={contextLabel(runtime.usage)} onClick={event => { event.preventDefault(); toggleDetails(context.current); }}><svg viewBox="0 0 20 20" width="16" height="16" fill="none" strokeWidth="2" aria-hidden="true"><circle cx="10" cy="10" r="6" stroke="currentColor" opacity=".25"/><circle cx="10" cy="10" r="6" stroke="currentColor" strokeLinecap="round" strokeDasharray="37.7" strokeDashoffset={37.7*(1-contextRatio)} transform="rotate(-90 10 10)"/></svg></summary>
         <div className="conversation__context-content">
-        <div className="conversation__quota" aria-label="账号额度" title={bucket ? [bucket.limitName ?? bucket.limitId, ...windows.map(resetTime)].join(" · ") : "尚未取得账户额度"}>
-          {provider!=='openai'?<span>{provider==='deepseek'?'DeepSeek API · 按量计费':'WorkBuddy · 额度请查看原账号'}</span>:<><span>额度</span>{windows.length ? windows.map((period, index) => <span key={index}>{rateLimitPeriodLabel(period)}剩余 <strong>{remainingPercent(period)}</strong></span>) : <span>暂不可用</span>}</>}
+        <div className="conversation__quota" aria-label="账号额度" title={provider === "openai" && !usesOpenAiApi ? bucket ? [bucket.limitName ?? bucket.limitId, ...windows.map(resetTime)].join(" · ") : "尚未取得账户额度" : undefined}>
+          {provider!=='openai'?<span>{provider==='deepseek'?'DeepSeek API · 按量计费':'WorkBuddy · 额度请查看原账号'}</span>:usesOpenAiApi?<span>OpenAI API · 按量计费</span>:<><span>额度</span>{windows.length ? windows.map((period, index) => <span key={index}>{rateLimitPeriodLabel(period)}剩余 <strong>{remainingPercent(period)}</strong></span>) : <span>暂不可用</span>}</>}
         </div>
         <p>{contextLabel(runtime.usage)}</p>
         {runtime.usage?.total && <p>会话累计 {runtime.usage.total.totalTokens.toLocaleString()} tokens。取自工作台原生会话记录，与账号套餐额度分别统计。</p>}
