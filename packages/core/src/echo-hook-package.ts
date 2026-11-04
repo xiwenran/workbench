@@ -135,6 +135,232 @@ const nativeSkillParser = `def loaded_native_skill(text):
         return str(resolved)
     except (OSError, ValueError, UnicodeError):
         return None`;
+const nativeWriteApproval = String.raw`
+def confirm_write_in_turn(raw, operations, fingerprints=(), preview="", prepared=None):
+    """Only the native answer to this exact question can authorize this operation."""
+    turn_id = data.get("turn_id")
+    transcript = data.get("transcript_path")
+    if (not IS_CODEX_ENV or not isinstance(turn_id, str) or not turn_id or not transcript
+            or data.get("permission_mode") == "bypassPermissions"):
+        return False
+    if not operations or len(operations) > 12 or any(
+        not str(path).isprintable() for path, _operation in operations
+    ):
+        return False
+    question = "确认本次写入？\n" + "\n".join(
+        f"{operation} {path}" for path, operation in operations
+    )
+    if preview:
+        question += "\n\n" + preview
+    if len(question) > 2400:
+        return False
+    identity = json.dumps([turn_id, str(cwd), tool_name, raw, fingerprints], ensure_ascii=False)
+    question_id = "echo_write_" + hashlib.sha256(identity.encode()).hexdigest()
+    approve = {"label": "批准本次写入", "description": "只批准清单中的本次操作。"}
+    decline = {"label": "拒绝本次写入（推荐）", "description": "跳过这项写入，继续其他工作。"}
+    card = {"id": question_id, "header": "写入审批", "question": question, "options": [decline, approve]}
+    approved_question = question + "\n" + approve["label"] + ": " + approve["description"]
+    declined_question = question + "\n" + decline["label"] + ": " + decline["description"]
+    call_id = None
+    receipt_id = None
+    decision = None
+    try:
+        with Path(transcript).open(encoding="utf-8") as stream:
+            for line in stream:
+                event = json.loads(line)
+                payload = event.get("payload", {})
+                if event.get("isMeta") is True:
+                    continue
+                if event.get("type") == "response_item":
+                    meta = payload.get("internal_chat_message_metadata_passthrough", {})
+                    if payload.get("role") == "user":
+                        call_id, receipt_id, decision = None, None, None
+                    if (payload.get("type") != "function_call" or payload.get("name") != "request_user_input"
+                            or payload.get("namespace") not in {"functions", None}
+                            or meta.get("turn_id") != turn_id
+                            or event.get("metadata", {}).get("client_authored") is not False):
+                        continue
+                    if json.loads(payload.get("arguments", "{}")) == {"questions": [card]}:
+                        call_id, receipt_id, decision = payload.get("call_id"), None, None
+                elif (event.get("type") == "retained_context" and payload.get("type") == "verified_answer"
+                        and call_id and payload.get("call_id") == call_id and payload.get("turn_id") == turn_id):
+                    verified = payload.get("questions")
+                    if verified == [{"question": approved_question, "answer": approve["label"]}]:
+                        receipt_id, decision = call_id, True
+                    elif verified == [{"question": declined_question, "answer": decline["label"]}]:
+                        decision = False
+                    call_id = None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+    if decision is True:
+        try:
+            # Reserve a verified answer before execution so parallel retries cannot consume it twice.
+            file = Path(transcript)
+            parent = file.parent / ".echo-write-approvals"
+            if not file.is_absolute() or file.resolve() != file or not file.is_file():
+                return False
+            parent.mkdir(mode=0o700, exist_ok=True)
+            if parent.resolve() != parent:
+                return False
+            name = hashlib.sha256(json.dumps([file.name, question_id, receipt_id]).encode()).hexdigest()
+            fd = os.open(parent / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.close(fd)
+            if prepared is not None:
+                argv = shlex.split(raw)
+                for position, suffix, content in zip((4, 6), ("protocol.json", "content.md"), prepared):
+                    snapshot = parent / (name + "." + suffix)
+                    with snapshot.open("xb") as stream:
+                        stream.write(content)
+                    snapshot.chmod(0o400)
+                    argv[position] = str(snapshot)
+                emit({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+                    "updatedInput": {"command": shlex.join(argv)}}})
+            return True
+        except FileExistsError:
+            block("这份批准已经使用。请先核对写入结果，再继续其他工作。")
+        except OSError:
+            return False
+    if decision is False:
+        block("用户已拒绝这项写入。跳过该操作并继续其他工作。")
+    block("此项写入等候本人确认。立即调用原生 request_user_input，参数原样使用下列 JSON。"
+          "收到批准后按原参数重试。拒绝时跳过本项并继续其他工作。\n"
+          + json.dumps({"questions": [card]}, ensure_ascii=False))
+
+
+def capture_attempt(command: str, pin_sources=False):
+    argv = shlex.split(command)
+    canonical = (Path.home() / "Echo/scripts/obsidian_capture/capture.py").resolve()
+    if (len(argv) != 8 or argv[0] != "python3" or argv[2] not in {"write", "create"}
+            or argv[3] != "--protocol" or argv[5] != "--content-file" or argv[7] != "--confirm"):
+        raise ValueError("不符合受控写入协议")
+    invoked = Path(argv[1]).expanduser()
+    if invoked.resolve() != canonical:
+        raise ValueError("捕获程序路径不匹配")
+    if pin_sources:
+        sources = {
+            "obsidian_capture/capture.py": "6e4542b5381b0f1f15515b355d1cda1dda737996c9ff327b8862d64386cddfc2",
+            "obsidian_capture/types.yml": "50371ff8be58fa60cd90c9c7a435fba7b0931c8a1a2c88f122991ab55d7691b0",
+            "obsidian_lint/graph.py": "25cbcd4965cc2e41c1a05cfc9a32808ac4ef2151386423c690410d26a610ec58",
+            "obsidian_lint/fm_compat.py": "65c1cfbcc5a735132c6dcb9405dc3a1f23edbc59126d45a0b1779e20f4fee375",
+            "obsidian_lint/nx_compat.py": "a888b39d4a05dd7ada5199aa663f4bb7db42cddb3efe86a1ede2cc4b85037b06",
+        }
+        if any(hashlib.sha256((canonical.parents[1] / name).read_bytes()).hexdigest() != expected
+               for name, expected in sources.items()):
+            raise ValueError("捕获程序或依赖已变更，请核对后再执行")
+    frozen_root = Path(sys.argv[1]).resolve().parents[2]
+    python_home = Path(sys.executable).resolve().parent
+    python_version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    for packages in (python_home.parent / "lib" / python_version / "site-packages",
+                     python_home / "Lib" / "site-packages"):
+        if packages.resolve() == packages and (packages / "yaml/__init__.py").is_file():
+            sys.path.append(str(packages))
+            break
+    spec = importlib.util.spec_from_file_location("echo_capture_scope_check", frozen_root / "scripts/obsidian_capture/capture.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    protocol_bytes = Path(argv[4]).read_bytes()
+    protocol = module.load_write_protocol(argv[4])
+    if protocol_bytes != Path(argv[4]).read_bytes():
+        raise ValueError("预览协议已变化")
+    target = module._resolve_target_file(module.DEFAULT_VAULT, protocol.get("target_file", ""))
+    operation = protocol.get("operation")
+    if (argv[2] == "create") != (operation == "create_only"):
+        raise ValueError("捕获操作与协议不一致")
+    content = Path(argv[6]).read_bytes()
+    compute = module._compute_create if argv[2] == "create" else module._compute_write
+    result = compute(protocol, content.decode("utf-8"), vault=module.DEFAULT_VAULT)
+    fingerprints = [hashlib.sha256(blob).hexdigest() for blob in (protocol_bytes, content)]
+    fingerprints.append(getattr(result, "source_sha256", ""))
+    return target, operation, result, fingerprints, (protocol_bytes, content)
+
+
+def confirm_capture_in_turn(command, messages):
+    if (not IS_CODEX_ENV or not data.get("turn_id")
+            or re.search(r"[<>\r\n\x00*?\[\]{}()]", command)):
+        return False
+    try:
+        target, operation, result, fingerprints, prepared = capture_attempt(command, pin_sources=True)
+        labels = {"append": "追加知识库笔记", "replace_zone": "替换知识库同步区", "create_only": "新建知识库笔记"}
+        if (result.blocked or operation not in labels or not result.diff
+                or not personalwiki_allowed_root(target) or is_personalwiki_forbidden(target)
+                or target.exists() and target.stat().st_nlink != 1
+                or not approval_target_not_excluded(target, messages)
+                or messages and not update_capture_scope(messages[-1], {str(target): {operation}})):
+            return False
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, ImportError):
+        return False
+    return confirm_write_in_turn(command, [(target, labels[operation])], fingerprints, result.diff, prepared)
+
+
+def eligible_project_write(target: Path, literal: Path, messages) -> bool:
+    if (target != literal or is_relative_to(target, PERSONALWIKI_ROOT)
+            or any(is_forbidden_path(part) for part in (target, *target.parents))
+            or {part.casefold() for part in target.parts} & {".git", ".ssh", ".codex", ".claude", ".grok", ".agents", ".aws", ".config"}
+            or len(target.parts) < 2
+            or target.parts[1].casefold() in {"applications", "system", "library", "private"}):
+        return False
+    try:
+        if target.exists() and (not target.is_file() or target.stat().st_nlink != 1):
+            return False
+        return (any((parent / ".git").exists() for parent in target.parents)
+                and approval_target_not_excluded(target, messages))
+    except OSError:
+        return False
+
+
+_NATIVE_SHELL_QUOTE = r"""(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.)"""
+_NATIVE_SHELL_TOKEN = re.compile(r"(?P<redirect>>>?|<<<|<<|<)|(?:" + _NATIVE_SHELL_QUOTE + r"""|[^\s<>'"\\])+""")
+
+
+def simple_write_shape(command):
+    if re.search(r"[;&|\x60$*?\[\]\r\n\\(){}#!~]", command):
+        return None
+    try:
+        args = shlex.split(command)
+    except ValueError:
+        return None
+    if len(args) < 2:
+        return None
+    target = Path(args[-1])
+    if not target.is_absolute():
+        return None
+    if len(args) == 2 and args[0] in {"touch", "/usr/bin/touch"}:
+        return target, "创建文件或更新时间"
+    tokens = list(_NATIVE_SHELL_TOKEN.finditer(command))
+    if (len(tokens) >= 4 and len(args) == len(tokens)
+            and args[0] in {"echo", "printf", "/bin/echo", "/usr/bin/printf"}
+            and tokens[-2].group("redirect") in {">", ">>"}
+            and sum(bool(item.group("redirect")) for item in tokens) == 1):
+        return target, "追加文件" if args[-2] == ">>" else "新建文件"
+    return None
+
+
+def confirm_simple_bash_write(command, target, messages, shape):
+    if not shape or not eligible_project_write(target, shape[0], messages):
+        return False
+    if shape[1] == "新建文件" and os.path.lexists(target):
+        return False
+    return confirm_write_in_turn(command, [(target, shape[1])], preview=command)
+
+
+def confirm_patch_write(patch_text, targets, messages):
+    headers = re.findall(r"^\*\*\* (Add|Update) File: (.+)$", patch_text, re.M)
+    operations = [(cwd / Path(name), operation) for operation, name in headers]
+    if (not patch_text.startswith("*** Begin Patch\n") or not patch_text.rstrip().endswith("*** End Patch")
+            or re.search(r"^\*\*\* (?:Delete File|Move to):", patch_text, re.M)
+            or len(operations) != len(targets) or {path for path, _ in operations} != set(targets)
+            or any(operation == "Add" and os.path.lexists(path) or not eligible_project_write(path, path, messages)
+                   for path, operation in operations)):
+        return False
+    return confirm_write_in_turn(patch_text, [
+        (path, "新建文件" if operation == "Add" else "修改文件")
+        for path, operation in operations
+    ], preview=patch_text)
+
+
+`;
+
 function adapt(relative: string, input: string): string {
   const replace = (before: string, after: string) => {
     if (!input.includes(before)) throw new Error(`生产适配定位失败：${relative}`);
@@ -156,6 +382,8 @@ function adapt(relative: string, input: string): string {
     replace('_lib_resolve_target_repo_log_error() {', '_lib_resolve_target_repo_log_error() {\n    [ "${ECHO_ACTIVE_CHECK:-}" = "push" ] && return 0');
   }
   if (relative.endsWith("pretool-cross-project-check.sh")) {
+    replace("python3 <<'PY'", 'python3 - "${BASH_SOURCE[0]}" <<\'PY\'');
+    replace("def resolve_from(", nativeWriteApproval + "def resolve_from(");
     const handoffSupport = String.raw`
 def native_handoff_roots(context):
     if not isinstance(context, dict) or context.get("turn_id") != data.get("turn_id"):
@@ -184,6 +412,12 @@ def handoff_target_allowed(target, raw, messages):
         if target.is_file() and target.stat().st_nlink != 1:
             return False
     except OSError:
+        return False
+    return approval_target_not_excluded(target, messages)
+
+
+def approval_target_not_excluded(target, messages):
+    if not messages or _INVALID_USER in messages:
         return False
     for message in messages:
         for clause in authorization_clauses(direct_authorization_text(message)):
@@ -254,6 +488,10 @@ def extract_user_text(event: dict) -> str:
     if not isinstance(metadata, dict):
         return _INVALID_USER
     kinds = metadata.get("content_item_kinds")
+    if (kinds == ["environments.environment_context"] and len(content) == 1
+            and text.strip().startswith("<environment_context>")
+            and text.strip().endswith("</environment_context>")):
+        return ""
     if loaded_native_skill(text) and len(content) == 1 and (kinds is None or kinds == ["skills.selected_skill_instructions"] or kinds == ["user.text"]):
         return ""
     if text.lstrip().startswith("<skill>"):
@@ -597,8 +835,8 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
     const authEnd = input.indexOf('\n\ndef is_forbidden_path(', authStart);
     if (authStart < 0 || authEnd < 0) throw new Error('授权判断适配定位失败');
     input = input.slice(0, authStart) + 'def has_explicit_authorization(messages: list[str], target: Path) -> bool:\n    return _authorization_active and str(target.resolve()) in _authorization_paths\n' + input.slice(authEnd);
-    replace('for _wt in _extract_bash_write_targets(_cmd, cwd):', '_handoff_bash = simple_handoff_target(_cmd)\n    for _wt in ([_handoff_bash] if _handoff_bash else _extract_bash_write_targets(_cmd, cwd)):');
-    replace('if has_explicit_authorization(_bash_messages):', 'if has_explicit_authorization(_bash_messages, _wt) or (_handoff_bash == _wt and handoff_target_allowed(_wt, _handoff_bash, _bash_messages)):');
+    replace('for _wt in _extract_bash_write_targets(_cmd, cwd):', '_handoff_bash = simple_handoff_target(_cmd)\n    _native_write = simple_write_shape(_cmd)\n    for _wt in ([resolve_from(cwd, str(_native_write[0]))] if _native_write else [_handoff_bash] if _handoff_bash else _extract_bash_write_targets(_cmd, cwd)):');
+    replace('if has_explicit_authorization(_bash_messages):', 'if has_explicit_authorization(_bash_messages, _wt) or (_handoff_bash == _wt and handoff_target_allowed(_wt, _handoff_bash, _bash_messages)) or confirm_simple_bash_write(_cmd, _wt, _bash_messages, _native_write):');
     replace('or has_explicit_authorization(messages)):', 'or has_explicit_authorization(messages, target)):');
     replace('if has_explicit_authorization(messages):\n    allow()\n\n', '');
     replace('    if check_write_authorization(_target, "cross-project"):', '    if patch_handoff_allowed(_target, messages) or has_explicit_authorization(messages, _target) or check_write_authorization(_target, "cross-project"):');
@@ -606,6 +844,8 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
     const denyEnd = input.indexOf('\n\nallow()', denyStart);
     if (denyStart < 0 || denyEnd < 0) throw new Error('跨项目拒绝提示适配定位失败');
     input = input.slice(0, denyStart) + [
+      '    if tool_name == "apply_patch" and confirm_patch_write(patch_text, targets, messages):',
+      '        allow()',
       '    if _authorization_active and _authorization_paths:',
       '        reason = "该文件不在本轮批准的清单内。"',
       '    elif _authorization_active:',
@@ -645,9 +885,11 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
       '        _CAPTURE_WRITE_SUBCOMMANDS = {"init-project", "write", "create"}'
     ].join('\n'));
     replace('spec = importlib.util.spec_from_file_location("echo_capture_scope_check", canonical)', [
-      'frozen_root = Path(__file__).resolve().parents[2]',
+      'frozen_root = Path(sys.argv[1]).resolve().parents[2]',
       'spec = importlib.util.spec_from_file_location("echo_capture_scope_check", frozen_root / "scripts/obsidian_capture/capture.py")'
     ].map((line, index) => index === 0 ? line : `        ${line}`).join('\n'));
+    replace('            block("Bash 窄口拦截：capture.py 写入类子命令需要 Obsidian 确认词。")',
+      '            if _capture_subcommand in {"write", "create"} and confirm_capture_in_turn(_cmd, _capture_messages):\n                allow()\n            block("Bash 窄口拦截：capture.py 写入类子命令需要 Obsidian 确认词。")');
   }
   if (relative.endsWith("correction-counter.sh")) replace('state_dir = Path.home() / ".echo" / "correction-log"', 'state_dir = Path(os.environ["ECHO_CORRECTION_STATE_DIR"])');
   if (relative.endsWith("stop-source-verify.sh")) replace('dedupe_dir = os.path.expanduser("~/.echo/stop-hook-dedupe")', 'dedupe_dir = os.environ["ECHO_SOURCE_DEDUPE_DIR"]');
@@ -1065,6 +1307,6 @@ export class EchoHookPackageManager {
       if (found.length !== 1 || found[0].sourcePath !== target || found[0].command !== owned.command || !/^sha256:[a-f0-9]{64}$/.test(found[0].currentHash)) throw new Error("原生定义与受控注册不匹配");
       states[key] = owned.sha256 === execution?.sha256 ? { enabled: true, trusted_hash: found[0].currentHash } : { enabled: false };
     }
-    return { ...(binding ? { binding } : {}), config: { ...(binding ? { "features.hooks": true } : {}), "hooks.state": states } };
+    return { ...(binding ? { binding } : {}), config: { ...(binding ? { "features.hooks": true, "features.default_mode_request_user_input": true } : {}), "hooks.state": states } };
   }
 }
