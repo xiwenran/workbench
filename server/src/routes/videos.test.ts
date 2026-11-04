@@ -278,6 +278,14 @@ test('素材清单路径被篡改或出现符号链接时拒绝访问', async ()
 test('plan和images使用真实service任务状态，模型仅使用注入测试桩', async () => {
   const { create, json, service, modelCalls } = await fixture(); let d = await create();
   d=await service.addAsset('p',d.id,{revision:d.revision,kind:'image',filename:'reference.png',bytes:png,reference:true});
+  const planText = service.options.sessions!.text;
+  service.options.sessions!.text = async input => {
+    if (!input.requestId.includes(':parts:')) {
+      assert.equal(input.referenceImagePaths?.length, 1);
+      assert.deepEqual(await fs.readFile(input.referenceImagePaths![0]!), png);
+    }
+    return planText(input);
+  };
   assert.equal((await json('POST', `/${d.id}/plan`, { projectId: 'p', revision: d.revision })).status, 200);
   await service.idle(); d = await service.get('p', d.id); assert.equal(d.shots.length, 1);
   assert.equal((await json('POST', `/${d.id}/images`, { projectId: 'p', revision: d.revision, shotId: 'bad' })).status, 400);

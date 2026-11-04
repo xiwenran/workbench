@@ -5,7 +5,7 @@ import { knowledgeChatRequest, type KnowledgeChatRequest } from '../../lib/knowl
 import { LarkDocumentMessage } from "../LarkDocumentMessage.js";
 import { KnowledgePipelineReviewPanel } from "../KnowledgePipelineReviewPanel.js";
 import { AuxWorkerTaskPanel } from "../AuxWorkerConnectionPanel.js";
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type KeyboardEvent, type ClipboardEvent, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type KeyboardEvent, type ClipboardEvent, type CSSProperties, type ReactNode } from "react";
 import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink, ConversationTurnInput, NativeSkill } from "@core/conversation-types.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { conversationApi, type ConversationPreferences, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
@@ -135,7 +135,7 @@ export function composerSource(source:ComposerDraftSource): import("@core/conver
 }
 
 export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onCaptureOutcome, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, onReviewPipelineTopic, onKnowledgeRequest, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, emptyTitle, emptyMessage, productTemplates = [], onClearProductTemplate, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope, controlledWorkflow }: {
-  controlledWorkflow?: { threadId:string;disabled:boolean;start?:(text:string)=>Promise<void>;send:(text:string)=>Promise<{turnId:string}>;stop:()=>Promise<unknown>;formatEntries?:(entries:import('../../lib/conversation-timeline.js').TimelineEntry[])=>import('../../lib/conversation-timeline.js').TimelineEntry[] };
+  controlledWorkflow?: { threadId:string;disabled:boolean;start?:(text:string)=>Promise<void>;send:(text:string)=>Promise<{turnId:string}>;stop:()=>Promise<unknown>;formatEntries?:(entries:import('../../lib/conversation-timeline.js').TimelineEntry[])=>import('../../lib/conversation-timeline.js').TimelineEntry[];results?:ReactNode;attachmentPreview?:ReactNode;attachFiles?:(files:File[])=>void };
   bootstrap: BootstrapState | null;
   embedded?: boolean;
   pinnedSkill?: { name: string; path?: string };
@@ -314,6 +314,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [directoryPicking, setDirectoryPicking] = useState(false);
   const directoryAnchor = useRef<HTMLDivElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
+  const controlledFilePicker = useRef<HTMLInputElement | null>(null);
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const followMessages = useRef(true);
   const [showLatest, setShowLatest] = useState(false);
@@ -1147,6 +1148,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     await attachIncomingFiles(files);
   }
   async function attachIncomingFiles(files: File[]) {
+    if (controlledWorkflow) {
+      if (controlledWorkflow.attachFiles) controlledWorkflow.attachFiles(files);
+      else setError('请从当前制作入口添加素材。');
+      return;
+    }
     if (chatAnalysis) { setError("微信聊天分析仅接受文字补充。"); return; }
     if (preparation) { setError("只读准备会话请通过原资料入口选择内容。"); return; }
     if (pasteBusyRef.current) { setError("请等待上一批粘贴附件完成。"); return; }
@@ -1427,7 +1433,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {threadError && <p className="conversation__load-state conversation__load-state--error" role="alert">会话读取失败：{threadError}<button onClick={() => void refresh(threadId)}>重试</button></p>}
         {olderCursor && <button className="conversation__timeline-more" disabled={olderLoading} onClick={() => void loadOlder()}>{olderLoading ? "正在读取更早记录…" : "读取更早记录"}</button>}
         {olderError && <p className="conversation__load-state conversation__load-state--error" role="alert">较早记录读取失败：{olderError}<button onClick={() => void loadOlder()}>重试</button></p>}
-        {!items.length && !threadId && emptyMessage && <div className="conversation__empty-message">{emptyTitle && <h2>{emptyTitle}</h2>}<p>{emptyMessage}</p></div>}{!items.length && !threadId && !emptyMessage && (workflow ? <div className="conversation__empty"><span aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.4"><ellipse cx="24" cy="24" rx="19" ry="8" transform="rotate(52 24 24)"/><ellipse cx="24" cy="24" rx="19" ry="8" transform="rotate(-52 24 24)"/><circle cx="24" cy="24" r="5" fill="currentColor" stroke="none"/><circle cx="35.7" cy="9" r="3.2" fill="currentColor" stroke="none"/><circle cx="12.3" cy="39" r="3.2" fill="currentColor" stroke="none"/></svg></span><h2 className={workflow?.kind === "visual" ? "conversation__empty-title--gradient" : undefined}>{workflow ? workflow.kind === "visual" ? "把材料变成成套图片" : "开始处理内容" : workspaceName}</h2><p>{workflow ? workflow.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕。此入口仅支持 YouTube。" : workflow.kind === "visual" ? "拖入 Word 或正文，用自然语言说明张数、风格和要求。" : "添加内容或文件，描述处理要求。" : "选择项目，描述创作或处理要求。"}</p></div> : <div className="conversation__empty"><p>选择项目，描述创作或处理要求。</p></div>)}
+        {!items.length && !threadId && !controlledWorkflow?.results && emptyMessage && <div className="conversation__empty-message">{emptyTitle && <h2>{emptyTitle}</h2>}<p>{emptyMessage}</p></div>}{!items.length && !threadId && !controlledWorkflow?.results && !emptyMessage && (workflow ? <div className="conversation__empty"><span aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.4"><ellipse cx="24" cy="24" rx="19" ry="8" transform="rotate(52 24 24)"/><ellipse cx="24" cy="24" rx="19" ry="8" transform="rotate(-52 24 24)"/><circle cx="24" cy="24" r="5" fill="currentColor" stroke="none"/><circle cx="35.7" cy="9" r="3.2" fill="currentColor" stroke="none"/><circle cx="12.3" cy="39" r="3.2" fill="currentColor" stroke="none"/></svg></span><h2 className={workflow?.kind === "visual" ? "conversation__empty-title--gradient" : undefined}>{workflow ? workflow.kind === "visual" ? "把材料变成成套图片" : "开始处理内容" : workspaceName}</h2><p>{workflow ? workflow.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕。此入口仅支持 YouTube。" : workflow.kind === "visual" ? "拖入 Word 或正文，用自然语言说明张数、风格和要求。" : "添加内容或文件，描述处理要求。" : "选择项目，描述创作或处理要求。"}</p></div> : <div className="conversation__empty"><p>选择项目，描述创作或处理要求。</p></div>)}
         {turns.some((turn) => (turn.historyWarnings?.length ?? 0) > 0) && <p className="conversation__load-state" role="status">导入历史只展示公开文字，旧工具和图片记录尚未完整还原；过长文字会标为摘录。</p>}
         {threadId && <AuxWorkerTaskPanel key={`aux:${threadId}`} threadId={threadId} turnId={lastTurn?.id ?? ""} turnStatus={lastTurn?.status} onHandoff={text => setDraft(current => current.trim() ? `${current.trimEnd()}\n\n${text}` : text)} />}
         <ConversationTimeline key={threadId} entries={controlledWorkflow?.formatEntries?controlledWorkflow.formatEntries(items):items} taskTurnId={taskTurnId} focusedEntryKey={taskDetailFocus.key} focusRequest={taskDetailFocus.request} afterTurn={workflow?.kind === "visual" ? (turnId) => {
@@ -1448,6 +1454,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
         }} />
         {!preparation && threadId && !running && !activeTurn && <section aria-label="管线结果入口">{items.filter(({ item }) => item.id && (item.type === 'dynamicToolCall' && item.tool === 'echo_pipeline_preview' || item.type === 'commandExecution' && String(item.command ?? '').includes('bridge.py') && String(item.command ?? '').includes('--bound-context'))).map(entry => <button className="ghost-button" key={entry.key} onClick={() => { setPipelineNotice(''); setPipelineSource({ threadId, turnId: entry.turnId, itemId: String(entry.item.id) }); }}>审阅管线成品</button>)}</section>}
+        {controlledWorkflow?.results}
         {pipelineSource && pipelineSource.threadId === threadId && <KnowledgePipelineReviewPanel source={pipelineSource} onClose={() => setPipelineSource(null)} onHandoff={value => {
           if (value.kind === 'topic') { if (!onReviewPipelineTopic) { setPipelineNotice('知识页导航入口不可用，请先保存当前工作再重试。'); return; } onReviewPipelineTopic(value); }
           else if (value.kind === 'knowledge') { if (!onContinueKnowledgeSave) { setPipelineNotice('知识页保存入口不可用，项目稿件已保留。'); return; } onContinueKnowledgeSave(value); }
@@ -1505,6 +1512,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           </div>)}
           {!skillsLoading && !skillsError && !skillReadErrors.length && !skillChoices.length && <p>没有匹配的技能，仍可直接发送文字。</p>}
         </div>}
+        {controlledWorkflow?.attachmentPreview}
+        {controlledWorkflow?.attachFiles && <input ref={controlledFilePicker} hidden type="file" multiple accept=".png,.jpg,.jpeg,.webp,.mp4,.mov,.webm,.m4v" onChange={event => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ''; if (files.length) controlledWorkflow.attachFiles?.(files); }} />}
         {productTemplate && <div className="conversation__template-binding" role="status"><span>使用 {productTemplates.length} 组模板：{productTemplates.map(template => `「${template.name}」`).join("、")}</span><button type="button" aria-label="移除商品模板" onClick={onClearProductTemplate}>×</button></div>}
         {messageReference && <div className="conversation__knowledge-reference"><div><span>引用 · {messageReference.title}</span><button type="button" aria-label="移除知识库引用" onClick={onClearMessageReference}>×</button></div><blockquote>{messageReference.text}</blockquote></div>}
         <textarea ref={composerTextarea} value={draft} onChange={(event) => updateDraft(event.target.value)} onPaste={(event) => { void attachPastedFiles(event); }} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => {
@@ -1518,7 +1527,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         }} placeholder={chatAnalysis ? "确认聊天中的本人身份，或继续补充分析要求…" : composerPlaceholder ?? (preparation ? "继续补充资料或确认整理方向…" : workflow?.kind === "visual" ? `添加内容或文件，描述${workflow.title}的主题和制作要求…` : workflow?.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕…" : workflow?.kind === "text" ? "添加内容，描述处理要求…" : "输入消息，或输入 / 选择操作与技能…")} rows={2} />
 {visualInput && <ConversationVisualInput key={`${draftKey}:${visualInput}`} kind={visualInput} onClose={() => setVisualInput(null)} onAttach={attachVisual} />}
 <div className="conversation__composer-footer conversation__composer-footer--sample">
-<ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation || !!chatAnalysis || !!controllerContinuation||!!controlledWorkflow} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={controlledWorkflow||chatAnalysis?null:<>
+<ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation || !!chatAnalysis || !!controllerContinuation||!!controlledWorkflow} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={controlledWorkflow?.attachFiles ? <button type="button" disabled={controlledWorkflow.disabled} onClick={() => controlledFilePicker.current?.click()}><ComposerMenuIcon kind="file"/><span>截图或录屏</span><small>录屏提取一帧作为参考</small></button> : controlledWorkflow||chatAnalysis?null:<>
   <button aria-label="文件和图片" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("files")}><ComposerMenuIcon kind="file"/><span>文件和图片</span><small>添加参考资料</small></button>
   <button aria-label="参考文件夹" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("folders")}><ComposerMenuIcon kind="folder"/><span>参考文件夹</span><small>引用文件夹中的资料</small></button>
   {!embedded && onPrepareKnowledge && <><button aria-label="整理资料" disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("intake"); }}><ComposerMenuIcon kind="draft"/><span>整理资料</span></button><button aria-label="处理收件箱" disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("ingest"); }}><ComposerMenuIcon kind="inbox"/><span>处理收件箱</span></button></>}

@@ -8,6 +8,8 @@ test('视频复用完整会话组件发送到所属视频，不新建普通线�
   context.mock.method(codexAccountApi,'subscribe',()=>()=>{});
   const {window}=parseHTML('<html><body></body></html>');window.document.oninput=null;
   Object.defineProperty(window,'location',{value:{protocol:'http:'},configurable:true});
+  window.requestAnimationFrame = () => 0;
+  window.cancelAnimationFrame = () => {};
   const storage=new Map<string,string>();Object.defineProperty(window,'localStorage',{value:{getItem:(key:string)=>storage.get(key)??null,setItem:(key:string,value:string)=>storage.set(key,value)},configurable:true});
   Object.assign(globalThis,{React,window,document:window.document,HTMLElement:window.HTMLElement,HTMLInputElement:window.HTMLInputElement,HTMLTextAreaElement:window.HTMLTextAreaElement,Event:window.Event,Node:window.Node,IS_REACT_ACT_ENVIRONMENT:true});Object.defineProperty(globalThis,'navigator',{value:window.navigator,configurable:true});
   context.mock.method(conversationApi,'preferences',async()=>({pinnedThreads:[],collapsedCwds:[]}));context.mock.method(conversationApi,'savePreferences',async value=>value);

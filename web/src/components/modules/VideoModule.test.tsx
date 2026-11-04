@@ -62,8 +62,14 @@ test('空白视频从聊天创建选中模板，首次规划失败重试复用�
   let creates = 0, plans = 0;
   let document = { ...fixture('A', 1), template: 'handdraw' as const };
   context.mock.method(videoApi, 'create', async (_project, input) => { creates++; assert.equal(input.template, 'handdraw'); assert.equal(input.brief, '用我的 IP 讲一个故事'); return document; });
-  context.mock.method(videoApi, 'update', async (_project, _id, input) => { document = { ...document, brief: input.brief!, revision: 2 }; return document; });
-  context.mock.method(videoApi, 'action', async (_project, id, revision, kind) => { assert.equal(id, document.id); assert.equal(revision, document.revision); assert.equal(kind, 'plan'); if (++plans === 1) throw new Error('模型暂不可用'); return { ...document, status: 'planned' }; });
+  context.mock.method(videoApi, 'update', async (_project, _id, input) => { document = { ...document, brief: input.brief!, revision: document.revision + 1 }; return document; });
+  let uploaded = 0;
+  context.mock.method(videoApi, 'upload', async (_project, id, revision, kind, file, reference) => {
+    assert.equal(id, document.id); assert.equal(revision, document.revision); assert.equal(kind, 'image');
+    assert.equal(file.name, '实际截图.png'); assert.equal(reference, true); uploaded++;
+    document = { ...document, revision: revision + 1 }; return document;
+  });
+  context.mock.method(videoApi, 'action', async (_project, id, revision, kind) => { assert.equal(id, document.id); assert.equal(revision, document.revision); assert.equal(kind, 'plan'); if (++plans === 1) throw new Error('模型暂不可用'); return { ...document, status: 'planned', shots: [{id:'first-shot',narration:'这是一段已保存的旁白',imagePrompt:'展示 App'}] }; });
   const { createRoot } = await import('react-dom/client'); const host = globalThis.document.createElement('div'); const root = createRoot(host);
   try {
     await act(async () => root.render(<VideoModule projectId="A" conversationContext={{ bootstrap: null, workspaceDirectories: [], skillConfigurationRevision: 0, onSelectProject: () => {} }} />));
@@ -74,6 +80,12 @@ test('空白视频从聊天创建选中模板，首次规划失败重试复用�
     assert.ok(host.querySelector('[aria-label="添加内容与操作"]'));
     assert.ok(host.querySelector('.conversation__voice'));
     assert.equal(host.querySelector('.video-chat-composer'), null);
+    const screenshot = new File(['fixture'], '实际截图.png', {type:'image/png'});
+    const drop = new window.Event('drop', {bubbles:true, cancelable:true});
+    Object.defineProperty(drop, 'dataTransfer', {value: {files:[screenshot], items:[]}});
+    await act(async () => host.querySelector('.conversation__main')!.dispatchEvent(drop));
+    assert.match(host.querySelector('[aria-label="待添加的参考素材"]')!.textContent!, /实际截图/);
+    assert.equal(uploaded, 0);
     const input = host.querySelector<HTMLTextAreaElement>('.conversation__composer textarea')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
     await act(async () => { setter.call(input, '用我的 IP 讲一个故事'); input.dispatchEvent(new window.Event('input', { bubbles: true })); });
@@ -81,7 +93,10 @@ test('空白视频从聊天创建选中模板，首次规划失败重试复用�
     assert.match(host.textContent!, /模型暂不可用/); assert.equal(input.value, '用我的 IP 讲一个故事');
     await act(async () => host.querySelector<HTMLButtonElement>('.conversation__send')!.click());
     assert.equal(creates, 1); assert.equal(plans, 2); assert.equal(input.value, '');
+    assert.equal(uploaded, 1);
     assert.equal(ordinaryThreads, 0);
+    assert.match(host.querySelector('.conversation__message-column .video-chat-results')!.textContent!, /待对齐.*已保存的旁白/s);
+    assert.doesNotMatch(host.querySelector('.conversation__message-column')!.textContent!, /把文稿和素材做成视频/);
     const preview = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '预览')!;
     await act(async () => preview.click()); assert.ok(host.querySelector('.video-preview-panel'));
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="关闭视频预览"]')!.click()); assert.equal(host.querySelector('.video-preview-panel'), null);

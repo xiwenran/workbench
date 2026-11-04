@@ -340,7 +340,6 @@
 .rj-workspace .rj-template-list button[aria-selected="true"],
 .rj-workspace .rj-template-list button[aria-selected="true"]:hover,
 .rj-workspace .rj-template-list button[aria-selected="true"]:focus-visible,
-.video-sidebar .video-template-list button[aria-pressed="true"],
 .zhifa-module .zf-primary-nav-btn.active,
 .zhifa-module .zf-primary-nav-btn.active:hover,
 .zhifa-module .zf-nav-list > button.selected,
@@ -445,7 +444,7 @@
   .conversation__nav-project-toggle.is-current, .native-workflow__references article.is-selected,
   .native-workflow__preview-pages > div.is-selected, .cc-tool-card.is-active,
   .rj-template-list button[aria-selected="true"], .rj-nav button[aria-current="page"],
-  .research-nav__items button.is-active, .video-template-list button[aria-pressed="true"],
+  .research-nav__items button.is-active, .video-template-list article.is-selected,
   .zf-nav-list > button.selected, .history-row.is-selected,
   .studio-settings-tabs button.is-active, .knowledge-settings__tabs [aria-selected="true"],
   .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active),
@@ -461,7 +460,7 @@
   .conversation__nav-project-toggle.is-current, .native-workflow__references article.is-selected,
   .native-workflow__preview-pages > div.is-selected, .cc-tool-card.is-active,
   .rj-template-list button[aria-selected="true"], .rj-nav button[aria-current="page"],
-  .research-nav__items button.is-active, .video-template-list button[aria-pressed="true"],
+  .research-nav__items button.is-active, .video-template-list article.is-selected,
   .zf-nav-list > button.selected, .history-row.is-selected,
   .studio-settings-tabs button.is-active, .knowledge-settings__tabs [aria-selected="true"],
   .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active)::after {
@@ -1232,9 +1231,6 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 /* 图片创作：画幅、内容密度的小标题与「用途」一样居中，组与组之间留出同样的间距 */
 :root .native-workflow__ratios > span { text-align: center; margin: 0 0 2px; }
 :root .native-workflow__ratios { margin: 0 0 14px; row-gap: 6px; }
-/* 视频模板卡：副标题一行显示，放不下用省略号，不让单个字掉到第二行 */
-:root .video-template-list button > span:not(.video-template-mark) { min-width: 0; }
-:root .video-template-list button > span:not(.video-template-mark) > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* 图文合成：分段按钮（PPT/Word、轻中强、原图/处理后、关低中高、布局类型）文字上下左右居中 */
 :root .rj-workspace .rj-seg button { display: flex; align-items: center; justify-content: center; height: 28px; min-height: 28px; padding: 0 6px; line-height: 1; }
 /* 图文合成：「输入来源」的导入按钮按原型等宽铺满一行（两个对半，三个三等分），单个按钮也铺满 */
