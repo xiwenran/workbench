@@ -33,6 +33,29 @@ def existing_sku_matches(current, original, images_enabled):
     return {key: after.get(key) for key in before} == before
 
 
+def sku_enabled(row, enable=False):
+    """按真实开关读启用状态；旧按钮只用于仍呈现旧控件的页面。"""
+    from playwright.sync_api import expect
+    switches = row.locator('.d-switch-simulator input[type=checkbox]')
+    count = switches.count()
+    if count == 1:
+        if enable and not switches.is_checked():
+            switches.locator('..').click()
+            expect(switches).to_be_checked()
+        return switches.is_checked()
+    if count != 0:
+        raise RuntimeError('规格启用开关不唯一，停止保存')
+    action = row.locator('.sku-enabled-btn')
+    text = action.inner_text().strip() if action.count() == 1 else None
+    if text not in ('启用', '不启用'):
+        raise RuntimeError('规格启用控件无法唯一核对，停止保存')
+    if enable and text == '启用':
+        action.click()
+        expect(action).to_have_text('不启用')
+        return True
+    return text == '不启用'
+
+
 def load_sku_checkpoint(path):
     if not Path(path).exists():
         return None
@@ -243,8 +266,7 @@ class ProductBrowser:
                 ui.upload_materials(self.browser,self.config,images,self.cache,self.run,target_box=box)
                 ui.sync_images(self.page,box,images,self.cache,self.run)
                 image_id=self.cache[images[0]['name']]['image_id']
-            action=row.locator('.sku-enabled-btn')
-            if action.count() and action.inner_text().strip()=='启用':action.click()
+            if sku_enabled(row, enable=True) is not True:raise RuntimeError('新增规格未启用，停止保存')
             self.expected_new.append({**sku,'image_id':image_id,'enabled':True})
             if self.spec_images:ui.persist_material_cache(self.config,self.cache)
             checkpoint(sku, 'image-bound' if self.spec_images else 'images-disabled')
@@ -292,9 +314,7 @@ class ProductBrowser:
                     or row.get_by_placeholder(ui.NOTE).input_value()!=old['note']
                     or ui.previews(ui.sku_box(self.page, old['name'])) != ([old['image_id']] if self.spec_images and old['image_id'] else [])):
                 raise RuntimeError('已有规格值发生变化，拒绝保存：'+old['platform_sku_id'])
-            action = row.locator('.sku-enabled-btn')
-            text = action.inner_text().strip() if action.count() == 1 else None
-            if text not in ('启用', '不启用') or (text != '启用') != old['available']:
+            if sku_enabled(row) != old['available']:
                 raise RuntimeError('已有规格启用状态无法保留，停止保存')
         ui.reset_row_search(self.page)
         self.assert_spec_names([item['name'] for item in self.expected_new])

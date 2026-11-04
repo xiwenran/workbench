@@ -352,8 +352,9 @@ class PreserveOnlyTests(unittest.TestCase):
                     value.input_value.return_value = old['link'] if placeholder == ui.LINK else old['note']
                 return value
             row.get_by_placeholder.side_effect = field
-            row.locator.return_value.count.return_value = 1
-            row.locator.return_value.inner_text.return_value = '不启用' if old['available'] else '启用'
+            button=Mock();button.count.return_value=1;button.inner_text.return_value='不启用' if old['available'] else '启用'
+            empty=Mock();empty.count.return_value=0
+            row.locator.side_effect=lambda selector: button if selector=='.sku-enabled-btn' else empty
             return row
         with patch.object(ui, 'set_services'), patch.object(ui, 'field', return_value=types.SimpleNamespace(count=lambda: 0)), patch.object(ui, 'sku_row', side_effect=row_for), patch.object(ui, 'reset_row_search'), patch.object(ui, 'sku_box'), patch.object(ui, 'previews', return_value=[]):
             with self.assertRaisesRegex(RuntimeError, '顺序'):
@@ -664,7 +665,7 @@ class DynamicFormBrowserTests(unittest.TestCase):
 
     def test_no_images_closes_switch_and_fills_without_material_calls(self):
         self.page.set_content("""<div><div class="d-switch" onclick="this.querySelector('input').checked=false"><input type="checkbox" checked></div><span>添加规格图</span></div>
-            <input placeholder="请输入规格值"><section><input placeholder="请输入"><input placeholder="请输入"><textarea placeholder="发货链接"></textarea><textarea placeholder="发货说明"></textarea></section>""")
+            <input placeholder="请输入规格值"><section><span class="d-switch-simulator"><input type="checkbox" checked></span><input placeholder="请输入"><input placeholder="请输入"><textarea placeholder="发货链接"></textarea><textarea placeholder="发货说明"></textarea></section>""")
         row=self.page.locator('section')
         self.page.locator('textarea').nth(0).evaluate('(e,p)=>e.placeholder=p',ui.LINK.pattern)
         self.page.locator('textarea').nth(1).evaluate('(e,p)=>e.placeholder=p',ui.NOTE.pattern)
@@ -685,6 +686,23 @@ class DynamicFormBrowserTests(unittest.TestCase):
             for callback in callbacks:callback.assert_not_called()
             self.page.locator('.d-switch input').evaluate('e=>e.checked=true')
             with self.assertRaises(AssertionError):adapter.assert_images_disabled()
+
+    def test_native_enable_switch_reads_and_enables_exact_target(self):
+        self.page.set_content("""<table><tbody><tr><td class="operation"><span class="d-switch-simulator" onclick="this.querySelector('input').checked=true"><input type="checkbox"></span></td></tr></tbody></table>""")
+        row=self.page.locator('tr')
+        self.assertFalse(sku.sku_enabled(row))
+        self.assertTrue(sku.sku_enabled(row, enable=True))
+        self.assertTrue(sku.sku_enabled(row))
+
+    def test_enable_control_missing_or_ambiguous_stops(self):
+        for html in ('<div></div>', '<div><span class="d-switch-simulator"><input type="checkbox"><input type="checkbox"></span></div>'):
+            self.page.set_content(html)
+            with self.assertRaisesRegex(RuntimeError,'启用'):sku.sku_enabled(self.page.locator('div'))
+
+    def test_legacy_enable_button_retains_state(self):
+        self.page.set_content('<div><button class="sku-enabled-btn" onclick="this.innerText=String.fromCharCode(19981,21551,29992)">启用</button></div>')
+        row=self.page.locator('div')
+        self.assertFalse(sku.sku_enabled(row));self.assertTrue(sku.sku_enabled(row,enable=True))
 
     def test_numeric_control_accepts_equivalent_decimal_format(self):
         self.page.set_content('<div class="d-input-number"><input onchange="this.value=String(Number(this.value))"></div>')
