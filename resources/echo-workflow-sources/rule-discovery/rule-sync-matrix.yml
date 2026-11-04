@@ -630,7 +630,7 @@ rules:
   - id: ECHO-TOKEN-OBSERVER-001
     title: "Token 全局观测层"
     category: "workflow"
-    canonical_summary: "Token Tracker CLI 已退役：tt 拒绝所有执行，旧管理器拒绝恢复接入，旧 Stop 入口不运行第三方程序。Claude Echo 状态栏与上下文缓存保留，停止写入 Tracker 缓存；Codex 保留官方额度显示。普通会话查找与启动仍由 huihua 提供。保留安装包和历史数据，未执行卸载。"
+    canonical_summary: "Token Tracker CLI 已退役：tt 拒绝所有执行，旧管理器拒绝恢复接入，旧 Stop 入口不运行第三方程序。Claude Echo 状态栏与上下文缓存保留，停止写入 Tracker 缓存；Codex 保留官方额度显示。会话查找与续接使用工作台原生入口。保留安装包和历史数据，未执行卸载。"
     claude:
       file: "config/CLAUDE.md"
       section: "红线清单（疑似命中就停下来问，即使处于auto 模式）"
@@ -1827,7 +1827,7 @@ rules:
   - id: ECHO-SKILL-OWNERSHIP-001
     title: "新增 Skill 前归属检查"
     category: "process"
-    canonical_summary: "准备新增/新建/拆分 Skill 前，先判断是否为独立业务流程，再查 project-registry.yml、config/skill-end-registry.yml 和 ~/.claude/skills、~/.agents/skills、~/.codex/skills、~/.grok/skills 的现有软链确定归属项目。PreToolUse hook 按 tool_input 动作判定触发（2026-07-04 收紧，不再按用户消息关键词）：Bash 写命令（mkdir/ln/cp/mv/touch/tee/rsync/install）或重定向指向全局 skills 目录、或 Edit/Write/apply_patch 目标落在全局 skills 目录下且文件当前不存在（新建）时阻断——Claude 端 permissionDecision:deny，Codex 端 decision:block；本会话已 Read project-registry.yml 即解锁。只读引用（grep/ls/cat）与编辑已有 SKILL.md 不触发；sudo/env/VAR= 前缀剥离后识别；变量拼接路径、相对路径写入、git clone、python 间接写入识别不了，属诚实边界，靠规则层兜底。独立流程可新建流程级 Skill，但必须落在归属项目或 Echo 管理目录内，再由 Echo 统一软链；link-managed-skill.py 是注册表驱动、默认 dry-run 的专用接线入口。huihua 的 canonical 源为 Echo/.agents/skills/huihua，~/.agents、Claude、Codex、Grok 四端链接必须一致；会话查找严格按当前平台隔离，Codex 以 deep link 续接，Claude Code 与 Grok 在新 Terminal 中直接 resume，未来 CLI 平台差异收敛到 platforms.json；禁止直接写入单端全局 skills 目录形成孤立 Skill。完整 5 步检查清单（归属判断 / 业务流程识别 / 落盘决策 / 双端同步 / 注册脚本）下沉到 skill-manager Skill（V2 B2 阶段）。"
+    canonical_summary: "准备新增/新建/拆分 Skill 前，先判断是否为独立业务流程，再查 project-registry.yml、config/skill-end-registry.yml 和 ~/.claude/skills、~/.agents/skills、~/.codex/skills、~/.grok/skills 的现有软链确定归属项目。PreToolUse hook 按 tool_input 动作判定触发（2026-07-04 收紧，不再按用户消息关键词）：Bash 写命令（mkdir/ln/cp/mv/touch/tee/rsync/install）或重定向指向全局 skills 目录、或 Edit/Write/apply_patch 目标落在全局 skills 目录下且文件当前不存在（新建）时阻断——Claude 端 permissionDecision:deny，Codex 端 decision:block；本会话已 Read project-registry.yml 即解锁。只读引用（grep/ls/cat）与编辑已有 SKILL.md 不触发；sudo/env/VAR= 前缀剥离后识别；变量拼接路径、相对路径写入、git clone、python 间接写入识别不了，属诚实边界，靠规则层兜底。独立流程可新建流程级 Skill，但必须落在归属项目或 Echo 管理目录内，再由 Echo 统一软链；link-managed-skill.py 是注册表驱动、默认 dry-run 的专用接线入口。禁止直接写入单端全局 skills 目录形成孤立 Skill。完整 5 步检查清单（归属判断 / 业务流程识别 / 落盘决策 / 双端同步 / 注册脚本）下沉到 skill-manager Skill（V2 B2 阶段）。"
     claude:
       file: "config/CLAUDE.md"
       section: "新增 Skill 前归属检查"

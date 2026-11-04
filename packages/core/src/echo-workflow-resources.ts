@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 
-export const ECHO_WORKFLOW_MANIFEST_SHA256 = "52ccb78540857a2e89edb8bff632741e2ceda00899a3188ff1a92de2b16c81af";
+export const ECHO_WORKFLOW_MANIFEST_SHA256 = "30e93d524b412d76fbf8c1e99874ce5df2872d8c9a666d15bade7ef5483034b5";
 export const ECHO_WORKFLOW_SOURCE_FILES = [
   "config/AGENTS.md", "config/CLAUDE.md", "writing-guidance.md",
   "rule-discovery/query_rules.py", "rule-discovery/rule-sync-matrix.yml", "rule-discovery/bridge.py",

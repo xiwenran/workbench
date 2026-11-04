@@ -146,14 +146,14 @@
     },
     {
       "path": "rule-discovery/rule-sync-matrix.yml",
-      "sha256": "e8073e4e4a142f074dd1e3fde028d943b86d4563054c6b65021cacdf253f52b8",
-      "bytes": 187990,
+      "sha256": "fd2fbf04d94aca3f7cb13df3d1fd6f74f1cc0a740d302085c0b3e0d4b0213cec",
+      "bytes": 187696,
       "source": {
         "path": "Echo/config/rule-sync-matrix.yml",
         "sha256": "e8073e4e4a142f074dd1e3fde028d943b86d4563054c6b65021cacdf253f52b8",
         "bytes": 187990
       },
-      "transformation": "verbatim authoritative read-only contract"
+      "transformation": "portable-v1: retire huihua references from the pinned Echo rule matrix"
     },
     {
       "path": "rule-discovery/bridge.py",
