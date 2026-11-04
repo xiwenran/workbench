@@ -10,7 +10,7 @@ const runtimeModule = await import(pathToFileURL(path.resolve("vendor/zhifa/inte
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6Xs8AAAAASUVORK5CYII=", "base64");
 const config = (): ZhifaRuntimeConfig => ({ feishu: { appId: "fixture-app", appSecret: "fixture-secret", appToken: "fixture-base", tableId: "fixture-table", tables: { xiaohongshu: { appToken: null, tableId: "" }, douyin: { appToken: null, tableId: "" } } }, yixiaoer: { teamId: "fixture-team", clientId: "", apiKey: "fixture-key" }, schedule: { periods: [], isMasterPublisher: false }, defaultMusic: null });
 function workspace(sourceIds: string[]): ZhifaWorkspaceState { return { schemaVersion: 1, sourceIds, activeTopic: "", selectedNoteKey: "", accounts: [{ label: "账号甲", platform: "xiaohongshu", storeGroup: "店铺甲" }], windows: [{ start: "09:00", end: "18:00" }], intervalMin: 30, startDate: "2026-11-01", assignments: {}, topicOverrides: {}, noteDrafts: {} }; }
-async function fixture(options: { unknownCreate?: boolean; fingerprintError?: boolean; fakeScheduler?: boolean; slowUploadMs?: number; beforeUpload?: (files: string[]) => Promise<void> } = {}) {
+async function fixture(options: { unknownCreate?: boolean; lostCreateResponse?: boolean; fingerprintError?: boolean; fakeScheduler?: boolean; slowUploadMs?: number; beforeUpload?: (files: string[]) => Promise<void> } = {}) {
   await fs.mkdir(output, { recursive: true }); const root = await fs.mkdtemp(path.join(output, "fixture-"));
   await fs.mkdir(path.join(root, "p1", "materials", "主题甲", "模板1"), { recursive: true }); await fs.mkdir(path.join(root, "p2"));
   await fs.writeFile(path.join(root, "p1", "materials", "主题甲", "模板1", "1.png"), png);
@@ -23,13 +23,19 @@ async function fixture(options: { unknownCreate?: boolean; fingerprintError?: bo
       state.requests.push({ url: request.url, method: request.method, data });
       let response: unknown;
       if (request.url.includes("tenant_access_token")) response = { tenant_access_token: "fixture-access", expire: 3600 };
-      else if (request.url.endsWith("/fields")) response = { code: 0, data: { items: ["导入指纹", "标题", "正文", "素材"].map(field_name => ({ field_name })), has_more: false } };
+      else if (request.url.endsWith("/fields")) response = { code: 0, data: { items: ["导入指纹", "标题", "正文", "素材", "小红书发布状态"].map(field_name => ({ field_name })), has_more: false } };
       else if (request.url.includes("/records/search")) {
         if (options.fingerprintError && (data as { filter?: unknown })?.filter) throw new Error("mock fingerprint unavailable");
         const filter = (data as { filter?: { conditions?: { value?: string[] }[] } })?.filter;
         const fingerprint = filter?.conditions?.[0]?.value?.[0];
         response = { code: 0, data: { items: fingerprint ? state.rows.filter(row => row.fields["导入指纹"] === fingerprint) : state.rows, has_more: false } };
-      } else if (request.url.endsWith("/records")) { state.creates++; if (options.unknownCreate) { const e = new Error("mock timeout"); Object.assign(e, { code: "ETIMEDOUT" }); throw e; } const row = { record_id: `rec-${state.creates}`, fields: (data as { fields: Record<string, unknown> }).fields }; state.rows.push(row); response = { code: 0, data: { record: row } }; }
+      } else if (request.url.endsWith("/records")) {
+        state.creates++;
+        const row = { record_id: `rec-${state.creates}`, fields: (data as { fields: Record<string, unknown> }).fields };
+        if (!options.unknownCreate) state.rows.push(row);
+        if (options.unknownCreate || options.lostCreateResponse) throw Object.assign(new Error("mock timeout"), { code: "ETIMEDOUT" });
+        response = { code: 0, data: { record: row } };
+      }
       else if (request.url.includes("/medias/upload")) { if (options.slowUploadMs) await new Promise(resolve => setTimeout(resolve, options.slowUploadMs)); state.uploads++; response = { code: 0, data: { file_token: `file-${state.uploads}` } }; }
       else if (request.url.includes("/teams")) response = { data: [{ id: "fixture-team", name: "fixture-team" }] };
       else if (request.url === "/v2/platform/accounts") response = { data: { data: [{ id: "dy-1", platformName: "抖音", platformAccountName: "抖音甲" }], totalSize: 1 } };
@@ -54,8 +60,8 @@ async function fixture(options: { unknownCreate?: boolean; fingerprintError?: bo
     }
     return runtime;
   };
-  const service = new ZhifaIntegrationService({ dataRoot: root, getProjectRoot: async id => { assert.ok(["p1", "p2"].includes(id)); return path.join(root, id); }, getRuntimeConfig: async () => runtimeConfig, runtimeFactory });
-  return { service, root, state, setConfig(value: ZhifaRuntimeConfig) { runtimeConfig = value; } };
+  const openService = () => new ZhifaIntegrationService({ dataRoot: root, getProjectRoot: async id => { assert.ok(["p1", "p2"].includes(id)); return path.join(root, id); }, getRuntimeConfig: async () => runtimeConfig, runtimeFactory });
+  return { service: openService(), openService, root, state, setConfig(value: ZhifaRuntimeConfig) { runtimeConfig = value; } };
 }
 async function prepare(f: Awaited<ReturnType<typeof fixture>>) {
   const source = await f.service.registerSource("p1", "materials"); const scan = await f.service.scan("p1", [source.sourceId]);
@@ -127,14 +133,16 @@ test("迁入账号配置损坏时明确停止，不自动放开全部账号", as
 });
 async function finished(service: ZhifaIntegrationService, jobId: string) { for (let i = 0; i < 100; i++) { const job = await service.importJob("p1", jobId); if (job.state !== "running") return job; await new Promise(resolve => setTimeout(resolve, 10)); } throw new Error("mock导入没有结束"); }
 
-test("冻结原服务：预览只读、确认幂等、导入不自动设待发布", async () => {
+test("预览只读、确认幂等、小红书建档为待处理且不传主题", async () => {
   const f = await fixture(); const { input } = await prepare(f);
   const preview = await f.service.previewImport("p1", [input]); assert.equal(preview.summary.ready, 1, JSON.stringify(preview)); assert.equal(f.state.uploads, 0); assert.equal(f.state.creates, 0);
   assert.ok(f.state.requests.every(r => !r.url.endsWith("/fields") || r.method === "get"));
   const [one, two] = await Promise.all([f.service.confirmImport("p1", preview.previewId), f.service.confirmImport("p1", preview.previewId)]); assert.equal(one.jobId, two.jobId);
   const job = await finished(f.service, one.jobId); assert.equal(job.state, "completed", JSON.stringify(job)); assert.equal(job.results[0].status, "created"); assert.equal(f.state.creates, 1);
   assert.equal(f.state.rows[0].fields["标题"], input.title); assert.equal(f.state.rows[0].fields["正文"], input.body); assert.equal(f.state.rows[0].fields["标签"], input.tags!.join("\n"));
-  assert.equal(f.state.rows[0].fields["小红书发布状态"], undefined); assert.equal(f.state.rows[0].fields["发布状态"], undefined);
+  assert.equal(f.state.rows[0].fields["小红书发布状态"], "待处理");
+  assert.equal("笔记主题" in f.state.rows[0].fields, false);
+  assert.equal("抖音发布状态" in f.state.rows[0].fields, false);
   const repeated = await f.service.previewImport("p1", [input]); assert.equal(repeated.summary.skipped, 1); assert.equal(f.state.creates, 1);
   assert.equal((await f.service.status("p1")).scheduler.running, false);
   await fs.writeFile(path.join(f.root, "receipt.json"), JSON.stringify({ previewReadOnly: true, uniqueJob: one.jobId, importedRecord: job.results[0].recordId, platformPublishTriggered: false })); await f.service.dispose();
@@ -506,8 +514,45 @@ test("最终主题用于审批：不同扫描主题经input.topic或工作区覆
       await noImportWrites(f);
       const { jobId } = await f.service.confirmImport("p1", preview.previewId, preview.approvalFingerprint);
       assert.equal((await finished(f.service, jobId)).state, "completed");
-      assert.deepEqual(f.state.rows.map(row => row.fields["笔记主题"]), ["统一最终主题", "统一最终主题"]);
+      assert.ok(f.state.rows.every(row => !("笔记主题" in row.fields)));
     } finally { await f.service.dispose(); }
+  });
+});
+
+test("服务重启后从本地恢复最终主题，拦截跨店铺同课排期", async t => {
+  for (const lostCreateResponse of [false, true]) await t.test(lostCreateResponse ? "建档成功但回执超时" : "建档正常返回", async () => {
+    const f = await fixture({ lostCreateResponse });
+    const reopened = f.openService();
+    try {
+      const { input } = await prepare(f);
+      await fs.mkdir(path.join(f.root, "p1/materials/主题乙/模板2"), { recursive: true });
+      await fs.writeFile(path.join(f.root, "p1/materials/主题乙/模板2/1.png"), png);
+      const state = await f.service.getWorkspaceState("p1");
+      await f.service.saveWorkspaceState("p1", state.revision, {
+        ...state.state!,
+        accounts: [...state.state!.accounts, { label: "账号乙", platform: "xiaohongshu", storeGroup: "店铺乙" }],
+      });
+      const first = await f.service.previewImport("p1", [{ ...input, topic: "同课最终主题" }]);
+      const { jobId } = await f.service.confirmImport("p1", first.previewId);
+      assert.equal((await finished(f.service, jobId)).results[0].status, lostCreateResponse ? "unknown" : "created");
+      await f.service.dispose();
+      const row = f.state.rows[0];
+      assert.equal(row.fields["小红书发布状态"], "待处理");
+      assert.equal("笔记主题" in row.fields, false);
+      // 飞书查询可能用富文本返回指纹。
+      row.fields["导入指纹"] = { value: [{ text: row.fields["导入指纹"] }] };
+      const scan = await reopened.scan("p1", [input.sourceId]);
+      const second = scan.topics.find(topic => topic.topic === "主题乙")!.notes[0];
+      const next = { ...input, noteKey: second.noteKey, accountName: "账号乙", scheduledAt: "2026-11-01T09:01+08:00" };
+      const blocked = await reopened.previewImport("p1", [{ ...next, topic: "同课最终主题" }]);
+      assert.equal(blocked.summary.failed, 1);
+      assert.match(blocked.records[0].error!, /跨店铺同主题.*间隔/);
+      assert.equal((await reopened.previewImport("p1", [next])).summary.ready, 1);
+      assert.equal(f.state.creates, 1);
+    } finally {
+      await f.service.dispose();
+      await reopened.dispose();
+    }
   });
 });
 

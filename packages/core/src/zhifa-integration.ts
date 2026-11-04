@@ -37,7 +37,8 @@ export interface ZhifaIntegrationOptions {
   runtimeFactory?: (options: { root: string; publishFactsRoot: string; config: JsonObject }) => ZhifaRuntime;
 }
 interface Context { root: string; dir: string; signature: string; config: ZhifaRuntimeConfig; runtime: ZhifaRuntime; notes: Map<string, RawNote & { sourceId: string; topic: string }>; sources: ZhifaSource[] }
-interface FrozenEntry { input: ZhifaImportInput; images: (RawImage & { hash: string })[]; videos: (RawImage & { hash: string })[]; fingerprint: string; fields: JsonObject }
+interface FrozenEntry { input: ZhifaImportInput & { topic: string }; images: (RawImage & { hash: string })[]; videos: (RawImage & { hash: string })[]; fingerprint: string; fields: JsonObject }
+interface ImportJournal { state: "creating" | "created" | "unknown"; recordId?: string; noteKey?: string; platform?: ZhifaPlatform; topic?: string }
 interface Preview { projectId: string; signature: string; workspaceRevision: number; entries: FrozenEntry[]; view: ZhifaImportPreview; createdAt: number; jobId?: string }
 interface Upload { projectId: string; uploadId: string; sourceId: string; label: string; relativePath: string; files: string[]; bytes: number; complete: boolean; failed?: boolean }
 interface PublishLease { token: string; projectId: string; context: Context | null; runtime: ZhifaRuntime | null; preparing: boolean; manualInFlight: boolean; schedulerOwned: boolean; stopRequested: boolean }
@@ -48,6 +49,14 @@ async function fileHash(file: string) { const hash = createHash("sha256"); for a
 const platforms: ZhifaPlatform[] = ["xiaohongshu", "douyin"];
 function platform(value: unknown): ZhifaPlatform { if (!platforms.includes(value as ZhifaPlatform)) fail("请选择小红书或抖音"); return value as ZhifaPlatform; }
 function text(value: unknown, label: string, max = 500, empty = false): string { if (typeof value !== "string" || value.length > max || (!empty && !value.trim()) || /[\x00]/.test(value)) fail(`${label}不正确`); return value; }
+function readImportFingerprint(fields: JsonObject) {
+  const field = fields["导入指纹"];
+  const value = field && typeof field === "object" && "value" in field ? field.value : field;
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map(part => typeof part === "string" ? part : part?.text || "").join("");
+  if (value && typeof value === "object" && "text" in value && typeof value.text === "string") return value.text;
+  return "";
+}
 function inside(root: string, file: string) { const rel = path.relative(root, file); if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) fail("素材超出当前项目目录"); return file; }
 async function json<T>(file: string, fallback: T): Promise<T> { try { if (!(await fs.lstat(file)).isFile()) fail("知发记录含异常链接"); return JSON.parse(await fs.readFile(file, "utf8")) as T; } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return fallback; throw new ZhifaIntegrationError("知发记录无法读取，请检查文件后重试"); } }
 async function atomic(file: string, value: unknown) { const tmp = `${file}.${randomUUID()}.tmp`; await fs.writeFile(tmp, JSON.stringify(value), { mode: 0o600, flag: "wx" }); await fs.rename(tmp, file); }
@@ -339,11 +348,16 @@ export class ZhifaIntegrationService {
     return { accountGroups, currentItems: [...c.notes.values()].map(note => ({ noteKey: note.noteKey, topicKey: workspace.state?.topicOverrides?.[note.topic] || note.topic })) };
   }
   async #reservations(c: Context, projectId: string) {
-    const records: ZhifaRecord[] = [];
-    for (const selected of platforms.filter(p => configured(c.config, "feishu", p))) records.push(...(await c.runtime.feishu.getRecords(undefined, selected)).map(record => c.runtime.feishu.parseRecord({ ...record, __platform: selected })));
+    const records: { record: ZhifaRecord; fingerprint: string }[] = [];
+    for (const selected of platforms.filter(p => configured(c.config, "feishu", p))) {
+      for (const raw of await c.runtime.feishu.getRecords(undefined, selected)) {
+        records.push({ record: c.runtime.feishu.parseRecord({ ...raw, __platform: selected }), fingerprint: readImportFingerprint(raw.fields as JsonObject) });
+      }
+    }
     const { accountGroups } = await this.#scheduleContext(c);
-    // 模板身份只从同 recordId 的本机导入回执恢复；远端标题和时间不是身份。
+    // 只使用本机导入记录恢复模板和主题，通过记录 ID 或同平台的完整指纹关联。
     const identities = new Map<string, string | null>();
+    const localImports = new Map<string, ImportJournal>();
     const bind = (recordId: unknown, noteKey: unknown, selected = "") => {
       if (typeof recordId !== "string" || typeof noteKey !== "string" || !noteKey.includes("/") || !noteKey.split("/").at(-1)?.trim()) return;
       const key = `${selected}:${recordId}`;
@@ -356,12 +370,21 @@ export class ZhifaIntegrationService {
         if (job.projectId !== projectId) continue;
         for (const result of job.results || []) if (["created", "skipped"].includes(result.status)) bind(result.recordId, result.noteKey);
       } else if (/^import-[a-f0-9]{64}\.json$/i.test(name)) {
-        const receipt = await json<{ state?: string; recordId?: string; noteKey?: string; platform?: string }>(path.join(c.dir, name), {});
-        if (receipt.state === "created" && platforms.includes(receipt.platform as ZhifaPlatform)) bind(receipt.recordId, receipt.noteKey, receipt.platform);
+        const receipt = await json<ImportJournal | null>(path.join(c.dir, name), null);
+        if (!receipt?.platform || !platforms.includes(receipt.platform)) continue;
+        if (receipt.state === "created") bind(receipt.recordId, receipt.noteKey, receipt.platform);
+        if (typeof receipt.topic !== "string" || !receipt.topic.trim()) continue;
+        if (receipt.recordId) {
+          localImports.set(`${receipt.platform}:${receipt.recordId}`, receipt);
+        } else if (receipt.state === "creating" || receipt.state === "unknown") {
+          // 飞书可能已写入但响应未送达，此时只能用同平台的完整导入指纹关联。
+          const fingerprint = name.slice("import-".length, -".json".length);
+          localImports.set(`${receipt.platform}:${fingerprint}`, receipt);
+        }
       }
     }
     const existing: JsonObject[] = [];
-    for (const record of records) {
+    for (const { record, fingerprint } of records) {
       const reservations = c.runtime.collectReservations([record]);
       // 已发布记录使用服务端读取的真实时间，不伪装为活跃状态。
       for (const selected of platforms) {
@@ -374,11 +397,13 @@ export class ZhifaIntegrationService {
       for (const reservation of reservations) {
         const selected = String(reservation.platform);
         const key = `${selected}:${record.recordId}`;
-        const noteKey = identities.has(key) ? identities.get(key) : identities.get(`:${record.recordId}`);
+        const local = localImports.get(key) ?? localImports.get(`${selected}:${fingerprint}`);
+        const noteKey = identities.has(key) ? identities.get(key) : local?.noteKey ?? identities.get(`:${record.recordId}`);
+        const topic = record.topic || local?.topic || "";
         const timestamp = Number(reservation.timestamp);
         // 时间统一为显式北京时间，避免本机 TZ 影响窗口边界。
         const publishTime = new Date(timestamp + 8 * 3600000).toISOString().slice(0, 16) + ":00+08:00";
-        existing.push({ ...reservation, publishTime, recordId: record.recordId, noteKey: noteKey || "", scope: record.topic ? "topic" : "time", topicKey: record.topic, storeGroup: accountGroups[String(reservation.account)] || "" });
+        existing.push({ ...reservation, publishTime, recordId: record.recordId, noteKey: noteKey || "", scope: topic ? "topic" : "time", topicKey: topic, storeGroup: accountGroups[String(reservation.account)] || "" });
       }
     }
     const planDir = path.join(c.root, ".zhifa", "plans");
@@ -394,7 +419,7 @@ export class ZhifaIntegrationService {
     const c = await this.#context(projectId);
     const existingReservations = await this.#reservations(c, projectId);
     const context = await this.#scheduleContext(c);
-    const currentItems = [...context.currentItems, ...(entries || []).map(entry => ({ noteKey: entry.input.noteKey, topicKey: String(entry.fields["笔记主题"]) }))];
+    const currentItems = [...context.currentItems, ...(entries || []).map(entry => ({ noteKey: entry.input.noteKey, topicKey: entry.input.topic }))];
     const validation = c.runtime.validateImportSchedule({ ...input, ...context, currentItems, existingReservations });
     const unknown = existingReservations.filter(item => !item.noteKey);
     if (unknown.length) validation.stats.warnings.push("部分历史记录缺少可信模板身份；有选题的相关 7 天窗口按保守规则校验，无选题记录仅核对时间占用。");
@@ -420,8 +445,13 @@ export class ZhifaIntegrationService {
     const all = [...images, ...videos];
     // 导入身份沿用既有算法；工作区主题映射只影响最终主题与审批。
     const fingerprint = sha([input.topic || note.topic, note.folderName, input.platform, input.accountName, all.map(i => i.name).sort().join(","), all.slice().sort((a, b) => a.name.localeCompare(b.name)).map(i => i.size).join(",")].join("|"));
-    const fields: JsonObject = { "笔记主题": topic, "标题": input.title, "正文": input.body, "标签": (input.tags || []).join("\n"), "导入指纹": fingerprint, "发布时间": Date.parse(input.scheduledAt), "内容类型": videos.length ? "视频" : "图文", [input.platform === "xiaohongshu" ? "小红书账号" : "抖音账号"]: input.accountName };
-    if (input.platform === "xiaohongshu") fields["小红书发布渠道"] = "蚁小二";
+    const fields: JsonObject = {
+      "标题": input.title, "正文": input.body, "标签": (input.tags || []).join("\n"),
+      "导入指纹": fingerprint, "发布时间": Date.parse(input.scheduledAt), "内容类型": videos.length ? "视频" : "图文",
+      ...(input.platform === "xiaohongshu"
+        ? { "小红书账号": input.accountName, "小红书发布渠道": "蚁小二", "小红书发布状态": "待处理" }
+        : { "抖音账号": input.accountName, "笔记主题": topic }),
+    };
     return { input: structuredClone({ ...input, topic }), images, videos, fingerprint, fields };
   }
   #topicApprovalFingerprint(previewId: string, entries: FrozenEntry[], approvals: unknown[]) {
@@ -469,6 +499,9 @@ export class ZhifaIntegrationService {
         if (!fields.has(input.platform)) fields.set(input.platform, await c.runtime.feishu.getTableFields(input.platform));
         if (!fields.get(input.platform)!.includes("导入指纹")) fail("飞书表缺少「导入指纹」字段，请先在飞书创建文本字段");
         const existing = await c.runtime.feishu.findRecordByFingerprint(entry.fingerprint, input.platform);
+        if (!existing && input.platform === "xiaohongshu" && !fields.get(input.platform)!.includes("小红书发布状态")) {
+          fail("飞书表缺少「小红书发布状态」字段，无法建档为待处理");
+        }
         if (existing) results.push({ noteKey: input.noteKey, status: "skipped", recordId: existing, fingerprint: entry.fingerprint });
         else { entries.push(entry); results.push({ noteKey: input.noteKey, status: "preview", title: input.title, description: input.body, tags: input.tags || [], fingerprint: entry.fingerprint }); }
       } catch (error) { results.push({ noteKey: input?.noteKey || "", status: "failed", error: error instanceof ZhifaIntegrationError ? error.message : "笔记预检失败，请检查素材和飞书连接" }); }
@@ -518,6 +551,7 @@ export class ZhifaIntegrationService {
       let creating = false;
       const result: ZhifaImportResult = { noteKey: entry.input.noteKey, status: "failed" };
       const journal = path.join(c.dir, `import-${entry.fingerprint}.json`);
+      const importIdentity = { fingerprint: entry.fingerprint, jobId: job.id, noteKey: entry.input.noteKey, platform: entry.input.platform, topic: entry.input.topic };
       const claim = `${entry.input.platform}:${entry.fingerprint}`;
       let claimed = false;
       try {
@@ -532,15 +566,15 @@ export class ZhifaIntegrationService {
           const upload = (items: RawImage[]) => c.runtime.feishu.uploadLocalImagesToFeishu(items.map(i => i.path), { platform: entry.input.platform, useRecovery: true, onProgress: (done, total) => { job.progress.imageDone = done; job.progress.imageTotal = total; } });
           const images = await upload(entry.images); const videos = entry.videos.length ? await upload(entry.videos) : [];
           const fields = { ...entry.fields, "素材": (videos.length ? videos : images).map(i => ({ file_token: i.fileToken })), ...(videos.length ? { "视频封面": images.map(i => ({ file_token: i.fileToken })) } : {}) };
-          await atomic(journal, { state: "creating", jobId: job.id, fingerprint: entry.fingerprint }); creating = true;
+          await atomic(journal, { ...importIdentity, state: "creating" }); creating = true;
           const created = await c.runtime.createRecordOnce(fields, entry.input.platform);
           result.status = "created"; result.recordId = created.recordId;
-          await atomic(journal, { state: "created", recordId: created.recordId, fingerprint: entry.fingerprint, noteKey: entry.input.noteKey, platform: entry.input.platform });
+          await atomic(journal, { ...importIdentity, state: "created", recordId: created.recordId });
         }
       } catch (error) {
         if (creating) {
           result.status = "unknown"; result.error = "建单结果待核实；重试前先查询飞书记录";
-          await atomic(journal, { state: "unknown", fingerprint: entry.fingerprint });
+          await atomic(journal, { ...importIdentity, state: "unknown", recordId: result.recordId });
         } else result.error = error instanceof ZhifaIntegrationError ? error.message : "导入失败，请检查素材或飞书连接";
       } finally { if (claimed) this.#claimedFingerprints.delete(claim); }
       job.results.push(result); job.progress.done++;
