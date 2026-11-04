@@ -26,6 +26,8 @@ YouTube 进程只可连接本次回环入口，由入口校验域名与端口后
 
 ## 主页分页断点对照（2026-11-04）
 
+同一小红书主页的桌面 Chrome 访客复验。关闭登录弹窗后滚到页面底部，网页自身的 `GET /api/sns/web/v1/user_posted` 返回 `code=0`、12 条作者匹配笔记及 `has_more=false`，本次访客可见列表已到末页。12 条均有 `note_id` 字段但值为空。用实际指针点击最后一条的封面，封面链接指向作者主页，实际也未打开详情，点击后的安全校验响应没有作品编号。该样本的剩余断点为从访客列表取得真实作品链接。回执 `.tmp/direct-download-20261104-JJtvkF/browser-xhs-desktop-bh3Mnr/result.json`。
+
 本地隔离 Chrome 使用空白移动浏览器上下文和固定研究出口进行真实交互。RedNote 主页点击「展开」后，实际发出的请求是 `GET oia.rednote.com/oia`，浏览器观察到 App 拉起导航中止，未见作品列表请求。用实际指针点击首屏一张作品卡片，只观察到 `POST as.rednote.com/api/sec/v1/shield/webprofile`，没有打开网页详情、没有得到作品链接。抖音切换到 `www.iesdouyin.com/share/user/` 移动分享主页，页面返回 HTTP 200，内嵌 `postListData` 为空，页面提示打开抖音查看更多，三次滚动均未触发作品请求。本轮未再次直接调用原桌面第二页接口。回执 `.tmp/direct-download-20261104-JJtvkF/` 下的 `browser-xhs-SFgNc6/result.json`、`browser-xhs-card-QEZ4F6/result.json` 和 `browser-douyin-LGuw01/result.json`。结果仅覆盖这两个主页样本与当前研究出口。
 
 抖音同一公开主页首批仍返回 15 条作者匹配作品、游标 `1791368041000` 和 `has_more: 1`。第二页使用该游标，在原版签名前补齐参考实现的时间列表、直播回放和裁切参数，实际响应只有 `status_code: 0`，无列表、续页位置或末页标记。缺参数假设未在这轮修复，平台返回空壳的原因未确认。证据 `.tmp/direct-download-20261104-JJtvkF/gdshay-profile-contract-nAj6xE/result.json`。
