@@ -152,14 +152,33 @@ def confirm_write_in_turn(raw, operations, fingerprints=(), preview="", prepared
     question = "确认本次写入？\n" + "\n".join(
         f"{operation} {path}" for path, operation in operations
     )
-    if preview:
-        question += "\n\n" + preview
-    if tool_name == "apply_patch" and len(question.encode("utf-16-le")) // 2 > ${MAX_WRITE_APPROVAL_PREVIEW}:
-        block("补丁超过审批卡的完整预览上限。请按文件或逻辑变更拆分补丁后继续审批。")
-    if tool_name != "apply_patch" and len(question) > 2400:
-        return False
     identity = json.dumps([turn_id, str(cwd), tool_name, raw, fingerprints], ensure_ascii=False)
     question_id = "echo_write_" + hashlib.sha256(identity.encode()).hexdigest()
+    if preview and tool_name == "apply_patch" and len(question) + len(preview) + 2 > 2400:
+        if len(preview.encode("utf-16-le")) // 2 > ${MAX_WRITE_APPROVAL_PREVIEW}:
+            block("补丁超过审批卡的完整预览上限。请按文件或逻辑变更拆分补丁后继续审批。")
+        try:
+            state = Path(os.environ["ECHO_RUNTIME_STATE_ROOT"])
+            parent = state.parents[2] / "echo-write-previews" / state.name
+            parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if parent.resolve() != parent:
+                raise ValueError("预览目录不能是链接")
+            digest = hashlib.sha256(preview.encode()).hexdigest()
+            preview_file = parent / (question_id + ".patch")
+            try:
+                fd = os.open(preview_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(preview.encode())
+            except FileExistsError:
+                if preview_file.is_symlink() or preview_file.stat().st_size != len(preview.encode()):
+                    raise ValueError("补丁预览文件异常")
+            question += f"\n\n完整补丁由工作台展示。补丁 SHA-256：{digest}"
+        except (OSError, KeyError, ValueError):
+            block("无法准备可核对的完整补丁预览。请按文件拆分补丁后继续审批。")
+    elif preview:
+        question += "\n\n" + preview
+    if len(question) > 2400:
+        block("写入预览无法完整显示在审批卡内。请拆分操作后继续审批。")
     approve = {"label": "批准本次写入", "description": "只批准清单中的本次操作。"}
     decline = {"label": "拒绝本次写入（推荐）", "description": "跳过这项写入，继续其他工作。"}
     card = {"id": question_id, "header": "写入审批", "question": question, "options": [decline, approve]}

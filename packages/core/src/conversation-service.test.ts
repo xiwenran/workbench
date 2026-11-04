@@ -1892,25 +1892,37 @@ test("会话刷新和事件丢失后只回读仍待处理的审批", async () =>
   assert.deepEqual(replay(), []);
 });
 
-test("写入审批的完整长补丁随实时事件和刷新快照送达，普通问题仍截断", () => {
+test("写入审批校验完整补丁并送达实时与刷新快照，普通问题仍截断", async () => {
   const fake = new FakeClient();
-  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
-  const full = `确认本次写入？\n新建文件 /fixture/file.py\n\n*** Begin Patch\n+${"a".repeat(23_000)}\n*** End Patch`;
-  const card = { id: "echo_write_" + "a".repeat(64), header: "写入审批", question: full };
+  const appData = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "workbench-long-card-")));
+  const service = new ConversationService(appData, fake as unknown as CodexConversationClient);
+  const patch = `*** Begin Patch\n+${"a".repeat(23_000)}\n*** End Patch`;
+  const id = "echo_write_" + "a".repeat(64);
+  const digest = createHash("sha256").update(patch).digest("hex");
+  const summary = `确认本次写入？\n新建文件 /fixture/file.py\n\n完整补丁由工作台展示。补丁 SHA-256：${digest}`;
+  const full = summary + "\n\n" + patch;
+  const card = { id, header: "写入审批", question: summary };
+  const preview = path.join(appData, "echo-write-previews", "thread-1", id + ".patch");
+  await fs.mkdir(path.dirname(preview), { recursive: true });
+  await fs.writeFile(preview, patch);
   const live: any[] = [];
   const stop = service.onEvent("thread-1", event => live.push(event));
-  fake.emit("event", {
-    method: "item/tool/requestUserInput", requestId: "long", connectionNonce: "conn",
-    params: { threadId: "thread-1", questions: [card, { ...card, id: "ordinary" }] }
+  const emit = (requestId: string) => fake.emit("event", {
+    method: "item/tool/requestUserInput", requestId, connectionNonce: "conn",
+    params: { threadId: "thread-1", questions: [card, { ...card, id: "ordinary", question: full }] }
   });
+  emit("long");
   const request = live.at(-1);
   assert.equal(request.params.questions[0].question, full);
   assert.ok(request.params.questions[1].question.length < full.length);
+  await fs.writeFile(preview, patch.replace("End Patch", "Bad Patch"));
+  emit("tampered");
+  assert.equal(live.at(-1).params.questions[0].question, "");
   stop();
   const replay: any[] = [];
   service.onEvent("thread-1", event => replay.push(event), request.eventId)();
   const snapshot = replay.find(event => event.method === "conversation/approvalSnapshot");
-  assert.equal(snapshot.params.requests[0].params.questions[0].question, full);
+  assert.equal(snapshot.params.requests.find((entry: any) => entry.requestId === "long").params.questions[0].question, full);
 });
 
 test("原生请求解除通知只进入所属会话事件流", () => {

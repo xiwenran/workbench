@@ -273,7 +273,9 @@ test("跨项目授权区分本人首段、后置材料和真实 Skill，并绑�
     const { reason } = JSON.parse(request.stdout);
     const card = JSON.parse(reason.split("\n").at(-1)).questions[0];
     assert.ok(card.question.includes(`新建文件 ${first}\n新建文件 ${second}`));
-    assert.ok(card.question.endsWith(patch));
+    assert.ok(card.question.length < 2400);
+    assert.ok(card.question.endsWith(createHash("sha256").update(patch).digest("hex")));
+    assert.equal(await fs.readFile(path.join(f.appData, "echo-write-previews", sid, card.id + ".patch"), "utf8"), patch);
     assert.match((await run(messages, first, sid, undefined, patch.replace("a".repeat(23_000), "a".repeat(32_000)))).stdout, /完整预览上限/);
     const approve = card.options.find((option: { label: string }) => option.label === "批准本次写入");
     const call = { type: "response_item", metadata: { client_authored: false }, payload: {
