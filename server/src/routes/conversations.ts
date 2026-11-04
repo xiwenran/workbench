@@ -22,6 +22,17 @@ export function createConversationsRouter(
   app.use("/conversations/*", localSessionGuard(options));
   app.use("/conversations/*", bodyLimit({ maxSize: 2 * 1024 * 1024 }));
 
+  app.get("/conversations/recovery", async c => {
+    try { return c.json(await service.recoveryCandidates()); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "会话恢复清单不可用" }, 503); }
+  });
+  app.post("/conversations/recovery/:id", async c => {
+    const input = await c.req.json().catch(() => null);
+    if (input?.confirmed !== true) return c.json({ error: "请先确认要恢复的会话" }, 400);
+    try { return c.json(await service.resumeRecovery(c.req.param("id")), 201); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "会话未确认恢复" }, 409); }
+  });
+
   const aux = () => { if (!auxWorkers) throw new Error("辅助执行器服务尚未连接"); return auxWorkers; };
   app.get("/conversations/aux-workers/status", async c => {
     try { return c.json(await aux().status()); } catch (error) { return c.json({ error: String(error) }, 400); }

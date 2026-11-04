@@ -24,6 +24,7 @@ export class ProviderConversationClient extends CodexConversationClient {
   get provider():AiProviderId{return this.#context.getStore()??'openai';}
   get current(){if(this.provider==='workbuddy'){if(!this.workbuddy)throw new Error('WorkBuddy 引擎不可用。');return this.workbuddy;}return this.provider==='deepseek'?this.deepseek:this.openai;}
   override get connectionNonce(){return this.current.connectionNonce;}
+  override get nativeProcessId(){return this.current.nativeProcessId;}
   run<T>(provider:AiProviderId,action:()=>T):T{return this.#context.run(provider,action);}
   async forThread<T>(id:string,action:()=>Promise<T>):Promise<T>{
     if(!id||id==='global')return this.run('openai',action);

@@ -71,6 +71,7 @@ export class CodexConversationClient extends EventEmitter {
   }
   constructor(public runtime?: CodexRuntimeDescription, readonly launchOptions: { getDeepSeekKey?: () => Promise<string | null>; deepseekCatalogPath?:string; beforeConnect?:()=>Promise<void>; resolveRuntime?:()=>Promise<CodexRuntimeDescription>; beforeRequest?:(method:string)=>Promise<void>; getWorkBuddyRuntime?:()=>Promise<{id:string;baseUrl:string;apiKey:string;catalogPath:string}> } = {}) { super(); }
   get connectionNonce(): string | undefined { return this.#connectionNonce; }
+  get nativeProcessId(): number | undefined { return this.#child?.pid; }
   #child?: ChildProcessWithoutNullStreams;
   #connecting?: Promise<void>;
   #nextId = 1;

@@ -345,6 +345,36 @@ export class SourceCodexSessionStore {
     } finally { await handle.close(); }
   }
 
+  /** 冷启动时原生分页可能把没有终态的回合显示为 interrupted。 */
+  async unfinishedTurnStartedAt(file: string, owner: { threadId: string; cwd: string; turnId: string }): Promise<string | undefined> {
+    if (!UUID.test(owner.threadId) || !path.basename(file).endsWith(`${owner.threadId}.jsonl`) ||
+        path.relative(this.home, file).split(path.sep)[0] !== "sessions") return undefined;
+    const { handle, stat } = await this.#open(file);
+    try {
+      const first = await this.#line(handle, 0, stat.size);
+      const meta = parse(first.line);
+      const session = object(meta.payload);
+      if (!first.complete || meta.type !== "session_meta" || session.id !== owner.threadId || session.cwd !== owner.cwd) return undefined;
+      let startedAt: string | undefined;
+      let offset = first.next;
+      while (offset < stat.size) {
+        const line = await this.#line(handle, offset, stat.size);
+        if (!line.complete) return undefined;
+        offset = line.next;
+        const row = parse(line.line);
+        if (row.type !== "event_msg") continue;
+        const payload = object(row.payload);
+        if (["task_started", "turn_started"].includes(String(payload.type))) {
+          startedAt = payload.turn_id === owner.turnId && typeof row.timestamp === "string" && Number.isFinite(Date.parse(row.timestamp))
+            ? row.timestamp : undefined;
+        }
+        if (["task_complete", "task_completed", "turn_complete", "turn_completed", "turn_aborted", "task_interrupted", "task_failed"].includes(String(payload.type)) &&
+            (payload.turn_id === owner.turnId || payload.turn_id == null)) startedAt = undefined;
+      }
+      return startedAt;
+    } finally { await handle.close(); }
+  }
+
   async withSnapshot<T>(sourceKey: string, expected: string, temporaryRoot: string,
     consume: (snapshot: { path: string; source: SourceCodexSession; sha256: string; originalHistoryMode: "legacy" | "paginated" }) => Promise<T>): Promise<T> {
     const entry = this.#entry(sourceKey, expected);

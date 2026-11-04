@@ -51,6 +51,7 @@ import { SkillsModule } from "./components/modules/SkillsModule.js";
 import "./animation-effects.css";
 import type { KnowledgePreparationHandoff } from "./lib/conversation-api.js";
 import { WorkbenchModal } from "./components/WorkbenchModal.js";
+import { ConversationRecovery } from "./components/ConversationRecovery.js";
 import { RuntimeComponentsProvider } from "./components/RuntimeComponents.js";
 import "./components/RuntimeComponents.css";
 import { KnowledgeIntakePanel } from "./components/KnowledgeIntakePanel.js";
@@ -1015,6 +1016,10 @@ export function App() {
         {/* 全局提示 */}
         {toast && <div className="toast-message">{toast}</div>}
         <WechatChatImportNotice onOpen={(threadId, cwd) => { setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd }); setActiveModule('conversation'); }} />
+        {managedCodex && <ConversationRecovery onOpen={(threadId, cwd) => {
+          setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd });
+          setActiveModule("conversation");
+        }} />}
         {busyLabel && <div className="busy-banner">{busyLabel}</div>}
         {error && (
           <div className="error-banner">

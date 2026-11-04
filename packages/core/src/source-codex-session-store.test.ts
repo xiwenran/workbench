@@ -37,6 +37,18 @@ test("原记录列表只读元数据与名称索引，公开页过滤指令、re
   await assert.rejects(f.store.readPage("../auth.json", source.revision), /失效/);
 });
 
+test("旧版恢复只识别缺少终态的最后一轮，明确停止或目录错配不会被当作中断", async () => {
+  const f = await fixture(row("event_msg", { type: "task_started", turn_id: "turn-1" }));
+  const owner = { threadId: f.id, cwd: f.root, turnId: "turn-1" };
+  assert.equal(await f.store.unfinishedTurnStartedAt(f.file, owner), "2026-10-04T00:00:00Z");
+  assert.equal(await f.store.unfinishedTurnStartedAt(f.file, { ...owner, cwd: f.home }), undefined);
+  await fs.appendFile(f.file, row("event_msg", { type: "turn_aborted", turn_id: "turn-1", reason: "interrupted" }));
+  assert.equal(await f.store.unfinishedTurnStartedAt(f.file, owner), undefined);
+  await fs.appendFile(f.file, row("event_msg", { type: "task_started", turn_id: "turn-2" }));
+  assert.equal(await f.store.unfinishedTurnStartedAt(f.file, owner), undefined);
+  assert.equal(await f.store.unfinishedTurnStartedAt(f.file, { ...owner, turnId: "turn-2" }), "2026-10-04T00:00:00Z");
+});
+
 test("公开消息通道采用允许清单，response和event均不泄露分析、内部或未知通道且来源hash不变", async () => {
   let body = row("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "PUBLIC_USER" }] });
   for (const [channel, phase, marker] of [

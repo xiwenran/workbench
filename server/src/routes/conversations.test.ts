@@ -9,6 +9,27 @@ import { createConversationsRouter } from "./conversations.js";
 import { ConversationService, InvalidSkillConfigError, SkillConfigReadOnlyError, SkillConfigVerificationError } from "../../../packages/core/src/conversation-service.js";
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
 
+test("恢复清单只读且受本机会话保护，续做须明确确认", async () => {
+  const sends: string[] = [];
+  const service = {
+    recoveryCandidates: async () => [{ id: "recovery-id", state: "ready" }],
+    resumeRecovery: async (id: string) => { sends.push(id); return { turnId: "new-turn" }; }
+  } as unknown as ConversationService;
+  const app = createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "fixture-token" });
+  withLocalHttp(app, 3722);
+  const url = "http://localhost:3722/conversations/recovery";
+  const headers = { "X-Tuyan-Session": "fixture-token", "Content-Type": "application/json" };
+  assert.equal((await app.request(url)).status, 401);
+  assert.equal((await app.request(url, { headers })).status, 200);
+  assert.equal((await app.request(`${url}/recovery-id`, { method: "POST", headers, body: "{}" })).status, 400);
+  assert.equal((await app.request(`${url}/recovery-id`, {
+    method: "POST", headers: { ...headers, Origin: "https://external.example" }, body: '{"confirmed":true}'
+  })).status, 403);
+  assert.deepEqual(sends, []);
+  assert.equal((await app.request(`${url}/recovery-id`, { method: "POST", headers, body: '{"confirmed":true}' })).status, 201);
+  assert.deepEqual(sends, ["recovery-id"]);
+});
+
 test("捕获计划与取消路由：真实 HTTP 令牌、来源与 JSON 门禁，显式取消归属透传", async () => {
   const calls: unknown[] = [];
   const service = { prepareCapturePlan: async (id: string, input: unknown) => { calls.push(["prepare", id, input]); return { planId: "fixture-plan" }; }, cancelCapturePlan: async (id: string, input: unknown) => { calls.push(["cancel", id, input]); return { cancelled: true }; } } as unknown as ConversationService;

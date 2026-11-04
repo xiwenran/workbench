@@ -1,5 +1,6 @@
 import type { AuxJob, AuxStatus, AuxWorker } from "@core/aux-worker-types.js";
 import type { ConversationService } from "@core/conversation-service.js";
+import type { RecoveryCandidate } from "@core/conversation-recovery.js";
 import { getNativeBridge } from "./native-bridge.js";
 import type {
   CodexThread, ConversationApprovalInput, ConversationEvent, ConversationListResult,
@@ -36,6 +37,8 @@ async function request<T>(url: string, method = "GET", body?: unknown, signal?: 
 
 export interface KnowledgeMaintenanceHandoff { requestId: string; projectId: string; workflow: "publication" | "profile"; preview: import("./knowledge-maintenance-api.js").MaintenancePreview }
 export const conversationApi = {
+  recoveryCandidates: (signal?: AbortSignal) => request<RecoveryCandidate[]>(`${base}/recovery`, "GET", undefined, signal),
+  resumeRecovery: (id: string) => request<{ turnId: string }>(`${base}/recovery/${encodeURIComponent(id)}`, "POST", { confirmed: true }),
   auxWorkerStatus: () => request<AuxStatus[]>(`${base}/aux-workers/status`),
   connectAuxWorker: (worker: AuxWorker, executorPath: string) => request<AuxStatus[]>(`${base}/aux-workers/connection`, "PUT", {worker, executorPath}),
   prepareAuxWorker: (id: string, input: {turnId: string}) => request<AuxJob>(`${base}/${encodeURIComponent(id)}/aux-workers/prepare`, "POST", input),
