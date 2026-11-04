@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { PlanEntry } from "@core/zhifa-planning.js";
 import { useZhifaWorkspaceState } from "../zhifa/zhifa-workspace-types.js";
 import { useZhifaRemoteWorkspace } from "../zhifa/ZhifaRemoteWorkspace.js";
@@ -38,10 +38,10 @@ export function zhifaTimeSlots(count: number, windows: { start: string; end: str
   });
 }
 
-/** 发布排期按定稿原型为单页：左侧运行总览，右侧所选分类的详情（默认即将发布）；原「发布管理」标签与页内导航已按用户要求取消。 */
 export function ZhifaModule(props: { projectId: string | null; onOpenSettings: () => void; onOpenLegacySettings?: () => void; conversation?: PublishingConversationProps }) {
   const workspace = useZhifaWorkspaceState(props.projectId);
   const [overview, setOverview] = useState<Overview>("upcoming");
+  const detailId = useId();
   const openScheduleSettings = props.onOpenLegacySettings || props.onOpenSettings;
   const remote = useZhifaRemoteWorkspace({ projectId: props.projectId, tab: "overview", workspace, onOpenSettings: openScheduleSettings, onSelectRemote: () => undefined });
   const rows: { key: Overview; label: string; value: string }[] = [
@@ -51,6 +51,8 @@ export function ZhifaModule(props: { projectId: string | null; onOpenSettings: (
     { key: "window", label: "扫描窗口", value: "查看设置" },
     { key: "activity", label: "最近动态", value: remote.status?.scheduler.recentLogs.at(-1)?.time || "—" },
   ];
+  const paired = overview === "upcoming" || overview === "activity";
+  const details = rows.filter(row => paired ? row.key === "upcoming" || row.key === "activity" : row.key === overview);
   return <section className="zhifa-module zhifa-module--single" aria-label="发布排期">
     <div className="zf-content">
       <div className="zf-shell">
@@ -64,14 +66,21 @@ export function ZhifaModule(props: { projectId: string | null; onOpenSettings: (
         </aside>
         <section className="zf-workspace-preview" aria-label="发布预览">
           <header className="zf-page-head"><h2>发布排期</h2><div className="zf-page-actions"><button type="button" onClick={props.onOpenSettings}>发布账号设置</button><button type="button" onClick={openScheduleSettings}>发布设置</button></div></header>
-          <div className="zf-overview-scroll" tabIndex={0}>
+          <div className="zf-overview-scroll" tabIndex={paired ? undefined : 0}>
             {remote.feedback}
             {workspace.error && <p className="zf-feedback zf-error" role="alert">{workspace.error}<button type="button" onClick={workspace.retry}>重试保存</button></p>}
             {!props.projectId && <p className="zf-feedback">请先选择工作台项目。</p>}
-            <section className="zf-overview-details" aria-labelledby="zf-details-title">
-              <h3 id="zf-details-title">{rows.find(row => row.key === overview)?.label}</h3>
-              {remote.overviewPreview(overview)}
-            </section>
+            <div className={paired ? "zf-overview-pair" : undefined}>
+              {details.map(({ key, label }) => {
+                const titleId = `${detailId}-${key}`;
+                return <section className="zf-overview-details" key={key} data-current={key === overview} aria-labelledby={titleId}>
+                  <h3 id={titleId}>{label}</h3>
+                  <div className="zf-overview-body" tabIndex={paired ? 0 : undefined}>
+                    {remote.overviewPreview(key)}
+                  </div>
+                </section>;
+              })}
+            </div>
           </div>
         </section>
       </div>
