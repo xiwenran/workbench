@@ -554,7 +554,7 @@ class SameEditorUploadTests(unittest.TestCase):
             stack.enter_context(patch.object(ui, 'expect'))
             stack.enter_context(patch.object(ui, 'operation', side_effect=lambda *a, **k: contextlib.nullcontext()))
             stack.enter_context(patch.object(ui, 'image_field', return_value=Mock()))
-            stack.enter_context(patch.object(ui, 'previews', side_effect=preview_values or [[], ['/arkgoods/old'], ['/arkgoods/old'], ['/arkgoods/old'], ['/arkgoods/new']]))
+            stack.enter_context(patch.object(ui, 'previews', side_effect=preview_values or [[], ['/arkgoods/old'], ['/arkgoods/old'], ['/arkgoods/old'], ['/arkgoods/new'], ['/arkgoods/old'], ['/arkgoods/new']]))
             stack.enter_context(patch.object(ui, 'material_file_identity', return_value=('fixture-sha', 10, 10)))
             stack.enter_context(patch.object(ui, 'persist_material_cache'))
             self.close = stack.enter_context(patch.object(ui, 'close_upload_drawers'))
@@ -712,7 +712,12 @@ class DynamicFormBrowserTests(unittest.TestCase):
                 <button onclick="document.querySelector('.material-upload-drawer').style.display='block'">上传本地图片</button>
                 <input placeholder="输入关键词"><button id="search">搜索</button><div id="cards"></div>
                 <button onclick="this.parentElement.style.display='none'">取消</button>
-                <button onclick="window.confirmed=true">确认</button>
+                <div class="selected-banner">已选择 0 / 1 项</div>
+                <button onclick="window.confirmed=true;document.querySelector('#anchor-cell-variantValue-fixture-value .upload-image img').setAttribute('data-src','/arkgoods/new');this.parentElement.style.display='none'">确认</button>
+            </div>
+            <div id="image-actions" style="display:none">
+                <div class="trigger-opera__item" onclick="document.querySelector('.material-space-drawer').style.display='block';this.parentElement.style.display='none'"><span>替换</span></div>
+                <div class="trigger-opera__item" onclick="document.querySelector('#anchor-cell-variantValue-fixture-value .upload-image').remove();document.querySelector('.upload-anchor').style.display='block';this.parentElement.style.display='none'"><span>删除</span></div>
             </div>
             <div class="material-upload-drawer" style="display:none"><h3>本地上传</h3>
                 <input type="file" multiple accept=".jpg,.jpeg,.png">
@@ -723,19 +728,26 @@ class DynamicFormBrowserTests(unittest.TestCase):
                 <button onclick="window.confirmed=true">确认</button>
             </div>
             <script>
-            window.confirmed=false;
+            window.confirmed=false;window.showActions=()=>document.getElementById("image-actions").style.display="block";
             document.querySelector('input[type=file]').onchange=e=>{
                 if(document.querySelector('input[type=checkbox]').checked)throw Error('compression enabled before transfer');
                 const file=e.target.files[0];
                 document.getElementById('upload-status').textContent='本次共成功上传 1 个文件，0 个文件上传失败';
                 document.querySelector('tbody').innerHTML='<tr><td>'+file.name+'</td><td>上传成功</td></tr>';
                 document.getElementById('anchor-cell-variantValue-fixture-value').insertAdjacentHTML('beforeend',
-                    '<div class="upload-image"><img data-src="/arkgoods/new"></div>');
+                    '<div class="upload-image" style="width:32px;height:32px" onmouseenter="showActions()"><img data-src="/arkgoods/temporary-upload"></div>');
+                document.querySelector('.upload-anchor').style.display='none';
             };
             document.getElementById('search').onclick=async()=>{
                 await fetch('https://ark.xiaohongshu.com/search_directory_manageable',{method:'POST',
                     body:JSON.stringify({filter:{keyword:document.querySelector('input[placeholder="输入关键词"]').value}})});
                 document.getElementById('cards').innerHTML='<div class="material-image-card"><span>fixture.jpg</span><img data-src="https://ci.xhscdn.com/arkgoods/new"></div>';
+                document.querySelector('.material-image-card').onclick=()=>{
+                    const box=document.getElementById('anchor-cell-variantValue-fixture-value');
+                    if(!box.querySelector('.upload-image'))box.insertAdjacentHTML('beforeend','<div class="upload-image" style="width:32px;height:32px" onmouseenter="showActions()"><img data-src="/arkgoods/new"></div>');
+                    document.querySelector('.upload-anchor').style.display='none';
+                    document.querySelector('.selected-banner').textContent='已选择 1 / 1 项';
+                };
             };
             </script>''')
         def cancel_space(page):
@@ -751,11 +763,12 @@ class DynamicFormBrowserTests(unittest.TestCase):
              patch.object(ui, 'persist_material_cache'), \
              patch.object(ui, 'operation', side_effect=lambda *a, **k: contextlib.nullcontext()):
             ui.upload_materials(object(), config, [item], cache, evidence, target_box=box)
+            self.assertFalse(ui.sync_images(self.page, box, [item], cache, evidence))
         self.assertEqual(ui.previews(self.page.locator('#main')), ['/arkgoods/original'])
         self.assertEqual(ui.previews(box), ['/arkgoods/new'])
         self.assertEqual(cache['fixture.jpg']['upload_state'], 'resolved')
         self.assertEqual(cache['fixture.jpg']['upload_receipt']['transfer']['sha256'], item['sha256'])
-        self.assertFalse(self.page.evaluate('window.confirmed'))
+        self.assertTrue(self.page.evaluate('window.confirmed'))
         self.assertFalse(self.page.locator('input[type=checkbox]').is_checked())
 
 

@@ -485,6 +485,7 @@ class AssetReuseControlTests(unittest.TestCase):
         payload={'success':True,'data':{'total':1,'directoryManageables':[{'name':'old_main_0','sellerId':'seller-fixture','additionalData':{'extension':'.png','width':12,'height':8,'link':'https://fixture.invalid/arkgoods/fixture-one'}}]}}
         class Locator:
             def __init__(self,page,role='generic'):self.page=page;self.role=role
+            def evaluate(self,expression):return False
             def locator(self,selector):return Locator(self.page,'card' if selector=='.material-image-card' else 'image' if selector=='img' else 'generic')
             def filter(self,**kw):return self
             def count(self):return 1

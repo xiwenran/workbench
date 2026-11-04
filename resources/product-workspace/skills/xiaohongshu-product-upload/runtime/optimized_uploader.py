@@ -379,14 +379,16 @@ def upload_materials(browser, config, items, cache, evidence, *, target_box=None
         editor = editors[0]
     for item in representatives:
         container = target_box if target_box is not None else image_field(editor, item['kind'] if item['kind'] != 'sku' else 'main')
-        _select_material_batch(editor, container.locator('.upload-anchor:visible').last,
+        _select_material_batch(editor, container.locator('.upload-anchor:visible, .upload-image:visible').last,
                                [item], cache, evidence, resolve_only=True)
         persist_material_cache(config, cache)
     if target_box is not None:
         if previews(main) != original_main:
             raise RuntimeError('素材查询意外改变商品主图，保留现场，禁止保存')
         if previews(target_box) != [cache[items[0]['name']]['image_id']]:
-            raise RuntimeError('本地上传的新规格图片资源未按唯一目标保留，禁止保存')
+            sync_images(editor, target_box, items, cache, evidence)
+        if previews(main) != original_main or previews(target_box) != [cache[items[0]['name']]['image_id']]:
+            raise RuntimeError('本地上传的新规格图片资源未按唯一目标保留，或商品主图变化，禁止保存')
     for item in missing:
         if item['name'] in aliases:
             cache[item['name']] = {**cache[aliases[item['name']]], 'key': item['key']}
@@ -685,7 +687,13 @@ def _select_material_batch(page, opener, items, cache, evidence, resolve_only=Fa
                                   i.get('name') or i.get('image_id'): cache.get(i.get('name'), {}) for i in items}}
     close_upload_drawers(page)
     with operation('read', 'open_material_library'):
-        opener.click()
+        if opener.evaluate("element => element.classList.contains('upload-image')") is True:
+            opener.hover()
+            replace = page.locator('.trigger-opera__item:visible').filter(has=page.get_by_text('替换', exact=True))
+            expect(replace).to_have_count(1)
+            replace.click()
+        else:
+            opener.click()
         drawer = page.locator('.material-space-drawer:visible')
         expect(drawer).to_be_visible()
         expect(drawer.locator('.d-v-loading:visible')).to_have_count(0, timeout=20000)
@@ -863,7 +871,7 @@ def _assign_spec_group(page, data, batch, cache, evidence):
 def sync_images(page, container, items, cache, evidence):
     # 清空前实时检索全部目标，缓存命中不代表素材仍存在。
     if items:
-        _select_material_batch(page, container.locator('.upload-anchor:visible').last,
+        _select_material_batch(page, container.locator('.upload-anchor:visible, .upload-image:visible').last,
                                items, cache, evidence, resolve_only=True)
     expected = [cache[i['name']].get('image_id') for i in items]
     if all(expected) and previews(container) == expected:
