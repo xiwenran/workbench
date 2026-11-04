@@ -164,6 +164,8 @@ def confirm_write_in_turn(raw, operations, fingerprints=(), preview="", prepared
     call_id = None
     receipt_id = None
     decision = None
+    native_write_roots = None
+    escalated = False
     try:
         with Path(transcript).open(encoding="utf-8") as stream:
             for line in stream:
@@ -171,8 +173,20 @@ def confirm_write_in_turn(raw, operations, fingerprints=(), preview="", prepared
                 payload = event.get("payload", {})
                 if event.get("isMeta") is True:
                     continue
+                if event.get("type") == "turn_context" and payload.get("turn_id") == turn_id:
+                    policy = payload.get("file_system_sandbox_policy") or {}
+                    if policy.get("kind") == "restricted":
+                        native_write_roots = [
+                            Path(entry["path"]["path"]) for entry in policy.get("entries", [])
+                            if entry.get("access") == "write" and entry.get("path", {}).get("type") == "path"
+                        ]
                 if event.get("type") == "response_item":
                     meta = payload.get("internal_chat_message_metadata_passthrough", {})
+                    if (tool_name == "Bash" and data.get("tool_use_id") and payload.get("call_id") == data["tool_use_id"]
+                            and payload.get("type") == "function_call" and payload.get("name") == "exec_command"
+                            and meta.get("turn_id") == turn_id):
+                        arguments = json.loads(payload.get("arguments", "{}"))
+                        escalated = arguments.get("cmd") == raw and arguments.get("sandbox_permissions") == "require_escalated"
                     if payload.get("role") == "user":
                         call_id, receipt_id, decision = None, None, None
                     if (payload.get("type") != "function_call" or payload.get("name") != "request_user_input"
@@ -190,9 +204,13 @@ def confirm_write_in_turn(raw, operations, fingerprints=(), preview="", prepared
                     elif verified == [{"question": declined_question, "answer": decline["label"]}]:
                         decision = False
                     call_id = None
-    except (OSError, ValueError, TypeError, AttributeError):
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
         return False
     if decision is True:
+        if (tool_name == "Bash" and native_write_roots is not None and not escalated
+                and any(not any(is_relative_to(path, root) for root in native_write_roots) for path, _ in operations)):
+            block("本次写入已经获批，当前沙箱尚无目标写权限。保持命令正文和工作目录不变，"
+                  "使用原生 sandbox_permissions=require_escalated 重试。若本轮无法申请沙箱许可，跳过本项并继续其他工作。")
         try:
             # Reserve a verified answer before execution so parallel retries cannot consume it twice.
             file = Path(transcript)
