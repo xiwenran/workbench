@@ -12,6 +12,27 @@ from operation_control import operation
 DEFAULT_BUNDLE_NAME = '以下全部打包（95%老师选择🔥）'
 
 
+def spec_images_enabled(plan):
+    value = plan.get('spec_images', True)
+    if type(value) is not bool:
+        raise ValueError('规格图选项必须明确为布尔值')
+    return value
+
+
+def existing_sku_matches(current, original, images_enabled):
+    if images_enabled:
+        return {key: current.get(key) for key in original} == original
+    # 仅本人明确关闭规格图时允许清空图片；其余原始字段仍逐项严格核对。
+    if current.get('image_id') != '':
+        return False
+    before, after = deepcopy(original), deepcopy(current)
+    for row in (before, after):
+        row.pop('image_id', None)
+        if isinstance(row.get('raw'), dict):
+            row['raw'].pop('specImage', None)
+    return {key: after.get(key) for key in before} == before
+
+
 def load_sku_checkpoint(path):
     if not Path(path).exists():
         return None
@@ -130,9 +151,10 @@ class ProductBrowser:
         self.browser=browser;self.page=page;self.config=config;self.run=Path(run)
         self.product_id=config.get('product_id') or config.get('submitted_product_id')
         self.baseline=None;self.expected_new=[];self.cache={};self.ordering_records=None
-        self.seller_id=None
+        self.seller_id=None;self.spec_images=True
 
     def guard_scope(self,plan):
+        self.spec_images=spec_images_enabled(plan)
         assert_page_session(self.page)
         import optimized_uploader as ui
         from playwright.sync_api import expect
@@ -175,19 +197,18 @@ class ProductBrowser:
         import optimized_uploader as ui
         from playwright.sync_api import expect
         self.guard_scope(plan)
-        self.cache=ui.load_material_cache(self.config)
-        if not self.seller_id or self.cache.get('_seller_id') not in (None,self.seller_id):
-            raise RuntimeError('规格素材缓存与已核验的商品卖家不符')
-        self.cache['_seller_id']=self.seller_id
+        self.spec_images=spec_images_enabled(plan)
+        if self.spec_images:
+            self.cache=ui.load_material_cache(self.config)
+            if not self.seller_id or self.cache.get('_seller_id') not in (None,self.seller_id):
+                raise RuntimeError('规格素材缓存与已核验的商品卖家不符')
+            self.cache['_seller_id']=self.seller_id
         self.assert_spec_names([])
         if plan['ready']:
-            control = self.page.get_by_text('添加规格图', exact=True).locator('..').locator('.d-switch')
-            expect(control).to_have_count(1)
-            switch = control.locator('input[type=checkbox]')
-            expect(switch).to_have_count(1)
-            if not switch.is_checked():
+            control, switch = self.spec_image_switch()
+            if switch.is_checked() != self.spec_images:
                 control.click()
-            expect(switch).to_be_checked()
+            expect(switch).to_be_checked(checked=self.spec_images)
         progress = {}
         def checkpoint(item, stage):
             progress[item['record_id']] = {'stage': stage, 'name': item['name']}
@@ -210,23 +231,38 @@ class ProductBrowser:
             ui.fill_if_changed(row.get_by_placeholder(ui.NOTE),sku['note'])
             self.assert_spec_names(names)
             checkpoint(sku, 'fields-filled')
-            # 本轮可复用商品主图的已有素材，按实际字节识别；其他新图沿用现有上传链。
-            images=ui.manifest({'main':[],'details':[],'skus':[{'record_id':sku['record_id'],'image':sku['image']}]},self.config['product_record'])
-            for name,cached in self.cache.items():
-                if isinstance(cached,dict) and cached.get('sha256')==sku['sha256'] and cached.get('image_id'):
-                    images[0]['name']=name;break
-            box=ui.sku_box(self.page,sku['name']);opener=box.locator('.upload-anchor:visible').last
-            ui.probe_materials(self.page,opener,images,self.cache,self.run)
-            ui.upload_materials(self.browser,self.config,images,self.cache,self.run,target_box=box)
-            ui.sync_images(self.page,box,images,self.cache,self.run)
-            image_id=self.cache[images[0]['name']]['image_id']
+            image_id=''
+            if self.spec_images:
+                # 本轮可复用商品主图的已有素材，按实际字节识别；其他新图沿用现有上传链。
+                images=ui.manifest({'main':[],'details':[],'skus':[{'record_id':sku['record_id'],'image':sku['image']}]},self.config['product_record'])
+                for name,cached in self.cache.items():
+                    if isinstance(cached,dict) and cached.get('sha256')==sku['sha256'] and cached.get('image_id'):
+                        images[0]['name']=name;break
+                box=ui.sku_box(self.page,sku['name']);opener=box.locator('.upload-anchor:visible').last
+                ui.probe_materials(self.page,opener,images,self.cache,self.run)
+                ui.upload_materials(self.browser,self.config,images,self.cache,self.run,target_box=box)
+                ui.sync_images(self.page,box,images,self.cache,self.run)
+                image_id=self.cache[images[0]['name']]['image_id']
             action=row.locator('.sku-enabled-btn')
             if action.count() and action.inner_text().strip()=='启用':action.click()
             self.expected_new.append({**sku,'image_id':image_id,'enabled':True})
-            ui.persist_material_cache(self.config,self.cache)
-            checkpoint(sku, 'image-bound')
+            if self.spec_images:ui.persist_material_cache(self.config,self.cache)
+            checkpoint(sku, 'image-bound' if self.spec_images else 'images-disabled')
             expect(row.get_by_placeholder(ui.LINK)).to_have_value(sku['link'])
-        ui.persist_material_cache(self.config,self.cache)
+        if self.spec_images:ui.persist_material_cache(self.config,self.cache)
+
+    def spec_image_switch(self):
+        from playwright.sync_api import expect
+        control = self.page.get_by_text('添加规格图', exact=True).locator('..').locator('.d-switch')
+        expect(control).to_have_count(1)
+        switch = control.locator('input[type=checkbox]')
+        expect(switch).to_have_count(1)
+        return control, switch
+
+    def assert_images_disabled(self):
+        if not self.spec_images:
+            from playwright.sync_api import expect
+            expect(self.spec_image_switch()[1]).not_to_be_checked()
 
     def assert_spec_names(self, new_names):
         expected = [item['name'] for item in self.baseline['existing_skus']] + list(new_names)
@@ -237,6 +273,7 @@ class ProductBrowser:
 
     def preserve_baseline(self,baseline):
         import optimized_uploader as ui
+        self.assert_images_disabled()
         for old in baseline['existing_skus']:
             if len(old.get('stock_parts',[]))!=1:
                 raise RuntimeError('既有库存明细无法由当前表单逐项核对，停止保存')
@@ -253,7 +290,7 @@ class ProductBrowser:
                     or row.get_by_placeholder('请输入',exact=True).nth(1).input_value()!=str(old['stock'])
                     or row.get_by_placeholder(ui.LINK).input_value()!=old['link']
                     or row.get_by_placeholder(ui.NOTE).input_value()!=old['note']
-                    or ui.previews(ui.sku_box(self.page, old['name'])) != ([old['image_id']] if old['image_id'] else [])):
+                    or ui.previews(ui.sku_box(self.page, old['name'])) != ([old['image_id']] if self.spec_images and old['image_id'] else [])):
                 raise RuntimeError('已有规格值发生变化，拒绝保存：'+old['platform_sku_id'])
             action = row.locator('.sku-enabled-btn')
             text = action.inner_text().strip() if action.count() == 1 else None
@@ -264,6 +301,8 @@ class ProductBrowser:
 
     def read_form(self,plan):
         import optimized_uploader as ui
+        if self.spec_images != spec_images_enabled(plan):raise RuntimeError('规格图模式与冻结计划不符')
+        self.assert_images_disabled()
         if len(self.expected_new) != len(plan['ready']):
             raise RuntimeError('新增规格尚未全部完成，停止保存')
         self.assert_spec_names([item['name'] for item in plan['ready']])
@@ -275,7 +314,7 @@ class ProductBrowser:
                          'image_ids':ui.previews(ui.sku_box(self.page,sku['name'])),'platform_sku_id':None,
                          'link':row.get_by_placeholder(ui.LINK).input_value(),'note':row.get_by_placeholder(ui.NOTE).input_value()}
             if (money(value['price'])!=money(sku['price']) or value['inventory']!=sku['inventory']
-                    or value['link']!=sku['link'] or value['note']!=sku['note'] or value['image_ids']!=[sku['image_id']]):
+                    or value['link']!=sku['link'] or value['note']!=sku['note'] or value['image_ids']!=([sku['image_id']] if sku['image_id'] else [])):
                 raise RuntimeError('新增规格表单与请求不符：'+sku['record_id'])
             rows.append(value)
         ui.reset_row_search(self.page)
@@ -314,7 +353,7 @@ class ProductBrowser:
         if now['freeReturn']!=original['freeReturn'] or now['expectedPurchaseTime']!=original['expectedPurchaseTime']:
             raise RuntimeError('保存后服务或开售策略发生变化')
         byid={s['platform_sku_id']:s for s in now['existing_skus']}
-        if any({key: byid.get(s['platform_sku_id'], {}).get(key) for key in s} != s
+        if any(not existing_sku_matches(byid.get(s['platform_sku_id'], {}), s, spec_images_enabled(plan))
                for s in original['existing_skus']):
             raise RuntimeError('保存后既有规格不符')
         expected_order=[s['platform_sku_id'] for s in original['existing_skus']]
@@ -325,6 +364,8 @@ class ProductBrowser:
             saved=json.loads((self.run/'sku-checkpoint.json').read_text(encoding='utf-8'))
             expected=saved.get('expected_new',[])
         if len(expected)!=len(plan['ready']):raise RuntimeError('缺少新增图资源冻结证据，先人工核查')
+        if not spec_images_enabled(plan) and any(item.get('image_id') for item in expected):
+            raise RuntimeError('无规格图计划包含图片绑定，停止确认')
         mapped=bind_platform_skus(expected,now['existing_skus'],self.product_id)
         if set(byid)!={s['platform_sku_id'] for s in original['existing_skus']}|{s['platform_sku_id'] for s in mapped}:
             raise RuntimeError('保存后出现计划外规格，不能确认成功')
@@ -408,6 +449,7 @@ def plan_new_skus(skus,existing,product_id=None,shop_name=None):
 
 def execute(plan,adapter,run,mode='plan'):
     if mode not in ('plan','fill','commit'): raise ValueError('未知执行阶段')
+    spec_images_enabled(plan)
     run=Path(run);run.mkdir(parents=True,exist_ok=True)
     fingerprint=hashlib.sha256(canonical(plan).encode()).hexdigest();path=run/'sku-checkpoint.json'
     prior=load_sku_checkpoint(path)
@@ -465,8 +507,9 @@ def main(argv=None):
     parser.add_argument('--delivery-status',choices=['test','ready'],help='显式标记本次新规格发货资料状态')
     parser.add_argument('--mode',choices=['snapshot','plan','fill','commit','recover'],default='plan')
     parser.add_argument('--run')
+    parser.add_argument('--without-spec-images',action='store_true',help='本人明确授权后关闭全部规格图，仅新增规格和发货资料')
     args=parser.parse_args(argv);config=json.loads(Path(args.config).read_text(encoding='utf-8'))
-    if args.mode in ('snapshot', 'recover') and (args.input or args.sku_record or args.delivery_status):
+    if args.mode in ('snapshot', 'recover') and (args.input or args.sku_record or args.delivery_status or args.without_spec_images):
         parser.error('只读模式不接受新规格、发货或重新填写参数')
     if args.input and args.sku_record:parser.error('--input 与 --sku-record 只能选一个')
     if args.sku_record and not args.delivery_status:parser.error('--sku-record 需明确 --delivery-status')
@@ -534,6 +577,7 @@ def main(argv=None):
             sku.setdefault('delivery_status', 'ready')
     identity={'product_id':product_id,'shop_name':config['shop_name'],'window_id':config['window_id'],
               'input_fingerprint':hashlib.sha256(canonical(request).encode()).hexdigest()}
+    if args.without_spec_images:identity['spec_images']=False
     request_path=run/'sku-request.json'
     if request_path.exists() and json.loads(request_path.read_text(encoding='utf-8'))!=identity:raise RuntimeError('新增规格请求发生变化')
     if not request_path.exists():atomic_json(request_path,identity)
@@ -573,6 +617,7 @@ def main(argv=None):
                 atomic_json(run/'bindings.json',bindings);atomic_json(run/'mapped-skus.json',mapping)
                 frozen=run/'new-sku-plan.json'
                 plan=plan_new_skus(request['skus'],mapping,product_id,config['shop_name'])
+                if args.without_spec_images:plan['spec_images']=False
                 if frozen.exists():
                     if json.loads(frozen.read_text(encoding='utf-8')) != plan:
                         raise RuntimeError('冻结计划与当前输入或规格来源不符，停止操作')

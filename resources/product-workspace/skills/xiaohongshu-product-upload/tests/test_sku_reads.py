@@ -662,6 +662,30 @@ class DynamicFormBrowserTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate('window.events'), ['switch', 'name'])
 
 
+    def test_no_images_closes_switch_and_fills_without_material_calls(self):
+        self.page.set_content("""<div><div class="d-switch" onclick="this.querySelector('input').checked=false"><input type="checkbox" checked></div><span>添加规格图</span></div>
+            <input placeholder="请输入规格值"><section><input placeholder="请输入"><input placeholder="请输入"><textarea placeholder="发货链接"></textarea><textarea placeholder="发货说明"></textarea></section>""")
+        row=self.page.locator('section')
+        self.page.locator('textarea').nth(0).evaluate('(e,p)=>e.placeholder=p',ui.LINK.pattern)
+        self.page.locator('textarea').nth(1).evaluate('(e,p)=>e.placeholder=p',ui.NOTE.pattern)
+        adapter=sku.ProductBrowser(object(),self.page,{'product_record':'fixture'},Path(tempfile.mkdtemp(prefix='sku-no-images-')))
+        adapter.guard_scope=Mock();adapter.baseline={'existing_skus':[],'freeReturn':2}
+        plan={'spec_images':False,'ready':[{'record_id':'new','name':'新规格','price':'19.90','inventory':'1000','link':'https://example.test/new','note':'提取说明'}]}
+        with contextlib.ExitStack() as stack:
+            callbacks=[stack.enter_context(patch.object(ui,name,side_effect=AssertionError('无图模式不能调用素材链'))) for name in
+                       ('load_material_cache','persist_material_cache','manifest','probe_materials','upload_materials','sync_images')]
+            stack.enter_context(patch.object(ui,'sku_row',return_value=row))
+            stack.enter_context(patch.object(ui,'sku_box',return_value=row))
+            stack.enter_context(patch.object(ui,'previews',return_value=[]))
+            stack.enter_context(patch.object(ui,'reset_row_search'))
+            adapter.fill(plan)
+            self.assertFalse(self.page.locator('.d-switch input').is_checked())
+            self.assertEqual(adapter.expected_new[0]['image_id'],'')
+            self.assertEqual(adapter.read_form(plan)['new_skus'][0]['image_ids'],[])
+            for callback in callbacks:callback.assert_not_called()
+            self.page.locator('.d-switch input').evaluate('e=>e.checked=true')
+            with self.assertRaises(AssertionError):adapter.assert_images_disabled()
+
     def test_numeric_control_accepts_equivalent_decimal_format(self):
         self.page.set_content('<div class="d-input-number"><input onchange="this.value=String(Number(this.value))"></div>')
         field = self.page.locator('input')
@@ -787,5 +811,43 @@ class RecoveryEntryTests(unittest.TestCase):
         _, _, runs = helper.run_entry(['--mode', 'recover', '--mode=commit'], minimal=False)
         self.assertFalse(runs[0]['recovery'])
 
+
+
+class NoSpecImageTests(unittest.TestCase):
+    def test_explicit_boolean_mode_and_legacy_default(self):
+        self.assertTrue(sku.spec_images_enabled({}))
+        self.assertFalse(sku.spec_images_enabled({'spec_images':False}))
+        for value in ('false',0,None,[]):
+            with self.assertRaises(ValueError):sku.spec_images_enabled({'spec_images':value})
+
+    def test_only_spec_image_can_change_under_explicit_disable(self):
+        original=sku.platform_from_render(render(),'product-one')[0]
+        current=deepcopy(original);current['image_id']='';current['raw']['specImage']=None
+        self.assertTrue(sku.existing_sku_matches(current,original,False))
+        self.assertFalse(sku.existing_sku_matches(current,original,True))
+        for key,value in [('platform_sku_id','other'),('price','99.00'),('stock_parts',[4,1]),('link','https://example.test/other'),('available',False)]:
+            changed=deepcopy(current);changed[key]=value
+            self.assertFalse(sku.existing_sku_matches(changed,original,False),key)
+        for key in ('baseStockInfos','deliveryInfo','buyable','skuVariantInfos'):
+            changed=deepcopy(current);changed['raw'][key]=None
+            self.assertFalse(sku.existing_sku_matches(changed,original,False),key)
+        current['image_id']='/still-present'
+        self.assertFalse(sku.existing_sku_matches(current,original,False))
+
+    def test_mode_change_cannot_reuse_filled_checkpoint(self):
+        root=Path(tempfile.mkdtemp(prefix='sku-mode-'))
+        plan={'product_id':'one','shop_name':'fixture','ready':[],'dependencies':[]}
+        atomic_json(root/'sku-checkpoint.json',{'stage':'filled','fingerprint':hashlib.sha256(canonical(plan).encode()).hexdigest()})
+        adapter=Mock()
+        with self.assertRaisesRegex(RuntimeError,'断点与输入不符'):
+            sku.execute({**plan,'spec_images':False},adapter,root,'commit')
+        adapter.fill.assert_not_called();adapter.commit.assert_not_called()
+
+    def test_no_image_mapping_keeps_new_fields_strict(self):
+        current=sku.platform_from_render(render(),'product-one')[0];current['image_id']=''
+        item={'record_id':'new','name':current['name'],'image_id':'','price':current['price'],'inventory':str(current['stock']),'link':current['link'],'note':current['note'],'enabled':True}
+        self.assertEqual(sku.bind_platform_skus([item],[current],'product-one')[0]['platform_sku_id'],'sku-one')
+        current['stock']=99
+        with self.assertRaisesRegex(RuntimeError,'库存'):sku.bind_platform_skus([item],[current],'product-one')
 
 if __name__ == '__main__': unittest.main()
