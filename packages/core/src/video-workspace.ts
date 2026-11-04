@@ -441,7 +441,12 @@ export class VideoWorkspaceService {
           ? '每幕是一幅与当前旁白直接对应的完整主体场景，在主画布逐部位描线后上色。采用自然彩色，肤色、衣物与关键道具清楚区分；可用drawingFrame归一化x/y/w/h记录实际导演布局，底部18%留给字幕。imagePrompt描述连续干净闭合墨线、少量平涂、人物与道具真实接触，按实际旁白70%以内的绘制预算控制笔画复杂度，余下至少30%供看清成图。drawingParts按人物头颈、躯干、左右臂、下半身及独立物体给id和实际语义polygon。新图完成后会根据真实成图重新校准分区；构图以完整场景及关系为主，不以预先显示主体配小图标描画替代。'
           : '角色镜头另含characterLayers数组，使用image/text/arrow/line/underline分层；支持bold、lineWidth、points及keys:{t,x,y,w,angle,alpha,progress}。image的assetId固定为shot，crop为真实成图的0到1裁区，1280宽设计平面，底部110像素留字幕。imagePrompt描述透明背景、独立角色姿态和道具的分区素材板，保持草地牛与水豚噜噜身份，每个姿态中的角色都由完整连贯的头颈、躯干和四肢构成；正在接触的人物和道具在同一幅完整情境图中生成，表演通过完整姿态精灵和from/to切换实现。按讲述设计疑惑、认真、明白等表情、视线和全身姿态，手要实际抓握道具，安排坐姿或侧向动作及必要道具近景，关键短语与动作互相配合；局部表演推进含义。';
       const locked = !!d.audioAssetId && d.captions.length > 0 && d.shots.length > 0;
-      const guidance=d.drawingStyle?await fs.readFile(path.join(this.options.runtimeRoot??process.cwd(),'skills/ip-handdraw-video/references/handdraw-notebook.md'),'utf8'):'';
+      let guidance = '';
+      if (d.drawingStyle) {
+        const directory = path.join(this.options.runtimeRoot ?? process.cwd(), 'skills/ip-handdraw-video/references');
+        const guides = ['common-production.md', 'handdraw-notebook.md'];
+        guidance = (await Promise.all(guides.map(file => fs.readFile(path.join(directory, file), 'utf8')))).join('\n\n');
+      }
       const notebook = d.template==='handdraw'&&locked ? `\n同时返回drawingOverlays数组：kind为handwriting/image/stroke/waveform；id唯一；start/drawEnd/end为真实秒数；frame为归一化x/y/w/h，y+h<=0.82。手写text单行短句，size18..80；image/waveform引用当前assets中的对应assetId；stroke使用0..1的points与lineWidth。按原字幕安排前十秒的绘制、写重点和材料展开。可返回drawingActions，每个动作使用当前图片assetId、id/start/end/sceneEnd/drawingFrame/drawingParts；画完缩入侧面时增加settleFrame及settleEnd，end<settleEnd<=sceneEnd。手绘主体与真实材料彼此补充，批注必须放在主体之外。已有素材与编排：${JSON.stringify({assets:d.assets.map(a=>({id:a.id,kind:a.kind,path:a.path})),shots:d.shots,actions:d.drawingActions,overlays:d.drawingOverlays})}` : '';
       const timing = locked ? '\n已锁定真实旁白，本轮逐字保留各幕narration及顺序，只完善视觉和动作，seconds必须沿用实测值。按各幕字幕真实起止安排动作。'+JSON.stringify({shots:d.shots.map(s=>({narration:s.narration,seconds:s.seconds})),captions:d.captions}) : '\n此轮为口播与画面设计，声音生成后再按真实时间完善视觉；动作时间不能声称已对词。';
       job.submitted = true;

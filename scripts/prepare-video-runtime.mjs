@@ -12,7 +12,7 @@ const filtered=source=>!['__pycache__','.DS_Store'].includes(path.basename(sourc
 export const videoSourceFiles=Object.entries({
   'scripts/video':['render-autopilot.mjs','render-common.mjs','render-handdraw.py','handdraw_notebook.py','render-native.mjs'],
   'tools/handdraw-production/assets':['ip-hand.png','ip-anchor.png','identity.png','style.png'],
-  'skills/ip-handdraw-video':['SKILL.md','references/handdraw-notebook.md'],
+  'skills/ip-handdraw-video':['SKILL.md','references/common-production.md','references/handdraw-notebook.md'],
   'vendor/video':['README.md','character-references.json','runtime-lock.json','upstream-lock.json'],
   'vendor/video/fonts':['LXGWWenKai-Regular.ttf','LXGWWenKai-Regular.ttf.OFL.txt','NotoSansSC-Regular.ttf','NotoSansSC-Regular.ttf.OFL.txt','manifest.json'],
   'vendor/video/handdraw':['LICENSE','assets/hands/catalog.json','assets/hands/navy.png','assets/hanzi/gb2312-strokes.json.xz','assets/hanzi/ARPHICPL.TXT','assets/hanzi/NOTICE.txt'],

@@ -6,7 +6,7 @@ import os from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import manifest from "../../../vendor/codex/manifest.json" with { type: "json" };
-import { codexAppServerArgs, codexChildEnv, CodexRuntimeUnavailableError, resolveBundledCodexRuntime, installProductWorkspaceSkills, installMaterialVideoSkill } from "./codex-runtime.js";
+import { codexAppServerArgs, codexChildEnv, codexFileSha256, CodexRuntimeUnavailableError, resolveBundledCodexRuntime, installProductWorkspaceSkills, installMaterialVideoSkill } from "./codex-runtime.js";
 
 const runtime = { source: "bundled" as const, platform: "darwin", arch: "arm64", executablePath: "/fixed/bin/codex",
   codexHome: "/app-data/codex", version: "0.160.0" };
@@ -15,10 +15,22 @@ test('素材视频技能从包内安装，保持相对工具路径且保留用�
   const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'material-skill-'))),resources=path.join(root,'resources'),home=path.join(root,'engine');
   const source=path.join(resources,'material-video/skills/ip-material-video');await fs.mkdir(source,{recursive:true});
   await fs.writeFile(path.join(source,'SKILL.md'),'synthetic skill');
-  await fs.writeFile(path.join(resources,'material-video/bundle.json'),JSON.stringify({version:1,files:{}}));
+  const sharedRelative='skills/ip-handdraw-video/references/common-production.md';
+  const sharedFile=path.join(resources,'material-video',sharedRelative);
+  const bundleFile=path.join(resources,'material-video/bundle.json');
+  await fs.mkdir(path.dirname(sharedFile),{recursive:true});
+  await fs.writeFile(sharedFile,'shared production guide');
+  const entry={sha256:await codexFileSha256(sharedFile),bytes:(await fs.stat(sharedFile)).size};
+  await fs.writeFile(bundleFile,JSON.stringify({version:1,files:{[sharedRelative]:entry}}));
   await installMaterialVideoSkill(resources,home);assert.equal(await fs.realpath(path.join(home,'skills/ip-material-video')),source);
+  const installed=await fs.realpath(path.join(home,'skills/ip-material-video'));
+  assert.equal(await fs.readFile(path.join(installed,'../ip-handdraw-video/references/common-production.md'),'utf8'),'shared production guide');
   const other=path.join(root,'other/skills/ip-material-video');await fs.mkdir(other,{recursive:true});await fs.writeFile(path.join(other,'SKILL.md'),'user-owned');
   await installMaterialVideoSkill(resources,path.join(root,'other'));assert.equal(await fs.readFile(path.join(other,'SKILL.md'),'utf8'),'user-owned');
+  const otherRelative='skills/ip-handdraw-video/references/other.md';
+  await fs.writeFile(path.join(resources,'material-video',otherRelative),'shared production guide');
+  await fs.writeFile(bundleFile,JSON.stringify({version:1,files:{[sharedRelative]:entry,[otherRelative]:entry}}));
+  await assert.rejects(installMaterialVideoSkill(resources,home),/资源路径无效/);
 });
 
 test("商品技能真实复制到独立引擎并保持参考文件，拒绝来源重定向", async () => {

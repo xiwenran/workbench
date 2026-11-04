@@ -72,7 +72,9 @@ export async function installMaterialVideoSkill(resourceRoot: string, codexHome:
   const bundle=JSON.parse(await fs.readFile(path.join(root,'material-video/bundle.json'),'utf8'));
   if(bundle.version!==1||!bundle.files||typeof bundle.files!=='object')throw new Error('素材视频资源清单无效。');
   for(const [relative,entry] of Object.entries(bundle.files) as Array<[string,{sha256:string;bytes:number}]>){
-    if(!/^(tools\/material-video\/|skills\/ip-material-video\/)/.test(relative)||relative.includes('\\')||relative.split('/').some(p=>!p||p==='.'||p==='..'))throw new Error('素材视频资源路径无效。');
+    const permitted = relative === 'skills/ip-handdraw-video/references/common-production.md' ||
+      /^(tools\/material-video\/|skills\/ip-material-video\/)/.test(relative);
+    if(!permitted||relative.includes('\\')||relative.split('/').some(p=>!p||p==='.'||p==='..'))throw new Error('素材视频资源路径无效。');
     const file=path.join(root,'material-video',relative);
     if(await fs.realpath(file)!==file||!(await fs.lstat(file)).isFile()||(await fs.stat(file)).size!==entry.bytes||await codexFileSha256(file)!==entry.sha256)throw new Error('素材视频资源校验失败。');
   }
