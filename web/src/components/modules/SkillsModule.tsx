@@ -7,7 +7,7 @@ import { ConversationModule } from "./ConversationModule.js";
 import { AnimationEffectsGallery } from "../AnimationEffectsGallery.js";
 import { ModuleIcon } from "../ModuleIcon.js";
 import { PluginList } from "../PluginList.js";
-import { WorkbenchModal } from "../WorkbenchModal.js";
+import { ConfirmDialog } from "../ConfirmDialog.js";
 
 const ANIMATION = "动画效果";
 const PLUGINS = "插件";
@@ -84,9 +84,8 @@ export function SkillsModule({ bootstrap, workspaceDirectories, selectedProjectI
         {!inventory && !inventoryError && <p role="status">正在读取技能…</p>}</div>
       <div className="skills-page__detail">{detail}</div>
     </div>}
-    {pendingDelete && <WorkbenchModal compact label={`删除「${pendingDelete.name}」`} onClose={() => setPendingDelete(null)}><div className="skill-modal">
-      <p>技能会移到废纸篓，可从废纸篓恢复。Codex、Claude Code 等共用这个技能目录的工具也将不再能使用它；如果它是指向其他文件夹的链接，只移走链接，原文件保留。</p>
-      <div className="skill-modal__actions"><button type="button" className="ghost-button" onClick={() => setPendingDelete(null)}>取消</button><button type="button" className="primary-button sc__danger" onClick={() => void remove(pendingDelete)}>删除</button></div>
-    </div></WorkbenchModal>}
+    {pendingDelete && <ConfirmDialog open title={`删除「${pendingDelete.name}」`} variant="danger" confirmLabel="删除"
+      message="技能会移到废纸篓，可从废纸篓恢复。共用这个技能目录的工具也将无法使用它。如果它是链接，只移走链接，原文件保留。"
+      onCancel={() => setPendingDelete(null)} onConfirm={() => void remove(pendingDelete)} />}
   </div>;
 }

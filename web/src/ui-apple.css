@@ -344,8 +344,7 @@
   color: var(--t-text-tertiary);
 }
 
-.conversation__controls .workbench-select,
-.conversation__quota {
+.conversation__controls .workbench-select {
   min-height: 30px;
   border-radius: var(--t-radius-xs);
   font-size: var(--t-font-12);

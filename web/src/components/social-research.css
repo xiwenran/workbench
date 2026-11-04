@@ -20,7 +20,7 @@
 .research-main--accounts > .research-conversation { position:absolute; bottom:0; left:0; right:0; max-height:60%; border:0; background:transparent; pointer-events:none; z-index:5; }
 .research-main--accounts .research-conversation :is(.conversation,.conversation__main) { background:transparent; pointer-events:none; }
 .research-main--accounts .research-conversation :is(.conversation__composer,.conversation__preview,.conversation__error,.conversation__notice,.conversation__latest) { pointer-events:auto; }
-.research-main--accounts .research-conversation .conversation__messages { width:calc(100% - 48px); max-width:840px; margin:0 auto 12px; padding:16px; box-sizing:border-box; border-radius:var(--t-radius-md); background:var(--t-bg-raised); box-shadow:var(--shc); pointer-events:auto; }
+.research-main--accounts .research-conversation .conversation__messages { width:var(--conversation-column-width); margin:0 auto 12px; padding:16px; box-sizing:border-box; border-radius:var(--t-radius-md); background:var(--t-bg-raised); box-shadow:var(--shc); pointer-events:auto; }
 .research-main--accounts .research-conversation .conversation__messages:has(.conversation__empty) { display:none; }
 .research-conversation { display:flex; flex:0 1 auto; max-height:60%; min-height:0; min-width:0; border-top:1px solid var(--t-line-hairline); }
 .research-conversation > .conversation { height:auto; min-height:0; }

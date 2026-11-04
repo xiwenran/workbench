@@ -5266,65 +5266,15 @@ details pre {
   }
 }
 
-.studio-confirm-dialog {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-}
-
-.studio-confirm-dialog__backdrop {
-  position: absolute;
-  inset: 0;
-  background: rgba(36, 32, 52, 0.28);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
-.studio-confirm-dialog__panel {
-  position: relative;
-  width: min(420px, 100%);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 24px;
-  background: var(--ui-white);
-  border: 1px solid var(--studio-border-subtle);
-  border-radius: var(--studio-radius-lg);
-  box-shadow: var(--studio-shadow-strong);
-}
-
-.studio-confirm-dialog__title {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--studio-text-primary);
-}
-
 .studio-confirm-dialog__message {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--t-font-13);
   line-height: 1.6;
-  color: var(--studio-text-secondary);
+  color: var(--t-text-secondary);
 }
 
 .studio-confirm-dialog__verify { display: grid; gap: 7px; font-size: 14px; color: var(--studio-text-primary); }
 .studio-confirm-dialog__verify input { width: 100%; min-height: 38px; padding: 8px 10px; border: 1px solid var(--studio-border-subtle); border-radius: 7px; font: inherit; }
-
-.studio-confirm-dialog__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-}
-
-.studio-confirm-dialog__actions .studio-btn-primary-lg,
-.studio-confirm-dialog__actions .studio-btn-danger-lg,
-.studio-confirm-dialog__actions .studio-btn-outline {
-  min-width: 110px;
-}
 
 /* =========================================================
    P4 — 新导航壳层 (app-shell-v2)

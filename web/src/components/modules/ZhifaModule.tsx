@@ -46,25 +46,34 @@ export function ZhifaModule(props: { projectId: string | null; onOpenSettings: (
   const remote = useZhifaRemoteWorkspace({ projectId: props.projectId, tab: "overview", workspace, onOpenSettings: openScheduleSettings, onSelectRemote: () => undefined });
   const rows: { key: Overview; label: string; value: string }[] = [
     { key: "status", label: "运行概况", value: remote.status ? remote.status.scheduler.running ? "运行中" : "已停止" : "尚未读取" },
-    { key: "task", label: "当前任务", value: remote.status?.scheduler.currentProgress?.stage || "—" },
+    { key: "task", label: "当前任务", value: remote.stageLabel },
     { key: "upcoming", label: "即将发布", value: remote.status ? `${remote.status.scheduler.scheduledCount} 条` : "—" },
     { key: "window", label: "扫描窗口", value: "查看设置" },
     { key: "activity", label: "最近动态", value: remote.status?.scheduler.recentLogs.at(-1)?.time || "—" },
   ];
   return <section className="zhifa-module zhifa-module--single" aria-label="发布排期">
     <div className="zf-content">
-      {remote.feedback}
-      {workspace.error && <p className="zf-feedback zf-error" role="alert">{workspace.error}<button type="button" onClick={workspace.retry}>重试保存</button></p>}
-      {!props.projectId && <p className="zf-feedback">请先选择工作台项目。</p>}
       <div className="zf-shell">
-        <main className="zf-workspace-main"><div className="zf-workspace-scroll">
-          <section className="zf-card"><h3>运行总览</h3>{remote.controls}<div className="zf-nav-list">{rows.map(row =>
-            <button type="button" key={row.key} className={overview === row.key ? "selected" : ""} aria-pressed={overview === row.key} onClick={() => setOverview(row.key)}><span>{row.label}</span><span>{row.value}</span></button>)}</div></section>
-        </div></main>
-        <aside className="zf-workspace-preview" aria-label="发布预览">
-          <header className="zf-page-head"><h2>发布排期</h2><span className="zf-page-actions"><button type="button" onClick={props.onOpenSettings}>发布账号设置</button><button type="button" onClick={openScheduleSettings}>发布设置</button></span></header>
-          <section className="zf-overview-details"><h3>{rows.find(row => row.key === overview)?.label}</h3>{remote.overviewPreview(overview)}</section>
+        <aside className="zf-workspace-main" aria-labelledby="zf-overview-title">
+          <header className="zf-page-head"><h3 id="zf-overview-title">运行总览</h3></header>
+          <div className="zf-workspace-scroll">
+            {remote.controls}
+            <div className="zf-nav-list">{rows.map(row =>
+              <button type="button" key={row.key} className={overview === row.key ? "selected" : ""} aria-pressed={overview === row.key} onClick={() => setOverview(row.key)}><span>{row.label}</span><span title={row.value}>{row.value}</span></button>)}</div>
+          </div>
         </aside>
+        <section className="zf-workspace-preview" aria-label="发布预览">
+          <header className="zf-page-head"><h2>发布排期</h2><div className="zf-page-actions"><button type="button" onClick={props.onOpenSettings}>发布账号设置</button><button type="button" onClick={openScheduleSettings}>发布设置</button></div></header>
+          <div className="zf-overview-scroll" tabIndex={0}>
+            {remote.feedback}
+            {workspace.error && <p className="zf-feedback zf-error" role="alert">{workspace.error}<button type="button" onClick={workspace.retry}>重试保存</button></p>}
+            {!props.projectId && <p className="zf-feedback">请先选择工作台项目。</p>}
+            <section className="zf-overview-details" aria-labelledby="zf-details-title">
+              <h3 id="zf-details-title">{rows.find(row => row.key === overview)?.label}</h3>
+              {remote.overviewPreview(overview)}
+            </section>
+          </div>
+        </section>
       </div>
     </div>
   </section>;

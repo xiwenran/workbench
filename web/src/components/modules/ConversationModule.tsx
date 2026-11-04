@@ -23,7 +23,7 @@ import { knowledgeApi } from "../../lib/knowledge-api.js";
 import { WorkbenchContextMenu, type ContextMenuAction } from "../WorkbenchContextMenu.js";
 import { conversationWorkflowContext, type ConversationWorkflow } from "@core/conversation-workflow.js";
 import { messageWithKnowledgeReference } from '../../lib/knowledge-reference.js';
-import { ConversationApproval, type ApprovalRequest } from "../ConversationApproval.js";
+import { ConversationApproval, ConversationQuestion, type ApprovalRequest } from "../ConversationApproval.js";
 import { ConversationControlBar } from "../ConversationControlBar.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { emptyRuntime, runtimeEvent, type ConversationControls } from "../../lib/conversation-controls.js";
@@ -1411,6 +1411,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     }catch(cause){if(request===previewRequest.current)setFilePreview({path,error:conversationError(cause)});}
   }
   const moduleActions = embedded && !controlledWorkflow ? <ModuleConversationHistory cwd={cwd} threadId={threadId} active={active} onSelect={id => void chooseThread(id)} onNew={() => { void chooseThread(""); setThreadLoading(false); setThreadError(""); }} /> : null;
+  const pendingQuestion = !independentExecutor && approvals.find(approval => approval.method === "item/tool/requestUserInput" &&
+    !collaboration.snapshot.questions.some(question => question.origin.requestId === approval.requestId && question.origin.connectionNonce === approval.connectionNonce));
   return <div className={`conversation${embedded ? " conversation--embedded" : ""}`} aria-hidden={!active}>
     {!embedded && nav}
     <section ref={mainRef} style={{ "--conversation-panel-width": `${visiblePanelWidth}px` } as CSSProperties} className={`conversation__main${rightPanelOpen ? " conversation__main--preview" : ""}${mainWidth >= 840 ? " conversation__main--split" : ""}`}
@@ -1464,13 +1466,15 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {pipelineNotice && <p role="status">{pipelineNotice}</p>}
         {larkMessages.map((message, index) => <LarkDocumentMessage key={message.request?.id ?? index} value={message} threadId={threadId ?? ""} />)}
         {researchAuthorizationMessage && <div className="conversation__notice" role="status" aria-label="内容雷达操作确认">{researchAuthorizationMessage}</div>}
-        {approvals.filter(approval => !((independentExecutor || collaboration.snapshot.questions.some(question => question.origin.requestId === approval.requestId && question.origin.connectionNonce === approval.connectionNonce)) && approval.method === "item/tool/requestUserInput")).map((approval) => <ConversationApproval key={`${approval.connectionNonce}:${approval.requestId}`} approval={approval} onRespond={(input) => respond(approval, input)} />)}
+        {approvals.filter(approval => approval.method !== "item/tool/requestUserInput").map((approval) => <ConversationApproval key={`${approval.connectionNonce}:${approval.requestId}`} approval={approval} onRespond={(input) => respond(approval, input)} />)}
         {threadId && !preparation && !chatAnalysis && !ordinaryHostTask && <ConversationCollaboration key={`collaboration:${threadId}`} active={active} threadId={threadId} snapshot={collaboration.snapshot} loading={collaboration.loading} error={collaboration.error} executor={independentExecutor} onCaptureOutcome={onCaptureOutcome} onRefresh={collaboration.refresh} onOpen={(id, directory) => selectDirectoryThread(directory, id)} />}
         {(timelineRunning ? !items.length : !!status) && <div className="conversation__running" role="status"><WorkbenchMark size={16} mood={timelineRunning ? "busy" : "still"} />{status || "正在处理"}</div>}
       </div>
       </div>
       {showLatest && <button className="conversation__latest" onClick={() => { const node = messagesRef.current; followMessages.current = true; setShowLatest(false); if (node) node.scrollTop = node.scrollHeight; }}>查看最新消息 ↓</button>}
       {controllerUnavailable && <p role="status">本会话已交出主控或交接仍待核实，请从协作卡片打开接续会话。</p>}
+      {pendingQuestion && <ConversationQuestion key={`${threadId}:${pendingQuestion.connectionNonce}:${pendingQuestion.requestId}`}
+        active={active} approval={pendingQuestion} onRespond={input => respond(pendingQuestion, input)} />}
       {!independentExecutor && !controllerUnavailable && <div className="conversation__composer">
         <div className="conversation__workspace" ref={directoryAnchor}>
           <button type="button" className="conversation__cwd-trigger" title={cwd} aria-haspopup="menu" aria-expanded={directoryMenuOpen} disabled={embedded || !!preparation || !!chatAnalysis} onClick={() => { mainRef.current?.querySelectorAll(".conversation__composer details[open]").forEach(node => node.removeAttribute("open")); setDirectoryMenuOpen(!directoryMenuOpen); setSkillMenuOpen(false); setConversationMenu(null); }}><span aria-hidden="true">▱</span><span>{directoryLabel(cwd) || "选择项目"}</span><span aria-hidden="true">⌄</span></button>

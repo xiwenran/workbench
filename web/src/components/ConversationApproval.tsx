@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ConversationApprovalInput } from "@core/conversation-types.js";
+import { WorkbenchModal } from "./WorkbenchModal.js";
 
 export type ApprovalRequest = { requestId: string; connectionNonce: string; method: string; params: Record<string, unknown> };
 type Reply = ConversationApprovalInput & { action?: "accept" | "decline" | "cancel"; content?: Record<string, unknown> };
@@ -9,7 +10,6 @@ const asText = (value: unknown): string => typeof value === "string" ? value : "
 
 export function ConversationApproval({ approval, onRespond }: { approval: ApprovalRequest; onRespond: (reply: Reply) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
   const [form, setForm] = useState<Record<string, string | boolean>>({});
   const [localError, setLocalError] = useState("");
   const params = approval.params;
@@ -35,23 +35,6 @@ export function ConversationApproval({ approval, onRespond }: { approval: Approv
       {header}<p>请求工作目录：{asText(params.cwd) || "未提供"}</p><pre>{JSON.stringify(permissions, null, 2)}</pre>
       <button disabled={busy} onClick={() => void submit({ permissions: {}, scope: "turn" })}>拒绝</button>
       <button disabled={busy} onClick={() => void submit({ permissions, scope: "turn" })}>批准本次请求范围</button>
-      {localError && <p role="alert">提交失败：{localError}</p>}
-    </div>;
-  }
-  if (approval.method === "item/tool/requestUserInput") {
-    const questions = Array.isArray(params.questions) ? params.questions.map(asRecord) : [];
-    const valid = questions.length > 0 && questions.every((q) => asText(q.id) && asText(q.question));
-    return <div className="conversation__approval" role="group" aria-label="需要回答">
-      {header}
-      {valid ? questions.map((question) => {
-        const id = asText(question.id);
-        const options = Array.isArray(question.options) ? question.options.map(asRecord).filter((option) => asText(option.label)) : [];
-        return <fieldset key={id}><legend>{asText(question.header) || asText(question.question)}</legend><p>{asText(question.question)}</p>
-          {options.map((option) => <label key={asText(option.label)}><input type="radio" name={`${approval.requestId}:${id}`} checked={answers[id] === option.label} onChange={() => setAnswers((current) => ({ ...current, [id]: asText(option.label) }))} />{asText(option.label)}<small>{asText(option.description)}</small></label>)}
-          {(options.length === 0 || question.isOther === true) && <input type={question.isSecret === true ? "password" : "text"} aria-label={`${asText(question.header) || id}的回答`} value={answers[id] ?? ""} onChange={(event) => setAnswers((current) => ({ ...current, [id]: event.target.value }))} />}
-        </fieldset>;
-      }) : <p>问题格式无法识别。可停止当前回合，再在原生客户端重新执行相关任务。</p>}
-      <button disabled={busy || !valid || questions.some((q) => !answers[asText(q.id)]?.trim())} onClick={() => void submit({ answers: Object.fromEntries(questions.map((q) => [asText(q.id), { answers: [answers[asText(q.id)].trim()] }])) })}>提交回答</button>
       {localError && <p role="alert">提交失败：{localError}</p>}
     </div>;
   }
@@ -85,4 +68,66 @@ export function ConversationApproval({ approval, onRespond }: { approval: Approv
     </div>;
   }
   return <div className="conversation__approval" role="group" aria-label="暂不支持的请求">{header}<p>此请求类型暂不能在工作台中处理。可停止当前回合，再在原生客户端重新执行相关任务。</p></div>;
+}
+
+export function ConversationQuestion({ approval, active, onRespond }: {
+  approval: ApprovalRequest;
+  active: boolean;
+  onRespond: (reply: ConversationApprovalInput) => Promise<void>;
+}) {
+  const [open, setOpen] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [choices, setChoices] = useState<Record<string, number>>({});
+  const [text, setText] = useState<Record<string, string>>({});
+  const questions = (Array.isArray(approval.params.questions) ? approval.params.questions.map(asRecord) : []).map((q) => ({
+    id: asText(q.id),
+    header: asText(q.header),
+    question: asText(q.question),
+    options: Array.isArray(q.options) ? q.options.map(asRecord).filter((option) => asText(option.label).trim()) : [],
+    other: q.isOther === true,
+    secret: q.isSecret === true,
+  }));
+  const valid = questions.length > 0 && questions.every((q) => q.id && q.question) && new Set(questions.map(q => q.id)).size === questions.length;
+  const answer = (q: (typeof questions)[number]) => choices[q.id] === -1 || !q.options.length
+    ? text[q.id]?.trim() : asText(q.options[choices[q.id]]?.label);
+  const canSubmit = valid && questions.every((q) => answer(q));
+  async function submit() {
+    if (busy || !canSubmit) return;
+    setBusy(true);
+    setError("");
+    try {
+      await onRespond({ answers: Object.fromEntries(questions.map((q) => [q.id, { answers: [answer(q)!] }])) });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const close = () => { if (!busy) setOpen(false); };
+  return <div className="conversation__question-pending">
+    <span role="status">当前会话有待回答的问题</span>
+    <button type="button" className="ghost-button" onClick={() => setOpen(true)}>回答问题</button>
+    {active && open && <WorkbenchModal compact label="回答问题" onClose={close}>
+      <form className="conversation-question" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+        {valid ? questions.map((q) => <fieldset key={q.id} disabled={busy}>
+          <legend>{q.header || q.question}</legend>
+          {q.header && q.header !== q.question && <p>{q.question}</p>}
+          {q.options.map((option, index) => <label className="conversation-question__option" key={index}>
+            <input type="radio" name={q.id} checked={choices[q.id] === index} onChange={() => setChoices(current => ({ ...current, [q.id]: index }))} />
+            <span>{asText(option.label)}{asText(option.description) && <small>{asText(option.description)}</small>}</span>
+          </label>)}
+          {q.options.length > 0 && q.other && <label className="conversation-question__option">
+            <input type="radio" name={q.id} checked={choices[q.id] === -1} onChange={() => setChoices(current => ({ ...current, [q.id]: -1 }))} />
+            <span>其他</span>
+          </label>}
+          {(!q.options.length || (q.other && choices[q.id] === -1)) && <input className="conversation-question__text"
+            type={q.secret ? "password" : "text"} autoComplete="off" aria-label={`${q.header || q.question}的回答`} placeholder="输入回答"
+            value={text[q.id] ?? ""} onChange={event => { const value = event.target.value; setText(current => ({ ...current, [q.id]: value })); }} />}
+        </fieldset>) : <p>问题格式无法识别。可停止当前回合后重新执行任务。</p>}
+        {error && <p role="alert">提交失败：{error}</p>}
+        <footer className="workbench-modal__actions"><button type="button" className="ghost-button" disabled={busy} onClick={close}>稍后回答</button><button type="submit" className="primary-button" disabled={busy || !canSubmit}>{busy ? "正在提交…" : "提交回答"}</button></footer>
+      </form>
+    </WorkbenchModal>}
+  </div>;
 }

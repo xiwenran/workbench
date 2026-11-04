@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useState } from "react";
+import { WorkbenchModal } from "./WorkbenchModal.js";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -10,6 +10,7 @@ interface ConfirmDialogProps {
   /** danger: 确认按钮用警示色（红），用于不可逆或高风险操作 */
   variant?: "default" | "danger";
   confirmText?: string;
+  busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -22,60 +23,32 @@ export function ConfirmDialog({
   cancelLabel = "取消",
   variant = "default",
   confirmText,
+  busy = false,
   onConfirm,
   onCancel
 }: ConfirmDialogProps) {
-  const confirmBtnRef = useRef<HTMLButtonElement>(null);
-  const confirmInputRef = useRef<HTMLInputElement>(null);
   const [typedText, setTypedText] = useState("");
 
   useEffect(() => {
     if (!open) return;
     setTypedText("");
-    if (confirmText) confirmInputRef.current?.focus();
-    else confirmBtnRef.current?.focus();
   }, [open, confirmText]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onCancel]);
 
   if (!open) {
     return null;
   }
 
-  return createPortal(
-    <div className="studio-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="studio-confirm-title">
-      <div className="studio-confirm-dialog__backdrop" onClick={onCancel} />
-      <div className="studio-confirm-dialog__panel">
-        <h3 id="studio-confirm-title" className="studio-confirm-dialog__title">
-          {title}
-        </h3>
-        <p className="studio-confirm-dialog__message">{message}</p>
-        {confirmText && <label className="studio-confirm-dialog__verify">输入「{confirmText}」确认
-          <input ref={confirmInputRef} value={typedText} onInput={(event) => setTypedText(event.currentTarget.value)} autoComplete="off" />
-        </label>}
-        <div className="studio-confirm-dialog__actions">
-          <button type="button" className="studio-btn-outline" onClick={onCancel}>
-            {cancelLabel}
-          </button>
-          <button
-            ref={confirmBtnRef}
-            type="button"
-            disabled={Boolean(confirmText) && typedText !== confirmText}
-            className={variant === "danger" ? "studio-btn-danger-lg" : "studio-btn-primary-lg"}
-            onClick={() => { if (!confirmText || typedText === confirmText) onConfirm(); }}
-          >
-            {confirmLabel}
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body
-  );
+  const close = () => { if (!busy) onCancel(); };
+  return <WorkbenchModal confirmation label={title} onClose={close}>
+    <p className="studio-confirm-dialog__message">{message}</p>
+    {confirmText && <label className="studio-confirm-dialog__verify">输入「{confirmText}」确认
+      <input data-modal-initial-focus value={typedText} onInput={(event) => setTypedText(event.currentTarget.value)} autoComplete="off" />
+    </label>}
+    <footer className="workbench-modal__actions">
+      <button type="button" className="ghost-button" data-modal-initial-focus={confirmText ? undefined : true} disabled={busy} onClick={close}>{cancelLabel}</button>
+      <button type="button" className={variant === "danger" ? "primary-button sc__danger" : "primary-button"}
+        disabled={busy || Boolean(confirmText) && typedText !== confirmText}
+        onClick={() => { if (!busy && (!confirmText || typedText === confirmText)) onConfirm(); }}>{confirmLabel}</button>
+    </footer>
+  </WorkbenchModal>;
 }

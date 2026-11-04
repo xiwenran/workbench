@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { xiaohongshuProductApi, type ProductEntry, type ProductWorkspace, type ProductTemplate } from "../../lib/xiaohongshu-product-api.js";
 import { ConversationModule } from "./ConversationModule.js";
-import { WorkbenchModal } from "../WorkbenchModal.js";
+import { ConfirmDialog } from "../ConfirmDialog.js";
 import { ImagePreview } from "../ImagePreview.js";
 
 const entries: Array<{ id: ProductEntry; label: string; placeholder: string }> = [
@@ -76,6 +76,7 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
       const image = (preview.images ?? [preview])[index];
       return image.custom && <button type="button" className="ghost-button sc__danger" onClick={() => { setPreview(null); setPendingDelete(image); }}>删除这张模板</button>;
     }} />}
-    {pendingDelete && <WorkbenchModal label="删除商品模板" onClose={() => { if (!deleting) setPendingDelete(null); }}><p>将「{pendingDelete.name}」移入模板回收区，已生成的商品图片保留。</p><div className="zf-foot"><button type="button" disabled={deleting} onClick={() => setPendingDelete(null)}>取消</button><button type="button" className="zf-primary" disabled={deleting} onClick={() => { setDeleting(true); void xiaohongshuProductApi.trashTemplate(pendingDelete.id).then(() => { setSelected(previous => previous.filter(id => id !== pendingDelete.id)); setPendingDelete(null); setRevision(value => value + 1); }).catch(reason => setError(reason instanceof Error ? reason.message : String(reason))).finally(() => setDeleting(false)); }}>删除</button></div></WorkbenchModal>}
+    {pendingDelete && <ConfirmDialog open title="删除商品模板" message={`将「${pendingDelete.name}」移入模板回收区，已生成的商品图片保留。`}
+      variant="danger" busy={deleting} confirmLabel="删除" onCancel={() => setPendingDelete(null)} onConfirm={() => { setDeleting(true); void xiaohongshuProductApi.trashTemplate(pendingDelete.id).then(() => { setSelected(previous => previous.filter(id => id !== pendingDelete.id)); setPendingDelete(null); setRevision(value => value + 1); }).catch(reason => setError(reason instanceof Error ? reason.message : String(reason))).finally(() => setDeleting(false)); }} />}
   </div>;
 }

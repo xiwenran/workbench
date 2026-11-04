@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { conversationApi } from "../lib/conversation-api.js";
 import { WorkbenchModal } from "./WorkbenchModal.js";
+import { ConfirmDialog } from "./ConfirmDialog.js";
 import { ModuleIcon } from "./ModuleIcon.js";
 
 type Plugin = { id: string; name: string; displayName: string; description: string; installed: boolean; marketplacePath: string };
@@ -92,10 +93,9 @@ export function PluginList({ onChanged }: { onChanged?: () => void }) {
       <button type="button" className="skill-row__link" disabled={!!busy} onClick={() => void readDetail(plugin)}>说明</button>
       <button type="button" className={plugin.installed ? "ghost-button" : "primary-button"} disabled={!!busy || stale} onClick={() => setPending({ kind: plugin.installed ? "uninstall" : "install", plugin })}>{busy === plugin.id ? "处理中…" : plugin.installed ? "卸载" : "安装"}</button>
     </article>)}
-    {pending && <WorkbenchModal compact label={pending.kind === "install" ? `安装「${pending.plugin.displayName}」` : `卸载「${pending.plugin.displayName}」`} onClose={() => setPending(null)}>
-      <div className="skill-modal"><p>{pending.kind === "install" ? "插件只安装到工作台自己的目录，可能会增加工具和外部连接。" : "卸载后，这个插件带来的技能和工具将不可用。"}</p>
-        <div className="skill-modal__actions"><button type="button" className="ghost-button" onClick={() => setPending(null)}>取消</button><button type="button" className="primary-button" onClick={() => void confirm()}>{pending.kind === "install" ? "安装" : "卸载"}</button></div></div>
-    </WorkbenchModal>}
+    {pending && <ConfirmDialog open title={`${pending.kind === "install" ? "安装" : "卸载"}「${pending.plugin.displayName}」`}
+      message={pending.kind === "install" ? "插件只安装到工作台自己的目录，可能会增加工具和外部连接。" : "卸载后，这个插件带来的技能和工具将不可用。"}
+      confirmLabel={pending.kind === "install" ? "安装" : "卸载"} onCancel={() => setPending(null)} onConfirm={() => void confirm()} />}
     {detail && <WorkbenchModal label={detail.plugin.displayName} onClose={() => setDetail(null)}><div className="skill-modal"><p className="skill-modal__text">{detail.text}</p></div></WorkbenchModal>}
   </section>;
 }

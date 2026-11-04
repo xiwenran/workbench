@@ -47,8 +47,6 @@
 .zhifa-module .zf-nav-list { display:flex; flex-direction:column; gap:6px; margin-top:16px; }
 .zhifa-module .zf-nav-list>button { display:flex; justify-content:space-between; gap:12px; align-items:center; padding:10px 12px; border-radius:10px; background:transparent; text-align:left; }
 .zhifa-module .zf-nav-list>button span:last-child { color:var(--zf-muted); font-size:12px; flex-shrink:0; }
-.zhifa-module .zf-nav-list>button.selected, .zhifa-module .zf-nav-list>button.selected:hover { background:var(--zf-accent); color:#fff; box-shadow:none; }
-.zhifa-module .zf-nav-list>button.selected span:last-child { color:#fff; }
 .zhifa-module .zf-preview-hero { padding:12px 0 16px; margin-bottom:24px; }
 .zhifa-module .zf-workspace-eyebrow { display:inline-flex; align-items:center; gap:10px; font-size:12px; font-weight:700; color:#06ad56; }
 .zhifa-module .zf-workspace-eyebrow::before { content:""; width:12px; height:12px; border-radius:50%; background:var(--zf-accent); box-shadow:0 0 0 6px var(--t-accent-ring); }
@@ -157,3 +155,35 @@
 @media(max-width:960px) { .zhifa-module .zf-shell { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(220px,32vh) minmax(0,1fr); } }
 @media(max-width:850px) { .zhifa-module { gap:10px; padding:10px; } .zhifa-module .zf-primary-rail { flex-basis:132px; padding:16px 8px; } .zhifa-module .zf-workspace-scroll, .zhifa-module .zf-workspace-preview { padding:16px; } .zhifa-settings .zf-config-grid { grid-template-columns:1fr; } }
 @media(prefers-reduced-motion:reduce) { .zhifa-module button, .zhifa-settings button { transition:none; } }
+
+/* 发布排期与其他工作区采用同一页头层级，详情独立滚动。 */
+:root .zhifa-module--single .zf-shell { grid-template-columns:240px minmax(0,1fr); grid-template-rows:minmax(0,1fr); gap:0; }
+:root .zhifa-module--single :is(.zf-workspace-main, .zf-workspace-preview) { display:flex; flex-direction:column; padding:0; border-radius:0; box-shadow:none; background:transparent; overflow:hidden; }
+:root .zhifa-module--single .zf-workspace-main { border-inline-end:1px solid var(--t-line-hairline); }
+:root .zhifa-module--single .zf-page-head { display:flex; align-items:center; justify-content:space-between; gap:8px 12px; flex-wrap:wrap; flex:none; min-height:52px; padding:8px 24px; border-bottom:1px solid var(--t-line-hairline); }
+:root .zhifa-module--single .zf-workspace-main .zf-page-head { padding-inline:16px; }
+:root .zhifa-module--single .zf-page-head :is(h2,h3) { margin:0; font-size:var(--t-font-15); font-weight:600; }
+:root .zhifa-module--single .zf-page-head h3 { font-size:var(--t-font-14); }
+:root .zhifa-module--single .zf-page-actions { display:flex; gap:8px; flex-wrap:wrap; }
+:root .zhifa-module--single .zf-page-actions button { min-height:30px; padding:0 12px; background:var(--t-bg-raised); box-shadow:var(--sh1); font-size:var(--t-font-12); }
+:root .zhifa-module--single .zf-workspace-scroll { padding:12px 12px 18px; }
+:root .zhifa-module--single .zf-workspace-main .zf-workspace-controls { margin:0; }
+:root .zhifa-module--single .zf-workspace-main .zf-toolbar-status { grid-template-columns:1fr auto; gap:4px 12px; padding:8px 12px; background:var(--t-bg-raised); border-radius:var(--t-radius-sm); }
+:root .zhifa-module--single .zf-toolbar-status > .zf-next-check:last-child { grid-column:1/-1; display:flex; justify-content:space-between; flex-wrap:wrap; gap:2px 8px; }
+:root .zhifa-module--single .zf-toolbar-actions .zf-primary { background:var(--t-accent-gradient); color:var(--t-text-on-accent); }
+:root .zhifa-module--single .zf-nav-list { margin:12px 0 0; }
+:root .zhifa-module--single .zf-nav-list > button span:first-child { flex:none; }
+:root .zhifa-module--single .zf-nav-list > button span:last-child { min-width:0; flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+:root .zhifa-module--single .zf-overview-scroll { flex:1; min-height:0; overflow:auto; padding:16px 24px 24px; }
+:root .zhifa-module--single .zf-overview-scroll > .zf-feedback { max-width:960px; margin:0 0 12px; }
+:root .zhifa-module--single .zf-overview-details { max-width:960px; padding:16px 20px; border-radius:var(--t-radius-md); background:var(--t-bg-raised); box-shadow:var(--shc); overflow-wrap:anywhere; }
+:root .zhifa-module--single .zf-overview-details > h3 { margin:0 0 10px; font-size:var(--t-font-14); }
+.zhifa-module--single .zf-activity-list { margin:0; padding:0; list-style:none; }
+.zhifa-module--single .zf-activity-list li { display:grid; grid-template-columns:142px minmax(0,1fr); gap:4px 12px; padding:8px 0; border-top:1px solid var(--t-line-hairline); }
+.zhifa-module--single .zf-activity-time { color:var(--t-text-secondary); font-size:var(--t-font-12); font-variant-numeric:tabular-nums; }
+@media(max-width:800px) {
+  :root .zhifa-module--single .zf-shell { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(120px,38%) minmax(0,1fr); }
+  :root .zhifa-module--single .zf-workspace-main { border-inline-end:0; }
+  :root .zhifa-module--single :is(.zf-page-head,.zf-overview-scroll) { padding-inline:16px; }
+  .zhifa-module--single .zf-activity-list li { grid-template-columns:minmax(0,1fr); }
+}

@@ -31,6 +31,6 @@ export function contextLabel(usage: Usage | null): string {
   const count = Math.max(0, usage.last.totalTokens);
   const window = usage.modelContextWindow;
   return typeof window === "number" && window > 0
-    ? `上下文估计 ${Math.min(100, Math.round(count / window * 100))}% · ${count.toLocaleString()} / ${window.toLocaleString()}`
-    : `最近回合 ${count.toLocaleString()} tokens · 窗口大小未知`;
+    ? `上下文已用约 ${Math.min(100, Math.round(count / window * 100))}%`
+    : "模型容量未知，无法估算上下文占比";
 }

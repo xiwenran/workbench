@@ -27,6 +27,7 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
   const [modeError, setModeError] = useState("");
   const [revision, setRevision] = useState(0);
   const [enginePending, setEnginePending] = useState(false);
+  const [showUsageDetails, setShowUsageDetails] = useState(false);
   const retriedPreparedEngine = useRef(false);
   useEffect(() => {
     if (account?.state !== 'ready') { retriedPreparedEngine.current = false; return; }
@@ -99,7 +100,13 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
   const buckets = usesOpenAiApi ? [] : account?.rateLimits ?? [];
   const bucket = buckets.find((entry) => entry.limitId === "codex") ?? buckets[0];
   const windows = [bucket?.primary, bucket?.secondary].filter((window): window is NonNullable<typeof window> => Boolean(window));
-  const contextRatio = runtime.usage?.modelContextWindow ? Math.min(1, Math.max(0, runtime.usage.last.totalTokens / runtime.usage.modelContextWindow)) : 0;
+  const usage = runtime.usage;
+  const capacity = usage?.modelContextWindow;
+  const contextRatio = usage && capacity && capacity > 0 ? Math.min(1, Math.max(0, usage.last.totalTokens / capacity)) : null;
+  const percent = contextRatio === null ? null : Math.round(contextRatio * 100);
+  const compacting = runtime.compaction === "running" || runtime.compaction === "requested";
+  const quotaDescription = provider === "deepseek" ? "DeepSeek API 按量计费" : provider === "workbuddy" ? "请在 WorkBuddy 查看额度"
+    : usesOpenAiApi ? "OpenAI API 按量计费" : "暂未读取到套餐额度";
   const effortNames: Record<string,string> = { none:'由服务决定',minimal:'极简',low:'轻量',medium:'标准',high:'深入',xhigh:'更深入',max:'最高',ultra:'Ultra' };
   const modelChoices = (['openai','deepseek','workbuddy'] as const).flatMap(id => {
     const state = providers?.providers.find(entry => entry.id === id);
@@ -125,17 +132,36 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
     {value.mode==='plan'&&<small className="conversation__plan-badge">计划</small>}
     <div className="conversation__status-group" aria-label="额度、上下文与语音">
       <details ref={context} className="conversation__context">
-        <summary aria-label="额度与上下文" title={contextLabel(runtime.usage)} onClick={event => { event.preventDefault(); toggleDetails(context.current); }}><svg viewBox="0 0 20 20" width="16" height="16" fill="none" strokeWidth="2" aria-hidden="true"><circle cx="10" cy="10" r="6" stroke="currentColor" opacity=".25"/><circle cx="10" cy="10" r="6" stroke="currentColor" strokeLinecap="round" strokeDasharray="37.7" strokeDashoffset={37.7*(1-contextRatio)} transform="rotate(-90 10 10)"/></svg></summary>
+        <summary aria-label="额度与上下文" title={contextLabel(usage)} onClick={event => { event.preventDefault(); if (!context.current?.open) setShowUsageDetails(false); toggleDetails(context.current); }}><svg viewBox="0 0 20 20" width="16" height="16" fill="none" strokeWidth="2" aria-hidden="true"><circle cx="10" cy="10" r="6" stroke="currentColor" opacity=".25"/>{contextRatio !== null && <circle cx="10" cy="10" r="6" stroke="currentColor" strokeLinecap="round" strokeDasharray="37.7" strokeDashoffset={37.7*(1-contextRatio)} transform="rotate(-90 10 10)"/>}</svg></summary>
         <div className="conversation__context-content">
-        <div className="conversation__quota" aria-label="账号额度" title={provider === "openai" && !usesOpenAiApi ? bucket ? [bucket.limitName ?? bucket.limitId, ...windows.map(resetTime)].join(" · ") : "尚未取得账户额度" : undefined}>
-          {provider!=='openai'?<span>{provider==='deepseek'?'DeepSeek API · 按量计费':'WorkBuddy · 额度请查看原账号'}</span>:usesOpenAiApi?<span>OpenAI API · 按量计费</span>:<><span>额度</span>{windows.length ? windows.map((period, index) => <span key={index}>{rateLimitPeriodLabel(period)}剩余 <strong>{remainingPercent(period)}</strong></span>) : <span>暂不可用</span>}</>}
-        </div>
-        <p>{contextLabel(runtime.usage)}</p>
-        {runtime.usage?.total && <p>会话累计 {runtime.usage.total.totalTokens.toLocaleString()} tokens。取自工作台原生会话记录，与账号套餐额度分别统计。</p>}
-        {typeof runtime.usage?.last.inputTokens === "number" && typeof runtime.usage.last.outputTokens === "number" && <p>最近回合输入 {runtime.usage.last.inputTokens.toLocaleString()}{typeof runtime.usage.last.cachedInputTokens === "number" && `（其中缓存 ${runtime.usage.last.cachedInputTokens.toLocaleString()}）`} · 输出 {runtime.usage.last.outputTokens.toLocaleString()} tokens</p>}
-        {runtime.usageError && <p role="status">本地用量：{runtime.usageError}</p>}
-        <p>{runtime.compaction === "running" || runtime.compaction === "requested" ? "正在压缩上下文…" : runtime.compaction === "failed" ? "压缩未完成，可稍后重试。" : "整理后续任务所需的上下文，聊天记录保留。"}</p>
-        <button aria-label="压缩上下文" className="ghost-button" disabled={!runtime.threadId || busy || runtime.compaction === "requested" || runtime.compaction === "running"} onClick={onCompact}>压缩上下文</button>
+          <section aria-label="上下文用量">
+            <div className="conversation__usage-row"><strong>上下文用量</strong>{percent !== null && <strong>约 {percent}%</strong>}</div>
+            {percent !== null ? <>
+              <div className="conversation__usage-meter" role="meter" aria-label="当前会话占模型容量" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+                <span style={{ width: `${percent}%` }} />
+              </div>
+              <p>AI 处理这段对话已用的空间。</p>
+            </> : <p>{usage ? "模型容量未知，无法估算占比。" : "暂未取得用量。"}</p>}
+            {(usage || runtime.usageError) && <button type="button" className="conversation__usage-details" aria-expanded={showUsageDetails} onClick={() => setShowUsageDetails(!showUsageDetails)}>{showUsageDetails ? "收起用量详情" : "查看用量详情"}</button>}
+            {showUsageDetails && <>
+              {usage && <dl className="conversation__usage-numbers">
+                <dt>最近一轮</dt><dd>{usage.last.totalTokens.toLocaleString()}{capacity ? ` / ${capacity.toLocaleString()}` : ""} tokens</dd>
+                {usage.total && <><dt>会话累计</dt><dd>{usage.total.totalTokens.toLocaleString()} tokens</dd></>}
+                {typeof usage.last.inputTokens === "number" && <><dt>最近输入</dt><dd>{usage.last.inputTokens.toLocaleString()}</dd></>}
+                {typeof usage.last.cachedInputTokens === "number" && <><dt>其中缓存</dt><dd>{usage.last.cachedInputTokens.toLocaleString()}</dd></>}
+                {typeof usage.last.outputTokens === "number" && <><dt>最近输出</dt><dd>{usage.last.outputTokens.toLocaleString()}</dd></>}
+              </dl>}
+              {runtime.usageError && <p role="status">读取用量失败：{runtime.usageError}</p>}
+            </>}
+          </section>
+          <section aria-label="套餐额度">
+            <strong>套餐剩余额度</strong>
+            {provider === "openai" && windows.length ? windows.map((period, index) => <div className="conversation__usage-row" key={index} title={resetTime(period)}><span>{rateLimitPeriodLabel(period)}</span><strong>{remainingPercent(period)}</strong></div>) : <p>{quotaDescription}</p>}
+          </section>
+          <div className="conversation__usage-row conversation__usage-footer">
+            <p role="status">{compacting ? "正在压缩…" : runtime.compaction === "failed" ? "压缩未完成，可重试。" : runtime.compaction === "completed" ? "上下文已压缩。" : busy ? "当前回复结束后可压缩。" : "压缩会保留聊天记录。"}</p>
+            <button type="button" className="ghost-button" disabled={!runtime.threadId || busy || compacting} onClick={onCompact}>压缩上下文</button>
+          </div>
         </div>
       </details>
       <WorkbenchSelect label="会话模型" variant="toolbar" icon={<svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor"><path d="M11.5 1.8 3.8 11h5l-.3 7.2 7.7-9.4h-5l.3-7Z"/></svg>} title={model?`${model.displayName} · ${effortNames[chosen.effort??'']??chosen.effort??'默认'}${busy?' · 下轮生效':''}`:'选择模型'} value={`${provider}:${chosen.model??''}`} displayLabel={model ? `${model.displayName} · ${effortNames[chosen.effort??'']??chosen.effort??'默认'}` : '选择模型'} disabled={!modelChoices.length} options={modelChoices} onChange={id=>{
