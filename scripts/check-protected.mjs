@@ -8,11 +8,13 @@ import { getCurrentFuseWire, FuseState } from "@electron/fuses";
 import { protectedFuses, ownBundles, externalRuntimeRoots, allowedVendorEntry, verifyRongjingWorker, workerFramework } from "./protection-config.mjs";
 import { verifyCodexResources, manifest } from "./prepare-codex-runtime.mjs";
 import { verifyComputerUseRuntime } from './prepare-computer-use-runtime.mjs';
+import { verifyBrowserAutomationRuntime } from './prepare-browser-automation-runtime.mjs';
 import { tsImport } from 'tsx/esm/api';
 import {validateVideoSourceEntries} from './prepare-video-runtime.mjs';
 import {validateMaterialVideoEntries} from './prepare-material-video.mjs';
 const { resolveEchoRuntimeBundle } = await tsImport('../packages/core/src/echo-runtime-bundle.ts', import.meta.url);
 const {verifyVideoRuntime}=await tsImport('../packages/core/src/video-runtime.ts',import.meta.url);
+const { resolveResearchRuntimeBundle } = await tsImport('../packages/core/src/social-research/runtime-bundle.ts', import.meta.url);
 
 export async function verifyVideoSigning(directory,preSignPath){
   const original=await fs.readFile(preSignPath),before=JSON.parse(original),after=JSON.parse(await fs.readFile(path.join(directory,'video/runtime-manifest.json'),'utf8'));
@@ -134,7 +136,7 @@ export function validatePlistIntegrity(headerString, plist) {
   return { algorithm: entry.algorithm, hash: expectedHash, archive: "Resources/app.asar" };
 }
 export function validateExternalResourceRoots(entries){
-  const roots=["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research", "product-workspace", "mobile-douyin", "scripts", "video", "bin", "node_modules", "computer-use", "tools", "skills", "material-video"];
+  const roots=["wechat", "echo", "vendor", "rongjing", "animation-effects", "social-research", "product-workspace", "mobile-douyin", "scripts", "video", "bin", "node_modules", "browser-automation", "computer-use", "tools", "skills", "material-video"];
   if(JSON.stringify([...entries].sort())!==JSON.stringify(roots.sort()))throw new Error('外置资源根不符合允许清单');
 }
 export async function inspectProtectedPackage(appPath, preSignPath = path.resolve(appPath, "../../../work/rongjing-pre-sign-manifest.json"),videoPreSignPath=path.resolve(appPath,'../../../work/video-pre-sign-manifest.json')) {
@@ -162,6 +164,9 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
     validateMobileDouyinEntries(externalEntries.filter(file => file.startsWith('mobile-douyin/')).map(file => file.slice('mobile-douyin/'.length)));
   } else {
   validateExternalResourceRoots(await fs.readdir(external));
+  const browserFiles = await verifyBrowserAutomationRuntime({
+    sourceRoot: fileURLToPath(new URL("..", import.meta.url)), resourceRoot: external,
+  });
   const [echoPlatform, echoArch] = info.codexTarget.split('-');
   const computerUseRoot = path.join(external, 'computer-use');
   if (JSON.stringify(await fs.readdir(computerUseRoot)) !== JSON.stringify([info.codexTarget])) throw new Error('电脑操作平台目录不符');
@@ -171,7 +176,36 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
   const echoManifest = JSON.parse(await fs.readFile(path.join(echoManifestRoot, 'manifest.json'), 'utf8'));
   if (!echoResources.capabilities.includes('knowledge-current') || !echoResources.capabilities.includes('knowledge-lint')) throw new Error('Echo 随包能力缺项');
   const researchRoot = path.join(external, "social-research");
-  if (JSON.stringify(await fs.readdir(researchRoot)) !== JSON.stringify(["android"])) throw new Error("内容雷达资源目录不符合允许清单");
+  const researchInfo = info.socialResearch;
+  const researchDirectories = researchInfo?.available ? ["android", "runtime"] : ["android"];
+  if (JSON.stringify((await fs.readdir(researchRoot)).sort()) !== JSON.stringify(researchDirectories)) throw new Error("内容雷达资源目录不符合允许清单");
+  let researchEntries = [];
+  if (researchInfo?.available) {
+    if (researchInfo.target !== info.codexTarget || !/^[a-f0-9]{64}$/.test(researchInfo.manifestSha256)) {
+      throw new Error("内容雷达冻结组件身份不符");
+    }
+    const researchRuntime = await resolveResearchRuntimeBundle(external, echoPlatform, echoArch, researchInfo.manifestSha256);
+    const runtimePath = path.join(researchRoot, "runtime");
+    if (JSON.stringify(await fs.readdir(runtimePath)) !== JSON.stringify([info.codexTarget]) || researchRuntime.fileCount !== researchInfo.fileCount) {
+      throw new Error("内容雷达冻结组件平台或文件数量不符");
+    }
+    const researchManifest = JSON.parse(await fs.readFile(path.join(researchRuntime.root, "manifest.json"), "utf8"));
+    const expectedDirectories = new Set(Object.keys(researchManifest.files).flatMap(file => {
+      const parts = file.split("/");
+      return parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join("/"));
+    }));
+    async function verifyResearchDirectories(directory, prefix = "") {
+      for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const relative = path.posix.join(prefix, entry.name);
+        if (!expectedDirectories.has(relative)) throw new Error("内容雷达含未登记目录：" + relative);
+        await verifyResearchDirectories(path.join(directory, entry.name), relative);
+      }
+    }
+    await verifyResearchDirectories(researchRuntime.root);
+    const prefix = `social-research/runtime/${info.codexTarget}`;
+    researchEntries = [...Object.keys(researchManifest.files).map(file => `${prefix}/${file}`), `${prefix}/manifest.json`];
+  }
   const researchFiles = (await fs.readdir(path.join(researchRoot, "android"))).sort();
   if (JSON.stringify(researchFiles) !== JSON.stringify(["collect_profile.py", "comments.py", "open_note.py", "research_network.py", "research_setup.py", "runtime.py"])) throw new Error("内容雷达资源文件不符合允许清单");
   const vendorRoots = (await fs.readdir(path.join(external, "vendor"))).sort();
@@ -194,11 +228,20 @@ export async function inspectProtectedPackage(appPath, preSignPath = path.resolv
         externalEntries.push(...Object.keys(computerUseManifest.files).map(file => `computer-use/${info.codexTarget}/${file}`), `computer-use/${info.codexTarget}/runtime-manifest.json`);
         continue;
       }
+      if (relative === "browser-automation") {
+        externalEntries.push(...browserFiles);
+        continue;
+      }
       if(videoFiles.has(relative)){if(!entry.isFile())throw new Error('视频资源不是普通文件');externalEntries.push(relative);continue;}
       if(videoDirectories.has(relative)){if(!entry.isDirectory()||entry.isSymbolicLink())throw new Error('视频资源目录不安全');await walk(path.join(directory,entry.name),relative);continue;}
       if (relative === 'echo/runtime') {
         if (JSON.stringify(await fs.readdir(path.join(directory, entry.name))) !== JSON.stringify([info.codexTarget])) throw new Error('Echo 随包平台目录不符');
         externalEntries.push(...Object.keys(echoManifest.files).map(file => `echo/runtime/${info.codexTarget}/${file}`), `echo/runtime/${info.codexTarget}/manifest.json`);
+        continue;
+      }
+      if (relative === "social-research/runtime" && researchEntries.length) {
+        if (!entry.isDirectory() || entry.isSymbolicLink()) throw new Error("内容雷达冻结组件目录不能重定向");
+        externalEntries.push(...researchEntries);
         continue;
       }
       if (relative === "rongjing") {

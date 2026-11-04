@@ -110,7 +110,7 @@ test('构建在复制和下载前拒绝额外视频源码与来源链接',async(
 });
 
 test("ASAR 允许清单拒绝源码、外置脚本和缺失入口", () => {
-  const valid = ["/package.json", "/build-info.json", "/dist/main.mjs", "/dist/preload.cjs", "/dist/server.mjs", "/resources/web/dist/index.html"];
+  const valid = ["/package.json", "/build-info.json", "/dist/main.mjs", "/dist/preload.cjs", "/dist/server.mjs", "/dist/notes-renderer.js", "/resources/web/dist/index.html"];
   assert.equal(validateArchiveEntries(valid).length, valid.length);
   for (const extra of ["/src/main.ts", "/resources/vendor/codex/bin/codex", "/resources/web/dist/index.js.map", "/resources/web/dist/tests/debug.js", "/resources/web/dist/previews/baoyu-cover-image/blueprint-tech.png", "/resources/web/dist/previews/preview-prompts-other.json"]) assert.throws(() => validateArchiveEntries([...valid, extra]));
   assert.equal(validateArchiveEntries([...valid,"/resources/web/dist/workflow-previews/cards-list.svg"]).length,valid.length+1);

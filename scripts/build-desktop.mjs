@@ -19,7 +19,7 @@ import { tsImport } from 'tsx/esm/api';
 const { resolveEchoRuntimeBundle } = await tsImport('../packages/core/src/echo-runtime-bundle.ts', import.meta.url);
 const { desktopBuildChannel, desktopIdentity } = await tsImport('../apps/desktop/src/desktop-profile.ts', import.meta.url);
 
-import { desktopBuildMode, requireFreshStage, ownBundles, nodeEsmBanner, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, verifyZhifaIntegration, zhifaIntegrationPlugin, allowedVendorEntry, copyEchoHookSources } from "./protection-config.mjs";
+import { desktopBuildMode, requireFreshStage, ownBundles, notesRendererBundle, nodeEsmBanner, obfuscationOptions, verifyFrozenSource, copyRuntimeDirectory, verifyRongjingWorker, verifyZhifaIntegration, zhifaIntegrationPlugin, allowedVendorEntry, copyEchoHookSources } from "./protection-config.mjs";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const channelOptions = desktopBuildChannel(process.argv.slice(2));
@@ -76,7 +76,7 @@ await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/main.t
 await build({ ...options, entryPoints: [path.join(root, "apps/desktop/src/preload.ts")], outfile: path.join(runtime, "dist/preload.cjs"), format: "cjs", external: ["electron"] });
 await build({ bundle: true, platform: 'browser', format: 'iife', target: 'chrome140',
   stdin: { contents: 'import {renderCollage} from "./web/src/components/rongjing/CollagePreview.tsx"; import {installNotesRenderer} from "./apps/desktop/src/notes-renderer.ts"; installNotesRenderer(renderCollage);', resolveDir: root },
-  alias: { '@core': path.join(root, 'packages/core/src') }, outfile: path.join(runtime, 'dist/notes-renderer.js') });
+  alias: { '@core': path.join(root, 'packages/core/src') }, outfile: path.join(runtime, notesRendererBundle) });
 const wechatRules = await fs.readFile(path.join(root, 'skills/wechat-chat-analysis/SKILL.md'), 'utf8') + '\n' + await fs.readFile(path.join(root, 'skills/wechat-chat-analysis/references/workflow.md'), 'utf8');
 await build({ ...options, plugins: [zhifaIntegrationPlugin(zhifaIntegration)], define: { "process.env.TUYAN_ZHIFA_PREPARATION_MODULE": "undefined", 'process.env.WORKBENCH_WECHAT_RULES': JSON.stringify(wechatRules) }, entryPoints: [path.join(root, "server/src/desktop-entry.ts")], outfile: path.join(runtime, "dist/server.mjs"), format: "esm", banner: { js: nodeEsmBanner } });
 const integrationAfter = await verifyZhifaIntegration(root);
@@ -186,7 +186,8 @@ if (mode.protectedMode) {
   await addWeb(path.join(runtime, "resources/web/dist"));
   for (const file of files) {
     const source = await fs.readFile(file, "utf8");
-    const options = file.includes(`${path.sep}resources${path.sep}web${path.sep}`) ? { ...obfuscationOptions, target: "browser-no-eval" } : obfuscationOptions;
+    const browser = file === path.join(runtime, notesRendererBundle) || file.includes(`${path.sep}resources${path.sep}web${path.sep}`);
+    const options = browser ? { ...obfuscationOptions, target: "browser-no-eval" } : obfuscationOptions;
     await fs.writeFile(file, JavaScriptObfuscator.obfuscate(source, options).getObfuscatedCode());
   }
   const infoPath = path.join(runtime, "build-info.json");

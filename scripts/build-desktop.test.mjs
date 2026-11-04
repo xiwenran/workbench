@@ -183,8 +183,8 @@ test("保护构建只能使用有效且未使用的隔离 run-id", async () => {
 });
 
 test("保护对象只含应用 bundles，第三方脚本与知识说明保持外置", () => {
-  assert.deepEqual(ownBundles, ["dist/main.mjs", "dist/preload.cjs", "dist/server.mjs"]);
-  assert.deepEqual(externalRuntimeRoots, ["wechat", "echo", "vendor/codex", "rongjing", "animation-effects", "social-research/android", "scripts/video", "vendor/video", "tools/handdraw-production/assets", "skills/ip-handdraw-video", "video", "bin", "node_modules/@napi-rs", "computer-use"]);
+  assert.deepEqual(ownBundles, ["dist/main.mjs", "dist/preload.cjs", "dist/server.mjs", "dist/notes-renderer.js"]);
+  assert.deepEqual(externalRuntimeRoots, ["wechat", "echo", "vendor/codex", "rongjing", "animation-effects", "social-research/android", "scripts/video", "vendor/video", "tools/handdraw-production/assets", "skills/ip-handdraw-video", "video", "bin", "node_modules/@napi-rs", "computer-use", "material-video"]);
   for (const file of ["scripts", "main.ts", "SKILL.md", "LICENSE", "assets"]) assert.equal(allowedVendorEntry(file), true);
   for (const file of ["node_modules", "tests", "docs", "index.js.map", "old.js.bak", "index.test.ts", ".env"]) assert.equal(allowedVendorEntry(file), false);
 });
