@@ -289,20 +289,27 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
       <header><strong>视频制作</strong><button type="button" disabled={busy} onClick={() => void load()}>刷新</button></header>
       {conversationContext ? <>
         <button className="video-new-chat" disabled={busy || working} onClick={() => { newVideoIntent.current = true; setSelected(''); setComposerSession(value => value + 1); setSidePanel(null); setError(''); }}>＋ 新建视频</button>
-        <div className="video-template-list" aria-label="选择视频模板">
+        <section className="video-template-list" aria-label="选择视频模板">
           <h2>视频模板</h2>
-          {templateSamples.map(template => {
-            const selected = template.id === (video?.template ?? newTemplate);
-            return <article key={template.id} className={selected ? 'is-selected' : undefined}>
-              <img className="video-template-cover" src={`/workflow-previews/video-${template.id}.jpg`} alt="" />
-              <div><strong>{template.name}</strong><small>{template.description}</small>
-                <button type="button" aria-label={`看${template.name}样片`} onClick={() => setSample(template)}>看样片</button>
-                {template.id === 'material' && <small>仅看样片</small>}
-              </div>
-              {selected && <span className="video-template-check" aria-label="已选">✓</span>}
-            </article>;
-          })}
-        </div>
+          <div className="native-workflow__references">
+            {templateSamples.map(template => {
+              const selected = template.id === (video?.template ?? newTemplate);
+              return <article key={template.id} className={selected ? 'is-selected' : undefined} aria-current={selected ? 'true' : undefined}>
+                <div className="native-workflow__style-choice">
+                  <span className="native-workflow__thumbnail"><img src={`/workflow-previews/video-${template.id}.jpg`} alt="" /></span>
+                  <div className="native-workflow__reference-details">
+                    <div className="native-workflow__reference-heading">
+                      <strong className="native-workflow__reference-name">{template.name}</strong>
+                      {template.id === 'material' && <span className="video-template-status">仅预览</span>}
+                    </div>
+                    <span className="native-workflow__reference-description">{template.description}</span>
+                  </div>
+                </div>
+                <button type="button" className="native-workflow__reference-preview" aria-label={`看${template.name}样片`} onClick={() => setSample(template)}>看样片</button>
+              </article>;
+            })}
+          </div>
+        </section>
         <div className="video-format"><h2>画幅</h2><span>{(video?.ratio ?? '16:9') === '16:9' ? '横屏 16:9' : '竖屏 9:16'}</span></div>
         <h2 className="video-list-heading">我的视频</h2>
       </> : <form className="video-new" onSubmit={event => { event.preventDefault(); if (newTitle.trim()) void mutate(() => videoApi.create(projectId, { title: newTitle.trim(), template: newTemplate, ...(newTemplate==='handdraw'?{handdrawPreset:'xili-notes-v1' as const}:{}) }), document => { setSelected(document.id); setNewTitle(''); }); }}>

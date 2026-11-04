@@ -100,16 +100,8 @@
 .video-chat-results button:disabled, .video-preview-panel button:disabled { color: var(--t-text-secondary); background: var(--t-bg-subtle); cursor: not-allowed; }
 .video-conversation .conversation__preview-toggle { display: none; }
 .video-sidebar .video-new-chat { margin: 18px 0 24px; color: var(--t-accent-text); background: var(--t-accent-tint); border-color: var(--t-accent-line); }
-.video-template-list { display: grid; gap: 8px; }
 .video-template-list h2, .video-list-heading { font-size: var(--t-font-12); font-weight: var(--t-weight-medium); color: var(--t-text-secondary); margin: 0 0 4px; }
-.video-template-list article { position: relative; display: grid; grid-template-columns: minmax(68px, 39%) minmax(0, 1fr); align-items: start; gap: 10px; padding: 11px; border: 1px solid var(--t-line-hairline); border-radius: var(--t-radius-md); background: var(--t-bg-raised); }
-.video-template-list article.is-selected { border-color: var(--t-accent-line); box-shadow: var(--sh1); }
-.video-template-list article.is-selected strong { padding-right: 16px; }
-.video-template-cover { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; border-radius: var(--t-radius-sm); background: var(--t-bg-subtle); }
-.video-sidebar .video-template-list article button { margin-block: 7px 4px; padding: 5px 9px; white-space: nowrap; font-size: var(--t-font-12); }
-.video-template-list strong, .video-template-list small { display: block; }
-.video-template-list strong { font-size: var(--t-font-13); font-weight: var(--t-weight-medium); margin-bottom: 4px; }
-.video-template-check { position: absolute; top: 10px; right: 11px; color: var(--t-accent-text); }
+.video-template-status { color: var(--t-text-secondary); font-size: var(--t-font-12); white-space: nowrap; }
 .video-format { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 15px 0 3px; padding: 0 6px; }
 .video-format h2 { font-size: var(--t-font-12); font-weight: var(--t-weight-medium); color: var(--t-text-secondary); }
 .video-format span { padding: 4px 9px; border-radius: var(--t-radius-sm); background: var(--t-bg-raised); font-size: var(--t-font-12); }
