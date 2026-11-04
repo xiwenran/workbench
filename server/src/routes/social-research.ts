@@ -4,9 +4,11 @@ import { HTTPException } from 'hono/http-exception';
 import type { SocialResearchWorkspace, ResearchInput } from '../../../packages/core/src/social-research/workspace.js';
 import { localSessionGuard, type LocalSessionOptions } from '../local-session.js';
 import type { ResearchEnvironmentManager } from '../../../packages/core/src/social-research/environment.js';
+import { AssistantPreviewError, type AssistantResult } from "../../../packages/core/src/personal-assistant-preview.js";
 import { Readable } from 'node:stream';
 
-export function createSocialResearchRouter(service: SocialResearchWorkspace, options: LocalSessionOptions, environment?: ResearchEnvironmentManager) {
+export function createSocialResearchRouter(service: SocialResearchWorkspace, options: LocalSessionOptions, environment?: ResearchEnvironmentManager,
+  assistant?: { available(projectId: string): boolean; read(projectId: string, kind: string, id: string): Promise<AssistantResult> }) {
   const app = new Hono();
   app.use('/research/*', localSessionGuard(options));
   app.use('/research/*', bodyLimit({ maxSize: 64 * 1024 }));
@@ -40,6 +42,22 @@ export function createSocialResearchRouter(service: SocialResearchWorkspace, opt
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length)
       return c.json({ error: '设备操作不接收自定义参数' }, 400);
     return c.json(await service.device(action, platform));
+  });
+  app.get('/research/projects/:projectId/assistant-results', c => {
+    try { return c.json({ available: assistant?.available(c.req.param('projectId')) ?? false }); }
+    catch (error) {
+      if (error instanceof AssistantPreviewError) return c.json({ error: error.message }, error.status);
+      return c.json({ error: '助理预览运行不可用' }, 503);
+    }
+  });
+  app.get('/research/projects/:projectId/assistant-results/:kind/:id', async c => {
+    const { projectId, kind, id } = c.req.param();
+    if (!assistant) return c.json({ error: '当前项目没有可查看的助理成果' }, 404);
+    try { return c.json(await assistant.read(projectId, kind, id)); }
+    catch (error) {
+      if (error instanceof AssistantPreviewError) return c.json({ error: error.message }, error.status);
+      return c.json({ error: '助理预览运行不可用' }, 503);
+    }
   });
   app.get('/research/projects/:projectId/jobs', async c => {
     const jobs = await service.list(c.req.param('projectId'));

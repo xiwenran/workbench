@@ -1,11 +1,13 @@
 import type { ResearchAccount, ResearchEnvironment, ResearchInput, ResearchJob } from '@core/social-research/workspace.js';
 import type { NativePlatform } from '@core/social-research/native.js';
+import type { AssistantResult, AssistantResultKind } from '@core/personal-assistant-preview.js';
+export type { AssistantResult, AssistantResultKind };
 export type ResearchJobSummary = Omit<ResearchJob, 'items'> & { itemCount: number };
 export interface ResearchSetup { root: string; supported: boolean; reason: string; platform: string; arch: string; freeBytes: number; minimumFreeBytes: number; configured: boolean; termsUrl: string; windowsNotice: string;
   progress: { status: 'idle' | 'running' | 'complete' | 'failed'; message: string; downloadedBytes?: number; totalBytes?: number; percent?: number } }
-async function request<T>(url: string, body?: unknown): Promise<T> {
+async function request<T>(url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/research/${url}`, {
-    method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store',
+    method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', signal,
     ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   });
   const result = await response.json().catch(() => { throw new Error('工作台返回了无法读取的结果，请重试'); });
@@ -13,7 +15,11 @@ async function request<T>(url: string, body?: unknown): Promise<T> {
   return result as T;
 }
 const project = (id: string) => `projects/${encodeURIComponent(id)}/jobs`;
+const assistantResults = (id: string) => `projects/${encodeURIComponent(id)}/assistant-results`;
 export const socialResearchApi = {
+  assistantAvailable: (id: string, signal?: AbortSignal) => request<{ available: boolean }>(assistantResults(id), undefined, signal),
+  assistantResult: (id: string, kind: AssistantResultKind, key: string, signal?: AbortSignal) =>
+    request<AssistantResult>(`${assistantResults(id)}/${encodeURIComponent(kind)}/${encodeURIComponent(key)}`, undefined, signal),
   downloadUrl: (id: string, jobId: string, index: number, fileIndex: number) => `/api/research/${project(id)}/${encodeURIComponent(jobId)}/downloads/${index}/files/${fileIndex}`,
   setup: () => request<ResearchSetup>('setup'),
   directory: (root: string, useExisting: boolean) => request<ResearchSetup>('setup/directory', { root, useExisting }),

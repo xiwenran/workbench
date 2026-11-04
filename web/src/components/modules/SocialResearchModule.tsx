@@ -3,7 +3,7 @@ import type { ProjectRecord } from '@core/types.js';
 import type { BootstrapState, WorkspaceDirectory } from '../../shared/contracts.js';
 import type { ResearchAccount, ResearchComment, ResearchEnvironment, ResearchJob } from '@core/social-research/workspace.js';
 import type { NativePlatform } from '@core/social-research/native.js';
-import { socialResearchApi, type ResearchJobSummary } from '../../lib/social-research-api.js';
+import { socialResearchApi, type AssistantResult, type AssistantResultKind, type ResearchJobSummary } from '../../lib/social-research-api.js';
 import { WorkbenchSelect } from '../WorkbenchSelect.js';
 import { ConversationModule } from './ConversationModule.js';
 import { OperationsFeedbackPanel } from '../OperationsFeedbackPanel.js';
@@ -68,6 +68,62 @@ function ResearchResult({ job }: { job: ResearchJob | null }) {
     </details>}
     {job.evidencePath && <p className="research-muted">原文与采集证据已保存在内容雷达资料目录。</p>}
   </section>;
+}
+
+function AssistantResults({ projectId }: { projectId: string }) {
+  const [available, setAvailable] = useState(false);
+  const [availabilityError, setAvailabilityError] = useState('');
+  const [id, setId] = useState('');
+  const [result, setResult] = useState<AssistantResult | null>(null);
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void socialResearchApi.assistantAvailable(projectId, controller.signal).then(value => {
+      if (!controller.signal.aborted) setAvailable(value.available);
+    }).catch(error => {
+      if (!controller.signal.aborted) {
+        const message = error instanceof Error ? error.message : '请稍后重试';
+        setAvailabilityError('无法检查助理成果是否可用：' + message);
+      }
+    });
+    return () => { controller.abort(); request.current?.abort(); };
+  }, [projectId]);
+
+  async function preview() {
+    const key = id.trim();
+    const kinds: Record<string, AssistantResultKind> = { note: 'notes', review: 'metric-reviews', research: 'research', project: 'project-reviews' };
+    const prefix = key.match(/^(note|review|research|project)-[a-f0-9]{32}$/)?.[1];
+    setResult(null);
+    if (!prefix) { setError('请输入完整的助理成果编号'); return; }
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setError('');
+    setPending(true);
+    try {
+      const value = await socialResearchApi.assistantResult(projectId, kinds[prefix]!, key, controller.signal);
+      if (!controller.signal.aborted) setResult(value);
+    } catch (error) {
+      if (!controller.signal.aborted) setError(error instanceof Error ? error.message : '助理成果暂不可查看');
+    } finally {
+      if (!controller.signal.aborted) setPending(false);
+    }
+  }
+
+  if (availabilityError) return <p className="research-error" role="alert">{availabilityError}</p>;
+  if (!available) return null;
+  return <details className="research-analysis"><summary>查看助理成果</summary>
+    <form className="research-form" onSubmit={event => { event.preventDefault(); void preview(); }}>
+      <label className="research-field">助理成果编号<input aria-label="助理成果编号" value={id} maxLength={48}
+        onChange={event => setId(event.target.value)} /></label>
+      <button className="primary-button" type="submit" disabled={pending || !id.trim()}>{pending ? '读取中…' : '读取成果'}</button>
+      {error && <p role="alert">{error}</p>}
+      {result && <div role="status"><p>{result.markdown === null ? '当前版本尚无可预览成果' : '成果已读取'}{result.version !== null ? ` · v${result.version}` : ''}</p>
+        {result.markdown !== null && <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{result.markdown}</pre>}</div>}
+    </form>
+  </details>;
 }
 
 export function SocialResearchModule({ active, projects, projectId, feedbackProjectId, bootstrap, workspaceDirectories, skillConfigurationRevision, onSelectProject, onAddWorkspaceDirectory }: {
@@ -238,6 +294,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
       <div className="research-page">
       {error && <p className="research-error" role="alert">{error}</p>}
       {notice && <p className="research-notice" role="status">{notice}</p>}
+      {page === 'history' && projectId && <AssistantResults key={projectId} projectId={projectId} />}
       {!(page === 'feedback' ? feedbackProjectId : projectId) && <p className="research-notice">{page === 'feedback' ? '运营数据' : '内容雷达'}资料空间正在准备，请稍后重试。</p>}
       {page === 'feedback' ? feedbackProjectId && <OperationsFeedbackPanel key={feedbackProjectId} projectId={feedbackProjectId}/> : <div className={`research-workspace ${page === 'history' ? 'research-workspace--history' : addingAccount ? 'research-workspace--accounts' : ''}`}>
         {page === 'history' ? <div className="research-history" aria-label="最近采集记录">

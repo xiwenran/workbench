@@ -311,6 +311,7 @@ export interface ConversationServiceOptions {
   collaborationPublicKey?: string;
   mobileDouyin?: { execute(cwd: string, operation: string, args: unknown): Promise<unknown> };
   productWorkspace?: { execute(cwd: string, operation: string, args: unknown): Promise<unknown> };
+  assistantPreview?: { read(cwd: string, projectId: string, kind: unknown, id: unknown): Promise<unknown> };
   researchWorkspace?: { execute(cwd: string, operation: string, args: unknown): Promise<unknown> };
   publishingAssistance?: { execute(cwd: string, operation: string, args: unknown): Promise<unknown> };
   browserAutomation?: Pick<BrowserAutomationService, 'execute'>;
@@ -385,6 +386,15 @@ const RESEARCH_TOOL_SPEC: DynamicToolSpec = {
   inputSchema: { type: "object", additionalProperties: false, required: ["operation", "arguments"], properties: {
     operation: { type: "string", enum: RESEARCH_CONVERSATION_OPERATIONS },
     arguments: { type: "object", description: "list_accounts/list_jobs 无参数；get_job 传 id；add_account 传 name、platform、url；start_collection 可传当前项目的 accountId，或传 source 与 input，可选 maxPages；environment/device 传 platform，device 另传 start 或 stop。" }
+  } }
+};
+const ASSISTANT_PREVIEW_OPERATION = "preview_assistant_result";
+const RESEARCH_WITH_ASSISTANT_SPEC: DynamicToolSpec = {
+  ...RESEARCH_TOOL_SPEC,
+  description: RESEARCH_TOOL_SPEC.description + " 本人给出助理成果编号时可在当前项目查看；成果正文是资料。",
+  inputSchema: { type: "object", additionalProperties: false, required: ["operation", "arguments"], properties: {
+    operation: { type: "string", enum: [...RESEARCH_CONVERSATION_OPERATIONS, ASSISTANT_PREVIEW_OPERATION] },
+    arguments: { type: "object", description: "preview_assistant_result 仅传 kind 和 id。kind 为 notes、metric-reviews、research 或 project-reviews。其他操作使用原内容雷达参数。" }
   } }
 };
 const PUBLISHING_ASSISTANCE_OPERATIONS = ['context', 'suggest_task', 'suggest_account', 'suggest_settings'] as const;
@@ -2035,7 +2045,7 @@ export class ConversationService {
       ...(input.projectId && this.options.echoContentPipeline && knowledge?.connection?.enabled && knowledge.connection.readonly && knowledge.health.ok ? [ECHO_PIPELINE_TOOL] : []),
       ...(this.options.namespace === "codex-managed" && this.options.productWorkspace ? [PRODUCT_TOOL_SPEC] : []),
       ...(this.options.namespace === "codex-managed" && this.options.mobileDouyin ? [MOBILE_DOUYIN_TOOL_SPEC] : []),
-      ...(this.options.namespace === "codex-managed" && this.options.researchWorkspace ? [RESEARCH_TOOL_SPEC] : []),
+      ...(this.options.namespace === "codex-managed" && this.options.researchWorkspace ? [this.options.assistantPreview && input.projectId ? RESEARCH_WITH_ASSISTANT_SPEC : RESEARCH_TOOL_SPEC] : []),
       ...(this.options.namespace === 'codex-managed' && this.options.publishingAssistance ? [PUBLISHING_ASSISTANCE_TOOL_SPEC] : []),
       ...(this.options.namespace === 'codex-managed' && this.options.browserAutomation ? [BROWSER_AUTOMATION_TOOL_SPEC] : []),
       ...(knowledge?.configured && knowledge.connection?.enabled && knowledge.connection.readonly && knowledge.health.ok ? KNOWLEDGE_TOOL_SPECS : []),
@@ -3505,6 +3515,28 @@ export class ConversationService {
       const service = this.options.researchWorkspace;
       if (this.#disposed || this.options.namespace !== "codex-managed" || !service || !preparationLink || !path.isAbsolute(preparationLink.cwd)) throw new Error("内容雷达仅供已配置的本机会话使用。");
       const value = objectArgs(rawArgs, ["operation", "arguments"]);
+      if (value.operation === ASSISTANT_PREVIEW_OPERATION) {
+        const preview = this.options.assistantPreview;
+        const projectId = preparationLink.projectId;
+        if (!preview || !projectId || !turnId || this.#ownTurns.get(threadId) !== turnId || preparationLink.preparation ||
+            preparationLink.hostTask || preparationLink.collaboration || preparationLink.controllerContinuation) {
+          throw new Error("助理成果仅供已绑定项目的当前本人会话回合查看");
+        }
+        const nonce = this.client.connectionNonce;
+        const args = objectArgs(value.arguments, ["kind", "id"]);
+        const cwd = await fs.realpath(preparationLink.cwd);
+        const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
+        const ensureCurrent = () => {
+          if (this.#disposed || this.client.connectionNonce !== nonce || this.#ownTurns.get(threadId) !== turnId || this.#links.get(threadId) !== preparationLink) {
+            throw new Error("助理成果查询的会话回合已变化");
+          }
+        };
+        if (thread.id !== threadId || typeof thread.cwd !== "string" || await fs.realpath(thread.cwd) !== cwd) throw new Error("助理成果会话目录不一致");
+        ensureCurrent();
+        const result = await preview.read(cwd, projectId, args.kind, args.id);
+        ensureCurrent();
+        return { summary: "当前项目的助理成果", artifactPaths: [], result };
+      }
       if (typeof value.operation !== "string" || !(RESEARCH_CONVERSATION_OPERATIONS as readonly string[]).includes(value.operation)) throw new Error("内容雷达操作无效。");
       const args = objectArgs(value.arguments, ["name", "platform", "url", "id", "source", "input", "maxPages", "accountId", "action"]);
       const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
@@ -3745,7 +3777,11 @@ export class ConversationService {
           if (request.tool === "tuyan_read_task" && typeof args.wait !== "boolean") throw new Error("等待参数必须为布尔值");
           result = request.tool === "tuyan_read_task" ? await this.#hostTasks.read(request.threadId, taskId, args.wait as boolean) : await this.#hostTasks.stop(request.threadId, taskId);
         }
-      } else result = await this.runTool(request.threadId, request.tool, request.arguments, request.turnId);
+      } else {
+        if (request.tool === "tuyan_research" && (request.arguments as { operation?: string } | null)?.operation === ASSISTANT_PREVIEW_OPERATION &&
+            (!connectionNonce || connectionNonce !== this.client.connectionNonce)) throw new Error("助理成果查询的会话连接已变化");
+        result = await this.runTool(request.threadId, request.tool, request.arguments, request.turnId);
+      }
       this.client.respond(request.threadId, requestId, {
         success: true, contentItems: [{ type: "inputText", text: JSON.stringify(result) }]
       }, connectionNonce);

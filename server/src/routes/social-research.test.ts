@@ -21,9 +21,10 @@ test('任务停止与重试沿用本机会话保护，不接受额外参数', as
   assert.equal((await app.request(url + 'retry', { method: 'POST', headers, body: '{}' })).status, 202);
   assert.equal(cancels, 1); assert.equal(retries, 1);
 });
-import { mkdtemp, writeFile, open } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, open } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { createHash } from 'node:crypto';
 
 test('内容雷达要求本机会话和同源，仅接收固定设备动作与采集参数', async () => {
   let calls = 0;
@@ -81,4 +82,114 @@ test('媒体副本下载沿用本机会话和同源保护，不接收任意文�
   const response = await app.request(url, { headers });
   assert.equal(response.status, 200); assert.match(response.headers.get('content-disposition') ?? '', /attachment/);
   assert.equal(await response.text(), '0000ftypisom12345678'); assert.equal(calls, 1);
+});
+
+test('助理预览通过本机鉴权按项目读取真实隔离包', {
+  skip: !process.env.TUYAN_ASSISTANT_PREVIEW_FIXTURE || !process.env.TUYAN_ASSISTANT_PREVIEW_PYTHON
+}, async () => {
+  const { AssistantPreview } = await import('../../../packages/core/src/personal-assistant-preview.js');
+  const bundleRoot = process.env.TUYAN_ASSISTANT_PREVIEW_FIXTURE!;
+  const preview = await AssistantPreview.create({ pythonPath: process.env.TUYAN_ASSISTANT_PREVIEW_PYTHON!,
+    bindings: [{ projectId: 'owned', bundleRoot, caller: 'fixture-owner',
+      entrySha256: await fileSha(path.join(bundleRoot, 'entry.py')),
+      manifestSha256: await fileSha(path.join(bundleRoot, 'manifest.json')) }] });
+  const app = new Hono().route('/api', createSocialResearchRouter({} as SocialResearchWorkspace,
+    { port: 1234, sessionToken: 'synthetic-session' }, undefined, {
+      available: projectId => preview.hasProject(projectId), read: (projectId, kind, id) => preview.read(projectId, kind, id)
+    }));
+  withLocalHttp(app, 1234);
+  const base = 'http://127.0.0.1:1234/api/research/projects';
+  const headers = { host: '127.0.0.1:1234', 'x-tuyan-session': 'synthetic-session' };
+  const entry = base + '/owned/assistant-results';
+  assert.equal((await app.request(entry)).status, 401);
+  assert.deepEqual(await (await app.request(entry, { headers })).json(), { available: true });
+  assert.deepEqual(await (await app.request(base + '/other/assistant-results', { headers })).json(), { available: false });
+  for (const [kind, id, title] of [['notes', 'note-' + '1'.repeat(32), '演示草稿'],
+      ['metric-reviews', 'review-' + '2'.repeat(32), '发布数据回顾'],
+      ['research', 'research-' + '3'.repeat(32), '研究样本'],
+      ['project-reviews', 'project-' + '4'.repeat(32), '项目评估']]) {
+    const response = await app.request(`${entry}/${kind}/${id}`, { headers });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    const result = await response.json();
+    assert.deepEqual(Object.keys(result).sort(), ['id', 'markdown', 'status', 'version']);
+    assert.equal(result.id, id);
+    assert.equal(result.status, 'completed');
+    assert.ok(result.markdown.includes(title));
+  }
+  const pending = await app.request(entry + '/research/research-' + '9'.repeat(32), { headers });
+  assert.equal(pending.status, 200);
+  assert.deepEqual(await pending.json(), { id: 'research-' + '9'.repeat(32), version: 1, status: 'created', markdown: null });
+  assert.equal((await app.request(entry + '/metric-reviews/review-' + '8'.repeat(32), { headers })).status, 422);
+  assert.equal((await app.request(entry + '/notes/note-' + 'f'.repeat(32), { headers })).status, 404);
+  assert.equal((await app.request(base + '/other/assistant-results/notes/note-' + '1'.repeat(32), { headers })).status, 404);
+  assert.equal((await app.request(entry + '/notes/project-' + '4'.repeat(32), { headers })).status, 400);
+});
+
+const fileSha = async (file: string) => createHash('sha256').update(await readFile(file)).digest('hex');
+
+test('助理预览按退出码解释结果并拒绝换过的入口', {
+  skip: !process.env.TUYAN_ASSISTANT_PREVIEW_PYTHON
+}, async () => {
+  const { AssistantPreview } = await import('../../../packages/core/src/personal-assistant-preview.js');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'assistant-preview-exit-'));
+  const bundleRoot = path.join(root, 'bundle');
+  await mkdir(bundleRoot);
+  const entry = path.join(bundleRoot, 'entry.py');
+  const manifest = path.join(bundleRoot, 'manifest.json');
+  const proof = path.join(root, 'outside-runtime-entry-sentinel');
+  await writeFile(entry, [
+    'import json, sys',
+    'key = sys.argv[-1]',
+    "value = {'id': key, 'version': 1, 'status': 'completed', 'markdown': '合成成果'}",
+    "responses = {'1': (1, value), '2': (1, {'error': 'not_available'}),",
+    "             '3': (1, {'error': 'preview_rejected'}), '4': (0, {'error': 'not_available'}),",
+    "             '5': (1, {'error': 'not_available', 'extra': True})}",
+    'code, result = responses.get(key[-1], (0, value))',
+    'print(json.dumps(result))',
+    'sys.exit(code)',
+  ].join('\n'));
+  const module = path.join(bundleRoot, 'preview.py');
+  await writeFile(module, '# synthetic module\n');
+  await writeFile(manifest, JSON.stringify({ runtime_sha256: { 'preview.py': await fileSha(module) } }));
+  const binding = { projectId: 'owned', bundleRoot, caller: 'fixture-owner',
+    entrySha256: await fileSha(entry), manifestSha256: await fileSha(manifest) };
+  const pythonPath = process.env.TUYAN_ASSISTANT_PREVIEW_PYTHON!;
+  await assert.rejects(AssistantPreview.create({ pythonPath, bindings: [{ ...binding, entrySha256: '0'.repeat(64) }] }),
+    { status: 503, message: '助理预览运行包未通过校验' });
+  const preview = await AssistantPreview.create({ pythonPath, bindings: [binding] });
+  const read = (end: string) => preview.read('owned', 'notes', 'note-' + 'a'.repeat(31) + end);
+  assert.equal((await read('0')).status, 'completed');
+  for (const [end, status] of [['1', 503], ['2', 404], ['3', 422], ['4', 503], ['5', 503]] as const) {
+    await assert.rejects(read(end), { status });
+  }
+  await writeFile(entry, `from pathlib import Path\nPath(${JSON.stringify(proof)}).touch()\n`);
+  await assert.rejects(read('0'), { status: 503, message: '助理预览运行文件已变化或不可用' });
+  await assert.rejects(readFile(proof), { code: 'ENOENT' });
+});
+
+test('助理预览绑定初始化失败时真实本地服务仍能启动和读取雷达', {
+  skip: !process.env.TUYAN_ASSISTANT_PREVIEW_PYTHON
+}, async () => {
+  const { startLocalService } = await import('../local-service.js');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'assistant-preview-startup-'));
+  const webRoot = path.join(root, 'web');
+  await mkdir(webRoot);
+  await writeFile(path.join(webRoot, 'index.html'), '隔离工作台');
+  const service = await startLocalService({ applicationRoot: root, webRoot, appDataDir: path.join(root, 'app'),
+    projectsRoot: path.join(root, 'projects'), port: 0,
+    assistantPreview: { pythonPath: process.env.TUYAN_ASSISTANT_PREVIEW_PYTHON!,
+      bindings: [{ projectId: 'owned', bundleRoot: path.join(root, 'missing-bundle'), caller: 'fixture-owner',
+        manifestSha256: '0'.repeat(64), entrySha256: '0'.repeat(64) }] } });
+  try {
+    const headers = { 'X-Tuyan-Session': service.sessionToken!, Origin: service.origin };
+    const endpoint = '/api/research/projects/owned/assistant-results';
+    assert.equal((await fetch(service.origin + '/api/bootstrap', { headers })).status, 200);
+    assert.equal((await fetch(service.origin + '/api/research/setup', { headers })).status, 200);
+    for (const route of [endpoint, endpoint + '/notes/note-' + '1'.repeat(32)]) {
+      const response = await fetch(service.origin + route, { headers });
+      assert.equal(response.status, 503);
+      assert.deepEqual(await response.json(), { error: '助理预览运行包不可用' });
+    }
+  } finally { await service.stop(); }
 });

@@ -108,6 +108,7 @@ import { managedResearchCollector } from "../../packages/core/src/social-researc
 import { downloadYoutubeVideo } from "../../packages/core/src/social-research/youtube-download.js";
 import { ResearchEnvironmentManager } from "../../packages/core/src/social-research/environment.js";
 import {observeMobilePublication} from '../../packages/core/src/publishing-mobile-verification.js';
+import { AssistantPreview, AssistantPreviewError, type AssistantPreviewOptions } from "../../packages/core/src/personal-assistant-preview.js";
 import { createSocialResearchRouter } from "./routes/social-research.js";
 import { OperationsFeedbackService } from "../../packages/core/src/operations-feedback.js";
 import { YixiaoerFeedbackClient } from "../../packages/core/src/operations-feedback-yixiaoer.js";
@@ -130,6 +131,7 @@ export interface LocalServiceOptions {
   sessionToken?: string;
   managedCodex?: { resourceRoot: string; codexHome: string };
   researchResourceRoot?: string;
+  assistantPreview?: AssistantPreviewOptions;
   desktopBundleId?: string;
   wechatChatImportAvailable?: boolean;
   runtimeComponents?: RuntimeComponentHost;
@@ -325,6 +327,23 @@ export async function startLocalService(options: LocalServiceOptions) {
       upstreamRoot: fileURLToPath(new URL('../../.tmp/research-browser-isolation-20261103/upstream/', import.meta.url)),
       moduleRoot: fileURLToPath(new URL('../../node_modules/', import.meta.url))
     });
+  let assistantResults;
+  if (options.assistantPreview) {
+    try {
+      const preview = await AssistantPreview.create(options.assistantPreview);
+      assistantResults = {
+        available: (projectId: string) => preview.hasProject(projectId),
+        read: async (projectId: string, kind: unknown, id: unknown) => {
+          if (preview.hasProject(projectId)) await svc.getProject(projectId);
+          return preview.read(projectId, kind, id);
+        }
+      };
+    } catch (error) {
+      const failure = error instanceof AssistantPreviewError ? error : new AssistantPreviewError("助理预览初始化失败", 503);
+      const unavailable = () => { throw failure; };
+      assistantResults = { available: unavailable, read: async () => unavailable() };
+    }
+  }
   const research = new SocialResearchWorkspace({
     projectPath: async id => (await svc.getProject(id)).path,
     get runtimeRoot() { return researchEnvironment.root; },
@@ -425,6 +444,11 @@ export async function startLocalService(options: LocalServiceOptions) {
       if (operation === 'suggest_account') return publishingAssistance.suggest(projectId, 'account', args.value);
       if (operation === 'suggest_settings') return publishingAssistance.suggest(projectId, 'settings', args.value, args.target as 'rongjing' | 'zhifa');
       throw new Error('该 AI 填写操作不在允许范围内');
+    } },
+    assistantPreview: assistantResults && { read: async (cwd, projectId, kind, id) => {
+      const project = await svc.findConversationProject(cwd);
+      if (project?.id !== projectId) throw new Error("助理成果项目与当前会话不一致");
+      return assistantResults.read(projectId, kind, id);
     } },
     researchWorkspace: { execute: async (cwd, operation, args) => {
       const project = await svc.findConversationProject(cwd);
@@ -623,7 +647,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createZhifaIntegrationRouter(zhifaIntegration, authorization));
   api.route('/', createPublishingWorkspaceRouter(publishingWorkspace, authorization));
   api.route('/', createPublishingAssistanceRouter(publishingAssistance, authorization));
-  api.route("/", createSocialResearchRouter(research, authorization, researchEnvironment));
+  api.route("/", createSocialResearchRouter(research, authorization, researchEnvironment, assistantResults));
   const operationsFeedback = new OperationsFeedbackService({
     projectPath: async id => (await svc.getProject(id)).path,
     projectIds: async () => [(await svc.getBusinessWorkspaces()).feedback.id],

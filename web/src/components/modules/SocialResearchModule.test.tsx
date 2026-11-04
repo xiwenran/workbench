@@ -12,6 +12,20 @@ test("动态监控沿用账号库链接，内容雷达底部复用真实会话",
   const project = { id: "p", path: "/project", name: "测试项目", status: "available" } as BootstrapState["projects"][number];
   context.mock.method(socialResearchApi, "accounts", async () => [{ id: "a1", projectId: "p", name: "木子老师", platform: "xhs" as const, url: "https://www.xiaohongshu.com/user/profile/a1", createdAt: "2026-10-01T00:00:00.000Z" }]);
   context.mock.method(socialResearchApi, "list", async () => []);
+  let failAvailability: ((error: Error) => void) | undefined;
+  let availabilitySignal: AbortSignal | undefined;
+  context.mock.method(socialResearchApi, "assistantAvailable", async (id: string, signal?: AbortSignal) => {
+    if (id === "unavailable") return { available: false };
+    if (id === "failed") throw new Error("工作台会话验证失败");
+    if (id === "cancelling") {
+      availabilitySignal = signal;
+      return new Promise<{ available: boolean }>((_resolve, reject) => { failAvailability = reject; });
+    }
+    return { available: true };
+  });
+  let finish: ((value: Awaited<ReturnType<typeof socialResearchApi.assistantResult>>) => void) | undefined;
+  const preview = context.mock.method(socialResearchApi, "assistantResult", async () =>
+    new Promise<Awaited<ReturnType<typeof socialResearchApi.assistantResult>>>(resolve => { finish = resolve; }));
   context.mock.method(socialResearchApi, "environment", async () => ({ available: false, platform: "xhs" as const, state: "unavailable", busy: false }));
   context.mock.method(codexAccountApi, "subscribe", () => () => {});
   context.mock.method(conversationApi, "preferences", async () => ({ pinnedThreads: [], collapsedCwds: [] }));
@@ -40,5 +54,38 @@ test("动态监控沿用账号库链接，内容雷达底部复用真实会话",
     assert.equal(host.querySelectorAll(".research-conversation textarea").length, 1);
     assert.match((host.querySelector(".research-conversation textarea") as HTMLTextAreaElement).placeholder, /检查更新/);
     assert.equal(host.querySelector('[aria-label="关注账号"] .workbench-select__label')?.textContent, "木子老师 · 小红书");
+
+    await act(async () => (host.querySelectorAll(".research-nav__items button")[2] as HTMLButtonElement).click());
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="助理成果编号"]')!;
+    const key = "research-" + "3".repeat(32);
+    const propsKey = Object.keys(input).find(key => key.startsWith("__reactProps$"))!;
+    const inputProps = (input as unknown as Record<string, { onChange: (event: { target: { value: string } }) => void }>)[propsKey]!;
+    await act(async () => inputProps.onChange({ target: { value: key } }));
+    await act(async () => input.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+    assert.deepEqual(preview.mock.calls[0]!.arguments.slice(0, 3), ["p", "research", key]);
+    await act(async () => finish!({ id: key, status: "completed", version: 1, markdown: "<script>合成成果</script>" }));
+    assert.equal(host.querySelector("details pre")?.textContent, "<script>合成成果</script>");
+    assert.equal(host.querySelector("details script"), null);
+    await act(async () => input.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true })));
+    assert.equal(preview.mock.calls.length, 2);
+    await act(async () => root.render(<SocialResearchModule active projects={[project]} projectId="other"
+      bootstrap={{ projects: [project], settings: { projectRoot: "/project" } } as BootstrapState}
+      workspaceDirectories={[]} skillConfigurationRevision={0} onSelectProject={() => {}} />));
+    await act(async () => finish!({ id: key, status: "completed", version: 1, markdown: "旧项目成果" }));
+    assert.doesNotMatch(host.textContent ?? "", /旧项目成果/);
+    assert.equal(host.querySelector<HTMLInputElement>('input[aria-label="助理成果编号"]')?.value, "");
+    const switchProject = (id: string) => act(async () => root.render(<SocialResearchModule active projects={[project]} projectId={id}
+      bootstrap={{ projects: [project], settings: { projectRoot: "/project" } } as BootstrapState}
+      workspaceDirectories={[]} skillConfigurationRevision={0} onSelectProject={() => {}} />));
+    await switchProject("unavailable");
+    assert.doesNotMatch(host.textContent ?? "", /查看助理成果|无法检查助理成果/);
+    await switchProject("failed");
+    assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /无法检查助理成果是否可用：工作台会话验证失败/);
+    assert.doesNotMatch(host.textContent ?? "", /查看助理成果/);
+    await switchProject("cancelling");
+    await switchProject("unavailable");
+    assert.equal(availabilitySignal?.aborted, true);
+    await act(async () => failAvailability!(new Error("取消请求")));
+    assert.doesNotMatch(host.textContent ?? "", /取消请求|无法检查助理成果/);
   } finally { await act(async () => root.unmount()); }
 });

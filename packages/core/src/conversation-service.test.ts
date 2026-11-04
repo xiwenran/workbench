@@ -2827,3 +2827,47 @@ test("删除个人技能：目录与链接只移走个人技能目录里的条�
     assert.equal(await fs.readFile(path.join(root, "elsewhere", "skills", "stray", "SKILL.md"), "utf8"), "stray");
   } finally { await service.dispose(); }
 });
+
+test("原生动态工具在当前项目回合读取真实助理预览包", {
+  skip: !process.env.TUYAN_ASSISTANT_PREVIEW_FIXTURE || !process.env.TUYAN_ASSISTANT_PREVIEW_PYTHON
+}, async () => {
+  const { AssistantPreview } = await import("./personal-assistant-preview.js");
+  const bundleRoot = process.env.TUYAN_ASSISTANT_PREVIEW_FIXTURE!;
+  const digest = async (name: string) => createHash("sha256").update(await fs.readFile(path.join(bundleRoot, name))).digest("hex");
+  const preview = await AssistantPreview.create({ pythonPath: process.env.TUYAN_ASSISTANT_PREVIEW_PYTHON!,
+    bindings: [{ projectId: "p", bundleRoot, caller: "fixture-owner",
+      entrySha256: await digest("entry.py"), manifestSha256: await digest("manifest.json") }] });
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "assistant-preview-conversation-")));
+  const fake = new FakeClient(); fake.cwd = root;
+  const service = new ConversationService(path.join(root, "appData"), fake as unknown as CodexConversationClient, undefined, {
+    namespace: "codex-managed", researchWorkspace: { execute: async () => assert.fail("原采集分支不应执行") },
+    assistantPreview: { read: (cwd, projectId, kind, id) => {
+      assert.equal(cwd, root); return preview.read(projectId, kind, id);
+    } }
+  });
+  try {
+    await service.start({ cwd: root, projectId: "p" });
+    const specs = fake.calls.find(call => call.method === "thread/start")!.params.dynamicTools as Array<{ name: string; inputSchema: unknown }>;
+    assert.match(JSON.stringify(specs.find(tool => tool.name === "tuyan_research")), /preview_assistant_result/);
+    const turn = await service.startTurn("thread-1", { text: "查看合成项目评估" });
+    const request = { operation: "preview_assistant_result", arguments: { kind: "project-reviews", id: "project-" + "4".repeat(32) } };
+    const call = async (turnId: string, connectionNonce: string) => {
+      const requestId = randomUUID();
+      fake.emit("event", { method: "item/tool/call", requestId, connectionNonce,
+        params: { threadId: "thread-1", turnId, callId: requestId, tool: "tuyan_research", arguments: request } });
+      for (let i = 0; i < 200; i++) {
+        const response = fake.responses.find(value => value.requestId === requestId);
+        if (response) return response.result;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.fail("助理预览动态工具未返回");
+    };
+    const result = await call(turn.turnId, "fixture-connection");
+    assert.equal(result.success, true);
+    assert.match(JSON.stringify(result), /项目评估/);
+    assert.equal((await call("old-turn", "fixture-connection")).success, false);
+    assert.equal((await call(turn.turnId, "old-connection")).success, false);
+    fake.cwd = path.dirname(root);
+    assert.equal((await call(turn.turnId, "fixture-connection")).success, false);
+  } finally { await service.dispose(); }
+});
