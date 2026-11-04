@@ -929,8 +929,10 @@ def fill_if_changed(locator, value, numeric=False, expected_before=None):
         Object.getOwnPropertyDescriptor(prototype, 'value').set.call(element, input.value);
         element.dispatchEvent(new Event('input', {bubbles: true}));
         element.dispatchEvent(new Event('change', {bubbles: true}));
-        element.blur();
     }''', {'before': current, 'value': value})
+    # 数字控件先异步同步模型；同一脚本内立刻失焦会按旧模型回写为空。
+    # 独立浏览器动作让输入事件的微任务先完成，再触发失焦校验。
+    locator.evaluate('element => element.blur()')
     try:
         if numeric:
             if not same_value(locator.input_value()):

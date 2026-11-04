@@ -722,6 +722,23 @@ class DynamicFormBrowserTests(unittest.TestCase):
         row=self.page.locator('div')
         self.assertFalse(sku.sku_enabled(row));self.assertTrue(sku.sku_enabled(row,enable=True))
 
+    def test_numeric_blur_waits_for_queued_model_update(self):
+        self.page.set_content('''<div class="d-input-number"><input></div>
+            <script>
+            window.model = undefined;
+            const input = document.querySelector('input');
+            input.addEventListener('input', event => {
+                const value = event.target.value;
+                queueMicrotask(() => { window.model = value; });
+            });
+            input.addEventListener('blur', event => {
+                event.target.value = window.model ?? '';
+            });
+            </script>''')
+        ui.fill_if_changed(self.page.locator('input'), '19.90')
+        self.assertEqual(self.page.locator('input').input_value(), '19.90')
+        self.assertEqual(self.page.evaluate('window.model'), '19.90')
+
     def test_numeric_control_accepts_equivalent_decimal_format(self):
         self.page.set_content('<div class="d-input-number"><input onchange="this.value=String(Number(this.value))"></div>')
         field = self.page.locator('input')
