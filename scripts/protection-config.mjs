@@ -173,14 +173,14 @@ export async function verifyZhifaIntegration(root) {
   if (JSON.stringify(Object.keys(manifest.sources).sort()) !== JSON.stringify(sources.sort())) throw new Error("知发原模块来源清单不完整或超出允许范围");
   if (!Array.isArray(manifest.exclusions) || JSON.stringify([...manifest.exclusions].sort()) !== JSON.stringify(exclusions.sort())) throw new Error("知发冻结排除范围不符");
   if (JSON.stringify([...manifest.externalImports].sort()) !== JSON.stringify(externals.sort())) throw new Error("知发冻结运行依赖集合不符");
-  const adapters = ["prepare-zhifa-integration.mjs", "zhifa-integration-entry.cjs", "zhifa-integration-config.cjs", "zhifa-integration-writing.cjs"];
+  const adapters = ["prepare-zhifa-integration.mjs", "zhifa-integration-entry.cjs", "zhifa-integration-config.cjs", "zhifa-integration-writing.cjs", "zhifa-publish-recovery.cjs"];
   if (JSON.stringify(Object.keys(manifest.adapterSources).sort()) !== JSON.stringify(adapters.sort())) throw new Error("知发适配来源清单不完整或超出允许范围");
   for (const [name, expected] of Object.entries(manifest.adapterSources)) {
     const file = path.join(root, "scripts", name);
     if (!(await fs.lstat(file)).isFile() || await fs.realpath(file) !== file || sha256(await fs.readFile(file)) !== expected) throw new Error(`知发适配来源摘要不符：${name}`);
   }
   const manifestSha256 = sha256(manifestBytes);
-  if (manifestSha256 !== "cdc24adbd42febd227e46c4fe8a3fccf341dab4a4937171b3d95f55a6ecba5ee") throw new Error("知发冻结清单摘要不符");
+  if (manifestSha256 !== "6614b0b41c928ef870af38c5f3988960f2490ebe716b88e293d25bb4aebcc59d") throw new Error("知发冻结清单摘要不符");
   const bundleSha256 = sha256(await fs.readFile(runtimePath));
   if (bundleSha256 !== manifest.bundleSha256) throw new Error("知发冻结业务资源摘要不符");
   return { runtimePath, sourceCommit: manifest.sourceCommit, bundleSha256, manifestSha256 };

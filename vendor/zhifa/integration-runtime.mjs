@@ -1267,9 +1267,9 @@ var require_zhifa_integration_config = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/delayed-stream/lib/delayed_stream.js
+// zhifa-dependencies/delayed-stream/lib/delayed_stream.js
 var require_delayed_stream = __commonJS({
-  "../zhifa/node_modules/delayed-stream/lib/delayed_stream.js"(exports2, module2) {
+  "zhifa-dependencies/delayed-stream/lib/delayed_stream.js"(exports2, module2) {
     var Stream = require("stream").Stream;
     var util = require("util");
     module2.exports = DelayedStream;
@@ -1358,9 +1358,9 @@ var require_delayed_stream = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/combined-stream/lib/combined_stream.js
+// zhifa-dependencies/combined-stream/lib/combined_stream.js
 var require_combined_stream = __commonJS({
-  "../zhifa/node_modules/combined-stream/lib/combined_stream.js"(exports2, module2) {
+  "zhifa-dependencies/combined-stream/lib/combined_stream.js"(exports2, module2) {
     var util = require("util");
     var Stream = require("stream").Stream;
     var DelayedStream = require_delayed_stream();
@@ -1527,9 +1527,9 @@ var require_combined_stream = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/mime-db/db.json
+// zhifa-dependencies/mime-db/db.json
 var require_db = __commonJS({
-  "../zhifa/node_modules/mime-db/db.json"(exports2, module2) {
+  "zhifa-dependencies/mime-db/db.json"(exports2, module2) {
     module2.exports = {
       "application/1d-interleaved-parityfec": {
         source: "iana"
@@ -10052,16 +10052,16 @@ var require_db = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/mime-db/index.js
+// zhifa-dependencies/mime-db/index.js
 var require_mime_db = __commonJS({
-  "../zhifa/node_modules/mime-db/index.js"(exports2, module2) {
+  "zhifa-dependencies/mime-db/index.js"(exports2, module2) {
     module2.exports = require_db();
   }
 });
 
-// ../zhifa/node_modules/mime-types/index.js
+// zhifa-dependencies/mime-types/index.js
 var require_mime_types = __commonJS({
-  "../zhifa/node_modules/mime-types/index.js"(exports2) {
+  "zhifa-dependencies/mime-types/index.js"(exports2) {
     "use strict";
     var db = require_mime_db();
     var extname = require("path").extname;
@@ -10149,9 +10149,9 @@ var require_mime_types = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/asynckit/lib/defer.js
+// zhifa-dependencies/asynckit/lib/defer.js
 var require_defer = __commonJS({
-  "../zhifa/node_modules/asynckit/lib/defer.js"(exports2, module2) {
+  "zhifa-dependencies/asynckit/lib/defer.js"(exports2, module2) {
     module2.exports = defer;
     function defer(fn) {
       var nextTick = typeof setImmediate == "function" ? setImmediate : typeof process == "object" && typeof process.nextTick == "function" ? process.nextTick : null;
@@ -10164,9 +10164,9 @@ var require_defer = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/asynckit/lib/async.js
+// zhifa-dependencies/asynckit/lib/async.js
 var require_async = __commonJS({
-  "../zhifa/node_modules/asynckit/lib/async.js"(exports2, module2) {
+  "zhifa-dependencies/asynckit/lib/async.js"(exports2, module2) {
     var defer = require_defer();
     module2.exports = async;
     function async(callback) {
@@ -10187,9 +10187,9 @@ var require_async = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/asynckit/lib/abort.js
+// zhifa-dependencies/asynckit/lib/abort.js
 var require_abort = __commonJS({
-  "../zhifa/node_modules/asynckit/lib/abort.js"(exports2, module2) {
+  "zhifa-dependencies/asynckit/lib/abort.js"(exports2, module2) {
     module2.exports = abort;
     function abort(state) {
       Object.keys(state.jobs).forEach(clean.bind(state));
@@ -10203,9 +10203,9 @@ var require_abort = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/asynckit/lib/iterate.js
+// zhifa-dependencies/asynckit/lib/iterate.js
 var require_iterate = __commonJS({
-  "../zhifa/node_modules/asynckit/lib/iterate.js"(exports2, module2) {
+  "zhifa-dependencies/asynckit/lib/iterate.js"(exports2, module2) {
     var async = require_async();
     var abort = require_abort();
     module2.exports = iterate;
@@ -10236,9 +10236,9 @@ var require_iterate = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/asynckit/lib/state.js
+// zhifa-dependencies/asynckit/lib/state.js
 var require_state = __commonJS({
-  "../zhifa/node_modules/asynckit/lib/state.js"(exports2, module2) {
+  "zhifa-dependencies/asynckit/lib/state.js"(exports2, module2) {
     module2.exports = state;
     function state(list, sortMethod) {
       var isNamedList = !Array.isArray(list), initState = {
@@ -10258,9 +10258,9 @@ var require_state = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/asynckit/lib/terminator.js
+// zhifa-dependencies/asynckit/lib/terminator.js
 var require_terminator = __commonJS({
-  "../zhifa/node_modules/asynckit/lib/terminator.js"(exports2, module2) {
+  "zhifa-dependencies/asynckit/lib/terminator.js"(exports2, module2) {
     var abort = require_abort();
     var async = require_async();
     module2.exports = terminator;
@@ -10275,9 +10275,9 @@ var require_terminator = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/asynckit/parallel.js
+// zhifa-dependencies/asynckit/parallel.js
 var require_parallel = __commonJS({
-  "../zhifa/node_modules/asynckit/parallel.js"(exports2, module2) {
+  "zhifa-dependencies/asynckit/parallel.js"(exports2, module2) {
     var iterate = require_iterate();
     var initState = require_state();
     var terminator = require_terminator();
@@ -10302,9 +10302,9 @@ var require_parallel = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/asynckit/serialOrdered.js
+// zhifa-dependencies/asynckit/serialOrdered.js
 var require_serialOrdered = __commonJS({
-  "../zhifa/node_modules/asynckit/serialOrdered.js"(exports2, module2) {
+  "zhifa-dependencies/asynckit/serialOrdered.js"(exports2, module2) {
     var iterate = require_iterate();
     var initState = require_state();
     var terminator = require_terminator();
@@ -10336,9 +10336,9 @@ var require_serialOrdered = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/asynckit/serial.js
+// zhifa-dependencies/asynckit/serial.js
 var require_serial = __commonJS({
-  "../zhifa/node_modules/asynckit/serial.js"(exports2, module2) {
+  "zhifa-dependencies/asynckit/serial.js"(exports2, module2) {
     var serialOrdered = require_serialOrdered();
     module2.exports = serial;
     function serial(list, iterator, callback) {
@@ -10347,9 +10347,9 @@ var require_serial = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/asynckit/index.js
+// zhifa-dependencies/asynckit/index.js
 var require_asynckit = __commonJS({
-  "../zhifa/node_modules/asynckit/index.js"(exports2, module2) {
+  "zhifa-dependencies/asynckit/index.js"(exports2, module2) {
     module2.exports = {
       parallel: require_parallel(),
       serial: require_serial(),
@@ -10358,121 +10358,121 @@ var require_asynckit = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/es-object-atoms/index.js
+// zhifa-dependencies/es-object-atoms/index.js
 var require_es_object_atoms = __commonJS({
-  "../zhifa/node_modules/es-object-atoms/index.js"(exports2, module2) {
+  "zhifa-dependencies/es-object-atoms/index.js"(exports2, module2) {
     "use strict";
     module2.exports = Object;
   }
 });
 
-// ../zhifa/node_modules/es-errors/index.js
+// zhifa-dependencies/es-errors/index.js
 var require_es_errors = __commonJS({
-  "../zhifa/node_modules/es-errors/index.js"(exports2, module2) {
+  "zhifa-dependencies/es-errors/index.js"(exports2, module2) {
     "use strict";
     module2.exports = Error;
   }
 });
 
-// ../zhifa/node_modules/es-errors/eval.js
+// zhifa-dependencies/es-errors/eval.js
 var require_eval = __commonJS({
-  "../zhifa/node_modules/es-errors/eval.js"(exports2, module2) {
+  "zhifa-dependencies/es-errors/eval.js"(exports2, module2) {
     "use strict";
     module2.exports = EvalError;
   }
 });
 
-// ../zhifa/node_modules/es-errors/range.js
+// zhifa-dependencies/es-errors/range.js
 var require_range = __commonJS({
-  "../zhifa/node_modules/es-errors/range.js"(exports2, module2) {
+  "zhifa-dependencies/es-errors/range.js"(exports2, module2) {
     "use strict";
     module2.exports = RangeError;
   }
 });
 
-// ../zhifa/node_modules/es-errors/ref.js
+// zhifa-dependencies/es-errors/ref.js
 var require_ref = __commonJS({
-  "../zhifa/node_modules/es-errors/ref.js"(exports2, module2) {
+  "zhifa-dependencies/es-errors/ref.js"(exports2, module2) {
     "use strict";
     module2.exports = ReferenceError;
   }
 });
 
-// ../zhifa/node_modules/es-errors/syntax.js
+// zhifa-dependencies/es-errors/syntax.js
 var require_syntax = __commonJS({
-  "../zhifa/node_modules/es-errors/syntax.js"(exports2, module2) {
+  "zhifa-dependencies/es-errors/syntax.js"(exports2, module2) {
     "use strict";
     module2.exports = SyntaxError;
   }
 });
 
-// ../zhifa/node_modules/es-errors/type.js
+// zhifa-dependencies/es-errors/type.js
 var require_type = __commonJS({
-  "../zhifa/node_modules/es-errors/type.js"(exports2, module2) {
+  "zhifa-dependencies/es-errors/type.js"(exports2, module2) {
     "use strict";
     module2.exports = TypeError;
   }
 });
 
-// ../zhifa/node_modules/es-errors/uri.js
+// zhifa-dependencies/es-errors/uri.js
 var require_uri = __commonJS({
-  "../zhifa/node_modules/es-errors/uri.js"(exports2, module2) {
+  "zhifa-dependencies/es-errors/uri.js"(exports2, module2) {
     "use strict";
     module2.exports = URIError;
   }
 });
 
-// ../zhifa/node_modules/math-intrinsics/abs.js
+// zhifa-dependencies/math-intrinsics/abs.js
 var require_abs = __commonJS({
-  "../zhifa/node_modules/math-intrinsics/abs.js"(exports2, module2) {
+  "zhifa-dependencies/math-intrinsics/abs.js"(exports2, module2) {
     "use strict";
     module2.exports = Math.abs;
   }
 });
 
-// ../zhifa/node_modules/math-intrinsics/floor.js
+// zhifa-dependencies/math-intrinsics/floor.js
 var require_floor = __commonJS({
-  "../zhifa/node_modules/math-intrinsics/floor.js"(exports2, module2) {
+  "zhifa-dependencies/math-intrinsics/floor.js"(exports2, module2) {
     "use strict";
     module2.exports = Math.floor;
   }
 });
 
-// ../zhifa/node_modules/math-intrinsics/max.js
+// zhifa-dependencies/math-intrinsics/max.js
 var require_max = __commonJS({
-  "../zhifa/node_modules/math-intrinsics/max.js"(exports2, module2) {
+  "zhifa-dependencies/math-intrinsics/max.js"(exports2, module2) {
     "use strict";
     module2.exports = Math.max;
   }
 });
 
-// ../zhifa/node_modules/math-intrinsics/min.js
+// zhifa-dependencies/math-intrinsics/min.js
 var require_min = __commonJS({
-  "../zhifa/node_modules/math-intrinsics/min.js"(exports2, module2) {
+  "zhifa-dependencies/math-intrinsics/min.js"(exports2, module2) {
     "use strict";
     module2.exports = Math.min;
   }
 });
 
-// ../zhifa/node_modules/math-intrinsics/pow.js
+// zhifa-dependencies/math-intrinsics/pow.js
 var require_pow = __commonJS({
-  "../zhifa/node_modules/math-intrinsics/pow.js"(exports2, module2) {
+  "zhifa-dependencies/math-intrinsics/pow.js"(exports2, module2) {
     "use strict";
     module2.exports = Math.pow;
   }
 });
 
-// ../zhifa/node_modules/math-intrinsics/round.js
+// zhifa-dependencies/math-intrinsics/round.js
 var require_round = __commonJS({
-  "../zhifa/node_modules/math-intrinsics/round.js"(exports2, module2) {
+  "zhifa-dependencies/math-intrinsics/round.js"(exports2, module2) {
     "use strict";
     module2.exports = Math.round;
   }
 });
 
-// ../zhifa/node_modules/math-intrinsics/isNaN.js
+// zhifa-dependencies/math-intrinsics/isNaN.js
 var require_isNaN = __commonJS({
-  "../zhifa/node_modules/math-intrinsics/isNaN.js"(exports2, module2) {
+  "zhifa-dependencies/math-intrinsics/isNaN.js"(exports2, module2) {
     "use strict";
     module2.exports = Number.isNaN || function isNaN2(a) {
       return a !== a;
@@ -10480,9 +10480,9 @@ var require_isNaN = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/math-intrinsics/sign.js
+// zhifa-dependencies/math-intrinsics/sign.js
 var require_sign = __commonJS({
-  "../zhifa/node_modules/math-intrinsics/sign.js"(exports2, module2) {
+  "zhifa-dependencies/math-intrinsics/sign.js"(exports2, module2) {
     "use strict";
     var $isNaN = require_isNaN();
     module2.exports = function sign(number) {
@@ -10494,17 +10494,17 @@ var require_sign = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/gopd/gOPD.js
+// zhifa-dependencies/gopd/gOPD.js
 var require_gOPD = __commonJS({
-  "../zhifa/node_modules/gopd/gOPD.js"(exports2, module2) {
+  "zhifa-dependencies/gopd/gOPD.js"(exports2, module2) {
     "use strict";
     module2.exports = Object.getOwnPropertyDescriptor;
   }
 });
 
-// ../zhifa/node_modules/gopd/index.js
+// zhifa-dependencies/gopd/index.js
 var require_gopd = __commonJS({
-  "../zhifa/node_modules/gopd/index.js"(exports2, module2) {
+  "zhifa-dependencies/gopd/index.js"(exports2, module2) {
     "use strict";
     var $gOPD = require_gOPD();
     if ($gOPD) {
@@ -10518,9 +10518,9 @@ var require_gopd = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/es-define-property/index.js
+// zhifa-dependencies/es-define-property/index.js
 var require_es_define_property = __commonJS({
-  "../zhifa/node_modules/es-define-property/index.js"(exports2, module2) {
+  "zhifa-dependencies/es-define-property/index.js"(exports2, module2) {
     "use strict";
     var $defineProperty = Object.defineProperty || false;
     if ($defineProperty) {
@@ -10534,9 +10534,9 @@ var require_es_define_property = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/has-symbols/shams.js
+// zhifa-dependencies/has-symbols/shams.js
 var require_shams = __commonJS({
-  "../zhifa/node_modules/has-symbols/shams.js"(exports2, module2) {
+  "zhifa-dependencies/has-symbols/shams.js"(exports2, module2) {
     "use strict";
     module2.exports = function hasSymbols() {
       if (typeof Symbol !== "function" || typeof Object.getOwnPropertySymbols !== "function") {
@@ -10589,9 +10589,9 @@ var require_shams = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/has-symbols/index.js
+// zhifa-dependencies/has-symbols/index.js
 var require_has_symbols = __commonJS({
-  "../zhifa/node_modules/has-symbols/index.js"(exports2, module2) {
+  "zhifa-dependencies/has-symbols/index.js"(exports2, module2) {
     "use strict";
     var origSymbol = typeof Symbol !== "undefined" && Symbol;
     var hasSymbolSham = require_shams();
@@ -10613,26 +10613,26 @@ var require_has_symbols = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/get-proto/Reflect.getPrototypeOf.js
+// zhifa-dependencies/get-proto/Reflect.getPrototypeOf.js
 var require_Reflect_getPrototypeOf = __commonJS({
-  "../zhifa/node_modules/get-proto/Reflect.getPrototypeOf.js"(exports2, module2) {
+  "zhifa-dependencies/get-proto/Reflect.getPrototypeOf.js"(exports2, module2) {
     "use strict";
     module2.exports = typeof Reflect !== "undefined" && Reflect.getPrototypeOf || null;
   }
 });
 
-// ../zhifa/node_modules/get-proto/Object.getPrototypeOf.js
+// zhifa-dependencies/get-proto/Object.getPrototypeOf.js
 var require_Object_getPrototypeOf = __commonJS({
-  "../zhifa/node_modules/get-proto/Object.getPrototypeOf.js"(exports2, module2) {
+  "zhifa-dependencies/get-proto/Object.getPrototypeOf.js"(exports2, module2) {
     "use strict";
     var $Object = require_es_object_atoms();
     module2.exports = $Object.getPrototypeOf || null;
   }
 });
 
-// ../zhifa/node_modules/function-bind/implementation.js
+// zhifa-dependencies/function-bind/implementation.js
 var require_implementation = __commonJS({
-  "../zhifa/node_modules/function-bind/implementation.js"(exports2, module2) {
+  "zhifa-dependencies/function-bind/implementation.js"(exports2, module2) {
     "use strict";
     var ERROR_MESSAGE = "Function.prototype.bind called on incompatible ";
     var toStr = Object.prototype.toString;
@@ -10706,42 +10706,42 @@ var require_implementation = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/function-bind/index.js
+// zhifa-dependencies/function-bind/index.js
 var require_function_bind = __commonJS({
-  "../zhifa/node_modules/function-bind/index.js"(exports2, module2) {
+  "zhifa-dependencies/function-bind/index.js"(exports2, module2) {
     "use strict";
     var implementation = require_implementation();
     module2.exports = Function.prototype.bind || implementation;
   }
 });
 
-// ../zhifa/node_modules/call-bind-apply-helpers/functionCall.js
+// zhifa-dependencies/call-bind-apply-helpers/functionCall.js
 var require_functionCall = __commonJS({
-  "../zhifa/node_modules/call-bind-apply-helpers/functionCall.js"(exports2, module2) {
+  "zhifa-dependencies/call-bind-apply-helpers/functionCall.js"(exports2, module2) {
     "use strict";
     module2.exports = Function.prototype.call;
   }
 });
 
-// ../zhifa/node_modules/call-bind-apply-helpers/functionApply.js
+// zhifa-dependencies/call-bind-apply-helpers/functionApply.js
 var require_functionApply = __commonJS({
-  "../zhifa/node_modules/call-bind-apply-helpers/functionApply.js"(exports2, module2) {
+  "zhifa-dependencies/call-bind-apply-helpers/functionApply.js"(exports2, module2) {
     "use strict";
     module2.exports = Function.prototype.apply;
   }
 });
 
-// ../zhifa/node_modules/call-bind-apply-helpers/reflectApply.js
+// zhifa-dependencies/call-bind-apply-helpers/reflectApply.js
 var require_reflectApply = __commonJS({
-  "../zhifa/node_modules/call-bind-apply-helpers/reflectApply.js"(exports2, module2) {
+  "zhifa-dependencies/call-bind-apply-helpers/reflectApply.js"(exports2, module2) {
     "use strict";
     module2.exports = typeof Reflect !== "undefined" && Reflect && Reflect.apply;
   }
 });
 
-// ../zhifa/node_modules/call-bind-apply-helpers/actualApply.js
+// zhifa-dependencies/call-bind-apply-helpers/actualApply.js
 var require_actualApply = __commonJS({
-  "../zhifa/node_modules/call-bind-apply-helpers/actualApply.js"(exports2, module2) {
+  "zhifa-dependencies/call-bind-apply-helpers/actualApply.js"(exports2, module2) {
     "use strict";
     var bind = require_function_bind();
     var $apply = require_functionApply();
@@ -10751,9 +10751,9 @@ var require_actualApply = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/call-bind-apply-helpers/index.js
+// zhifa-dependencies/call-bind-apply-helpers/index.js
 var require_call_bind_apply_helpers = __commonJS({
-  "../zhifa/node_modules/call-bind-apply-helpers/index.js"(exports2, module2) {
+  "zhifa-dependencies/call-bind-apply-helpers/index.js"(exports2, module2) {
     "use strict";
     var bind = require_function_bind();
     var $TypeError = require_type();
@@ -10768,9 +10768,9 @@ var require_call_bind_apply_helpers = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/dunder-proto/get.js
+// zhifa-dependencies/dunder-proto/get.js
 var require_get = __commonJS({
-  "../zhifa/node_modules/dunder-proto/get.js"(exports2, module2) {
+  "zhifa-dependencies/dunder-proto/get.js"(exports2, module2) {
     "use strict";
     var callBind = require_call_bind_apply_helpers();
     var gOPD = require_gopd();
@@ -10799,9 +10799,9 @@ var require_get = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/get-proto/index.js
+// zhifa-dependencies/get-proto/index.js
 var require_get_proto = __commonJS({
-  "../zhifa/node_modules/get-proto/index.js"(exports2, module2) {
+  "zhifa-dependencies/get-proto/index.js"(exports2, module2) {
     "use strict";
     var reflectGetProto = require_Reflect_getPrototypeOf();
     var originalGetProto = require_Object_getPrototypeOf();
@@ -10819,9 +10819,9 @@ var require_get_proto = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/hasown/index.js
+// zhifa-dependencies/hasown/index.js
 var require_hasown = __commonJS({
-  "../zhifa/node_modules/hasown/index.js"(exports2, module2) {
+  "zhifa-dependencies/hasown/index.js"(exports2, module2) {
     "use strict";
     var call = Function.prototype.call;
     var $hasOwn = Object.prototype.hasOwnProperty;
@@ -10830,9 +10830,9 @@ var require_hasown = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/get-intrinsic/index.js
+// zhifa-dependencies/get-intrinsic/index.js
 var require_get_intrinsic = __commonJS({
-  "../zhifa/node_modules/get-intrinsic/index.js"(exports2, module2) {
+  "zhifa-dependencies/get-intrinsic/index.js"(exports2, module2) {
     "use strict";
     var undefined2;
     var $Object = require_es_object_atoms();
@@ -11161,9 +11161,9 @@ var require_get_intrinsic = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/has-tostringtag/shams.js
+// zhifa-dependencies/has-tostringtag/shams.js
 var require_shams2 = __commonJS({
-  "../zhifa/node_modules/has-tostringtag/shams.js"(exports2, module2) {
+  "zhifa-dependencies/has-tostringtag/shams.js"(exports2, module2) {
     "use strict";
     var hasSymbols = require_shams();
     module2.exports = function hasToStringTagShams() {
@@ -11172,9 +11172,9 @@ var require_shams2 = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/es-set-tostringtag/index.js
+// zhifa-dependencies/es-set-tostringtag/index.js
 var require_es_set_tostringtag = __commonJS({
-  "../zhifa/node_modules/es-set-tostringtag/index.js"(exports2, module2) {
+  "zhifa-dependencies/es-set-tostringtag/index.js"(exports2, module2) {
     "use strict";
     var GetIntrinsic = require_get_intrinsic();
     var $defineProperty = GetIntrinsic("%Object.defineProperty%", true);
@@ -11204,9 +11204,9 @@ var require_es_set_tostringtag = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/form-data/lib/populate.js
+// zhifa-dependencies/form-data/lib/populate.js
 var require_populate = __commonJS({
-  "../zhifa/node_modules/form-data/lib/populate.js"(exports2, module2) {
+  "zhifa-dependencies/form-data/lib/populate.js"(exports2, module2) {
     "use strict";
     module2.exports = function(dst, src) {
       Object.keys(src).forEach(function(prop) {
@@ -11217,9 +11217,9 @@ var require_populate = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/form-data/lib/form_data.js
+// zhifa-dependencies/form-data/lib/form_data.js
 var require_form_data = __commonJS({
-  "../zhifa/node_modules/form-data/lib/form_data.js"(exports2, module2) {
+  "zhifa-dependencies/form-data/lib/form_data.js"(exports2, module2) {
     "use strict";
     var CombinedStream = require_combined_stream();
     var util = require("util");
@@ -11536,9 +11536,9 @@ var require_form_data = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/proxy-from-env/index.js
+// zhifa-dependencies/proxy-from-env/index.js
 var require_proxy_from_env = __commonJS({
-  "../zhifa/node_modules/proxy-from-env/index.js"(exports2) {
+  "zhifa-dependencies/proxy-from-env/index.js"(exports2) {
     "use strict";
     var parseUrl = require("url").parse;
     var DEFAULT_PORTS = {
@@ -11606,9 +11606,9 @@ var require_proxy_from_env = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/ms/index.js
+// zhifa-dependencies/ms/index.js
 var require_ms = __commonJS({
-  "../zhifa/node_modules/ms/index.js"(exports2, module2) {
+  "zhifa-dependencies/ms/index.js"(exports2, module2) {
     var s = 1e3;
     var m = s * 60;
     var h = m * 60;
@@ -11722,9 +11722,9 @@ var require_ms = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/debug/src/common.js
+// zhifa-dependencies/debug/src/common.js
 var require_common = __commonJS({
-  "../zhifa/node_modules/debug/src/common.js"(exports2, module2) {
+  "zhifa-dependencies/debug/src/common.js"(exports2, module2) {
     function setup(env) {
       createDebug.debug = createDebug;
       createDebug.default = createDebug;
@@ -11899,9 +11899,9 @@ var require_common = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/debug/src/browser.js
+// zhifa-dependencies/debug/src/browser.js
 var require_browser = __commonJS({
-  "../zhifa/node_modules/debug/src/browser.js"(exports2, module2) {
+  "zhifa-dependencies/debug/src/browser.js"(exports2, module2) {
     exports2.formatArgs = formatArgs;
     exports2.save = save;
     exports2.load = load;
@@ -12069,9 +12069,9 @@ var require_browser = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/has-flag/index.js
+// zhifa-dependencies/has-flag/index.js
 var require_has_flag = __commonJS({
-  "../zhifa/node_modules/has-flag/index.js"(exports2, module2) {
+  "zhifa-dependencies/has-flag/index.js"(exports2, module2) {
     "use strict";
     module2.exports = (flag, argv = process.argv) => {
       const prefix = flag.startsWith("-") ? "" : flag.length === 1 ? "-" : "--";
@@ -12082,9 +12082,9 @@ var require_has_flag = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/supports-color/index.js
+// zhifa-dependencies/supports-color/index.js
 var require_supports_color = __commonJS({
-  "../zhifa/node_modules/supports-color/index.js"(exports2, module2) {
+  "zhifa-dependencies/supports-color/index.js"(exports2, module2) {
     "use strict";
     var os = require("os");
     var tty = require("tty");
@@ -12184,9 +12184,9 @@ var require_supports_color = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/debug/src/node.js
+// zhifa-dependencies/debug/src/node.js
 var require_node = __commonJS({
-  "../zhifa/node_modules/debug/src/node.js"(exports2, module2) {
+  "zhifa-dependencies/debug/src/node.js"(exports2, module2) {
     var tty = require("tty");
     var util = require("util");
     exports2.init = init;
@@ -12358,9 +12358,9 @@ var require_node = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/debug/src/index.js
+// zhifa-dependencies/debug/src/index.js
 var require_src = __commonJS({
-  "../zhifa/node_modules/debug/src/index.js"(exports2, module2) {
+  "zhifa-dependencies/debug/src/index.js"(exports2, module2) {
     if (typeof process === "undefined" || process.type === "renderer" || process.browser === true || process.__nwjs) {
       module2.exports = require_browser();
     } else {
@@ -12369,9 +12369,9 @@ var require_src = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/follow-redirects/debug.js
+// zhifa-dependencies/follow-redirects/debug.js
 var require_debug = __commonJS({
-  "../zhifa/node_modules/follow-redirects/debug.js"(exports2, module2) {
+  "zhifa-dependencies/follow-redirects/debug.js"(exports2, module2) {
     var debug;
     module2.exports = function() {
       if (!debug) {
@@ -12389,9 +12389,9 @@ var require_debug = __commonJS({
   }
 });
 
-// ../zhifa/node_modules/follow-redirects/index.js
+// zhifa-dependencies/follow-redirects/index.js
 var require_follow_redirects = __commonJS({
-  "../zhifa/node_modules/follow-redirects/index.js"(exports2, module2) {
+  "zhifa-dependencies/follow-redirects/index.js"(exports2, module2) {
     var url = require("url");
     var URL2 = url.URL;
     var http = require("http");
@@ -12885,9 +12885,9 @@ var require_follow_redirects = __commonJS({
   }
 });
 
-// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/node_modules/axios/dist/node/axios.cjs
+// zhifa-dependencies/axios/dist/node/axios.cjs
 var require_axios = __commonJS({
-  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/node_modules/axios/dist/node/axios.cjs"(exports2, module2) {
+  "zhifa-dependencies/axios/dist/node/axios.cjs"(exports2, module2) {
     "use strict";
     var FormData$1 = require_form_data();
     var crypto = require("crypto");
@@ -17644,9 +17644,227 @@ var require_feishu = __commonJS({
   }
 });
 
+// scripts/zhifa-publish-recovery.cjs
+var require_zhifa_publish_recovery = __commonJS({
+  "scripts/zhifa-publish-recovery.cjs"(exports2, module2) {
+    "use strict";
+    var crypto = require("node:crypto");
+    var fs = require("node:fs");
+    var path = require("node:path");
+    var digest = (value) => crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    var offlineMessage = (message) => /^检测客户端设备未连接[,，]请稍后再试$/.test(String(message || ""));
+    function providerRejection(error) {
+      const response = error?.response;
+      if (response?.status === 403 && response.data?.statusCode === 403 && offlineMessage(response.data.message)) {
+        return { httpStatus: 403, code: "CLIENT_OFFLINE", message: response.data.message };
+      }
+      return null;
+    }
+    function installFeishuReadRecovery(Feishu, log = () => {
+    }, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))) {
+      const original = Feishu.prototype.requestWithRetry;
+      Feishu.prototype.requestWithRetry = async function(fn) {
+        const delays = [2e3, 5e3];
+        for (let i = 0; ; i++) {
+          let result, failure;
+          try {
+            result = await original.call(this, fn);
+          } catch (error) {
+            failure = error;
+          }
+          const response = failure?.response || result;
+          const request = response?.config || failure?.config;
+          const method = String(request?.method || "").toLowerCase();
+          const url = String(request?.url || "").split("?")[0];
+          const read = method === "get" || method === "post" && /\/records\/search$/.test(url);
+          if (i < delays.length && read && response?.data?.code === 1254607) {
+            log("warn", `\u98DE\u4E66\u6570\u636E\u6682\u672A\u5C31\u7EEA\uFF0C${delays[i] / 1e3} \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5\u8BFB\u53D6\uFF08${i + 1}/${delays.length}\uFF09`);
+            await wait(delays[i]);
+            continue;
+          }
+          if (failure) throw failure;
+          return result;
+        }
+      };
+    }
+    function legacyRejection(logFile, attempt, record, accountId) {
+      if (attempt.taskId || attempt.state !== "unknown") return null;
+      const last = attempt.events.at(-1);
+      if (!offlineMessage(String(last?.reason || "").replace(/^蚁小二API错误: /, ""))) return null;
+      let contents;
+      try {
+        const stat = fs.lstatSync(logFile);
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 12 * 1024 * 1024) throw new Error("\u53D1\u5E03\u8BCA\u65AD\u65E5\u5FD7\u8EAB\u4EFD\u6216\u5927\u5C0F\u5F02\u5E38");
+        contents = fs.readFileSync(logFile, "utf8");
+      } catch (error) {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      }
+      const blocks = [...contents.matchAll(/\n?===== \[([^\]]+)\] ([^\n]+) =====\n([\s\S]*?)(?=\n===== \[|$)/g)];
+      const failures = blocks.filter((block) => block[2] === "\u8681\u5C0F\u4E8C API \u5931\u8D25\u54CD\u5E94" && Math.abs(Date.parse(block[1]) - last.at) <= 1e3);
+      if (failures.length !== 1) return null;
+      let response;
+      try {
+        response = JSON.parse(failures[0][3]);
+      } catch {
+        return null;
+      }
+      const rejection = providerRejection({ response: { status: response.status, data: response.response } });
+      if (!rejection || response.message !== last.reason) return null;
+      const payloads = blocks.filter((block) => block[2] === "\u5B8C\u6574 payload (\u53D1\u5F80 /taskSets/v2)" && Date.parse(block[1]) >= attempt.createdAt - 9e4 && Date.parse(block[1]) <= last.at);
+      const matching = payloads.filter((block) => {
+        let payload;
+        try {
+          payload = JSON.parse(block[3]);
+        } catch {
+          return false;
+        }
+        const forms = payload.publishArgs?.accountForms;
+        return forms?.length === 1 && String(forms[0].platformAccountId) === accountId && forms[0].contentPublishForm?.title === record.title;
+      });
+      if (matching.length !== 1) return null;
+      return { ...rejection, source: "legacy-response", responseAt: Date.parse(failures[0][1]), evidenceHash: digest([failures[0][3], matching[0][3]]) };
+    }
+    function installSchedulerRecovery(scheduler, publisher, storage) {
+      const tickets = () => storage.read("publish-recovery", {});
+      const outstanding = new Map(Object.values(tickets()).filter((ticket) => ticket.expiresAt > Date.now() && ticket.entry).map((ticket) => [ticket.recordId, ticket.entry]));
+      let manualContext;
+      const originalPublish = scheduler.publishRecords;
+      scheduler.publishRecords = function(records, reason, options = {}) {
+        return originalPublish.call(this, records, reason, { ...options, ...reason === "manual" ? { recoverBeforePublish: true, recovery: manualContext?.recovery, recoveryRun: manualContext } : {} });
+      };
+      for (const name of ["manualPublishNow", "publishSpecificRecord"]) {
+        const original = scheduler[name];
+        scheduler[name] = async function(...args) {
+          if (manualContext) throw new Error("\u8865\u53D1\u6B63\u5728\u5904\u7406\uFF0C\u8BF7\u7B49\u5F85\u672C\u8F6E\u7ED3\u675F");
+          manualContext = { ...name === "manualPublishNow" ? args[0] : args[1], tasks: null };
+          try {
+            return await original.apply(this, args);
+          } finally {
+            manualContext = void 0;
+          }
+        };
+      }
+      const readTasks = (run) => {
+        if (!run.tasks) run.tasks = publisher.getAllPublishTasks(scheduler.config.yixiaoer);
+        return run.tasks;
+      };
+      const originalProcess = scheduler.processSingleRecord;
+      scheduler.processSingleRecord = async function(record, options = {}) {
+        if (!options.recoverBeforePublish) return originalProcess.call(this, record, options);
+        const titleForLog = record.title;
+        const defer = (detail) => {
+          this.log("warn", `\u23F8 \u300A${titleForLog}\u300B${detail}`);
+          return { published: 0, failed: 0, deferred: 1 };
+        };
+        const aborted = () => this.shouldAbortQueuedWork(options.generation);
+        try {
+          if (aborted()) return defer("\u8865\u53D1\u5DF2\u505C\u6B62");
+          record = await this.refreshRecordForPublish(record, options);
+          record = this.filterAutoPublishRecord(record);
+          if (!record) return { published: 0, failed: 0, deferred: 1 };
+          await this.prepareRecordPermit(record.recordId, "xiaohongshu");
+          const scope = this.getPublishScope(record, "xiaohongshu");
+          const state = this.publishAttempts.read(scope);
+          if (state.frozen) return defer("\u53D1\u5E03\u4E8B\u5B9E\u6B63\u5728\u5199\u5165\uFF0C\u7A0D\u540E\u518D\u8BD5");
+          const attempt = state.attempts[state.permits[state.currentPermitId]?.attemptId];
+          if (!attempt) return originalProcess.call(this, record, options);
+          if (attempt.state === "published") {
+            await this.syncAttemptResult(scope, attempt.attemptId);
+            return { published: 1, failed: 0 };
+          }
+          const accountId = publisher.resolveAccountIdFromMapping(this.config.accountMapping, this.config.yixiaoerAccountCache, "xiaohongshu", record.xiaohongshuAccount);
+          const unchanged = () => accountId === attempt.snapshot.accountId && record.xiaohongshuAccount === attempt.snapshot.accountName && publisher.computeContentHash(record) === attempt.snapshot.contentHash && new Date(record.publishTime).getTime() === attempt.snapshot.publishTimeMs && (record.serverModifiedTime ?? record.modifiedTime ?? null) === attempt.snapshot.observedVersion;
+          if (!unchanged()) return defer("\u8D26\u53F7\u3001\u5185\u5BB9\u3001\u6392\u671F\u6216\u8BB0\u5F55\u7248\u672C\u5DF2\u53D8\u5316\uFF0C\u8BF7\u6838\u5BF9\u540E\u91CD\u65B0\u5B89\u6392");
+          const identity = digest({ scope, attempt, record, accountId });
+          const run = options.recoveryRun || { tasks: null };
+          const tasks = await readTasks(run);
+          if (aborted()) return defer("\u8865\u53D1\u5DF2\u505C\u6B62");
+          if (attempt.taskId) {
+            const task = tasks.find((item) => String(item.id || item.taskSetId) === String(attempt.taskId));
+            const outcome = publisher.classifyTaskStatus(task?.taskSetStatus);
+            if (outcome === "published" || outcome === "failed_confirmed") this.publishAttempts.recordFinalOutcome(scope, attempt.attemptId, { taskId: attempt.taskId, outcome });
+            if (outcome === "published") {
+              await this.syncAttemptResult(scope, attempt.attemptId);
+              this.log("info", `\u300A${record.title}\u300B\u539F\u4EFB\u52A1\u5DF2\u53D1\u5E03\uFF0C\u5DF2\u6062\u590D\u7ED3\u679C\u540C\u6B65`);
+              outstanding.delete(record.recordId);
+              return { published: 1, failed: 0 };
+            }
+            if (outcome === "accepted") {
+              if (["unknown", "submitting"].includes(attempt.state)) this.publishAttempts.recordAccepted(scope, attempt.attemptId, { taskId: attempt.taskId });
+              await this.syncAttemptResult(scope, attempt.attemptId);
+              outstanding.delete(record.recordId);
+              return { published: 0, failed: 0, submitted: 1 };
+            }
+            if (outcome !== "failed_confirmed" && attempt.state !== "failed_confirmed") return defer("\u539F\u4EFB\u52A1\u72B6\u6001\u4ECD\u5F85\u786E\u8BA4\uFF0C\u5DF2\u4FDD\u7559\u539F\u4EFB\u52A1");
+          }
+          const current = this.publishAttempts.read(scope).attempts[attempt.attemptId];
+          let evidence = current.state === "failed_confirmed" ? { source: "confirmed-failure" } : legacyRejection(path.join(storage.getRuntimePaths().logsDir, "publisher-debug.log"), current, record, accountId);
+          const title = publisher.resolveTitleForPlatform("\u5C0F\u7EA2\u4E66", record.title).text;
+          const ownerMatches = (item) => String(item.platformAccountId || "") === accountId || !item.platformAccountId && String(item.nickName || "").trim() === record.xiaohongshuAccount.trim();
+          const candidates = tasks.filter((item) => String(item.title || "").trim() === title && (ownerMatches(item) || String(item.nickName || "").trim() === record.xiaohongshuAccount.trim() || !item.platformAccountId && !item.nickName));
+          const retry = async (previous, proof) => {
+            if (candidates.some((item) => String(item.id || item.taskSetId) !== String(previous.taskId || "") && item.taskSetStatus !== "allfailed")) return defer("\u53D1\u73B0\u53EF\u80FD\u5DF2\u63A5\u6536\u7684\u540C\u8D26\u53F7\u4EFB\u52A1\uFF0C\u5DF2\u4FDD\u7559\u539F\u4E8B\u5B9E\u5E76\u505C\u6B62\u91CD\u8BD5");
+            if (aborted()) return defer("\u8865\u53D1\u5DF2\u505C\u6B62");
+            const latest = await this.refreshRecordForPublish(record, options);
+            if (!latest || digest(latest) !== digest(record) || aborted()) return defer("\u6838\u9A8C\u671F\u95F4\u8BB0\u5F55\u6216\u505C\u6B62\u72B6\u6001\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u8865\u53D1");
+            this.publishAttempts.recoverForRetry(scope, previous.attemptId, { expectedAttemptHash: digest(previous), evidence: proof });
+            outstanding.delete(record.recordId);
+            storage.save("publish-recovery", Object.fromEntries(Object.entries(tickets()).filter(([, value]) => value.recordId !== record.recordId)));
+            this.log("info", `\u300A${record.title}\u300B\u5DF2\u4FDD\u7559\u539F\u56DE\u6267\u5E76\u6062\u590D\u8865\u53D1`);
+            return originalProcess.call(this, record, options);
+          };
+          if (!evidence) {
+            const all = tickets();
+            const supplied = options.recovery;
+            const ticket = supplied && all[supplied.token];
+            if (ticket && supplied.confirmExisting === true && ticket.recordId === record.recordId && ticket.identity === identity && ticket.expiresAt > Date.now() && ticket.entry.candidates.some((item) => item.taskId === supplied.taskId)) {
+              const task = candidates.find((item) => String(item.id || item.taskSetId) === supplied.taskId);
+              if (!task || !ownerMatches(task) || aborted()) return defer("\u539F\u4EFB\u52A1\u8D26\u53F7\u3001\u6838\u9A8C\u7ED3\u679C\u6216\u505C\u6B62\u72B6\u6001\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u8865\u53D1");
+              this.publishAttempts.recordAccepted(scope, current.attemptId, { taskId: supplied.taskId });
+              const outcome = publisher.classifyTaskStatus(task.taskSetStatus);
+              if (outcome === "published" || outcome === "failed_confirmed") this.publishAttempts.recordFinalOutcome(scope, current.attemptId, { taskId: supplied.taskId, outcome });
+              outstanding.delete(record.recordId);
+              delete all[supplied.token];
+              storage.save("publish-recovery", all);
+              if (outcome === "failed_confirmed") {
+                const updated = this.publishAttempts.read(scope).attempts[current.attemptId];
+                return await retry(updated, { source: "confirmed-failure" });
+              }
+              await this.syncAttemptResult(scope, current.attemptId);
+              return { published: outcome === "published" ? 1 : 0, failed: 0, ...outcome === "accepted" ? { submitted: 1 } : outcome === "unknown" ? { deferred: 1 } : {} };
+            }
+            if (ticket && supplied.confirmUnpublished === true && ticket.recordId === record.recordId && ticket.identity === identity && ticket.expiresAt > Date.now() && candidates.length === 0) {
+              evidence = { source: "user-confirmed-unpublished", token: supplied.token, checkedAt: Date.now(), taskListHash: digest(tasks.map((item) => [item.id || item.taskSetId, item.taskSetStatus])) };
+            } else {
+              if (supplied) return defer("\u6838\u9A8C\u7ED3\u679C\u6216\u8BB0\u5F55\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u70B9\u51FB\u7ACB\u5373\u8865\u53D1");
+              const token = crypto.randomUUID();
+              const reason = current.events.at(-1)?.reason || "\u539F\u63D0\u4EA4\u7ED3\u679C\u672A\u77E5";
+              const entry = { token, recordId: record.recordId, title: record.title, account: record.xiaohongshuAccount, reason, canConfirmUnpublished: candidates.length === 0, candidates: candidates.map((item) => ({ taskId: String(item.id || item.taskSetId), status: String(item.taskSetStatus || ""), createdAt: item.createdAt || "", canLink: ownerMatches(item) })) };
+              const fresh = Object.fromEntries(Object.entries(all).filter(([, value]) => value.expiresAt > Date.now() && value.recordId !== record.recordId));
+              storage.save("publish-recovery", { ...fresh, [token]: { recordId: record.recordId, identity, expiresAt: Date.now() + 10 * 60 * 1e3, entry } });
+              outstanding.set(record.recordId, entry);
+              return defer(`\u539F\u63D0\u4EA4\u6CA1\u6709\u53EF\u786E\u8BA4\u7684\u7ED3\u679C\uFF1A${reason}\u3002${candidates.length ? "\u53D1\u73B0\u540C\u540D\u8D26\u53F7\u4EFB\u52A1\uFF0C\u8BF7\u5148\u6838\u5BF9\u539F\u4EFB\u52A1" : "\u6838\u5355\u672A\u627E\u5230\u540C\u8D26\u53F7\u540C\u6807\u9898\u4EFB\u52A1\uFF0C\u53EF\u5728\u672C\u8F6E\u8865\u53D1\u4E2D\u786E\u8BA4\u672A\u53D1\u5E03\u540E\u91CD\u8BD5"}`);
+            }
+          }
+          return await retry(current, evidence);
+        } catch (error) {
+          return defer(`\u6062\u590D\u6838\u9A8C\u5931\u8D25\uFF1A${error.message}`);
+        }
+      };
+      const status = scheduler.getStatus;
+      scheduler.getStatus = function() {
+        return { ...status.call(this), recoveryRequired: [...outstanding.values()] };
+      };
+    }
+    module2.exports = { digest, providerRejection, legacyRejection, installFeishuReadRecovery, installSchedulerRecovery };
+  }
+});
+
 // .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publisher.js
 var require_publisher = __commonJS({
   ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publisher.js"(exports2, module2) {
+    var { providerRejection } = require_zhifa_publish_recovery();
     var path = require("path");
     var fs = require("fs");
     var crypto = require("crypto");
@@ -18031,6 +18249,8 @@ var require_publisher = __commonJS({
       for (let page = 1; ; page++) {
         const result = await getPublishRecordsApi(yixiaoerConfig, { page, size: 200 });
         if (!Array.isArray(result.data)) throw new Error("蚁小二任务分页返回格式无效");
+        if (result.totalSize === null || result.totalSize === undefined) throw new Error("任务总数未提供，无法确认已完整核单");
+        if (Number(result.page) !== page || !Number.isSafeInteger(Number(result.size)) || Number(result.size) <= 0 || Number(result.size) > 200 || result.data.length > Number(result.size)) throw new Error("任务分页信息无效，无法确认已完整核单");
         if (result.totalSize !== null && result.totalSize !== undefined) {
           const total = Number(result.totalSize);
           if (!Number.isSafeInteger(total) || total < 0 || expectedTotal !== null && total !== expectedTotal) throw new Error("蚁小二任务总数无效或查询期间发生变化，本轮不提交");
@@ -18043,7 +18263,7 @@ var require_publisher = __commonJS({
         }
         tasks.push(...result.data);
         if (expectedTotal !== null && tasks.length > expectedTotal) throw new Error("蚁小二任务数量超过返回总数，本轮不提交");
-        if (result.data.length < 200) {
+        if (result.data.length < Number(result.size)) {
           if (expectedTotal !== null && tasks.length !== expectedTotal) throw new Error("蚁小二任务分页提前结束，未能完整读取，本轮不提交");
           return tasks;
         }
@@ -18762,7 +18982,11 @@ ${typeof obj === "string" ? obj : JSON.stringify(obj, null, 2)}
           if (attempt) {
             try {
               const saved = context.store.read(scope).attempts[attempt.attemptId];
-              if (!["published", "failed_confirmed", "accepted"].includes(saved.state)) context.store.recordUnknown(scope, attempt.attemptId, error.message);
+              if (!["published", "failed_confirmed", "accepted"].includes(saved.state)) {
+                const rejection = providerRejection(error);
+                if (saved.state === "submitting" && rejection) context.store.recordRejected(scope, attempt.attemptId, { rejectionCode: rejection.code, evidence: { ...rejection, source: "provider-rejection" } });
+                else context.store.recordUnknown(scope, attempt.attemptId, error.message);
+              }
             } catch (storageError) {
               error = new Error(`${error.message}\uFF1B\u4E8B\u5B9E\u4FDD\u5B58\u5F02\u5E38\uFF0C\u5DF2\u51BB\u7ED3\uFF1A${storageError.message}`);
             }
@@ -18782,6 +19006,8 @@ ${typeof obj === "string" ? obj : JSON.stringify(obj, null, 2)}
       getAccountList,
       validateAccount,
       getPublishRecords,
+      getAllPublishTasks,
+      resolveTitleForPlatform,
       getTaskSetStatus,
       classifyTaskStatus,
       getAccountAliasIndex,
@@ -19411,11 +19637,32 @@ var require_publish_attempts = __commonJS({
           return this._event(attempt, confirmedPublished ? "published" : "accepted", { taskId: attempt.taskId });
         });
       }
-      recordRejected(scope, attemptId, { rejectionCode } = {}) {
+      recoverForRetry(scope, attemptId, { expectedAttemptHash, evidence } = {}) {
+        return this._mutate(scope, (state) => {
+          const attempt = this._attempt(state, attemptId);
+          const intentId = "recovery:" + attemptId;
+          const permitId = hash({ scope: state.scope, source: "manual", intentId });
+          if (state.permits[permitId]) return state.permits[permitId];
+          if (state.currentPermitId !== attempt.permitId || hash(attempt) !== expectedAttemptHash) reject("STALE_INTENT", "\u539F\u53D1\u5E03\u8BB0\u5F55\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u6838\u9A8C");
+          if (attempt.state === "published" || Object.values(state.attempts).some((a) => a.attemptId !== attemptId && !TERMINAL_STATES.has(a.state))) reject("OLD_UNRESOLVED", "\u5B58\u5728\u5176\u4ED6\u672A\u786E\u8BA4\u7684\u53D1\u5E03\u4E8B\u5B9E");
+          if (attempt.state !== "failed_confirmed") {
+            if (attempt.taskId || !["unknown", "submitting"].includes(attempt.state)) reject("INVALID_STATE", "\u5F53\u524D\u5C1D\u8BD5\u4E0D\u9002\u7528\u65E0\u4EFB\u52A1\u6062\u590D");
+            const rejected = ["legacy-response", "provider-rejection"].includes(evidence?.source) && evidence.httpStatus === 403 && evidence.code === "CLIENT_OFFLINE";
+            const confirmed = evidence?.source === "user-confirmed-unpublished" && typeof evidence.token === "string" && typeof evidence.taskListHash === "string" && Number.isFinite(evidence.checkedAt) && this.now() - evidence.checkedAt >= 0 && this.now() - evidence.checkedAt < 6e4;
+            if (!rejected && !confirmed) reject("INVALID_INTENT", "\u7F3A\u5C11\u660E\u786E\u62D2\u6536\u6216\u672C\u6B21\u6838\u5355\u786E\u8BA4");
+            if (confirmed && this.now() - attempt.createdAt < 5 * 60 * 1e3) reject("INVALID_STATE", "\u539F\u8BF7\u6C42\u53EF\u80FD\u4ECD\u5728\u6267\u884C\uFF0C\u8BF7\u4E94\u5206\u949F\u540E\u518D\u6838\u9A8C");
+            this._event(attempt, "failed_confirmed", { recovery: evidence });
+          }
+          const permit = this._newPermit(state, permitId, { source: "manual", intentId, previousAttemptId: attemptId, recovery: evidence, baselineVersion: state.baseline?.version ?? null, baselineAttemptId: state.baseline?.attemptId ?? null });
+          if (state.baseline) state.baseline.consumedByPermit = permitId;
+          return permit;
+        });
+      }
+      recordRejected(scope, attemptId, { rejectionCode, evidence } = {}) {
         return this._mutate(scope, (state) => {
           const attempt = this._attempt(state, attemptId);
           if (attempt.state !== "submitting" || attempt.taskId || rejectionCode === void 0 || rejectionCode === null) reject("INVALID_STATE", "\u660E\u786E\u62D2\u6536\u8BC1\u636E\u4E0D\u5B8C\u6574");
-          return this._event(attempt, "failed_confirmed", { rejectionCode: String(rejectionCode) });
+          return this._event(attempt, "failed_confirmed", { rejectionCode: String(rejectionCode), ...evidence ? { rejection: evidence } : {} });
         });
       }
       recordUnknown(scope, attemptId, reason) {
@@ -20728,6 +20975,8 @@ exports.createRuntime = function(options) {
   storage.configure(options);
   if (options.axiosAdapter) require_axios().defaults.adapter = options.axiosAdapter;
   const Feishu = require_feishu();
+  const recovery = require_zhifa_publish_recovery();
+  recovery.installFeishuReadRecovery(Feishu, (level, message) => scheduler?.log(level, message));
   const originalToken = Feishu.prototype.getAccessToken;
   Feishu.prototype.getAccessToken = async function(...args) {
     const token = await originalToken.apply(this, args);
@@ -20754,6 +21003,7 @@ exports.createRuntime = function(options) {
     if (!scheduler) {
       const Scheduler = require_scheduler();
       scheduler = new Scheduler(options.config);
+      recovery.installSchedulerRecovery(scheduler, publisher, storage);
     }
     return scheduler;
   };

@@ -51,7 +51,7 @@ test("原工作台接真实typed业务桥：恢复项目草稿、审批阻断、
     approval = false;
     await act(async () => button("校验并预览导入").click()); assert.equal(previewCalls, 1);
     await act(async () => button("确认导入飞书").click()); assert.equal(confirmCalls, 0); assert.ok(document.querySelector('[role="dialog"]'));
-    await act(async () => (document.querySelector('[role="dialog"] .zf-actions button:last-child') as HTMLButtonElement).click()); assert.equal(confirmCalls, 1); assert.match(document.body.textContent!, /已创建飞书记录/);
+    await act(async () => (document.querySelector('[role="dialog"] .workbench-modal__actions button:last-child') as HTMLButtonElement).click()); assert.equal(confirmCalls, 1); assert.match(document.body.textContent!, /已创建飞书记录/);
     await act(async () => button("启动").click()); assert.equal(startCalls, 0);
     await act(async () => button("取消").click()); assert.equal(startCalls, 0);
     await act(async () => button("立即补发").click()); assert.equal(publishCalls, 0);
