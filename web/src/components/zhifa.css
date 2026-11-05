@@ -199,3 +199,12 @@
   :root .zhifa-module--single .zf-workspace-main { border-inline-end:0; }
   :root .zhifa-module--single :is(.zf-page-head,.zf-overview-scroll) { padding-inline:16px; }
 }
+
+.zf-recovery { display:grid; gap:16px; padding:4px 0 20px; }
+.zf-recovery .zf-recovery__title { margin:0; font-size:15px; line-height:1.55; font-weight:600; overflow-wrap:anywhere; }
+.zf-recovery .zf-recovery__account { margin:5px 0 0; color:var(--muted); font-size:12px; line-height:1.5; }
+.zf-recovery__reason { padding:12px 14px; border-radius:8px; background:var(--surface-alt); }
+.zf-recovery__reason > span { color:var(--muted); font-size:12px; }
+.zf-recovery .zf-recovery__reason > p { margin:4px 0 0; font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
+.zf-recovery .zf-recovery__hint { margin:0; color:var(--muted); font-size:13px; line-height:1.75; }
+.zf-recovery .zf-recovery__footnote { margin:0; color:var(--muted); font-size:12px; line-height:1.5; }

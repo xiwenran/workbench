@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ZhifaAccount, ZhifaAccounts, ZhifaImportInput, ZhifaImportJob, ZhifaImportPreview, ZhifaIntegrationStatus, ZhifaPlatform, ZhifaRecord, ZhifaScanResult, ZhifaScheduleValidation } from "@core/zhifa-integration-types.js";
+import type { ZhifaAccount, ZhifaAccounts, ZhifaImportInput, ZhifaImportJob, ZhifaImportPreview, ZhifaIntegrationStatus, ZhifaPlatform, ZhifaRecord, ZhifaScanResult, ZhifaScheduleValidation, ZhifaRecoveryConfirmation, ZhifaSchedulerStatus } from "@core/zhifa-integration-types.js";
 import { getWorkbenchApi } from "../../lib/workbench-api.js";
 import { WorkbenchSelect } from "../WorkbenchSelect.js";
 import { WorkbenchFileField } from "../WorkbenchFileField.js";
@@ -39,6 +39,8 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [recoveryTaskId, setRecoveryTaskId] = useState("");
   const [confirm, setConfirm] = useState<{ label: string; actionLabel: string; description: string; run: () => Promise<void> }>();
   const epoch = useRef(0);
   const activeProject = useRef(projectId);
@@ -76,7 +78,7 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
   useEffect(() => {
     ++epoch.current;
     statusProject.current = null;
-    setStatus(undefined); setAccounts(undefined); setScan(undefined); setRecords([]); setCursor(null); setHasMore(false); setPreview(undefined); setJob(undefined); setError(""); setNotice(""); setConfirm(undefined); setRecordGroup(""); setSourcePath(""); setImage(0); setBusy(false);
+    setStatus(undefined); setAccounts(undefined); setScan(undefined); setRecords([]); setCursor(null); setHasMore(false); setPreview(undefined); setJob(undefined); setError(""); setNotice(""); setConfirm(undefined); setRecoveryOpen(false); setRecordGroup(""); setSourcePath(""); setImage(0); setBusy(false);
     if (projectId) void action(refreshStatus);
     return () => { ++epoch.current; };
   }, [projectId]);
@@ -164,9 +166,21 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
     const value = await api.previewZhifaImport(projectId, list);
     if (version === epoch.current) { setPreview(value); setNotice("预览完成，尚未上传或写入飞书。编辑、跳过或调整安排后需重新预览。"); }
   }
+  async function publishAndRefresh(recordId?: string, recovery?: ZhifaRecoveryConfirmation) {
+    if (!projectId) return;
+    const version = epoch.current;
+    const result: ZhifaSchedulerStatus = await api.publishZhifaRecord(projectId, recordId, recovery);
+    if (version !== epoch.current) return;
+    setStatus(previous => previous ? { ...previous, scheduler: result } : previous);
+    setRecoveryOpen(Boolean(result.recoveryRequired?.length));
+    setRecoveryTaskId("");
+    if (result.currentProgress?.stage === "failed") setError(result.currentProgress.detail || "补发检查失败，请查看日志。");
+    else setNotice(result.currentProgress?.detail || "补发操作已返回，请核对实际平台状态。");
+    if (tab === "publish") await loadRecords();
+  }
   function requestPublish(record?: ZhifaRecord) {
     if (!projectId) return;
-    setConfirm({ label: record ? "确认发布该记录" : "确认立即补发", actionLabel: record ? "立即发布" : "立即补发", description: record ? `将按许可、原发布时间与防重复检查处理「${record.title || record.recordId}」。此操作可能向公开平台提交内容。` : "将扫描已到时间且状态为待发布的记录；此操作可能向公开平台提交内容。", run: async () => { await api.publishZhifaRecord(projectId, record?.recordId); await refreshStatus(); if (tab === "publish") await loadRecords(); setNotice("发布操作已返回，请核对实际平台状态。"); } });
+    setConfirm({ label: record ? "确认发布该记录" : "确认立即补发", actionLabel: record ? "立即发布" : "立即补发", description: record ? `将先核验「${record.title || record.recordId}」的原任务，再恢复可确认的异常并按原安排补发。此操作可能向公开平台提交内容。` : "将核验已到时间的待发布记录，恢复可确认的异常并补发；已接收的任务继续跟踪。此操作可能向公开平台提交内容。", run: () => publishAndRefresh(record?.recordId) });
   }
   const configured = Boolean(status?.configured.feishu && status.configured.yixiaoer && status.capabilities.publisherControl);
   const stage = status?.scheduler.currentProgress?.stage;
@@ -176,9 +190,26 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
     checking: "检查中", scanning: "扫描中", stopping: "停止中",
   } as Record<string, string>)[stage] || "未知阶段";
   const controls = <div className="zf-workspace-controls"><div className="zf-toolbar-status"><span data-running={status ? String(status.scheduler.running) : undefined}>{status ? status.scheduler.running ? "运行中" : "已停止" : "尚未读取"}</span><span>排队 <b>{status?.scheduler.scheduledCount ?? "—"}</b></span><span className="zf-next-check">下次检查 <b>{status?.scheduler.nextCheck ? dateLabel(status.scheduler.nextCheck) : "—"}</b></span></div><div className="zf-toolbar-actions"><button type="button" disabled={busy || !projectId} onClick={() => void action(async () => { await refreshStatus(); if (tab === "publish" && status?.configured.feishu) await loadRecords(); })}>刷新</button><button type="button" disabled={busy || !configured || status?.scheduler.running} onClick={() => projectId && setConfirm({ label: "确认启动小红书定时服务", actionLabel: "启动服务", description: "启动后会处理已到时间且获准发布的小红书记录。抖音自动调度暂不支持。", run: async () => { await api.startZhifaScheduler(projectId, ["xiaohongshu"]); await refreshStatus(); } })}>启动</button><button type="button" disabled={busy || !status?.scheduler.running} onClick={() => projectId && void action(async () => { await api.stopZhifaScheduler(projectId); await refreshStatus(); })}>停止</button><button type="button" className="zf-primary" disabled={busy || !configured} onClick={() => requestPublish()}>立即补发</button></div>{status && !configured && <div className="zf-setup-hint"><span>{[!status.configured.feishu && "飞书", !status.configured.yixiaoer && "发布账号"].filter(Boolean).join("、")}未连接</span><button type="button" onClick={onOpenSettings}>去设置</button></div>}</div>;
+  const recoveryItem = status?.scheduler.recoveryRequired?.[0];
   const feedback = <>{error && <p className="zf-feedback zf-error" role="alert">{error}<button type="button" onClick={onOpenSettings}>检查设置</button></p>}{notice && <p className="zf-feedback" role="status">{notice}</p>}<ConfirmDialog open={Boolean(confirm)} title={confirm?.label ?? ""} message={confirm?.description ?? ""}
     confirmLabel={confirm?.actionLabel} busy={busy} onCancel={() => setConfirm(undefined)}
-    onConfirm={() => { if (confirm) { setConfirm(undefined); void action(confirm.run); } }} /></>;
+    onConfirm={() => { if (confirm) { setConfirm(undefined); void action(confirm.run); } }} />
+    {recoveryOpen && recoveryItem && <WorkbenchModal compact label="补发核验" onClose={() => { if (!busy) setRecoveryOpen(false); }}>
+      <div className="zf-recovery">
+        <div><h3 className="zf-recovery__title">{recoveryItem.title}</h3><p className="zf-recovery__account">小红书 · {recoveryItem.account}</p></div>
+        <div className="zf-recovery__reason"><span>上次提交</span><p>{recoveryItem.reason}</p></div>
+        {recoveryItem.canConfirmUnpublished ? <p className="zf-recovery__hint">本次核单未找到同账号同标题任务。请先在蚁小二和平台作品中核实，再确认补发。</p>
+          : <><p className="zf-recovery__hint">找到可能对应的原任务。核对账号、内容和创建时间后，可关联并继续处理。</p>
+            <WorkbenchSelect label="已核实的原任务" value={recoveryTaskId} onChange={setRecoveryTaskId} disabled={busy} options={[{ value: "", label: "选择原任务" }, ...recoveryItem.candidates.filter(task => task.canLink).map(task => ({ value: task.taskId, label: `${task.createdAt ? dateLabel(task.createdAt) : "时间未提供"} · ${({ allsuccessful: "已发布", allfailed: "发布失败", publishing: "发布中", pending: "等待发布" } as Record<string, string>)[task.status] || "待核验"}` }))]} />
+            {recoveryItem.candidates.some(task => !task.canLink) && <p className="zf-recovery__hint">部分任务缺少账号信息，需先在蚁小二核对。</p>}
+          </>}
+        <p className="zf-recovery__footnote">仅处理这条记录，保留原提交回执。</p>
+      </div>
+      <footer className="workbench-modal__actions">
+        <button type="button" className="ghost-button" disabled={busy} onClick={() => setRecoveryOpen(false)}>稍后处理</button>
+        <button type="button" className="primary-button" disabled={busy || !recoveryItem.canConfirmUnpublished && !recoveryTaskId} onClick={() => void action(() => publishAndRefresh(recoveryItem.recordId, recoveryItem.canConfirmUnpublished ? { token: recoveryItem.token, confirmUnpublished: true } : { token: recoveryItem.token, confirmExisting: true, taskId: recoveryTaskId }))}>{busy ? "正在核验…" : recoveryItem.canConfirmUnpublished ? "确认未发布并重发" : "关联并继续补发"}</button>
+      </footer>
+    </WorkbenchModal>}</>;
   const overviewPreview = (section: string) => section === "status" ? <dl className="zf-meta"><dt>服务</dt><dd>{status ? status.scheduler.running ? "运行中" : "已停止" : "尚未读取"}</dd><dt>已排队任务</dt><dd>{status?.scheduler.scheduledCount ?? "—"}</dd><dt>下次检查</dt><dd>{status?.scheduler.nextCheck ? dateLabel(status.scheduler.nextCheck) : "—"}</dd><dt>飞书接入</dt><dd>{status ? status.configured.feishu ? "已配置" : "需配置" : "—"}</dd><dt>发布账号服务</dt><dd>{status ? status.configured.yixiaoer ? "已配置" : "需配置" : "—"}</dd></dl> : section === "task" ? <dl className="zf-meta"><dt>阶段</dt><dd>{stageLabel}</dd><dt>标题</dt><dd>{status?.scheduler.currentProgress?.title || "—"}</dd><dt>平台</dt><dd>{status?.scheduler.currentProgress?.platform || "—"}</dd><dt>账号</dt><dd>{status?.scheduler.currentProgress?.account || "—"}</dd></dl> : section === "activity" ? status?.scheduler.recentLogs.length ? <ul className="zf-activity-list">{status.scheduler.recentLogs.map((log, index) => <li key={index}>
     <span className="zf-activity-time">{log.time || log.timestamp || log.level}</span>
     <span>{log.message}</span>

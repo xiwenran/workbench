@@ -71,6 +71,17 @@ async function prepare(f: Awaited<ReturnType<typeof fixture>>) {
   return { source, scan, note, input };
 }
 
+test("恢复确认只能用于明确记录的补发，非法参数不会调用发布器", async () => {
+  const f = await fixture({ fakeScheduler: true });
+  const recovery = { token: "12345678-1234-1234-1234-123456789abc", confirmUnpublished: true };
+  try {
+    await assert.rejects(f.service.scheduler("p1", "publish", { recovery }), /唯一记录/);
+    await assert.rejects(f.service.scheduler("p1", "start", { recordId: "r1", recovery }), /唯一记录/);
+    await assert.rejects(f.service.scheduler("p1", "publish", { recordId: "r1", recovery: { ...recovery, confirmExisting: true } }), /唯一记录/);
+    assert.equal(f.state.published, 0);
+  } finally { await f.service.dispose(); }
+});
+
 test("知发原账号范围在不同项目直接沿用，调度器仍拒绝范围外账号", async () => {
   const f = await fixture();
   await fs.writeFile(path.join(f.root, "accounts.json"), JSON.stringify({ xiaohongshu: { default: ["账号甲"] }, douyin: { default: [] } }));
