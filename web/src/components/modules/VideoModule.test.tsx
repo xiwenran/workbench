@@ -44,7 +44,7 @@ test('本人配音先报价，取消和 Esc 不生成，只有明确确认才传
   }finally{await act(async()=>root.unmount());host.remove();}
 });
 
-test('空白视频从聊天创建选中模板，首次规划失败重试复用原视频', async context => {
+for (const template of ['handdraw', 'material'] as const) test(`空白视频选择${template}，样片不改选择，首次规划失败重试复用原视频`, async context => {
   context.mock.method(codexAccountApi, 'subscribe', () => () => {});
   context.mock.method(conversationApi, 'preferences', async () => ({ pinnedThreads: [], collapsedCwds: [] }));
   context.mock.method(conversationApi, 'savePreferences', async value => value);
@@ -60,8 +60,8 @@ test('空白视频从聊天创建选中模板，首次规划失败重试复用�
   context.mock.method(videoApi, 'workspace', async () => ({ videos: [], templates: VIDEO_TEMPLATES, modelAvailable: true }));
   context.mock.method(videoApi, 'usage', async () => ({ threads: [] }));
   let creates = 0, plans = 0;
-  let document = { ...fixture('A', 1), template: 'handdraw' as const };
-  context.mock.method(videoApi, 'create', async (_project, input) => { creates++; assert.equal(input.template, 'handdraw'); assert.equal(input.brief, '用我的 IP 讲一个故事'); return document; });
+  let document = { ...fixture('A', 1), template };
+  context.mock.method(videoApi, 'create', async (_project, input) => { creates++; assert.equal(input.template, template); assert.equal(input.handdrawPreset,template==='handdraw'?'xili-notes-v1':undefined); assert.equal(input.brief, '用我的 IP 讲一个故事'); return document; });
   context.mock.method(videoApi, 'update', async (_project, _id, input) => { document = { ...document, brief: input.brief!, revision: document.revision + 1 }; return document; });
   let uploaded = 0;
   context.mock.method(videoApi, 'upload', async (_project, id, revision, kind, file, reference) => {
@@ -77,10 +77,16 @@ test('空白视频从聊天创建选中模板，首次规划失败重试复用�
     const templateCards = [...host.querySelectorAll('.video-template-card')];
     assert.equal(templateCards.length, 2);
     for (const card of templateCards) {
-      assert.equal(card.querySelectorAll('button').length, 1);
+      assert.equal(card.querySelectorAll('button').length, 2);
       assert.ok(card.querySelector('button img'));
     }
     assert.doesNotMatch(host.querySelector('[aria-label="选择视频模板"]')!.textContent!, /草地牛|噜噜/);
+    const choose=host.querySelector<HTMLButtonElement>(`[aria-label="使用${template==='material'?'动效讲解':'手绘讲解'}"]`)!;
+    await act(async()=>choose.click());
+    assert.equal(choose.getAttribute('aria-pressed'),'true');
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="看动效讲解样片"]')!.click());
+    assert.equal(choose.getAttribute('aria-pressed'),'true');
+    await act(async()=>globalThis.document.querySelector<HTMLButtonElement>('[aria-label="关闭弹窗"]')!.click());
     assert.equal(host.querySelector('.video-preview-panel'), null);
     assert.ok(host.querySelector('[aria-label="会话控制"]'));
     assert.ok(host.querySelector('[aria-label="添加内容与操作"]'));

@@ -153,3 +153,7 @@
 .video-preview-panel .video-empty { padding: 60px 8px; }
 .video-preview-panel .video-empty h2 { font-size: var(--t-font-15); }
 @media (max-width: 1050px) { .video-studio--conversation { position: relative; } .video-studio--conversation > .video-settings-panel, .video-preview-panel { position: absolute; right: 0; top: 0; bottom: 0; width: min(400px, 100%); z-index: 2; box-shadow: -6px 0 20px #0000000a; } .video-toolbar-title > span { display: none; } }
+.video-template-select { min-width: 0; flex: 1; border: 0; border-radius: 0 10px 10px 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.video-template-select:hover:not(:disabled) { background: var(--c-field-hover); }
+.video-template-select:focus-visible { outline: 2px solid var(--ac); outline-offset: -2px; }
+.video-template-select:disabled { cursor: not-allowed; }

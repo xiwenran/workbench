@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveVideoTool,verifyVideoRuntime } from './video-runtime.js';
 
 export interface VideoRenderInput {
@@ -13,7 +13,7 @@ export interface VideoRenderInput {
   previewSeconds?: number;
   /** Trusted packaged runtime root containing scripts/video and vendor/video. */
   runtimeRoot?: string;
-  renderer?: 'autopilot' | 'handdraw';
+  renderer?: 'autopilot' | 'handdraw' | 'material';
   /** Input digest of the approved preview, independent of preview duration. */
   expectedInputFingerprint?: string;
 }
@@ -38,9 +38,23 @@ export async function validateVideoRenderInput(input: VideoRenderInput): Promise
   if (input.previewSeconds !== undefined && (!Number.isFinite(input.previewSeconds) || input.previewSeconds <= 0 || input.previewSeconds > 600)) throw new Error('预览时长必须在 0 到 600 秒之间');
   const data = JSON.parse(await fs.readFile(manifest, 'utf8'));
   const resource = input.runtimeRoot ?? repository;
-  const style = { autopilot: 'B1', handdraw: 'HANDDRAW' }[input.renderer ?? 'autopilot'];
+  let materialRoot = resource;
+  const style = { autopilot: 'B1', handdraw: 'HANDDRAW', material: 'MATERIAL' }[input.renderer ?? 'autopilot'];
   if (data.version !== 1 || data.style !== style) throw new Error(`当前渲染器需要 version 1 / ${style} 清单`);
-  const files: string[] = [data.voice?.path, data.font, data.captionFont, data.music?.path].filter(Boolean);
+  const files: string[] = [data.voice?.path, data.audio?.path, data.font, data.captionFont, data.music?.path].filter(Boolean);
+  if (input.renderer === 'material') {
+    materialRoot = await fs.access(path.join(resource,'material-video/tools/material-video')).then(()=>path.join(resource,'material-video'),error=>{
+      if (error.code !== 'ENOENT') throw error;
+      return resource;
+    });
+    const {validatePlan} = await import(pathToFileURL(path.join(materialRoot,'tools/material-video/manifest.mjs')).href);
+    validatePlan(data);
+    if (!data.audio?.path || data.ratio && data.ratio !== '16:9') throw new Error('动效视频需要旁白与横屏画幅。');
+    for (const asset of Object.values(data.assets ?? {}) as Array<{path?:string}>) {
+      if (typeof asset?.path !== 'string' || !asset.path) throw new Error('动效素材路径无效。');
+      files.push(asset.path);
+    }
+  }
   for (const shot of data.shots ?? []) for (const layer of shot.layers ?? []) if (layer.type === 'image') files.push(layer.path);
   for (const action of data.actions ?? []) {
     if (action.path) files.push(action.path);
@@ -78,6 +92,10 @@ export async function validateVideoRenderInput(input: VideoRenderInput): Promise
     }
   }
   await fingerprintDirectory(path.join(resource, 'scripts/video'));
+  if (input.renderer === 'material') {
+    await fingerprintDirectory(path.join(materialRoot,'tools/material-video'));
+    await fingerprintDirectory(path.join(materialRoot,'scripts/video'));
+  }
   await fingerprintDirectory(path.join(resource, 'vendor/video'));
   if(!packaged){
     const packages=path.join(resource,'node_modules/@napi-rs');
@@ -109,14 +127,14 @@ export async function renderVideo(input: VideoRenderInput, signal?: AbortSignal)
   const runId = input.runId ?? randomUUID();
   const output = path.join(cacheRoot, runId);
   await fs.mkdir(output); // Exclusive run directory: retry cannot overwrite a previous run.
-  const runner = path.join(input.runtimeRoot ?? repository, 'scripts/video', input.renderer && input.renderer !== 'autopilot' ? 'render-native.mjs' : 'render-autopilot.mjs');
+  const runner = path.join(input.runtimeRoot ?? repository, 'scripts/video', input.renderer === 'material' ? 'render-material.mjs' : input.renderer === 'handdraw' ? 'render-native.mjs' : 'render-autopilot.mjs');
   const runtimeRoot = input.runtimeRoot ?? repository;
   const [ffmpeg, ffprobe] = await Promise.all([resolveVideoTool('ffmpeg', runtimeRoot), resolveVideoTool('ffprobe', runtimeRoot)]);
   const python = input.renderer === 'handdraw' ? await resolveVideoTool('python3', runtimeRoot) : undefined;
   const args = [runner, await fs.realpath(input.manifestPath), output, fingerprint];
   if (input.previewSeconds !== undefined) args.push(String(input.previewSeconds));
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(process.execPath, args, { shell: false, env: { ...process.env, FFMPEG: ffmpeg, FFPROBE: ffprobe, ...(python ? { VIDEO_PYTHON: python } : {}), VIDEO_PYTHON_PACKAGES:path.join(runtimeRoot,'video/python-packages'), ELECTRON_RUN_AS_NODE: '1', PYTHONDONTWRITEBYTECODE: '1' }, detached: process.platform !== 'win32', stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn(process.execPath, args, { shell: false, env: { ...process.env, FFMPEG: ffmpeg, FFPROBE: ffprobe, PATH:[path.dirname(ffmpeg),path.dirname(ffprobe),process.env.PATH].filter(Boolean).join(path.delimiter), ...(python ? { VIDEO_PYTHON: python } : {}), VIDEO_PYTHON_PACKAGES:path.join(runtimeRoot,'video/python-packages'), ELECTRON_RUN_AS_NODE: '1', PYTHONDONTWRITEBYTECODE: '1' }, detached: process.platform !== 'win32', stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
     // 登记渲染进程：宿主异常退出后，恢复流程据此确认旧渲染是否仍在运行。
     const activePath = path.join(cacheRoot, '..', `active-${runId}.json`);

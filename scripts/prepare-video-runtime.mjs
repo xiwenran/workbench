@@ -10,7 +10,7 @@ const repository=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..')
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const filtered=source=>!['__pycache__','.DS_Store'].includes(path.basename(source))&&!/\.(?:pyc|pyo)$/.test(source);
 export const videoSourceFiles=Object.entries({
-  'scripts/video':['production-output.mjs','render-autopilot.mjs','render-common.mjs','render-handdraw.py','handdraw_notebook.py','render-native.mjs'],
+  'scripts/video':['production-output.mjs','render-autopilot.mjs','render-common.mjs','render-handdraw.py','handdraw_notebook.py','render-native.mjs','render-material.mjs'],
   'tools/handdraw-production/assets':['ip-hand.png','ip-anchor.png','identity.png','style.png'],
   'skills/ip-handdraw-video':['SKILL.md','references/common-production.md','references/handdraw-notebook.md'],
   'vendor/video':['README.md','character-references.json','runtime-lock.json','upstream-lock.json'],
