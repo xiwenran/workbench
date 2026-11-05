@@ -37,13 +37,13 @@
   /* === 强调色 (Notion Blue) === */
   --accent:            var(--ui-ink);
   --accent-hover:      var(--t-text-primary);
-  --accent-light:      #f2f9ff;
+  --accent-light:      #F5F5F5;
   --accent-light-text: var(--ui-ink);
   --accent-text:       var(--ui-ink);
 
   /* === 功能色 === */
-  --green:        #1aae39;
-  --green-bg:     rgba(26, 174, 57, 0.1);
+  --green:        #1C1C1E;
+  --green-bg:     rgba(28,28,30,0.1);
   --red:          #e03e3e;
   --red-bg:       rgba(224, 62, 62, 0.08);
   --yellow:       #dfab01;
@@ -100,19 +100,19 @@
   --studio-danger:           #C4485D;
   --studio-danger-tint:      rgba(196, 72, 93, 0.10);
   --studio-danger-outline:   rgba(196, 72, 93, 0.22);
-  --studio-success:          #3F8F67;
+  --studio-success:          #1C1C1E;
 
   /* 背景（暖白偏灰） */
-  --studio-bg-app:           #F7F5F2;
+  --studio-bg-app:           #F7F7F7;
   --studio-bg-panel:         var(--ui-white);
   --studio-bg-stage:         var(--ui-white);
   --studio-border-subtle:    var(--ui-white);
   --studio-bg:               var(--studio-bg-app);
 
   /* 文本（暖灰系） */
-  --studio-text-primary:     #2a2730;
-  --studio-text-secondary:   #6a6575;
-  --studio-text-muted:       #6B6578;
+  --studio-text-primary:     #1C1C1E;
+  --studio-text-secondary:   #636366;
+  --studio-text-muted:       #8E8E93;
 
   /* 圆角 */
   --studio-radius-sm:        10px;
@@ -121,9 +121,9 @@
   --studio-radius-xl:        24px;
 
   /* 阴影（软紫系） */
-  --studio-shadow-soft:      0 4px 12px rgba(94, 80, 214, 0.04);
-  --studio-shadow-medium:    0 8px 24px rgba(94, 80, 214, 0.06);
-  --studio-shadow-strong:    0 16px 40px rgba(94, 80, 214, 0.08);
+  --studio-shadow-soft:      0 4px 12px rgba(0,0,0,0.032);
+  --studio-shadow-medium:    0 8px 24px rgba(0,0,0,0.048);
+  --studio-shadow-strong:    0 16px 40px rgba(0,0,0,0.064);
 
   /* 玻璃 */
   --studio-glass-bg-light:   var(--ui-white);
@@ -475,7 +475,7 @@ select {
 .sidebar-section input:focus {
   outline: none;
   border-color: var(--border-focus);
-  box-shadow: 0 0 0 2px rgba(0, 117, 222, 0.12);
+  box-shadow: 0 0 0 2px rgba(0,0,0,0.096);
 }
 
 /* =========================================================
@@ -697,13 +697,13 @@ select {
 /* 引导卡片 */
 .guide-card {
   background: var(--accent-light);
-  border-color: rgba(0, 117, 222, 0.2);
+  border-color: rgba(28,28,30,0.2);
 }
 
 /* 结果检查卡片 */
 .result-check-card {
   background: var(--green-bg);
-  border-color: rgba(15, 123, 108, 0.18);
+  border-color: rgba(28,28,30,0.18);
 }
 
 /* 旅程卡片 */
@@ -714,12 +714,12 @@ select {
 /* 正式测试卡片 */
 .formal-trial-card {
   background: var(--accent-light);
-  border-color: rgba(0, 117, 222, 0.2);
+  border-color: rgba(28,28,30,0.2);
 }
 
 .formal-trial-card.declared {
   background: var(--green-bg);
-  border-color: rgba(15, 123, 108, 0.18);
+  border-color: rgba(28,28,30,0.18);
 }
 
 /* =========================================================
@@ -757,12 +757,12 @@ select {
 
 .readiness-banner.ready {
   background: var(--green-bg);
-  border-color: rgba(15, 123, 108, 0.18);
+  border-color: rgba(28,28,30,0.18);
 }
 
 .readiness-banner.trial {
   background: var(--accent-light);
-  border-color: rgba(0, 117, 222, 0.18);
+  border-color: rgba(28,28,30,0.18);
 }
 
 .readiness-banner.setup {
@@ -772,7 +772,7 @@ select {
 
 .readiness-banner.declared {
   background: var(--green-bg);
-  border-color: rgba(15, 123, 108, 0.18);
+  border-color: rgba(28,28,30,0.18);
 }
 
 /* =========================================================
@@ -924,7 +924,7 @@ select {
 
 .settings-jump.active {
   background: var(--accent-light);
-  border-color: rgba(0, 117, 222, 0.3);
+  border-color: rgba(28,28,30,0.3);
   color: var(--accent);
 }
 
@@ -953,7 +953,7 @@ select {
 
 .segmented button.active {
   background: var(--accent-light);
-  border-color: rgba(0, 117, 222, 0.3);
+  border-color: rgba(28,28,30,0.3);
   color: var(--accent);
   font-weight: 500;
 }
@@ -1075,7 +1075,7 @@ textarea:focus,
 select:focus {
   outline: none;
   border-color: var(--border-focus);
-  box-shadow: 0 0 0 2px rgba(0, 117, 222, 0.12);
+  box-shadow: 0 0 0 2px rgba(0,0,0,0.096);
 }
 
 input::placeholder,
@@ -1221,7 +1221,7 @@ select {
 
 .preset-card.active {
   background: var(--accent-light);
-  border-color: rgba(0, 117, 222, 0.3);
+  border-color: rgba(28,28,30,0.3);
   transform: none;
 }
 
@@ -1261,7 +1261,7 @@ select {
 }
 
 .check-row.done {
-  border-color: rgba(15, 123, 108, 0.18);
+  border-color: rgba(28,28,30,0.18);
   background: var(--green-bg);
 }
 
@@ -1292,12 +1292,12 @@ select {
 }
 
 .journey-step.done {
-  border-color: rgba(15, 123, 108, 0.18);
+  border-color: rgba(28,28,30,0.18);
   background: var(--green-bg);
 }
 
 .journey-step.current {
-  border-color: rgba(0, 117, 222, 0.2);
+  border-color: rgba(28,28,30,0.2);
   background: var(--accent-light);
 }
 
@@ -1384,7 +1384,7 @@ select {
 }
 
 .tool-card.ok {
-  border-color: rgba(15, 123, 108, 0.18);
+  border-color: rgba(28,28,30,0.18);
   background: var(--green-bg);
 }
 
@@ -1805,7 +1805,7 @@ details pre {
 
 .readiness-item.ok {
   background: var(--green-bg);
-  border-color: rgba(15, 123, 108, 0.18);
+  border-color: rgba(28,28,30,0.18);
   color: var(--green);
 }
 
@@ -1855,7 +1855,7 @@ details pre {
 
 .check-item.done {
   background: var(--green-bg);
-  border-color: rgba(15, 123, 108, 0.18);
+  border-color: rgba(28,28,30,0.18);
   color: var(--green);
 }
 
@@ -2222,7 +2222,7 @@ details pre {
 }
 
 .visual-type-item.active {
-  background: rgba(0, 117, 222, 0.08);
+  background: rgba(28,28,30,0.08);
 }
 
 .visual-type-item.coming {
@@ -2317,7 +2317,7 @@ details pre {
 }
 .visual-preset-card.active {
   border-color: var(--accent);
-  background: var(--accent-soft, rgba(59, 130, 246, 0.08));
+  background: var(--accent-soft, rgba(28,28,30,0.08));
 }
 
 
@@ -2408,7 +2408,7 @@ details pre {
 }
 
 .publish-status-chip.done {
-  background: rgba(15, 123, 108, 0.1);
+  background: rgba(28,28,30,0.1);
   color: var(--green);
 }
 
@@ -2694,8 +2694,8 @@ details pre {
 }
 
 @keyframes pulse {
-  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(15, 123, 108, 0.4); }
-  50%       { opacity: 0.85; box-shadow: 0 0 0 4px rgba(15, 123, 108, 0); }
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(0,0,0,0.32); }
+  50%       { opacity: 0.85; box-shadow: 0 0 0 4px rgba(0,0,0,0.01); }
 }
 
 @keyframes spin {
@@ -3185,7 +3185,7 @@ details pre {
 }
 
 .primary-button:not(:disabled):hover {
-  box-shadow: 0 2px 8px rgba(0, 117, 222, 0.30);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.24);
 }
 
 .ghost-button {
@@ -3223,7 +3223,7 @@ details pre {
    ========================================================= */
 
 .search-input:focus {
-  box-shadow: 0 0 0 3px rgba(0, 117, 222, 0.15);
+  box-shadow: 0 0 0 3px rgba(0,0,0,0.12);
 }
 
 /* =========================================================
@@ -3492,7 +3492,7 @@ details pre {
 .new-project-input:focus {
   outline: none;
   border-color: var(--border-focus);
-  box-shadow: 0 0 0 2px rgba(0, 117, 222, 0.15);
+  box-shadow: 0 0 0 2px rgba(0,0,0,0.12);
 }
 
 /* 旧版表单行（兼容保留）*/
@@ -3516,7 +3516,7 @@ details pre {
 .new-project-name-input:focus {
   outline: none;
   border-color: var(--border-focus);
-  box-shadow: 0 0 0 3px rgba(0, 117, 222, 0.15);
+  box-shadow: 0 0 0 3px rgba(0,0,0,0.12);
 }
 
 .new-project-lang-select {
@@ -3646,7 +3646,7 @@ details pre {
 .import-textarea:focus {
   outline: none;
   border-color: var(--border-focus);
-  box-shadow: 0 0 0 3px rgba(0, 117, 222, 0.15);
+  box-shadow: 0 0 0 3px rgba(0,0,0,0.12);
 }
 
 .settings-hint.warn {
@@ -3717,7 +3717,7 @@ details pre {
   font-size: 10px;
   font-weight: 600;
   color: var(--green);
-  background: rgba(15, 123, 108, 0.1);
+  background: rgba(28,28,30,0.1);
   padding: 2px 7px;
   border-radius: 10px;
   flex-shrink: 0;
@@ -4458,7 +4458,7 @@ details pre {
   color: #c0415a;
 }
 .studio-library-card__status--draft {
-  background: rgba(180, 170, 200, 0.15);
+  background: rgba(0,0,0,0.066);
   color: var(--studio-text-muted);
 }
 
@@ -5281,12 +5281,8 @@ details pre {
    ========================================================= */
 
 .app-shell-v2 {
-  /* 第 79 版窗口色晕：与窗口一起固定，内容层保持透明。 */
-  background:
-    radial-gradient(600px 420px at 90% -8%, rgba(112,178,255,.34), rgba(112,178,255,.22) 22%, rgba(112,178,255,.10) 46%, rgba(112,178,255,.03) 70%, transparent 90%),
-    radial-gradient(520px 380px at -6% 108%, rgba(120,226,208,.28), rgba(120,226,208,.18) 22%, rgba(120,226,208,.08) 46%, rgba(120,226,208,.02) 70%, transparent 90%),
-    radial-gradient(560px 400px at 108% 106%, rgba(176,150,255,.24), rgba(176,150,255,.15) 22%, rgba(176,150,255,.07) 46%, rgba(176,150,255,.02) 70%, transparent 90%),
-    #FDFDFF;
+  /* 2026-11-05：去掉窗口三团色晕（蓝/青/紫），纯中性白底；板块层次改由实色底+细分隔线表达。 */
+  background: #FFFFFF;
   display: grid;
   grid-template-columns: 128px minmax(0, 1fr);
   height: 100vh;
@@ -5445,7 +5441,7 @@ details pre {
 
 .nav-rail__dot.is-on {
   background: var(--studio-success);
-  box-shadow: 0 0 0 2px rgba(63, 143, 103, 0.18);
+  box-shadow: 0 0 0 2px rgba(0,0,0,0.144);
 }
 
 .nav-rail__dot-label {
@@ -5781,10 +5777,15 @@ details pre {
 
 /* 平铺模式（设置页「项目管理」主区）：项目直接展开成卡片列表，不收进下拉 */
 .project-selector--flat .project-selector__list {
+  /* 单层：不要灰底托盘，项目行直接贴在「项目文件夹」白面板上 */
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-top: 12px;
+  gap: 0;
+  margin-top: 8px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  border-top: 1px solid rgba(0,0,0,.08);
 }
 
 .project-selector--flat .project-selector__group-label { margin: 0; padding: 4px 14px; font-size: 13px; color: var(--studio-text-secondary); }
@@ -5795,22 +5796,33 @@ details pre {
 .credential-remember,
 .rj-settings .credential-remember,
 .zhifa-settings .credential-remember { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--studio-text-secondary); }
-.credential-remember input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: #07c160; }
+.credential-remember input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: #1C1C1E; }
 
 .project-selector--flat .project-selector__item {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 14px;
+  padding: 12px 4px;
   border: 0;
-  border-radius: 10px;
-  background: white;
+  border-bottom: 1px solid rgba(0,0,0,.06);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .project-selector--flat .project-selector__item.is-active {
-  background: var(--ui-white);
-  box-shadow: var(--ui-shadow-selected);
+  background: transparent;
+  border-color: transparent;
+  border-bottom-color: rgba(0,0,0,.06);
+  box-shadow: none;
+}
+.project-selector--flat .project-selector__item:hover {
+  background: transparent;
+}
+
+.project-selector--flat .project-selector__item:last-child {
+  border-bottom: 0;
 }
 
 .project-selector--flat .project-selector__item-main {

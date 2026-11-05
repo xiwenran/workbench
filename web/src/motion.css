@@ -34,7 +34,7 @@
 }
 :root :is(.primary-button, .ghost-button, .rj-primary, .zf-primary, .skills-page__plugins, [role="tab"], .studio-settings-tabs button):active:not(:disabled) { transform: scale(.97); filter: none; }
 .wb-ripple { position: absolute; border-radius: 50%; background: rgba(255,255,255,.5); transform: scale(0); pointer-events: none; animation: wb-ripple 600ms var(--m-out) forwards; }
-:root :is(.ghost-button, .skills-page__plugins) .wb-ripple { background: rgba(106,125,255,.22); }
+:root :is(.ghost-button, .skills-page__plugins) .wb-ripple { background: rgba(28,28,30,0.22); }
 @keyframes wb-ripple { to { transform: scale(1); opacity: 0; } }
 :root :is(.primary-button, .rj-primary, .zf-primary)::before {
   content: ""; position: absolute; top: 0; bottom: 0; left: -60%; width: 40%; pointer-events: none;

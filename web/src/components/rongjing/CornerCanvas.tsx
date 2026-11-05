@@ -1,7 +1,7 @@
 import { useRef } from "react";
 export function CornerCanvas({ background, points, onChange, disabled = false }: { background?: { previewUrl: string; width: number; height: number }; points: number[][]; onChange: (points: number[][]) => void; disabled?: boolean }) {
   const drag = useRef<number | null>(null);
-  if (!background) return <div className="rj-canvas rj-canvas--empty">← 点击左侧按钮加载背景图片</div>;
+  if (!background) return <div className="rj-canvas rj-canvas--empty">先在左侧选择背景图，再依次点出屏幕的四个角</div>;
   function position(event: React.PointerEvent<SVGSVGElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
     const scale = Math.min(rect.width / background!.width, rect.height / background!.height);
@@ -19,7 +19,9 @@ export function CornerCanvas({ background, points, onChange, disabled = false }:
     else if (points.length < 4) onChange([...points, point]);
   }} onPointerMove={event => { if (drag.current !== null && !disabled) onChange(points.map((point, index) => index === drag.current ? position(event) : point)); }} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>
     <image href={background.previewUrl} width={background.width} height={background.height} />
-    <polyline points={points.map(point => point.join(",")).join(" ") + (points.length === 4 ? ` ${points[0]!.join(",")}` : "")} fill="none" stroke="#07C160" strokeWidth={Math.max(2, background.width / 450)} />
-    {points.map((point, index) => <g key={index}><circle cx={point[0]} cy={point[1]} r={background.width / 100} fill={["#FA5151", "#07C160", "#4080ff", "#ffcc00"][index]} stroke="white" strokeWidth={background.width / 700} /><text x={point[0]} y={point[1]! - background.width / 60} fill="white" textAnchor="middle" fontSize={background.width / 50}>{["TL", "TR", "BR", "BL"][index]}</text></g>)}
+    {/* 黑白标注：白线压一道半透明黑底，任何照片上都看得清；角点用近黑圆点 + 白描边 + 中文方位 */}
+    <polyline points={points.map(point => point.join(",")).join(" ") + (points.length === 4 ? ` ${points[0]!.join(",")}` : "")} fill="none" stroke="rgba(0,0,0,0.45)" strokeWidth={Math.max(4, background.width / 225)} strokeLinejoin="round" />
+    <polyline points={points.map(point => point.join(",")).join(" ") + (points.length === 4 ? ` ${points[0]!.join(",")}` : "")} fill="none" stroke="#FFFFFF" strokeWidth={Math.max(2, background.width / 450)} strokeLinejoin="round" />
+    {points.map((point, index) => <g key={index}><circle cx={point[0]} cy={point[1]} r={background.width / 100} fill="#1C1C1E" stroke="#FFFFFF" strokeWidth={background.width / 500} /><text x={point[0]} y={point[1]! - background.width / 60} fill="#FFFFFF" stroke="rgba(0,0,0,0.6)" strokeWidth={background.width / 600} paintOrder="stroke" textAnchor="middle" fontSize={background.width / 50}>{["左上", "右上", "右下", "左下"][index]}</text></g>)}
   </svg></div>;
 }

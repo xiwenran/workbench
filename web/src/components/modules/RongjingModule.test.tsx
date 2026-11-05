@@ -264,7 +264,7 @@ test("融景保留六页、草稿与宿主设置；图片导入经模板分配�
     assert.equal(host.querySelectorAll('.rj-nav button').length, 6);
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="当前模板"]')!.click()); await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"] button')].find(node => node.textContent?.includes("教室模板"))!.click()); assert.ok(host.querySelector('[aria-label="模板角点画布"]'));
     for (const page of ["资料导出", "拼图", "AI 背景", "去水印"]) { await click(page); const visible = [...host.querySelectorAll<HTMLElement>('.rj-page-content')].find(node => !node.hasAttribute("hidden")); assert.ok(visible?.textContent?.includes(page === "AI 背景" ? "AI 背景图" : page === "资料导出" ? "资料类型" : page)); }
-    await click("模板配置"); assert.equal((host.querySelector('input[placeholder="模板名称…"]') as HTMLInputElement).value, "教室模板");
+    await click("模板配置"); assert.equal((host.querySelector('input[placeholder="例如：手机竖屏"]') as HTMLInputElement).value, "教室模板");
     assert.equal([...host.querySelectorAll(".rj-nav button")].some(button => button.textContent === "设置"), false);
     await click("批量导出"); await click("图片批量");
     const input = host.querySelector('[aria-label="选择批量图片"]') as HTMLInputElement;

@@ -102,7 +102,7 @@
 }
 
 .module-icon--conversation {
-  --module-gradient: linear-gradient(135deg, #2bd47d 0%, #07c160 100%);
+  --module-gradient: linear-gradient(135deg, #1C1C1E 0%, #1C1C1E 100%);
 }
 .module-icon--visual {
   --module-gradient: linear-gradient(135deg, #ffb340 0%, #f59000 100%);
@@ -114,7 +114,7 @@
   --module-gradient: linear-gradient(135deg, #46c7b8 0%, #22a294 100%);
 }
 .module-icon--skills {
-  --module-gradient: linear-gradient(135deg, #c07adf 0%, #9d4edd 100%);
+  --module-gradient: linear-gradient(135deg, #1C1C1E 0%, #1C1C1E 100%);
 }
 .module-icon--history {
   --module-gradient: linear-gradient(135deg, #a8a8ae 0%, #86868b 100%);
@@ -257,7 +257,7 @@
   border-radius: 0;
   background: none;
   color: var(--t-accent);
-  filter: drop-shadow(0 10px 22px rgba(7, 193, 96, 0.24));
+  filter: drop-shadow(0 10px 22px rgba(0,0,0,0.192));
   animation: t-empty-breathe 5.2s var(--t-ease-in-out) infinite;
 }
 
@@ -361,7 +361,7 @@
   border: 0;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 2px 8px rgba(7, 193, 96, 0.3);
+    0 2px 8px rgba(0,0,0,0.179);
   font-weight: var(--t-weight-medium);
 }
 
