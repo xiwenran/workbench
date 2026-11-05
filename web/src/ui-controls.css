@@ -1077,7 +1077,12 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .video-view-actions button[aria-pressed="true"] { background: var(--t-bg-raised) !important; box-shadow: 0 3px 10px rgba(60,70,130,.18) !important; }
 /* 图片创作：未开始时不显示「开始创作」页头（原型无页头）；空状态大标题用渐变文字 */
 :root .native-workflow--visual .conversation__header--new { display: none; }
-:root .conversation__empty-title--gradient { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; font-size: 22px; font-weight: 600; }
+:root .conversation__empty-title--gradient { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; font-size: 18px; font-weight: 600; }
+/* 工作流空状态（2026-11-05）：大球为焦点，标题 17–18px、说明 13px 次级色，文案收窄，球与标题间距 18px */
+:root .conversation__empty { max-width: 340px; }
+:root .conversation__empty .workbench-mascot + h2 { margin: 18px 0 6px; }
+:root .conversation__empty h2.conversation__empty-title--gradient { font-size: 18px; letter-spacing: -0.01em; opacity: .92; }
+:root .conversation__empty .workbench-mascot ~ p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--t-text-secondary, var(--l1)); }
 /* 商品管理：模板列标题行「商品模板」＋右侧「＋ 创建」小链接（原型） */
 :root .xhs-product__templates .xhs-product__template-heading { flex-direction: row; align-items: center; justify-content: space-between; }
 :root .xhs-product__templates .xhs-product__template-heading button.xhs-product__link { flex: none; height: auto; padding: 0 2px; border: 0; background: transparent; box-shadow: none; color: var(--ac-tx); font-size: 12px; }

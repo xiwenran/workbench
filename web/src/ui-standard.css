@@ -560,4 +560,5 @@ button:hover:not(:disabled) { background-color: var(--ui-hover); }
   --conv-inner-bg: var(--t-gray-6, #F2F2F7);
   --conv-success: var(--t-success, #34C759); --conv-live-color: var(--ac, #5A7CFF); --conv-danger: var(--t-danger, #D93025);
   --conv-mark-bg: var(--ac, #5A7CFF); --conv-mark-eye: #FFFFFF;
+  --wb-mascot-body: #7584FF; --wb-mascot-eye: #FFFFFF; --wb-mascot-shadow: rgba(90, 124, 255, 0.22); /* 与桌面图标同色，取 --ac 同族偏柔和的蓝紫 */
 }
