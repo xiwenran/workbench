@@ -1,5 +1,49 @@
 # 使用说明
 
+## 多店规格批次
+
+尚未确认目标的暂停项可只写 `{"id":"high-paused","enabled":false}`，不会读取配置、素材或访问店铺。重新启用属于清单变化，应对应新一轮明确业务授权，再补齐目标并制定计划。
+
+`scripts/upload.py batch` 串行组织已有正式电子资料商品的新增规格操作。每个商品仍调用原 `sku` 入口，沿用原店铺锁、节奏控制、来源核验和保存后回读。第一阶段不包含新建正式商品、促销或主图更换。
+
+清单和配置放在同一显式工作目录，所有路径可写工作目录内的相对路径，执行时固定为绝对路径。每项任务使用唯一 ID 和原运行目录，暂停项设 `enabled: false`。示例：
+
+```json
+{
+  "schema_version": 1,
+  "batch_id": "middle-20261105",
+  "jobs": [
+    {
+      "id": "shop-a-middle",
+      "config": "config/shop-a.json",
+      "input": "prepared/shop-a-middle.json",
+      "run": "promotion-integration/browser/shop-a-middle-20261105",
+      "enabled": true,
+      "without_spec_images": true
+    }
+  ]
+}
+```
+
+示例只说明格式，店铺、商品、输入及是否关闭规格图须来自本次业务授权。配置内须有 `shop_name`、`window_id`、`product_record`、正式 `product_id` 或 `submitted_product_id`，实际提交所需的其他字段与单商品命令一致。规格输入沿用包含 `skus` 的准备文件，不在清单中粘贴分享链接或凭据。
+
+```bash
+python3 -B scripts/upload.py batch --workdir /absolute/workdir --manifest batch.json --phase plan
+python3 -B scripts/upload.py batch --workdir /absolute/workdir --manifest batch.json --phase status
+python3 -B scripts/upload.py batch --workdir /absolute/workdir --manifest batch.json --phase run --apply
+python3 -B scripts/upload.py batch --workdir /absolute/workdir --manifest batch.json --phase recover
+```
+
+plan 只读本地资料并冻结清单，status 只展示本地状态，不代表新鲜后台回验。批次文件位于 `runs/batches/<batch_id>/plan.json` 与 `state.json`，清单、规格输入和配置变化会拒绝沿用原批次，不覆盖旧计划。
+
+run 只对没有历史执行现场的新任务发起提交，已有保存断点先调用原 run 的 recover，核验通过后跳过写入。上次执行中断、部分填写、超时、命令失败或结果未知时标为 `needs_reconcile`，批次层不自动清断点、不重新填写、不再次提交。一个店铺失败后仍可继续其他项，后续恢复保持同一工作目录、同一清单和同一 run。
+
+recover 不接受 `--apply`，只读核验已有规格断点，未开始的任务保持 pending。无断点的历史现场保留待人工核对，不能把换新目录当成恢复。新批次只能对应新一轮已明确的业务差异，不能用新编号绕过未知结果或店铺停机。
+
+每个子进程允许 1800 秒，超时后平台结果仍可能未知。批次只读取原执行器的已核验回执，返回的 `new_saved` 是清单内已核验新增规格累计数，不是本次命令又新增的数量。`complete` 包含明确暂停项，须结合各项 stage 阅读，不能据此说所有商品已提交。
+
+素材索引与图片摘要仅在单商品执行进程内复用，后续商品子进程会重新检查。保留一份最近的索引解析结果及有界文件摘要缓存，索引或文件变化失效，身份、文件长度及摘要不符不会冒认匹配。该缓存不取消平台素材核验，也不共享其他店铺的资源 ID。
+
 ## 首次连接
 
 本包包含 `runtime/` 中的商品运行代码。Python 需为 3.10 及以上版本，依赖固定在 `requirements.txt`。安装在自己的虚拟环境中，不需要全局安装。

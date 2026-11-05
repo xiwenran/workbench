@@ -13,12 +13,17 @@ RUNTIME = PACKAGE / 'runtime'
 MODULES = ('uploader', 'optimized_uploader', 'product_updates', 'sku_updates', 'promotions',
            'promotion_browser', 'promotion_results', 'promotion_rules', 'product_state',
            'browser_pages', 'sku_order', 'delivery_shares', 'local_assets', 'main_assets',
-           'audit_log', 'operation_control')
+           'audit_log', 'operation_control', 'batch_upload')
 
 
 def main(argv=None):
+    values = list(sys.argv[1:] if argv is None else argv)
+    if values and values[0] == 'batch':
+        sys.path.insert(0, str(RUNTIME))
+        from batch_upload import main as batch_main
+        return batch_main(values[1:], cli=Path(__file__).resolve())
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['doctor', 'create', 'update', 'sku', 'promotion', 'prepare-main-change', 'control-status', 'acknowledge-stop'])
+    parser.add_argument('command', choices=['doctor', 'create', 'update', 'sku', 'promotion', 'prepare-main-change', 'control-status', 'acknowledge-stop', 'batch'])
     parser.add_argument('--workdir', help='运行数据目录，不得位于Skill目录内')
     parser.add_argument('--config', help='本机配置，位于工作目录内；不含认证凭据')
     parser.add_argument('--confirm', help='仅解除停机时绑定刚核对的控制状态摘要')

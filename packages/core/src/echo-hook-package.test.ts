@@ -261,22 +261,25 @@ test("跨项目授权区分本人首段、后置材料和真实 Skill，并绑�
         (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, stdout, stderr }));
       child.stdin!.end(JSON.stringify({ hook_event_name: "PreToolUse", session_id: sessionId, turn_id: "authorization-turn", cwd: f.cwd, transcript_path: transcript,
         tool_name: handoff?.bash ? "Bash" : "apply_patch", tool_input: { command: handoff?.bash
-          ? `touch '${target}'` : patch ?? `*** Begin Patch\n*** Add File: ${target}\n+fixture\n*** End Patch` } }));
+          ? patch ?? `touch '${target}'` : patch ?? `*** Begin Patch\n*** Add File: ${target}\n+fixture\n*** End Patch` } }));
     });
   };
-  await t.test("长补丁仍逐文件发出审批，批准绑定完整正文", async () => {
-    const first = path.resolve(".tmp/long-patch-approval-fixture/new file.ts");
-    const second = path.resolve(".tmp/long-patch-approval-fixture/second.ts");
-    const patch = `*** Begin Patch\n*** Add File: ${first}\n+${"a".repeat(23_000)}\n+tail\n*** Add File: ${second}\n+fixture\n*** End Patch`;
+  await t.test("15 文件长补丁仍发出完整审批，批准绑定完整正文", async () => {
+    const targets = Array.from({ length: 15 }, (_, i) =>
+      path.resolve(`.tmp/long-patch-approval-fixture/new file ${i}.ts`));
+    const first = targets[0];
+    const patch = `*** Begin Patch\n${targets.map((target, i) =>
+      `*** Add File: ${target}\n+${i ? "fixture" : "a".repeat(80_000)}\n+tail\n`).join("")}*** End Patch`;
     const messages = [user(["授权允许写入修改"])];
     const request = await run(messages, first, sid, undefined, patch);
     const { reason } = JSON.parse(request.stdout);
     const card = JSON.parse(reason.split("\n").at(-1)).questions[0];
-    assert.ok(card.question.includes(`新建文件 ${first}\n新建文件 ${second}`));
+    const preview = `确认本次写入？\n${targets.map(target => `新建文件 ${target}`).join("\n")}\n\n${patch}`;
+    assert.match(card.question, /15 个写入目标/);
     assert.ok(card.question.length < 2400);
-    assert.ok(card.question.endsWith(createHash("sha256").update(patch).digest("hex")));
-    assert.equal(await fs.readFile(path.join(f.appData, "echo-write-previews", sid, card.id + ".patch"), "utf8"), patch);
-    assert.match((await run(messages, first, sid, undefined, patch.replace("a".repeat(23_000), "a".repeat(32_000)))).stdout, /完整预览上限/);
+    assert.ok(card.question.endsWith(createHash("sha256").update(preview).digest("hex")));
+    assert.equal(await fs.readFile(path.join(f.appData, "echo-write-previews", sid, card.id + ".preview"), "utf8"), preview);
+    assert.match((await run(messages, first, sid, undefined, patch.replace("a".repeat(80_000), "a".repeat(256_000)))).stdout, /完整预览上限/);
     const approve = card.options.find((option: { label: string }) => option.label === "批准本次写入");
     const call = { type: "response_item", metadata: { client_authored: false }, payload: {
       type: "function_call", name: "request_user_input", namespace: "functions", call_id: "long-patch",
@@ -290,6 +293,16 @@ test("跨项目授权区分本人首段、后置材料和真实 Skill，并绑�
     assert.match((await run(accepted, first, sid, undefined, patch.replace("+tail", "+different tail"))).stdout, /等候本人确认/);
     assert.doesNotMatch((await run(accepted, first, sid, undefined, patch)).stdout, /"block"/);
     assert.match((await run(accepted, first, sid, undefined, patch)).stdout, /批准已经使用/);
+  });
+  await t.test("可识别长 Bash 命令保留完整审批正文", async () => {
+    const target = path.resolve(".tmp/long-bash-approval-fixture/new file.ts");
+    const command = `printf '${"a".repeat(4_000)}' > '${target}'`;
+    const { stdout } = await run([user(["授权允许写入修改"])], target, sid, { root: f.cwd, bash: true }, command);
+    const card = JSON.parse(JSON.parse(stdout).reason.split("\n").at(-1)).questions[0];
+    assert.match(card.question, /完整写入预览/);
+    const preview = await fs.readFile(path.join(f.appData, "echo-write-previews", sid, card.id + ".preview"), "utf8");
+    assert.ok(preview.includes(target));
+    assert.ok(preview.endsWith(command));
   });
   for (const text of ["授权修改", "允许修改", "什么意思？授权写入的吧", "先核对。\n授权修改"]) {
     await t.test(`直接授权：${text}`, async () => {

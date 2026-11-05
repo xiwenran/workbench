@@ -1896,15 +1896,15 @@ test("写入审批校验完整补丁并送达实时与刷新快照，普通问�
   const fake = new FakeClient();
   const appData = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "workbench-long-card-")));
   const service = new ConversationService(appData, fake as unknown as CodexConversationClient);
-  const patch = `*** Begin Patch\n+${"a".repeat(23_000)}\n*** End Patch`;
+  const patch = `*** Begin Patch\n+${"a".repeat(80_000)}\n*** End Patch`;
   const id = "echo_write_" + "a".repeat(64);
-  const digest = createHash("sha256").update(patch).digest("hex");
-  const summary = `确认本次写入？\n新建文件 /fixture/file.py\n\n完整补丁由工作台展示。补丁 SHA-256：${digest}`;
-  const full = summary + "\n\n" + patch;
+  const full = `确认本次写入？\n${Array.from({ length: 15 }, (_, index) => `新建文件 /fixture/${index}.py`).join("\n")}\n\n${patch}`;
+  const digest = createHash("sha256").update(full).digest("hex");
+  const summary = `确认本次写入？\n本次涉及 15 个写入目标。\n\n完整写入预览由工作台展示。SHA-256：${digest}`;
   const card = { id, header: "写入审批", question: summary };
-  const preview = path.join(appData, "echo-write-previews", "thread-1", id + ".patch");
+  const preview = path.join(appData, "echo-write-previews", "thread-1", id + ".preview");
   await fs.mkdir(path.dirname(preview), { recursive: true });
-  await fs.writeFile(preview, patch);
+  await fs.writeFile(preview, full);
   const live: any[] = [];
   const stop = service.onEvent("thread-1", event => live.push(event));
   const emit = (requestId: string) => fake.emit("event", {
@@ -1915,7 +1915,7 @@ test("写入审批校验完整补丁并送达实时与刷新快照，普通问�
   const request = live.at(-1);
   assert.equal(request.params.questions[0].question, full);
   assert.ok(request.params.questions[1].question.length < full.length);
-  await fs.writeFile(preview, patch.replace("End Patch", "Bad Patch"));
+  await fs.writeFile(preview, full.replace("End Patch", "Bad Patch"));
   emit("tampered");
   assert.equal(live.at(-1).params.questions[0].question, "");
   stop();

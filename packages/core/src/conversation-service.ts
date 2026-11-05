@@ -124,18 +124,19 @@ function publicValue(value: unknown, depth = 0, preserveLarkDelta = false): unkn
     .map(([key, part]) => [key, publicValue(part, depth + 1, preserveLarkDelta)]));
 }
 
-function readApprovalPatch(appDataDir: string, threadId: string, questionId: string, digest: string): string {
+function readApprovalPreview(appDataDir: string, threadId: string, questionId: string, digest: string, full: boolean): string {
   const parent = path.join(appDataDir, "echo-write-previews", threadId);
   try {
     if (realpathSync(parent) !== parent) return "";
-    const fd = openSync(path.join(parent, questionId + ".patch"), fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+    const fd = openSync(path.join(parent, questionId + (full ? ".preview" : ".patch")), fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
     try {
       const stat = fstatSync(fd);
       if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_WRITE_APPROVAL_PREVIEW * 3) return "";
       const bytes = Buffer.alloc(stat.size);
       if (readSync(fd, bytes, 0, bytes.length, 0) !== bytes.length ||
           createHash("sha256").update(bytes).digest("hex") !== digest) return "";
-      return bytes.toString("utf8");
+      const preview = bytes.toString("utf8");
+      return preview.length <= MAX_WRITE_APPROVAL_PREVIEW ? preview : "";
     } finally { closeSync(fd); }
   } catch { return ""; }
 }
@@ -151,12 +152,15 @@ function publicEventParams(event: ConversationEvent, appDataDir: string): Record
         typeof original.id !== "string" || !/^echo_write_[a-f0-9]{64}$/.test(original.id) ||
         original.header !== "写入审批" || typeof original.question !== "string" ||
         !original.question.startsWith("确认本次写入？\n")) continue;
-    const digest = original.question.match(/\n\n完整补丁由工作台展示。补丁 SHA-256：([a-f0-9]{64})$/)?.[1];
+    const fullDigest = original.question.match(/\n\n完整写入预览由工作台展示。SHA-256：([a-f0-9]{64})$/)?.[1];
+    const digest = fullDigest ?? original.question.match(/\n\n完整补丁由工作台展示。补丁 SHA-256：([a-f0-9]{64})$/)?.[1];
     if (!digest) continue;
     const threadId = event.params.threadId;
-    const patch = typeof threadId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(threadId)
-      ? readApprovalPatch(appDataDir, threadId, original.id, digest) : "";
-    displayed.question = patch ? original.question + "\n\n" + patch : "";
+    const preview = typeof threadId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(threadId)
+      ? readApprovalPreview(appDataDir, threadId, original.id, digest, !!fullDigest) : "";
+    displayed.question = fullDigest
+      ? preview.startsWith("确认本次写入？\n") ? preview : ""
+      : preview ? original.question + "\n\n" + preview : "";
   }
   return safe;
 }
