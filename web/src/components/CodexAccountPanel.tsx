@@ -49,6 +49,7 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
   const activeLogin = status?.account?.type === "apiKey" ? "apiKey" : "chatgpt";
   const loginChoiceShown = waiting ? "chatgpt" : loginChoice ?? activeLogin;
   const loginDisabled = Boolean(pending) || waiting || !status || status.state === "unavailable" || disconnected;
+  const retained = new Set(status?.retainedLogins ?? []);
   const switching = connected && activeLogin !== loginChoiceShown;
   useEffect(() => { setLoginChoice(null); }, [status?.account?.type]);
   return <><div className="settings-account-switch" role="tablist" aria-label="选择要设置的账号">
@@ -69,14 +70,18 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
       <p className="sc__hint">API 用量由 OpenAI 平台单独计费，不占用 ChatGPT 套餐额度。</p>
       <SettingsRow label="API 密钥"><input type="password" autoComplete="off" aria-label="OpenAI API 密钥" placeholder={connected && activeLogin === "apiKey" ? "输入新密钥以更换" : "输入 OpenAI API 密钥"} disabled={loginDisabled} value={apiKey} onChange={(event) => setApiKey(event.target.value)} /></SettingsRow>
     </>}
-    {switching && <p className="sc__hint">连接后，工作台的 OpenAI 请求将使用新方式。切回时需重新登录或输入密钥。</p>}
+    {(retained.size > 0 || switching) && <p className="sc__hint">{retained.size > 0 ? `已保留：${[retained.has("chatgpt") ? "ChatGPT 账号" : "", retained.has("apiKey") ? "API 密钥" : ""].filter(Boolean).join("和")}。切换只更换当前使用的一种，退出只移除当前这一种。` : "当前连接会留下。这一种还没有保存，完成连接后才会保留。"}</p>}
     <SettingsActions>
-      {loginChoiceShown === "chatgpt" && (!connected || switching) && <button className="primary-button" disabled={loginDisabled}
+      {loginChoiceShown === "chatgpt" && (!connected || switching) && retained.has("chatgpt") && <button className="primary-button" disabled={loginDisabled}
+        onClick={() => void act("切换", () => codexAccountApi.activate("chatgpt"))}>{pending === "切换" ? "正在切换…" : "使用已保存的 ChatGPT 账号"}</button>}
+      {loginChoiceShown === "chatgpt" && (!connected || switching) && <button className={retained.has("chatgpt") ? "ghost-button" : "primary-button"} disabled={loginDisabled}
         onClick={() => void act("登录", async () => {
           const result = await codexAccountApi.login(); loginId.current = result.loginId;
           try { await workbenchApi.openExternal(result.authUrl); }
           catch { throw new Error("系统浏览器未能打开，请取消本次登录后重试。"); }
-        })}>{pending === "登录" ? "正在打开浏览器…" : "登录 ChatGPT"}</button>}
+        })}>{pending === "登录" ? "正在打开浏览器…" : retained.has("chatgpt") ? "重新登录" : "登录 ChatGPT"}</button>}
+      {loginChoiceShown === "apiKey" && (!connected || switching) && retained.has("apiKey") && <button className="primary-button" disabled={loginDisabled}
+        onClick={() => void act("切换", () => codexAccountApi.activate("apiKey"))}>{pending === "切换" ? "正在切换…" : "使用已保存的 API 密钥"}</button>}
       {loginChoiceShown === "apiKey" && <button className="primary-button" disabled={!apiKey.trim() || loginDisabled} onClick={() => void act("API 登录", async () => {
         try { await codexAccountApi.loginApiKey(apiKey); } finally { setApiKey(""); }
       })}>{pending === "API 登录" ? "正在连接…" : connected && !switching ? "更换密钥" : "连接 OpenAI API"}</button>}

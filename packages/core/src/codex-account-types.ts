@@ -16,5 +16,6 @@ export interface CodexAccountStatus {
   account: CodexAccountIdentity | null; requiresOpenaiAuth: boolean | null;
   models: CodexModelOption[]; preference: CodexModelPreference | null;
   rateLimits: CodexRateLimitBucket[]; imageGeneration: 'unverified' | 'available' | 'failed';
+  retainedLogins?: Array<'chatgpt' | 'apiKey'>;
   error?: string;
 }

@@ -17,6 +17,7 @@ export const codexAccountApi = {
   status: () => request<CodexAccountStatus>("GET", "status"),
   login: () => request<{ loginId: string; authUrl: string }>("POST", "login"),
   loginApiKey: (apiKey: string) => request<CodexAccountStatus>("POST", "api-key", { apiKey }),
+  activate: (type: "chatgpt" | "apiKey") => request<CodexAccountStatus>("POST", "activate", { type }),
   cancel: (loginId: string) => request("POST", "cancel", { loginId }),
   logout: () => request("POST", "logout"),
   preferences: (value: CodexModelPreference) => request<CodexModelPreference>("PUT", "preferences", value),

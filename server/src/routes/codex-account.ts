@@ -25,6 +25,13 @@ export function createCodexAccountRouter(service: CodexAccountService | undefine
     await next();
   });
   app.post("/codex/account/login", async (c) => c.json(await service!.startLogin()));
+  app.post("/codex/account/activate", async (c) => {
+    let body: unknown;
+    try { body = await c.req.json(); } catch { return c.json({ error: "请选择要启用的连接" }, 400); }
+    const type = body && typeof body === "object" ? (body as Record<string, unknown>).type : undefined;
+    if (type !== "chatgpt" && type !== "apiKey") return c.json({ error: "请选择要启用的连接" }, 400);
+    return c.json(await service!.activateRetained(type));
+  });
   app.post("/codex/account/api-key", async (c) => {
     const body = await c.req.json();
     if (typeof body.apiKey !== "string") return c.json({ error: "请输入 API key" }, 400);

@@ -15,6 +15,7 @@ class Fake extends EventEmitter {
   login = 0;
   models = [{ id: 'one', model: 'one', displayName: 'One', isDefault: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'medium' }] }];
   connect = async () => {};
+  restart = async () => {};
   async request<T>(method: string, params: any): Promise<T> {
     this.calls.push({ method, params });
     if (method === 'account/read') return { account: this.account, requiresOpenaiAuth: true } as T;
@@ -141,4 +142,53 @@ test('登录完成通知早于RPC响应时仍匹配当前登录，disconnect中�
     return value;
   };
   await service.refresh(); assert.equal(service.readStatus().account, null); assert.equal(service.readStatus().state, 'disconnected');
+});
+test('两种连接分别保存，切换启用已保存的一种，退出只移除当前一种', async () => {
+  const { fake, dir, service } = await setup();
+  const home = path.join(dir, 'codex');
+  const auth = path.join(home, 'auth.json');
+  const apiKey = 'synthetic-api-key-value';
+  const refreshToken = 'synthetic-refresh-token';
+  const apiRaw = JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: apiKey });
+  const chatRaw = JSON.stringify({ auth_mode: 'chatgpt', tokens: { refresh_token: refreshToken } });
+  await fs.mkdir(home);
+  await fs.writeFile(auth, apiRaw);
+  fake.runtime = { source: 'bundled', platform: 'darwin', arch: 'arm64', version: 'fixture', executablePath: path.join(dir, 'codex'), codexHome: home };
+  fake.restart = async () => { fake.connectionNonce = 'b'; fake.emit('disconnect'); };
+  const original = fake.request.bind(fake);
+  fake.request = async <T>(method: string, params: any): Promise<T> => {
+    if (method === 'account/login/start' && params?.type === 'apiKey') {
+      await fs.writeFile(auth, JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: params.apiKey }));
+      fake.account = { type: 'apiKey' };
+    }
+    if (method === 'account/logout') await fs.rm(auth, { force: true });
+    if (method === 'account/read') {
+      const raw = await fs.readFile(auth, 'utf8').catch(() => '');
+      const mode = raw.includes('"chatgpt"') ? 'chatgpt' : raw.includes('"apikey"') ? 'apiKey' : '';
+      fake.account = mode ? { type: mode } : null;
+    }
+    return original<T>(method, params);
+  };
+  fake.account = { type: 'apiKey' };
+  await service.refresh();
+  assert.deepEqual(service.readStatus().retainedLogins, ['apiKey']);
+  await fs.writeFile(auth, chatRaw);
+  fake.account = { type: 'chatgpt' };
+  await service.refresh();
+  assert.deepEqual(service.readStatus().retainedLogins, ['chatgpt', 'apiKey']);
+  const archive = await fs.readFile(path.join(dir, 'codex-auth-archive.json'), 'utf8');
+  assert.equal(archive.includes(apiKey), false);
+  assert.equal(archive.includes(refreshToken), false);
+  await service.activateRetained('apiKey');
+  assert.equal(fake.calls.some((call) => call.method === 'account/login/start' && call.params.apiKey === apiKey), true);
+  assert.equal(JSON.stringify(service.readStatus()).includes(apiKey), false);
+  assert.equal(service.readStatus().account?.type, 'apiKey');
+  await service.activateRetained('chatgpt');
+  assert.equal(JSON.parse(await fs.readFile(auth, 'utf8')).tokens.refresh_token, refreshToken);
+  assert.equal(service.readStatus().account?.type, 'chatgpt');
+  assert.deepEqual(service.readStatus().retainedLogins, ['chatgpt', 'apiKey']);
+  await service.logout();
+  assert.deepEqual(service.readStatus().retainedLogins, ['apiKey']);
+  assert.equal(JSON.stringify(service.readStatus()).includes(refreshToken), false);
+  service.dispose();
 });
