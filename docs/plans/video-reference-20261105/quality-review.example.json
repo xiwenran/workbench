@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "kind": "manual-review-template-not-automatic-evaluator",
+  "caseId": "填写A或B",
+  "runId": "填写实际run_id",
+  "status": "not_run",
+  "inputs": {
+    "copySha256": null,
+    "voiceSha256": null,
+    "wordsSha256": null,
+    "timelineSha256": null,
+    "referenceIndexSha256": null,
+    "toolVersion": null,
+    "frame": null,
+    "fontEnvironment": null
+  },
+  "artifacts": {
+    "video": null,
+    "videoSha256": null,
+    "fullPlaybackRecord": null,
+    "pureVoiceListeningRecord": null,
+    "mixListeningRecord": null
+  },
+  "checks": [
+    {
+      "id": "hook",
+      "status": "not_run",
+      "referenceIds": [],
+      "shotIds": [],
+      "newVideoTimeRanges": [],
+      "evidence": [],
+      "problem": null,
+      "resolution": null
+    },
+    {
+      "id": "asset-relevance",
+      "status": "not_run",
+      "referenceIds": [],
+      "shotIds": [],
+      "newVideoTimeRanges": [],
+      "evidence": [],
+      "problem": null,
+      "resolution": null
+    },
+    {
+      "id": "composition",
+      "status": "not_run",
+      "referenceIds": [],
+      "shotIds": [],
+      "newVideoTimeRanges": [],
+      "evidence": [],
+      "problem": null,
+      "resolution": null
+    },
+    {
+      "id": "motion-purpose",
+      "status": "not_run",
+      "referenceIds": [],
+      "shotIds": [],
+      "newVideoTimeRanges": [],
+      "evidence": [],
+      "problem": null,
+      "resolution": null
+    },
+    {
+      "id": "reading-rhythm",
+      "status": "not_run",
+      "referenceIds": [],
+      "shotIds": [],
+      "newVideoTimeRanges": [],
+      "evidence": [],
+      "problem": null,
+      "resolution": null
+    },
+    {
+      "id": "text-roles",
+      "status": "not_run",
+      "referenceIds": [],
+      "shotIds": [],
+      "newVideoTimeRanges": [],
+      "evidence": [],
+      "problem": null,
+      "resolution": null
+    },
+    {
+      "id": "joins",
+      "status": "not_run",
+      "referenceIds": [],
+      "shotIds": [],
+      "newVideoTimeRanges": [],
+      "evidence": [],
+      "problem": null,
+      "resolution": null
+    },
+    {
+      "id": "voice-and-bgm",
+      "status": "not_run",
+      "referenceIds": [],
+      "shotIds": [],
+      "newVideoTimeRanges": [],
+      "evidence": [],
+      "problem": null,
+      "resolution": null
+    },
+    {
+      "id": "whole-film-consistency",
+      "status": "not_run",
+      "referenceIds": [],
+      "shotIds": [],
+      "newVideoTimeRanges": [],
+      "evidence": [],
+      "problem": null,
+      "resolution": null
+    }
+  ],
+  "perShot": [
+    {
+      "shotId": "填写本片镜头",
+      "purpose": null,
+      "referenceId": null,
+      "layoutCardId": null,
+      "sourceRangeObserved": null,
+      "ownParameters": null,
+      "actualReviewFrames": [],
+      "motionActuallyViewed": false,
+      "audioActuallyHeard": false,
+      "status": "not_run"
+    }
+  ],
+  "authorIntervention": [],
+  "qualityDisputes": [],
+  "humanDecision": {
+    "by": null,
+    "scope": null,
+    "evidence": null,
+    "status": "not_requested"
+  },
+  "conclusion": {
+    "execution": null,
+    "designMatch": null,
+    "qualityMatch": null,
+    "scope": null
+  },
+  "unverified": []
+}

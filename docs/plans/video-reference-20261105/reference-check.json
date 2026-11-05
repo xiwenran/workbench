@@ -1,0 +1,16 @@
+{
+  "date": "2026-11-05",
+  "scope": "reference-package-integrity-only",
+  "status": "passed",
+  "originalVideoSha256": "bd17fe6d328b76dc68623bcb171be326531b8cfc4349de0597fd76781ab52f9f",
+  "cues": 8,
+  "rejectedExamples": 4,
+  "sourceParameterCards": 9,
+  "referenceOnlyCards": 3,
+  "decodedClips": 8,
+  "mediaBytes": 10879679,
+  "newTopicVideosProduced": 0,
+  "continuousOriginalPlaybackThisRun": false,
+  "audioListeningThisRun": false,
+  "issues": []
+}

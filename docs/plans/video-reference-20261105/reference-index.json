@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "date": "2026-11-05",
+  "status": "reference-observations-not-runtime-validation",
+  "original": {
+    "path": "../../../../Obsidian/PersonalWiki/方案/内容产品/attachments/D04-不会编程我用AI做了个记账App-连续配音定稿.mp4",
+    "pathBase": "this-index-directory",
+    "sha256": "bd17fe6d328b76dc68623bcb171be326531b8cfc4349de0597fd76781ab52f9f",
+    "duration": 312.6,
+    "width": 1920,
+    "height": 1080,
+    "fps": 30
+  },
+  "clipPolicy": "低体积观察副本，含原片混音；色彩与细节以原片和原尺寸帧为准；观察窗不是恢复的原镜头边界。",
+  "cues": [
+    {
+      "id": "opening",
+      "referenceId": "R01",
+      "start": 0,
+      "end": 3,
+      "still": 1.2,
+      "clip": "clips/opening.mp4",
+      "frame": "frames/opening.jpg",
+      "clipSha256": "d972f398c986c99950e9c29486ab44b8e8cfa12640066b40c058e1a950cadd2b",
+      "frameSha256": "a350875de51120fee137f090b24eb1071977ef30a70049d628e3fac3bd96ca62",
+      "clipBytes": 687154,
+      "encodedDuration": 3.0
+    },
+    {
+      "id": "materials",
+      "referenceId": "R02",
+      "start": 22.2,
+      "end": 28.5,
+      "still": 26,
+      "clip": "clips/materials.mp4",
+      "frame": "frames/materials.jpg",
+      "clipSha256": "c94bf3e651edb559a16c9b0f3a9190adabc86bf2f8cf262017cf3bd4b97abc74",
+      "frameSha256": "210c430951e55a401abb6d44e9da0ab0da0517555ae1bb47a12dba67d635892d",
+      "clipBytes": 845001,
+      "encodedDuration": 6.3
+    },
+    {
+      "id": "process-light",
+      "referenceId": "R03",
+      "start": 112,
+      "end": 122,
+      "still": 118,
+      "clip": "clips/process-light.mp4",
+      "frame": "frames/process-light.jpg",
+      "clipSha256": "22b0d47d3cda3681d35f9ed56f87fb183c6298712612b229971a6be1d3b37ac7",
+      "frameSha256": "218f5947c60c1075ec78eaddae26ff4868563635071e4fd358f415dc8a46078d",
+      "clipBytes": 918983,
+      "encodedDuration": 10.0
+    },
+    {
+      "id": "process-dark",
+      "referenceId": "R04",
+      "start": 140,
+      "end": 148,
+      "still": 145,
+      "clip": "clips/process-dark.mp4",
+      "frame": "frames/process-dark.jpg",
+      "clipSha256": "ff5b527d286400f8f89ad18c396e3e87c6a0d76ce033e1f6a5431c0d8a978a60",
+      "frameSha256": "00deecca017839d267795af1693658a375e5dee7834179eae008a1ce73344313",
+      "clipBytes": 867214,
+      "encodedDuration": 8.0
+    },
+    {
+      "id": "ui-detail",
+      "referenceId": "R05",
+      "start": 165,
+      "end": 174,
+      "still": 171,
+      "clip": "clips/ui-detail.mp4",
+      "frame": "frames/ui-detail.jpg",
+      "clipSha256": "8eaf7de804a31e062d1cf5e29ea6c8c4e671f65c2e83a1bc7b224175623cc506",
+      "frameSha256": "c00a8a9f0ec16eece9266cacc11060634bc08f08e406ea5cc63c93ce77125bbf",
+      "clipBytes": 774862,
+      "encodedDuration": 9.0
+    },
+    {
+      "id": "comparison",
+      "referenceId": "R06",
+      "start": 214,
+      "end": 224,
+      "still": 220,
+      "clip": "clips/comparison.mp4",
+      "frame": "frames/comparison.jpg",
+      "clipSha256": "02fbc3dd4221be897e9a832d9f5a2e90c2789b941c87010c63849bbd4037d228",
+      "frameSha256": "287e207395542b7c9eef67d9f3f840036bc5363476871e6f6771143344146f50",
+      "clipBytes": 737704,
+      "encodedDuration": 10.0
+    },
+    {
+      "id": "states",
+      "referenceId": "R07",
+      "start": 242,
+      "end": 251,
+      "still": 248,
+      "clip": "clips/states.mp4",
+      "frame": "frames/states.jpg",
+      "clipSha256": "29d07a81c6cf914058a8240e02308c93661865dbad24b2820c8b9d5066423d22",
+      "frameSha256": "4829b41b4dc4021ac6caedca7535ef09b93ec1fa462a82441a7667b39e5455b5",
+      "clipBytes": 597553,
+      "encodedDuration": 9.0
+    },
+    {
+      "id": "closing",
+      "referenceId": "R08",
+      "start": 299,
+      "end": 312.5,
+      "still": 307,
+      "clip": "clips/closing.mp4",
+      "frame": "frames/closing.jpg",
+      "clipSha256": "9e63f4208462de139822cd0b9806f307b6e2e282f89af1f87a3d81d0ca3f7d14",
+      "frameSha256": "f0df5209d333f8b497228aa91a22dbaf38bcfd353c973d99288d310805dfe2bc",
+      "clipBytes": 1232481,
+      "encodedDuration": 13.5
+    }
+  ],
+  "rejected": [
+    {
+      "id": "unrelated-image",
+      "referenceId": "N01",
+      "path": "rejected/unrelated-image.png",
+      "sourceAttachment": "codex-clipboard-a711c916-a8bc-4503-9a87-fd9ac23ddacc.png",
+      "sha256": "b968e95d25895f504c63f654ae1f212608398f690f071ef53500c599c6694be1",
+      "bytes": 1121990,
+      "status": "user-rejected-example"
+    },
+    {
+      "id": "repeated-layout",
+      "referenceId": "N02",
+      "path": "rejected/repeated-layout.png",
+      "sourceAttachment": "codex-clipboard-86db1301-95a8-46e1-9f81-7942aea22b12.png",
+      "sha256": "d68c484014b5dff26427797d23317ebcf2057793c7330a0243f05bb2b3247665",
+      "bytes": 364235,
+      "status": "user-rejected-example"
+    },
+    {
+      "id": "duplicate-caption",
+      "referenceId": "N03",
+      "path": "rejected/duplicate-caption.png",
+      "sourceAttachment": "codex-clipboard-7528e195-0e1d-4c90-a0cf-74fba40fd86f.png",
+      "sha256": "ede70f8583060c73bd31a4fb6a5ff6262a78851c27c2a3cbdcb15a4312471b42",
+      "bytes": 772924,
+      "status": "user-rejected-example"
+    },
+    {
+      "id": "leading-punctuation",
+      "referenceId": "N04",
+      "path": "rejected/leading-punctuation.png",
+      "sourceAttachment": "codex-clipboard-c3ae834a-d01a-455a-a01c-213536cff2c1.png",
+      "sha256": "5c2d5ee5bb63b8065d43e2745c04c75be14b4804884df2bb735f80fa0bcd523a",
+      "bytes": 222982,
+      "status": "user-rejected-example"
+    }
+  ],
+  "verification": {
+    "sourceMetadata": true,
+    "representativeFramesViewed": true,
+    "derivativeClipsDecoded": 8,
+    "packageCheck": "reference-check.json",
+    "continuousPlaybackThisRun": false,
+    "audioHeardThisRun": false,
+    "newTopicProduction": false
+  },
+  "derivationSeconds": 6.74,
+  "totalMediaBytes": 10879679
+}

@@ -1,0 +1,622 @@
+{
+  "version": 1,
+  "date": "2026-11-05",
+  "status": "source-observed-layout-cards-not-runtime-library",
+  "units": "1920x1080下的像素；时间为旧可编辑样例的镜内秒数。最终片时点以R01到R08为准。",
+  "parameterPolicy": "实例数值可查证；适配示例和计算结果尚未通过新选题渲染验证，不作为通用上限或已验证参数范围。",
+  "cards": [
+    {
+      "id": "opening",
+      "reference": "R01",
+      "purpose": "开场的大字与动态声场",
+      "implementation": {
+        "source": "../../../skills/ip-material-video/assets/narrative-reference/compositions.html",
+        "sourceSha256": "9804215b10e6f3b11aacde38b5d4b01fdc2800c54b5116f877ae8aef361c342c",
+        "viewport": {
+          "width": 1920,
+          "height": 1080
+        },
+        "parameterStatus": "read-from-existing-source-not-a-tested-universal-range",
+        "function": "opening",
+        "status": "existing-source-final-title-needs-topic-adaptation"
+      },
+      "observed": {
+        "titleX": 150,
+        "titleY": [
+          355,
+          533
+        ],
+        "fontPx": 146,
+        "titleTranslateY": [
+          70,
+          0
+        ],
+        "enterLocalSeconds": [
+          [
+            0.2,
+            0.7
+          ],
+          [
+            0.35,
+            0.85
+          ]
+        ],
+        "fieldCenter": [
+          1320,
+          570
+        ],
+        "fieldLines": 40
+      },
+      "adaptation": {
+        "topic": "本次冻结稿的具体对象与结果",
+        "short": "一句结果对应一组文字，保留主体识别",
+        "long": "先按意群分行，再检查各行宽度与声场避让，最终标题分组参考R01",
+        "verifiedVariantRange": null
+      },
+      "check": [
+        "首帧与口述进入关系",
+        "前三秒核心信息可识别",
+        "文字区域和声场不抢主次"
+      ],
+      "exceptions": [
+        "旧opening的台词及秒数不是最终R01的定稿"
+      ]
+    },
+    {
+      "id": "appfan",
+      "reference": "R01",
+      "purpose": "通过真实页面让工具出场",
+      "implementation": {
+        "source": "../../../skills/ip-material-video/assets/narrative-reference/compositions.html",
+        "sourceSha256": "9804215b10e6f3b11aacde38b5d4b01fdc2800c54b5116f877ae8aef361c342c",
+        "viewport": {
+          "width": 1920,
+          "height": 1080
+        },
+        "parameterStatus": "read-from-existing-source-not-a-tested-universal-range",
+        "function": "appfan",
+        "status": "existing-source"
+      },
+      "observed": {
+        "main": {
+          "x": 735,
+          "y": 290,
+          "width": 450,
+          "rotation": 0
+        },
+        "left": {
+          "x": 305,
+          "y": 380,
+          "width": 326,
+          "rotation": -0.14
+        },
+        "right": {
+          "x": 1310,
+          "y": 320,
+          "width": 326,
+          "rotation": 0.13
+        },
+        "enterLocalSeconds": [
+          0,
+          0.65
+        ],
+        "imageSize": {
+          "width": 684,
+          "height": 1486
+        },
+        "heightRule": "width * 1486 / 684"
+      },
+      "adaptation": {
+        "tall": "产品出场可以明确采用切边；展示关键操作时先按可用高度反算宽度，保留目标控件",
+        "wide": "横向窗口优先作为主窗口配局部或辅助图，重新分配主区，不把横图挤进手机形状",
+        "verifiedVariantRange": null
+      },
+      "check": [
+        "主页面层级大于辅页",
+        "所有页面保持原比例",
+        "裁切区域与本镜目的相容"
+      ]
+    },
+    {
+      "id": "materials",
+      "reference": "R02",
+      "purpose": "材料从零散到有组织的状态变化",
+      "implementation": {
+        "source": "../../../skills/ip-material-video/assets/narrative-reference/compositions.html",
+        "sourceSha256": "9804215b10e6f3b11aacde38b5d4b01fdc2800c54b5116f877ae8aef361c342c",
+        "viewport": {
+          "width": 1920,
+          "height": 1080
+        },
+        "parameterStatus": "read-from-existing-source-not-a-tested-universal-range",
+        "function": "materials",
+        "status": "existing-source"
+      },
+      "observed": {
+        "backgroundSourceSize": {
+          "width": 1672,
+          "height": 941
+        },
+        "backgroundDrawSize": {
+          "width": 2010,
+          "height": 1132
+        },
+        "foregroundCard": {
+          "width": 310,
+          "height": 320
+        },
+        "initialCenters": [
+          [
+            430,
+            610
+          ],
+          [
+            960,
+            470
+          ],
+          [
+            1500,
+            630
+          ]
+        ],
+        "finalCenters": [
+          [
+            700,
+            590
+          ],
+          [
+            960,
+            530
+          ],
+          [
+            1220,
+            590
+          ]
+        ],
+        "initialRotations": [
+          -0.2,
+          0,
+          0.2
+        ],
+        "finalRotation": 0,
+        "title": {
+          "centerX": 960,
+          "y": 180,
+          "fontPx": 98
+        },
+        "enterLocalSeconds": [
+          0,
+          0.7
+        ],
+        "gatherLocalSeconds": [
+          3.2,
+          4.6
+        ],
+        "resultLocalSeconds": [
+          4.5,
+          5.1
+        ],
+        "resultBox": {
+          "x": 560,
+          "y": 790,
+          "width": 800,
+          "height": 96
+        }
+      },
+      "adaptation": {
+        "example": "课程资料整理：把背景换为相关工作场景，前景换为课件、教案与笔记，保留对象建立、聚合和结果三个状态",
+        "moreObjects": "对象数量超出原三张实例时重新组织分组或镜头，实际预览后登记新范围",
+        "verifiedVariantRange": null
+      },
+      "check": [
+        "本次场景与对象对应本句",
+        "同一材料汇聚前后可辨认",
+        "结果提示与口述发生关系"
+      ]
+    },
+    {
+      "id": "input",
+      "reference": "R05",
+      "purpose": "整体页面与操作局部对应",
+      "implementation": {
+        "source": "../../../skills/ip-material-video/assets/narrative-reference/compositions.html",
+        "sourceSha256": "9804215b10e6f3b11aacde38b5d4b01fdc2800c54b5116f877ae8aef361c342c",
+        "viewport": {
+          "width": 1920,
+          "height": 1080
+        },
+        "parameterStatus": "read-from-existing-source-not-a-tested-universal-range",
+        "function": "input",
+        "status": "existing-source-final-dark-layout-is-a-separate-adaptation"
+      },
+      "observed": {
+        "page": {
+          "x": 180,
+          "y": 85,
+          "width": 390,
+          "sourceWidth": 684,
+          "sourceHeight": 1486
+        },
+        "heading": {
+          "x": 840,
+          "y": 310,
+          "fontPx": 58
+        },
+        "detailCard": {
+          "x": 800,
+          "y": 400,
+          "width": 980,
+          "height": 270
+        },
+        "crop": {
+          "sourceX": 27,
+          "sourceY": 1222,
+          "sourceWidth": 630,
+          "sourceHeight": 118
+        },
+        "detailDisplay": {
+          "x": 840,
+          "y": 445,
+          "width": 900,
+          "height": 168.57142857142858
+        },
+        "pageEnterLocalSeconds": [
+          0,
+          0.65
+        ],
+        "detailEnterLocalSeconds": [
+          0.35,
+          1
+        ]
+      },
+      "adaptation": {
+        "preserveRatio": "局部区域宽900时高约168.6，缩放控件保持原宽高比",
+        "differentApp": "按新工具的真实截图重新登记局部来源区域，再核对整体与局部的对应关系",
+        "verifiedVariantRange": null
+      },
+      "check": [
+        "局部来源在完整页面可定位",
+        "关键控件没有拉伸",
+        "文字和字幕避让目标控件"
+      ]
+    },
+    {
+      "id": "desktop",
+      "reference": "R05",
+      "purpose": "实际窗口从整体到局部",
+      "implementation": {
+        "source": "../../../skills/ip-material-video/assets/narrative-reference/compositions.html",
+        "sourceSha256": "9804215b10e6f3b11aacde38b5d4b01fdc2800c54b5116f877ae8aef361c342c",
+        "viewport": {
+          "width": 1920,
+          "height": 1080
+        },
+        "parameterStatus": "read-from-existing-source-not-a-tested-universal-range",
+        "function": "desktop",
+        "status": "existing-source"
+      },
+      "observed": {
+        "sourceSize": {
+          "width": 2678,
+          "height": 1898
+        },
+        "initialTransform": {
+          "scale": 0.717,
+          "x": 0,
+          "y": -80
+        },
+        "finalTransform": {
+          "scale": 1.16,
+          "x": -1360,
+          "y": -800
+        },
+        "relativeZoom": 1.6178521617852162,
+        "moveLocalSeconds": [
+          0.35,
+          1.8
+        ],
+        "leftMaskWidth": 820
+      },
+      "adaptation": {
+        "differentScreenshot": "按新窗口尺寸和目标控件重新求位移与缩放，先展示整体位置，再进入目标",
+        "wideText": "需要读界面文字时先核对最终字高与停留，保留必要上下文",
+        "verifiedVariantRange": null
+      },
+      "check": [
+        "整体与目标控件之间有连续定位",
+        "终点主体可读",
+        "同源截图身份一致"
+      ]
+    },
+    {
+      "id": "journey",
+      "reference": "R03",
+      "purpose": "页面序列对应一次使用过程",
+      "implementation": {
+        "source": "../../../skills/ip-material-video/assets/narrative-reference/compositions.html",
+        "sourceSha256": "9804215b10e6f3b11aacde38b5d4b01fdc2800c54b5116f877ae8aef361c342c",
+        "viewport": {
+          "width": 1920,
+          "height": 1080
+        },
+        "parameterStatus": "read-from-existing-source-not-a-tested-universal-range",
+        "function": "journey",
+        "status": "existing-source-final-state-markers-need-implementation"
+      },
+      "observed": {
+        "centersX": [
+          390,
+          960,
+          1530
+        ],
+        "pageTop": 300,
+        "pageWidths": [
+          380,
+          340,
+          340
+        ],
+        "pageRotations": [
+          -0.035,
+          0,
+          0.035
+        ],
+        "labelY": 235,
+        "labelFontPx": 35,
+        "enterLocalSeconds": [
+          [
+            0,
+            0.75
+          ],
+          [
+            0.2,
+            0.95
+          ],
+          [
+            0.4,
+            1.15
+          ]
+        ],
+        "images": {
+          "width": 684,
+          "height": 1486
+        }
+      },
+      "adaptation": {
+        "fullPageExample": {
+          "availableHeight": 750,
+          "computedWidth": 345.2220726783311,
+          "sourceRatio": 0.46029609690444145,
+          "exampleStatus": "calculated-not-render-verified"
+        },
+        "workflow": "根据新口述定义输入、核对或结果，各页提供该状态的真实或明确标注证据",
+        "verifiedVariantRange": null
+      },
+      "check": [
+        "关键页面保持可识别",
+        "同一对象贯穿过程",
+        "重要控件在阅读状态完整显示"
+      ]
+    },
+    {
+      "id": "compare",
+      "reference": "R06",
+      "purpose": "两种完整表达上下对照",
+      "implementation": {
+        "source": "../../../skills/ip-material-video/assets/narrative-reference/compositions.html",
+        "sourceSha256": "9804215b10e6f3b11aacde38b5d4b01fdc2800c54b5116f877ae8aef361c342c",
+        "viewport": {
+          "width": 1920,
+          "height": 1080
+        },
+        "parameterStatus": "read-from-existing-source-not-a-tested-universal-range",
+        "function": "compare",
+        "status": "existing-source"
+      },
+      "observed": {
+        "boundaryStartY": 1080,
+        "boundaryEndY": 405,
+        "boundaryLocalSeconds": [
+          0.3,
+          1
+        ],
+        "fontPx": 86,
+        "firstLineMaxCenterY": 218,
+        "secondLineY": 590,
+        "secondLineGap": 129,
+        "secondEnterLocalSeconds": [
+          1.6,
+          2.1
+        ]
+      },
+      "adaptation": {
+        "short": "两侧各给一个完整判断，保持共同条件",
+        "long": "超过原两行的意群先拆成对照单位，或改用两镜承接，按真实文字量预览",
+        "verifiedVariantRange": null
+      },
+      "check": [
+        "共同条件和差异明确",
+        "两种表达完整可读",
+        "主画面与底部字幕分工"
+      ]
+    },
+    {
+      "id": "difference",
+      "reference": "R06",
+      "purpose": "名称与真实需要、解释与实际使用的关系比较",
+      "implementation": {
+        "source": "../../../skills/ip-material-video/assets/narrative-reference/compositions.html",
+        "sourceSha256": "9804215b10e6f3b11aacde38b5d4b01fdc2800c54b5116f877ae8aef361c342c",
+        "viewport": {
+          "width": 1920,
+          "height": 1080
+        },
+        "parameterStatus": "read-from-existing-source-not-a-tested-universal-range",
+        "function": "difference",
+        "status": "existing-source-final-content-must-be-adapted"
+      },
+      "observed": {
+        "leftCenterX": 510,
+        "rightCenterX": 1410,
+        "headingY": 300,
+        "headingFontPx": 96,
+        "divider": {
+          "x": 800,
+          "y": 255,
+          "height": 470,
+          "width": 3
+        },
+        "leftValue": {
+          "y": 565,
+          "fontPx": 94
+        },
+        "rightDetails": {
+          "firstY": 475,
+          "fontPx": 62,
+          "lineGap": 96.1
+        },
+        "enterLocalSeconds": [
+          0,
+          0.65
+        ]
+      },
+      "adaptation": {
+        "example": "比较自动保存与先核对再保存时，两侧保留同一输入，突出结果前的动作差异",
+        "long": "正文较多时按对照的行列关系重新布局，保持标题、核心动作与次要信息层级",
+        "verifiedVariantRange": null
+      },
+      "check": [
+        "比较维度一致",
+        "差异由结构和内容共同显示",
+        "长文字不会挤掉另一侧参照"
+      ]
+    },
+    {
+      "id": "three",
+      "reference": "R03",
+      "purpose": "并列维度按语音逐项建立",
+      "implementation": {
+        "source": "../../../skills/ip-material-video/assets/narrative-reference/compositions.html",
+        "sourceSha256": "9804215b10e6f3b11aacde38b5d4b01fdc2800c54b5116f877ae8aef361c342c",
+        "viewport": {
+          "width": 1920,
+          "height": 1080
+        },
+        "parameterStatus": "read-from-existing-source-not-a-tested-universal-range",
+        "function": "three",
+        "status": "existing-source"
+      },
+      "observed": {
+        "panelY": 270,
+        "panelHeight": 590,
+        "finalWidths": [
+          640,
+          640,
+          640
+        ],
+        "headingY": 410,
+        "headingFontPx": 95,
+        "bodyFirstY": 600,
+        "bodyFontPx": 54,
+        "bodyLineGap": 75.6,
+        "boundaryMovesLocalSeconds": [
+          [
+            0.45,
+            0.95
+          ],
+          [
+            1.4,
+            1.9
+          ]
+        ]
+      },
+      "adaptation": {
+        "moreItems": "四项以上先判断能否按关系分组，重新设计网格或多镜说明，不能把三项字号直接压小",
+        "verifiedVariantRange": null
+      },
+      "check": [
+        "当前项与口述对应",
+        "其他维度保留参照",
+        "每区正文完整可读"
+      ]
+    },
+    {
+      "id": "exploded-labels",
+      "reference": "R06",
+      "purpose": "术语分层与对应解释",
+      "implementation": {
+        "status": "not-restored-reference-only",
+        "candidateMechanism": "animation-effects/143",
+        "function": null
+      },
+      "observed": {
+        "evidence": "R06在214秒的实际帧",
+        "layers": 4,
+        "relationship": "层板与标签逐项对应"
+      },
+      "adaptation": {
+        "requiredBeforeUse": "先实现本片图层、标签和强调顺序，导出连贯短样对照R06",
+        "verifiedVariantRange": null
+      },
+      "check": [
+        "每个层级和说明有对应关系",
+        "普通连接线整体显示",
+        "当前项强调跟随口述"
+      ]
+    },
+    {
+      "id": "record-states",
+      "reference": "R07",
+      "purpose": "同一笔记录经过候选、核对、确认和统计",
+      "implementation": {
+        "status": "not-restored-reference-only",
+        "function": null
+      },
+      "observed": {
+        "evidence": "R07连续状态帧与动态副本",
+        "states": [
+          "候选",
+          "核对",
+          "确认",
+          "统计"
+        ],
+        "identity": "午餐32元这笔记录"
+      },
+      "adaptation": {
+        "requiredBeforeUse": "从冻结稿列出状态及变化条件，保留同一对象身份，实现后对照R07动态检查",
+        "verifiedVariantRange": null
+      },
+      "check": [
+        "状态转移和口述一致",
+        "对象移动前后身份不丢失",
+        "已确认与候选的含义区分清楚"
+      ]
+    },
+    {
+      "id": "closing-steps",
+      "reference": "R08",
+      "purpose": "方法收束到推进、问题和表达，再回到作品",
+      "implementation": {
+        "status": "not-restored-reference-only",
+        "function": null,
+        "existingRelatedFunction": "appfan"
+      },
+      "observed": {
+        "evidence": "R08在303秒、307秒和312秒的实际帧",
+        "steps": [
+          "推进",
+          "遇到问题",
+          "弄明白"
+        ]
+      },
+      "adaptation": {
+        "requiredBeforeUse": "用本次内容的总结关系组织阶梯与强调，安排真实结果回归，验证后再扩片",
+        "verifiedVariantRange": null
+      },
+      "check": [
+        "结尾内容接住正文",
+        "最后一个声音意群和画面都收住",
+        "作品回归不是突然新增内容"
+      ]
+    }
+  ]
+}
