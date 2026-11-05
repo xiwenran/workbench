@@ -14,6 +14,7 @@ import { absoluteFilePath, externalUrl, headersForServiceOrigin, isTrustedSender
 import { stopService } from "./lifecycle.js";
 import { SnapshotConsent } from "./snapshot-consent.js";
 import { DesktopCollaborationConsent, CollaborationSubmissionError } from "./collaboration-consent.js";
+import { AutomaticControllerHandoff } from "./automatic-controller-handoff.js";
 import type { CollaborationConfirmInput, CollaborationPreview, CollaborationConfirmResult } from "../../../packages/core/src/conversation-types.js";
 import { conversationImageBytes, conversationImageTarget } from "../../../packages/core/src/conversation-image-input.js";
 import { clipboardFileContent, saveClipboardFile } from "./clipboard-file.js";
@@ -46,6 +47,7 @@ let origin: string | undefined;
 let nonce = "";
 let publishingCli: Awaited<ReturnType<typeof startPublishingCli>> | undefined;
 let quitting = false;
+let automaticControllerHandoff: AutomaticControllerHandoff | undefined;
 let startupTimer: NodeJS.Timeout | undefined;
 let microphoneAllowedUntil = 0;
 let computerUse: DesktopComputerUse | undefined;
@@ -106,6 +108,7 @@ const performanceLog = new PerformanceDiagnostics(
 );
 const performanceSampler = new PerformanceSampler(performanceLog, () => app.getAppMetrics());
 function errorPage(message: string): void {
+  automaticControllerHandoff?.stop(); automaticControllerHandoff = undefined;
   void publishingCli?.close(); publishingCli = undefined;
   origin = undefined;
   nonce = "";
@@ -419,6 +422,17 @@ async function start(): Promise<void> {
     try {
       const ready = readyMessage(value);
       origin = ready.origin; nonce = ready.sessionToken;
+      automaticControllerHandoff?.stop();
+      automaticControllerHandoff = new AutomaticControllerHandoff({ appData: desktopProfile.appData, consent: collaborationConsent,
+        session: () => !quitting && !serviceExited && origin && nonce ? { origin, token: nonce } : undefined,
+        authorize: async request => {
+          const result = await dialog.showMessageBox({ type: "question", title: "登记一次自动主控移交", message: "允许这个回合自然完成后自动移交一次主控？",
+            detail: `来源会话：${request.sourceThreadId}\n指定回合：${request.sourceTurnId}\n项目：${request.projectId}\n目录：${request.cwd}\n摘要：${request.summary}\n下一步：${request.nextStep}\n未确定操作：${request.unresolvedOperations.join("\n") || "无登记项"}\n有效期：${new Date(request.expiresAt).toLocaleString()}\n新主控权限收窄到当前项目；源只读时保持只读；网络和外部服务关闭。本次只移交一次，登记后不再弹最终确认。`,
+            buttons: ["登记本次自动移交", "取消"], defaultId: 1, cancelId: 1 });
+          return result.response === 0;
+        },
+        onError: error => console.error('自动主控移交停止或等待核对：', error.message) });
+      automaticControllerHandoff.start();
       if (process.platform !== 'win32') void publishingCliPath(desktopProfile.channel, checkRoot).then(socketPath => startPublishingCli({
         socketPath, session: () => !quitting && !serviceExited && origin && nonce ? { origin, token: nonce } : undefined,
       })).then(async connection => {
@@ -441,6 +455,7 @@ async function start(): Promise<void> {
     performanceServicePid = undefined;
     performanceLog.event('service', code === 0 ? 'end' : 'failed');
     serviceExited = true;
+    automaticControllerHandoff?.stop(); automaticControllerHandoff = undefined;
     void publishingCli?.close(); publishingCli = undefined;
     for (const request of computerUseRequests.values()) { clearTimeout(request.timer); request.reject(new Error("工作台服务已退出")); }
     computerUseRequests.clear();
@@ -452,6 +467,7 @@ async function start(): Promise<void> {
 app.on("before-quit", (event) => {
   if (quitting) return;
   event.preventDefault(); quitting = true; clearTimeout(startupTimer);
+  automaticControllerHandoff?.stop(); automaticControllerHandoff = undefined;
   performanceSampler.stop();
   void Promise.resolve().then(() => publishingCli?.close()).then(() => computerUse?.dispose()).catch(error => console.error(error.message))
     .then(() => service && !serviceExited ? stopService(service) : Promise.resolve())

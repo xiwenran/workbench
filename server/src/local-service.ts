@@ -133,7 +133,7 @@ export interface LocalServiceOptions {
   researchResourceRoot?: string;
   assistantPreview?: AssistantPreviewOptions;
   assistantPreviewSetupError?: string;
-  assistantPreviewDemoProjectPath?: string;
+  assistantPreviewProjectPath?: string;
   desktopBundleId?: string;
   wechatChatImportAvailable?: boolean;
   runtimeComponents?: RuntimeComponentHost;
@@ -334,13 +334,13 @@ export async function startLocalService(options: LocalServiceOptions) {
     try {
       if (!options.assistantPreview) throw new AssistantPreviewError(options.assistantPreviewSetupError!, 503);
       const preview = await AssistantPreview.create(options.assistantPreview);
-      const demoProjectPath = options.assistantPreviewDemoProjectPath;
-      if (demoProjectPath) {
+      const boundProjectPath = options.assistantPreviewProjectPath;
+      if (boundProjectPath) {
         const [binding] = options.assistantPreview.bindings;
         const project = binding && await svc.getProject(binding.projectId);
         if (!project || options.assistantPreview.bindings.length !== 1 ||
-            await fs.realpath(project.path) !== demoProjectPath) {
-          throw new AssistantPreviewError("助理演示项目与登记目录不一致", 503);
+            await fs.realpath(project.path) !== boundProjectPath) {
+          throw new AssistantPreviewError("助理成果项目与登记目录不一致", 503);
         }
       }
       assistantResults = {
@@ -348,8 +348,8 @@ export async function startLocalService(options: LocalServiceOptions) {
         read: async (projectId: string, kind: unknown, id: unknown) => {
           if (preview.hasProject(projectId)) {
             const project = await svc.getProject(projectId);
-            if (demoProjectPath && await fs.realpath(project.path) !== demoProjectPath) {
-              throw new AssistantPreviewError("助理演示项目与登记目录不一致", 503);
+            if (boundProjectPath && await fs.realpath(project.path) !== boundProjectPath) {
+              throw new AssistantPreviewError("助理成果项目与登记目录不一致", 503);
             }
           }
           return preview.read(projectId, kind, id);

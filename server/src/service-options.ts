@@ -10,7 +10,38 @@ export function defaultAppDataDir(platform = process.platform, home = os.homedir
     : path.join(home, ".config", "content-workbench");
 }
 
-function assistantDemo(env: NodeJS.ProcessEnv, appDataDir: string): Pick<LocalServiceOptions, "assistantPreview" | "assistantPreviewSetupError" | "assistantPreviewDemoProjectPath"> {
+/** 本机项目绑定由宿主配置提供，不接受模型或网页传入解释器与目录。 */
+function assistantBinding(env: NodeJS.ProcessEnv, appDataDir: string): Pick<LocalServiceOptions, "assistantPreview" | "assistantPreviewSetupError" | "assistantPreviewProjectPath"> {
+  if (env["CONTENT_WORKBENCH_DESKTOP"] !== "1") return {};
+  const file = path.join(appDataDir, "assistant-preview.json");
+  let info;
+  try { info = fs.lstatSync(file); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return assistantDemo(env, appDataDir);
+    return { assistantPreviewSetupError: "助理成果绑定无法读取" };
+  }
+  try {
+    if (!info.isFile() || info.size > 8192 || fs.realpathSync(file) !== file) throw new Error("invalid binding file");
+    const value = JSON.parse(fs.readFileSync(file, "utf8"));
+    const keys = ["version", "projectId", "projectPath", "pythonPath", "bundleRoot", "caller"];
+    if (!value || typeof value !== "object" || Object.keys(value).length !== keys.length || keys.some(k => !(k in value)) ||
+        value.version !== 1 || typeof value.projectId !== "string" || !/^[a-f0-9-]{36}$/.test(value.projectId) ||
+        typeof value.caller !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(value.caller)) throw new Error("invalid binding");
+    for (const key of ["projectPath", "pythonPath", "bundleRoot"]) {
+      if (typeof value[key] !== "string" || !path.isAbsolute(value[key]) || fs.realpathSync(value[key]) !== value[key]) throw new Error("invalid binding path");
+    }
+    if (!fs.statSync(value.projectPath).isDirectory() || !fs.statSync(value.bundleRoot).isDirectory() || !fs.statSync(value.pythonPath).isFile()) throw new Error("invalid binding target");
+    return { assistantPreviewProjectPath: value.projectPath, assistantPreview: { pythonPath: value.pythonPath, bindings: [{
+      projectId: value.projectId, caller: value.caller, bundleRoot: value.bundleRoot,
+      entrySha256: "1ae3b39c6b8054c1ee2de55c0a5150da8f1ef288396cd4e5f091161f44e9459b",
+      manifestSha256: "a2b3a1f23ea83d0dfcb112de46ecb398d83e52555f75abf51c9d5ffe39dc9e17",
+    }] } };
+  } catch {
+    return { assistantPreviewSetupError: "助理成果绑定不可用，请核对本机设置和项目目录" };
+  }
+}
+
+function assistantDemo(env: NodeJS.ProcessEnv, appDataDir: string): Pick<LocalServiceOptions, "assistantPreview" | "assistantPreviewSetupError" | "assistantPreviewProjectPath"> {
   const root = env["CONTENT_WORKBENCH_ASSISTANT_PREVIEW_DEMO_ROOT"];
   if (env["CONTENT_WORKBENCH_DESKTOP"] !== "1" || !root) return {};
   const mode = env["CONTENT_WORKBENCH_ASSISTANT_PREVIEW_DEMO_MODE"];
@@ -36,7 +67,7 @@ function assistantDemo(env: NodeJS.ProcessEnv, appDataDir: string): Pick<LocalSe
         typeof input.projectId !== "string" || !/^[a-f0-9-]{36}$/.test(input.projectId)) {
       throw new Error("demo binding invalid");
     }
-    return { assistantPreviewDemoProjectPath: input.projectPath, assistantPreview: { pythonPath: input.pythonPath, bindings: [{
+    return { assistantPreviewProjectPath: input.projectPath, assistantPreview: { pythonPath: input.pythonPath, bindings: [{
       projectId: input.projectId, caller: "fixture-owner", bundleRoot: path.join(root, "assistant-preview-demo"),
       entrySha256: "1ae3b39c6b8054c1ee2de55c0a5150da8f1ef288396cd4e5f091161f44e9459b",
       manifestSha256: "a2b3a1f23ea83d0dfcb112de46ecb398d83e52555f75abf51c9d5ffe39dc9e17",
@@ -76,7 +107,7 @@ export function localServiceOptionsFromEnvironment(env: NodeJS.ProcessEnv = proc
       resourceRoot: env["CONTENT_WORKBENCH_CODEX_RESOURCE_ROOT"] ?? "",
       codexHome: env["CONTENT_WORKBENCH_CODEX_HOME"] ?? path.join(env["CONTENT_WORKBENCH_APP_DATA_DIR"]!, "codex")
     } } : {}),
-    ...assistantDemo(env, env["CONTENT_WORKBENCH_APP_DATA_DIR"] ?? defaultAppDataDir()),
+    ...assistantBinding(env, env["CONTENT_WORKBENCH_APP_DATA_DIR"] ?? defaultAppDataDir()),
     ...(!desktop && env["TUYAN_SESSION_TOKEN"] ? { sessionToken: env["TUYAN_SESSION_TOKEN"] } : {})
   };
 }
