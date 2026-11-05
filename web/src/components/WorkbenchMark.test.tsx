@@ -15,6 +15,11 @@ test("小助手标记为圆形球体：视线层包住两只眼睛，不再带�
   assert.equal(mark.querySelectorAll(".workbench-mark__gaze > .workbench-mark__eyes > .workbench-mark__eye").length, 2);
   assert.equal(mark.querySelector(".workbench-mark__smile"), null);
   assert.equal(mark.getAttribute("aria-hidden"), "true");
+  for (const mood of ["idle", "still"] as const) {
+    const other = render(<WorkbenchMark size={22} mood={mood} />).querySelector(".workbench-mark")!;
+    assert.equal(other.getAttribute("data-mood"), mood);
+    assert.equal(other.querySelectorAll(".workbench-mark__gaze .workbench-mark__eye").length, 2, "idle 与 still 同样带视线层，idle 时跟随指针");
+  }
 });
 
 test("视线朝向指针并按标记尺寸限幅，指针在中心时回正", () => {

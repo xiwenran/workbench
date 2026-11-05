@@ -4,14 +4,14 @@ import { motionReduced } from "../lib/motion.js";
 /**
  * 工作台小助手标记：蓝紫圆球加两道白色竖眼，移植自 Grox 的 GrokFace。
  * busy（思考、输出、执行工具中）：轻跳、左右张望、眨眼，眼睛跟随指针几像素；
- * idle：偶尔眨眼；still：历史记录，完全静止。
+ * idle（最新一轮回复等可互动位置）：偶尔眨眼，眼睛同样跟随指针；still：较早的历史记录，完全静止。
  * 系统或应用开启减少动态时不播放动画、不跟随指针。没有入场动画，重新渲染不会重放。
  */
 export type WorkbenchMarkMood = "idle" | "busy" | "still";
 
 export function WorkbenchMark({ size = 16, mood = "still", className = "", title }: { size?: number; mood?: WorkbenchMarkMood; className?: string; title?: string }) {
   const gazeRef = useRef<HTMLSpanElement | null>(null);
-  const follow = mood === "busy";
+  const follow = mood !== "still";
   useEffect(() => {
     const el = gazeRef.current;
     if (!el || !follow) return;
@@ -114,7 +114,7 @@ const gazeTracker = (() => {
   let pointer: { x: number; y: number } | null = null;
   let frame = 0;
   let listening = false;
-  const schedule = () => { if (!frame && typeof window !== "undefined") frame = window.requestAnimationFrame(tick); };
+  const schedule = () => { if (!frame && typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") frame = window.requestAnimationFrame(tick); };
   const onMove = (event: PointerEvent) => { pointer = { x: event.clientX, y: event.clientY }; schedule(); };
   const onLeave = () => { pointer = null; schedule(); };
   function tick() {
@@ -149,7 +149,7 @@ const gazeTracker = (() => {
     window.removeEventListener("pointermove", onMove);
     document.documentElement.removeEventListener("pointerleave", onLeave);
     window.removeEventListener("blur", onLeave);
-    if (frame) window.cancelAnimationFrame(frame);
+    if (frame && typeof window.cancelAnimationFrame === "function") window.cancelAnimationFrame(frame);
     frame = 0;
   }
   return {

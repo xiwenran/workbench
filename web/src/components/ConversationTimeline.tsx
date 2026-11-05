@@ -449,7 +449,7 @@ function TurnView({ entries, running, waiting, runningStatus, sessionKey, focuse
         </li>)}</ul>
       </details>}
       {turn.final && <div className="conversation__answer">
-        <WorkbenchMark size={22} mood={streaming ? "busy" : "still"} className="conversation__answer-mark" />
+        <WorkbenchMark size={22} mood={streaming ? "busy" : waiting ? "idle" : "still"} className="conversation__answer-mark" />
         <div className="conversation__answer-body">
           {row(turn.final)}
           {streaming && <p className="conversation__answer-streaming" role="status">正在输出…</p>}

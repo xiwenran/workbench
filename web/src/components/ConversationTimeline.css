@@ -1,5 +1,5 @@
 .conversation__timeline-segment { min-width: 0; }
-.conversation__file-link { color: #007AFF; text-decoration: underline; display: inline; padding: 0; font: inherit; background: transparent; }
+.conversation__file-link { color: var(--t-text-primary, #1C1C1E); text-decoration: underline; display: inline; padding: 0; font: inherit; background: transparent; }
 .conversation__file-preview { white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.7; }
 .conversation__checks { margin: 10px 0; color: var(--studio-text-secondary); font-size: var(--studio-font-size-sm, 13px); }
 .conversation__checks > summary { padding: 7px 0; cursor: pointer; }

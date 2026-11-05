@@ -60,9 +60,9 @@
 :root .skills-page__tabs { display: flex; align-items: center; gap: 8px; padding: 12px 24px; }
 :root .skills-page__tabs .studio-settings-tabs { flex-wrap: nowrap; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
 :root .skills-page__tabs .studio-settings-tabs button { min-width: 84px; min-height: 28px; padding: 0 12px; font-size: 12px; white-space: nowrap; }
-:root .skills-page__tabs .studio-settings-tabs button.is-active { box-shadow: 0 3px 10px rgba(60,70,130,.22); }
+:root .skills-page__tabs .studio-settings-tabs button.is-active { box-shadow: 0 3px 10px rgba(0,0,0,.22); }
 :root .skills-page__plugins { margin-left: auto; height: 28px; min-width: 64px; padding: 0 12px; border: 0; border-radius: 8px; background: rgba(255,255,255,.88); color: var(--l2); font-size: 12px; cursor: pointer; }
-:root .skills-page__plugins.is-active { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.22); }
+:root .skills-page__plugins.is-active { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(0,0,0,.22); }
 :root .skills-page__error { margin: 0 24px 8px; }
 :root .skills-page .third-party-skills__body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
 :root .skills-page__split { display: grid; flex: 1; grid-template-columns: 232px minmax(0, 1fr); gap: 16px; min-height: 0; padding: 0 24px 16px; }

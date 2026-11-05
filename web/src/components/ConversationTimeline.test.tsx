@@ -165,7 +165,17 @@ test("结束回合标题统计思考、文字、工具与耗时，连续工具�
   assert.doesNotMatch(doc.textContent ?? "", /任务进度|思考摘要/);
   assert.match(doc.querySelector('[data-entry-key="c1"]')!.textContent!, /1\.3s/);
   assert.equal(doc.querySelector('[data-entry-key="ask"]')!.closest(".conversation__process"), null);
-  assert.ok(doc.querySelector(".conversation__answer .workbench-mark--still"));
+  assert.ok(doc.querySelector(".conversation__answer .workbench-mark--idle"), "最新一轮回复的小球保持可互动（跟随指针、眨眼）");
+});
+
+test("只有最新一轮回复的小球跟随指针，较早回复保持静止", () => {
+  const done = (key: string, type: string, extra = {}, turnId = "turn") => ({ ...entry(key, type, extra, turnId), turnStatus: "completed" });
+  const doc = render([
+    done("ask1", "userMessage", { content: [{ type: "text", text: "第一问" }] }, "t1"), done("final1", "agentMessage", { text: "第一答" }, "t1"),
+    done("ask2", "userMessage", { content: [{ type: "text", text: "第二问" }] }, "t2"), done("final2", "agentMessage", { text: "第二答" }, "t2")
+  ]);
+  const moods = [...doc.querySelectorAll(".conversation__answer .workbench-mark")].map((mark) => mark.getAttribute("data-mood"));
+  assert.deepEqual(moods, ["still", "idle"]);
 });
 
 test("运行中正文与失败提示在同卡，且独立于折叠的执行过程", () => {

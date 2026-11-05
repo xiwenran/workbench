@@ -93,7 +93,7 @@
 .settings-nav-icon--zhifa { --icon-bg: #6c6c70; }
 .settings-nav-icon--products { --icon-bg: #ff3b30; }
 
-.studio-settings-main { background: #f7f8fa; }
+.studio-settings-main { background: #f7f7f7; }
 .studio-settings-main__header { padding: 18px 32px; background: #f7f8fa; box-shadow: none; }
 .studio-settings-main__body { padding: 8px 32px 32px; }
 .studio-settings-main__body > * { max-width: none; min-width: 0; margin-inline: 0; }
@@ -154,7 +154,7 @@
 .sc__fold[open] > summary::after { transform: rotate(225deg); }
 .sc__fold-body { display: grid; gap: 10px; padding-top: 12px; animation: c-drop-in var(--c-dur-popup) var(--c-ease-out); }
 .sc__fold-body ol { margin: 0; padding-left: 20px; font-size: 13px; line-height: 22px; color: #3a3a3c; }
-.sc__fold-body a { color: #007aff; }
+.sc__fold-body a { color: var(--t-text-primary, #1C1C1E); text-decoration: underline; }
 
 /* ── 开关（#059）：0.2s easeOutCubic，滑块位移 + 轨道变色 ───── */
 .sc-switch { position: relative; display: inline-block; flex: none; width: 44px; height: 26px; }
@@ -416,7 +416,7 @@
 
 /* 小选项不加环；分段轨道内凹，选中块浮起。 */
 :root :is(.native-workflow__options, .rj-modes) {
-  background: rgba(255,255,255,.55); box-shadow: inset 0 1px 4px rgba(60,70,130,.14);
+  background: rgba(255,255,255,.55); box-shadow: inset 0 1px 4px rgba(0,0,0,.14);
   border-radius: 10px; padding: 4px;
 }
 :root :is(.native-workflow__options button.is-selected, .native-workflow__ratios button[aria-pressed="true"],
@@ -637,9 +637,9 @@
 }
 :root .native-workflow__ratios > span { grid-column: 1 / -1; margin: 2px 0 0; color: var(--l2); font-size: 12px; line-height: 18px; text-align: left; }
 :root .native-workflow__ratios button {
-  background: rgba(255,255,255,.55); box-shadow: inset 0 1px 4px rgba(60,70,130,.14); color: var(--l2); border-radius: 10px; transform: none;
+  background: rgba(255,255,255,.55); box-shadow: inset 0 1px 4px rgba(0,0,0,.14); color: var(--l2); border-radius: 10px; transform: none;
 }
-:root .native-workflow__ratios button:hover:not(:disabled) { background: rgba(255,255,255,.8); box-shadow: inset 0 1px 4px rgba(60,70,130,.14); transform: none; }
+:root .native-workflow__ratios button:hover:not(:disabled) { background: rgba(255,255,255,.8); box-shadow: inset 0 1px 4px rgba(0,0,0,.14); transform: none; }
 :root .native-workflow__ratios button[aria-pressed="true"],
 :root .native-workflow__ratios button[aria-pressed="true"]:hover { background: var(--t-bg-raised); color: var(--l1); box-shadow: var(--sh1); }
 
@@ -749,7 +749,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .rj-workspace > .rj-nav > button:not(.rj-settings-link) {
   height: 28px; min-width: 84px; padding: 0 12px; margin: 3px 0; border-radius: 8px; font-size: 12px; text-align: center; color: var(--l2); background: transparent; box-shadow: none; flex-shrink: 0;
 }
-:root .rj-workspace > .rj-nav > button[aria-current="page"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.22); }
+:root .rj-workspace > .rj-nav > button[aria-current="page"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(0,0,0,.22); }
 :root .rj-workspace > .rj-nav > .rj-settings-link { margin: 0 0 0 auto; }
 :root .rj-workspace .rj-parameters--editor, :root .rj-workspace .rj-parameters--batch,
 :root .rj-workspace .rj-parameters--collage, :root .rj-workspace .rj-parameters--watermark { width: 300px; padding: 18px; border: 0; background: transparent; }
@@ -766,7 +766,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .research-nav h2, :root .research-nav__note, :root .research-project { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); padding: 0; border: 0; }
 :root .research-nav__items { display: flex; gap: 0; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
 :root .research-nav__items button { height: 28px; min-width: 84px; padding: 0 12px; border-radius: 8px; font-size: 12px; text-align: center; background: transparent; color: var(--l2); box-shadow: none; }
-:root .research-nav__items button.is-active, :root .research-nav__items button.is-active:hover:not(:disabled) { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.22); }
+:root .research-nav__items button.is-active, :root .research-nav__items button.is-active:hover:not(:disabled) { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(0,0,0,.22); }
 /* 发布排期外层沿用工作台底色 */
 :root .zhifa-module { background: transparent; padding: 0; gap: 0; --zf-app-bg: transparent; --zf-side: transparent; }
 /* 创作记录：左栏 320；知识库目录 268 */
@@ -824,7 +824,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .xhs-product__sidebar > h2 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); padding: 0; border: 0; min-height: 0; }
 :root .xhs-product__sidebar nav { display: flex; gap: 0; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
 :root .xhs-product__sidebar nav button { height: 28px; min-width: 84px; padding: 0 12px; border-radius: 8px; font-size: 12px; text-align: center; color: var(--l2); background: transparent; box-shadow: none; }
-:root .xhs-product__sidebar nav button[aria-current="page"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.22); font-weight: 400; }
+:root .xhs-product__sidebar nav button[aria-current="page"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(0,0,0,.22); font-weight: 400; }
 :root .xhs-product__header { position: absolute; top: 14px; right: 24px; min-height: 0; padding: 0; border: 0; }
 :root .xhs-product__header h2 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); }
 :root .xhs-product__main:has(.xhs-product__templates) { display: grid; grid-template-columns: var(--t-workbench-middle-width) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -864,14 +864,14 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .studio-settings-shell.third-party-skills { grid-template-columns: 1fr; grid-template-rows: 58px minmax(0, 1fr); }
 :root .third-party-skills__nav { display: flex; flex-direction: row; align-items: center; gap: 0; padding: 12px 24px; background: transparent; border: 0; overflow: visible; }
 :root .third-party-skills__nav .studio-settings-nav__item { width: auto; min-width: 84px; height: 28px; min-height: 28px; margin: 0; padding: 0 12px; border-radius: 8px; font-size: 12px; text-align: center; box-shadow: none; background: rgba(255,255,255,.88); }
-:root .third-party-skills__nav .studio-settings-nav__item.is-active { background: var(--t-bg-raised); box-shadow: 0 3px 10px rgba(60,70,130,.22); }
+:root .third-party-skills__nav .studio-settings-nav__item.is-active { background: var(--t-bg-raised); box-shadow: 0 3px 10px rgba(0,0,0,.22); }
 
 /* 发布排期：页内一级导航（总览／发布／发布设置）改为一行分段小标签，不再占 136 宽的竖列，主区得到完整宽度 */
 :root .zhifa-module { flex-direction: column; }
 :root .zhifa-module .zf-primary-rail { flex: 0 0 auto; flex-direction: row; align-items: center; gap: 0; padding: 8px 24px 4px; overflow: visible; }
 :root .zhifa-module .zf-primary-rail nav { flex-direction: row; gap: 0; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
 :root .zhifa-module .zf-primary-nav-btn { width: auto; min-width: 84px; min-height: 28px; height: 28px; padding: 0 12px; border-radius: 8px; justify-content: center; font-size: 12px; background: transparent; box-shadow: none; }
-:root .zhifa-module .zf-primary-nav-btn[aria-current="page"], :root .zhifa-module .zf-primary-nav-btn.active, :root .zhifa-module .zf-primary-nav-btn.selected { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.22); }
+:root .zhifa-module .zf-primary-nav-btn[aria-current="page"], :root .zhifa-module .zf-primary-nav-btn.active, :root .zhifa-module .zf-primary-nav-btn.selected { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(0,0,0,.22); }
 :root .zhifa-module .zf-primary-nav-btn svg { display: none; }
 /* 商品模板列太窄时标题和两个按钮会挤成三行：标题单独一行，按钮并排在下面 */
 :root .xhs-product__templates .xhs-product__template-heading { flex-direction: column; align-items: stretch; gap: 8px; }
@@ -928,7 +928,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .workbench-modal--confirmation { padding: 16px 20px 20px; }
 :root .workbench-choice { border-radius: 14px; padding: 6px; background: rgba(255,255,255,.94); backdrop-filter: blur(26px) saturate(1.6); -webkit-backdrop-filter: blur(26px) saturate(1.6); box-shadow: var(--t-shadow-popup); }
 :root .workbench-choice__option { min-height: 34px; border-radius: 10px; justify-content: center; text-align: center; }
-:root .workbench-modal-backdrop, :root .workbench-choice-backdrop { background: rgba(40,44,90,.28); }
+:root .workbench-modal-backdrop, :root .workbench-choice-backdrop { background: rgba(0,0,0,.28); }
 
 /* ===== 抖音草稿常用音乐：多选条目（复选框＋名称，右侧星标设为默认），选中后「带入对话」 ===== */
 :root .mobile-douyin__song { display: flex; align-items: center; gap: 10px; padding: 10px 12px; cursor: pointer; }
@@ -961,7 +961,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 /* ===== 设置·AI 服务顶部账号切换（ChatGPT／DeepSeek）：选谁就显示谁的现有设置，DeepSeek 这类 API 接入不显示上下文与额度 ===== */
 :root .settings-account-switch { display: inline-flex; padding: 3px; margin: 0 0 14px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
 :root .settings-account-switch button { height: 28px; min-width: 92px; padding: 0 14px; border: 0; border-radius: 8px; background: transparent; color: var(--l2); font-size: 12px; cursor: pointer; }
-:root .settings-account-switch button.is-active { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.22); }
+:root .settings-account-switch button.is-active { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(0,0,0,.22); }
 
 /* ===== 归档记录：多选、全选、彻底删除（列表内上下滑动，原型第五轮 14） ===== */
 :root .archived-conversations__bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 4px; }
@@ -977,7 +977,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 
 /* 阅读正文里的旧绿色链接、引用线、引用条统一为蓝紫 */
 :root .knowledge-reader__article a { color: var(--ac-tx); }
-:root .knowledge-reader__article blockquote { border-left: 3px solid rgba(90,124,255,.35); }
+:root .knowledge-reader__article blockquote { border-left: 3px solid rgba(0,0,0,.18); }
 :root .conversation__knowledge-reference { border-left: 3px solid var(--ac); background: rgba(255,255,255,.7); }
 
 /* 发布排期：页内导航去掉占位的图标位，「发布设置」做成与分段条同高的独立小按钮；发布管理里嵌的对话页头不再压住顶部标签 */
@@ -1004,16 +1004,16 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .rj-workspace .rj-template-select p { margin: 0; font-size: 12px; color: var(--l3); line-height: 34px; text-align: center; }
 :root .rj-workspace .rj-corners { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
 :root .rj-workspace .rj-corners span, :root .rj-workspace .rj-corners button { height: 30px; display: grid; place-items: center; border-radius: 8px; background: rgba(255,255,255,.7); box-shadow: var(--sh1); font-size: 12px; font-weight: 600; color: var(--l3); }
-:root .rj-workspace .rj-corners span.is-set { background: var(--t-bg-raised); color: var(--ac-tx); box-shadow: 0 3px 10px rgba(60,70,130,.18); }
+:root .rj-workspace .rj-corners span.is-set { background: var(--t-bg-raised); color: var(--ac-tx); box-shadow: 0 3px 10px rgba(0,0,0,.18); }
 :root .rj-workspace .rj-corners button { font-weight: 400; color: var(--l2); padding: 0; }
 :root .rj-workspace .rj-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 3px; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--sh1); }
 :root .rj-workspace .rj-seg button { height: 26px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; font-size: 12px; color: var(--l2); }
-:root .rj-workspace .rj-seg button[aria-pressed="true"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.18); }
+:root .rj-workspace .rj-seg button[aria-pressed="true"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(0,0,0,.18); }
 /* 处理模式：三张高卡改成一行分段 */
 :root .rj-workspace .rj-mode-header { padding: 0 0 6px; border: 0; }
 :root .rj-workspace .rj-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--sh1); }
 :root .rj-workspace .rj-modes button { height: 28px; min-height: 28px; padding: 0 4px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; font-size: 12px; color: var(--l2); }
-:root .rj-workspace .rj-modes button[aria-pressed="true"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.18); }
+:root .rj-workspace .rj-modes button[aria-pressed="true"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(0,0,0,.18); }
 /* 画布区：白卡片，顶部「画布」标题 */
 :root .rj-workspace .rj-canvas-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; margin: 0 18px 18px 0; padding: 14px 16px 16px; border-radius: 16px; background: var(--t-bg-raised); box-shadow: var(--shc); }
 :root .rj-workspace .rj-canvas-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
@@ -1074,7 +1074,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .video-steps li.is-done span { color: var(--ok, #34C759); }
 :root .video-view-actions { display: inline-flex; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); gap: 0; }
 :root .video-view-actions button { height: 26px; border: 0 !important; border-radius: 8px; background: transparent !important; box-shadow: none !important; font-size: 12px; padding: 0 12px; }
-:root .video-view-actions button[aria-pressed="true"] { background: var(--t-bg-raised) !important; box-shadow: 0 3px 10px rgba(60,70,130,.18) !important; }
+:root .video-view-actions button[aria-pressed="true"] { background: var(--t-bg-raised) !important; box-shadow: 0 3px 10px rgba(0,0,0,.18) !important; }
 /* 图片创作：未开始时不显示「开始创作」页头（原型无页头）；空状态大标题用渐变文字 */
 :root .native-workflow--visual .conversation__header--new { display: none; }
 :root .conversation__empty-title--gradient { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; font-size: 18px; font-weight: 600; }
@@ -1083,6 +1083,11 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .conversation__empty .workbench-mascot + h2 { margin: 18px 0 6px; }
 :root .conversation__empty h2.conversation__empty-title--gradient { font-size: 18px; letter-spacing: -0.01em; opacity: .92; }
 :root .conversation__empty .workbench-mascot ~ p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--t-text-secondary, var(--l1)); }
+:root .conversation__empty .workbench-mascot + p { margin-top: 18px; }
+/* 所有会话页空状态统一带会跟随指针的小球（2026-11-05）：视频等带说明的空状态居中排列 */
+:root .conversation__empty-message:has(.workbench-mascot) { text-align: center; }
+:root .conversation__empty-message .workbench-mascot { margin: 0 auto 18px; filter: drop-shadow(0 12px 22px var(--wb-mascot-shadow)); }
+:root .conversation__empty-message .workbench-mascot + h2 { margin: 0 0 6px; }
 /* 商品管理：模板列标题行「商品模板」＋右侧「＋ 创建」小链接（原型） */
 :root .xhs-product__templates .xhs-product__template-heading { flex-direction: row; align-items: center; justify-content: space-between; }
 :root .xhs-product__templates .xhs-product__template-heading button.xhs-product__link { flex: none; height: auto; padding: 0 2px; border: 0; background: transparent; box-shadow: none; color: var(--ac-tx); font-size: 12px; }
@@ -1107,7 +1112,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .history-workspace__filters { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 :root .history-range { display: inline-flex; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
 :root .history-range button { height: 26px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; font-size: 12px; color: var(--l2); cursor: pointer; }
-:root .history-range button.is-active { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.18); }
+:root .history-range button.is-active { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(0,0,0,.18); }
 :root .history-workspace__filters .workbench-select { flex: 1; min-width: 0; }
 :root .history-preview-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 1fr); gap: 16px; align-items: start; }
 :root .history-preview-grid .history-workspace__preview-body { border-radius: 14px; overflow: hidden; background: var(--t-bg-raised); box-shadow: var(--shc); }
@@ -1168,7 +1173,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .workbench-modal .publishing-workspace__form input { height: 36px; padding: 0 12px; border: 0; border-radius: 10px; background: rgba(255,255,255,.8); box-shadow: var(--sh1); font-size: 13px; color: var(--l1); text-align: center; }
 :root .workbench-modal .publishing-workspace__seg { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--sh1); }
 :root .workbench-modal .publishing-workspace__seg button { height: 30px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; font-size: 13px; color: var(--l2); }
-:root .workbench-modal .publishing-workspace__seg button[aria-pressed="true"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.18); }
+:root .workbench-modal .publishing-workspace__seg button[aria-pressed="true"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(0,0,0,.18); }
 :root .workbench-modal .publishing-workspace__form .publishing-workspace__modal-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
 :root .workbench-modal .publishing-workspace__form .publishing-workspace__modal-actions button { height: 38px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 13px; color: var(--l1); }
 :root .workbench-modal .publishing-workspace__form .publishing-workspace__modal-actions .publishing-workspace__primary { background: var(--t-accent); color: #fff; }
@@ -1193,7 +1198,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .zf-music-modal { display: grid; gap: 12px; }
 :root .zf-seg { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--sh1); }
 :root .zf-seg button { height: 30px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; font-size: 13px; color: var(--l2); }
-:root .zf-seg button[aria-pressed="true"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(60,70,130,.18); }
+:root .zf-seg button[aria-pressed="true"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(0,0,0,.18); }
 :root .zf-music-search { display: flex; gap: 8px; }
 :root .zf-music-search input { flex: 1; height: 36px; padding: 0 12px; border: 0; border-radius: 10px; background: rgba(255,255,255,.8); box-shadow: var(--sh1); font-size: 13px; text-align: center; }
 :root .zf-music-search button { flex: 1; height: 36px; border: 0; border-radius: 10px; color: #fff; }
@@ -1346,7 +1351,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .feedback-dashboard__plot--scrub circle { animation: fd-dot-in .3s ease-out 1.5s both; transition: r .15s ease; }
 :root .feedback-dashboard__scrub line { stroke: var(--ac); stroke-width: 1; stroke-dasharray: 3 3; }
 :root .feedback-dashboard__scrub > g { transition: transform .12s ease-out; }
-:root .feedback-dashboard__scrub rect { fill: var(--t-bg-raised, #fff); stroke: rgba(60,60,67,.12); filter: drop-shadow(0 4px 10px rgba(60,70,130,.14)); }
+:root .feedback-dashboard__scrub rect { fill: var(--t-bg-raised, #fff); stroke: rgba(60,60,67,.12); filter: drop-shadow(0 4px 10px rgba(0,0,0,.14)); }
 :root .feedback-dashboard__scrub text { fill: var(--l2); font-size: 12px; }
 :root .feedback-dashboard__scrub text.is-value { fill: var(--l1); font-weight: 600; }
 @keyframes fd-line-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
@@ -1448,7 +1453,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 
 /* 会话中栏：保留调整后的字号、间距与层级，恢复白色卡片及选中柔光效果。 */
 html:root .conversation__nav.conversation__nav--sample {
-  --nav-line: var(--f3, rgba(120,130,190,.16)); --nav-hover: rgba(120,130,190,.08);
+  --nav-line: var(--f3, rgba(0,0,0,.08)); --nav-hover: rgba(0,0,0,.04);
   padding: 10px 8px 12px;
 }
 html:root .conversation__nav.conversation__nav--sample .conversation__search { margin: 4px 2px 0; }
@@ -1456,7 +1461,7 @@ html:root .conversation__nav.conversation__nav--sample .conversation__search inp
   height: 36px; min-height: 36px; border: 1px solid var(--nav-line); border-radius: 10px; background-color: var(--t-bg-raised);
   background-position: 11px center; padding-left: 32px; font-size: var(--conv-step-size, 13px); color: var(--l1); box-shadow: none;
 }
-html:root .conversation__nav.conversation__nav--sample .conversation__search input:focus { border-color: rgba(90,124,255,.45); outline: none; }
+html:root .conversation__nav.conversation__nav--sample .conversation__search input:focus { border-color: rgba(0,0,0,.35); outline: none; }
 html:root .conversation__nav.conversation__nav--sample .conversation__new-chat {
   justify-content: flex-start; gap: 8px; width: calc(100% - 4px); height: 36px; min-height: 36px; margin: 8px 2px 0; padding: 0 12px;
   border-radius: 10px; background: var(--t-bg-raised); box-shadow: var(--sh1); color: var(--l2); font-size: 14px; font-weight: 400;
@@ -1519,3 +1524,31 @@ html:root .conversation__nav.conversation__nav--sample .conversation__more { dis
 html:root .conversation__nav.conversation__nav--sample .conversation__more:hover { color: var(--l1); background: var(--nav-hover); }
 html.reduce-motion .conversation__nav .conversation__chevron::before { transition: none; }
 @media (prefers-reduced-motion: reduce) { .conversation__nav .conversation__chevron::before { transition: none; } }
+
+/* ===== 2026-11-05 界面统一黑白中性（接近 Grok 风格）=====
+   白底、近黑字、弱分割线；强调色由蓝紫改为近黑，只用于必要强调。成功／警告／危险等语义色保留。
+   本段放在 ui-controls 末尾，覆盖 design-tokens 的第 79 版蓝紫令牌；布局与会话折叠逻辑不变。 */
+:root {
+  --l1: rgba(0,0,0,.88);
+  --l2: rgba(0,0,0,.55);
+  --l3: rgba(0,0,0,.35);
+  --f3: rgba(0,0,0,.06);
+  --ac: #1C1C1E;
+  --ac-t: #F2F2F2;
+  --ac-tx: #1C1C1E;
+  --grad: linear-gradient(135deg, #1C1C1E, #1C1C1E);
+  --sh1: 0 1px 2px rgba(0,0,0,.05), 0 2px 8px rgba(0,0,0,.05);
+  --sh2: 0 2px 4px rgba(0,0,0,.06), 0 6px 16px rgba(0,0,0,.07);
+  --sh3: 0 2px 5px rgba(0,0,0,.09), 0 10px 24px rgba(0,0,0,.11);
+  --shc: 0 1px 2px rgba(0,0,0,.05), 0 5px 16px rgba(0,0,0,.05);
+  --shch: 0 2px 4px rgba(0,0,0,.06), 0 8px 22px rgba(0,0,0,.08);
+  --t-shadow-popup: 0 16px 44px rgba(0,0,0,.16), 0 2px 8px rgba(0,0,0,.06);
+  --t-shadow-composer: 0 1px 2px rgba(0,0,0,.04), 0 8px 20px rgba(0,0,0,.04), 0 24px 48px rgba(0,0,0,.05);
+  --t-shadow-primary: 0 4px 12px rgba(0,0,0,.18);
+  --t-bg-app: #FFFFFF;
+  --t-bg-scrim: rgba(0,0,0,.28);
+}
+/* 空状态标题不再用渐变字，改为近黑正文色 */
+:root .conversation__empty-title--gradient, :root .conversation__empty h2.conversation__empty-title--gradient { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: var(--t-text-primary, #1C1C1E); opacity: 1; }
+/* 侧栏模块图标与设置图标：去掉彩色底，浅灰底配近黑线条图标 */
+:root .module-icon, :root .nav-rail .module-icon, :root .settings-nav-icon { background: #F0F0F0 !important; color: #1C1C1E !important; box-shadow: none !important; }
