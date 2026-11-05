@@ -8,6 +8,47 @@ import { build } from 'esbuild';
 
 export const sourceFiles = ['feishu.js','publisher.js','scheduler.js','import-preparation.js','scheduler-allocator.js','schedule-constraints.json','publish-attempts.js','publish-guard.js','async-utils.js','account-mapping.js','platform-reservations.js','copywriting-validation.js'];
 const hash = value => createHash('sha256').update(value).digest('hex');
+export function patchZhifaRecoverySource(name, source) {
+  const replace = (before, after) => {
+    if (source.split(before).length !== 2) throw new Error(`发布恢复的冻结输入不匹配：${name}`);
+    source = source.replace(before, after);
+  };
+  if (name === 'publisher.js') {
+    source = `const { providerRejection } = require('workbench:publish-recovery');\n` + source;
+    replace('  getPublishRecords,', '  getPublishRecords,\n  getAllPublishTasks,\n  resolveTitleForPlatform,');
+    replace("if (!['published', 'failed_confirmed', 'accepted'].includes(saved.state)) context.store.recordUnknown(scope, attempt.attemptId, error.message);", `if (!['published', 'failed_confirmed', 'accepted'].includes(saved.state)) {
+            const rejection = providerRejection(error);
+            if (saved.state === 'submitting' && rejection) context.store.recordRejected(scope, attempt.attemptId, { rejectionCode: rejection.code, evidence: { ...rejection, source: 'provider-rejection' } });
+            else context.store.recordUnknown(scope, attempt.attemptId, error.message);
+          }`);
+  }
+  if (name === 'publish-attempts.js') {
+    replace('  recordRejected(scope, attemptId, { rejectionCode } = {}) {', `  recoverForRetry(scope, attemptId, { expectedAttemptHash, evidence } = {}) {
+    return this._mutate(scope, state => {
+      const attempt = this._attempt(state, attemptId);
+      const intentId = 'recovery:' + attemptId;
+      const permitId = hash({ scope: state.scope, source: 'manual', intentId });
+      if (state.permits[permitId]) return state.permits[permitId];
+      if (state.currentPermitId !== attempt.permitId || hash(attempt) !== expectedAttemptHash) reject('STALE_INTENT', '原发布记录已变化，请重新核验');
+      if (attempt.state === 'published' || Object.values(state.attempts).some(a => a.attemptId !== attemptId && !TERMINAL_STATES.has(a.state))) reject('OLD_UNRESOLVED', '存在其他未确认的发布事实');
+      if (attempt.state !== 'failed_confirmed') {
+        if (attempt.taskId || !['unknown', 'submitting'].includes(attempt.state)) reject('INVALID_STATE', '当前尝试不适用无任务恢复');
+        const rejected = ['legacy-response', 'provider-rejection'].includes(evidence?.source) && evidence.httpStatus === 403 && evidence.code === 'CLIENT_OFFLINE';
+        const confirmed = evidence?.source === 'user-confirmed-unpublished' && typeof evidence.token === 'string' && typeof evidence.taskListHash === 'string' && Number.isFinite(evidence.checkedAt) && this.now() - evidence.checkedAt >= 0 && this.now() - evidence.checkedAt < 60000;
+        if (!rejected && !confirmed) reject('INVALID_INTENT', '缺少明确拒收或本次核单确认');
+        if (confirmed && this.now() - attempt.createdAt < 5 * 60 * 1000) reject('INVALID_STATE', '原请求可能仍在执行，请五分钟后再核验');
+        this._event(attempt, 'failed_confirmed', { recovery: evidence });
+      }
+      const permit = this._newPermit(state, permitId, { source: 'manual', intentId, previousAttemptId: attemptId, recovery: evidence, baselineVersion: state.baseline?.version ?? null, baselineAttemptId: state.baseline?.attemptId ?? null });
+      if (state.baseline) state.baseline.consumedByPermit = permitId;
+      return permit;
+    });
+  }
+  recordRejected(scope, attemptId, { rejectionCode, evidence } = {}) {`);
+    replace("return this._event(attempt, 'failed_confirmed', { rejectionCode: String(rejectionCode) });", "return this._event(attempt, 'failed_confirmed', { rejectionCode: String(rejectionCode), ...(evidence ? { rejection: evidence } : {}) });");
+  }
+  return source;
+}
 export function patchZhifaTaskPagination(code) {
   const before = `      const tasks = [];
       for (let page = 1; page <= 100; page++) {
@@ -23,6 +64,8 @@ export function patchZhifaTaskPagination(code) {
       for (let page = 1; ; page++) {
         const result = await getPublishRecordsApi(yixiaoerConfig, { page, size: 200 });
         if (!Array.isArray(result.data)) throw new Error("蚁小二任务分页返回格式无效");
+        if (result.totalSize === null || result.totalSize === undefined) throw new Error("任务总数未提供，无法确认已完整核单");
+        if (Number(result.page) !== page || !Number.isSafeInteger(Number(result.size)) || Number(result.size) <= 0 || Number(result.size) > 200 || result.data.length > Number(result.size)) throw new Error("任务分页信息无效，无法确认已完整核单");
         if (result.totalSize !== null && result.totalSize !== undefined) {
           const total = Number(result.totalSize);
           if (!Number.isSafeInteger(total) || total < 0 || expectedTotal !== null && total !== expectedTotal) throw new Error("蚁小二任务总数无效或查询期间发生变化，本轮不提交");
@@ -35,7 +78,7 @@ export function patchZhifaTaskPagination(code) {
         }
         tasks.push(...result.data);
         if (expectedTotal !== null && tasks.length > expectedTotal) throw new Error("蚁小二任务数量超过返回总数，本轮不提交");
-        if (result.data.length < 200) {
+        if (result.data.length < Number(result.size)) {
           if (expectedTotal !== null && tasks.length !== expectedTotal) throw new Error("蚁小二任务分页提前结束，未能完整读取，本轮不提交");
           return tasks;
         }
@@ -50,16 +93,20 @@ export function patchZhifaTaskPagination(code) {
   code = code.slice(0, start) + metadata.replace('totalSize: result?.totalSize || 0', 'totalSize: result?.totalSize ?? null') + code.slice(end);
   return code.replace(before, after);
 }
-export async function prepareZhifaIntegration(sourceRoot, outputRoot) {
+export async function prepareZhifaIntegration(sourceRoot, outputRoot, options = {}) {
   const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const sources = {};
   for (const name of sourceFiles) sources[name] = hash(await fs.readFile(path.join(sourceRoot, 'src', name)));
-  const commit = execFileSync('git', ['rev-parse','HEAD'], { cwd: sourceRoot, encoding: 'utf8' }).trim();
+  const commit = options.sourceCommit ?? execFileSync('git', ['rev-parse','HEAD'], { cwd: sourceRoot, encoding: 'utf8' }).trim();
+  const inherited = options.sourceManifest;
+  if (inherited && (inherited.sourceCommit !== commit || JSON.stringify(inherited.sources) !== JSON.stringify(sources))) throw new Error('原冻结清单与本轮源文件不一致');
   const result = await build({ entryPoints: [path.join(projectRoot, 'scripts/zhifa-integration-entry.cjs')], bundle: true, platform: 'node', target: 'node22', format: 'cjs', write: false, metafile: true, plugins: [{ name: 'isolated-zhifa', setup(builder) {
     builder.onResolve({ filter: /^zhifa-source\// }, args => ({ path: path.join(sourceRoot, 'src', args.path.slice('zhifa-source/'.length)) }));
     builder.onResolve({ filter: /^\.\/config-store\.js$/ }, () => ({ path: path.join(projectRoot, 'scripts/zhifa-integration-config.cjs') }));
     builder.onResolve({ filter: /^\.\/ai-writer\.js$/ }, () => ({ path: path.join(projectRoot, 'scripts/zhifa-integration-writing.cjs') }));
     builder.onResolve({ filter: /^axios$/ }, () => ({ path: path.join(sourceRoot, 'node_modules/axios/dist/node/axios.cjs') }));
+    builder.onResolve({ filter: /^workbench:publish-recovery$/ }, () => ({ path: path.join(projectRoot, 'scripts/zhifa-publish-recovery.cjs') }));
+    builder.onLoad({ filter: /\/(publisher|publish-attempts)\.js$/ }, async args => ({ contents: patchZhifaRecoverySource(path.basename(args.path), await fs.readFile(args.path, 'utf8')), loader: 'js' }));
     builder.onLoad({ filter: /scheduler-allocator\.js$/ }, async args => ({ contents: (await fs.readFile(args.path, 'utf8')).replace("JSON.parse(fs.readFileSync(path.join(__dirname, 'schedule-constraints.json'), 'utf8'))", "require('./schedule-constraints.json')"), loader: 'js' }));
   }}] });
   const forbidden = /(?:^|\/)(?:server\.js|config-store\.js|bitbrowser[^/]*|playwright[^/]*|artifact-lookup\.js)$/;
@@ -73,7 +120,7 @@ export async function prepareZhifaIntegration(sourceRoot, outputRoot) {
   const externalImports = [...new Set(Object.values(result.metafile.outputs).flatMap(output => output.imports.filter(item => item.external).map(item => item.path)))].sort();
   if (externalImports.some(name => !isBuiltin(name))) throw new Error('运行资源包含未打包第三方依赖');
   const adapterSources = {};
-  for (const name of ['prepare-zhifa-integration.mjs','zhifa-integration-entry.cjs','zhifa-integration-config.cjs','zhifa-integration-writing.cjs']) adapterSources[name] = hash(await fs.readFile(path.join(projectRoot, 'scripts', name)));
+  for (const name of ['prepare-zhifa-integration.mjs','zhifa-integration-entry.cjs','zhifa-integration-config.cjs','zhifa-integration-writing.cjs','zhifa-publish-recovery.cjs']) adapterSources[name] = hash(await fs.readFile(path.join(projectRoot, 'scripts', name)));
   const dependencyVersions = {};
   for (const relative of Object.keys(dependencies)) {
     const components = relative.split('/'); const name = relative.startsWith('@') ? components.slice(0, 2).join('/') : components[0];
@@ -87,7 +134,7 @@ export async function prepareZhifaIntegration(sourceRoot, outputRoot) {
   const output = `import { createRequire } from 'node:module';\nfunction createModule() {\nconst require = createRequire(import.meta.url); const module = { exports: {} }; const exports = module.exports;\n${code}\nreturn module.exports;\n}\nexport function createZhifaRuntime(options) { return createModule().createRuntime(options); }\nexport function createZhifaPureHelpers() { return createModule().createPureHelpers(); }\nconst pureHelpers = createZhifaPureHelpers();\nexport const orderAttachmentsForDownload = pureHelpers.orderAttachmentsForDownload;\nexport const validateImportSchedule = pureHelpers.validateImportSchedule;\nexport const constraints = pureHelpers.constraints;\n`;
   await fs.mkdir(outputRoot, { recursive: true });
   await fs.writeFile(path.join(outputRoot, 'integration-runtime.mjs'), output);
-  const manifest = { schemaVersion: 1, sourceCommit: commit, sources, adapterSources, dependencies, dependencyVersions, externalImports, bundleSha256: hash(output), exclusions: ['server','config-store','bitbrowser','playwright','private-settings','account-data'] };
+  const manifest = { schemaVersion: 1, sourceCommit: commit, sources, adapterSources, dependencies, dependencyVersions, externalImports, bundleSha256: hash(output), exclusions: ['server','config-store','bitbrowser','playwright','private-settings','account-data'], ...(inherited?.sourceOverrides ? { sourceOverrides: inherited.sourceOverrides } : {}), ...(inherited?.sourceSnapshot ? { sourceSnapshot: inherited.sourceSnapshot } : {}) };
   await fs.writeFile(path.join(outputRoot, 'integration-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
   return manifest;
 }

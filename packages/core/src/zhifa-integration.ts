@@ -5,7 +5,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { ZhifaBackupService, type ZhifaBackupSettings } from "./zhifa-backup.js";
-import type { ZhifaScheduleValidation, ZhifaUploadSession, ZhifaMusicLibrary, ZhifaMusicValidation, ZhifaMusicItem } from "./zhifa-integration-types.js";
+import type { ZhifaScheduleValidation, ZhifaUploadSession, ZhifaMusicLibrary, ZhifaMusicValidation, ZhifaMusicItem, ZhifaRecoveryConfirmation } from "./zhifa-integration-types.js";
 import type { ZhifaRuntimeConfig, ZhifaPlatform, ZhifaSource, ZhifaScanNote, ZhifaScanResult, ZhifaImportInput, ZhifaImportPreview, ZhifaImportResult, ZhifaImportJob, ZhifaAccounts, ZhifaAccount, ZhifaRecord, ZhifaRecordPage, ZhifaSchedulerStatus, ZhifaIntegrationStatus, ZhifaWorkspaceState, ZhifaWorkspaceSnapshot } from "./zhifa-integration-types.js";
 export * from "./zhifa-integration-types.js";
 
@@ -20,7 +20,7 @@ export interface ZhifaRuntime {
   validateImportSchedule(input: unknown): ZhifaScheduleValidation;
   collectReservations(records: ZhifaRecord[]): JsonObject[];
   createRecordOnce(fields: JsonObject, platform: ZhifaPlatform): Promise<{ recordId: string }>;
-  getScheduler(): { start(options: { platforms: string[] }): void; stop(): void; manualPublishNow(): Promise<unknown>; publishSpecificRecord(id: string): Promise<unknown> };
+  getScheduler(): { start(options: { platforms: string[] }): void; stop(): void; manualPublishNow(options?: { recovery?: ZhifaRecoveryConfirmation }): Promise<unknown>; publishSpecificRecord(id: string, options?: { recovery?: ZhifaRecoveryConfirmation }): Promise<unknown> };
   status(): ZhifaSchedulerStatus;
   activity(): { running: boolean; publishing: boolean; scanning: boolean; queued: number };
   authorization(): Partial<Record<ZhifaPlatform, string[]>>;
@@ -603,8 +603,16 @@ export class ZhifaIntegrationService {
     this.#publishLease?.runtime?.dispose();
     this.#releaseIdleLease();
   }
-  async scheduler(projectId: string, action: "start" | "stop" | "publish", input: { platforms?: string[]; recordId?: string } = {}) {
+  async scheduler(projectId: string, action: "start" | "stop" | "publish", input: { platforms?: string[]; recordId?: string; recovery?: ZhifaRecoveryConfirmation } = {}) {
     text(projectId, "项目编号", 200);
+    if (input.recordId !== undefined && (typeof input.recordId !== 'string' || !/^[\w-]{1,200}$/.test(input.recordId))) fail('记录编号无效');
+    if (input.recovery) {
+      const r = input.recovery;
+      if (action !== 'publish' || !input.recordId || typeof r !== 'object' || !/^[a-f0-9-]{36}$/i.test(r.token)
+        || (r.confirmUnpublished === true) === (r.confirmExisting === true)
+        || Object.keys(r).some(key => !['token', 'confirmUnpublished', 'confirmExisting', 'taskId'].includes(key))
+        || r.confirmExisting === true && (typeof r.taskId !== 'string' || !r.taskId || r.taskId.length > 200)) fail('恢复确认须绑定本次核验和唯一记录');
+    }
     if (this.options.publishingWorkspaceManaged && action !== 'stop') fail('发布已统一到「发布管理」，请在统一任务中选择比特浏览器或蚁小二渠道');
     this.#releaseIdleLease();
     if (action === "stop") {
@@ -647,7 +655,7 @@ export class ZhifaIntegrationService {
         if (JSON.stringify(input.platforms) !== '["xiaohongshu"]') fail("当前调度仅支持小红书");
         runtime.getScheduler().start({ platforms: input.platforms! }); return runtime.status();
       }
-      if (input.recordId) { if (!/^[\w-]+$/.test(input.recordId)) fail("记录编号无效"); await runtime.getScheduler().publishSpecificRecord(input.recordId); }
+      if (input.recordId) { if (!/^[\w-]+$/.test(input.recordId)) fail("记录编号无效"); await runtime.getScheduler().publishSpecificRecord(input.recordId, { recovery: input.recovery }); }
       else await runtime.getScheduler().manualPublishNow();
       return runtime.status();
     } finally {

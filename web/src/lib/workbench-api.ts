@@ -124,7 +124,7 @@ export const workbenchApi = {
   getZhifaImportJob: (projectId: string, jobId: string) => api<ZhifaImportJob>("GET", `/api/zhifa/import/jobs/${encodeURIComponent(jobId)}?projectId=${encodeURIComponent(projectId)}`),
   startZhifaScheduler: (projectId: string, platforms: ZhifaPlatform[]) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/start", { projectId, platforms }),
   stopZhifaScheduler: (projectId: string) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/stop", { projectId }),
-  publishZhifaRecord: (projectId: string, recordId?: string) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/publish", { projectId, recordId }),
+  publishZhifaRecord: (projectId: string, recordId?: string, recovery?: import("@core/zhifa-integration-types.js").ZhifaRecoveryConfirmation) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/publish", { projectId, recordId, recovery }),
   createRongjingBackup: () => api<RongjingBackupResult>("POST", "/api/rongjing/backups"),
   uploadRongjingRestoreArchive: (file: Blob, signal?: AbortSignal) => api<{ archiveId: string; bytes: number; sha256: string }>("POST", "/api/rongjing/restore-uploads", file, signal, "application/zip"),
   previewRongjingRestore: (input: { archiveId: string; mode: "merge" | "replace" }, signal?: AbortSignal) => api<RongjingRestorePlan>("POST", "/api/rongjing/restores/preview", input, signal),

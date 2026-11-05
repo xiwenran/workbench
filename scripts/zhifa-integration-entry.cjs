@@ -8,6 +8,8 @@ exports.createRuntime = function(options) {
   storage.configure(options);
   if (options.axiosAdapter) require('axios').defaults.adapter = options.axiosAdapter;
   const Feishu = require('zhifa-source/feishu.js');
+  const recovery = require('./zhifa-publish-recovery.cjs');
+  recovery.installFeishuReadRecovery(Feishu, (level, message) => scheduler?.log(level, message));
   const originalToken = Feishu.prototype.getAccessToken;
   Feishu.prototype.getAccessToken = async function(...args) { const token = await originalToken.apply(this, args); if (typeof token !== 'string' || !token.trim()) throw new Error('飞书认证未返回有效访问令牌'); return token; };
   const publisher = require('zhifa-source/publisher.js');
@@ -29,6 +31,7 @@ exports.createRuntime = function(options) {
     if (!scheduler) {
       const Scheduler = require('zhifa-source/scheduler.js');
       scheduler = new Scheduler(options.config);
+      recovery.installSchedulerRecovery(scheduler, publisher, storage);
     }
     return scheduler;
   };

@@ -19,10 +19,10 @@ async function queryTasks(mode) {
       pages.push(page);
       if (mode === 'error') throw new Error('fixture network unavailable');
       const current = mode === 'repeat' ? 1 : page;
-      const count = page > 101 ? 0 : mode === 'short' && page === 101 ? 10 : 200;
+      const count = mode === 'capped' ? page <= 2 ? 50 : 0 : page > 101 ? 0 : mode === 'short' && page === 101 ? 10 : 200;
       const rows = Array.from({ length: count }, (_, i) => ({ id: `task-${current}-${i}`, taskSetStatus: 'allsuccessful' }));
       if (mode === 'overlap' && page === 2) rows[0].id = 'task-1-0';
-      data = { data: { data: rows, totalSize: mode === 'zero-change' && page === 2 ? 0 : 20200 } };
+      data = { data: { data: rows, ...(mode === 'no-total' ? {} : { totalSize: mode === 'capped' ? 100 : mode === 'zero-change' && page === 2 ? 0 : 20200 }), size: mode === 'capped' ? 50 : 200, page } };
     }
     return { data, status: 200, statusText: 'OK', headers: {}, config: request };
   } });
@@ -50,4 +50,11 @@ test('跨页部分重复时停止，避免遗漏其他任务', async () => {
 });
 test('已知任务总数变为零时仍识别数据变化', async () => {
   await assert.rejects(queryTasks('zero-change'), /总数无效或查询期间发生变化/);
+});
+test('服务端限制每页50条时继续读到总数，不误认为末页', async () => {
+  const result = await queryTasks('capped');
+  assert.deepEqual(result.pages, [1,2]);
+});
+test('缺少总数时拒绝声称核单完整', async () => {
+  await assert.rejects(queryTasks('no-total'), /总数未提供/);
 });
