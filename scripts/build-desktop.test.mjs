@@ -488,7 +488,7 @@ test("商品打包资源必须包含两份技能与七张参考，缺项或混�
   assert.throws(() => validateProductWorkspaceEntries(productResourceFiles.slice(1)), /商品模板与技能/);
   assert.throws(() => validateProductWorkspaceEntries([...productResourceFiles, "skills/other/SKILL.md"]), /商品模板与技能/);
   assert.throws(() => validateProductWorkspaceEntries([...productResourceFiles, "skills/baidu-netdisk/tests/test_extra.py"]), /商品模板与技能/);
-  for (const name of ['audit_log', 'operation_control']) {
+  for (const name of ['audit_log', 'batch_upload', 'operation_control']) {
     const file = `skills/xiaohongshu-product-upload/runtime/${name}.py`;
     assert.ok(productResourceFiles.includes(file));
     assert.throws(() => validateProductWorkspaceEntries(productResourceFiles.filter(item => item !== file)), /商品模板与技能/);

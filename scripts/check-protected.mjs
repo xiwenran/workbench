@@ -82,6 +82,7 @@ export const productResourceFiles = [
   "skills/xiaohongshu-product-upload/references/usage.md",
   "skills/xiaohongshu-product-upload/requirements.txt",
   "skills/xiaohongshu-product-upload/runtime/audit_log.py",
+  "skills/xiaohongshu-product-upload/runtime/batch_upload.py",
   "skills/xiaohongshu-product-upload/runtime/browser_pages.py",
   "skills/xiaohongshu-product-upload/runtime/delivery_shares.py",
   "skills/xiaohongshu-product-upload/runtime/local_assets.py",
