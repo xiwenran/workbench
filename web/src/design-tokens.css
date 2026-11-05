@@ -11,24 +11,24 @@
   --t-workbench-middle-divider: color-mix(in srgb, var(--t-gray-4) 45%, transparent);
 
   /* 第 79 版：蓝紫强调、三级文字与白色填充。历史变量继续映射。 */
-  --l1: rgba(24,26,52,.9);
-  --l2: rgba(54,58,96,.66);
-  --l3: rgba(54,58,96,.4);
+  --l1: rgba(28,28,30,0.9);
+  --l2: rgba(28,28,30,0.66);
+  --l3: rgba(28,28,30,0.4);
   --f1: rgba(255,255,255,.72);
   --f2: rgba(255,255,255,.5);
-  --f3: rgba(120,130,190,.16);
-  --ac: #5A7CFF;
-  --ac-t: #F1F3FF;
-  --ac-tx: #2F6FE0;
-  --grad: linear-gradient(135deg, #6B97FF, #9A74FF);
-  --sh1: 0 1px 2px rgba(60,70,130,.07), 0 2px 8px rgba(60,70,130,.08);
-  --sh2: 0 2px 4px rgba(60,70,130,.09), 0 6px 16px rgba(60,70,130,.11);
-  --sh3: 0 2px 5px rgba(60,70,130,.14), 0 10px 24px rgba(60,70,130,.18);
-  --shc: 0 1px 2px rgba(60,70,130,.07), 0 5px 16px rgba(60,70,130,.08);
-  --shch: 0 2px 4px rgba(60,70,130,.09), 0 8px 22px rgba(60,70,130,.12);
-  --t-shadow-popup: 0 16px 44px rgba(60,70,150,.26), 0 2px 8px rgba(60,70,150,.10);
-  --t-shadow-composer: 0 1px 2px rgba(70,90,170,.05), 0 8px 20px rgba(70,90,170,.06), 0 24px 48px rgba(70,90,170,.07);
-  --t-shadow-primary: 0 4px 12px rgba(110,100,255,.28);
+  --f3: rgba(28,28,30,0.16);
+  --ac: #1C1C1E;
+  --ac-t: #F2F2F2;
+  --ac-tx: #1C1C1E;
+  --grad: linear-gradient(135deg, #1C1C1E, #1C1C1E);
+  --sh1: 0 1px 2px rgba(0,0,0,0.056), 0 2px 8px rgba(0,0,0,0.064);
+  --sh2: 0 2px 4px rgba(0,0,0,0.072), 0 6px 16px rgba(0,0,0,0.088);
+  --sh3: 0 2px 5px rgba(0,0,0,0.112), 0 10px 24px rgba(0,0,0,0.144);
+  --shc: 0 1px 2px rgba(0,0,0,0.056), 0 5px 16px rgba(0,0,0,0.064);
+  --shch: 0 2px 4px rgba(0,0,0,0.072), 0 8px 22px rgba(0,0,0,0.096);
+  --t-shadow-popup: 0 16px 44px rgba(0,0,0,0.208), 0 2px 8px rgba(0,0,0,0.08);
+  --t-shadow-composer: 0 1px 2px rgba(0,0,0,0.04), 0 8px 20px rgba(0,0,0,0.048), 0 24px 48px rgba(0,0,0,0.056);
+  --t-shadow-primary: 0 4px 12px rgba(0,0,0,0.224);
   --t-accent: var(--ac);
   --t-accent-solid: var(--ac);
   --t-accent-hover: var(--ac);
@@ -51,20 +51,20 @@
   --t-gray-6: #f2f2f7;
 
   /* ── 表面与背景 ─────────────────────────────────── */
-  --t-bg-app: #FDFDFF;
-  --t-bg-rail: linear-gradient(90deg, rgba(255,255,255,.7), rgba(255,255,255,.4));
-  --t-bg-sidebar: linear-gradient(90deg, rgba(255,255,255,.3), rgba(255,255,255,0));
+  --t-bg-app: #FFFFFF;
+  --t-bg-rail: #F7F7F7;
+  --t-bg-sidebar: #F5F5F5;
   --t-bg-subtle: var(--f1);
   --t-bg-raised: #ffffff;
   --t-bg-sunken: var(--f2);
-  --t-bg-scrim: rgba(40,44,90,.28);
+  --t-bg-scrim: rgba(28,28,30,0.28);
   --t-bg-gradient-stage: transparent;
   --t-bg-gradient-rail: var(--t-bg-rail);
 
   /* ── 毛玻璃 ─────────────────────────────────────── */
   --t-glass-bg: rgba(255, 255, 255, 0.72);
   --t-glass-bg-strong: rgba(255,255,255,.94);
-  --t-glass-filter: saturate(1.6) blur(28px);
+  --t-glass-filter: saturate(1) blur(28px);
   --t-glass-line: transparent;
 
   /* ── 文字 ───────────────────────────────────────── */
@@ -313,13 +313,13 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(96,106,180,.26);
+  background: rgba(28,28,30,0.26);
   border: 0;
   background-clip: padding-box;
   border-radius: var(--t-radius-pill);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(96,106,180,.4);
+  background: rgba(28,28,30,0.4);
   background-clip: padding-box;
 }
 

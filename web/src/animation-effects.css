@@ -20,12 +20,12 @@
 .animation-gallery__tools { min-height: 36px; }
 .animation-gallery__packs { display: flex; gap: 5px; overflow-x: auto; white-space: nowrap; }
 .animation-gallery__packs button { flex: none; border: 0; border-radius: 8px; padding: 6px 10px; color: var(--studio-text-secondary); background: transparent; cursor: pointer; font-size: 12px; }
-.animation-gallery__packs button.is-active { color: #087c43; background: #eaf8f0; }
+.animation-gallery__packs button.is-active { color: #1C1C1E; background: #F0F0F0; }
 .animation-gallery__tools input { flex: 0 0 165px; min-width: 120px; padding: 7px 10px; border: 1px solid var(--studio-border-subtle); border-radius: 8px; font-size: 12px; }
 .animation-gallery__scroll { min-height: 0; flex: 1; margin-top: 8px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: none; outline-offset: -2px; }
 .animation-gallery__cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); align-content: start; gap: 10px; padding: 2px 2px 8px; }
 .animation-gallery__card { display: flex; flex-direction: column; min-width: 0; padding: 0; border: 1px solid var(--studio-border-subtle); border-radius: 10px; background: var(--ui-white); overflow: hidden; text-align: left; cursor: pointer; }
-.animation-gallery__card:hover, .animation-gallery__card:focus-visible { border-color: #07c160; box-shadow: 0 0 0 2px #07c16022; }
+.animation-gallery__card:hover, .animation-gallery__card:focus-visible { border-color: rgba(0,0,0,0.8); box-shadow: 0 0 0 2px rgba(0,0,0,.08); }
 .animation-gallery__canvas, .animation-gallery__detail-canvas { display: block; overflow: hidden; background: #f5f6f8; }
 .animation-gallery__canvas canvas, .animation-gallery__detail-canvas canvas { display: block; width: 100%; height: auto; }
 .animation-gallery__card-text { display: grid; gap: 2px; padding: 6px 9px; }
@@ -100,7 +100,7 @@
 :root :is(.skills-page__plugins.is-active, .skills-page__item.is-active) { position: relative; }
 :root :is(.skills-page__plugins.is-active, .skills-page__item.is-active)::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 2px; pointer-events: none;
-  background: conic-gradient(from var(--rot), transparent 0 55%, #7BB4FF 72%, #9C86FF 86%, #7FE0CF 96%, transparent);
+  background: conic-gradient(from var(--rot), transparent 0 55%, rgba(0,0,0,.28) 72%, rgba(0,0,0,.16) 86%, rgba(0,0,0,.06) 96%, transparent);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor; mask-composite: exclude;

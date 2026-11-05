@@ -11,11 +11,11 @@
 .mobile-douyin__section-heading button,.mobile-douyin__notice button { border:0;background:transparent;color:var(--ui-muted,#777);padding:4px 7px;font-size:13px; }
 .mobile-douyin__music { display:flex;flex-direction:column;gap:8px; }
 .mobile-douyin__song { display:flex;align-items:center;gap:10px;border:1px solid transparent;border-radius:9px;background:var(--ui-white,#fff);padding:12px 10px;text-align:left;width:100%; }
-.mobile-douyin__song[aria-pressed=true] { border-color:#07c160; }
+.mobile-douyin__song[aria-pressed=true] { border-color:#1C1C1E; }
 .mobile-douyin strong { display:block;font-size:13px;font-weight:500;overflow-wrap:anywhere; }
 .mobile-douyin small { display:block;margin-top:4px;font-size:11px;line-height:1.5;color:var(--ui-muted,#777);overflow-wrap:anywhere; }
-.mobile-douyin__music-icon { display:grid;place-items:center;width:32px;height:36px;font-size:22px;color:#07c160;flex:none; }
-.mobile-douyin__selected { margin-left:auto;color:#07c160;font-size:15px; }
+.mobile-douyin__music-icon { display:grid;place-items:center;width:32px;height:36px;font-size:22px;color:#1C1C1E;flex:none; }
+.mobile-douyin__selected { margin-left:auto;color:#1C1C1E;font-size:15px; }
 .mobile-douyin__notes { flex:1; }
 .mobile-douyin__note { display:flex;gap:10px;width:100%;text-align:left;background:transparent;border:0;border-radius:8px;padding:10px 4px; }
 .mobile-douyin__note:hover { background:var(--ui-white,#fff); }
@@ -32,8 +32,8 @@
 .mobile-douyin__music-form input { font:inherit;padding:9px 10px;border:1px solid #dedede;border-radius:7px; }
 .mobile-douyin__music-form>div { display:flex;justify-content:flex-end;gap:10px; }
 .mobile-douyin__music-form button { border:0;border-radius:7px;padding:8px 12px;font:inherit; }
-.mobile-douyin__music-form button[type=submit] { background:#07c160;color:white; }
-.mobile-douyin button:focus-visible { outline:2px solid #07c160;outline-offset:3px; }
-.module-icon--phone { --module-color:#07c160; }
+.mobile-douyin__music-form button[type=submit] { background:#1C1C1E;color:white; }
+.mobile-douyin button:focus-visible { outline:2px solid rgba(0,0,0,0.8);outline-offset:3px; }
+.module-icon--phone { --module-color:#1C1C1E; }
 @media(max-width:900px) { .mobile-douyin { grid-template-columns:230px minmax(0,1fr); }.mobile-douyin__sidebar { padding:16px 10px; } }
 @media(max-width:620px) { .mobile-douyin { grid-template-columns:1fr;overflow:auto; }.mobile-douyin__sidebar { max-height:240px; }.mobile-douyin__main { min-height:500px; } }
