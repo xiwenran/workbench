@@ -486,9 +486,25 @@ button:hover:not(:disabled) { background-color: var(--ui-hover); }
 .conversation__efforts button { border: 0; padding: 6px 9px; border-radius: 7px; background: transparent; font: inherit; font-size: 12px; cursor: pointer; }
 .conversation__efforts button[aria-pressed="true"] { background: #F0F0F0; color: var(--t-accent-text); }
 .conversation__header { min-height: 44px; height: 44px; padding: 4px 18px; background: #FFFFFF; }
+.workspace-env { position: absolute; top: calc(100% + 8px); right: 12px; z-index: 40; width: min(420px, calc(100vw - 48px)); max-height: min(640px, calc(100vh - 80px)); overflow: auto; padding: 14px; border: 1px solid #E6E6E8; border-radius: 16px; background: #F7F7F8; box-shadow: 0 16px 40px #00000014; -webkit-app-region: no-drag; }
+.workspace-env header, .workspace-env__row, .workspace-env__apps, .workspace-env__tree { display: flex; align-items: center; gap: 8px; }
+.workspace-env header { justify-content: space-between; margin-bottom: 8px; font-size: 13px; letter-spacing: 0.08em; }
+.workspace-env__row, .workspace-env__tree { justify-content: space-between; min-height: 32px; }
+.workspace-env__row strong, .workspace-env__tree span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.workspace-env__apps { flex-wrap: wrap; margin: 8px 0; }
+.workspace-env button, .workspace-env select, .workspace-env input { border: 0; border-radius: 10px; background: #FFFFFF; color: inherit; font: inherit; }
+.workspace-env button, .workspace-env select { min-height: 32px; padding: 0 10px; }
+.workspace-env input { width: 100%; min-height: 32px; padding: 0 10px; }
+.workspace-env label { display: grid; gap: 4px; margin-top: 8px; }
+.workspace-env__note, .workspace-env p { color: #6E6E73; font-size: 12px; }
+.workspace-env__add input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.conversation-inspector__tabs { display: flex; gap: 4px; }
+.conversation-inspector__tabs button { min-height: 28px; padding: 0 8px; border-radius: 8px; background: transparent; }
+.conversation-inspector__tabs button[aria-selected="true"] { background: #F2F2F3; }
+.conversation-inspector section button { display: flex; gap: 8px; width: 100%; text-align: left; }
 .conversation__header strong { font-size: 14px; }
 .conversation__header--new .conversation__header-title { position: absolute; left: 50%; width: min(360px, calc(100% - 120px)); transform: translateX(-50%); text-align: center; pointer-events: none; }
-.conversation__header--new .conversation__preview-toggle { margin-left: auto; }
+.conversation__header--new .conversation__env-toggle { margin-left: auto; }
 .app-shell-v2 .conversation__header { position: fixed; inset: 0 0 auto 128px; z-index: 30; }
 .app-shell-v2 .native-workflow__conversation { position:relative; }
 .app-shell-v2 .native-workflow__conversation .conversation__header { position:absolute; inset:0 0 auto 0; }

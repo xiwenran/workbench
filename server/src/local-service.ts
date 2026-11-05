@@ -38,6 +38,7 @@ import { createSkillsRouter } from "./routes/skills.js";
 import { createSystemRouter } from "./routes/system.js";
 import { createTextToolsRouter } from "./routes/text-tools.js";
 import { createConversationsRouter } from "./routes/conversations.js";
+import { createWorkspaceEnvironmentRouter } from "./routes/workspace-environment.js";
 import { ConversationService } from "../../packages/core/src/conversation-service.js";
 import { CodexConversationClient } from "../../packages/core/src/codex-conversation-client.js";
 import { CodexAccountService } from "../../packages/core/src/codex-account-service.js";
@@ -686,6 +687,15 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createTextToolsRouter(svc));
   // 监听后会回填真实端口，路由保留同一授权对象；服务依赖独立注入。
   api.route("/", createConversationsRouter(conversations, svc, authorization, auxWorkers));
+  api.route("/", createWorkspaceEnvironmentRouter(async () => {
+    const [projects, directories, business, settings] = await Promise.all([
+      svc.listProjects(), conversations.listDirectories(), svc.getBusinessWorkspaces(), svc.loadSettings()
+    ]);
+    return [...projects.filter((project) => project.status !== "missing").map((project) => project.path),
+      ...directories.filter((directory) => directory.status === "available").map((directory) => directory.cwd),
+      ...Object.values(business).map((project) => project.path), settings.projectRoot]
+      .filter((value): value is string => typeof value === "string" && value.length > 0);
+  }));
   api.route("/", createEchoRouter(echoRulePackages, authorization, new EchoRuntimeStatusService(options.managedCodex ? client : undefined), echoHooks, { library: knowledgeLibrary, reader: knowledgeCurrentReader }, { get available() { return !!bundledEcho; }, get version() { return bundledEcho?.version ?? null; }, get capabilities() { return bundledEcho?.capabilities ?? []; }, ...(bundledEchoError ? { reason: bundledEchoError } : {}) }));
   api.route("/", createKnowledgeRouter(knowledgeLibrary, authorization, knowledgeWorkflowRules, knowledgeInitializer, knowledgeLint, knowledgeSaver, knowledgeIngest, knowledgeIntake, knowledgeSync, options.managedCodex ? { get available() { return !!bundledEcho; }, get reason() { return bundledEchoError; } } : undefined, knowledgeReaderState, knowledgePageEditor, knowledgeComposite, knowledgeMaintenance, knowledgeAttachments, pipelineReview, knowledgeRelations, knowledgeRadar));
   api.route("/", createKnowledgeMaintenanceRouter(knowledgePublication, knowledgeProfile, authorization));

@@ -249,8 +249,8 @@ test("查看子任务只按点击读取，不改变父线程输入或订阅", as
     await click("查看子任务"); assert.deepEqual(reads, ["parent", "child"]);
     assert.deepEqual(subscriptions, before); assert.equal(host.querySelector("textarea"), input); assert.equal(input.value, "父输入保留");
     assert.match(host.textContent!, /父任务正文/); assert.match(host.querySelector(".conversation__subtask-viewer")!.textContent!, /子任务正文/);
-    const toggle = host.querySelector<HTMLButtonElement>(".conversation__preview-toggle")!;
-    assert.equal(toggle.getAttribute("aria-pressed"), "true"); assert.equal(toggle.getAttribute("aria-label"), "收起预览");
+    const toggle = host.querySelector<HTMLButtonElement>('[aria-label="收起检查器"]')!;
+    assert.equal(toggle.getAttribute("aria-pressed"), "true"); assert.equal(toggle.getAttribute("aria-label"), "收起检查器");
     await act(async () => toggle.click()); assert.equal(host.querySelector(".conversation__preview"), null);
     assert.equal(toggle.getAttribute("aria-pressed"), "false");
     await click("查看子任务");
@@ -368,7 +368,7 @@ test("记录会话只保存已展示完整终稿，冻结目标项目且迟到�
     await act(async () => [...host.querySelectorAll("button")].find(node => node.textContent === "生成分类与关联预览")!.click());
     assert.equal(planned[1]!.title, "人工标题"); assert.equal(planned[1]!.recordType, "method");
     assert.deepEqual(planned[1]!.concepts, [{ name: "人工概念", reason: "人工理由" }]);
-    await act(async () => [...host.querySelectorAll(".conversation__preview header button")][0]!.click()); await open();
+    await act(async () => [...host.querySelectorAll(".conversation__preview header button")].find((button) => button.textContent === "关闭")!.click()); await open();
     assert.equal(host.querySelector<HTMLInputElement>('[aria-label="知识记录标题"]')!.value, "人工标题");
     assert.equal(host.querySelector<HTMLInputElement>('[aria-label="概念名称 1"]')!.value, "人工概念");
     status = "failed"; await act(async () => root.render(render("target", "failed"))); await open(); assert.equal(button().disabled, true);
@@ -407,7 +407,7 @@ test("准备会话只消费一次交接，预填后由用户发送，草稿只�
     assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "确认资料去向");
     assert.match(host.querySelector('[aria-label="只读准备"]')!.textContent!, /草稿尚未入库.*obsidian-intake/);
     assert.equal(host.querySelector('[aria-label="引用内容"]'), null);
-    await act(async () => (host.querySelector('[aria-label="打开预览"]') as HTMLButtonElement).click());
+    await act(async () => (host.querySelector('[aria-label="打开检查器"]') as HTMLButtonElement).click());
     assert.match(host.querySelector(".conversation__preview")!.textContent!, /草稿预览.*# 草稿.*<script>不执行<\/script>/s);
     assert.equal(host.querySelector("script"), null);
     await act(async () => { const button = host.querySelector('[aria-label="发送"]') as HTMLButtonElement; button.click(); button.click(); });
