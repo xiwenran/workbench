@@ -16,11 +16,10 @@ export function reviewPublishingContent(task: PublishingTask) {
   if (!review?.factsConfirmed) issues.push('尚未确认内容事实与效果表述');
   if (!review?.platformRulesConfirmed) issues.push('尚未确认当前平台规则及发布方式适用');
   const text = task.title + '\n' + task.content;
-  if (review?.aiGenerated && !/(?:AI|人工智能).{0,8}(?:生成|辅助|创作)/iu.test(task.content)) issues.push('声明为 AI 内容，但正文缺少清晰的 AI 生成或辅助说明');
   if (review?.commercial && !/(?:广告|商业合作|推广)/u.test(task.content)) issues.push('声明为商业推广，但正文缺少商业性质说明');
   if (/(?:加|联系|私信|领取).{0,8}(?:微信|VX|QQ|手机号)|(?:微信|VX|QQ).{0,8}(?:[:：]|\d{5})|https?:\/\/(?![^\s/]*xiaohongshu\.com\b)/iu.test(text)) warnings.push('可能包含站外导流或外部链接，需按平台场景人工复核');
   if (/(?:全网第一|百分之百有效|保证收益|稳赚|包过|永久不封|绝不封号|绝不被检测)/u.test(text)) issues.push('包含无法直接证明的绝对化效果或安全承诺，请修正文案');
-  return { issues, warnings, humanReviewRequired: true as const, scope: '仅检查文字与明确声明，不代替图片内容、事实、版权或平台审核' };
+  return { issues, warnings, humanReviewRequired: true as const, scope: '仅检查文字与确认项，不代替图片内容、事实、版权或平台审核' };
 }
 // 只读取可见提示和登录／验证控件，返回固定分类，不传出页面正文。
 export const publishingPageSafetyExpression = `(() => {

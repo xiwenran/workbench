@@ -257,7 +257,8 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
 }
 
 function submissionDiagnosticLabel(code: string) {
-  return ({ 'request-shape-unrecognized': '创建请求格式未识别', 'request-query-present': '创建请求含额外参数，未采用为回执证据', 'request-body-unavailable': '创建请求内容无法读取', 'request-json-invalid': '创建请求内容格式无效', 'request-content-mismatch': '创建请求与本次内容不匹配', 'response-http-unexpected': '创建响应状态异常', 'response-shape-unrecognized': '创建响应格式未识别', 'response-read-failed': '创建响应读取失败', 'request-loading-failed': '创建请求加载失败', 'receipt-timeout': '创建回执缺失' } as Record<string, string>)[code] || '提交过程存在待核对记录';
+  return ({ 'request-shape-unrecognized': '创建请求格式未识别', 'request-query-present': '创建请求含额外参数，未采用为回执证据', 'request-body-unavailable': '创建请求内容无法读取', 'request-json-invalid': '创建请求内容格式无效', 'request-content-mismatch': '创建请求与本次内容不匹配', 'response-http-unexpected': '创建响应状态异常', 'response-shape-unrecognized': '创建响应格式未识别', 'response-read-failed': '创建响应读取失败', 'request-loading-failed': '创建请求加载失败', 'receipt-timeout': '创建回执缺失',
+    'response-request-id-invalid': '创建响应缺少匹配请求编号', 'response-body-unavailable': '创建响应正文不可读取', 'response-body-too-large': '创建响应超过读取上限', 'response-encoding-invalid': '创建响应编码无效', 'response-json-invalid': '创建响应 JSON 无效', 'response-business-failed': '创建响应明确失败或状态字段无效', 'response-success-unconfirmed': '创建响应缺少明确成功标记', 'response-note-id-missing': '创建响应缺少作品编号', 'response-note-id-invalid': '创建响应作品编号格式无效', 'response-note-id-conflict': '创建响应中的作品编号相互冲突' } as Record<string, string>)[code] || '提交过程存在待核对记录';
 }
 
 function ResumePreparationForm({ busy, onConfirm }: { busy: boolean; onConfirm: (target: string) => void }) {

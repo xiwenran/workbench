@@ -1,6 +1,7 @@
 import { PublishingSafetyStop } from './publishing-safety.js';
 
-export const publishingDiagnosticCodes = ['request-shape-unrecognized','request-query-present','request-body-unavailable','request-json-invalid','request-content-mismatch','response-http-unexpected','response-shape-unrecognized','response-read-failed','request-loading-failed','receipt-timeout'] as const;
+export const publishingDiagnosticCodes = ['request-shape-unrecognized','request-query-present','request-body-unavailable','request-json-invalid','request-content-mismatch','response-http-unexpected','response-shape-unrecognized','response-read-failed','request-loading-failed','receipt-timeout',
+  'response-request-id-invalid','response-body-unavailable','response-body-too-large','response-encoding-invalid','response-json-invalid','response-business-failed','response-success-unconfirmed','response-note-id-missing','response-note-id-invalid','response-note-id-conflict'] as const;
 export type PublishingDiagnosticCode = typeof publishingDiagnosticCodes[number];
 export interface PublishingDiagnostic { code: PublishingDiagnosticCode; at: string }
 /** 只接收固定原因码；请求地址、正文、请求头和令牌均不进入记录。 */

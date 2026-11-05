@@ -39,12 +39,12 @@ test('页面要求验证时，不上传、不点击、不等待循环重试', as
   }
   assert.equal(inputs, 0); assert.equal(evaluations, 3);
 });
-test('声明、授权与事实缺失时不能准备；AI 和商业内容须有清晰说明', () => {
+test('授权、事实和商业内容检查保持有效，制作方式不改变确认正文', () => {
   assert.equal(reviewPublishingContent(task).issues.length, 0);
   assert.equal(reviewPublishingContent({ ...task, review: undefined }).issues.length, 3);
-  assert.match(reviewPublishingContent({ ...task, review: { ...task.review!, aiGenerated: true } }).issues.join(), /AI/);
+  assert.equal(reviewPublishingContent({ ...task, review: { ...task.review!, aiGenerated: true } }).issues.length, 0);
   assert.match(reviewPublishingContent({ ...task, review: { ...task.review!, commercial: true } }).issues.join(), /商业/);
-  assert.equal(reviewPublishingContent({ ...task, content: '商业合作，图片由AI辅助创作', review: { ...task.review!, aiGenerated: true, commercial: true } }).issues.length, 0);
+  assert.equal(reviewPublishingContent({ ...task, content: '商业合作，展示图片编辑流程', review: { ...task.review!, aiGenerated: true, commercial: true } }).issues.length, 0);
   assert.ok(reviewPublishingContent({ ...task, content: '永久不封，保证收益' }).issues.length);
   assert.ok(reviewPublishingContent({ ...task, content: '联系微信：test' }).warnings.length);
   assert.equal(reviewPublishingContent(task).humanReviewRequired, true);

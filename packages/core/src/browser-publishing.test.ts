@@ -663,6 +663,91 @@ test('创建响应观察只识别当前正文的新建请求，编辑和未知�
   assert.equal(publishingCreateReceipt(JSON.stringify({success:false,code:0,data:{note_id:'a'.repeat(24)}}),'request'),undefined);
   assert.deepEqual(publishingCreateReceipt(JSON.stringify({success:true,code:0,data:{note_id:'a'.repeat(24)}}),'request'),{source:'observed-create-response',postId:'a'.repeat(24),requestId:'request'});
 });
+
+test('创建回执接受标准响应、单个成功标记缺省和 Base64 编码响应', () => {
+  const id='a'.repeat(24), expected={source:'observed-create-response',postId:id,requestId:'request'};
+  for(const envelope of [{success:true,code:0},{code:0},{success:true}]) {
+    for(const key of ['id','noteId','note_id']) {
+      const body=JSON.stringify({...envelope,data:{[key]:id}});
+      assert.deepEqual(publishingCreateReceipt(body,'request'),expected);
+      assert.deepEqual(publishingCreateReceipt(Buffer.from(body).toString('base64'),'request',true),expected);
+    }
+  }
+});
+
+test('创建回执拒绝业务失败、未知编码、无成功依据和不唯一编号，并仅报告固定原因', () => {
+  const id='a'.repeat(24), secret='DO_NOT_RECORD_RESPONSE_VALUE';
+  const cases:[unknown,unknown,string][]=[
+    ['%%%%',true,'response-encoding-invalid'],
+    ['e30=', 'true','response-encoding-invalid'],
+    [Buffer.from([0xff]).toString('base64'),true,'response-encoding-invalid'],
+    [undefined,false,'response-body-unavailable'],
+    ['{'+secret,false,'response-json-invalid'],
+    [JSON.stringify([]),false,'response-json-invalid'],
+    [JSON.stringify({success:false,code:0,data:{id},secret}),false,'response-business-failed'],
+    [JSON.stringify({success:true,code:1,data:{id},secret}),false,'response-business-failed'],
+    [JSON.stringify({success:'true',data:{id},secret}),false,'response-business-failed'],
+    [JSON.stringify({code:'0',data:{id},secret}),false,'response-business-failed'],
+    [JSON.stringify({data:{id},secret}),false,'response-success-unconfirmed'],
+    [JSON.stringify({success:true,data:{},secret}),false,'response-note-id-missing'],
+    [JSON.stringify({success:true,data:{id:'invalid'},secret}),false,'response-note-id-invalid'],
+    [JSON.stringify({success:true,data:{id:null,note_id:id},secret}),false,'response-note-id-invalid'],
+    [JSON.stringify({success:true,data:{id:null},secret}),false,'response-note-id-invalid'],
+    [JSON.stringify({success:true,data:{id,note_id:'b'.repeat(24)},secret}),false,'response-note-id-conflict'],
+    ['中'.repeat(400_000),false,'response-body-too-large'],
+    [Buffer.alloc(1024*1024+1).toString('base64'),true,'response-body-too-large'],
+  ];
+  for(const [body,encoded,reason] of cases) {
+    const codes:string[]=[];
+    assert.equal(publishingCreateReceipt(body,'request',encoded,code=>codes.push(code)),undefined,reason);
+    assert.deepEqual(codes,[reason]);
+    assert.doesNotMatch(JSON.stringify(codes),new RegExp(secret));
+  }
+  const codes:string[]=[];
+  assert.equal(publishingCreateReceipt(JSON.stringify({success:true,data:{id}}),'',false,code=>codes.push(code)),undefined);
+  assert.deepEqual(codes,['response-request-id-invalid']);
+});
+
+test('实际适配器将编码成功回执或具体失败原因落盘，且原任务只提交一次', async () => {
+  const id='a'.repeat(24), secret='DO_NOT_RECORD_RESPONSE_VALUE';
+  for(const scenario of ['encoded-success','missing-flag','conflicting-id','null-id','invalid-json','http-error']) {
+    const f=await fixture();let listener:(method:string,params:any)=>void=()=>{},clicks=0;
+    const body=scenario==='invalid-json'?'{'+secret:JSON.stringify({code:0,...(scenario==='missing-flag'?{}:{success:true}),data:scenario==='null-id'?{id:null,note_id:id}:{id,...(scenario==='conflicting-id'?{note_id:'b'.repeat(24)}:{})},secret});
+    const page={targetId:'tab-test',withInputWindow:async<T>(action:()=>Promise<T>)=>action(),assertSafe:async()=>{},wait:async()=>true,
+      evaluate:async(expression:string)=>expression===creatorAccount?f.task.accountId:expression===publishingPageState?safePageSettings:({accountId:f.task.accountId,title:f.task.title,content:f.task.content,topics:[],imageCount:1,imageKeys:[imageHash],creator:true}),
+      send:async(method:string)=>method==='Network.getResponseBody'?{body:scenario==='encoded-success'?Buffer.from(body).toString('base64'):body,base64Encoded:scenario==='encoded-success'}:{},
+      observe:(value:typeof listener)=>{listener=value;return()=>{};},
+      click:async(_expression:string,before?:()=>Promise<void>)=>{
+        if(!before)return;
+        await before();clicks++;
+        listener('Network.requestWillBeSent',{requestId:'create-1',request:{url:'https://edith.xiaohongshu.com/web_api/sns/v2/note',method:'POST',postData:JSON.stringify({common:{note_id:'',title:f.task.title,desc:f.task.content}})}});
+        listener('Network.responseReceived',{requestId:'create-1',response:{status:scenario==='http-error'?500:200}});
+        listener('Network.loadingFinished',{requestId:'create-1'});
+      }};
+    const adapter=new XiaohongshuPublishingAdapter({} as BitBrowserClient);
+    (adapter as any).connect=async()=>({page:async()=>page});
+    adapter.account=async()=>({id:f.task.accountId,name:'fixture'});
+    adapter.prepare=async()=>({...await f.adapter.prepare(f.task),topics:[],pageSettings:safePageSettings});
+    const service=new BrowserPublishingService(path.join(f.root,'wire-state'),adapter,f.ledger);
+    const ready=await service.prepare(f.task),result=await service.submit(f.task.taskId,ready.digest);
+    const success=['encoded-success','missing-flag'].includes(scenario);
+    assert.equal(result.status,success?'submitting':'unknown',scenario);
+    if(success) {
+      assert.deepEqual(result.submissionReceipt,{source:'observed-create-response',postId:id,requestId:'create-1'});
+      assert.ok(result.submissionLog?.some(e=>e.stage==='create-receipt-observed'));
+    } else {
+      const code=scenario==='conflicting-id'?'response-note-id-conflict':scenario==='null-id'?'response-note-id-invalid':scenario==='invalid-json'?'response-json-invalid':'response-http-unexpected';
+      assert.equal(result.submissionReceipt,undefined);
+      assert.deepEqual(result.submissionDiagnostics?.map(d=>d.code),[code]);
+    }
+    const saved=await service.read(f.task.taskId);
+    assert.deepEqual(saved.submissionReceipt,result.submissionReceipt);
+    assert.deepEqual(saved.submissionDiagnostics,result.submissionDiagnostics);
+    assert.doesNotMatch(JSON.stringify(saved),new RegExp(secret));
+    await assert.rejects(service.submit(f.task.taskId,ready.digest),/不可再次提交/);
+    assert.equal(clicks,1);
+  }
+});
 test('实际适配器只在点击后读取匹配请求的完成响应，不构造平台发布请求', async () => {
   const f=await fixture();let listener:(method:string,params:any)=>void=()=>{}, removed=false;
   const methods:string[]=[];

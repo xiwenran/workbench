@@ -156,12 +156,36 @@ export function publishingCreateRequestDiagnostic(request:{url?:string;method?:s
   try{JSON.parse(request.postData);}catch{return 'request-json-invalid';}
   if(!matchesPublishingCreateRequest(request,task))return 'request-content-mismatch';
 }
-export function publishingCreateReceipt(body: string, requestId: string): PublishingSubmissionReceipt | undefined {
-  try {
-    if(body.length>1024*1024 || !requestId)return;
-    const data=JSON.parse(body), ids=[data.data?.id,data.data?.noteId,data.data?.note_id].filter(v=>v!==undefined&&v!==null);
-    if(data.success===true && data.code===0 && ids.length && ids.every(id=>typeof id==='string'&&/^[a-f0-9]{24}$/.test(id)&&id===ids[0]))return {postId:ids[0],requestId,source:'observed-create-response'};
-  } catch { /* 未知格式不能成为成功证据。 */ }
+export function publishingCreateReceipt(body: unknown, requestId: string, base64Encoded: unknown = false, onFailure?: (code: PublishingDiagnosticCode) => void): PublishingSubmissionReceipt | undefined {
+  const fail=(code:PublishingDiagnosticCode)=>{onFailure?.(code);return undefined;};
+  const maxBytes=1024*1024;
+  if(!requestId)return fail('response-request-id-invalid');
+  if(typeof body!=='string')return fail('response-body-unavailable');
+  if(typeof base64Encoded!=='boolean')return fail('response-encoding-invalid');
+  let text=body;
+  if(base64Encoded){
+    if(body.length>4*Math.ceil(maxBytes/3))return fail('response-body-too-large');
+    const bytes=Buffer.from(body,'base64');
+    if(bytes.toString('base64')!==body)return fail('response-encoding-invalid');
+    if(bytes.byteLength>maxBytes)return fail('response-body-too-large');
+    try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}
+    catch{return fail('response-encoding-invalid');}
+  }
+  if(Buffer.byteLength(text,'utf8')>maxBytes)return fail('response-body-too-large');
+  let data:Record<string,unknown>;
+  try{data=JSON.parse(text);}catch{return fail('response-json-invalid');}
+  if(!data||typeof data!=='object'||Array.isArray(data))return fail('response-json-invalid');
+  // 官方客户端允许 success 缺省；出现的标记须一致，且至少保留一个明确成功信号。
+  if(data.success!==undefined&&data.success!==true||data.code!==undefined&&data.code!==0)return fail('response-business-failed');
+  if(data.success!==true&&data.code!==0)return fail('response-success-unconfirmed');
+  if(!data.data||typeof data.data!=='object'||Array.isArray(data.data))return fail('response-note-id-missing');
+  const payload=data.data as Record<string,unknown>;
+  const ids=[payload.id,payload.noteId,payload.note_id].filter(v=>v!==undefined);
+  if(!ids.length)return fail('response-note-id-missing');
+  const id=ids[0];
+  if(typeof id!=='string'||ids.some(value=>typeof value!=='string'||!/^[a-f0-9]{24}$/.test(value)))return fail('response-note-id-invalid');
+  if(ids.some(value=>value!==id))return fail('response-note-id-conflict');
+  return {postId:id,requestId,source:'observed-create-response'};
 }
 export const creatorAccount = `(() => {
   if(location.origin !== 'https://creator.xiaohongshu.com') return '';
@@ -338,15 +362,19 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
         }
       }
       if(params.requestId!==requestId || requestId==='ambiguous')return;
-      if(method==='Network.responseReceived'){responseOK=params.response?.status===200;if(!responseOK)diagnose('response-http-unexpected');}
+      if(method==='Network.responseReceived'){
+        responseOK=params.response?.status===200;
+        if(!responseOK){diagnose('response-http-unexpected');void observations.then(()=>resolve(undefined),()=>resolve(undefined));}
+      }
       if(method==='Network.loadingFinished' && responseOK&&!receiptRead) {
         receiptRead=true;
         const id=requestId;
         observations=observations.then(async()=>{
           let value;try{value=await page.send('Network.getResponseBody',{requestId:id});}catch{await onDiagnostic?.('response-read-failed');resolve(undefined);return;}
-          const receipt=!value.base64Encoded&&typeof value.body==='string'?publishingCreateReceipt(value.body,id):undefined;
+          let reason:PublishingDiagnosticCode|undefined;
+          const receipt=publishingCreateReceipt(value.body,id,typeof value.base64Encoded==='boolean'?value.base64Encoded:null,code=>{reason=code;});
           if(receipt)await progress({stage:'create-receipt-observed',code:'create-receipt-seen'});
-          else await onDiagnostic?.('response-shape-unrecognized');
+          else await onDiagnostic?.(reason??'response-shape-unrecognized');
           resolve(receipt);
         });void observations.catch(()=>resolve(undefined));
       }
