@@ -10,6 +10,14 @@ export class LarkConnectionError extends Error {
   constructor(message: string, public code: string, public status: 400 | 500 | 502 | 503 = 400) { super(message); }
 }
 interface Options { executable?: string; execute?: (input: ShellInvocation) => Promise<ProcessResult> }
+/** GUI / Electron 常只有系统 PATH；补上常见 node 目录，避免 lark-cli 的 env node 找不到。 */
+export function larkCliProcessEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string | undefined> {
+  const delimiter = path.delimiter;
+  const extras = ["/opt/homebrew/bin", "/usr/local/bin"];
+  const current = (base.PATH ?? "").split(delimiter).filter(Boolean);
+  const merged = [...extras.filter((item) => !current.includes(item)), ...current];
+  return { ...base, PATH: merged.join(delimiter) || extras.join(delimiter) };
+}
 const invalidStatus = () => new LarkConnectionError("飞书工具返回了无法识别的连接状态", "LARK_INVALID_STATUS", 502);
 export function parseLarkAuthStatus(raw: string): Pick<LarkConnectionStatus, "userAuthState" | "scopes" | "error"> {
   let input: unknown;
@@ -48,7 +56,7 @@ export class LarkConnectionService {
   constructor(appDataDir: string, private options: Options = {}) { this.#file = path.join(appDataDir, "lark-targets.json"); this.#execute = options.execute ?? this.#shell.executeResult; }
   async dispose() { await this.#saving; await this.#shell.dispose(); }
   async #run(args: string[]) {
-    try { return await this.#execute({ cmd: "", executable: this.options.executable ?? "/opt/homebrew/bin/lark-cli", args, timeoutMs: 5_000, maxBuffer: 64 * 1024 }); }
+    try { return await this.#execute({ cmd: "", executable: this.options.executable ?? "/opt/homebrew/bin/lark-cli", args, env: larkCliProcessEnv(), timeoutMs: 5_000, maxBuffer: 64 * 1024 }); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new LarkConnectionError("未找到飞书命令行工具", "LARK_CLI_NOT_FOUND", 503);
       throw new LarkConnectionError("飞书本地检查失败、超时或输出超出限制", "LARK_CLI_FAILED", 502);
@@ -60,7 +68,7 @@ export class LarkConnectionService {
     if (args[0] === "docs" && args[1] === "+update" && args[args.indexOf("--mode") + 1] !== "append") throw new LarkConnectionError("飞书文档仅支持安全追加", "INVALID_DOCUMENT_COMMAND");
     if (!allowed || args.filter(arg=>arg === "--as").length !== 1 || !args.includes("--as") || args[args.indexOf("--as") + 1] !== "user") throw new LarkConnectionError("飞书文档命令无效", "INVALID_DOCUMENT_COMMAND");
     let result: ProcessResult;
-    try { result = await this.#execute({ cmd: "", executable: this.options.executable ?? "/opt/homebrew/bin/lark-cli", args, timeoutMs: 60_000, maxBuffer: 2 * 1024 * 1024 }); }
+    try { result = await this.#execute({ cmd: "", executable: this.options.executable ?? "/opt/homebrew/bin/lark-cli", args, env: larkCliProcessEnv(), timeoutMs: 60_000, maxBuffer: 2 * 1024 * 1024 }); }
     catch { throw new LarkConnectionError("飞书文档操作结果未确认，请先核对", "LARK_DOCUMENT_UNCONFIRMED", 502); }
     if (result.status !== 0) throw new LarkConnectionError("飞书文档请求未成功，请检查连接和权限", "LARK_DOCUMENT_FAILED", 502);
     return result.stdout;

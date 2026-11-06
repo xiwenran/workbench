@@ -98,6 +98,10 @@ test("连接向导保留失败提示，检查成功才显示通过，不执行�
   const view = await render(<ConnectionGuide service="飞书" available={false} onCheck={async () => { calls++; return ready; }} />);
   try {
     await view.click("开始连接"); assert.ok(document.querySelector('a[href="https://github.com/larksuite/cli"]'));
+    assert.match(document.body.textContent!, /lark-cli config init(?! --new)/);
+    assert.match(document.body.textContent!, /config init --new/);
+    assert.match(document.body.textContent!, /不含个人姓名|避免默认带上账号名/);
+    assert.match(document.body.textContent!, /已有应用配置请跳过|直接进入下一步登录/);
     await view.click("开始登录授权"); assert.match(document.body.textContent!, /auth login --scope/);
     await view.click("我已完成授权"); await view.click("检查连接结果"); assert.match(document.body.textContent!, /连接未通过检查/); assert.ok(document.querySelector('[role="dialog"]'));
     ready = true; await view.click("检查连接结果"); assert.match(document.body.textContent!, /连接检查通过/); assert.equal(calls, 2);

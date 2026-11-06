@@ -3,7 +3,7 @@ import test from "node:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { LarkConnectionService, parseLarkAuthStatus } from "./lark-connection-service.js";
+import { LarkConnectionService, larkCliProcessEnv, parseLarkAuthStatus } from "./lark-connection-service.js";
 
 test("本地认证状态投影保留已验证状态，未知值不误报 ready，不暴露身份", () => {
   assert.deepEqual(parseLarkAuthStatus(JSON.stringify({ tokenStatus: "needs_refresh", scope: "search:docs:read docx:document:readonly", userName: "private", appId: "private" })), { userAuthState: "needsRefresh", scopes: ["search:docs:read", "docx:document:readonly"] });
@@ -36,11 +36,18 @@ test("默认空目标不运行 CLI；保存和重开仅本地元数据，URL 严
 test("状态检查固定 CLI 参数／执行上限，失败只返回安全错误", async () => {
   const service = new LarkConnectionService("/unused", { execute: async (input) => {
     assert.equal(input.executable, "/opt/homebrew/bin/lark-cli"); assert.equal(input.timeoutMs, 5000); assert.equal(input.maxBuffer, 65536); assert.equal(input.cmd, "");
+    assert.match(String(input.env?.PATH ?? ""), /\/opt\/homebrew\/bin/);
     if (input.args?.[0] === "--version") return { status: 0, stdout: "lark-cli 1.0.0", stderr: "" };
     assert.deepEqual(input.args, ["auth", "status"]);
     return { status: 1, stdout: "private stdout", stderr: "secret stderr" };
   } });
   await assert.rejects(service.status(), (error: Error) => /认证状态检查失败/.test(error.message) && !/private|secret/.test(error.message)); await service.dispose();
+});
+test("GUI 精简 PATH 时仍补上 Homebrew node 目录", () => {
+  const env = larkCliProcessEnv({ PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: "/tmp" });
+  assert.match(String(env.PATH), /^\/opt\/homebrew\/bin:/);
+  assert.match(String(env.PATH), /:\/usr\/local\/bin:/);
+  assert.match(String(env.PATH), /:\/usr\/bin:/);
 });
 test("实际受控子进程的超时／输出超限被显式拒绝", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "lark-cli-fixture-"));
