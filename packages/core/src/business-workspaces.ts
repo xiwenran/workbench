@@ -79,25 +79,50 @@ export class BusinessWorkspaceStore {
   #knownBoundIds = new Set<string>();
   constructor(private options: Options) {}
 
-  async #validate(raw: unknown): Promise<BusinessWorkspaces> {
+  async #validate(raw: unknown): Promise<{ workspaces: BusinessWorkspaces; saved: Saved; deviceRefreshed: boolean }> {
     const saved = raw as Saved | null;
     if (!saved || saved.version !== 1 || typeof saved.projectsRoot !== "string" || !path.isAbsolute(saved.projectsRoot)
       || !saved.bindings || typeof saved.bindings !== "object" || Object.keys(saved.bindings).length !== keys.length) throw new Error("业务资料映射格式无效");
     const result = {} as BusinessWorkspaces;
     const ids = new Set<string>();
+    let deviceRefreshed = false;
     for (const key of keys) {
       const binding = saved.bindings[key];
       if (!binding || !validProject(binding.project) || !["created", "feedback-existing"].includes(binding.origin)
         || (binding.origin === "feedback-existing" && key !== "feedback") || ids.has(binding.project.id)) throw new Error(`业务资料映射身份无效：${key}`);
       if (binding.origin === "created" && binding.project.path !== path.join(saved.projectsRoot, "业务资料", BUSINESS_WORKSPACE_NAMES[key])) throw new Error(`业务资料目录与模块不一致：${key}`);
       const actual = await identify(binding.project, binding.origin);
-      if (actual.realPath !== binding.realPath || actual.device !== binding.device || actual.inode !== binding.inode
-        || (binding.origin === "created" && actual.realPath !== binding.project.path)) throw new Error(`业务资料目录身份已变化：${key}`);
+      const pathStable = actual.realPath === binding.realPath && actual.inode === binding.inode
+        && (binding.origin !== "created" || actual.realPath === binding.project.path);
+      if (!pathStable) throw new Error(`业务资料目录身份已变化：${key}`);
+      if (actual.device !== binding.device) {
+        // APFS/系统卷重挂载后 device 会变；路径、inode 与 project.json 仍一致时只刷新 device。
+        binding.device = actual.device;
+        deviceRefreshed = true;
+      }
       ids.add(binding.project.id);
       result[key] = { ...binding.project };
     }
     this.#knownBoundIds = ids;
-    return result;
+    return { workspaces: result, saved, deviceRefreshed };
+  }
+
+  async #persist(file: string, saved: Saved): Promise<void> {
+    const temporary = `${file}.${randomUUID()}.tmp`;
+    const handle = await fs.open(temporary, "wx", 0o600);
+    try {
+      await handle.writeFile(JSON.stringify(saved, null, 2), "utf8");
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await fs.rename(temporary, file);
+  }
+
+  async #loadValidated(file: string, raw: unknown): Promise<BusinessWorkspaces> {
+    const { workspaces, saved, deviceRefreshed } = await this.#validate(raw);
+    if (deviceRefreshed) await this.#persist(file, saved);
+    return workspaces;
   }
 
   /** 只查询已经保存的绑定；普通会话读取不会触发业务初始化。 */
@@ -115,7 +140,7 @@ export class BusinessWorkspaceStore {
       if (this.#knownBoundIds.has(id)) throw new Error(`已保存的业务绑定身份丢失：${id}`);
       return undefined;
     }
-    const business = await this.#validate(raw);
+    const business = await this.#loadValidated(path.join(this.options.appDataDir, "business-workspaces.json"), raw);
     const bound = Object.values(business).find(project => project.id === id)!;
     const indexed = (await this.options.listProjects()).find(project => project.id === id);
     if (indexed && path.resolve(indexed.path) !== path.resolve(bound.path)) throw new Error(`业务绑定与已登记项目目录冲突：${id}`);
@@ -126,7 +151,7 @@ export class BusinessWorkspaceStore {
     await fs.mkdir(this.options.appDataDir, { recursive: true });
     const appData = await fs.realpath(this.options.appDataDir);
     const file = path.join(appData, "business-workspaces.json");
-    try { return await this.#validate(await readJson(file)); } catch (error) { if (!missing(error)) throw error;
+    try { return await this.#loadValidated(file, await readJson(file)); } catch (error) { if (!missing(error)) throw error;
       // 只有映射文件本身不存在才允许初始化，已绑定目录缺失直接报错。
       try { await fs.lstat(file); } catch (fileError) { if (!missing(fileError)) throw fileError; return this.#initialize(file); }
       throw error;
@@ -141,7 +166,7 @@ export class BusinessWorkspaceStore {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       await ordinary(temporary, false);
       for (let attempt = 0; attempt < 100; attempt++) {
-        try { return await this.#validate(await readJson(file)); } catch (readError) {
+        try { return await this.#loadValidated(file, await readJson(file)); } catch (readError) {
           if (!missing(readError)) throw readError;
           try { await fs.lstat(file); } catch (fileError) { if (!missing(fileError)) throw fileError; await new Promise(resolve => setTimeout(resolve, 50)); continue; }
           throw readError;
@@ -152,8 +177,8 @@ export class BusinessWorkspaceStore {
     try {
       // 获得排他文件后再次检查，避免上一位初始化者恰好完成 rename 的竞争。
       try {
-        const saved = await readJson(file);
-        const result = await this.#validate(saved);
+        const savedRaw = await readJson(file);
+        const { workspaces: result, saved } = await this.#validate(savedRaw);
         await handle.writeFile(JSON.stringify(saved, null, 2), "utf8");
         await handle.sync();
         await handle.close();
@@ -178,8 +203,8 @@ export class BusinessWorkspaceStore {
         await fs.writeFile(path.join(project.path, "project.json"), JSON.stringify(project, null, 2), { flag: "wx" });
         saved.bindings[key] = await identify(project, "created");
       }
-      const result = await this.#validate(saved);
-      await handle.writeFile(JSON.stringify(saved, null, 2), "utf8");
+      const { workspaces: result, saved: validated } = await this.#validate(saved);
+      await handle.writeFile(JSON.stringify(validated, null, 2), "utf8");
       await handle.sync();
       await handle.close();
       await fs.rename(temporary, file);

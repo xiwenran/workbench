@@ -98,6 +98,30 @@ test("已绑定目录缺失、替换或符号链接时拒绝恢复为空业务�
   await assert.rejects(store.getBusinessWorkspaces(), /路径身份无效/);
 });
 
+test("仅 device 漂移且路径 inode 与 project.json 仍匹配时自动刷新并继续加载", async () => {
+  const { options, store } = await fixture();
+  const initial = await store.getBusinessWorkspaces();
+  const file = path.join(options.appDataDir, "business-workspaces.json");
+  const saved = JSON.parse(await fs.readFile(file, "utf8")) as {
+    version: 1; projectsRoot: string;
+    bindings: Record<string, { project: ProjectRecord; origin: string; realPath: string; device: number; inode: number }>;
+  };
+  const staleDevice = saved.bindings.research!.device + 1;
+  for (const binding of Object.values(saved.bindings)) binding.device = staleDevice;
+  await fs.writeFile(file, JSON.stringify(saved, null, 2));
+  const refreshed = await store.getBusinessWorkspaces();
+  assert.deepEqual(refreshed, initial);
+  const persisted = JSON.parse(await fs.readFile(file, "utf8")) as typeof saved;
+  for (const key of Object.keys(initial) as Array<keyof typeof initial>) {
+    const live = await fs.lstat(initial[key].path);
+    assert.equal(persisted.bindings[key]!.device, live.dev);
+    assert.equal(persisted.bindings[key]!.inode, live.ino);
+    assert.equal(persisted.bindings[key]!.realPath, await fs.realpath(initial[key].path));
+    assert.notEqual(persisted.bindings[key]!.device, staleDevice);
+  }
+  assert.deepEqual(await store.findBoundProject(initial.publishing.id), initial.publishing);
+});
+
 test("不存在的已登记项目和缺少反馈文件可以跳过，格式损坏不可跳过", async () => {
   const { root, options } = await fixture();
   const absent = await project(root, "absent");
