@@ -86,3 +86,49 @@ test('发布账号直接显示蚁小二已有账号，切换标签保留填写�
     assert.doesNotMatch(document.body.textContent!, /语文账号|当前没有返回账号/);
   } finally { await act(async () => root.unmount()); workbenchApi.getZhifaSettings = original.get; workbenchApi.listZhifaAccounts = original.accounts; hook.deregister(); }
 });
+
+
+test('比特账号入口读取固定发布工作区，展示已存绑定且导航不触发写入', async () => {
+  const hook = registerHooks({ load(url, context, next) { return url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context); } });
+  const { window } = parseHTML('<html><body><div id="root"></div></body></html>');
+  Object.defineProperty(window, 'location', { configurable: true, value: { protocol: 'http:', hostname: 'localhost', port: '3722' } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  const { publishingWorkspaceApi } = await import('../../lib/publishing-workspace-api.js');
+  const { assistanceApi } = await import('../../lib/publishing-assistance-api.js');
+  const { SettingsModule } = await import('./SettingsModule.js');
+  const { createRoot } = await import('react-dom/client');
+  const original = { get: workbenchApi.getZhifaSettings, accounts: workbenchApi.listZhifaAccounts, read: publishingWorkspaceApi.read, mutate: publishingWorkspaceApi.mutate, suggestions: assistanceApi.read };
+  const settings = await new IntegrationSettingsService(new SettingsStore({ appDataDir: await fs.mkdtemp(path.join(os.tmpdir(), 'bit-settings-entry-')) })).read('zhifa');
+  workbenchApi.getZhifaSettings = async () => settings;
+  workbenchApi.listZhifaAccounts = async () => ({ accounts: [], authorization: { xiaohongshu: [], douyin: [] } });
+  const reads: string[] = [], writes: string[] = [];
+  const sample = (projectId: string) => ({ version: 1 as const, projectId, projectRoot: '/publishing', revision: 1, schedulerRunning: false, accountStates: [], tasks: [],
+    bindings: [{ id: 'saved-binding', name: '保留账号', platform: 'xiaohongshu' as const, channel: 'bitbrowser' as const, accountId: 'real-author', connectionId: 'saved-window', enabled: false }] });
+  publishingWorkspaceApi.read = async id => { reads.push(id); return sample(id); };
+  publishingWorkspaceApi.mutate = async (id, suffix) => { writes.push(suffix); return sample(id); };
+  assistanceApi.read = async () => ({ proposals: [] });
+  const root = createRoot(document.getElementById('root')!);
+  const project = { id: 'publishing-fixed', name: '发布管理', path: '/publishing', status: 'active' };
+  const props = { initialIntegration: 'publishing', selectedProjectId: 'unrelated-chat', activeSection: 'workspace', workspaceDirectories: [], settingsDraft: EMPTY_SETTINGS,
+    bootstrap: { settings: EMPTY_SETTINGS, projects: [project], businessWorkspaces: { publishing: project }, tasks: [], groups: [] } } as unknown as React.ComponentProps<typeof SettingsModule>;
+  const tab = (text: string) => { const item = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="发布账号设置"] [role="tab"]')].find(item => item.textContent === text); assert.ok(item, text); return item; };
+  try {
+    await act(async () => root.render(<SettingsModule {...props} />));
+    assert.deepEqual(reads, []);
+    await act(async () => tab('比特账号').click());
+    assert.deepEqual(reads, ['publishing-fixed']);
+    assert.match(document.body.textContent!, /保留账号/);
+    assert.match(document.body.textContent!, /saved-window/);
+    assert.match(document.body.textContent!, /已停用/);
+    assert.ok([...document.querySelectorAll('button')].some(button => button.textContent === '登记账号'));
+    assert.ok(document.querySelector('input[aria-label="本机比特接口地址"]'));
+    await act(async () => root.render(<SettingsModule {...props} selectedProjectId="another-chat" />));
+    assert.ok(reads.every(id => id === 'publishing-fixed'));
+    assert.deepEqual(writes, []);
+  } finally {
+    await act(async () => root.unmount());
+    workbenchApi.getZhifaSettings = original.get; workbenchApi.listZhifaAccounts = original.accounts;
+    publishingWorkspaceApi.read = original.read; publishingWorkspaceApi.mutate = original.mutate; assistanceApi.read = original.suggestions;
+    hook.deregister();
+  }
+});

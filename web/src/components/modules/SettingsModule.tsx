@@ -1,3 +1,4 @@
+import { PublishingAccountSettings } from "../PublishingWorkspacePanel.js";
 import { createPortal } from "react-dom";
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -200,8 +201,9 @@ section === "project" ? (
             <ResearchEnvironmentSettings />
           ) : section === "publishing" ? (
             <div className="settings-page-stack">
-              <div className="studio-settings-tabs" role="tablist" aria-label="发布账号设置">{[["accounts", "蚁小二账号"], ["connection", "连接设置"], ["shop", "商品店铺"], ["feishu", "商品资料"]].map(([value, label]) => <button type="button" role="tab" key={value} aria-selected={publishingTab === value} className={publishingTab === value ? "is-active" : ""} onClick={() => setPublishingTab(value!)}>{label}</button>)}</div>
+              <div className="studio-settings-tabs" role="tablist" aria-label="发布账号设置">{[["accounts", "蚁小二账号"], ["bitbrowser", "比特账号"], ["connection", "连接设置"], ["shop", "商品店铺"], ["feishu", "商品资料"]].map(([value, label]) => <button type="button" role="tab" key={value} aria-selected={publishingTab === value} className={publishingTab === value ? "is-active" : ""} onClick={() => setPublishingTab(value!)}>{label}</button>)}</div>
               <div hidden={publishingTab !== "accounts"}><ZhifaSettings projectId={integrationProjectId || null} part="accounts" /></div>
+              {publishingTab === "bitbrowser" && <PublishingAccountSettings projectId={integrationProjectId || null} onOpenSettings={() => setPublishingTab("connection")} />}
               <div hidden={publishingTab !== "connection"}><ZhifaSettings projectId={integrationProjectId || null} part="yixiaoer" /></div>
               <div hidden={publishingTab !== "shop"}><XiaohongshuProductSettings part="shop" /></div>
               <div hidden={publishingTab !== "feishu"}><XiaohongshuProductSettings part="feishu" /></div>
