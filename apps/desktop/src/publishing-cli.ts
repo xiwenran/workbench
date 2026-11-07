@@ -33,6 +33,9 @@ function identifier(value: unknown, name: string) {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(result)) throw new Error(`${name}无效`);
   return result;
 }
+function unsubmittedRecord(record: Input | undefined) {
+  return !record || ['preparing', 'failed', 'prepared'].includes(String(record.status)) && !record.submissionReceipt && !record.manualPublication && !record.evidence && !record.submissionFailure && (record.submissionLog === undefined || Array.isArray(record.submissionLog) && record.submissionLog.length === 0);
+}
 export async function publishingCliPath(channel: string, isolationRoot?: string) {
   if (process.platform === 'win32' || !process.getuid) throw new Error('发布命令暂只支持 macOS 和 Linux 本机工作台');
   if (!['production', 'candidate', 'development'].includes(channel)) throw new Error('工作台通道无效');
@@ -160,8 +163,10 @@ async function openPublishingCli(options: PublishingCliOptions) {
           const queued = tasks.filter(task => task.status === 'queued');
           if (queued.length !== ids.length || ids.some(id => queued.filter(task => task.id === id).length !== 1)) throw new Error('当前待执行队列与明确批准的任务不一致，请核对其他排期');
           for (const task of queued) {
+            const record = task.record === undefined ? undefined : object(task.record);
+            if (!unsubmittedRecord(record)) throw new Error('任务已提交或结果未明，只能核验原任务');
             const approved = createHash('sha256').update(JSON.stringify({ digest: task.digest, scheduledAt: task.scheduledAt })).digest('hex');
-            if (task.approvedDigest !== approved || task.feishuReviewRequired || typeof task.scheduledAt !== 'string' || !Number.isFinite(Date.parse(task.scheduledAt)) || Date.parse(task.scheduledAt) <= Date.now()) throw new Error('原任务未获得当前内容与未来排期的授权，请重新核对');
+            if (typeof task.digest !== 'string' || !/^[a-f0-9]{64}$/.test(task.digest) || record && record.digest !== task.digest || task.approvedDigest !== approved || task.feishuReviewRequired || typeof task.scheduledAt !== 'string' || !Number.isFinite(Date.parse(task.scheduledAt)) || Date.parse(task.scheduledAt) <= Date.now()) throw new Error('原任务未获得当前内容与未来排期的授权，请重新核对');
           }
           if (state.schedulerRunning) throw new Error('当前排期执行器已运行，请核对原任务');
           return await api(`${base}/scheduler/start-controlled`, { revision: input.revision, taskIds: ids });
@@ -177,7 +182,9 @@ async function openPublishingCli(options: PublishingCliOptions) {
           if (task.status !== 'failed' || record && (!['preparing', 'failed', 'prepared'].includes(String(record.status)) || record.submissionReceipt || record.manualPublication)) throw new Error('仅尚未提交且准备失败的原任务可重新准备，结果未明时只能核验');
           return await api(`${base}/tasks/${taskId}/retry-preparation`, { revision: input.revision, digest: input.digest });
         }
-        if (task.status !== 'prepared' || record?.digest !== input.digest) throw new Error('原任务尚未准备完成或预览已变化');
+        if (!['draft', 'failed', 'prepared'].includes(String(task.status)) || !unsubmittedRecord(record)) throw new Error('任务已提交、已批准或结果未明，请核验原任务');
+        if (record && record.digest !== input.digest) throw new Error('原任务记录摘要已变化，请重新核对');
+        if (typeof task.scheduledAt !== 'string' || !Number.isFinite(Date.parse(task.scheduledAt)) || Date.parse(task.scheduledAt) <= Date.now()) throw new Error('确认排期须使用未来时间，请重新核对');
         return await api(`${base}/tasks/${taskId}/approve`, { revision: input.revision, digest: input.digest });
       }
       const query = new URLSearchParams({ projectId });

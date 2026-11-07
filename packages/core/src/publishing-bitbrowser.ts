@@ -57,6 +57,7 @@ export function localEndpoint(input: string, protocol: 'http:' | 'ws:') {
 export class BitBrowserClient {
   private address: URL;
   private request: typeof fetch;
+  private started = new Map<string, { address: string; release?: Promise<void> }>();
   constructor(private options: BitBrowserOptions = {}) {
     this.address = localEndpoint(options.address || 'http://127.0.0.1:54345', 'http:');
     this.request = options.fetch || fetch;
@@ -144,6 +145,37 @@ export class BitBrowserClient {
       throw error;
     }
     if (typeof data?.ws !== 'string') throw new Error('比特未返回浏览器连接地址');
-    return localEndpoint(data.ws, 'ws:').toString();
+    const address = localEndpoint(data.ws, 'ws:').toString();
+    this.started.set(profileId, { address });
+    return address;
+  }
+  /** 只释放本实例明确启动、且调试身份仍一致的环境；复用窗口不归本实例关闭。 */
+  async release(profileId: string) {
+    if (!profilePattern.test(profileId)) throw new Error('浏览器环境编号无效');
+    const started = this.started.get(profileId);
+    if (!started) return;
+    // 缓存整个关闭尝试，超时或响应未知时重复 release 也不重发关闭。
+    started.release ??= this.releaseStarted(profileId, started.address);
+    return started.release;
+  }
+  private async releaseStarted(profileId: string, address: string) {
+    const ports = await this.ports();
+    if (!Object.hasOwn(ports, profileId)) {
+      const alive = await this.call('/browser/pids/alive', { ids: [profileId] });
+      if (alive && typeof alive === 'object' && !Array.isArray(alive) && !Object.hasOwn(alive, profileId) && !await this.existingWindow(profileId)) return;
+      throw new Error('本次启动的比特环境归属无法确认，未关闭环境');
+    }
+    if (await this.connection(ports[profileId]) !== address) throw new Error('本次启动的比特环境归属无法确认，未关闭环境');
+    // 官方 Local API：POST /browser/close，按唯一环境 id 关闭。
+    // https://doc.bitbrowser.net/zh/api-jie-kou-wen-dang/liu-lan-qi-jie-kou
+    try { await this.call('/browser/close', { id: profileId }); }
+    catch { throw new Error('比特环境关闭结果未知，未重复关闭，请检查窗口状态'); }
+    for (let attempt = 0; attempt < 21; attempt++) {
+      const alive = await this.call('/browser/pids/alive', { ids: [profileId] });
+      if (!alive || typeof alive !== 'object' || Array.isArray(alive)) throw new Error('比特环境关闭后进程状态未知，请检查窗口状态');
+      if (!Object.hasOwn(alive, profileId) && !Object.hasOwn(await this.ports(), profileId) && !await this.existingWindow(profileId)) return;
+      if (attempt < 20) await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    throw new Error('比特环境尚未确认关闭，未重复关闭，请检查窗口状态');
   }
 }

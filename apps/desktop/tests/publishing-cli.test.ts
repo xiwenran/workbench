@@ -185,7 +185,7 @@ test('CLI经真实桌面socket和HTTP路由透传预览审批及确认指纹', u
 const publicationDigest = 'b'.repeat(64);
 function publicationTask(id = 'original-task', status = 'failed') {
   const scheduledAt = new Date(Date.now() + 86_400_000).toISOString();
-  return { id, status, digest: publicationDigest, scheduledAt, record: { status: 'preparing', digest: publicationDigest }, approvedDigest: createHash('sha256').update(JSON.stringify({ digest: publicationDigest, scheduledAt })).digest('hex') };
+  return { id, status, digest: publicationDigest, scheduledAt, task: { title: '原任务标题', content: '原任务正文', images: ['original-image.png'] }, record: { status: 'preparing', digest: publicationDigest } as Record<string, unknown> | undefined, approvedDigest: createHash('sha256').update(JSON.stringify({ digest: publicationDigest, scheduledAt })).digest('hex') };
 }
 async function publicationFixture(tasks = [publicationTask()]) {
   const f = await fixture();
@@ -195,7 +195,13 @@ async function publicationFixture(tasks = [publicationTask()]) {
   const service = {
     async view(project: string) { assert.equal(project, state.projectId); return state; },
     async retryPreparation(...args: unknown[]) { actions.push(['retry', ...args]); return state; },
-    async approve(...args: unknown[]) { actions.push(['approve', ...args]); return state; },
+    async approve(...args: unknown[]) {
+      actions.push(['approve', ...args]);
+      const task = state.tasks.find(item => item.id === args[2]);
+      assert.ok(task); task.status = 'queued';
+      task.approvedDigest = createHash('sha256').update(JSON.stringify({ digest: task.digest, scheduledAt: task.scheduledAt })).digest('hex');
+      state.revision++; return state;
+    },
   } as unknown as PublishingWorkspaceService;
   let router: ReturnType<typeof createPublishingWorkspaceRouter>;
   const server = http.createServer(async (req, res) => {
@@ -279,7 +285,7 @@ test('原任务的归属、版本和摘要不符时拒绝写入，未知或已�
       assert.equal(result.ok, false); assert.match(result.error, /仅尚未提交/);
     }
     f.state.tasks[0]!.status = 'failed';
-    Object.assign(f.state.tasks[0]!.record, { submissionReceipt: { postId: 'existing' } });
+    Object.assign(f.state.tasks[0]!.record!, { submissionReceipt: { postId: 'existing' } });
     const submitted = await f.send('retry-preparation', valid);
     assert.equal(submitted.ok, false); assert.match(submitted.error, /仅尚未提交/);
     assert.equal(f.calls.filter(call => call.method === 'POST').length, 0);
@@ -314,4 +320,96 @@ test('启动时其他队列、重复编号、旧版本、变更授权和已过�
     result = await f.send('start-publication', all); assert.equal(result.ok, false); assert.match(result.error, /未来排期/);
     assert.equal(f.calls.filter(call => call.method === 'POST').length, 0);
   } finally { await f.close(); }
+});
+
+test('多篇原任务无需浏览器预览即可批准排期，旧队列和素材保持原样且不提前准备上传', unix, async () => {
+  const queued = publicationTask('existing-queued', 'queued');
+  const draft = publicationTask('new-draft', 'draft'); draft.record = undefined;
+  const failed = publicationTask('preparation-failed', 'failed');
+  const prepared = publicationTask('old-prepared', 'prepared');
+  const tasks = [queued, draft, failed, prepared];
+  const original = structuredClone(tasks);
+  const f = await publicationFixture(tasks);
+  try {
+    for (const task of [draft, failed, prepared]) {
+      const result = await f.send('approve-publication', { revision: f.state.revision, taskId: task.id, digest: task.digest });
+      assert.equal(result.ok, true); assert.equal(task.status, 'queued');
+    }
+    assert.deepEqual(queued, original[0]);
+    for (let index = 0; index < tasks.length; index++) {
+      const before = original[index]!, after = tasks[index]!;
+      assert.equal(after.id, before.id); assert.equal(after.digest, before.digest);
+      assert.equal(after.scheduledAt, before.scheduledAt); assert.deepEqual(after.record, before.record); assert.deepEqual(after.task, before.task);
+    }
+    const result = await f.send('start-publication', { revision: f.state.revision, taskIds: tasks.map(task => task.id) });
+    assert.equal(result.ok, true); assert.equal(result.value.schedulerRunning, true);
+    assert.ok(result.value.tasks.every((task: { status: string }) => task.status === 'queued'));
+    assert.deepEqual(f.actions.map(action => action[0]), ['approve', 'approve', 'approve', 'start-controlled']);
+    assert.deepEqual(f.calls.filter(call => call.method === 'POST').map(call => call.route), [
+      `/api/publishing/projects/${f.state.projectId}/tasks/new-draft/approve`,
+      `/api/publishing/projects/${f.state.projectId}/tasks/preparation-failed/approve`,
+      `/api/publishing/projects/${f.state.projectId}/tasks/old-prepared/approve`,
+      `/api/publishing/projects/${f.state.projectId}/scheduler/start-controlled`,
+    ]);
+  } finally { await f.close(); }
+});
+
+test('确认排期拒绝未知状态、提交痕迹、原记录摘要变化和过期时间，均不发写请求', unix, async () => {
+  const task = publicationTask();
+  const f = await publicationFixture([task]);
+  const input = { revision: 7, taskId: task.id, digest: task.digest };
+  try {
+    for (const status of ['unknown', 'submitting', 'published', 'cancelled', 'queued']) {
+      task.status = status;
+      const result = await f.send('approve-publication', input);
+      assert.equal(result.ok, false); assert.match(result.error, /任务已提交、已批准或结果未明/);
+    }
+    task.status = 'failed';
+    for (const record of [
+      { status: 'unknown' }, { status: 'submitting' }, { status: 'published' },
+      { submissionReceipt: { postId: 'existing' } }, { manualPublication: { postId: 'manual' } },
+      { submissionLog: [{ stage: 'pointer-intent' }] }, { submissionLog: {} },
+      { evidence: { status: 'unknown' } }, { submissionFailure: { noPointerInput: true } },
+    ]) {
+      task.record = { status: 'preparing', digest: task.digest, ...record };
+      const result = await f.send('approve-publication', input);
+      assert.equal(result.ok, false); assert.match(result.error, /任务已提交、已批准或结果未明/);
+    }
+    task.record = { status: 'preparing', digest: 'c'.repeat(64) };
+    let result = await f.send('approve-publication', input);
+    assert.equal(result.ok, false); assert.match(result.error, /记录摘要已变化/);
+    task.record = undefined; task.scheduledAt = new Date(Date.now() - 60_000).toISOString();
+    result = await f.send('approve-publication', input);
+    assert.equal(result.ok, false); assert.match(result.error, /未来时间/);
+    assert.equal(f.calls.filter(call => call.method === 'POST').length, 0);
+  } finally { await f.close(); }
+});
+
+test('启动保留内容与时间的批准冻结，变更任一项或出现提交痕迹均拒绝', unix, async () => {
+  const task = publicationTask('original-task', 'queued'), baseline = structuredClone(task);
+  const f = await publicationFixture([task]);
+  const input = { revision: 7, taskIds: [task.id] };
+  try {
+    task.digest = 'c'.repeat(64); task.record = undefined;
+    let result = await f.send('start-publication', input);
+    assert.equal(result.ok, false); assert.match(result.error, /授权/);
+    Object.assign(task, structuredClone(baseline));
+    task.scheduledAt = new Date(Date.parse(task.scheduledAt) + 60_000).toISOString();
+    result = await f.send('start-publication', input);
+    assert.equal(result.ok, false); assert.match(result.error, /授权/);
+    for (const record of [{ status: 'unknown' }, { submissionReceipt: { postId: 'existing' } }, { submissionLog: [{ stage: 'pointer-intent' }] }, { manualPublication: { postId: 'manual' } }]) {
+      Object.assign(task, structuredClone(baseline));
+      task.record = { ...baseline.record, ...record };
+      result = await f.send('start-publication', input);
+      assert.equal(result.ok, false); assert.match(result.error, /已提交或结果未明/);
+    }
+    assert.equal(f.calls.filter(call => call.method === 'POST').length, 0);
+  } finally { await f.close(); }
+});
+
+test('CLI帮助区分确认排期、到点执行与最终发布回执', async () => {
+  const { help } = await publish.runPublishingCli(['--help']);
+  assert.match(help, /批准排期无需提前打开浏览器或上传素材/);
+  assert.match(help, /到点才串行打开对应环境/);
+  assert.match(help, /发布结果以原任务回执为准/);
 });

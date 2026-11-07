@@ -20,6 +20,9 @@ confirm：--preview-id <已审预览编号> --confirm [--approve-topics <该预�
 retry-preparation / approve-publication：--input <包含 revision、taskId、digest 的 JSON 文件> --confirm
 start-publication：--input <包含 revision、taskIds 的 JSON 文件> --confirm
 原任务命令固定使用「发布管理」工作区；启动时核对完整待执行队列、内容授权和未来排期。
+原任务排期：publication-status 核对内容与时间 → approve-publication --confirm 保存批准 → start-publication --confirm 启动排期。
+批准排期无需提前打开浏览器或上传素材；到点才串行打开对应环境，准备并发布一篇，回执落盘后关闭本次窗口。
+retry-preparation 用于显式恢复准备失败的原任务，会执行准备操作；确认排期直接使用 approve-publication。
 同店铺同主题跨账号须核对 preview.approvals 后，显式传入该预览的 approvalFingerprint；不跳过其他排期约束。
 
 先 context → upload-start/逐文件上传/upload-complete → scan → validate → preview。
@@ -28,7 +31,7 @@ start-publication：--input <包含 revision、taskIds 的 JSON 文件> --confir
 已有任务时返回原 jobId；首次请求未到达时可能首次启动建档。不要创建新预览。
 取得编号不代表已执行；任务无进度、工作台已重启或预览过期时停止核对飞书记录。
 输入文件只包含该命令的业务参数。例如 records：{"platform":"xiaohongshu","limit":20}。
-start-publication 只启动已批准原任务的排期；本命令不提供立即发布，不修改或删除已有飞书记录。
+start-publication 返回成功表示排期已启动，发布结果以原任务回执为准；本命令不提供立即发布，不修改或删除已有飞书记录。
 当前本机连接支持 macOS/Linux。工作台未运行或版本缺少此入口时会明确失败。`;
 
 export async function socketPathForChannel(channel = 'production') {

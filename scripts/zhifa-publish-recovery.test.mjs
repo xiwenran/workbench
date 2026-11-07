@@ -106,3 +106,35 @@ test('飞书1254607只重试GET和搜索POST，创建记录不重试',async()=>{
   if(n===1)await assert.rejects(run(),/not ready/);else await run();assert.equal(calls,n);
  }
 });
+test('比特小红书记录由旧调度正常跳过，不进入账号白名单拒绝日志',()=>{
+ const f=fixture(),logs=[];f.scheduler.log=(level,message)=>logs.push({level,message});
+ const bit={...record,xiaohongshuAccount:'非蚁小二授权账号',xiaohongshuPublishChannel:'比特浏览器'};
+ const before=structuredClone(bit);
+ try{assert.equal(f.scheduler.filterAutoPublishRecord(bit),null);assert.deepEqual(logs,[]);assert.deepEqual(bit,before);assert.equal(f.calls.submits,0)}finally{f.runtime.dispose()}
+});
+test('空渠道和蚁小二小红书账号继续按白名单拒绝，授权账号仍可筛选',()=>{
+ const f=fixture(),logs=[];f.scheduler.log=(level,message)=>logs.push({level,message});
+ try{
+  for(const channel of [undefined,'','蚁小二']){
+   logs.length=0;
+   assert.equal(f.scheduler.filterAutoPublishRecord({...record,xiaohongshuAccount:'未授权账号',xiaohongshuPublishChannel:channel}),null);
+   assert.ok(logs.some(log=>log.level==='warn'&&/账号白名单拒绝：小红书/.test(log.message)));
+  }
+  logs.length=0;const allowed=f.scheduler.filterAutoPublishRecord(structuredClone(record));
+  assert.equal(allowed.xiaohongshuAccount,name);assert.deepEqual(logs,[]);assert.equal(f.calls.submits,0);
+ }finally{f.runtime.dispose()}
+});
+test('混合记录跳过比特小红书，抖音独立保留授权与拒绝检查',()=>{
+ const f=fixture(),logs=[];f.scheduler.log=(level,message)=>logs.push({level,message});
+ f.scheduler.activePlatforms=['xiaohongshu','douyin'];f.runtime.authorize('douyin',['抖音测试账号'],{'抖音测试账号':'fixture-douyin'});
+ const mixed={...record,xiaohongshuAccount:'非蚁小二授权账号',xiaohongshuPublishChannel:'比特浏览器',douyinAccount:'抖音测试账号',douyinStatus:'待发布'};
+ try{
+  const allowed=f.scheduler.filterAutoPublishRecord(mixed);
+  assert.equal(allowed.xiaohongshuAccount,'');assert.equal(allowed.xiaohongshuStatus,'');
+  assert.equal(allowed.douyinAccount,mixed.douyinAccount);assert.equal(allowed.douyinStatus,'待发布');
+  assert.equal(f.scheduler.shouldUseYixiaoer(allowed),true);assert.deepEqual(logs,[]);
+  assert.equal(f.scheduler.filterAutoPublishRecord({...mixed,douyinAccount:'未授权抖音账号'}),null);
+  assert.ok(logs.some(log=>/账号白名单拒绝：抖音/.test(log.message)));
+  assert.equal(logs.some(log=>/账号白名单拒绝：小红书/.test(log.message)),false);assert.equal(f.calls.submits,0);
+ }finally{f.runtime.dispose()}
+});

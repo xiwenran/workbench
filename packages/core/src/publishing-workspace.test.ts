@@ -19,7 +19,7 @@ test('无需设置页核对，发布准备时登录失效持久提示并可重�
  try{
   let view=await service.createTask('p1',1,f.input),item=view.tasks[0]!;
   view=await service.prepare('p1',view.revision,item.id);
-  assert.equal(view.tasks[0]!.requiredAction,'login');assert.match(view.tasks[0]!.message!,/重新登录/);
+  assert.equal(view.tasks[0]!.requiredAction,'login');assert.match(view.tasks[0]!.message!,/当前要求登录/);
   assert.equal(view.tasks[0]!.status,'failed');assert.equal(f.submits(),0);
   assert.equal((await f.options.ledger.status('xiaohongshu','authorA')).stop,undefined);
   loggedIn=true;view=await service.retryPreparation('p1',view.revision,item.id,item.digest);
@@ -58,7 +58,7 @@ test('逐篇记录真实准备及提交次数，查询和扫描不增加次数�
   await service.publicationSummary('p1');await service.tick('p1');assert.equal((await service.publicationSummary('p1')).tasks[0]!.attemptCounts.preparation,1);
   fail=false;view=await service.retryPreparation('p1',view.revision,item.id,item.digest);
   view=await service.approve('p1',view.revision,item.id,item.digest);view=await service.run('p1',view.revision,item.id);
-  summary=await service.publicationSummary('p1');assert.equal(summary.tasks[0]!.attemptCounts.preparation,2);assert.equal(summary.tasks[0]!.attemptCounts.submission,1);
+  summary=await service.publicationSummary('p1');assert.equal(summary.tasks[0]!.attemptCounts.preparation,3);assert.equal(summary.tasks[0]!.attemptCounts.submission,1);
   assert.equal(summary.tasks[0]!.attemptCounts.recordedSubmissionFailures,0);assert.equal(summary.tasks[0]!.attemptCounts.unconfirmedSubmissions,1);
   assert.equal(summary.tasks[0]!.status,'unknown');assert.equal(f.submits(),1);
   const reopened=new PublishingWorkspaceService(f.options);try{assert.deepEqual((await reopened.publicationSummary('p1')).tasks,summary.tasks);}finally{await reopened.dispose();}
@@ -89,7 +89,7 @@ test('受控启动原子检查版本和授权，运行范围只含指定原任�
  await assert.rejects(f.service.startControlled('p1',view.revision,[outside]),/已批准任务/);
  assert.equal((await f.service.view('p1')).schedulerRunning,false);
  await f.service.startControlled('p1',view.revision,[first.id]);f.advance(3600_000);await f.service.tick('p1');
- view=await f.service.view('p1');assert.equal(f.submits(),1);assert.equal(f.prepares(),2);
+ view=await f.service.view('p1');assert.equal(f.submits(),1);assert.equal(f.prepares(),3);
  assert.equal(view.tasks.find(t=>t.id===first.id)!.status,'unknown');assert.equal(view.tasks.find(t=>t.id===second.id)!.status,'queued');assert.equal(view.tasks.find(t=>t.id===outside)!.status,'draft');
  await f.service.tick('p1');assert.equal(f.submits(),1);assert.equal((await f.service.view('p1')).schedulerRunning,true);await f.service.dispose();
 });
@@ -362,4 +362,80 @@ test('飞书回写失败保留原提交状态与防重复记录，不再次提�
   view=await service.run('p1',view.revision,id);assert.equal(view.tasks[0]!.status,'unknown');assert.match(view.tasks[0]!.message!,/回写未完成/);assert.equal(f.submits(),1);
   await assert.rejects(service.run('p1',view.revision,id),/授权/);assert.equal(f.submits(),1);
  }finally{await service.dispose();await f.service.dispose();}
+});
+
+test('十五篇未来排期零浏览器调用，到点逐篇准备并先持久保存后释放，旧网页不作为执行依赖',async()=>{
+ const f=await fixture();const events:string[]=[];let instances=0;
+ const service:PublishingWorkspaceService=new PublishingWorkspaceService({...f.options,adapter:()=>{
+   instances++;const a=f.options.adapter();return {...a,
+     prepare:async task=>{events.push('prepare:'+task.taskId);return a.prepare(task);},
+     submit:async()=>{events.push('submit');return {source:'observed-create-response' as const,postId:'a'.repeat(24),requestId:'request1'};},
+     verify:async task=>({status:'pending' as const,source:'xiaohongshu-create-response' as const,taskId:'a'.repeat(24),accountId:task.accountId,providerStatus:'accepted' as const}),
+     release:async task=>{const saved=await service.view('p1');assert.equal(saved.tasks.find(t=>t.id===task.taskId)!.record?.submissionReceipt?.source,'observed-create-response');events.push('release:'+task.taskId);},
+     close:()=>events.push('close')};
+ }});
+ try{
+  let view=await service.view('p1');const ids:string[]=[];
+  for(let i=0;i<15;i++){
+   view=await service.createTask('p1',view.revision,{...f.input,title:'第'+i+'篇',scheduledAt:new Date(Date.parse(f.input.scheduledAt)+3600_000*(i+1)).toISOString()});
+   const item=view.tasks.at(-1)!;ids.push(item.id);view=await service.approve('p1',view.revision,item.id,item.digest);
+  }
+  await service.startControlled('p1',view.revision,ids);await service.tick('p1');await service.tick('p1');
+  assert.equal(instances,0);assert.equal(f.prepares(),0);assert.equal(events.length,0);
+  f.advance(3600_000);await service.tick('p1');view=await service.view('p1');
+  assert.deepEqual(events,['prepare:'+ids[0],'submit','release:'+ids[0],'close']);
+  assert.equal(view.tasks[0]!.status,'submitting');assert.equal(view.tasks[1]!.status,'queued');
+  await service.ledger.assertAvailable('xiaohongshu','authorA');await service.tick('p1');assert.equal(instances,1);
+  f.advance(3600_000);await service.tick('p1');assert.equal(instances,2);assert.equal(f.prepares(),2);
+  assert.equal((await service.view('p1')).tasks.filter(t=>t.status==='queued').length,13);
+ }finally{await service.dispose();await f.service.dispose();}
+});
+test('到点准备期间停止不提交，准备失败只影响本篇，关闭失败保留已受理事实',async()=>{
+ const f=await fixture();let release!:()=>void;let entered!:()=>void;const seen=new Promise<void>(r=>entered=r),gate=new Promise<void>(r=>release=r);let releases=0;
+ const service=new PublishingWorkspaceService({...f.options,adapter:()=>({...f.options.adapter(),prepare:async task=>{entered();await gate;return f.options.adapter().prepare(task);},release:async()=>{releases++;}})});
+ try{
+  let view=await service.createTask('p1',1,f.input),item=view.tasks[0]!;view=await service.approve('p1',view.revision,item.id,item.digest);
+  await service.start('p1');const tick=service.tick('p1');await seen;service.stop('p1');release();await tick;
+  view=await service.view('p1');assert.equal(view.tasks[0]!.status,'queued');assert.equal(f.submits(),0);assert.equal(releases,1);
+ }finally{await service.dispose();await f.service.dispose();}
+});
+test('到点浏览器准备失败仍释放本篇，不连带拦住同账号后续笔记',async()=>{
+ const f=await fixture();let releases=0;
+ const service=new PublishingWorkspaceService({...f.options,adapter:()=>({...f.options.adapter(),prepare:async task=>{if(task.title==='故障篇')throw Error('本篇上传失败');return f.options.adapter().prepare(task);},release:async()=>{releases++;}})});
+ try{
+  let view=await service.view('p1');for(const title of ['故障篇','正常篇']){view=await service.createTask('p1',view.revision,{...f.input,title});const item=view.tasks.at(-1)!;view=await service.approve('p1',view.revision,item.id,item.digest);}
+  await service.start('p1');await service.tick('p1');view=await service.view('p1');assert.equal(view.tasks[0]!.status,'failed');assert.equal(view.tasks[1]!.status,'unknown');assert.equal(f.submits(),1);assert.equal(releases,2);
+ }finally{await service.dispose();await f.service.dispose();}
+});
+test('关闭未确认不会覆盖本篇受理回执，也不触发重新发布',async()=>{
+ const f=await fixture();let submits=0;
+ const service=new PublishingWorkspaceService({...f.options,adapter:()=>({...f.options.adapter(),submit:async()=>{submits++;return {source:'observed-create-response' as const,postId:'a'.repeat(24),requestId:'request1'};},verify:async task=>({status:'pending' as const,source:'xiaohongshu-create-response' as const,taskId:'a'.repeat(24),accountId:task.accountId,providerStatus:'accepted' as const}),release:async()=>{throw Error('关闭响应未知');}})});
+ try{let view=await service.createTask('p1',1,f.input),item=view.tasks[0]!;view=await service.approve('p1',view.revision,item.id,item.digest);await service.start('p1');await service.tick('p1');await service.tick('p1');view=await service.view('p1');assert.equal(submits,1);assert.equal(view.tasks[0]!.status,'submitting');assert.match(view.tasks[0]!.message!,/未确认关闭/);assert.ok(view.tasks[0]!.record?.submissionReceipt);}
+ finally{await service.dispose();await f.service.dispose();}
+});
+
+test('最终检查期间停止时，发布按钮的鼠标意图仍被拦住',async()=>{
+ const f=await fixture();let pointer=0;
+ const service=new PublishingWorkspaceService({...f.options,adapter:()=>({...f.options.adapter(),submit:async(_task,_preview,progress)=>{
+  await progress?.({stage:'validated',code:'validation-passed'});service.stop('p1');
+  await progress?.({stage:'pointer-intent',code:'pointer-dispatch-intent'});pointer++;
+ }})});
+ try{let view=await service.createTask('p1',1,f.input),item=view.tasks[0]!;view=await service.approve('p1',view.revision,item.id,item.digest);await service.start('p1');await service.tick('p1');view=await service.view('p1');assert.equal(pointer,0);assert.equal(view.tasks[0]!.record?.submissionFailure?.noPointerInput,true);}
+ finally{await service.dispose();await f.service.dispose();}
+});
+test('准备后飞书读取抛错也释放已保存页面，下一篇不保留常驻网页',async()=>{
+ const f=await fixture();let releases=0,checks=0;
+ const service=new PublishingWorkspaceService({...f.options,beforeSubmit:async()=>{if(++checks===2)throw Error('飞书读取失败');return true;},adapter:()=>({...f.options.adapter(),release:async()=>{releases++;}})});
+ try{let view=await service.view('p1');const id=await service.importFeishuTask('p1',f.input,{recordId:'rec-network',fingerprint:'b'.repeat(64),bindingId:f.bindingId,expected:'c'.repeat(64)});view=await service.view('p1');view=await service.approve('p1',view.revision,id,view.tasks[0]!.digest);await assert.rejects(service.run('p1',view.revision,id),/飞书读取失败/);assert.equal(releases,1);assert.equal(f.submits(),0);assert.equal((await service.view('p1')).tasks[0]!.record?.status,'prepared');}
+ finally{await service.dispose();await f.service.dispose();}
+});
+
+test('发布意图持久保存期间停止，保存返回后仍不输入发布鼠标',async()=>{
+ const f=await fixture();let pointer=0;const original=BrowserPublishingService.prototype['save'];
+ const service=new PublishingWorkspaceService({...f.options,adapter:()=>({...f.options.adapter(),submit:async(_t,_p,progress)=>{
+   await progress?.({stage:'validated',code:'validation-passed'});await progress?.({stage:'pointer-intent',code:'pointer-dispatch-intent'});pointer++;
+ }})});
+ BrowserPublishingService.prototype['save']=async function(record){await original.call(this,record);if(record.submissionLog?.at(-1)?.stage==='pointer-intent')service.stop('p1');};
+ try{let view=await service.createTask('p1',1,f.input),item=view.tasks[0]!;view=await service.approve('p1',view.revision,item.id,item.digest);await service.start('p1');await service.tick('p1');assert.equal(pointer,0);assert.ok((await service.view('p1')).tasks[0]!.record?.submissionLog?.some(e=>e.stage==='pointer-intent'));}
+ finally{BrowserPublishingService.prototype['save']=original;await service.dispose();await f.service.dispose();}
 });

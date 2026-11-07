@@ -87,6 +87,11 @@ export function patchZhifaRecoverySource(name, source) {
   }
   if (name === 'scheduler.js') {
     source = `const { publishFailureNote } = require('workbench:publish-recovery');\n` + source;
+    replace(`  filterAutoPublishRecord(record) {
+    if (!record) return null;
+    const xhsPending = record.xiaohongshuAccount && this.isPlatformPending(record.xiaohongshuStatus);`, `  filterAutoPublishRecord(record) {
+    if (!record) return null;
+    const xhsPending = record.xiaohongshuAccount && this.isPlatformPending(record.xiaohongshuStatus) && record.xiaohongshuPublishChannel !== '比特浏览器';`);
     replace('      let submitted = 0;', '      let failed = 0;\n      let submitted = 0;');
     replace("else if (saved.state === 'accepted') submitted += 1;", "else if (saved.state === 'accepted') submitted += 1;\n          else if (saved.state === 'failed_confirmed') { failed += 1; this.log('error', publishFailureNote(saved)); }");
     replace('      return { published, failed: 0, submitted, deferred };', '      return { published, failed, submitted, deferred };');

@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, open, rename, lstat, realpath, unlink, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { BrowserPublishingService, inspectPublishingTask, type PublishingTask, type PublishingAdapter, type PublishingRecord } from './browser-publishing.js';
+import { BrowserPublishingService, inspectPublishingSchedule, inspectPublishingTask, type PublishingTask, type PublishingAdapter, type PublishingRecord } from './browser-publishing.js';
 import { PublishingLedger } from './publishing-ledger.js';
 import { localEndpoint } from './publishing-bitbrowser.js';
 import { PublishingSafetyStop } from './publishing-safety.js';
-import {submissionFailureMessage} from './publishing-submission.js';
+import {PublishingBeforeClickError,submissionFailureMessage} from './publishing-submission.js';
 
 import { FeishuPublicationMismatch, type FeishuPublicationLink } from './feishu-publishing-bridge.js';
 
@@ -153,7 +153,7 @@ export class PublishingWorkspaceService {
     stats.last={phase,outcome:failed?'failed':item.status,at:new Date(this.now()).toISOString(),...(item.message?{reason:item.message}:{})};
     if(failed)stats.lastFailure={phase,at:stats.last.at,...(item.message?{reason:item.message}:{})};
   }
-  private async core(state: PublishingWorkspaceState, binding: PublishingBinding, existingPreparationTarget?: string,recordPreparationFor?:WorkspacePublication) {
+  private async core(state: PublishingWorkspaceState, binding: PublishingBinding, existingPreparationTarget?: string,recordPreparationFor?:WorkspacePublication,beforeAdapterSubmit?:()=>Promise<void>,afterSubmissionProgress?:()=>void) {
     const dir = path.join(state.projectRoot, '.publishing', 'attempts');
     await mkdir(dir, { recursive: true, mode: 0o700 });
     if (await realpath(dir) !== dir) throw new Error('发布尝试目录包含异常链接');
@@ -163,8 +163,17 @@ export class PublishingWorkspaceService {
       previousOutcome:{status:recordPreparationFor.status,at:recordPreparationFor.updatedAt,...(recordPreparationFor.message?{reason:recordPreparationFor.message}:{})}}:undefined;
     // 只有核心完成只读检查、真正进入适配器准备流程时才计数；保留类方法原来的 this。
     const thisService=this;
-    const recordingAdapter=recordPreparationFor?new Proxy(adapter,{get(target,key){
-      if(key==='prepare')return async (...args:Parameters<PublishingAdapter['prepare']>)=>{await thisService.beginAttempt(recordPreparationFor,'preparation',prior);await thisService.save(state);return target.prepare(...args);};
+    const recordingAdapter=recordPreparationFor||beforeAdapterSubmit?new Proxy(adapter,{get(target,key){
+      if(key==='submit'&&beforeAdapterSubmit)return async (...args:Parameters<PublishingAdapter['submit']>)=>{
+        await beforeAdapterSubmit();
+        const [task,preview,onProgress,onDiagnostic]=args;
+        return target.submit(task,preview,async event=>{
+          if(event.stage==='validated'||event.stage==='pointer-intent')await beforeAdapterSubmit();
+          await onProgress?.(event);
+          afterSubmissionProgress?.();
+        },onDiagnostic);
+      };
+      if(key==='prepare'&&recordPreparationFor)return async (...args:Parameters<PublishingAdapter['prepare']>)=>{await thisService.beginAttempt(recordPreparationFor,'preparation',prior);await thisService.save(state);return target.prepare(...args);};
       const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;
     }}):adapter;
     return { adapter, service: new BrowserPublishingService(dir, recordingAdapter, this.ledger) };
@@ -333,10 +342,16 @@ export class PublishingWorkspaceService {
       return this.view(projectId);
     });
   }
+  private async scheduleRecord(state:PublishingWorkspaceState,item:WorkspacePublication) {
+    if ((await this.snapshot(state,item.task)).digest !== item.digest) throw new Error('原任务素材已变化，请保留原记录');
+    return inspectPublishingSchedule(path.join(state.projectRoot,'.publishing','attempts'),item.task,item.digest,this.ledger,item.record);
+  }
   async approve(projectId: string, revision: number, taskId: string, digest: string) {
     return this.locked(projectId, revision, async state => {
       const item = this.task(state, taskId); this.binding(state, item.bindingId);
-      if (item.status !== 'prepared' || digest !== item.digest || item.record?.digest !== digest) throw new Error('任务或预览已变化，请重新检查');
+      if (digest !== item.digest || !['draft','failed','prepared'].includes(item.status)) throw new Error('任务或预览已变化，请重新检查');
+      if (item.task.channel === 'bitbrowser') await this.scheduleRecord(state, item);
+      else if (item.status !== 'prepared' || item.record?.digest !== digest) throw new Error('任务或预览已变化，请重新检查');
       item.approvedDigest = sha(JSON.stringify({ digest, scheduledAt: item.scheduledAt })); item.status = 'queued'; delete item.feishuApprovalPending;
       await this.save(state); return this.view(projectId);
     });
@@ -415,37 +430,78 @@ export class PublishingWorkspaceService {
         item.updatedAt = new Date(this.now()).toISOString(); await this.save(state);
         await this.syncFeishuOutcome(projectId,state,item); return this.view(projectId);
       }
-      const { adapter, service } = await this.core(state, binding);
-      if(generation && this.running.get(projectId)?.generation!==generation){adapter.close();return this.view(projectId);}
-      await this.beginAttempt(item,'submission');item.status = 'submitting'; await this.save(state);
-      if(generation && this.running.get(projectId)?.generation!==generation){
-        item.attemptStats!.submissionAttempts--;item.attemptStats!.last={phase:'preflight',outcome:'cancelled',at:new Date(this.now()).toISOString()};
-        item.status='queued';await this.save(state);adapter.close();return this.view(projectId);
+      const lazy = item.task.channel === 'bitbrowser';
+      let original: PublishingRecord | undefined;
+      if(lazy) {
+        try { original=await this.scheduleRecord(state,item); }
+        catch(error) {
+          item.status='failed';delete item.approvedDigest;item.message=message(error);
+          await this.save(state);await this.syncFeishuOutcome(projectId,state,item);return this.view(projectId);
+        }
       }
+      const active=()=>!generation||this.running.get(projectId)?.generation===generation;
+      const beforeAdapterSubmit=lazy?async()=>{
+        if(!active())throw new PublishingBeforeClickError();
+        if(item.feishu&&(!this.options.beforeSubmit||!await this.options.beforeSubmit(projectId,structuredClone(item))))throw new PublishingBeforeClickError();
+        if(!active())throw new PublishingBeforeClickError();
+      }:undefined;
+      const { adapter, service } = await this.core(state,binding,undefined,lazy?item:undefined,beforeAdapterSubmit,()=>{if(!active())throw new PublishingBeforeClickError();});
+      let durable=false;
       try {
-        item.record = await service.submit(item.id, item.digest); item.status = item.record.status as WorkspacePublication['status'];
-        item.message=item.record.evidence?.status==='pending'&&item.record.evidence.source==='xiaohongshu-create-response'?'平台已受理，公开结果尚未核验。请点击「核验发布结果」，系统不会自动刷新网页或重复提交。':item.record.submissionFailure?submissionFailureMessage(item.record.submissionFailure.code):undefined;
-        if (item.record.creatorVerification) item.message = undefined;
-        if(item.status==='prepared')delete item.approvedDigest;
+        if(!active()){durable=true;return this.view(projectId);}
+        if(lazy) {
+          const beforeAttempts=item.attemptStats?.preparationAttempts??0;
+          item.status='preparing';await this.save(state);
+          try {
+            item.record=original?await service.retryPreparation(item.id,item.digest):await service.prepare(item.task);
+            item.status='prepared';delete item.message;delete item.requiredAction;
+          } catch(error) {
+            item.status='failed';delete item.approvedDigest;this.preparationFailure(item,error);
+            try{item.record=await service.read(item.id);}catch(readError){if((readError as NodeJS.ErrnoException).code!=='ENOENT')throw readError;}
+          }
+          if((item.attemptStats?.preparationAttempts??0)>beforeAttempts)this.finishAttempt(item,'preparation');
+          item.updatedAt=new Date(this.now()).toISOString();await this.save(state);durable=true;
+          if(item.status==='failed'){await this.syncFeishuOutcome(projectId,state,item);durable=true;return this.view(projectId);}
+          // 停止、飞书撤回发生在上传期间时，保留原排期数据并释放本篇页面。
+          const allowed=active()&&(!item.feishu||Boolean(this.options.beforeSubmit&&await this.options.beforeSubmit(projectId,structuredClone(item))));
+          if(!active()||!allowed){item.status='queued';item.message='本轮已停止或飞书尚未确认待发布，本篇未发送';await this.save(state);durable=true;return this.view(projectId);}
+        }
+        if(!active()){durable=true;return this.view(projectId);}
+        durable=false;await this.beginAttempt(item,'submission');item.status='submitting';await this.save(state);
+        if(!active()){
+          item.attemptStats!.submissionAttempts--;item.attemptStats!.last={phase:'preflight',outcome:'cancelled',at:new Date(this.now()).toISOString()};
+          item.status='queued';await this.save(state);durable=true;return this.view(projectId);
+        }
+        try {
+          item.record=await service.submit(item.id,item.digest);item.status=item.record.status as WorkspacePublication['status'];
+          item.message=item.record.evidence?.status==='pending'&&item.record.evidence.source==='xiaohongshu-create-response'?'平台已受理，公开结果尚未核验。系统不会重复提交本篇，其他笔记继续按排期执行。':item.record.submissionFailure?submissionFailureMessage(item.record.submissionFailure.code):undefined;
+          if(item.record.creatorVerification)item.message=undefined;
+          if(item.status==='prepared')delete item.approvedDigest;
+        } catch(error) {
+          item.status='unknown';item.message=message(error);
+          const current=await service.read(item.id);item.record=current;
+          if(current.status==='prepared'&&current.submissionFailure?.noPointerInput===true&&!current.submissionReceipt){item.status='prepared';delete item.approvedDigest;item.message=submissionFailureMessage(current.submissionFailure.code);}
+        }
+        if(item.status==='prepared'&&item.record?.submissionFailure?.code==='safety-login'&&item.record.submissionFailure.noPointerInput&&!item.record.submissionReceipt){
+          item.requiredAction='login';item.message='小红书页面当前要求登录，本篇尚未发出。请登录后重新确认原任务。'+(item.feishu?'飞书已记为「发布失败」时，将原记录改回「待发布」。':'');
+        }else delete item.requiredAction;
+        this.finishAttempt(item,'submission');item.updatedAt=new Date(this.now()).toISOString();
+        await this.save(state);await this.syncFeishuOutcome(projectId,state,item);durable=true;
+      } finally {
+        try {
+          // 先保存事实，再关闭本次拥有的页面和环境；关闭失败不改变发布结果。
+          if(lazy&&durable&&adapter.release) {
+            try{await adapter.release(item.task,item.record?.preview);}
+            catch(error){item.message=[item.message,'本次发布窗口未确认关闭：'+message(error)].filter(Boolean).join('；');await this.save(state);}
+          }
+        } finally {adapter.close();}
       }
-      catch (error) {
-        item.status = 'unknown'; item.message = message(error);
-        const current=await service.read(item.id);
-        if(current.status==='prepared'&&current.submissionFailure?.noPointerInput===true&&!current.submissionReceipt){item.record=current;item.status='prepared';delete item.approvedDigest;item.message=submissionFailureMessage(current.submissionFailure.code);}
-      }
-      finally { adapter.close(); }
-      if (item.status === 'prepared' && item.record?.submissionFailure?.code === 'safety-login' && item.record.submissionFailure.noPointerInput && !item.record.submissionReceipt) {
-        item.requiredAction = 'login'; item.message = '登录已失效，本篇尚未发出。请在原窗口重新登录后，重新确认原任务内容与排期。' + (item.feishu ? '飞书已记为「发布失败」时，将原记录改回「待发布」。' : '');
-      } else { delete item.requiredAction; }
-      this.finishAttempt(item,'submission');
-      item.updatedAt = new Date(this.now()).toISOString(); await this.save(state);
-      await this.syncFeishuOutcome(projectId,state,item);
       return this.view(projectId);
     });
   }
   private preparationFailure(item:WorkspacePublication,error:unknown) {
     if (error instanceof PublishingSafetyStop && error.code === 'login') {
-      item.requiredAction = 'login'; item.message = '登录已失效，本篇尚未发出。请重新登录后重新准备原任务。' + (item.feishu ? '飞书已记为「发布失败」时，将原记录改回「待发布」。' : '');
+      item.requiredAction = 'login'; item.message = '小红书页面当前要求登录，本篇尚未发出。请登录后重新准备原任务。' + (item.feishu ? '飞书已记为「发布失败」时，将原记录改回「待发布」。' : '');
     } else { delete item.requiredAction; item.message = message(error); }
   }
   private async syncFeishuOutcome(projectId:string,state:PublishingWorkspaceState,item:WorkspacePublication) {
@@ -532,7 +588,8 @@ export class PublishingWorkspaceService {
     return this.locked(projectId,revision,async state=>{
       for(const id of taskIds){
         const item=this.task(state,id);this.binding(state,item.bindingId);
-        if(item.status!=='queued'||item.feishuReviewRequired||item.record?.manualPublication||item.record?.status!=='prepared'||item.record.digest!==item.digest||item.approvedDigest!==sha(JSON.stringify({digest:item.digest,scheduledAt:item.scheduledAt}))||!Number.isFinite(Date.parse(item.scheduledAt))||Date.parse(item.scheduledAt)<=this.now())throw Error('仅允许按已确认的未来排期启动原已批准任务');
+        if(item.status!=='queued'||item.feishuReviewRequired||item.record?.manualPublication||(item.task.channel!=='bitbrowser'&&(item.record?.status!=='prepared'||item.record.digest!==item.digest))||item.approvedDigest!==sha(JSON.stringify({digest:item.digest,scheduledAt:item.scheduledAt}))||!Number.isFinite(Date.parse(item.scheduledAt))||Date.parse(item.scheduledAt)<=this.now())throw Error('仅允许按已确认的未来排期启动原已批准任务');
+        if(item.task.channel==='bitbrowser')await this.scheduleRecord(state,item);
       }
       const owner=this.running.get(projectId);
       if(owner){if(owner.taskIds?.size===taskIds.length&&taskIds.every(id=>owner.taskIds!.has(id)&&owner.scopeDigests?.get(id)===this.scopeDigest(this.task(state,id))))return this.view(projectId);throw Error('已有其他排期执行器运行，未替换其范围');}
@@ -572,17 +629,21 @@ export class PublishingWorkspaceService {
           if(this.running.get(projectId)?.generation!==owner.generation)return;
           state=await this.load(projectId);
           const current=state.tasks.find(task=>task.id===id);
-          if(!current || current.digest!==item.digest || current.scheduledAt!==item.scheduledAt || current.feishuReviewRequired)continue;
-          if(current.status==='draft')state=await this.prepare(projectId,state.revision,id,true);
-          if(this.running.get(projectId)?.generation!==owner.generation)return;
-          const prepared=state.tasks.find(task=>task.id===id)!;
-          if(prepared.status!=='prepared' || !prepared.feishuApprovalPending)continue;
-          if(!await this.options.beforeSubmit(projectId,structuredClone(prepared)))continue;
-          if(this.running.get(projectId)?.generation!==owner.generation)return;
-          state=await this.load(projectId);
-          const latest=state.tasks.find(task=>task.id===id);
-          if(!latest || latest.status!=='prepared' || !latest.feishuApprovalPending || latest.digest!==prepared.digest || latest.scheduledAt!==prepared.scheduledAt)continue;
-          state=await this.approve(projectId,state.revision,id,latest.digest);
+          if(!current || current.digest!==item.digest || current.scheduledAt!==item.scheduledAt || current.feishuReviewRequired || !(current.status==='draft'||current.status==='prepared'&&current.feishuApprovalPending))continue;
+          // 扫描只确认本地内容和排期；浏览器在到点执行这一篇时才连接。
+          if(current.task.channel==='bitbrowser')state=await this.approve(projectId,state.revision,id,current.digest);
+          else {
+            if(current.status==='draft')state=await this.prepare(projectId,state.revision,id,true);
+            if(this.running.get(projectId)?.generation!==owner.generation)return;
+            const prepared=state.tasks.find(task=>task.id===id)!;
+            if(prepared.status!=='prepared'||!prepared.feishuApprovalPending)continue;
+            if(!await this.options.beforeSubmit(projectId,structuredClone(prepared)))continue;
+            if(this.running.get(projectId)?.generation!==owner.generation)return;
+            state=await this.load(projectId);
+            const latest=state.tasks.find(task=>task.id===id);
+            if(!latest||latest.status!=='prepared'||!latest.feishuApprovalPending||latest.digest!==prepared.digest||latest.scheduledAt!==prepared.scheduledAt)continue;
+            state=await this.approve(projectId,state.revision,id,latest.digest);
+          }
         } catch(error) {
           if(error instanceof Error && error.message==='发布数据已变化，请刷新后重新确认'){state=await this.load(projectId);continue;}
           if(!(error instanceof FeishuPublicationMismatch))throw error;
@@ -601,7 +662,7 @@ export class PublishingWorkspaceService {
         if (this.running.get(projectId)?.generation !== owner.generation) return;
         state = await this.verify(projectId, undefined, item.id);
       }
-      const blocked = new Set(state.tasks.filter(item => ['preparing', 'submitting'].includes(item.status)).map(item => item.task.accountId));
+      const blocked = new Set(state.tasks.filter(item => (item.status==='preparing'||item.status==='submitting'&&!(item.task.channel==='bitbrowser'&&item.record?.submissionReceipt?.source==='observed-create-response'&&item.record.evidence?.status==='pending'))).map(item => item.task.accountId));
       const due = state.tasks.filter(item => selected(item)&&(!owner.feishuOnly || item.feishu) && item.status === 'queued' && !item.feishuReviewRequired && !blocked.has(item.task.accountId) && Date.parse(item.scheduledAt) <= this.now()).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
       for (const item of due) {
         if (this.running.get(projectId)?.generation !== owner.generation) break;
@@ -616,7 +677,7 @@ export class PublishingWorkspaceService {
           continue;
         }
         const outcome = result.tasks.find(task => task.id === item.id)?.status;
-        if (outcome === 'submitting') break;
+        if (outcome === 'submitting' && item.task.channel !== 'bitbrowser') break;
       }
     })();
     this.flights.set(projectId, flight);

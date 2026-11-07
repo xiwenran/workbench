@@ -217,6 +217,7 @@ export const creatorAccount = `(() => {
 export class XiaohongshuPublishingAdapter implements PublishingAdapter {
   private cdp?: PublishingCdp;
   private profileId?: string;
+  private ownPages = new Map<string, { profileId: string; cdp: PublishingCdp; page?: PublishingPage; close?: Promise<void> }>();
   constructor(private browser: BitBrowserClient, private existingPreparationTarget?: string,private mobileReader?:MobilePublicationReader) {
     if(existingPreparationTarget&&!/^[A-Fa-f0-9]{32}$/.test(existingPreparationTarget))throw new Error('原准备页编号无效');
   }
@@ -228,9 +229,50 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
     return this.cdp;
   }
   close() { this.cdp?.close(); this.cdp = undefined; this.profileId = undefined; }
+  private async trackedCommands<T>(profileId: string, cdp: PublishingCdp, action: () => Promise<T>) {
+    const send = cdp.send;
+    // 本实例串行操作期间局部记录原 helper 的结果，保留 page()/closeOwnTab() 契约。
+    cdp.send = async (...args: Parameters<PublishingCdp['send']>) => {
+      const result = await send.call(cdp, ...args);
+      if (args[0] === 'Target.createTarget') {
+        if (typeof result.targetId !== 'string' || !result.targetId) throw new Error('浏览器未返回页面编号，无法记录临时页归属');
+        this.ownPages.set(result.targetId, { profileId, cdp }); // attach 失败前已登记。
+      }
+      if (args[0] === 'Target.closeTarget' && result.success !== true) throw new Error('本次临时页未确认关闭，请检查保留的页面');
+      return result;
+    };
+    try { return await action(); }
+    finally { cdp.send = send; }
+  }
+  private async createPage(profileId: string, cdp: PublishingCdp) {
+    const page = await this.trackedCommands(profileId, cdp, () => cdp.page());
+    const owned = this.ownPages.get(page.targetId);
+    if (owned) owned.page = page;
+    return page;
+  }
+  private closeTrackedPage(targetId: string) {
+    const owned = this.ownPages.get(targetId);
+    if (!owned) return Promise.resolve();
+    // 标准 CDP 只关闭已记录的目标；attach 失败时仍可直接释放目标。
+    owned.close ??= this.trackedCommands(owned.profileId, owned.cdp, async () => {
+      if (owned.page) await owned.page.closeOwnTab();
+      else await owned.cdp.send('Target.closeTarget', { targetId });
+    });
+    return owned.close;
+  }
+  async release(task: PublishingTask, _preview?: PublishingPreview) {
+    let failed = false;
+    for (const [targetId, owned] of this.ownPages) {
+      if (owned.profileId !== task.profileId) continue;
+      try { await this.closeTrackedPage(targetId); }
+      catch { failed = true; }
+    }
+    if (failed) throw new Error('本次临时页关闭结果未知，未重复关闭，请检查页面状态');
+    await this.browser.release(task.profileId);
+  }
   async account(profileId: string) {
     const cdp = await this.connect(profileId);
-    const page = await cdp.page();
+    const page = await this.createPage(profileId, cdp);
     await page.navigate('https://creator.xiaohongshu.com/new/note-manager');
     const account = await page.wait<{ id: string; name: string }>(`(() => {
       const auth=Array.from(document.querySelectorAll('#app,#root,[data-v-app]')).map(root=>root.__vue_app__?.config?.globalProperties?.$store?.state?.Auth?.userInfo);
@@ -242,8 +284,9 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
       const named=candidates.find(user=>user&&!user.guest&&(user.userId||user.user_id)===id&&typeof user.nickname==='string');
       return {id,name:named?.nickname||''};
     })()`, 15_000);
-    await page.closeOwnTab();
-    return account; // 出现验证或登录异常时保留页面供人工检查。
+    if (this.ownPages.has(page.targetId)) await this.closeTrackedPage(page.targetId);
+    else await page.closeOwnTab();
+    return account;
   }
   private async requireAccount(task: PublishingTask) {
     const account = await this.account(task.profileId);
@@ -294,7 +337,7 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
     await chmod(snapshotDirectory,0o500);
     await this.requireAccount(task);
     const cdp = await this.connect(task.profileId);
-    const page = await cdp.page(this.existingPreparationTarget); // 默认独立新页；恢复时只连接明确指定的原准备页。
+    const page = this.existingPreparationTarget ? await cdp.page(this.existingPreparationTarget) : await this.createPage(task.profileId, cdp); // 原准备页不归本适配器创建，不纳入关闭清单。
     if(!this.existingPreparationTarget)await page.navigate('https://creator.xiaohongshu.com/publish/publish?source=official&target=image');
     if (await page.wait<string>(creatorAccount) !== task.accountId) throw new PublishingSafetyStop('identity');
     let existingText:{title:string;content:string}|undefined;

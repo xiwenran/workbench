@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {PublishingPage, type PublishingCdp} from './publishing-cdp.js';
+import {PublishingPage, PublishingCdp} from './publishing-cdp.js';
 import {BitBrowserClient,findExistingMacBitBrowserWindow} from './publishing-bitbrowser.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -8,6 +8,10 @@ import os from 'node:os';
 import {matchesPublishingCreateRequest,publishingCreateReceipt,XiaohongshuPublishingAdapter} from './publishing-xiaohongshu.js';
 import type {PublishingTask} from './browser-publishing.js';
 import {runInNewContext} from 'node:vm';
+
+class IsolatedBitBrowserClient extends BitBrowserClient {
+  protected override async existingWindow() { return undefined; }
+}
 
 test('真实执行输入回读表达式，保留内容并正确处理换行',async()=>{
   const element={value:'',contains:()=>false};
@@ -81,7 +85,7 @@ test('提交页身份不符时，在任何窗口恢复和鼠标输入前停止',
 
 test('端口缺失但进程存活时等待原窗口端口，绝不重复启动',async()=>{
   let ports=0,opens=0;
-  const client=new BitBrowserClient({fetch:async(url)=>{
+  const client=new IsolatedBitBrowserClient({fetch:async(url)=>{
     const path=new URL(String(url)).pathname;
     if(path==='/browser/ports')return Response.json({success:true,data:++ports===1?{}:{profile:12345}});
     if(path==='/browser/pids/alive')return Response.json({success:true,data:{profile:123}});
@@ -95,7 +99,7 @@ test('端口缺失但进程存活时等待原窗口端口，绝不重复启动',
 test('启动拒绝后只补查一次现有端口，已启动则复用；未知错误不泄露原消息',async()=>{
   for(const raced of [true,false]){
     let ports=0,opens=0;
-    const client=new BitBrowserClient({fetch:async(url)=>{
+    const client=new IsolatedBitBrowserClient({fetch:async(url)=>{
       const path=new URL(String(url)).pathname;
       if(path==='/browser/ports')return Response.json({success:true,data:++ports>1&&raced?{profile:12345}:{}});
       if(path==='/browser/pids/alive')return Response.json({success:true,data:{}});
@@ -186,4 +190,125 @@ test('原窗口进程明确不存在才返回缺失，进程查询失败则停�
   assert.equal(await findExistingMacBitBrowserWindow('profile',{platform:'darwin',exec:async()=>''}),undefined);
   assert.equal(await findExistingMacBitBrowserWindow('profile',{platform:'win32',exec:async()=>{throw Error('不应查询');}}),undefined);
   await assert.rejects(findExistingMacBitBrowserWindow('profile',{platform:'darwin',exec:async()=>{throw Error('fixture-private');}}),error=>error instanceof Error&&/原窗口/.test(error.message)&&!error.message.includes('fixture-private'));
+});
+
+function browserLifecycleFixture(options:{running?:boolean;closeFailure?:'timeout'|'rejected'|'readback';changed?:boolean}={}) {
+  let running=options.running??false,started=false,closes=0;
+  const address='ws://127.0.0.1:12345/devtools/browser/owned';
+  const client=new IsolatedBitBrowserClient({fetch:async(input,request)=>{
+    const endpoint=new URL(String(input)).pathname;
+    if(endpoint==='/browser/ports')return Response.json({success:true,data:running?{profile:12345}:{}});
+    if(endpoint==='/browser/pids/alive'){
+      if(options.closeFailure==='readback'&&closes)throw Error('fixture-private');
+      return Response.json({success:true,data:running?{profile:123}:{}});
+    }
+    if(endpoint==='/browser/open'){assert.deepEqual(JSON.parse(String(request?.body)),{id:'profile'});running=true;started=true;return Response.json({success:true,data:{ws:address}});}
+    if(endpoint==='/json/version')return Response.json({webSocketDebuggerUrl:options.changed&&started?address.replace('owned','other'):address});
+    if(endpoint==='/browser/close'){
+      assert.deepEqual(JSON.parse(String(request?.body)),{id:'profile'});closes++;
+      if(options.closeFailure==='timeout')throw Error('fixture-private');
+      if(options.closeFailure==='rejected')return Response.json({success:false});
+      running=false;return Response.json({success:true});
+    }
+    throw Error('不应请求 '+endpoint);
+  }});
+  return {client,address,state:()=>({running,closes})};
+}
+
+test('复用环境不关闭，本次成功启动且身份一致的环境只释放一次并回查退出',async()=>{
+  for(const running of [true,false]){
+    const f=browserLifecycleFixture({running});
+    assert.equal(await f.client.open('profile'),f.address);
+    await Promise.all([f.client.release('profile'),f.client.release('profile')]);
+    await f.client.release('profile');
+    assert.deepEqual(f.state(),{running,closes:running?0:1});
+  }
+});
+
+test('关闭前调试身份变化则保留环境，关闭请求失败或回查未知均不重试、不冒称成功',async()=>{
+  const changed=browserLifecycleFixture({changed:true});await changed.client.open('profile');
+  await assert.rejects(changed.client.release('profile'),/归属无法确认/);assert.equal(changed.state().closes,0);
+  for(const closeFailure of ['timeout','rejected','readback'] as const){
+    const f=browserLifecycleFixture({closeFailure});await f.client.open('profile');
+    await assert.rejects(f.client.release('profile'),/未知|连接失败/);
+    await assert.rejects(f.client.release('profile'),/未知|连接失败/);
+    assert.equal(f.state().closes,1);
+  }
+});
+
+function adapterLifecycleFixture(failure?:'attach'|'navigate'|'close'|'close-negative') {
+  const created:string[]=[],closed:string[]=[],environments:string[]=[];
+  const cdp={
+    send:async(method:string,params:any)=>{
+      if(method==='Target.createTarget'){
+        assert.deepEqual(params,{url:'about:blank',background:true,newWindow:true,windowState:'minimized'});
+        const targetId='own-'+(created.length+1);created.push(targetId);return {targetId};
+      }
+      assert.equal(method,'Target.closeTarget');assert.ok(created.includes(params.targetId));closed.push(params.targetId);
+      if(failure==='close')throw Error('关闭响应未知');
+      return {success:failure!=='close-negative'};
+    },
+    page:async(targetId?:string)=>{
+      targetId ??= (await cdp.send('Target.createTarget',{url:'about:blank',background:true,newWindow:true,windowState:'minimized'})).targetId;
+      if(failure==='attach')throw Error('页面连接失败');
+      return {targetId,navigate:async()=>{if(failure==='navigate')throw Error('实际小红书登录页');},
+        wait:async()=>({id:'account',name:''}),closeOwnTab:async()=>{await cdp.send('Target.closeTarget',{targetId});}};
+    },
+  };
+  const browser={release:async(profileId:string)=>{environments.push(profileId);}} as unknown as BitBrowserClient;
+  const adapter=new XiaohongshuPublishingAdapter(browser);
+  (adapter as any).connect=async()=>cdp;
+  return {adapter,cdp,created,closed,environments};
+}
+
+test('账号临时页成功即关闭，失败无 preview 仍可释放；外来 preview 页面不在关闭清单',async()=>{
+  const task={profileId:'profile'} as PublishingTask;
+  for(const failure of [undefined,'attach','navigate'] as const){
+    const f=adapterLifecycleFixture(failure);
+    if(failure)await assert.rejects(f.adapter.account(task.profileId),/连接失败|登录页/);
+    else assert.equal((await f.adapter.account(task.profileId)).id,'account');
+    await f.adapter.release(task,{targetId:'user-douyin-or-xhs'} as any);
+    await f.adapter.release(task,{targetId:'user-douyin-or-xhs'} as any);
+    assert.deepEqual(f.closed,['own-1']);
+    assert.ok(f.environments.every(profile=>profile===task.profileId));
+  }
+});
+
+test('已追踪发布页释放不触及外来页或其他环境，关闭响应未知不重复关闭也不关环境',async()=>{
+  const task={profileId:'profile'} as PublishingTask;
+  const f=adapterLifecycleFixture();
+  const page=await (f.adapter as any).createPage(task.profileId,f.cdp);
+  await (f.adapter as any).createPage('other-profile',f.cdp);
+  await f.adapter.release(task,{targetId:page.targetId} as any);
+  await f.adapter.release(task,{targetId:page.targetId} as any);
+  assert.deepEqual(f.closed,['own-1']);
+  for(const failure of ['close','close-negative'] as const){
+    const bad=adapterLifecycleFixture(failure);
+    await (bad.adapter as any).createPage(task.profileId,bad.cdp);
+    await assert.rejects(bad.adapter.release(task),/关闭结果未知/);
+    await assert.rejects(bad.adapter.release(task),/关闭结果未知/);
+    assert.deepEqual(bad.closed,['own-1']);assert.deepEqual(bad.environments,[]);
+  }
+});
+
+test('原建页 helper 的真实创建和 attach 失败均可追踪，局部 send 包装始终恢复',async()=>{
+  for(const failAttach of [false,true]){
+    const closed:string[]=[];
+    const send=async(method:string,params:any)=>{
+      if(method==='Target.createTarget')return {targetId:'own-target'};
+      if(method==='Target.attachToTarget'){
+        if(failAttach)throw Error('fixture-attach');
+        return {sessionId:'own-session'};
+      }
+      assert.equal(method,'Target.closeTarget');closed.push(params.targetId);return {success:true};
+    };
+    const cdp=Object.assign(Object.create(PublishingCdp.prototype),{send}) as PublishingCdp;
+    const adapter=new XiaohongshuPublishingAdapter({release:async()=>{}} as unknown as BitBrowserClient);
+    const create=(adapter as any).createPage('profile',cdp);
+    if(failAttach)await assert.rejects(create,/fixture-attach/);
+    else assert.equal((await create).targetId,'own-target');
+    assert.equal(cdp.send,send);
+    await adapter.release({profileId:'profile'} as PublishingTask);
+    assert.equal(cdp.send,send);assert.deepEqual(closed,['own-target']);
+  }
 });

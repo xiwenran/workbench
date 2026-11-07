@@ -20,7 +20,7 @@ test('未标人工核对也可建档；到点准备登录失效回写失败，�
   f.row.fields['小红书发布状态']='待发布';f.setLogin(false);f.due();
   await f.service.start('p1',true);await f.service.tick('p1');f.service.stop('p1');
   let view=await f.service.view('p1');const item=view.tasks[0]!;
-  assert.equal(item.status,'failed');assert.equal(item.requiredAction,'login');assert.match(item.message!,/重新登录/);
+  assert.equal(item.status,'failed');assert.equal(item.requiredAction,'login');assert.match(item.message!,/当前要求登录/);
   assert.deepEqual(f.writes,[{id:'rec-test',status:'发布失败'}]);assert.equal(f.submits(),0);
   assert.equal((await f.service.ledger.status('xiaohongshu','authorA')).stop,undefined);
   f.setLogin(true);view=await f.service.retryPreparation('p1',view.revision,id,item.digest);
@@ -38,7 +38,7 @@ test('提交前登录失效回写失败，未知提交不冒写失败',async()=>
   view=await f.service.prepare('p1',view.revision,id);view=await f.service.approve('p1',view.revision,id,view.tasks[0]!.digest);
   f.row.fields['小红书发布状态']='待发布';f.due();f.setLogin(false);
   view=await f.service.run('p1',view.revision,id);
-  assert.equal(view.tasks[0]!.status,'prepared');assert.equal(view.tasks[0]!.requiredAction,'login');
+  assert.equal(view.tasks[0]!.status,'failed');assert.equal(view.tasks[0]!.requiredAction,'login');
   assert.equal(f.writes.at(-1)!.status,'发布失败');assert.equal(f.submits(),0);
   assert.equal((await f.service.ledger.status('xiaohongshu','authorA')).stop,undefined);
  }finally{await f.service.dispose();}
@@ -134,13 +134,12 @@ test('原发布入口启动后，比特只领取关联且人工放行的草稿�
  }finally{await f.service.dispose();}
 });
 
-test('准备时撤回飞书放行，恢复后只批准原准备结果，不重复上传',async()=>{
+test('未来排期不准备浏览器，临到执行前撤回飞书放行不发送',async()=>{
  const f=await fixture();try{
-  const id=await f.bridge.attach('p1',f.entry);const original=f.bridge.beforeSubmit.bind(f.bridge);let checks=0;
-  f.bridge.beforeSubmit=async(project,item)=>{checks++;if(checks===2)f.row.fields['小红书发布状态']='待处理';return original(project,item);};
-  f.row.fields['小红书发布状态']='待发布';await f.bridge.start('p1');await f.service.tick('p1');
-  let view=await f.service.view('p1');assert.equal(view.tasks[0]!.status,'prepared');assert.equal(view.tasks[0]!.feishuApprovalPending,true);assert.equal(f.prepares(),1);
-  f.row.fields['小红书发布状态']='待发布';await f.service.tick('p1');view=await f.service.view('p1');assert.equal(view.tasks[0]!.status,'queued');assert.equal(f.prepares(),1);assert.equal(view.tasks[0]!.id,id);
+  await f.bridge.attach('p1',f.entry);f.row.fields['小红书发布状态']='待发布';await f.bridge.start('p1');await f.service.tick('p1');
+  let view=await f.service.view('p1');assert.equal(view.tasks[0]!.status,'queued');assert.equal(f.prepares(),0);
+  f.row.fields['小红书发布状态']='待处理';f.due();await f.service.tick('p1');assert.equal(f.prepares(),0);assert.equal(f.submits(),0);
+  f.row.fields['小红书发布状态']='待发布';await f.service.tick('p1');assert.equal(f.prepares(),1);assert.equal(f.submits(),1);
  }finally{await f.service.dispose();}
 });
 test('飞书读取等待期间停止，后续提交数保持零',async()=>{
@@ -188,15 +187,15 @@ test('飞书读取期间人工取消不会被旧队列快照覆盖或重新准�
   assert.equal((await f.service.view('p1')).tasks[0]!.status,'cancelled');assert.equal(f.prepares(),0);assert.equal(f.submits(),0);
  }finally{await f.service.dispose();}
 });
-test('第二条任务撤回时恢复标记正确保存，恢复后不重复准备',async()=>{
+test('多条未来任务只确认排期，第二条撤回不准备也不影响原编号',async()=>{
  const f=await fixture();try{
-  const first=await f.bridge.attach('p1',f.entry);const input={...f.input,title:'第二条图文',body:'第二条正文'};
-  const fields={...f.fields,'导入指纹':'c'.repeat(64),'标题':input.title,'正文':input.body,'小红书发布状态':'待发布'};const row={record_id:'rec-second',fields};
+  const first=await f.bridge.attach('p1',f.entry),input={...f.input,title:'第二条图文',body:'第二条正文'};
+  const fields={...f.fields,'导入指纹':'c'.repeat(64),'标题':input.title,'正文':input.body,'小红书发布状态':'待处理'},row={record_id:'rec-second',fields};
   const bridge=new FeishuPublishingBridge(f.service,{now:()=>Date.parse('2030-01-01T00:00:00Z'),rows:async()=>[f.row,row],updateStatus:async()=>{}});
-  const second=await bridge.attach('p1',{...f.entry,input,recordId:row.record_id,fields});let checks=0;const original=f.bridge.beforeSubmit.bind(f.bridge);
-  f.bridge.beforeSubmit=(project,item)=>{if(item.id===first)return original(project,item);if(++checks===2)row.fields['小红书发布状态']='待处理';return bridge.beforeSubmit(project,item);};
+  const second=await bridge.attach('p1',{...f.entry,input,recordId:row.record_id,fields});const original=f.bridge.beforeSubmit.bind(f.bridge);
+  f.bridge.beforeSubmit=(project,item)=>item.id===first?original(project,item):bridge.beforeSubmit(project,item);
   f.row.fields['小红书发布状态']='待发布';await f.bridge.start('p1');await f.service.tick('p1');
-  let view=await f.service.view('p1');assert.equal(view.tasks.find(t=>t.id===first)!.status,'queued');assert.equal(view.tasks.find(t=>t.id===second)!.status,'prepared');assert.equal(view.tasks.find(t=>t.id===second)!.feishuApprovalPending,true);assert.equal(f.prepares(),2);
-  row.fields['小红书发布状态']='待发布';await f.service.tick('p1');view=await f.service.view('p1');assert.equal(view.tasks.find(t=>t.id===second)!.status,'queued');assert.equal(f.prepares(),2);assert.equal(f.submits(),0);
+  let view=await f.service.view('p1');assert.equal(view.tasks.find(t=>t.id===first)!.status,'queued');assert.equal(view.tasks.find(t=>t.id===second)!.status,'draft');assert.equal(f.prepares(),0);
+  row.fields['小红书发布状态']='待发布';await f.service.tick('p1');view=await f.service.view('p1');assert.equal(view.tasks.find(t=>t.id===second)!.status,'queued');assert.equal(f.prepares(),0);assert.equal(f.submits(),0);
  }finally{await f.service.dispose();}
 });

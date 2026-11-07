@@ -44,6 +44,7 @@ export type PublicationEvidence =
   | { status: 'pending'; taskId: string; accountId: string; source: 'xiaohongshu-create-response'; providerStatus: 'accepted' }
   | { status: 'unknown' | 'failed'; reason: string };
 export interface PublishingAdapter {
+  release?(task: PublishingTask, preview?: PublishingPreview): Promise<void>;
   prepare(task: PublishingTask, imageHashes?: readonly string[]): Promise<PublishingPreview>;
   inspect(task: PublishingTask, preview: PublishingPreview): Promise<PublishingPreview>;
   submit(task: PublishingTask, preview: PublishingPreview, onProgress?: (event: PublishingSubmissionProgress) => Promise<void>, onDiagnostic?: (code:PublishingDiagnosticCode)=>Promise<void>): Promise<PublishingSubmissionReceipt | void>;
@@ -141,17 +142,43 @@ function checkPreview(task: PublishingTask, preview: PublishingPreview, imageHas
     || (baseline && (preview.targetId !== baseline.targetId || JSON.stringify(preview.imageKeys) !== JSON.stringify(baseline.imageKeys) || JSON.stringify(preview.media) !== JSON.stringify(baseline.media) || JSON.stringify(preview.topics)!==JSON.stringify(baseline.topics)||JSON.stringify(preview.pageSettings)!==JSON.stringify(baseline.pageSettings)||JSON.stringify(preview.imageIdentities)!==JSON.stringify(baseline.imageIdentities)))) throw new Error('浏览器预览与任务的账号、内容或图片顺序不一致，已停止');
 }
 
+async function readPublishingRecord(file: string, id: string): Promise<PublishingRecord> {
+  const record = JSON.parse(await readFile(file, 'utf8')) as PublishingRecord;
+  validatePublishingTask(record.task);
+  if (record.task.taskId !== id || record.schemaVersion !== 1 || !Array.isArray(record.imageHashes)) throw new Error('发布记录损坏或归属不符');
+  if (hash(JSON.stringify({ task: record.task, imageHashes: record.imageHashes })) !== record.digest) throw new Error('发布记录内容与摘要不符');
+  return record;
+}
+/** 排期只检查本地原记录；不创建适配器，也不打开网页。 */
+export async function inspectPublishingSchedule(stateDir: string, task: PublishingTask, digest: string, ledger: PublishingLedger, fallback?: PublishingRecord) {
+  taskId(task.taskId);
+  const file = path.join(stateDir, `${task.taskId}.json`);
+  let record: PublishingRecord | undefined;
+  try { record = await readPublishingRecord(file, task.taskId); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  const untouched = (value: PublishingRecord) => ['preparing','prepared','failed'].includes(value.status) && value.digest === digest
+    && !value.submissionReceipt && !value.submissionLog?.length && !value.evidence && !value.manualPublication && !value.submissionFailure;
+  if (fallback && !untouched(fallback)) throw new Error('原任务已有提交或未知结果，不能重新排期');
+  if (record) {
+    if (!untouched(record) || JSON.stringify(record.task) !== JSON.stringify(task)) throw new Error('原任务已有提交或内容已变化，不能重新排期');
+    const attempt = await ledger.assertOwner({ platform: task.platform, accountId: task.accountId, attemptId: record.attemptId, stateFile: file, digest,
+      contentKey: publicationContentKey({ ...task, imageHashes: record.imageHashes }) });
+    if (!['prepared','failed'].includes(attempt.stage)) throw new Error('原任务仍在执行或结果未明，不能重新排期');
+  } else {
+    if (fallback && (fallback.status !== 'preparing' || fallback.attemptId || fallback.preview)) throw new Error('原发布记录缺失，保留现场，不能重新排期');
+    const facts = await ledger.read(task.platform, task.accountId);
+    if (facts.attempts.some(a => a.taskId === task.taskId || a.stateFile === file)) throw new Error('原发布记录缺失，保留账本事实，不能重新排期');
+  }
+  await ledger.assertAvailable(task.platform, task.accountId);
+  return record;
+}
+
 /** 业务核心供 Codex 命令行与后续工作台服务共用，浏览器细节通过 adapter 注入。 */
 export class BrowserPublishingService {
   constructor(readonly stateDir: string, private adapter: PublishingAdapter, readonly ledger = new PublishingLedger(), private cleanupOptions: PublishingSnapshotCleanupOptions = {}) {}
   private file(id: string) { taskId(id); return path.join(this.stateDir, `${id}.json`); }
   async read(id: string): Promise<PublishingRecord> {
-    const record = JSON.parse(await readFile(this.file(id), 'utf8')) as PublishingRecord;
-    validatePublishingTask(record.task);
-    if (record.task.taskId !== id || record.schemaVersion !== 1 || !Array.isArray(record.imageHashes)) throw new Error('发布记录损坏或归属不符');
-    const digest = hash(JSON.stringify({ task: record.task, imageHashes: record.imageHashes }));
-    if (digest !== record.digest) throw new Error('发布记录内容与摘要不符');
-    return record;
+    return readPublishingRecord(this.file(id), id);
   }
   private async save(record: PublishingRecord) {
     record.updatedAt = new Date().toISOString();
@@ -328,7 +355,9 @@ export class BrowserPublishingService {
       if (record.task.channel !== 'bitbrowser' || record.submissionReceipt?.source !== 'observed-create-response' || !publicEvidenceMatches(record,evidence,record.submissionReceipt.postId)) evidence = { status: 'unknown', reason: '作品详情证据缺失，或账号、标题、正文、图片数量不符' };
     }
     record.status = evidence.status === 'pending' ? 'submitting' : evidence.status; record.evidence = evidence;
-    await this.ledger.update(record.task.platform, record.task.accountId, record.attemptId!, record.status, evidence.status === 'published' || evidence.status === 'pending' ? undefined : evidence.reason);
+    // 比特已持久受理后仅隔离原篇；蚁小二继续沿用原等待流程。
+    const ledgerStage = record.task.channel === 'bitbrowser' && evidence.status === 'pending' ? 'unknown' : record.status;
+    await this.ledger.update(record.task.platform, record.task.accountId, record.attemptId!, ledgerStage, evidence.status === 'published' || evidence.status === 'pending' ? undefined : evidence.reason);
     await this.save(record); return record;
   }
   async verify(id: string) {

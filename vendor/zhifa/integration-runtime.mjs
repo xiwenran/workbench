@@ -20181,7 +20181,7 @@ var require_scheduler = __commonJS({
       }
       filterAutoPublishRecord(record) {
         if (!record) return null;
-        const xhsPending = record.xiaohongshuAccount && this.isPlatformPending(record.xiaohongshuStatus);
+        const xhsPending = record.xiaohongshuAccount && this.isPlatformPending(record.xiaohongshuStatus) && record.xiaohongshuPublishChannel !== "\u6BD4\u7279\u6D4F\u89C8\u5668";
         const dyPending = record.douyinAccount && this.isPlatformPending(record.douyinStatus);
         if (!xhsPending && !dyPending) return null;
         const xhsAllowed = xhsPending && this.isAutoPublishAllowed("xiaohongshu", record.xiaohongshuAccount);
