@@ -1,0 +1,458 @@
+{
+  "version": 1,
+  "kind": "ip-material-timeline",
+  "title": "统一时间轴技术短样｜复用 D04 既有内容",
+  "frame": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30
+  },
+  "durationFrames": 611,
+  "audio": {
+    "path": "../assets/scene-library/example/narration.wav",
+    "startFrame": 0,
+    "sha256": "d0d633b465544ba57f29bae1e23de5e895855c1afdf48d2a5506bbf55b0310a2",
+    "wordsPath": "../assets/scene-library/example/words.json",
+    "wordsSha256": "50d99b1a8a079538d436716f74586056fbaec3a95b8d9cf6b72650e6ba374df8"
+  },
+  "assets": {
+    "home": {
+      "kind": "image",
+      "path": "../assets/narrative-reference/assets/live-home.png",
+      "source": "D04 已有有数小账截图，仅表示采集时的页面状态",
+      "sourceKind": "actual-screenshot",
+      "sha256": "fd27a5243b3173ecdac0dd82e84ee180f0846a025c9385f1403aa79f28c75a40"
+    },
+    "stats": {
+      "kind": "image",
+      "path": "../assets/narrative-reference/assets/live-stats.png",
+      "source": "D04 已有有数小账截图，仅表示采集时的页面状态",
+      "sourceKind": "actual-screenshot",
+      "sha256": "5b15c168f2b31bece8fa98b013228990291d8e13213e5d3aa03e48d4646a74ef"
+    },
+    "add": {
+      "kind": "image",
+      "path": "../assets/narrative-reference/assets/live-add.png",
+      "source": "D04 已有有数小账截图，仅表示采集时的页面状态",
+      "sourceKind": "actual-screenshot",
+      "sha256": "41db807d6c80c2ac841d4f31ff084db054a3f2efa2e6ee62916685addc9c3dde"
+    }
+  },
+  "shots": [
+    {
+      "id": "opening",
+      "startFrame": 0,
+      "endFrame": 94,
+      "purpose": "技术验证：同一时间轴驱动真实素材、构图、镜内动作与字幕",
+      "voiceText": "好点子，别停在“我不会编程”",
+      "referenceIds": [
+        "R01"
+      ],
+      "implementation": "opening",
+      "layers": [
+        {
+          "id": "headline",
+          "role": "title",
+          "text": "好点子，别停在\n我不会编程",
+          "fontPx": 110,
+          "rect": {
+            "x": 0.07,
+            "y": 0.2,
+            "w": 0.85,
+            "h": 0.48
+          }
+        }
+      ],
+      "events": [
+        {
+          "id": "in-headline",
+          "kind": "enter",
+          "target": "headline",
+          "startFrame": 0,
+          "endFrame": 12
+        }
+      ],
+      "animations": [],
+      "transitionOut": {
+        "type": "cut",
+        "durationFrames": 0
+      }
+    },
+    {
+      "id": "app",
+      "startFrame": 94,
+      "endFrame": 172,
+      "purpose": "技术验证：同一时间轴驱动真实素材、构图、镜内动作与字幕",
+      "voiceText": "想做一个自己的App，却在第一步就退了回来，",
+      "referenceIds": [
+        "R05"
+      ],
+      "implementation": "appfan",
+      "layers": [
+        {
+          "id": "title",
+          "role": "title",
+          "text": "想做一个自己的 App",
+          "fontPx": 75
+        },
+        {
+          "id": "left",
+          "role": "hero",
+          "assetId": "stats"
+        },
+        {
+          "id": "main",
+          "role": "hero",
+          "assetId": "home"
+        },
+        {
+          "id": "right",
+          "role": "hero",
+          "assetId": "add"
+        }
+      ],
+      "events": [
+        {
+          "id": "in-title",
+          "kind": "enter",
+          "target": "title",
+          "startFrame": 94,
+          "endFrame": 106
+        },
+        {
+          "id": "in-left",
+          "kind": "enter",
+          "target": "left",
+          "startFrame": 97,
+          "endFrame": 109
+        },
+        {
+          "id": "in-main",
+          "kind": "enter",
+          "target": "main",
+          "startFrame": 100,
+          "endFrame": 112
+        },
+        {
+          "id": "in-right",
+          "kind": "enter",
+          "target": "right",
+          "startFrame": 103,
+          "endFrame": 115
+        }
+      ],
+      "animations": [],
+      "transitionOut": {
+        "type": "wipe",
+        "durationFrames": 8
+      }
+    },
+    {
+      "id": "ideas",
+      "startFrame": 172,
+      "endFrame": 236,
+      "purpose": "技术验证：同一时间轴驱动真实素材、构图、镜内动作与字幕",
+      "voiceText": "功能想好了，名字也想好了，",
+      "referenceIds": [
+        "R03"
+      ],
+      "implementation": "three",
+      "layers": [
+        {
+          "id": "title",
+          "role": "title",
+          "text": "想法已经有了",
+          "fontPx": 76
+        },
+        {
+          "id": "feature",
+          "role": "item",
+          "text": "功能"
+        },
+        {
+          "id": "name",
+          "role": "item",
+          "text": "名字"
+        }
+      ],
+      "events": [
+        {
+          "id": "in-title",
+          "kind": "enter",
+          "target": "title",
+          "startFrame": 172,
+          "endFrame": 184
+        },
+        {
+          "id": "in-feature",
+          "kind": "enter",
+          "target": "feature",
+          "startFrame": 175,
+          "endFrame": 187
+        },
+        {
+          "id": "in-name",
+          "kind": "enter",
+          "target": "name",
+          "startFrame": 178,
+          "endFrame": 190
+        }
+      ],
+      "animations": [],
+      "transitionOut": {
+        "type": "cut",
+        "durationFrames": 0
+      }
+    },
+    {
+      "id": "barrier",
+      "startFrame": 236,
+      "endFrame": 318,
+      "purpose": "技术验证：同一时间轴驱动真实素材、构图、镜内动作与字幕",
+      "voiceText": "最后卡在一句“可是我不会编程”",
+      "referenceIds": [
+        "R01"
+      ],
+      "implementation": "typography",
+      "layers": [
+        {
+          "id": "title",
+          "role": "title",
+          "text": "可是，\n我不会编程",
+          "fontPx": 110,
+          "rect": {
+            "x": 0.08,
+            "y": 0.25,
+            "w": 0.84,
+            "h": 0.46
+          }
+        }
+      ],
+      "events": [
+        {
+          "id": "in-title",
+          "kind": "enter",
+          "target": "title",
+          "startFrame": 236,
+          "endFrame": 248
+        }
+      ],
+      "animations": [],
+      "transitionOut": {
+        "type": "dissolve",
+        "durationFrames": 8
+      }
+    },
+    {
+      "id": "request",
+      "startFrame": 318,
+      "endFrame": 404,
+      "purpose": "技术验证：同一时间轴驱动真实素材、构图、镜内动作与字幕",
+      "voiceText": "现在可以换一种起步方式，把真实需求交给AI，",
+      "referenceIds": [
+        "R05"
+      ],
+      "implementation": "input",
+      "layers": [
+        {
+          "id": "title",
+          "role": "title",
+          "text": "换一种起步方式",
+          "fontPx": 76
+        },
+        {
+          "id": "page",
+          "role": "hero",
+          "assetId": "home"
+        },
+        {
+          "id": "need",
+          "role": "detail",
+          "text": "把真实需求交给 AI",
+          "fontPx": 58
+        }
+      ],
+      "events": [
+        {
+          "id": "in-title",
+          "kind": "enter",
+          "target": "title",
+          "startFrame": 318,
+          "endFrame": 330
+        },
+        {
+          "id": "in-page",
+          "kind": "enter",
+          "target": "page",
+          "startFrame": 321,
+          "endFrame": 333
+        },
+        {
+          "id": "in-need",
+          "kind": "enter",
+          "target": "need",
+          "startFrame": 324,
+          "endFrame": 336
+        }
+      ],
+      "animations": [],
+      "transitionOut": {
+        "type": "cut",
+        "durationFrames": 0
+      }
+    },
+    {
+      "id": "try",
+      "startFrame": 404,
+      "endFrame": 502,
+      "purpose": "技术验证：同一时间轴驱动真实素材、构图、镜内动作与字幕",
+      "voiceText": "先做出一个能完成具体事情的版本，再边用边改，",
+      "referenceIds": [
+        "R05"
+      ],
+      "implementation": "desktop",
+      "layers": [
+        {
+          "id": "title",
+          "role": "title",
+          "text": "先做一个能用的版本",
+          "fontPx": 74
+        },
+        {
+          "id": "page",
+          "role": "hero",
+          "assetId": "stats",
+          "rect": {
+            "x": 0.15,
+            "y": 0.26,
+            "w": 0.7,
+            "h": 0.58
+          }
+        },
+        {
+          "id": "label",
+          "role": "label",
+          "text": "已有截图 · 非连续操作录屏",
+          "fontPx": 27,
+          "rect": {
+            "x": 0.2,
+            "y": 0.85,
+            "w": 0.6,
+            "h": 0.05
+          }
+        }
+      ],
+      "events": [
+        {
+          "id": "in-title",
+          "kind": "enter",
+          "target": "title",
+          "startFrame": 404,
+          "endFrame": 416
+        },
+        {
+          "id": "in-page",
+          "kind": "enter",
+          "target": "page",
+          "startFrame": 407,
+          "endFrame": 419
+        },
+        {
+          "id": "in-label",
+          "kind": "enter",
+          "target": "label",
+          "startFrame": 410,
+          "endFrame": 422
+        }
+      ],
+      "animations": [],
+      "transitionOut": {
+        "type": "iris",
+        "durationFrames": 8
+      }
+    },
+    {
+      "id": "start",
+      "startFrame": 502,
+      "endFrame": 611,
+      "purpose": "技术验证：同一时间轴驱动真实素材、构图、镜内动作与字幕",
+      "voiceText": "你不用先把所有编程知识学完，才有资格开始",
+      "referenceIds": [
+        "R08"
+      ],
+      "implementation": "closing",
+      "layers": [
+        {
+          "id": "title",
+          "role": "title",
+          "text": "你不用先把所有编程知识学完，\n才有资格开始",
+          "fontPx": 83,
+          "rect": {
+            "x": 0.06,
+            "y": 0.25,
+            "w": 0.88,
+            "h": 0.42
+          }
+        }
+      ],
+      "events": [
+        {
+          "id": "in-title",
+          "kind": "enter",
+          "target": "title",
+          "startFrame": 502,
+          "endFrame": 514
+        }
+      ],
+      "animations": [],
+      "transitionOut": {
+        "type": "cut",
+        "durationFrames": 0
+      }
+    }
+  ],
+  "captions": [
+    {
+      "startFrame": 37,
+      "endFrame": 93,
+      "text": "好点子，别停在“我不会编程”",
+      "role": "primary"
+    },
+    {
+      "startFrame": 94,
+      "endFrame": 172,
+      "text": "想做一个自己的App，却在第一步就退了回来，",
+      "role": "caption"
+    },
+    {
+      "startFrame": 172,
+      "endFrame": 236,
+      "text": "功能想好了，名字也想好了，",
+      "role": "caption"
+    },
+    {
+      "startFrame": 236,
+      "endFrame": 307,
+      "text": "最后卡在一句“可是我不会编程”",
+      "role": "caption"
+    },
+    {
+      "startFrame": 318,
+      "endFrame": 404,
+      "text": "现在可以换一种起步方式，把真实需求交给AI，",
+      "role": "caption"
+    },
+    {
+      "startFrame": 404,
+      "endFrame": 502,
+      "text": "先做出一个能完成具体事情的版本，再边用边改，",
+      "role": "caption"
+    },
+    {
+      "startFrame": 502,
+      "endFrame": 599,
+      "text": "你不用先把所有编程知识学完，才有资格开始",
+      "role": "primary"
+    }
+  ]
+}

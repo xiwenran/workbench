@@ -86,3 +86,22 @@ D04 的两条分离 BGM 交替交叠，并随旁白压低。叙事样例保留�
 用户准备自行发布时，按目标画幅单独导出封面图。复用本片已认可的开场构图与配色，使用定稿标题，检查缩略图中的标题可读性。将成片、封面和发布文案放进同一文件夹，文案包含标题、正文和标签。
 
 分别记录：已导出、已解码、实际观看范围、实际听验范围、用户认可。样片认可只覆盖该样片，新增完整片仍待用户审阅。素材许可未核或只有截图等影响使用的边界保留在回执，不写成对外成片中的制作说明。
+
+
+## 统一时间轴字段
+
+当前数据为 `version: 1`、`kind: ip-material-timeline`。`frame` 固定 1920×1080、30 fps，`durationFrames` 按实际旁白秒数向上取整。`audio` 提供 `path`、`wordsPath`、二者 SHA-256 和 `startFrame: 0`。已有词级计时采用 `{text,start,end}` 秒数，制作端保留其来源，不能凭文件格式推定为真实识别结果
+
+`assets` 按素材 ID 登记 `kind`、`path`、`sha256`、`source` 与 `sourceKind`。视频还可以提供起播秒数 `start`，素材需覆盖镜头、离场转场及编码余量。来源文字说明真实截图、原型、生成场景各自身份
+
+每个 `shots` 条目填写 `id`、`startFrame`、`endFrame`、`voiceText`、`purpose`、`referenceIds`、`implementation`、`layers`、`events`、`animations` 与 `transitionOut`。镜头连续覆盖音轨，每镜对应的完整词单元须落在其实际时间窗内，编译器生成 `voiceRange` 便于回查
+
+图层角色支持 `title/subtitle/body/hero/side/detail/item/label/result`。文字用 `text`，素材用 `assetId`，区域 `rect` 与裁区 `crop` 采用 0—1 的相对坐标，文字字号用 `fontPx`。素材默认保持比例，`fit: cover` 时按区域裁切
+
+事件类型为 `enter/reveal/gather/focus/advance/highlight/exit`，每项有独立 ID、全片绝对起止帧和可选目标图层。动画支持 `opacity/x/y/scale/rotation/camera`，关键帧用全片绝对帧；平移按画幅比例、旋转按弧度、运镜按缩放与归一化焦点。缺少事件时保持静态，不自动猜测重音或插入动作时点
+
+`captions` 使用全片帧范围与正文。普通字幕角色为 `caption`，完整原句由主画面承担时为 `primary`，跨镜原句需在每个相关镜头中持续有对应显示。转场只在前镜 `transitionOut` 登记一次，末镜用零时长硬切，派生层负责适配现有合成器
+
+可选 `music` 登记独立音轨路径、摘要和 0—0.2 的增益，继续使用现有旁白退让。已混音音轨直接填 `audio`，避免二次叠加配乐。当前配乐复用边界以各工程来源登记为准
+
+参数化画面的选择与实际预览见 `layout-catalog.md`「构图库与预览」，命令见 `reuse.md`「统一时间轴的技术入口」。正式质量检查继续按原方案参考窗进行，编译通过只证明数据可执行

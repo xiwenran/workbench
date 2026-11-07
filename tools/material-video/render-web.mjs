@@ -4,6 +4,8 @@ import os from 'node:os';
 import http from 'node:http';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {createHash} from 'node:crypto';
+const hashFile=p=>createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 import {validatePlan} from './manifest.mjs';
 import {audioPeaks} from './audio-peaks.mjs';
 
@@ -11,12 +13,12 @@ import {audioPeaks} from './audio-peaks.mjs';
 // JSON remains the only source of shot timing and outgoing transition handles.
 export function webShots(plan, fps=30) {
   return plan.scenes.flatMap((s,i)=>s.layout==='media'&&s.fullBleed ? [{
-    id:s.id, asset:s.asset, needed:s.end-s.start+(plan.scenes[i+1]?.transition.duration||0)/2,
+    id:s.id, asset:s.asset, fingerprint:s.fingerprint, needed:s.end-s.start+(plan.scenes[i+1]?.transition.duration||0)/2,
     frames:Math.ceil((s.end-s.start+(plan.scenes[i+1]?.transition.duration||0)/2)*fps)+2
   }] : []);
 }
 
-export async function renderWeb(planFile, htmlFile, output, stillsOnly=false) {
+export async function renderWeb(planFile, htmlFile, output, stillsOnly=false, {reuseDirectory}={}) {
   const planPath=fs.realpathSync(planFile), base=path.dirname(planPath), html=fs.realpathSync(htmlFile), root=path.dirname(html);
   const plan=validatePlan(JSON.parse(fs.readFileSync(planPath,'utf8'))), shots=webShots(plan), out=path.resolve(output);
   const audio=fs.realpathSync(path.resolve(base,plan.audio.path));
@@ -26,6 +28,8 @@ export async function renderWeb(planFile, htmlFile, output, stillsOnly=false) {
   if(envelope.length*.02<plan.duration-.025)throw Error('配音长度不足，无法覆盖网页分镜');
   if(!shots.length)throw Error('没有 media/fullBleed 网页镜头');
   if(fs.existsSync(out))throw Error('输出目录已存在，请使用新目录');
+  const recipe={html:hashFile(html),engine:hashFile(new URL(import.meta.url)),scripts:Object.fromEntries(['scene-library.js','player.js'].filter(n=>fs.existsSync(path.join(root,n))).map(n=>[n,hashFile(path.join(root,n))]))};
+  const previous=reuseDirectory?JSON.parse(fs.readFileSync(path.join(fs.realpathSync(reuseDirectory),'web-receipt.json'),'utf8')):null;
   const names=new Set();
   for(const s of shots){
     if(!/^[A-Za-z0-9_-]+$/.test(s.id)||plan.assets[s.asset]?.kind!=='video')throw Error('网页镜头需要简单 id 和 video 素材声明');
@@ -66,7 +70,7 @@ export async function renderWeb(planFile, htmlFile, output, stillsOnly=false) {
     await evaluate(`window.PEAKS=${JSON.stringify(envelope)};window.MATERIAL_SCENES=${JSON.stringify(Object.fromEntries(plan.scenes.map(s=>[s.id,{start:s.start,end:s.end}])))};window.MATERIAL_INPUT=${JSON.stringify(plan.webInput||'')};true`);
     if(!await evaluate('typeof window.renderScene === "function"'))throw Error('网页需要提供 renderScene(sceneId, localSeconds)');
     const frame=async(s,t,format='jpeg')=>{
-      await evaluate(`renderScene(${JSON.stringify(s.id)},${t});new Promise(r=>requestAnimationFrame(()=>r(true)))`);
+      await evaluate(`(async()=>{await renderScene(${JSON.stringify(s.id)},${t});await new Promise(r=>requestAnimationFrame(()=>r(true)));return true})()`);
       const r=await call('Page.captureScreenshot',{format,...(format==='jpeg'?{quality:95}:{}),captureBeyondViewport:false});return Buffer.from(r.data,'base64');
     };
     const results=[];
@@ -74,13 +78,18 @@ export async function renderWeb(planFile, htmlFile, output, stillsOnly=false) {
       fs.writeFileSync(path.join(out,`clip-${s.id}.png`),await frame(s,Math.min(1.4,s.needed/2),'png'));
       if(stillsOnly){results.push({...s,exported:false});continue}
       const dest=path.join(out,`clip-${s.id}.mp4`);
+      const prior=JSON.stringify(previous?.recipe)===JSON.stringify(recipe)&&previous?.shots?.find(p=>p.id===s.id&&p.exported&&p.frames===s.frames&&p.fingerprint&&p.fingerprint===s.fingerprint);
+      if(prior){
+        const old=path.join(fs.realpathSync(reuseDirectory),`clip-${s.id}.mp4`);
+        if(prior.sha256&&fs.existsSync(old)&&hashFile(old)===prior.sha256){fs.copyFileSync(old,dest);results.push({...s,exported:true,reused:true,path:dest,sha256:prior.sha256});console.log(`网页镜头 ${s.id} 已核验并复用`);continue;}
+      }
       encoder=spawn('ffmpeg',['-v','error','-f','image2pipe','-framerate','30','-vcodec','mjpeg','-i','pipe:0','-an','-frames:v',String(s.frames),'-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p','-movflags','+faststart',dest],{stdio:['pipe','ignore','pipe']});
       let errors='';encoder.stderr.on('data',b=>errors+=b);encoder.stdin.on('error',()=>{});const done=once(encoder,'close');
       for(let f=0;f<s.frames;f++){const b=await frame(s,f/30);if(!encoder.stdin.write(b))await once(encoder.stdin,'drain')}
       encoder.stdin.end();const[code]=await done;if(code)throw Error('网页片段编码失败：'+errors);encoder=null;
-      results.push({...s,exported:true,path:dest});console.log(`网页镜头 ${s.id} 已导出，${s.frames} 帧`);
+      results.push({...s,exported:true,reused:false,path:dest,sha256:hashFile(dest)});console.log(`网页镜头 ${s.id} 已导出，${s.frames} 帧`);
     }
-    const receipt={status:stillsOnly?'stills_only':'rendered',viewport:[1920,1080],fps:30,shots:results,browserProfile:profile,network:'disabled',html,plan:planPath};
+    const receipt={recipe,status:stillsOnly?'stills_only':'rendered',viewport:[1920,1080],fps:30,shots:results,browserProfile:profile,network:'disabled',html,plan:planPath};
     fs.writeFileSync(path.join(out,'web-receipt.json'),JSON.stringify(receipt,null,2));return receipt;
   }finally{if(ws)ws.close();chrome.kill('SIGTERM');server.closeAllConnections();server.close();if(encoder)encoder.kill('SIGTERM')}
 }

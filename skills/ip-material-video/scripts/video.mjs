@@ -48,10 +48,20 @@ try{
  const [command,...args]=process.argv.slice(2);
  const additions=[...(fs.existsSync(path.join(repo,'bundle.json'))?[path.resolve(repo,'../bin')]:[]),path.dirname(process.execPath),...(process.platform==='darwin'?['/opt/homebrew/bin','/usr/local/bin']:[])].filter(p=>fs.existsSync(p));
  process.env.PATH=[...additions,process.env.PATH||''].join(path.delimiter);
- if(['doctor','validate','render','serve'].includes(command))await run(path.join(tools,'cli.mjs'),[command,...args]);
+ if(command==='init-content'){
+  const i=args.indexOf('--out');if(i<0||!args[i+1])throw Error('init-content --out 新项目目录');
+  const out=path.resolve(args[i+1]);if(fs.existsSync(out))throw Error('项目目录已存在，请使用新目录');
+  fs.mkdirSync(out,{recursive:true});
+  fs.writeFileSync(path.join(out,'timeline.json'),JSON.stringify({version:1,kind:'ip-material-timeline',title:'',frame:{width:1920,height:1080,fps:30},durationFrames:0,audio:{path:'',wordsPath:'',sha256:'',wordsSha256:'',startFrame:0},assets:{},shots:[],captions:[]},null,2)+'\n');
+  fs.writeFileSync(path.join(out,'reference.json'),JSON.stringify({status:'needs_inputs',catalog:'skills/ip-material-video/references/layout-catalog.md',qualityReference:'docs/plans/video-reference-20261105/README.md'},null,2)+'\n');
+  console.log('已建立空白内容工程，填写冻结文稿、实际音轨和时间轴后再编译：'+out);
+ }else if(['doctor','validate','render','serve'].includes(command))await run(path.join(tools,'cli.mjs'),[command,...args]);
  else if(command==='render-web'){
   const html=args.indexOf('--html'),out=args.indexOf('--out');if(!args[0]||html<0||out<0)throw Error('render-web project.json --html 本地网页 --out 新片段目录 [--stills-only]');
-  const {renderWeb}=await import(pathToFileURL(path.join(tools,'render-web.mjs')));const r=await renderWeb(args[0],args[html+1],args[out+1],args.includes('--stills-only'));console.log(JSON.stringify(r,null,2));
+  const {renderWeb}=await import(pathToFileURL(path.join(tools,'render-web.mjs')));const reuse=args.indexOf('--reuse');if(reuse>=0&&!args[reuse+1])throw Error('--reuse 缺少旧片段目录');const r=await renderWeb(args[0],args[html+1],args[out+1],args.includes('--stills-only'),{reuseDirectory:reuse<0?undefined:args[reuse+1]});console.log(JSON.stringify(r,null,2));
+ }else if(command==='compile-timeline'){
+  const o=args.indexOf('--out');if(!args[0]||o<0||!args[o+1])throw Error('compile-timeline timeline.json --out 新派生目录');
+  const {compileTimeline}=await import('./timeline.mjs');console.log(JSON.stringify(compileTimeline(args[0],args[o+1]),null,2));
  }else if(command==='prepare-clips'){
   const o=args.indexOf('--out'),p=args.indexOf('--plan');if(!args[0]||o<0||!args[o+1]||p<0||!args[p+1])throw Error('prepare-clips project.json --out 新兼容片段目录 --plan 新渲染清单');
   await prepareClips(args[0],args[o+1],args[p+1]);
@@ -64,5 +74,5 @@ try{
    await run(script,['render',path.join(out,'project-render.json'),'--out',path.join(out,'final'),'--legacy-captions']);
   }
  }else if(command==='baseline')console.log(fs.readFileSync(path.join(referenceFor(args),'baseline.json'),'utf8'));
- else throw Error('命令：doctor | init --out 新项目 | reproduce --out 新项目 | render-web | prepare-clips | validate | render | serve | baseline');
+ else throw Error('命令：doctor | init --out 新项目 | reproduce --out 新项目 | init-content --out 新项目 | compile-timeline | render-web | prepare-clips | validate | render | serve | baseline');
 }catch(e){console.error(e.message);process.exitCode=1}

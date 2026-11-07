@@ -1,0 +1,243 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { createHash, randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { PERSONAL_TURBO_VOICE } from '../../../packages/core/src/video-minimax-speech.ts';
+import { resolveVideoTool } from '../../../packages/core/src/video-runtime.ts';
+
+// Run from this repository: node --import tsx skills/ip-material-video/scripts/narration.mjs …
+// Official schema: https://platform.minimax.cn/docs/api-reference/speech-t2a-http
+// Word timestamps are milliseconds, relative to the complete audio (not each sentence).
+const execute = promisify(execFile);
+const hash = value => createHash('sha256').update(value).digest('hex');
+const model = 'speech-2.8-turbo';
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const defaultState = path.join(os.homedir(), '.config/content-workbench/video-speech');
+async function json(file) {
+  try {
+    const stat = await fs.lstat(file);
+    if (!stat.isFile() || stat.isSymbolicLink()) throw Error('受控记录必须是普通文件。');
+    return JSON.parse(await fs.readFile(file, 'utf8'));
+  } catch (e) { if (e.code === 'ENOENT') return undefined; throw e; }
+}
+async function directory(file) {
+  const absolute = path.resolve(file);
+  await fs.mkdir(absolute, { recursive: true, mode: 0o700 });
+  if ((await fs.lstat(absolute)).isSymbolicLink() || await fs.realpath(absolute) !== absolute) throw Error('目录不能含符号链接。');
+  return absolute;
+}
+async function writeJson(file, value) {
+  const temp = path.join(path.dirname(file), randomUUID() + '.tmp');
+  await fs.writeFile(temp, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  await fs.rename(temp, file);
+}
+const normalized = value => value.normalize('NFKC').replace(/[\p{P}\p{Z}\p{S}\s]/gu, '').toLowerCase();
+
+export function normalizeWords(subtitle, text, duration, tempo = 1) {
+  if (!Number.isFinite(duration) || duration <= 0 || ![1, 1.25].includes(tempo)) throw Error('音轨时长或变速参数无效。');
+  const segments = Array.isArray(subtitle) ? subtitle : subtitle?.subtitles;
+  if (!Array.isArray(segments) || !segments.length || segments.some(s => !Array.isArray(s.timestamped_words) || !s.timestamped_words.length))
+    throw Error('平台未提供真实词级字幕；已停止，不能把句级字幕按字数拆时。');
+  let last = 0;
+  const words = segments.flatMap(s => s.timestamped_words).map((w, i) => {
+    const start = w.time_begin / 1000, end = w.time_end / 1000;
+    if (typeof w.word !== 'string' || !w.word.trim() || typeof w.time_begin !== 'number' || typeof w.time_end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end) || start < last - 0.001 || end <= start || end > duration + 0.1)
+      throw Error('平台词级时间戳无效或超过实际音轨。');
+    last = end;
+    return { id: `w${i + 1}`, text: w.word, start: start / tempo, end: end / tempo };
+  });
+  if (normalized(words.map(w => w.text).join('')) !== normalized(text)) throw Error('词级字幕与纯稿不一致，请核对发音归一化；没有补造计时。');
+  return words;
+}
+
+async function keychainKey() {
+  if (process.platform !== 'darwin') throw Error('当前入口仅连接这台 Mac 的系统钥匙串。');
+  try {
+    const { stdout } = await execute('/usr/bin/security', ['find-generic-password', '-s', 'com.xili.minimax.voice', '-a', 'default', '-w'], { timeout: 60000, maxBuffer: 65536 });
+    if (!stdout.trim()) throw Error();
+    return stdout.trim();
+  } catch { throw Error('无法读取本人音色连接，请核对系统钥匙串授权。'); }
+}
+async function requestSpeech(payload, key) {
+  const response = await fetch('https://api.minimax.cn/v1/t2a_v2', {
+    method: 'POST', redirect: 'error', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload), signal: AbortSignal.timeout(300000),
+  });
+  if (!response.ok) throw Error('平台未确认本次请求。');
+  const value = await response.json();
+  if (value?.base_resp?.status_code !== 0 || value?.data?.status !== 2 || typeof value.data.audio !== 'string' || !/^(?:[0-9a-f]{2})+$/i.test(value.data.audio) || value.data.audio.length > 100 * 1024 * 1024)
+    throw Error('平台未返回完整音频。');
+  return { audio: Buffer.from(value.data.audio, 'hex'), subtitleUrl: value.data.subtitle_file, traceId: value.trace_id };
+}
+async function downloadSubtitle(address) {
+  const url = new URL(address);
+  if (url.protocol !== 'https:' || url.username || url.password || !/(^|\.)(minimax\.cn|minimax\.io|minimaxi\.com|minimax\.chat)$/.test(url.hostname))
+    throw Error('字幕下载地址不属于已核对的平台域名。');
+  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(60000) });
+  if (!response.ok) throw Error('字幕下载失败；音频已返回，不能重新请求合成。');
+  const data = await response.text();
+  if (Buffer.byteLength(data) > 8 * 1024 * 1024) throw Error('字幕文件超过预期大小。');
+  return JSON.parse(data);
+}
+async function mediaTools() {
+  const [ffmpeg, ffprobe] = await Promise.all(['ffmpeg', 'ffprobe'].map(n => resolveVideoTool(n, repo)));
+  return {
+    async duration(file) {
+      const { stdout } = await execute(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'json', file], { timeout: 30000 });
+      const duration = Number(JSON.parse(stdout).format?.duration);
+      if (!Number.isFinite(duration) || duration <= 0) throw Error('实际音轨时长无效。');
+      return duration;
+    },
+    async convert(source, output, tempo) {
+      await execute(ffmpeg, ['-v', 'error', '-xerror', '-nostdin', '-i', source, '-af', `atempo=${tempo}`, '-ar', '32000', '-ac', '1', '-c:a', 'pcm_s16le', output], { timeout: 120000, maxBuffer: 65536 });
+    },
+  };
+}
+
+export class Narration {
+  // Dependencies are injected only by local tests. CLI always uses the existing production state root.
+  constructor(options = {}) {
+    this.state = options.stateRoot ?? defaultState;
+    this.voice = options.voiceId ?? PERSONAL_TURBO_VOICE;
+    this.readKey = options.readKey ?? keychainKey;
+    this.request = options.request ?? requestSpeech;
+    this.subtitle = options.downloadSubtitle ?? downloadSubtitle;
+    this.tools = options.mediaTools ?? mediaTools;
+  }
+  async status() {
+    let entries;
+    try { entries = await fs.readdir(path.join(this.state, 'runs'), { withFileTypes: true }); }
+    catch (e) { if (e.code !== 'ENOENT') throw e; entries = []; }
+    const pending = [];
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) throw Error('受控配音目录不能是链接。');
+      if (!entry.isDirectory()) continue;
+      const receipt = await json(path.join(this.state, 'runs', entry.name, 'receipt.json'));
+      if (receipt?.voiceId === this.voice && ['unknown', 'request_inflight'].includes(receipt.status)) pending.push({ runId: entry.name, status: receipt.status });
+    }
+    const activated = await json(path.join(this.state, hash(this.voice) + '.json'));
+    return { provider: 'minimax', model, activated: activated?.activated === true && activated.voiceId === this.voice, pending, ready: pending.length === 0 };
+  }
+  prepare(text, tempo) {
+    if (typeof text !== 'string' || !text.trim() || text.length >= 10000) throw Error('纯稿不能为空且须少于一万字符；整篇只提交一次。');
+    if (![1, 1.25].includes(tempo)) throw Error('tempo 只支持 1 或 1.25。');
+    const synthesisKey = hash(JSON.stringify([model, this.voice, text, { speed: 1, vol: 1, pitch: 0, sampleRate: 32000, subtitle: 'word' }]));
+    return { synthesisKey, inputSha256: hash(text), quoteHash: hash(JSON.stringify([synthesisKey, tempo])), tempo };
+  }
+  async cached(key) {
+    const root = path.join(this.state, 'full-narration-cache', key);
+    const receipt = await json(path.join(root, 'receipt.json'));
+    if (!receipt) return undefined;
+    if (await fs.realpath(root) !== path.resolve(root)) throw Error('受控缓存不能重定向。');
+    const audio = await fs.readFile(path.join(root, 'source.mp3'));
+    const subtitle = await fs.readFile(path.join(root, 'subtitle.json'));
+    if (receipt.synthesisKey !== key || receipt.audioSha256 !== hash(audio) || receipt.subtitleSha256 !== hash(subtitle)) throw Error('配音缓存摘要不符。');
+    return { root, audioPath: path.join(root, 'source.mp3'), subtitle: JSON.parse(subtitle), receipt };
+  }
+  async quote(text, tempo = 1.25) {
+    const prepared = this.prepare(text, tempo), status = await this.status();
+    if (!status.ready) throw Error('已有配音结果未知；先核对原平台记录，禁止重新提交。');
+    const cached = !!await this.cached(prepared.synthesisKey);
+    const units = [...text].reduce((n, c) => n + (/[\u3400-\u9fff]/u.test(c) ? 2 : c.length), 0);
+    const textFeeRmb = cached ? 0 : units * 2 / 10000;
+    const firstUseFeeRmb = cached || status.activated ? 0 : 9.9;
+    return { ...prepared, provider: 'minimax', model, cached, textFeeRmb, firstUseFeeRmb,
+      maxRmb: Math.ceil((textFeeRmb + firstUseFeeRmb) * 100) / 100,
+      priceBasis: 'existing-video-minimax-speech-2026-11-01-estimate', priceIsEstimate: true };
+  }
+  async generate({ text, output, approvedMaxRmb, quoteHash, tempo = 1.25 }) {
+    const prepared = this.prepare(text, tempo);
+    if (!Number.isFinite(approvedMaxRmb) || approvedMaxRmb < 0) throw Error('必须明确 approvedMaxRmb。');
+    if (quoteHash !== prepared.quoteHash) throw Error('quote-hash 与本次纯稿或声音参数不符，请重新报价。');
+    const tools = await this.tools(); // Missing local tools must fail before a billable request.
+    const out = path.resolve(output);
+    try { await fs.lstat(out); throw Error('输出目录已存在，请使用新目录。'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    await directory(this.state);
+    const lockPath = path.join(this.state, 'full-narration.lock');
+    let lock;
+    try { lock = await fs.open(lockPath, 'wx', 0o600); } catch (e) { if (e.code === 'EEXIST') throw Error('另一笔整篇配音正在执行或未正常退出；请先核对锁与原任务。'); throw e; }
+    let active;
+    try {
+      const quote = await this.quote(text, tempo);
+      if (approvedMaxRmb < quote.maxRmb) throw Error('批准上限低于估算，首次音色可能包含 9.9 元激活费。');
+      await fs.mkdir(out, { recursive: false, mode: 0o700 });
+      if (await fs.realpath(out) !== out) throw Error('输出目录不能重定向。');
+      let cache = await this.cached(prepared.synthesisKey);
+      if (!cache) {
+        const key = await this.readKey();
+        const root = await directory(path.join(this.state, 'runs', randomUUID()));
+        active = { file: path.join(root, 'receipt.json'), value: { voiceId: this.voice, cacheKey: prepared.synthesisKey, status: 'request_inflight', createdAt: new Date().toISOString(), quote } };
+        await writeJson(active.file, active.value);
+        const payload = { model, text, stream: false, voice_setting: { voice_id: this.voice, speed: 1, vol: 1, pitch: 0 }, audio_setting: { sample_rate: 32000, bitrate: 128000, format: 'mp3', channel: 1 }, output_format: 'hex', aigc_watermark: false, subtitle_enable: true, subtitle_type: 'word' };
+        const result = await this.request(payload, key);
+        if (!Buffer.isBuffer(result.audio) || !result.audio.length) throw Error('返回音频为空。');
+        // Persist received audio before any subtitle or local processing that can fail.
+        await fs.writeFile(path.join(root, 'source.mp3'), result.audio, { flag: 'wx', mode: 0o600 });
+        await writeJson(path.join(this.state, hash(this.voice) + '.json'), { voiceId: this.voice, activated: true, confirmedAt: new Date().toISOString() });
+        active.value.audioSha256 = hash(result.audio);
+        active.value.traceId = result.traceId;
+        await writeJson(active.file, active.value);
+        const subtitle = await this.subtitle(result.subtitleUrl);
+        const raw = Buffer.from(JSON.stringify(subtitle));
+        await fs.writeFile(path.join(root, 'subtitle.json'), raw, { flag: 'wx', mode: 0o600 });
+        const duration = await tools.duration(path.join(root, 'source.mp3'));
+        normalizeWords(subtitle, text, duration);
+        const cacheRoot = await directory(path.join(this.state, 'full-narration-cache', prepared.synthesisKey));
+        await fs.copyFile(path.join(root, 'source.mp3'), path.join(cacheRoot, 'source.mp3'), fs.constants.COPYFILE_EXCL);
+        await fs.copyFile(path.join(root, 'subtitle.json'), path.join(cacheRoot, 'subtitle.json'), fs.constants.COPYFILE_EXCL);
+        await writeJson(path.join(cacheRoot, 'receipt.json'), { synthesisKey: prepared.synthesisKey, audioSha256: hash(result.audio), subtitleSha256: hash(raw) });
+        active.value.status = 'complete';
+        await writeJson(active.file, active.value); active = undefined;
+        cache = await this.cached(prepared.synthesisKey);
+      }
+      const sourceDuration = await tools.duration(cache.audioPath);
+      const words = normalizeWords(cache.subtitle, text, sourceDuration, tempo);
+      const audioPath = path.join(out, 'narration.wav');
+      await tools.convert(cache.audioPath, audioPath, tempo);
+      const duration = await tools.duration(audioPath);
+      if (Math.abs(duration - sourceDuration / tempo) > 0.15 || words.at(-1).end > duration + 0.1) throw Error('变速后的实际音轨与词级时间不一致。');
+      const audio = await fs.readFile(audioPath), wordsRaw = Buffer.from(JSON.stringify(words, null, 2) + '\n');
+      await fs.writeFile(path.join(out, 'words.json'), wordsRaw, { flag: 'wx', mode: 0o600 });
+      const receipt = { version: 1, kind: 'ip-material-narration', provider: 'minimax', model,
+        inputSha256: prepared.inputSha256, quoteHash: quote.quoteHash, tempo, duration, sourceDuration,
+        audio: { path: 'narration.wav', sha256: hash(audio) }, words: { path: 'words.json', sha256: hash(wordsRaw), count: words.length, unit: 'seconds', source: 'official-timestamped_words' },
+        quote, approvedMaxRmb, generatedAt: new Date().toISOString() };
+      await writeJson(path.join(out, 'receipt.json'), receipt);
+      return receipt;
+    } catch (e) {
+      if (active) { active.value.status = 'unknown'; await writeJson(active.file, active.value); throw Error('本笔音频或计时结果待核对，已保留受控记录；没有自动重发或再次扣费。'); }
+      throw Error(e instanceof Error && /[\u3400-\u9fff]/u.test(e.message) ? e.message : '配音未完成，请核对本地文件与受控记录。');
+    } finally { await lock.close(); await fs.unlink(lockPath); }
+  }
+}
+
+export const usage = `node --import tsx skills/ip-material-video/scripts/narration.mjs status
+node --import tsx skills/ip-material-video/scripts/narration.mjs quote --text /absolute/script.txt [--tempo 1.25]
+node --import tsx skills/ip-material-video/scripts/narration.mjs generate --text /absolute/script.txt --out /absolute/new-narration --quote-hash QUOTE_HASH --approved-max-rmb 4.99 [--tempo 1.25]
+status/quote 不读密钥、不发收费请求。generate 整篇一次请求；已有 unknown 不重发。
+首次报价可能含 9.9 元激活费；须按实际 quote.maxRmb 确认上限。价格为现有链路估算。
+输出 narration.wav、words.json（真实词级秒数）、receipt.json（音轨/计时摘要）。
+请勿同时在工作台发起本人配音。崩溃遗留锁与 unknown 均需人工核对，不自动清除。`;
+async function cli() {
+  const [command, ...args] = process.argv.slice(2);
+  if (command === '--help' || command === 'help') { console.log(usage); return; }
+  const flags = {};
+  for (let i = 0; i < args.length; i += 2) {
+    if (!['--text', '--out', '--quote-hash', '--approved-max-rmb', '--tempo'].includes(args[i]) || !args[i + 1] || flags[args[i]] !== undefined) throw Error('参数缺失、重复或未知。\n' + usage);
+    flags[args[i]] = args[i + 1];
+  }
+  const service = new Narration();
+  if (command === 'status' && !args.length) return console.log(JSON.stringify(await service.status(), null, 2));
+  if (!['quote', 'generate'].includes(command) || !flags['--text']) throw Error(usage);
+  const text = await fs.readFile(flags['--text'], 'utf8'), tempo = flags['--tempo'] === undefined ? 1.25 : Number(flags['--tempo']);
+  if (command === 'quote') return console.log(JSON.stringify(await service.quote(text, tempo), null, 2));
+  if (!flags['--out']) throw Error('必须指定新输出目录。');
+  const receipt = await service.generate({ text, tempo, output: flags['--out'], quoteHash: flags['--quote-hash'], approvedMaxRmb: Number(flags['--approved-max-rmb']) });
+  console.log(JSON.stringify(receipt, null, 2));
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  cli().catch(() => { console.error('旁白命令失败。请先用 status 核对受控任务；参数与费用请用 --help / quote 核对。'); process.exitCode = 1; });
+}

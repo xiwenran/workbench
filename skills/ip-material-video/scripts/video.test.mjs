@@ -45,6 +45,8 @@ test('兼容片段保留源件与帧数，重定位清单中的音轨和图片�
  const {root,skill,run}=await fixture();
  const tools=path.resolve(skill,'../../tools/material-video');await fs.mkdir(tools,{recursive:true});
  await fs.copyFile(fileURLToPath(new URL('../../../tools/material-video/manifest.mjs',import.meta.url)),path.join(tools,'manifest.mjs'));
+ const helpers=path.resolve(skill,'../../scripts/video');await fs.mkdir(helpers,{recursive:true});
+ await fs.copyFile(fileURLToPath(new URL('../../../scripts/video/production-output.mjs',import.meta.url)),path.join(helpers,'production-output.mjs'));
  const input=path.join(root,'input');await fs.mkdir(input);
  const video=path.join(input,'source.mp4');
  const made=spawnSync('ffmpeg',['-v','error','-f','lavfi','-i','color=c=0xf5f5f7:s=64x36:r=30','-t','0.1','-c:v','libx264','-pix_fmt','yuv420p',video],{encoding:'utf8'});assert.equal(made.status,0,made.stderr);
@@ -62,4 +64,10 @@ test('兼容片段保留源件与帧数，重定位清单中的音轨和图片�
  const rgb=p=>spawnSync('ffmpeg',['-v','error','-i',p,'-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','pipe:1']).stdout;
  const a=rgb(video),b=rgb(path.join(out,'clip.mp4'));assert.equal(a.length,b.length);assert.ok(a.every((v,i)=>Math.abs(v-b[i])<=5));
  assert.notEqual(run(args).status,0);
+});
+
+test('新内容初始化不带旧正文与旧素材，输入未填写时仍明确待准备',async()=>{
+ const {root,run}=await fixture();const out=path.join(root,'new-content');const result=run(['init-content','--out',out]);assert.equal(result.status,0,result.stderr);
+ const t=JSON.parse(await fs.readFile(path.join(out,'timeline.json'),'utf8'));assert.deepEqual(t.shots,[]);assert.deepEqual(t.assets,{});assert.equal(t.audio.path,'');assert.equal(t.title,'');
+ assert.equal(JSON.parse(await fs.readFile(path.join(out,'reference.json'),'utf8')).status,'needs_inputs');assert.notEqual(run(['init-content','--out',out]).status,0);
 });

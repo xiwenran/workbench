@@ -70,3 +70,40 @@ node <Skill目录>/scripts/video.mjs render <项目>/project-render.json --out <
 当前正式接口关闭末尾节奏提示音，按实际生成的 PCM 样本数安排短句字幕与分镜；不能按字数估算时间。音频缓存区分音色、语气、文案与输出参数。网络中断或结果未知时保留原请求现场，先核对平台记录，不重复发请求。
 
 独立 Codex 会话已有音轨时直接制作。需要新配音时，先取得用户对本次金额的明确批准，再由工作台或本会话调用已连接的现有配音服务，保存任务与收费估算回执；只使用已有密钥连接，不读取或改写凭据文件。已有授权范围内继续生成，无须反复询问相同费用。社区克隆试听脚本仅用于经批准的音色试验，不作为逐篇重新克隆的生产入口。当前密钥连接仅在本人 Mac 验证，其他电脑需单独连接与验证。
+
+
+## 统一时间轴的技术入口
+
+2026-11-07 接续已批准方案。程序入口为 `compile-timeline`，新内容可以用 `init-content` 建立空工程。技术样片用于检查执行路径，两条独立新选题完整片及质量复验仍未完成。现阶段继续保留已有制作路径和认可范围
+
+新工程先准备自己的冻结稿、实际音轨和可信词级计时，再填写 `timeline.json`。`init-content` 生成的是待填输入，不能直接导出，也不会复制旧选题的正文与素材。`templates/timeline.example.json` 是复用 D04 既有内容的可执行技术例子，依赖本机已登记媒体，不能当作新内容交付
+
+```bash
+sh skills/ip-material-video/scripts/video.sh init-content --out <新的内容工程>
+sh skills/ip-material-video/scripts/video.sh compile-timeline <工程>/timeline.json --out <工程>/compiled
+sh skills/ip-material-video/scripts/video.sh render-web <工程>/compiled/project.json --html <工程>/compiled/compositions.html --out <工程>/compiled/scenes
+sh skills/ip-material-video/scripts/video.sh prepare-clips <工程>/compiled/project.json --out <工程>/compatible --plan <工程>/project-render.json
+sh skills/ip-material-video/scripts/video.sh validate <工程>/project-render.json
+sh skills/ip-material-video/scripts/video.sh render <工程>/project-render.json --out <工程>/final
+```
+
+每个输出目录使用新路径。编译器锁定音轨、词时序和素材摘要，检查连续镜头与逐镜旁白实际时段，生成 `timeline.json`、`timeline.js`、`project.json`、`storyboard.md` 和镜内动作预览。帧数按真实音轨向上取整，传给现有合成器的秒数仍保持音轨实际时长
+
+`compiled/preview.html` 用于检查分镜构图与镜内动作，画面在同一时间轴上执行。含转场、字幕、声音与配乐的完整预览位于最终合成输出 `final/preview.html`，两者的检查范围分别登记
+
+局部返修先编译到新目录，网页导出可加 `--reuse <上次网页片段目录>`。只有镜头内容、素材、时点、帧数、画面代码摘要与旧片段文件摘要一致时才复用，变化的镜头重新渲染。共享构图、字体、画幅或环境变化时重新核对复用条件。兼容转码和完整合成仍按原入口执行
+
+## 整篇配音与词级时间入口
+
+已有合规音轨和词级时间直接进入时间轴，无需再次调用声音服务。新增配音沿用已连接的本人 Turbo 音色，命令从工作台源码根目录运行：
+
+```bash
+node --import tsx skills/ip-material-video/scripts/narration.mjs status
+node --import tsx skills/ip-material-video/scripts/narration.mjs quote --text <纯稿.txt> --tempo 1.25
+# 展示本次报价，得到用户对金额的明确批准后才执行 generate
+node --import tsx skills/ip-material-video/scripts/narration.mjs generate --text <纯稿.txt> --out <新的声音目录> --quote-hash <本次报价摘要> --approved-max-rmb <已批准金额> --tempo 1.25
+```
+
+`status` 和 `quote` 不读取密钥，不发送收费请求。`generate` 使用整篇一次请求，保存原音频和平台原始字幕，再生成实际 WAV 与词级计时。缓存命中时核验摘要后复用。平台未返回真实词级时间、计时与正文不符或请求结果未知时，保留记录并停止，不按字数补造时间，不重复请求
+
+输出为 `narration.wav`、`words.json` 和摘要回执。正式状态目录沿用本机配音状态根，密钥仍由既有钥匙串连接取用，不进入工程。当前只完成无收费模拟检查，新的整篇付费生成与听验尚未实测。字段依据 [MiniMax 同步语音官方文档](https://platform.minimax.io/docs/api-reference/speech-t2a-http) 的 `subtitle_enable`、`subtitle_type: word` 和非流式 `subtitle_file`，实际平台账单另行核对

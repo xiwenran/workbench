@@ -1,0 +1,15 @@
+{
+  "kind": "technical-existing-content-test",
+  "source": "skills/ip-material-video/assets/narrative-reference/",
+  "sourceAudioSha256": "34bca4ff0fb5b03dcd16d5b78dff01d388f9f8aa63e88668a48f09f6fb644f19",
+  "sourceWordsSha256": "2d6083a2e92ce79af3dccb215e5fdba4808450b3ea0d723f8259a7e509611dde",
+  "trim": [
+    0,
+    20.333333333333332
+  ],
+  "newCloudCalls": 0,
+  "notIndependentNewTopic": true,
+  "rebuildAudio": "ffmpeg -v error -i skills/ip-material-video/assets/narrative-reference/audio/mix.wav -t 20.333333333333332 -c:a pcm_s16le skills/ip-material-video/assets/scene-library/example/narration.wav",
+  "audioSha256": "d0d633b465544ba57f29bae1e23de5e895855c1afdf48d2a5506bbf55b0310a2",
+  "wordsSha256": "50d99b1a8a079538d436716f74586056fbaec3a95b8d9cf6b72650e6ba374df8"
+}
