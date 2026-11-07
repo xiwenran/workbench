@@ -113,6 +113,8 @@ node --import tsx skills/ip-material-video/scripts/narration.mjs generate --text
 
 ## 完整工程执行与交付
 
+视觉返修先按 `production.md`「原参考、分镜与成片对照」重排画面，沿用已锁定的音轨与真实词时序。保留重点字色、镜内变化和前后衔接的独立设计记录。
+
 施工入口为 `build-timeline`，以已锁定的音轨和词时序为输入，不调用生图或配音收费服务。命令从同一时间轴依次完成输入归档、编译、网页片段、兼容处理、完整编码与交付文件：
 
 ```bash
@@ -121,6 +123,18 @@ sh skills/ip-material-video/scripts/video.sh build-timeline <工程>/timeline.js
 ```
 
 完整输出工程的根目录 `timeline.json` 为可编辑入口，`input/` 保存旁白、来源时间轴与输入摘要，`generated/` 保存词级计时、素材原件、分镜和网页；`assets/prepared/` 保存兼容片段。音频与素材路径均指向该工程内文件，复制整个工程后可按根时间轴继续制作。原始外部媒体不删除
+
+时间轴可填写 `compositionPath` 和可选的 `compositionSha256`，使用本次自定义 HTML 画面。HTML 从同目录 `timeline.js` 读取计时与已登记素材，内联自身绘图代码，提供 `readyPromise` 和 `renderScene(sceneId, localSeconds)`；归档时源码保存在 `input/compositions.html` 并成为实际渲染入口。相同输入的局部重绘继续使用既有摘要复用机制。
+
+可选 `visualReview` 提供 `designPath`、`referenceIndexPath` 和 `fonts`：前两者分别指向独立设计 JSON 与实际参考索引，路径相对于输入时间轴；`fonts` 如实记录字体家族、来源及渲染环境。字体条目填写 `path` 和 `sha256` 时，文件核对后归档到 `generated/fonts/`，字体摘要参与片段复用判断；自定义 HTML 按改写后的路径加载。参考索引沿用 `cues` 中的 `referenceId/frame/clip` 及媒体摘要。程序归档设计和本片选用的参考媒体，工程移动后仍可定位。系统字体的跨机器效果仍需实测。
+
+导出后打开 `review/index.html`。总览从最终编码视频抽取各镜阅读帧、内容事件前中后状态和动画关键状态，另导出每处转场的前后连续短片。`review/review.json` 登记源视频与设计摘要、图层样式变化、缺失动作、参考配对及逐镜审阅状态。脚本只提取和定位问题，视觉、动态、听验与用户认可仍待实际审阅。
+
+已有成片可单独生成总览，无需重新配音或重渲染：
+
+```bash
+node skills/ip-material-video/scripts/visual-review.mjs --timeline <工程>/timeline.json --video <工程>/output/video.mp4 --out <新的对照目录> --design <独立设计.json> --reference-index <参考索引.json>
+```
 
 `output/` 包含 MP4、完整声画预览、可见字幕、独立音轨、`cover.png` 和 `publish-copy.md`。时间轴可选 `delivery` 中指定标题 `title`、正文 `body`、标签 `tags`、封面镜号 `coverShot`；正文未提供时交付文件明确标记待确认，不补造发布稿
 

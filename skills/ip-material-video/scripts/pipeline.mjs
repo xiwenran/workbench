@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {spawn,execFileSync} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {compileTimeline} from './timeline.mjs';
+import {archiveVisualInputs,generateVisualReview} from './visual-review.mjs';
 const entry=fileURLToPath(new URL('./video.mjs',import.meta.url));
 const hash=p=>createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 function command(args){return new Promise((resolve,reject)=>{const p=spawn(process.execPath,[entry,...args],{stdio:'inherit'});p.on('error',reject);p.on('close',code=>code===0?resolve():reject(Error('视频步骤失败：'+args[0]+'，退出码 '+code)));});}
@@ -15,6 +16,9 @@ export function prepareProject(source,output){
  const t=JSON.parse(fs.readFileSync(path.join(generated,'timeline.json'),'utf8'));
  const plan=JSON.parse(fs.readFileSync(path.join(generated,'project.json'),'utf8'));
  const input=path.join(out,'input');fs.mkdirSync(input);
+ archiveVisualInputs(t,source,input);
+ if(t.compositionPath)fs.copyFileSync(path.join(input,'compositions.html'),path.join(generated,'compositions.html'));
+ if(t.compositionPath||t.visualReview?.fonts?.length)for(const s of plan.scenes)s.fingerprint=createHash('sha256').update(JSON.stringify([s.fingerprint,t.compositionSha256,t.visualReview?.fonts?.map(f=>f.sha256)])).digest('hex');
  const copy=(name,file)=>{const target=path.join(input,name);fs.copyFileSync(file,target);return '../input/'+name;};
  plan.audio.path=copy('narration'+path.extname(t.audio.path),path.resolve(generated,t.audio.path));t.audio.path=plan.audio.path;
  if(t.music){plan.music.path=copy('music'+path.extname(t.music.path),path.resolve(generated,t.music.path));t.music.path=plan.music.path;}
@@ -24,12 +28,17 @@ export function prepareProject(source,output){
  fs.writeFileSync(path.join(generated,'timeline.js'),'window.TIMELINE='+JSON.stringify(t).replace(/</g,'\\u003c')+';\n');
  fs.writeFileSync(path.join(generated,'project.json'),JSON.stringify(plan,null,2)+'\n');
  const editable=structuredClone(t);editable.audio.path=t.audio.path.replace('../','');editable.audio.wordsPath='generated/words.json';
+ if(editable.compositionPath)editable.compositionPath=editable.compositionPath.replace('../','');
+ if(editable.visualReview)for(const key of ['designPath','referenceIndexPath'])if(editable.visualReview[key])editable.visualReview[key]=editable.visualReview[key].replace('../','');
+ if(editable.visualReview?.fonts)for(const f of editable.visualReview.fonts)if(f.path)f.path='generated/'+f.path;
  if(editable.music)editable.music.path=t.music.path.replace('../','');
  if(editable.music?.cues)for(const c of editable.music.cues)c.path='generated/'+c.path;
  for(const a of Object.values(editable.assets))a.path='generated/'+a.path;
  fs.writeFileSync(path.join(out,'timeline.json'),JSON.stringify(editable,null,2)+'\n');
  const inputs={audio:{path:editable.audio.path,sha256:t.audio.sha256},words:{path:editable.audio.wordsPath,sha256:t.audio.wordsSha256},assets:Object.fromEntries(Object.entries(editable.assets).map(([k,a])=>[k,{path:a.path,sha256:a.sha256,source:a.source,sourceKind:a.sourceKind}]))};
  if(editable.music)inputs.music={path:editable.music.path,sha256:editable.music.sha256,cues:editable.music.cues};
+ if(editable.compositionPath)inputs.composition={path:editable.compositionPath,sha256:editable.compositionSha256};
+ if(editable.visualReview?.fonts?.length)inputs.fonts=editable.visualReview.fonts;
  fs.writeFileSync(path.join(input,'input-index.json'),JSON.stringify({sourceTimelineSha256:hash(source),inputs},null,2)+'\n');
  fs.writeFileSync(path.join(out,'brief.md'),`# ${t.title}\n\n本工程由已提供的时间轴及锁定声音生成。唯一编辑入口为根目录 timeline.json，generated 为派生文件。\n\n旁白、计时与原始素材已保存到工程内，费用授权与用户认可仍按原制作简报核对。\n`);
  return {out,generated,timeline:t,receipt};
@@ -54,15 +63,8 @@ export async function buildTimeline(source,output,{reuseDirectory,run=command}={
   fs.copyFileSync(path.join(final,'frames',String(index+1).padStart(2,'0')+'.png'),path.join(final,'cover.png'));
   const d=p.timeline.delivery??{};
   fs.writeFileSync(path.join(final,'publish-copy.md'),`# ${d.title??p.timeline.title}\n\n${d.body??'发布正文尚未确认，当前仅供审阅'}\n\n${(d.tags??[]).map(s=>'#'+s.replace(/^#/,'' )).join(' ')}\n`);
-  const review=path.join(p.out,'review');fs.mkdirSync(review);fs.mkdirSync(path.join(review,'frames'));
-  const checks=reviewChecks(p.timeline,Number(result.media.streams.find(s=>s.codec_type==='video')?.nb_frames));
-  for(const s of checks)for(const sample of new Map(s.frames.map(f=>[f.path,f])).values()){
-    const target=path.join(review,sample.path);
-    execFileSync('ffmpeg',['-nostdin','-v','error','-ss',String(sample.encodedFrame/30),'-i',path.join(final,'video.mp4'),'-frames:v','1',target],{timeout:30000,stdio:['ignore','pipe','pipe']});
-    if(!fs.existsSync(target))throw Error('检查帧未实际生成：'+sample.path);
-  }
-  fs.writeFileSync(path.join(review,'review.json'),JSON.stringify({status:'awaiting_review',referenceIds:[...new Set(p.timeline.shots.flatMap(s=>s.referenceIds))],shots:checks,fullWatching:'未验证',fullListening:'未验证',userApproval:'未确认'},null,2)+'\n');
-  const receipt={status:'exported_review_pending',stages,videoSha256:result.videoSha256,sourceTimelineSha256:p.receipt.sourceSha256,elapsedSeconds:(Date.now()-start)/1000,output:'output/video.mp4',preview:'output/preview.html',cover:'output/cover.png',copy:'output/publish-copy.md',portableProject:true,paidCalls:0,independentNewTopicReview:'未验证'};
+  const review=generateVisualReview({timelineFile:path.join(p.out,'timeline.json'),videoPath:path.join(final,'video.mp4'),output:path.join(p.out,'review')});stages.push('visual-review');
+  const receipt={status:'exported_review_pending',stages,videoSha256:result.videoSha256,sourceTimelineSha256:p.receipt.sourceSha256,elapsedSeconds:(Date.now()-start)/1000,output:'output/video.mp4',preview:'output/preview.html',visualReview:'review/index.html',designDifferences:review.designDifferences.length,cover:'output/cover.png',copy:'output/publish-copy.md',portableProject:true,paidCalls:0,independentNewTopicReview:'未验证'};
   fs.writeFileSync(path.join(p.out,'receipt.json'),JSON.stringify(receipt,null,2)+'\n');return receipt;
  }catch(e){fs.writeFileSync(path.join(p.out,'receipt.json'),JSON.stringify({status:'failed',completedStages:stages,error:e.message,paidCalls:0},null,2)+'\n');throw e;}
 }
