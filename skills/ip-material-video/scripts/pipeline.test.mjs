@@ -66,3 +66,20 @@ test('实际编码视频生成动作帧、转场短片与配对总览，保持�
  const video=path.join(f.root,'video.mp4');execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','color=c=black:s=1920x1080:r=30','-t','1.2','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p',video],{timeout:30000});
  const out=path.join(f.root,'review'),r=generateVisualReview({timelineFile:f.file,videoPath:video,output:out});assert.equal(r.status,'awaiting_review');assert.equal(r.videoSha256,sha(video));assert.equal(r.fullWatching,'未验证');assert.equal(r.userApproval,'未确认');assert.ok(fs.statSync(path.join(out,r.shots[0].transition.path)).size>0);assert.ok(fs.existsSync(path.join(out,r.shots[0].frames[0].path)));assert.ok(fs.existsSync(path.join(out,'index.html')));
 });
+
+function canvasProbe(){
+ const calls=[],stack=[],ctx={globalAlpha:1,font:'',fillStyle:'',save(){stack.push({globalAlpha:this.globalAlpha,font:this.font,fillStyle:this.fillStyle});},restore(){Object.assign(this,stack.pop());},measureText(text){return{width:String(text).length*parseFloat(this.font.split(' ')[1])*.55};},fillText(text,x,y){calls.push({kind:'text',text,font:this.font,color:this.fillStyle,alpha:this.globalAlpha,x,y});},createLinearGradient(x,y,endX,endY){return{kind:'gradient',x,y,endX,endY,addColorStop(){}};},createRadialGradient(){return{addColorStop(){}};},roundRect(){calls.push({kind:'panel'});}};
+ for(const name of ['beginPath','fill','stroke','rect','clip','translate','rotate','scale','transform','fillRect','moveTo','lineTo','drawImage'])ctx[name]=()=>{};
+ return{ctx,calls};
+}
+test('共用字体、真实字重与局部渐变坐标统一，普通文字强调实际改变字色',()=>{
+ const {ctx,calls}=canvasProbe(),s={id:'shared',implementation:'typography',theme:'dark',startFrame:0,endFrame:90,layers:[{id:'word',role:'title',text:'可核对',fontPx:100,fontWeight:500}],events:[{kind:'highlight',target:'word',startFrame:30,endFrame:45}]};
+ IPSceneLibrary.render(ctx,s,15);const first=calls.filter(c=>c.kind==='text').at(-1);assert.match(first.font,/500 100px "PingFang SC"/);
+ IPSceneLibrary.render(ctx,s,60);const emphasized=calls.filter(c=>c.kind==='text').at(-1);assert.equal(emphasized.color.kind,'gradient');assert.equal(emphasized.color.x,0);assert.equal(emphasized.color.endX,1640);
+ assert.throws(()=>IPSceneLibrary.render(ctx,{...s,layers:[{...s.layers[0],fontFamily:'unverified-substitution'}]},60),/shared reference style/);
+});
+test('独立入场覆盖通用入场，流程文字直接排版，正文与标签保持不同强调层级',()=>{
+ const {ctx,calls}=canvasProbe(),s={id:'timing',implementation:'journey',theme:'light',startFrame:0,endFrame:120,layers:[{id:'a',role:'item',text:'候选'},{id:'b',role:'item',text:'确认'}],events:[{kind:'enter',startFrame:0,endFrame:10},{kind:'enter',target:'b',startFrame:60,endFrame:75}]};
+ IPSceneLibrary.render(ctx,s,30);assert.equal(calls.find(c=>c.text==='确认').alpha,0);assert.equal(calls.filter(c=>c.kind==='panel').length,0);
+ const p=canvasProbe();IPSceneLibrary.render(p.ctx,{id:'compare',implementation:'difference',theme:'dark',startFrame:0,endFrame:120,layers:[{id:'la',role:'label',text:'名字'},{id:'lb',role:'label',text:'需要'},{id:'a',role:'item',text:'App'},{id:'b',role:'item',text:'材料'}]},60);assert.equal(p.calls.find(c=>c.text==='材料').color,'#f5f5f7');assert.equal(p.calls.find(c=>c.text==='需要').color.kind,'gradient');
+});
