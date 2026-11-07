@@ -2,7 +2,7 @@ import fs, { constants } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { PublishingWorkspaceService, WorkspacePublication } from './publishing-workspace.js';
-import type { ZhifaImportInput } from './zhifa-integration-types.js';
+import type { ZhifaImportInput, ZhifaSchedulerStatus } from './zhifa-integration-types.js';
 import { inspectPublishingTask } from './browser-publishing.js';
 
 type Fields = Record<string, unknown>;
@@ -12,6 +12,7 @@ export interface FeishuPublishingImport { input: ZhifaImportInput; recordId: str
 export interface FeishuPublishingImportHandler {
   start?(projectId: string): Promise<void>;
   stop?(projectId: string): void;
+  status?(projectId: string): Promise<Pick<ZhifaSchedulerStatus, 'running' | 'scheduledTasks'>>;
   validateImport(projectId: string, input: ZhifaImportInput, images?: string[]): Promise<void>;
   attach(projectId: string, input: FeishuPublishingImport): Promise<string>;
 }
@@ -42,6 +43,15 @@ export class FeishuPublishingBridge implements FeishuPublishingImportHandler {
   }
   stop(projectId:string) {
     this.publishing.stop(projectId);
+  }
+  async status(projectId: string): Promise<Pick<ZhifaSchedulerStatus, 'running' | 'scheduledTasks'>> {
+    const state = await this.publishing.view(projectId), now = this.options.now?.() ?? Date.now();
+    const scheduledTasks = state.tasks.filter(item => item.task.channel === 'bitbrowser' && item.status === 'queued' && item.feishu && !item.feishuReviewRequired).map(item => {
+      const publishTime = Date.parse(item.scheduledAt);
+      if (!Number.isFinite(publishTime)) throw Error('比特原任务排期无效，请核对原记录');
+      return { recordId: item.feishu!.recordId, title: item.task.title, publishTime, remainingMs: Math.max(0, publishTime - now) };
+    }).sort((a,b) => a.publishTime - b.publishTime);
+    return { running: state.schedulerRunning, scheduledTasks };
   }
   constructor(private publishing: PublishingWorkspaceService, private options: FeishuPublishingBridgeOptions) {}
   async validateImport(projectId: string, input: ZhifaImportInput, images?: string[]) {

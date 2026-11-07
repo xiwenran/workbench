@@ -43,7 +43,7 @@ import type { KnowledgeProfileService } from "./knowledge-profile-service.js";
 import type { EchoSyncWriteService } from "./echo-sync-write-service.js";
 import { KNOWLEDGE_MAINTENANCE_TOOLS } from "./knowledge-preparation.js";
 import type { KnowledgeWorkflowRules, KnowledgeRuleCompanionDocument } from "./knowledge-workflow-rules.js";
-import { preparationConfig, preparationInstructions, ingestInstructions, intakeInstructions, ingestReferenceTool, PREPARATION_POLICY, assertEmptyEnvironments, assertPreparationPolicy, CAPTURE_SUGGESTION_TOOL, KNOWLEDGE_CURRENT_READ_TOOL, captureRecordSuggestion } from "./knowledge-preparation.js";
+import { PREPARATION_DISABLED_FEATURES, preparationConfig, preparationInstructions, ingestInstructions, intakeInstructions, ingestReferenceTool, PREPARATION_POLICY, assertEmptyEnvironments, assertPreparationPolicy, CAPTURE_SUGGESTION_TOOL, KNOWLEDGE_CURRENT_READ_TOOL, captureRecordSuggestion } from "./knowledge-preparation.js";
 import type { KnowledgeIngestBinding, KnowledgeIngestContext, KnowledgeIngestFinalMessage } from "./knowledge-ingest-types.js";
 import type { KnowledgeIntakeBinding, KnowledgeIntakeContext, KnowledgePreparationFinalMessage } from "./knowledge-intake-types.js";
 import type { GitHubRepositoryService } from "./github-repository-service.js";
@@ -2980,9 +2980,11 @@ export class ConversationService {
       update = this.#recovery.change(tracked.id, row => ({ ...row, review: true }));
     } else if (event.method === "turn/completed" && turn?.id && turn.id === tracked.turnId && turn.status &&
         ["completed", "interrupted", "failed", "cancelled"].includes(turn.status)) {
+      if (tracked.resumed) this.#loadedThreads.delete(threadId);
       this.#trackedRecovery.delete(threadId);
       update = this.#recovery.change(tracked.id, row =>
-        row.turnId === turn.id && (turn.status === "completed" || row.stopped) ? undefined : row);
+        row.turnId === turn.id && (turn.status === "completed" || row.stopped)
+          ? tracked.resumed && tracked.review ? { ...row, review: true } : undefined : row);
     }
     void update?.catch(error => this.client.emit("diagnostic", `会话恢复记录未保存：${String(error)}`));
   }
@@ -3050,6 +3052,103 @@ export class ConversationService {
       text: recoveryText, approvalMode: "request", permissions: ":read-only"
     }, undefined, entry.turnId, entry) as Promise<ConversationTurnResult>;
     return this.client instanceof ProviderConversationClient ? this.client.forThread(entry.threadId, resume) : resume();
+  }
+  async dismissRecovery(ids: unknown): Promise<{ dismissed: string[] }> {
+    if (!Array.isArray(ids) || !ids.length || ids.length > 200 || ids.some(id => typeof id !== "string" || !/^[\w-]{1,128}$/.test(id)) || new Set(ids).size !== ids.length) throw new Error("请选择有效的本次恢复提醒");
+    await this.#loadLinks();
+    const entries = await this.#recovery?.list() ?? [];
+    const dismissed: string[] = [];
+    for (const id of ids) {
+      const entry = entries.find(row => row.id === id);
+      const link = entry && this.#recoveryLink(entry.threadId);
+      if (!entry || entry.epoch === this.#epoch || !link || link.cwd !== entry.cwd) continue;
+      await this.#recovery!.change(id, row => row.epoch === entry.epoch && row.threadId === entry.threadId && row.cwd === entry.cwd ? undefined : row);
+      dismissed.push(id);
+    }
+    return { dismissed };
+  }
+  #recoveryProcessExited(entry: RecoveryEntry) {
+    if (!entry.processId) return false;
+    try { process.kill(entry.processId, 0); }
+    catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+    return false;
+  }
+  async #recoveryMode(entry: RecoveryEntry, current: ConversationReadResult, nonce: string | undefined) {
+    await this.#loadLinks();
+    const latest = (await this.#recovery?.list())?.find(row => row.id === entry.id);
+    const link = this.#recoveryLink(entry.threadId), last = current.turns.slice(-1)[0], status = nativeStatus(current.thread);
+    if (!nonce || nonce !== this.client.connectionNonce || !latest || latest.epoch !== entry.epoch || latest.epoch === this.#epoch ||
+        latest.stopped || latest.threadId !== entry.threadId || latest.cwd !== entry.cwd || latest.turnId !== entry.turnId || !link ||
+        link.cwd !== entry.cwd || !this.#recoveryMatches(current.thread, link) || !last || last.id !== entry.turnId || !["idle", "notLoaded"].includes(status ?? "")) throw new Error("会话已变化或仍在运行，请打开原会话核对。");
+    const state = recoveryState(latest, last, status);
+    if (state === "ready" && !link.researchUnresolvedOperations?.length) return "ready";
+    if (state === "done" || !["failed", "interrupted", "cancelled", "inProgress"].includes(last.status)) throw new Error("原回合状态无法确认，未重复发送。");
+    if (last.status === "inProgress" && latest.processId && !this.#recoveryProcessExited(latest)) throw new Error("原执行进程仍在运行或无法核对，未重复发送。");
+    return "review";
+  }
+  async #reviewRecoveryConfig(cwd: string, restore: boolean, permissions?: string) {
+    if (this.client.runtime?.version !== CODEX_ENGINE_VERSION || this.options.namespace !== "codex-managed") throw new Error("进度核对的工具边界与当前引擎不匹配。");
+    const { config } = await this.client.request<{ config: Record<string, unknown> }>("config/read", { cwd, includeLayers: true });
+    if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("无法读取当前已登记配置，未继续会话。");
+    // 只在内存中重放被本次核对覆盖的字段，完整声明保留原 transport 和 enabled。
+    const result = preparationConfig(config);
+    for (const table of ["mcp_servers", "plugins"] as const) {
+      const entries = config[table] as Record<string, Record<string, unknown>> | undefined;
+      const values: Record<string, unknown> = {};
+      for (const [name, entry] of Object.entries(entries ?? {})) {
+        delete result[`${table}.${JSON.stringify(name)}.enabled`];
+        values[name] = restore ? { ...entry } : { ...entry, enabled: false };
+      }
+      result[table] = values;
+    }
+    if (!restore) return result;
+    const declared = config.features;
+    if (declared !== undefined && (!declared || typeof declared !== "object" || Array.isArray(declared))) throw new Error("当前工具开关格式无效，未恢复会话。");
+    const defaults = new Map<string, boolean>(), seen = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      const page = await this.client.request<{ data: Array<{ name: string; enabled: boolean }>; nextCursor?: string | null }>("experimentalFeature/list", { limit: 200, ...(cursor ? { cursor } : {}) });
+      if (!Array.isArray(page.data) || page.data.some(row => !row || typeof row.name !== "string" || typeof row.enabled !== "boolean")) throw new Error("无法核对原生工具默认值，未恢复会话。");
+      for (const row of page.data) defaults.set(row.name, row.enabled);
+      if (page.nextCursor && (typeof page.nextCursor !== "string" || seen.has(page.nextCursor) || seen.size >= 20)) throw new Error("原生工具清单分页不完整，未恢复会话。");
+      cursor = page.nextCursor || undefined; if (cursor) seen.add(cursor);
+    } while (cursor);
+    for (const name of PREPARATION_DISABLED_FEATURES) {
+      const original = (declared as Record<string, unknown> | undefined)?.[name];
+      if (original !== undefined && original !== null && typeof original !== "boolean") throw new Error("当前工具开关值无效，未恢复会话。");
+      if (typeof original === "boolean") result[`features.${name}`] = original;
+      else if (defaults.has(name)) result[`features.${name}`] = defaults.get(name)!;
+      else delete result[`features.${name}`]; // 固定引擎未登记的开关不猜默认值。
+    }
+    const flags = (declared ?? {}) as Record<string, unknown>;
+    const web = config.web_search;
+    if (web !== undefined && web !== null && !["disabled", "cached", "indexed", "live"].includes(String(web))) throw new Error("当前网页搜索选项无效，未恢复会话。");
+    // 官方配置默认 cached；明确完全访问或 legacy live 开关时按原有 live 语义恢复。
+    result.web_search = web ?? (flags.web_search_request === true ? "live" : flags.web_search_cached === true ? "cached" : permissions === ":danger-full-access" || config.sandbox_mode === "danger-full-access" ? "live" : "cached");
+    return result;
+  }
+  async #unloadRecoveryThread(threadId: string, current: ConversationReadResult, nonce: string | undefined) {
+    const link = this.#recoveryLink(threadId), turnId = current.turns.slice(-1)[0]?.id;
+    const check = async () => {
+      const fresh = await this.#readRecoveryTurn(threadId);
+      if (!nonce || nonce !== this.client.connectionNonce || !link || !this.#recoveryMatches(fresh.thread, link) ||
+          fresh.turns.slice(-1)[0]?.id !== turnId || !["idle", "notLoaded"].includes(nativeStatus(fresh.thread) ?? "")) throw new Error("原会话已变化或仍在运行，未重新加载配置。");
+      return fresh;
+    };
+    await check();
+    const unloaded = await this.client.request<{ status: string }>("thread/unsubscribe", { threadId });
+    if (!["unsubscribed", "notLoaded"].includes(unloaded.status)) throw new Error("原会话未确认卸载，未重新加载配置。");
+    this.#loadedThreads.delete(threadId);
+    await check();
+  }
+  async #manualRecoveryEntry(current: ConversationReadResult) {
+    const last = current.turns.slice(-1)[0], link = this.#recoveryLink(current.thread.id);
+    if (!link || !this.#recoveryMatches(current.thread, link)) return undefined;
+    const entry = (await this.#recovery?.list())?.find(row => row.threadId === current.thread.id);
+    if (entry && !entry.stopped && !entry.turnId) throw new Error("上次发送结果尚未确认，请先核对原会话，未重复发送。");
+    if (!entry || entry.epoch === this.#epoch || entry.stopped || entry.cwd !== link.cwd || entry.turnId !== last?.id ||
+        last?.status !== "inProgress" || !["idle", "notLoaded"].includes(nativeStatus(current.thread) ?? "") || !this.#recoveryProcessExited(entry)) return undefined;
+    return entry;
   }
   async #drainQueue(threadId: string): Promise<void> {
     const queued = this.#queuedTurns.get(threadId);
@@ -3209,6 +3308,9 @@ export class ConversationService {
       let current: ConversationReadResult = liveMetadata ? { thread: liveMetadata, turns: [] } : isNewIdleThread
         ? { thread: newThread, turns: [] }
         : await (recovery ? this.#readRecoveryTurn(threadId) : this.readPage(threadId));
+      const recoveryNonce = this.client.connectionNonce;
+      let recoveryMode: "ready" | "review" | undefined;
+      let manualRecovery: RecoveryEntry | undefined;
       // Metadata and turns are separate native reads. Completion can land between
       // them; verify one fresh pair before rejecting a terminal turn as still busy.
       if (action !== "steer" && current.turns.at(-1) &&
@@ -3240,12 +3342,9 @@ export class ConversationService {
       if (expectedPreviousTurnId && last?.id !== expectedPreviousTurnId) throw new Error("前轮记录已变化，消息未发送");
       const status = nativeStatus(current.thread);
       if (recovery) {
-        const latest = (await this.#recovery?.list())?.find(row => row.id === recovery.id);
-        const link = this.#recoveryLink(threadId);
-        if (!latest || !link || link.researchUnresolvedOperations?.length || link.cwd !== latest.cwd ||
-            !this.#recoveryMatches(current.thread, link) || recoveryState(latest, last, status) !== "ready") {
-          throw new Error("会话已变化或需要核对，请打开会话查看。");
-        }
+        recoveryMode = await this.#recoveryMode(recovery, current, recoveryNonce);
+      } else if (action === "start") {
+        manualRecovery = await this.#manualRecoveryEntry(current);
       }
       if (action === "steer") {
         // A fresh accepted turn may not have a materialized rollout yet. Native steer
@@ -3253,7 +3352,7 @@ export class ConversationService {
         if (!liveMetadata && (!last || last.status !== "inProgress" || last.id !== expectedTurnId ||
             status !== "active")) throw new Error("当前活跃回合与追加要求的回合 ID 不匹配");
         if (this.options.ownsClient === false && this.#ownTurns.get(threadId) !== expectedTurnId) throw new Error("此服务没有正在运行的所属回合");
-      } else if (!recovery && last && !["completed", "failed", "interrupted", "cancelled"].includes(last.status)) {
+      } else if (!recovery && !manualRecovery && last && !["completed", "failed", "interrupted", "cancelled"].includes(last.status)) {
         throw new Error("此 Codex 会话仍有进行中的回合，请等待完成后再发送");
       }
       if (action !== "steer" && status !== "idle" && status !== "notLoaded") {
@@ -3352,7 +3451,9 @@ export class ConversationService {
         if(!this.options.mobileDouyin||!preparationLink||typeof current.thread.cwd!=='string'||await fs.realpath(current.thread.cwd)!==await fs.realpath(preparationLink.cwd))throw new Error('手机抖音素材缺少有效的项目绑定。');
         await this.options.mobileDouyin.execute(current.thread.cwd,'prepare_input',{text:input.text,attachments});
       }
-      if (recovery || chatAnalysis || !this.#loadedThreads.has(threadId) || (preparation && !isNewIdleThread)) {
+      const restoreReview = !recovery && action === "start" && !preparation && !chatAnalysis &&
+        (await this.#recovery?.list())?.some(row => row.threadId === threadId && row.cwd === current.thread.cwd && row.review && row.turnId === current.turns.slice(-1)[0]?.id);
+      if (recovery || restoreReview || chatAnalysis || !this.#loadedThreads.has(threadId) || (preparation && !isNewIdleThread)) {
         await this.#loadLinks();
         const binding = this.#links.get(threadId)?.echo;
         if (binding && !this.options.echoRulePackages) throw new Error("会话绑定 Echo 版本但版本服务不可用，拒绝无规则续接");
@@ -3373,13 +3474,22 @@ export class ConversationService {
         const provider = preparationLink?.provider ?? (current.thread.modelProvider === 'workbuddy' ? 'workbuddy' : current.thread.modelProvider === 'deepseek' ? 'deepseek' : 'openai');
         if (current.thread.modelProvider && current.thread.modelProvider !== provider) throw new Error('会话服务归属不一致，已拒绝继续。');
         const providerConfig = await this.options.providerConfig?.(provider);
+        const recoveryConstraints = recoveryMode === "review" || restoreReview
+          ? await this.#reviewRecoveryConfig(preparationLink!.cwd, Boolean(restoreReview), input.permissions ?? (input.approvalMode ? approvalPresets[input.approvalMode]?.permissions : undefined)) : undefined;
+        if (recoveryMode === "review" || restoreReview) await this.#unloadRecoveryThread(threadId, current, recoveryNonce);
         const resumed = await this.client.request<{ thread: CodexThread; sandbox?: { type?: string; networkAccess?: boolean }; approvalPolicy?: string; approvalsReviewer?: string; activePermissionProfile?: { id: string } }>("thread/resume", { threadId, modelProvider: provider, ...(recovery ? { deferGoalContinuation: true } : {}), ...(developerInstructions ? { developerInstructions } : {}),
           ...(preparation || chatAnalysis ? { ...PREPARATION_POLICY, environments: [], excludeTurns: true } : {}),
+          ...(recoveryMode === "review" ? { sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user" } : {}),
           ...(!preparation && !chatAnalysis && !knownWorkflow ? { excludeTurns: true } : {}),
-          ...(hooks || constraints || providerConfig ? { config: { ...providerConfig, ...hooks?.config, ...constraints } } : {}) });
+          ...(hooks || constraints || providerConfig || recoveryConstraints ? { config: { ...providerConfig, ...hooks?.config, ...constraints, ...recoveryConstraints } } : {}) });
         if (recovery && (!preparationLink || !this.#recoveryMatches(resumed.thread, preparationLink) ||
             !["idle", "notLoaded"].includes(nativeStatus(resumed.thread) ?? ""))) {
           throw new Error("原会话当前无法安全续做，请打开会话查看。");
+        }
+        if (recoveryMode === "review") {
+          if (resumed.sandbox?.type !== "readOnly" || resumed.sandbox.networkAccess !== false || resumed.approvalPolicy !== "on-request" || resumed.approvalsReviewer !== "user") throw new Error("进度核对未恢复只读与禁联网策略，未发送。");
+          const tools = await this.client.request<{ data: Array<{ tools: Record<string, unknown> }>; nextCursor?: string | null }>("mcpServerStatus/list", { threadId, detail: "full" });
+          if (!Array.isArray(tools.data) || tools.nextCursor || tools.data.some(server => !server.tools || typeof server.tools !== "object" || Array.isArray(server.tools) || Object.keys(server.tools).length)) throw new Error("进度核对仍有外部工具入口，未发送。");
         }
         if (preparation) assertPreparationPolicy(resumed);
         if (chatAnalysis) { assertPreparationPolicy(resumed); assertEmptyEnvironments(resumed.thread); }
@@ -3448,11 +3558,17 @@ export class ConversationService {
         }
         if (preparation) await this.#validatePreparation(preparation, preparationLink!.cwd);
         if (recovery && this.#disposed) throw new Error("工作台正在退出，未发送续做请求。");
+        if (recovery && await this.#recoveryMode(recovery, await this.#readRecoveryTurn(threadId), recoveryNonce) !== recoveryMode) throw new Error("恢复记录已变化，未重复发送。");
+        if (manualRecovery) {
+          const fresh = await this.#readRecoveryTurn(threadId);
+          const latest = await this.#manualRecoveryEntry(fresh);
+          if (!recoveryNonce || recoveryNonce !== this.client.connectionNonce || latest?.id !== manualRecovery.id) throw new Error("原回合已变化，未重复发送。");
+        }
         let recordId: string | undefined;
         const recoveryLink = this.#recoveryLink(threadId);
         if (this.#recovery && recoveryLink && recoveryLink.cwd === current.thread.cwd && !this.#goalThreads.has(threadId) && !this.#realtimeThreads.has(threadId)) {
           recordId = randomUUID();
-          const review = !!(attachments.length || skills.length || naturalIntent?.action ||
+          const review = recoveryMode === "review" || !!(attachments.length || skills.length || naturalIntent?.action ||
             !recovery && /发布|上传|上架|补发|提交|删除|清理|覆盖|转账|支付|发送邮件|\b(?:publish|deploy|upload|delete|submit|send email)\b/i.test(input.text));
           try {
             await this.#recovery.start({ id: recordId, epoch: this.#epoch, threadId, cwd: recoveryLink.cwd,
@@ -3478,14 +3594,15 @@ export class ConversationService {
             model: execution.model, reasoning_effort: execution.effort, developer_instructions: null
           } } } : {}),
           ...(input.serviceTier ? { serviceTierForTurn: input.serviceTier } : {}),
-          ...(permissions ? { permissions } : {}),
+          ...(permissions && recoveryMode !== "review" ? { permissions } : {}),
           ...(approval ? { approvalPolicy: approval.approvalPolicy, approvalsReviewer: approval.approvalsReviewer } : {}),
+          ...(recoveryMode === "review" ? { sandboxPolicy: { type: "readOnly", networkAccess: false }, approvalPolicy: "on-request", approvalsReviewer: "user" } : {}),
           ...(modeRules || productTemplateContext ? { additionalContext: {
             ...(modeRules ? { "tuyan.echo": { kind: "application", value: modeRules.developerInstructions } } : {}),
             ...(productTemplateContext ? { "workbench.productTemplate": { kind: "application", value: productTemplateContext } } : {})
           } } : {}),
           summary: input.summary ?? "auto",
-          input: nativeInput
+          input: recoveryMode === "review" ? [{ type: "text", text: "请只依据本会话已保存的消息核对上次进度，说明已有结果、仍需核实的执行结果和下一步建议。对结果未知的写入、上传、发布或删除保留未知；本轮只回复核对结果，后续操作等待本人在新消息中确认。" }] : nativeInput
         });
         const turnId = response.turn.id;
         if (permissions) this.#nativePermissionProfiles.set(threadId, permissions);
@@ -3979,7 +4096,7 @@ export class ConversationService {
   async #handleToolCall(requestId: string, connectionNonce: string | undefined, request: DynamicToolRequest): Promise<void> {
     try {
       const recovery = this.#trackedRecovery.get(request.threadId);
-      if (recovery?.resumed && recovery.nonce === connectionNonce && (!recovery.turnId || recovery.turnId === request.turnId)) {
+      if (recovery?.resumed && (!recovery.turnId || recovery.turnId === request.turnId)) {
         throw new Error("续做首轮只能核对进度。需要工作台工具时，请在后续消息中确认操作。");
       }
       await this.#loadLinks();
@@ -4090,6 +4207,7 @@ export class ConversationService {
 
   async approve(threadId: string, requestId: string, input: ConversationApprovalInput): Promise<void> {
     await this.#loadLinks();
+    if (this.#trackedRecovery.get(threadId)?.resumed && !input.answers) throw new Error("续做首轮只能核对进度，不能提升权限；请在后续消息中确认操作。");
     if (this.#links.get(threadId)?.chatAnalysis && (!input.answers || Object.keys(input).some(key => key !== "answers" && key !== "connectionNonce"))) throw new Error("微信分析会话只接受文本答案，不能通过审批提升权限");
     if (this.#links.get(threadId)?.controllerContinuation && (this.#links.get(threadId)!.controllerContinuation!.state !== "active" || !input.answers || input.permissions || input.scope || input.action || input.decision)) throw new Error("接续主控不能提升已确认的项目权限");
     if (this.#links.get(threadId)?.collaboration) throw new CollaborationError("独立协作问题使用统一答复入口", 403);

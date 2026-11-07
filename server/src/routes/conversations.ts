@@ -26,6 +26,12 @@ export function createConversationsRouter(
     try { return c.json(await service.recoveryCandidates()); }
     catch (error) { return c.json({ error: error instanceof Error ? error.message : "会话恢复清单不可用" }, 503); }
   });
+  app.post("/conversations/recovery/dismiss", async c => {
+    const input = await c.req.json().catch(() => null);
+    if (input?.confirmed !== true) return c.json({ error: "请先确认要忽略的提醒" }, 400);
+    try { return c.json(await service.dismissRecovery(input.ids)); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : "提醒未确认忽略" }, 409); }
+  });
   app.post("/conversations/recovery/:id", async c => {
     const input = await c.req.json().catch(() => null);
     if (input?.confirmed !== true) return c.json({ error: "请先确认要恢复的会话" }, 400);

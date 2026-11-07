@@ -43,7 +43,7 @@ test('提交前登录失效回写失败，未知提交不冒写失败',async()=>
   assert.equal((await f.service.ledger.status('xiaohongshu','authorA')).stop,undefined);
  }finally{await f.service.dispose();}
 });
-async function fixture(){
+async function fixture(accepted = false){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'feishu-bitbridge-'));await fs.writeFile(path.join(root,'image.png'),png);
  let now=Date.parse('2030-01-01T00:00:00Z'),submits=0,prepares=0,loggedIn=true;
  let bridge:FeishuPublishingBridge;
@@ -51,7 +51,7 @@ async function fixture(){
  beforeSubmit:(id,item)=>bridge.beforeSubmit(id,item),afterOutcome:(id,item)=>bridge.afterOutcome(id,item),
  adapter:()=>{
   const preview=(t:PublishingTask)=>({accountId:t.accountId,title:t.title,content:t.content,imageCount:1,imageKeys:[createHash('sha256').update(png).digest('hex')],targetId:'fixture-window'});
-  return {account:async()=>({id:'authorA',name:'账号甲'}),close(){},prepare:async t=>{prepares++;if(!loggedIn)throw new PublishingSafetyStop('login');return preview(t);},inspect:async t=>{if(!loggedIn)throw new PublishingSafetyStop('login');return preview(t);},submit:async()=>{submits++;},verify:async()=>({status:'unknown' as const,reason:'隔离测试不调用真实平台'})};
+  return {account:async()=>({id:'authorA',name:'账号甲'}),close(){},prepare:async t=>{prepares++;if(!loggedIn)throw new PublishingSafetyStop('login');return preview(t);},inspect:async t=>{if(!loggedIn)throw new PublishingSafetyStop('login');return preview(t);},submit:async()=>{submits++;if(accepted)return {source:'observed-create-response' as const,postId:'a'.repeat(24),requestId:'fixture-request'};},verify:async(task:PublishingTask)=>accepted?({status:'pending' as const,source:'xiaohongshu-create-response' as const,taskId:'a'.repeat(24),accountId:task.accountId,providerStatus:'accepted' as const}):({status:'unknown' as const,reason:'隔离测试不调用真实平台'})};
  }});
  let state=await service.addBinding('p1',0,{name:'账号甲',channel:'bitbrowser',accountId:'authorA',connectionId:'fixture-window'});
  const bindingId=state.bindings[0]!.id;
@@ -197,5 +197,19 @@ test('多条未来任务只确认排期，第二条撤回不准备也不影响�
   f.row.fields['小红书发布状态']='待发布';await f.bridge.start('p1');await f.service.tick('p1');
   let view=await f.service.view('p1');assert.equal(view.tasks.find(t=>t.id===first)!.status,'queued');assert.equal(view.tasks.find(t=>t.id===second)!.status,'draft');assert.equal(f.prepares(),0);
   row.fields['小红书发布状态']='待发布';await f.service.tick('p1');view=await f.service.view('p1');assert.equal(view.tasks.find(t=>t.id===second)!.status,'queued');assert.equal(f.prepares(),0);assert.equal(f.submits(),0);
+ }finally{await f.service.dispose();}
+});
+
+test('原发布总览只读显示比特排期，查询不准备，受理后移出即将发布',async()=>{
+ const f=await fixture(true);try{
+  const id=await f.bridge.attach('p1',f.entry);let view=await f.service.view('p1');
+  assert.deepEqual(await f.bridge.status('p1'),{running:false,scheduledTasks:[]});
+  view=await f.service.approve('p1',view.revision,id,view.tasks[0]!.digest);
+  const revision=view.revision,status=await f.bridge.status('p1');
+  assert.deepEqual(status,{running:false,scheduledTasks:[{recordId:'rec-test',title:f.input.title,publishTime:Date.parse(f.input.scheduledAt),remainingMs:Date.parse(f.input.scheduledAt)-Date.parse('2030-01-01T00:00:00Z')}]});
+  assert.equal((await f.service.view('p1')).revision,revision);assert.equal(f.prepares(),0);assert.equal(f.submits(),0);
+  f.row.fields['小红书发布状态']='待发布';await f.bridge.start('p1');assert.equal((await f.bridge.status('p1')).running,true);
+  f.due();await f.service.tick('p1');view=await f.service.view('p1');assert.equal(view.tasks[0]!.record?.evidence?.status,'pending');
+  assert.deepEqual(await f.bridge.status('p1'),{running:true,scheduledTasks:[]});assert.equal(f.prepares(),1);assert.equal(f.submits(),1);
  }finally{await f.service.dispose();}
 });

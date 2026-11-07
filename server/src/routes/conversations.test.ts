@@ -30,6 +30,18 @@ test("恢复清单只读且受本机会话保护，续做须明确确认", async
   assert.deepEqual(sends, ["recovery-id"]);
 });
 
+test('忽略恢复提醒走独立受保护路由，只透传明确确认的本次提醒ID',async()=>{
+  const ignored:unknown[]=[];let starts=0;
+  const service={dismissRecovery:async(ids:unknown)=>{ignored.push(ids);return{dismissed:ids};},resumeRecovery:async()=>{starts++;}} as unknown as ConversationService;
+  const app=createConversationsRouter(service,{} as WorkbenchService,{port:3722,sessionToken:'fixture-token'});withLocalHttp(app,3722);
+  const url='http://localhost:3722/conversations/recovery/dismiss',headers={'X-Tuyan-Session':'fixture-token','Content-Type':'application/json'};
+  assert.equal((await app.request(url,{method:'POST',body:'{}'})).status,401);
+  assert.equal((await app.request(url,{method:'POST',headers,body:JSON.stringify({ids:['old']})})).status,400);
+  assert.equal((await app.request(url,{method:'POST',headers:{...headers,Origin:'https://external.example'},body:JSON.stringify({ids:['old'],confirmed:true})})).status,403);
+  const response=await app.request(url,{method:'POST',headers,body:JSON.stringify({ids:['old'],confirmed:true})});
+  assert.equal(response.status,200);assert.deepEqual(await response.json(),{dismissed:['old']});assert.deepEqual(ignored,[['old']]);assert.equal(starts,0);
+});
+
 test("捕获计划与取消路由：真实 HTTP 令牌、来源与 JSON 门禁，显式取消归属透传", async () => {
   const calls: unknown[] = [];
   const service = { prepareCapturePlan: async (id: string, input: unknown) => { calls.push(["prepare", id, input]); return { planId: "fixture-plan" }; }, cancelCapturePlan: async (id: string, input: unknown) => { calls.push(["cancel", id, input]); return { cancelled: true }; } } as unknown as ConversationService;

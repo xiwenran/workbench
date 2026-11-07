@@ -36,9 +36,18 @@ async function request<T>(url: string, method = "GET", body?: unknown, signal?: 
 }
 
 export interface KnowledgeMaintenanceHandoff { requestId: string; projectId: string; workflow: "publication" | "profile"; preview: import("./knowledge-maintenance-api.js").MaintenancePreview }
+const continuedListeners = new Set<(threadId: string) => void>();
+export function onConversationContinued(listener: (threadId: string) => void) {
+  continuedListeners.add(listener);
+  return () => { continuedListeners.delete(listener); };
+}
+function continued(threadId: string, turnId: unknown) {
+  if (typeof turnId === "string" && turnId) for (const listener of continuedListeners) listener(threadId);
+}
 export const conversationApi = {
   recoveryCandidates: (signal?: AbortSignal) => request<RecoveryCandidate[]>(`${base}/recovery`, "GET", undefined, signal),
   resumeRecovery: (id: string) => request<{ turnId: string }>(`${base}/recovery/${encodeURIComponent(id)}`, "POST", { confirmed: true }),
+  dismissRecovery: (ids: string[]) => request<{ dismissed: string[] }>(`${base}/recovery/dismiss`, "POST", { ids, confirmed: true }),
   auxWorkerStatus: () => request<AuxStatus[]>(`${base}/aux-workers/status`),
   connectAuxWorker: (worker: AuxWorker, executorPath: string) => request<AuxStatus[]>(`${base}/aux-workers/connection`, "PUT", {worker, executorPath}),
   prepareAuxWorker: (id: string, input: {turnId: string}) => request<AuxJob>(`${base}/${encodeURIComponent(id)}/aux-workers/prepare`, "POST", input),
@@ -143,11 +152,15 @@ export const conversationApi = {
     const url = `${base}/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}/items/${encodeURIComponent(itemId)}?offset=${offset}`;
     return request<{ text: string; nextOffset: number | null; detailMode: "fullThreadRead" }>(url);
   },
-  send(id: string, input: ConversationTurnInput) {
-    return request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", input);
+  async send(id: string, input: ConversationTurnInput) {
+    const result = await request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", input);
+    continued(id, result.turnId);
+    return result;
   },
-  steer(id: string, input: ConversationTurnInput & { expectedTurnId: string }) {
-    return request<{ turnId: string }>(`${base}/${encodeURIComponent(id)}/steer`, "POST", input);
+  async steer(id: string, input: ConversationTurnInput & { expectedTurnId: string }) {
+    const result = await request<{ turnId: string }>(`${base}/${encodeURIComponent(id)}/steer`, "POST", input);
+    continued(id, result.turnId);
+    return result;
   },
   compact(id: string) { return request<{ ok: true }>(`${base}/${encodeURIComponent(id)}/compact`, "POST"); },
   realtime(id: string, action: "start" | "stop", sdp?: string) { return request(`${base}/${encodeURIComponent(id)}/realtime/${action}`, "POST", { sdp }); },

@@ -435,6 +435,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     bitbrowser: {
       start: projectId=>feishuPublishingBridge.start(projectId),
       stop: projectId=>feishuPublishingBridge.stop(projectId),
+      status: projectId=>feishuPublishingBridge.status(projectId),
       validateImport: (projectId,input,images)=>feishuPublishingBridge.validateImport(projectId,input,images),
       attach: (projectId,input)=>feishuPublishingBridge.attach(projectId,input)
     },

@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { ZhifaIntegrationService, type ZhifaIntegrationOptions, type ZhifaRuntime, type ZhifaRuntimeConfig, type ZhifaWorkspaceState, type ZhifaImportInput } from "./zhifa-integration.js";
+import { ZhifaIntegrationService, type ZhifaIntegrationOptions, type ZhifaRuntime, type ZhifaRuntimeConfig, type ZhifaWorkspaceState, type ZhifaImportInput, type ZhifaSchedulerStatus } from "./zhifa-integration.js";
 
 const output = path.resolve(".tmp/full-integration-20261017/zhifa");
 const runtimeModule = await import(pathToFileURL(path.resolve("vendor/zhifa/integration-runtime.mjs")).href);
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6Xs8AAAAASUVORK5CYII=", "base64");
 const config = (): ZhifaRuntimeConfig => ({ feishu: { appId: "fixture-app", appSecret: "fixture-secret", appToken: "fixture-base", tableId: "fixture-table", tables: { xiaohongshu: { appToken: null, tableId: "" }, douyin: { appToken: null, tableId: "" } } }, yixiaoer: { teamId: "fixture-team", clientId: "", apiKey: "fixture-key" }, schedule: { periods: [], isMasterPublisher: false }, defaultMusic: null });
 function workspace(sourceIds: string[]): ZhifaWorkspaceState { return { schemaVersion: 1, sourceIds, activeTopic: "", selectedNoteKey: "", accounts: [{ label: "账号甲", platform: "xiaohongshu", storeGroup: "店铺甲" }], windows: [{ start: "09:00", end: "18:00" }], intervalMin: 30, startDate: "2026-11-01", assignments: {}, topicOverrides: {}, noteDrafts: {} }; }
-async function fixture(options: { bitbrowser?: ZhifaIntegrationOptions["bitbrowser"]; unknownCreate?: boolean; lostCreateResponse?: boolean; fingerprintError?: boolean; fakeScheduler?: boolean; slowUploadMs?: number; beforeUpload?: (files: string[]) => Promise<void> } = {}) {
+async function fixture(options: { bitbrowser?: ZhifaIntegrationOptions["bitbrowser"]; unknownCreate?: boolean; lostCreateResponse?: boolean; fingerprintError?: boolean; fakeScheduler?: boolean; schedulerStatus?: Partial<ZhifaSchedulerStatus>; slowUploadMs?: number; beforeUpload?: (files: string[]) => Promise<void> } = {}) {
   await fs.mkdir(output, { recursive: true }); const root = await fs.mkdtemp(path.join(output, "fixture-"));
   await fs.mkdir(path.join(root, "p1", "materials", "主题甲", "模板1"), { recursive: true }); await fs.mkdir(path.join(root, "p2"));
   await fs.writeFile(path.join(root, "p1", "materials", "主题甲", "模板1", "1.png"), png);
@@ -53,7 +53,7 @@ async function fixture(options: { bitbrowser?: ZhifaIntegrationOptions["bitbrows
     if (options.fakeScheduler) {
       let running = false;
       runtime.authorization = () => ({ xiaohongshu: ["账号甲"] });
-      runtime.status = () => ({ running, activePlatforms: running ? ["xiaohongshu"] : [], nextCheck: null, scheduledCount: 0, scheduledTasks: [], schedule: {}, recentLogs: [], currentProgress: null });
+      runtime.status = () => ({ running, activePlatforms: running ? ["xiaohongshu"] : [], nextCheck: null, scheduledCount: 0, scheduledTasks: [], schedule: {}, recentLogs: [], currentProgress: null, ...options.schedulerStatus });
       runtime.activity = () => ({ running, publishing: false, scanning: false, queued: 0 });
       runtime.getScheduler = () => ({ start() { running = true; }, stop() { running = false; }, async manualPublishNow() { state.published++; }, async publishSpecificRecord() { state.published++; } });
       runtime.dispose = () => { running = false; };
@@ -681,5 +681,21 @@ test("飞书已建档但关联失败，再预览只恢复原关联，不重传�
   const run=async()=>{const preview=await f.service.previewImport("p1",[input]);assert.equal(preview.summary.ready,1);const {jobId}=await f.service.confirmImport("p1",preview.previewId);let job=await f.service.importJob("p1",jobId);for(let i=0;i<200&&job.state==="running";i++){await new Promise(r=>setTimeout(r,10));job=await f.service.importJob("p1",jobId);}return job;};
   const first=await run();assert.equal(first.state,"failed");assert.equal(first.results[0]!.recordId,"rec-1");assert.equal(f.state.creates,1);const uploads=f.state.uploads;
   const second=await run();assert.equal(second.state,"completed");assert.equal(second.results[0]!.feishuTaskId,"recovered-local-task");assert.equal(f.state.creates,1);assert.equal(f.state.uploads,uploads);
+ }finally{await f.service.dispose();}
+});
+
+test('原总览合并比特运行与队列，按原记录去重并保留旧扫描时间和日志',async()=>{
+ const old={recordId:'rec-shared',title:'旧渠道标题',publishTime:100,remainingMs:50};
+ let running=true,reads=0;
+ const f=await fixture({fakeScheduler:true,schedulerStatus:{running:false,activePlatforms:['douyin'],nextCheck:'2030-01-01T01:00:00Z',scheduledCount:2,scheduledTasks:[old,old],recentLogs:[{level:'info',message:'原扫描日志'}],currentProgress:{active:true,title:'原渠道任务'}},
+  bitbrowser:{status:async project=>{assert.equal(project,'p1');reads++;return {running,scheduledTasks:[{...old,title:'比特原篇',publishTime:200},{recordId:'rec-bit',title:'比特下一篇',publishTime:300,remainingMs:250},{recordId:'rec-bit',title:'比特下一篇',publishTime:300,remainingMs:250}]};},validateImport:async()=>{throw Error('状态查询不建档');},attach:async()=>{throw Error('状态查询不接管任务');}}
+ });
+ try{
+  const status=(await f.service.status('p1')).scheduler;
+  assert.equal(status.running,true);assert.deepEqual(status.activePlatforms,['douyin','xiaohongshu']);assert.equal(status.scheduledCount,2);
+  assert.deepEqual(status.scheduledTasks?.map(x=>[x.recordId,x.title]),[['rec-shared','比特原篇'],['rec-bit','比特下一篇']]);
+  assert.equal(status.nextCheck,'2030-01-01T01:00:00Z');assert.deepEqual(status.recentLogs,[{level:'info',message:'原扫描日志'}]);assert.deepEqual(status.currentProgress,{active:true,title:'原渠道任务'});
+  running=false;const stopped=(await f.service.status('p1')).scheduler;assert.equal(stopped.running,false);assert.deepEqual(stopped.activePlatforms,['douyin']);
+  assert.equal(reads,2);assert.equal(f.state.requests.length,0);assert.equal(f.state.uploads,0);assert.equal(f.state.creates,0);assert.equal(f.state.published,0);
  }finally{await f.service.dispose();}
 });

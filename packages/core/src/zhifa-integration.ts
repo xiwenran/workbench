@@ -206,10 +206,24 @@ export class ZhifaIntegrationService {
   async status(projectId: string): Promise<ZhifaIntegrationStatus> {
     const c = await this.#context(projectId);
     const status = c.runtime.status();
+    const bitbrowser = await this.options.bitbrowser?.status?.(projectId);
+    let scheduler = status;
+    if (bitbrowser) {
+      const scheduled = new Map((status.scheduledTasks || []).map(task => [task.recordId, task]));
+      let scheduledCount = status.scheduledCount - ((status.scheduledTasks?.length || 0) - scheduled.size);
+      for (const task of bitbrowser.scheduledTasks || []) {
+        if (!scheduled.has(task.recordId)) scheduledCount++;
+        scheduled.set(task.recordId, task);
+      }
+      scheduler = { ...status, running: status.running || bitbrowser.running,
+        activePlatforms: [...new Set([...status.activePlatforms, ...(bitbrowser.running ? ['xiaohongshu'] : [])])],
+        scheduledCount,
+        scheduledTasks: [...scheduled.values()].sort((a,b) => a.publishTime - b.publishTime) };
+    }
     // 上游错误日志可能带HTTP配置；向浏览器只提供已去掉秘密值的消息。
     const secrets = [c.config.feishu.appSecret, c.config.feishu.appToken, c.config.yixiaoer.apiKey, ...Object.values(c.config.feishu.tables || {}).map(t => t.appToken)].filter((s): s is string => Boolean(s));
     const clean = (value: string) => secrets.reduce((s, key) => s.split(key).join("[已隐藏]"), value);
-    return { capabilities: { sourceScan: true, remoteAccounts: true, remoteRecords: true, import: true, publisherControl: !this.options.publishingWorkspaceManaged, musicValidation: true, schedulerPlatforms: ["xiaohongshu"] }, configured: { feishu: configured(c.config, "feishu"), yixiaoer: configured(c.config, "yixiaoer") }, scheduler: { ...status, recentLogs: status.recentLogs.map(log => ({ ...log, message: clean(log.message) })) }, imports: [...this.#jobs.values()].filter(job => job.projectId === projectId).map(({ projectId: _, ...job }) => structuredClone(job)) };
+    return { capabilities: { sourceScan: true, remoteAccounts: true, remoteRecords: true, import: true, publisherControl: !this.options.publishingWorkspaceManaged, musicValidation: true, schedulerPlatforms: ["xiaohongshu"] }, configured: { feishu: configured(c.config, "feishu"), yixiaoer: configured(c.config, "yixiaoer") }, scheduler: { ...scheduler, recentLogs: scheduler.recentLogs.map(log => ({ ...log, message: clean(log.message) })) }, imports: [...this.#jobs.values()].filter(job => job.projectId === projectId).map(({ projectId: _, ...job }) => structuredClone(job)) };
   }
   async registerSource(projectId: string, relativePath: string): Promise<ZhifaSource> {
     return this.#locked(projectId, async () => {
