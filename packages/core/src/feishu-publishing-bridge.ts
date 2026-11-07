@@ -1,0 +1,111 @@
+import fs, { constants } from 'node:fs/promises';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import type { PublishingWorkspaceService, WorkspacePublication } from './publishing-workspace.js';
+import type { ZhifaImportInput } from './zhifa-integration-types.js';
+import { inspectPublishingTask } from './browser-publishing.js';
+
+type Fields = Record<string, unknown>;
+export class FeishuPublicationMismatch extends Error {}
+export interface FeishuPublicationLink { recordId: string; fingerprint: string; bindingId: string; expected: string }
+export interface FeishuPublishingImport { input: ZhifaImportInput; recordId: string; fields: Fields; images: string[] }
+export interface FeishuPublishingImportHandler {
+  start?(projectId: string): Promise<void>;
+  stop?(projectId: string): void;
+  validateImport(projectId: string, input: ZhifaImportInput, images?: string[]): Promise<void>;
+  attach(projectId: string, input: FeishuPublishingImport): Promise<string>;
+}
+export interface FeishuPublishingBridgeOptions {
+  rows(projectId: string): Promise<Fields[]>;
+  updateStatus(projectId: string, recordId: string, status: '发布中' | '已发布' | '发布失败'): Promise<void>;
+  now?(): number;
+}
+const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
+function text(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value) && value.every(v => v && typeof v === 'object' && typeof v.text === 'string')) return value.map(v => v.text).join('');
+  throw Error('飞书记录字段缺失或格式不符');
+}
+/** 比较内容、账号、渠道、排期及附件顺序，状态单独作为人工放行条件。 */
+export function feishuPublicationIdentity(fields: Fields): string {
+  const names = ['导入指纹', '标题', '正文', '标签', '小红书账号', '小红书发布渠道'];
+  const values = names.map(name => text(fields[name]));
+  if (typeof fields['发布时间'] !== 'number' || !Number.isFinite(fields['发布时间'])) throw Error('飞书排期格式不符');
+  const media = fields['素材'];
+  if (!Array.isArray(media) || !media.length || media.some(v => !v || typeof v.file_token !== 'string' || !v.file_token)) throw Error('飞书素材缺失');
+  return sha(JSON.stringify([values, fields['发布时间'], media.map(v => v.file_token)]));
+}
+export class FeishuPublishingBridge implements FeishuPublishingImportHandler {
+  async start(projectId:string) {
+    if((await this.publishing.view(projectId)).schedulerRunning)return;
+    await this.publishing.start(projectId,true);
+  }
+  stop(projectId:string) {
+    this.publishing.stop(projectId);
+  }
+  constructor(private publishing: PublishingWorkspaceService, private options: FeishuPublishingBridgeOptions) {}
+  async validateImport(projectId: string, input: ZhifaImportInput, images?: string[]) {
+    if (input.platform !== 'xiaohongshu' || input.channel !== 'bitbrowser' || !input.bitbrowser?.bindingId || !input.bitbrowser.review) throw Error('比特建档需要明确账号绑定与内容声明');
+    if (!Number.isFinite(Date.parse(input.scheduledAt)) || Date.parse(input.scheduledAt) <= (this.options.now?.() ?? Date.now())) throw Error('请将比特笔记顺延到未来排期');
+    const state = await this.publishing.view(projectId);
+    const binding = state.bindings.find(b => b.id === input.bitbrowser!.bindingId);
+    if (!binding || binding.channel !== 'bitbrowser' || binding.name !== input.accountName || !binding.enabled || !binding.verifiedAt) throw Error('请核对并启用目标账号的比特绑定');
+    if(images){
+      const inspected=await inspectPublishingTask({schemaVersion:1,taskId:'feishu-import-preflight',platform:'xiaohongshu',channel:'bitbrowser',accountId:binding.accountId,profileId:binding.connectionId,title:input.title,content:[input.body,...(input.tags||[])].join('\n'),images,review:input.bitbrowser.review});
+      if(inspected.reviewReport.issues.length)throw Error(inspected.reviewReport.issues.join('；'));
+    }
+    const review=input.bitbrowser.review;
+    if (review.rightsConfirmed!==true || review.factsConfirmed!==true || review.platformRulesConfirmed!==true || typeof review.aiGenerated!=='boolean' || typeof review.commercial!=='boolean') throw Error('请明确核对内容声明');
+  }
+  private async row(projectId: string, recordId: string) {
+    const rows = (await this.options.rows(projectId)).filter(r => r.record_id === recordId);
+    if (rows.length !== 1 || !rows[0]!.fields || typeof rows[0]!.fields !== 'object') throw new FeishuPublicationMismatch('飞书记录不存在或身份不唯一');
+    return rows[0]!.fields as Fields;
+  }
+  async attach(projectId: string, entry: FeishuPublishingImport) {
+    await this.validateImport(projectId, entry.input, entry.images);
+    if (!/^[A-Za-z0-9_-]{1,200}$/.test(entry.recordId)) throw Error('飞书记录编号无效');
+    const expected=feishuPublicationIdentity(entry.fields), current=await this.row(projectId,entry.recordId);
+    if(feishuPublicationIdentity(current)!==expected)throw Error('飞书记录与已建档内容不符，未创建发布任务');
+    const declared={...entry.fields,'标题':entry.input.title,'正文':entry.input.body,'标签':(entry.input.tags||[]).join('\n'),'小红书账号':entry.input.accountName,'小红书发布渠道':'比特浏览器','发布时间':Date.parse(entry.input.scheduledAt)};
+    if(feishuPublicationIdentity(declared)!==expected)throw Error('本次文案与原飞书记录不符，未复用旧确认');
+    const state=await this.publishing.view(projectId);
+    const link:FeishuPublicationLink={recordId:entry.recordId,fingerprint:text(entry.fields['导入指纹']),bindingId:entry.input.bitbrowser!.bindingId,expected};
+    // 导入的冻结层收尾会释放，发布任务单独保留本项目内的实际图片。
+    const directory=path.join(state.projectRoot,'.publishing','feishu-materials',entry.recordId);
+    for(const dir of [path.dirname(directory),directory]){
+      await fs.mkdir(dir,{recursive:true,mode:0o700});
+      if(await fs.realpath(dir)!==dir || (await fs.lstat(dir)).isSymbolicLink())throw Error('发布素材目录包含异常链接');
+    }
+    const images:string[]=[];
+    for(const [index,file] of entry.images.entries()){
+      const real=await fs.realpath(file),relative=path.relative(state.projectRoot,real);
+      if(relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))throw Error('发布素材超出当前项目');
+      const before=sha(await fs.readFile(real)),target=path.join(directory,`${index}${path.extname(file)}`);
+      try{await fs.copyFile(real,target,constants.COPYFILE_EXCL);}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
+      if((await fs.lstat(target)).isSymbolicLink() || sha(await fs.readFile(target))!==before || sha(await fs.readFile(real))!==before)throw Error('发布素材已变化，保留原文件待核对');
+      await fs.chmod(target,0o400);images.push(target);
+    }
+    return this.publishing.importFeishuTask(projectId,{bindingId:link.bindingId,title:entry.input.title,content:[entry.input.body,...(entry.input.tags||[])].join('\n'),images,scheduledAt:entry.input.scheduledAt,review:entry.input.bitbrowser!.review},link);
+  }
+  async beforeSubmit(projectId:string,item:WorkspacePublication):Promise<boolean>{
+    if(!item.feishu)return true;
+    if(item.task.channel!=='bitbrowser'||item.bindingId!==item.feishu.bindingId)throw new FeishuPublicationMismatch('飞书发布任务的渠道或绑定不符');
+    const fields=await this.row(projectId,item.feishu.recordId);
+    try {
+      if(feishuPublicationIdentity(fields)!==item.feishu.expected || Date.parse(item.scheduledAt)!==fields['发布时间'])throw Error('changed');
+      return text(fields['小红书发布状态'])==='待发布';
+    } catch {throw new FeishuPublicationMismatch('飞书内容、账号、渠道或排期已变化，需重新确认');}
+  }
+  async afterOutcome(projectId:string,item:WorkspacePublication){
+    if(!item.feishu)return;
+    const status=item.status==='published'&&item.record?.evidence?.status==='published'?'已发布':item.status==='submitting'&&item.record?.evidence?.status==='pending'?'发布中':item.status==='failed'?'发布失败':null;
+    if(!status)return; // 未知保留本地防重复与原任务，只核验，不冒写成功。
+    const fields=await this.row(projectId,item.feishu.recordId);
+    if(feishuPublicationIdentity(fields)!==item.feishu.expected)throw Error('飞书记录已变化，保留平台结果待人工核对');
+    const current=text(fields['小红书发布状态']);
+    if(current===status)return;
+    if(!['待发布','发布中'].includes(current))throw Error('飞书状态已人工变化，未覆盖');
+    await this.options.updateStatus(projectId,item.feishu.recordId,status);
+  }
+}

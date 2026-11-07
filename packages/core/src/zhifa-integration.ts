@@ -9,12 +9,14 @@ import type { ZhifaScheduleValidation, ZhifaUploadSession, ZhifaMusicLibrary, Zh
 import type { ZhifaRuntimeConfig, ZhifaPlatform, ZhifaSource, ZhifaScanNote, ZhifaScanResult, ZhifaImportInput, ZhifaImportPreview, ZhifaImportResult, ZhifaImportJob, ZhifaAccounts, ZhifaAccount, ZhifaRecord, ZhifaRecordPage, ZhifaSchedulerStatus, ZhifaIntegrationStatus, ZhifaWorkspaceState, ZhifaWorkspaceSnapshot } from "./zhifa-integration-types.js";
 export * from "./zhifa-integration-types.js";
 
+import type { FeishuPublishingImportHandler } from "./feishu-publishing-bridge.js";
+
 type JsonObject = Record<string, unknown>;
 interface RawImage { path: string; name: string; size: number }
 interface RawNote { noteKey: string; folderName: string; images: RawImage[]; videos?: RawImage[]; warnings?: string[] }
 interface RawTopic { topic: string; notes: RawNote[] }
 export interface ZhifaRuntime {
-  feishu: { getAccessToken(): Promise<string>; getTableFields(platform: ZhifaPlatform): Promise<string[]>; getRecords(filter?: unknown, platform?: ZhifaPlatform): Promise<JsonObject[]>; parseRecord(record: unknown): ZhifaRecord; findRecordByFingerprint(fingerprint: string, platform: ZhifaPlatform): Promise<string | null>; uploadLocalImagesToFeishu(files: string[], options: { platform: ZhifaPlatform; useRecovery: boolean; onProgress: (done: number, total: number) => void }): Promise<{ fileToken: string }[]>; };
+  feishu: { updateRecord(recordId: string, fields: JsonObject, platform: ZhifaPlatform): Promise<unknown>; getAccessToken(): Promise<string>; getTableFields(platform: ZhifaPlatform): Promise<string[]>; getRecords(filter?: unknown, platform?: ZhifaPlatform): Promise<JsonObject[]>; parseRecord(record: unknown): ZhifaRecord; findRecordByFingerprint(fingerprint: string, platform: ZhifaPlatform): Promise<string | null>; uploadLocalImagesToFeishu(files: string[], options: { platform: ZhifaPlatform; useRecovery: boolean; onProgress: (done: number, total: number) => void }): Promise<{ fileToken: string }[]>; };
   publisher: { ensureLogin(config: unknown): Promise<void>; getAccountList(): Promise<JsonObject[]>; collectAccountAliases(account: JsonObject): string[]; getMusicCategories(accountId: string): Promise<unknown>; browseMusicByAccount(accountId: string, options: unknown): Promise<unknown>; validateMusicSelection(accountId: string, music: unknown): Promise<unknown> };
   scanImportFolder(root: string): RawTopic[];
   validateImportSchedule(input: unknown): ZhifaScheduleValidation;
@@ -28,6 +30,7 @@ export interface ZhifaRuntime {
   dispose(): void;
 }
 export interface ZhifaIntegrationOptions {
+  bitbrowser?: FeishuPublishingImportHandler;
   publishingWorkspaceManaged?: boolean;
   backupSettings?: ZhifaBackupSettings;
   dataRoot: string;
@@ -37,7 +40,7 @@ export interface ZhifaIntegrationOptions {
   runtimeFactory?: (options: { root: string; publishFactsRoot: string; config: JsonObject }) => ZhifaRuntime;
 }
 interface Context { root: string; dir: string; signature: string; config: ZhifaRuntimeConfig; runtime: ZhifaRuntime; notes: Map<string, RawNote & { sourceId: string; topic: string }>; sources: ZhifaSource[] }
-interface FrozenEntry { input: ZhifaImportInput & { topic: string }; images: (RawImage & { hash: string })[]; videos: (RawImage & { hash: string })[]; fingerprint: string; fields: JsonObject }
+interface FrozenEntry { recoverRecordId?: string; input: ZhifaImportInput & { topic: string }; images: (RawImage & { hash: string })[]; videos: (RawImage & { hash: string })[]; fingerprint: string; fields: JsonObject }
 interface ImportJournal { state: "creating" | "created" | "unknown"; recordId?: string; noteKey?: string; platform?: ZhifaPlatform; topic?: string }
 interface Preview { projectId: string; signature: string; workspaceRevision: number; entries: FrozenEntry[]; view: ZhifaImportPreview; createdAt: number; jobId?: string }
 interface Upload { projectId: string; uploadId: string; sourceId: string; label: string; relativePath: string; files: string[]; bytes: number; complete: boolean; failed?: boolean }
@@ -417,13 +420,29 @@ export class ZhifaIntegrationService {
   }
   async validateSchedule(projectId: string, input: JsonObject, entries?: FrozenEntry[]) {
     const c = await this.#context(projectId);
-    const existingReservations = await this.#reservations(c, projectId);
+    const recovering=new Set((entries||[]).flatMap(entry=>entry.recoverRecordId?[entry.recoverRecordId]:[]));
+    // 恢复原记录关联时，排除该记录自身的占位，其余真实占位照常校验。
+    const existingReservations = (await this.#reservations(c, projectId)).filter(row=>!recovering.has(String(row.recordId||"")));
     const context = await this.#scheduleContext(c);
     const currentItems = [...context.currentItems, ...(entries || []).map(entry => ({ noteKey: entry.input.noteKey, topicKey: entry.input.topic }))];
     const validation = c.runtime.validateImportSchedule({ ...input, ...context, currentItems, existingReservations });
     const unknown = existingReservations.filter(item => !item.noteKey);
     if (unknown.length) validation.stats.warnings.push("部分历史记录缺少可信模板身份；有选题的相关 7 天窗口按保守规则校验，无选题记录仅核对时间占用。");
     return validation;
+  }
+  #projectId(c: Context): string {
+    const ids=[...this.#contexts.entries()].filter(([, value])=>value===c).map(([id])=>id);
+    if(ids.length!==1)fail("发布上下文身份不唯一");
+    return ids[0]!;
+  }
+  async bitbrowserRows(projectId: string) {
+    const c=await this.#context(projectId); this.#require(c,"feishu","xiaohongshu");
+    return c.runtime.feishu.getRecords(undefined,"xiaohongshu");
+  }
+  async updateBitbrowserStatus(projectId: string, recordId: string, status: "发布中" | "已发布" | "发布失败") {
+    if(!/^[A-Za-z0-9_-]{1,200}$/.test(recordId)||!["发布中","已发布","发布失败"].includes(status))fail("飞书状态更新参数不符");
+    const c=await this.#context(projectId);this.#require(c,"feishu","xiaohongshu");
+    await c.runtime.feishu.updateRecord(recordId,{"小红书发布状态":status},"xiaohongshu");
   }
   async #freeze(c: Context, input: ZhifaImportInput): Promise<FrozenEntry> {
     platform(input.platform); text(input.accountName, "目标账号", 200);
@@ -442,6 +461,11 @@ export class ZhifaIntegrationService {
     const workspace = await json<ZhifaWorkspaceSnapshot>(path.join(path.dirname(c.dir), "workspace.json"), { revision: 0, state: null });
     const topic = input.topic || workspace.state?.topicOverrides?.[note.topic] || note.topic;
     text(topic, "笔记主题", 500);
+    if (input.channel !== undefined && !["yixiaoer", "bitbrowser"].includes(input.channel)) fail("发布渠道无效");
+    if (input.channel === "bitbrowser") {
+      if (!this.options.bitbrowser || input.platform !== "xiaohongshu" || videos.length) fail("比特渠道目前只支持已绑定账号的小红书图文");
+      await this.options.bitbrowser.validateImport(this.#projectId(c), input, images.map(i=>i.path));
+    } else if (input.bitbrowser) fail("比特绑定与发布渠道不符");
     const all = [...images, ...videos];
     // 导入身份沿用既有算法；工作区主题映射只影响最终主题与审批。
     const fingerprint = sha([input.topic || note.topic, note.folderName, input.platform, input.accountName, all.map(i => i.name).sort().join(","), all.slice().sort((a, b) => a.name.localeCompare(b.name)).map(i => i.size).join(",")].join("|"));
@@ -449,7 +473,7 @@ export class ZhifaIntegrationService {
       "标题": input.title, "正文": input.body, "标签": (input.tags || []).join("\n"),
       "导入指纹": fingerprint, "发布时间": Date.parse(input.scheduledAt), "内容类型": videos.length ? "视频" : "图文",
       ...(input.platform === "xiaohongshu"
-        ? { "小红书账号": input.accountName, "小红书发布渠道": "蚁小二", "小红书发布状态": "待处理" }
+        ? { "小红书账号": input.accountName, "小红书发布渠道": input.channel === "bitbrowser" ? "比特浏览器" : "蚁小二", "小红书发布状态": "待处理" }
         : { "抖音账号": input.accountName, "笔记主题": topic }),
     };
     return { input: structuredClone({ ...input, topic }), images, videos, fingerprint, fields };
@@ -497,12 +521,14 @@ export class ZhifaIntegrationService {
         if (!c.notes.has(input.noteKey)) await this.scan(projectId, [...new Set(records.map(r => r.sourceId))]);
         const entry = await this.#freeze(c, input);
         if (!fields.has(input.platform)) fields.set(input.platform, await c.runtime.feishu.getTableFields(input.platform));
+        if(input.channel === "bitbrowser" && !fields.get(input.platform)!.includes("小红书发布渠道")) fail("飞书表缺少小红书发布渠道字段");
         if (!fields.get(input.platform)!.includes("导入指纹")) fail("飞书表缺少「导入指纹」字段，请先在飞书创建文本字段");
         const existing = await c.runtime.feishu.findRecordByFingerprint(entry.fingerprint, input.platform);
         if (!existing && input.platform === "xiaohongshu" && !fields.get(input.platform)!.includes("小红书发布状态")) {
           fail("飞书表缺少「小红书发布状态」字段，无法建档为待处理");
         }
-        if (existing) results.push({ noteKey: input.noteKey, status: "skipped", recordId: existing, fingerprint: entry.fingerprint });
+        if (existing && input.channel === "bitbrowser") { entry.recoverRecordId=existing; entries.push(entry); results.push({noteKey:input.noteKey,status:"preview",recordId:existing,fingerprint:entry.fingerprint,title:input.title,description:input.body,tags:input.tags||[]}); }
+        else if (existing) results.push({ noteKey: input.noteKey, status: "skipped", recordId: existing, fingerprint: entry.fingerprint });
         else { entries.push(entry); results.push({ noteKey: input.noteKey, status: "preview", title: input.title, description: input.body, tags: input.tags || [], fingerprint: entry.fingerprint }); }
       } catch (error) { results.push({ noteKey: input?.noteKey || "", status: "failed", error: error instanceof ZhifaIntegrationError ? error.message : "笔记预检失败，请检查素材和飞书连接" }); }
     }
@@ -549,6 +575,7 @@ export class ZhifaIntegrationService {
   async #runImport(c: Context, preview: Preview, job: ZhifaImportJob) {
     for (const entry of preview.entries) {
       let creating = false;
+      let linkFields: JsonObject | undefined;
       const result: ZhifaImportResult = { noteKey: entry.input.noteKey, status: "failed" };
       const journal = path.join(c.dir, `import-${entry.fingerprint}.json`);
       const importIdentity = { fingerprint: entry.fingerprint, jobId: job.id, noteKey: entry.input.noteKey, platform: entry.input.platform, topic: entry.input.topic };
@@ -559,23 +586,40 @@ export class ZhifaIntegrationService {
         this.#claimedFingerprints.add(claim); claimed = true;
         for (const media of [...entry.images, ...entry.videos]) if (await fileHash(media.path) !== media.hash) fail("已批准素材副本发生变化，请重新预览", 409);
         const existing = await c.runtime.feishu.findRecordByFingerprint(entry.fingerprint, entry.input.platform);
-        if (existing) { result.status = "skipped"; result.recordId = existing; }
+        if (existing) {
+          result.status = "skipped"; result.recordId = existing;
+          if(entry.input.channel === "bitbrowser") {
+            const saved=await json<{ fields?: JsonObject; imageHashes?: string[] } | null>(journal,null);
+            if(!saved?.fields || JSON.stringify(saved.imageHashes)!==JSON.stringify(entry.images.map(i=>i.hash))) fail("既有比特记录缺少一致素材证据，保留原记录待核对");
+            linkFields=saved.fields;
+          }
+        }
         else {
           const previous = await json<{ state: string } | null>(journal, null);
           if (previous && ["creating", "unknown", "created"].includes(previous.state)) fail("上次建单结果尚待核实，已阻止重复提交", 409);
           const upload = (items: RawImage[]) => c.runtime.feishu.uploadLocalImagesToFeishu(items.map(i => i.path), { platform: entry.input.platform, useRecovery: true, onProgress: (done, total) => { job.progress.imageDone = done; job.progress.imageTotal = total; } });
           const images = await upload(entry.images); const videos = entry.videos.length ? await upload(entry.videos) : [];
           const fields = { ...entry.fields, "素材": (videos.length ? videos : images).map(i => ({ file_token: i.fileToken })), ...(videos.length ? { "视频封面": images.map(i => ({ file_token: i.fileToken })) } : {}) };
-          await atomic(journal, { ...importIdentity, state: "creating" }); creating = true;
+          const linkEvidence=entry.input.channel === "bitbrowser" ? { fields, imageHashes: entry.images.map(i=>i.hash) } : {};
+          linkFields=fields;
+          await atomic(journal, { ...importIdentity, ...linkEvidence, state: "creating" }); creating = true;
           const created = await c.runtime.createRecordOnce(fields, entry.input.platform);
           result.status = "created"; result.recordId = created.recordId;
-          await atomic(journal, { ...importIdentity, state: "created", recordId: created.recordId });
+          await atomic(journal, { ...importIdentity, ...linkEvidence, state: "created", recordId: created.recordId });
+        }
+        if(entry.input.channel === "bitbrowser") {
+          creating=false;
+          if(!result.recordId || !linkFields || !this.options.bitbrowser)fail("比特建档关联证据不完整");
+          result.feishuTaskId=await this.options.bitbrowser.attach(preview.projectId,{input:entry.input,recordId:result.recordId,fields:linkFields,images:entry.images.map(i=>i.path)});
         }
       } catch (error) {
         if (creating) {
           result.status = "unknown"; result.error = "建单结果待核实；重试前先查询飞书记录";
           await atomic(journal, { ...importIdentity, state: "unknown", recordId: result.recordId });
-        } else result.error = error instanceof ZhifaIntegrationError ? error.message : "导入失败，请检查素材或飞书连接";
+        } else {
+          result.status="failed";
+          result.error = result.recordId ? "飞书记录已存在，发布任务关联未完成；请查原记录与任务，勿重新上传" : error instanceof ZhifaIntegrationError ? error.message : "导入失败，请检查素材或飞书连接";
+        }
       } finally { if (claimed) this.#claimedFingerprints.delete(claim); }
       job.results.push(result); job.progress.done++;
       await atomic(path.join(c.dir, `job-${job.id}.json`), job);
@@ -599,7 +643,7 @@ export class ZhifaIntegrationService {
   }
   stopPublisher() {
     if (this.#publishLease) this.#publishLease.stopRequested = true;
-    for (const context of this.#contexts.values()) context.runtime.dispose();
+    for (const [id,context] of this.#contexts) {this.options.bitbrowser?.stop?.(id);context.runtime.dispose();}
     this.#publishLease?.runtime?.dispose();
     this.#releaseIdleLease();
   }
@@ -620,6 +664,7 @@ export class ZhifaIntegrationService {
       if (owned) owned.stopRequested = true;
       const c = this.#contexts.get(projectId) || await this.#context(projectId);
       // stop只撤回后续任务；原运行实例仍可能正在扫描、提交或收尾。
+      this.options.bitbrowser?.stop?.(projectId);
       (owned?.runtime || c.runtime).dispose();
       this.#releaseIdleLease();
       return (owned?.runtime || c.runtime).status();
@@ -653,7 +698,10 @@ export class ZhifaIntegrationService {
       lease.preparing = false;
       if (action === "start") {
         if (JSON.stringify(input.platforms) !== '["xiaohongshu"]') fail("当前调度仅支持小红书");
-        runtime.getScheduler().start({ platforms: input.platforms! }); return runtime.status();
+        runtime.getScheduler().start({ platforms: input.platforms! });
+        try { await this.options.bitbrowser?.start?.(projectId); }
+        catch(error){runtime.dispose();throw error;}
+        return runtime.status();
       }
       if (input.recordId) { if (!/^[\w-]+$/.test(input.recordId)) fail("记录编号无效"); await runtime.getScheduler().publishSpecificRecord(input.recordId, { recovery: input.recovery }); }
       else await runtime.getScheduler().manualPublishNow();
@@ -700,5 +748,5 @@ export class ZhifaIntegrationService {
     for (const [key, value] of Object.entries(state.topicOverrides || {})) { text(key, "主题编号", 2000); text(value, "主题覆盖", 2000, true); }
     for (const [key, value] of Object.entries(state.noteDrafts || {})) { text(key, "笔记编号", 2000); if (!value || Object.keys(value).some(k => !["title", "body", "tags", "imageIndexes", "skipped"].includes(k)) || typeof value.skipped !== "boolean" || !Array.isArray(value.tags) || value.tags.some(t => typeof t !== "string" || t.length > 200) || !Array.isArray(value.imageIndexes) || value.imageIndexes.some(i => !Number.isInteger(i) || i < 0)) fail("笔记草稿不正确"); text(value.title, "标题", 1000, true); text(value.body, "正文", 30000, true); }
   }
-  async dispose() { this.#disposed = true; if (this.#publishLease) this.#publishLease.stopRequested = true; for (const context of this.#contexts.values()) context.runtime.dispose(); this.#releaseIdleLease(); }
+  async dispose() { this.#disposed = true; if (this.#publishLease) this.#publishLease.stopRequested = true; for (const [id,context] of this.#contexts) {this.options.bitbrowser?.stop?.(id);context.runtime.dispose();} this.#releaseIdleLease(); }
 }

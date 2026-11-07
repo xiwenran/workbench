@@ -7,11 +7,16 @@ import { localEndpoint } from './publishing-bitbrowser.js';
 import { PublishingSafetyStop } from './publishing-safety.js';
 import {submissionFailureMessage} from './publishing-submission.js';
 
+import { FeishuPublicationMismatch, type FeishuPublicationLink } from './feishu-publishing-bridge.js';
+
 export interface PublishingBinding {
   id: string; name: string; platform: 'xiaohongshu'; channel: 'bitbrowser' | 'yixiaoer';
   accountId: string; connectionId: string; enabled: boolean; verifiedAt?: string;
 }
 export interface WorkspacePublication {
+  feishu?: FeishuPublicationLink;
+  feishuApprovalPending?: boolean;
+  feishuReviewRequired?: boolean;
   id: string; bindingId: string; task: PublishingTask; digest: string; scheduledAt: string;
   status: 'draft' | 'preparing' | 'prepared' | 'queued' | 'submitting' | 'unknown' | 'published' | 'failed' | 'cancelled';
   approvedDigest?: string; record?: PublishingRecord; message?: string; updatedAt: string;
@@ -21,6 +26,8 @@ export interface PublishingWorkspaceState {
   bindings: PublishingBinding[]; tasks: WorkspacePublication[];
 }
 export interface PublishingWorkspaceOptions {
+  beforeSubmit?(projectId: string, item: WorkspacePublication): Promise<boolean>;
+  afterOutcome?(projectId: string, item: WorkspacePublication): Promise<void>;
   projectRoot(id: string): Promise<string>;
   adapter(binding: PublishingBinding, connection?: { address: string; apiKey?: string }, existingPreparationTarget?: string): PublishingAdapter & { account(profile: string): Promise<{ id: string; name: string }>; close(): void };
   ledger?: PublishingLedger;
@@ -34,7 +41,7 @@ const manualMessage = (record: PublishingRecord) => record.status === 'published
 /** 账号、任务与排期真相源；界面和命令行使用相同入口。启动不会自动发布。 */
 export class PublishingWorkspaceService {
   readonly ledger: PublishingLedger;
-  private running = new Map<string, { generation: string; timer?: ReturnType<typeof setInterval> }>();
+  private running = new Map<string, { generation: string; feishuOnly?: boolean; timer?: ReturnType<typeof setInterval> }>();
   private flights = new Map<string, Promise<unknown>>();
   private operations = new Set<Promise<unknown>>();
   private connections = new Map<string, { address: string; apiKey?: string }>();
@@ -193,12 +200,29 @@ export class PublishingWorkspaceService {
     });
   }
   async createTask(projectId: string, revision: number, input: { bindingId: string; title: string; content: string; images: string[]; scheduledAt: string; review: PublishingTask['review'] }) {
+    return this.createTaskEntry(projectId,revision,input);
+  }
+  async importFeishuTask(projectId: string, input: Parameters<PublishingWorkspaceService['createTask']>[2], link: FeishuPublicationLink): Promise<string> {
+    const state=await this.createTaskEntry(projectId,undefined,input,link);
+    const item=state.tasks.find(item=>item.feishu?.recordId===link.recordId);
+    if(!item)throw Error('飞书关联任务未保存');
+    return item.id;
+  }
+  private async createTaskEntry(projectId: string, revision: number | undefined, input: Parameters<PublishingWorkspaceService['createTask']>[2], feishu?: FeishuPublicationLink) {
     return this.locked(projectId, revision, async state => {
       if (state.tasks.length >= 10000) throw new Error('当前项目任务已达 10000 条，请先归档项目');
       const binding = this.binding(state, input.bindingId), id = randomUUID();
       if (typeof input.scheduledAt !== 'string' || !/(Z|[+-]\d\d:\d\d)$/.test(input.scheduledAt) || !Number.isFinite(Date.parse(input.scheduledAt))) throw new Error('排期须包含明确时区');
       const task: PublishingTask = { schemaVersion: 1, taskId: id, platform: binding.platform, channel: binding.channel, accountId: binding.accountId, profileId: binding.connectionId, title: input.title, content: input.content, images: input.images, review: input.review };
       const inspected = await this.snapshot(state, task);
+      if(feishu) {
+        if(binding.channel!=='bitbrowser'||binding.id!==feishu.bindingId||!binding.verifiedAt||!/^rec[A-Za-z0-9_-]+$/.test(feishu.recordId)||!/^[a-f0-9]{64}$/.test(feishu.expected)||!/^[a-f0-9]{64}$/.test(feishu.fingerprint))throw Error('飞书关联身份无效');
+        const previous=state.tasks.find(item=>item.feishu?.recordId===feishu.recordId);
+        if(previous) {
+          if(JSON.stringify(previous.feishu)!==JSON.stringify(feishu)||previous.bindingId!==binding.id||previous.task.title!==input.title||previous.task.content!==input.content||Date.parse(previous.scheduledAt)!==Date.parse(input.scheduledAt)||JSON.stringify(previous.record?.imageHashes)!==JSON.stringify(inspected.images.map(i=>i.sha256)))throw Error('既有飞书任务内容已变化，未覆盖');
+          return this.view(projectId);
+        }
+      }
       if (inspected.reviewReport.issues.length) throw new Error(inspected.reviewReport.issues.join('；'));
       // 内容指纹不含随机任务编号，列表和全局账本采用相同定义。
       const { publicationContentKey } = await import('./publishing-ledger.js');
@@ -206,11 +230,11 @@ export class PublishingWorkspaceService {
         if (existing.record && publicationContentKey({ ...existing.task, imageHashes: existing.record.imageHashes }) === inspected.contentKey) throw new Error('相同内容已在任务列表中');
       }
       const record: PublishingRecord = { schemaVersion: 1, task: inspected.task, digest: inspected.digest, imageHashes: inspected.images.map(item => item.sha256), status: 'preparing', updatedAt: new Date(this.now()).toISOString() };
-      state.tasks.push({ id, bindingId: binding.id, task: inspected.task, digest: inspected.digest, scheduledAt: new Date(input.scheduledAt).toISOString(), status: 'draft', record, updatedAt: record.updatedAt });
+      state.tasks.push({ ...(feishu ? {feishu: structuredClone(feishu)} : {}), id, bindingId: binding.id, task: inspected.task, digest: inspected.digest, scheduledAt: new Date(input.scheduledAt).toISOString(), status: 'draft', record, updatedAt: record.updatedAt });
       await this.save(state); return this.view(projectId);
     });
   }
-  async prepare(projectId: string, revision: number, taskId: string) {
+  async prepare(projectId: string, revision: number, taskId: string, feishuApprovalPending=false) {
     return this.locked(projectId, revision, async state => {
       const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
       if (!binding.verifiedAt) throw new Error('请先核对该渠道实际登录账号');
@@ -218,6 +242,7 @@ export class PublishingWorkspaceService {
       const snapshot = await this.snapshot(state, item.task);
       if (snapshot.digest !== item.digest) throw new Error('素材已变化，请取消任务后重新建立');
       const { adapter, service } = await this.core(state, binding);
+      if(feishuApprovalPending){if(!item.feishu || item.feishuReviewRequired)throw Error('飞书任务需先核对');item.feishuApprovalPending=true;}
       item.status = 'preparing'; await this.save(state);
       try { item.record = await service.prepare(item.task); item.status = 'prepared'; }
       catch (error) { item.status = 'failed'; item.message = message(error); }
@@ -229,7 +254,7 @@ export class PublishingWorkspaceService {
     return this.locked(projectId, revision, async state => {
       const item = this.task(state, taskId); this.binding(state, item.bindingId);
       if (item.status !== 'prepared' || digest !== item.digest || item.record?.digest !== digest) throw new Error('任务或预览已变化，请重新检查');
-      item.approvedDigest = sha(JSON.stringify({ digest, scheduledAt: item.scheduledAt })); item.status = 'queued';
+      item.approvedDigest = sha(JSON.stringify({ digest, scheduledAt: item.scheduledAt })); item.status = 'queued'; delete item.feishuApprovalPending;
       await this.save(state); return this.view(projectId);
     });
   }
@@ -256,7 +281,7 @@ export class PublishingWorkspaceService {
     return this.locked(projectId, revision, async state => {
       const item = this.task(state, taskId);
       if (!['draft', 'prepared', 'queued'].includes(item.status) || !/(Z|[+-]\d\d:\d\d)$/.test(scheduledAt) || !Number.isFinite(Date.parse(scheduledAt))) throw new Error('当前状态或排期无效，提交后的任务不能改排期');
-      item.scheduledAt = new Date(scheduledAt).toISOString(); delete item.approvedDigest;
+      item.scheduledAt = new Date(scheduledAt).toISOString(); delete item.approvedDigest; delete item.feishuApprovalPending; delete item.feishuReviewRequired;
       if (item.status === 'queued') item.status = 'prepared';
       item.updatedAt = new Date(this.now()).toISOString(); await this.save(state); return this.view(projectId);
     });
@@ -271,9 +296,21 @@ export class PublishingWorkspaceService {
       const due = Date.parse(item.scheduledAt);
       if (due > this.now()) throw new Error('尚未到排期时间');
       if (generation && this.now() - due > 15 * 60_000) { item.status = 'prepared'; delete item.approvedDigest; item.message = '已错过排期超过 15 分钟，需人工重新确认后执行'; await this.save(state); return this.view(projectId); }
+      if(item.feishu) {
+        if(!this.options.beforeSubmit)throw Error('飞书发布核对入口不可用');
+        if(!await this.options.beforeSubmit(projectId,structuredClone(item))) {
+          const pending='飞书尚未确认待发布，本轮未发送';
+          if(item.message!==pending){item.message=pending;await this.save(state);}
+          return this.view(projectId);
+        }
+      }
       await this.ledger.assertAvailable(binding.platform, binding.accountId);
       const { adapter, service } = await this.core(state, binding);
+      if(generation && this.running.get(projectId)?.generation!==generation){adapter.close();return this.view(projectId);}
       item.status = 'submitting'; await this.save(state);
+      if(generation && this.running.get(projectId)?.generation!==generation){
+        item.status='queued';await this.save(state);adapter.close();return this.view(projectId);
+      }
       try {
         item.record = await service.submit(item.id, item.digest); item.status = item.record.status as WorkspacePublication['status'];
         item.message=item.record.evidence?.status==='pending'&&item.record.evidence.source==='xiaohongshu-create-response'?'平台已受理，公开结果尚未核验。请点击「核验发布结果」，系统不会自动刷新网页或重复提交。':item.record.submissionFailure?submissionFailureMessage(item.record.submissionFailure.code):undefined;
@@ -286,8 +323,20 @@ export class PublishingWorkspaceService {
         if(current.status==='prepared'&&current.submissionFailure?.noPointerInput===true&&!current.submissionReceipt){item.record=current;item.status='prepared';delete item.approvedDigest;item.message=submissionFailureMessage(current.submissionFailure.code);}
       }
       finally { adapter.close(); }
-      item.updatedAt = new Date(this.now()).toISOString(); await this.save(state); return this.view(projectId);
+      item.updatedAt = new Date(this.now()).toISOString(); await this.save(state);
+      await this.syncFeishuOutcome(projectId,state,item);
+      return this.view(projectId);
     });
+  }
+  private async syncFeishuOutcome(projectId:string,state:PublishingWorkspaceState,item:WorkspacePublication) {
+    if(!item.feishu)return;
+    try {
+      if(!this.options.afterOutcome)throw Error('飞书回写入口不可用');
+      await this.options.afterOutcome(projectId,structuredClone(item));
+    } catch {
+      item.message='平台结果已保存，飞书状态回写未完成；请核对原任务，勿重复提交';
+      await this.save(state);
+    }
   }
   async verify(projectId: string, revision: number | undefined, taskId: string) {
     return this.locked(projectId, revision, async state => {
@@ -296,7 +345,7 @@ export class PublishingWorkspaceService {
       const { adapter, service } = await this.core(state, binding);
       try { item.record = await service.verify(item.id); item.status = item.record.status as WorkspacePublication['status']; item.message = item.record.manualPublication ? manualMessage(item.record) : item.record.creatorVerification ? undefined : item.record.evidence?.status==='pending'&&item.record.evidence.source==='xiaohongshu-create-response'?'平台已受理，公开结果尚未核验。请稍后手动核验，不会重复提交。':undefined; }
       finally { adapter.close(); }
-      await this.save(state); return this.view(projectId);
+      await this.save(state); await this.syncFeishuOutcome(projectId,state,item); return this.view(projectId);
     });
   }
   async registerManual(projectId: string, revision: number, taskId: string, digest: string, input: { reference: string; confirmed: true }) {
@@ -357,11 +406,11 @@ export class PublishingWorkspaceService {
       await this.save(state); return this.view(projectId);
     });
   }
-  async start(projectId: string) {
+  async start(projectId: string, feishuOnly=false) {
     if (this.closed) throw new Error('发布服务正在关闭');
     await this.load(projectId);
     if (this.running.has(projectId)) throw new Error('当前项目执行器已运行');
-    const generation = randomUUID(), owner = { generation, timer: undefined as ReturnType<typeof setInterval> | undefined };
+    const generation = randomUUID(), owner = { generation, feishuOnly, timer: undefined as ReturnType<typeof setInterval> | undefined };
     this.schedulerErrors.delete(projectId);
     this.running.set(projectId, owner);
     owner.timer = setInterval(() => { void this.tick(projectId).catch(error => { this.schedulerErrors.set(projectId, message(error)); this.stop(projectId); }); }, 15_000); owner.timer.unref();
@@ -373,16 +422,64 @@ export class PublishingWorkspaceService {
     if (!owner || this.flights.has(projectId)) return;
     const flight = (async () => {
       let state = await this.load(projectId);
-      for (const item of state.tasks.filter(item => item.task.channel === 'yixiaoer' && item.status === 'submitting' && item.record?.evidence?.status === 'pending')) {
+      // 飞书待发布是对已冻结内容和排期的人工放行，只接首次导入草稿。
+      // 准备失败、取消、未知及原页续填的任务均不自动重试。
+      const candidates=state.tasks.filter(item=>item.feishu && !item.feishuReviewRequired && (item.status==='draft'||item.status==='prepared'&&item.feishuApprovalPending)).map(item=>item.id);
+      for(const id of candidates) {
+        if(this.running.get(projectId)?.generation!==owner.generation)return;
+        if(!this.options.beforeSubmit)throw Error('飞书发布核对入口不可用');
+        state=await this.load(projectId);
+        const item=state.tasks.find(task=>task.id===id);
+        if(!item || item.feishuReviewRequired || !(item.status==='draft'||item.status==='prepared'&&item.feishuApprovalPending))continue;
+        try {
+          if(!await this.options.beforeSubmit(projectId,structuredClone(item)))continue;
+          if(this.running.get(projectId)?.generation!==owner.generation)return;
+          state=await this.load(projectId);
+          const current=state.tasks.find(task=>task.id===id);
+          if(!current || current.digest!==item.digest || current.scheduledAt!==item.scheduledAt || current.feishuReviewRequired)continue;
+          if(current.status==='draft')state=await this.prepare(projectId,state.revision,id,true);
+          if(this.running.get(projectId)?.generation!==owner.generation)return;
+          const prepared=state.tasks.find(task=>task.id===id)!;
+          if(prepared.status!=='prepared' || !prepared.feishuApprovalPending)continue;
+          if(!await this.options.beforeSubmit(projectId,structuredClone(prepared)))continue;
+          if(this.running.get(projectId)?.generation!==owner.generation)return;
+          state=await this.load(projectId);
+          const latest=state.tasks.find(task=>task.id===id);
+          if(!latest || latest.status!=='prepared' || !latest.feishuApprovalPending || latest.digest!==prepared.digest || latest.scheduledAt!==prepared.scheduledAt)continue;
+          state=await this.approve(projectId,state.revision,id,latest.digest);
+        } catch(error) {
+          if(error instanceof Error && error.message==='发布数据已变化，请刷新后重新确认'){state=await this.load(projectId);continue;}
+          if(!(error instanceof FeishuPublicationMismatch))throw error;
+          state=await this.locked(projectId,undefined,async fresh=>{
+            const current=fresh.tasks.find(task=>task.id===id);
+            if(current && current.status!=='cancelled' && current.digest===item.digest && current.scheduledAt===item.scheduledAt){
+              current.feishuReviewRequired=true;delete current.approvedDigest;
+              current.message='飞书记录已变化，本条暂停待核对，其他任务继续';await this.save(fresh);
+            }
+            return this.view(projectId);
+          });
+        }
+      }
+      state=await this.load(projectId);
+      for (const item of state.tasks.filter(item => (!owner.feishuOnly || item.feishu) && item.task.channel === 'yixiaoer' && item.status === 'submitting' && item.record?.evidence?.status === 'pending')) {
         if (this.running.get(projectId)?.generation !== owner.generation) return;
         state = await this.verify(projectId, undefined, item.id);
         if (state.tasks.find(task => task.id === item.id)?.status === 'unknown') { this.stop(projectId); return; }
       }
       const blocked = new Set(state.tasks.filter(item => ['preparing', 'submitting', 'unknown'].includes(item.status)).map(item => item.task.accountId));
-      const due = state.tasks.filter(item => item.status === 'queued' && !blocked.has(item.task.accountId) && Date.parse(item.scheduledAt) <= this.now()).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
+      const due = state.tasks.filter(item => (!owner.feishuOnly || item.feishu) && item.status === 'queued' && !item.feishuReviewRequired && !blocked.has(item.task.accountId) && Date.parse(item.scheduledAt) <= this.now()).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
       for (const item of due) {
         if (this.running.get(projectId)?.generation !== owner.generation) break;
-        const result = await this.run(projectId, undefined, item.id, owner.generation);
+        let result;
+        try { result=await this.run(projectId, undefined, item.id, owner.generation); }
+        catch(error) {
+          if(!(error instanceof FeishuPublicationMismatch))throw error;
+          await this.locked(projectId,undefined,async current=>{
+            const task=this.task(current,item.id);task.feishuReviewRequired=true;delete task.approvedDigest;
+            task.message='飞书记录已变化，本条暂停待核对，其他任务继续';await this.save(current);
+          });
+          continue;
+        }
         const outcome = result.tasks.find(task => task.id === item.id)?.status;
         if (outcome === 'unknown') { this.stop(projectId); break; }
         if (outcome === 'submitting') break;

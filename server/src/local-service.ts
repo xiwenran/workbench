@@ -94,6 +94,7 @@ import { createIntegrationRuntimeCredentials, IntegrationSettingsService, valida
 import { SettingsStore } from "../../packages/core/src/settings-store.js";
 import { ZhifaIntegrationService } from "../../packages/core/src/zhifa-integration.js";
 import { PublishingWorkspaceService } from '../../packages/core/src/publishing-workspace.js';
+import { FeishuPublishingBridge } from '../../packages/core/src/feishu-publishing-bridge.js';
 import { BitBrowserClient } from '../../packages/core/src/publishing-bitbrowser.js';
 import { BitBrowserFeedbackClient } from '../../packages/core/src/operations-feedback-bitbrowser.js';
 import {feedbackStoragePreparation} from '../../packages/core/src/feedback-storage-preparation.js';
@@ -413,7 +414,10 @@ export async function startLocalService(options: LocalServiceOptions) {
       }
     })
   });
+  let feishuPublishingBridge: FeishuPublishingBridge;
   const publishingWorkspace = new PublishingWorkspaceService({
+    beforeSubmit: (projectId,item)=>feishuPublishingBridge.beforeSubmit(projectId,item),
+    afterOutcome: (projectId,item)=>feishuPublishingBridge.afterOutcome(projectId,item),
     projectRoot: async id => (await svc.getProject(id)).path,
     adapter: (binding, connection, existingPreparationTarget) => binding.channel === 'bitbrowser'
       ? new XiaohongshuPublishingAdapter(new BitBrowserClient(connection || { apiKey: process.env.BITBROWSER_API_KEY }), existingPreparationTarget,postId=>observeMobilePublication(postId,{runtimeRoot:researchEnvironment.root,adapterRoot:researchAdapterRoot,outputDir:path.join(options.appDataDir,'publishing-mobile-evidence')}))
@@ -428,6 +432,12 @@ export async function startLocalService(options: LocalServiceOptions) {
     drafts: id => svc.listLocalDrafts(id, '')
   });
   const zhifaIntegration = new ZhifaIntegrationService({
+    bitbrowser: {
+      start: projectId=>feishuPublishingBridge.start(projectId),
+      stop: projectId=>feishuPublishingBridge.stop(projectId),
+      validateImport: (projectId,input,images)=>feishuPublishingBridge.validateImport(projectId,input,images),
+      attach: (projectId,input)=>feishuPublishingBridge.attach(projectId,input)
+    },
     publishingWorkspaceManaged: false,
     backupSettings: { read: () => integrationSettings.readZhifaBackupSettings(), apply: (expected, value) => integrationSettings.applyZhifaBackupSettings(expected, value) },
     ...(fileURLToPath(import.meta.url).endsWith(".ts") ? { runtimeModulePath: fileURLToPath(new URL("../../vendor/zhifa/integration-runtime.mjs", import.meta.url)) } : {}),
@@ -438,6 +448,10 @@ export async function startLocalService(options: LocalServiceOptions) {
       const [feishu, yixiaoer] = await Promise.all([credentials.zhifaFeishu(), credentials.zhifaYixiaoer()]);
       return { feishu, yixiaoer, schedule: config.schedule, defaultMusic: config.defaultMusic };
     }
+  });
+  feishuPublishingBridge = new FeishuPublishingBridge(publishingWorkspace,{
+    rows: projectId=>zhifaIntegration.bitbrowserRows(projectId),
+    updateStatus: (projectId,recordId,status)=>zhifaIntegration.updateBitbrowserStatus(projectId,recordId,status)
   });
   const githubRepositories = new GitHubRepositoryService(options.appDataDir, { listLocalProjects: async () => {
     const [projects, directories] = await Promise.all([svc.listProjects(), conversations.listDirectories()]);

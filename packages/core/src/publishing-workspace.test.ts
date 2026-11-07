@@ -226,3 +226,14 @@ test('上传副本清理只开放已发布任务，未知回执不再重试且�
     assert.equal((await service.ledger.status('xiaohongshu', 'authorA')).stop?.reason, '清理不解除暂停');
   } finally { BrowserPublishingService.prototype.previewSnapshotCleanup = originalPreview; BrowserPublishingService.prototype.cleanupSnapshot = originalCleanup; await service.dispose(); await f.service.dispose(); }
 });
+
+test('飞书回写失败保留原提交状态与防重复记录，不再次提交',async()=>{
+ const f=await fixture();const service=new PublishingWorkspaceService({...f.options,beforeSubmit:async()=>true,afterOutcome:async()=>{throw Error('mock Feishu write failure');}});
+ try{
+  let view=await service.verifyBinding('p1',1,f.bindingId);
+  const id=await service.importFeishuTask('p1',f.input,{recordId:'rec-fixture',fingerprint:'a'.repeat(64),bindingId:f.bindingId,expected:'b'.repeat(64)});
+  view=await service.view('p1');view=await service.prepare('p1',view.revision,id);view=await service.approve('p1',view.revision,id,view.tasks[0]!.digest);
+  view=await service.run('p1',view.revision,id);assert.equal(view.tasks[0]!.status,'unknown');assert.match(view.tasks[0]!.message!,/回写未完成/);assert.equal(f.submits(),1);
+  await assert.rejects(service.run('p1',view.revision,id),/授权/);assert.equal(f.submits(),1);
+ }finally{await service.dispose();await f.service.dispose();}
+});

@@ -10,7 +10,7 @@ const runtimeModule = await import(pathToFileURL(path.resolve("vendor/zhifa/inte
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6Xs8AAAAASUVORK5CYII=", "base64");
 const config = (): ZhifaRuntimeConfig => ({ feishu: { appId: "fixture-app", appSecret: "fixture-secret", appToken: "fixture-base", tableId: "fixture-table", tables: { xiaohongshu: { appToken: null, tableId: "" }, douyin: { appToken: null, tableId: "" } } }, yixiaoer: { teamId: "fixture-team", clientId: "", apiKey: "fixture-key" }, schedule: { periods: [], isMasterPublisher: false }, defaultMusic: null });
 function workspace(sourceIds: string[]): ZhifaWorkspaceState { return { schemaVersion: 1, sourceIds, activeTopic: "", selectedNoteKey: "", accounts: [{ label: "账号甲", platform: "xiaohongshu", storeGroup: "店铺甲" }], windows: [{ start: "09:00", end: "18:00" }], intervalMin: 30, startDate: "2026-11-01", assignments: {}, topicOverrides: {}, noteDrafts: {} }; }
-async function fixture(options: { unknownCreate?: boolean; lostCreateResponse?: boolean; fingerprintError?: boolean; fakeScheduler?: boolean; slowUploadMs?: number; beforeUpload?: (files: string[]) => Promise<void> } = {}) {
+async function fixture(options: { bitbrowser?: ZhifaIntegrationOptions["bitbrowser"]; unknownCreate?: boolean; lostCreateResponse?: boolean; fingerprintError?: boolean; fakeScheduler?: boolean; slowUploadMs?: number; beforeUpload?: (files: string[]) => Promise<void> } = {}) {
   await fs.mkdir(output, { recursive: true }); const root = await fs.mkdtemp(path.join(output, "fixture-"));
   await fs.mkdir(path.join(root, "p1", "materials", "主题甲", "模板1"), { recursive: true }); await fs.mkdir(path.join(root, "p2"));
   await fs.writeFile(path.join(root, "p1", "materials", "主题甲", "模板1", "1.png"), png);
@@ -23,7 +23,7 @@ async function fixture(options: { unknownCreate?: boolean; lostCreateResponse?: 
       state.requests.push({ url: request.url, method: request.method, data });
       let response: unknown;
       if (request.url.includes("tenant_access_token")) response = { tenant_access_token: "fixture-access", expire: 3600 };
-      else if (request.url.endsWith("/fields")) response = { code: 0, data: { items: ["导入指纹", "标题", "正文", "素材", "小红书发布状态"].map(field_name => ({ field_name })), has_more: false } };
+      else if (request.url.endsWith("/fields")) response = { code: 0, data: { items: ["导入指纹", "标题", "正文", "素材", "小红书发布状态", "小红书发布渠道"].map(field_name => ({ field_name })), has_more: false } };
       else if (request.url.includes("/records/search")) {
         if (options.fingerprintError && (data as { filter?: unknown })?.filter) throw new Error("mock fingerprint unavailable");
         const filter = (data as { filter?: { conditions?: { value?: string[] }[] } })?.filter;
@@ -60,7 +60,7 @@ async function fixture(options: { unknownCreate?: boolean; lostCreateResponse?: 
     }
     return runtime;
   };
-  const openService = () => new ZhifaIntegrationService({ dataRoot: root, getProjectRoot: async id => { assert.ok(["p1", "p2"].includes(id)); return path.join(root, id); }, getRuntimeConfig: async () => runtimeConfig, runtimeFactory });
+  const openService = () => new ZhifaIntegrationService({ bitbrowser: options.bitbrowser, dataRoot: root, getProjectRoot: async id => { assert.ok(["p1", "p2"].includes(id)); return path.join(root, id); }, getRuntimeConfig: async () => runtimeConfig, runtimeFactory });
   return { service: openService(), openService, root, state, setConfig(value: ZhifaRuntimeConfig) { runtimeConfig = value; } };
 }
 async function prepare(f: Awaited<ReturnType<typeof fixture>>) {
@@ -650,4 +650,35 @@ test("工作区主题映射变化保持既有导入身份，老记录仍跳过�
       assert.equal(f.state.creates, 1);
     }
   } finally { await f.service.dispose(); }
+});
+
+test("比特渠道按已确认字段建档并关联草稿，既有蚁小二导入不受影响", async () => {
+  let attached=0,validated=0;
+  const f=await fixture({bitbrowser:{validateImport:async()=>{validated++;},attach:async(_project,entry)=>{attached++;assert.equal(entry.fields["小红书发布渠道"],"比特浏览器");assert.equal(entry.fields["小红书发布状态"],"待处理");assert.equal(entry.images.length,1);return "local-bit-task";}}});
+  try {
+    const {input}=await prepare(f);
+    input.channel="bitbrowser";input.bitbrowser={bindingId:"fixture-binding",review:{rightsConfirmed:true,factsConfirmed:true,platformRulesConfirmed:true,aiGenerated:false,commercial:false}};
+    const preview=await f.service.previewImport("p1",[input]);assert.equal(preview.summary.failed,0);
+    const {jobId}=await f.service.confirmImport("p1",preview.previewId);
+    let job=await f.service.importJob("p1",jobId);
+    for(let i=0;i<200&&job.state==="running";i++){await new Promise(resolve=>setTimeout(resolve,10));job=await f.service.importJob("p1",jobId);}
+    assert.equal(job.state,"completed");assert.equal(job.results[0]!.feishuTaskId,"local-bit-task");assert.equal(attached,1);assert.ok(validated>=1);
+    assert.equal(f.state.rows[0]!.fields["小红书发布渠道"],"比特浏览器");assert.equal(f.state.published,0);
+  } finally {await f.service.dispose();}
+});
+test("比特预检缺绑定能力时拒绝，未上传素材或创建飞书记录", async()=>{
+ const f=await fixture();try{
+  const {input}=await prepare(f);input.channel="bitbrowser";
+  const result=await f.service.previewImport("p1",[input]);assert.equal(result.summary.failed,1);assert.equal(f.state.uploads,0);assert.equal(f.state.creates,0);
+ }finally{await f.service.dispose();}
+});
+
+test("飞书已建档但关联失败，再预览只恢复原关联，不重传素材或重复建档",async()=>{
+ let attach=0;const f=await fixture({bitbrowser:{validateImport:async()=>{},attach:async()=>{attach++;if(attach===1)throw Error("mock link failure");return "recovered-local-task";}}});
+ try{
+  const {input}=await prepare(f);input.channel="bitbrowser";input.bitbrowser={bindingId:"fixture-binding",review:{rightsConfirmed:true,factsConfirmed:true,platformRulesConfirmed:true,aiGenerated:false,commercial:false}};
+  const run=async()=>{const preview=await f.service.previewImport("p1",[input]);assert.equal(preview.summary.ready,1);const {jobId}=await f.service.confirmImport("p1",preview.previewId);let job=await f.service.importJob("p1",jobId);for(let i=0;i<200&&job.state==="running";i++){await new Promise(r=>setTimeout(r,10));job=await f.service.importJob("p1",jobId);}return job;};
+  const first=await run();assert.equal(first.state,"failed");assert.equal(first.results[0]!.recordId,"rec-1");assert.equal(f.state.creates,1);const uploads=f.state.uploads;
+  const second=await run();assert.equal(second.state,"completed");assert.equal(second.results[0]!.feishuTaskId,"recovered-local-task");assert.equal(f.state.creates,1);assert.equal(f.state.uploads,uploads);
+ }finally{await f.service.dispose();}
 });
