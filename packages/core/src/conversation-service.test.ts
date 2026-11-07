@@ -106,6 +106,7 @@ test('AI填写工具只准备候选，不能应用设置或越过会话目录', 
     await service.start({cwd:root});
     const tools = fake.calls.find(call => call.method === 'thread/start')!.params.dynamicTools as Array<{name:string;inputSchema:any}>;
     const tool = tools.find(tool => tool.name === 'tuyan_publishing'); assert.ok(tool);
+    assert.match(JSON.stringify(tool),/扫描不算发送.*null次数写未记录/);
     assert.deepEqual(tool.inputSchema.properties.operation.enum,['context','suggest_task','suggest_account','suggest_settings','publication_status','retry_preparation']);
     await service.runTool('thread-1','tuyan_publishing',{operation:'suggest_account',arguments:{value:{name:'发布账号'}}});
     assert.equal(calls.length,1);assert.equal(calls[0]!.cwd,root);

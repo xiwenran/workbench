@@ -472,9 +472,7 @@ export async function startLocalService(options: LocalServiceOptions) {
       if (!projectId) throw new Error('请先将 AI 对话目录登记为工作台项目，再整理填写建议');
       const args = raw as Record<string, unknown>;
       if (operation === 'publication_status') {
-        const state = await publishingWorkspace.view((await svc.getBusinessWorkspaces()).publishing.id);
-        return { projectId: state.projectId, revision: state.revision, schedulerRunning: state.schedulerRunning,
-          tasks: state.tasks.map(t => ({ id: t.id, title: t.task.title, account: state.bindings.find(b => b.id === t.bindingId)?.name, scheduledAt: t.scheduledAt, digest: t.digest, status: t.status, message: t.message, requiredAction: t.requiredAction })) };
+        return publishingWorkspace.publicationSummary((await svc.getBusinessWorkspaces()).publishing.id);
       }
       if (operation === 'retry_preparation') return publishingWorkspace.retryPreparation((await svc.getBusinessWorkspaces()).publishing.id, args.revision as number, args.taskId as string, args.digest as string);
       if (operation === 'context') return publishingAssistance.context(projectId);
@@ -683,6 +681,13 @@ export async function startLocalService(options: LocalServiceOptions) {
   api.route("/", createProjectsRouter(svc, new ProjectInitializer({ getProject: id => svc.getProject(id), appDataDir: options.appDataDir })));
   api.route("/", createRongjingRouter(svc));
   api.route("/", createZhifaIntegrationRouter(zhifaIntegration, authorization));
+  api.post('/publishing/projects/:projectId/scheduler/start-controlled',bodyLimit({maxSize:64*1024}),async c=>{
+    try{
+      const body=await c.req.json();
+      if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['revision','taskIds'].includes(key)))throw Error('原排期启动参数无效');
+      return c.json(await publishingWorkspace.startControlled(c.req.param('projectId'),body.revision,body.taskIds));
+    }catch(error){return c.json({error:error instanceof Error?error.message:'原排期未启动'},409);}
+  });
   api.route('/', createPublishingWorkspaceRouter(publishingWorkspace, authorization));
   api.route('/', createPublishingAssistanceRouter(publishingAssistance, authorization));
   api.route("/", createSocialResearchRouter(research, authorization, researchEnvironment, assistantResults));

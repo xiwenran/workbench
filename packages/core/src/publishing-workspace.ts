@@ -14,12 +14,22 @@ export interface PublishingBinding {
   accountId: string; connectionId: string; enabled: boolean; verifiedAt?: string;
 }
 export interface WorkspacePublication {
+  attemptStats?: PublishingAttemptStats;
   feishu?: FeishuPublicationLink;
   feishuApprovalPending?: boolean;
   feishuReviewRequired?: boolean;
   id: string; bindingId: string; task: PublishingTask; digest: string; scheduledAt: string;
   status: 'draft' | 'preparing' | 'prepared' | 'queued' | 'submitting' | 'unknown' | 'published' | 'failed' | 'cancelled';
   approvedDigest?: string; record?: PublishingRecord; message?: string; requiredAction?: 'login'; updatedAt: string;
+}
+export interface PublishingAttemptStats {
+  since: string; coverage: 'complete' | 'partial';
+  preparationBeforeTracking: number | null; submissionBeforeTracking: number | null;
+  preparationAttempts: number; preparationFailures: number;
+  submissionAttempts: number; submissionFailures: number; unconfirmedSubmissions: number;
+  previousOutcome?: { status: WorkspacePublication['status']; at: string; reason?: string };
+  lastFailure?: { phase: 'preparation' | 'submission'; at: string; reason?: string };
+  last?: { phase: 'preparation' | 'submission' | 'preflight'; outcome: string; at: string; reason?: string };
 }
 export interface PublishingWorkspaceState {
   version: 1; projectId: string; projectRoot: string; revision: number;
@@ -41,7 +51,7 @@ const manualMessage = (record: PublishingRecord) => record.status === 'published
 /** 账号、任务与排期真相源；界面和命令行使用相同入口。启动不会自动发布。 */
 export class PublishingWorkspaceService {
   readonly ledger: PublishingLedger;
-  private running = new Map<string, { generation: string; feishuOnly?: boolean; timer?: ReturnType<typeof setInterval> }>();
+  private running = new Map<string, { generation: string; feishuOnly?: boolean; taskIds?: Set<string>; scopeDigests?:Map<string,string>; timer?: ReturnType<typeof setInterval> }>();
   private flights = new Map<string, Promise<unknown>>();
   private operations = new Set<Promise<unknown>>();
   private connections = new Map<string, { address: string; apiKey?: string }>();
@@ -67,6 +77,13 @@ export class PublishingWorkspaceService {
       if ((await lstat(file)).isSymbolicLink()) throw new Error('发布记录包含异常链接');
       const state = JSON.parse(await readFile(file, 'utf8')) as PublishingWorkspaceState;
       if (state.version !== 1 || state.projectId !== projectId || state.projectRoot !== root || !Number.isSafeInteger(state.revision) || !Array.isArray(state.bindings) || !Array.isArray(state.tasks)) throw new Error('发布记录损坏或项目归属不符');
+      for (const item of state.tasks) if (item.attemptStats) {
+        const stats=item.attemptStats;
+        if (!['complete','partial'].includes(stats.coverage) || !Number.isFinite(Date.parse(stats.since))
+          || [stats.preparationAttempts,stats.preparationFailures,stats.submissionAttempts,stats.submissionFailures,stats.unconfirmedSubmissions].some(n=>!Number.isSafeInteger(n)||n<0)
+          || [stats.preparationBeforeTracking,stats.submissionBeforeTracking].some(n=>n!==null&&(!Number.isSafeInteger(n)||n<0))
+          || stats.preparationFailures>stats.preparationAttempts || stats.submissionFailures+stats.unconfirmedSubmissions>stats.submissionAttempts) throw Error('发布尝试次数损坏，保留原记录并停止');
+      }
       return state;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, projectId, projectRoot: root, revision: 0, bindings: [], tasks: [] };
@@ -114,12 +131,43 @@ export class PublishingWorkspaceService {
     if (!value) throw new Error('发布任务不存在');
     return value;
   }
-  private async core(state: PublishingWorkspaceState, binding: PublishingBinding, existingPreparationTarget?: string) {
+  private newAttemptStats(): PublishingAttemptStats {
+    return {since:new Date(this.now()).toISOString(),coverage:'complete',preparationBeforeTracking:0,submissionBeforeTracking:0,preparationAttempts:0,preparationFailures:0,submissionAttempts:0,submissionFailures:0,unconfirmedSubmissions:0};
+  }
+  private async beginAttempt(item: WorkspacePublication, phase: 'preparation' | 'submission',prior?:{neverSubmitted:boolean;previousOutcome:NonNullable<PublishingAttemptStats['previousOutcome']>}) {
+    if (!item.attemptStats) {
+      const ledger=await this.ledger.read(item.task.platform,item.task.accountId);
+      const neverSubmitted=prior?.neverSubmitted??(!ledger.attempts.some(a=>a.taskId===item.id) && !item.record?.attemptId && !item.record?.submissionReceipt && !item.record?.submissionFailure && !item.record?.submissionLog?.length);
+      item.attemptStats={...this.newAttemptStats(),coverage:'partial',preparationBeforeTracking:null,submissionBeforeTracking:neverSubmitted?0:null,
+        previousOutcome:prior?.previousOutcome??{status:item.status,at:item.updatedAt,...(item.message?{reason:item.message}:{})}};
+    }
+    const stats=item.attemptStats,key=phase==='preparation'?'preparationAttempts':'submissionAttempts';
+    if(stats[key]>=Number.MAX_SAFE_INTEGER)throw Error('发布尝试次数超出可记录范围，保留原任务');
+    stats[key]++;stats.last={phase,outcome:'started',at:new Date(this.now()).toISOString()};
+  }
+  private finishAttempt(item:WorkspacePublication,phase:'preparation'|'submission') {
+    const stats=item.attemptStats!;
+    const failed=item.status==='failed'||phase==='submission'&&item.status==='prepared';
+    if(failed)stats[phase==='preparation'?'preparationFailures':'submissionFailures']++;
+    if(phase==='submission'&&item.status==='unknown')stats.unconfirmedSubmissions++;
+    stats.last={phase,outcome:failed?'failed':item.status,at:new Date(this.now()).toISOString(),...(item.message?{reason:item.message}:{})};
+    if(failed)stats.lastFailure={phase,at:stats.last.at,...(item.message?{reason:item.message}:{})};
+  }
+  private async core(state: PublishingWorkspaceState, binding: PublishingBinding, existingPreparationTarget?: string,recordPreparationFor?:WorkspacePublication) {
     const dir = path.join(state.projectRoot, '.publishing', 'attempts');
     await mkdir(dir, { recursive: true, mode: 0o700 });
     if (await realpath(dir) !== dir) throw new Error('发布尝试目录包含异常链接');
     const adapter = this.options.adapter(binding, this.connections.get(state.projectId), existingPreparationTarget);
-    return { adapter, service: new BrowserPublishingService(dir, adapter, this.ledger) };
+    const priorLedger=recordPreparationFor&&!recordPreparationFor.attemptStats?await this.ledger.read(binding.platform,binding.accountId):undefined;
+    const prior=priorLedger&&recordPreparationFor?{neverSubmitted:!priorLedger.attempts.some(a=>a.taskId===recordPreparationFor.id)&&!recordPreparationFor.record?.attemptId&&!recordPreparationFor.record?.submissionReceipt&&!recordPreparationFor.record?.submissionFailure&&!recordPreparationFor.record?.submissionLog?.length,
+      previousOutcome:{status:recordPreparationFor.status,at:recordPreparationFor.updatedAt,...(recordPreparationFor.message?{reason:recordPreparationFor.message}:{})}}:undefined;
+    // 只有核心完成只读检查、真正进入适配器准备流程时才计数；保留类方法原来的 this。
+    const thisService=this;
+    const recordingAdapter=recordPreparationFor?new Proxy(adapter,{get(target,key){
+      if(key==='prepare')return async (...args:Parameters<PublishingAdapter['prepare']>)=>{await thisService.beginAttempt(recordPreparationFor,'preparation',prior);await thisService.save(state);return target.prepare(...args);};
+      const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;
+    }}):adapter;
+    return { adapter, service: new BrowserPublishingService(dir, recordingAdapter, this.ledger) };
   }
   private async snapshot(state: PublishingWorkspaceState, task: PublishingTask) {
     const inspection = await inspectPublishingTask(task);
@@ -133,6 +181,37 @@ export class PublishingWorkspaceService {
     const state = await this.load(projectId);
     const connection = this.connections.get(projectId);
     return { ...state, connection: { address: connection?.address || 'http://127.0.0.1:54345', apiKeyConfigured: Boolean(connection?.apiKey), sessionOnly: true as const }, schedulerRunning: this.running.has(projectId), schedulerError: this.schedulerErrors.get(projectId), accountStates: await Promise.all(state.bindings.map(async binding => ({ bindingId: binding.id, ...await this.ledger.status(binding.platform, binding.accountId) }))) };
+  }
+  /** 按原任务汇总；扫描不计次数，旧数据缺失不按零补齐。 */
+  async publicationSummary(projectId:string) {
+    const state=await this.view(projectId);
+    const availability=await Promise.all(state.bindings.map(async b=>{
+      try{await this.ledger.assertAvailable(b.platform,b.accountId);return {bindingId:b.id,name:b.name,available:b.enabled,reason:b.enabled?undefined:'账号绑定已停用'};}
+      catch(error){return {bindingId:b.id,name:b.name,available:false,reason:message(error)};}
+    }));
+    return {projectId:state.projectId,revision:state.revision,schedulerRunning:state.schedulerRunning,noteCount:state.tasks.length,accounts:availability,
+      tasks:state.tasks.map(item=>{
+        const stats=item.attemptStats,account=availability.find(a=>a.bindingId===item.bindingId)!;
+        const facts=state.accountStates.find(a=>a.bindingId===item.bindingId)?.attempts??[];
+        const neverSubmitted=!facts.some(a=>a.taskId===item.id)&&!item.record?.attemptId&&!item.record?.submissionReceipt&&!item.record?.submissionFailure&&!item.record?.submissionLog?.length;
+        const historicalBlock=item.status==='failed'&&neverSubmitted&&item.message?.includes('该账号已暂停')&&(account.available||/未持久保存本次创建响应的作品编号|旧任务/.test(item.message));
+        const currentFailure=item.status==='failed'||item.status==='unknown'?item.message??(item.record?.evidence&&'reason' in item.record.evidence?item.record.evidence.reason:undefined):undefined;
+        const total=(before:number|null,recorded:number)=>before===null?null:before+recorded;
+        return {id:item.id,title:item.task.title,account:account.name,scheduledAt:item.scheduledAt,digest:item.digest,status:item.status,updatedAt:item.updatedAt,
+          description:historicalBlock?'被历史任务误拦截，尚未发送':undefined,
+          lastFailureReason:historicalBlock?'当时被另一篇历史任务的防重状态误拦截，本篇尚未发送'+(account.available?'；当前账号检查已通过':'；当前账号状态另见本次检查'):currentFailure??stats?.lastFailure?.reason??stats?.previousOutcome?.reason,
+          historicalFailureDetail:historicalBlock?item.message:undefined,
+          lastFailureAt:currentFailure?item.updatedAt:stats?.lastFailure?.at??stats?.previousOutcome?.at??item.updatedAt,
+          feishuWritebackWarning:item.message?.includes('飞书状态回写未完成')?'飞书状态回写未完成，原本地结果保留':undefined,
+          reasonIsHistorical:!!historicalBlock||item.status!=='failed'&&item.status!=='unknown',currentAccountAvailable:account.available,currentAccountReason:account.reason,requiredAction:item.requiredAction,
+          attemptCounts:{preparation:stats?total(stats.preparationBeforeTracking,stats.preparationAttempts):null,
+            submission:stats?total(stats.submissionBeforeTracking,stats.submissionAttempts):neverSubmitted?0:null,
+            preparationFailures:stats?.coverage==='complete'?stats.preparationFailures:null,
+            submissionFailures:stats?stats.submissionBeforeTracking===0?stats.submissionFailures:null:neverSubmitted?0:null,
+            recordedPreparationFailures:stats?.preparationFailures??0,recordedSubmissionFailures:stats?.submissionFailures??0,unconfirmedSubmissions:stats?.unconfirmedSubmissions??0,
+            recordedPreparation:stats?.preparationAttempts??0,recordedSubmission:stats?.submissionAttempts??0,
+            coverage:stats?.coverage??'unrecorded',since:stats?.since??null,last:stats?.last,previousOutcome:stats?.previousOutcome}};
+      })};
   }
   /** Host-only connection for read-only feedback; credentials never enter the HTTP view. */
   async feedbackBinding(projectId:string,accountId:string) {
@@ -230,7 +309,7 @@ export class PublishingWorkspaceService {
         if (existing.record && publicationContentKey({ ...existing.task, imageHashes: existing.record.imageHashes }) === inspected.contentKey) throw new Error('相同内容已在任务列表中');
       }
       const record: PublishingRecord = { schemaVersion: 1, task: inspected.task, digest: inspected.digest, imageHashes: inspected.images.map(item => item.sha256), status: 'preparing', updatedAt: new Date(this.now()).toISOString() };
-      state.tasks.push({ ...(feishu ? {feishu: structuredClone(feishu)} : {}), id, bindingId: binding.id, task: inspected.task, digest: inspected.digest, scheduledAt: new Date(input.scheduledAt).toISOString(), status: 'draft', record, updatedAt: record.updatedAt });
+      state.tasks.push({ ...(feishu ? {feishu: structuredClone(feishu)} : {}), id, bindingId: binding.id, task: inspected.task, digest: inspected.digest, scheduledAt: new Date(input.scheduledAt).toISOString(), status: 'draft', record, updatedAt: record.updatedAt,attemptStats:this.newAttemptStats() });
       await this.save(state); return this.view(projectId);
     });
   }
@@ -240,12 +319,15 @@ export class PublishingWorkspaceService {
       if (item.status !== 'draft') throw new Error('该任务已开始准备，请核对原记录，不重复上传');
       const snapshot = await this.snapshot(state, item.task);
       if (snapshot.digest !== item.digest) throw new Error('素材已变化，请取消任务后重新建立');
-      const { adapter, service } = await this.core(state, binding);
+      const beforeAttempts=item.attemptStats?.preparationAttempts??0;
+      const { adapter, service } = await this.core(state, binding,undefined,item);
       if(feishuApprovalPending){if(!item.feishu || item.feishuReviewRequired)throw Error('飞书任务需先核对');item.feishuApprovalPending=true;}
       item.status = 'preparing'; await this.save(state);
       try { item.record = await service.prepare(item.task); item.status = 'prepared'; }
       catch (error) { item.status = 'failed'; this.preparationFailure(item, error); }
       finally { adapter.close(); }
+      if((item.attemptStats?.preparationAttempts??0)>beforeAttempts)this.finishAttempt(item,'preparation');
+      else if(item.status==='failed'&&item.attemptStats)item.attemptStats.last={phase:'preflight',outcome:'blocked',at:new Date(this.now()).toISOString(),reason:item.message};
       item.updatedAt = new Date(this.now()).toISOString(); await this.save(state);
       if (item.status === 'failed') await this.syncFeishuOutcome(projectId,state,item);
       return this.view(projectId);
@@ -265,7 +347,8 @@ export class PublishingWorkspaceService {
       if (item.record?.manualPublication) throw new Error('人工提交记录只能核验，不能重新准备或自动发布');
       if (item.status !== 'failed' || digest !== item.digest) throw new Error('仅准备失败的原任务可重新准备');
       if (target !== undefined && (typeof target !== 'string' || !/^[A-Fa-f0-9]{32}$/.test(target) || binding.channel !== 'bitbrowser' || item.task.channel !== 'bitbrowser')) throw new Error('原准备页编号无效，且仅限比特任务恢复');
-      const { adapter, service } = await this.core(state, binding, target);
+      const beforeAttempts=item.attemptStats?.preparationAttempts??0;
+      const { adapter, service } = await this.core(state, binding, target,item);
       try {
         let original: PublishingRecord | undefined;
         try { original = await service.read(item.id); }
@@ -281,6 +364,8 @@ export class PublishingWorkspaceService {
       }
       catch (error) { this.preparationFailure(item, error); }
       finally { adapter.close(); }
+      if((item.attemptStats?.preparationAttempts??0)>beforeAttempts)this.finishAttempt(item,'preparation');
+      else if(item.status==='failed'&&item.attemptStats)item.attemptStats.last={phase:'preflight',outcome:'blocked',at:new Date(this.now()).toISOString(),reason:item.message};
       item.updatedAt = new Date(this.now()).toISOString();
       await this.save(state); if (item.status === 'failed') await this.syncFeishuOutcome(projectId,state,item);
       return this.view(projectId);
@@ -307,6 +392,11 @@ export class PublishingWorkspaceService {
       const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
       if (item.record?.manualPublication) throw new Error('人工提交记录只能核验，不能自动发布');
       if (generation && this.running.get(projectId)?.generation !== generation) return this.view(projectId);
+      const scope=generation?this.running.get(projectId)?.scopeDigests:undefined;
+      if(scope&&scope.get(item.id)!==this.scopeDigest(item)){
+        const reason='本篇内容、排期或授权已变化，不在本次启动范围内，未发送';
+        if(item.message!==reason){item.message=reason;await this.save(state);}return this.view(projectId);
+      }
       if (item.status !== 'queued' || item.approvedDigest !== sha(JSON.stringify({ digest: item.digest, scheduledAt: item.scheduledAt }))) throw new Error('任务尚未获得当前内容与排期的明确发布授权');
       const due = Date.parse(item.scheduledAt);
       if (due > this.now()) throw new Error('尚未到排期时间');
@@ -327,8 +417,9 @@ export class PublishingWorkspaceService {
       }
       const { adapter, service } = await this.core(state, binding);
       if(generation && this.running.get(projectId)?.generation!==generation){adapter.close();return this.view(projectId);}
-      item.status = 'submitting'; await this.save(state);
+      await this.beginAttempt(item,'submission');item.status = 'submitting'; await this.save(state);
       if(generation && this.running.get(projectId)?.generation!==generation){
+        item.attemptStats!.submissionAttempts--;item.attemptStats!.last={phase:'preflight',outcome:'cancelled',at:new Date(this.now()).toISOString()};
         item.status='queued';await this.save(state);adapter.close();return this.view(projectId);
       }
       try {
@@ -346,6 +437,7 @@ export class PublishingWorkspaceService {
       if (item.status === 'prepared' && item.record?.submissionFailure?.code === 'safety-login' && item.record.submissionFailure.noPointerInput && !item.record.submissionReceipt) {
         item.requiredAction = 'login'; item.message = '登录已失效，本篇尚未发出。请在原窗口重新登录后，重新确认原任务内容与排期。' + (item.feishu ? '飞书已记为「发布失败」时，将原记录改回「待发布」。' : '');
       } else { delete item.requiredAction; }
+      this.finishAttempt(item,'submission');
       item.updatedAt = new Date(this.now()).toISOString(); await this.save(state);
       await this.syncFeishuOutcome(projectId,state,item);
       return this.view(projectId);
@@ -435,11 +527,24 @@ export class PublishingWorkspaceService {
       await this.save(state); return this.view(projectId);
     });
   }
-  async start(projectId: string, feishuOnly=false) {
+  async startControlled(projectId:string,revision:number,taskIds:string[]) {
+    if(!Number.isSafeInteger(revision)||revision<0||!Array.isArray(taskIds)||!taskIds.length||taskIds.length>1000||new Set(taskIds).size!==taskIds.length||taskIds.some(id=>typeof id!=='string'||!idPattern.test(id)))throw Error('请明确原任务清单和最新版本');
+    return this.locked(projectId,revision,async state=>{
+      for(const id of taskIds){
+        const item=this.task(state,id);this.binding(state,item.bindingId);
+        if(item.status!=='queued'||item.feishuReviewRequired||item.record?.manualPublication||item.record?.status!=='prepared'||item.record.digest!==item.digest||item.approvedDigest!==sha(JSON.stringify({digest:item.digest,scheduledAt:item.scheduledAt}))||!Number.isFinite(Date.parse(item.scheduledAt))||Date.parse(item.scheduledAt)<=this.now())throw Error('仅允许按已确认的未来排期启动原已批准任务');
+      }
+      const owner=this.running.get(projectId);
+      if(owner){if(owner.taskIds?.size===taskIds.length&&taskIds.every(id=>owner.taskIds!.has(id)&&owner.scopeDigests?.get(id)===this.scopeDigest(this.task(state,id))))return this.view(projectId);throw Error('已有其他排期执行器运行，未替换其范围');}
+      return this.start(projectId,false,taskIds,new Map(taskIds.map(id=>[id,this.scopeDigest(this.task(state,id))])));
+    });
+  }
+  private scopeDigest(item:WorkspacePublication){return sha(JSON.stringify({digest:item.digest,scheduledAt:item.scheduledAt,approvedDigest:item.approvedDigest??null}));}
+  async start(projectId: string, feishuOnly=false,taskIds?:string[],scopeDigests?:Map<string,string>) {
     if (this.closed) throw new Error('发布服务正在关闭');
     await this.load(projectId);
     if (this.running.has(projectId)) throw new Error('当前项目执行器已运行');
-    const generation = randomUUID(), owner = { generation, feishuOnly, timer: undefined as ReturnType<typeof setInterval> | undefined };
+    const generation = randomUUID(), owner = { generation, feishuOnly,taskIds:taskIds?new Set(taskIds):undefined,scopeDigests, timer: undefined as ReturnType<typeof setInterval> | undefined };
     this.schedulerErrors.delete(projectId);
     this.running.set(projectId, owner);
     owner.timer = setInterval(() => { void this.tick(projectId).catch(error => { this.schedulerErrors.set(projectId, message(error)); this.stop(projectId); }); }, 15_000); owner.timer.unref();
@@ -451,9 +556,11 @@ export class PublishingWorkspaceService {
     if (!owner || this.flights.has(projectId)) return;
     const flight = (async () => {
       let state = await this.load(projectId);
+      const selected=(item:WorkspacePublication)=>!owner.taskIds||owner.taskIds.has(item.id);
+      const sameScope=(item:WorkspacePublication)=>selected(item)&&(!owner.scopeDigests||owner.scopeDigests.get(item.id)===this.scopeDigest(item));
       // 飞书待发布是对已冻结内容和排期的人工放行，只接首次导入草稿。
       // 准备失败、取消、未知及原页续填的任务均不自动重试。
-      const candidates=state.tasks.filter(item=>item.feishu && !item.feishuReviewRequired && (item.status==='draft'||item.status==='prepared'&&item.feishuApprovalPending)).map(item=>item.id);
+      const candidates=state.tasks.filter(item=>sameScope(item)&&item.feishu && !item.feishuReviewRequired && (item.status==='draft'||item.status==='prepared'&&item.feishuApprovalPending)).map(item=>item.id);
       for(const id of candidates) {
         if(this.running.get(projectId)?.generation!==owner.generation)return;
         if(!this.options.beforeSubmit)throw Error('飞书发布核对入口不可用');
@@ -490,12 +597,12 @@ export class PublishingWorkspaceService {
         }
       }
       state=await this.load(projectId);
-      for (const item of state.tasks.filter(item => (!owner.feishuOnly || item.feishu) && item.task.channel === 'yixiaoer' && item.status === 'submitting' && item.record?.evidence?.status === 'pending')) {
+      for (const item of state.tasks.filter(item => sameScope(item)&&(!owner.feishuOnly || item.feishu) && item.task.channel === 'yixiaoer' && item.status === 'submitting' && item.record?.evidence?.status === 'pending')) {
         if (this.running.get(projectId)?.generation !== owner.generation) return;
         state = await this.verify(projectId, undefined, item.id);
       }
       const blocked = new Set(state.tasks.filter(item => ['preparing', 'submitting'].includes(item.status)).map(item => item.task.accountId));
-      const due = state.tasks.filter(item => (!owner.feishuOnly || item.feishu) && item.status === 'queued' && !item.feishuReviewRequired && !blocked.has(item.task.accountId) && Date.parse(item.scheduledAt) <= this.now()).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
+      const due = state.tasks.filter(item => selected(item)&&(!owner.feishuOnly || item.feishu) && item.status === 'queued' && !item.feishuReviewRequired && !blocked.has(item.task.accountId) && Date.parse(item.scheduledAt) <= this.now()).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
       for (const item of due) {
         if (this.running.get(projectId)?.generation !== owner.generation) break;
         let result;

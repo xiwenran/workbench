@@ -14,7 +14,9 @@ export interface PublishingCliOptions {
   socketPath: string;
   session(): Session | undefined;
 }
-const commands = new Set(['context', 'status', 'accounts', 'workspace', 'save-workspace', 'records', 'job', 'register-source', 'upload-start', 'upload-file', 'upload-complete', 'scan', 'validate', 'preview', 'confirm']);
+const publicationWrites = new Set(['retry-preparation', 'approve-publication', 'start-publication']);
+const publicationCommands = new Set(['publication-status', ...publicationWrites]);
+const commands = new Set(['context', 'status', 'accounts', 'workspace', 'save-workspace', 'records', 'job', 'register-source', 'upload-start', 'upload-file', 'upload-complete', 'scan', 'validate', 'preview', 'confirm', ...publicationCommands]);
 function object(value: unknown): Input {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('发布命令参数须为对象');
   return value as Input;
@@ -90,6 +92,7 @@ async function openPublishingCli(options: PublishingCliOptions) {
     const input = request.input === undefined ? {} : object(request.input);
     if (request.confirmed !== undefined && typeof request.confirmed !== 'boolean') throw new Error('确认参数无效');
     if (command === 'confirm' && request.confirmed !== true) throw new Error('建档须使用 --confirm，并沿用已审核的 previewId');
+    if (publicationWrites.has(command) && request.confirmed !== true) throw new Error('原任务操作须显式添加 --confirm');
     const session = options.session();
     if (closed || !session?.token) throw new Error('工作台发布会话尚未就绪');
     const origin = new URL(session.origin);
@@ -98,6 +101,7 @@ async function openPublishingCli(options: PublishingCliOptions) {
     const timer = setTimeout(() => controller.abort(), 300_000);
     let confirmationSent = false;
     let makingTaskSent = false;
+    let publicationSent = false;
     const api = async (route: string, body?: unknown, method = body === undefined ? 'GET' : 'POST', transfer?: NotesTransfer) => {
       if (closed || options.session()?.token !== session.token || options.session()?.origin !== session.origin) throw new Error('工作台连接已变化，请重新读取状态');
       // node:http makes a direct loopback request; it never forwards the session through an environment proxy.
@@ -118,6 +122,7 @@ async function openPublishingCli(options: PublishingCliOptions) {
         });
         outgoing.on('error', reject);
         if (route === '/api/zhifa/import/confirm') confirmationSent = true;
+        if (publicationWrites.has(command) && method === 'POST') publicationSent = true;
         if (making && method === 'POST' && /\/rongjing\/(jobs|operations|preview-jobs)$/.test(route)) makingTaskSent = true;
         if (transfer?.upload) {
           const source = transfer.upload.file.createReadStream({ start: 0, end: transfer.upload.size - 1, autoClose: false });
@@ -129,14 +134,52 @@ async function openPublishingCli(options: PublishingCliOptions) {
     };
     try {
       let projectId = request.projectId === undefined ? '' : identifier(request.projectId, '项目编号');
-      if (command === 'context' || command === 'notes:context' || !projectId) {
+      if (command === 'context' || command === 'notes:context' || !projectId || publicationCommands.has(command)) {
         const bootstrap = await api('/api/bootstrap');
         const project = bootstrap.businessWorkspaces?.[making ? 'rongjing' : 'publishing'];
         if (!project?.id) throw new Error(`工作台${making ? '制作' : '发布'}工作区不可用，请在工作台检查业务工作区`);
         if (command === 'context' || command === 'notes:context') { keys(input, []); return { backend: 'workbench', workspace: making ? 'rongjing' : 'publishing', project: { id: project.id, name: project.name }, protocolVersion: 1 }; }
-        projectId = identifier(project.id, '发布工作区编号');
+        const workspaceId = identifier(project.id, '发布工作区编号');
+        if (publicationCommands.has(command) && projectId && projectId !== workspaceId) throw new Error('原任务操作仅限发布管理工作区');
+        projectId = workspaceId;
       }
       if (making) return await runNotesCommand(command, projectId, input, api, request.confirmed === true);
+      if (publicationCommands.has(command)) {
+        keys(input, command === 'publication-status' ? [] : command === 'start-publication' ? ['revision', 'taskIds'] : ['revision', 'taskId', 'digest']);
+        if (publicationWrites.has(command) && (!Number.isSafeInteger(input.revision) || Number(input.revision) < 0)) throw new Error('请先读取当前发布版本');
+        const base = `/api/publishing/projects/${projectId}`;
+        const state = object(await api(base));
+        if (state.projectId !== projectId || !Number.isSafeInteger(state.revision) || !Array.isArray(state.tasks)) throw new Error('发布数据格式或工作区归属无效');
+        if (command === 'publication-status') return state;
+        if (input.revision !== state.revision) throw new Error('发布数据已变化，请刷新后重新确认');
+        const tasks = state.tasks.map(object);
+        if (command === 'start-publication') {
+          if (!Array.isArray(input.taskIds) || !input.taskIds.length) throw new Error('启动排期须列明已批准的原任务编号');
+          const ids = input.taskIds.map(id => identifier(id, '任务编号'));
+          if (new Set(ids).size !== ids.length) throw new Error('启动排期的任务编号重复');
+          const queued = tasks.filter(task => task.status === 'queued');
+          if (queued.length !== ids.length || ids.some(id => queued.filter(task => task.id === id).length !== 1)) throw new Error('当前待执行队列与明确批准的任务不一致，请核对其他排期');
+          for (const task of queued) {
+            const approved = createHash('sha256').update(JSON.stringify({ digest: task.digest, scheduledAt: task.scheduledAt })).digest('hex');
+            if (task.approvedDigest !== approved || task.feishuReviewRequired || typeof task.scheduledAt !== 'string' || !Number.isFinite(Date.parse(task.scheduledAt)) || Date.parse(task.scheduledAt) <= Date.now()) throw new Error('原任务未获得当前内容与未来排期的授权，请重新核对');
+          }
+          if (state.schedulerRunning) throw new Error('当前排期执行器已运行，请核对原任务');
+          return await api(`${base}/scheduler/start-controlled`, { revision: input.revision, taskIds: ids });
+        }
+        const taskId = identifier(input.taskId, '任务编号');
+        if (typeof input.digest !== 'string' || !/^[a-f0-9]{64}$/.test(input.digest)) throw new Error('原任务摘要无效');
+        const matches = tasks.filter(task => task.id === taskId);
+        if (matches.length !== 1) throw new Error('原任务不属于当前发布工作区');
+        const task = matches[0]!;
+        if (task.digest !== input.digest) throw new Error('原任务摘要已变化，请重新核对');
+        const record = task.record === undefined ? undefined : object(task.record);
+        if (command === 'retry-preparation') {
+          if (task.status !== 'failed' || record && (!['preparing', 'failed', 'prepared'].includes(String(record.status)) || record.submissionReceipt || record.manualPublication)) throw new Error('仅尚未提交且准备失败的原任务可重新准备，结果未明时只能核验');
+          return await api(`${base}/tasks/${taskId}/retry-preparation`, { revision: input.revision, digest: input.digest });
+        }
+        if (task.status !== 'prepared' || record?.digest !== input.digest) throw new Error('原任务尚未准备完成或预览已变化');
+        return await api(`${base}/tasks/${taskId}/approve`, { revision: input.revision, digest: input.digest });
+      }
       const query = new URLSearchParams({ projectId });
       if (['status', 'accounts'].includes(command)) { keys(input, []); return await api(`/api/zhifa/${command}?${query}`); }
       if (command === 'workspace') { keys(input, []); return await api(`/api/zhifa/workspace-state?${query}`); }
@@ -171,6 +214,7 @@ async function openPublishingCli(options: PublishingCliOptions) {
     } catch (error) {
       let message = error instanceof Error ? error.message : '工作台发布请求失败';
       if (makingTaskSent) message = `制作请求未取得可核实结果：${message}。先查询 history 或原预览任务，无法确定时停止，不自动重建任务`;
+      if (publicationSent && !(error as { knownHttp?: boolean }).knownHttp) message = `原任务操作结果待核实：${message}。先查询 publication-status 核对原任务和排期，不自动重试或重新建档`;
       if (confirmationSent && !(error as { knownHttp?: boolean }).knownHttp) message = `建档确认结果待核实：${message}。若原批准仍有效，可显式使用原 previewId 再运行 confirm --confirm：已有任务时返回原 jobId，首次请求未到达时可能首次启动建档。取得编号后查 job；任务无进度、工作台重启或预览过期时停止并核对飞书记录，不重新预览或重传`;
       throw new Error(message.replaceAll(session.token, '[会话信息已隐藏]'));
     } finally { clearTimeout(timer); requests.delete(controller); }

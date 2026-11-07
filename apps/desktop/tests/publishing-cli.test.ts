@@ -6,9 +6,12 @@ import net from 'node:net';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { publishingCliPath, startPublishingCli } from '../src/publishing-cli.js';
 import { createZhifaIntegrationRouter } from '../../../server/src/routes/zhifa-integration.js';
 import type { ZhifaIntegrationService } from '../../../packages/core/src/zhifa-integration.js';
+import { createPublishingWorkspaceRouter } from '../../../server/src/routes/publishing-workspace.js';
+import type { PublishingWorkspaceService } from '../../../packages/core/src/publishing-workspace.js';
 
 const unix = { skip: process.platform === 'win32' };
 const publish = await import(new URL('../../../scripts/workbench-publish.mjs', import.meta.url).href);
@@ -177,4 +180,138 @@ test('CLI经真实桌面socket和HTTP路由透传预览审批及确认指纹', u
     const invalid = await publish.sendPublishingRequest(f.socketPath, { command: 'preview', projectId: 'project-id', input: { records: [], approvalFingerprint: fingerprint } });
     assert.equal(invalid.ok, false); assert.match(invalid.error, /未支持的参数/); assert.equal(calls.length, 2);
   } finally { await bridge.close(); await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+const publicationDigest = 'b'.repeat(64);
+function publicationTask(id = 'original-task', status = 'failed') {
+  const scheduledAt = new Date(Date.now() + 86_400_000).toISOString();
+  return { id, status, digest: publicationDigest, scheduledAt, record: { status: 'preparing', digest: publicationDigest }, approvedDigest: createHash('sha256').update(JSON.stringify({ digest: publicationDigest, scheduledAt })).digest('hex') };
+}
+async function publicationFixture(tasks = [publicationTask()]) {
+  const f = await fixture();
+  const state = { projectId: 'publishing-workspace', revision: 7, tasks, schedulerRunning: false };
+  const calls: { method: string; route: string; body: any }[] = [];
+  const actions: unknown[][] = [];
+  const service = {
+    async view(project: string) { assert.equal(project, state.projectId); return state; },
+    async retryPreparation(...args: unknown[]) { actions.push(['retry', ...args]); return state; },
+    async approve(...args: unknown[]) { actions.push(['approve', ...args]); return state; },
+  } as unknown as PublishingWorkspaceService;
+  let router: ReturnType<typeof createPublishingWorkspaceRouter>;
+  const server = http.createServer(async (req, res) => {
+    assert.equal(req.headers['x-tuyan-session'], 'fixture-session');
+    const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    const bytes = Buffer.concat(chunks);
+    const body = bytes.length ? JSON.parse(bytes.toString()) : undefined;
+    calls.push({ method: req.method!, route: req.url!, body });
+    if (req.url === '/api/bootstrap') {
+      res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ businessWorkspaces: { publishing: { id: state.projectId, name: '发布管理' } } })); return;
+    }
+    if (req.url === `/api/publishing/projects/${state.projectId}/scheduler/start-controlled`) {
+      actions.push(['start-controlled', body]); res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ ...state, schedulerRunning: true })); return;
+    }
+    const response = await router.fetch(new Request(`http://127.0.0.1:${port}${req.url!.replace(/^\/api/, '')}`, { method: req.method, headers: req.headers as Record<string, string>, ...(bytes.length ? { body: bytes } : {}) }));
+    res.writeHead(response.status, Object.fromEntries(response.headers)); res.end(await response.text());
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  router = createPublishingWorkspaceRouter(service, { port, sessionToken: 'fixture-session' });
+  const bridge = await startPublishingCli({ socketPath: f.socketPath, session: () => ({ origin: `http://127.0.0.1:${port}`, token: 'fixture-session' }) });
+  return { ...f, state, calls, actions,
+    send(command: string, input: Record<string, unknown> = {}, confirmed = true, projectId?: string) { return publish.sendPublishingRequest(f.socketPath, { command, input, confirmed, ...(projectId ? { projectId } : {}) }); },
+    async close() { await bridge.close(); await new Promise<void>(resolve => server.close(() => resolve())); },
+  };
+}
+
+test('原任务写命令在CLI和socket两层要求确认，缺失时零HTTP请求', unix, async () => {
+  const f = await publicationFixture();
+  try {
+    for (const command of ['retry-preparation', 'approve-publication', 'start-publication']) {
+      await assert.rejects(publish.runPublishingCli([command, '--input', '/missing-input.json'], { socketPath: f.socketPath }), /显式添加 --confirm/);
+      const result = await f.send(command, {}, false);
+      assert.equal(result.ok, false); assert.match(result.error, /--confirm/);
+    }
+    assert.equal(f.calls.length, 0);
+    await assert.rejects(publish.runPublishingCli(['publication-status', '--confirm'], { socketPath: f.socketPath }), /只用于/);
+    await assert.rejects(publish.runPublishingCli(['start-publication', '--confirm', '--approve-topics', 'fingerprint'], { socketPath: f.socketPath }), /不适用/);
+    assert.equal(f.calls.length, 0);
+  } finally { await f.close(); }
+});
+
+test('原任务查询固定发布管理工作区，并拒绝显式跨工作区和不支持的直接发送命令', unix, async () => {
+  const f = await publicationFixture();
+  try {
+    const result = await publish.runPublishingCli(['publication-status'], { socketPath: f.socketPath });
+    assert.equal(result.result.projectId, f.state.projectId);
+    assert.equal(JSON.stringify(result).includes('fixture-session'), false);
+    const denied = await f.send('publication-status', {}, true, 'other-project');
+    assert.equal(denied.ok, false); assert.match(denied.error, /仅限发布管理/);
+    assert.equal(f.calls.filter(call => call.route.includes('other-project')).length, 0);
+    for (const command of ['run', 'cancel', 'recover']) await assert.rejects(publish.runPublishingCli([command]), /不支持/);
+    assert.equal(f.actions.length, 0);
+  } finally { await f.close(); }
+});
+
+test('原任务重准备和批准沿用原编号、版本与摘要，经真实发布路由且不传入额外业务字段', unix, async () => {
+  const f = await publicationFixture();
+  try {
+    const input = { revision: 7, taskId: 'original-task', digest: publicationDigest };
+    const inputPath = path.join(f.dir, 'original.json'); await fs.writeFile(inputPath, JSON.stringify(input));
+    await publish.runPublishingCli(['retry-preparation', '--input', inputPath, '--confirm'], { socketPath: f.socketPath });
+    f.state.tasks[0]!.status = 'prepared';
+    await publish.runPublishingCli(['approve-publication', '--input', inputPath, '--confirm'], { socketPath: f.socketPath });
+    assert.deepEqual(f.actions, [ ['retry', f.state.projectId, 7, 'original-task', publicationDigest, undefined], ['approve', f.state.projectId, 7, 'original-task', publicationDigest] ]);
+    assert.deepEqual(f.calls.filter(call => call.method === 'POST').map(call => call.body), [ { revision: 7, digest: publicationDigest }, { revision: 7, digest: publicationDigest } ]);
+  } finally { await f.close(); }
+});
+
+test('原任务的归属、版本和摘要不符时拒绝写入，未知或已提交任务不能重新准备', unix, async () => {
+  const f = await publicationFixture();
+  const valid = { revision: 7, taskId: 'original-task', digest: publicationDigest };
+  try {
+    for (const [patch, pattern] of [[{ taskId: 'foreign-task' }, /不属于/], [{ revision: 6 }, /已变化/], [{ digest: 'c'.repeat(64) }, /摘要已变化/], [{ digest: 'invalid' }, /摘要无效/], [{ revision: -1 }, /发布版本/], [{ target: 'a'.repeat(32) }, /未支持的参数/]] as const) {
+      const result = await f.send('retry-preparation', { ...valid, ...patch });
+      assert.equal(result.ok, false); assert.match(result.error, pattern);
+    }
+    for (const status of ['unknown', 'submitting', 'published', 'queued']) {
+      f.state.tasks[0]!.status = status;
+      const result = await f.send('retry-preparation', valid);
+      assert.equal(result.ok, false); assert.match(result.error, /仅尚未提交/);
+    }
+    f.state.tasks[0]!.status = 'failed';
+    Object.assign(f.state.tasks[0]!.record, { submissionReceipt: { postId: 'existing' } });
+    const submitted = await f.send('retry-preparation', valid);
+    assert.equal(submitted.ok, false); assert.match(submitted.error, /仅尚未提交/);
+    assert.equal(f.calls.filter(call => call.method === 'POST').length, 0);
+  } finally { await f.close(); }
+});
+
+test('启动原排期只调用受控端点并携带版本与明确原任务清单', unix, async () => {
+  const f = await publicationFixture([publicationTask('original-one', 'queued'), publicationTask('original-two', 'queued'), publicationTask('unrelated-draft', 'draft')]);
+  try {
+    const input = { revision: 7, taskIds: ['original-two', 'original-one'] };
+    const inputPath = path.join(f.dir, 'start.json'); await fs.writeFile(inputPath, JSON.stringify(input));
+    const result = await publish.runPublishingCli(['start-publication', '--input', inputPath, '--confirm'], { socketPath: f.socketPath });
+    assert.equal(result.result.schedulerRunning, true);
+    assert.deepEqual(f.actions, [['start-controlled', input]]);
+    assert.equal(f.calls.some(call => call.route.endsWith('/scheduler/start')), false);
+  } finally { await f.close(); }
+});
+
+test('启动时其他队列、重复编号、旧版本、变更授权和已过排期均零写入', unix, async () => {
+  const one = publicationTask('original-one', 'queued'), other = publicationTask('other-queued', 'queued');
+  const f = await publicationFixture([one, other]);
+  try {
+    for (const input of [{ revision: 7, taskIds: ['original-one'] }, { revision: 7, taskIds: ['original-one', 'original-one'] }, { revision: 6, taskIds: ['original-one', 'other-queued'] }, { revision: 7, taskIds: [] }, { revision: 7, taskIds: ['foreign-task', 'other-queued'] }]) {
+      const result = await f.send('start-publication', input);
+      assert.equal(result.ok, false);
+    }
+    const all = { revision: 7, taskIds: ['original-one', 'other-queued'] };
+    one.approvedDigest = 'changed';
+    let result = await f.send('start-publication', all); assert.equal(result.ok, false); assert.match(result.error, /授权/);
+    one.scheduledAt = new Date(Date.now() - 60_000).toISOString();
+    one.approvedDigest = createHash('sha256').update(JSON.stringify({ digest: one.digest, scheduledAt: one.scheduledAt })).digest('hex');
+    result = await f.send('start-publication', all); assert.equal(result.ok, false); assert.match(result.error, /未来排期/);
+    assert.equal(f.calls.filter(call => call.method === 'POST').length, 0);
+  } finally { await f.close(); }
 });

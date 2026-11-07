@@ -7,15 +7,19 @@ import { pathToFileURL } from 'node:url';
 const help = `工作台笔记上传命令（复用正在运行的工作台授权，不连接独立发布服务）
 用法：node scripts/workbench-publish.mjs <命令> [选项]
 
-只读：context、status、accounts、workspace、records、job
+只读：context、status、accounts、workspace、records、job、publication-status
 本地素材：register-source、upload-start、upload-file、upload-complete、scan
 排期与建档：save-workspace、validate、preview、confirm
+原任务：retry-preparation、approve-publication、start-publication（均须 --confirm）
 
 通用选项：--input <JSON文件>  --project <项目编号>  --channel production|candidate|development
 默认使用正式工作台的「发布管理」工作区，无需在界面选择项目。
 upload-file：--upload-id <编号> --relative-path <相对路径> --file <图片或视频>
 job：--job-id <编号>
 confirm：--preview-id <已审预览编号> --confirm [--approve-topics <该预览返回的 approvalFingerprint>]
+retry-preparation / approve-publication：--input <包含 revision、taskId、digest 的 JSON 文件> --confirm
+start-publication：--input <包含 revision、taskIds 的 JSON 文件> --confirm
+原任务命令固定使用「发布管理」工作区；启动时核对完整待执行队列、内容授权和未来排期。
 同店铺同主题跨账号须核对 preview.approvals 后，显式传入该预览的 approvalFingerprint；不跳过其他排期约束。
 
 先 context → upload-start/逐文件上传/upload-complete → scan → validate → preview。
@@ -24,7 +28,7 @@ confirm：--preview-id <已审预览编号> --confirm [--approve-topics <该预�
 已有任务时返回原 jobId；首次请求未到达时可能首次启动建档。不要创建新预览。
 取得编号不代表已执行；任务无进度、工作台已重启或预览过期时停止核对飞书记录。
 输入文件只包含该命令的业务参数。例如 records：{"platform":"xiaohongshu","limit":20}。
-本命令不启动调度、不直接发布、不修改或删除已有飞书记录。
+start-publication 只启动已批准原任务的排期；本命令不提供立即发布，不修改或删除已有飞书记录。
 当前本机连接支持 macOS/Linux。工作台未运行或版本缺少此入口时会明确失败。`;
 
 export async function socketPathForChannel(channel = 'production') {
@@ -62,10 +66,12 @@ export async function runPublishingCli(args, options = {}) {
     if (!permitted.has(name) || flags[name] !== undefined || !rest[i + 1] || rest[i + 1].startsWith('--')) throw new Error(`命令选项无效：${rest[i]}`);
     flags[name] = rest[++i];
   }
-  const allowed = new Set(['context', 'status', 'accounts', 'workspace', 'save-workspace', 'records', 'job', 'register-source', 'upload-start', 'upload-file', 'upload-complete', 'scan', 'validate', 'preview', 'confirm']);
+  const publicationWrites = new Set(['retry-preparation', 'approve-publication', 'start-publication']);
+  const allowed = new Set(['context', 'status', 'accounts', 'workspace', 'save-workspace', 'records', 'job', 'register-source', 'upload-start', 'upload-file', 'upload-complete', 'scan', 'validate', 'preview', 'confirm', 'publication-status', ...publicationWrites]);
   if (!allowed.has(command)) throw new Error('不支持此发布命令，请运行 --help');
-  if (flags.confirm && command !== 'confirm') throw new Error('--confirm 只用于确认已审预览');
+  if (flags.confirm && command !== 'confirm' && !publicationWrites.has(command)) throw new Error('--confirm 只用于确认已审预览或原任务操作');
   if (command === 'confirm' && !flags.confirm) throw new Error('建档须显式添加 --confirm，并沿用已审核的 previewId');
+  if (publicationWrites.has(command) && !flags.confirm) throw new Error('原任务操作须显式添加 --confirm');
   let input = {};
   if (flags.input) {
     const info = await fs.stat(flags.input);

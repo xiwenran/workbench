@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rename, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -47,6 +47,75 @@ async function prepared(f: Awaited<ReturnType<typeof fixture>>) {
   view = await f.service.createTask('p1', view.revision, f.input);
   return f.service.prepare('p1', view.revision, view.tasks[0]!.id);
 }
+test('逐篇记录真实准备及提交次数，查询和扫描不增加次数，重启保留',async()=>{
+ const f=await fixture();let fail=true;
+ const service=new PublishingWorkspaceService({...f.options,adapter:()=>({...f.options.adapter(),prepare:async task=>{if(fail)throw new PublishingSafetyStop('login');return f.options.adapter().prepare(task);}})});
+ try{
+  let view=await service.createTask('p1',1,f.input),item=view.tasks[0]!;
+  view=await service.prepare('p1',view.revision,item.id);
+  let summary=await service.publicationSummary('p1');assert.equal(summary.noteCount,1);
+  assert.equal(summary.tasks[0]!.attemptCounts.preparation,1);assert.equal(summary.tasks[0]!.attemptCounts.preparationFailures,1);assert.equal(summary.tasks[0]!.attemptCounts.submission,0);
+  await service.publicationSummary('p1');await service.tick('p1');assert.equal((await service.publicationSummary('p1')).tasks[0]!.attemptCounts.preparation,1);
+  fail=false;view=await service.retryPreparation('p1',view.revision,item.id,item.digest);
+  view=await service.approve('p1',view.revision,item.id,item.digest);view=await service.run('p1',view.revision,item.id);
+  summary=await service.publicationSummary('p1');assert.equal(summary.tasks[0]!.attemptCounts.preparation,2);assert.equal(summary.tasks[0]!.attemptCounts.submission,1);
+  assert.equal(summary.tasks[0]!.attemptCounts.recordedSubmissionFailures,0);assert.equal(summary.tasks[0]!.attemptCounts.unconfirmedSubmissions,1);
+  assert.equal(summary.tasks[0]!.status,'unknown');assert.equal(f.submits(),1);
+  const reopened=new PublishingWorkspaceService(f.options);try{assert.deepEqual((await reopened.publicationSummary('p1')).tasks,summary.tasks);}finally{await reopened.dispose();}
+ }finally{await service.dispose();await f.service.dispose();}
+});
+test('旧次数未记录就保留未知，原拦截原因与当前可用状态分开，只在真实重试时开始计数',async()=>{
+ const f=await fixture();let view=await f.service.createTask('p1',1,f.input),item=view.tasks[0]!;
+ const file=path.join(f.root,'p1','.publishing','workspace.json'),raw=JSON.parse(await readFile(file,'utf8'));
+ delete raw.tasks[0].attemptStats;raw.tasks[0].status='failed';raw.tasks[0].message='该账号已暂停：另一篇旧任务缺失回执';
+ await writeFile(file,JSON.stringify(raw));const before=await readFile(file,'utf8');
+ let summary=await f.service.publicationSummary('p1'),counts=summary.tasks[0]!.attemptCounts;
+ assert.equal(counts.preparation,null);assert.equal(counts.submission,0);assert.equal(counts.preparationFailures,null);
+ assert.equal(summary.tasks[0]!.currentAccountAvailable,true);assert.equal(summary.tasks[0]!.reasonIsHistorical,true);assert.match(summary.tasks[0]!.description!,/误拦截/);
+ assert.doesNotMatch(summary.tasks[0]!.lastFailureReason!,/账号已暂停/);assert.equal(await readFile(file,'utf8'),before);
+ view=await f.service.retryPreparation('p1',view.revision,item.id,item.digest);summary=await f.service.publicationSummary('p1');counts=summary.tasks[0]!.attemptCounts;
+ assert.equal(counts.preparation,null);assert.equal(counts.recordedPreparation,1);assert.equal(counts.submission,0);assert.equal(counts.coverage,'partial');
+ assert.match(counts.previousOutcome!.reason!,/另一篇旧任务/);assert.equal(summary.noteCount,1);assert.equal(f.submits(),0);await f.service.dispose();
+});
+test('受控启动原子检查版本和授权，运行范围只含指定原任务，其他queued和飞书草稿不被接管',async()=>{
+ const f=await fixture();f.input.scheduledAt='2026-10-27T11:00:00+08:00';let view=await prepared(f),first=view.tasks[0]!;
+ view=await f.service.approve('p1',view.revision,first.id,first.digest);
+ view=await f.service.createTask('p1',view.revision,{...f.input,title:'另一篇未在本次启动范围'});const second=view.tasks[1]!;
+ view=await f.service.prepare('p1',view.revision,second.id);view=await f.service.approve('p1',view.revision,second.id,second.digest);
+ const outside=await f.service.importFeishuTask('p1',{...f.input,title:'范围外飞书草稿'},{recordId:'recOutside1',fingerprint:'a'.repeat(64),expected:'b'.repeat(64),bindingId:f.bindingId});
+ view=await f.service.view('p1');
+ await assert.rejects(f.service.startControlled('p1',view.revision-1,[first.id]),/已变化/);
+ await assert.rejects(f.service.startControlled('p1',view.revision,[first.id,first.id]),/清单/);
+ await assert.rejects(f.service.startControlled('p1',view.revision,[outside]),/已批准任务/);
+ assert.equal((await f.service.view('p1')).schedulerRunning,false);
+ await f.service.startControlled('p1',view.revision,[first.id]);f.advance(3600_000);await f.service.tick('p1');
+ view=await f.service.view('p1');assert.equal(f.submits(),1);assert.equal(f.prepares(),2);
+ assert.equal(view.tasks.find(t=>t.id===first.id)!.status,'unknown');assert.equal(view.tasks.find(t=>t.id===second.id)!.status,'queued');assert.equal(view.tasks.find(t=>t.id===outside)!.status,'draft');
+ await f.service.tick('p1');assert.equal(f.submits(),1);assert.equal((await f.service.view('p1')).schedulerRunning,true);await f.service.dispose();
+});
+test('重新准备只读检查未通过不计次数，缺失已有尝试或素材变化保留原记录',async()=>{
+ const f=await fixture();let view=await prepared(f),item=view.tasks[0]!;
+ const core=path.join(f.root,'p1','.publishing','attempts',item.id+'.json'),saved=core+'.preserved';
+ await rename(core,saved);
+ const file=path.join(f.root,'p1','.publishing','workspace.json'),raw=JSON.parse(await readFile(file,'utf8'));raw.tasks[0].status='failed';await writeFile(file,JSON.stringify(raw));
+ view=await f.service.retryPreparation('p1',view.revision,item.id,item.digest);
+ assert.equal(view.tasks[0]!.attemptStats!.preparationAttempts,1);assert.equal(view.tasks[0]!.attemptStats!.preparationFailures,0);assert.equal(f.prepares(),1);
+ assert.match(view.tasks[0]!.message!,/记录缺失/);assert.equal(view.tasks[0]!.attemptStats!.last!.phase,'preflight');
+ await rename(saved,core);await writeFile(f.input.images[0]!,Buffer.from('89504e470d0a1a0a00','hex'));
+ view=await f.service.retryPreparation('p1',view.revision,item.id,item.digest);
+ assert.equal(view.tasks[0]!.attemptStats!.preparationAttempts,1);assert.equal(view.tasks[0]!.attemptStats!.preparationFailures,0);assert.equal(f.prepares(),1);
+ assert.match(view.tasks[0]!.message!,/素材.*变化/);await f.service.dispose();
+});
+test('受控启动冻结原内容与排期，同ID改期重新批准也不沿用本次启动许可',async()=>{
+ const f=await fixture();f.input.scheduledAt='2026-10-27T11:00:00+08:00';let view=await prepared(f),item=view.tasks[0]!;
+ view=await f.service.approve('p1',view.revision,item.id,item.digest);await f.service.startControlled('p1',view.revision,[item.id]);
+ view=await f.service.reschedule('p1',view.revision,item.id,'2026-10-27T12:00:00+08:00');
+ view=await f.service.approve('p1',view.revision,item.id,item.digest);
+ await assert.rejects(f.service.startControlled('p1',view.revision,[item.id]),/已有其他排期/);
+ f.advance(2*3600_000);await f.service.tick('p1');view=await f.service.view('p1');
+ assert.equal(f.submits(),0);assert.equal(view.tasks[0]!.attemptStats!.submissionAttempts,0);assert.match(view.tasks[0]!.message!,/不在本次启动范围/);
+ const revision=view.revision;await f.service.tick('p1');assert.equal((await f.service.view('p1')).revision,revision);await f.service.dispose();
+});
 test('原篇结果未知只冻结原篇，同账号不同笔记继续执行且调度保持运行',async()=>{
  const f=await fixture();
  let view=await prepared(f),first=view.tasks[0]!;
