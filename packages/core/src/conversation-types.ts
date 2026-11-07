@@ -335,12 +335,18 @@ export interface CollaborationQuestion {
   state: "open" | "answer_recorded" | "sending" | "answered" | "stale" | "unknown";
   answers?: Record<string, { answers: string[] }>; answerOperationId?: string;
 }
-export interface CollaborationSnapshot { tasks: CollaborationTask[]; messages: CollaborationMessage[]; questions: CollaborationQuestion[]; pendingPreviews?: CollaborationPreview[]; claimedPreviews?: CollaborationPreview[]; display?: Array<{turnId:string;userText:string}>; intents?: CollaborationIntentRecord[]; handoffs?: CollaborationPreview[] }
+export interface CollaborationSnapshot { tasks: CollaborationTask[]; messages: CollaborationMessage[]; questions: CollaborationQuestion[]; pendingPreviews?: CollaborationPreview[]; claimedPreviews?: CollaborationPreview[]; display?: Array<{turnId:string;userText:string}>; intents?: CollaborationIntentRecord[]; handoffs?: CollaborationPreview[]; hostTasks?: CollaborationHostTaskIndex[] }
+export interface CollaborationHostTaskRef {
+  taskId: string; childThreadId: string; parentThreadId: string; parentTurnId: string; requestId: string; turnId: string;
+  cwd: string; projectId?: string; provider?: import("./ai-provider-types.js").AiProviderId; model: string; effort: string; writableFiles: string[];
+}
+export interface CollaborationHostTaskIndex extends CollaborationHostTaskRef { name: string; status: string }
 export interface CollaborationHandoffSnapshot {
   contextPath?: string; contextSha256?: string;
   taskId?: string; expectedRevision?: number; sourceThreadId: string; sourceTurnId: string; generation?: number;
   stateHash: string; nativeHash: string; files: Array<{ path: string; sha256: string | null }>; gitStatus: string | null;
   summary: string; nextStep: string; unresolvedOperations: string[];
+  hostTasks?: CollaborationHostTaskRef[];
 }
 export interface CollaborationControllerHandoffResult {
   kind: "controller-handoff"; controllerThreadId: string; previousControllerThreadId: string; tasks: CollaborationTask[];

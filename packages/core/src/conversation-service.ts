@@ -20,10 +20,10 @@ import { readConversationUsage, type ConversationUsageSnapshot } from "./convers
 import { backupThreadFileToTrash } from "./conversation-trash-backup.js";
 import { auditExecutionEvidence, revalidateExecutionEvidence, hostTaskFact, nativeExecutionFacts } from "./execution-evidence-audit.js";
 import { EchoSyncAuditService } from "./echo-sync-audit.js";
-import { EchoTaskService, ECHO_TASK_TOOL_SPECS, ECHO_TASK_INSTRUCTIONS, type EchoHostTask } from "./echo-task-service.js";
+import { EchoTaskService, ECHO_TASK_TOOL_SPECS, ECHO_TASK_INSTRUCTIONS, type EchoHostTask, type HostTaskAccess, type HostTaskCall } from "./echo-task-service.js";
 import { ConversationOutcomeService, type OutcomeNotes } from "./conversation-outcome.js";
 import { ConversationCollaborationStore, CollaborationError, collaborationHash, collaborationFields, collaborationId, collaborationConsentPayload, type CollaborationState } from "./conversation-collaboration-store.js";
-import type { CollaborationContract, CollaborationTask, CollaborationPreview, CollaborationHandoffSnapshot, CollaborationSnapshot, CollaborationMessage, CollaborationQuestion, CollaborationPrepareInput, CollaborationConfirmInput, CollaborationSendInput, CollaborationStopInput, CollaborationAnswerInput, CollaborationVerifyInput } from "./conversation-types.js";
+import type { CollaborationContract, CollaborationTask, CollaborationPreview, CollaborationHandoffSnapshot, CollaborationHostTaskIndex, CollaborationHostTaskRef, CollaborationSnapshot, CollaborationMessage, CollaborationQuestion, CollaborationPrepareInput, CollaborationConfirmInput, CollaborationSendInput, CollaborationStopInput, CollaborationAnswerInput, CollaborationVerifyInput } from "./conversation-types.js";
 import { identifyNativeSkills } from "./skill-identity.js";
 import { checkSkillDependencies } from "./skill-dependency-check.js";
 import { readSkillMcpConnections, type SkillMcpSnapshot } from "./skill-mcp-connections.js";
@@ -587,8 +587,9 @@ export class ConversationService {
         ? options.getExecutionConfig!(undefined, parent.provider)
         : options.getExecutionConfig!({ model: "gpt-6.1-sol", effort: "medium" }, 'openai'),
       providerConfig: options.providerConfig,
-      publish: (task) => this.#eventHandler({ method: "conversation/hostTaskUpdated", params: { threadId: task.parentThreadId, turnId: task.parentTurnId,
-        item: this.#hostTaskItem(task) } })
+      publish: (task) => { void this.#publishHostTask(task); },
+      authorize: (call) => this.#authorizeHostTask(call),
+      runHostTaskStop: work => this.#collaborationSerial(work)
     });
     this.#eventHandler = (event: ConversationEvent) => {
       if (event.method === "item/reasoning/textDelta") return;
@@ -998,7 +999,177 @@ export class ConversationService {
     return { tasks, messages: state.messages.filter(m => ids.has(m.taskId)), questions: state.questions.filter(q => ids.has(q.taskId)) };
   }
 
-  async #writeHandoffContext(related: Pick<CollaborationSnapshot, "tasks" | "messages" | "questions">) {
+  #hostTaskInside(root: string, file: string) {
+    const relative = path.relative(root, file);
+    return relative === "" || relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  }
+
+  #hostTaskRef(link: ConversationLink): CollaborationHostTaskRef | undefined {
+    const task = link.hostTask;
+    if (!task?.turnId) return undefined;
+    const parent = this.#links.get(task.parentThreadId);
+    // Older children have no project field: derive it only from the stored original parent in the same directory.
+    const projectId = link.projectId ?? (parent?.cwd === task.cwd && link.cwd === task.cwd ? parent.projectId : undefined);
+    return { taskId: task.id, childThreadId: link.threadId, parentThreadId: task.parentThreadId, parentTurnId: task.parentTurnId, requestId: task.requestId, turnId: task.turnId,
+      cwd: task.cwd, ...(projectId ? { projectId } : {}), ...(task.provider ? { provider: task.provider } : {}), model: task.model, effort: task.effort, writableFiles: [...task.writableFiles].sort() };
+  }
+
+  #completedHandoffEdges(state: CollaborationState, from?: string, to?: string) {
+    return state.previews.filter(preview => preview.action === "controller-handoff" && preview.transfer?.state === "completed"
+      && (!from || preview.controllerThreadId === from) && (!to || preview.transfer.candidateThreadId === to));
+  }
+
+  #assertCompletedHandoffEdge(preview: CollaborationPreview, sourceId: string) {
+    if (preview.action !== "controller-handoff" || preview.transfer?.state !== "completed" || preview.consumedBy !== preview.transfer.operationId
+      || preview.contractHash !== collaborationHash({ action: preview.action, contract: preview.contract, handoff: preview.handoff })) throw new CollaborationError("主控移交记录不完整，不能继承宿主任务");
+    const source = this.#links.get(sourceId), nextId = preview.transfer.candidateThreadId, candidate = this.#links.get(nextId ?? "");
+    if (!source?.controllerContinuation || !candidate || source.controllerContinuation.previewId !== preview.previewId
+      || source.controllerContinuation.successorThreadId !== candidate.threadId || preview.controllerThreadId !== sourceId
+      || source.cwd !== preview.cwd || candidate.cwd !== preview.cwd || source.projectId !== preview.projectId || candidate.projectId !== preview.projectId) throw new CollaborationError("主控移交谱系与会话关系不一致");
+  }
+
+  #freezeHostTasks(controller: ConversationLink, state: CollaborationState): { included: CollaborationHostTaskRef[]; unmanaged: string[] } {
+    if (this.#hostTasks?.hasPendingStarts()) throw new CollaborationError("宿主子任务尚未完成原生身份登记，不能交接");
+    const included: CollaborationHostTaskRef[] = [], unmanaged: string[] = [], seen = new Set<string>();
+    const consider = (link: ConversationLink, frozen?: CollaborationHostTaskRef) => {
+      const task = link.hostTask;
+      if (!task) return;
+      if (!task.turnId) {
+        if (task.status === "errored") { unmanaged.push(`${task.id}：失败且无原生回合`); return; }
+        throw new CollaborationError("宿主子任务尚未完成原生身份登记，不能交接");
+      }
+      const ref = this.#hostTaskRef(link)!;
+      if (frozen && collaborationHash(frozen) !== collaborationHash(ref)) throw new CollaborationError("宿主子任务稳定身份已变化，请重新准备");
+      const parent = this.#links.get(task.parentThreadId);
+      if (!parent || parent.cwd !== task.cwd || parent.projectId !== ref.projectId || link.cwd !== task.cwd || task.cwd !== controller.cwd || ref.projectId !== controller.projectId || ref.writableFiles.some(file => !this.#hostTaskInside(controller.cwd, file))) {
+        unmanaged.push(`${task.id}：跨目录或跨项目，未纳管`); return;
+      }
+      if (seen.has(ref.taskId)) return;
+      seen.add(ref.taskId); included.push(ref);
+    };
+    for (const link of this.#links.values()) if (link.hostTask?.parentThreadId === controller.threadId) consider(link);
+    const incoming = this.#completedHandoffEdges(state, undefined, controller.threadId);
+    if (incoming.length > 1) throw new CollaborationError("主控移交谱系分叉，不能继承宿主任务");
+    const edge = incoming[0];
+    if (edge?.handoff?.hostTasks) {
+      this.#assertCompletedHandoffEdge(edge, edge.controllerThreadId);
+      for (const frozen of edge.handoff.hostTasks) {
+        const child = [...this.#links.values()].find(link => link.hostTask?.id === frozen.taskId);
+        if (!child) { unmanaged.push(`${frozen.taskId}：原任务不在当前宿主`); continue; }
+        consider(child, frozen);
+      }
+    }
+    included.sort((a, b) => a.taskId.localeCompare(b.taskId));
+    return { included, unmanaged };
+  }
+
+  #hostTaskLiveIdentity(task: EchoHostTask, child: ConversationLink): CollaborationHostTaskRef {
+    const ref = this.#hostTaskRef(child);
+    if (!ref || ref.taskId !== task.id) throw new Error("子任务稳定身份不完整");
+    return ref;
+  }
+
+  async #authorizeHostTask(call: HostTaskCall): Promise<HostTaskAccess> {
+    await this.#loadLinks();
+    const { callerThreadId, callerTurnId, nonce, action, internal, userInterrupt, task, child } = call;
+    if (internal) {
+      if (callerThreadId !== task.parentThreadId) throw new Error("内部刷新只能沿原来源读取");
+      return "read";
+    }
+    const caller = this.#links.get(callerThreadId);
+    if (!caller || this.#disposed || caller.hostTask || caller.preparation || caller.collaboration) throw new Error("宿主子任务工具需要当前有效父回合");
+    if (!userInterrupt) {
+      if (!nonce || nonce !== this.client.connectionNonce || !callerTurnId || this.#ownTurns.get(callerThreadId) !== callerTurnId) throw new Error("宿主子任务工具需要当前有效父回合");
+    }
+    const live = this.#hostTaskLiveIdentity(task, child);
+    if (caller.cwd !== live.cwd || caller.projectId !== live.projectId) throw new Error("子任务跨目录或跨项目，未纳管");
+    if (callerThreadId === task.parentThreadId) return this.#hostTaskCallerAccess(caller, action);
+    const state = await this.#collaboration.read();
+    const seen = new Set<string>([task.parentThreadId]);
+    let at = task.parentThreadId;
+    while (at !== callerThreadId) {
+      const edges = this.#completedHandoffEdges(state, at).filter(preview => preview.handoff?.hostTasks?.some(item => collaborationHash(item) === collaborationHash(live)));
+      if (edges.length !== 1) throw new Error("子任务不属于此父会话或未列入确认范围");
+      const edge = edges[0]!;
+      if (!edge.handoff?.hostTasks) throw new Error("历史缺少冻结范围，不能继承宿主任务");
+      this.#assertCompletedHandoffEdge(edge, at);
+      const next = edge.transfer!.candidateThreadId!;
+      if (seen.has(next)) throw new Error("主控移交谱系成环，不能继承宿主任务");
+      seen.add(next); at = next;
+    }
+    return this.#hostTaskCallerAccess(caller, action);
+  }
+
+  #hostTaskCallerAccess(caller: ConversationLink, action: HostTaskAccess): HostTaskAccess {
+    const state = caller.controllerContinuation?.state;
+    if (state && state !== "active") {
+      if (action === "stop") throw new Error("当前会话没有停止权限");
+      return "read";
+    }
+    return "stop";
+  }
+
+  #assertFrozenHostTasks(controller: ConversationLink, state: CollaborationState, frozen?: CollaborationHostTaskRef[]) {
+    if (!frozen) return;
+    const current = this.#freezeHostTasks(controller, state);
+    if (collaborationHash(current.included) !== collaborationHash(frozen)) throw new CollaborationError("宿主子任务稳定身份已变化，请重新准备");
+  }
+
+  #hostTaskContract(contract: CollaborationContract, included: CollaborationHostTaskRef[], unmanaged: string[]): CollaborationContract {
+    const names = included.map(item => {
+      const name = [...this.#links.values()].find(link => link.hostTask?.id === item.taskId)?.hostTask?.name ?? item.taskId;
+      return `${name}（${item.taskId}）`;
+    });
+    const files = [...new Set([...contract.writableFiles, ...included.flatMap(item => item.writableFiles)])];
+    return {
+      ...contract,
+      goal: `${contract.goal}\n宿主子任务：${names.join("、") || "无"}${unmanaged.length ? `；未纳管：${unmanaged.join("；")}` : ""}`,
+      writableFiles: files,
+      references: [...new Set([...contract.references, ...files])]
+    };
+  }
+
+  async #publishHostTask(task: EchoHostTask) {
+    await this.#loadLinks();
+    const child = [...this.#links.values()].find(link => link.hostTask?.id === task.id);
+    const current = await this.#authorizedHostTaskController(task, child);
+    this.#eventHandler({ method: "conversation/hostTaskUpdated", params: { threadId: current.threadId, turnId: current.turnId, item: this.#hostTaskItem(task),
+      taskId: task.id, childThreadId: child?.threadId, parentThreadId: task.parentThreadId, parentTurnId: task.parentTurnId, childTurnId: task.turnId } });
+  }
+
+  async #authorizedHostTaskController(task: EchoHostTask, child?: ConversationLink): Promise<{ threadId: string; turnId: string | null }> {
+    const live = child ? this.#hostTaskRef(child) : undefined;
+    if (!live) return { threadId: task.parentThreadId, turnId: task.parentTurnId };
+    const state = await this.#collaboration.read();
+    let at = task.parentThreadId;
+    let targetTurnId: string | undefined;
+    const seen = new Set<string>([at]);
+    for (;;) {
+      const edges = this.#completedHandoffEdges(state, at).filter(preview => preview.handoff?.hostTasks?.some(item => collaborationHash(item) === collaborationHash(live)));
+      if (edges.length !== 1) break;
+      const edge = edges[0]!;
+      const next = edge.transfer?.candidateThreadId;
+      if (!next || seen.has(next)) break;
+      try { this.#assertCompletedHandoffEdge(edge, at); } catch { break; }
+      seen.add(next); at = next; targetTurnId = edge.transfer?.candidateTurnId;
+    }
+    return { threadId: at, turnId: this.#ownTurns.get(at) ?? (at === task.parentThreadId ? task.parentTurnId : targetTurnId ?? null) };
+  }
+
+  #visibleHostTasks(threadId: string, state: CollaborationState): CollaborationHostTaskIndex[] {
+    const items: CollaborationHostTaskIndex[] = [];
+    for (const link of this.#links.values()) {
+      const task = link.hostTask, ref = this.#hostTaskRef(link);
+      if (!task || !ref) continue;
+      const direct = task.parentThreadId === threadId;
+      const inherited = this.#completedHandoffEdges(state, undefined, threadId).some(preview => preview.handoff?.hostTasks?.some(item => item.taskId === task.id));
+      if (!direct && !inherited) continue;
+      items.push({ ...ref, name: task.name, status: task.status });
+    }
+    return items.sort((a, b) => a.taskId.localeCompare(b.taskId));
+  }
+
+  async #writeHandoffContext(related: Pick<CollaborationSnapshot, "tasks" | "messages" | "questions"> & { hostTasks?: CollaborationHostTaskRef[] }) {
     const directory = path.join(path.dirname(this.#collaboration.file), "conversation-handoff-contexts");
     await fs.mkdir(directory, { recursive: true });
     if (await fs.realpath(directory) !== directory) throw new CollaborationError("接续材料目录不能重定向", 403);
@@ -1044,9 +1215,13 @@ export class ConversationService {
         if (task.currentTurnId !== turn.id || task.taskId !== input.taskId || ["unknown", "starting", "stopping"].includes(task.executionState)) throw new CollaborationError("原执行状态已变化，不能交接");
       }
       const related = this.#handoffState(state, threadId, task?.taskId);
-      const contract: CollaborationContract = task?.contract ?? { name: "主控接续", goal: input.summary, references: [...new Set(related.tasks.flatMap(t => t.contract.references))], writableFiles: [...new Set(related.tasks.flatMap(t => t.contract.writableFiles))], completionCriteria: [input.nextStep], resultLocations: [...new Set(related.tasks.flatMap(t => t.contract.resultLocations))] };
-      const handoff: CollaborationHandoffSnapshot = { ...await this.#writeHandoffContext(related), ...(task ? { taskId: task.taskId, expectedRevision: task.revision, generation: task.generation } : {}), sourceThreadId: task?.executorThreadId ?? threadId, sourceTurnId: turn.id,
-        nativeHash: collaborationHash(task ? turn : await this.#hostTasks!.controllerContinuationEvidence(parent)), stateHash: collaborationHash(related), ...await this.#handoffFiles(parent.cwd, contract), summary: input.summary, nextStep: input.nextStep, unresolvedOperations: input.unresolvedOperations };
+      const frozen = input.action === "controller-handoff" ? this.#freezeHostTasks(parent, state) : undefined;
+      const hostTasks = frozen?.included;
+      const context = hostTasks ? { ...related, hostTasks } : related;
+      let contract: CollaborationContract = task?.contract ?? { name: "主控接续", goal: input.summary, references: [...new Set(related.tasks.flatMap(t => t.contract.references))], writableFiles: [...new Set(related.tasks.flatMap(t => t.contract.writableFiles))], completionCriteria: [input.nextStep], resultLocations: [...new Set(related.tasks.flatMap(t => t.contract.resultLocations))] };
+      if (frozen) contract = this.#hostTaskContract(contract, frozen.included, frozen.unmanaged);
+      const handoff: CollaborationHandoffSnapshot = { ...await this.#writeHandoffContext(context), ...(task ? { taskId: task.taskId, expectedRevision: task.revision, generation: task.generation } : {}), sourceThreadId: task?.executorThreadId ?? threadId, sourceTurnId: turn.id,
+        nativeHash: collaborationHash(task ? turn : await this.#hostTasks!.controllerContinuationEvidence(parent)), stateHash: collaborationHash(related), ...await this.#handoffFiles(parent.cwd, contract), summary: input.summary, nextStep: input.nextStep, unresolvedOperations: input.unresolvedOperations, ...(hostTasks ? { hostTasks } : {}) };
       const previewId = randomUUID();
       const preview: CollaborationPreview = { action: input.action, handoff, previewId, operationId: input.operationId, controllerThreadId: threadId, contract, cwd: parent.cwd, projectId: parent.projectId,
         contractHash: collaborationHash({ action: input.action, contract, handoff }), expiresAt: Date.now() + 15 * 60_000, source: { kind: "ui-confirmation" } };
@@ -1109,7 +1284,8 @@ export class ConversationService {
 
   #handoffText(preview: CollaborationPreview): string {
     const h = preview.handoff!;
-    return `接续既有任务；先核查下列现场，再执行下一步。未确定的外部操作先核实真实状态。\n合同：${JSON.stringify(preview.contract)}\n现场摘要：${h.summary}\n下一步：${h.nextStep}\n未确定操作：${JSON.stringify(h.unresolvedOperations)}\n原线程：${h.sourceThreadId}；原回合：${h.sourceTurnId}；原轮次：${h.generation ?? "主控"}\n文件引用及指纹：${JSON.stringify(h.files)}\n本次接续的任务、旧结果、来源消息和问题保存在独立只读快照：${h.contextPath}（SHA-256：${h.contextSha256}）。先校验指纹，再按任务和轮次读取；引用保留到验收结束。`;
+    const host = h.hostTasks?.length ? `\n原宿主任务：${JSON.stringify(h.hostTasks.map(item => ({ taskId: item.taskId, childThreadId: item.childThreadId, parentThreadId: item.parentThreadId, parentTurnId: item.parentTurnId, requestId: item.requestId, turnId: item.turnId })))}` : "";
+    return `接续既有任务；先核查下列现场，再执行下一步。未确定的外部操作先核实真实状态。\n合同：${JSON.stringify(preview.contract)}\n现场摘要：${h.summary}\n下一步：${h.nextStep}\n未确定操作：${JSON.stringify(h.unresolvedOperations)}\n原线程：${h.sourceThreadId}；原回合：${h.sourceTurnId}；原轮次：${h.generation ?? "主控"}${host}\n文件引用及指纹：${JSON.stringify(h.files)}\n本次接续的任务、旧结果、来源消息和问题保存在独立只读快照：${h.contextPath}（SHA-256：${h.contextSha256}）。先校验指纹，再按任务和轮次读取；引用保留到验收结束。`;
   }
 
   async #confirmHandoff(parent: ConversationLink, selected: CollaborationPreview, input: CollaborationConfirmInput): Promise<import("./conversation-types.js").CollaborationConfirmResult> {
@@ -1118,6 +1294,7 @@ export class ConversationService {
       const state = await this.#collaboration.read(), preview = state.previews.find(p => p.previewId === selected.previewId)!;
       if (!preview || preview.contractHash !== input.expectedContractHash || preview.contractHash !== collaborationHash({ action: preview.action, contract: preview.contract, handoff: preview.handoff }) || preview.expiresAt < Date.now() || preview.consumedBy || preview.cancelled || preview.cwd !== parent.cwd || preview.projectId !== parent.projectId) throw new CollaborationError("确认卡已过期、被消费或范围变化");
       await this.#assertHandoffContext(h);
+      if (preview.action === "controller-handoff") this.#assertFrozenHostTasks(parent, state, h.hostTasks);
       if (collaborationHash(this.#handoffState(state, threadId, h.taskId)) !== h.stateHash) throw new CollaborationError("交接状态或材料版本已变化，请重新准备");
       if (collaborationHash(await this.#handoffFiles(parent.cwd, preview.contract)) !== collaborationHash({ files: h.files, gitStatus: h.gitStatus })) throw new CollaborationError("现场文件指纹已变化，请重新准备");
       if (preview.action === "controller-handoff") {
@@ -1192,6 +1369,7 @@ export class ConversationService {
       // The source must still be terminal immediately before changing business ownership.
       const still = await this.#hostTasks!.controllerContinuationEvidence(parent);
       if (still.turn.id !== h.sourceTurnId || collaborationHash(still) !== h.nativeHash) throw new CollaborationError("原主控回合或权限变化，接管未完成");
+      this.#assertFrozenHostTasks(parent, await this.#collaboration.read(), h.hostTasks);
       await this.#collaboration.update(s => {
         const p = s.previews.find(p => p.previewId === preview.previewId)!, next = p.transfer!.candidateThreadId!;
         p.transfer!.transferredTaskIds = s.tasks.filter(t => t.controllerThreadId === threadId).map(t => t.taskId);
@@ -1317,7 +1495,8 @@ export class ConversationService {
       if (!task.execution?.verified || task.executionState === "unknown") task.evidenceAudit.reuse = { state: "invalidated", reasons: ["当前原生执行身份无法核实"] };
     }
     const ids = new Set(tasks.map(t => t.taskId));
-    return { tasks, display: this.#links.get(threadId)?.collaborationDisplay ?? this.#links.get(threadId)?.collaborationIntents?.map(({turnId,userText})=>({turnId,userText})) ?? [], pendingPreviews: state.previews.filter(p => p.controllerThreadId === threadId && p.intentId && !p.claim && !p.cancelled && !p.consumedBy && p.expiresAt > Date.now()), claimedPreviews: state.previews.filter(p => p.controllerThreadId === threadId && p.intentId && p.claim && !p.cancelled && !p.consumedBy && p.expiresAt > Date.now()), intents: (this.#links.get(threadId)?.collaborationIntents ?? []).map(value => value.state === "preparing" && !this.#naturalIntents.has(threadId) && !this.#naturalPreparing.has(threadId) ? {...value,state:"failed" as const,error:"连接或执行已变化，范围建议未提交，请在聊天中重新发起"} : value), messages: state.messages.filter(m => ids.has(m.taskId)), questions: state.questions.filter(q => ids.has(q.taskId)), ...(handoffs.length ? { handoffs } : {}) };
+    const hostTasks = this.#visibleHostTasks(threadId, state);
+    return { tasks, display: this.#links.get(threadId)?.collaborationDisplay ?? this.#links.get(threadId)?.collaborationIntents?.map(({turnId,userText})=>({turnId,userText})) ?? [], pendingPreviews: state.previews.filter(p => p.controllerThreadId === threadId && p.intentId && !p.claim && !p.cancelled && !p.consumedBy && p.expiresAt > Date.now()), claimedPreviews: state.previews.filter(p => p.controllerThreadId === threadId && p.intentId && p.claim && !p.cancelled && !p.consumedBy && p.expiresAt > Date.now()), intents: (this.#links.get(threadId)?.collaborationIntents ?? []).map(value => value.state === "preparing" && !this.#naturalIntents.has(threadId) && !this.#naturalPreparing.has(threadId) ? {...value,state:"failed" as const,error:"连接或执行已变化，范围建议未提交，请在聊天中重新发起"} : value), messages: state.messages.filter(m => ids.has(m.taskId)), questions: state.questions.filter(q => ids.has(q.taskId)), ...(handoffs.length ? { handoffs } : {}), ...(hostTasks.length ? { hostTasks } : {}) };
   }
 
   async sendCollaboration(threadId: string, taskId: string, input: CollaborationSendInput): Promise<{ task: CollaborationTask; message: CollaborationMessage }> {
@@ -1480,13 +1659,13 @@ export class ConversationService {
       taskId: task.id, model: task.model, effort: task.effort, execution: task.execution, error: task.error, managedBy: "tuyan-host" };
   }
   async #refreshHostTask(task: EchoHostTask) {
-    try { await this.#hostTasks!.read(task.parentThreadId, task.id); }
+    try { await this.#hostTasks!.read(task.parentThreadId, task.id, false, { internal: true }); }
     catch (error) {
       const link = [...this.#links.values()].find((link) => link.hostTask?.id === task.id);
       if (link?.hostTask) { link.hostTask.status = "errored"; link.hostTask.error = error instanceof Error ? error.message : String(error);
         // 后台调用无人等待结果：保存失败只记入任务错误，不能让拒绝逃逸导致服务退出。
         try { await this.#saveLinks(); } catch (saveError) { link.hostTask.error += `；状态未能保存：${saveError instanceof Error ? saveError.message : String(saveError)}`; }
-        this.#eventHandler({ method: "conversation/hostTaskUpdated", params: { threadId: task.parentThreadId, turnId: task.parentTurnId, item: this.#hostTaskItem(link.hostTask) } }); }
+        await this.#publishHostTask(link.hostTask); }
     }
   }
   #hostMetadata(thread: CodexThread): CodexThread {
@@ -2263,7 +2442,7 @@ export class ConversationService {
         const task = child.hostTask!;
         let native: CodexTurn | undefined, context: { model: string; effort: string } | undefined;
         try {
-          const result = await this.#hostTasks!.read(threadId, task.id);
+          const result = await this.#hostTasks!.read(threadId, task.id, false, { internal: true });
           const page = await this.client.request<{ data: CodexTurn[] }>("thread/turns/list", { threadId: child.threadId, limit: 1, sortDirection: "desc", itemsView: "full" });
           native = page.data.find(value => value.id === task.turnId);
           context = result.task.execution;
@@ -3350,8 +3529,18 @@ export class ConversationService {
     if (this.#links.get(threadId)?.hostTask || this.#links.get(threadId)?.collaboration) throw new Error("宿主子任务停止由父会话工具管理，独立任务使用专用停止入口");
     const ownTurnId = this.#ownTurns.get(threadId);
     if (expectedTurnId && ownTurnId !== expectedTurnId) throw new Error("当前回合已变化，未中断其他回合");
-    if (this.#hostTasks) for (const link of this.#links.values()) {
-      if (link.hostTask?.parentThreadId === threadId && link.hostTask.status === "running") await this.#hostTasks.stop(threadId, link.hostTask.id);
+    if (this.#hostTasks && !this.#disposed) {
+      const visible = new Set(this.#visibleHostTasks(threadId, await this.#collaboration.read()).map(item => item.taskId));
+      for (const link of this.#links.values()) {
+        const task = link.hostTask;
+        if (!task || task.status !== "running" || task.parentThreadId !== threadId && !visible.has(task.id)) continue;
+        try { await this.#hostTasks.stop(threadId, task.id, { userInterrupt: true }); }
+        catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (/没有停止权限|不属于此父会话|未列入确认范围|历史缺少冻结|有效父回合/.test(message)) continue;
+          throw error;
+        }
+      }
     }
     if (ownTurnId) {
       await this.#stopRecovery(threadId, ownTurnId);
@@ -3877,7 +4066,8 @@ export class ConversationService {
         if (request.tool === "tuyan_spawn_task") result = await this.#hostTasks.spawn(request.threadId, request.turnId, request.callId ?? requestId, connectionNonce, request.arguments);
         else { const args = objectArgs(request.arguments, request.tool === "tuyan_read_task" ? ["taskId", "wait"] : ["taskId"]); const taskId = requiredString(args.taskId, "子任务标识");
           if (request.tool === "tuyan_read_task" && typeof args.wait !== "boolean") throw new Error("等待参数必须为布尔值");
-          result = request.tool === "tuyan_read_task" ? await this.#hostTasks.read(request.threadId, taskId, args.wait as boolean) : await this.#hostTasks.stop(request.threadId, taskId);
+          const context = { turnId: request.turnId, nonce: connectionNonce };
+          result = request.tool === "tuyan_read_task" ? await this.#hostTasks.read(request.threadId, taskId, args.wait as boolean, context) : await this.#hostTasks.stop(request.threadId, taskId, context);
         }
       } else {
         if (request.tool === "tuyan_research" && (request.arguments as { operation?: string } | null)?.operation === ASSISTANT_PREVIEW_OPERATION &&

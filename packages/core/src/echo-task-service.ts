@@ -29,7 +29,7 @@ export const ECHO_TASK_TOOL_SPECS = [
       writableFiles: { type: "array", maxItems: 20, items: { type: "string" } }
     }
   } },
-  { type: "function", name: "tuyan_read_task", description: "读取当前父会话的实际子任务状态和公开结果。等待最多 30 秒，未结束时继续返回运行中，不把父轮结束当子任务成功。", inputSchema: {
+  { type: "function", name: "tuyan_read_task", description: "读取当前主控有权接续的原任务状态和公开结果。等待最多 30 秒，未结束时继续返回运行中，不把父轮结束当子任务成功。", inputSchema: {
     type: "object", additionalProperties: false, required: ["taskId", "wait"], properties: { taskId: { type: "string" }, wait: { type: "boolean" } }
   } },
   { type: "function", name: "tuyan_stop_task", description: "停止当前父会话下的实际子任务，只中断准确绑定的回合。", inputSchema: {
@@ -41,6 +41,17 @@ export const ECHO_TASK_INSTRUCTIONS = "工作台宿主子任务使用 tuyan_spaw
 type NativeSession = { thread: CodexThread; model: string; reasoningEffort: string; approvalPolicy: string; sandbox: {
   type: string; networkAccess?: boolean; writableRoots?: string[]; excludeTmpdirEnvVar?: boolean; excludeSlashTmp?: boolean;
 }; activePermissionProfile?: { id: string; extends: string | null } | null };
+export type HostTaskAccess = "read" | "stop";
+export type HostTaskCall = {
+  callerThreadId: string;
+  callerTurnId?: string;
+  nonce?: string;
+  action: HostTaskAccess;
+  internal?: boolean;
+  userInterrupt?: boolean;
+  task: EchoHostTask;
+  child: ConversationLink;
+};
 type TaskHost = {
   home: string;
   client: CodexConversationClient;
@@ -51,7 +62,10 @@ type TaskHost = {
   execution: (parent: ConversationLink) => Promise<{ model: string; effort: string; provider?: import('./ai-provider-types.js').AiProviderId }>;
   providerConfig?: (provider: import('./ai-provider-types.js').AiProviderId) => Promise<Record<string, unknown>>;
   publish: (task: EchoHostTask) => void;
+  authorize?: (call: HostTaskCall) => Promise<HostTaskAccess>;
+  runHostTaskStop?: <T>(work: () => Promise<T>) => Promise<T>;
 };
+export type HostTaskCallContext = { turnId?: string; nonce?: string; internal?: boolean; userInterrupt?: boolean };
 const inside = (root: string, file: string) => { const relative = path.relative(root, file); return relative === "" || relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative); };
 const protectedFile = (file: string) => /(?:^|[\\/])(?:\.env[^\\/]*|\.ssh|\.git|\.codex|\.claude|\.agents|[^\\/]*(?:credentials|secrets)[^\\/]*)(?:[\\/]|$)|\.(?:key|pem)$/i.test(file);
 const record = (v: unknown): Record<string, unknown> => v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
@@ -153,7 +167,7 @@ export class EchoTaskService {
       });
       const task: EchoHostTask = { kind: "tuyan-host", id: taskId, requestId, parentThreadId, parentTurnId, name: args.name.trim(), cwd,
         writableFiles, provider, model: target.model, effort: target.effort, status: "pendingInit" };
-      child = { threadId: started.thread.id, provider, cwd, createdAt: new Date().toISOString(), hostTask: task,
+      child = { threadId: started.thread.id, provider, cwd, projectId: parent.projectId, createdAt: new Date().toISOString(), hostTask: task,
         ...(parent.echo ? { echo: parent.echo } : {}), ...(parent.echoHooks ? { echoHooks: parent.echoHooks } : {}) };
       await this.host.save(child);
       this.#assertSession(started, task, profileId);
@@ -394,38 +408,65 @@ export class EchoTaskService {
     return this.readIndependent(task);
   }
 
-  async read(parentThreadId: string, taskId: string, wait = false) {
-    const child = (await this.host.links()).find((link) => link.hostTask?.id === taskId && link.hostTask.parentThreadId === parentThreadId);
+  async #locate(taskId: string, callerThreadId: string) {
+    const links = await this.host.links();
+    const child = this.host.authorize
+      ? links.find(link => link.hostTask?.id === taskId)
+      : links.find(link => link.hostTask?.id === taskId && link.hostTask.parentThreadId === callerThreadId);
     if (!child?.hostTask) throw new Error("子任务不属于此父会话");
-    const task = child.hostTask;
-    if (!task.turnId || task.error) return { task: structuredClone(task), result: "" };
+    return child;
+  }
+
+  async #permit(child: ConversationLink, callerThreadId: string, action: HostTaskAccess, context?: HostTaskCallContext) {
+    if (!this.host.authorize) return action;
+    const access = await this.host.authorize({
+      callerThreadId, callerTurnId: context?.turnId, nonce: context?.nonce, action,
+      internal: context?.internal, userInterrupt: context?.userInterrupt, task: child.hostTask!, child
+    });
+    if (action === "stop" && access !== "stop") throw new Error("当前会话没有停止权限");
+    return access;
+  }
+
+  async read(parentThreadId: string, taskId: string, wait = false, context?: HostTaskCallContext) {
+    const child = await this.#locate(taskId, parentThreadId);
+    await this.#permit(child, parentThreadId, "read", context);
+    const task = child.hostTask!;
+    if (!task.turnId || task.error) return { task: structuredClone(task), childThreadId: child.threadId, result: "" };
     if (wait && task.status === "running") {
       await new Promise<void>((resolve) => {
         const done = () => { clearTimeout(timer); this.host.client.off("event", listener); this.host.client.off("disconnect", done); resolve(); };
         const listener = (event: ConversationEvent) => { if (event.method === "turn/completed" && event.params.threadId === child.threadId && record(event.params.turn).id === task.turnId) done(); };
         const timer = setTimeout(done, 30000); this.host.client.on("event", listener); this.host.client.once("disconnect", done);
       });
+      await this.#permit(child, parentThreadId, "read", context);
     }
     const { thread } = await this.host.client.request<{ thread: CodexThread }>("thread/read", { threadId: child.threadId, includeTurns: false });
     if (thread.id !== child.threadId || thread.cwd !== task.cwd) throw new Error("子任务原生身份不匹配");
     const page = await this.host.client.request<{ data: CodexTurn[] }>("thread/turns/list", { threadId: child.threadId, limit: 1, sortDirection: "desc", itemsView: "full" });
     const turn = page.data.find((turn) => turn.id === task.turnId);
     if (!turn) throw new Error("子任务回合身份不匹配");
-    const context = await this.#context(thread, task.turnId);
-    if (context.model !== task.model || context.effort !== task.effort) throw new Error("子任务真实 turn_context 模型或等级与目标不一致");
-    task.execution = { model: context.model as string, effort: context.effort as string, evidence: "turn_context" };
+    const native = await this.#context(thread, task.turnId);
+    if (native.model !== task.model || native.effort !== task.effort) throw new Error("子任务真实 turn_context 模型或等级与目标不一致");
+    task.execution = { model: native.model as string, effort: native.effort as string, evidence: "turn_context" };
     task.status = turn.status === "completed" ? "completed" : turn.status === "inProgress" ? "running" : turn.status === "interrupted" ? "interrupted" : "errored";
     await this.host.save(child); this.host.publish(task);
     const result = (turn.items ?? []).filter((item) => item.type === "agentMessage" && item.phase === "final_answer" && typeof item.text === "string").map((item) => item.text as string).join("\n\n");
     return { task: structuredClone(task), childThreadId: child.threadId, result: result.slice(0, 16000), resultTruncated: result.length > 16000 };
   }
 
-  async stop(parentThreadId: string, taskId: string) {
-    const link = (await this.host.links()).find((link) => link.hostTask?.id === taskId && link.hostTask.parentThreadId === parentThreadId);
-    if (!link?.hostTask?.turnId) throw new Error("子任务不存在或尚未启动");
-    const page = await this.host.client.request<{ data: CodexTurn[] }>("thread/turns/list", { threadId: link.threadId, limit: 1, sortDirection: "desc", itemsView: "full" });
-    if (page.data[0]?.id !== link.hostTask.turnId) throw new Error("子任务回合已变化，拒绝中断");
-    if (page.data[0].status === "inProgress") await this.host.client.request("turn/interrupt", { threadId: link.threadId, turnId: link.hostTask.turnId });
-    return this.read(parentThreadId, taskId);
+  async stop(parentThreadId: string, taskId: string, context?: HostTaskCallContext) {
+    const run = this.host.runHostTaskStop ?? (work => work());
+    return run(() => this.#stopOnce(parentThreadId, taskId, context));
+  }
+
+  async #stopOnce(parentThreadId: string, taskId: string, context?: HostTaskCallContext) {
+    const child = await this.#locate(taskId, parentThreadId);
+    if (!child.hostTask?.turnId) throw new Error("子任务不存在或尚未启动");
+    await this.#permit(child, parentThreadId, "stop", context);
+    const page = await this.host.client.request<{ data: CodexTurn[] }>("thread/turns/list", { threadId: child.threadId, limit: 1, sortDirection: "desc", itemsView: "full" });
+    if (page.data[0]?.id !== child.hostTask.turnId) throw new Error("子任务回合已变化，拒绝中断");
+    await this.#permit(child, parentThreadId, "stop", context);
+    if (page.data[0].status === "inProgress") await this.host.client.request("turn/interrupt", { threadId: child.threadId, turnId: child.hostTask.turnId });
+    return this.read(parentThreadId, taskId, false, { turnId: context?.turnId, nonce: context?.nonce, userInterrupt: context?.userInterrupt });
   }
 }

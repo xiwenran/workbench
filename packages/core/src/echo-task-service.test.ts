@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import test from "node:test";
-import { EchoTaskService } from "./echo-task-service.js";
+import { EchoTaskService, type HostTaskCall } from "./echo-task-service.js";
 import { CodexRpcError, type CodexConversationClient } from "./codex-conversation-client.js";
 import type { ConversationLink, CodexThread, CollaborationTask } from "./conversation-types.js";
 
@@ -22,7 +22,7 @@ async function fixture(provider: 'openai' | 'deepseek' = 'openai') {
   };
   await log("parent", "parent-turn");
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
-  let broad = false; let wrongModel = false; let externalTool = false; let turnStatus = "completed";
+  let broad = false; let wrongModel = false; let externalTool = false; let turnStatus = "completed"; let listedTurn = "child-turn";
   class Client extends EventEmitter {
     async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
       calls.push({ method, params });
@@ -36,7 +36,7 @@ async function fixture(provider: 'openai' | 'deepseek' = 'openai') {
           activePermissionProfile: { id: params.permissions, extends: ":read-only" }, sandbox: profile ? { type: "workspaceWrite", writableRoots: broad ? [cwd] : Object.keys(profile.filesystem), networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true } : { type: "readOnly", networkAccess: false } } as T;
       }
       if (method === "turn/start") return { turn: { id: "child-turn" } } as T;
-      if (method === "thread/turns/list") return { data: [{ id: "child-turn", status: turnStatus, items: [{ type: "agentMessage", phase: "commentary", text: "过程正文" }, { type: "agentMessage", phase: "final_answer", text: "真实结果" }, { type: "reasoning", text: "PRIVATE" }] }] } as T;
+      if (method === "thread/turns/list") return { data: [{ id: listedTurn, status: turnStatus, items: [{ type: "agentMessage", phase: "commentary", text: "过程正文" }, { type: "agentMessage", phase: "final_answer", text: "真实结果" }, { type: "reasoning", text: "PRIVATE" }] }] } as T;
       if (method === "turn/interrupt") { turnStatus = "interrupted"; return {} as T; }
       throw new Error(method);
     }
@@ -49,7 +49,31 @@ async function fixture(provider: 'openai' | 'deepseek' = 'openai') {
     instructions: async () => ({ instructions: "固定规则", config: {} }), execution: async () => ({ model: selectedModel, effort: selectedEffort, provider }), publish: () => {}
   });
   const spawn = (files: string[] = [], id = "call") => service.spawn("parent", "parent-turn", id, "nonce", { name: "测试", message: "只完成合同", writableFiles: files });
-  return { root, home, cwd, links, log, calls, service, spawn, invalidate: () => { parentValid = false; }, broaden: () => { broad = true; }, wrongModel: () => { wrongModel = true; }, external: () => { externalTool = true; }, running: () => { turnStatus = "inProgress"; } };
+  return { root, home, cwd, links, log, calls, service, spawn, invalidate: () => { parentValid = false; }, broaden: () => { broad = true; }, wrongModel: () => { wrongModel = true; }, external: () => { externalTool = true; }, running: () => { turnStatus = "inProgress"; }, driftTurn: () => { listedTurn = "other-turn"; } };
+}
+
+async function authorizedFixture() {
+  const f = await fixture();
+  const authorized: HostTaskCall[] = [];
+  let access: "read" | "stop" | Error = "stop";
+  let stopRuns = 0;
+  const inner = f.service.host;
+  const service = new EchoTaskService({
+    ...inner,
+    authorize: async (call) => {
+      authorized.push(call);
+      if (access instanceof Error) throw access;
+      return access;
+    },
+    runHostTaskStop: async work => { stopRuns++; return work(); }
+  });
+  const spawn = (files: string[] = [], id = "call") => service.spawn("parent", "parent-turn", id, "nonce", { name: "测试", message: "只完成合同", writableFiles: files });
+  return {
+    ...f, service, spawn, authorized,
+    allow: (value: "read" | "stop") => { access = value; },
+    deny: (error: Error) => { access = error; },
+    stopRuns: () => stopRuns
+  };
 }
 
 test("宿主默认只读，准确回读子回合与真实模型；不输出过程或隐藏推理", async () => {
@@ -226,4 +250,37 @@ test("接续主控接受已知策略省略false，显式true、无效值和未�
     await f.write([f.meta, { ...f.context, payload: { ...f.context.payload, sandbox_policy: sandbox } }]);
     await assert.rejects(f.service.assertControllerContinuation(link, "child-turn"), /网络权限未核实/);
   }
+});
+
+test("按原任务 ID 定位后走宿主授权，保留原父字段；未授权在原生副作用前拒绝", async () => {
+  const f = await authorizedFixture(); f.running(); const task = await f.spawn();
+  const read = await f.service.read("successor", task.id, false, { turnId: "s-turn", nonce: "nonce" });
+  assert.equal(read.task.id, task.id); assert.equal(read.task.parentThreadId, "parent"); assert.equal(read.task.parentTurnId, "parent-turn");
+  assert.equal(read.task.requestId, "call"); assert.equal(read.childThreadId, "child"); assert.equal(read.task.turnId, "child-turn");
+  assert.equal(f.authorized.at(-1)!.action, "read"); assert.equal(f.authorized.at(-1)!.task.parentThreadId, "parent");
+  const before = f.calls.filter(call => call.method === "turn/interrupt").length;
+  const stopped = await f.service.stop("successor", task.id, { turnId: "s-turn", nonce: "nonce" });
+  assert.equal(stopped.task.status, "interrupted"); assert.equal(stopped.task.parentThreadId, "parent"); assert.equal(stopped.task.turnId, "child-turn");
+  assert.deepEqual(f.calls.find(call => call.method === "turn/interrupt")!.params, { threadId: "child", turnId: "child-turn" });
+  assert.equal(f.stopRuns(), 1); assert.equal(f.authorized.filter(call => call.action === "stop").length, 2);
+  const denied = await authorizedFixture(); denied.running(); const blocked = await denied.spawn();
+  denied.deny(new Error("未列入确认范围"));
+  await assert.rejects(denied.service.stop("forged", blocked.id, { turnId: "s-turn", nonce: "nonce" }), /未列入确认范围/);
+  assert.equal(denied.calls.some(call => call.method === "turn/interrupt"), false);
+  assert.equal(denied.calls.filter(call => call.method === "thread/start").length, 1);
+  const drifted = await authorizedFixture(); drifted.running(); const live = await drifted.spawn(); drifted.driftTurn();
+  await assert.rejects(drifted.service.stop("successor", live.id, { turnId: "s-turn", nonce: "nonce" }), /回合已变化/);
+  assert.equal(drifted.calls.some(call => call.method === "turn/interrupt"), false);
+});
+
+test("只读授权不能 stop；内部刷新不走活动回合门禁；stop 后回读不再入锁", async () => {
+  const f = await authorizedFixture(); f.running(); const task = await f.spawn(); f.allow("read");
+  const read = await f.service.read("retired-parent", task.id, false, { internal: true });
+  assert.equal(read.task.parentThreadId, "parent"); assert.equal(f.authorized.at(-1)!.internal, true);
+  await assert.rejects(f.service.stop("retired-parent", task.id, { turnId: "old", nonce: "nonce" }), /没有停止权限/);
+  assert.equal(f.calls.some(call => call.method === "turn/interrupt"), false);
+  f.allow("stop");
+  const before = f.stopRuns();
+  await f.service.stop("successor", task.id, { turnId: "s-turn", nonce: "nonce" });
+  assert.equal(f.stopRuns(), before + 1);
 });

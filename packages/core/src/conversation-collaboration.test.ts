@@ -19,6 +19,7 @@ async function fixture(projectRegistered = false) {
   await fs.mkdir(path.join(home, "sessions"), { recursive: true }); await fs.mkdir(cwd);
   const turns = new Map<string, CodexTurn[]>(), threads = new Map<string, CodexThread>(), sessions = new Map<string, Record<string, unknown>>();
   const calls: { method: string; params: Record<string, unknown> }[] = [];
+  const responses: { requestId: string; result: Record<string, unknown> }[] = [];
   let sequence = 0, failCreate = false, failSteer = false, failSteerBefore = false, failStart = false, failStop = false, answerCount = 0;
   let nativeGate: { entered: () => void; wait: Promise<void> } | undefined;
   const log = async (id: string, turn: string, readonly = true) => {
@@ -70,6 +71,7 @@ async function fixture(projectRegistered = false) {
       throw new Error(`未实现 ${method}`);
     }
     respondApproval(threadId: string, requestId: string, _answer: unknown, nonce: string) { assert.equal(nonce, this.connectionNonce); answerCount++; }
+    respond(_threadId: string, requestId: string, result: Record<string, unknown>) { responses.push({ requestId, result }); }
   }
   const client = new Client();
   threads.set("parent", { id: "parent", cwd, status: { type: "idle" }, environments: [{ environmentId: "local", cwd }] });
@@ -99,7 +101,31 @@ async function fixture(projectRegistered = false) {
   const create = async () => { const p = await prepare(); return confirm("parent", { operationId: "confirm-one", previewId: p.previewId, expectedContractHash: p.contractHash, confirmed: true }); };
   const finish = (id: string) => { const t = turns.get(id)!.at(-1)!; t.status = "completed"; t.items!.push({ id: "final", type: "agentMessage", phase: "final_answer", text: "实际结果" }); threads.get(id)!.status = { type: "idle" }; };
   const question = (id: string) => client.emit("event", { method: "item/tool/requestUserInput", params: { threadId: id, turnId: turns.get(id)!.at(-1)!.id, questions: [{ id: "choice", options: [{ label: "继续" }] }] }, requestId: "question-native", connectionNonce: client.connectionNonce });
-  return { root, cwd, service, client, calls, make, contract, prepare, create, confirm, signInput, finish, question, turns, threads, sessions, log,
+  const completeTurn = (id: string) => {
+    const t = turns.get(id)!.at(-1)!; t.status = "completed"; threads.get(id)!.status = { type: "idle" };
+    client.emit("event", { method: "turn/completed", connectionNonce: client.connectionNonce, params: { threadId: id, turn: { id: t.id, status: "completed" } } });
+  };
+  const callTool = async (threadId: string, turnId: string, tool: string, args: Record<string, unknown>) => {
+    const requestId = `host-tool-${++sequence}`;
+    client.emit("event", { method: "item/tool/call", requestId, connectionNonce: client.connectionNonce, params: { threadId, turnId, callId: requestId, tool, arguments: args } });
+    for (let n = 0; n < 1000; n++) {
+      const response = responses.find(item => item.requestId === requestId);
+      if (response) return response.result;
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    assert.fail(`${tool} 未在 5 秒内返回`);
+  };
+  const toolResult = (result: Record<string, unknown>) => {
+    assert.equal(result.success, true, JSON.stringify(result));
+    return JSON.parse((result.contentItems as { text: string }[])[0]!.text);
+  };
+  const spawnHost = async (threadId = "parent") => {
+    const started = await service.startTurn(threadId, { text: "派发宿主子任务" });
+    const result = toolResult(await callTool(threadId, started.turnId, "tuyan_spawn_task", { name: "原任务", message: "只读核对原编号", writableFiles: [] }));
+    completeTurn(threadId);
+    return result as { id: string; parentThreadId: string; parentTurnId: string; requestId: string; turnId?: string; cwd: string };
+  };
+  return { root, cwd, service, client, calls, make, contract, prepare, create, confirm, signInput, finish, question, turns, threads, sessions, log, completeTurn, callTool, toolResult, spawnHost, responses,
     holdNative: () => {
       let entered!: () => void, release!: () => void;
       const started = new Promise<void>(resolve => { entered = resolve; });
@@ -895,4 +921,232 @@ test("evidence service: native completed event audits the real host parent and c
     assert.deepEqual(result?.hostTasks?.[0]?.reportItemIds, ["native-report"]);
     assert.equal(result?.hostTasks?.[0]?.turnId, t.currentTurnId);
   } finally { await service.dispose(); }
+});
+
+async function handoffController(f: Awaited<ReturnType<typeof fixture>>, from: string, op: string) {
+  const p = await f.service.prepareCollaboration(from, { action: "controller-handoff", operationId: `prepare-${op}`, summary: "管理既有宿主任务", nextStep: "按原编号接续", unresolvedOperations: [] });
+  const result = await f.service.confirmCollaboration(from, f.signInput(from, { operationId: `confirm-${op}`, previewId: p.previewId, expectedContractHash: p.contractHash, confirmed: true }));
+  assert.equal(result.kind, "controller-handoff");
+  if (result.kind !== "controller-handoff") throw new Error("未接管主控");
+  return { preview: p, result, next: result.controllerThreadId };
+}
+
+test("宿主接续修复：登记项目及可信旧孩子纳入，外项目和缺父身份拒绝", async () => {
+  for (const mode of ["new", "legacy", "foreign", "missing-parent"] as const) {
+    const f = await fixture(true);
+    let service = f.service;
+    try {
+      const host = await f.spawnHost();
+      const file = path.join(f.root, "codex-managed-conversation-links.json");
+      const links = JSON.parse(await fs.readFile(file, "utf8"));
+      const child = links.find((link: any) => link.hostTask?.id === host.id);
+      if (mode === "new") assert.equal(child.projectId, "registered-project");
+      else {
+        delete child.projectId;
+        if (mode === "foreign") child.projectId = "foreign";
+        if (mode === "missing-parent") child.hostTask.parentThreadId = "missing";
+        await fs.writeFile(file, JSON.stringify(links));
+        await service.dispose(); service = f.make();
+      }
+      const p = await service.prepareCollaboration("parent", { action: "controller-handoff", operationId: `project-${mode}`, summary: "核对项目", nextStep: "接续", unresolvedOperations: [] });
+      assert.equal(p.handoff?.hostTasks?.some(item => item.taskId === host.id) ?? false, mode === "new" || mode === "legacy");
+      if (mode === "new" || mode === "legacy") {
+        assert.equal(p.handoff!.hostTasks![0]!.projectId, "registered-project");
+        const result = await service.confirmCollaboration("parent", f.signInput("parent", { operationId: `confirm-${mode}`, previewId: p.previewId, expectedContractHash: p.contractHash, confirmed: true }));
+        assert.equal(result.kind, "controller-handoff");
+        if (result.kind !== "controller-handoff") throw new Error("未接管主控");
+        const read = f.toolResult(await f.callTool(result.controllerThreadId, f.turns.get(result.controllerThreadId)!.at(-1)!.id, "tuyan_read_task", { taskId: host.id, wait: false }));
+        assert.equal(read.task.id, host.id); assert.equal(read.childThreadId, child.threadId); assert.equal(read.task.turnId, host.turnId);
+        // Runtime authorization must also reject a project changed after confirmation.
+        const current = JSON.parse(await fs.readFile(file, "utf8"));
+        current.find((link: any) => link.hostTask?.id === host.id).projectId = "foreign";
+        await fs.writeFile(file, JSON.stringify(current)); await service.dispose(); service = f.make();
+        const started = await service.startTurn(result.controllerThreadId, { text: "读取原任务" });
+        const denied = await f.callTool(result.controllerThreadId, started.turnId, "tuyan_read_task", { taskId: host.id, wait: false });
+        assert.equal(denied.success, false);
+      }
+    } finally { await service.dispose(); }
+  }
+});
+
+test("宿主接续修复：主控空闲和服务恢复后的晚到结果使用目标回合", async () => {
+  for (const reopen of [false, true]) {
+    const f = await fixture(); let service = f.service;
+    try {
+      const host = await f.spawnHost();
+      const { next } = await handoffController(f, "parent", `late-${reopen}`);
+      const targetTurn = f.turns.get(next)!.at(-1)!.id;
+      f.completeTurn(next);
+      if (reopen) { await service.dispose(); service = f.make(); await service.readCollaboration(next); }
+      const child = JSON.parse(await fs.readFile(path.join(f.root, "codex-managed-conversation-links.json"), "utf8")).find((link: any) => link.hostTask?.id === host.id);
+      const seen: any[] = [];
+      service.onEvent(next, event => { if (event.method === "conversation/hostTaskUpdated") seen.push(event.params); });
+      f.finish(child.threadId); f.completeTurn(child.threadId);
+      for (let n = 0; n < 200 && !seen.length; n++) await new Promise(resolve => setTimeout(resolve, 5));
+      assert.equal(seen.length, 1); assert.equal(seen[0].threadId, next); assert.equal(seen[0].turnId, targetTurn); assert.equal(seen[0].childTurnId, host.turnId);
+    } finally { await service.dispose(); }
+  }
+});
+
+test("宿主接续修复：刷新读取及身份失败送当前主控并保留孩子来源", async () => {
+  for (const failure of ["read", "identity"] as const) {
+    const f = await fixture();
+    try {
+      const host = await f.spawnHost(); const { next } = await handoffController(f, "parent", `error-${failure}`);
+      const child = JSON.parse(await fs.readFile(path.join(f.root, "codex-managed-conversation-links.json"), "utf8")).find((link: any) => link.hostTask?.id === host.id);
+      const seen: any[] = [], old: any[] = [];
+      f.service.onEvent(next, event => { if (event.method === "conversation/hostTaskUpdated") seen.push(event.params); });
+      f.service.onEvent("parent", event => { if (event.method === "conversation/hostTaskUpdated") old.push(event.params); });
+      seen.length = 0; old.length = 0; // Subscribing replays earlier buffered events.
+      if (failure === "read") f.threads.delete(child.threadId);
+      else f.threads.get(child.threadId)!.cwd = path.join(f.cwd, "wrong");
+      f.client.emit("event", { method: "turn/completed", connectionNonce: f.client.connectionNonce, params: { threadId: child.threadId, turn: { id: host.turnId, status: "completed" } } });
+      for (let n = 0; n < 200 && !seen.length; n++) await new Promise(resolve => setTimeout(resolve, 5));
+      assert.equal(seen.length, 1); assert.equal(old.length, 0); assert.equal(seen[0].childTurnId, host.turnId);
+      assert.equal(seen[0].parentThreadId, "parent"); assert.equal(seen[0].parentTurnId, host.parentTurnId);
+      assert.equal(seen[0].item.status, "errored"); assert.ok(seen[0].item.error);
+    } finally { await f.service.dispose(); }
+  }
+});
+
+test("宿主任务随完成主控接续保留原编号，晚到结果送给新主控，旧主控不能变更", async () => {
+  const f = await fixture();
+  try {
+    const host = await f.spawnHost();
+    const child = [...JSON.parse(await fs.readFile(path.join(f.root, "codex-managed-conversation-links.json"), "utf8")) as Array<{ threadId: string; hostTask?: { id: string } }>].find(link => link.hostTask?.id === host.id)!;
+    const { preview, next } = await handoffController(f, "parent", "host-one");
+    assert.ok(preview.handoff?.hostTasks?.some(item => item.taskId === host.id && item.childThreadId === child.threadId && item.parentThreadId === "parent" && item.parentTurnId === host.parentTurnId && item.turnId === host.turnId));
+    assert.match(preview.contract.goal, new RegExp(host.id));
+    assert.equal(preview.handoff?.summary, "管理既有宿主任务");
+    const snap = await f.service.readCollaboration(next);
+    assert.ok(snap.hostTasks?.some(item => item.taskId === host.id && item.parentThreadId === "parent"));
+    const starts = f.calls.filter(c => c.method === "thread/start").length;
+    const read = f.toolResult(await f.callTool(next, f.turns.get(next)!.at(-1)!.id, "tuyan_read_task", { taskId: host.id, wait: false }));
+    assert.equal(read.task.id, host.id); assert.equal(read.task.parentThreadId, "parent"); assert.equal(read.task.parentTurnId, host.parentTurnId);
+    assert.equal(read.childThreadId, child.threadId); assert.equal(read.task.turnId, host.turnId);
+    assert.equal(f.calls.filter(c => c.method === "thread/start").length, starts);
+    const seen: Array<{ threadId: unknown; turnId: unknown; childTurnId: unknown }> = [];
+    f.service.onEvent(next, event => { if (event.method === "conversation/hostTaskUpdated") seen.push({ threadId: event.params.threadId, turnId: event.params.turnId, childTurnId: event.params.childTurnId }); });
+    f.finish(child.threadId);
+    f.client.emit("event", { method: "turn/completed", connectionNonce: f.client.connectionNonce, params: { threadId: child.threadId, turn: { id: host.turnId, status: "completed" } } });
+    for (let n = 0; n < 200 && !seen.length; n++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.deepEqual(seen, [{ threadId: next, turnId: f.turns.get(next)!.at(-1)!.id, childTurnId: host.turnId }]);
+    await assert.rejects(f.service.startTurn("parent", { text: "旧主控继续派发" }), /已经交出责任/);
+    const denied = await f.callTool("parent", f.turns.get("parent")!.at(-1)!.id, "tuyan_spawn_task", { name: "伪造", message: "不应创建", writableFiles: [] });
+    assert.equal(denied.success, false); assert.match(String((denied.contentItems as { text: string }[])[0]?.text ?? denied), /失效|交出|核实|有效父/);
+    assert.equal(f.calls.filter(c => c.method === "thread/start").length, starts);
+  } finally { await f.service.dispose(); }
+});
+
+test("连续移交逐边授权；缺快照、伪造、跨项目、身份变化、未知移交与 stop 竞态均拒绝", async () => {
+  const f = await fixture();
+  try {
+    const host = await f.spawnHost();
+    const { next: b } = await handoffController(f, "parent", "b");
+    f.completeTurn(b);
+    const { next: c } = await handoffController(f, b, "c");
+    const readC = f.toolResult(await f.callTool(c, f.turns.get(c)!.at(-1)!.id, "tuyan_read_task", { taskId: host.id, wait: false }));
+    assert.equal(readC.task.id, host.id); assert.equal(readC.task.parentThreadId, "parent");
+    f.completeTurn(c);
+    const bTurn = await f.service.startTurn(b, { text: "已退休主控变更" }).then(r => r.turnId).catch(() => "");
+    if (bTurn) {
+      const stopB = await f.callTool(b, bTurn, "tuyan_stop_task", { taskId: host.id });
+      assert.equal(stopB.success, false);
+    } else {
+      await assert.rejects(f.service.startTurn(b, { text: "已退休主控变更" }), /已经交出责任|尚未核实/);
+    }
+    const forged = await f.callTool(c, f.turns.get(c)!.at(-1)!.id, "tuyan_read_task", { taskId: "missing-task", wait: false });
+    assert.equal(forged.success, false);
+  } finally { await f.service.dispose(); }
+
+  const cross = await fixture();
+  try {
+    const host = await cross.spawnHost();
+    const linksFile = path.join(cross.root, "codex-managed-conversation-links.json");
+    const links = JSON.parse(await fs.readFile(linksFile, "utf8")) as Array<{ hostTask?: { id: string; cwd?: string }; cwd?: string; projectId?: string }>;
+    const child = links.find(link => link.hostTask?.id === host.id)!;
+    child.cwd = path.join(os.tmpdir(), "host-task-foreign-project");
+    child.hostTask!.cwd = child.cwd;
+    child.projectId = "foreign-project";
+    await fs.writeFile(linksFile, JSON.stringify(links));
+    await cross.service.dispose();
+    const reopened = cross.make();
+    const p = await reopened.prepareCollaboration("parent", { action: "controller-handoff", operationId: "prepare-cross", summary: "跨项目", nextStep: "核对", unresolvedOperations: [] });
+    assert.match(p.contract.goal, /未纳管/);
+    assert.equal(p.handoff?.hostTasks?.some(item => item.taskId === host.id) ?? false, false);
+    const result = await reopened.confirmCollaboration("parent", cross.signInput("parent", { operationId: "confirm-cross", previewId: p.previewId, expectedContractHash: p.contractHash, confirmed: true }));
+    if (result.kind !== "controller-handoff") throw new Error("未接管主控");
+    const next = result.controllerThreadId;
+    const denied = await cross.callTool(next, cross.turns.get(next)!.at(-1)!.id, "tuyan_read_task", { taskId: host.id, wait: false });
+    assert.equal(denied.success, false);
+    await reopened.dispose();
+  } catch (error) {
+    await cross.service.dispose().catch(() => {});
+    throw error;
+  }
+
+  const missing = await fixture();
+  try {
+    const host = await missing.spawnHost();
+    const p = await missing.service.prepareCollaboration("parent", { action: "controller-handoff", operationId: "prepare-old", summary: "旧快照", nextStep: "核对", unresolvedOperations: [] });
+    const store = new ConversationCollaborationStore(path.join(missing.root, "codex-managed-conversation-collaboration.json"));
+    let hash = p.contractHash;
+    await store.update(state => {
+      const preview = state.previews.find(item => item.previewId === p.previewId)!;
+      delete preview.handoff!.hostTasks;
+      hash = collaborationHash({ action: preview.action, contract: preview.contract, handoff: preview.handoff });
+      preview.contractHash = hash;
+    });
+    const result = await missing.service.confirmCollaboration("parent", missing.signInput("parent", { operationId: "confirm-old", previewId: p.previewId, expectedContractHash: hash, confirmed: true }));
+    if (result.kind !== "controller-handoff") throw new Error("未接管主控");
+    const next = result.controllerThreadId;
+    const denied = await missing.callTool(next, missing.turns.get(next)!.at(-1)!.id, "tuyan_read_task", { taskId: host.id, wait: false });
+    assert.equal(denied.success, false); assert.match(String((denied.contentItems as { text: string }[])[0]?.text ?? denied), /确认范围|不属于|快照|未列入/);
+  } finally { await missing.service.dispose(); }
+
+  const identity = await fixture();
+  try {
+    const host = await identity.spawnHost();
+    const p = await identity.service.prepareCollaboration("parent", { action: "controller-handoff", operationId: "prepare-identity", summary: "身份变化", nextStep: "核对", unresolvedOperations: [] });
+    const linksFile = path.join(identity.root, "codex-managed-conversation-links.json");
+    const links = JSON.parse(await fs.readFile(linksFile, "utf8")) as Array<{ hostTask?: { id: string; turnId?: string } }>;
+    const child = links.find(link => link.hostTask?.id === host.id)!;
+    child.hostTask!.turnId = "mutated-turn";
+    await fs.writeFile(linksFile, JSON.stringify(links));
+    await identity.service.dispose();
+    const reopened = identity.make();
+    await assert.rejects(reopened.confirmCollaboration("parent", identity.signInput("parent", { operationId: "confirm-identity", previewId: p.previewId, expectedContractHash: p.contractHash, confirmed: true })), /稳定身份|请重新准备|交接状态/);
+    await reopened.dispose();
+  } catch (error) {
+    await identity.service.dispose().catch(() => {});
+    throw error;
+  }
+
+  const failed = await fixture();
+  try {
+    const host = await failed.spawnHost();
+    const p = await failed.service.prepareCollaboration("parent", { action: "controller-handoff", operationId: "prepare-fail", summary: "失败移交", nextStep: "核对", unresolvedOperations: [] });
+    failed.failCreate();
+    await assert.rejects(failed.service.confirmCollaboration("parent", failed.signInput("parent", { operationId: "confirm-fail", previewId: p.previewId, expectedContractHash: p.contractHash, confirmed: true })), /响应丢失/);
+    const snap = await failed.service.readCollaboration("parent");
+    assert.equal(snap.handoffs!.find(item => item.previewId === p.previewId)!.transfer!.state, "unknown");
+    assert.ok(snap.hostTasks?.some(item => item.taskId === host.id && item.parentThreadId === "parent"));
+    await assert.rejects(failed.service.startTurn("parent", { text: "失败后原主控仍在" }), /交接尚未核实|已经交出/);
+  } finally { await failed.service.dispose(); }
+
+  const race = await fixture();
+  try {
+    const host = await race.spawnHost();
+    const { next: b } = await handoffController(race, "parent", "race-b");
+    race.completeTurn(b);
+    const p = await race.service.prepareCollaboration(b, { action: "controller-handoff", operationId: "prepare-race", summary: "竞态", nextStep: "继续", unresolvedOperations: [] });
+    const input = race.signInput(b, { operationId: "confirm-race", previewId: p.previewId, expectedContractHash: p.contractHash, confirmed: true });
+    const interrupts = race.calls.filter(c => c.method === "turn/interrupt").length;
+    const gate = race.holdNative(), confirming = race.service.confirmCollaboration(b, input); await gate.started;
+    const stopping = race.service.interrupt(b);
+    gate.release();
+    const settled = await Promise.allSettled([confirming, stopping]);
+    assert.equal(settled[0]!.status, "fulfilled");
+    assert.equal(race.calls.filter(c => c.method === "turn/interrupt").length, interrupts);
+  } finally { await race.service.dispose(); }
 });
