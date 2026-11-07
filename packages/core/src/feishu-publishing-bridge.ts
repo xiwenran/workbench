@@ -49,7 +49,7 @@ export class FeishuPublishingBridge implements FeishuPublishingImportHandler {
     if (!Number.isFinite(Date.parse(input.scheduledAt)) || Date.parse(input.scheduledAt) <= (this.options.now?.() ?? Date.now())) throw Error('请将比特笔记顺延到未来排期');
     const state = await this.publishing.view(projectId);
     const binding = state.bindings.find(b => b.id === input.bitbrowser!.bindingId);
-    if (!binding || binding.channel !== 'bitbrowser' || binding.name !== input.accountName || !binding.enabled || !binding.verifiedAt) throw Error('请核对并启用目标账号的比特绑定');
+    if (!binding || binding.channel !== 'bitbrowser' || binding.name !== input.accountName || !binding.enabled) throw Error('请登记并启用目标账号的比特绑定');
     if(images){
       const inspected=await inspectPublishingTask({schemaVersion:1,taskId:'feishu-import-preflight',platform:'xiaohongshu',channel:'bitbrowser',accountId:binding.accountId,profileId:binding.connectionId,title:input.title,content:[input.body,...(input.tags||[])].join('\n'),images,review:input.bitbrowser.review});
       if(inspected.reviewReport.issues.length)throw Error(inspected.reviewReport.issues.join('；'));
@@ -99,7 +99,8 @@ export class FeishuPublishingBridge implements FeishuPublishingImportHandler {
   }
   async afterOutcome(projectId:string,item:WorkspacePublication){
     if(!item.feishu)return;
-    const status=item.status==='published'&&item.record?.evidence?.status==='published'?'已发布':item.status==='submitting'&&item.record?.evidence?.status==='pending'?'发布中':item.status==='failed'?'发布失败':null;
+    const loginBeforeSubmit=item.requiredAction==='login'&&item.status==='prepared'&&item.record?.submissionFailure?.code==='safety-login'&&item.record.submissionFailure.noPointerInput&&!item.record.submissionReceipt;
+    const status=item.status==='published'&&item.record?.evidence?.status==='published'?'已发布':item.status==='submitting'&&item.record?.evidence?.status==='pending'?'发布中':item.status==='failed'||loginBeforeSubmit?'发布失败':null;
     if(!status)return; // 未知保留本地防重复与原任务，只核验，不冒写成功。
     const fields=await this.row(projectId,item.feishu.recordId);
     if(feishuPublicationIdentity(fields)!==item.feishu.expected)throw Error('飞书记录已变化，保留平台结果待人工核对');

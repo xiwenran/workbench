@@ -8,6 +8,25 @@ import { PublishingWorkspaceService } from './publishing-workspace.js';
 import { PublishingLedger } from './publishing-ledger.js';
 import { BrowserPublishingService, type PublishingTask, type PublishingPreview } from './browser-publishing.js';
 import {PublishingBeforeClickError} from './publishing-submission.js';
+import { PublishingSafetyStop } from './publishing-safety.js';
+
+test('无需设置页核对，发布准备时登录失效持久提示并可重试原任务，回写错误不盖登录原因',async()=>{
+ const f=await fixture();let loggedIn=false,outcomes=0;
+ const originalAdapter=f.options.adapter;
+ const service=new PublishingWorkspaceService({...f.options,adapter:()=>{
+  const adapter=originalAdapter();return {...adapter,prepare:async(task:PublishingTask)=>{if(!loggedIn)throw new PublishingSafetyStop('login');return adapter.prepare(task);}};
+ },afterOutcome:async()=>{outcomes++;throw Error('write failed');}});
+ try{
+  let view=await service.createTask('p1',1,f.input),item=view.tasks[0]!;
+  view=await service.prepare('p1',view.revision,item.id);
+  assert.equal(view.tasks[0]!.requiredAction,'login');assert.match(view.tasks[0]!.message!,/重新登录/);
+  assert.equal(view.tasks[0]!.status,'failed');assert.equal(f.submits(),0);
+  assert.equal((await f.options.ledger.status('xiaohongshu','authorA')).stop,undefined);
+  loggedIn=true;view=await service.retryPreparation('p1',view.revision,item.id,item.digest);
+  assert.equal(view.tasks[0]!.status,'prepared');assert.equal(view.tasks[0]!.requiredAction,undefined);
+  assert.equal(outcomes,0); // 无飞书关联不调用回写。
+ }finally{await service.dispose();await f.service.dispose();}
+});
 
 async function fixture() {
   const root = await mkdtemp(path.join(tmpdir(), 'publishing-workspace-'));
@@ -89,12 +108,11 @@ test('最终只读复核失败的核心记录会同步回待确认，不误记�
  assert.equal(view.tasks[0]!.status,'prepared');assert.equal(view.tasks[0]!.approvedDigest,undefined);assert.equal(submits,0);
  assert.equal(view.tasks[0]!.record?.submissionFailure?.noPointerInput,true);assert.doesNotMatch(view.tasks[0]!.message!,/synthetic private/);await service.dispose();
 });
-test('账号核对与排期授权分离，重开不会自动执行，未知任务不能再次运行', async () => {
+test('保存账号即可准备但发布仍需排期授权，重开不会自动执行，未知不能重发', async () => {
   const f = await fixture();
   let view = await f.service.createTask('p1', 1, f.input), task = view.tasks[0]!;
   assert.equal(f.prepares(), 0);
-  await assert.rejects(f.service.prepare('p1', view.revision, task.id), /先核对/);
-  view = await f.service.verifyBinding('p1', view.revision, f.bindingId);
+  assert.equal(view.bindings[0]!.verifiedAt, undefined);
   view = await f.service.prepare('p1', view.revision, task.id);
   await assert.rejects(f.service.run('p1', view.revision, task.id), /明确发布授权/);
   view = await f.service.approve('p1', view.revision, task.id, task.digest);

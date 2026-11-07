@@ -9,25 +9,57 @@ import { PublishingWorkspaceService } from './publishing-workspace.js';
 import { PublishingLedger } from './publishing-ledger.js';
 import type { PublishingTask } from './browser-publishing.js';
 import type { ZhifaImportInput } from './zhifa-integration-types.js';
+import { PublishingSafetyStop } from './publishing-safety.js';
 
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6Xs8AAAAASUVORK5CYII=','base64');
+
+test('未标人工核对也可建档；到点准备登录失效回写失败，登录后只重试原任务',async()=>{
+ const f=await fixture();try{
+  assert.equal((await f.service.view('p1')).bindings[0]!.verifiedAt,undefined);
+  const id=await f.bridge.attach('p1',f.entry);
+  f.row.fields['小红书发布状态']='待发布';f.setLogin(false);f.due();
+  await f.service.start('p1',true);await f.service.tick('p1');f.service.stop('p1');
+  let view=await f.service.view('p1');const item=view.tasks[0]!;
+  assert.equal(item.status,'failed');assert.equal(item.requiredAction,'login');assert.match(item.message!,/重新登录/);
+  assert.deepEqual(f.writes,[{id:'rec-test',status:'发布失败'}]);assert.equal(f.submits(),0);
+  assert.equal((await f.service.ledger.status('xiaohongshu','authorA')).stop,undefined);
+  f.setLogin(true);view=await f.service.retryPreparation('p1',view.revision,id,item.digest);
+  assert.equal(view.tasks[0]!.status,'prepared');assert.equal(view.tasks.length,1);assert.equal(view.tasks[0]!.requiredAction,undefined);
+  assert.match(view.tasks[0]!.message!,/改回「待发布」/);
+  view=await f.service.approve('p1',view.revision,id,item.digest);
+  view=await f.service.run('p1',view.revision,id);assert.equal(f.submits(),0);assert.equal(view.tasks[0]!.status,'queued');
+  f.row.fields['小红书发布状态']='待发布';
+  view=await f.service.run('p1',view.revision,id);assert.equal(f.submits(),1);assert.equal(view.tasks[0]!.status,'unknown');
+ }finally{await f.service.dispose();}
+});
+test('提交前登录失效回写失败，未知提交不冒写失败',async()=>{
+ const f=await fixture();try{
+  const id=await f.bridge.attach('p1',f.entry);let view=await f.service.view('p1');
+  view=await f.service.prepare('p1',view.revision,id);view=await f.service.approve('p1',view.revision,id,view.tasks[0]!.digest);
+  f.row.fields['小红书发布状态']='待发布';f.due();f.setLogin(false);
+  view=await f.service.run('p1',view.revision,id);
+  assert.equal(view.tasks[0]!.status,'prepared');assert.equal(view.tasks[0]!.requiredAction,'login');
+  assert.equal(f.writes.at(-1)!.status,'发布失败');assert.equal(f.submits(),0);
+  assert.equal((await f.service.ledger.status('xiaohongshu','authorA')).stop,undefined);
+ }finally{await f.service.dispose();}
+});
 async function fixture(){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'feishu-bitbridge-'));await fs.writeFile(path.join(root,'image.png'),png);
- let now=Date.parse('2030-01-01T00:00:00Z'),submits=0,prepares=0;
+ let now=Date.parse('2030-01-01T00:00:00Z'),submits=0,prepares=0,loggedIn=true;
  let bridge:FeishuPublishingBridge;
  const service=new PublishingWorkspaceService({projectRoot:async id=>{assert.equal(id,'p1');return root;},ledger:new PublishingLedger(path.join(root,'ledger')),now:()=>now,
  beforeSubmit:(id,item)=>bridge.beforeSubmit(id,item),afterOutcome:(id,item)=>bridge.afterOutcome(id,item),
  adapter:()=>{
   const preview=(t:PublishingTask)=>({accountId:t.accountId,title:t.title,content:t.content,imageCount:1,imageKeys:[createHash('sha256').update(png).digest('hex')],targetId:'fixture-window'});
-  return {account:async()=>({id:'authorA',name:'账号甲'}),close(){},prepare:async t=>{prepares++;return preview(t);},inspect:async t=>preview(t),submit:async()=>{submits++;},verify:async()=>({status:'unknown' as const,reason:'隔离测试不调用真实平台'})};
+  return {account:async()=>({id:'authorA',name:'账号甲'}),close(){},prepare:async t=>{prepares++;if(!loggedIn)throw new PublishingSafetyStop('login');return preview(t);},inspect:async t=>{if(!loggedIn)throw new PublishingSafetyStop('login');return preview(t);},submit:async()=>{submits++;},verify:async()=>({status:'unknown' as const,reason:'隔离测试不调用真实平台'})};
  }});
  let state=await service.addBinding('p1',0,{name:'账号甲',channel:'bitbrowser',accountId:'authorA',connectionId:'fixture-window'});
- const bindingId=state.bindings[0]!.id;state=await service.verifyBinding('p1',state.revision,bindingId);
+ const bindingId=state.bindings[0]!.id;
  const input:ZhifaImportInput={sourceId:'s1',noteKey:'n1',platform:'xiaohongshu',channel:'bitbrowser',accountName:'账号甲',scheduledAt:'2030-01-02T08:00:00+08:00',title:'测试图文',body:'测试正文',tags:['#开发记录'],bitbrowser:{bindingId,review:{rightsConfirmed:true,factsConfirmed:true,platformRulesConfirmed:true,aiGenerated:false,commercial:false}}};
  const fields:Record<string,unknown>={'导入指纹':'a'.repeat(64),'标题':input.title,'正文':input.body,'标签':input.tags!.join('\n'),'发布时间':Date.parse(input.scheduledAt),'小红书账号':'账号甲','小红书发布渠道':'比特浏览器','小红书发布状态':'待处理','素材':[{file_token:'file-test'}]};
  const row={record_id:'rec-test',fields:structuredClone(fields)},writes:{id:string;status:string}[]=[];
  bridge=new FeishuPublishingBridge(service,{now:()=>now,rows:async()=>[row],updateStatus:async(_p,id,status)=>{writes.push({id,status});row.fields['小红书发布状态']=status;}});
- return {root,service,bridge,input,fields,row,writes,entry:{input,recordId:row.record_id,fields,images:[path.join(root,'image.png')]},submits:()=>submits,prepares:()=>prepares,due:()=>{now=Date.parse(input.scheduledAt);}};
+ return {root,service,bridge,input,fields,row,writes,setLogin:(value:boolean)=>{loggedIn=value;},entry:{input,recordId:row.record_id,fields,images:[path.join(root,'image.png')]},submits:()=>submits,prepares:()=>prepares,due:()=>{now=Date.parse(input.scheduledAt);}};
 }
 test('比特导入保留素材且只创建草稿，同一飞书记录重复关联幂等',async()=>{
  const f=await fixture();try{
@@ -38,7 +70,7 @@ test('比特导入保留素材且只创建草稿，同一飞书记录重复关�
   assert.deepEqual(await fs.readFile(state.tasks[0]!.task.images[0]!),png);
  }finally{await f.service.dispose();}
 });
-test('未核对账号、缺内容声明、过期时间均在建档前拒绝',async()=>{
+test('账号错配、缺内容声明、过期时间均在建档前拒绝',async()=>{
  const f=await fixture();try{
   await assert.rejects(f.bridge.validateImport('p1',{...f.input,accountName:'另一个账号'}),/绑定/);
   await assert.rejects(f.bridge.validateImport('p1',{...f.input,bitbrowser:{...f.input.bitbrowser!,review:{...f.input.bitbrowser!.review,factsConfirmed:false}}}),/声明/);

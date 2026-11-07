@@ -18,6 +18,40 @@ import {assertStaticPublishingImage} from './publishing-image-evidence.js';
 const safePageSettings={titleCount:4,titleLimit:20,contentCount:4,contentLimit:1000,visibility:'公开可见',scheduled:false,original:false,declarations:[]};
 const imageHash = createHash('sha256').update(Buffer.from('89504e470d0a1a0a', 'hex')).digest('hex');
 
+test('准备和重试登录失效只失败原尝试，重新登录可复用原任务，身份错配仍停账号',async()=>{
+ for(const code of ['login','identity'] as const){
+  const f=await fixture(),prepare=f.adapter.prepare;
+  f.adapter.prepare=async()=>{throw new PublishingSafetyStop(code);};
+  await assert.rejects(f.service.prepare(f.task),PublishingSafetyStop);
+  const status=await f.ledger.status(f.task.platform,f.task.accountId),record=await f.service.read(f.task.taskId);
+  assert.equal(Boolean(status.stop),code==='identity');assert.equal(f.clicks(),0);
+  if(code==='identity'){await assert.rejects(f.service.retryPreparation(f.task.taskId,record.digest),/暂停/);continue;}
+  await assert.rejects(f.service.retryPreparation(f.task.taskId,record.digest),PublishingSafetyStop);
+  assert.equal((await f.ledger.status(f.task.platform,f.task.accountId)).stop,undefined);
+  f.adapter.prepare=prepare;
+  assert.equal((await f.service.retryPreparation(f.task.taskId,record.digest)).status,'prepared');
+  assert.equal((await f.ledger.status(f.task.platform,f.task.accountId)).attempts.length,1);
+ }
+});
+test('提交前登录失效零发送且不暂停账号，恢复登录后原任务可提交一次',async()=>{
+ const f=await fixture(),record=await f.service.prepare(f.task),inspect=f.adapter.inspect;
+ f.adapter.inspect=async()=>{throw new PublishingSafetyStop('login');};
+ await assert.rejects(f.service.submit(f.task.taskId,record.digest),/登录/);
+ assert.equal(f.clicks(),0);assert.equal((await f.ledger.status(f.task.platform,f.task.accountId)).stop,undefined);
+ assert.equal((await f.service.read(f.task.taskId)).submissionFailure?.noPointerInput,true);
+ f.adapter.inspect=inspect;
+ const result=await f.service.submit(f.task.taskId,record.digest);
+ assert.equal(f.clicks(),1);assert.equal(result.status,'unknown');
+ await assert.rejects(f.service.retryPreparation(f.task.taskId,record.digest),/提交|结果未明/);
+});
+test('发送后即使报登录失效也保留未知和账号停止，不当作安全重试',async()=>{
+ const f=await fixture(),record=await f.service.prepare(f.task);
+ f.adapter.submit=async()=>{throw new PublishingSafetyStop('login');};
+ assert.equal((await f.service.submit(f.task.taskId,record.digest)).status,'unknown');
+ assert.ok((await f.ledger.status(f.task.platform,f.task.accountId)).stop);
+ await assert.rejects(f.service.submit(f.task.taskId,record.digest),/再次提交/);
+});
+
 test('新版封闭发布组件精确定位发布按钮，遮挡或多目标时零鼠标事件',async()=>{
  const events:string[]=[];let point:unknown={x:700,y:900},duplicate=false;
  const fake={assertSafe:async()=>{},evaluate:async()=>true,send:async(method:string,params:any)=>{
@@ -353,7 +387,8 @@ test('比特接口只接受本机地址，凭据及上游错误正文不进入�
   assert.throws(() => new BitBrowserClient({ address: 'https://external.example' }), /本机/);
   const client = new BitBrowserClient({ fetch: async () => new Response(JSON.stringify({ success: false, msg: 'private-key' })) });
   await assert.rejects(client.health(), error => error instanceof Error && !error.message.includes('private-key'));
-  const bad = new BitBrowserClient({ fetch: async () => Response.json({ success: true, data: { ws: 'ws://external.example/devtools/browser/test' } }) });
+  class IsolatedClient extends BitBrowserClient { protected async existingWindow() { return undefined; } }
+  const bad = new IsolatedClient({ fetch: async () => Response.json({ success: true, data: { ws: 'ws://external.example/devtools/browser/test' } }) });
   await assert.rejects(bad.open('test'), /本机/);
 });
 

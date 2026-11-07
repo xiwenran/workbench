@@ -329,10 +329,10 @@ test('读取已保存知发草稿只填入表单，封面前置，不自动上�
   } finally { await act(async () => root.unmount()); Object.assign(api, original); workbench.listLocalDrafts = originalDrafts.list; workbench.readLocalDraft = originalDrafts.read; }
 });
 
-test('核对登录账号须经确认，连接保存只向本机提交且空密钥明确清除', async () => {
+test('账号保存即用，不显示人工核对及内部恢复控件，连接空密钥明确清除', async () => {
   const original = { ...api }, { root, button } = setup();
   const calls: Array<{ path: string; body: object }> = [];
-  api.read = async () => ({ ...sample('p1'), connection: { address: 'http://127.0.0.1:54346', apiKeyConfigured: true, sessionOnly: true } });
+  api.read = async () => ({ ...sample('p1'), accountStates: [{bindingId:'b1',locked:true,stop:{reason:'旧结果未知',at:'2026-11-02T00:00:00Z'},digest:'old',attempts:[]}], connection: { address: 'http://127.0.0.1:54346', apiKeyConfigured: true, sessionOnly: true } });
   api.mutate = async (_project, path, body) => { calls.push({ path, body }); return sample('p1'); };
   try {
     await act(async () => root.render(<PublishingAccountSettings projectId="p1" onOpenSettings={() => {}} />));
@@ -340,14 +340,11 @@ test('核对登录账号须经确认，连接保存只向本机提交且空密�
     assert.ok(password); assert.equal(password.value, ''); assert.equal(password.getAttribute('autocomplete') ?? password.getAttribute('autoComplete'), 'off');
     await act(async () => (document.querySelector('form') as HTMLFormElement).dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
     assert.deepEqual(calls, [{ path: '/connection', body: { revision: 1, address: 'http://127.0.0.1:54346', apiKey: null } }]);
-    await act(async () => button('登录核对').click());
-    assert.equal(calls.length, 1);
-    assert.match(document.querySelector('[role="dialog"]')!.textContent!, /将打开比特窗口 window-id/);
-    await act(async () => button('返回检查').click());
-    assert.equal(calls.length, 1);
-    await act(async () => button('登录核对').click());
-    await act(async () => button('确认继续').click());
-    assert.equal(calls[1]?.path, '/bindings/b1/verify');
+    assert.match(document.body.textContent!, /已启用/);
+    assert.doesNotMatch(document.body.textContent!, /登录核对|未核对|已核对|账号已暂停|恢复原因|恢复账号占用|解除暂停|恢复项目占用/);
+    assert.equal(document.querySelector('[role="dialog"]'), null);
+    await act(async () => button('停用').click());
+    assert.equal(calls[1]?.path, '/bindings/b1/enabled');
   } finally { await act(async () => root.unmount()); Object.assign(api, original); }
 });
 
@@ -377,7 +374,7 @@ test('发布页默认 AI 安排且没有账号管理，AI 草稿只载入核对�
   } finally { await act(async () => root.unmount()); Object.assign(api, original); }
 });
 
-test('账号设置载入 AI 账号草稿后须主动保存，核对登录仍须二次确认', async () => {
+test('账号设置载入 AI 账号草稿后主动保存，保存后无需登录核对', async () => {
   const original = { ...api }, { root, button } = setup();
   api.read = async () => sample('p1');
   const calls: Array<{ path: string; body: object }> = [];
@@ -389,9 +386,9 @@ test('账号设置载入 AI 账号草稿后须主动保存，核对登录仍须�
     assert.deepEqual(calls, []);
     await act(async () => document.querySelectorAll('form')[1]!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
     assert.deepEqual(calls, [{ path: '/bindings', body: { revision: 1, name: 'AI账号', channel: 'bitbrowser', accountId: 'platform-uid', connectionId: 'bit-window' } }]);
-    await act(async () => button('登录核对').click());
     assert.equal(calls.length, 1);
-    assert.ok(document.querySelector('[role="dialog"]'));
+    assert.equal(document.querySelector('[role="dialog"]'),null);
+    assert.doesNotMatch(document.body.textContent!, /登录核对|未核对/);
   } finally { await act(async () => root.unmount()); Object.assign(api, original); }
 });
 

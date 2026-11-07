@@ -19,13 +19,13 @@ const creatorPublicationConfirmed = (item: Publication) => item.record?.creatorV
 const publicationLabel = (item: Publication) => item.record?.manualPublication ? item.record.evidence?.status === 'published' && item.record.evidence.source === 'manual-user-confirmation' ? '人工发布已确认' : item.record.evidence?.status === 'pending' ? '人工提交，待公开核验' : '人工登记结果待核对' : item.record?.creatorVerification?.status === 'published' && item.record.evidence?.status !== 'published' ? creatorPublicationConfirmed(item) ? publicDetailVerified(item) ? '后台已发布，公开详情已核验' : '后台已发布，公开详情待核验' : '找到后台候选，待核对本次内容' : statusLabels[item.status];
 type Confirmation = { title: string; text: string; path: string; body: object; cleanup?: PublishingSnapshotCleanupPlan };
 
-type WorkspaceProps = { projectId: string | null; onOpenSettings: () => void; conversation?: PublishingConversationProps };
+type WorkspaceProps = { projectId: string | null; onOpenSettings: () => void; conversation?: PublishingConversationProps; initialSection?: 'create' | 'tasks' };
 type Proposal = { id: string; kind: 'task' | 'account' | 'settings'; value: Record<string, unknown>; digest: string; createdAt: string; applied?: boolean; dismissed?: boolean };
 
-export function PublishingWorkspacePanel({ projectId, onOpenSettings, conversation }: WorkspaceProps) {
+export function PublishingWorkspacePanel({ projectId, onOpenSettings, conversation, initialSection }: WorkspaceProps) {
   // 每个项目独立挂载；旧项目的表单、弹窗与异步回包不会进入新项目。
   if (!projectId) return <div className="publishing-workspace"><p>请先到项目管理新建或登记项目文件夹。</p></div>;
-  return <ProjectWorkspace key={projectId} projectId={projectId} onOpenSettings={onOpenSettings} conversation={conversation} />;
+  return <ProjectWorkspace key={projectId} projectId={projectId} onOpenSettings={onOpenSettings} conversation={conversation} initialSection={initialSection} />;
 }
 
 export function PublishingAccountSettings({ projectId, onOpenSettings, conversation }: WorkspaceProps) {
@@ -33,10 +33,10 @@ export function PublishingAccountSettings({ projectId, onOpenSettings, conversat
   return <ProjectWorkspace key={projectId} projectId={projectId} onOpenSettings={onOpenSettings} conversation={conversation} accountSettings />;
 }
 
-function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSettings = false }: WorkspaceProps & { projectId: string; accountSettings?: boolean }) {
+function ProjectWorkspace({ projectId, onOpenSettings, conversation, initialSection, accountSettings = false }: WorkspaceProps & { projectId: string; accountSettings?: boolean }) {
   const [view, setView] = useState<PublishingWorkspaceView | null>(null);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const [section, setSection] = useState(accountSettings ? 'accounts' : 'create');
+  const [section, setSection] = useState(accountSettings ? 'accounts' : initialSection ?? 'create');
   const [advanced, setAdvanced] = useState(false), [proposals, setProposals] = useState<Proposal[]>([]), [proposalError, setProposalError] = useState('');
   const proposalRequest = useRef(0);
   const [selected, setSelected] = useState(''), [filterStatus, setFilterStatus] = useState(''), [filterAccount, setFilterAccount] = useState('');
@@ -49,7 +49,6 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
   const [localDrafts, setLocalDrafts] = useState<LocalDraft[]>([]), [localDraftId, setLocalDraftId] = useState('');
   const [draftLoading, setDraftLoading] = useState(false);
   const draftRequest = useRef(0);
-  const [reasons, setReasons] = useState<Record<string, string>>({});
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [cleanupPlan, setCleanupPlan] = useState<{ identity: string; plan: PublishingSnapshotCleanupPlan } | null>(null);
   const cleanupIdentityRef = useRef('');
@@ -172,16 +171,9 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
           {proposalError && <p role="alert">{proposalError}</p>}
           {proposals.filter(item => item.kind === 'account' && !item.applied && !item.dismissed).map(item => <article key={item.id}><p>AI 账号草稿：{typeof item.value.name === 'string' ? item.value.name : '待核对账号'}</p><button type="button" onClick={() => { loadProposal(item); setRegistering(true); }}>载入账号草稿</button><button type="button" disabled={busy} onClick={() => { void dismissProposal(item); }}>忽略建议</button></article>)}
           {!view.bindings.length && <p>尚未登记发布账号。</p>}
-          {view.bindings.map(item => { const state = view.accountStates.find(entry => entry.bindingId === item.id); return <article className="publishing-workspace__account" key={item.id}>
-            <div className="zf-row"><span className="zf-row__label" title={`小红书账号 ${item.accountId}`}>{item.name}</span><div className="zf-row__control"><span className="zf-tag">{item.channel === 'bitbrowser' ? `比特 · ID ${item.connectionId}` : `蚁小二 · ${item.connectionId}`}</span><span className={`zf-tag ${item.enabled ? item.verifiedAt ? 'is-ok' : 'is-warn' : ''}`} title={item.verifiedAt ? `核对于 ${timeLabel(item.verifiedAt)}` : undefined}>{!item.enabled ? '已停用' : item.verifiedAt ? '已核对' : '未核对'}</span>{button('登录核对', () => setConfirmation({ title: '核对登录账号', text: item.channel === 'bitbrowser' ? `将打开比特窗口 ${item.connectionId}，核对实际登录的小红书账号是否为 ${item.accountId}。此步骤不上传或发布内容。` : `将查询蚁小二账号 ${item.connectionId}，核对绑定的小红书账号是否为 ${item.accountId}。此步骤不上传或发布内容。`, path: `/bindings/${item.id}/verify`, body: { revision: view.revision } }), !item.enabled)}{button(item.enabled ? '停用' : '启用', () => { void mutate(`/bindings/${item.id}/enabled`, { revision: view.revision, enabled: !item.enabled }); })}</div></div>
-            {state?.locked && <p role="status">账号正在占用。确认原执行进程已结束后可恢复占用。</p>}
-            {state?.stop && <p role="status">账号已暂停：{state.stop.reason}（{timeLabel(state.stop.at)}）</p>}
-            {(state?.locked || state?.stop) && <><label>恢复原因<input aria-label={`恢复原因 ${item.name}`} value={reasons[item.id] ?? ''} onChange={e => setReasons({ ...reasons, [item.id]: e.target.value })} /></label><div className="publishing-workspace__actions">
-              {state.locked && button('恢复账号占用', () => setConfirmation({ title: '恢复账号占用', text: `账号：${item.name}。${reasons[item.id]}。请确认原执行进程已结束。`, path: `/accounts/${item.id}/recover`, body: {} }), !reasons[item.id]?.trim())}
-              {state.stop && button('确认核对并解除暂停', () => setConfirmation({ title: '解除账号暂停', text: `账号：${item.name}。暂停原因：${state.stop?.reason}。核对说明：${reasons[item.id]}。此操作不会重发结果未明的任务。`, path: `/accounts/${item.id}/acknowledge`, body: { digest: state.digest, reason: reasons[item.id]?.trim() } }), !reasons[item.id]?.trim())}
-            </div></>}
-          </article>; })}
-          <div className="publishing-workspace__actions">{button('恢复项目占用', () => setConfirmation({ title: '恢复项目占用', text: '仅在确认原执行进程已结束后操作。恢复不会重新发布任务。', path: '/recover', body: {} }))}</div>
+          {view.bindings.map(item => <article className="publishing-workspace__account" key={item.id}>
+            <div className="zf-row"><span className="zf-row__label" title={`小红书账号 ${item.accountId}`}>{item.name}</span><div className="zf-row__control"><span className="zf-tag">{item.channel === 'bitbrowser' ? `比特 · ID ${item.connectionId}` : `蚁小二 · ${item.connectionId}`}</span><span className={`zf-tag ${item.enabled ? 'is-ok' : ''}`}>{item.enabled ? '已启用' : '已停用'}</span>{button(item.enabled ? '停用' : '启用', () => { void mutate(`/bindings/${item.id}/enabled`, { revision: view.revision, enabled: !item.enabled }); })}</div></div>
+          </article>)}
           </section>
           <section className="settings-card zf-settings-card"><h3>比特浏览器</h3>
           <form className="publishing-workspace__form" onSubmit={event => { event.preventDefault(); void (async () => {
@@ -203,7 +195,7 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
           </form></WorkbenchModal>}
         </div>}
         {!accountSettings && section === 'create' && <section className="publishing-workspace__body publishing-workspace__arrange"><h3>AI安排</h3>
-          {view.bindings.length === 0 && <p>尚未登记发布账号，请先到「设置 → 发布账号」完成登记与登录核对。</p>}
+          {view.bindings.length === 0 && <p>尚未登记发布账号，请先到「设置 → 发布账号」完成登记。</p>}
           {conversation ? <PublishingConversation {...conversation} purpose="task" onTurnCompleted={turnCompleted} /> : null}
           {proposalError && <p role="alert">{proposalError}</p>}
           {proposals.filter(item => item.kind === 'task' && !item.applied && !item.dismissed).map(item => <article className="publishing-workspace__proposal" key={item.id}><strong>{typeof item.value.title === 'string' ? item.value.title : '待核对发布草稿'}</strong><button type="button" onClick={() => loadProposal(item)}>载入AI草稿</button><button type="button" disabled={busy} onClick={() => { void dismissProposal(item); }}>忽略建议</button></article>)}
@@ -234,13 +226,13 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
             {task.status === 'unknown' && <p role="status">{creatorPublicationConfirmed(task) ? publicDetailVerified(task) ? '后台和公开详情已核验；自动提交结果仍保留待核对状态，请保留原任务，不要重复发布。' : '后台已确认发布，公开详情尚待核验。请核验原任务，不要重复发布。' : '提交结果未明，请核验原任务或人工检查平台作品记录，不要重复发布。'}</p>}
             <div className="publishing-workspace__actions">
               {!manual && task.status === 'draft' && button('上传并准备', () => setConfirmation({ title: '上传并准备', text: `将向账号 ${task.task.accountId} 上传「${task.task.title}」的 ${task.task.images.length} 张图片并填入正文，此步骤不公开发布。`, path: `/tasks/${task.id}/prepare`, body: { revision: view.revision } }))}
-              {!manual && task.status === 'failed' && button('重新准备原任务', () => setConfirmation({ title: '重新准备原任务', text: '仅限此前准备失败、从未进入提交的原任务。须先在账号管理中核对并解除暂停；本次将重新上传原素材，之后仍需重新确认公开发布。已提交或结果未明的任务会被拒绝。', path: `/tasks/${task.id}/retry-preparation`, body: { revision: view.revision, digest: task.digest } }))}
+              {!manual && task.status === 'failed' && button('重新准备原任务', () => setConfirmation({ title: '重新准备原任务', text: '仅限此前准备失败、从未进入提交的原任务。登录失效时请先在原窗口重新登录；本次将重新上传原素材，之后仍需重新确认内容与排期。飞书已记为「发布失败」时，将原记录改回「待发布」。已提交、结果未明或存在其他账号异常时仍停止。', path: `/tasks/${task.id}/retry-preparation`, body: { revision: view.revision, digest: task.digest } }))}
               {!manual && task.status === 'prepared' && button('确认内容与排期', () => setConfirmation({ title: '授权公开发布', text: `确认已检查本页正文和图片顺序，授权账号 ${task.task.accountId} 在 ${timeLabel(task.scheduledAt)}（北京时间）公开发布「${task.task.title}」。授权仅适用于当前内容与排期。`, path: `/tasks/${task.id}/approve`, body: { revision: view.revision, digest: task.digest } }), !imagesLoaded)}
               {!manual && task.status === 'queued' && button('立即执行', () => setConfirmation({ title: '立即执行已授权任务', text: `将按已确认内容向账号 ${task.task.accountId} 公开发布「${task.task.title}」。仅在排期已到时执行，发布时间为 ${timeLabel(task.scheduledAt)}（北京时间）。`, path: `/tasks/${task.id}/run`, body: { revision: view.revision } }), Date.parse(task.scheduledAt) > Date.now())}
               {['unknown', 'submitting', 'published'].includes(task.status) && button('核验发布结果', () => { void mutate(`/tasks/${task.id}/verify`, { revision: view.revision }); })}
               {!manual && ['draft', 'prepared', 'queued'].includes(task.status) && button('取消任务', () => { void mutate(`/tasks/${task.id}/cancel`, { revision: view.revision }); })}
             </div>
-            {!manual && task.status === 'failed' && task.task.channel === 'bitbrowser' && <ResumePreparationForm key={`${task.id}:${task.digest}`} busy={busy} onConfirm={target => setConfirmation({ title: '确认恢复原准备页', text: `原页编号：${target}。将核对原页账号与任务，保留匹配的图片和文案，仅补空字段，不重复上传图片，不公开提交。内容不匹配时停止；此前已提交或结果未明的任务会被拒绝。须先核对账号并解除暂停。`, path: `/tasks/${task.id}/retry-preparation`, body: { revision: view.revision, digest: task.digest, target } })} />}
+            {!manual && task.status === 'failed' && task.task.channel === 'bitbrowser' && <ResumePreparationForm key={`${task.id}:${task.digest}`} busy={busy} onConfirm={target => setConfirmation({ title: '确认恢复原准备页', text: `原页编号：${target}。将核对原页账号与任务，保留匹配的图片和文案，仅补空字段，不重复上传图片，不公开提交。登录失效时请先在原窗口重新登录。飞书已记为「发布失败」时，将原记录改回「待发布」。内容不匹配、此前已提交或结果未明的任务仍停止。`, path: `/tasks/${task.id}/retry-preparation`, body: { revision: view.revision, digest: task.digest, target } })} />}
             {!manual && ['draft', 'prepared', 'queued'].includes(task.status) && <RescheduleForm key={`${task.id}:${task.scheduledAt}`} scheduledAt={task.scheduledAt} busy={busy} onSave={scheduledAt => { setConfirmation(null); void mutate(`/tasks/${task.id}/reschedule`, { revision: view.revision, scheduledAt }); }} />}
             {!manual && task.task.channel === 'bitbrowser' && ['prepared', 'unknown', 'submitting'].includes(task.status) && task.record?.preview && <ManualPublicationForm key={`${task.id}:${task.digest}`} busy={busy} onConfirm={reference => setConfirmation({ title: '确认登记本人手动提交', text: `账号：${task.task.accountId}。标题：${task.task.title}。作品编号或完整链接：${reference}。确认已在平台核对账号、正文、图片和公开范围，且本人手动提交。此处只登记结果，不会发布，也不会解除账号暂停；原自动执行记录保留。`, path: `/tasks/${task.id}/manual-publication`, body: { revision: view.revision, digest: task.digest, reference, confirmed: true } })} />}
             {task.record?.manualPublication && <p>已登记作品编号：{task.record.manualPublication.postId}。原自动执行记录已保留。<a href={`https://www.xiaohongshu.com/explore/${encodeURIComponent(task.record.manualPublication.postId)}`} target="_blank" rel="noreferrer">查看已登记作品</a></p>}

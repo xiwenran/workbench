@@ -19,7 +19,7 @@ export interface WorkspacePublication {
   feishuReviewRequired?: boolean;
   id: string; bindingId: string; task: PublishingTask; digest: string; scheduledAt: string;
   status: 'draft' | 'preparing' | 'prepared' | 'queued' | 'submitting' | 'unknown' | 'published' | 'failed' | 'cancelled';
-  approvedDigest?: string; record?: PublishingRecord; message?: string; updatedAt: string;
+  approvedDigest?: string; record?: PublishingRecord; message?: string; requiredAction?: 'login'; updatedAt: string;
 }
 export interface PublishingWorkspaceState {
   version: 1; projectId: string; projectRoot: string; revision: number;
@@ -216,7 +216,7 @@ export class PublishingWorkspaceService {
       const task: PublishingTask = { schemaVersion: 1, taskId: id, platform: binding.platform, channel: binding.channel, accountId: binding.accountId, profileId: binding.connectionId, title: input.title, content: input.content, images: input.images, review: input.review };
       const inspected = await this.snapshot(state, task);
       if(feishu) {
-        if(binding.channel!=='bitbrowser'||binding.id!==feishu.bindingId||!binding.verifiedAt||!/^rec[A-Za-z0-9_-]+$/.test(feishu.recordId)||!/^[a-f0-9]{64}$/.test(feishu.expected)||!/^[a-f0-9]{64}$/.test(feishu.fingerprint))throw Error('飞书关联身份无效');
+        if(binding.channel!=='bitbrowser'||binding.id!==feishu.bindingId||!/^rec[A-Za-z0-9_-]+$/.test(feishu.recordId)||!/^[a-f0-9]{64}$/.test(feishu.expected)||!/^[a-f0-9]{64}$/.test(feishu.fingerprint))throw Error('飞书关联身份无效');
         const previous=state.tasks.find(item=>item.feishu?.recordId===feishu.recordId);
         if(previous) {
           if(JSON.stringify(previous.feishu)!==JSON.stringify(feishu)||previous.bindingId!==binding.id||previous.task.title!==input.title||previous.task.content!==input.content||Date.parse(previous.scheduledAt)!==Date.parse(input.scheduledAt)||JSON.stringify(previous.record?.imageHashes)!==JSON.stringify(inspected.images.map(i=>i.sha256)))throw Error('既有飞书任务内容已变化，未覆盖');
@@ -237,7 +237,6 @@ export class PublishingWorkspaceService {
   async prepare(projectId: string, revision: number, taskId: string, feishuApprovalPending=false) {
     return this.locked(projectId, revision, async state => {
       const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
-      if (!binding.verifiedAt) throw new Error('请先核对该渠道实际登录账号');
       if (item.status !== 'draft') throw new Error('该任务已开始准备，请核对原记录，不重复上传');
       const snapshot = await this.snapshot(state, item.task);
       if (snapshot.digest !== item.digest) throw new Error('素材已变化，请取消任务后重新建立');
@@ -245,9 +244,11 @@ export class PublishingWorkspaceService {
       if(feishuApprovalPending){if(!item.feishu || item.feishuReviewRequired)throw Error('飞书任务需先核对');item.feishuApprovalPending=true;}
       item.status = 'preparing'; await this.save(state);
       try { item.record = await service.prepare(item.task); item.status = 'prepared'; }
-      catch (error) { item.status = 'failed'; item.message = message(error); }
+      catch (error) { item.status = 'failed'; this.preparationFailure(item, error); }
       finally { adapter.close(); }
-      item.updatedAt = new Date(this.now()).toISOString(); await this.save(state); return this.view(projectId);
+      item.updatedAt = new Date(this.now()).toISOString(); await this.save(state);
+      if (item.status === 'failed') await this.syncFeishuOutcome(projectId,state,item);
+      return this.view(projectId);
     });
   }
   async approve(projectId: string, revision: number, taskId: string, digest: string) {
@@ -262,12 +263,15 @@ export class PublishingWorkspaceService {
     return this.locked(projectId, revision, async state => {
       const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
       if (item.record?.manualPublication) throw new Error('人工提交记录只能核验，不能重新准备或自动发布');
-      if (item.status !== 'failed' || digest !== item.digest || !binding.verifiedAt) throw new Error('仅准备失败且已核对账号的原任务可重新准备');
+      if (item.status !== 'failed' || digest !== item.digest) throw new Error('仅准备失败的原任务可重新准备');
       if (target !== undefined && (typeof target !== 'string' || !/^[A-Fa-f0-9]{32}$/.test(target) || binding.channel !== 'bitbrowser' || item.task.channel !== 'bitbrowser')) throw new Error('原准备页编号无效，且仅限比特任务恢复');
       const { adapter, service } = await this.core(state, binding, target);
-      try { item.record = await service.retryPreparation(item.id, digest); item.status = 'prepared'; item.message = undefined; }
+      try { item.record = await service.retryPreparation(item.id, digest); item.status = 'prepared'; item.message = item.feishu ? '原任务已准备完成。飞书已记为「发布失败」时，将原记录改回「待发布」，再按当前内容与排期继续。' : undefined; delete item.requiredAction; }
+      catch (error) { this.preparationFailure(item, error); }
       finally { adapter.close(); }
-      await this.save(state); return this.view(projectId);
+      item.updatedAt = new Date(this.now()).toISOString();
+      await this.save(state); if (item.status === 'failed') await this.syncFeishuOutcome(projectId,state,item);
+      return this.view(projectId);
     });
   }
   async cancel(projectId: string, revision: number, taskId: string) {
@@ -290,7 +294,6 @@ export class PublishingWorkspaceService {
     return this.locked(projectId, revision, async state => {
       const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
       if (item.record?.manualPublication) throw new Error('人工提交记录只能核验，不能自动发布');
-      if (!binding.verifiedAt) throw new Error('请先重新核对该渠道登录账号');
       if (generation && this.running.get(projectId)?.generation !== generation) return this.view(projectId);
       if (item.status !== 'queued' || item.approvedDigest !== sha(JSON.stringify({ digest: item.digest, scheduledAt: item.scheduledAt }))) throw new Error('任务尚未获得当前内容与排期的明确发布授权');
       const due = Date.parse(item.scheduledAt);
@@ -323,10 +326,18 @@ export class PublishingWorkspaceService {
         if(current.status==='prepared'&&current.submissionFailure?.noPointerInput===true&&!current.submissionReceipt){item.record=current;item.status='prepared';delete item.approvedDigest;item.message=submissionFailureMessage(current.submissionFailure.code);}
       }
       finally { adapter.close(); }
+      if (item.status === 'prepared' && item.record?.submissionFailure?.code === 'safety-login' && item.record.submissionFailure.noPointerInput && !item.record.submissionReceipt) {
+        item.requiredAction = 'login'; item.message = '登录已失效，本篇尚未发出。请在原窗口重新登录后，重新确认原任务内容与排期。' + (item.feishu ? '飞书已记为「发布失败」时，将原记录改回「待发布」。' : '');
+      } else { delete item.requiredAction; }
       item.updatedAt = new Date(this.now()).toISOString(); await this.save(state);
       await this.syncFeishuOutcome(projectId,state,item);
       return this.view(projectId);
     });
+  }
+  private preparationFailure(item:WorkspacePublication,error:unknown) {
+    if (error instanceof PublishingSafetyStop && error.code === 'login') {
+      item.requiredAction = 'login'; item.message = '登录已失效，本篇尚未发出。请重新登录后重新准备原任务。' + (item.feishu ? '飞书已记为「发布失败」时，将原记录改回「待发布」。' : '');
+    } else { delete item.requiredAction; item.message = message(error); }
   }
   private async syncFeishuOutcome(projectId:string,state:PublishingWorkspaceState,item:WorkspacePublication) {
     if(!item.feishu)return;
@@ -334,7 +345,8 @@ export class PublishingWorkspaceService {
       if(!this.options.afterOutcome)throw Error('飞书回写入口不可用');
       await this.options.afterOutcome(projectId,structuredClone(item));
     } catch {
-      item.message='平台结果已保存，飞书状态回写未完成；请核对原任务，勿重复提交';
+      const warning='飞书状态回写未完成；请核对原任务，勿重复提交';
+      if (!item.message?.includes(warning)) item.message=[item.message,warning].filter(Boolean).join('；');
       await this.save(state);
     }
   }
