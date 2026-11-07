@@ -76,7 +76,7 @@ export function ZhifaModule(props: { projectId: string | null; onOpenSettings: (
           <div className="zf-overview-scroll" tabIndex={paired ? undefined : 0}>
             {remote.feedback}
             <PublishingFailureNotice projectId={props.projectId} onOpenTasks={() => setTasksProject(props.projectId)} />
-            {props.projectId && tasksProject === props.projectId && <section aria-label="比特发布任务"><button type="button" onClick={() => setTasksProject(null)}>收起发布任务</button><PublishingWorkspacePanel projectId={props.projectId} onOpenSettings={props.onOpenSettings} initialSection="tasks" /></section>}
+            {props.projectId && tasksProject === props.projectId && <section aria-label="比特发布任务"><button type="button" onClick={() => setTasksProject(null)}>收起发布任务</button><PublishingWorkspacePanel projectId={props.projectId} onOpenSettings={props.onOpenSettings} conversation={props.conversation} initialSection="tasks" /></section>}
             {workspace.error && <p className="zf-feedback zf-error" role="alert">{workspace.error}<button type="button" onClick={workspace.retry}>重试保存</button></p>}
             {!props.projectId && <p className="zf-feedback">请先选择工作台项目。</p>}
             {paired && <div className="zf-seg zf-overview-switch" role="group" aria-label="排期与动态视图">
