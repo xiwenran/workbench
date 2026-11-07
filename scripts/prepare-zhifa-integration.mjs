@@ -14,8 +14,17 @@ export function patchZhifaRecoverySource(name, source) {
     source = source.replace(before, after);
   };
   if (name === 'publisher.js') {
-    source = `const { providerRejection } = require('workbench:publish-recovery');\n` + source;
+    source = `const { providerRejection, accountHealth } = require('workbench:publish-recovery');\n` + source;
     replace('  getPublishRecords,', '  getPublishRecords,\n  getAllPublishTasks,\n  resolveTitleForPlatform,');
+    replace("if (!accountId || !await validateAccount(accountId)) throw new Error('发布账号未映射或已经失效');", '');
+    replace('      const knownTerminal = new Set(', `      const health = accountHealth(accountId, accountId ? await getAccountList() : []);
+      if (health.code !== 'ACCOUNT_READY') {
+        if (health.confirmed) {
+          attempt = context.store.recordPreflightFailure(scope, permitId, await latestSnapshot(), health);
+        }
+        throw new Error(health.reason);
+      }
+      const knownTerminal = new Set(`);
     replace("if (!['published', 'failed_confirmed', 'accepted'].includes(saved.state)) context.store.recordUnknown(scope, attempt.attemptId, error.message);", `if (!['published', 'failed_confirmed', 'accepted'].includes(saved.state)) {
             const rejection = providerRejection(error);
             if (saved.state === 'submitting' && rejection) context.store.recordRejected(scope, attempt.attemptId, { rejectionCode: rejection.code, evidence: { ...rejection, source: 'provider-rejection' } });
@@ -23,6 +32,23 @@ export function patchZhifaRecoverySource(name, source) {
           }`);
   }
   if (name === 'publish-attempts.js') {
+    replace('  beginSubmission(scope, attemptId, freshSnapshot) {', `  recordPreflightFailure(scope, permitId, snapshot, failure) {
+    return this._mutate(scope, state => {
+      const permit = state.permits[permitId];
+      if (!permit || state.currentPermitId !== permitId || permit.attemptId) reject('PERMIT_USED', '发布轮次已变化，保留原事实');
+      if (Object.values(state.attempts).some(a => !TERMINAL_STATES.has(a.state))) reject('OLD_UNRESOLVED', '原发布结果待核验');
+      if (!['ACCOUNT_MAPPING_MISSING', 'ACCOUNT_NOT_FOUND', 'ACCOUNT_LOGIN_EXPIRED', 'ACCOUNT_FROZEN'].includes(failure.code) || failure.confirmed !== true) reject('INVALID_STATE', '账号失败缺少明确依据');
+      if (snapshot.status !== '待发布' || !Number.isFinite(snapshot.publishTimeMs) || snapshot.publishTimeMs <= 0 || snapshot.publishTimeMs > this.now()
+        || !snapshot.accountName || !snapshot.contentHash) reject('SNAPSHOT_CHANGED', '账号失败记录的内容或排期已变化');
+      const attemptId = crypto.randomUUID();
+      const attempt = { attemptId, permitId, state: 'failed_confirmed', snapshot, taskId: null, createdAt: this.now(),
+        preflightFailure: { code: failure.code, reason: failure.reason }, events: [{ state: 'failed_confirmed', at: this.now(), reason: failure.reason }], sync: { state: 'pending' } };
+      permit.attemptId = attemptId;
+      state.attempts[attemptId] = attempt;
+      return attempt;
+    });
+  }
+  beginSubmission(scope, attemptId, freshSnapshot) {`);
     replace('  recordRejected(scope, attemptId, { rejectionCode } = {}) {', `  recoverForRetry(scope, attemptId, { expectedAttemptHash, evidence } = {}) {
     return this._mutate(scope, state => {
       const attempt = this._attempt(state, attemptId);
@@ -46,6 +72,19 @@ export function patchZhifaRecoverySource(name, source) {
   }
   recordRejected(scope, attemptId, { rejectionCode, evidence } = {}) {`);
     replace("return this._event(attempt, 'failed_confirmed', { rejectionCode: String(rejectionCode) });", "return this._event(attempt, 'failed_confirmed', { rejectionCode: String(rejectionCode), ...(evidence ? { rejection: evidence } : {}) });");
+  }
+  if (name === 'scheduler.js') {
+    source = `const { publishFailureNote } = require('workbench:publish-recovery');\n` + source;
+    replace('      let submitted = 0;', '      let failed = 0;\n      let submitted = 0;');
+    replace("else if (saved.state === 'accepted') submitted += 1;", "else if (saved.state === 'accepted') submitted += 1;\n          else if (saved.state === 'failed_confirmed') { failed += 1; this.log('error', publishFailureNote(saved)); }");
+    replace('      return { published, failed: 0, submitted, deferred };', '      return { published, failed, submitted, deferred };');
+    replace("\n      const target = { accepted: '发布中', published: '已发布', failed_confirmed: '发布失败' }[attempt.state];", "\n      const target = { accepted: '发布中', published: '已发布', failed_confirmed: '发布失败' }[attempt.state];\n      const failureNote = attempt.state === 'failed_confirmed' ? publishFailureNote(attempt) : null;");
+    replace('      if (samePayload && snapshot.status === target && this.publishAttempts.getProjection(scope, attemptId).current) {', '      if (samePayload && snapshot.status === target && (!failureNote || latest.note?.includes(failureNote)) && this.publishAttempts.getProjection(scope, attemptId).current) {');
+    replace('      if (snapshot.status !== target) await this.feishu.writePublishStatusOnce(scope.recordId, platform, target);', `      if (failureNote) {
+        const note = latest.note?.includes(failureNote) ? latest.note : [latest.note, failureNote].filter(Boolean).join('\\n');
+        await this.feishu.updateRecord(scope.recordId, { [scope.platform === 'xiaohongshu' ? '小红书发布状态' : '抖音发布状态']: target, '备注': note }, platform, { noRetry: true });
+      } else if (snapshot.status !== target) await this.feishu.writePublishStatusOnce(scope.recordId, platform, target);`);
+    replace("      if (!readback || readback[`${scope.platform}Status`] !== target) throw new Error('状态回写后未读到目标值，等待下次核验');", "      if (!readback || readback[`${scope.platform}Status`] !== target || failureNote && !readback.note?.includes(failureNote)) throw new Error('状态或失败备注回写后未读到目标值，等待下次核验');");
   }
   return source;
 }
@@ -106,7 +145,7 @@ export async function prepareZhifaIntegration(sourceRoot, outputRoot, options = 
     builder.onResolve({ filter: /^\.\/ai-writer\.js$/ }, () => ({ path: path.join(projectRoot, 'scripts/zhifa-integration-writing.cjs') }));
     builder.onResolve({ filter: /^axios$/ }, () => ({ path: path.join(sourceRoot, 'node_modules/axios/dist/node/axios.cjs') }));
     builder.onResolve({ filter: /^workbench:publish-recovery$/ }, () => ({ path: path.join(projectRoot, 'scripts/zhifa-publish-recovery.cjs') }));
-    builder.onLoad({ filter: /\/(publisher|publish-attempts)\.js$/ }, async args => ({ contents: patchZhifaRecoverySource(path.basename(args.path), await fs.readFile(args.path, 'utf8')), loader: 'js' }));
+    builder.onLoad({ filter: /\/(publisher|publish-attempts|scheduler)\.js$/ }, async args => ({ contents: patchZhifaRecoverySource(path.basename(args.path), await fs.readFile(args.path, 'utf8')), loader: 'js' }));
     builder.onLoad({ filter: /scheduler-allocator\.js$/ }, async args => ({ contents: (await fs.readFile(args.path, 'utf8')).replace("JSON.parse(fs.readFileSync(path.join(__dirname, 'schedule-constraints.json'), 'utf8'))", "require('./schedule-constraints.json')"), loader: 'js' }));
   }}] });
   const forbidden = /(?:^|\/)(?:server\.js|config-store\.js|bitbrowser[^/]*|playwright[^/]*|artifact-lookup\.js)$/;

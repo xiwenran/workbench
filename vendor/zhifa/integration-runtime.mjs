@@ -17653,6 +17653,22 @@ var require_zhifa_publish_recovery = __commonJS({
     var path = require("node:path");
     var digest = (value) => crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
     var offlineMessage = (message) => /^检测客户端设备未连接[,，]请稍后再试$/.test(String(message || ""));
+    function accountHealth(accountId, accounts) {
+      if (!accountId) return { code: "ACCOUNT_MAPPING_MISSING", reason: "\u53D1\u5E03\u8D26\u53F7\u672A\u5EFA\u7ACB\u6620\u5C04\uFF0C\u8BF7\u91CD\u65B0\u5173\u8054\u8681\u5C0F\u4E8C\u8D26\u53F7", confirmed: true };
+      if (!Array.isArray(accounts)) throw new Error("\u8681\u5C0F\u4E8C\u8D26\u53F7\u5217\u8868\u683C\u5F0F\u65E0\u6548\uFF0C\u8D26\u53F7\u72B6\u6001\u5F85\u6838\u9A8C");
+      const account = accounts.find((item) => String(item.id) === String(accountId));
+      if (!account) return { code: "ACCOUNT_NOT_FOUND", reason: "\u6620\u5C04\u7684\u8D26\u53F7\u5DF2\u4E0D\u5728\u8681\u5C0F\u4E8C\u5F53\u524D\u56E2\u961F\u4E2D\uFF0C\u8BF7\u91CD\u65B0\u5173\u8054\u8D26\u53F7", confirmed: true };
+      if (account.isFreeze === true || account.frozen === true) return { code: "ACCOUNT_FROZEN", reason: "\u8681\u5C0F\u4E8C\u8D26\u53F7\u5DF2\u51BB\u7ED3\uFF0C\u8BF7\u89E3\u9664\u51BB\u7ED3\u540E\u91CD\u65B0\u5B89\u6392\u53D1\u5E03", confirmed: true };
+      const status = account.status ?? account.loginStatus;
+      if (status === 2 || status === "2") return { code: "ACCOUNT_LOGIN_EXPIRED", reason: "\u8681\u5C0F\u4E8C\u8D26\u53F7\u767B\u5F55\u5931\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u540E\u91CD\u65B0\u5B89\u6392\u53D1\u5E03", confirmed: true };
+      if (status === 1 || status === "1") return { code: "ACCOUNT_READY", reason: "", confirmed: false };
+      return { code: "ACCOUNT_STATUS_UNKNOWN", reason: "\u8681\u5C0F\u4E8C\u672A\u8FD4\u56DE\u53EF\u8BC6\u522B\u7684\u8D26\u53F7\u767B\u5F55\u72B6\u6001\uFF0C\u5F85\u6838\u9A8C", confirmed: false };
+    }
+    function publishFailureNote(attempt) {
+      const event = [...attempt.events].reverse().find((item) => item.state === "failed_confirmed" && (item.reason || item.rejection?.message));
+      const reason = attempt.preflightFailure?.reason || event?.rejection?.message || event?.reason || (attempt.taskId ? `\u8681\u5C0F\u4E8C\u786E\u8BA4\u4EFB\u52A1 ${attempt.taskId} \u53D1\u5E03\u5931\u8D25` : "\u53D1\u5E03\u5931\u8D25\uFF0C\u539F\u56E0\u5F85\u6838\u9A8C");
+      return `\u3010${attempt.snapshot.accountName}\u53D1\u5E03\u5931\u8D25\u3011${reason}`;
+    }
     function providerRejection(error) {
       const response = error?.response;
       if (response?.status === 403 && response.data?.statusCode === 403 && offlineMessage(response.data.message)) {
@@ -17857,14 +17873,14 @@ var require_zhifa_publish_recovery = __commonJS({
         return { ...status.call(this), recoveryRequired: [...outstanding.values()] };
       };
     }
-    module2.exports = { digest, providerRejection, legacyRejection, installFeishuReadRecovery, installSchedulerRecovery };
+    module2.exports = { digest, accountHealth, publishFailureNote, providerRejection, legacyRejection, installFeishuReadRecovery, installSchedulerRecovery };
   }
 });
 
 // .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publisher.js
 var require_publisher = __commonJS({
   ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publisher.js"(exports2, module2) {
-    var { providerRejection } = require_zhifa_publish_recovery();
+    var { providerRejection, accountHealth } = require_zhifa_publish_recovery();
     var path = require("path");
     var fs = require("fs");
     var crypto = require("crypto");
@@ -18920,7 +18936,6 @@ ${typeof obj === "string" ? obj : JSON.stringify(obj, null, 2)}
           if (history.length && !history.includes(accountName.trim())) throw new Error("\u5386\u53F2\u53D1\u5E03\u8D26\u53F7\u4E0E\u5F53\u524D\u8D26\u53F7\u4E0D\u540C\uFF0C\u7981\u6B62\u8DE8\u8D26\u53F7\u91CD\u53D1");
           const contentHash = computeContentHash(record);
           if (findCrossRecordByContentHash(record.recordId, platformName, contentHash)) throw new Error("\u5185\u5BB9\u5DF2\u5B58\u5728\u5176\u4ED6\u8BB0\u5F55\u53D1\u5E03\u4E8B\u5B9E\uFF0C\u7981\u6B62\u91CD\u590D\u53D1\u5E03");
-          if (!accountId || !await validateAccount(accountId)) throw new Error("\u53D1\u5E03\u8D26\u53F7\u672A\u6620\u5C04\u6216\u5DF2\u7ECF\u5931\u6548");
           const titleMeta = resolveTitleForPlatform(platformName, record.title);
           const latestSnapshot = async () => {
             await context.preparePermit(record.recordId, key);
@@ -18931,6 +18946,13 @@ ${typeof obj === "string" ? obj : JSON.stringify(obj, null, 2)}
             if (mapped !== accountId || computeContentHash(fresh) !== contentHash) throw new Error("\u63D0\u4EA4\u524D\u8D26\u53F7\u6620\u5C04\u6216\u5185\u5BB9\u5DF2\u53D8\u5316");
             return { status: fresh[`${key}Status`], accountName, accountId, contentHash, publishTimeMs: new Date(fresh.publishTime).getTime(), observedVersion: fresh.serverModifiedTime ?? fresh.modifiedTime ?? null };
           };
+          const health = accountHealth(accountId, accountId ? await getAccountList() : []);
+          if (health.code !== "ACCOUNT_READY") {
+            if (health.confirmed) {
+              attempt = context.store.recordPreflightFailure(scope, permitId, await latestSnapshot(), health);
+            }
+            throw new Error(health.reason);
+          }
           const knownTerminal = new Set(Object.values(state.attempts).filter((a) => ["published", "failed_confirmed"].includes(a.state) && a.taskId).map((a) => String(a.taskId)));
           const lookup = await findRecentTaskByTitleAndAccount(yixiaoerConfig, platformName, titleMeta.text, accountId, accountName, C1_DEDUP_WINDOW_HOURS, knownTerminal);
           if (lookup.lookupError) throw new Error("\u9632\u91CD\u590D\u4EFB\u52A1\u67E5\u8BE2\u5931\u8D25\uFF0C\u672C\u8F6E\u4E0D\u63D0\u4EA4");
@@ -19608,6 +19630,30 @@ var require_publish_attempts = __commonJS({
           return attempt;
         });
       }
+      recordPreflightFailure(scope, permitId, snapshot, failure) {
+        return this._mutate(scope, (state) => {
+          const permit = state.permits[permitId];
+          if (!permit || state.currentPermitId !== permitId || permit.attemptId) reject("PERMIT_USED", "\u53D1\u5E03\u8F6E\u6B21\u5DF2\u53D8\u5316\uFF0C\u4FDD\u7559\u539F\u4E8B\u5B9E");
+          if (Object.values(state.attempts).some((a) => !TERMINAL_STATES.has(a.state))) reject("OLD_UNRESOLVED", "\u539F\u53D1\u5E03\u7ED3\u679C\u5F85\u6838\u9A8C");
+          if (!["ACCOUNT_MAPPING_MISSING", "ACCOUNT_NOT_FOUND", "ACCOUNT_LOGIN_EXPIRED", "ACCOUNT_FROZEN"].includes(failure.code) || failure.confirmed !== true) reject("INVALID_STATE", "\u8D26\u53F7\u5931\u8D25\u7F3A\u5C11\u660E\u786E\u4F9D\u636E");
+          if (snapshot.status !== "\u5F85\u53D1\u5E03" || !Number.isFinite(snapshot.publishTimeMs) || snapshot.publishTimeMs <= 0 || snapshot.publishTimeMs > this.now() || !snapshot.accountName || !snapshot.contentHash) reject("SNAPSHOT_CHANGED", "\u8D26\u53F7\u5931\u8D25\u8BB0\u5F55\u7684\u5185\u5BB9\u6216\u6392\u671F\u5DF2\u53D8\u5316");
+          const attemptId = crypto.randomUUID();
+          const attempt = {
+            attemptId,
+            permitId,
+            state: "failed_confirmed",
+            snapshot,
+            taskId: null,
+            createdAt: this.now(),
+            preflightFailure: { code: failure.code, reason: failure.reason },
+            events: [{ state: "failed_confirmed", at: this.now(), reason: failure.reason }],
+            sync: { state: "pending" }
+          };
+          permit.attemptId = attemptId;
+          state.attempts[attemptId] = attempt;
+          return attempt;
+        });
+      }
       beginSubmission(scope, attemptId, freshSnapshot) {
         return this._mutate(scope, (state) => {
           const attempt = this._attempt(state, attemptId);
@@ -19908,6 +19954,7 @@ var require_account_mapping = __commonJS({
 // .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/scheduler.js
 var require_scheduler = __commonJS({
   ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/scheduler.js"(exports2, module2) {
+    var { publishFailureNote } = require_zhifa_publish_recovery();
     var fs = require("fs");
     var path = require("path");
     var FeishuClient = require_feishu();
@@ -20371,6 +20418,7 @@ ${entry}`;
             onProgress: (progress) => this.setProgress({ active: true, ...progress })
           });
           let published = 0;
+          let failed = 0;
           let submitted = 0;
           let deferred = 0;
           for (const result of results) {
@@ -20379,13 +20427,16 @@ ${entry}`;
               const saved = this.publishAttempts.read(result.scope).attempts[result.attemptId];
               if (saved.state === "published") published += 1;
               else if (saved.state === "accepted") submitted += 1;
-              else deferred += 1;
+              else if (saved.state === "failed_confirmed") {
+                failed += 1;
+                this.log("error", publishFailureNote(saved));
+              } else deferred += 1;
             } else {
               deferred += 1;
               this.log("warn", `\u23F8 ${result.platform}\u672C\u8F6E\u672A\u53D1\u9001\uFF1A${result.error || "\u7F3A\u5C11\u65B0\u8F6E\u8BB8\u53EF"}`);
             }
           }
-          return { published, failed: 0, submitted, deferred };
+          return { published, failed, submitted, deferred };
         } catch (e) {
           this.setProgress({
             active: true,
@@ -20448,6 +20499,7 @@ ${entry}`;
             return;
           }
           const target = { accepted: "\u53D1\u5E03\u4E2D", published: "\u5DF2\u53D1\u5E03", failed_confirmed: "\u53D1\u5E03\u5931\u8D25" }[attempt.state];
+          const failureNote = attempt.state === "failed_confirmed" ? publishFailureNote(attempt) : null;
           if (!target || attempt.sync?.state === "synced" && attempt.sync.expectedStatus === target) return;
           const latest = prefetchedRecord === void 0 ? await this.loadCurrentPendingRecord(scope.recordId, scope.platform) : prefetchedRecord;
           if (!isCurrent()) return;
@@ -20468,7 +20520,7 @@ ${entry}`;
           const observedStatus = attempt.sync.expectedStatus ?? expected.status;
           const observedVersion = attempt.sync.expectedVersion ?? expected.observedVersion;
           const samePayload = snapshot.accountName === expected.accountName && snapshot.accountId === expected.accountId && snapshot.contentHash === expected.contentHash && snapshot.publishTimeMs === expected.publishTimeMs;
-          if (samePayload && snapshot.status === target && this.publishAttempts.getProjection(scope, attemptId).current) {
+          if (samePayload && snapshot.status === target && (!failureNote || latest.note?.includes(failureNote)) && this.publishAttempts.getProjection(scope, attemptId).current) {
             const floor = Number.isSafeInteger(observedVersion) ? observedVersion : expected.observedVersion;
             if (Number.isSafeInteger(floor) && Number.isSafeInteger(snapshot.observedVersion) && (observedStatus === target ? snapshot.observedVersion >= floor : snapshot.observedVersion > floor)) {
               if (!isCurrent()) return;
@@ -20484,11 +20536,14 @@ ${entry}`;
           }
           if (!this.publishAttempts.getProjection(scope, attemptId).current) return;
           if (!isCurrent()) return;
-          if (snapshot.status !== target) await this.feishu.writePublishStatusOnce(scope.recordId, platform, target);
+          if (failureNote) {
+            const note = latest.note?.includes(failureNote) ? latest.note : [latest.note, failureNote].filter(Boolean).join("\n");
+            await this.feishu.updateRecord(scope.recordId, { [scope.platform === "xiaohongshu" ? "\u5C0F\u7EA2\u4E66\u53D1\u5E03\u72B6\u6001" : "\u6296\u97F3\u53D1\u5E03\u72B6\u6001"]: target, "\u5907\u6CE8": note }, platform, { noRetry: true });
+          } else if (snapshot.status !== target) await this.feishu.writePublishStatusOnce(scope.recordId, platform, target);
           if (!isCurrent()) return;
           const readback = await this.loadCurrentPendingRecord(scope.recordId, scope.platform);
           if (!isCurrent()) return;
-          if (!readback || readback[`${scope.platform}Status`] !== target) throw new Error("\u72B6\u6001\u56DE\u5199\u540E\u672A\u8BFB\u5230\u76EE\u6807\u503C\uFF0C\u7B49\u5F85\u4E0B\u6B21\u6838\u9A8C");
+          if (!readback || readback[`${scope.platform}Status`] !== target || failureNote && !readback.note?.includes(failureNote)) throw new Error("\u72B6\u6001\u6216\u5931\u8D25\u5907\u6CE8\u56DE\u5199\u540E\u672A\u8BFB\u5230\u76EE\u6807\u503C\uFF0C\u7B49\u5F85\u4E0B\u6B21\u6838\u9A8C");
           this.publishAttempts.recordStatusObservation(scope, attemptId, {
             status: target,
             accountName: readback[`${scope.platform}Account`],

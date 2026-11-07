@@ -315,7 +315,7 @@ export class ZhifaIntegrationService {
   async accounts(projectId: string): Promise<ZhifaAccounts> {
     const c = await this.#context(projectId); this.#require(c, "yixiaoer");
     await c.runtime.publisher.ensureLogin(c.config.yixiaoer);
-    const accounts: ZhifaAccount[] = (await c.runtime.publisher.getAccountList()).map(account => ({ id: String(account.id || ""), platformName: String(account.platformName || ""), platformAccountName: String(account.platformAccountName || ""), aliases: c.runtime.publisher.collectAccountAliases(account), loginStatus: account.loginStatus as string | number | undefined, frozen: Boolean(account.frozen), operable: account.operable === undefined ? undefined : Boolean(account.operable), authenticated: account.authenticated === undefined ? undefined : Boolean(account.authenticated) }));
+    const accounts: ZhifaAccount[] = (await c.runtime.publisher.getAccountList()).map(account => ({ id: String(account.id || ""), platformName: String(account.platformName || ""), platformAccountName: String(account.platformAccountName || ""), aliases: c.runtime.publisher.collectAccountAliases(account), loginStatus: (account.status ?? account.loginStatus) as string | number | undefined, frozen: Boolean(account.isFreeze ?? account.frozen), operable: account.operable === undefined ? undefined : Boolean(account.operable), authenticated: account.authenticated === undefined ? undefined : Boolean(account.authenticated) }));
     const auth = c.runtime.authorization();
     return { accounts, authorization: { xiaohongshu: auth.xiaohongshu || [], douyin: auth.douyin || [] } };
   }

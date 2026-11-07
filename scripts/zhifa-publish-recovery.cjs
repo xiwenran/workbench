@@ -4,6 +4,25 @@ const path = require('node:path');
 
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const offlineMessage = message => /^检测客户端设备未连接[,，]请稍后再试$/.test(String(message || ''));
+function accountHealth(accountId, accounts) {
+  if (!accountId) return { code: 'ACCOUNT_MAPPING_MISSING', reason: '发布账号未建立映射，请重新关联蚁小二账号', confirmed: true };
+  if (!Array.isArray(accounts)) throw new Error('蚁小二账号列表格式无效，账号状态待核验');
+  const account = accounts.find(item => String(item.id) === String(accountId));
+  if (!account) return { code: 'ACCOUNT_NOT_FOUND', reason: '映射的账号已不在蚁小二当前团队中，请重新关联账号', confirmed: true };
+  if (account.isFreeze === true || account.frozen === true) return { code: 'ACCOUNT_FROZEN', reason: '蚁小二账号已冻结，请解除冻结后重新安排发布', confirmed: true };
+  const status = account.status ?? account.loginStatus;
+  if (status === 2 || status === '2') return { code: 'ACCOUNT_LOGIN_EXPIRED', reason: '蚁小二账号登录失效，请重新登录后重新安排发布', confirmed: true };
+  if (status === 1 || status === '1') return { code: 'ACCOUNT_READY', reason: '', confirmed: false };
+  return { code: 'ACCOUNT_STATUS_UNKNOWN', reason: '蚁小二未返回可识别的账号登录状态，待核验', confirmed: false };
+}
+
+function publishFailureNote(attempt) {
+  const event = [...attempt.events].reverse().find(item => item.state === 'failed_confirmed' && (item.reason || item.rejection?.message));
+  const reason = attempt.preflightFailure?.reason || event?.rejection?.message || event?.reason
+    || (attempt.taskId ? `蚁小二确认任务 ${attempt.taskId} 发布失败` : '发布失败，原因待核验');
+  return `【${attempt.snapshot.accountName}发布失败】${reason}`;
+}
+
 function providerRejection(error) {
   const response = error?.response;
   if (response?.status === 403 && response.data?.statusCode === 403 && offlineMessage(response.data.message)) {
@@ -191,4 +210,4 @@ function installSchedulerRecovery(scheduler, publisher, storage) {
   scheduler.getStatus = function() { return { ...status.call(this), recoveryRequired: [...outstanding.values()] }; };
 }
 
-module.exports = { digest, providerRejection, legacyRejection, installFeishuReadRecovery, installSchedulerRecovery };
+module.exports = { digest, accountHealth, publishFailureNote, providerRejection, legacyRejection, installFeishuReadRecovery, installSchedulerRecovery };

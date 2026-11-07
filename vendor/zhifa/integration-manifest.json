@@ -16,11 +16,11 @@
     "copywriting-validation.js": "cccb08949f04d95447e4620c59c625e0f22e9446542101633c50b9baa9b4b27f"
   },
   "adapterSources": {
-    "prepare-zhifa-integration.mjs": "a75b549cb1d4ad6560b6fade366984a1e177538e023a9161f720347a4f07609d",
+    "prepare-zhifa-integration.mjs": "0a740216ab98875903fa96b6e4e476e13420509acbc6b40cc2a74304b70d1fba",
     "zhifa-integration-entry.cjs": "569a3a1001b2a32f3109d17f296e33c796adeb9a8a72405099792bce9d0cfb84",
     "zhifa-integration-config.cjs": "f8c56095d5b46798d5fb0a87bb2de4bb04242dab9b1201ed47a0e2411ae42025",
     "zhifa-integration-writing.cjs": "ea4d4e837b662859617fd5d40a5a0b4d805b6c818099da48e343c4c032d3ee17",
-    "zhifa-publish-recovery.cjs": "2bb09560ff24b8b61f4c0ab93d2b7edc24eb1f09b57ad62ba0d53a71751fc02b"
+    "zhifa-publish-recovery.cjs": "c80d71fc10e1b006b20caf60979e704a63ceaa3072586171462fb7e44ff35b7b"
   },
   "dependencies": {
     "delayed-stream/lib/delayed_stream.js": "05f147c24e59e1c538329711b6e4a389fbbf321290fe176cda18750298d77c72",
@@ -136,7 +136,7 @@
     "util",
     "zlib"
   ],
-  "bundleSha256": "17432f8cee5f96e9ab51bb118f77c3c9c1bb93c61d63a8c9854b2204a9775987",
+  "bundleSha256": "c12eb28ebd5a0f402dd4bce063edd23c3a8bdd1ab9497b1537a55d17c0083710",
   "exclusions": [
     "server",
     "config-store",
