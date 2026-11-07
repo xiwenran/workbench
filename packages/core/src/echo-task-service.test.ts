@@ -26,6 +26,7 @@ async function fixture(provider: 'openai' | 'deepseek' = 'openai') {
   class Client extends EventEmitter {
     async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
       calls.push({ method, params });
+      if (method === "config/read") return { config: {} } as T;
       if (method === "thread/read") return { thread: threads.get(String(params.threadId)) } as T;
       if (method === "mcpServerStatus/list") return { data: externalTool && params.threadId === "child" ? [{ tools: { forbidden: {} } }] : [], nextCursor: null } as T;
       if (method === "thread/start") {
@@ -82,6 +83,7 @@ test("宿主默认只读，准确回读子回合与真实模型；不输出过�
   assert.equal(result.task.status, "completed"); assert.equal(result.result, "真实结果");
   assert.deepEqual(result.task.execution, { model: "gpt-6.1-sol", effort: "medium", evidence: "turn_context" });
   const start = f.calls.find((call) => call.method === "thread/start")!.params;
+  assert.equal(start.historyMode, "legacy");
   assert.equal(start.permissions, ":read-only"); assert.equal(start.approvalPolicy, "never"); assert.deepEqual(start.dynamicTools, []);
   assert.equal((start.config as Record<string, unknown>)["features.multi_agent"], false);
   await assert.rejects(f.service.read("other-parent", task.id), /不属于/);
@@ -95,6 +97,47 @@ test('DeepSeek 子任务继承服务和实际模型并保留只读、禁再次�
   assert.equal(start.modelProvider, 'deepseek'); assert.equal(start.allowProviderModelFallback, false);
   assert.equal(start.permissions, ':read-only'); assert.equal(start.approvalPolicy, 'never'); assert.deepEqual(start.dynamicTools, []);
   assert.match(String(start.developerInstructions), /deepseek-flash/); assert.doesNotMatch(String(start.developerInstructions), /目标档位：Sol/);
+});
+
+test("宿主创建前关闭合并配置中的 MCP，特殊名称准确引用且固定配置不能重新开启", async () => {
+  const f = await fixture(), request = f.service.host.client.request.bind(f.service.host.client);
+  const names = ["inherited", 'server.with."quote"\\slash'];
+  f.service.host.client.request = async <T>(method: string, params: object | null | undefined): Promise<T> => {
+    if (method === "config/read") {
+      assert.deepEqual(params, { cwd: f.cwd, includeLayers: true });
+      return { config: { mcp_servers: Object.fromEntries(names.map(name => [name, { enabled: true }])) } } as T;
+    }
+    return request<T>(method, params);
+  };
+  const enabled = Object.fromEntries(names.map(name => [`mcp_servers.${JSON.stringify(name)}.enabled`, true]));
+  f.service.host.providerConfig = async () => enabled;
+  f.service.host.instructions = async () => ({ instructions: "固定规则", config: enabled });
+  await f.spawn();
+  const config = f.calls.find(call => call.method === "thread/start")!.params.config as Record<string, unknown>;
+  for (const name of names) assert.equal(config[`mcp_servers.${JSON.stringify(name)}.enabled`], false);
+  assert.equal(config["features.shell_tool"], undefined);
+  assert.equal(config["features.unified_exec"], undefined);
+  assert.equal(f.calls.some(call => call.method === "turn/start"), true);
+});
+
+test("MCP 合并配置读取失败或形状错误时在创建子线程前明确拒绝", async () => {
+  for (const value of [undefined, null, [], {}, { config: null }, { config: [] }, { config: { mcp_servers: null } },
+    { config: { mcp_servers: [] } }, { config: { mcp_servers: { bad: null } } }, { config: { mcp_servers: { bad: [] } } }]) {
+    const f = await fixture(), request = f.service.host.client.request.bind(f.service.host.client);
+    f.service.host.client.request = async <T>(method: string, params: object | null | undefined): Promise<T> => {
+      if (method === "config/read") return value as T;
+      return request<T>(method, params);
+    };
+    await assert.rejects(f.spawn(), /子任务无法确认工具边界.*配置|子任务无法确认工具边界.*声明/);
+    assert.equal(f.calls.some(call => call.method === "thread/start" || call.method === "turn/start"), false);
+  }
+  const f = await fixture(), request = f.service.host.client.request.bind(f.service.host.client);
+  f.service.host.client.request = async <T>(method: string, params: object | null | undefined): Promise<T> => {
+    if (method === "config/read") throw new Error("config/read unavailable");
+    return request<T>(method, params);
+  };
+  await assert.rejects(f.spawn(), /子任务无法读取合并配置.*config\/read unavailable/);
+  assert.equal(f.calls.some(call => call.method === "thread/start" || call.method === "turn/start"), false);
 });
 
 test("写入收窄到指定文件，父只读及保护路径拒绝，目录权限扩大拒绝实际启动", async () => {

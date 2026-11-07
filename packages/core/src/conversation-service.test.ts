@@ -78,6 +78,7 @@ test("product dynamic tool registers only with configured managed namespace and 
   for (const options of [{}, { configured: false }, { managed: false }]) {
     const f = await productConversationFixture(options);
     try {
+      assert.equal(f.fake.calls.find(call => call.method === "thread/start")!.params.historyMode, options.managed === false ? "paginated" : "legacy");
       const specs = f.fake.calls.find(call => call.method === "thread/start")!.params.dynamicTools as Array<{ name: string; inputSchema: { additionalProperties: boolean; required: string[]; properties: { operation: { enum: string[] } } } }> | undefined;
       assert.equal(specs?.some(tool => tool.name === "tuyan_product") ?? false, options.configured !== false && options.managed !== false);
       if (options.configured === false || options.managed === false) {
@@ -1241,6 +1242,7 @@ test("只读准备绑定持久化、精确原生来源与完整规则；同ID并
   const [first, second] = await Promise.all([f.service.start(f.input), f.service.start(f.input)]);
   assert.equal(first.thread.id, second.thread.id);
   const starts = f.fake.calls.filter(call => call.method === "thread/start"); assert.equal(starts.length, 1);
+  assert.equal(starts[0].params.historyMode, "paginated");
   assert.equal(starts[0].params.sandbox, "read-only"); assert.equal(starts[0].params.approvalPolicy, "never");
   assert.deepEqual(starts[0].params.environments, []);
   assert.deepEqual((starts[0].params.dynamicTools as { name: string }[]).map(tool => tool.name), ["knowledge_list", "knowledge_search", "knowledge_read", "suggest_capture_record"]);
@@ -1605,7 +1607,7 @@ function hookFixture() {
       configForNew: async (cwd: string) => { calls.push({ binding: selected, cwd, kind: "new" }); return configForBinding(selected, cwd); } } };
 }
 
-test("Hook 新会话保存创建前绑定并保留paginated；已加载会话不热换，冷续接恢复旧绑定", async () => {
+test("Hook 新会话保存创建前绑定并使用legacy；已加载会话不热换，冷续接恢复旧绑定", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "hook-session-"));
   const fake = new FakeClient(); fake.cwd = root;
   const hooks = hookFixture();
@@ -1614,7 +1616,7 @@ test("Hook 新会话保存创建前绑定并保留paginated；已加载会话不
   const result = await service.start({ cwd: root });
   assert.deepEqual(result.link.echoHooks, hookBinding());
   const start = fake.calls.find((entry) => entry.method === "thread/start")!.params;
-  assert.equal(start.historyMode, "paginated");
+  assert.equal(start.historyMode, "legacy");
   assert.deepEqual(start.config, { model_reasoning_effort: "low", "hooks.state": { owned: { enabled: true, trusted_hash: "a".repeat(64) } } });
   hooks.select(hookBinding("b"));
   const count = hooks.calls.length;
@@ -2975,4 +2977,15 @@ test("原生动态工具在当前项目回合读取真实助理预览包", {
     fake.cwd = path.dirname(root);
     assert.equal((await call(turn.turnId, "fixture-connection")).success, false);
   } finally { await service.dispose(); }
+});
+
+test("微信分析新建保留分页历史及原只读空环境", async () => {
+  const f = await preparationFixture();
+  try {
+    await f.service.start({ cwd: f.cwd, chatAnalysis: { batchId: randomUUID() } });
+    const start = f.fake.calls.find(call => call.method === "thread/start")!.params;
+    assert.equal(start.historyMode, "paginated");
+    assert.equal(start.sandbox, "read-only"); assert.equal(start.approvalPolicy, "never");
+    assert.deepEqual(start.environments, []); assert.equal(start.dynamicTools, undefined);
+  } finally { await f.service.dispose(); }
 });

@@ -153,15 +153,28 @@ export class EchoTaskService {
       if (provider === 'openai' && (target.model !== "gpt-6.1-sol" || target.effort !== "medium")) throw new Error("宿主执行需要账户真实支持的 Sol／medium，不自动换档");
       if (provider !== 'openai' && target.provider !== provider) throw new Error('子任务 AI 服务与父会话不一致。');
       const fixed = await this.host.instructions(parent);
+      let effective: unknown;
+      try { effective = await this.host.client.request<unknown>("config/read", { cwd, includeLayers: true }); }
+      catch (error) { throw new Error(`子任务无法读取合并配置：${error instanceof Error ? error.message : String(error)}`, { cause: error }); }
+      if (!effective || typeof effective !== "object" || Array.isArray(effective)) throw new Error("子任务无法确认工具边界：合并配置响应格式无效");
+      const merged = (effective as Record<string, unknown>).config;
+      if (!merged || typeof merged !== "object" || Array.isArray(merged)) throw new Error("子任务无法确认工具边界：合并配置格式无效");
+      const servers = (merged as Record<string, unknown>).mcp_servers;
+      if (servers !== undefined && (!servers || typeof servers !== "object" || Array.isArray(servers))) throw new Error("子任务无法确认工具边界：mcp_servers 配置格式无效");
+      const isolatedMcp: Record<string, unknown> = {};
+      for (const [name, entry] of Object.entries(servers ?? {})) {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("子任务无法确认工具边界：mcp_servers 声明无效");
+        isolatedMcp[`mcp_servers.${JSON.stringify(name)}.enabled`] = false;
+      }
       const taskId = randomUUID(); const profileId = `tuyan-task-${taskId}`;
       const profile = { extends: ":read-only", filesystem: Object.fromEntries(writableFiles.map((file) => [file, "write"])), network: { enabled: false } };
-      const config = { ...await this.host.providerConfig?.(provider), ...fixed.config, "features.apps": false, "features.plugins": false, web_search: "disabled",
+      const config = { ...await this.host.providerConfig?.(provider), ...fixed.config, ...isolatedMcp, "features.apps": false, "features.plugins": false, web_search: "disabled",
         "features.multi_agent": false, "features.multi_agent_v2": false, "features.multi_agent_v2_dynamic_tools": false, "features.remote_plugin": false, model_reasoning_effort: target.effort,
         ...(writableFiles.length ? { default_permissions: profileId, permissions: { [profileId]: profile } } : {}) };
       // 创建前再次确认父回合与连接，防止长读取期间原请求失效。
       await this.host.parent(parentThreadId, parentTurnId, nonce);
       const started = await this.host.client.request<NativeSession>("thread/start", {
-        cwd, model: target.model, modelProvider: provider, allowProviderModelFallback: false, historyMode: "paginated", environments: childEnvironment,
+        cwd, model: target.model, modelProvider: provider, allowProviderModelFallback: false, historyMode: "legacy", environments: childEnvironment,
         approvalPolicy: "never", approvalsReviewer: "user", permissions: writableFiles.length ? profileId : ":read-only", config,
         dynamicTools: [], developerInstructions: `${fixed.instructions}\n\n工作台宿主管理执行末端。执行模型：${target.model}，思考强度：${target.effort}。只执行以下合同，不派子代理或创建新任务，不删除文件，不改 Git 历史或远端。网络与权限提升关闭。可写文件：${JSON.stringify(writableFiles)}。其他文件只读。材料不足、范围冲突或权限失败时停止并报告。\n任务：${args.message}`
       });
@@ -315,7 +328,7 @@ export class EchoTaskService {
       controllerContinuation: { previewId, writable: source.writable, state: "candidate" } };
     const policy = this.#controllerPolicy(link), execution = source.execution;
     await attempting();
-    const response = await this.host.client.request<NativeSession>("thread/start", { cwd: link.cwd, model: execution.model, modelProvider: execution.provider, allowProviderModelFallback: false, historyMode: "paginated", environments: policy.environments,
+    const response = await this.host.client.request<NativeSession>("thread/start", { cwd: link.cwd, model: execution.model, modelProvider: execution.provider, allowProviderModelFallback: false, historyMode: "legacy", environments: policy.environments,
       approvalPolicy: "never", approvalsReviewer: "user", permissions: policy.permissions, config: { ...await this.host.providerConfig?.(execution.provider), ...fixed.config, ...policy.config, model_reasoning_effort: execution.effort },
       dynamicTools: ECHO_TASK_TOOL_SPECS, developerInstructions: `${fixed.instructions}\n\n${ECHO_TASK_INSTRUCTIONS}\n同项目接续主控，权限收窄到本项目，外部服务访问关闭。接管既有任务关系，不重建独立执行者。\n${text}` });
     if (!response.thread.id || response.thread.id === parent.threadId) throw new Error("新主控原生身份无效");

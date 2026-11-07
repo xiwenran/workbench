@@ -34,6 +34,7 @@ async function fixture(projectRegistered = false) {
     runtime = { version: CODEX_ENGINE_VERSION };
     async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
       calls.push({ method, params }); const id = String(params.threadId);
+      if (method === "config/read") return { config: {} } as T;
       if (method === "thread/read") { const t = threads.get(id); if (!t) throw new Error("线程不存在"); return { thread: { ...t, turns: params.includeTurns ? turns.get(id) : undefined } } as T; }
       if (method === "thread/turns/list") return { data: [...(turns.get(id) ?? [])].reverse(), nextCursor: null } as T;
       if (method === "mcpServerStatus/list") return { data: [], nextCursor: null } as T;
@@ -351,7 +352,8 @@ test("主控接续保留运行孩子、问题和消息，准确收窄权限并�
   const snap = await f.service.readCollaboration(next); assert.equal(snap.tasks[0]!.taskId, t.taskId); assert.equal(snap.questions[0]!.questionId, before.questions[0]!.questionId); assert.equal(snap.questions[0]!.origin.threadId, t.executorThreadId);
   assert.equal(f.calls.filter(c => c.method === "thread/start").length, 2); assert.equal(f.calls.filter(c => c.method === "turn/interrupt").length, 0);
   assert.equal(f.turns.get(t.executorThreadId!)!.at(-1)!.status, "inProgress");
-  const native = f.calls.filter(c => c.method === "thread/start").at(-1)!; assert.equal(native.params.approvalPolicy, "never"); assert.ok((native.params.dynamicTools as unknown[]).length);
+  assert.equal(f.calls.filter(c => c.method === "thread/start")[0]!.params.historyMode, "paginated");
+  const native = f.calls.filter(c => c.method === "thread/start").at(-1)!; assert.equal(native.params.approvalPolicy, "never"); assert.equal(native.params.historyMode, "legacy"); assert.ok((native.params.dynamicTools as unknown[]).length);
   assert.deepEqual(await f.service.confirmCollaboration("parent", input), result);
   await assert.rejects(f.service.startTurn("parent", { text: "旧主控继续" }), /已经交出责任/);
   await assert.rejects(f.service.startTurn(next, { text: "扩大权限", permissions: ":workspace" }), /保持已确认/);

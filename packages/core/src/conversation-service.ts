@@ -2329,7 +2329,7 @@ export class ConversationService {
       ...(developerInstructions ? { developerInstructions } : {}),
       cwd: input.cwd,
       model: execution?.model ?? input.model ?? DEFAULT_MODEL,
-      historyMode: "paginated", modelProvider: provider,
+      historyMode: this.options.namespace === "codex-managed" && !preparation && !chatAnalysis ? "legacy" : "paginated", modelProvider: provider,
       ...(preparation || chatAnalysis ? { ...PREPARATION_POLICY, environments: [] } : { sandbox: "workspace-write", approvalPolicy: "on-request" }),
       config: { ...providerConfig, model_reasoning_effort: execution?.effort ?? "medium", ...hooks?.config, ...constraints },
       ...(!chatAnalysis && dynamicTools.length ? { dynamicTools } : {})
