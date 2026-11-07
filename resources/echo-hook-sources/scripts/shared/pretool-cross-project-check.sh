@@ -13,10 +13,22 @@ set -euo pipefail
 INPUT=$(cat || true)
 export CROSS_PROJECT_HOOK_INPUT="$INPUT"
 
-python3 <<'PY'
+hook_python=python3
+if [[ "$INPUT" == *scripts/obsidian_capture/capture.py* ]] &&
+    ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+    if [[ -x /usr/local/bin/python3.13 ]]; then
+        hook_python=/usr/local/bin/python3.13
+    else
+        printf '%s\n' '{"decision":"block","reason":"Obsidian 写入检查需要 Python 3.10 或更新版本。"}'
+        exit 0
+    fi
+fi
+
+"$hook_python" - "${BASH_SOURCE[0]}" <<'PY'
 from __future__ import annotations  # 系统 Python 3.9 不支持 PEP 604 的 `X | Y` 注解，惰性化注解以兼容
 
 import fnmatch
+import hashlib
 import importlib.util
 import json
 import os
@@ -35,6 +47,7 @@ AUTH_WORDS = (
     "授权修改", "授权写入", "授权更新", "同意修改", "批准执行", "批准修改", "照做", "做吧",
 )
 IS_CODEX_ENV = os.environ.get("CODEX", "") == "1"
+IS_GROK_ENV = os.environ.get("GROK", "") == "1"
 
 # 问号/吗 判断在 has_obsidian_confirm 和 has_explicit_authorization 之间共享
 # （两者的 negative_re 动词表语义不同，不合并；只共享这部分 + 调用形态）。
@@ -308,6 +321,126 @@ def block(message: str) -> None:
     })
 
 
+def confirm_write_in_turn(raw, operations, fingerprints=(), preview="", prepared=None):
+    """Only the native answer to this exact question can authorize this operation."""
+    if IS_GROK_ENV and not IS_CODEX_ENV:
+        if prepared is not None or not operations or len(operations) > 12 or not data.get("grok_transcript_path"):
+            return False
+        question = "确认本次写入？\n" + "\n".join(
+            f"{operation} {path}" for path, operation in operations
+        )
+        output = {"permissionDecision": "ask", "permissionDecisionReason": question,
+                  "additionalContext": "批准后执行本次操作；拒绝结果由原会话的原生审批处理。"}
+        if preview:
+            output["permissionDecisionReason"] += "\n\n" + preview
+        emit({"hookSpecificOutput": {"hookEventName": "PreToolUse", **output}})
+    turn_id = data.get("turn_id")
+    transcript = data.get("transcript_path")
+    if (not IS_CODEX_ENV or not isinstance(turn_id, str) or not turn_id or not transcript
+            or data.get("permission_mode") == "bypassPermissions"):
+        return False
+    if not operations or len(operations) > 12 or any(
+        not str(path).isprintable() for path, _operation in operations
+    ):
+        return False
+    question = "确认本次写入？\n" + "\n".join(
+        f"{operation} {path}" for path, operation in operations
+    )
+    if preview:
+        question += "\n\n" + preview
+    if len(question) > 2400:
+        return False
+    identity = json.dumps([turn_id, str(cwd), tool_name, raw, fingerprints], ensure_ascii=False)
+    question_id = "echo_write_" + hashlib.sha256(identity.encode()).hexdigest()
+    approve = {"label": "批准本次写入", "description": "只批准清单中的本次操作。"}
+    decline = {"label": "拒绝本次写入（推荐）", "description": "跳过这项写入，继续其他工作。"}
+    card = {"id": question_id, "header": "写入审批", "question": question, "options": [decline, approve]}
+    approved_question = question + "\n" + approve["label"] + ": " + approve["description"]
+    declined_question = question + "\n" + decline["label"] + ": " + decline["description"]
+    call_id = None
+    receipt_id = None
+    decision = None
+    native_write_roots = None
+    escalated = False
+    try:
+        with Path(transcript).open(encoding="utf-8") as stream:
+            for line in stream:
+                event = json.loads(line)
+                payload = event.get("payload", {})
+                if event.get("isMeta") is True:
+                    continue
+                if event.get("type") == "turn_context" and payload.get("turn_id") == turn_id:
+                    policy = payload.get("file_system_sandbox_policy") or {}
+                    if policy.get("kind") == "restricted":
+                        native_write_roots = [
+                            Path(entry["path"]["path"]) for entry in policy.get("entries", [])
+                            if entry.get("access") == "write" and entry.get("path", {}).get("type") == "path"
+                        ]
+                if event.get("type") == "response_item":
+                    meta = payload.get("internal_chat_message_metadata_passthrough", {})
+                    if (tool_name == "Bash" and data.get("tool_use_id") and payload.get("call_id") == data["tool_use_id"]
+                            and payload.get("type") == "function_call" and payload.get("name") == "exec_command"
+                            and meta.get("turn_id") == turn_id):
+                        arguments = json.loads(payload.get("arguments", "{}"))
+                        escalated = arguments.get("cmd") == raw and arguments.get("sandbox_permissions") == "require_escalated"
+                    if payload.get("role") == "user":
+                        call_id, receipt_id, decision = None, None, None
+                    if (payload.get("type") != "function_call" or payload.get("name") != "request_user_input"
+                            or payload.get("namespace") not in {"functions", None}
+                            or meta.get("turn_id") != turn_id
+                            or event.get("metadata", {}).get("client_authored") is not False):
+                        continue
+                    if json.loads(payload.get("arguments", "{}")) == {"questions": [card]}:
+                        call_id, receipt_id, decision = payload.get("call_id"), None, None
+                elif (event.get("type") == "retained_context" and payload.get("type") == "verified_answer"
+                        and call_id and payload.get("call_id") == call_id and payload.get("turn_id") == turn_id):
+                    verified = payload.get("questions")
+                    if verified == [{"question": approved_question, "answer": approve["label"]}]:
+                        receipt_id, decision = call_id, True
+                    elif verified == [{"question": declined_question, "answer": decline["label"]}]:
+                        decision = False
+                    call_id = None
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return False
+    if decision is True:
+        if (tool_name == "Bash" and native_write_roots is not None and not escalated
+                and any(not any(is_relative_to(path, root) for root in native_write_roots) for path, _ in operations)):
+            block("本次写入已经获批，当前沙箱尚无目标写权限。保持命令正文和工作目录不变，"
+                  "使用原生 sandbox_permissions=require_escalated 重试。若本轮无法申请沙箱许可，跳过本项并继续其他工作。")
+        try:
+            # Reserve a verified answer before execution so parallel retries cannot consume it twice.
+            file = Path(transcript)
+            parent = file.parent / ".echo-write-approvals"
+            if not file.is_absolute() or file.resolve() != file or not file.is_file():
+                return False
+            parent.mkdir(mode=0o700, exist_ok=True)
+            if parent.resolve() != parent:
+                return False
+            name = hashlib.sha256(json.dumps([file.name, question_id, receipt_id]).encode()).hexdigest()
+            fd = os.open(parent / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.close(fd)
+            if prepared is not None:
+                argv = shlex.split(raw)
+                for position, suffix, content in zip((4, 6), ("protocol.json", "content.md"), prepared):
+                    snapshot = parent / (name + "." + suffix)
+                    with snapshot.open("xb") as stream:
+                        stream.write(content)
+                    snapshot.chmod(0o400)
+                    argv[position] = str(snapshot)
+                emit({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+                    "updatedInput": {"command": shlex.join(argv)}}})
+            return True
+        except FileExistsError:
+            block("这份批准已经使用。请先核对写入结果，再继续其他工作。")
+        except OSError:
+            return False
+    if decision is False:
+        block("用户已拒绝这项写入。跳过该操作并继续其他工作。")
+    block("此项写入等候本人确认。立即调用原生 request_user_input，参数原样使用下列 JSON。"
+          "收到批准后按原参数重试。拒绝时跳过本项并继续其他工作。\n"
+          + json.dumps({"questions": [card]}, ensure_ascii=False))
+
+
 def resolve_from(base: Path, raw_path: str) -> Path | None:
     if not isinstance(raw_path, str) or not raw_path.strip():
         return None
@@ -386,7 +519,7 @@ def extract_user_text(event: dict) -> str:
     return ""
 
 
-def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
+def recent_user_messages(transcript_path: str, limit: int | None = 40) -> list[str]:
     if not transcript_path:
         return []
     transcript = Path(transcript_path)
@@ -400,7 +533,7 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
 
     messages: list[str] = []
     for line in reversed(lines):
-        if len(messages) >= limit:
+        if limit is not None and len(messages) >= limit:
             break
         line = line.strip()
         if not line:
@@ -419,6 +552,8 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
 def update_capture_scope(text: str, scope: dict) -> dict:
     """Apply direct scope instructions, not quoted rules or question text."""
     for line in text.splitlines():
+        if re.match(r"(?:请)?(?:等一下[，,、]?)?(?:改为|改成|换成|改用)(?:写入|同步|更新|追加|替换|新建)", _normalize_confirm_text(line)):
+            return {}
         clauses = _CLAUSE_RE.findall(line)
         if not clauses:
             continue
@@ -433,6 +568,20 @@ def update_capture_scope(text: str, scope: dict) -> dict:
             return {}
         if re.fullmatch(r"(?:其他|其余|另外)(?:[0-9一二两三四五六七八九十]+个?)?(?:文件|目标)(?:先|暂时)?(?:不写|不更新|不同步|不要写入)(?:了|吧)?", clause):
             return {}  # An unspecified remaining subset is not an approval.
+        operation_names = r"(追加|替换|新建|更新(?:current区|同步区))"
+        only_operation = re.match(r"(?:请)?(?:只|仅允许|仅需|仅)" + operation_names, clause)
+        excluded_operation = re.match(
+            r"(?:请)?(?:先|暂时)?(?:不要|别|暂不|先不|不|暂停|暂缓|取消|停止|撤销)(?:再|继续)?" + operation_names,
+            clause,
+        ) or re.match(r"(?:请)?" + operation_names + r".*(?:暂缓|先不做|不做了|取消|暂停|停止)$", clause)
+        changed_operation = only_operation or excluded_operation
+        if changed_operation:
+            if len(scope) != 1:
+                return {}
+            operation = {"追加": "append", "新建": "create_only"}.get(changed_operation[1], "replace_zone")
+            target, available = next(iter(scope.items()))
+            remaining = available & {operation} if only_operation else available - {operation}
+            return {target: remaining} if remaining else {}
         narrow = re.fullmatch(r"(?:请)?(?:只|仅|仅需|仅允许)(?:同步|写入|更新|保留)(.+)", clause)
         if narrow:
             remainder = narrow[1]
@@ -449,6 +598,166 @@ def update_capture_scope(text: str, scope: dict) -> dict:
     return scope
 
 
+def capture_target_count(value: str):
+    if value.isdecimal():
+        return int(value)
+    digits = {char: index for index, char in enumerate("零一二三四五六七八九")}
+    if value in digits:
+        return digits[value]
+    if value.count("十") == 1:
+        left, right = value.split("十")
+        if (not left or left in digits) and (not right or right in digits):
+            return (digits[left] if left else 1) * 10 + (digits[right] if right else 0)
+    return None
+
+
+_CAPTURE_COUNT = r"([0-9一二三四五六七八九十]+)\s*个\s*(?:Obsidian|PersonalWiki|知识库)?\s*文件"
+_CAPTURE_COUNT_APPROVAL = re.compile(r"(?:授权|批准|确认)(?:同步|写入)(?:这)?\s*" + _CAPTURE_COUNT, re.I)
+_CAPTURE_PATH = re.compile(r"`(/[^\x60\n]+\.md)`")
+
+
+def capture_operations(description: str) -> set[str]:
+    description = re.split(r"[？?]", description, maxsplit=1)[0]
+    description = re.sub(r"「[^」]*」|『[^』]*』|“[^”]*”", "", description.replace("`current`", "current"))
+    operations = set()
+    for clause in re.split(r"[，,]?\s*(?:并|以及|同时|再)\s*(?=替换|更新|追加|新建)", description):
+        clause = clause.strip()
+        if re.search(r"暂缓|另议|留待|待定|等待.+确认|待.+批准|未经.+确认|"
+                     r"(?:不|勿|暂停|取消)(?:执行|追加|替换|新建|更新|写入|同步)|"
+                     r"不需要|不必|无需|无须|不做|(?:仅|只)(?:预览|读|作|供|是)", clause):
+            continue
+        if clause.startswith("追加"):
+            operations.add("append")
+        elif clause.startswith("新建"):
+            operations.add("create_only")
+        elif re.match(
+            r"(?:更新|替换)(?:(?:顶部|现有|指定|原有|当前|预览中的)|[0-9一二三四五六七八九十]+\s*个|\s)*"
+            r"(?:同步区|current\s*区)(?=$|[，,。；;：:])", clause, re.I,
+        ):
+            operations.add("replace_zone")
+    return operations
+
+
+def capture_question_scope(title: str):
+    """Recognize explicit vault destinations and operations in an actual question."""
+    single_record = re.match(r"^是否批准将本轮详细验收记录写入 (/[^？\r\n]+\.md)？", title)
+    if single_record:
+        target = Path(single_record[1]).resolve()
+        mentions = [Path(value).resolve() for value in re.findall(r"/[^`\s<>，。；！？：、,;!?)\]]+", title)
+                    if Path(value).resolve().is_relative_to(PERSONALWIKI_ROOT)]
+        valid = mentions == [target] and personalwiki_allowed_root(target) and not is_personalwiki_forbidden(target)
+        return ({str(target): {"create_only"}} if valid else {}), True
+
+    if not re.search(r"授权|批准|确认", title):
+        return {}, False
+    paths = list(_CAPTURE_PATH.finditer(title))
+    vault_path = Path.home() / "Obsidian/PersonalWiki"
+    vault_matches = {match.start() for match in paths if Path(match[1]).is_relative_to(vault_path)
+                     or Path(match[1]).resolve().is_relative_to(PERSONALWIKI_ROOT)}
+    if not vault_matches:
+        related = bool(re.search(r"是否(?:授权|批准|确认)", title)
+                       and re.search(r"Obsidian|PersonalWiki|知识库", title, re.I)
+                       and re.search(r"写入|同步|追加|替换|新建|更新", title))
+        return {}, related
+    proposed = {}
+    for index, match in enumerate(paths):
+        if match.start() not in vault_matches:
+            continue
+        target = Path(match[1]).resolve()
+        end = paths[index + 1].start() if index + 1 < len(paths) else len(title)
+        description = title[match.end():end].split("\n", 1)[0]
+        # An inline target may name a heading before stating its operation.
+        operation_text = re.match(r"\s*(?:[：:]\s*|的\s*「[^」\r\n]+」\s*)(.+)", description)
+        operations = capture_operations(operation_text[1]) if operation_text else set()
+        if not personalwiki_allowed_root(target) or is_personalwiki_forbidden(target) or not operations:
+            return {}, True
+        key = str(target)
+        if proposed.get(key, set()) & operations:
+            return {}, True
+        proposed.setdefault(key, set()).update(operations)
+    counts = re.findall(_CAPTURE_COUNT, title, re.I)
+    if any(capture_target_count(count) != len(proposed) for count in counts):
+        return {}, True
+    return proposed, True
+
+
+def approved_capture_scope(answer: str, question: dict, proposed: dict, *, structured: bool):
+    if structured and answer not in question.get("options", []):
+        return {}
+    if answer == "批准写入这份记录" and question["title"].startswith("是否批准将本轮详细验收记录写入 "):
+        return proposed
+    count = _CAPTURE_COUNT_APPROVAL.fullmatch(answer)
+    if count:
+        return proposed if capture_target_count(count[1]) == len(proposed) else {}
+    if not structured and re.fullmatch(r"(?:授权|批准|确认)?(?:写入|同步)(?:obsidian|personalwiki|知识库)", _normalize_confirm_text(answer)):
+        return proposed
+    if len(proposed) == 1 and answer in question.get("options", []):
+        explicit = re.match(r"^(?:确认|批准|授权|仅)(.+)", answer)
+        operations = capture_operations(explicit[1]) if explicit else set()
+        target, available = next(iter(proposed.items()))
+        if operations and operations <= available:
+            return {target: operations}
+    return {}
+
+
+def capture_attempt(command: str, pin_sources=False):
+    argv = shlex.split(command)
+    canonical = (Path.home() / "Echo/scripts/obsidian_capture/capture.py").resolve()
+    if (len(argv) != 8 or argv[0] != "python3" or argv[2] not in {"write", "create"}
+            or argv[3] != "--protocol" or argv[5] != "--content-file" or argv[7] != "--confirm"):
+        raise ValueError("不符合受控写入协议")
+    invoked = Path(argv[1]).expanduser()
+    if invoked.resolve() != canonical:
+        raise ValueError("捕获程序路径不匹配")
+    if pin_sources:
+        sources = {
+            "obsidian_capture/capture.py": "6e4542b5381b0f1f15515b355d1cda1dda737996c9ff327b8862d64386cddfc2",
+            "obsidian_capture/types.yml": "50371ff8be58fa60cd90c9c7a435fba7b0931c8a1a2c88f122991ab55d7691b0",
+            "obsidian_lint/graph.py": "25cbcd4965cc2e41c1a05cfc9a32808ac4ef2151386423c690410d26a610ec58",
+            "obsidian_lint/fm_compat.py": "65c1cfbcc5a735132c6dcb9405dc3a1f23edbc59126d45a0b1779e20f4fee375",
+            "obsidian_lint/nx_compat.py": "a888b39d4a05dd7ada5199aa663f4bb7db42cddb3efe86a1ede2cc4b85037b06",
+        }
+        if any(hashlib.sha256((canonical.parents[1] / name).read_bytes()).hexdigest() != expected
+               for name, expected in sources.items()):
+            raise ValueError("捕获程序或依赖已变更，请核对后再执行")
+    spec = importlib.util.spec_from_file_location("echo_capture_scope_check", canonical)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    protocol_bytes = Path(argv[4]).read_bytes()
+    protocol = module.load_write_protocol(argv[4])
+    if protocol_bytes != Path(argv[4]).read_bytes():
+        raise ValueError("预览协议已变化")
+    target = module._resolve_target_file(module.DEFAULT_VAULT, protocol.get("target_file", ""))
+    operation = protocol.get("operation")
+    if (argv[2] == "create") != (operation == "create_only"):
+        raise ValueError("捕获操作与协议不一致")
+    content = Path(argv[6]).read_bytes()
+    compute = module._compute_create if argv[2] == "create" else module._compute_write
+    result = compute(protocol, content.decode("utf-8"), vault=module.DEFAULT_VAULT)
+    fingerprints = [hashlib.sha256(blob).hexdigest() for blob in (protocol_bytes, content)]
+    fingerprints.append(getattr(result, "source_sha256", ""))
+    return target, operation, result, fingerprints, (protocol_bytes, content)
+
+
+def confirm_capture_in_turn(command, messages):
+    if (not IS_CODEX_ENV or not data.get("turn_id")
+            or re.search(r"[<>\r\n\x00*?\[\]{}()]", command)):
+        return False
+    try:
+        target, operation, result, fingerprints, prepared = capture_attempt(command, pin_sources=True)
+        labels = {"append": "追加知识库笔记", "replace_zone": "替换知识库同步区", "create_only": "新建知识库笔记"}
+        if (result.blocked or operation not in labels or not result.diff
+                or not personalwiki_allowed_root(target) or is_personalwiki_forbidden(target)
+                or target.exists() and target.stat().st_nlink != 1
+                or not handoff_not_excluded(target, data.get("transcript_path", ""))
+                or messages and not update_capture_scope(messages[-1], {str(target): {operation}})):
+            return False
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, ImportError):
+        return False
+    return confirm_write_in_turn(command, [(target, labels[operation])], fingerprints, result.diff, prepared)
+
+
 def scoped_capture_permission(transcript_path: str, command: str):
     """Recover only a direct answer bound to an actual scoped question.
 
@@ -456,9 +765,10 @@ def scoped_capture_permission(transcript_path: str, command: str):
     remains scoped through mechanism/context updates, until canceled or replaced.
     No tool receipt, assistant text, parent message or confirmation cache grants it.
     """
-    questions = {}
+    pending = {}
     scope = {}
     seen = False
+    reason = "目标或操作不在本轮直接用户明确授权范围，或授权已撤销。"
     try:
         with Path(transcript_path).open(encoding="utf-8") as stream:
             for line in stream:
@@ -469,9 +779,17 @@ def scoped_capture_permission(transcript_path: str, command: str):
                 if payload.get("type") == "function_call" and payload.get("name") == "request_user_input_async":
                     args = payload.get("arguments", {})
                     args = json.loads(args) if isinstance(args, str) else args
-                    questions[payload.get("call_id")] = args.get("questions", [])
-                    if len(questions) > 40:
-                        questions.pop(next(iter(questions)))
+                    proposals = {}
+                    for index, question in enumerate(args.get("questions", [])):
+                        proposed, related = capture_question_scope(question.get("title", ""))
+                        if related:
+                            proposals[(payload.get("call_id"), index)] = (question, proposed)
+                    if proposals:
+                        seen = True
+                        pending = proposals
+                        scope = {}
+                        if not all(proposed for _, proposed in pending.values()):
+                            reason = "确认问题缺少唯一、明确的知识库文件与操作，或文件数量不符。"
                     continue
                 if (payload.get("type") != "message" or payload.get("role") != "user"
                         or payload.get("internal_chat_message_metadata_passthrough", {}).get("content_item_kinds") != ["user.text"]
@@ -480,63 +798,43 @@ def scoped_capture_permission(transcript_path: str, command: str):
                 text = content_text(payload.get("content"))
                 reply = re.fullmatch(r"\s*<send_user_message_question_reply>\s*(\[.*\])\s*</send_user_message_question_reply>\s*", text, re.S)
                 if reply:
-                    seen = True
                     for item in json.loads(reply[1]):
                         key = json.loads(item.get("questionItemId", "null"))
-                        if not isinstance(key, list) or len(key) != 3 or key[0] != "request_user_input_async" or type(key[2]) is not int:
+                        if not isinstance(key, list) or len(key) != 3 or key[0] != "request_user_input_async" or not isinstance(key[1], str) or type(key[2]) is not int:
                             continue
-                        choices = questions.get(key[1], [])
-                        if not 0 <= key[2] < len(choices):
+                        proposal = pending.get((key[1], key[2]))
+                        if proposal is None:
                             continue
-                        question = choices[key[2]]
-                        title = question.get("title", "")
-                        if item.get("question") != title:
+                        question, proposed = proposal
+                        if item.get("question") != question["title"]:
                             continue
-                        proposed = {}
-                        for path, description in re.findall(r"`(/[^`\n]+\.md)`[：:]([^\n]*)", title):
-                            target = Path(path).resolve()
-                            if not personalwiki_allowed_root(target) or is_personalwiki_forbidden(target):
-                                continue
-                            operation = "replace_zone" if "同步区" in description else ("append" if "追加" in description else ("create_only" if "新建" in description else ""))
-                            if operation:
-                                proposed[str(target)] = operation
-                        if not proposed:
-                            continue
-                        seen = True
-                        answer = item.get("answer", "")
-                        options = question.get("options", [])
-                        # accepted:true only means the question was displayed.
-                        # Approval comes exclusively from the real user's answer.
-                        if answer in options and re.fullmatch(r"(?:授权|批准)(?:同步|写入)(?:这)?\s*[0-9一二三四五六七八九十]+\s*个文件", answer):
-                            scope = proposed
-                        else:
-                            scope = {}
+                        scope = approved_capture_scope(item.get("answer", ""), question, proposed, structured=True)
+                        pending.clear()
+                        break
                     continue
+                if pending:
+                    paths = {str(Path(path).resolve()) for path in re.findall(r"/[^`\s<>]+\.md", text) if personalwiki_allowed_root(Path(path).resolve())}
+                    if any(update_capture_scope(text, proposed) != proposed or not paths <= proposed.keys()
+                           for _, proposed in pending.values()):
+                        pending.clear()
+                    elif len(pending) == 1:
+                        question, proposed = next(iter(pending.values()))
+                        approved = approved_capture_scope(text.strip().rstrip("。！"), question, proposed, structured=False)
+                        if approved:
+                            scope = approved
+                            pending.clear()
+                            continue
+                    if any(text.strip() in question.get("options", []) for question, _ in pending.values()):
+                        pending.clear()
                 scope = update_capture_scope(text, scope)
                 paths = {str(Path(path).resolve()) for path in re.findall(r"/[^`\s<>]+\.md", text) if personalwiki_allowed_root(Path(path).resolve())}
                 if seen and paths and not paths <= set(scope):
                     scope = {}  # A new target never inherits an earlier grant.
         if not seen:
             return None
-        argv = shlex.split(command)
-        canonical = (Path.home() / "Echo/scripts/obsidian_capture/capture.py").resolve()
-        invoked = Path(argv[1]).expanduser() if len(argv) > 1 else Path("/")
-        invoked = invoked if invoked.is_absolute() else Path(os.getcwd()) / invoked
-        if (len(argv) != 8 or argv[0] != "python3" or invoked.resolve() != canonical
-                or argv[2] not in {"write", "create"} or argv[3] != "--protocol"
-                or argv[5] != "--content-file" or argv[7] != "--confirm"):
-            return False, "已授权范围只支持原规范 write/create 命令及 --confirm。"
-        spec = importlib.util.spec_from_file_location("echo_capture_scope_check", canonical)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module
-        spec.loader.exec_module(module)
-        protocol = module.load_write_protocol(argv[4])
-        target = module._resolve_target_file(module.DEFAULT_VAULT, protocol.get("target_file", ""))
-        operation = protocol.get("operation")
-        if scope.get(str(target.resolve())) != operation or (argv[2] == "create") != (operation == "create_only"):
-            return False, "目标或操作不在本轮直接用户明确授权范围，或授权已撤销。"
-        content = Path(argv[6]).read_text(encoding="utf-8")
-        computed = module._compute_create(protocol, content, vault=module.DEFAULT_VAULT) if argv[2] == "create" else module._compute_write(protocol, content, vault=module.DEFAULT_VAULT)
+        target, operation, computed, _, _ = capture_attempt(command)
+        if operation not in scope.get(str(target.resolve()), ()):
+            return False, reason
         return not computed.blocked, computed.message
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
         return False, "无法核对本轮直接用户授权及现有捕获协议。"
@@ -553,6 +851,170 @@ def has_explicit_authorization(messages: list[str]) -> bool:
         if any(word in text for word in AUTH_WORDS):
             return True
     return False
+
+
+_CROSS_PATH = r"(?:`((?:/|~/)[^`\r\n]+)`|((?:/|~/)[^\s`，。；！？、,;!?：:<>]+))"
+_CROSS_ROW = re.compile(
+    r"^\s*(?:[-*]|\d+[.)、])\s+(?:"
+    + _CROSS_PATH
+    + r"|\[[^\]\n]+\]\(<?((?:/|~/)[^<>\n)]+)>?\))\s*(?:[：:]|·)\s*(\S.*)$"
+)
+_CROSS_CLAUSE = re.compile(r"(?:`[^`\r\n]*`|[^`，。；！？、,;!?\r\n])+[，。；！？、,;!?]?")
+_CROSS_APPROVAL = re.compile(
+    r"^(?:请)?(?:本轮|本次|现在)?(?:"
+    + "|".join(map(re.escape, (*AUTH_WORDS, "允许修改", "确认")))
+    + r")(?=$|\s|`|/|~/|以上|上述|这些)"
+)
+_CROSS_WRITE_CONFIRM = re.compile(r"允许(?:你)?写入(?:并)?执行(?:啊|吧)?")
+_CROSS_GROUP_START = r"^\s*(?:本轮|本次)?(?:落地|修改|写入)只涉及以下"
+_CROSS_GROUP = re.compile(
+    _CROSS_GROUP_START + r"(?:(\d+|[一二两三四五六七八九十])[个份])?文件的([^\r\n：:]+)[：:]\s*\n"
+    r"((?:\s*[-*]\s+`(?:/|~/)[^`\r\n]+`[^\S\r\n]*\n)+)\s*请回复「(?:授权写入|允许修改|批准修改)[^」\r\n]*」",
+    re.M,
+)
+_CROSS_REVOKE = re.compile(r"^(?:请)?(?:先|暂时|现在)?(?:撤销|取消|暂停|停止|别做|暂缓|不做|另起|换个任务|改为|改成|换成)")
+_CROSS_EXCLUDE = re.compile(r"^(?:但是|但|不过)?(?:请)?(?:先|暂时)?(?:不要|别|不再|不允许|不|暂不)(?:你)?(?:修改|写入|更新|改|写|执行)")
+
+
+def cross_scope_lines(text: str):
+    fenced = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(("```", "~~~")):
+            fenced = not fenced
+        elif not fenced and not stripped.startswith(">"):
+            if re.match(r"^(?:报告原文|引用|示例|例句|材料)[：:]", stripped):
+                break
+            yield line
+
+
+def cross_scope_path(raw: str, *, exclusion=False):
+    path = Path(raw).expanduser()
+    if raw.endswith("/") or any(char in raw for char in "*?[]\x00") or not path.is_absolute():
+        return None
+    # Resolve both sides by exact identity. A listed symlink must not become
+    # authorization for whichever file it points to after the user replies.
+    return path if path.resolve() == path and (exclusion or not path.is_dir()) else None
+
+
+def cross_project_proposal(text: str) -> set[Path]:
+    lines = list(cross_scope_lines(text))
+    body = "\n".join(lines)
+    groups = list(_CROSS_GROUP.finditer(body))
+    if len(re.findall(_CROSS_GROUP_START, body, re.M)) != len(groups):
+        return set()
+    if not groups and not any(re.search(r"请(?:先)?确认|是否(?:同意|批准|授权)|(?:本轮|拟)修改文件", line) for line in lines):
+        return set()
+    paths = set()
+    for line in lines:
+        row = _CROSS_ROW.fullmatch(line)
+        if row and not re.search(r"不要|不修改|不改|不写|排除|只读|禁止|暂缓", row[4]):
+            # Codex file links may include a line number after the path.
+            raw = row[1] or row[2] or re.sub(r":\d+$", "", row[3])
+            path = cross_scope_path(raw)
+            if path is not None:
+                paths.add(path)
+    if groups and (len(groups) != 1 or paths):
+        return set()
+    if groups:
+        count, purpose, rows = groups[0].groups()
+        listed = [cross_scope_path(raw) for raw in re.findall(r"`([^`\r\n]+)`", rows)]
+        expected = capture_target_count(count.replace("两", "二")) if count else len(listed)
+        if (len(listed) == expected and len(set(listed)) == expected and all(listed)
+                and not re.search(r"不要|不修改|不改|不写|排除|只读|禁止|暂缓|暂不|无需", purpose)):
+            paths.update(listed)
+    return paths
+
+
+def cross_project_scope(transcript_path: str) -> set[Path]:
+    """Bind a user's confirmation to a concrete list in this transcript."""
+    pending = set()
+    approved = set()
+    try:
+        with Path(transcript_path).open(encoding="utf-8") as stream:
+            for line in stream:
+                if not line.strip():
+                    continue
+                event = json.loads(line)
+                if event.get("isMeta") is True:
+                    continue
+                native = event.get("type") == "response_item"
+                payload = event.get("payload", {}) if native else event.get("message", {})
+                if payload.get("role") == "assistant" and (
+                    (native and payload.get("type") == "message") or event.get("type") == "assistant"
+                ):
+                    phase = payload.get("phase")
+                    if phase not in {None, "commentary", "final_answer"}:
+                        continue
+                    assistant_text = content_text(payload.get("content"))
+                    proposal = cross_project_proposal(assistant_text)
+                    if proposal or phase in {None, "final_answer"} or re.search(_CROSS_GROUP_START, assistant_text, re.M):
+                        pending, approved = proposal, set()
+                    continue
+                if IS_CODEX_ENV:
+                    if not native or payload.get("type") != "message" or payload.get("role") != "user":
+                        continue
+                    parts = payload.get("content", [])
+                    kinds = payload.get("internal_chat_message_metadata_passthrough", {}).get("content_item_kinds")
+                    if not parts or parts[0].get("type") != "input_text":
+                        continue
+                    if kinds is not None and (len(kinds) != len(parts) or kinds[0] != "user.text"
+                                              or any(kind not in {"user.text", "user.image", "user.mention"} for kind in kinds)):
+                        continue
+                    if kinds is None and len(parts) != 1:
+                        continue
+                    text = parts[0].get("text", "")
+                else:
+                    text = extract_user_text(event)
+                if not text.strip():
+                    continue
+                clauses = [item.strip() for row in cross_scope_lines(text)
+                           for item in _CROSS_CLAUSE.findall(row) if item.strip()]
+                excluded = set()
+                selected = set()
+                confirm_list = False
+                for clause in clauses:
+                    tail = clause.rstrip("，。；！、,;!").rstrip()
+                    if _QUESTION_RE.search(tail):
+                        continue
+                    if _CROSS_REVOKE.match(tail):
+                        selected.clear()
+                        pending, approved, confirm_list = set(), set(), False
+                        break
+                    if _CROSS_WRITE_CONFIRM.fullmatch(tail):
+                        confirm_list = True
+                        continue
+                    reject = _CROSS_EXCLUDE.match(tail)
+                    accept = _CROSS_APPROVAL.match(tail)
+                    if not (reject or accept):
+                        continue
+                    rest = tail[(reject or accept).end():].strip()
+                    literal = re.fullmatch(_CROSS_PATH, rest)
+                    path = cross_scope_path(literal[1] or literal[2], exclusion=bool(reject)) if literal else None
+                    if reject:
+                        if path is None:
+                            selected.clear()
+                            pending, approved, confirm_list = set(), set(), False
+                            break
+                        excluded.add(path)
+                    elif path is not None and (pending or "确认" not in accept[0]):
+                        selected.add(path)
+                    elif rest in {"", "以上文件", "上述文件", "这些文件"}:
+                        confirm_list = True
+                    elif count := re.fullmatch(r"(?:以上|上述|这)(\d+|[一二两三四五六七八九十])[个份]文件", rest):
+                        confirm_list = capture_target_count(count[1].replace("两", "二")) == len(pending)
+                continuation = re.fullmatch(r"(?:请)?继续(?:执行|做|吧)?[。！!]?", text.strip())
+                if selected:
+                    approved = selected if not pending or selected <= pending else set()
+                elif confirm_list or continuation:
+                    approved = pending or (approved if continuation else set())
+                elif not excluded:
+                    approved = set()
+                approved = {path for path in approved if not any(path.is_relative_to(parent) for parent in excluded)}
+                pending = set()
+    except (OSError, ValueError, TypeError, AttributeError, IndexError, RuntimeError):
+        return set()
+    return approved
 
 
 def is_forbidden_path(target: Path) -> bool:
@@ -573,6 +1035,22 @@ def is_forbidden_path(target: Path) -> bool:
     if any(parent.name == "hooks" and parent.parent.name.startswith(".") for parent in target.parents):
         return True
     return False
+
+
+def eligible_project_write(target: Path, literal: Path) -> bool:
+    if (target != literal or is_relative_to(target, PERSONALWIKI_ROOT)
+            or any(is_forbidden_path(part) for part in (target, *target.parents))
+            or {part.casefold() for part in target.parts} & {".git", ".ssh", ".codex", ".claude", ".grok", ".agents", ".aws", ".config"}
+            or len(target.parts) < 2
+            or target.parts[1].casefold() in {"applications", "system", "library", "private"}):
+        return False
+    try:
+        if target.exists() and (not target.is_file() or target.stat().st_nlink != 1):
+            return False
+        return (any((parent / ".git").exists() for parent in target.parents)
+                and handoff_not_excluded(target, data.get("transcript_path", "")))
+    except OSError:
+        return False
 
 
 def is_scratchpad_path(target: Path) -> bool:
@@ -621,6 +1099,84 @@ def is_temp_area(target: Path) -> bool:
         if target == base or is_relative_to(target, base):
             return True
     return False
+
+
+def is_project_handoff_target(target: Path, literal: Path) -> bool:
+    """Recognize the reserved handoff directory of an active Echo project."""
+    parts = target.parts
+    if (not (IS_CODEX_ENV or IS_GROK_ENV) or literal != target or "cross-project" not in parts
+            or is_relative_to(target, PERSONALWIKI_ROOT)):
+        return False
+    try:
+        import yaml
+
+        if target.is_file() and target.stat().st_nlink != 1:
+            return False
+        registry = Path.home().resolve() / "Echo" / "config" / "project-registry.yml"
+        with registry.open(encoding="utf-8") as stream:
+            projects = yaml.safe_load(stream)["projects"]
+        for entry in projects:
+            if entry.get("status") != "active" or not isinstance(entry.get("path"), str):
+                continue
+            project = Path(entry["path"]).expanduser()
+            if not project.is_absolute() or project.resolve() != project or not project.is_dir():
+                continue
+            handoff = project / ".tmp" / "cross-project"
+            if target == handoff or is_relative_to(target, handoff):
+                return handoff.resolve() == handoff and not any(
+                    is_forbidden_path(part) for part in (target, *target.parents)
+                )
+    except (OSError, ValueError, TypeError, ImportError, AttributeError, KeyError, RuntimeError):
+        return False
+    return False
+
+
+def handoff_not_excluded(target: Path, transcript_path: str) -> bool:
+    if not transcript_path or not Path(transcript_path).is_file() or not os.access(transcript_path, os.R_OK):
+        return False
+    messages = recent_user_messages(transcript_path, limit=None)
+    if not messages:
+        return False
+    for text in messages:
+        for row in cross_scope_lines(text):
+            for clause in _CROSS_CLAUSE.findall(row):
+                text_clause = clause.strip().rstrip("，。；！、,;!").rstrip()
+                exclusion = _CROSS_EXCLUDE.match(text_clause) or re.match(
+                    r"^(?:请)?(?:排除|禁止(?:修改|写入)|(?:该文件|该目录)?只读)[：:]?\s*", text_clause
+                )
+                if _QUESTION_RE.search(text_clause):
+                    continue
+                if re.fullmatch(r"(?:请)?(?:先|暂时|现在)?(?:停止|暂停|取消|撤销|别做|暂缓|不做)"
+                                r"(?:本轮|本次)?(?:写入|修改|操作|授权|写入授权)?", text_clause):
+                    return False
+                if exclusion:
+                    raw = text_clause[exclusion.end():].strip()
+                else:
+                    value = re.fullmatch(
+                        r"(?:[-*]\s+)?(`?(?:/|~/).+?`?)"
+                        r"(?:\s*[：:]\s*|\s+)(?:只读|排除|(?:不要|别|禁止)(?:修改|写入|改|写))",
+                        text_clause,
+                    )
+                    if value is None:
+                        continue
+                    raw = value[1]
+                excluded = cross_scope_path(raw.strip("`"), exclusion=True)
+                if excluded is None or is_relative_to(target, excluded):
+                    return False
+    return True
+
+
+def is_simple_handoff_command(command: str) -> bool:
+    # The general extractor is heuristic. Only opt simple creation commands in.
+    if re.search(r"[;&|<>`$*?\[\]\n\r\\(){}]", command):
+        return False
+    try:
+        args = shlex.split(command)
+    except ValueError:
+        return False
+    if args[:2] in (["mkdir", "-p"], ["/bin/mkdir", "-p"]):
+        args = [args[0], *args[2:]]
+    return len(args) == 2 and args[0] in ("mkdir", "/bin/mkdir", "touch", "/usr/bin/touch") and Path(args[1]).is_absolute()
 
 
 def is_memory_path(target: Path) -> bool:
@@ -692,6 +1248,16 @@ def check_write_authorization(target: Path, required_scope: str) -> bool:
     旧记录/未写 scope 字段的记录按 cross-project 处理（write-authorization.sh
     grant 默认 scope 就是 cross-project，向后兼容同一口径）。
     """
+    if required_scope == "cross-project":
+        try:
+            shared = str(Path(sys.argv[1]).resolve().parent)
+            if shared not in sys.path:
+                sys.path.insert(0, shared)
+            import storage_permissions
+            # 通用许可只校验外盘资格；具体目标仍须下方的任务授权票。
+            storage_permissions.authorize_path(str(target))
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            print("外盘路径资格未通过：" + str(exc), file=sys.stderr)
     if not WRITE_AUTH_DIR.exists():
         return False
     now = time.time()
@@ -745,29 +1311,39 @@ def get_project_root(cwd: Path) -> Path:
     return cwd
 
 
-_BASH_CMD_SPLIT_RE = re.compile(r"&&|\|\||;|\|")
-_BASH_REDIRECT_TARGET_RE = re.compile(r"(?:>>|>)\s*['\"]?(\S+?)['\"]?(?:\s|$)")
-_BASH_CP_LIKE_CMDS = {"cp", "mv", "rsync"}
-_BASH_DIRECT_TARGET_CMDS = {"mkdir", "rm", "touch", "tee"}
+_BASH_QUOTED_PART = r"""(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.)"""
+_BASH_COMMAND_RE = re.compile(r"(?:" + _BASH_QUOTED_PART + r"""|[^;&|\n'"\\])+""")
+_BASH_TOKEN_RE = re.compile(r"(?P<redirect>>>?|<<<|<<|<)|(?:" + _BASH_QUOTED_PART + r"""|[^\s<>'"\\])+""")
+_BASH_CP_LIKE_CMDS = {"cp", "rsync"}
+_BASH_DIRECT_TARGET_CMDS = {"mkdir", "mv", "rm", "touch", "tee"}
 
 
-def _extract_bash_write_targets(cmd: str, cwd: Path) -> list[Path]:
+def _extract_bash_write_targets(cmd: str, cwd: Path, literals: dict | None = None) -> list[Path]:
     """启发式提取 Bash 命令里的写入目标候选路径（外部路径判断由调用方做）。
 
-    只覆盖 cp/mv/rsync 最后一个参数、>/>> 重定向目标、sed -i/perl -pi/tee/
-    mkdir/rm 的操作对象这几种明确写入语义形态；不是完整 shell 解析器，只读
+    只覆盖 cp/rsync 目的路径、>/>> 重定向目标、sed -i/perl -pi/tee/
+    mkdir/mv/rm 的操作对象这几种明确写入语义形态；不是完整 shell 解析器，只读
     命令（grep/cat/ls 等引用外部路径）不会命中任何一条规则。
     """
     candidates: list[str] = []
 
-    for m in _BASH_REDIRECT_TARGET_RE.finditer(cmd):
-        candidates.append(m.group(1))
-
-    for sub in _BASH_CMD_SPLIT_RE.split(cmd):
-        sub = sub.strip()
-        if not sub:
-            continue
-        tokens = sub.split()
+    for sub in _BASH_COMMAND_RE.findall(cmd):
+        tokens = []
+        redirect = None
+        previous_end = 0
+        for match in _BASH_TOKEN_RE.finditer(sub):
+            if match["redirect"]:
+                if tokens and tokens[-1].isdigit() and previous_end == match.start():
+                    tokens.pop()
+                redirect = match["redirect"]
+            else:
+                word = shlex.split(match[0])[0]
+                if redirect is None:
+                    tokens.append(word)
+                elif redirect.startswith(">"):
+                    candidates.append(word)
+                redirect = None
+            previous_end = match.end()
         if not tokens:
             continue
         head = tokens[0].rsplit("/", 1)[-1]
@@ -795,7 +1371,34 @@ def _extract_bash_write_targets(cmd: str, cwd: Path) -> list[Path]:
         resolved = resolve_from(cwd, raw)
         if resolved is not None:
             targets.append(resolved)
+            if literals is not None:
+                literal = Path(raw)
+                if literal != resolved or resolved not in literals:
+                    literals[resolved] = literal
     return targets
+
+
+def confirm_simple_bash_write(command, target, literal):
+    # One literal touch, new-file redirect, or append redirect. No shell expansion.
+    if (not (IS_CODEX_ENV or IS_GROK_ENV) or re.search(r"[;&|`$*?\[\]\r\n\\(){}#!~]", command)
+            or not eligible_project_write(target, literal)):
+        return False
+    try:
+        matches = list(_BASH_TOKEN_RE.finditer(command))
+        args = shlex.split(command)
+        if len(args) == 2 and args[0] in {"touch", "/usr/bin/touch"} and Path(args[1]) == target:
+            operation = "创建文件或更新时间"
+        elif (len(matches) >= 4 and len(args) == len(matches)
+              and args[0] in {"echo", "printf", "/bin/echo", "/usr/bin/printf"}
+              and matches[-2].group("redirect") in {">", ">>"}
+              and sum(bool(item.group("redirect")) for item in matches) == 1
+              and Path(args[-1]) == target and (args[-2] == ">>" or not target.exists())):
+            operation = "追加文件" if args[-2] == ">>" else "新建文件"
+        else:
+            return False
+    except ValueError:
+        return False
+    return confirm_write_in_turn(command, [(target, operation)], preview=command)
 
 
 raw = os.environ.get("CROSS_PROJECT_HOOK_INPUT", "")
@@ -818,6 +1421,8 @@ if not isinstance(data, dict):
     allow()
 
 tool_name = data.get("tool_name", "") or ""
+IS_CODEX_ENV = IS_CODEX_ENV or (data.get("hook_event_name") == "PreToolUse"
+    and isinstance(data.get("turn_id"), str) and isinstance(data.get("tool_use_id"), str))
 
 # cwd 提前到这里计算：Bash 通用跨项目写入检测（下方）与 Write/Edit 链共用同一个 cwd。
 # P1-4 修复：包 try/except，且不在此处 allow() 提前退出——PW 窄口（下面）不依赖
@@ -924,6 +1529,28 @@ if tool_name == "Bash":
     # 安全兜底：capture.py 自身有 vault 白名单（_resolve_target_file）、anchor
     # 校验、--confirm 闸门、init-project 越界与覆盖拒绝；窄口被变量拼接绕过时
     # 由脚本自身校验挡下（与 attach.py 豁免同构的诚实边界）。
+    # Fixed scheduled captures use an independently verified, revocable user grant.
+    # The writer repeats this validation; this branch does not grant generic writes.
+    _scheduled_marker = "scripts/scheduled_tasks/capture.py"
+    if (len(_cmd_tokens) > 1 and _scheduled_marker in _cmd_tokens[1]
+            and _cmd_tokens[0].rsplit("/", 1)[-1] in _EXEC_FIRST_TOKENS):
+        try:
+            _scheduled_path = Path.home() / "Echo" / _scheduled_marker
+            if (_UNSAFE_CMD_CHARS_RE.search(_cmd) or len(_cmd_tokens) not in {6, 7}
+                    or _cmd_tokens[0] != "python3"
+                    or Path(_cmd_tokens[1]) != _scheduled_path
+                    or _cmd_tokens[2] != "--task" or _cmd_tokens[4] != "--content-file"
+                    or (len(_cmd_tokens) == 7 and _cmd_tokens[6] != "--check")):
+                raise ValueError("定时入库须使用固定绝对路径、task 和 content-file 的单条命令")
+            _scheduled_spec = importlib.util.spec_from_file_location("echo_scheduled_capture", _scheduled_path)
+            _scheduled_module = importlib.util.module_from_spec(_scheduled_spec)
+            sys.modules[_scheduled_spec.name] = _scheduled_module
+            _scheduled_spec.loader.exec_module(_scheduled_module)
+            _scheduled_module.validate_capture(_cmd_tokens[3], Path(_cmd_tokens[5]))
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, ImportError) as exc:
+            block("定时入库拒绝：" + str(exc))
+        allow()
+
     _CAPTURE_SCRIPT_MARKER = "scripts/obsidian_capture/capture.py"
     _capture_call_re = re.compile(r"^\s*python3?\s+\S*scripts/obsidian_capture/capture\.py(?:\s|$)")
     _capture_first_raw = _cmd_tokens[0] if _cmd_tokens else ""
@@ -986,6 +1613,8 @@ if tool_name == "Bash":
         ):
             allow()
         else:
+            if _capture_subcommand in {"write", "create"} and confirm_capture_in_turn(_cmd, _capture_messages):
+                allow()
             emit_stderr_summary(
                 "block", "bash-personalwiki-capture-exempt",
                 "调用 capture.py 写入类子命令（init-project/write/create）但最近用户消息未检测到 Obsidian 确认词",
@@ -1071,8 +1700,9 @@ if tool_name == "Bash":
 # cwd 可能因 P1-4 的 try/except 而为 None（fail-open，不新增拦截面）。
 if tool_name == "Bash" and cwd is not None:
     _project_root = project_root if project_root is not None else get_project_root(cwd)
-    _bash_messages = None  # 惰性加载：没有命中候选目标时不必读 transcript
-    for _wt in _extract_bash_write_targets(_cmd, cwd):
+    _bash_scope = None  # 仅在识别出外部写入时读取会话授权
+    _bash_literals = {}
+    for _wt in _extract_bash_write_targets(_cmd, cwd, _bash_literals):
         # is_forbidden_path 必须最先判定，优先级高于任何豁免（含 is_temp_area/
         # PW 交接/项目内）——否则 `cp x ~/Downloads/_temp/.env` 这类禁区文件会
         # 因先命中 is_temp_area 而被 continue 掉，绕过绝对禁区拦截。
@@ -1089,28 +1719,29 @@ if tool_name == "Bash" and cwd is not None:
             continue
         if is_temp_area(_wt):
             continue
+        if (is_simple_handoff_command(_cmd) and is_project_handoff_target(_wt, _bash_literals[_wt])
+                and handoff_not_excluded(_wt, data.get("transcript_path", "") or "")):
+            continue
         # /dev/null 等设备特殊文件不是项目状态，`2>/dev/null` 这类重定向噪音
         # 极常见（本身在真机调试本次改动时就被误拦一次）——不算跨项目写。
         if _wt.as_posix().startswith("/dev/"):
             continue
         if check_write_authorization(_wt, "cross-project"):
             continue
-        if _bash_messages is None:
-            _bash_messages = recent_user_messages(data.get("transcript_path", "") or "")
-        if has_explicit_authorization(_bash_messages):
+        if _bash_scope is None:
+            _bash_scope = cross_project_scope(data.get("transcript_path", "") or "")
+        if _wt in _bash_scope:
             continue
-        _auth_words_hint = "／".join(AUTH_WORDS)
+        if confirm_simple_bash_write(_cmd, _wt, _bash_literals[_wt]):
+            continue
         emit_stderr_summary(
             "block", "bash-cross-project-write",
             f"Bash 命令检测到写入外部路径 {_wt}，超出当前项目边界【{_project_root}】",
-            f"用 scripts/shared/write-authorization.sh grant 生成结构化授权，"
-            f"或让用户在最近一条消息中给出授权词（{_auth_words_hint}）后重试。",
+            "先列出写入文件及改动，取得本轮明确批准后重试。",
         )
         block(
             "Bash 窄口拦截：检测到跨项目写入"
-            f"【{_wt}】，超出当前项目【{_project_root}】。请用 "
-            "scripts/shared/write-authorization.sh grant 生成结构化授权，或让用户在最近一条消息中"
-            f"给出明确授权词（{_auth_words_hint}）后重试。"
+            f"【{_wt}】，超出当前项目【{_project_root}】，且不在本轮已批准的文件清单内。"
         )
 # ── Bash 通用跨项目写入检测结束 ─────────────────────────────────────────────
 
@@ -1127,6 +1758,8 @@ if not isinstance(tool_input, dict):
 if cwd is None:
     allow()
 
+_handoff_literals = {}
+patch_text = ""
 if tool_name == "NotebookEdit":
     path_key = "notebook_path"
     target = resolve_from(cwd, tool_input.get(path_key, "") or "")
@@ -1160,6 +1793,9 @@ elif tool_name in ("apply_patch", "ApplyPatch"):
             _resolved = resolve_from(cwd, _clean_path)
             if _resolved is not None:
                 targets.append(_resolved)
+                _literal = cwd / Path(_clean_path).expanduser()
+                if _literal != _resolved or _resolved not in _handoff_literals:
+                    _handoff_literals[_resolved] = _literal
     if not targets:
         emit_stderr_summary(
             "block", "unparseable-apply-patch",
@@ -1171,6 +1807,8 @@ elif tool_name in ("apply_patch", "ApplyPatch"):
 else:
     target = resolve_from(cwd, tool_input.get("file_path", "") or "")
     targets = [target] if target is not None else []
+    if target is not None:
+        _handoff_literals[target] = cwd / Path(tool_input["file_path"]).expanduser()
 if target is None:
     allow()
 
@@ -1275,15 +1913,17 @@ if tool_name in ("Write", "Edit") and is_relative_to(target, PERSONALWIKI_ROOT):
             block(f"PersonalWiki 受控捕获通道检查不通过：{deny_reason}")
 # ── 捕获通道检查结束 ──────────────────────────────────────────────────────
 
-if has_explicit_authorization(messages):
-    allow()
-
+approved_paths = None
 for _target in targets:
     if IS_CODEX_ENV and is_codex_memory_path(_target):
         continue
     if not IS_CODEX_ENV and is_memory_path(_target) and _target.suffix.lower() == ".md":
         continue
     if is_temp_area(_target):
+        continue
+    if (_target in _handoff_literals and not re.search(r"^\*\*\* (?:Delete File|Move to):", patch_text, re.M)
+            and is_project_handoff_target(_target, _handoff_literals[_target])
+            and handoff_not_excluded(_target, data.get("transcript_path", "") or "")):
         continue
     if is_relative_to(cwd, echo_root) and is_relative_to(_target, echo_root):
         continue
@@ -1293,17 +1933,37 @@ for _target in targets:
         continue
     if check_write_authorization(_target, "cross-project"):
         continue
-    _auth_words_hint = "／".join(AUTH_WORDS)
+    if approved_paths is None:
+        approved_paths = cross_project_scope(data.get("transcript_path", "") or "")
+    if _target in approved_paths:
+        continue
+    if (IS_GROK_ENV and not IS_CODEX_ENV and tool_name in {"Write", "Edit"}
+            and all(t in _handoff_literals and eligible_project_write(t, _handoff_literals[t]) for t in targets)):
+        confirm_write_in_turn(json.dumps(tool_input, ensure_ascii=False), [
+            (target, "新建文件" if tool_name == "Write" and not target.exists() else "修改文件")
+            for target in targets
+        ], preview=json.dumps(tool_input, ensure_ascii=False))
+    if IS_CODEX_ENV and tool_name in {"apply_patch", "ApplyPatch"}:
+        headers = re.findall(r"^\*\*\* (Add|Update) File: (.+)$", patch_text, re.M)
+        operations = [(cwd / Path(name), operation) for operation, name in headers]
+        if (patch_text.startswith("*** Begin Patch\n") and patch_text.rstrip().endswith("*** End Patch")
+                and not re.search(r"^\*\*\* (?:Delete File|Move to):", patch_text, re.M)
+                and all(operation != "Add" or not os.path.lexists(path) for path, operation in operations)
+                and len(headers) == len(targets) and all(t in _handoff_literals
+                    and eligible_project_write(t, _handoff_literals[t]) for t in targets)
+                and confirm_write_in_turn(patch_text, [
+                    (path, "新建文件" if operation == "Add" else "修改文件")
+                    for path, operation in operations
+                ], preview=patch_text)):
+            allow()
     emit_stderr_summary(
         "block", "cross-project-write",
         f"写入 {_target.name} 超出当前项目边界",
-        f"先满足授权三要件（文件清单 + 改动说明 + 用户明确授权词），再重试。可用授权词：{_auth_words_hint}",
+        "先列出写入文件及改动，取得本轮明确批准后重试。",
     )
     block(
         "检测到跨项目写入"
-        f"【{_target}】，超出当前项目【{cwd}】；按 Echo 跨项目写规则需先满足授权三要件"
-        "（文件清单 + 改动说明 + 用户明确授权词）。如确认请在回复中包含以下任一授权词："
-        f"{_auth_words_hint}。"
+        f"【{_target}】，超出当前项目【{cwd}】，且不在本轮已批准的文件清单内。"
     )
 
 allow()

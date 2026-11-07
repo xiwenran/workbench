@@ -66,7 +66,7 @@ const checkLabels: Record<string, string> = { push: "推送内容脱敏", roadma
 export const ECHO_HOOK_FROZEN_SOURCES: Readonly<Record<string, string>> = Object.freeze({
   "scripts/codex/pretool-git-push-sanitize.sh": "27f67dff3d905fe29a06872077c9ad06cb6880e3c0b20dc4a228569477b779af",
   "scripts/shared/pretool-roadmap-done-evidence.sh": "1d641a07705ad3862f90f252c55c63e270979f185425d597b1f47c329d55a3bb",
-  "scripts/shared/pretool-cross-project-check.sh": "daec4bf9c2ad5cc59791d679a27cde50c6c5acee217e91e98c38976428e34259",
+  "scripts/shared/pretool-cross-project-check.sh": "382fcfee04bb3db734c60e62669c4b95555e1e8851b42b489842da3d4ae8f669",
   "scripts/shared/pretool-skill-entry-check.sh": "cd181a2f590fa6d39b8f580d18c450f4ce88d551ba821c4c3e9d657209c0c45b",
   "scripts/shared/correction-counter.sh": "aee7e6158a609dcf705577c1d4932737790ba8a3d64c78b9e9b2aea5ad53265f",
   "scripts/shared/stop-closeout-check.sh": "1ed7fa1d81e44819d6256c4096ae394c21a2ba33c046a9a4cf574496a2576bbd",
@@ -80,15 +80,18 @@ export const ECHO_HOOK_FROZEN_SOURCES: Readonly<Record<string, string>> = Object
   "scripts/obsidian_capture/types.yml": "50371ff8be58fa60cd90c9c7a435fba7b0931c8a1a2c88f122991ab55d7691b0",
   "scripts/obsidian_lint/graph.py": "25cbcd4965cc2e41c1a05cfc9a32808ac4ef2151386423c690410d26a610ec58",
   "scripts/obsidian_lint/fm_compat.py": "65c1cfbcc5a735132c6dcb9405dc3a1f23edbc59126d45a0b1779e20f4fee375",
-  "scripts/obsidian_lint/nx_compat.py": "a888b39d4a05dd7ada5199aa663f4bb7db42cddb3efe86a1ede2cc4b85037b06"
+  "scripts/obsidian_lint/nx_compat.py": "a888b39d4a05dd7ada5199aa663f4bb7db42cddb3efe86a1ede2cc4b85037b06",
+  "scripts/shared/storage_permissions.py": "2ef5433c870c8161936bda7a840a9d6606cab67c994753f34c24294b8b1e5b5c"
 });
 export const ECHO_WORKFLOW_HOOK_SOURCES: Readonly<Record<string, string>> = Object.freeze({
+  "scripts/shared/cleanup-authorization.py": "e32199a18d165e63694206386bd90e9e654480e4ff53c6f6f3003a3150c9f9e1",
   ...ECHO_HOOK_FROZEN_SOURCES,
   "scripts/shared/precheck-self-claim.sh": "a1ce7ae8cf1fd69ccad8d201ca7e1d91c2b0d26ace0b315730ce2ee9995f49a3",
   "scripts/shared/precheck-capture-route.sh": "689c0ff603bb0b965a274dbf922c292db9febacaf174ad2324aa43e7ede701d8",
   "scripts/codex/precheck-zhifa.sh": "c854d897c3e3d7ee9787a6cd012bf638dabe74260262ca4f44fc3517864fd201"
 });
 const previousCaptureDependencies = new Set([
+  "scripts/shared/storage_permissions.py",
   "scripts/obsidian_capture/capture.py", "scripts/obsidian_capture/types.yml", "scripts/obsidian_lint/graph.py",
   "scripts/obsidian_lint/fm_compat.py", "scripts/obsidian_lint/nx_compat.py"
 ]);
@@ -112,9 +115,11 @@ const preBoardRetirementSourceSets = Object.freeze({
   1: "4d9d2eb3fce33a262f91c0f8e209eacaf0a9b50ee3c86f720601dc642cce2981",
   2: "797543acc96ddde0b7fd09311fc6b2c839aa0a3b6ce7e45ea425fcd4f86a0c3e"
 });
+const prePermissionSourceSets: Record<1 | 2, string> = {"1": "0725a185612394d5fc17e8c39b290e17b680f9671db39bc96d711dbc122830ad", "2": "9fce3d0ad63b547f5e40bc5f3a14bf188868b0debbca0b7e9e229d3bd7753b1f"};
 export const isKnownEchoHookSourceSet = (version: 1 | 2, sources: Record<string, string>) =>
   [sourcesFor(version), previousSourcesFor(version)].some(known => JSON.stringify(sources) === JSON.stringify(known)) ||
-  hash(JSON.stringify(sources)) === preBoardRetirementSourceSets[version];
+  hash(JSON.stringify(sources)) === preBoardRetirementSourceSets[version] ||
+  hash(JSON.stringify(sources)) === prePermissionSourceSets[version];
 const checksFor = (version: 1 | 2) => version === 2 ? workflowChecks : checks;
 /** Exact frozen-source edits: business roles, HOME and skill roots remain native. */
 const nativeSkillParser = `def loaded_native_skill(text):
@@ -411,6 +416,10 @@ function adapt(relative: string, input: string): string {
     if (!input.includes(before)) throw new Error(`生产适配定位失败：${relative}`);
     input = input.replace(before, after);
   };
+  if (relative.endsWith("cleanup-authorization.py")) {
+    replace("PYTHON = '/Library/Frameworks/Python.framework/Versions/3.13/bin/python3'", "PYTHON = sys.executable");
+    replace("SESSION_ROOT = Path.home() / '.codex/sessions'", "SESSION_ROOT = Path(__file__).resolve().parents[5] / 'codex/sessions'");
+  }
   if (relative === "scripts/codex/pretool-git-push-sanitize.sh") replace('if [[ -n "${PRETOOL_GIT_PUSH_SANITIZE_SCRIPT:-}" && -z "${PRETOOL_SANITIZE_SCRIPT:-}" ]]; then\n    export PRETOOL_SANITIZE_SCRIPT="$PRETOOL_GIT_PUSH_SANITIZE_SCRIPT"\nfi', '# Fixed dependency; runtime scanner overrides are not accepted.');
   if (relative === "scripts/shared/pretool-git-push-sanitize.sh") replace('SANITIZE_SCRIPT="${PRETOOL_SANITIZE_SCRIPT:-$ECHO_DIR/scripts/pre-push-sanitize.sh}"', 'SANITIZE_SCRIPT="$ECHO_DIR/scripts/pre-push-sanitize.sh"');
   if (relative === "scripts/pre-push-sanitize.sh") {
@@ -427,7 +436,12 @@ function adapt(relative: string, input: string): string {
     replace('_lib_resolve_target_repo_log_error() {', '_lib_resolve_target_repo_log_error() {\n    [ "${ECHO_ACTIVE_CHECK:-}" = "push" ] && return 0');
   }
   if (relative.endsWith("pretool-cross-project-check.sh")) {
-    replace("python3 <<'PY'", 'python3 - "${BASH_SOURCE[0]}" <<\'PY\'');
+    const interpreterStart = input.indexOf('hook_python=python3\n');
+    const interpreterEnd = input.indexOf('from __future__ import annotations', interpreterStart);
+    if (interpreterStart < 0 || interpreterEnd < 0) throw new Error('固定解释器入口定位失败');
+    input = input.slice(0, interpreterStart) + 'python3 - "${BASH_SOURCE[0]}" <<\'PY\'\n' + input.slice(interpreterEnd);
+    input = input.replace('def eligible_project_write(', 'def legacy_eligible_project_write(')
+      .replace('def confirm_simple_bash_write(', 'def legacy_confirm_simple_bash_write(');
     replace("def resolve_from(", nativeWriteApproval + "def resolve_from(");
     const handoffSupport = String.raw`
 def native_handoff_roots(context):
@@ -462,6 +476,9 @@ def handoff_target_allowed(target, raw, messages):
 
 
 def approval_target_not_excluded(target, messages):
+    revoked = _handoff_revoked or any(target == Path(path) or Path(path) in target.parents for path in _handoff_exclusions)
+    if revoked and not (_authorization_active and str(target.resolve()) in _authorization_paths):
+        return False
     if not messages or _INVALID_USER in messages:
         return False
     for message in messages:
@@ -510,6 +527,8 @@ _INVALID_USER = "（本人消息来源无法核对，拒绝授权）"
 _authorization_paths = set()
 _authorization_active = False
 _handoff_roots = ()
+_handoff_revoked = False
+_handoff_exclusions = set()
 ${handoffSupport}
 
 
@@ -766,10 +785,12 @@ def scoped_continuation(text):
 
 
 def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
-    global _authorization_paths, _authorization_active, _handoff_roots
+    global _authorization_paths, _authorization_active, _handoff_roots, _handoff_revoked, _handoff_exclusions
     _authorization_paths = set()
     _authorization_active = False
     _handoff_roots = ()
+    _handoff_revoked = False
+    _handoff_exclusions = set()
     messages, proposal, manifest, receipts, calls = [], set(), None, {}, {}
     approved_manifest, exclusions = None, set()
     proposal_grouped = False
@@ -819,6 +840,7 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
                     changed_continuation = re.match(r"^(?:你就|那就|请|就)?继续", direct_authorization_text(text).strip()) and not continuing
                     ended = text == _INVALID_USER or scope_ended(text) or changed_continuation
                     if ended:
+                        _handoff_revoked = True
                         accepted = None
                         proposal, manifest, receipts, calls = set(), None, {}, {}
                         proposal_grouped = False
@@ -826,6 +848,7 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
                     for clause in authorization_clauses(direct_authorization_text(text)):
                         if re.search(r"不要|不允许|不修改|不改|不写|排除|只读|禁止", clause):
                             current_exclusions.update(authorization_paths(clause))
+                    _handoff_exclusions.update(current_exclusions)
                     if accepted and current_exclusions:
                         paths, source, excluded = accepted
                         accepted = (paths, source, excluded | current_exclusions)
@@ -880,12 +903,25 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
     const authEnd = input.indexOf('\n\ndef is_forbidden_path(', authStart);
     if (authStart < 0 || authEnd < 0) throw new Error('授权判断适配定位失败');
     input = input.slice(0, authStart) + 'def has_explicit_authorization(messages: list[str], target: Path) -> bool:\n    return _authorization_active and str(target.resolve()) in _authorization_paths\n' + input.slice(authEnd);
-    replace('for _wt in _extract_bash_write_targets(_cmd, cwd):', '_handoff_bash = simple_handoff_target(_cmd)\n    _native_write = simple_write_shape(_cmd)\n    for _wt in ([resolve_from(cwd, str(_native_write[0]))] if _native_write else [_handoff_bash] if _handoff_bash else _extract_bash_write_targets(_cmd, cwd)):');
-    replace('if has_explicit_authorization(_bash_messages):', 'if has_explicit_authorization(_bash_messages, _wt) or (_handoff_bash == _wt and handoff_target_allowed(_wt, _handoff_bash, _bash_messages)) or confirm_simple_bash_write(_cmd, _wt, _bash_messages, _native_write):');
+    replace('for _wt in _extract_bash_write_targets(_cmd, cwd, _bash_literals):', '_bash_messages = recent_user_messages(data.get("transcript_path", "") or "")\n    _handoff_bash = simple_handoff_target(_cmd)\n    _native_write = simple_write_shape(_cmd)\n    for _wt in ([resolve_from(cwd, str(_native_write[0]))] if _native_write else [_handoff_bash] if _handoff_bash else _extract_bash_write_targets(_cmd, cwd, _bash_literals)):');
+    const sourceHandoffStart = input.indexOf('        if (is_simple_handoff_command(_cmd)');
+    const sourceHandoffEnd = input.indexOf('        # /dev/null', sourceHandoffStart);
+    if (sourceHandoffStart < 0 || sourceHandoffEnd < 0) throw new Error('来源交接适配定位失败');
+    input = input.slice(0, sourceHandoffStart) + input.slice(sourceHandoffEnd);
+    replace('        if _bash_scope is None:\n            _bash_scope = cross_project_scope(data.get("transcript_path", "") or "")\n        if _wt in _bash_scope:\n            continue\n        if confirm_simple_bash_write(_cmd, _wt, _bash_literals[_wt]):',
+      '        if has_explicit_authorization(_bash_messages, _wt) or (_handoff_bash == _wt and handoff_target_allowed(_wt, _handoff_bash, _bash_messages)):\n            continue\n        if confirm_simple_bash_write(_cmd, _wt, _bash_messages, _native_write):');
     replace('or has_explicit_authorization(messages)):', 'or has_explicit_authorization(messages, target)):');
-    replace('if has_explicit_authorization(messages):\n    allow()\n\n', '');
+    replace('approved_paths = cross_project_scope(data.get("transcript_path", "") or "")', 'approved_paths = _authorization_paths if _authorization_active else set()');
     replace('    if check_write_authorization(_target, "cross-project"):', '    if patch_handoff_allowed(_target, messages) or has_explicit_authorization(messages, _target) or check_write_authorization(_target, "cross-project"):');
-    const denyStart = input.lastIndexOf('    _auth_words_hint = "／".join(AUTH_WORDS)');
+    const patchHandoffStart = input.indexOf('    if (_target in _handoff_literals');
+    const patchHandoffEnd = input.indexOf('    if is_relative_to(cwd, echo_root)', patchHandoffStart);
+    if (patchHandoffStart < 0 || patchHandoffEnd < 0) throw new Error('补丁交接来源定位失败');
+    input = input.slice(0, patchHandoffStart) + input.slice(patchHandoffEnd);
+    const sourceConfirmStart = input.indexOf('    if IS_CODEX_ENV and tool_name in {"apply_patch", "ApplyPatch"}:');
+    const sourceConfirmEnd = input.indexOf('    emit_stderr_summary(', sourceConfirmStart);
+    if (sourceConfirmStart < 0 || sourceConfirmEnd < 0) throw new Error('原生补丁确认适配定位失败');
+    input = input.slice(0, sourceConfirmStart) + input.slice(sourceConfirmEnd);
+    const denyStart = input.lastIndexOf('    emit_stderr_summary(');
     const denyEnd = input.indexOf('\n\nallow()', denyStart);
     if (denyStart < 0 || denyEnd < 0) throw new Error('跨项目拒绝提示适配定位失败');
     input = input.slice(0, denyStart) + [
@@ -932,7 +968,7 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
     replace('spec = importlib.util.spec_from_file_location("echo_capture_scope_check", canonical)', [
       'frozen_root = Path(sys.argv[1]).resolve().parents[2]',
       'spec = importlib.util.spec_from_file_location("echo_capture_scope_check", frozen_root / "scripts/obsidian_capture/capture.py")'
-    ].map((line, index) => index === 0 ? line : `        ${line}`).join('\n'));
+    ].map((line, index) => index === 0 ? line : `    ${line}`).join('\n'));
     replace('            block("Bash 窄口拦截：capture.py 写入类子命令需要 Obsidian 确认词。")',
       '            if _capture_subcommand in {"write", "create"} and confirm_capture_in_turn(_cmd, _capture_messages):\n                allow()\n            block("Bash 窄口拦截：capture.py 写入类子命令需要 Obsidian 确认词。")');
   }

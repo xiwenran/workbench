@@ -16,7 +16,7 @@ const sourceRoot = process.env.ECHO_HOOK_TEST_SOURCE_ROOT;
 const frozen = { skip: !sourceRoot ? "需要显式注入已审只读源快照，不读取真实 Echo" : false };
 
 test("旧 15 项与新 20 项固定来源都可读取，其他组合仍拒绝", () => {
-  const omitted = new Set(["scripts/obsidian_capture/capture.py", "scripts/obsidian_capture/types.yml", "scripts/obsidian_lint/graph.py", "scripts/obsidian_lint/fm_compat.py", "scripts/obsidian_lint/nx_compat.py"]);
+  const omitted = new Set(["scripts/shared/storage_permissions.py","scripts/obsidian_capture/capture.py", "scripts/obsidian_capture/types.yml", "scripts/obsidian_lint/graph.py", "scripts/obsidian_lint/fm_compat.py", "scripts/obsidian_lint/nx_compat.py"]);
   const previous = Object.fromEntries(Object.entries(ECHO_HOOK_FROZEN_SOURCES).filter(([name]) => !omitted.has(name)).map(([name, sha]) => [name, ({
     "scripts/shared/pretool-cross-project-check.sh": "2405bf08c72d599b498761ccf7270349d30ff23d58b1328bf23baa5f8b665501",
     "scripts/shared/pretool-skill-entry-check.sh": "600cd7d2b92146bab13abf5c55bcc623c3f2eab7f50f694bf57b97ea149008b8",
@@ -34,6 +34,9 @@ test("看板退役前已安装的固定来源继续识别，任意来源变化�
   for (const version of [1, 2] as const) {
     const sources: Record<string, string> = { ...(version === 2 ? ECHO_WORKFLOW_HOOK_SOURCES : ECHO_HOOK_FROZEN_SOURCES),
       "scripts/obsidian_capture/types.yml": "549db48d14cac211fa6c1a77243f67c8feb88f547f318f47b5091db3e50d7308" };
+    sources["scripts/shared/pretool-cross-project-check.sh"] = "daec4bf9c2ad5cc59791d679a27cde50c6c5acee217e91e98c38976428e34259";
+    delete sources["scripts/shared/cleanup-authorization.py"];
+    delete sources["scripts/shared/storage_permissions.py"];
     assert.equal(isKnownEchoHookSourceSet(version, sources), true);
     assert.equal(isKnownEchoHookSourceSet(version === 1 ? 2 : 1, sources), false);
     for (const name of Object.keys(sources)) {
@@ -347,6 +350,12 @@ test("跨项目授权区分本人首段、后置材料和真实 Skill，并绑�
     assert.match((await run([ordinaryInput], handoffFile, sid, { root, bash, contextTurn: "old-turn" })).stdout, /"block"/);
     assert.match((await run([user([`排除 \`${handoffFile}\``])], handoffFile, sid, { root, bash })).stdout, /"block"/);
     assert.match((await run([ordinaryInput], root + "/.env", sid, { root, bash })).stdout, /"block"/);
+    for (const after of [[], Array.from({length:45}, () => user(["知道了"]))]) {
+      assert.match((await run([ordinaryInput, user(["停止"]), ...after], handoffFile, sid, {root,bash})).stdout, /"block"/);
+      assert.match((await run([user([`排除 \`${handoffFile}\``]), ...after], handoffFile, sid, {root,bash})).stdout, /"block"/);
+    }
+    assert.doesNotMatch((await run([ordinaryInput,user(["停止"]),user([`允许修改 \`${handoffFile}\``])],handoffFile,sid,{root,bash})).stdout,/"block"/);
+
   }
   assert.match((await run([ordinaryInput], "/echo-authorization-fixture/active project/source.ts", sid, { root })).stdout, /"block"/);
   const unrelated = "/echo-authorization-fixture/unrelated.ts";
@@ -565,7 +574,7 @@ test('工作台普通会话按真实身份执行，伪造身份不改变提醒�
   await save([{...link,preparation:{mode:'knowledgePreparation'}}]); assert.match((await run('计算')).stderr,/分工提醒/);
   await save([link]); const outside=await run('请计算合成输入。','','cross-project','*** Begin Patch\n*** Add File: /outside-tuyan-scope-proof.txt\n+synthetic\n*** End Patch','apply_patch'); assert.match(outside.stdout+outside.stderr,/跨项目[\s\S]*outside-tuyan-scope-proof/);
 });
-test("随包固定来源与显式解释器为新隔离用户登记完整20源和11检查", frozen, async () => {
+test("随包固定来源与显式解释器为新隔离用户登记完整22源和11检查", frozen, async () => {
   const f = await fixture(), explicitPython = '/usr/bin/python3';
   const manager = new EchoHookPackageManager({appDataDir:f.appData,adapterSourcePath,sourceRoot,pythonPath:explicitPython,getClient:()=>f.client});
   const selected = await manager.ensureDefault();
@@ -576,7 +585,7 @@ test("随包固定来源与显式解释器为新隔离用户登记完整20源和
   assert.equal(manifest.pythonPath,await fs.realpath(actualPython.stdout.trim()));
   assert.equal(manifest.engineVersion,'0.163.0');
   assert.deepEqual(manifest.sources,ECHO_WORKFLOW_HOOK_SOURCES);
-  assert.equal(Object.keys(manifest.sources).length,20); assert.equal(Object.keys(manifest.files).length,42);
+  assert.equal(Object.keys(manifest.sources).length,22); assert.equal(Object.keys(manifest.files).length,46);
   for(const[relative,expected]of Object.entries(ECHO_WORKFLOW_HOOK_SOURCES)) assert.equal(createHash('sha256').update(await fs.readFile(path.join(directory,'source',relative))).digest('hex'),expected);
   const tree=JSON.parse(await fs.readFile(f.target,'utf8'));
   assert.deepEqual(tree.extra,{keep:true}); assert.deepEqual(tree.hooks.PreToolUse[0],f.untouched);
@@ -1278,4 +1287,14 @@ test("未导入与无绑定默认不启动原生client，破损绑定不会被�
   assert.equal(status.checks.filter(check => check.state === "pending").length, 6);
   assert.deepEqual(await f.manager.configForBinding(undefined, f.cwd), { config: {} }); assert.deepEqual(f.calls, []);
   await assert.rejects(f.manager.configForBinding({ sha256: "a".repeat(64), adapterVersion: 1, engineVersion: "0.160.0" }, f.cwd), /ENOENT/);
+});
+
+
+test("随包清理依赖齐备，执行绑定解析使用本包解释器和会话目录", frozen, async () => {
+  const f = await fixture(), status = await f.manager.importWorkflowBundle();
+  const directory = path.join(f.appData, "echo-hook-packages", status.selectedSha256!);
+  const helper = path.join(directory, "adapted/scripts/shared/cleanup-authorization.py");
+  const program = `import importlib.util,sys\nfrom pathlib import Path\np=Path(sys.argv[1]); s=importlib.util.spec_from_file_location('cleanup_probe',p); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)\nassert m.PYTHON==sys.executable\nassert m.SESSION_ROOT==Path(sys.argv[2])/'codex/sessions'\npayload={'type':'custom_tool_call','name':'exec','input':'text(await tools.exec_command({cmd:"probe",workdir:"/tmp"}));'}\nassert m.official_command_args(payload)=={'cmd':'probe','workdir':'/tmp'}\npayload['input']='text(await tools.exec_command({cmd:"a",cmd:"b"}));'\ntry: m.official_command_args(payload)\nexcept m.Refused: pass\nelse: raise AssertionError('duplicate arguments accepted')\nprint('PACKAGED_CLEANUP_OK')`;
+  const result = await promisify(execFile)("python3", ["-I", "-B", "-c", program, helper, f.appData]);
+  assert.match(result.stdout, /PACKAGED_CLEANUP_OK/);
 });
