@@ -1,3 +1,52 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {homedir} from 'node:os';
+import {execFile} from 'node:child_process';
+
+const profilePattern = /^[A-Za-z0-9_-]{1,128}$/;
+const inspectProcess = (file: string, args: string[]) => new Promise<string>((resolve, reject) => {
+  execFile(file, args, {encoding: 'utf8', timeout: 10_000, maxBuffer: 2 * 1024 * 1024}, (error, stdout) => error ? reject(error) : resolve(stdout));
+});
+/** API 漏报时只读复用同一 Mac 窗口；已发现原进程但连接异常时停止。 */
+export async function findExistingMacBitBrowserWindow(profileId: string, runtime: {platform?: NodeJS.Platform; home?: string; exec?: typeof inspectProcess} = {}) {
+  if (!profilePattern.test(profileId)) throw new Error('浏览器环境编号无效');
+  if ((runtime.platform ?? process.platform) !== 'darwin') return undefined;
+  const home = runtime.home ?? homedir(), exec = runtime.exec ?? inspectProcess;
+  const base = path.join(home, 'Library/Application Support/BitBrowser');
+  const root = path.join(base, 'BrowserCache', profileId);
+  try {
+    const rows = (await exec('/bin/ps', ['-axo', 'pid=,comm='])).trim().split('\n').filter(Boolean);
+    const matches: {pid: string; args: string}[] = [];
+    for (const row of rows) {
+      const match = row.trim().match(/^(\d+)\s+(.+)$/);
+      if (!match) throw new Error();
+      if (!match[2]!.endsWith('/BitBrowser')) continue;
+      const args = (await exec('/bin/ps', ['-p', match[1]!, '-o', 'args='])).trim();
+      const directory = args.match(/(?:^| )--user-data-dir=(.*?)(?= --[A-Za-z-]|$)/)?.[1]?.replace(/^"(.*)"$/, '$1');
+      if (directory !== root) {
+        if (directory && path.basename(directory) === profileId) throw new Error();
+        continue;
+      }
+      if (!match[2]!.startsWith(path.join(base, 'Chrome-bin') + path.sep) || !match[2]!.endsWith('/BitBrowser.app/Contents/MacOS/BitBrowser')) throw new Error();
+      matches.push({pid: match[1]!, args});
+    }
+    if (!matches.length) return undefined;
+    if (matches.length !== 1 || await fs.realpath(root) !== root) throw new Error();
+    const file = path.join(root, 'DevToolsActivePort');
+    const stat = await fs.lstat(file);
+    if (!stat.isFile() || stat.size > 1024) throw new Error();
+    const raw = await fs.readFile(file, 'utf8');
+    const lines = raw.trim().split('\n');
+    if (lines.length !== 2 || !/^\d{1,5}$/.test(lines[0]!) || Number(lines[0]) < 1 || Number(lines[0]) > 65535 || !/^\/devtools\/browser\/[A-Za-z0-9-]+$/.test(lines[1]!)) throw new Error();
+    const current = matches[0]!;
+    const listener = await exec('/usr/sbin/lsof', ['-nP', '-a', '-p', current.pid, '-iTCP:' + lines[0], '-sTCP:LISTEN', '-F', 'pn']);
+    const fields = listener.trim().split('\n');
+    if (fields.filter(value => value.startsWith('p')).join() !== 'p' + current.pid || !fields.some(value => value === 'n127.0.0.1:' + lines[0] || value === 'n[::1]:' + lines[0])) throw new Error();
+    if ((await exec('/bin/ps', ['-p', current.pid, '-o', 'args='])).trim() !== current.args || await fs.realpath(file) !== file || await fs.readFile(file, 'utf8') !== raw) throw new Error();
+    return {port: lines[0]!, targetPath: lines[1]!};
+  } catch { throw new Error('比特原窗口进程或调试连接未能核对，请检查原窗口；未重新启动'); }
+}
+
 export interface BitBrowserOptions { address?: string; apiKey?: string; fetch?: typeof fetch }
 export function localEndpoint(input: string, protocol: 'http:' | 'ws:') {
   let url: URL;
@@ -61,14 +110,24 @@ export class BitBrowserClient {
       if (Number(address.port) !== Number(port)) throw new Error('比特窗口与调试端口不一致，已停止');
       return address.toString();
   }
+  protected existingWindow(profileId: string) { return findExistingMacBitBrowserWindow(profileId); }
+  private async reuseOriginalWindow(profileId: string) {
+    const original = await this.existingWindow(profileId);
+    if (!original) return undefined;
+    const address = await this.connection(original.port);
+    if (new URL(address).pathname !== original.targetPath) throw new Error('比特原窗口调试地址不一致，未重新启动');
+    return address;
+  }
   async open(profileId: string) {
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(profileId)) throw new Error('浏览器环境编号无效');
+    if (!profilePattern.test(profileId)) throw new Error('浏览器环境编号无效');
     let ports = await this.ports();
     if (Object.hasOwn(ports, profileId)) return this.connection(ports[profileId]);
     const alive = await this.call('/browser/pids/alive',{ids:[profileId]});
     if (!alive || typeof alive !== 'object' || Array.isArray(alive)) throw new Error('比特存活窗口进程结构未知，未启动');
+    if (Object.hasOwn(alive,profileId) && (!Number.isSafeInteger(alive[profileId]) || alive[profileId]<1)) throw new Error('比特存活窗口进程无效，未启动');
+    const original = await this.reuseOriginalWindow(profileId);
+    if (original) return original;
     if (Object.hasOwn(alive,profileId)) {
-      if (!Number.isSafeInteger(alive[profileId]) || alive[profileId]<1) throw new Error('比特存活窗口进程无效，未启动');
       for (let i=0;i<4;i++) {
         ports=await this.ports();
         if (Object.hasOwn(ports,profileId)) return this.connection(ports[profileId]);

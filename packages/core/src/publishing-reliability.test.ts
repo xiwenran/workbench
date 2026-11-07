@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PublishingPage, type PublishingCdp} from './publishing-cdp.js';
-import {BitBrowserClient} from './publishing-bitbrowser.js';
+import {BitBrowserClient,findExistingMacBitBrowserWindow} from './publishing-bitbrowser.js';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
 import {matchesPublishingCreateRequest,publishingCreateReceipt,XiaohongshuPublishingAdapter} from './publishing-xiaohongshu.js';
 import type {PublishingTask} from './browser-publishing.js';
 import {runInNewContext} from 'node:vm';
@@ -128,4 +131,59 @@ test('当前官方成功处理支持三种编号字段，但冲突、无效编�
   }
   for(const data of [{id,note_id:'b'.repeat(24)},{id:123},{id:'invalid'},{}])assert.equal(publishingCreateReceipt(JSON.stringify({success:true,code:0,data}),'request'),undefined);
   assert.equal(publishingCreateReceipt(JSON.stringify({success:false,code:0,data:{id}}),'request'),undefined);
+});
+
+test('比特接口漏报原窗口时复用端口，地址失配或失效均零开窗',async()=>{
+  for(const result of ['valid','wrong-path','unreachable','ambiguous'] as const){
+    let opens=0;
+    class ExistingClient extends BitBrowserClient {
+      protected override async existingWindow(){
+        if(result==='ambiguous')throw Error('原窗口不唯一');
+        return {port:'12345',targetPath:'/devtools/browser/original'};
+      }
+    }
+    const client=new ExistingClient({fetch:async(input)=>{
+      const url=new URL(String(input));
+      if(['/browser/ports','/browser/pids/alive'].includes(url.pathname))return Response.json({success:true,data:{}});
+      if(url.pathname==='/json/version'){
+        if(result==='unreachable')throw Error('fixture');
+        return Response.json({webSocketDebuggerUrl:'ws://127.0.0.1:12345/devtools/browser/'+(result==='wrong-path'?'other':'original')});
+      }
+      opens++;throw Error('不应开窗');
+    }});
+    if(result==='valid')assert.equal(await client.open('profile'),'ws://127.0.0.1:12345/devtools/browser/original');
+    else await assert.rejects(client.open('profile'),/原窗口|未就绪/);
+    assert.equal(opens,0);
+  }
+});
+
+test('原窗口恢复核对进程目录、唯一性、监听归属、端口文件和进程稳定性',async()=>{
+  for(const failure of ['none','no-final-newline','profile','duplicate','listener','symlink','missing','changed','invalid-port'] as const){
+    const home=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'bit-existing-')));
+    const profile='a'.repeat(32),base=path.join(home,'Library/Application Support/BitBrowser');
+    const root=path.join(base,'BrowserCache',profile),file=path.join(root,'DevToolsActivePort');
+    await fs.mkdir(root,{recursive:true});
+    const value=(failure==='invalid-port'?'65536':'12345')+'\n/devtools/browser/original'+(failure==='no-final-newline'?'':'\n');
+    if(failure==='symlink'){await fs.writeFile(path.join(home,'port'),value);await fs.symlink(path.join(home,'port'),file);}
+    else if(failure!=='missing')await fs.writeFile(file,value);
+    const binary=path.join(base,'Chrome-bin/140/BitBrowser.app/Contents/MacOS/BitBrowser');
+    let argsReads=0;
+    const exec=async(command:string,args:string[])=>{
+      if(command.endsWith('/lsof'))return 'p'+(failure==='listener'?'999':'123')+'\nn127.0.0.1:12345\n';
+      if(args[0]==='-axo')return '123 '+binary+'\n'+(failure==='duplicate'?'124 '+binary+'\n':'');
+      argsReads++;
+      return binary+' --user-data-dir='+(failure==='profile'?root.replace('BrowserCache','OtherCache'):root)+' --remote-debugging-port=0'+(failure==='changed'&&argsReads>1?' --changed':'');
+    };
+    try {
+      const operation=findExistingMacBitBrowserWindow(profile,{platform:'darwin',home,exec});
+      if(failure==='none'||failure==='no-final-newline')assert.deepEqual(await operation,{port:'12345',targetPath:'/devtools/browser/original'});
+      else await assert.rejects(operation,/原窗口|未重新启动/);
+    }finally{await fs.rm(home,{recursive:true,force:true});}
+  }
+});
+
+test('原窗口进程明确不存在才返回缺失，进程查询失败则停止',async()=>{
+  assert.equal(await findExistingMacBitBrowserWindow('profile',{platform:'darwin',exec:async()=>''}),undefined);
+  assert.equal(await findExistingMacBitBrowserWindow('profile',{platform:'win32',exec:async()=>{throw Error('不应查询');}}),undefined);
+  await assert.rejects(findExistingMacBitBrowserWindow('profile',{platform:'darwin',exec:async()=>{throw Error('fixture-private');}}),error=>error instanceof Error&&/原窗口/.test(error.message)&&!error.message.includes('fixture-private'));
 });
