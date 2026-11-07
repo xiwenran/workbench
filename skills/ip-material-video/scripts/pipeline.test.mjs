@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {prepareProject,buildTimeline,reviewChecks} from './pipeline.mjs';
+import {prepareProject,buildTimeline,reviewChecks,prepareSample,reviewProject,createReferenceShot} from './pipeline.mjs';
 import {compileTimeline} from './timeline.mjs';
 import {designDifferences,visualFramePlan,visualReviewHtml,generateVisualReview} from './visual-review.mjs';
 const sha=p=>createHash('sha256').update(fs.readFileSync(p)).digest('hex');
@@ -82,4 +82,52 @@ test('独立入场覆盖通用入场，流程文字直接排版，正文与标�
  const {ctx,calls}=canvasProbe(),s={id:'timing',implementation:'journey',theme:'light',startFrame:0,endFrame:120,layers:[{id:'a',role:'item',text:'候选'},{id:'b',role:'item',text:'确认'}],events:[{kind:'enter',startFrame:0,endFrame:10},{kind:'enter',target:'b',startFrame:60,endFrame:75}]};
  IPSceneLibrary.render(ctx,s,30);assert.equal(calls.find(c=>c.text==='确认').alpha,0);assert.equal(calls.filter(c=>c.kind==='panel').length,0);
  const p=canvasProbe();IPSceneLibrary.render(p.ctx,{id:'compare',implementation:'difference',theme:'dark',startFrame:0,endFrame:120,layers:[{id:'la',role:'label',text:'名字'},{id:'lb',role:'label',text:'需要'},{id:'a',role:'item',text:'App'},{id:'b',role:'item',text:'材料'}]},60);assert.equal(p.calls.find(c=>c.text==='材料').color,'#f5f5f7');assert.equal(p.calls.find(c=>c.text==='需要').color.kind,'gradient');
+});
+
+test('连续样段按完整镜头截取原声音，平移真实词时序、动作、字幕，保留内部转场与混音',()=>{
+ const f=input(),words=[{text:'甲',start:.1,end:.3},{text:'乙',start:.5,end:.7},{text:'丙',start:.9,end:1.1}];
+ fs.writeFileSync(path.join(f.root,'words.json'),JSON.stringify(words));f.t.audio.wordsSha256=sha(path.join(f.root,'words.json'));
+ f.t.shots=['a','b','c'].map((id,i)=>({...f.t.shots[0],id,startFrame:i*12,endFrame:(i+1)*12,voiceText:words[i].text,events:[{id:'in',kind:'enter',startFrame:i*12,endFrame:i*12+3}],transitionOut:{type:i===1?'wipe':'cut',durationFrames:i===1?4:0}}));
+ f.t.shots[1].reviewStates=[{id:'read',frame:20,referenceId:'fixture',referenceSeconds:.6}];
+ f.t.captions=[{startFrame:16,endFrame:21,text:'乙',role:'caption'}];fs.writeFileSync(f.file,JSON.stringify(f.t));
+ const digest=sha(path.join(f.root,'voice.wav')),s=prepareSample(f.file,path.join(f.root,'sample'),{fromShot:'b',toShot:'c'}),t=JSON.parse(fs.readFileSync(s.file));
+ assert.equal(t.durationFrames,24);assert.deepEqual(t.shots.map(s=>s.id),['b','c']);assert.equal(t.shots[0].events[0].startFrame,0);assert.equal(t.shots[0].reviewStates[0].frame,8);assert.equal(t.shots[0].transitionOut.type,'wipe');assert.equal(t.shots[1].transitionOut.type,'cut');assert.equal(t.captions[0].startFrame,4);
+ const actual=JSON.parse(fs.readFileSync(t.audio.wordsPath));assert.deepEqual(actual.map(w=>w.start),[.1,.5]);assert.equal(sha(path.join(f.root,'voice.wav')),digest);assert.equal(t.sample.sourceAudioSha256,digest);assert.equal(t.music.cues,undefined);assert.equal(compileTimeline(s.file,path.join(f.root,'sample-compiled')).frames,24);
+ const expected=path.join(f.root,'expected.wav');execFileSync('ffmpeg',['-nostdin','-v','error','-i',path.join(f.root,'voice.wav'),'-af','atrim=start=0.4:end=1.2,asetpts=PTS-STARTPTS','-c:a','pcm_s16le',expected]);assert.equal(sha(t.audio.path),sha(expected));
+});
+test('样段边界切开实际词时明确拒绝，反向范围也不导出',()=>{
+ const f=input();f.t.shots=[{...f.t.shots[0],id:'a',endFrame:12,voiceText:'甲'},{...f.t.shots[0],id:'b',startFrame:12,voiceText:'乙'}];
+ fs.writeFileSync(path.join(f.root,'words.json'),JSON.stringify([{text:'甲',start:.1,end:.3},{text:'乙',start:.39,end:1}]));f.t.audio.wordsSha256=sha(path.join(f.root,'words.json'));fs.writeFileSync(f.file,JSON.stringify(f.t));
+ assert.throws(()=>prepareSample(f.file,path.join(f.root,'cut'),{fromShot:'b',toShot:'b'}),/切开实际词/);
+ assert.throws(()=>prepareSample(f.file,path.join(f.root,'reverse'),{fromShot:'b',toShot:'a'}),/顺序正确/);
+});
+test('延迟进入、退出与语义状态都进入实际抽帧计划，同一帧合并',()=>{
+ const t={frame:{fps:30},shots:[{id:'a',startFrame:0,endFrame:90,referenceIds:['R01'],layers:[],events:[{kind:'enter',startFrame:20,endFrame:40},{kind:'exit',startFrame:70,endFrame:80}],reviewStates:[{id:'read',frame:40,referenceId:'R01',referenceSeconds:1.2}]}]};
+ const s=visualFramePlan(t,90)[0];for(const frame of [19,30,40,69,75,80])assert.ok(s.checkFrames.includes(frame));assert.equal(s.frames.filter(f=>f.requestedFrame===40).length,1);
+ t.shots[0].reviewStates[0].frame=90;assert.throws(()=>visualFramePlan(t,90),/语义检查状态/);
+});
+test('母版绑定真实源实现与参考，工程移动后可重归档，旧摘要明确拒绝',()=>{
+ const f=input(),s=createReferenceShot('opening');s.id='one';s.endFrame=36;s.voiceText='测试';s.reviewStates=s.reviewStates.filter(v=>v.frame<36);f.t.shots=[s];fs.writeFileSync(f.file,JSON.stringify(f.t));
+ const p=prepareProject(f.file,path.join(f.root,'bound')),t=JSON.parse(fs.readFileSync(path.join(p.out,'timeline.json')));assert.equal(t.shots[0].referenceBinding.templateId,'opening');const idx=JSON.parse(fs.readFileSync(path.join(p.out,t.visualReview.referenceIndexPath)));assert.equal(idx.cues[0].referenceId,'N01');assert.ok(fs.statSync(path.resolve(p.out,'input/references',idx.cues[0].clip)).size>0);
+ prepareProject(path.join(p.out,'timeline.json'),path.join(f.root,'moved'));s.referenceBinding.implementationSha256='0'.repeat(64);fs.writeFileSync(f.file,JSON.stringify(f.t));assert.throws(()=>prepareProject(f.file,path.join(f.root,'stale')),/母版绑定/);assert.throws(()=>createReferenceShot('states'),/没有已绑定/);
+});
+test('既有成片恢复同阶段截图配对，保留原失败回执且校验视频身份',()=>{
+ const f=input(),out=path.join(f.root,'complete');fs.mkdirSync(path.join(out,'output'),{recursive:true});
+ const video=path.join(out,'output/video.mp4');execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','color=c=blue:s=1920x1080:r=30','-t','1.2','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p',video]);
+ fs.writeFileSync(path.join(out,'output/receipt.json'),JSON.stringify({status:'rendered',decode:'passed',videoSha256:sha(video)}));fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify({status:'exported_review_failed',error:'保留原失败'}));const failureSha=sha(path.join(out,'receipt.json'));
+ fs.writeFileSync(path.join(f.root,'refs.json'),JSON.stringify({cues:[{referenceId:'fixture',clip:video,clipSha256:sha(video),start:10,end:11.2,clipStart:0}]}));f.t.visualReview={referenceIndexPath:path.join(f.root,'refs.json')};f.t.shots[0].reviewStates=[{id:'read',frame:18,referenceId:'fixture',referenceSeconds:10.6}];fs.writeFileSync(path.join(out,'timeline.json'),JSON.stringify(f.t));
+ const review=path.join(f.root,'recovered'),r=reviewProject(out,review),data=JSON.parse(fs.readFileSync(path.join(review,'review.json')));assert.equal(r.rerendered,false);assert.equal(r.status,'exported_review_pending');assert.equal(sha(path.join(out,'receipt.json')),failureSha);assert.equal(data.shots[0].statePairs[0].status,'awaiting_review');assert.ok(fs.existsSync(path.join(review,data.shots[0].statePairs[0].reference)));assert.equal(data.userApproval,'未确认');
+ fs.appendFileSync(video,'changed');assert.throws(()=>reviewProject(out,path.join(f.root,'bad-recovery')),/摘要不符/);
+});
+test('实际视频已导出而后续审阅失败时，保留视频身份及独立失败状态',async()=>{
+ const f=input(),out=path.join(f.root,'exported');f.t.shots[0].reviewStates=[{id:'bad',frame:100,referenceId:'fixture',referenceSeconds:0}];fs.writeFileSync(f.file,JSON.stringify(f.t));
+ await assert.rejects(buildTimeline(f.file,out,{run:async args=>{
+  if(args[0]!=='render')return;const final=args[args.indexOf('--out')+1];fs.mkdirSync(path.join(final,'frames'),{recursive:true});const video=path.join(final,'video.mp4');execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','color=c=black:s=1920x1080:r=30','-t','1.2','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p',video]);fs.writeFileSync(path.join(final,'frames/01.png'),'cover fixture');fs.writeFileSync(path.join(final,'receipt.json'),JSON.stringify({status:'rendered',decode:'passed',videoSha256:sha(video)}));
+ }}),/语义检查状态/);
+ const r=JSON.parse(fs.readFileSync(path.join(out,'receipt.json')));assert.equal(r.status,'exported_review_failed');assert.equal(r.videoSha256,sha(path.join(out,'output/video.mp4')));assert.deepEqual(r.completedStages,['web','compatible','validate','video']);
+});
+test('绑定页面母版实际执行原比例图像与进入动作，大字母版保留独立强调层级',()=>{
+ const s=createReferenceShot('appfan'),p=canvasProbe(),draws=[];p.ctx.drawImage=(...args)=>draws.push({alpha:p.ctx.globalAlpha,args});const image={width:300,height:650},assets={current_left:image,current_right:image,current_main:image};
+ IPSceneLibrary.render(p.ctx,s,0,assets);assert.ok(draws.every(d=>d.alpha===0));draws.length=0;IPSceneLibrary.render(p.ctx,s,30,assets);assert.equal(draws.length,3);assert.ok(draws.every(d=>d.alpha===1));for(const d of draws)assert.ok(Math.abs(d.args[8]/d.args[7]-650/300)<1e-9);assert.ok(draws.at(-1).args[7]>draws[0].args[7]);
+ const title=createReferenceShot('opening'),q=canvasProbe();IPSceneLibrary.render(q.ctx,title,60);const text=q.calls.filter(c=>c.kind==='text');assert.equal(text.length,2);assert.match(text[0].font,/600 146px/);assert.equal(text[1].color.kind,'gradient');assert.equal(text[1].color.endX,850);
 });

@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "status": "implemented_quality_review_pending",
+  "version": 2,
+  "status": "reference_bound_adaptations_awaiting_review",
   "cards": [
     {
       "id": "opening",
@@ -55,6 +55,54 @@
           "前三秒核心信息可识别",
           "文字区域和声场不抢主次"
         ]
+      },
+      "adaptationStatus": "requires_continuous_sample_review",
+      "template": {
+        "source": "../narrative-reference/compositions.html",
+        "sourceSha256": "9804215b10e6f3b11aacde38b5d4b01fdc2800c54b5116f877ae8aef361c342c",
+        "sourceMode": "opening",
+        "runtime": "runtime.js",
+        "runtimeSha256": "bfac473baca509b19fe4b75149336a426561292ba9d80321c5fada6520e71ffa",
+        "entry": "IPSceneLibrary.referenceShot(\"opening\")",
+        "reference": {
+          "referenceId": "N01",
+          "start": 0,
+          "end": 3.1456,
+          "clipStart": 0,
+          "clip": "../narrative-reference/accepted.mp4",
+          "clipSha256": "dc9d71f4eced93c1c3e43883d60d56967725ba9975428f9f86756c3f455215ce"
+        },
+        "states": [
+          {
+            "id": "entry",
+            "label": "主体进入",
+            "frame": 14,
+            "referenceSeconds": 0.45
+          },
+          {
+            "id": "settled",
+            "label": "落稳阅读",
+            "frame": 36,
+            "referenceSeconds": 1.2
+          },
+          {
+            "id": "departure",
+            "label": "离场前",
+            "frame": 81,
+            "referenceSeconds": 2.7
+          }
+        ],
+        "preserve": [
+          "字体字重与层级",
+          "主体比例与主次关系",
+          "进入方向与动作曲线",
+          "留白和重点字色"
+        ],
+        "replace": [
+          "本篇文字与素材",
+          "按实际词时序填写的起止帧及状态帧"
+        ],
+        "approvalScope": "原叙事样片已认可；本适配实现和新选题仍待实际样段审阅"
       }
     },
     {
@@ -112,6 +160,54 @@
           "所有页面保持原比例",
           "裁切区域与本镜目的相容"
         ]
+      },
+      "adaptationStatus": "requires_continuous_sample_review",
+      "template": {
+        "source": "../narrative-reference/compositions.html",
+        "sourceSha256": "9804215b10e6f3b11aacde38b5d4b01fdc2800c54b5116f877ae8aef361c342c",
+        "sourceMode": "appfan",
+        "runtime": "runtime.js",
+        "runtimeSha256": "bfac473baca509b19fe4b75149336a426561292ba9d80321c5fada6520e71ffa",
+        "entry": "IPSceneLibrary.referenceShot(\"appfan\")",
+        "reference": {
+          "referenceId": "N02",
+          "start": 3.1456,
+          "end": 5.739733333333333,
+          "clipStart": 3.1456,
+          "clip": "../narrative-reference/accepted.mp4",
+          "clipSha256": "dc9d71f4eced93c1c3e43883d60d56967725ba9975428f9f86756c3f455215ce"
+        },
+        "states": [
+          {
+            "id": "entry",
+            "label": "页面进入",
+            "frame": 9,
+            "referenceSeconds": 3.4456
+          },
+          {
+            "id": "settled",
+            "label": "主体落稳",
+            "frame": 27,
+            "referenceSeconds": 4.0456
+          },
+          {
+            "id": "departure",
+            "label": "离场前",
+            "frame": 69,
+            "referenceSeconds": 5.4456
+          }
+        ],
+        "preserve": [
+          "字体字重与层级",
+          "主体比例与主次关系",
+          "进入方向与动作曲线",
+          "留白和重点字色"
+        ],
+        "replace": [
+          "本篇文字与素材",
+          "按实际词时序填写的起止帧及状态帧"
+        ],
+        "approvalScope": "原叙事样片已认可；本适配实现和新选题仍待实际样段审阅"
       }
     },
     {
@@ -211,7 +307,8 @@
           "同一材料汇聚前后可辨认",
           "结果提示与口述发生关系"
         ]
-      }
+      },
+      "adaptationStatus": "requires_continuous_sample_review"
     },
     {
       "id": "input",
@@ -279,7 +376,8 @@
           "关键控件没有拉伸",
           "文字和字幕避让目标控件"
         ]
-      }
+      },
+      "adaptationStatus": "requires_continuous_sample_review"
     },
     {
       "id": "desktop",
@@ -329,7 +427,8 @@
           "终点主体可读",
           "同源截图身份一致"
         ]
-      }
+      },
+      "adaptationStatus": "requires_continuous_sample_review"
     },
     {
       "id": "journey",
@@ -395,7 +494,8 @@
           "同一对象贯穿过程",
           "重要控件在阅读状态完整显示"
         ]
-      }
+      },
+      "adaptationStatus": "requires_continuous_sample_review"
     },
     {
       "id": "compare",
@@ -439,7 +539,8 @@
           "两种表达完整可读",
           "主画面与底部字幕分工"
         ]
-      }
+      },
+      "adaptationStatus": "requires_continuous_sample_review"
     },
     {
       "id": "difference",
@@ -492,7 +593,8 @@
           "差异由结构和内容共同显示",
           "长文字不会挤掉另一侧参照"
         ]
-      }
+      },
+      "adaptationStatus": "requires_continuous_sample_review"
     },
     {
       "id": "three",
@@ -544,7 +646,8 @@
           "其他维度保留参照",
           "每区正文完整可读"
         ]
-      }
+      },
+      "adaptationStatus": "requires_continuous_sample_review"
     },
     {
       "id": "typography",
@@ -588,7 +691,8 @@
           "两种表达完整可读",
           "主画面与底部字幕分工"
         ]
-      }
+      },
+      "adaptationStatus": "requires_continuous_sample_review"
     },
     {
       "id": "exploded",
@@ -621,7 +725,8 @@
           "普通连接线整体显示",
           "当前项强调跟随口述"
         ]
-      }
+      },
+      "adaptationStatus": "requires_continuous_sample_review"
     },
     {
       "id": "states",
@@ -659,7 +764,8 @@
           "对象移动前后身份不丢失",
           "已确认与候选的含义区分清楚"
         ]
-      }
+      },
+      "adaptationStatus": "requires_continuous_sample_review"
     },
     {
       "id": "closing",
@@ -695,7 +801,8 @@
           "最后一个声音意群和画面都收住",
           "作品回归不是突然新增内容"
         ]
-      }
+      },
+      "adaptationStatus": "requires_continuous_sample_review"
     }
   ]
 }

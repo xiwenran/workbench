@@ -61,6 +61,15 @@ try{
  else if(command==='render-web'){
   const html=args.indexOf('--html'),out=args.indexOf('--out');if(!args[0]||html<0||out<0)throw Error('render-web project.json --html 本地网页 --out 新片段目录 [--stills-only]');
   const {renderWeb}=await import(pathToFileURL(path.join(tools,'render-web.mjs')));const reuse=args.indexOf('--reuse');if(reuse>=0&&!args[reuse+1])throw Error('--reuse 缺少旧片段目录');const r=await renderWeb(args[0],args[html+1],args[out+1],args.includes('--stills-only'),{reuseDirectory:reuse<0?undefined:args[reuse+1]});console.log(JSON.stringify(r,null,2));
+ }else if(command==='template-shot'){
+  const o=args.indexOf('--out');if(!args[0]||o<0||!args[o+1])throw Error('template-shot opening|appfan --out 新镜头.json');
+  const {createReferenceShot}=await import('./pipeline.mjs');const out=path.resolve(args[o+1]);fs.mkdirSync(path.dirname(out),{recursive:true});fs.writeFileSync(out,JSON.stringify(createReferenceShot(args[0]),null,2)+'\n',{flag:'wx'});console.log('已建立母版镜头，按本篇内容与实际声音适配：'+out);
+ }else if(command==='sample-timeline'){
+  const o=args.indexOf('--out'),a=args.indexOf('--from'),b=args.indexOf('--to');if(!args[0]||[o,a,b].some(i=>i<0||!args[i+1]))throw Error('sample-timeline timeline.json --from 起镜ID --to 止镜ID --out 新样段工程');
+  const {buildSample}=await import('./pipeline.mjs');console.log(JSON.stringify(await buildSample(args[0],args[o+1],{fromShot:args[a+1],toShot:args[b+1]}),null,2));
+ }else if(command==='review-timeline'){
+  const o=args.indexOf('--out');if(!args[0]||o<0||!args[o+1])throw Error('review-timeline 完整输出工程 --out 新对照目录');
+  const {reviewProject}=await import('./pipeline.mjs');console.log(JSON.stringify(reviewProject(args[0],args[o+1]),null,2));
  }else if(command==='build-timeline'){
   const o=args.indexOf('--out'),reuse=args.indexOf('--reuse');if(!args[0]||o<0||!args[o+1]||(reuse>=0&&!args[reuse+1]))throw Error('build-timeline timeline.json --out 新完整工程 [--reuse 旧网页片段目录]');
   const {buildTimeline}=await import('./pipeline.mjs');console.log(JSON.stringify(await buildTimeline(args[0],args[o+1],{reuseDirectory:reuse<0?undefined:args[reuse+1]}),null,2));
@@ -79,5 +88,5 @@ try{
    await run(script,['render',path.join(out,'project-render.json'),'--out',path.join(out,'final'),'--legacy-captions']);
   }
  }else if(command==='baseline')console.log(fs.readFileSync(path.join(referenceFor(args),'baseline.json'),'utf8'));
- else throw Error('命令：doctor | init --out 新项目 | reproduce --out 新项目 | init-content --out 新项目 | compile-timeline | build-timeline | render-web | prepare-clips | validate | render | serve | baseline');
+ else throw Error('命令：doctor | init --out 新项目 | reproduce --out 新项目 | init-content --out 新项目 | template-shot | sample-timeline | review-timeline | compile-timeline | build-timeline | render-web | prepare-clips | validate | render | serve | baseline');
 }catch(e){console.error(e.message);process.exitCode=1}

@@ -131,12 +131,28 @@
     "endComposition": "相关局部已被指向，对应状态或产物在侧边落稳，保留阅读与下一镜承接空间",
     "voiceAnchor": "按当前实际词时序填写：主体提及时进入，讲到局部时聚焦，讲到变化或结果时显示对应素材；空帧需填写为全片绝对帧",
     "captionRole": "caption 或 primary，在时间轴 captions 登记；按主画面实际承担的原句确定",
-    "reviewFrames": []
+    "reviewFrames": [],
+    "nextConnection": "前后镜共同对象、景别或语义关系；连续样段核对接点"
   },
   "verification": {
     "output": "",
     "viewedFrames": [],
     "listenedRange": null,
     "limitations": []
-  }
+  },
+  "referenceBinding": {
+    "templateId": "先按信息任务选择已绑定母版",
+    "implementationSha256": "由 template-shot 命令填写",
+    "sourceSha256": "由 template-shot 命令填写",
+    "adaptationStatus": "awaiting_sample_review"
+  },
+  "reviewStates": [
+    {
+      "id": "settled",
+      "label": "口播对应的落稳阅读状态",
+      "frame": null,
+      "referenceId": "对应参考编号",
+      "referenceSeconds": null
+    }
+  ]
 }

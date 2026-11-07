@@ -20,7 +20,7 @@ export function designDifferences(design,timeline){
   for(const layer of expected.layers??[]){
    const rendered=actual.layers.find(l=>l.id===layer.id);
    if(!rendered){findings.push({shot:expected.id,layer:layer.id,kind:'missing-layer'});continue;}
-   for(const field of ['text','fontPx','color','fontFamily','fontWeight','gradient','rect']){
+   for(const field of ['text','fontPx','color','fontFamily','fontWeight','gradient','gradientWidth','rect']){
     if(Object.hasOwn(layer,field)&&JSON.stringify(layer[field])!==JSON.stringify(rendered[field]))findings.push({shot:expected.id,layer:layer.id,kind:'style-change',field,expected:layer[field],actual:rendered[field]??null});
    }
   }
@@ -40,7 +40,12 @@ export function visualFramePlan(timeline,encodedFrames){
   const add=f=>wanted.add(Math.max(s.startFrame,Math.min(s.endFrame-1,Math.round(f))));
   const layerEntries=(s.layers??[]).filter(l=>Number.isFinite(l.enter)&&Number.isFinite(l.enterDuration));
   for(const l of layerEntries){add(s.startFrame+l.enter*fps);add(s.startFrame+(l.enter+l.enterDuration/2)*fps);add(s.startFrame+(l.enter+l.enterDuration)*fps);}
-  for(const e of s.events??[]){if(['enter','exit'].includes(e.kind))continue;add(e.startFrame-1);add((e.startFrame+e.endFrame)/2);add(e.endFrame);}
+  for(const e of s.events??[]){add(e.startFrame-1);add((e.startFrame+e.endFrame)/2);add(e.endFrame);}
+  const stateIds=new Set();
+  for(const state of s.reviewStates??[]){
+   if(!/^[A-Za-z0-9_-]+$/.test(state.id)||stateIds.has(state.id)||!Number.isSafeInteger(state.frame)||state.frame<s.startFrame||state.frame>=s.endFrame||!s.referenceIds.includes(state.referenceId)||!Number.isFinite(state.referenceSeconds)||state.referenceSeconds<0)throw Error('语义检查状态或参考时点无效：'+s.id);
+   stateIds.add(state.id);add(state.frame);
+  }
   for(const a of s.animations??[])for(const [j,k] of a.keyframes.entries()){add(k.frame);if(j)add((a.keyframes[j-1].frame+k.frame)/2);}
   const frames=[...wanted].sort((a,b)=>a-b).map(f=>({requestedFrame:f,encodedFrame:Math.min(f,encodedFrames-1),path:'frames/'+s.id+'-'+Math.min(f,encodedFrames-1)+'.png'}));
   const entries=(s.events??[]).filter(e=>['enter','exit'].includes(e.kind));
@@ -49,7 +54,7 @@ export function visualFramePlan(timeline,encodedFrames){
   const lastContentFrame=Math.max(s.startFrame,...entryEnds,...actions.map(e=>e.endFrame),...(s.animations??[]).flatMap(a=>a.keyframes.map(k=>k.frame)));
   const next=timeline.shots[i+1],transition=s.transitionOut??{type:'cut',durationFrames:0};
   return {id:s.id,startFrame:s.startFrame,endFrame:s.endFrame,purpose:s.purpose,voiceText:s.voiceText,referenceIds:s.referenceIds,checkFrames:[...wanted].sort((a,b)=>a-b),frames,visual:'未验证',audio:'未验证',
-   layers:s.layers,events:s.events??[],animations:s.animations??[],
+   layers:s.layers,events:s.events??[],animations:s.animations??[],referenceBinding:s.referenceBinding??null,reviewStates:s.reviewStates??[],statePairs:[],
    motion:{durationSeconds:(s.endFrame-s.startFrame)/fps,entryEndsAfterSeconds:entryEnds.length?(Math.max(...entryEnds)-s.startFrame)/fps:null,entryTimingSource:layerEntries.length?'图层局部进入时点及时间轴事件':entries.length?'时间轴事件':'未登记',contentActionCount:actions.length,animationCount:s.animations?.length??0,secondsAfterLastRegisteredChange:Math.max(0,s.endFrame-lastContentFrame)/fps,assessment:'待结合旁白与实际连续画面判断'},
    transition:next?{to:next.id,type:transition.type,startFrame:Math.max(s.startFrame,s.endFrame-18),endFrame:Math.min(encodedFrames,next.endFrame,s.endFrame+transition.durationFrames+24),path:'transitions/'+s.id+'-'+next.id+'.mp4'}:null};
  });
@@ -102,7 +107,7 @@ function referenceMedia(indexFile,ids,output){
  const result=[],index=json(indexFile),folder=path.join(output,'references');fs.mkdirSync(folder,{recursive:true});
  for(const cue of index.cues??[]){
   if(!ids.has(cue.referenceId))continue;
-  const copy={referenceId:cue.referenceId,start:cue.start,end:cue.end};
+  const copy={referenceId:cue.referenceId,start:cue.start,end:cue.end,still:cue.still,clipStart:cue.clipStart??0};
   for(const kind of ['frame','clip'])if(cue[kind]){
    const source=local(path.dirname(indexFile),cue[kind]),digest=sha(source);
    if(cue[kind+'Sha256']&&cue[kind+'Sha256']!==digest)throw Error('参考媒体摘要不符：'+cue.referenceId+' '+kind);
@@ -113,13 +118,31 @@ function referenceMedia(indexFile,ids,output){
  return result;
 }
 
+export function pairReviewStates(shots,references,output,fps){
+ for(const s of shots)for(const state of s.reviewStates){
+  const ref=references.find(r=>r.referenceId===state.referenceId),actual=s.frames.find(f=>f.requestedFrame===state.frame);
+  const pair={...state,actual:actual?.path??null,status:'awaiting_review'};
+  if(!ref){pair.status='missing_reference';s.statePairs.push(pair);continue;}
+  if(state.referenceSeconds<ref.start||state.referenceSeconds>=ref.end)throw Error('参考检查状态超出观察窗：'+s.id+' '+state.id);
+  if(ref.clip){
+   const second=state.referenceSeconds-ref.start+(ref.clipStart??0),file='references/'+ref.referenceId+'-'+Math.round(second*fps)+'.png';
+   if(!fs.existsSync(path.join(output,file)))ffmpeg(['-ss',String(second),'-i',path.join(output,ref.clip),'-frames:v','1',path.join(output,file)]);
+   if(!fs.existsSync(path.join(output,file)))throw Error('参考检查状态未抽到实际画面：'+s.id+' '+state.id);
+   pair.reference=file;pair.referenceSource='登记的实际视频';
+  }else if(ref.frame&&Math.abs((ref.still??NaN)-state.referenceSeconds)<1/fps){pair.reference=ref.frame;pair.referenceSource='登记的实际代表帧';}
+  else pair.status='missing_reference_state';
+  s.statePairs.push(pair);
+ }
+}
+
 export function visualReviewHtml(review,videoUrl){
  const media=(file,video=false)=>video?`<video controls preload="metadata" src="${esc(file)}"></video>`:`<a href="${esc(file)}"><img loading="lazy" src="${esc(file)}"></a>`;
  const sections=review.shots.map(s=>{
   const refs=review.references.filter(r=>s.referenceIds.includes(r.referenceId));
   const table=(s.layers??[]).filter(l=>l.text).map(l=>`<tr><td>${esc(l.id)}</td><td>${esc(l.text)}</td><td>${esc(l.fontFamily??'渲染端默认，待核实')}</td><td>${esc(l.fontPx??'默认')} / ${esc(l.fontWeight??'默认')}</td><td>${esc(l.color??(l.gradient?'渐变':'构图默认，需看实际帧'))}</td></tr>`).join('');
   const issues=review.designDifferences.filter(f=>f.shot===s.id);
-  return `<section id="${esc(s.id)}"><h2>${esc(s.id)} · ${(s.startFrame/review.fps).toFixed(2)}–${(s.endFrame/review.fps).toFixed(2)} 秒</h2><p>${esc(s.purpose)}</p><blockquote>${esc(s.voiceText)}</blockquote><div class="pair"><div><h3>原参考</h3>${refs.length?refs.map(r=>`<p>${esc(r.referenceId)} · 原片 ${esc(r.start)}–${esc(r.end)} 秒</p>${r.frame?media(r.frame):''}${r.clip?media(r.clip,true):''}`).join(''):'<p class="issue">缺少实际参考配对，待补齐</p>'}</div><div><h3>实际编码画面</h3>${media(videoUrl+'#t='+s.startFrame/review.fps+','+s.endFrame/review.fps,true)}<div class="frames">${s.frames.map(f=>`<figure>${media(f.path)}<figcaption>${(f.encodedFrame/review.fps).toFixed(2)} 秒 · 帧 ${f.encodedFrame}</figcaption></figure>`).join('')}</div></div></div><details><summary>文字、颜色与动作安排</summary><table><tr><th>图层</th><th>文字</th><th>声明字体</th><th>字号 / 字重</th><th>字色</th></tr>${table}</table><pre>${esc(JSON.stringify({motion:s.motion,events:s.events,animations:s.animations},null,2))}</pre></details>${issues.length?`<p class="issue">设计到时间轴出现 ${issues.length} 项变化，逐项核对：</p><pre>${esc(JSON.stringify(issues,null,2))}</pre>`:''}${s.transition?`<h3>接 ${esc(s.transition.to)} · ${esc(s.transition.type)}</h3>${media(s.transition.path,true)}`:''}<p>待填写：字体与层级、主体尺度、重点字色、镜内变化、阅读节奏、转场连接、素材关联、听验与裁定。</p></section>`;
+  const pairs=(s.statePairs??[]).length?'<h3>相同语义阶段对照</h3>'+s.statePairs.map(p=>`<h4>${esc(p.label??p.id)}</h4><div class="pair"><figure>${p.reference?media(p.reference):'<p class="issue">缺少对应参考状态</p>'}<figcaption>原参考 ${esc(p.referenceId)} · ${p.referenceSeconds.toFixed(2)} 秒</figcaption></figure><figure>${p.actual?media(p.actual):'<p class="issue">缺少本片状态</p>'}<figcaption>本片 ${(p.frame/review.fps).toFixed(2)} 秒</figcaption></figure></div>`).join(''):'<p class="issue">未登记同阶段检查点，当前参考总览尚不能证明阶段配对。</p>';
+  return `<section id="${esc(s.id)}"><h2>${esc(s.id)} · ${(s.startFrame/review.fps).toFixed(2)}–${(s.endFrame/review.fps).toFixed(2)} 秒</h2><p>${esc(s.purpose)}</p><blockquote>${esc(s.voiceText)}</blockquote>${pairs}<div class="pair"><div><h3>原参考</h3>${refs.length?refs.map(r=>`<p>${esc(r.referenceId)} · 原片 ${esc(r.start)}–${esc(r.end)} 秒</p>${r.frame?media(r.frame):''}${r.clip?media(r.clip,true):''}`).join(''):'<p class="issue">缺少实际参考配对，待补齐</p>'}</div><div><h3>实际编码画面</h3>${media(videoUrl+'#t='+s.startFrame/review.fps+','+s.endFrame/review.fps,true)}<div class="frames">${s.frames.map(f=>`<figure>${media(f.path)}<figcaption>${(f.encodedFrame/review.fps).toFixed(2)} 秒 · 帧 ${f.encodedFrame}</figcaption></figure>`).join('')}</div></div></div><details><summary>文字、颜色与动作安排</summary><table><tr><th>图层</th><th>文字</th><th>声明字体</th><th>字号 / 字重</th><th>字色</th></tr>${table}</table><pre>${esc(JSON.stringify({motion:s.motion,events:s.events,animations:s.animations},null,2))}</pre></details>${issues.length?`<p class="issue">设计到时间轴出现 ${issues.length} 项变化，逐项核对：</p><pre>${esc(JSON.stringify(issues,null,2))}</pre>`:''}${s.transition?`<h3>接 ${esc(s.transition.to)} · ${esc(s.transition.type)}</h3>${media(s.transition.path,true)}`:''}<p>待填写：字体与层级、主体尺度、重点字色、镜内变化、阅读节奏、转场连接、素材关联、听验与裁定。</p></section>`;
  }).join('');
  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>参考与成片对照</title><style>body{margin:0 auto;padding:28px;max-width:1700px;background:#14151b;color:#eee;font:17px/1.7 -apple-system,sans-serif}h1,h2,h3{line-height:1.3}section{border-top:1px solid #444;padding:28px 0}.pair{display:grid;grid-template-columns:1fr 1.5fr;gap:24px}.frames{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}img,video{width:100%;background:#000}figure{margin:0}figcaption{font-size:13px;color:#b6b6c4}a{color:#a1bdff}table{border-collapse:collapse;width:100%}td,th{padding:8px;border:1px solid #555;white-space:pre-wrap}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}.issue{color:#ffbd88}blockquote{border-left:3px solid #8470ff;padding-left:16px}@media(max-width:850px){.pair{grid-template-columns:1fr}.frames{grid-template-columns:repeat(2,1fr)}}</style><h1>原参考 · 分镜要求 · 实际成片</h1><p>所有成片帧与转场观察窗来自同一最终编码视频。抽取完成只代表证据已生成，视觉、动态、听验及用户认可仍待实际审阅。</p><p>视频 SHA-256：${esc(review.videoSha256)}<br>设计差异：${review.designDifferences.length} 项；未配对参考：${esc(review.missingReferenceIds.join('、')||'无')}。声明字体需结合真实渲染字体记录核对。</p><nav>${review.shots.map(s=>`<a href="#${esc(s.id)}">${esc(s.id)}</a>`).join(' · ')}</nav>${sections}</html>`;
 }
@@ -133,6 +156,7 @@ export function generateVisualReview({timelineFile,videoPath,output,designPath,r
  const checks=visualFramePlan(t,frames);
  const designFile=designPath??(t.visualReview?.designPath?local(base,t.visualReview.designPath):null);
  const refFile=referenceIndexPath??(t.visualReview?.referenceIndexPath?local(base,t.visualReview.referenceIndexPath):null);
+ if(!referenceIndexPath&&refFile&&t.visualReview?.referenceIndexSha256&&sha(refFile)!==t.visualReview.referenceIndexSha256)throw Error('参考索引摘要不符');
  const design=designFile?json(designFile):null;
  if(!designPath&&designFile&&t.visualReview?.designSha256&&sha(designFile)!==t.visualReview.designSha256)throw Error('独立设计摘要不符');
  fs.mkdirSync(path.join(out,'frames'),{recursive:true});fs.mkdirSync(path.join(out,'transitions'));
@@ -143,6 +167,7 @@ export function generateVisualReview({timelineFile,videoPath,output,designPath,r
  }
  if(sha(videoPath)!==videoDigest)throw Error('抽帧期间原视频发生变化，请重新核对输入');
  const ids=new Set(t.shots.flatMap(s=>s.referenceIds)),references=referenceMedia(refFile,ids,out);
+ pairReviewStates(checks,references,out,fps);
  const review={status:'awaiting_review',fps,videoSha256:videoDigest,timelineSha256:sha(timelineFile),designSha256:designFile?sha(designFile):null,designStatus:design?'已对照字段，实际画面待审':'缺少独立设计输入',referenceIds:[...ids],missingReferenceIds:[...ids].filter(id=>!references.some(r=>r.referenceId===id)),references,shots:checks,designDifferences:designDifferences(design,t),declaredFonts:t.visualReview?.fonts??[],fullWatching:'未验证',fullListening:'未验证',userApproval:'未确认'};
  fs.writeFileSync(path.join(out,'review.json'),JSON.stringify(review,null,2)+'\n');
  const url=path.relative(out,path.resolve(videoPath)).split(path.sep).map(part=>encodeURIComponent(part)).join('/');

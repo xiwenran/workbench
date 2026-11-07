@@ -62,7 +62,7 @@
         if (![crop.x,crop.y,crop.w,crop.h].every(Number.isFinite) || crop.w<=0 || crop.h<=0 || crop.x<0 || crop.y<0 || crop.x+crop.w>1.000001 || crop.y+crop.h>1.000001) fail(layer, 'crop outside asset');
         const sw=iw*crop.w, sh=ih*crop.h, ratio = layer.fit === 'cover' ? Math.max(w/sw,h/sh) : Math.min(w/sw,h/sh);
         const dw=sw*ratio, dh=sh*ratio;
-        ctx.save(); ctx.beginPath(); ctx.rect(0,0,w,h); ctx.clip(); ctx.drawImage(im,iw*crop.x,ih*crop.y,sw,sh,(w-dw)/2,(h-dh)/2,dw,dh); ctx.restore();
+        ctx.save();if(opts.paper){ctx.shadowColor='rgba(35,40,65,.14)';ctx.shadowBlur=45;ctx.shadowOffsetY=22;box(0,0,w,h,'#fff',38);ctx.shadowColor='transparent';}ctx.beginPath();if(opts.paper)ctx.roundRect(0,0,w,h,38);else ctx.rect(0,0,w,h);ctx.clip();ctx.drawImage(im,iw*crop.x,ih*crop.y,sw,sh,(w-dw)/2,(h-dh)/2,dw,dh);ctx.restore();
         if(high>0){ctx.save();ctx.globalAlpha*=high;box((w-dw)/2,(h-dh)/2,dw,dh,null,10,palette.blue);ctx.restore();}
       }
       if (layer.text != null && layer.text !== '') {
@@ -77,7 +77,7 @@
         const color=layer.color??opts.color;
         if(typeof color==='string'&&color.startsWith('linear-gradient'))fail(layer,'Canvas text uses color: accent for the shared gradient');
         const accent=color==='accent'||(!color&&opts.gradient)||high>0;
-        ctx.fillStyle=accent?g(pad,available):(color??fg);
+        ctx.fillStyle=accent?g(pad,layer.gradientWidth??available):(color??fg);
         const tx=ctx.textAlign==='left'?pad:ctx.textAlign==='right'?w-pad:w/2;
         rows.forEach((row,i)=>ctx.fillText(row,tx,(h-(rows.length-1)*gap)/2+i*gap));
       }
@@ -90,18 +90,24 @@
     function beam(){ctx.save();for(let j=0;j<7;j++){ctx.globalAlpha=.08+j*.035;ctx.strokeStyle=g();ctx.lineWidth=2;ctx.beginPath();for(let x=0;x<=W;x+=12){const y=850+Math.sin(x*.004+(absoluteFrame-shot.startFrame)/fps*1.3+j*.22)*20*(1+Math.sin(x/W*Math.PI));x?ctx.lineTo(x,y):ctx.moveTo(x,y);}ctx.stroke();}ctx.restore();}
     ctx.save();
     try {
-      ctx.fillStyle=bg; ctx.fillRect(0,0,W,H); glow(1370,450,650,dark?.18:.07);
+      ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);if(shot.referenceTemplate==='opening')glow(1390,560,650,.24);else glow(1370,450,650,dark?.18:.07);
       for (const a of animations.filter(a=>a.property==='camera')) { const v=valueAt(a,absoluteFrame); ctx.translate(W/2,H/2);ctx.scale(v.scale,v.scale);ctx.translate(-v.focus[0]*W,-v.focus[1]*H); }
       switch(shot.implementation) {
         case 'opening': {
           const t=(absoluteFrame-shot.startFrame)/fps;
           ctx.save(); ctx.translate(1320,570);ctx.rotate(-.12+.11*Math.sin(t*.7));
           for(let j=0;j<40;j++){const v=j/39;ctx.beginPath();for(let i=0;i<=160;i++){const a=i/160*Math.PI*2,rad=1+.065*Math.sin(j*.23+t*2),x=(535+90*v)*Math.cos(a)*rad,y=(180+110*v)*Math.sin(a*2+t*.7)+80*Math.sin(a+t)*(v-.5);i?ctx.lineTo(x,y):ctx.moveTo(x,y);}ctx.strokeStyle=g(-620,1240);ctx.globalAlpha=.2+.6*Math.sin(Math.PI*v);ctx.lineWidth=j%7?1.5:3;ctx.stroke();}ctx.restore();
-          const mask=ctx.createLinearGradient(0,0,1300,0);mask.addColorStop(0,bg);mask.addColorStop(1,'#06070b00');ctx.fillStyle=mask;ctx.fillRect(0,0,W,H);
-          [...titles,...items].forEach((l,i)=>draw(l,[150,260+i*178,1500,180],{font:146,align:'left',gradient:i>0}));subs.forEach((l,i)=>draw(l,[155,760+i*60,1450,65],{font:35,weight:500,align:'left'}));pics.forEach(l=>draw(l,[1260,340,490,540]));footer();break;
+          const mask=ctx.createLinearGradient(0,0,shot.referenceTemplate==='opening'?1150:1300,0);mask.addColorStop(0,bg);mask.addColorStop(1,'#06070b00');ctx.fillStyle=mask;ctx.fillRect(0,0,W,H);
+          [...titles,...items].forEach((l,i)=>draw(l,[150,260+i*178,1500,180],{font:146,align:'left',gradient:i>0}));if(shot.referenceTemplate==='opening'){ctx.save();ctx.globalAlpha*=ease(clamp((t-.9)/.2));box(150,665,280,3,g(150,850),1);ctx.restore();}subs.forEach((l,i)=>draw(l,[155,760+i*60,1450,65],{font:35,weight:500,align:'left'}));pics.forEach(l=>draw(l,[1260,340,490,540]));footer();break;
         }
         case 'appfan': {
-          heading();const order=pics.length?pics:items,n=order.length;
+          heading();
+          if(shot.referenceTemplate==='appfan'){
+            const p=phase('enter')??1,slots={side:[mix(-360,305,p),380,326,-.14],detail:[mix(1960,1310,p),320,326,.13],hero:[735,mix(1100,290,p),450,0]};
+            for(const l of pics){const slot=slots[l.role];if(!slot)fail(l,'reference page role missing');const [x,y,w,rotation]=slot,im=assets[l.assetId],iw=im?.naturalWidth||im?.videoWidth||im?.width,ih=im?.naturalHeight||im?.videoHeight||im?.height;draw(l,[x,y,w,w*ih/iw],{rotation,enterY:0,paper:true});}
+            footer();break;
+          }
+          const order=pics.length?pics:items,n=order.length;
           order.forEach((l,i)=>{const c=i-(n-1)/2,center=i===Math.floor(n/2),w=center?460:350;draw(l,[W/2+c*530-w/2,center?215:290,w,center?740:650],{rotation:c*.12,enterX:center?0:c*650,enterY:center?810:0});});footer();break;
         }
         case 'materials': {
@@ -160,5 +166,11 @@
     } finally { ctx.restore(); }
     return { shotId: shot.id, frame: absoluteFrame, implementation: shot.implementation };
   }
-  root.IPSceneLibrary = { render, registry };
+  function referenceShot(id) {
+    const base={id:id+'-sample',startFrame:0,endFrame:180,voiceText:'填写本镜定稿原句',purpose:'填写本镜理解目的',implementation:id,referenceTemplate:id,referenceIds:['R01'],animations:[],transitionOut:{type:'cut',durationFrames:0}};
+    if(id==='opening')return {...base,theme:'dark',layers:[{id:'first',role:'title',text:'好点子，别停在',fontPx:146,fontWeight:600,align:'left',rect:{x:150/W,y:265/H,w:1500/W,h:180/H}},{id:'second',role:'item',text:'“我不会编程”',fontPx:146,fontWeight:600,align:'left',color:'accent',gradientWidth:850,rect:{x:150/W,y:443/H,w:1500/W,h:180/H}}],events:[{id:'first-enter',kind:'enter',target:'first',startFrame:6,endFrame:21},{id:'second-enter',kind:'enter',target:'second',startFrame:10,endFrame:26}]};
+    if(id==='appfan')return {...base,theme:'light',referenceIds:['R03'],layers:[{id:'left',role:'side',assetId:'current_left'},{id:'right',role:'detail',assetId:'current_right'},{id:'main',role:'hero',assetId:'current_main'}],events:[{id:'pages-enter',kind:'enter',startFrame:0,endFrame:20}]};
+    throw Error('没有已绑定的可编辑母版：'+id);
+  }
+  root.IPSceneLibrary = { render, registry, referenceShot };
 })(typeof window !== 'undefined' ? window : globalThis);

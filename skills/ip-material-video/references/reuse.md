@@ -111,9 +111,30 @@ node --import tsx skills/ip-material-video/scripts/narration.mjs generate --text
 输出为 `narration.wav`、`words.json` 和摘要回执。正式状态目录沿用本机配音状态根，密钥仍由既有钥匙串连接取用，不进入工程。当前只完成无收费模拟检查，新的整篇付费生成与听验尚未实测。字段依据 [MiniMax 同步语音官方文档](https://platform.minimax.io/docs/api-reference/speech-t2a-http) 的 `subtitle_enable`、`subtitle_type: word` 和非流式 `subtitle_file`，实际平台账单另行核对
 
 
+## 连续样段与审阅恢复
+
+先看 `layout-catalog.md`「参考母版入口」，用正式内容适配母版并完成时间轴。命令从项目根运行，路径可替换为 Skill 的绝对路径：
+
+```bash
+sh skills/ip-material-video/scripts/video.sh template-shot opening --out <工程>/opening-shot.json
+sh skills/ip-material-video/scripts/video.sh sample-timeline <工程>/timeline.json --from <起镜ID> --to <止镜ID> --out <新样段工程>
+```
+
+`template-shot` 输出字体、区域、动作及参考绑定的起点。替换本篇文字和素材，按实际声音调整镜长、事件与 `reviewStates`。`sample-timeline` 先验证原完整输入，再选连续完整镜头；原旁白及已安排配乐按范围截取，不变速、不调用配音服务。词时序、字幕、动作和语义检查帧一同平移，保留内部转场，末镜在样段内收尾。`selection/` 保存选择与验证依据，`project/` 是可移动的样段工程，视频和对照分别位于 `project/output/video.mp4`、`project/review/index.html`。
+
+总览并排显示同一语义阶段的原参考与本片实际编码截图，并保留参考片段和每处转场短片。参考秒数位于该观察窗之内；引用完整视频时，索引 `clipStart` 指定窗口在媒体中的起始秒数，已有截取观察窗默认从零开始。缺少状态配对会明确标记，生成后仍待实际审阅。
+
+已有完整输出工程补做或恢复审阅：
+
+```bash
+sh skills/ip-material-video/scripts/video.sh review-timeline <完整输出工程> --out <新的对照目录>
+```
+
+该入口核对既有 MP4 与导出回执摘要，仅从现成视频生成对照，不重新渲染。原失败回执保留，新目录另写 `recovery-receipt.json`。编码已完成但后续抽帧失败时，工程状态为 `exported_review_failed`；恢复后仅说明审阅材料已生成，观看、听验与用户认可仍待实际记录。
+
 ## 完整工程执行与交付
 
-新内容按 `production.md`「素材选择与素材卡」「分镜与衔接」先组织全片素材和信息推进，再按「共用视觉与整篇制作」及 `layout-catalog.md`「共用视觉样例与选择」适配文字、构图与实际语音事件。需要自定义画面时沿用共用字体和字色，核对整组适配后一次生成整篇候选。
+新内容按 `production.md`「素材选择与素材卡」「分镜与衔接」先组织全片素材和信息推进，再按「共用视觉与整篇制作」及 `layout-catalog.md`「共用视觉样例与选择」适配文字、构图与实际语音事件。需要自定义画面时沿用共用字体和字色，先核对连续样段，再扩整篇候选。
 
 交接给新会话时，锁定原稿、音轨和词时序，说明可用的素材、截图或生图工具及本次授权范围。新会话先看全片需要出现的对象与变化，再按内容准备场景图、页面、操作过程及文字；既有文档只承担其对应的信息任务。素材准备按「制作新内容」「工作台调用」执行，构建入口消费准备好的素材。
 
