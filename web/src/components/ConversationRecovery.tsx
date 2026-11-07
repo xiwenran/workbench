@@ -29,13 +29,14 @@ export function ConversationRecovery({ onOpen }: { onOpen: (threadId: string, cw
 
   const ready = rows.filter(row => row.state === "ready").map(row => row.id);
   const all = ready.length > 0 && ready.every(id => selected.includes(id));
-  async function resumeSelected() {
-    if (!selected.length || submitting.current) return;
+  async function resume(ids: string[]) {
+    const candidates = rows.filter(row => row.state === "ready" && ids.includes(row.id));
+    if (!candidates.length || submitting.current) return;
     submitting.current = true;
     setBusy(true);
     setResults([]);
     try {
-      for (const row of rows.filter(entry => entry.state === "ready" && selected.includes(entry.id))) {
+      for (const row of candidates) {
         try {
           await conversationApi.resumeRecovery(row.id);
           setRows(current => current.filter(entry => entry.id !== row.id));
@@ -81,8 +82,11 @@ export function ConversationRecovery({ onOpen }: { onOpen: (threadId: string, cw
         {results.length > 0 && <p role="status">{results.join("，")}</p>}
         <footer className="workbench-modal__actions">
           <button type="button" className="ghost-button" disabled={busy} onClick={() => setOpen(false)}>{rows.length ? "稍后处理" : "完成"}</button>
-          {ready.length > 0 && <button type="button" className="primary-button" disabled={busy || !selected.length} onClick={() => void resumeSelected()}>
-            {busy ? "正在续做…" : `恢复所选（${selected.length}）`}
+          {selected.length > 0 && !all && <button type="button" className="ghost-button" disabled={busy} onClick={() => void resume(selected)}>
+            恢复所选（{selected.length}）
+          </button>}
+          {ready.length > 0 && <button type="button" className="primary-button" disabled={busy} onClick={() => void resume(ready)}>
+            {busy ? "正在续做…" : `一键恢复可续做会话（${ready.length}）`}
           </button>}
         </footer>
       </div>
