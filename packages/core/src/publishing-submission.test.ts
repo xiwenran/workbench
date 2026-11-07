@@ -55,9 +55,10 @@ test('pointer-intent落盘失败时零模拟输入，日志失败与原异常均
   const persisted = await readFile(f.file, 'utf8'); assert.doesNotMatch(persisted, /synthetic-private|private-marker/);
   assert.ok((await f.ledger.status('xiaohongshu', f.task.accountId)).stop);
 });
-test('明确前置错误回到prepared并暂停；异常message改写不进入留痕', async () => {
-  const f = await fixture();
+test('明确前置错误只隔离原篇，不自动重试且不连带拦截不同内容；异常message不进入留痕', async () => {
+  const f = await fixture(); let submits = 0;
   f.adapter.submit = async (_task, _preview, progress) => {
+    submits++;
     await progress!({ stage: 'validated', code: 'validation-passed' });
     const error = new PublishingBeforeClickError('target-unavailable'); error.message = 'arbitrary synthetic token body'; throw error;
   };
@@ -65,9 +66,13 @@ test('明确前置错误回到prepared并暂停；异常message改写不进入�
   assert.equal(result.status, 'prepared'); assert.equal(result.submissionFailure?.noPointerInput, true);
   assert.equal(result.submissionFailure?.stage, 'validated');
   const status = await f.ledger.status('xiaohongshu', f.task.accountId);
-  assert.equal(status.attempts[0]?.stage, 'prepared'); assert.ok(status.stop);
+  assert.equal(status.attempts[0]?.stage, 'prepared'); assert.equal(status.stop?.scope, 'attempt');
   assert.doesNotMatch(JSON.stringify(result) + JSON.stringify(status), /arbitrary|synthetic token/);
-  await assert.rejects(f.service.submit('fixture', f.record.digest), /暂停|停止/);
+  await f.ledger.assertAvailable('xiaohongshu', f.task.accountId);
+  f.adapter.prepare = async task => ({ ...f.record.preview!, title: task.title, content: task.content });
+  assert.equal((await f.service.prepare({ ...f.task, taskId: 'next', content: '另一篇内容' })).status, 'prepared');
+  await assert.rejects(f.service.prepare({ ...f.task, taskId: 'copy' }), /相同内容/);
+  assert.equal(submits, 1); assert.equal((await f.service.read('fixture')).status, 'prepared');
 });
 test('最终只读核对异常也只向上层抛固定安全文案，防止外层账本记录原始正文', async () => {
   const f = await fixture(); let clicks = 0;
