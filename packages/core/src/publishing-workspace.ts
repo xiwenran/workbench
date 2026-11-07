@@ -266,7 +266,19 @@ export class PublishingWorkspaceService {
       if (item.status !== 'failed' || digest !== item.digest) throw new Error('仅准备失败的原任务可重新准备');
       if (target !== undefined && (typeof target !== 'string' || !/^[A-Fa-f0-9]{32}$/.test(target) || binding.channel !== 'bitbrowser' || item.task.channel !== 'bitbrowser')) throw new Error('原准备页编号无效，且仅限比特任务恢复');
       const { adapter, service } = await this.core(state, binding, target);
-      try { item.record = await service.retryPreparation(item.id, digest); item.status = 'prepared'; item.message = item.feishu ? '原任务已准备完成。飞书已记为「发布失败」时，将原记录改回「待发布」，再按当前内容与排期继续。' : undefined; delete item.requiredAction; }
+      try {
+        let original: PublishingRecord | undefined;
+        try { original = await service.read(item.id); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+        if (!original) {
+          const record = item.record;
+          if (record && (record.status !== 'preparing' || record.attemptId || record.preview || record.submissionReceipt || record.submissionLog?.length || record.evidence || record.manualPublication || record.digest !== digest)) throw new Error('原发布记录缺失，保留现场，不能重新上传');
+          if ((await this.snapshot(state, item.task)).digest !== digest) throw new Error('原任务素材已变化，请保留原记录');
+          // reserve 前被拦的原任务尚无尝试；仍用原编号，并由统一账本原子检查历史。
+          item.record = await service.prepare(item.task);
+        } else item.record = await service.retryPreparation(item.id, digest);
+        item.status = 'prepared'; item.message = item.feishu ? '原任务已准备完成。飞书已记为「发布失败」时，将原记录改回「待发布」，再按当前内容与排期继续。' : undefined; delete item.requiredAction;
+      }
       catch (error) { this.preparationFailure(item, error); }
       finally { adapter.close(); }
       item.updatedAt = new Date(this.now()).toISOString();
@@ -307,7 +319,12 @@ export class PublishingWorkspaceService {
           return this.view(projectId);
         }
       }
-      await this.ledger.assertAvailable(binding.platform, binding.accountId);
+      try { await this.ledger.assertAvailable(binding.platform, binding.accountId); }
+      catch (error) {
+        item.status = 'failed'; delete item.approvedDigest; item.message = message(error);
+        item.updatedAt = new Date(this.now()).toISOString(); await this.save(state);
+        await this.syncFeishuOutcome(projectId,state,item); return this.view(projectId);
+      }
       const { adapter, service } = await this.core(state, binding);
       if(generation && this.running.get(projectId)?.generation!==generation){adapter.close();return this.view(projectId);}
       item.status = 'submitting'; await this.save(state);
@@ -476,9 +493,8 @@ export class PublishingWorkspaceService {
       for (const item of state.tasks.filter(item => (!owner.feishuOnly || item.feishu) && item.task.channel === 'yixiaoer' && item.status === 'submitting' && item.record?.evidence?.status === 'pending')) {
         if (this.running.get(projectId)?.generation !== owner.generation) return;
         state = await this.verify(projectId, undefined, item.id);
-        if (state.tasks.find(task => task.id === item.id)?.status === 'unknown') { this.stop(projectId); return; }
       }
-      const blocked = new Set(state.tasks.filter(item => ['preparing', 'submitting', 'unknown'].includes(item.status)).map(item => item.task.accountId));
+      const blocked = new Set(state.tasks.filter(item => ['preparing', 'submitting'].includes(item.status)).map(item => item.task.accountId));
       const due = state.tasks.filter(item => (!owner.feishuOnly || item.feishu) && item.status === 'queued' && !item.feishuReviewRequired && !blocked.has(item.task.accountId) && Date.parse(item.scheduledAt) <= this.now()).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
       for (const item of due) {
         if (this.running.get(projectId)?.generation !== owner.generation) break;
@@ -493,7 +509,6 @@ export class PublishingWorkspaceService {
           continue;
         }
         const outcome = result.tasks.find(task => task.id === item.id)?.status;
-        if (outcome === 'unknown') { this.stop(projectId); break; }
         if (outcome === 'submitting') break;
       }
     })();

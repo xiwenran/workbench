@@ -2,7 +2,18 @@ import { createRequire } from 'node:module';
 function createModule() {
 const require = createRequire(import.meta.url); const module = { exports: {} }; const exports = module.exports;
 "use strict";
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e) {
+    throw err = [e], e;
+  }
+};
 var __commonJS = (cb, mod) => function __require() {
   try {
     return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
@@ -10,6 +21,19 @@ var __commonJS = (cb, mod) => function __require() {
     throw mod = 0, e;
   }
 };
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
 // .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/import-preparation.js
 var require_import_preparation = __commonJS({
@@ -19251,10 +19275,34 @@ var require_platform_reservations = __commonJS({
   }
 });
 
+// packages/core/src/publishing-attempt-policy.ts
+var publishing_attempt_policy_exports = {};
+__export(publishing_attempt_policy_exports, {
+  publicationClaimConflict: () => publicationClaimConflict
+});
+function publicationClaimConflict(input) {
+  if (input.current.some((a) => !["published", "failed_confirmed"].includes(a.state))) {
+    return { code: "OLD_UNRESOLVED", message: "\u539F\u4EFB\u52A1\u7ED3\u679C\u5C1A\u672A\u660E\u786E\uFF0C\u7981\u6B62\u91CD\u65B0\u63D0\u4EA4\uFF0C\u8BF7\u6838\u9A8C\u539F\u4EFB\u52A1" };
+  }
+  if (input.current.some((a) => a.state === "published" && (a.snapshot?.accountName !== input.snapshot.accountName || a.snapshot?.accountId !== input.snapshot.accountId))) {
+    return { code: "SNAPSHOT_CHANGED", message: "\u539F\u4EFB\u52A1\u5DF2\u786E\u8BA4\u53D1\u5E03\u5230\u5176\u4ED6\u8D26\u53F7\uFF0C\u7981\u6B62\u8DE8\u8D26\u53F7\u65B0\u8F6E" };
+  }
+  if (input.current.some((a) => a.state === "published")) return { code: "OLD_UNRESOLVED", message: "\u539F\u4EFB\u52A1\u5DF2\u6709\u53D1\u5E03\u6210\u529F\u4E8B\u5B9E\uFF0C\u7981\u6B62\u518D\u6B21\u63D0\u4EA4" };
+  if (input.current.length && !input.newRoundAuthorized) return { code: "OLD_UNRESOLVED", message: "\u539F\u4EFB\u52A1\u5DF2\u6709\u53D1\u5E03\u5C1D\u8BD5\uFF0C\u7F3A\u5C11\u65B0\u8F6E\u8BB8\u53EF\uFF0C\u8BF7\u6838\u9A8C\u539F\u4EFB\u52A1" };
+  if (input.others.some((a) => a.state !== "failed_confirmed" && a.snapshot?.contentHash === input.snapshot.contentHash)) {
+    return { code: "OLD_UNRESOLVED", message: "\u76F8\u540C\u5185\u5BB9\u5DF2\u7531\u5176\u4ED6\u4EFB\u52A1\u5360\u7528\u6216\u53D1\u5E03\uFF0C\u7981\u6B62\u91CD\u590D\u63D0\u4EA4\uFF0C\u8BF7\u6838\u9A8C\u539F\u4EFB\u52A1" };
+  }
+}
+var init_publishing_attempt_policy = __esm({
+  "packages/core/src/publishing-attempt-policy.ts"() {
+  }
+});
+
 // .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publish-attempts.js
 var require_publish_attempts = __commonJS({
   ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publish-attempts.js"(exports2, module2) {
     "use strict";
+    var { publicationClaimConflict: publicationClaimConflict2 } = (init_publishing_attempt_policy(), __toCommonJS(publishing_attempt_policy_exports));
     var fs = require("fs");
     var path = require("path");
     var crypto = require("crypto");
@@ -19616,13 +19664,14 @@ var require_publish_attempts = __commonJS({
           if (!permit) reject("PERMIT_MISSING", "\u7F3A\u5C11\u53D1\u5E03\u8BB8\u53EF");
           if (state.currentPermitId !== permitId) reject("PERMIT_SUPERSEDED", "\u8BB8\u53EF\u5DF2\u88AB\u65B0\u7684\u4EBA\u5DE5\u610F\u56FE\u66FF\u6362");
           if (permit.attemptId) reject("PERMIT_USED", "\u8BE5\u53D1\u5E03\u8BB8\u53EF\u5DF2\u5360\u7528");
-          if (Object.values(state.attempts).some((a) => !TERMINAL_STATES.has(a.state))) reject("OLD_UNRESOLVED", "\u5148\u524D\u53D1\u5E03\u7ED3\u679C\u5C1A\u672A\u660E\u786E\uFF0C\u5DF2\u51BB\u7ED3\u65B0\u8F6E");
           const savedSnapshot = validateSnapshot(snapshot, this.now());
-          if (Object.values(state.attempts).some((a) => a.state === "published" && (a.snapshot.accountName !== savedSnapshot.accountName || a.snapshot.accountId !== savedSnapshot.accountId))) reject("SNAPSHOT_CHANGED", "\u672C\u673A\u5DF2\u786E\u8BA4\u53D1\u5E03\u5230\u5176\u4ED6\u8D26\u53F7\uFF0C\u7981\u6B62\u8DE8\u8D26\u53F7\u65B0\u8F6E");
-          for (const other of this.list(true)) {
-            if (hash(other.scope) === hash(state.scope) || other.scope.platform !== state.scope.platform) continue;
-            if (Object.values(other.attempts).some((a) => a.state !== "failed_confirmed" && a.snapshot?.contentHash === savedSnapshot.contentHash)) reject("OLD_UNRESOLVED", "\u76F8\u540C\u5185\u5BB9\u5DF2\u7531\u5176\u4ED6\u8BB0\u5F55\u5360\u7528\u6216\u53D1\u5E03\uFF0C\u7981\u6B62\u91CD\u590D\u63D0\u4EA4");
-          }
+          const conflict = publicationClaimConflict2({
+            current: Object.values(state.attempts),
+            snapshot: savedSnapshot,
+            newRoundAuthorized: permit.source === "manual" && !!permit.previousAttemptId && Object.values(state.attempts).every((a) => a.state === "failed_confirmed"),
+            others: this.list(true).filter((other) => hash(other.scope) !== hash(state.scope) && other.scope.platform === state.scope.platform).flatMap((other) => Object.values(other.attempts))
+          });
+          if (conflict) reject(conflict.code, conflict.message);
           const attemptId = crypto.randomUUID();
           const attempt = { attemptId, permitId, state: "claimed", snapshot: savedSnapshot, taskId: null, createdAt: this.now(), events: [{ state: "claimed", at: this.now() }], sync: { state: "pending" } };
           permit.attemptId = attemptId;

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
+import { publicationClaimConflict } from './publishing-attempt-policy.js';
 
 export type PublishingPlatform = 'xiaohongshu' | 'x';
 export type PublishingChannel = 'bitbrowser' | 'yixiaoer';
@@ -12,7 +13,7 @@ export interface LedgerAttempt {
 }
 interface AccountLedger {
   version: 1; platform: PublishingPlatform; accountId: string; attempts: LedgerAttempt[];
-  stop?: { reason: string; at: string };
+  stop?: { reason: string; at: string; scope?: 'account' | 'attempt'; attemptId?: string };
   acknowledgements: { reason: string; at: string; priorDigest: string; attemptIds: string[] }[];
 }
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -69,14 +70,25 @@ export class PublishingLedger {
   }
   async assertAvailable(platform: PublishingPlatform, accountId: string) {
     const data = await this.read(platform, accountId);
-    if (data.stop) throw new Error(`该账号已暂停：${data.stop.reason}。请人工核对后明确确认恢复`);
+    if (this.blocksAccount(data)) throw new Error(`该账号已暂停：${data.stop!.reason}。请人工核对后明确确认恢复`);
     const acknowledged = new Set(data.acknowledgements.flatMap(item => item.attemptIds));
-    if (data.attempts.some(item => ['preparing', 'submitting', 'unknown'].includes(item.stage) && !acknowledged.has(item.id))) throw new Error('该账号有尚未核对的任务，已暂停新任务，请先核验原结果');
+    if (data.attempts.some(item => ['preparing', 'submitting'].includes(item.stage) && !acknowledged.has(item.id))) throw new Error('该账号有准备中或提交中的任务，请等待原任务结束；原进程退出时先恢复占用');
     return data;
+  }
+  private blocksAccount(data: AccountLedger) {
+    if (!data.stop || data.stop.scope === 'attempt') return false;
+    // 只识别旧版可明确归属到单篇的缺失回执；不把未分类的账号异常默认放行。
+    const legacyReceipt = !data.stop.scope && data.stop.reason === '未持久保存本次创建响应的作品编号，保留未知结果，请人工核验，勿重复发布'
+      && data.attempts.some(a => a.stage === 'unknown' && Date.parse(data.stop!.at) >= Date.parse(a.updatedAt) && Date.parse(data.stop!.at) - Date.parse(a.updatedAt) <= 1000);
+    return !legacyReceipt;
   }
   async reserve(input: Omit<LedgerAttempt, 'id' | 'stage' | 'updatedAt'> & { platform: PublishingPlatform; accountId: string }) {
     const data = await this.assertAvailable(input.platform, input.accountId);
-    if (data.attempts.some(item => item.contentKey === input.contentKey)) throw new Error('该账号已有相同内容的发布任务；换编号、目录或渠道不能再次提交，请核验原任务');
+    const sameTask = (a: LedgerAttempt) => a.taskId === input.taskId || a.stateFile === path.resolve(input.stateFile);
+    // 本地 failed 只说明准备/核验中断，不能冒充渠道的明确拒收；原篇走 retryPreparation。
+    const fact = (a: LedgerAttempt) => ({ state: ({ preparing: 'claimed', prepared: 'claimed', submitting: 'submitting', unknown: 'unknown', failed: 'unknown', published: 'published' })[a.stage], snapshot: { accountId: input.accountId, accountName: input.accountId, contentHash: a.contentKey } });
+    const conflict = publicationClaimConflict({ current: data.attempts.filter(sameTask).map(fact), others: data.attempts.filter(a => !sameTask(a)).map(fact), snapshot: { accountId: input.accountId, accountName: input.accountId, contentHash: input.contentKey } });
+    if (conflict) throw new Error(conflict.message);
     const attempt: LedgerAttempt = { id: randomUUID(), contentKey: input.contentKey, taskId: input.taskId, stateFile: path.resolve(input.stateFile), digest: input.digest, channel: input.channel, profileId: input.profileId, stage: 'preparing', updatedAt: now() };
     data.attempts.push(attempt); await this.save(data); return attempt;
   }
@@ -86,19 +98,19 @@ export class PublishingLedger {
     if (!attempt || attempt.stateFile !== path.resolve(input.stateFile) || attempt.digest !== input.digest || attempt.contentKey !== input.contentKey) throw new Error('发布记录未登记到统一账本或归属不符，禁止提交；旧记录需先人工核对');
     return attempt;
   }
-  async update(platform: PublishingPlatform, accountId: string, id: string, stage: LedgerStage, stopReason?: string) {
+  async update(platform: PublishingPlatform, accountId: string, id: string, stage: LedgerStage, stopReason?: string, scope: 'account' | 'attempt' = 'attempt') {
     const data = await this.read(platform, accountId);
     const attempt = data.attempts.find(item => item.id === id);
     if (!attempt) throw new Error('统一账本中没有该发布任务');
     if (attempt.stage === 'published' && stage !== 'published') throw new Error('不能覆盖已有的发布成功事实');
     attempt.stage = stage; attempt.updatedAt = now();
-    if (stopReason) data.stop = { reason: stopReason, at: now() };
+    if (stopReason && (scope === 'account' || !this.blocksAccount(data))) data.stop = { reason: stopReason, at: now(), scope, attemptId: id };
     await this.save(data);
   }
   /** 调用方持账号锁；没有提交尝试的身份检查也必须跨渠道停机。 */
   async pause(platform: PublishingPlatform, accountId: string, reason: string) {
     const data = await this.read(platform, accountId);
-    data.stop = { reason, at: now() }; await this.save(data);
+    data.stop = { reason, at: now(), scope: 'account' }; await this.save(data);
   }
   async status(platform: PublishingPlatform, accountId: string) {
     const data = await this.read(platform, accountId);
@@ -109,7 +121,7 @@ export class PublishingLedger {
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     return { ...data, digest, locked };
   }
-  /** 只回收已死亡进程的锁，未决任务转为未知并暂停账号，不恢复发送。 */
+  /** 只回收已死亡进程的锁，未决原任务转为未知，不恢复原篇发送。 */
   async recover(platform: PublishingPlatform, accountId: string) {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     const key = this.key(platform, accountId), gate = path.join(this.root, `${key}.recovery`), file = path.join(this.root, `${key}.lock`);
@@ -124,7 +136,7 @@ export class PublishingLedger {
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
       const data = await this.read(platform, accountId);
       for (const attempt of data.attempts) if (['preparing', 'submitting'].includes(attempt.stage)) { attempt.stage = 'unknown'; attempt.updatedAt = now(); }
-      data.stop = { reason: '原进程异常退出，原任务结果需人工核验', at: now() };
+      if (!this.blocksAccount(data)) data.stop = { reason: '原进程异常退出，原任务结果需人工核验', at: now(), scope: 'attempt' };
       await this.save(data); await unlink(file);
       return this.status(platform, accountId);
     } finally { await handle.close(); await unlink(gate); }

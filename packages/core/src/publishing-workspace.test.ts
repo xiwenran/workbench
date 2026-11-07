@@ -47,6 +47,45 @@ async function prepared(f: Awaited<ReturnType<typeof fixture>>) {
   view = await f.service.createTask('p1', view.revision, f.input);
   return f.service.prepare('p1', view.revision, view.tasks[0]!.id);
 }
+test('原篇结果未知只冻结原篇，同账号不同笔记继续执行且调度保持运行',async()=>{
+ const f=await fixture();
+ let view=await prepared(f),first=view.tasks[0]!;
+ view=await f.service.approve('p1',view.revision,first.id,first.digest);
+ view=await f.service.createTask('p1',view.revision,{...f.input,title:'另一篇独立笔记',content:'不同内容'});
+ const second=view.tasks[1]!;
+ view=await f.service.prepare('p1',view.revision,second.id);
+ view=await f.service.approve('p1',view.revision,second.id,second.digest);
+ await f.service.start('p1');await f.service.tick('p1');view=await f.service.view('p1');
+ assert.equal(view.schedulerRunning,true);assert.equal(f.submits(),2);
+ assert.equal(view.tasks[0]!.status,'unknown');assert.equal(view.tasks[1]!.status,'unknown');
+ await f.service.tick('p1');assert.equal(f.submits(),2);
+ await assert.rejects(f.service.retryPreparation('p1',view.revision,first.id,first.digest),/仅准备失败/);
+ await f.service.dispose();
+});
+test('reserve前被旧暂停拦住的失败任务按原编号重新准备，不新增任务或发布授权',async()=>{
+ const f=await fixture();let view=await f.service.createTask('p1',1,f.input),item=view.tasks[0]!;
+ await f.service.ledger.pause('xiaohongshu','authorA','测试原账号停止');
+ view=await f.service.prepare('p1',view.revision,item.id);assert.equal(view.tasks[0]!.record?.attemptId,undefined);assert.equal(f.prepares(),0);
+ const stopped=await f.service.ledger.status('xiaohongshu','authorA');await f.service.ledger.acknowledge('xiaohongshu','authorA',stopped.digest,'测试恢复');
+ await assert.rejects(f.service.retryPreparation('p1',view.revision,item.id,'old'),/仅准备失败/);
+ view=await f.service.retryPreparation('p1',view.revision,item.id,item.digest);
+ assert.equal(view.tasks.length,1);assert.equal(view.tasks[0]!.id,item.id);assert.equal(view.tasks[0]!.status,'prepared');
+ assert.equal(view.tasks[0]!.approvedDigest,undefined);assert.equal(f.prepares(),1);assert.equal(f.submits(),0);
+ await f.service.dispose();
+});
+test('一个账号的安全停止只失败原任务，其他账号的排期继续',async()=>{
+ const f=await fixture();let view=await prepared(f),first=view.tasks[0]!;
+ view=await f.service.approve('p1',view.revision,first.id,first.digest);
+ view=await f.service.addBinding('p1',view.revision,{name:'账号B',channel:'bitbrowser',accountId:'authorB',connectionId:'window2'});
+ view=await f.service.createTask('p1',view.revision,{...f.input,bindingId:view.bindings[1]!.id,title:'另一个账号的笔记'});
+ const second=view.tasks[1]!;
+ view=await f.service.prepare('p1',view.revision,second.id);view=await f.service.approve('p1',view.revision,second.id,second.digest);
+ await f.service.ledger.pause('xiaohongshu','authorA','身份不符');
+ await f.service.start('p1');await f.service.tick('p1');view=await f.service.view('p1');
+ assert.equal(view.tasks[0]!.status,'failed');assert.equal(view.tasks[0]!.approvedDigest,undefined);
+ assert.equal(view.tasks[1]!.status,'unknown');assert.equal(f.submits(),1);assert.equal(view.schedulerRunning,true);
+ await f.service.dispose();
+});
 test('原页续填保留失败、摘要与账本门禁，只将明确编号交给原适配器且不提交', async () => {
   const f = await fixture(), targets: (string | undefined)[] = [];
   let fail = true;

@@ -106,14 +106,18 @@ test('AI填写工具只准备候选，不能应用设置或越过会话目录', 
     await service.start({cwd:root});
     const tools = fake.calls.find(call => call.method === 'thread/start')!.params.dynamicTools as Array<{name:string;inputSchema:any}>;
     const tool = tools.find(tool => tool.name === 'tuyan_publishing'); assert.ok(tool);
-    assert.deepEqual(tool.inputSchema.properties.operation.enum,['context','suggest_task','suggest_account','suggest_settings']);
+    assert.deepEqual(tool.inputSchema.properties.operation.enum,['context','suggest_task','suggest_account','suggest_settings','publication_status','retry_preparation']);
     await service.runTool('thread-1','tuyan_publishing',{operation:'suggest_account',arguments:{value:{name:'发布账号'}}});
     assert.equal(calls.length,1);assert.equal(calls[0]!.cwd,root);
+    await service.runTool('thread-1','tuyan_publishing',{operation:'publication_status',arguments:{}});
+    await service.runTool('thread-1','tuyan_publishing',{operation:'retry_preparation',arguments:{taskId:'original-task',revision:3,digest:'a'.repeat(64)}});
+    assert.equal(calls.length,3);assert.equal(calls[2]!.operation,'retry_preparation');
+    for (const args of [{taskId:'../other',revision:3,digest:'a'.repeat(64)},{taskId:'original',revision:-1,digest:'a'.repeat(64)},{taskId:'original',revision:3,digest:'stale'}]) await assert.rejects(service.runTool('thread-1','tuyan_publishing',{operation:'retry_preparation',arguments:args}),/摘要无效/);
     for (const operation of ['apply','publish','prepare','verify_account','start','acknowledge']) await assert.rejects(service.runTool('thread-1','tuyan_publishing',{operation,arguments:{}}),/允许范围/);
     await assert.rejects(service.runTool('thread-1','tuyan_publishing',{operation:'suggest_task',arguments:{projectId:'other',value:{title:'标题'}}}),/参数|支持/);
     fake.cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'publishing-other-')));
     await assert.rejects(service.runTool('thread-1','tuyan_publishing',{operation:'context',arguments:{}}),/目录不一致/);
-    assert.equal(calls.length,1);
+    assert.equal(calls.length,3);
   } finally { await service.dispose(); }
 });
 

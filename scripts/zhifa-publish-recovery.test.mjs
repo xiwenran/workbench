@@ -36,6 +36,23 @@ function fixture({state='unknown',taskId=null,status='allsuccessful',createdAgo=
  const run=recovery=>scheduler.processSingleRecord(structuredClone(record),{recoverBeforePublish:true,recovery,recoveryRun:{tasks:null},generation:scheduler.workGeneration,revalidate:true});
  return{root,runtime,scheduler,publisher,store,scope,attempt,calls,run,setTasks:v=>{tasks=v}};
 }
+test('共用规则下原篇未知仍冻结，独立新篇允许，相同内容换记录继续拒绝',()=>{
+ const f=fixture(),snapshot=f.store.read(f.scope).attempts[f.attempt.attemptId].snapshot;
+ const next={...f.scope,recordId:'another-record'},permit=f.store.observeRecord(next,{status:'待发布',modifiedTime:1});
+ assert.throws(()=>f.store.claim(next,permit.permitId,snapshot),/相同内容/);
+ const fresh=f.store.claim(next,permit.permitId,{...snapshot,contentHash:'independent-content'});
+ assert.equal(fresh.state,'claimed');
+ assert.throws(()=>f.store.claim(f.scope,f.store.read(f.scope).currentPermitId,snapshot),/占用/);
+ assert.equal(f.store.read(f.scope).attempts[f.attempt.attemptId].state,'unknown');f.runtime.dispose();
+});
+test('原篇已发布即使签发人工许可仍不能重发，原发布事实保留',()=>{
+ const f=fixture({taskId:'published-task',state:'accepted'}),snapshot=f.store.read(f.scope).attempts[f.attempt.attemptId].snapshot;
+ f.store.recordFinalOutcome(f.scope,f.attempt.attemptId,{taskId:'published-task',outcome:'published'});
+ assert.throws(()=>f.store.claim(f.scope,f.store.read(f.scope).currentPermitId,snapshot),/占用/);
+ const permit=f.store.issuePermit(f.scope,{source:'manual',intentId:'another-round'});
+ assert.throws(()=>f.store.claim(f.scope,permit.permitId,snapshot),/发布成功事实/);
+ assert.equal(f.store.read(f.scope).attempts[f.attempt.attemptId].state,'published');f.runtime.dispose();
+});
 for(const [status,key]of [['allsuccessful','published'],['publishing','submitted']])test('原任务'+status+'只恢复跟踪',async()=>{const f=fixture({taskId:'old-task',status});assert.equal((await f.run())[key],1);assert.equal(f.calls.submits,0)});
 test('确认失败后同一次补发恢复新轮，原回执保留',async()=>{const f=fixture({taskId:'old-task',status:'allfailed'});assert.equal((await f.run()).submitted,1);assert.equal(f.calls.submits,1);assert.equal(f.store.read(f.scope).attempts[f.attempt.attemptId].state,'failed_confirmed')});
 test('无编号超时先核单，单条确认后重试，确认重放不重复发送',async()=>{

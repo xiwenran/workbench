@@ -207,7 +207,7 @@ export class BrowserPublishingService {
         return record;
       } catch (error) {
         const reason = error instanceof PublishingSafetyStop ? error.message : '填写或本地记录异常，需人工检查原任务';
-        await this.ledger.update(task.platform, task.accountId, attempt.id, 'failed', error instanceof PublishingSafetyStop && error.code === 'login' ? undefined : reason);
+        await this.ledger.update(task.platform, task.accountId, attempt.id, 'failed', error instanceof PublishingSafetyStop && error.code === 'login' ? undefined : reason, error instanceof PublishingSafetyStop && ['identity', 'challenge', 'restricted'].includes(error.code) ? 'account' : 'attempt');
         throw error;
       }
     });
@@ -225,7 +225,7 @@ export class BrowserPublishingService {
       catch (error) {
         const code = error instanceof PublishingSafetyStop ? submissionFailureCode(error) : 'validation-failed';
         record.submissionFailure = { stage: 'not-started', code, at: new Date().toISOString(), noPointerInput: true };
-        await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, 'prepared', code === 'safety-login' ? undefined : submissionFailureMessage(code));
+        await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, 'prepared', code === 'safety-login' ? undefined : submissionFailureMessage(code), ['safety-identity', 'safety-challenge', 'safety-restricted'].includes(code) ? 'account' : 'attempt');
         await this.save(record); throw new Error(submissionFailureMessage(code));
       }
       // 两份记录都先落盘，任何一步异常都不会进入点击。
@@ -276,7 +276,7 @@ export class BrowserPublishingService {
         record.submissionFailure = { stage: progressFailureStage ?? [...stages].at(-1) ?? 'not-started', code, at: new Date().toISOString(), noPointerInput: beforePointer };
         record.status = beforePointer ? 'prepared' : 'unknown';
         record.evidence = { status: 'unknown', reason: submissionFailureMessage(code) };
-        await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, record.status, beforePointer && code === 'safety-login' ? undefined : record.evidence.reason); await this.save(record); return record;
+        await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, record.status, beforePointer && code === 'safety-login' ? undefined : record.evidence.reason, ['safety-identity', 'safety-challenge', 'safety-restricted'].includes(code) ? 'account' : 'attempt'); await this.save(record); return record;
       }
       return this.verifyAndSave(record);
     });
@@ -301,7 +301,7 @@ export class BrowserPublishingService {
         record.preview = preview; record.status = 'prepared'; await this.save(record);
         await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, 'prepared'); return record;
       } catch (error) {
-        await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, 'failed', error instanceof PublishingSafetyStop && error.code === 'login' ? undefined : error instanceof PublishingSafetyStop ? error.message : '重新准备失败，需人工检查原任务'); throw error;
+        await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, 'failed', error instanceof PublishingSafetyStop && error.code === 'login' ? undefined : error instanceof PublishingSafetyStop ? error.message : '重新准备失败，需人工检查原任务', error instanceof PublishingSafetyStop && ['identity', 'challenge', 'restricted'].includes(error.code) ? 'account' : 'attempt'); throw error;
       }
     });
   }

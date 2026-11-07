@@ -32,6 +32,18 @@ export function patchZhifaRecoverySource(name, source) {
           }`);
   }
   if (name === 'publish-attempts.js') {
+    source = `const { publicationClaimConflict } = require('workbench:publication-policy');\n` + source;
+    replace(`      if (Object.values(state.attempts).some(a => !TERMINAL_STATES.has(a.state))) reject('OLD_UNRESOLVED', '先前发布结果尚未明确，已冻结新轮');
+      const savedSnapshot = validateSnapshot(snapshot, this.now());
+      if (Object.values(state.attempts).some(a => a.state === 'published' && (a.snapshot.accountName !== savedSnapshot.accountName || a.snapshot.accountId !== savedSnapshot.accountId))) reject('SNAPSHOT_CHANGED', '本机已确认发布到其他账号，禁止跨账号新轮');
+      for (const other of this.list(true)) {
+        if (hash(other.scope) === hash(state.scope) || other.scope.platform !== state.scope.platform) continue;
+        if (Object.values(other.attempts).some(a => a.state !== 'failed_confirmed' && a.snapshot?.contentHash === savedSnapshot.contentHash)) reject('OLD_UNRESOLVED', '相同内容已由其他记录占用或发布，禁止重复提交');
+      }`, `      const savedSnapshot = validateSnapshot(snapshot, this.now());
+      const conflict = publicationClaimConflict({ current: Object.values(state.attempts), snapshot: savedSnapshot,
+        newRoundAuthorized: permit.source === 'manual' && !!permit.previousAttemptId && Object.values(state.attempts).every(a => a.state === 'failed_confirmed'),
+        others: this.list(true).filter(other => hash(other.scope) !== hash(state.scope) && other.scope.platform === state.scope.platform).flatMap(other => Object.values(other.attempts)) });
+      if (conflict) reject(conflict.code, conflict.message);`);
     replace('  beginSubmission(scope, attemptId, freshSnapshot) {', `  recordPreflightFailure(scope, permitId, snapshot, failure) {
     return this._mutate(scope, state => {
       const permit = state.permits[permitId];
@@ -145,6 +157,7 @@ export async function prepareZhifaIntegration(sourceRoot, outputRoot, options = 
     builder.onResolve({ filter: /^\.\/ai-writer\.js$/ }, () => ({ path: path.join(projectRoot, 'scripts/zhifa-integration-writing.cjs') }));
     builder.onResolve({ filter: /^axios$/ }, () => ({ path: path.join(sourceRoot, 'node_modules/axios/dist/node/axios.cjs') }));
     builder.onResolve({ filter: /^workbench:publish-recovery$/ }, () => ({ path: path.join(projectRoot, 'scripts/zhifa-publish-recovery.cjs') }));
+    builder.onResolve({ filter: /^workbench:publication-policy$/ }, () => ({ path: path.join(projectRoot, 'packages/core/src/publishing-attempt-policy.ts') }));
     builder.onLoad({ filter: /\/(publisher|publish-attempts|scheduler)\.js$/ }, async args => ({ contents: patchZhifaRecoverySource(path.basename(args.path), await fs.readFile(args.path, 'utf8')), loader: 'js' }));
     builder.onLoad({ filter: /scheduler-allocator\.js$/ }, async args => ({ contents: (await fs.readFile(args.path, 'utf8')).replace("JSON.parse(fs.readFileSync(path.join(__dirname, 'schedule-constraints.json'), 'utf8'))", "require('./schedule-constraints.json')"), loader: 'js' }));
   }}] });
@@ -176,7 +189,8 @@ export async function prepareZhifaIntegration(sourceRoot, outputRoot, options = 
   const output = `import { createRequire } from 'node:module';\nfunction createModule() {\nconst require = createRequire(import.meta.url); const module = { exports: {} }; const exports = module.exports;\n${code}\nreturn module.exports;\n}\nexport function createZhifaRuntime(options) { return createModule().createRuntime(options); }\nexport function createZhifaPureHelpers() { return createModule().createPureHelpers(); }\nconst pureHelpers = createZhifaPureHelpers();\nexport const orderAttachmentsForDownload = pureHelpers.orderAttachmentsForDownload;\nexport const validateImportSchedule = pureHelpers.validateImportSchedule;\nexport const constraints = pureHelpers.constraints;\n`;
   await fs.mkdir(outputRoot, { recursive: true });
   await fs.writeFile(path.join(outputRoot, 'integration-runtime.mjs'), output);
-  const manifest = { schemaVersion: 1, sourceCommit: commit, sources, adapterSources, dependencies, dependencyVersions, externalImports, bundleSha256: hash(output), exclusions: ['server','config-store','bitbrowser','playwright','private-settings','account-data'], ...(inherited?.sourceOverrides ? { sourceOverrides: inherited.sourceOverrides } : {}), ...(inherited?.sourceSnapshot ? { sourceSnapshot: inherited.sourceSnapshot } : {}) };
+  const policySourceSha256 = hash(await fs.readFile(path.join(projectRoot, 'packages/core/src/publishing-attempt-policy.ts')));
+  const manifest = { schemaVersion: 1, sourceCommit: commit, sources, adapterSources, policySourceSha256, dependencies, dependencyVersions, externalImports, bundleSha256: hash(output), exclusions: ['server','config-store','bitbrowser','playwright','private-settings','account-data'], ...(inherited?.sourceOverrides ? { sourceOverrides: inherited.sourceOverrides } : {}), ...(inherited?.sourceSnapshot ? { sourceSnapshot: inherited.sourceSnapshot } : {}) };
   await fs.writeFile(path.join(outputRoot, 'integration-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
   return manifest;
 }

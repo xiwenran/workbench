@@ -167,15 +167,12 @@ test('上传入口跳过透明占位标签，并识别当前扩展名形式的�
  assert.equal(runInNewContext(publishingImageInput,{document:{querySelectorAll:()=>[video,wrong,images]}}),images);
 });
 
-test('上传后中断可在解除暂停后只读复核原页面，内容或提交状态不符仍拒绝',async()=>{
+test('上传后中断只读复核原页面无需解除账号暂停，内容或提交状态不符仍拒绝',async()=>{
  const f=await fixture();let prepares=0;
  f.adapter.prepare=async()=>{prepares++;throw Error('上传后提示遮挡');};
  await assert.rejects(f.service.prepare(f.task),/提示遮挡/);
  const record=await f.service.read('sample');
  const page=await f.adapter.inspect(f.task,{} as any);
- await assert.rejects(f.service.retryPreparation('sample',record.digest,page),/暂停/);
- const status=await f.ledger.status(f.task.platform,f.task.accountId);
- await f.ledger.acknowledge(f.task.platform,f.task.accountId,status.digest,'核对原页面及未提交状态');
  const resumed=await f.service.retryPreparation('sample',record.digest,page);
  assert.equal(resumed.status,'prepared');assert.equal(prepares,1);assert.equal(f.clicks(),0);
  f.edit();
@@ -807,14 +804,11 @@ test('实际适配器只在点击后读取匹配请求的完成响应，不构�
   assert.equal(removed,true);
 });
 
-test('准备失败可经人工解除暂停后重填原任务；提交后的任务不能借此重发', async () => {
+test('普通准备失败可重填原任务，无需解除账号暂停；提交后仍不能借此重发', async () => {
   const f = await fixture(), original = f.adapter.prepare;
   f.adapter.prepare = async () => { throw new Error('准备阶段断线'); };
   await assert.rejects(f.service.prepare(f.task), /准备阶段/);
   const record = await f.service.read(f.task.taskId);
-  await assert.rejects(f.service.retryPreparation(f.task.taskId, record.digest), /暂停/);
-  const state = await f.ledger.status(f.task.platform, f.task.accountId);
-  await f.ledger.acknowledge(f.task.platform, f.task.accountId, state.digest, '已确认原任务从未点击发布');
   f.adapter.prepare = original;
   assert.equal((await f.service.retryPreparation(f.task.taskId, record.digest)).status, 'prepared');
   await f.service.submit(f.task.taskId, record.digest);

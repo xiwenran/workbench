@@ -471,6 +471,12 @@ export async function startLocalService(options: LocalServiceOptions) {
       const projectId = (await svc.findConversationProject(cwd))?.id;
       if (!projectId) throw new Error('请先将 AI 对话目录登记为工作台项目，再整理填写建议');
       const args = raw as Record<string, unknown>;
+      if (operation === 'publication_status') {
+        const state = await publishingWorkspace.view((await svc.getBusinessWorkspaces()).publishing.id);
+        return { projectId: state.projectId, revision: state.revision, schedulerRunning: state.schedulerRunning,
+          tasks: state.tasks.map(t => ({ id: t.id, title: t.task.title, account: state.bindings.find(b => b.id === t.bindingId)?.name, scheduledAt: t.scheduledAt, digest: t.digest, status: t.status, message: t.message, requiredAction: t.requiredAction })) };
+      }
+      if (operation === 'retry_preparation') return publishingWorkspace.retryPreparation((await svc.getBusinessWorkspaces()).publishing.id, args.revision as number, args.taskId as string, args.digest as string);
       if (operation === 'context') return publishingAssistance.context(projectId);
       if (operation === 'suggest_task') return publishingAssistance.suggest(projectId, 'task', args.value);
       if (operation === 'suggest_account') return publishingAssistance.suggest(projectId, 'account', args.value);
