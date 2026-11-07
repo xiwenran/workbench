@@ -28,6 +28,18 @@ export function publishingTopicNames(content: string) {
 export function publishingTopicOption(name: string) {
   return `Array.from(document.querySelectorAll('#creator-editor-topic-container .item')).find(e=>e.querySelector('.name')?.textContent===${JSON.stringify('#'+name)})`;
 }
+/** 正文话题联想可能盖住标题；先用正常键盘收起，再按可见性检查聚焦。 */
+export async function focusPublishingTitle(page: PublishingPage) {
+  const menuVisible = `(() => {const menu=document.querySelector('#creator-editor-topic-container');if(!menu)return false;const r=menu.getBoundingClientRect(),s=getComputedStyle(menu);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility==='visible';})()`;
+  const editorFocused = `(() => {const editor=(${contentInput});return Boolean(editor&&(document.activeElement===editor||editor.contains(document.activeElement)));})()`;
+  if(await page.evaluate<boolean>(`(${menuVisible}) && (${editorFocused})`) === true) {
+    await page.assertSafe();
+    await page.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await page.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await page.wait(`!(${menuVisible})`,3000);
+  }
+  await page.click(titleInput);
+}
 /** 使用联想列表绑定现有普通标签，绝不把普通文字或近似名称当作成功。 */
 export async function bindPublishingTopic(page: PublishingPage, name: string) {
   const bound=await page.evaluate<{id:string;name:string}[]>(publishingTopics);
@@ -128,7 +140,7 @@ export const publishingImageGuideButton = `Array.from(document.querySelectorAll(
   if(!/^(?:我知道了|知道了|关闭提示|完成引导|跳过引导)$/.test(e.textContent.trim()))return false;
   let known=false,n=e.parentElement;
   for(let i=0;n&&i<6&&n.tagName!=='BODY'&&n.tagName!=='HTML';i++,n=n.parentElement){
-    if(typeof n.className==='string'&&n.className.split(' ').some(c=>c==='feature-guide'||c.startsWith('feature-guide__'))&&n.innerText.includes('图片可以编辑啦，快来试试吧')&&n.innerText.includes('支持裁剪图片大小、选择模版或滤镜、添加贴纸和文字')){known=true;break;}
+    if(typeof n.className==='string'&&n.className.split(/\\s+/).includes('feature-guide')&&['支持裁剪图片大小、选择模版或滤镜、添加贴纸和文字','你可以通过AI修改图片、裁剪图片大小、选择模版或滤镜、添加贴纸和文字'].some(text=>n.innerText.replace(/\\s+/g,'')===('图片可以编辑啦，快来试试吧'+text+e.textContent.trim()).replace(/\\s+/g,''))){known=true;break;}
   }
   if(!known)return false;
   const r=e.getBoundingClientRect();if(r.width<=0||r.height<=0)return false;
@@ -254,7 +266,7 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
     if (form.accountId !== task.accountId) throw new PublishingSafetyStop('identity');
     if(JSON.stringify(form.topics.map(t=>t.name))!==JSON.stringify(publishingTopicNames(task.content)))throw new Error('话题未完整绑定或与任务不一致，保留页面并停止');
     const pageSettings=await page.withInputWindow(async()=>{
-      await page.click(titleInput); // 身份核对后聚焦，平台标题计数仅在标题聚焦时显示。
+      await focusPublishingTitle(page); // 身份核对后聚焦，平台标题计数仅在标题聚焦时显示。
       await page.wait(publishingPageStateReady,3000);
       const state=await page.evaluate<PublishingPageState>(publishingPageState);assertPublishingPageState(task,state);return state;
     },true);
@@ -318,10 +330,10 @@ export class XiaohongshuPublishingAdapter implements PublishingAdapter {
     for (let i=0;i<2 && await page.evaluate(`Boolean(${publishingImageGuideButton})`);i++) {await page.click(publishingImageGuideButton);await page.wait(`!Boolean(${publishingImageGuideButton})`,5000);}
     if(!existingText?.title.trim())await page.type(titleInput, task.title);
     if(!existingText?.content.trim())await page.type(contentInput, task.content, publishingContentText);
-    await page.click(titleInput); // 先收起输入触发的话题联想，再逐项绑定。
+    await focusPublishingTitle(page); // 先收起输入触发的话题联想，再逐项绑定。
     for(const name of publishingTopicNames(task.content))await bindPublishingTopic(page,name);
     await configurePublishingDeclarations(page,task);
-    await page.click(titleInput); // 正常切换焦点，收起正文话题联想等输入区外浮层。
+    await focusPublishingTitle(page); // 正常切换焦点，收起正文话题联想等输入区外浮层。
     return {...await this.readForm(page, task),uploadSnapshot:{directory:snapshotDirectory,files:uploadFiles}};
     },true);
   }

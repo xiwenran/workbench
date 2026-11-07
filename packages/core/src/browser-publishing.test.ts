@@ -10,7 +10,7 @@ import {runInNewContext} from 'node:vm';
 import { BrowserPublishingService, inspectPublishingTask, type PublishingAdapter, type PublishingTask } from './browser-publishing.js';
 import { BitBrowserClient } from './publishing-bitbrowser.js';
 import { PublishingCdp, PublishingPage } from './publishing-cdp.js';
-import { XiaohongshuPublishingAdapter, matchesPublishingCreateRequest,publishingCreateRequestDiagnostic, publishingCreateReceipt,creatorAccount,publishingImageTab,publishingImageInput,publishingImageGuideButton,publishingContentText,publishingTopics,publishingTopicNames,publishingTopicOption,bindPublishingTopic,clickPublishingButton } from './publishing-xiaohongshu.js';
+import { XiaohongshuPublishingAdapter, matchesPublishingCreateRequest,publishingCreateRequestDiagnostic, publishingCreateReceipt,creatorAccount,publishingImageTab,publishingImageInput,publishingImageGuideButton,publishingContentText,publishingTopics,publishingTopicNames,publishingTopicOption,bindPublishingTopic,clickPublishingButton,focusPublishingTitle } from './publishing-xiaohongshu.js';
 import { PublishingLedger } from './publishing-ledger.js';
 import { PublishingSafetyStop } from './publishing-safety.js';
 import {publishingPageState} from './publishing-page-state.js';
@@ -150,12 +150,32 @@ test('当前正文按真实段落读取空行，保留文字变化，未知嵌�
 });
 
 test('普通编辑引导只选可见关闭按钮，不点隐藏占位或协议同意按钮',()=>{
- const panel={tagName:'DIV',className:'feature-guide',innerText:'图片可以编辑啦，快来试试吧 支持裁剪图片大小、选择模版或滤镜、添加贴纸和文字',parentElement:null};
+ const panel={tagName:'DIV',className:'feature-guide',innerText:'图片可以编辑啦，快来试试吧 支持裁剪图片大小、选择模版或滤镜、添加贴纸和文字 关闭提示',parentElement:null};
  const make=(text:string,parent=panel)=>({textContent:text,parentElement:parent,getBoundingClientRect:()=>({x:10,y:10,width:80,height:30}),contains:()=>true});
- const hidden=make('我知道了'),agreement=make('我知道了',{...panel,innerText:'请阅读协议并确认'}),close=make('关闭提示');
+ const hidden=make('我知道了',{...panel,innerText:panel.innerText.replace('关闭提示','我知道了')}),agreement=make('我知道了',{...panel,innerText:'请阅读协议并确认'}),close=make('关闭提示');
  const actual=runInNewContext(publishingImageGuideButton,{document:{querySelectorAll:()=>[hidden,agreement,close],elementFromPoint:()=>close},getComputedStyle:(e:unknown)=>({visibility:'visible',display:'block',opacity:e===hidden?'0':'1'})});
  assert.equal(actual,close);
  assert.equal(runInNewContext(publishingImageGuideButton,{document:{querySelectorAll:()=>[agreement]}}),undefined);
+ const currentPanel={...panel,innerText:'图片可以编辑啦，快来试试吧 你可以通过AI修改图片、裁剪图片大小、选择模版或滤镜、添加贴纸和文字 我知道了'};
+ const current=make('我知道了',currentPanel);
+ assert.equal(runInNewContext(publishingImageGuideButton,{document:{querySelectorAll:()=>[current],elementFromPoint:()=>current},getComputedStyle:()=>({visibility:'visible',display:'block',opacity:'1'})}),current);
+ const unknown=make('我知道了',{...panel,innerText:'图片可以编辑啦，快来试试吧 请同意数据共享协议'});
+ assert.equal(runInNewContext(publishingImageGuideButton,{document:{querySelectorAll:()=>[unknown]}}),undefined);
+ const extraTerms=make('我知道了',{...currentPanel,innerText:currentPanel.innerText+' 同意数据共享协议'});
+ assert.equal(runInNewContext(publishingImageGuideButton,{document:{querySelectorAll:()=>[extraTerms]}}),undefined);
+});
+
+test('话题联想遮住标题时正常按Esc收起；非正文焦点或安全停止不发送按键',async()=>{
+ for(const focused of [true,false]){
+  let visible=true;const events:string[]=[];const editor={contains:()=>false};
+  const menu={getBoundingClientRect:()=>({width:200,height:visible?300:0})};
+  const context={document:{activeElement:focused?editor:null,querySelector:(selector:string)=>selector==='#creator-editor-topic-container'?menu:editor},getComputedStyle:()=>({display:'block',visibility:'visible'})};
+  const page={evaluate:async(expression:string)=>runInNewContext(expression,context),assertSafe:async()=>{events.push('safe');},send:async(method:string,args:any)=>{assert.equal(method,'Input.dispatchKeyEvent');assert.equal(args.key,'Escape');events.push(args.type);if(args.type==='keyUp')visible=false;},wait:async(expression:string)=>{assert.equal(runInNewContext(expression,context),true);},click:async()=>{events.push('click');if(visible)throw Error('covered');}} as unknown as PublishingPage;
+  if(focused){await focusPublishingTitle(page);assert.deepEqual(events,['safe','keyDown','keyUp','click']);}
+  else {await assert.rejects(focusPublishingTitle(page),/covered/);assert.deepEqual(events,['click']);}
+ }
+ let sent=0;const unsafe={evaluate:async()=>true,assertSafe:async()=>{throw new PublishingSafetyStop('login');},send:async()=>{sent++;},click:async()=>{sent++;}} as unknown as PublishingPage;
+ await assert.rejects(focusPublishingTitle(unsafe),/登录/);assert.equal(sent,0);
 });
 
 test('上传入口跳过透明占位标签，并识别当前扩展名形式的图片输入',()=>{
