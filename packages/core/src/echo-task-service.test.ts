@@ -128,7 +128,7 @@ test("MCP 合并配置读取失败或形状错误时在创建子线程前明确�
       if (method === "config/read") return value as T;
       return request<T>(method, params);
     };
-    await assert.rejects(f.spawn(), /子任务无法确认工具边界.*配置|子任务无法确认工具边界.*声明/);
+    await assert.rejects(f.spawn(), /(?:子任务|执行会话)无法确认工具边界.*(?:配置|声明)/);
     assert.equal(f.calls.some(call => call.method === "thread/start" || call.method === "turn/start"), false);
   }
   const f = await fixture(), request = f.service.host.client.request.bind(f.service.host.client);
@@ -136,7 +136,7 @@ test("MCP 合并配置读取失败或形状错误时在创建子线程前明确�
     if (method === "config/read") throw new Error("config/read unavailable");
     return request<T>(method, params);
   };
-  await assert.rejects(f.spawn(), /子任务无法读取合并配置.*config\/read unavailable/);
+  await assert.rejects(f.spawn(), /(?:子任务|执行会话)无法读取合并配置.*config\/read unavailable/);
   assert.equal(f.calls.some(call => call.method === "thread/start" || call.method === "turn/start"), false);
 });
 

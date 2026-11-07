@@ -99,6 +99,23 @@ export class EchoTaskService {
     }
   }
 
+  async #isolatedMcpConfig(cwd: string): Promise<Record<string, unknown>> {
+    let effective: unknown;
+    try { effective = await this.host.client.request<unknown>("config/read", { cwd, includeLayers: true }); }
+    catch (error) { throw new Error(`执行会话无法读取合并配置：${error instanceof Error ? error.message : String(error)}`, { cause: error }); }
+    if (!effective || typeof effective !== "object" || Array.isArray(effective)) throw new Error("执行会话无法确认工具边界：合并配置响应格式无效");
+    const merged = (effective as Record<string, unknown>).config;
+    if (!merged || typeof merged !== "object" || Array.isArray(merged)) throw new Error("执行会话无法确认工具边界：合并配置格式无效");
+    const servers = (merged as Record<string, unknown>).mcp_servers;
+    if (servers !== undefined && (!servers || typeof servers !== "object" || Array.isArray(servers))) throw new Error("执行会话无法确认工具边界：mcp_servers 配置格式无效");
+    const isolatedMcp: Record<string, unknown> = {};
+    for (const [name, entry] of Object.entries(servers ?? {})) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("执行会话无法确认工具边界：mcp_servers 声明无效");
+      isolatedMcp[`mcp_servers.${JSON.stringify(name)}.enabled`] = false;
+    }
+    return isolatedMcp;
+  }
+
   async spawn(parentThreadId: string, parentTurnId: string, requestId: string, nonce: string | undefined, raw: unknown): Promise<EchoHostTask> {
     if (!requestId) throw new Error("派发请求缺少原生调用标识");
     const key = `${parentThreadId}\0${parentTurnId}\0${requestId}`;
@@ -153,19 +170,7 @@ export class EchoTaskService {
       if (provider === 'openai' && (target.model !== "gpt-6.1-sol" || target.effort !== "medium")) throw new Error("宿主执行需要账户真实支持的 Sol／medium，不自动换档");
       if (provider !== 'openai' && target.provider !== provider) throw new Error('子任务 AI 服务与父会话不一致。');
       const fixed = await this.host.instructions(parent);
-      let effective: unknown;
-      try { effective = await this.host.client.request<unknown>("config/read", { cwd, includeLayers: true }); }
-      catch (error) { throw new Error(`子任务无法读取合并配置：${error instanceof Error ? error.message : String(error)}`, { cause: error }); }
-      if (!effective || typeof effective !== "object" || Array.isArray(effective)) throw new Error("子任务无法确认工具边界：合并配置响应格式无效");
-      const merged = (effective as Record<string, unknown>).config;
-      if (!merged || typeof merged !== "object" || Array.isArray(merged)) throw new Error("子任务无法确认工具边界：合并配置格式无效");
-      const servers = (merged as Record<string, unknown>).mcp_servers;
-      if (servers !== undefined && (!servers || typeof servers !== "object" || Array.isArray(servers))) throw new Error("子任务无法确认工具边界：mcp_servers 配置格式无效");
-      const isolatedMcp: Record<string, unknown> = {};
-      for (const [name, entry] of Object.entries(servers ?? {})) {
-        if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("子任务无法确认工具边界：mcp_servers 声明无效");
-        isolatedMcp[`mcp_servers.${JSON.stringify(name)}.enabled`] = false;
-      }
+      const isolatedMcp = await this.#isolatedMcpConfig(cwd);
       const taskId = randomUUID(); const profileId = `tuyan-task-${taskId}`;
       const profile = { extends: ":read-only", filesystem: Object.fromEntries(writableFiles.map((file) => [file, "write"])), network: { enabled: false } };
       const config = { ...await this.host.providerConfig?.(provider), ...fixed.config, ...isolatedMcp, "features.apps": false, "features.plugins": false, web_search: "disabled",
@@ -324,12 +329,13 @@ export class EchoTaskService {
     const source = await this.#controllerSourcePolicy(parent);
     if (source.turn.id !== sourceTurnId) throw new Error("原主控回合变化");
     const fixed = await this.host.instructions(parent);
+    const isolatedMcp = await this.#isolatedMcpConfig(parent.cwd);
     const link: ConversationLink = { threadId: "", cwd: parent.cwd, projectId: parent.projectId, provider: parent.provider, createdAt: new Date().toISOString(), echo: parent.echo, echoHooks: parent.echoHooks, hostTaskTools: 1,
       controllerContinuation: { previewId, writable: source.writable, state: "candidate" } };
     const policy = this.#controllerPolicy(link), execution = source.execution;
     await attempting();
     const response = await this.host.client.request<NativeSession>("thread/start", { cwd: link.cwd, model: execution.model, modelProvider: execution.provider, allowProviderModelFallback: false, historyMode: "legacy", environments: policy.environments,
-      approvalPolicy: "never", approvalsReviewer: "user", permissions: policy.permissions, config: { ...await this.host.providerConfig?.(execution.provider), ...fixed.config, ...policy.config, model_reasoning_effort: execution.effort },
+      approvalPolicy: "never", approvalsReviewer: "user", permissions: policy.permissions, config: { ...await this.host.providerConfig?.(execution.provider), ...fixed.config, ...policy.config, ...isolatedMcp, model_reasoning_effort: execution.effort },
       dynamicTools: ECHO_TASK_TOOL_SPECS, developerInstructions: `${fixed.instructions}\n\n${ECHO_TASK_INSTRUCTIONS}\n同项目接续主控，权限收窄到本项目，外部服务访问关闭。接管既有任务关系，不重建独立执行者。\n${text}` });
     if (!response.thread.id || response.thread.id === parent.threadId) throw new Error("新主控原生身份无效");
     link.threadId = response.thread.id;
@@ -361,8 +367,9 @@ export class EchoTaskService {
     const context = await this.assertControllerContinuation(link, last.id), policy = this.#controllerPolicy(link);
     if (action === "steer") return this.host.client.request<{ turnId: string }>("turn/steer", { threadId: link.threadId, expectedTurnId, input: [{ type: "text", text }] });
     const fixed = await this.host.instructions(link), execution = { model: context.model as string, effort: context.effort as string, provider: link.provider ?? "openai" as const };
+    const isolatedMcp = await this.#isolatedMcpConfig(link.cwd);
     const session = await this.host.client.request<NativeSession>("thread/resume", { threadId: link.threadId, excludeTurns: true, deferGoalContinuation: true, model: execution.model, modelProvider: execution.provider, approvalPolicy: "never", approvalsReviewer: "user", permissions: policy.permissions,
-      config: { ...await this.host.providerConfig?.(execution.provider), ...fixed.config, ...policy.config, model_reasoning_effort: execution.effort }, developerInstructions: `${fixed.instructions}\n\n${ECHO_TASK_INSTRUCTIONS}` });
+      config: { ...await this.host.providerConfig?.(execution.provider), ...fixed.config, ...policy.config, ...isolatedMcp, model_reasoning_effort: execution.effort }, developerInstructions: `${fixed.instructions}\n\n${ECHO_TASK_INSTRUCTIONS}` });
     this.#assertSession(session, { ...execution, cwd: link.cwd, writableFiles: policy.writableFiles }, policy.profileId);
     await this.#assertIndependentTools(link.threadId);
     if (action === "compact") { await this.host.client.request("thread/compact/start", { threadId: link.threadId }); return { ok: true as const }; }

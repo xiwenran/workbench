@@ -13,7 +13,7 @@ import { CodexRpcError } from "./codex-conversation-client.js";
 import type { CodexConversationClient } from "./codex-conversation-client.js";
 import type { CodexThread, CodexTurn, CollaborationTask, CollaborationContract, CollaborationConfirmInput } from "./conversation-types.js";
 
-async function fixture(projectRegistered = false) {
+async function fixture(projectRegistered = false, inheritedMcp = false) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(process.env.COLLAB_TEST_ROOT ?? os.tmpdir(), "collaboration-")));
   const home = path.join(root, "managed"), cwd = path.join(root, "project");
   await fs.mkdir(path.join(home, "sessions"), { recursive: true }); await fs.mkdir(cwd);
@@ -21,6 +21,13 @@ async function fixture(projectRegistered = false) {
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const responses: { requestId: string; result: Record<string, unknown> }[] = [];
   let sequence = 0, failCreate = false, failSteer = false, failSteerBefore = false, failStart = false, failStop = false, answerCount = 0;
+  const mcpNames = ["inherited", 'server.with."quote"\\slash'];
+  const mcpDisabled = new Map<string, boolean>();
+  let forceMcpResidual: "start" | "resume" | undefined;
+  const rememberMcp = (id: string, params: Record<string, unknown>, phase: "start" | "resume") => {
+    const config = params.config as Record<string, unknown> | undefined;
+    mcpDisabled.set(id, forceMcpResidual !== phase && mcpNames.every(name => config?.[`mcp_servers.${JSON.stringify(name)}.enabled`] === false));
+  };
   let nativeGate: { entered: () => void; wait: Promise<void> } | undefined;
   const log = async (id: string, turn: string, readonly = true) => {
     const file = path.join(home, "sessions", `${id}.jsonl`);
@@ -34,10 +41,10 @@ async function fixture(projectRegistered = false) {
     runtime = { version: CODEX_ENGINE_VERSION };
     async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
       calls.push({ method, params }); const id = String(params.threadId);
-      if (method === "config/read") return { config: {} } as T;
+      if (method === "config/read") return { config: inheritedMcp ? { mcp_servers: Object.fromEntries(mcpNames.map(name => [name, { enabled: true }])) } : {} } as T;
       if (method === "thread/read") { const t = threads.get(id); if (!t) throw new Error("线程不存在"); return { thread: { ...t, turns: params.includeTurns ? turns.get(id) : undefined } } as T; }
       if (method === "thread/turns/list") return { data: [...(turns.get(id) ?? [])].reverse(), nextCursor: null } as T;
-      if (method === "mcpServerStatus/list") return { data: [], nextCursor: null } as T;
+      if (method === "mcpServerStatus/list") return { data: inheritedMcp && id !== "parent" && !mcpDisabled.get(id) ? [{ tools: { inherited_tool: {} } }] : [], nextCursor: null } as T;
       if (nativeGate && (method === "thread/start" || method === "turn/start")) {
         const gate = nativeGate; nativeGate = undefined; gate.entered(); await gate.wait;
       }
@@ -48,10 +55,11 @@ async function fixture(projectRegistered = false) {
         const files = config.permissions ? Object.keys(Object.values(config.permissions)[0]!.filesystem) : [];
         const session = { thread, model: "gpt-6.1-sol", reasoningEffort: "medium", approvalPolicy: "never", activePermissionProfile: { id: params.permissions, extends: ":read-only" },
           sandbox: files.length ? { type: "workspaceWrite", networkAccess: false, writableRoots: files, excludeTmpdirEnvVar: true, excludeSlashTmp: true } : { type: "readOnly", networkAccess: false } };
+        rememberMcp(child, params, "start");
         sessions.set(child, session);
         if (failCreate) throw new Error("创建响应丢失"); return session as T;
       }
-      if (method === "thread/resume") return sessions.get(id) as T;
+      if (method === "thread/resume") { rememberMcp(id, params, "resume"); return sessions.get(id) as T; }
       if (method === "turn/start") {
         const turnId = `turn-${++sequence}`; const input = params.input as { text: string }[];
         turns.get(id)!.push({ id: turnId, status: "inProgress", items: [{ id: `user-${sequence}`, type: "userMessage", content: input.map(i => ({ type: "text", text: i.text })) }] });
@@ -126,7 +134,7 @@ async function fixture(projectRegistered = false) {
     completeTurn(threadId);
     return result as { id: string; parentThreadId: string; parentTurnId: string; requestId: string; turnId?: string; cwd: string };
   };
-  return { root, cwd, service, client, calls, make, contract, prepare, create, confirm, signInput, finish, question, turns, threads, sessions, log, completeTurn, callTool, toolResult, spawnHost, responses,
+  return { root, cwd, service, client, calls, make, mcpNames, enableInheritedMcp: () => { inheritedMcp = true; for (const id of threads.keys()) mcpDisabled.set(id, true); }, forceMcpResidual: (phase: "start" | "resume") => { forceMcpResidual = phase; }, contract, prepare, create, confirm, signInput, finish, question, turns, threads, sessions, log, completeTurn, callTool, toolResult, spawnHost, responses,
     holdNative: () => {
       let entered!: () => void, release!: () => void;
       const started = new Promise<void>(resolve => { entered = resolve; });
@@ -1151,4 +1159,57 @@ test("连续移交逐边授权；缺快照、伪造、跨项目、身份变化�
     assert.equal(settled[0]!.status, "fulfilled");
     assert.equal(race.calls.filter(c => c.method === "turn/interrupt").length, interrupts);
   } finally { await race.service.dispose(); }
+});
+
+
+test("主控 MCP 隔离：新主控创建关闭全部声明并保留原收窄权限", async () => {
+  const f = await fixture(false, true);
+  try {
+    const { next } = await handoffController(f, "parent", "mcp-create");
+    const started = f.calls.find(c => c.method === "thread/start")!.params;
+    const config = started.config as Record<string, unknown>;
+    for (const name of f.mcpNames) assert.equal(config[`mcp_servers.${JSON.stringify(name)}.enabled`], false);
+    assert.equal(started.approvalPolicy, "never");
+    assert.match(String(started.permissions), /^tuyan-controller-/);
+    assert.equal(f.calls.filter(c => c.method === "turn/start" && c.params.threadId === next).length, 1);
+    await assert.rejects(f.service.startTurn("parent", { text: "旧主控继续" }), /已经交出责任/);
+  } finally { await f.service.dispose(); }
+});
+
+test("主控 MCP 隔离：服务重开后 resume 独立关闭全部声明再启动回合", async () => {
+  const f = await fixture();
+  let reopened: ConversationService | undefined;
+  try {
+    const { next } = await handoffController(f, "parent", "mcp-resume");
+    f.completeTurn(next);
+    // Existing C has no exposed tools; newly inherited declarations must be disabled again on resume.
+    f.enableInheritedMcp();
+    await f.service.dispose(); reopened = f.make();
+    const before = f.calls.filter(c => c.method === "turn/start" && c.params.threadId === next).length;
+    await reopened.startTurn(next, { text: "继续当前项目" });
+    const resumed = f.calls.filter(c => c.method === "thread/resume" && c.params.threadId === next).at(-1)!.params;
+    for (const name of f.mcpNames) assert.equal((resumed.config as Record<string, unknown>)[`mcp_servers.${JSON.stringify(name)}.enabled`], false);
+    assert.equal(resumed.approvalPolicy, "never"); assert.match(String(resumed.permissions), /^tuyan-controller-/);
+    assert.equal(f.calls.filter(c => c.method === "turn/start" && c.params.threadId === next).length, before + 1);
+  } finally { await (reopened ?? f.service).dispose(); }
+});
+
+test("主控 MCP 隔离：创建或 resume 关闭后仍暴露真实工具就拒绝启动目标回合", async () => {
+  for (const phase of ["start", "resume"] as const) {
+    const f = await fixture(false, true);
+    try {
+      let target: string | undefined;
+      if (phase === "resume") {
+        target = (await handoffController(f, "parent", "mcp-residual-resume")).next;
+        f.completeTurn(target);
+      }
+      f.forceMcpResidual(phase);
+      const before = f.calls.filter(c => c.method === "turn/start" && (target ? c.params.threadId === target : c.params.threadId !== "parent")).length;
+      if (target) await assert.rejects(f.service.startTurn(target, { text: "不能启动" }), /外部工具/);
+      else await assert.rejects(handoffController(f, "parent", "mcp-residual-start"), /外部工具/);
+      assert.equal(f.calls.filter(c => c.method === "turn/start" && (target ? c.params.threadId === target : c.params.threadId !== "parent")).length, before);
+      const native = f.calls.filter(c => c.method === `thread/${phase}` && (target ? c.params.threadId === target : true)).at(-1)!.params;
+      for (const name of f.mcpNames) assert.equal((native.config as Record<string, unknown>)[`mcp_servers.${JSON.stringify(name)}.enabled`], false);
+    } finally { await f.service.dispose(); }
+  }
 });
