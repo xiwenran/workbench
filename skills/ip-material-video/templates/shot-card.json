@@ -1,9 +1,9 @@
 {
-  "id": "shot-id",
+  "id": "object-change-result",
   "startFrame": null,
   "endFrame": null,
   "voiceText": "当前定稿里的完整意群",
-  "purpose": "这一镜帮助理解的具体内容",
+  "purpose": "让观众先认出具体对象，再看到与其对应的变化或结果",
   "referenceIds": [
     "对应参考窗或构图卡编号"
   ],
@@ -12,13 +12,54 @@
     {
       "id": "headline",
       "role": "title",
-      "text": "本镜主题",
-      "fontPx": 80,
+      "text": "对象与结果",
+      "fontFamily": "PingFang SC",
+      "fontWeight": 600,
+      "fontPx": 58,
       "rect": {
         "x": 0.07,
         "y": 0.06,
         "w": 0.86,
-        "h": 0.15
+        "h": 0.12
+      }
+    },
+    {
+      "id": "subject",
+      "role": "hero",
+      "assetId": "current_subject",
+      "fit": "contain",
+      "rect": {
+        "x": 0.08,
+        "y": 0.26,
+        "w": 0.35,
+        "h": 0.46
+      }
+    },
+    {
+      "id": "result",
+      "role": "side",
+      "assetId": "current_result",
+      "fit": "contain",
+      "rect": {
+        "x": 0.55,
+        "y": 0.24,
+        "w": 0.35,
+        "h": 0.5
+      }
+    },
+    {
+      "id": "result-label",
+      "role": "item",
+      "text": "对应的实际结果",
+      "fontFamily": "PingFang SC",
+      "fontWeight": 600,
+      "fontPx": 58,
+      "color": "accent",
+      "rect": {
+        "x": 0.53,
+        "y": 0.77,
+        "w": 0.39,
+        "h": 0.09
       }
     }
   ],
@@ -29,19 +70,67 @@
       "target": "headline",
       "startFrame": null,
       "endFrame": null
+    },
+    {
+      "id": "enter-subject",
+      "kind": "enter",
+      "target": "subject",
+      "startFrame": null,
+      "endFrame": null
+    },
+    {
+      "id": "focus-subject",
+      "kind": "focus",
+      "target": "subject",
+      "startFrame": null,
+      "endFrame": null
+    },
+    {
+      "id": "reveal-result",
+      "kind": "reveal",
+      "target": "result",
+      "startFrame": null,
+      "endFrame": null
+    },
+    {
+      "id": "enter-result-label",
+      "kind": "enter",
+      "target": "result-label",
+      "startFrame": null,
+      "endFrame": null
     }
   ],
-  "animations": [],
+  "animations": [
+    {
+      "target": "subject",
+      "property": "scale",
+      "easing": "ease-in-out",
+      "keyframes": [
+        {
+          "frame": null,
+          "value": 1
+        },
+        {
+          "frame": null,
+          "value": 1.12
+        },
+        {
+          "frame": null,
+          "value": 1.12
+        }
+      ]
+    }
+  ],
   "transitionOut": {
     "type": "cut",
     "durationFrames": 0
   },
   "design": {
-    "sourceIdentity": "素材在时间轴 assets 按 ID 登记",
-    "startComposition": "主体、比例、留白",
-    "endComposition": "落稳与下一镜的关系",
-    "voiceAnchor": "实际词时序对应的触发点",
-    "captionRole": "caption 或 primary，在时间轴 captions 登记",
+    "sourceIdentity": "current_subject 与 current_result 在时间轴 assets 登记实际路径、来源类型和摘要；按本镜任务换成场景、物件、页面或结果",
+    "startComposition": "先给出可识别的主体，让观众知道正在看什么",
+    "endComposition": "相关局部已被指向，对应状态或产物在侧边落稳，保留阅读与下一镜承接空间",
+    "voiceAnchor": "按当前实际词时序填写：主体提及时进入，讲到局部时聚焦，讲到变化或结果时显示对应素材；空帧需填写为全片绝对帧",
+    "captionRole": "caption 或 primary，在时间轴 captions 登记；按主画面实际承担的原句确定",
     "reviewFrames": []
   },
   "verification": {
