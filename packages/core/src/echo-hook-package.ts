@@ -436,10 +436,15 @@ function adapt(relative: string, input: string): string {
     replace('_lib_resolve_target_repo_log_error() {', '_lib_resolve_target_repo_log_error() {\n    [ "${ECHO_ACTIVE_CHECK:-}" = "push" ] && return 0');
   }
   if (relative.endsWith("pretool-cross-project-check.sh")) {
+    const modernSource = input.includes('hook_python=python3\n');
+    if (modernSource) {
     const interpreterStart = input.indexOf('hook_python=python3\n');
     const interpreterEnd = input.indexOf('from __future__ import annotations', interpreterStart);
     if (interpreterStart < 0 || interpreterEnd < 0) throw new Error('固定解释器入口定位失败');
     input = input.slice(0, interpreterStart) + 'python3 - "${BASH_SOURCE[0]}" <<\'PY\'\n' + input.slice(interpreterEnd);
+    } else {
+      replace("python3 <<'PY'", 'python3 - "${BASH_SOURCE[0]}" <<\'PY\'');
+    }
     input = input.replace('def eligible_project_write(', 'def legacy_eligible_project_write(')
       .replace('def confirm_simple_bash_write(', 'def legacy_confirm_simple_bash_write(');
     replace("def resolve_from(", nativeWriteApproval + "def resolve_from(");
@@ -903,6 +908,7 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
     const authEnd = input.indexOf('\n\ndef is_forbidden_path(', authStart);
     if (authStart < 0 || authEnd < 0) throw new Error('授权判断适配定位失败');
     input = input.slice(0, authStart) + 'def has_explicit_authorization(messages: list[str], target: Path) -> bool:\n    return _authorization_active and str(target.resolve()) in _authorization_paths\n' + input.slice(authEnd);
+    if (modernSource) {
     replace('for _wt in _extract_bash_write_targets(_cmd, cwd, _bash_literals):', '_bash_messages = recent_user_messages(data.get("transcript_path", "") or "")\n    _handoff_bash = simple_handoff_target(_cmd)\n    _native_write = simple_write_shape(_cmd)\n    for _wt in ([resolve_from(cwd, str(_native_write[0]))] if _native_write else [_handoff_bash] if _handoff_bash else _extract_bash_write_targets(_cmd, cwd, _bash_literals)):');
     const sourceHandoffStart = input.indexOf('        if (is_simple_handoff_command(_cmd)');
     const sourceHandoffEnd = input.indexOf('        # /dev/null', sourceHandoffStart);
@@ -910,9 +916,15 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
     input = input.slice(0, sourceHandoffStart) + input.slice(sourceHandoffEnd);
     replace('        if _bash_scope is None:\n            _bash_scope = cross_project_scope(data.get("transcript_path", "") or "")\n        if _wt in _bash_scope:\n            continue\n        if confirm_simple_bash_write(_cmd, _wt, _bash_literals[_wt]):',
       '        if has_explicit_authorization(_bash_messages, _wt) or (_handoff_bash == _wt and handoff_target_allowed(_wt, _handoff_bash, _bash_messages)):\n            continue\n        if confirm_simple_bash_write(_cmd, _wt, _bash_messages, _native_write):');
+    } else {
+      replace('for _wt in _extract_bash_write_targets(_cmd, cwd):', '_handoff_bash = simple_handoff_target(_cmd)\n    _native_write = simple_write_shape(_cmd)\n    for _wt in ([resolve_from(cwd, str(_native_write[0]))] if _native_write else [_handoff_bash] if _handoff_bash else _extract_bash_write_targets(_cmd, cwd)):');
+      replace('if has_explicit_authorization(_bash_messages):', 'if has_explicit_authorization(_bash_messages, _wt) or (_handoff_bash == _wt and handoff_target_allowed(_wt, _handoff_bash, _bash_messages)) or confirm_simple_bash_write(_cmd, _wt, _bash_messages, _native_write):');
+    }
     replace('or has_explicit_authorization(messages)):', 'or has_explicit_authorization(messages, target)):');
-    replace('approved_paths = cross_project_scope(data.get("transcript_path", "") or "")', 'approved_paths = _authorization_paths if _authorization_active else set()');
+    if (modernSource) replace('approved_paths = cross_project_scope(data.get("transcript_path", "") or "")', 'approved_paths = _authorization_paths if _authorization_active else set()');
+    else replace('if has_explicit_authorization(messages):\n    allow()\n\n', '');
     replace('    if check_write_authorization(_target, "cross-project"):', '    if patch_handoff_allowed(_target, messages) or has_explicit_authorization(messages, _target) or check_write_authorization(_target, "cross-project"):');
+    if (modernSource) {
     const patchHandoffStart = input.indexOf('    if (_target in _handoff_literals');
     const patchHandoffEnd = input.indexOf('    if is_relative_to(cwd, echo_root)', patchHandoffStart);
     if (patchHandoffStart < 0 || patchHandoffEnd < 0) throw new Error('补丁交接来源定位失败');
@@ -921,7 +933,8 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
     const sourceConfirmEnd = input.indexOf('    emit_stderr_summary(', sourceConfirmStart);
     if (sourceConfirmStart < 0 || sourceConfirmEnd < 0) throw new Error('原生补丁确认适配定位失败');
     input = input.slice(0, sourceConfirmStart) + input.slice(sourceConfirmEnd);
-    const denyStart = input.lastIndexOf('    emit_stderr_summary(');
+    }
+    const denyStart = modernSource ? input.lastIndexOf('    emit_stderr_summary(') : input.lastIndexOf('    _auth_words_hint = "／".join(AUTH_WORDS)');
     const denyEnd = input.indexOf('\n\nallow()', denyStart);
     if (denyStart < 0 || denyEnd < 0) throw new Error('跨项目拒绝提示适配定位失败');
     input = input.slice(0, denyStart) + [
@@ -968,7 +981,7 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
     replace('spec = importlib.util.spec_from_file_location("echo_capture_scope_check", canonical)', [
       'frozen_root = Path(sys.argv[1]).resolve().parents[2]',
       'spec = importlib.util.spec_from_file_location("echo_capture_scope_check", frozen_root / "scripts/obsidian_capture/capture.py")'
-    ].map((line, index) => index === 0 ? line : `    ${line}`).join('\n'));
+    ].map((line, index) => index === 0 ? line : `${modernSource ? "    " : "        "}${line}`).join('\n'));
     replace('            block("Bash 窄口拦截：capture.py 写入类子命令需要 Obsidian 确认词。")',
       '            if _capture_subcommand in {"write", "create"} and confirm_capture_in_turn(_cmd, _capture_messages):\n                allow()\n            block("Bash 窄口拦截：capture.py 写入类子命令需要 Obsidian 确认词。")');
   }

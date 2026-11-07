@@ -1298,3 +1298,42 @@ test("随包清理依赖齐备，执行绑定解析使用本包解释器和会�
   const result = await promisify(execFile)("python3", ["-I", "-B", "-c", program, helper, f.appData]);
   assert.match(result.stdout, /PACKAGED_CLEANUP_OK/);
 });
+
+
+test("历史冻结来源可刷新执行适配，保留原规则和绑定", {skip: !process.env.ECHO_HOOK_LEGACY_SOURCE_ROOT || !process.env.ECHO_HOOK_LEGACY_MANAGER_MODULE ? "需要显式注入已审历史来源及对应管理器" : false}, async () => {
+  const f = await fixture();
+  const legacy = await import(process.env.ECHO_HOOK_LEGACY_MANAGER_MODULE!);
+  const previous = new legacy.EchoHookPackageManager({appDataDir:f.appData,adapterSourcePath,sourceRoot:process.env.ECHO_HOOK_LEGACY_SOURCE_ROOT,getClient:()=>f.client});
+  const before = await previous.importWorkflowBundle(); await previous.setEnabled(true);
+  const directory = path.join(f.appData,"echo-hook-packages",before.selectedSha256!);
+  const manifestBefore = await fs.readFile(path.join(directory,"manifest.json"));
+  await f.manager.ensureDefault(); await f.manager.prepareProviderAdapter();
+  const config = await f.manager.configForProviderNew("deepseek",f.cwd);
+  assert.ok(config.binding);
+  assert.equal((await f.manager.status()).selectedSha256,before.selectedSha256);
+  assert.deepEqual(await fs.readFile(path.join(directory,"manifest.json")),manifestBefore);
+  const execution = path.join(f.appData,"echo-hook-packages",config.binding!.sha256);
+  const script = path.join(execution,"adapted/scripts/shared/pretool-cross-project-check.sh");
+  const probe = `import ast,sys\nfrom pathlib import Path\nlines=Path(sys.argv[1]).read_text().splitlines()\nstart=next(i for i,line in enumerate(lines) if line.endswith("<<'PY'"))\ns=chr(10).join(lines[start+1:-1])\nast.parse(s)\nassert '_handoff_revoked = True' in s\nassert '_handoff_exclusions.update(current_exclusions)' in s\nprint('LEGACY_ADAPTER_OK')`;
+  const result = await promisify(execFile)("python3",["-I","-S","-B","-c",probe,script]);
+  assert.match(result.stdout,/LEGACY_ADAPTER_OK/);
+  const sid="legacy-authorization", turn="legacy-turn", handoff=path.join(f.root,"other/.tmp/cross-project"), target=path.join(handoff,"proof.md");
+  const transcript=path.join(f.appData,"codex/sessions",`rollout-${sid}.jsonl`); await fs.mkdir(path.dirname(transcript),{recursive:true});
+  await fs.writeFile(path.join(f.appData,"codex-managed-conversation-links.json"),JSON.stringify([{threadId:sid,cwd:f.cwd,provider:"deepseek",echoHooks:config.binding}]));
+  const user=(text:string)=>({type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text}],internal_chat_message_metadata_passthrough:{content_item_kinds:["user.text"]}}});
+  for(const bash of [false,true]) for(const [messages,blocked] of [
+    [["生成交接报告"],false],
+    [["停止",...Array(45).fill("知道了")],true],
+    [[`排除 \`${target}\``,...Array(45).fill("知道了")],true],
+    [["停止",`允许修改 \`${target}\``],false]
+  ] as [string[],boolean][]){
+    await fs.writeFile(transcript,[{type:"session_meta",payload:{id:sid,model_provider:"deepseek"}},...messages.map(user),{type:"turn_context",payload:{turn_id:turn,cwd:f.cwd,active_permission_profile:{id:":workspace"},file_system_sandbox_policy:{kind:"restricted",entries:[{access:"write",path:{type:"path",path:handoff}}]}}}].map(row=>JSON.stringify(row)).join("\n")+"\n");
+    const checked=await new Promise<{code:number,stdout:string,stderr:string}>(resolve=>{
+      const child=execFile("python3",["-I","-S","-B",path.join(execution,"runner.py"),execution,config.binding!.sha256,"cross-project"],{env:{...process.env,HOME:f.root},timeout:30000},(error,stdout,stderr)=>resolve({code:error?Number(error.code):0,stdout,stderr}));
+      child.stdin!.end(JSON.stringify({hook_event_name:"PreToolUse",session_id:sid,turn_id:turn,cwd:f.cwd,transcript_path:transcript,tool_name:bash?"Bash":"apply_patch",tool_input:{command:bash?`touch '${target}'`:`*** Begin Patch\n*** Add File: ${target}\n+fixture\n*** End Patch`}}));
+    });
+    assert.equal(checked.code,0,checked.stderr);
+    if(blocked)assert.match(checked.stdout,/"block"/);else assert.doesNotMatch(checked.stdout,/"block"/);
+  }
+
+});
