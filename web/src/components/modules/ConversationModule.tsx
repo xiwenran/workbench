@@ -1454,7 +1454,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       }} />}
       {(error || session.state.failure) && <div className="conversation__error" role="alert">{error || session.state.failure}<button onClick={() => { setError(""); session.dispatch({ type: "dismissFailure", threadId }); }}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
-      <PublishingFailureNotice projectId={project?.id === bootstrap?.businessWorkspaces?.publishing?.id ? project?.id ?? null : null} active={active && !preparation} />
+      <PublishingFailureNotice projectId={bootstrap?.businessWorkspaces?.publishing?.id ?? null} active={active && !embedded && !preparation} />
       {syncAudit?.threadId === threadId && syncAudit.turnId === lastTurn?.id && !activeTurn && syncAudit.checks.some(check => check.id === "write-closeout" && check.state !== "passed") && <div className="conversation__notice" role="status" aria-label="保存结果核对">本次保存记录需要核对，请查看任务结果。<button onClick={() => setSyncAudit(null)}>关闭</button></div>}
       {preparation && <div className="conversation__notice" aria-label="只读准备"><span>此会话仅做只读准备。</span></div>}
       {preparation?.ingest && !preparation.intake && onReviewKnowledgeIngest && <div className="conversation__notice">{preparation.ingest.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目审阅沉淀建议。</span> : <button className="ghost-button" disabled={running || !!activeTurn || threadLoading || !lastTurn || lastTurn.status !== "completed"} onClick={() => onReviewKnowledgeIngest({ ...preparation.ingest!, threadId })}>审阅沉淀建议</button>}</div>}

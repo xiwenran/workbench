@@ -19,13 +19,13 @@ const creatorPublicationConfirmed = (item: Publication) => item.record?.creatorV
 const publicationLabel = (item: Publication) => item.record?.manualPublication ? item.record.evidence?.status === 'published' && item.record.evidence.source === 'manual-user-confirmation' ? '人工发布已确认' : item.record.evidence?.status === 'pending' ? '人工提交，待公开核验' : '人工登记结果待核对' : item.record?.creatorVerification?.status === 'published' && item.record.evidence?.status !== 'published' ? creatorPublicationConfirmed(item) ? publicDetailVerified(item) ? '后台已发布，公开详情已核验' : '后台已发布，公开详情待核验' : '找到后台候选，待核对本次内容' : statusLabels[item.status];
 type Confirmation = { title: string; text: string; path: string; body: object; cleanup?: PublishingSnapshotCleanupPlan };
 
-type WorkspaceProps = { projectId: string | null; onOpenSettings: () => void; conversation?: PublishingConversationProps; initialSection?: 'create' | 'tasks' };
+type WorkspaceProps = { projectId: string | null; onOpenSettings: () => void; conversation?: PublishingConversationProps };
 type Proposal = { id: string; kind: 'task' | 'account' | 'settings'; value: Record<string, unknown>; digest: string; createdAt: string; applied?: boolean; dismissed?: boolean };
 
-export function PublishingWorkspacePanel({ projectId, onOpenSettings, conversation, initialSection }: WorkspaceProps) {
+export function PublishingWorkspacePanel({ projectId, onOpenSettings, conversation }: WorkspaceProps) {
   // 每个项目独立挂载；旧项目的表单、弹窗与异步回包不会进入新项目。
   if (!projectId) return <div className="publishing-workspace"><p>请先到项目管理新建或登记项目文件夹。</p></div>;
-  return <ProjectWorkspace key={projectId} projectId={projectId} onOpenSettings={onOpenSettings} conversation={conversation} initialSection={initialSection} />;
+  return <ProjectWorkspace key={projectId} projectId={projectId} onOpenSettings={onOpenSettings} conversation={conversation} />;
 }
 
 export function PublishingAccountSettings({ projectId, onOpenSettings, conversation }: WorkspaceProps) {
@@ -33,10 +33,10 @@ export function PublishingAccountSettings({ projectId, onOpenSettings, conversat
   return <ProjectWorkspace key={projectId} projectId={projectId} onOpenSettings={onOpenSettings} conversation={conversation} accountSettings />;
 }
 
-function ProjectWorkspace({ projectId, onOpenSettings, conversation, initialSection, accountSettings = false }: WorkspaceProps & { projectId: string; accountSettings?: boolean }) {
+function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSettings = false }: WorkspaceProps & { projectId: string; accountSettings?: boolean }) {
   const [view, setView] = useState<PublishingWorkspaceView | null>(null);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const [section, setSection] = useState(accountSettings ? 'accounts' : initialSection ?? 'create');
+  const [section, setSection] = useState(accountSettings ? 'accounts' : 'create');
   const [advanced, setAdvanced] = useState(false), [proposals, setProposals] = useState<Proposal[]>([]), [proposalError, setProposalError] = useState('');
   const proposalRequest = useRef(0);
   const [selected, setSelected] = useState(''), [filterStatus, setFilterStatus] = useState(''), [filterAccount, setFilterAccount] = useState('');

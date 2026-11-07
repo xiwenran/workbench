@@ -35,7 +35,8 @@ test("发布排期合并为一个入口，内容区默认显示即将发布", as
     assert.equal(document.querySelector('.zf-overview-switch button[aria-pressed="true"]')?.textContent, "即将发布");
     await act(async () => button("最近动态").click());
     assert.equal(document.querySelector('.zf-overview-switch button[aria-pressed="true"]')?.textContent, "最近动态");
-    assert.doesNotMatch(document.body.textContent!, /本地排期计划|导入计划 JSON|加入账号池|工作台项目作品|一键自动分配/);
+    assert.doesNotMatch(document.body.textContent!, /本地排期计划|导入计划 JSON|加入账号池|工作台项目作品|一键自动分配|查看发布任务|收起发布任务|AI安排|保存发布任务/);
+    assert.equal(document.querySelector('[aria-label="比特发布任务"], .publishing-workspace, textarea'), null);
     assert.equal(document.querySelector('[role="dialog"]'), null);
     await act(async () => button("发布账号设置").click()); assert.equal(settings, 1);
     await act(async () => button("发布设置").click()); assert.equal(settings, 2);

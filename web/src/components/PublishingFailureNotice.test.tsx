@@ -15,13 +15,14 @@ function setup(){
  Object.assign(globalThis,{window,document:window.document,HTMLElement:window.HTMLElement,Node:window.Node,React,IS_REACT_ACT_ENVIRONMENT:true});
  return createRoot(document.getElementById('root')!);
 }
-test('登录提示与未知结果区分，提示只读状态、打开任务不触发登录或发送',async()=>{
- const old={...api},root=setup(),state=sample('p1');let mutations=0,opens=0;
+test('登录提示与未知结果区分，原AI对话处理提示不增加表单或发送操作',async()=>{
+ const old={...api},root=setup(),state=sample('p1');let mutations=0;
  api.read=async()=>state;api.mutate=async()=>{mutations++;return state;};
  try{
-  await act(async()=>root.render(<PublishingFailureNotice projectId="p1" onOpenTasks={()=>{opens++;}} />));
+  await act(async()=>root.render(<PublishingFailureNotice projectId="p1" />));
   assert.match(document.body.textContent!,/账号甲.*p1原笔记.*尚未发出.*重新登录/);
-  await act(async()=>document.querySelector('button')!.click());assert.equal(opens,1);assert.equal(mutations,0);
+  assert.match(document.body.textContent!,/左侧「AI 对话」/);
+  assert.equal(document.querySelector('button, textarea, input, select'),null);assert.equal(mutations,0);
   await act(async()=>root.render(<PublishingFailureNotice projectId={null} />));
   state.tasks[0]!.status='unknown';
   await act(async()=>root.render(<PublishingFailureNotice projectId="p1" />));
@@ -47,15 +48,15 @@ test('旧账号异常移到发布提醒，读取失败明确提示而不伪装�
  api.read=async()=>state;
  try{
   await act(async()=>root.render(<PublishingFailureNotice projectId="p1" />));
-  assert.match(document.body.textContent!,/此前一篇.*确认发送结果/);assert.doesNotMatch(document.body.textContent!,/账号已暂停|解除暂停|恢复占用/);
+  assert.match(document.body.textContent!,/未知结果/);assert.doesNotMatch(document.body.textContent!,/账号已暂停|解除暂停|恢复占用/);
   await act(async()=>root.render(<PublishingFailureNotice projectId={null} />));api.read=async()=>{throw Error('offline');};
   await act(async()=>root.render(<PublishingFailureNotice projectId="p1" />));assert.match(document.body.textContent!,/无法读取/);
  }finally{await act(async()=>root.unmount());Object.assign(api,old);}
 });
-test('发布提醒在发布区及对应业务会话接入，任务入口复用原任务管理',async()=>{
+test('发布提醒在原AI主对话读取固定发布工作区，发布页不挂额外任务面板',async()=>{
  const conversation=await readFile(new URL('./modules/ConversationModule.tsx',import.meta.url),'utf8'),publishing=await readFile(new URL('./modules/ZhifaModule.tsx',import.meta.url),'utf8');
- assert.match(conversation,/project\?\.id === bootstrap\?\.businessWorkspaces\?\.publishing\?\.id/);
- assert.match(conversation,/active=\{active && !preparation\}/);
+ assert.match(conversation,/projectId=\{bootstrap\?\.businessWorkspaces\?\.publishing\?\.id \?\? null\}/);
+ assert.match(conversation,/active=\{active && !embedded && !preparation\}/);
  assert.match(publishing,/<PublishingFailureNotice projectId=\{props.projectId\}/);
- assert.match(publishing,/<PublishingWorkspacePanel[^\n]+initialSection="tasks"/);
+ assert.doesNotMatch(publishing,/PublishingWorkspacePanel|查看发布任务|收起发布任务|tasksProject/);
 });

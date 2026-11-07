@@ -1,6 +1,5 @@
 import { useId, useState } from "react";
 import { PublishingFailureNotice } from '../PublishingFailureNotice.js';
-import { PublishingWorkspacePanel } from '../PublishingWorkspacePanel.js';
 import type { PlanEntry } from "@core/zhifa-planning.js";
 import { useZhifaWorkspaceState } from "../zhifa/zhifa-workspace-types.js";
 import { useZhifaRemoteWorkspace } from "../zhifa/ZhifaRemoteWorkspace.js";
@@ -46,7 +45,6 @@ export function zhifaTimeSlots(count: number, windows: { start: string; end: str
 
 export function ZhifaModule(props: { projectId: string | null; onOpenSettings: () => void; onOpenLegacySettings?: () => void; conversation?: PublishingConversationProps }) {
   const workspace = useZhifaWorkspaceState(props.projectId);
-  const [tasksProject, setTasksProject] = useState<string | null>(null);
   const [overview, setOverview] = useState<Overview>("schedule");
   const [scheduleDetail, setScheduleDetail] = useState<(typeof scheduleDetails)[number]["key"]>("upcoming");
   const detailId = useId();
@@ -75,8 +73,7 @@ export function ZhifaModule(props: { projectId: string | null; onOpenSettings: (
           <header className="zf-page-head"><h2>发布排期</h2><div className="zf-page-actions"><button type="button" onClick={props.onOpenSettings}>发布账号设置</button><button type="button" onClick={openScheduleSettings}>发布设置</button></div></header>
           <div className="zf-overview-scroll" tabIndex={paired ? undefined : 0}>
             {remote.feedback}
-            <PublishingFailureNotice projectId={props.projectId} onOpenTasks={() => setTasksProject(props.projectId)} />
-            {props.projectId && tasksProject === props.projectId && <section aria-label="比特发布任务"><button type="button" onClick={() => setTasksProject(null)}>收起发布任务</button><PublishingWorkspacePanel projectId={props.projectId} onOpenSettings={props.onOpenSettings} conversation={props.conversation} initialSection="tasks" /></section>}
+            <PublishingFailureNotice projectId={props.projectId} />
             {workspace.error && <p className="zf-feedback zf-error" role="alert">{workspace.error}<button type="button" onClick={workspace.retry}>重试保存</button></p>}
             {!props.projectId && <p className="zf-feedback">请先选择工作台项目。</p>}
             {paired && <div className="zf-seg zf-overview-switch" role="group" aria-label="排期与动态视图">
