@@ -1,5 +1,4 @@
 import { useId, useState } from "react";
-import { PublishingFailureNotice } from '../PublishingFailureNotice.js';
 import type { PlanEntry } from "@core/zhifa-planning.js";
 import { useZhifaWorkspaceState } from "../zhifa/zhifa-workspace-types.js";
 import { useZhifaRemoteWorkspace } from "../zhifa/ZhifaRemoteWorkspace.js";
@@ -73,7 +72,6 @@ export function ZhifaModule(props: { projectId: string | null; onOpenSettings: (
           <header className="zf-page-head"><h2>发布排期</h2><div className="zf-page-actions"><button type="button" onClick={props.onOpenSettings}>发布账号设置</button><button type="button" onClick={openScheduleSettings}>发布设置</button></div></header>
           <div className="zf-overview-scroll" tabIndex={paired ? undefined : 0}>
             {remote.feedback}
-            <PublishingFailureNotice projectId={props.projectId} />
             {workspace.error && <p className="zf-feedback zf-error" role="alert">{workspace.error}<button type="button" onClick={workspace.retry}>重试保存</button></p>}
             {!props.projectId && <p className="zf-feedback">请先选择工作台项目。</p>}
             {paired && <div className="zf-seg zf-overview-switch" role="group" aria-label="排期与动态视图">
