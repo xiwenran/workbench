@@ -373,7 +373,7 @@ test("OpenCV 固定数据拒绝额外业务源码、篡改及假发行版归属"
   await assert.rejects(workerInventory(root), /来源发行版/);
 });
 
-test("Echo Hook 固定20文件实际复制，拒绝摘要变化和符号链接", async context => {
+test("Echo Hook 固定22文件实际复制，拒绝摘要变化和符号链接", async context => {
   const source=process.env.ECHO_HOOK_TEST_SOURCE_ROOT;
   if(!source){context.skip('需要显式注入已审只读源快照');return;}
   const {tsImport}=await import('tsx/esm/api');
@@ -399,7 +399,7 @@ test("Echo Hook 固定20文件实际复制，拒绝摘要变化和符号链接",
   await fs.rename(path.join(fileLink,relative),saved);await fs.symlink(saved,path.join(fileLink,relative));
   await assert.rejects(copyEchoHookSources(fileLink,path.join(root,'bad-file-link'),ECHO_WORKFLOW_HOOK_SOURCES),/链接/);
   const extra=path.join(root,'extra');await fs.cp(source,extra,{recursive:true});await fs.writeFile(path.join(extra,'extra.sh'),'unknown');
-  await assert.rejects(copyEchoHookSources(extra,path.join(root,'bad-extra'),ECHO_WORKFLOW_HOOK_SOURCES),/20文件/);
+  await assert.rejects(copyEchoHookSources(extra,path.join(root,'bad-extra'),ECHO_WORKFLOW_HOOK_SOURCES),/22文件/);
 });
 
 test("保护融景构建保持唯一隔离根，拒绝相对冻结入口", () => {

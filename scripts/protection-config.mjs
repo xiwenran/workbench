@@ -76,7 +76,7 @@ export function allowedVendorEntry(name) {
 export async function copyEchoHookSources(sourceRoot, destination, expectedSources) {
   if (!sourceRoot || !path.isAbsolute(sourceRoot) || path.resolve(sourceRoot) !== sourceRoot || await fs.realpath(sourceRoot) !== sourceRoot) throw new Error('Echo Hook 来源目录无效或含链接');
   const expected = Object.keys(expectedSources).sort();
-  if (expected.length !== 20 || expected.some(name => path.posix.isAbsolute(name) || name.includes('\\') || name.includes('\0') || name.split('/').some(part => !part || part === '.' || part === '..') || !/^[a-f0-9]{64}$/.test(expectedSources[name]))) throw new Error('Echo Hook 固定来源清单无效');
+  if (expected.length !== 22 || expected.some(name => path.posix.isAbsolute(name) || name.includes('\\') || name.includes('\0') || name.split('/').some(part => !part || part === '.' || part === '..') || !/^[a-f0-9]{64}$/.test(expectedSources[name]))) throw new Error('Echo Hook 固定来源清单无效');
   const actual = [];
   async function walk(directory, prefix = '') {
     for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
@@ -88,7 +88,7 @@ export async function copyEchoHookSources(sourceRoot, destination, expectedSourc
     }
   }
   await walk(sourceRoot);
-  if (JSON.stringify(actual.sort()) !== JSON.stringify(expected)) throw new Error('Echo Hook 来源必须为固定20文件，存在缺项或额外文件');
+  if (JSON.stringify(actual.sort()) !== JSON.stringify(expected)) throw new Error('Echo Hook 来源必须为固定22文件，存在缺项或额外文件');
   const bytes = new Map();
   for (const relative of expected) {
     const handle = await fs.open(path.join(sourceRoot, relative), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);

@@ -84,7 +84,7 @@ export const ECHO_HOOK_FROZEN_SOURCES: Readonly<Record<string, string>> = Object
   "scripts/shared/storage_permissions.py": "2ef5433c870c8161936bda7a840a9d6606cab67c994753f34c24294b8b1e5b5c"
 });
 export const ECHO_WORKFLOW_HOOK_SOURCES: Readonly<Record<string, string>> = Object.freeze({
-  "scripts/shared/cleanup-authorization.py": "e32199a18d165e63694206386bd90e9e654480e4ff53c6f6f3003a3150c9f9e1",
+  "scripts/shared/cleanup-authorization.py": "64ac007a221f5f1b09427d63b92e87703f3dc6f56970f191954c44a7124add9c",
   ...ECHO_HOOK_FROZEN_SOURCES,
   "scripts/shared/precheck-self-claim.sh": "a1ce7ae8cf1fd69ccad8d201ca7e1d91c2b0d26ace0b315730ce2ee9995f49a3",
   "scripts/shared/precheck-capture-route.sh": "689c0ff603bb0b965a274dbf922c292db9febacaf174ad2324aa43e7ede701d8",

@@ -240,7 +240,8 @@ def verified_rollback_public_files(root):
     receipt = json.loads(read_manifest_file(receipt_path))
     require(receipt.get('ownedRunRoot') == str(run) and receipt.get('rollback') == str(root), 'rollback registration mismatch')
     require(receipt.get('installed') is True and receipt.get('productionRuntimeVerified') is True
-            and receipt.get('runtimeResourcesIdentical') is True, 'rollback requires verified installed runtime')
+            and (receipt.get('runtimeResourcesIdentical') is True or receipt.get('publicRuntimeResourcesIdentical') is True),
+            'rollback requires verified installed runtime')
     installed = strict_path(receipt.get('installedPath'))
     require(installed == Path('/Applications') / root.name and installed.resolve() == installed
             and root.resolve() == root, 'rollback application identity mismatch')
