@@ -1,0 +1,701 @@
+{
+  "version": 1,
+  "status": "implemented_quality_review_pending",
+  "cards": [
+    {
+      "id": "opening",
+      "purpose": "开场的大字与动态声场",
+      "preview": "index.html?mode=opening",
+      "implementation": "runtime.js",
+      "example": "../../templates/timeline.example.json",
+      "referenceId": "R01",
+      "sourceCard": "docs/plans/video-reference-20261105/layout-cards.json#opening",
+      "pathBase": "repository root for sourceCard",
+      "observedOriginal": {
+        "titleX": 150,
+        "titleY": [
+          355,
+          533
+        ],
+        "fontPx": 146,
+        "titleTranslateY": [
+          70,
+          0
+        ],
+        "enterLocalSeconds": [
+          [
+            0.2,
+            0.7
+          ],
+          [
+            0.35,
+            0.85
+          ]
+        ],
+        "fieldCenter": [
+          1320,
+          570
+        ],
+        "fieldLines": 40
+      },
+      "parameters": {
+        "layers": "role, text/assetId, rect, crop, fit, fontPx, align, color",
+        "events": "absolute startFrame/endFrame; enter/reveal/gather/focus/advance/highlight/exit",
+        "animations": "opacity/x/y/scale/rotation/camera with explicit keyframes"
+      },
+      "verifiedScope": {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "fps": 30,
+        "visualQuality": "待独立新选题整片复验",
+        "review": [
+          "首帧与口述进入关系",
+          "前三秒核心信息可识别",
+          "文字区域和声场不抢主次"
+        ]
+      }
+    },
+    {
+      "id": "appfan",
+      "purpose": "通过真实页面让工具出场",
+      "preview": "index.html?mode=appfan",
+      "implementation": "runtime.js",
+      "example": "../../templates/timeline.example.json",
+      "referenceId": "R01",
+      "sourceCard": "docs/plans/video-reference-20261105/layout-cards.json#appfan",
+      "pathBase": "repository root for sourceCard",
+      "observedOriginal": {
+        "main": {
+          "x": 735,
+          "y": 290,
+          "width": 450,
+          "rotation": 0
+        },
+        "left": {
+          "x": 305,
+          "y": 380,
+          "width": 326,
+          "rotation": -0.14
+        },
+        "right": {
+          "x": 1310,
+          "y": 320,
+          "width": 326,
+          "rotation": 0.13
+        },
+        "enterLocalSeconds": [
+          0,
+          0.65
+        ],
+        "imageSize": {
+          "width": 684,
+          "height": 1486
+        },
+        "heightRule": "width * 1486 / 684"
+      },
+      "parameters": {
+        "layers": "role, text/assetId, rect, crop, fit, fontPx, align, color",
+        "events": "absolute startFrame/endFrame; enter/reveal/gather/focus/advance/highlight/exit",
+        "animations": "opacity/x/y/scale/rotation/camera with explicit keyframes"
+      },
+      "verifiedScope": {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "fps": 30,
+        "visualQuality": "待独立新选题整片复验",
+        "review": [
+          "主页面层级大于辅页",
+          "所有页面保持原比例",
+          "裁切区域与本镜目的相容"
+        ]
+      }
+    },
+    {
+      "id": "materials",
+      "purpose": "材料从零散到有组织的状态变化",
+      "preview": "index.html?mode=materials",
+      "implementation": "runtime.js",
+      "example": "../../templates/timeline.example.json",
+      "referenceId": "R02",
+      "sourceCard": "docs/plans/video-reference-20261105/layout-cards.json#materials",
+      "pathBase": "repository root for sourceCard",
+      "observedOriginal": {
+        "backgroundSourceSize": {
+          "width": 1672,
+          "height": 941
+        },
+        "backgroundDrawSize": {
+          "width": 2010,
+          "height": 1132
+        },
+        "foregroundCard": {
+          "width": 310,
+          "height": 320
+        },
+        "initialCenters": [
+          [
+            430,
+            610
+          ],
+          [
+            960,
+            470
+          ],
+          [
+            1500,
+            630
+          ]
+        ],
+        "finalCenters": [
+          [
+            700,
+            590
+          ],
+          [
+            960,
+            530
+          ],
+          [
+            1220,
+            590
+          ]
+        ],
+        "initialRotations": [
+          -0.2,
+          0,
+          0.2
+        ],
+        "finalRotation": 0,
+        "title": {
+          "centerX": 960,
+          "y": 180,
+          "fontPx": 98
+        },
+        "enterLocalSeconds": [
+          0,
+          0.7
+        ],
+        "gatherLocalSeconds": [
+          3.2,
+          4.6
+        ],
+        "resultLocalSeconds": [
+          4.5,
+          5.1
+        ],
+        "resultBox": {
+          "x": 560,
+          "y": 790,
+          "width": 800,
+          "height": 96
+        }
+      },
+      "parameters": {
+        "layers": "role, text/assetId, rect, crop, fit, fontPx, align, color",
+        "events": "absolute startFrame/endFrame; enter/reveal/gather/focus/advance/highlight/exit",
+        "animations": "opacity/x/y/scale/rotation/camera with explicit keyframes"
+      },
+      "verifiedScope": {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "fps": 30,
+        "visualQuality": "待独立新选题整片复验",
+        "review": [
+          "本次场景与对象对应本句",
+          "同一材料汇聚前后可辨认",
+          "结果提示与口述发生关系"
+        ]
+      }
+    },
+    {
+      "id": "input",
+      "purpose": "整体页面与操作局部对应",
+      "preview": "index.html?mode=input",
+      "implementation": "runtime.js",
+      "example": "../../templates/timeline.example.json",
+      "referenceId": "R05",
+      "sourceCard": "docs/plans/video-reference-20261105/layout-cards.json#input",
+      "pathBase": "repository root for sourceCard",
+      "observedOriginal": {
+        "page": {
+          "x": 180,
+          "y": 85,
+          "width": 390,
+          "sourceWidth": 684,
+          "sourceHeight": 1486
+        },
+        "heading": {
+          "x": 840,
+          "y": 310,
+          "fontPx": 58
+        },
+        "detailCard": {
+          "x": 800,
+          "y": 400,
+          "width": 980,
+          "height": 270
+        },
+        "crop": {
+          "sourceX": 27,
+          "sourceY": 1222,
+          "sourceWidth": 630,
+          "sourceHeight": 118
+        },
+        "detailDisplay": {
+          "x": 840,
+          "y": 445,
+          "width": 900,
+          "height": 168.57142857142858
+        },
+        "pageEnterLocalSeconds": [
+          0,
+          0.65
+        ],
+        "detailEnterLocalSeconds": [
+          0.35,
+          1
+        ]
+      },
+      "parameters": {
+        "layers": "role, text/assetId, rect, crop, fit, fontPx, align, color",
+        "events": "absolute startFrame/endFrame; enter/reveal/gather/focus/advance/highlight/exit",
+        "animations": "opacity/x/y/scale/rotation/camera with explicit keyframes"
+      },
+      "verifiedScope": {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "fps": 30,
+        "visualQuality": "待独立新选题整片复验",
+        "review": [
+          "局部来源在完整页面可定位",
+          "关键控件没有拉伸",
+          "文字和字幕避让目标控件"
+        ]
+      }
+    },
+    {
+      "id": "desktop",
+      "purpose": "实际窗口从整体到局部",
+      "preview": "index.html?mode=desktop",
+      "implementation": "runtime.js",
+      "example": "../../templates/timeline.example.json",
+      "referenceId": "R05",
+      "sourceCard": "docs/plans/video-reference-20261105/layout-cards.json#desktop",
+      "pathBase": "repository root for sourceCard",
+      "observedOriginal": {
+        "sourceSize": {
+          "width": 2678,
+          "height": 1898
+        },
+        "initialTransform": {
+          "scale": 0.717,
+          "x": 0,
+          "y": -80
+        },
+        "finalTransform": {
+          "scale": 1.16,
+          "x": -1360,
+          "y": -800
+        },
+        "relativeZoom": 1.6178521617852162,
+        "moveLocalSeconds": [
+          0.35,
+          1.8
+        ],
+        "leftMaskWidth": 820
+      },
+      "parameters": {
+        "layers": "role, text/assetId, rect, crop, fit, fontPx, align, color",
+        "events": "absolute startFrame/endFrame; enter/reveal/gather/focus/advance/highlight/exit",
+        "animations": "opacity/x/y/scale/rotation/camera with explicit keyframes"
+      },
+      "verifiedScope": {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "fps": 30,
+        "visualQuality": "待独立新选题整片复验",
+        "review": [
+          "整体与目标控件之间有连续定位",
+          "终点主体可读",
+          "同源截图身份一致"
+        ]
+      }
+    },
+    {
+      "id": "journey",
+      "purpose": "页面序列对应一次使用过程",
+      "preview": "index.html?mode=journey",
+      "implementation": "runtime.js",
+      "example": "../../templates/timeline.example.json",
+      "referenceId": "R03",
+      "sourceCard": "docs/plans/video-reference-20261105/layout-cards.json#journey",
+      "pathBase": "repository root for sourceCard",
+      "observedOriginal": {
+        "centersX": [
+          390,
+          960,
+          1530
+        ],
+        "pageTop": 300,
+        "pageWidths": [
+          380,
+          340,
+          340
+        ],
+        "pageRotations": [
+          -0.035,
+          0,
+          0.035
+        ],
+        "labelY": 235,
+        "labelFontPx": 35,
+        "enterLocalSeconds": [
+          [
+            0,
+            0.75
+          ],
+          [
+            0.2,
+            0.95
+          ],
+          [
+            0.4,
+            1.15
+          ]
+        ],
+        "images": {
+          "width": 684,
+          "height": 1486
+        }
+      },
+      "parameters": {
+        "layers": "role, text/assetId, rect, crop, fit, fontPx, align, color",
+        "events": "absolute startFrame/endFrame; enter/reveal/gather/focus/advance/highlight/exit",
+        "animations": "opacity/x/y/scale/rotation/camera with explicit keyframes"
+      },
+      "verifiedScope": {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "fps": 30,
+        "visualQuality": "待独立新选题整片复验",
+        "review": [
+          "关键页面保持可识别",
+          "同一对象贯穿过程",
+          "重要控件在阅读状态完整显示"
+        ]
+      }
+    },
+    {
+      "id": "compare",
+      "purpose": "两种完整表达上下对照",
+      "preview": "index.html?mode=compare",
+      "implementation": "runtime.js",
+      "example": "../../templates/timeline.example.json",
+      "referenceId": "R06",
+      "sourceCard": "docs/plans/video-reference-20261105/layout-cards.json#compare",
+      "pathBase": "repository root for sourceCard",
+      "observedOriginal": {
+        "boundaryStartY": 1080,
+        "boundaryEndY": 405,
+        "boundaryLocalSeconds": [
+          0.3,
+          1
+        ],
+        "fontPx": 86,
+        "firstLineMaxCenterY": 218,
+        "secondLineY": 590,
+        "secondLineGap": 129,
+        "secondEnterLocalSeconds": [
+          1.6,
+          2.1
+        ]
+      },
+      "parameters": {
+        "layers": "role, text/assetId, rect, crop, fit, fontPx, align, color",
+        "events": "absolute startFrame/endFrame; enter/reveal/gather/focus/advance/highlight/exit",
+        "animations": "opacity/x/y/scale/rotation/camera with explicit keyframes"
+      },
+      "verifiedScope": {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "fps": 30,
+        "visualQuality": "待独立新选题整片复验",
+        "review": [
+          "共同条件和差异明确",
+          "两种表达完整可读",
+          "主画面与底部字幕分工"
+        ]
+      }
+    },
+    {
+      "id": "difference",
+      "purpose": "名称与真实需要、解释与实际使用的关系比较",
+      "preview": "index.html?mode=difference",
+      "implementation": "runtime.js",
+      "example": "../../templates/timeline.example.json",
+      "referenceId": "R06",
+      "sourceCard": "docs/plans/video-reference-20261105/layout-cards.json#difference",
+      "pathBase": "repository root for sourceCard",
+      "observedOriginal": {
+        "leftCenterX": 510,
+        "rightCenterX": 1410,
+        "headingY": 300,
+        "headingFontPx": 96,
+        "divider": {
+          "x": 800,
+          "y": 255,
+          "height": 470,
+          "width": 3
+        },
+        "leftValue": {
+          "y": 565,
+          "fontPx": 94
+        },
+        "rightDetails": {
+          "firstY": 475,
+          "fontPx": 62,
+          "lineGap": 96.1
+        },
+        "enterLocalSeconds": [
+          0,
+          0.65
+        ]
+      },
+      "parameters": {
+        "layers": "role, text/assetId, rect, crop, fit, fontPx, align, color",
+        "events": "absolute startFrame/endFrame; enter/reveal/gather/focus/advance/highlight/exit",
+        "animations": "opacity/x/y/scale/rotation/camera with explicit keyframes"
+      },
+      "verifiedScope": {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "fps": 30,
+        "visualQuality": "待独立新选题整片复验",
+        "review": [
+          "比较维度一致",
+          "差异由结构和内容共同显示",
+          "长文字不会挤掉另一侧参照"
+        ]
+      }
+    },
+    {
+      "id": "three",
+      "purpose": "并列维度按语音逐项建立",
+      "preview": "index.html?mode=three",
+      "implementation": "runtime.js",
+      "example": "../../templates/timeline.example.json",
+      "referenceId": "R03",
+      "sourceCard": "docs/plans/video-reference-20261105/layout-cards.json#three",
+      "pathBase": "repository root for sourceCard",
+      "observedOriginal": {
+        "panelY": 270,
+        "panelHeight": 590,
+        "finalWidths": [
+          640,
+          640,
+          640
+        ],
+        "headingY": 410,
+        "headingFontPx": 95,
+        "bodyFirstY": 600,
+        "bodyFontPx": 54,
+        "bodyLineGap": 75.6,
+        "boundaryMovesLocalSeconds": [
+          [
+            0.45,
+            0.95
+          ],
+          [
+            1.4,
+            1.9
+          ]
+        ]
+      },
+      "parameters": {
+        "layers": "role, text/assetId, rect, crop, fit, fontPx, align, color",
+        "events": "absolute startFrame/endFrame; enter/reveal/gather/focus/advance/highlight/exit",
+        "animations": "opacity/x/y/scale/rotation/camera with explicit keyframes"
+      },
+      "verifiedScope": {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "fps": 30,
+        "visualQuality": "待独立新选题整片复验",
+        "review": [
+          "当前项与口述对应",
+          "其他维度保留参照",
+          "每区正文完整可读"
+        ]
+      }
+    },
+    {
+      "id": "typography",
+      "purpose": "两种完整表达上下对照",
+      "preview": "index.html?mode=typography",
+      "implementation": "runtime.js",
+      "example": "../../templates/timeline.example.json",
+      "referenceId": "R06",
+      "sourceCard": "docs/plans/video-reference-20261105/layout-cards.json#compare",
+      "pathBase": "repository root for sourceCard",
+      "observedOriginal": {
+        "boundaryStartY": 1080,
+        "boundaryEndY": 405,
+        "boundaryLocalSeconds": [
+          0.3,
+          1
+        ],
+        "fontPx": 86,
+        "firstLineMaxCenterY": 218,
+        "secondLineY": 590,
+        "secondLineGap": 129,
+        "secondEnterLocalSeconds": [
+          1.6,
+          2.1
+        ]
+      },
+      "parameters": {
+        "layers": "role, text/assetId, rect, crop, fit, fontPx, align, color",
+        "events": "absolute startFrame/endFrame; enter/reveal/gather/focus/advance/highlight/exit",
+        "animations": "opacity/x/y/scale/rotation/camera with explicit keyframes"
+      },
+      "verifiedScope": {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "fps": 30,
+        "visualQuality": "待独立新选题整片复验",
+        "review": [
+          "共同条件和差异明确",
+          "两种表达完整可读",
+          "主画面与底部字幕分工"
+        ]
+      }
+    },
+    {
+      "id": "exploded",
+      "purpose": "术语分层与对应解释",
+      "preview": "index.html?mode=exploded",
+      "implementation": "runtime.js",
+      "example": "../../templates/timeline.example.json",
+      "referenceId": "R06",
+      "sourceCard": "docs/plans/video-reference-20261105/layout-cards.json#exploded-labels",
+      "pathBase": "repository root for sourceCard",
+      "observedOriginal": {
+        "evidence": "R06在214秒的实际帧",
+        "layers": 4,
+        "relationship": "层板与标签逐项对应"
+      },
+      "parameters": {
+        "layers": "role, text/assetId, rect, crop, fit, fontPx, align, color",
+        "events": "absolute startFrame/endFrame; enter/reveal/gather/focus/advance/highlight/exit",
+        "animations": "opacity/x/y/scale/rotation/camera with explicit keyframes"
+      },
+      "verifiedScope": {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "fps": 30,
+        "visualQuality": "待独立新选题整片复验",
+        "review": [
+          "每个层级和说明有对应关系",
+          "普通连接线整体显示",
+          "当前项强调跟随口述"
+        ]
+      }
+    },
+    {
+      "id": "states",
+      "purpose": "同一笔记录经过候选、核对、确认和统计",
+      "preview": "index.html?mode=states",
+      "implementation": "runtime.js",
+      "example": "../../templates/timeline.example.json",
+      "referenceId": "R07",
+      "sourceCard": "docs/plans/video-reference-20261105/layout-cards.json#record-states",
+      "pathBase": "repository root for sourceCard",
+      "observedOriginal": {
+        "evidence": "R07连续状态帧与动态副本",
+        "states": [
+          "候选",
+          "核对",
+          "确认",
+          "统计"
+        ],
+        "identity": "午餐32元这笔记录"
+      },
+      "parameters": {
+        "layers": "role, text/assetId, rect, crop, fit, fontPx, align, color",
+        "events": "absolute startFrame/endFrame; enter/reveal/gather/focus/advance/highlight/exit",
+        "animations": "opacity/x/y/scale/rotation/camera with explicit keyframes"
+      },
+      "verifiedScope": {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "fps": 30,
+        "visualQuality": "待独立新选题整片复验",
+        "review": [
+          "状态转移和口述一致",
+          "对象移动前后身份不丢失",
+          "已确认与候选的含义区分清楚"
+        ]
+      }
+    },
+    {
+      "id": "closing",
+      "purpose": "方法收束到推进、问题和表达，再回到作品",
+      "preview": "index.html?mode=closing",
+      "implementation": "runtime.js",
+      "example": "../../templates/timeline.example.json",
+      "referenceId": "R08",
+      "sourceCard": "docs/plans/video-reference-20261105/layout-cards.json#closing-steps",
+      "pathBase": "repository root for sourceCard",
+      "observedOriginal": {
+        "evidence": "R08在303秒、307秒和312秒的实际帧",
+        "steps": [
+          "推进",
+          "遇到问题",
+          "弄明白"
+        ]
+      },
+      "parameters": {
+        "layers": "role, text/assetId, rect, crop, fit, fontPx, align, color",
+        "events": "absolute startFrame/endFrame; enter/reveal/gather/focus/advance/highlight/exit",
+        "animations": "opacity/x/y/scale/rotation/camera with explicit keyframes"
+      },
+      "verifiedScope": {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "fps": 30,
+        "visualQuality": "待独立新选题整片复验",
+        "review": [
+          "结尾内容接住正文",
+          "最后一个声音意群和画面都收住",
+          "作品回归不是突然新增内容"
+        ]
+      }
+    }
+  ]
+}

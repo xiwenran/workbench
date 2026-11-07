@@ -39,7 +39,7 @@ description: "按已认可的黑白与蓝紫视觉制作 IP 素材解说视频�
 
 - **触发**：按已批准方案调试新时间轴、构图库或建立新内容工程。
 - **硬底线**：真实声音与词时序先锁定，技术样片和独立新选题整片复验分别记录；已取消的选题不继续制作。正式质量范围以真实复验和用户认可为准。
-- **细则**：读 `references/reuse.md`「统一时间轴的技术入口」「整篇配音与词级时间入口」、`references/production.md`「统一时间轴字段」和 `references/layout-catalog.md`「构图库与预览」。当前程序处于技术验证阶段，两条独立新选题完整片复验尚未完成，已有制作入口继续保留。
+- **细则**：整体施工与验收沿用 `../../docs/plans/2026-11-05-video-reproduction-sop.md`「全流程 SOP」「用什么证明新会话真的能复现」。完整执行读 `references/reuse.md`「完整工程执行与交付」。读 `references/reuse.md`「统一时间轴的技术入口」「整篇配音与词级时间入口」、`references/production.md`「统一时间轴字段」和 `references/layout-catalog.md`「构图库与预览」。当前程序处于技术验证阶段，两条独立新选题完整片复验尚未完成，已有制作入口继续保留。
 
 ## 检查、认可与交付
 

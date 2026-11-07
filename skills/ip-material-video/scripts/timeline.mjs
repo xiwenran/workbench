@@ -48,6 +48,7 @@ export function validateTimeline(input) {
       if (l.fontPx !== undefined) check(finite(l.fontPx) && l.fontPx > 0, '字号无效');
       if (l.fit !== undefined) check(['contain','cover'].includes(l.fit), '素材适配无效');
     }
+    if(s.reviewFrames!==undefined)check(Array.isArray(s.reviewFrames)&&s.reviewFrames.length>0&&s.reviewFrames.every(f=>integer(f)&&f>=s.startFrame&&f<s.endFrame),'检查帧超出镜头：'+s.id);
     s.events ??= []; s.animations ??= [];
     const events = new Set();
     for (const e of s.events) {
@@ -73,6 +74,7 @@ export function validateTimeline(input) {
   }
   check(end === t.durationFrames, '镜头未覆盖完整音轨');
   check(t.shots.at(-1).transitionOut.durationFrames === 0, '末镜没有后继转场');
+  if(t.delivery){const d=t.delivery;check(typeof d==='object'&&(!d.title||text(d.title))&&(!d.body||text(d.body))&&(!d.tags||Array.isArray(d.tags)&&d.tags.every(text))&&(!d.coverShot||ids.has(d.coverShot)), '交付标题、正文、标签或封面镜头无效');}
   let cueEnd = 0;
   for (const c of t.captions) {
     check(range(c,0,end) && c.startFrame >= cueEnd && text(c.text) && ['caption','primary'].includes(c.role ?? 'caption'), '字幕重叠、越界或无效'); cueEnd = c.endFrame;
@@ -137,9 +139,29 @@ export function compileTimeline(source, output) {
     }
     files[key]=file;
   }
-  const music=t.music?localFile(base,t.music.path,t.music.sha256):null;
+  let music=t.music?localFile(base,t.music.path,t.music.sha256):null;
   if(music) check(music!==audio&&probe(music).streams.some(s=>s.codec_type==='audio'), '配乐须为独立音频');
+  const musicCues=t.music?.cues;
+  const cueFiles=[];
+  if(musicCues!==undefined){
+    check(Array.isArray(musicCues)&&musicCues.length>0,'配乐分段不能为空');
+    for(const c of musicCues){
+      check(range(c,0,t.durationFrames)&&finite(c.sourceStart??0)&&(c.sourceStart??0)>=0&&finite(c.gain??1)&&(c.gain??1)>=0&&(c.gain??1)<=1,'配乐分段时间或增益无效');
+      for(const k of ['fadeInFrames','fadeOutFrames'])check(integer(c[k]??0)&&(c[k]??0)<=c.endFrame-c.startFrame,'配乐淡入淡出无效');
+      const file=localFile(base,c.path,c.sha256),p=probe(file);
+      check(p.streams.some(s=>s.codec_type==='audio')&&(c.sourceStart??0)+(c.endFrame-c.startFrame)/30<=Number(p.format.duration)+.001,'配乐分段超过实际音频');cueFiles.push(file);
+    }
+  }
   fs.mkdirSync(out,{recursive:true}); fs.mkdirSync(path.join(out,'assets'));
+  if(musicCues){
+    fs.mkdirSync(path.join(out,'music-inputs'));
+    const filters=musicCues.map((c,i)=>{const length=(c.endFrame-c.startFrame)/30,fi=(c.fadeInFrames??0)/30,fo=(c.fadeOutFrames??0)/30;return `[${i}:a]atrim=start=${c.sourceStart??0}:duration=${length},asetpts=PTS-STARTPTS,volume=${c.gain??1},afade=t=in:st=0:d=${fi||.000001},afade=t=out:st=${length-fo}:d=${fo||.000001},adelay=${c.startFrame/30*1000}:all=1[m${i}]`;});
+    filters.push(musicCues.map((_,i)=>`[m${i}]`).join('')+`amix=inputs=${musicCues.length}:normalize=0:duration=longest,apad=whole_dur=${duration},atrim=duration=${duration}[mix]`);
+    music=path.join(out,'music.wav');execFileSync('ffmpeg',['-nostdin','-v','error',...cueFiles.flatMap(f=>['-i',f]),'-filter_complex',filters.join(';'),'-map','[mix]','-ar','32000','-ac','1','-c:a','pcm_s16le','-t',String(duration),music],{timeout:Math.max(30000,Math.ceil(duration*1000)),stdio:['ignore','pipe','pipe']});
+    check(Math.abs(Number(probe(music).format.duration)-duration)<=1/32000,'混音长度与旁白不符');
+    musicCues.forEach((c,i)=>{const name=String(i)+path.extname(cueFiles[i]);fs.copyFileSync(cueFiles[i],path.join(out,'music-inputs',name));c.path='music-inputs/'+name;});
+    t.music.path='music.wav';t.music.sha256=sha(fs.readFileSync(music));
+  }
   for(const [key,file] of Object.entries(files)) { const name=key+path.extname(file).toLowerCase();fs.copyFileSync(file,path.join(out,'assets',name)); t.assets[key].path='assets/'+name; }
   // Audio stays referenced: the output is a derived project, not an archive of private inputs.
   plan.audio.path=path.relative(out,audio); if(music){plan.music.path=path.relative(out,music);t.music.path=plan.music.path;}

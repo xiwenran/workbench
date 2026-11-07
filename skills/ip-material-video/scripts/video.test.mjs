@@ -13,6 +13,7 @@ async function fixture(){
  const skill=path.join(root,'repo/skills/ip-material-video');
  await fs.mkdir(path.join(skill,'scripts'),{recursive:true});
  await fs.copyFile(source,path.join(skill,'scripts/video.mjs'));
+ await fs.mkdir(path.join(skill,'templates'));await fs.copyFile(new URL('../templates/production-brief.md',import.meta.url),path.join(skill,'templates/production-brief.md'));
  for(const name of ['narrative','keynote']){
   const ref=path.join(skill,'assets',name+'-reference');await fs.mkdir(ref,{recursive:true});
   const bytes=Buffer.from(name),sha256=createHash('sha256').update(bytes).digest('hex');

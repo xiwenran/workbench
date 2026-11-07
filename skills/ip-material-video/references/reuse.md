@@ -10,6 +10,8 @@
 
 ## D04 完整片回看入口
 
+当前完整质量依据是 312.6 秒连续配音定稿，SHA-256 `bd17fe6d328b76dc68623bcb171be326531b8cfc4349de0597fd76781ab52f9f`。附件为 PersonalWiki 的 `方案/内容产品/attachments/D04-不会编程我用AI做了个记账App-连续配音定稿.mp4`。全片观察窗与检查依据见仓库 `docs/plans/video-reference-20261105/README.md`，可编辑 71 秒工程继续保留。下方 383 秒版本只用于旧声音接点的问题对照
+
 完整片「不会编程，我用 AI 做了个记账 App」用于参考标题、前三秒和画面节奏，也留作声音返修的定位样本。此片 383.633333 秒，SHA-256 `b59edfa19913dff242e8c302146458b6910ade8aa826484dab98bcfc439b5dbd`，建议在 Obsidian《IP内容转素材解说视频制作方案》的当前区打开所登记附件。默认 71 秒样例继续作为复现入口。
 
 0:00～0:03 看结果先说，0:27～0:31 看同一件事怎样从整理账单说到查账和汇总。1:47.66 是「还要告诉 AI」接「人会怎么把这件事做完」的旧配音接点。2:46.01 在「配色和看起来很完整的介绍」同一句内，实际词时序和工程切点未发现该处有配音拼接。两处听感均由用户指出，留在这版作为检查例子。
@@ -107,3 +109,19 @@ node --import tsx skills/ip-material-video/scripts/narration.mjs generate --text
 `status` 和 `quote` 不读取密钥，不发送收费请求。`generate` 使用整篇一次请求，保存原音频和平台原始字幕，再生成实际 WAV 与词级计时。缓存命中时核验摘要后复用。平台未返回真实词级时间、计时与正文不符或请求结果未知时，保留记录并停止，不按字数补造时间，不重复请求
 
 输出为 `narration.wav`、`words.json` 和摘要回执。正式状态目录沿用本机配音状态根，密钥仍由既有钥匙串连接取用，不进入工程。当前只完成无收费模拟检查，新的整篇付费生成与听验尚未实测。字段依据 [MiniMax 同步语音官方文档](https://platform.minimax.io/docs/api-reference/speech-t2a-http) 的 `subtitle_enable`、`subtitle_type: word` 和非流式 `subtitle_file`，实际平台账单另行核对
+
+
+## 完整工程执行与交付
+
+施工入口为 `build-timeline`，以已锁定的音轨和词时序为输入，不调用生图或配音收费服务。命令从同一时间轴依次完成输入归档、编译、网页片段、兼容处理、完整编码与交付文件：
+
+```bash
+sh skills/ip-material-video/scripts/video.sh build-timeline <工程>/timeline.json --out <新的完整输出工程>
+# 局部返修时可增加 --reuse <上次 generated/scenes 目录>
+```
+
+完整输出工程的根目录 `timeline.json` 为可编辑入口，`input/` 保存旁白、来源时间轴与输入摘要，`generated/` 保存词级计时、素材原件、分镜和网页；`assets/prepared/` 保存兼容片段。音频与素材路径均指向该工程内文件，复制整个工程后可按根时间轴继续制作。原始外部媒体不删除
+
+`output/` 包含 MP4、完整声画预览、可见字幕、独立音轨、`cover.png` 和 `publish-copy.md`。时间轴可选 `delivery` 中指定标题 `title`、正文 `body`、标签 `tags`、封面镜号 `coverShot`；正文未提供时交付文件明确标记待确认，不补造发布稿
+
+`review/frames/` 保存从最终编码视频提取的检查帧，`review/review.json` 保存每镜请求帧与真实编码帧、参考 ID、实际听看与用户认可的待填写记录。非整帧音轨的最后检查点映射到真实视频末帧。根 `receipt.json` 记录成功阶段和真实文件摘要；中途失败保留已生成材料，不把计划或空记录标为通过。完整片质量仍按原方案逐段核验，程序导出不能代替认可

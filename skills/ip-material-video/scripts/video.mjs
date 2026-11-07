@@ -52,6 +52,8 @@ try{
   const i=args.indexOf('--out');if(i<0||!args[i+1])throw Error('init-content --out 新项目目录');
   const out=path.resolve(args[i+1]);if(fs.existsSync(out))throw Error('项目目录已存在，请使用新目录');
   fs.mkdirSync(out,{recursive:true});
+  for(const name of ['input','audio','assets/originals','review'])fs.mkdirSync(path.join(out,name),{recursive:true});
+  fs.copyFileSync(path.join(skill,'templates/production-brief.md'),path.join(out,'brief.md'));
   fs.writeFileSync(path.join(out,'timeline.json'),JSON.stringify({version:1,kind:'ip-material-timeline',title:'',frame:{width:1920,height:1080,fps:30},durationFrames:0,audio:{path:'',wordsPath:'',sha256:'',wordsSha256:'',startFrame:0},assets:{},shots:[],captions:[]},null,2)+'\n');
   fs.writeFileSync(path.join(out,'reference.json'),JSON.stringify({status:'needs_inputs',catalog:'skills/ip-material-video/references/layout-catalog.md',qualityReference:'docs/plans/video-reference-20261105/README.md'},null,2)+'\n');
   console.log('已建立空白内容工程，填写冻结文稿、实际音轨和时间轴后再编译：'+out);
@@ -59,6 +61,9 @@ try{
  else if(command==='render-web'){
   const html=args.indexOf('--html'),out=args.indexOf('--out');if(!args[0]||html<0||out<0)throw Error('render-web project.json --html 本地网页 --out 新片段目录 [--stills-only]');
   const {renderWeb}=await import(pathToFileURL(path.join(tools,'render-web.mjs')));const reuse=args.indexOf('--reuse');if(reuse>=0&&!args[reuse+1])throw Error('--reuse 缺少旧片段目录');const r=await renderWeb(args[0],args[html+1],args[out+1],args.includes('--stills-only'),{reuseDirectory:reuse<0?undefined:args[reuse+1]});console.log(JSON.stringify(r,null,2));
+ }else if(command==='build-timeline'){
+  const o=args.indexOf('--out'),reuse=args.indexOf('--reuse');if(!args[0]||o<0||!args[o+1]||(reuse>=0&&!args[reuse+1]))throw Error('build-timeline timeline.json --out 新完整工程 [--reuse 旧网页片段目录]');
+  const {buildTimeline}=await import('./pipeline.mjs');console.log(JSON.stringify(await buildTimeline(args[0],args[o+1],{reuseDirectory:reuse<0?undefined:args[reuse+1]}),null,2));
  }else if(command==='compile-timeline'){
   const o=args.indexOf('--out');if(!args[0]||o<0||!args[o+1])throw Error('compile-timeline timeline.json --out 新派生目录');
   const {compileTimeline}=await import('./timeline.mjs');console.log(JSON.stringify(compileTimeline(args[0],args[o+1]),null,2));
@@ -74,5 +79,5 @@ try{
    await run(script,['render',path.join(out,'project-render.json'),'--out',path.join(out,'final'),'--legacy-captions']);
   }
  }else if(command==='baseline')console.log(fs.readFileSync(path.join(referenceFor(args),'baseline.json'),'utf8'));
- else throw Error('命令：doctor | init --out 新项目 | reproduce --out 新项目 | init-content --out 新项目 | compile-timeline | render-web | prepare-clips | validate | render | serve | baseline');
+ else throw Error('命令：doctor | init --out 新项目 | reproduce --out 新项目 | init-content --out 新项目 | compile-timeline | build-timeline | render-web | prepare-clips | validate | render | serve | baseline');
 }catch(e){console.error(e.message);process.exitCode=1}
