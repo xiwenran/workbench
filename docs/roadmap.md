@@ -25,13 +25,13 @@
 
 ### [assistant-binding-handoff-20261105] 个人助理正式绑定与后台移交 🚧
 
-- 当前阶段：普通子任务修复已推送 `290a53a`，接续主控创建和恢复的工具隔离已补齐并验证，正式安装与新增有界实跑待完成。本人已批准 `runtime-blocker-repair-plan.md` 全范围及新增一轮验收，最多 7 个 Sol／medium 回合，从 A 创建起最多 720 秒。旧失败和结果未知的操作不重放，主控移交仍须本人完成原生确认。本轮证据根为 `~/Echo/.tmp/personal-assistant-20261103/formal-hosttask-acceptance-20261107/`。
+- 当前阶段：已按本人纠偏停止新增工作台施工与实跑。个人助理先在 Codex 使用稳定，之后再进入工作台产品化，本项不作为 Codex 主线交付门槛。此前批准的修复已推送 `290a53a`、`d4cd310`，本轮安装与有限父回合已执行，真实原任务接续未通过。
 - 已有能力：持久项目绑定、成果只读快照与宿主后台移交已落地。移交逐项固定工作台子任务范围，新主控按原编号读取、停止并接收晚到结果或读取错误，保留原执行会话、回合和创建来源。缺少项目登记的既有任务须核实原父关系、目录与项目后列入新确认，旧移交未列明的任务不自动接管。
 - 首轮真实验收：父回合以 Sol／medium 只读完成，A、B 各一次创建均在 `turn/start` 前被 MCP 外部工具残留检查拒绝，未进入主控移交。原失败记录保留，不重试原任务。此前安装及源码验证见 `formal-install-build/installation-receipt.json` 与 `formal-hosttask-acceptance-20261107/`。
 - 本次修复：五份源码与测试已正式落地，代码与文件清单随本次提交保存。普通子任务及接续主控创建、恢复前读取合并配置，在线程范围关闭继承的 MCP，并保留残留工具与权限检查。新建普通受管会话、普通子任务和接续主控使用可完整读取的旧式历史，既有分页会话不自动迁移。准备模式、微信分析、独立协作、导入分叉及非受管会话保持原路径。
 - 验证：原 16 项及新增 3 项主控工具隔离测试通过，定点类型检查通过，独立定点审查未发现确定阻断。新增红测在原版创建及恢复分支均复现遗漏。以上不能替代正式安装后的历史读取、原编号读停和晚到结果验收。证据为本轮目录中的 `source-landing-20261107/receipt.json`、`controller-mcp-completion-20261108/qa/logs/tests-result.json` 与 `runtime-blocker-repair-plan.md`。
-- 安装基线：已只读核对另一会话最新安装为 `v1.1.0 (4b86cd5)`，ASAR 摘要 `cc4551afbd08fe37a6fe83cb01acd70f2f8342020a46f70f7b36bde6eb186ee2`。本次候选将在该基线上只重编服务，保留网页、主进程和资源，不回退发布更新，安装前仍须重新核对包身份。依据 `concurrent-installed-after-quit-20261108.json`。
-- 范围：仅工作台原任务主控接续，不包含 PA／desktop_intake 纳管、全局原生文件／命令主控鉴权、OpenAI HTTP 或 Windows 实机验收。源码已施工，新增安装实跑仍待完成，保持 🚧。
+- 当前安装：`v1.1.0 (d4cd310)`，ASAR 摘要 `22fa03054550eff8fb1ba0850b753ef3eb5486e1996cbf0597313cf491a88b42`。仅重编服务，保留 `4b86cd5` 网页、`0f5891d` 主进程及既有资源；签名、完整性、实际启动及 health 200 已核对。原生父回合为 Sol／medium、只读，A/B 两次创建均因 `mcp_servers` 配置 `invalid transport` 失败，未返回稳定任务号、未发生移交，保留失败且不重试。依据 `controller-installed-startup.json` 与 `control-route/native-v2-stopped-result.json`。
+- 范围：仅工作台原任务主控接续，不包含 PA／desktop_intake 纳管、全局原生文件／命令主控鉴权、OpenAI HTTP 或 Windows 实机验收。当前应用、可恢复副本和必要回执保留，未通过的功能保持待验，停止追加模型和安装。
 
 ### [publish-recovery-20261105] 立即补发内恢复异常发布 ✅
 
