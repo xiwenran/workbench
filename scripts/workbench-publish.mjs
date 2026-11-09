@@ -25,7 +25,9 @@ start-publication：--input <包含 revision、taskIds 的 JSON 文件> --confir
 retry-preparation 用于显式恢复准备失败的原任务，会执行准备操作；确认排期直接使用 approve-publication。
 同店铺同主题跨账号须核对 preview.approvals 后，显式传入该预览的 approvalFingerprint；不跳过其他排期约束。
 
-先 context → upload-start/逐文件上传/upload-complete → scan → validate → preview。
+推荐引用原目录：context → register-source（input 为 {"relativePath":"<原笔记目录绝对路径>"}）→ scan → validate → preview，不复制素材。
+项目内目录仍可传相对路径；外部素材也可沿用 upload-start/逐文件上传/upload-complete → scan → validate → preview。
+建档全部成功后，工作台自动删除 upload 会话复制进「发布管理」的对应笔记副本（任务回执 uploadCopyCleanup）；引用的原目录从不自动删除。
 确认成品、文案、账号和时间并完成审查后，才执行 confirm；通过 job 和 records 核验结果。
 确认结果未知时，原批准仍有效才可使用原 previewId 显式再次 confirm --confirm。
 已有任务时返回原 jobId；首次请求未到达时可能首次启动建档。不要创建新预览。

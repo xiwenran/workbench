@@ -88,7 +88,8 @@ export class ZhifaBackupService {
     this.options.idle();
     const projectFiles: Files = {}, publishFacts: Files = {};
     await walk(project.root, ".zhifa", name => runtime.test(name), projectFiles);
-    projectFiles[".zhifa/runtime/sources.json"] ??= Buffer.from(JSON.stringify(project.sources)).toString("base64");
+    // 引用外部目录的素材登记不随备份迁移，只写入项目内登记。
+    projectFiles[".zhifa/runtime/sources.json"] = Buffer.from(JSON.stringify(project.sources)).toString("base64");
     projectFiles[".zhifa/workspace.json"] ??= Buffer.from('{"revision":0,"state":null}').toString("base64");
     for (const [name, value] of Object.entries(projectFiles)) if (name.startsWith(".zhifa/drafts/")) {
       const draft = jsonFile(value);

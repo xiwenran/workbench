@@ -5,7 +5,8 @@ export interface ZhifaRuntimeConfig {
   schedule: { periods: { startTime: string; endTime: string; intervalMinutes: number }[]; isMasterPublisher: boolean };
   defaultMusic: { id: string; text: string } | null;
 }
-export interface ZhifaSource { sourceId: string; label: string; relativePath: string }
+// absolutePath 为引用模式：直接读取外部原笔记目录，不复制进项目；relativePath 此时为空。
+export interface ZhifaSource { sourceId: string; label: string; relativePath: string; absolutePath?: string }
 export interface ZhifaMedia { name: string; size: number; imageIndex: number; url: string }
 export interface ZhifaScanNote { sourceId: string; noteKey: string; folderName: string; topic: string; images: ZhifaMedia[]; videos: ZhifaMedia[]; imageCount: number; videoCount: number; hasVideo: boolean; warnings: string[] }
 export interface ZhifaScanTopic { sourceId: string; topic: string; notes: ZhifaScanNote[] }
@@ -13,7 +14,9 @@ export interface ZhifaScanResult { sources: ZhifaSource[]; topics: ZhifaScanTopi
 export interface ZhifaImportInput { channel?: "yixiaoer" | "bitbrowser"; bitbrowser?: { bindingId: string; review: NonNullable<import("./browser-publishing.js").PublishingTask["review"]> }; sourceId: string; noteKey: string; imageIndexes?: number[]; platform: ZhifaPlatform; accountName: string; scheduledAt: string; title: string; body: string; tags?: string[]; topic?: string }
 export interface ZhifaImportResult { feishuTaskId?: string; noteKey: string; status: "preview" | "created" | "skipped" | "failed" | "unknown"; recordId?: string; error?: string; title?: string; description?: string; tags?: string[]; fingerprint?: string }
 export interface ZhifaImportPreview { previewId: string; approvals?: ZhifaScheduleValidation["approvals"]; approvalFingerprint?: string; records: ZhifaImportResult[]; summary: { total: number; ready: number; skipped: number; failed: number } }
-export interface ZhifaImportJob { id: string; state: "running" | "completed" | "failed"; progress: { done: number; total: number; imageDone: number; imageTotal: number }; results: ZhifaImportResult[]; materialSnapshot?: { previewId: string; root: string; state: "retained" | "released"; cleanupError?: string } }
+export interface ZhifaImportJob { id: string; state: "running" | "completed" | "failed"; progress: { done: number; total: number; imageDone: number; imageTotal: number }; results: ZhifaImportResult[]; materialSnapshot?: { previewId: string; root: string; state: "retained" | "released"; cleanupError?: string }; uploadCopyCleanup?: ZhifaUploadCopyCleanup }
+// 建档全部成功后，只释放工作台上传会话（zhifa-imports）里的笔记副本；引用的原目录与项目内登记目录从不删除。
+export interface ZhifaUploadCopyCleanup { state: "released" | "partial" | "kept" | "none"; removed: string[]; reason?: string; errors?: string[] }
 export interface ZhifaAccount { id: string; platformName: string; platformAccountName: string; aliases: string[]; loginStatus?: string | number; frozen?: boolean; operable?: boolean; authenticated?: boolean }
 export interface ZhifaAccounts { accounts: ZhifaAccount[]; authorization: Record<ZhifaPlatform, string[]> }
 export interface ZhifaRecord { recordId: string; title: string; description: string; tags: string[]; contentType: string; attachments: unknown[]; xiaohongshuAccount: string; douyinAccount: string; xiaohongshuStatus: string; douyinStatus: string; publishTime: string | Date | null; published: boolean; note: string; topic: string; platform: string | null }

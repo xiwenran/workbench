@@ -11,7 +11,7 @@ const runtimeModule = await import(pathToFileURL(path.resolve("vendor/zhifa/inte
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6Xs8AAAAASUVORK5CYII=", "base64");
 const config = (): ZhifaRuntimeConfig => ({ feishu: { appId: "fixture-app", appSecret: "fixture-secret", appToken: "fixture-base", tableId: "fixture-table", tables: { xiaohongshu: { appToken: null, tableId: "" }, douyin: { appToken: null, tableId: "" } } }, yixiaoer: { teamId: "fixture-team", clientId: "", apiKey: "fixture-key" }, schedule: { periods: [], isMasterPublisher: false }, defaultMusic: null });
 function workspace(sourceIds: string[]): ZhifaWorkspaceState { return { schemaVersion: 1, sourceIds, activeTopic: "", selectedNoteKey: "", accounts: [{ label: "账号甲", platform: "xiaohongshu", storeGroup: "店铺甲" }], windows: [{ start: "09:00", end: "18:00" }], intervalMin: 30, startDate: "2026-11-01", assignments: {}, topicOverrides: {}, noteDrafts: {} }; }
-async function fixture(options: { bitbrowser?: ZhifaIntegrationOptions["bitbrowser"]; unknownCreate?: boolean; lostCreateResponse?: boolean; fingerprintError?: boolean; fakeScheduler?: boolean; schedulerStatus?: Partial<ZhifaSchedulerStatus>; slowUploadMs?: number; beforeUpload?: (files: string[]) => Promise<void>; cadence?: (root: string) => PublishingAccountCadence } = {}) {
+async function fixture(options: { releaseUploadCopies?: boolean; bitbrowser?: ZhifaIntegrationOptions["bitbrowser"]; unknownCreate?: boolean; lostCreateResponse?: boolean; fingerprintError?: boolean; fakeScheduler?: boolean; schedulerStatus?: Partial<ZhifaSchedulerStatus>; slowUploadMs?: number; beforeUpload?: (files: string[]) => Promise<void>; cadence?: (root: string) => PublishingAccountCadence } = {}) {
   await fs.mkdir(output, { recursive: true }); const root = await fs.mkdtemp(path.join(output, "fixture-"));
   await fs.mkdir(path.join(root, "p1", "materials", "主题甲", "模板1"), { recursive: true }); await fs.mkdir(path.join(root, "p2"));
   await fs.writeFile(path.join(root, "p1", "materials", "主题甲", "模板1", "1.png"), png);
@@ -71,7 +71,7 @@ async function fixture(options: { bitbrowser?: ZhifaIntegrationOptions["bitbrows
     }
     return runtime;
   };
-  const openService = () => new ZhifaIntegrationService({ bitbrowser: options.bitbrowser, accountCadence, dataRoot: root, getProjectRoot: async id => { assert.ok(["p1", "p2"].includes(id)); return path.join(root, id); }, getRuntimeConfig: async () => runtimeConfig, runtimeFactory });
+  const openService = () => new ZhifaIntegrationService({ releaseUploadCopies: options.releaseUploadCopies, bitbrowser: options.bitbrowser, accountCadence, dataRoot: root, getProjectRoot: async id => { assert.ok(["p1", "p2"].includes(id)); return path.join(root, id); }, getRuntimeConfig: async () => runtimeConfig, runtimeFactory });
   return { service: openService(), openService, root, state, accountCadence, scheduler: () => fakeScheduler, setConfig(value: ZhifaRuntimeConfig) { runtimeConfig = value; } };
 }
 async function prepare(f: Awaited<ReturnType<typeof fixture>>) {
@@ -731,4 +731,70 @@ test('原总览合并比特运行与队列，按原记录去重并保留旧扫�
   running=false;const stopped=(await f.service.status('p1')).scheduler;assert.equal(stopped.running,false);assert.deepEqual(stopped.activePlatforms,['douyin']);
   assert.equal(reads,2);assert.equal(f.state.requests.length,0);assert.equal(f.state.uploads,0);assert.equal(f.state.creates,0);assert.equal(f.state.published,0);
  }finally{await f.service.dispose();}
+});
+
+async function importOnce(f: Awaited<ReturnType<typeof fixture>>, sourceId: string) {
+  const scan = await f.service.scan("p1", [sourceId]); const note = scan.topics[0].notes[0];
+  const current = await f.service.getWorkspaceState("p1");
+  await f.service.saveWorkspaceState("p1", current.revision, workspace([sourceId]));
+  const preview = await f.service.previewImport("p1", [{ sourceId, noteKey: note.noteKey, platform: "xiaohongshu", accountName: "账号甲", scheduledAt: "2026-11-01T09:00+08:00", title: "主题甲", body: "资料正文", tags: ["语文"] }]);
+  assert.equal(preview.summary.ready, 1, JSON.stringify(preview));
+  const { jobId } = await f.service.confirmImport("p1", preview.previewId);
+  return finished(f.service, jobId);
+}
+async function uploadSource(f: Awaited<ReturnType<typeof fixture>>) {
+  const session = await f.service.beginUpload("p1", "上传副本");
+  await f.service.uploadFile("p1", session.uploadId, "主题甲/模板1/1.png", new Blob([new Uint8Array(png)]).stream());
+  await f.service.uploadFile("p1", session.uploadId, "主题甲/模板1/2.png", new Blob([new Uint8Array(png)]).stream());
+  const source = await f.service.completeUpload("p1", session.uploadId);
+  return { source, uploadRoot: path.join(f.root, "p1", source.relativePath) };
+}
+test("引用模式按原路径登记外部笔记目录，建档后原文件保留且不复制进项目", async () => {
+  const f = await fixture();
+  const external = path.join(f.root, "外部笔记", "批次一");
+  await fs.mkdir(path.join(external, "主题甲", "模板1"), { recursive: true });
+  await fs.writeFile(path.join(external, "主题甲", "模板1", "1.png"), png);
+  await assert.rejects(f.service.registerSource("p1", "/"), /范围过大/);
+  await assert.rejects(f.service.registerSource("p1", path.join(f.root, "不存在")), /不存在/);
+  const source = await f.service.registerSource("p1", external);
+  assert.equal(source.absolutePath, await fs.realpath(external)); assert.equal(source.relativePath, "");
+  assert.equal((await f.service.registerSource("p1", external)).sourceId, source.sourceId);
+  const job = await importOnce(f, source.sourceId);
+  assert.equal(job.state, "completed"); assert.equal(job.results[0].status, "created");
+  assert.equal(job.uploadCopyCleanup?.state, "none");
+  assert.ok(await fs.stat(path.join(external, "主题甲", "模板1", "1.png")));
+  await assert.rejects(fs.stat(path.join(f.root, "p1", "zhifa-imports")), /ENOENT/);
+  assert.ok(f.state.uploadedFiles.length >= 1);
+});
+test("上传副本建档全部成功后自动删除该笔记副本并记录日志，上传目录与其他内容保留", async () => {
+  const f = await fixture();
+  const { source, uploadRoot } = await uploadSource(f);
+  const job = await importOnce(f, source.sourceId);
+  assert.equal(job.state, "completed");
+  assert.equal(job.uploadCopyCleanup?.state, "released");
+  assert.deepEqual(job.uploadCopyCleanup?.removed, [path.join(source.relativePath, "主题甲", "模板1")]);
+  await assert.rejects(fs.stat(path.join(uploadRoot, "主题甲")), /ENOENT/);
+  assert.ok((await fs.stat(uploadRoot)).isDirectory());
+  const log = await fs.readFile(path.join(f.root, "p1", ".zhifa", "runtime", "upload-copy-cleanup.log"), "utf8");
+  assert.match(log, /"state":"released"/);
+});
+test("上传副本在建档未全部成功或关闭开关时保留", async () => {
+  const off = await fixture({ releaseUploadCopies: false });
+  const kept = await uploadSource(off);
+  const keptJob = await importOnce(off, kept.source.sourceId);
+  assert.equal(keptJob.uploadCopyCleanup?.state, "kept");
+  assert.ok(await fs.stat(path.join(kept.uploadRoot, "主题甲", "模板1", "1.png")));
+  const broken = await fixture({ unknownCreate: true });
+  const pending = await uploadSource(broken);
+  const failedJob = await importOnce(broken, pending.source.sourceId);
+  assert.equal(failedJob.state, "failed"); assert.equal(failedJob.uploadCopyCleanup?.state, "kept");
+  assert.ok(await fs.stat(path.join(pending.uploadRoot, "主题甲", "模板1", "2.png")));
+});
+test("上传副本目录混有其他内容时不删除", async () => {
+  const f = await fixture();
+  const { source, uploadRoot } = await uploadSource(f);
+  await fs.writeFile(path.join(uploadRoot, "主题甲", "模板1", "说明.txt"), "keep");
+  const job = await importOnce(f, source.sourceId);
+  assert.equal(job.uploadCopyCleanup?.state, "partial");
+  assert.ok(await fs.stat(path.join(uploadRoot, "主题甲", "模板1", "1.png")));
 });

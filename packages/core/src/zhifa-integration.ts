@@ -6,6 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { ZhifaBackupService, type ZhifaBackupSettings } from "./zhifa-backup.js";
 import type { ZhifaScheduleValidation, ZhifaUploadSession, ZhifaMusicLibrary, ZhifaMusicValidation, ZhifaMusicItem, ZhifaRecoveryConfirmation } from "./zhifa-integration-types.js";
+import type { ZhifaUploadCopyCleanup } from "./zhifa-integration-types.js";
 import type { ZhifaRuntimeConfig, ZhifaPlatform, ZhifaSource, ZhifaScanNote, ZhifaScanResult, ZhifaImportInput, ZhifaImportPreview, ZhifaImportResult, ZhifaImportJob, ZhifaAccounts, ZhifaAccount, ZhifaRecord, ZhifaRecordPage, ZhifaSchedulerStatus, ZhifaIntegrationStatus, ZhifaWorkspaceState, ZhifaWorkspaceSnapshot } from "./zhifa-integration-types.js";
 export * from "./zhifa-integration-types.js";
 
@@ -48,6 +49,8 @@ export interface ZhifaIntegrationOptions {
   bitbrowser?: FeishuPublishingImportHandler;
   accountCadence?: PublishingAccountCadence;
   publishingWorkspaceManaged?: boolean;
+  /** 建档全部成功后自动删除上传会话复制进项目的笔记副本，默认开启；传 false 保留副本。 */
+  releaseUploadCopies?: boolean;
   backupSettings?: ZhifaBackupSettings;
   dataRoot: string;
   getProjectRoot(projectId: string): Promise<string>;
@@ -55,7 +58,8 @@ export interface ZhifaIntegrationOptions {
   runtimeModulePath?: string;
   runtimeFactory?: (options: { root: string; publishFactsRoot: string; config: JsonObject }) => ZhifaRuntime;
 }
-interface Context { root: string; dir: string; signature: string; config: ZhifaRuntimeConfig; runtime: ZhifaRuntime; notes: Map<string, RawNote & { sourceId: string; topic: string }>; sources: ZhifaSource[] }
+interface Context { root: string; dir: string; signature: string; config: ZhifaRuntimeConfig; runtime: ZhifaRuntime; notes: Map<string, ScannedNote>; sources: ZhifaSource[] }
+type ScannedNote = RawNote & { sourceId: string; topic: string; sourceRoot: string };
 interface FrozenEntry { recoverRecordId?: string; input: ZhifaImportInput & { topic: string }; images: (RawImage & { hash: string })[]; videos: (RawImage & { hash: string })[]; fingerprint: string; fields: JsonObject }
 interface ImportJournal { state: "creating" | "created" | "unknown"; recordId?: string; noteKey?: string; platform?: ZhifaPlatform; topic?: string }
 interface Preview { projectId: string; signature: string; workspaceRevision: number; entries: FrozenEntry[]; view: ZhifaImportPreview; createdAt: number; jobId?: string }
@@ -138,7 +142,7 @@ export class ZhifaIntegrationService {
   constructor(private options: ZhifaIntegrationOptions) {
     if (options.backupSettings) this.backup = new ZhifaBackupService({
       settings: options.backupSettings,
-      project: async id => { const context = await this.#context(id); return { root: context.root, factsRoot: await this.#factsRoot(), sources: context.sources, validate: (state, sources) => this.#validateWorkspace({ ...context, sources }, state) }; },
+      project: async id => { const context = await this.#context(id); return { root: context.root, factsRoot: await this.#factsRoot(), sources: context.sources.filter(source => !source.absolutePath), validate: (state, sources) => this.#validateWorkspace({ ...context, sources }, state) }; },
       idle: () => { if (this.#disposed || this.#locks.size || this.#loading.size || this.#publishLease || [...this.#jobs.values()].some(job => job.state === "running") || [...this.#contexts.values()].some(context => { const activity = context.runtime.activity(); return activity.running || activity.publishing || activity.scanning || activity.queued; })) fail("请先停止知发任务并等待收尾，再备份或恢复", 409); },
       busy: value => { this.#backupBusy = value; },
       invalidate: () => { for (const context of this.#contexts.values()) context.runtime.dispose(); this.#contexts.clear(); this.#previews.clear(); this.#jobs.clear(); }
@@ -288,17 +292,42 @@ export class ZhifaIntegrationService {
     return this.#locked(projectId, async () => {
       const c = await this.#context(projectId);
       text(relativePath, "素材目录", 1000);
+      if (path.isAbsolute(relativePath)) return this.#registerReference(c, relativePath);
       if (path.isAbsolute(relativePath) || relativePath.split(/[\\/]/).some(p => p === ".." || p.startsWith("."))) fail("请选择项目内的素材目录");
       const target = inside(c.root, await fs.realpath(path.join(c.root, relativePath)));
       if (!(await fs.stat(target)).isDirectory()) fail("请选择素材目录");
       const normalized = path.relative(c.root, target);
-      const existing = c.sources.find(source => source.relativePath === normalized);
+      const existing = c.sources.find(source => !source.absolutePath && source.relativePath === normalized);
       if (existing) return existing;
       const source = { sourceId: randomUUID(), label: path.basename(target), relativePath: normalized };
       c.sources.push(source);
       await atomic(path.join(c.dir, "sources.json"), c.sources);
       return source;
     });
+  }
+  // 引用模式：按原路径登记外部笔记目录，扫描、预览与建档直接读取原文件，不复制进「发布管理」。
+  async #registerReference(c: Context, absolute: string): Promise<ZhifaSource> {
+    if (absolute.split(/[\\/]/).some(p => p === "..")) fail("引用目录不能包含上级跳转");
+    let target: string;
+    try { target = await fs.realpath(absolute); } catch { fail("引用的素材目录不存在"); }
+    if (!(await fs.stat(target)).isDirectory()) fail("请选择素材目录");
+    const home = process.env.HOME ? path.resolve(process.env.HOME) : "";
+    if (target === path.parse(target).root || target === home || target.split(path.sep).filter(Boolean).length < 2) fail("引用目录范围过大，请选择具体的笔记目录");
+    const existing = c.sources.find(source => source.absolutePath === target);
+    if (existing) return existing;
+    const source: ZhifaSource = { sourceId: randomUUID(), label: path.basename(target), relativePath: "", absolutePath: target };
+    c.sources.push(source);
+    await atomic(path.join(c.dir, "sources.json"), c.sources);
+    return source;
+  }
+  async #sourceRoot(c: Context, source: ZhifaSource) {
+    if (source.absolutePath) {
+      let real: string;
+      try { real = await fs.realpath(source.absolutePath); } catch { fail("引用的素材目录已不存在，请重新登记"); }
+      if (real !== source.absolutePath || !(await fs.stat(real)).isDirectory()) fail("引用的素材目录已变化，请重新登记");
+      return real;
+    }
+    return inside(c.root, await fs.realpath(path.join(c.root, source.relativePath)));
   }
   async beginUpload(projectId: string, label: string): Promise<ZhifaUploadSession> {
     return this.#locked(projectId, async () => {
@@ -352,16 +381,16 @@ export class ZhifaIntegrationService {
     const c = await this.#context(projectId);
     if (!Array.isArray(sourceIds) || !sourceIds.length || sourceIds.length > 50) fail("请选择 1 至 50 个素材目录");
     const topics: ZhifaScanResult["topics"] = [];
-    const next = new Map<string, RawNote & { sourceId: string; topic: string }>();
+    const next = new Map<string, ScannedNote>();
     for (const sourceId of [...new Set(sourceIds)]) {
       const source = c.sources.find(s => s.sourceId === sourceId);
       if (!source) fail("素材目录未在当前项目登记");
-      const sourceRoot = inside(c.root, await fs.realpath(path.join(c.root, source.relativePath)));
+      const sourceRoot = await this.#sourceRoot(c, source);
       for (const group of c.runtime.scanImportFolder(sourceRoot)) {
         const notes: ZhifaScanNote[] = [];
         for (const raw of group.notes) {
           const noteKey = `${sourceId}/${raw.noteKey}`;
-          const note = { ...raw, noteKey, sourceId, topic: group.topic };
+          const note = { ...raw, noteKey, sourceId, topic: group.topic, sourceRoot };
           for (const media of [...raw.images, ...(raw.videos || [])]) inside(sourceRoot, await fs.realpath(media.path));
           next.set(noteKey, note);
           const media = (items: RawImage[], kind: string) => items.map((item, imageIndex) => ({ name: item.name, size: item.size, imageIndex, url: `/api/zhifa/media?${new URLSearchParams({ projectId, sourceId, noteKey, kind, index: String(imageIndex) })}` }));
@@ -379,7 +408,7 @@ export class ZhifaIntegrationService {
     const note = c.notes.get(noteKey);
     const file = kind === "image" ? note?.images[index] : kind === "video" ? note?.videos?.[index] : undefined;
     if (!note || note.sourceId !== sourceId || !Number.isInteger(index) || !file) fail("素材不存在", 404);
-    const real = inside(c.root, await fs.realpath(file.path)); if (real !== file.path) fail("素材链接已变化");
+    const real = inside(note.sourceRoot, await fs.realpath(file.path)); if (real !== file.path) fail("素材链接已变化");
     const bytes = await fs.readFile(real);
     if (bytes.length > 300 * 1024 * 1024) fail("素材过大");
     const type: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".mp4": "video/mp4", ".mov": "video/quicktime" };
@@ -526,7 +555,7 @@ export class ZhifaIntegrationService {
     if (!note || note.sourceId !== input.sourceId) fail("素材已变化，请重新扫描");
     const indexes = input.imageIndexes ?? note.images.map((_, index) => index);
     if (!Array.isArray(indexes) || indexes.length > 100 || new Set(indexes).size !== indexes.length || indexes.some(index => !Number.isInteger(index) || !note.images[index])) fail("图片选择无效");
-    const freeze = async (media: RawImage) => { const real = inside(c.root, await fs.realpath(media.path)); if (real !== media.path) fail("素材链接已变化"); const bytes = await fs.readFile(real); if (!bytes.length || bytes.length > 300 * 1024 * 1024) fail("素材为空或过大"); return { ...media, path: real, size: bytes.length, hash: sha(bytes) }; };
+    const freeze = async (media: RawImage) => { const real = inside(note.sourceRoot, await fs.realpath(media.path)); if (real !== media.path) fail("素材链接已变化"); const bytes = await fs.readFile(real); if (!bytes.length || bytes.length > 300 * 1024 * 1024) fail("素材为空或过大"); return { ...media, path: real, size: bytes.length, hash: sha(bytes) }; };
     const images = await Promise.all(indexes.map(index => freeze(note.images[index])));
     const videos = await Promise.all((note.videos || []).map(freeze));
     if (!images.length && !videos.length) fail("笔记没有可用素材");
@@ -641,11 +670,11 @@ export class ZhifaIntegrationService {
         throw error;
       }
       preview.jobId = job.id; this.#jobs.set(job.id, job);
-      void this.#runImport(c, { ...preview, entries: snapshot.entries }, job).catch(() => { const current = this.#jobs.get(job.id); if (current) current.state = "failed"; });
+      void this.#runImport(c, { ...preview, entries: snapshot.entries }, job, preview.entries).catch(() => { const current = this.#jobs.get(job.id); if (current) current.state = "failed"; });
       return { jobId: job.id };
     });
   }
-  async #runImport(c: Context, preview: Preview, job: ZhifaImportJob) {
+  async #runImport(c: Context, preview: Preview, job: ZhifaImportJob, originals: FrozenEntry[] = []) {
     for (const entry of preview.entries) {
       let creating = false;
       let linkFields: JsonObject | undefined;
@@ -703,8 +732,49 @@ export class ZhifaIntegrationService {
       try { await fs.rm(job.materialSnapshot.root, { recursive: true, force: true }); job.materialSnapshot.state = "released"; }
       catch { job.materialSnapshot.cleanupError = "建档已完成，冻结副本未能释放，请按本任务路径核对"; }
     }
+    job.uploadCopyCleanup = await this.#releaseUploadCopies(c, originals, job, failed).catch(error => ({ state: "kept" as const, removed: [], reason: error instanceof Error ? error.message : "副本清理异常，已保留" }));
     job.state = failed ? "failed" : "completed";
     await atomic(path.join(c.dir, `job-${job.id}.json`), job);
+  }
+  // 只删除上传会话（zhifa-imports/<uploadId>）里已成功建档的笔记目录；引用目录和项目内登记目录永不删除。
+  async #releaseUploadCopies(c: Context, entries: FrozenEntry[], job: ZhifaImportJob, failed: boolean): Promise<ZhifaUploadCopyCleanup> {
+    const log = async (value: ZhifaUploadCopyCleanup) => {
+      try { await fs.appendFile(path.join(c.dir, "upload-copy-cleanup.log"), JSON.stringify({ at: new Date().toISOString(), jobId: job.id, ...value }) + "\n", { mode: 0o600 }); } catch { /* 日志失败不影响建档结果 */ }
+      return value;
+    };
+    const uploadSources = new Map(c.sources.filter(s => !s.absolutePath && /^zhifa-imports[\\/][a-f0-9-]{36}$/i.test(s.relativePath)).map(s => [s.sourceId, s]));
+    const candidates = entries.filter(entry => uploadSources.has(entry.input.sourceId));
+    if (!candidates.length) return log({ state: "none", removed: [], reason: "本批素材为引用或项目内目录，无工作台副本" });
+    if (this.options.releaseUploadCopies === false) return log({ state: "kept", removed: [], reason: "已关闭自动清理工作台副本" });
+    if (failed || job.results.length !== entries.length) return log({ state: "kept", removed: [], reason: "本批未全部上传成功，保留全部副本" });
+    const succeeded = new Set(job.results.filter(r => (r.status === "created" || r.status === "skipped") && r.recordId).map(r => r.noteKey));
+    const removed: string[] = []; const errors: string[] = [];
+    for (const entry of candidates) {
+      const source = uploadSources.get(entry.input.sourceId)!;
+      if (!succeeded.has(entry.input.noteKey)) { errors.push(`${entry.input.noteKey}: 未确认建档，保留`); continue; }
+      try {
+        const uploadRoot = path.join(c.root, source.relativePath);
+        if (await fs.realpath(uploadRoot) !== uploadRoot) fail("上传目录已变化");
+        const dirs = new Set([...entry.images, ...entry.videos].map(media => path.dirname(media.path)));
+        if (dirs.size !== 1) fail("笔记素材不在同一目录");
+        const noteDir = [...dirs][0]!;
+        const rel = path.relative(uploadRoot, noteDir);
+        if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) fail("笔记目录不在上传副本内");
+        const info = await fs.lstat(noteDir);
+        if (!info.isDirectory() || info.isSymbolicLink() || await fs.realpath(noteDir) !== noteDir) fail("笔记副本目录包含异常链接");
+        for (const item of await fs.readdir(noteDir, { withFileTypes: true })) {
+          if (item.name === ".DS_Store") continue;
+          if (!item.isFile() || !/\.(png|jpe?g|webp|gif|mp4|mov|avi|mkv)$/i.test(item.name)) fail("笔记副本目录含其他内容，已保留");
+        }
+        await fs.rm(noteDir, { recursive: true });
+        removed.push(path.relative(c.root, noteDir));
+        c.notes.delete(entry.input.noteKey);
+        for (let parent = path.dirname(noteDir); parent !== uploadRoot && path.relative(uploadRoot, parent) && !path.relative(uploadRoot, parent).startsWith(".."); parent = path.dirname(parent)) {
+          try { await fs.rmdir(parent); } catch { break; }
+        }
+      } catch (error) { errors.push(`${entry.input.noteKey}: ${error instanceof Error ? error.message : "删除失败"}`); }
+    }
+    return log({ state: errors.length ? "partial" : "released", removed, ...(errors.length ? { errors } : {}) });
   }
   async importJob(projectId: string, jobId: string): Promise<ZhifaImportJob> {
     if (!/^[a-f0-9-]{36}$/i.test(jobId)) fail("任务编号无效");
