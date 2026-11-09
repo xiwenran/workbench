@@ -211,11 +211,16 @@ export class ZhifaIntegrationService {
     if (bitbrowser) {
       const scheduled = new Map((status.scheduledTasks || []).map(task => [task.recordId, task]));
       let scheduledCount = status.scheduledCount - ((status.scheduledTasks?.length || 0) - scheduled.size);
+      const yixiaoerCount = scheduledCount;
       for (const task of bitbrowser.scheduledTasks || []) {
         if (!scheduled.has(task.recordId)) scheduledCount++;
         scheduled.set(task.recordId, task);
       }
       scheduler = { ...status, running: status.running || bitbrowser.running,
+        channels: {
+          yixiaoer: { running: status.running, scheduledCount: yixiaoerCount },
+          bitbrowser: { running: bitbrowser.running, scheduledCount: new Set((bitbrowser.scheduledTasks || []).map(task => task.recordId)).size }
+        },
         activePlatforms: [...new Set([...status.activePlatforms, ...(bitbrowser.running ? ['xiaohongshu'] : [])])],
         scheduledCount,
         scheduledTasks: [...scheduled.values()].sort((a,b) => a.publishTime - b.publishTime) };

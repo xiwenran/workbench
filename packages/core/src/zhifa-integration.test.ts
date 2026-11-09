@@ -692,6 +692,7 @@ test('原总览合并比特运行与队列，按原记录去重并保留旧扫�
  });
  try{
   const status=(await f.service.status('p1')).scheduler;
+  assert.deepEqual(status.channels,{yixiaoer:{running:false,scheduledCount:1},bitbrowser:{running:true,scheduledCount:2}});
   assert.equal(status.running,true);assert.deepEqual(status.activePlatforms,['douyin','xiaohongshu']);assert.equal(status.scheduledCount,2);
   assert.deepEqual(status.scheduledTasks?.map(x=>[x.recordId,x.title]),[['rec-shared','比特原篇'],['rec-bit','比特下一篇']]);
   assert.equal(status.nextCheck,'2030-01-01T01:00:00Z');assert.deepEqual(status.recentLogs,[{level:'info',message:'原扫描日志'}]);assert.deepEqual(status.currentProgress,{active:true,title:'原渠道任务'});

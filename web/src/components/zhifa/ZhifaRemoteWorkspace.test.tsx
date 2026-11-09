@@ -16,7 +16,7 @@ test("原工作台接真实typed业务桥：恢复项目草稿、审批阻断、
   const methods = ["getZhifaStatus", "getZhifaWorkspaceState", "saveZhifaWorkspaceState", "scanZhifaSources", "listZhifaAccounts", "listZhifaRecords", "validateZhifaSchedule", "previewZhifaImport", "confirmZhifaImport", "getZhifaImportJob", "startZhifaScheduler", "publishZhifaRecord", "createZhifaUploadSession", "uploadZhifaSourceFile", "completeZhifaUploadSession"] as const;
   const originals = Object.fromEntries(methods.map((name) => [name, workbenchApi[name]]));
   const state: ZhifaWorkspaceState = { ...createZhifaWorkspace(), sourceIds: ["source-1"], activeTopic: "source-1:教学", selectedNoteKey: "note-1", accounts: [{ label: "账号一", platform: "xiaohongshu", storeGroup: "店铺一" }], assignments: { "note-1": { xhs: "账号一", dy: "", time: "2026-10-19T10:00", manual: true } }, noteDrafts: { "note-1": { title: "已编辑标题", body: "已编辑正文", tags: ["教学"], imageIndexes: [0], skipped: false } } };
-  const serviceStatus: ZhifaIntegrationStatus = { capabilities: { sourceScan: true, remoteAccounts: true, remoteRecords: true, import: true, publisherControl: true, musicValidation: true, schedulerPlatforms: ["xiaohongshu"] }, configured: { feishu: true, yixiaoer: true }, scheduler: { running: false, activePlatforms: [], nextCheck: null, scheduledCount: 0, scheduledTasks: [], schedule: {}, recentLogs: [], currentProgress: null }, imports: [] };
+  const serviceStatus: ZhifaIntegrationStatus = { capabilities: { sourceScan: true, remoteAccounts: true, remoteRecords: true, import: true, publisherControl: true, musicValidation: true, schedulerPlatforms: ["xiaohongshu"] }, configured: { feishu: true, yixiaoer: true }, scheduler: { running: true, channels: { yixiaoer: { running: false, scheduledCount: 0 }, bitbrowser: { running: true, scheduledCount: 0 } }, activePlatforms: ["xiaohongshu"], nextCheck: null, scheduledCount: 0, scheduledTasks: [], schedule: {}, recentLogs: [], currentProgress: null }, imports: [] };
   let approval = true, previewCalls = 0, confirmCalls = 0, startCalls = 0, publishCalls = 0;
   const writes: { projectId: string; revision: number; state: ZhifaWorkspaceState }[] = [];
   workbenchApi.getZhifaStatus = async () => serviceStatus;
@@ -52,6 +52,9 @@ test("原工作台接真实typed业务桥：恢复项目草稿、审批阻断、
     await act(async () => button("校验并预览导入").click()); assert.equal(previewCalls, 1);
     await act(async () => button("确认导入飞书").click()); assert.equal(confirmCalls, 0); assert.ok(document.querySelector('[role="dialog"]'));
     await act(async () => (document.querySelector('[role="dialog"] .workbench-modal__actions button:last-child') as HTMLButtonElement).click()); assert.equal(confirmCalls, 1); assert.match(document.body.textContent!, /已创建飞书记录/);
+    assert.match(document.body.textContent!, /蚁小二 已停止/);
+    assert.match(document.body.textContent!, /比特 运行中/);
+    assert.equal(button("启动").disabled, false);
     await act(async () => button("启动").click()); assert.equal(startCalls, 0);
     await act(async () => button("取消").click()); assert.equal(startCalls, 0);
     await act(async () => button("立即补发").click()); assert.equal(publishCalls, 0);
