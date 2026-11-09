@@ -10,11 +10,26 @@ import type { ZhifaRuntimeConfig, ZhifaPlatform, ZhifaSource, ZhifaScanNote, Zhi
 export * from "./zhifa-integration-types.js";
 
 import type { FeishuPublishingImportHandler } from "./feishu-publishing-bridge.js";
+import type { PublishingAccountCadence } from "./publishing-account-cadence.js";
 
 type JsonObject = Record<string, unknown>;
 interface RawImage { path: string; name: string; size: number }
 interface RawNote { noteKey: string; folderName: string; images: RawImage[]; videos?: RawImage[]; warnings?: string[] }
 interface RawTopic { topic: string; notes: RawNote[] }
+type ScheduledZhifaRecord = Pick<ZhifaRecord, "recordId" | "title" | "xiaohongshuAccount">;
+type ZhifaProcessOptions = { recoverBeforePublish?: boolean };
+type ZhifaProcessResult = { published: number; failed: number; submitted?: number; deferred?: number };
+interface ZhifaScheduler {
+  start(options: { platforms: string[] }): void;
+  stop(): void;
+  manualPublishNow(options?: { recovery?: ZhifaRecoveryConfirmation }): Promise<unknown>;
+  publishSpecificRecord(id: string, options?: { recovery?: ZhifaRecoveryConfirmation }): Promise<unknown>;
+  processSingleRecord?(record: ScheduledZhifaRecord, options?: ZhifaProcessOptions): Promise<ZhifaProcessResult>;
+  refreshRecordForPublish?(record: ScheduledZhifaRecord, options: ZhifaProcessOptions): Promise<ScheduledZhifaRecord | null>;
+  getPublishScope?(record: ScheduledZhifaRecord, platform: "xiaohongshu"): unknown;
+  publishAttempts?: { read(scope: unknown): { attempts: Record<string, { state: string; taskId?: string | null; events: { state: string }[] }> } };
+  log?(level: "warn", text: string): void;
+}
 export interface ZhifaRuntime {
   feishu: { updateRecord(recordId: string, fields: JsonObject, platform: ZhifaPlatform): Promise<unknown>; getAccessToken(): Promise<string>; getTableFields(platform: ZhifaPlatform): Promise<string[]>; getRecords(filter?: unknown, platform?: ZhifaPlatform): Promise<JsonObject[]>; parseRecord(record: unknown): ZhifaRecord; findRecordByFingerprint(fingerprint: string, platform: ZhifaPlatform): Promise<string | null>; uploadLocalImagesToFeishu(files: string[], options: { platform: ZhifaPlatform; useRecovery: boolean; onProgress: (done: number, total: number) => void }): Promise<{ fileToken: string }[]>; };
   publisher: { ensureLogin(config: unknown): Promise<void>; getAccountList(): Promise<JsonObject[]>; collectAccountAliases(account: JsonObject): string[]; getMusicCategories(accountId: string): Promise<unknown>; browseMusicByAccount(accountId: string, options: unknown): Promise<unknown>; validateMusicSelection(accountId: string, music: unknown): Promise<unknown> };
@@ -22,7 +37,7 @@ export interface ZhifaRuntime {
   validateImportSchedule(input: unknown): ZhifaScheduleValidation;
   collectReservations(records: ZhifaRecord[]): JsonObject[];
   createRecordOnce(fields: JsonObject, platform: ZhifaPlatform): Promise<{ recordId: string }>;
-  getScheduler(): { start(options: { platforms: string[] }): void; stop(): void; manualPublishNow(options?: { recovery?: ZhifaRecoveryConfirmation }): Promise<unknown>; publishSpecificRecord(id: string, options?: { recovery?: ZhifaRecoveryConfirmation }): Promise<unknown> };
+  getScheduler(): ZhifaScheduler;
   status(): ZhifaSchedulerStatus;
   activity(): { running: boolean; publishing: boolean; scanning: boolean; queued: number };
   authorization(): Partial<Record<ZhifaPlatform, string[]>>;
@@ -31,6 +46,7 @@ export interface ZhifaRuntime {
 }
 export interface ZhifaIntegrationOptions {
   bitbrowser?: FeishuPublishingImportHandler;
+  accountCadence?: PublishingAccountCadence;
   publishingWorkspaceManaged?: boolean;
   backupSettings?: ZhifaBackupSettings;
   dataRoot: string;
@@ -50,6 +66,44 @@ function fail(message: string, status: 400 | 409 | 404 | 503 = 400): never { thr
 const sha = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 async function fileHash(file: string) { const hash = createHash("sha256"); for await (const chunk of createReadStream(file)) hash.update(chunk); return hash.digest("hex"); }
 const platforms: ZhifaPlatform[] = ["xiaohongshu", "douyin"];
+function useAccountCadence(scheduler: ZhifaScheduler, cadence: PublishingAccountCadence) {
+  const process = scheduler.processSingleRecord?.bind(scheduler);
+  const refresh = scheduler.refreshRecordForPublish?.bind(scheduler);
+  const scopeFor = scheduler.getPublishScope?.bind(scheduler);
+  const attempts = scheduler.publishAttempts;
+  if (!process || !refresh || !scopeFor || !attempts) throw new Error("蚁小二自动发布入口缺少共享限频所需的提交记录");
+  scheduler.processSingleRecord = async (record, options) => {
+    if (options?.recoverBeforePublish || !record.xiaohongshuAccount) return process(record, options);
+    const deferred = { published: 0, failed: 0, deferred: 1 };
+    const latest = await refresh(record, options ?? {}).catch(() => undefined);
+    if (!latest || latest.xiaohongshuAccount !== record.xiaohongshuAccount) return deferred;
+    const scope = scopeFor(record, "xiaohongshu");
+    const previous = new Set(Object.keys(attempts.read(scope).attempts));
+    const reservation = await cadence.acquire(record.xiaohongshuAccount).catch(() => undefined);
+    if (!reservation) {
+      scheduler.log?.("warn", "账号发布间隔记录暂不可用，本条留待下一轮扫描");
+      return deferred;
+    }
+    if (!reservation.allowed) {
+      if (reservation.retryAt) {
+        const time = new Date(reservation.retryAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" });
+        scheduler.log?.("warn", `《${record.title}》达到同账号发布间隔，${time} 后继续`);
+      }
+      return deferred;
+    }
+    let mayHaveSubmitted = true;
+    try {
+      const result = await process(record, options);
+      mayHaveSubmitted = result.published > 0 || (result.submitted ?? 0) > 0
+        || Object.entries(attempts.read(scope).attempts).some(([id, attempt]) => !previous.has(id) &&
+          (Boolean(attempt.taskId) || (["submitting", "unknown"].includes(attempt.state) && attempt.events.some(event => event.state === "submitting"))));
+      return result;
+    } finally {
+      try { await reservation.finish(mayHaveSubmitted); }
+      catch { scheduler.log?.("warn", "账号发布间隔暂未保存，保留原提交事实并等待下轮"); }
+    }
+  };
+}
 function platform(value: unknown): ZhifaPlatform { if (!platforms.includes(value as ZhifaPlatform)) fail("请选择小红书或抖音"); return value as ZhifaPlatform; }
 function text(value: unknown, label: string, max = 500, empty = false): string { if (typeof value !== "string" || value.length > max || (!empty && !value.trim()) || /[\x00]/.test(value)) fail(`${label}不正确`); return value; }
 function readImportFingerprint(fields: JsonObject) {
@@ -717,7 +771,9 @@ export class ZhifaIntegrationService {
       lease.preparing = false;
       if (action === "start") {
         if (JSON.stringify(input.platforms) !== '["xiaohongshu"]') fail("当前调度仅支持小红书");
-        runtime.getScheduler().start({ platforms: input.platforms! });
+        const scheduler = runtime.getScheduler();
+        if (this.options.accountCadence) useAccountCadence(scheduler, this.options.accountCadence);
+        scheduler.start({ platforms: input.platforms! });
         try { await this.options.bitbrowser?.start?.(projectId); }
         catch(error){runtime.dispose();throw error;}
         return runtime.status();

@@ -94,6 +94,7 @@ import { createIntegrationRuntimeCredentials, IntegrationSettingsService, valida
 import { SettingsStore } from "../../packages/core/src/settings-store.js";
 import { ZhifaIntegrationService } from "../../packages/core/src/zhifa-integration.js";
 import { PublishingWorkspaceService } from '../../packages/core/src/publishing-workspace.js';
+import { PublishingAccountCadence } from '../../packages/core/src/publishing-account-cadence.js';
 import { FeishuPublishingBridge } from '../../packages/core/src/feishu-publishing-bridge.js';
 import { BitBrowserClient } from '../../packages/core/src/publishing-bitbrowser.js';
 import { BitBrowserFeedbackClient } from '../../packages/core/src/operations-feedback-bitbrowser.js';
@@ -415,7 +416,9 @@ export async function startLocalService(options: LocalServiceOptions) {
     })
   });
   let feishuPublishingBridge: FeishuPublishingBridge;
+  const accountCadence = new PublishingAccountCadence(path.join(options.appDataDir, 'publishing-account-cadence.json'));
   const publishingWorkspace = new PublishingWorkspaceService({
+    accountCadence,
     beforeSubmit: (projectId,item)=>feishuPublishingBridge.beforeSubmit(projectId,item),
     afterOutcome: (projectId,item)=>feishuPublishingBridge.afterOutcome(projectId,item),
     projectRoot: async id => (await svc.getProject(id)).path,
@@ -432,6 +435,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     drafts: id => svc.listLocalDrafts(id, '')
   });
   const zhifaIntegration = new ZhifaIntegrationService({
+    accountCadence,
     bitbrowser: {
       start: projectId=>feishuPublishingBridge.start(projectId),
       stop: projectId=>feishuPublishingBridge.stop(projectId),

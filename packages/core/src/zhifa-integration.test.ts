@@ -4,18 +4,21 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { ZhifaIntegrationService, type ZhifaIntegrationOptions, type ZhifaRuntime, type ZhifaRuntimeConfig, type ZhifaWorkspaceState, type ZhifaImportInput, type ZhifaSchedulerStatus } from "./zhifa-integration.js";
+import { PublishingAccountCadence } from "./publishing-account-cadence.js";
 
 const output = path.resolve(".tmp/full-integration-20261017/zhifa");
 const runtimeModule = await import(pathToFileURL(path.resolve("vendor/zhifa/integration-runtime.mjs")).href);
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6Xs8AAAAASUVORK5CYII=", "base64");
 const config = (): ZhifaRuntimeConfig => ({ feishu: { appId: "fixture-app", appSecret: "fixture-secret", appToken: "fixture-base", tableId: "fixture-table", tables: { xiaohongshu: { appToken: null, tableId: "" }, douyin: { appToken: null, tableId: "" } } }, yixiaoer: { teamId: "fixture-team", clientId: "", apiKey: "fixture-key" }, schedule: { periods: [], isMasterPublisher: false }, defaultMusic: null });
 function workspace(sourceIds: string[]): ZhifaWorkspaceState { return { schemaVersion: 1, sourceIds, activeTopic: "", selectedNoteKey: "", accounts: [{ label: "账号甲", platform: "xiaohongshu", storeGroup: "店铺甲" }], windows: [{ start: "09:00", end: "18:00" }], intervalMin: 30, startDate: "2026-11-01", assignments: {}, topicOverrides: {}, noteDrafts: {} }; }
-async function fixture(options: { bitbrowser?: ZhifaIntegrationOptions["bitbrowser"]; unknownCreate?: boolean; lostCreateResponse?: boolean; fingerprintError?: boolean; fakeScheduler?: boolean; schedulerStatus?: Partial<ZhifaSchedulerStatus>; slowUploadMs?: number; beforeUpload?: (files: string[]) => Promise<void> } = {}) {
+async function fixture(options: { bitbrowser?: ZhifaIntegrationOptions["bitbrowser"]; unknownCreate?: boolean; lostCreateResponse?: boolean; fingerprintError?: boolean; fakeScheduler?: boolean; schedulerStatus?: Partial<ZhifaSchedulerStatus>; slowUploadMs?: number; beforeUpload?: (files: string[]) => Promise<void>; cadence?: (root: string) => PublishingAccountCadence } = {}) {
   await fs.mkdir(output, { recursive: true }); const root = await fs.mkdtemp(path.join(output, "fixture-"));
   await fs.mkdir(path.join(root, "p1", "materials", "主题甲", "模板1"), { recursive: true }); await fs.mkdir(path.join(root, "p2"));
   await fs.writeFile(path.join(root, "p1", "materials", "主题甲", "模板1", "1.png"), png);
   const state = { requests: [] as { url: string; method: string; data: unknown }[], creates: 0, uploads: 0, published: 0, uploadedFiles: [] as { path: string; bytes: Buffer; mode: number }[], rows: [] as { record_id: string; fields: Record<string, unknown> }[], configurations: [] as Record<string, unknown>[] };
   let runtimeConfig = config();
+  let fakeScheduler: ReturnType<ZhifaRuntime["getScheduler"]> | undefined;
+  const accountCadence = options.cadence?.(root);
   const runtimeFactory: NonNullable<ZhifaIntegrationOptions["runtimeFactory"]> = args => {
     state.configurations.push(args.config);
     const runtime: ZhifaRuntime = runtimeModule.createZhifaRuntime({ ...args, axiosAdapter: async (request: { url: string; method: string; data?: string }) => {
@@ -55,13 +58,21 @@ async function fixture(options: { bitbrowser?: ZhifaIntegrationOptions["bitbrows
       runtime.authorization = () => ({ xiaohongshu: ["账号甲"] });
       runtime.status = () => ({ running, activePlatforms: running ? ["xiaohongshu"] : [], nextCheck: null, scheduledCount: 0, scheduledTasks: [], schedule: {}, recentLogs: [], currentProgress: null, ...options.schedulerStatus });
       runtime.activity = () => ({ running, publishing: false, scanning: false, queued: 0 });
-      runtime.getScheduler = () => ({ start() { running = true; }, stop() { running = false; }, async manualPublishNow() { state.published++; }, async publishSpecificRecord() { state.published++; } });
+      const scheduler: ReturnType<ZhifaRuntime["getScheduler"]> = {
+        start() { running = true; }, stop() { running = false; },
+        async manualPublishNow() { state.published++; }, async publishSpecificRecord() { state.published++; },
+        async processSingleRecord() { state.published++; return { published: 0, failed: 0, submitted: 1 }; },
+        async refreshRecordForPublish(record) { return record; },
+        getPublishScope(record) { return record.recordId; },
+        publishAttempts: { read() { return { attempts: {} }; } },
+      };
+      runtime.getScheduler = () => { fakeScheduler = scheduler; return scheduler; };
       runtime.dispose = () => { running = false; };
     }
     return runtime;
   };
-  const openService = () => new ZhifaIntegrationService({ bitbrowser: options.bitbrowser, dataRoot: root, getProjectRoot: async id => { assert.ok(["p1", "p2"].includes(id)); return path.join(root, id); }, getRuntimeConfig: async () => runtimeConfig, runtimeFactory });
-  return { service: openService(), openService, root, state, setConfig(value: ZhifaRuntimeConfig) { runtimeConfig = value; } };
+  const openService = () => new ZhifaIntegrationService({ bitbrowser: options.bitbrowser, accountCadence, dataRoot: root, getProjectRoot: async id => { assert.ok(["p1", "p2"].includes(id)); return path.join(root, id); }, getRuntimeConfig: async () => runtimeConfig, runtimeFactory });
+  return { service: openService(), openService, root, state, accountCadence, scheduler: () => fakeScheduler, setConfig(value: ZhifaRuntimeConfig) { runtimeConfig = value; } };
 }
 async function prepare(f: Awaited<ReturnType<typeof fixture>>) {
   const source = await f.service.registerSource("p1", "materials"); const scan = await f.service.scan("p1", [source.sourceId]);
@@ -197,6 +208,27 @@ test("真实资源工厂隔离、主机默认拒绝及跨项目调度互斥（�
   await f.service.scheduler("p1", "start", { platforms: ["xiaohongshu"] }); await assert.rejects(f.service.scheduler("p2", "start", { platforms: ["xiaohongshu"] }), /另一个项目/);
   await f.service.scheduler("p1", "stop"); await f.service.scheduler("p2", "start", { platforms: ["xiaohongshu"] }); await f.service.dispose(); assert.equal(f.state.published, 0);
   assert.notEqual(f.state.configurations[0], f.state.configurations.at(-1));
+});
+test("蚁小二自动扫描与比特共用账号计数，人工处理沿用原入口", async () => {
+  let now = 1_800_000_000_000;
+  const f = await fixture({ fakeScheduler: true, cadence: root => new PublishingAccountCadence(path.join(root, "cadence.json"), () => now) });
+  try {
+    const master = config();
+    master.schedule.isMasterPublisher = true;
+    f.setConfig(master);
+    const bit = await f.accountCadence!.acquire("账号甲");
+    assert.ok(bit.allowed);
+    await bit.finish(true);
+    await f.service.scheduler("p1", "start", { platforms: ["xiaohongshu"] });
+    const scheduler = f.scheduler()!;
+    const record = { recordId: "rec-ant", title: "测试稿", xiaohongshuAccount: "账号甲" };
+    assert.equal((await scheduler.processSingleRecord!(record)).submitted, 1);
+    assert.equal((await scheduler.processSingleRecord!({ ...record, recordId: "rec-third" })).deferred, 1);
+    assert.equal(f.state.published, 1);
+    assert.equal((await scheduler.processSingleRecord!({ ...record, recordId: "rec-manual" }, { recoverBeforePublish: true })).submitted, 1);
+    now += 30 * 60_000;
+    assert.equal((await scheduler.processSingleRecord!({ ...record, recordId: "rec-third" })).submitted, 1);
+  } finally { await f.service.dispose(); }
 });
 
 test("关闭发布主机停止活动租约，关闭期间新发布被拒绝", async () => {

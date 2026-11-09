@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { PublishingWorkspaceService } from './publishing-workspace.js';
 import { PublishingLedger } from './publishing-ledger.js';
+import { PublishingAccountCadence } from './publishing-account-cadence.js';
 import { BrowserPublishingService, type PublishingTask, type PublishingPreview } from './browser-publishing.js';
 import {PublishingBeforeClickError} from './publishing-submission.js';
 import { PublishingSafetyStop } from './publishing-safety.js';
@@ -47,6 +48,42 @@ async function prepared(f: Awaited<ReturnType<typeof fixture>>) {
   view = await f.service.createTask('p1', view.revision, f.input);
   return f.service.prepare('p1', view.revision, view.tasks[0]!.id);
 }
+test('比特同步已到点的飞书排期，达到共享限频后半小时才提交原任务', async () => {
+  const f = await fixture();
+  const accountCadence = new PublishingAccountCadence(path.join(f.root, 'cadence.json'), f.options.now);
+  const remoteTime = new Date(f.options.now() - 4 * 60 * 60_000).toISOString();
+  const service = new PublishingWorkspaceService({
+    ...f.options, accountCadence,
+    beforeSubmit: async (_id, task) => task.scheduleScan && task.scheduledAt !== remoteTime
+      ? { scheduledAt: remoteTime, expected: 'e'.repeat(64) } : task.scheduledAt === remoteTime,
+  });
+  try {
+    for (let sent = 0; sent < 2; sent++) {
+      const previous = await accountCadence.acquire('账号A');
+      assert.ok(previous.allowed);
+      await previous.finish(true);
+    }
+    const id = await service.importFeishuTask('p1', f.input, {
+      recordId: 'rec-overdue', fingerprint: 'b'.repeat(64), bindingId: f.bindingId, expected: 'c'.repeat(64),
+    });
+    await service.start('p1', true);
+    await service.tick('p1');
+    const delayed = (await service.view('p1')).tasks[0]!;
+    assert.equal(delayed.id, id);
+    assert.equal(delayed.status, 'queued');
+    assert.equal(delayed.scheduledAt, remoteTime);
+    assert.match(delayed.message ?? '', /达到自动发布间隔/);
+    assert.equal(f.prepares(), 0);
+    f.advance(30 * 60_000 - 1);
+    await service.tick('p1');
+    assert.equal(f.submits(), 0);
+    f.advance(1);
+    await service.tick('p1');
+    await service.tick('p1');
+    assert.equal(f.submits(), 1);
+    assert.equal((await service.view('p1')).tasks[0]!.id, id);
+  } finally { await service.dispose(); await f.service.dispose(); }
+});
 test('到点核验新受理笔记，飞书写入失败只补写状态，原篇只提交一次', async () => {
   const f = await fixture(), postId = 'a'.repeat(24);
   let submits = 0, observations = 0, writes = 0, releases = 0;
