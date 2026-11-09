@@ -47,6 +47,59 @@ async function prepared(f: Awaited<ReturnType<typeof fixture>>) {
   view = await f.service.createTask('p1', view.revision, f.input);
   return f.service.prepare('p1', view.revision, view.tasks[0]!.id);
 }
+test('到点核验新受理笔记，飞书写入失败只补写状态，原篇只提交一次', async () => {
+  const f = await fixture(), postId = 'a'.repeat(24);
+  let submits = 0, observations = 0, writes = 0, releases = 0;
+  const service = new PublishingWorkspaceService({
+    ...f.options,
+    beforeSubmit: async () => true,
+    afterOutcome: async (_projectId, item) => {
+      if (item.status === 'published' && ++writes === 1) throw Error('飞书暂时不可用');
+    },
+    adapter: () => ({
+      ...f.options.adapter(),
+      submit: async (_task, _preview, progress) => {
+        submits++;
+        await progress?.({ stage: 'validated', code: 'validation-passed' });
+        await progress?.({ stage: 'pointer-intent', code: 'pointer-dispatch-intent' });
+        return { source: 'observed-create-response', postId, requestId: 'request-1' };
+      },
+      verify: async task => ({ status: 'pending', source: 'xiaohongshu-create-response', accountId: task.accountId, taskId: postId, providerStatus: 'accepted' }),
+      observeCreatorPublication: async (task, submittedAt, id) => {
+        assert.equal(id, postId);
+        observations++;
+        const evidence = { source: 'creator-published-list' as const, checkedAt: submittedAt, accountId: task.accountId };
+        return observations === 1 ? { ...evidence, status: 'unresolved' }
+          : { ...evidence, status: 'published', postId, title: task.title, publishedAt: submittedAt };
+      },
+      release: async () => { releases++; },
+    }),
+  });
+  try {
+    await service.importFeishuTask('p1', f.input, { recordId: 'rec-outcome', fingerprint: 'b'.repeat(64), bindingId: f.bindingId, expected: 'c'.repeat(64) });
+    await service.start('p1');
+    await service.tick('p1');
+    assert.equal((await service.view('p1')).tasks[0]?.status, 'submitting');
+    assert.equal(observations, 0);
+    f.advance(5 * 60_000);
+    await service.tick('p1');
+    assert.equal((await service.view('p1')).tasks[0]?.status, 'submitting');
+    assert.equal(observations, 1);
+    await service.tick('p1');
+    assert.equal(observations, 1);
+    f.advance(30 * 60_000);
+    await service.tick('p1');
+    const item = (await service.view('p1')).tasks[0]!;
+    assert.equal(item.status, 'published');
+    assert.match(item.message ?? '', /飞书状态回写未完成/);
+    f.advance(30 * 60_000);
+    await service.tick('p1');
+    const written = (await service.view('p1')).tasks[0]!;
+    assert.equal(written.message, undefined);
+    assert.equal(written.nextFeishuOutcomeCheckAt, undefined);
+    assert.deepEqual({ submits, observations, writes, releases }, { submits: 1, observations: 2, writes: 2, releases: 3 });
+  } finally { await service.dispose(); await f.service.dispose(); }
+});
 test('逐篇记录真实准备及提交次数，查询和扫描不增加次数，重启保留',async()=>{
  const f=await fixture();let fail=true;
  const service=new PublishingWorkspaceService({...f.options,adapter:()=>({...f.options.adapter(),prepare:async task=>{if(fail)throw new PublishingSafetyStop('login');return f.options.adapter().prepare(task);}})});

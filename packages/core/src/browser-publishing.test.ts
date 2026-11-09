@@ -87,6 +87,36 @@ test('可靠创建回执只记已受理，公开未核验时持续占用原尝�
  assert.equal((await f.service.verify(f.task.taskId)).status,'unknown');
 });
 
+test('创作者中心只按本次受理的作品编号确认发布，失败或错配保留受理', async () => {
+  const f = await fixture(), postId = 'a'.repeat(24), submittedAt = new Date().toISOString();
+  const submit = f.adapter.submit;
+  f.adapter.submit = async (task, preview, progress) => {
+    await progress?.({ stage: 'validated', code: 'validation-passed' });
+    await progress?.({ stage: 'pointer-intent', code: 'pointer-dispatch-intent' });
+    return submit(task, preview);
+  };
+  f.adapter.verify = async task => ({ status: 'pending', source: 'xiaohongshu-create-response', taskId: postId, accountId: task.accountId, providerStatus: 'accepted' });
+  const prepared = await f.service.prepare(f.task);
+  assert.equal((await f.service.submit(f.task.taskId, prepared.digest)).status, 'submitting');
+  f.adapter.observeCreatorPublication = async () => { throw Error('读取失败'); };
+  assert.equal((await f.service.verify(f.task.taskId)).status, 'submitting');
+  for (const identity of [{ postId: 'b'.repeat(24), accountId: f.task.accountId }, { postId, accountId: 'wrong' }, { postId, accountId: f.task.accountId }]) {
+    f.adapter.observeCreatorPublication = async (task, time, expectedPostId) => {
+      assert.ok(Number.isFinite(Date.parse(time)));
+      assert.equal(expectedPostId, postId);
+      return { status: 'published', source: 'creator-published-list', ...identity, title: task.title, checkedAt: submittedAt, publishedAt: submittedAt };
+    };
+    const result = await f.service.verify(f.task.taskId);
+    assert.equal(result.status, identity.postId === postId && identity.accountId === f.task.accountId ? 'published' : 'submitting');
+  }
+  const record = await f.service.read(f.task.taskId);
+  assert.equal(record.evidence?.status === 'published' && record.evidence.source, 'creator-published-list');
+  assert.equal(record.publicVerification, undefined);
+  assert.equal((await f.ledger.status(f.task.platform, f.task.accountId)).attempts[0]?.stage, 'published');
+  await assert.rejects(f.service.submit(f.task.taskId, prepared.digest), /不可再次提交/);
+  assert.equal(f.clicks(), 1);
+});
+
 test('公开图片仅无损重新编码可用完整像素证据核验，一像素差异仍未知',async()=>{
  for(const equal of [true,false]){
   const f=await fixture(),original=f.adapter.prepare;

@@ -40,6 +40,7 @@ export type PublicationEvidence =
   | ManualPublicationEvidence
   | { status: 'published'; postId: string; url: string; accountId: string; title: string; content: string; imageCount: number; imageHashes: string[]; imageIdentities?: PublishingImageIdentity[]; source: 'public-note' }
   | { status: 'published'; taskId: string; accountId: string; source: 'yixiaoer-task'; providerStatus: 'allsuccessful' }
+  | { status: 'published'; postId: string; accountId: string; source: 'creator-published-list'; checkedAt: string; publishedAt: string }
   | { status: 'pending'; taskId: string; source: 'yixiaoer-task' }
   | { status: 'pending'; taskId: string; accountId: string; source: 'xiaohongshu-create-response'; providerStatus: 'accepted' }
   | { status: 'unknown' | 'failed'; reason: string };
@@ -363,15 +364,42 @@ export class BrowserPublishingService {
   async verify(id: string) {
     return this.withRecord(id, async record => {
       const attempt = await this.owner(record);
-      if (record.status === 'published') return record;
+      if (record.status === 'published') {
+        if (record.evidence?.status === 'published' && record.evidence.source === 'creator-published-list' && attempt.stage !== 'published') {
+          await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, 'published');
+        }
+        return record;
+      }
       if (record.manualPublication) return this.verifyManualAndSave(record);
       if (!record.preview || !['submitting', 'unknown'].includes(attempt.stage)) throw new Error('该任务尚未提交，不能核验为已发布');
       await this.verifyAndSave(record);
       let mobilePostId=record.submissionReceipt?.source==='observed-create-response'?record.submissionReceipt.postId:undefined;
       const savedCandidate=record.creatorVerification;
       if(!mobilePostId&&savedCandidate?.status==='published'&&savedCandidate.source==='creator-published-list'&&savedCandidate.accountId===record.task.accountId&&savedCandidate.title===record.task.title&&savedCandidate.postId&&/^[a-f0-9]{24}$/.test(savedCandidate.postId)&&Number.isFinite(Date.parse(savedCandidate.checkedAt)))mobilePostId=savedCandidate.postId;
-      // 补核只记录平台观察事实；不伪造创建回执、不改变原账本或解除暂停。
       const submittedAt=record.submissionLog?.find(entry=>entry.stage==='pointer-intent')?.at;
+      if (record.task.channel === 'bitbrowser' && mobilePostId && submittedAt && this.adapter.observeCreatorPublication
+        && record.evidence?.status === 'pending' && record.evidence.source === 'xiaohongshu-create-response') {
+        let observed: CreatorPublicationObservation;
+        try { observed = await this.adapter.observeCreatorPublication(record.task, submittedAt, mobilePostId); }
+        catch (error) {
+          observed = { status: 'unresolved', source: 'creator-published-list', checkedAt: new Date().toISOString(), accountId: record.task.accountId,
+            reason: error instanceof PublishingSafetyStop ? error.message : '暂时无法读取创作者中心，保留平台受理结果' };
+        }
+        if (observed.source === 'creator-published-list' && observed.accountId === record.task.accountId && Number.isFinite(Date.parse(observed.checkedAt))) {
+          if (observed.status === 'unresolved') record.creatorVerification = observed;
+          if (observed.status === 'published' && observed.postId === mobilePostId && observed.title === record.task.title
+            && observed.publishedAt && Number.isFinite(Date.parse(observed.publishedAt))) {
+            record.creatorVerification = observed;
+            record.status = 'published';
+            record.evidence = { status: 'published', source: observed.source, postId: mobilePostId, accountId: observed.accountId,
+              checkedAt: observed.checkedAt, publishedAt: observed.publishedAt };
+          }
+          await this.save(record);
+          if (record.status === 'published') await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, 'published');
+        }
+        return record;
+      }
+      // 没有本次创建回执的旧记录只保存候选，保留原账本状态。
       if(record.task.channel==='bitbrowser'&&!mobilePostId&&!record.submissionReceipt&&submittedAt&&this.adapter.observeCreatorPublication){
         const observed=await this.adapter.observeCreatorPublication(record.task,submittedAt);
         if(observed.source!=='creator-published-list'||observed.accountId!==record.task.accountId||!Number.isFinite(Date.parse(observed.checkedAt)))throw new Error('后台补核证据归属无效');
