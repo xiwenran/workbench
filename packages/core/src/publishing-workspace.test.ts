@@ -48,6 +48,48 @@ async function prepared(f: Awaited<ReturnType<typeof fixture>>) {
   view = await f.service.createTask('p1', view.revision, f.input);
   return f.service.prepare('p1', view.revision, view.tasks[0]!.id);
 }
+test('同项目暂时占用时自动排期保持运行，释放后才提交且不虚计一次发布', async () => {
+  const f = await fixture();
+  const accountCadence = new PublishingAccountCadence(path.join(f.root, 'cadence.json'), f.options.now);
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const service = new PublishingWorkspaceService({
+    ...f.options, accountCadence, beforeSubmit: async () => true,
+    adapter: () => ({
+      ...f.options.adapter(),
+      account: async () => { entered(); await held; return { id: 'authorA', name: '测试账号' }; },
+    }),
+  });
+  let occupying: Promise<unknown> | undefined;
+  try {
+    const previous = await accountCadence.acquire('账号A');
+    assert.ok(previous.allowed);
+    await previous.finish(true);
+    const id = await service.importFeishuTask('p1', f.input, {
+      recordId: 'rec-busy', fingerprint: 'b'.repeat(64), bindingId: f.bindingId, expected: 'c'.repeat(64),
+    });
+    const view = await service.view('p1');
+    const queued = await service.approve('p1', view.revision, id, view.tasks[0]!.digest);
+    await service.start('p1', true);
+    occupying = service.verifyBinding('p1', queued.revision, f.bindingId);
+    await started;
+    await service.tick('p1');
+    const deferred = await service.view('p1');
+    assert.equal(deferred.schedulerRunning, true);
+    assert.equal(deferred.schedulerError, undefined);
+    assert.equal(deferred.tasks[0]!.status, 'queued');
+    assert.equal(f.submits(), 0);
+    const available = await accountCadence.acquire('账号A');
+    assert.ok(available.allowed);
+    await available.finish(false);
+    release();
+    await occupying;
+    await service.tick('p1');
+    await service.tick('p1');
+    assert.equal(f.submits(), 1);
+  } finally { release(); await occupying?.catch(() => undefined); await service.dispose(); await f.service.dispose(); }
+});
 test('比特同步已到点的飞书排期，达到共享限频后半小时才提交原任务', async () => {
   const f = await fixture();
   const accountCadence = new PublishingAccountCadence(path.join(f.root, 'cadence.json'), f.options.now);

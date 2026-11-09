@@ -49,6 +49,9 @@ export interface PublishingWorkspaceOptions {
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const idPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const feishuOutcomeWarning = '飞书状态回写未完成；请核对原任务，勿重复提交';
+class PublishingWorkspaceBusy extends Error {
+  constructor() { super('项目正在处理另一项发布操作，请稍后再试'); }
+}
 const message = (error: unknown) => error instanceof Error && !['TypeError', 'SyntaxError'].includes(error.name) ? error.message : '发布操作未完成，请核对任务和运行环境';
 const manualMessage = (record: PublishingRecord) => record.status === 'published' ? '人工发布已确认。' : record.evidence?.status === 'pending' ? '人工提交，待公开核验。请稍后手动核验，不会自动打开网页或再次提交。' : `人工登记结果待核对：${record.evidence && 'reason' in record.evidence ? record.evidence.reason : '请检查已登记作品与本次内容是否一致。'}`;
 
@@ -57,7 +60,7 @@ export class PublishingWorkspaceService {
   readonly ledger: PublishingLedger;
   private running = new Map<string, { generation: string; feishuOnly?: boolean; taskIds?: Set<string>; scopeDigests?:Map<string,string>; timer?: ReturnType<typeof setInterval> }>();
   private flights = new Map<string, Promise<unknown>>();
-  private operations = new Set<Promise<unknown>>();
+  private operations = new Map<string, Promise<unknown>>();
   private connections = new Map<string, { address: string; apiKey?: string }>();
   private schedulerErrors = new Map<string, string>();
   private closed = false;
@@ -107,9 +110,9 @@ export class PublishingWorkspaceService {
     const directory = await open(dir, 'r'); try { await directory.sync(); } finally { await directory.close(); }
   }
   private locked<T>(projectId: string, revision: number | undefined, action: (state: PublishingWorkspaceState) => Promise<T>): Promise<T> {
-    const operation = this.lockedOperation(projectId, revision, action);
-    this.operations.add(operation);
-    void operation.then(() => this.operations.delete(operation), () => this.operations.delete(operation));
+    if (this.operations.has(projectId)) return Promise.reject(new PublishingWorkspaceBusy());
+    const operation = this.lockedOperation(projectId, revision, action).finally(() => this.operations.delete(projectId));
+    this.operations.set(projectId, operation);
     return operation;
   }
   private async lockedOperation<T>(projectId: string, revision: number | undefined, action: (state: PublishingWorkspaceState) => Promise<T>) {
@@ -790,6 +793,10 @@ export class PublishingWorkspaceService {
           mayHaveSubmitted = Boolean(record?.submissionReceipt || record?.submissionLog?.some(entry => entry.stage === 'pointer-intent'));
         }
         catch(error) {
+          if (error instanceof PublishingWorkspaceBusy) {
+            mayHaveSubmitted = false;
+            throw error;
+          }
           if(!(error instanceof FeishuPublicationMismatch))throw error;
           mayHaveSubmitted = false;
           await this.locked(projectId,undefined,async current=>{
@@ -810,14 +817,15 @@ export class PublishingWorkspaceService {
       const outcome = state.tasks.filter(item => sameScope(item) && this.feishuOutcomeDue(state, item))
         .sort((a, b) => a.nextFeishuOutcomeCheckAt! - b.nextFeishuOutcomeCheckAt!)[0];
       if (outcome && this.running.get(projectId)?.generation === owner.generation) {
-        try { await this.verify(projectId, undefined, outcome.id, owner.generation); }
-        catch (error) {
-          if (!(error instanceof Error) || !error.message.startsWith('项目发布操作被占用')) throw error;
-        }
+        await this.verify(projectId, undefined, outcome.id, owner.generation);
       }
     })();
     this.flights.set(projectId, flight);
-    try { await flight; } finally { this.flights.delete(projectId); }
+    try { await flight; }
+    catch (error) {
+      // 当前进程的写操作会自行释放；磁盘残留锁仍按原流程报告。
+      if (!(error instanceof PublishingWorkspaceBusy)) throw error;
+    } finally { this.flights.delete(projectId); }
   }
-  async dispose() { this.closed = true; for (const id of this.running.keys()) this.stop(id); await Promise.allSettled([...this.flights.values(), ...this.operations]); }
+  async dispose() { this.closed = true; for (const id of this.running.keys()) this.stop(id); await Promise.allSettled([...this.flights.values(), ...this.operations.values()]); }
 }
