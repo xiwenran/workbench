@@ -8,6 +8,7 @@ import { inspectPublishingTask } from './browser-publishing.js';
 type Fields = Record<string, unknown>;
 export class FeishuPublicationMismatch extends Error {}
 export interface FeishuPublicationLink { recordId: string; fingerprint: string; bindingId: string; expected: string }
+export interface FeishuScheduleUpdate { scheduledAt: string; expected: string }
 export interface FeishuPublishingImport { input: ZhifaImportInput; recordId: string; fields: Fields; images: string[] }
 export interface FeishuPublishingImportHandler {
   start?(projectId: string): Promise<void>;
@@ -37,6 +38,7 @@ export function feishuPublicationIdentity(fields: Fields): string {
   return sha(JSON.stringify([values, fields['发布时间'], media.map(v => v.file_token)]));
 }
 export class FeishuPublishingBridge implements FeishuPublishingImportHandler {
+  private readonly scanRows = new WeakMap<object, Promise<Fields[]>>();
   async start(projectId:string) {
     if((await this.publishing.view(projectId)).schedulerRunning)return;
     await this.publishing.start(projectId,true);
@@ -67,8 +69,14 @@ export class FeishuPublishingBridge implements FeishuPublishingImportHandler {
     const review=input.bitbrowser.review;
     if (review.rightsConfirmed!==true || review.factsConfirmed!==true || review.platformRulesConfirmed!==true || typeof review.aiGenerated!=='boolean' || typeof review.commercial!=='boolean') throw Error('请明确核对内容声明');
   }
-  private async row(projectId: string, recordId: string) {
-    const rows = (await this.options.rows(projectId)).filter(r => r.record_id === recordId);
+  private async row(projectId: string, recordId: string, scan?: object) {
+    // 仅同一轮扫描共用快照。真正提交前始终重新读飞书。
+    let snapshot = scan && this.scanRows.get(scan);
+    if (!snapshot) {
+      snapshot = this.options.rows(projectId);
+      if (scan) this.scanRows.set(scan, snapshot);
+    }
+    const rows = (await snapshot).filter(r => r.record_id === recordId);
     if (rows.length !== 1 || !rows[0]!.fields || typeof rows[0]!.fields !== 'object') throw new FeishuPublicationMismatch('飞书记录不存在或身份不唯一');
     return rows[0]!.fields as Fields;
   }
@@ -98,13 +106,20 @@ export class FeishuPublishingBridge implements FeishuPublishingImportHandler {
     }
     return this.publishing.importFeishuTask(projectId,{bindingId:link.bindingId,title:entry.input.title,content:[entry.input.body,...(entry.input.tags||[])].join('\n'),images,scheduledAt:entry.input.scheduledAt,review:entry.input.bitbrowser!.review},link);
   }
-  async beforeSubmit(projectId:string,item:WorkspacePublication):Promise<boolean>{
+  async beforeSubmit(projectId: string, item: WorkspacePublication & { scheduleScan?: object }): Promise<boolean | FeishuScheduleUpdate> {
     if(!item.feishu)return true;
     if(item.task.channel!=='bitbrowser'||item.bindingId!==item.feishu.bindingId)throw new FeishuPublicationMismatch('飞书发布任务的渠道或绑定不符');
-    const fields=await this.row(projectId,item.feishu.recordId);
+    const fields = await this.row(projectId, item.feishu.recordId, item.scheduleScan);
     try {
-      if(feishuPublicationIdentity(fields)!==item.feishu.expected || Date.parse(item.scheduledAt)!==fields['发布时间'])throw Error('changed');
-      return text(fields['小红书发布状态'])==='待发布';
+      const expected = feishuPublicationIdentity(fields);
+      const previousTime = Date.parse(item.scheduledAt);
+      const pending = text(fields['小红书发布状态']) === '待发布';
+      if (expected === item.feishu.expected && previousTime === fields['发布时间']) return pending;
+      if (item.scheduleScan && feishuPublicationIdentity({ ...fields, '发布时间': previousTime }) === item.feishu.expected) {
+        const scheduledAt = new Date(fields['发布时间'] as number).toISOString();
+        return pending ? { scheduledAt, expected } : false;
+      }
+      throw Error('changed');
     } catch {throw new FeishuPublicationMismatch('飞书内容、账号、渠道或排期已变化，需重新确认');}
   }
   async afterOutcome(projectId:string,item:WorkspacePublication){

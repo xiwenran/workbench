@@ -59,7 +59,7 @@ async function fixture(accepted = false){
  const fields:Record<string,unknown>={'导入指纹':'a'.repeat(64),'标题':input.title,'正文':input.body,'标签':input.tags!.join('\n'),'发布时间':Date.parse(input.scheduledAt),'小红书账号':'账号甲','小红书发布渠道':'比特浏览器','小红书发布状态':'待处理','素材':[{file_token:'file-test'}]};
  const row={record_id:'rec-test',fields:structuredClone(fields)},writes:{id:string;status:string}[]=[];
  bridge=new FeishuPublishingBridge(service,{now:()=>now,rows:async()=>[row],updateStatus:async(_p,id,status)=>{writes.push({id,status});row.fields['小红书发布状态']=status;}});
- return {root,service,bridge,input,fields,row,writes,setLogin:(value:boolean)=>{loggedIn=value;},entry:{input,recordId:row.record_id,fields,images:[path.join(root,'image.png')]},submits:()=>submits,prepares:()=>prepares,due:()=>{now=Date.parse(input.scheduledAt);}};
+ return {root,service,bridge,input,fields,row,writes,setLogin:(value:boolean)=>{loggedIn=value;},entry:{input,recordId:row.record_id,fields,images:[path.join(root,'image.png')]},submits:()=>submits,prepares:()=>prepares,due:(at=Date.parse(input.scheduledAt))=>{now=at;}};
 }
 test('比特导入保留素材且只创建草稿，同一飞书记录重复关联幂等',async()=>{
  const f=await fixture();try{
@@ -98,6 +98,42 @@ test('内容、附件顺序、账号、渠道、排期任一变化均阻止发�
   }
   assert.equal(f.submits(),0);
  }finally{await f.service.dispose();}
+});
+test('飞书放行后同步只改时间的草稿和队列，按原任务的新时间提交一次', async () => {
+  const f = await fixture(true);
+  try {
+    const id = await f.bridge.attach('p1', f.entry);
+    const originalTime = Date.parse(f.input.scheduledAt);
+    const firstTime = originalTime + 60_000;
+    const nextTime = originalTime + 2 * 60_000;
+    f.row.fields['发布时间'] = firstTime;
+    await f.bridge.start('p1');
+    const beforeSubmit = f.bridge.beforeSubmit.bind(f.bridge);
+    f.bridge.beforeSubmit = async () => { throw Error('飞书暂时不可用'); };
+    await f.service.tick('p1');
+    assert.equal((await f.service.view('p1')).schedulerRunning, true);
+    assert.equal(f.submits(), 0);
+    f.bridge.beforeSubmit = beforeSubmit;
+    await f.service.tick('p1');
+    assert.equal((await f.service.view('p1')).tasks[0]!.status, 'draft');
+    f.row.fields['小红书发布状态'] = '待发布';
+    await f.service.tick('p1');
+    let item = (await f.service.view('p1')).tasks[0]!;
+    assert.equal(item.status, 'queued');
+    assert.equal(Date.parse(item.scheduledAt), firstTime);
+    f.row.fields['发布时间'] = nextTime;
+    f.due(firstTime);
+    await f.service.tick('p1');
+    item = (await f.service.view('p1')).tasks[0]!;
+    assert.equal(item.id, id);
+    assert.equal(Date.parse(item.scheduledAt), nextTime);
+    assert.equal(f.prepares(), 0);
+    f.due(nextTime);
+    await f.service.tick('p1');
+    await f.service.tick('p1');
+    assert.equal(f.submits(), 1);
+    assert.deepEqual(f.writes, [{ id: f.row.record_id, status: '发布中' }]);
+  } finally { await f.service.dispose(); }
 });
 test('明确成功才回写已发布，受理和未知不冒写成功，回写失败保留原提交状态',async()=>{
  const f=await fixture();try{

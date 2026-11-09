@@ -7,7 +7,7 @@ import { localEndpoint } from './publishing-bitbrowser.js';
 import { PublishingSafetyStop } from './publishing-safety.js';
 import {PublishingBeforeClickError,submissionFailureMessage} from './publishing-submission.js';
 
-import { FeishuPublicationMismatch, type FeishuPublicationLink } from './feishu-publishing-bridge.js';
+import { FeishuPublicationMismatch, type FeishuPublicationLink, type FeishuScheduleUpdate } from './feishu-publishing-bridge.js';
 
 export interface PublishingBinding {
   id: string; name: string; platform: 'xiaohongshu'; channel: 'bitbrowser' | 'yixiaoer';
@@ -37,7 +37,7 @@ export interface PublishingWorkspaceState {
   bindings: PublishingBinding[]; tasks: WorkspacePublication[];
 }
 export interface PublishingWorkspaceOptions {
-  beforeSubmit?(projectId: string, item: WorkspacePublication): Promise<boolean>;
+  beforeSubmit?(projectId: string, item: WorkspacePublication & { scheduleScan?: object }): Promise<boolean | FeishuScheduleUpdate>;
   afterOutcome?(projectId: string, item: WorkspacePublication): Promise<void>;
   projectRoot(id: string): Promise<string>;
   adapter(binding: PublishingBinding, connection?: { address: string; apiKey?: string }, existingPreparationTarget?: string): PublishingAdapter & { account(profile: string): Promise<{ id: string; name: string }>; close(): void };
@@ -348,12 +348,36 @@ export class PublishingWorkspaceService {
     if ((await this.snapshot(state,item.task)).digest !== item.digest) throw new Error('原任务素材已变化，请保留原记录');
     return inspectPublishingSchedule(path.join(state.projectRoot,'.publishing','attempts'),item.task,item.digest,this.ledger,item.record);
   }
-  async approve(projectId: string, revision: number, taskId: string, digest: string) {
+  async approve(projectId: string, revision: number, taskId: string, digest: string, feishuScan?: { generation: string; change?: FeishuScheduleUpdate }) {
     return this.locked(projectId, revision, async state => {
-      const item = this.task(state, taskId); this.binding(state, item.bindingId);
-      if (digest !== item.digest || !['draft','failed','prepared'].includes(item.status)) throw new Error('任务或预览已变化，请重新检查');
-      if (item.task.channel === 'bitbrowser') await this.scheduleRecord(state, item);
+      const item = this.task(state, taskId);
+      this.binding(state, item.bindingId);
+      if (digest !== item.digest || !(feishuScan ? item.feishu && item.task.channel === 'bitbrowser' && ['draft', 'queued'].includes(item.status)
+        : ['draft', 'failed', 'prepared'].includes(item.status))) throw new Error('任务或预览已变化，请重新检查');
+      if (item.task.channel === 'bitbrowser') {
+        try { await this.scheduleRecord(state, item); }
+        catch (error) {
+          if (!feishuScan) throw error;
+          const reason = message(error);
+          if (item.feishuReviewRequired && item.message === reason) return this.view(projectId);
+          item.feishuReviewRequired = true;
+          delete item.approvedDigest;
+          item.message = reason;
+          await this.save(state);
+          return this.view(projectId);
+        }
+      }
       else if (item.status !== 'prepared' || item.record?.digest !== digest) throw new Error('任务或预览已变化，请重新检查');
+      if (feishuScan) {
+        if (this.running.get(projectId)?.generation !== feishuScan.generation) return this.view(projectId);
+        if (feishuScan.change) {
+          if (Date.parse(feishuScan.change.scheduledAt) <= this.now()) return this.view(projectId);
+          item.scheduledAt = feishuScan.change.scheduledAt;
+          item.feishu!.expected = feishuScan.change.expected;
+        }
+        delete item.feishuReviewRequired;
+        delete item.message;
+      }
       item.approvedDigest = sha(JSON.stringify({ digest, scheduledAt: item.scheduledAt })); item.status = 'queued'; delete item.feishuApprovalPending;
       await this.save(state); return this.view(projectId);
     });
@@ -420,7 +444,7 @@ export class PublishingWorkspaceService {
       if (generation && this.now() - due > 15 * 60_000) { item.status = 'prepared'; delete item.approvedDigest; item.message = '已错过排期超过 15 分钟，需人工重新确认后执行'; await this.save(state); return this.view(projectId); }
       if(item.feishu) {
         if(!this.options.beforeSubmit)throw Error('飞书发布核对入口不可用');
-        if(!await this.options.beforeSubmit(projectId,structuredClone(item))) {
+        if(await this.options.beforeSubmit(projectId,structuredClone(item)) !== true) {
           const pending='飞书尚未确认待发布，本轮未发送';
           if(item.message!==pending){item.message=pending;await this.save(state);}
           return this.view(projectId);
@@ -444,7 +468,7 @@ export class PublishingWorkspaceService {
       const active=()=>!generation||this.running.get(projectId)?.generation===generation;
       const beforeAdapterSubmit=lazy?async()=>{
         if(!active())throw new PublishingBeforeClickError();
-        if(item.feishu&&(!this.options.beforeSubmit||!await this.options.beforeSubmit(projectId,structuredClone(item))))throw new PublishingBeforeClickError();
+        if(item.feishu && await this.options.beforeSubmit?.(projectId,structuredClone(item)) !== true)throw new PublishingBeforeClickError();
         if(!active())throw new PublishingBeforeClickError();
       }:undefined;
       const { adapter, service } = await this.core(state,binding,undefined,lazy?item:undefined,beforeAdapterSubmit,()=>{if(!active())throw new PublishingBeforeClickError();});
@@ -465,7 +489,7 @@ export class PublishingWorkspaceService {
           item.updatedAt=new Date(this.now()).toISOString();await this.save(state);durable=true;
           if(item.status==='failed'){await this.syncFeishuOutcome(projectId,state,item);durable=true;return this.view(projectId);}
           // 停止、飞书撤回发生在上传期间时，保留原排期数据并释放本篇页面。
-          const allowed=active()&&(!item.feishu||Boolean(this.options.beforeSubmit&&await this.options.beforeSubmit(projectId,structuredClone(item))));
+          const allowed=active()&&(!item.feishu || await this.options.beforeSubmit?.(projectId,structuredClone(item)) === true);
           if(!active()||!allowed){item.status='queued';item.message='本轮已停止或飞书尚未确认待发布，本篇未发送';await this.save(state);durable=true;return this.view(projectId);}
         }
         if(!active()){durable=true;return this.view(projectId);}
@@ -655,21 +679,43 @@ export class PublishingWorkspaceService {
       let state = await this.load(projectId);
       const selected=(item:WorkspacePublication)=>!owner.taskIds||owner.taskIds.has(item.id);
       const sameScope=(item:WorkspacePublication)=>selected(item)&&(!owner.scopeDigests||owner.scopeDigests.get(item.id)===this.scopeDigest(item));
-      // 飞书待发布是对已冻结内容和排期的人工放行，只接首次导入草稿。
-      // 准备失败、取消、未知及原页续填的任务均不自动重试。
-      const candidates=state.tasks.filter(item=>sameScope(item)&&item.feishu && !item.feishuReviewRequired && (item.status==='draft'||item.status==='prepared'&&item.feishuApprovalPending)).map(item=>item.id);
+      const scheduleScan = {};
+      let feishuScanUnavailable = false;
+      const followsFeishu = (item: WorkspacePublication) => !owner.scopeDigests && item.task.channel === 'bitbrowser'
+        && (item.status === 'draft' || item.status === 'queued');
+      const awaitingApproval = (item: WorkspacePublication) => !item.feishuReviewRequired
+        && (item.status === 'draft' || item.status === 'prepared' && item.feishuApprovalPending);
+      const candidates=state.tasks.filter(item=>sameScope(item) && item.feishu && (followsFeishu(item) || awaitingApproval(item))).map(item=>item.id);
       for(const id of candidates) {
         if(this.running.get(projectId)?.generation!==owner.generation)return;
         if(!this.options.beforeSubmit)throw Error('飞书发布核对入口不可用');
         state=await this.load(projectId);
         const item=state.tasks.find(task=>task.id===id);
-        if(!item || item.feishuReviewRequired || !(item.status==='draft'||item.status==='prepared'&&item.feishuApprovalPending))continue;
+        if(!item || !(followsFeishu(item) || awaitingApproval(item)))continue;
         try {
-          if(!await this.options.beforeSubmit(projectId,structuredClone(item)))continue;
+          const request = structuredClone(item);
+          const followSchedule = followsFeishu(item);
+          const check = await this.options.beforeSubmit(projectId, followSchedule ? { ...request, scheduleScan } : request).catch(error => {
+            if (!followSchedule || error instanceof FeishuPublicationMismatch) throw error;
+            this.schedulerErrors.set(projectId, '暂时无法同步飞书排期，下轮重试：' + message(error));
+            return undefined;
+          });
+          if (check === undefined) { feishuScanUnavailable = true; break; }
+          if (followSchedule) this.schedulerErrors.delete(projectId);
+          if(!check)continue;
           if(this.running.get(projectId)?.generation!==owner.generation)return;
           state=await this.load(projectId);
           const current=state.tasks.find(task=>task.id===id);
-          if(!current || current.digest!==item.digest || current.scheduledAt!==item.scheduledAt || current.feishuReviewRequired || !(current.status==='draft'||current.status==='prepared'&&current.feishuApprovalPending))continue;
+          if(!current || current.digest!==item.digest || current.scheduledAt!==item.scheduledAt || current.status!==item.status)continue;
+          if (followsFeishu(current)) {
+            if (current.status === 'queued' && check === true && !current.feishuReviewRequired) continue;
+            if (check !== true && Date.parse(check.scheduledAt) <= this.now()) continue;
+            state = await this.approve(projectId, state.revision, id, current.digest, {
+              generation: owner.generation, change: check === true ? undefined : check,
+            });
+            continue;
+          }
+          if (!awaitingApproval(current) || check !== true) continue;
           // 扫描只确认本地内容和排期；浏览器在到点执行这一篇时才连接。
           if(current.task.channel==='bitbrowser')state=await this.approve(projectId,state.revision,id,current.digest);
           else {
@@ -677,7 +723,7 @@ export class PublishingWorkspaceService {
             if(this.running.get(projectId)?.generation!==owner.generation)return;
             const prepared=state.tasks.find(task=>task.id===id)!;
             if(prepared.status!=='prepared'||!prepared.feishuApprovalPending)continue;
-            if(!await this.options.beforeSubmit(projectId,structuredClone(prepared)))continue;
+            if(await this.options.beforeSubmit(projectId,structuredClone(prepared)) !== true)continue;
             if(this.running.get(projectId)?.generation!==owner.generation)return;
             state=await this.load(projectId);
             const latest=state.tasks.find(task=>task.id===id);
@@ -689,7 +735,8 @@ export class PublishingWorkspaceService {
           if(!(error instanceof FeishuPublicationMismatch))throw error;
           state=await this.locked(projectId,undefined,async fresh=>{
             const current=fresh.tasks.find(task=>task.id===id);
-            if(current && current.status!=='cancelled' && current.digest===item.digest && current.scheduledAt===item.scheduledAt){
+            if(current && current.status===item.status && current.digest===item.digest && current.scheduledAt===item.scheduledAt
+              && (!current.feishuReviewRequired || current.approvedDigest)){
               current.feishuReviewRequired=true;delete current.approvedDigest;
               current.message='飞书记录已变化，本条暂停待核对，其他任务继续';await this.save(fresh);
             }
@@ -703,7 +750,9 @@ export class PublishingWorkspaceService {
         state = await this.verify(projectId, undefined, item.id);
       }
       const blocked = new Set(state.tasks.filter(item => (item.status==='preparing'||item.status==='submitting'&&!(item.task.channel==='bitbrowser'&&item.record?.submissionReceipt?.source==='observed-create-response'&&item.record.evidence?.status==='pending'))).map(item => item.task.accountId));
-      const due = state.tasks.filter(item => selected(item)&&(!owner.feishuOnly || item.feishu) && item.status === 'queued' && !item.feishuReviewRequired && !blocked.has(item.task.accountId) && Date.parse(item.scheduledAt) <= this.now()).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
+      const due = state.tasks.filter(item => selected(item) && (!owner.feishuOnly || item.feishu) && (!feishuScanUnavailable || !item.feishu)
+        && item.status === 'queued' && !item.feishuReviewRequired && !blocked.has(item.task.accountId)
+        && Date.parse(item.scheduledAt) <= this.now()).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
       for (const item of due) {
         if (this.running.get(projectId)?.generation !== owner.generation) break;
         let result;
