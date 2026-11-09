@@ -110,6 +110,15 @@ test("知发原账号范围在不同项目直接沿用，调度器仍拒绝范�
       assert.equal(scheduler.isAutoPublishAllowed("xiaohongshu", "账号甲"), true);
       assert.equal(scheduler.isAutoPublishAllowed("xiaohongshu", "范围外账号"), false);
       assert.equal(scheduler.filterAutoPublishRecord({ xiaohongshuAccount: "账号甲", xiaohongshuStatus: "待处理" }), null);
+      assert.equal(scheduler.filterAutoPublishRecord({
+        xiaohongshuAccount: "账号甲", xiaohongshuStatus: "待发布", xiaohongshuPublishChannel: "比特浏览器", recordId: "rec-bit-skip",
+      }), null);
+      assert.equal(scheduler.filterAutoPublishRecord({
+        xiaohongshuAccount: "范围外账号", xiaohongshuStatus: "待发布", xiaohongshuPublishChannel: "蚁小二", recordId: "rec-deny",
+      }), null);
+      assert.equal(scheduler.filterAutoPublishRecord({
+        xiaohongshuAccount: "账号甲", xiaohongshuStatus: "待发布", xiaohongshuPublishChannel: "蚁小二", recordId: "rec-ok",
+      })?.xiaohongshuAccount, "账号甲");
     } finally { runtime.dispose(); }
     assert.equal(f.state.published, 0);
   } finally { await f.service.dispose(); }

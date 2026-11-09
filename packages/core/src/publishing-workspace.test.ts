@@ -571,3 +571,36 @@ test('发布意图持久保存期间停止，保存返回后仍不输入发布�
  try{let view=await service.createTask('p1',1,f.input),item=view.tasks[0]!;view=await service.approve('p1',view.revision,item.id,item.digest);await service.start('p1');await service.tick('p1');assert.equal(pointer,0);assert.ok((await service.view('p1')).tasks[0]!.record?.submissionLog?.some(e=>e.stage==='pointer-intent'));}
  finally{BrowserPublishingService.prototype['save']=original;await service.dispose();await f.service.dispose();}
 });
+
+
+test('登记发布账号时自动加入共用白名单，比特自动发布也校验白名单', async () => {
+  const f = await fixture();
+  const authFile = path.join(f.root, 'p1', '.zhifa', 'runtime', 'authorization.json');
+  assert.deepEqual(JSON.parse(await readFile(authFile, 'utf8')).xiaohongshu, ['账号A']);
+  let view = await f.service.addBinding('p1', (await f.service.view('p1')).revision, {
+    name: '账号B', channel: 'yixiaoer', accountId: 'authorB', connectionId: 'providerB',
+  });
+  assert.deepEqual(JSON.parse(await readFile(authFile, 'utf8')).xiaohongshu, ['账号A', '账号B']);
+  assert.equal(view.bindings.length, 2);
+
+  const service = new PublishingWorkspaceService({ ...f.options, beforeSubmit: async () => true });
+  try {
+    const id = await service.importFeishuTask('p1', f.input, {
+      recordId: 'rec-auth', fingerprint: 'b'.repeat(64), bindingId: f.bindingId, expected: 'c'.repeat(64),
+    });
+    await writeFile(authFile, JSON.stringify({ xiaohongshu: ['其他账号'], douyin: [] }), 'utf8');
+    await service.start('p1', true);
+    await service.tick('p1');
+    const blocked = (await service.view('p1')).tasks.find(task => task.id === id)!;
+    assert.equal(blocked.status, 'draft');
+    assert.match(blocked.message || '', /账号白名单拒绝/);
+    assert.equal(f.submits(), 0);
+
+    await writeFile(authFile, JSON.stringify({ xiaohongshu: ['账号A'], douyin: [] }), 'utf8');
+    await service.tick('p1');
+    const allowed = (await service.view('p1')).tasks.find(task => task.id === id)!;
+    assert.notEqual(allowed.status, 'draft');
+    assert.doesNotMatch(allowed.message || '', /账号白名单拒绝/);
+    assert.ok(['queued', 'preparing', 'prepared', 'submitting', 'unknown', 'published'].includes(allowed.status));
+  } finally { await service.dispose(); await f.service.dispose(); }
+});
