@@ -152,6 +152,20 @@ test("迁入的空账号缓存补齐平台分组，保留已有映射和缓存",
   } finally { await f.service.dispose(); }
 });
 
+test("accounts.json 只加法并入白名单，不覆盖已有额外账号", async () => {
+  const f = await fixture();
+  await fs.mkdir(path.join(f.root, "p1", ".zhifa", "runtime"), { recursive: true });
+  await fs.writeFile(path.join(f.root, "p1", ".zhifa", "runtime", "authorization.json"), JSON.stringify({ xiaohongshu: ["账号甲", "额外账号"], douyin: [] }) + "\n");
+  await fs.writeFile(path.join(f.root, "accounts.json"), JSON.stringify({ xiaohongshu: { default: ["账号甲", "accounts新增"] }, douyin: { default: [] } }));
+  try {
+    const result = await f.service.accounts("p1");
+    assert.deepEqual(result.authorization.xiaohongshu, ["账号甲", "额外账号", "accounts新增"]);
+    assert.deepEqual(result.authorization.douyin, []);
+    const persisted = JSON.parse(await fs.readFile(path.join(f.root, "p1", ".zhifa", "runtime", "authorization.json"), "utf8"));
+    assert.deepEqual(persisted.xiaohongshu, ["账号甲", "额外账号", "accounts新增"]);
+  } finally { await f.service.dispose(); }
+});
+
 test("迁入账号配置损坏时明确停止，不自动放开全部账号", async () => {
   const f = await fixture();
   try {

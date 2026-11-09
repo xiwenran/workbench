@@ -12,6 +12,7 @@ export * from "./zhifa-integration-types.js";
 
 import type { FeishuPublishingImportHandler } from "./feishu-publishing-bridge.js";
 import type { PublishingAccountCadence } from "./publishing-account-cadence.js";
+import { ensurePublishAccountAuthorized } from "./publishing-authorization.js";
 
 type JsonObject = Record<string, unknown>;
 interface RawImage { path: string; name: string; size: number }
@@ -229,14 +230,13 @@ export class ZhifaIntegrationService {
       }
     }
     const runtime = factory(runtimeOptions);
-    // 全部读取与校验在创建前结束，同步沿用原配置；工厂为每个项目生成独立模块实例。
+    // 全部读取与校验在创建前结束；accounts.json 只做加法并入白名单，绝不整表覆盖已有 authorization.json。
     try {
       if (inherited !== undefined) {
+        const projectRoot = path.dirname(path.dirname(dir));
         for (const selected of platforms) {
-          const names = [...new Set(inherited[selected]!.default)];
-          if (JSON.stringify(runtime.authorization()[selected] || []) !== JSON.stringify(names)) {
-            const accountMapping = saved.accountMapping as Partial<Record<ZhifaPlatform, Record<string, string>>> | undefined;
-            runtime.authorize(selected, names, accountMapping?.[selected] || {});
+          for (const name of inherited[selected]!.default) {
+            await ensurePublishAccountAuthorized(projectRoot, selected, name);
           }
         }
       }
