@@ -169,8 +169,7 @@ test('真实两图：全局模板创建编辑、JPEG批量与历史、任务取�
       assert.deepEqual(dimensions,{width:96,height:72,extension:'jpg'});
       assert.equal(path.isAbsolute(job.results[i]!.imagePath),false);
     }
-    const history=await service.listProjectArtifacts(project.id);
-    assert.equal(history.flatMap(a=>a.kind==='visual'?a.imagePaths:[]).filter(file=>path.basename(file).startsWith('rongjing-')).length,2);
+    assert.deepEqual(job.results.map(result=>result.imagePath),['visuals/第一组/教室新模板/1.jpg','visuals/第一组/教室新模板/2.jpg']);
     const cancelled=await workspace.start(project.id,{...batch,format:'PNG',fit:'stretch',realismEnabled:true});
     workspace.cancel(project.id,cancelled.id);
     for(let count=0;count<100&&workspace.job(project.id,cancelled.id).status==='running';count++) await new Promise(resolve=>setTimeout(resolve,20));
@@ -212,9 +211,98 @@ test('成品复制到所选导出文件夹，同名文件不覆盖',async()=>{
   const job={id:'job-1',projectId:'p1',status:'completed',total:1,completed:1,results:[{id:'r1',groupId:'g',templateKey:'',artifactId:'a',imagePath:'visuals/rongjing/a.png',previewUrl:''}]};
   (workspace as any).jobs.set('job-1',{job,controller:new AbortController(),keys:new Set()});
   const result=await workspace.copyResults('p1','job-1',out);
-  assert.deepEqual(result.files.map(file=>path.basename(file)),['a-1.png']);
+  assert.deepEqual(result.files.map(file=>path.basename(file)),['a_2.png']);
   assert.equal(await fs.readFile(path.join(out,'a.png'),'utf8'),'old');
-  assert.equal(await fs.readFile(path.join(out,'a-1.png'),'utf8'),'new');
+  assert.equal(await fs.readFile(path.join(out,'a_2.png'),'utf8'),'new');
   await assert.rejects(workspace.copyResults('p1','job-1','relative/dir'),/请选择导出文件夹/);
   await assert.rejects(workspace.copyResults('p1','job-1',path.join(root,'missing')),/导出文件夹不存在/);
+});
+
+
+const tinyPng=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6Xs8AAAAASUVORK5CYII=','base64');
+const screenTemplate={key:'room',name:'教室1',category:'教室',template_type:'screen',screen_points:[],background:{width:10,height:10},background_path:'room.png'};
+async function waitJob(workspace:RongjingWorkspace,projectId:string,id:string){
+  for(let i=0;i<4000;i++){const job=workspace.job(projectId,id);if(job.status!=='running')return job;await new Promise(resolve=>setTimeout(resolve,5));}
+  throw new Error('任务未结束');
+}
+function fakeWorker(root:string,templates= [screenTemplate]) {
+  return {dataRoot:path.join(root,'data'),run:async(command:string,args:string[],_signal?:AbortSignal,request?:{payload?:any})=>{
+    if(command==='list-templates')return {workspace_version:4,templates};
+    if(command==='inspect-image'||command==='inspect-asset')return {};
+    const output=args.includes('--output')?args[args.indexOf('--output')+1]!:path.join(root,'out-fallback');
+    await fs.mkdir(output,{recursive:true});
+    const action=command==='workspace'?args[args.indexOf('--action')+1]:command;
+    if(typeof action==='string'&&action.startsWith('activity-'))return {expiresAt:Date.now()+90000};
+    const write=async(name:string)=>{const file=path.join(output,name);await fs.writeFile(file,tinyPng);return {path:file,kind:'image' as const};};
+    if(action==='process'||command==='process')return {artifacts:[await write('out.jpg')]};
+    if(action==='office')return {artifacts:[await write('1.png'),await write('2.png')]};
+    if(action==='collage'||action==='dewatermark')return {artifacts:[await write(action==='collage'?'collage.jpg':'clean.jpg')]};
+    return {artifacts:[]};
+  }} as unknown as RongjingWorker;
+}
+test('批量导出按来源/模板/序号归档，再次导出使用 _2',async()=>{
+  const root=await fs.mkdtemp(path.resolve('.tmp/rongjing-parity-batch-'));
+  const project=path.join(root,'project');await fs.mkdir(path.join(project,'.rongjing','sources'),{recursive:true});
+  const ids=['11111111-1111-4111-8111-111111111111.png','22222222-2222-4222-8222-222222222222.png','33333333-3333-4333-8333-333333333333.png'];
+  for(const id of ids)await fs.writeFile(path.join(project,'.rongjing','sources',id),tinyPng);
+  const workspace=new RongjingWorkspace(fakeWorker(root),async()=>project,async()=>{throw new Error('未使用');});
+  const started=await workspace.start('p1',{groups:[
+    {id:'g1',name:'课件A',sources:[{sourceId:ids[0]!},{sourceId:ids[1]!}],templateKeys:['room']},
+    {id:'g2',name:'课件B',sources:[{sourceId:ids[2]!}],templateKeys:['room']},
+  ],format:'JPEG',fit:'stretch',maxWidth:1920,realismEnabled:false,realismStrength:0});
+  const job=await waitJob(workspace,'p1',started.id);
+  assert.equal(job.status,'completed',job.error);
+  assert.deepEqual(job.results.map(result=>result.imagePath),['visuals/课件A/教室1/1.jpg','visuals/课件A/教室1/2.jpg','visuals/课件B/教室1/1.jpg']);
+  const out=path.join(root,'out');await fs.mkdir(out);
+  const first=await workspace.copyResults('p1',job.id,out);
+  assert.deepEqual(first.files.map(file=>path.relative(out,file)),['课件A/教室1/1.jpg','课件A/教室1/2.jpg','课件B/教室1/1.jpg']);
+  const second=await workspace.copyResults('p1',job.id,out);
+  assert.ok(second.files.every(file=>file.includes('课件A_2')||file.includes('课件B_2')));
+});
+
+test('图片批量组名与无 500 上限',async()=>{
+  const root=await fs.mkdtemp(path.resolve('.tmp/rongjing-parity-cap-'));
+  const project=path.join(root,'project');await fs.mkdir(path.join(project,'.rongjing','sources'),{recursive:true});
+  const sources=[];
+  for(let i=0;i<501;i++){
+    const id=`${(i+1).toString(16).padStart(8,'0')}-1111-4111-8111-111111111111.png`;
+    await fs.writeFile(path.join(project,'.rongjing','sources',id),tinyPng);
+    sources.push({sourceId:id});
+  }
+  const workspace=new RongjingWorkspace(fakeWorker(root),async()=>project,async()=>{throw new Error('未使用');});
+  const started=await workspace.start('p1',{groups:[{id:'batch',name:'图片批量',sources,templateKeys:['room']}],format:'JPEG',fit:'stretch',maxWidth:1920,realismEnabled:false,realismStrength:0});
+  const job=await waitJob(workspace,'p1',started.id);
+  assert.equal(job.status,'completed',job.error);
+  assert.equal(job.results.length,501);
+  assert.equal(job.results[0]?.imagePath,'visuals/图片批量/教室1/1.jpg');
+  assert.equal(job.results[500]?.imagePath,'visuals/图片批量/教室1/501.jpg');
+});
+
+test('资料导出、拼图和去水印沿用原版命名',async()=>{
+  const root=await fs.mkdtemp(path.resolve('.tmp/rongjing-parity-ops-'));
+  const project=path.join(root,'project');await fs.mkdir(path.join(project,'.rongjing','sources'),{recursive:true});
+  await fs.mkdir(path.join(project,'.rongjing','assets'),{recursive:true});
+  const sourceId='11111111-1111-4111-8111-111111111111.png';
+  await fs.writeFile(path.join(project,'.rongjing','sources',sourceId),tinyPng);
+  await fs.writeFile(path.join(project,'.rongjing','sources',sourceId)+'.name.txt','photo.png');
+  const assetId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.pptx';
+  await fs.writeFile(path.join(project,'.rongjing','assets',assetId),'ppt');
+  await fs.writeFile(path.join(project,'.rongjing','assets',assetId)+'.json',JSON.stringify({assetId,name:'学期资料.pptx',kind:'office',bytes:3}));
+  const workspace=new RongjingWorkspace(fakeWorker(root),async()=>project,async()=>{throw new Error('未使用');});
+  const office=await waitJob(workspace,'p1',(await workspace.operation('p1',{kind:'office',assetIds:[assetId],documentType:'ppt',maxPages:17,backend:'auto'})).id);
+  assert.equal(office.status,'completed',office.error);
+  assert.deepEqual(office.results.map(result=>result.imagePath),['visuals/学期资料/1.png','visuals/学期资料/2.png']);
+  const collage=await waitJob(workspace,'p1',(await workspace.operation('p1',{kind:'collage',sources:[{sourceId}],template:{name:'封面',layout:'grid',rows:1,cols:1,gap:0,padding:0,backgroundColor:'#fff',cellAspectRatio:1,outputWidth:100,outputHeight:100,outputCount:1},format:'JPEG',sourceName:'课件A'})).id);
+  assert.equal(collage.status,'completed',collage.error);
+  assert.equal(collage.results[0]?.imagePath,'visuals/课件A/拼图_1.jpg');
+  const cleaned=await waitJob(workspace,'p1',(await workspace.operation('p1',{kind:'dewatermark',sources:[{sourceId}],strength:'medium',format:'original'})).id);
+  assert.equal(cleaned.status,'completed',cleaned.error);
+  assert.equal(cleaned.results[0]?.imagePath,'visuals/photo.jpg');
+  const out=path.join(root,'out');await fs.mkdir(out);
+  const copied=await workspace.copyResults('p1',office.id,out);
+  assert.deepEqual(copied.files.map(file=>path.relative(out,file)),['学期资料/1.png','学期资料/2.png']);
+  const collageOut=await workspace.copyResults('p1',collage.id,out);
+  assert.ok(collageOut.files.some(file=>file.endsWith(`${path.sep}课件A${path.sep}拼图_1.jpg`)));
+  const dw=await workspace.copyResults('p1',cleaned.id,out);
+  assert.equal(path.basename(dw.files[0]!),'photo.jpg');
 });

@@ -27,10 +27,13 @@ export async function confinedFile(root: string, file: string): Promise<string> 
   if (real !== resolved || !relative || relative.startsWith("..") || path.isAbsolute(relative) || !(await fs.stat(real)).isFile()) throw new Error("图片路径超出允许范围或包含符号链接");
   return real;
 }
+function finiteSize(width: number, height: number) {
+  return width > 0 && height > 0 && width <= 30000 && height <= 30000;
+}
 export function imageDimensions(data: Buffer): { width: number; height: number; extension: string } {
   if (data.length >= 24 && data.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) {
     const width = data.readUInt32BE(16), height = data.readUInt32BE(20);
-    if (width && height && width <= 30000 && height <= 30000) return { width, height, extension: "png" };
+    if (finiteSize(width, height)) return { width, height, extension: "png" };
   }
   if (data[0] === 255 && data[1] === 216) {
     let offset = 2;
@@ -40,13 +43,43 @@ export function imageDimensions(data: Buffer): { width: number; height: number; 
       const length = data.readUInt16BE(offset + 2);
       if ([192,193,194].includes(marker)) {
         const height = data.readUInt16BE(offset + 5), width = data.readUInt16BE(offset + 7);
-        if (width && height) return { width, height, extension: "jpg" };
+        if (finiteSize(width, height)) return { width, height, extension: "jpg" };
       }
       if (length < 2) break;
       offset += length + 2;
     }
   }
-  throw new Error("请选择有效的 PNG 或 JPEG 图片");
+  if (data.length >= 30 && data.subarray(0, 4).toString() === "RIFF" && data.subarray(8, 12).toString() === "WEBP") {
+    const type = data.subarray(12, 16).toString();
+    let width = 0, height = 0;
+    if (type === "VP8X" && data.length >= 30 && data.readUInt32LE(16) === 10 && !(data[20]! & 2)) { width = data.readUIntLE(24, 3) + 1; height = data.readUIntLE(27, 3) + 1; }
+    else if (type === "VP8L" && data.length >= 25 && data[20] === 0x2f) { const bits = data.readUInt32LE(21); width = (bits & 0x3fff) + 1; height = ((bits >>> 14) & 0x3fff) + 1; }
+    else if (type === "VP8 " && data.length >= 30 && !(data[20]! & 1) && data.subarray(23, 26).equals(Buffer.from([0x9d, 1, 0x2a]))) { width = data.readUInt16LE(26) & 0x3fff; height = data.readUInt16LE(28) & 0x3fff; }
+    if (finiteSize(width, height)) return { width, height, extension: "webp" };
+  }
+  if (data.length >= 26 && data[0] === 0x42 && data[1] === 0x4d) {
+    const width = data.readInt32LE(18), height = Math.abs(data.readInt32LE(22));
+    if (finiteSize(width, height)) return { width, height, extension: "bmp" };
+  }
+  if (data.length >= 8 && ((data[0] === 0x49 && data[1] === 0x49 && data[2] === 0x2a && data[3] === 0) || (data[0] === 0x4d && data[1] === 0x4d && data[2] === 0 && data[3] === 0x2a))) {
+    const little = data[0] === 0x49;
+    const u16 = (offset: number) => little ? data.readUInt16LE(offset) : data.readUInt16BE(offset);
+    const u32 = (offset: number) => little ? data.readUInt32LE(offset) : data.readUInt32BE(offset);
+    const ifd = u32(4);
+    if (ifd + 2 <= data.length) {
+      const count = u16(ifd);
+      let width = 0, height = 0;
+      for (let i = 0; i < count; i++) {
+        const entry = ifd + 2 + i * 12;
+        if (entry + 12 > data.length) break;
+        const tag = u16(entry), typ = u16(entry + 2), value = typ === 3 ? u16(entry + 8) : u32(entry + 8);
+        if (tag === 256) width = value;
+        if (tag === 257) height = value;
+      }
+      if (finiteSize(width, height)) return { width, height, extension: "tif" };
+    }
+  }
+  throw new Error("请选择有效的 PNG、JPEG、BMP、WebP 或 TIFF 图片");
 }
 export class RongjingWorker {
   constructor(private options: RongjingWorkerOptions) {}
@@ -102,7 +135,7 @@ export class RongjingWorker {
       const outputDir = path.resolve(reply.data.output_dir);
       const relativeOutput = path.relative(path.resolve(output), outputDir);
       if (relativeOutput.startsWith("..") || path.isAbsolute(relativeOutput) || await fs.realpath(output) !== path.resolve(output) || await fs.realpath(outputDir) !== outputDir) throw new Error("融景返回的输出目录不属于本次请求");
-      if (!Array.isArray(reply.data.artifacts) || !reply.data.artifacts.length || reply.data.artifacts.length>500 || (command==='process'&&reply.data.artifacts.length!==1)) throw new Error("融景成图数量不正确");
+      if (!Array.isArray(reply.data.artifacts) || !reply.data.artifacts.length || (command==='process'&&reply.data.artifacts.length!==1)) throw new Error("融景成图数量不正确");
       for (const artifact of reply.data.artifacts) {
         await confinedFile(outputDir, artifact.path);
         const hash=createHash('sha256');

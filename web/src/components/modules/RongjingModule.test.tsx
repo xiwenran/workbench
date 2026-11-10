@@ -275,7 +275,7 @@ test("融景保留六页、草稿与宿主设置；图片导入经模板分配�
   try {
     await act(async () => root.render(<RongjingModule projectId="project-a" onOpenSettings={() => undefined} />));
     assert.equal(host.querySelectorAll('.rj-nav button').length, 6);
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="当前模板"]')!.click()); await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"] button')].find(node => node.textContent?.includes("教室模板"))!.click()); assert.ok(host.querySelector('[aria-label="模板角点画布"]'));
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="模板库"] button')].find(node => node.textContent?.includes("教室模板"))!.click()); assert.ok(host.querySelector('[aria-label="模板角点画布"]'));
     for (const page of ["资料导出", "拼图", "AI 背景", "去水印"]) { await click(page); const visible = [...host.querySelectorAll<HTMLElement>('.rj-page-content')].find(node => !node.hasAttribute("hidden")); assert.ok(visible?.textContent?.includes(page === "AI 背景" ? "AI 背景图" : page === "资料导出" ? "资料类型" : page)); }
     await click("模板配置"); assert.equal((host.querySelector('input[placeholder="例如：手机竖屏"]') as HTMLInputElement).value, "教室模板");
     assert.equal([...host.querySelectorAll(".rj-nav button")].some(button => button.textContent === "设置"), false);
@@ -384,7 +384,7 @@ test("新增原业务页按类型提交受控任务，模板检测预览与移�
   async function fileChange(input: HTMLInputElement, name: string) { Object.defineProperty(input, "files", { configurable: true, value: [{ name, size: 4 }] }); await act(async () => input.dispatchEvent(new window.Event("change", { bubbles: true }))); }
   try {
     await act(async () => root.render(<RongjingModule projectId="fixture" onOpenSettings={() => undefined} />));
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="当前模板"]')!.click()); await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"] button')].find(node => node.textContent?.includes("原模板"))!.click()); await click("自动识别"); assert.deepEqual(calls[0], { templateKey: "known", templateType: "screen" });
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="模板库"] button')].find(node => node.textContent?.includes("原模板"))!.click()); await click("自动识别"); assert.deepEqual(calls[0], { templateKey: "known", templateType: "screen" });
     const previewFile = host.querySelector<HTMLInputElement>('input[aria-label="选择预览图片"]')!;
     await fileChange(previewFile, "slide.png"); await click("嵌入效果"); await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); }); assert.ok(host.querySelector('img[alt="嵌入预览"]'));
     await click("批量删除"); await click("删除所选（1）", true); await click("确认移除", true); assert.ok(calls.some(value => typeof value === "object" && value !== null && "key" in value && value.key === "known"));

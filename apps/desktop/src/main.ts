@@ -156,10 +156,79 @@ ipcMain.handle("tuyan:confirm-collaboration", async (event, threadId: string, in
   }
 });
 
-ipcMain.handle("tuyan:select-directory", async (event, title: unknown) => {
+const allowedNativePaths = new Set<string>();
+function allowNativePath(target: string) { allowedNativePaths.add(path.resolve(target)); }
+function isAllowedNativePath(target: string) {
+  const resolved = path.resolve(target);
+  if (allowedNativePaths.has(resolved)) return true;
+  for (const allowed of allowedNativePaths) if (resolved === allowed || resolved.startsWith(allowed + path.sep)) return true;
+  return false;
+}
+function defaultExistingPath(value: unknown) {
+  return typeof value === "string" && path.isAbsolute(value) ? value : undefined;
+}
+ipcMain.handle("tuyan:select-directory", async (event, title: unknown, defaultPath?: unknown) => {
   assertSender(event);
-  const result = await dialog.showOpenDialog(window!, { title: typeof title === "string" && title.length <= 40 ? title : "选择内容项目文件夹", properties: ["openDirectory", "createDirectory"] });
-  return result.canceled ? null : result.filePaths[0] ?? null;
+  const result = await dialog.showOpenDialog(window!, { title: typeof title === "string" && title.length <= 40 ? title : "选择内容项目文件夹", defaultPath: defaultExistingPath(defaultPath), properties: ["openDirectory", "createDirectory"] });
+  const selected = result.canceled ? null : result.filePaths[0] ?? null;
+  if (selected) allowNativePath(selected);
+  return selected;
+});
+ipcMain.handle("tuyan:path-exists", async (event, target: unknown) => {
+  assertSender(event);
+  if (typeof target !== "string" || !path.isAbsolute(target)) return false;
+  try { await fs.stat(target); return true; } catch { return false; }
+});
+ipcMain.handle("tuyan:select-input", async (event, options: unknown) => {
+  assertSender(event);
+  if (!options || typeof options !== "object") throw new Error("选择参数无效");
+  const input = options as { mode?: unknown; title?: unknown; defaultPath?: unknown; accept?: unknown; multiple?: unknown; maxBytes?: unknown };
+  if (input.mode !== "files" && input.mode !== "directory") throw new Error("选择类型无效");
+  const maxBytes = Number.isInteger(input.maxBytes) && Number(input.maxBytes) > 0 ? Math.min(Number(input.maxBytes), 512 * 1024 * 1024) : 20 * 1024 * 1024;
+  const title = typeof input.title === "string" && input.title.length <= 40 ? input.title : (input.mode === "directory" ? "选择文件夹" : "选择文件");
+  const extensions = typeof input.accept === "string" ? [...new Set(input.accept.split(",").map(part => part.trim().replace(/^\./, "").toLowerCase()).filter(part => /^[a-z0-9]{1,8}$/.test(part)))] : [];
+  const filters = extensions.length ? [{ name: "文件", extensions }] : undefined;
+  const result = await dialog.showOpenDialog(window!, {
+    title,
+    defaultPath: defaultExistingPath(input.defaultPath),
+    properties: input.mode === "directory" ? ["openDirectory"] : ["openFile", ...(input.multiple === false ? [] : ["multiSelections"])],
+    filters,
+  });
+  if (result.canceled || !result.filePaths[0]) return null;
+  const selected = result.filePaths.map(file => path.resolve(file));
+  selected.forEach(allowNativePath);
+  const imageExt = /\.(png|jpe?g|webp|bmp|tiff?)$/i;
+  const listed: { name: string; relativePath: string; path: string }[] = [];
+  async function walk(root: string, rel: string, depth: number) {
+    const entries = await fs.readdir(root, { withFileTypes: true });
+    const visible = entries.filter(entry => !entry.name.startsWith(".") && !entry.name.startsWith("~$"));
+    const hasSub = visible.some(entry => entry.isDirectory());
+    for (const entry of visible) {
+      if (entry.isDirectory()) {
+        if (depth === 0 && hasSub) await walk(path.join(root, entry.name), entry.name, depth + 1);
+        continue;
+      }
+      if (extensions.length ? extensions.includes(path.extname(entry.name).slice(1).toLowerCase()) : imageExt.test(entry.name)) {
+        if (hasSub && depth === 0) continue;
+        listed.push({ name: entry.name, relativePath: rel ? `${rel}/${entry.name}` : entry.name, path: path.join(root, entry.name) });
+      }
+    }
+  }
+  if (input.mode === "directory") {
+    const directory = selected[0]!;
+    await walk(directory, path.basename(directory), 0);
+  } else {
+    for (const file of selected) listed.push({ name: path.basename(file), relativePath: path.basename(file), path: file });
+  }
+  const files = [];
+  for (const item of listed) {
+    if (!isAllowedNativePath(item.path)) continue;
+    const stat = await fs.stat(item.path);
+    if (!stat.isFile()) continue;
+    if (stat.size > maxBytes) throw new Error(maxBytes > 20 * 1024 * 1024 ? "单个素材最多 512 MB" : "请选择 20 MB 以内的图片");
+    files.push({ name: item.name, relativePath: item.relativePath, data: await fs.readFile(item.path) });
+  }
+  return { directory: input.mode === "directory" ? selected[0]! : path.dirname(selected[0]!), files };
 });
 ipcMain.handle("tuyan:open-external", async (event, url: unknown) => { assertSender(event); await shell.openExternal(externalUrl(url)); });
 ipcMain.handle("tuyan:copy-text", async (event, value: unknown, ...extra: unknown[]) => {

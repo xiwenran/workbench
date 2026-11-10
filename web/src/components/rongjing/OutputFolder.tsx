@@ -3,6 +3,7 @@ import type { RongjingJob } from "@core/rongjing-workspace.js";
 import { getWorkbenchApi } from "../../lib/workbench-api.js";
 import { getNativeBridge } from "../../lib/native-bridge.js";
 import { WorkbenchSelect } from "../WorkbenchSelect.js";
+import { rememberPath } from "./path-memory.js";
 
 const RECENT_KEY = "tuyan.rongjing.outputRecent";
 const PROJECT = "", PICK = "__pick__";
@@ -17,14 +18,21 @@ export function RongjingOutputFolder({ scope, projectId, job, disabled }: { scop
   const [folder, setFolder] = useState(() => read(lastKey) ?? PROJECT), [recent, setRecent] = useState(recentFolders);
   const [status, setStatus] = useState(""), [error, setError] = useState("");
   const copied = useRef(new Set<string>());
+  useEffect(() => {
+    const remembered = read(lastKey);
+    if (!remembered) return;
+    const bridge = getNativeBridge();
+    if (!bridge?.pathExists) return;
+    void bridge.pathExists(remembered).then(exists => { if (!exists) setFolder(current => current === remembered ? PROJECT : current); });
+  }, [lastKey]);
   function choose(value: string) {
     setFolder(value); write(lastKey, value);
-    if (value) { const next = [value, ...recentFolders().filter(item => item !== value)].slice(0, 5); write(RECENT_KEY, JSON.stringify(next)); setRecent(next); }
+    if (value) { rememberPath(scope, "output", value); const next = [value, ...recentFolders().filter(item => item !== value)].slice(0, 5); write(RECENT_KEY, JSON.stringify(next)); setRecent(next); }
   }
   async function pick() {
     const bridge = getNativeBridge();
     if (!bridge) { setError("请在桌面版工作台中选择导出文件夹"); return; }
-    const value = await bridge.selectDirectory("选择导出文件夹");
+    const value = await bridge.selectDirectory("选择导出文件夹", folder || undefined);
     if (value) choose(value);
   }
   useEffect(() => {

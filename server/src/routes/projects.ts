@@ -21,12 +21,15 @@ export function createProjectsRouter(svc: WorkbenchService, initializer?: Projec
     });
     app.get("/projects/:projectId/initialization/receipt", c => initialization(c, () => initializer.latest(c.req.param("projectId"))));
   }
-  const image = async (file:string) => new Response(new Uint8Array(await fs.readFile(file)), {headers:{'Content-Type':file.endsWith('.png')?'image/png':'image/jpeg','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+  const imageType=(file:string)=>({'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.bmp':'image/bmp','.tif':'image/tiff','.tiff':'image/tiff'}[file.slice(file.lastIndexOf('.')).toLowerCase()]??'application/octet-stream');
+  const image = async (file:string) => new Response(new Uint8Array(await fs.readFile(file)), {headers:{'Content-Type':imageType(file),'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
   app.post('/projects/:projectId/rongjing/sources',bodyLimit({maxSize:28_000_256,onError:c=>c.json({error:'请选择 20 MB 以内的图片'},413)}),async c=>rongjingAction(c,async()=>{
     const binary=c.req.header('Content-Type')?.split(';')[0]==='application/octet-stream';
     if(binary&&Number(c.req.header('Content-Length'))>20*1024*1024)throw new Error('请选择 20 MB 以内的图片');
-    const data=binary?Buffer.from(await c.req.arrayBuffer()):(await c.req.json()).data;
-    return c.json(await svc.rongjingWorkspace.uploadSource(c.req.param('projectId'),data),201);
+    const body=binary?undefined:await c.req.json() as {data?:unknown;name?:unknown};
+    const data=binary?Buffer.from(await c.req.arrayBuffer()):body?.data;
+    const name=typeof (binary?c.req.query('name'):body?.name)==='string'?String(binary?c.req.query('name'):body?.name):undefined;
+    return c.json(await svc.rongjingWorkspace.uploadSource(c.req.param('projectId'),data as string|Buffer,name),201);
   }));
   app.get('/projects/:projectId/rongjing/sources/:sourceId',async c=>rongjingAction(c,async()=>image(await svc.rongjingWorkspace.sourceFile(c.req.param('projectId'),c.req.param('sourceId')))));
   app.post('/projects/:projectId/rongjing/jobs',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.start(c.req.param('projectId'),await c.req.json()),201)));

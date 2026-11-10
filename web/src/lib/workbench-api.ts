@@ -155,7 +155,7 @@ export const workbenchApi = {
   getRongjingWorkspace: () => api<Awaited<ReturnType<RongjingWorkspace["listTemplates"]>>>("GET", "/api/rongjing/templates"),
   uploadRongjingWorkspaceBackground: (data: string) => api<Awaited<ReturnType<RongjingWorkspace["uploadBackground"]>>>("POST", "/api/rongjing/backgrounds", { data }),
   saveRongjingWorkspaceTemplate: (input: RongjingTemplateInput, key?: string) => api<Awaited<ReturnType<RongjingWorkspace["saveTemplate"]>>>(key ? "PUT" : "POST", `/api/rongjing/templates${key ? `/${encodeURIComponent(key)}` : ""}`, input),
-  uploadRongjingSource: (projectId: string, data: string | Blob, name?: string) => api<Awaited<ReturnType<RongjingWorkspace["uploadSource"]>>>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/sources`, typeof data === 'string' ? { data, name } : data, undefined, typeof data !== 'string'),
+  uploadRongjingSource: (projectId: string, data: string | Blob, name?: string) => api<Awaited<ReturnType<RongjingWorkspace["uploadSource"]>>>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/sources${name && typeof data !== "string" ? `?name=${encodeURIComponent(name)}` : ""}`, typeof data === "string" ? { data, name } : data, undefined, typeof data !== "string"),
   getRongjingCommonTexts: () => api<{texts:string[]}>("GET", "/api/rongjing/common-texts"),
   saveRongjingCommonTexts: (texts:string[]) => api<{texts:string[]}>("PUT", "/api/rongjing/common-texts", {texts}),
   startRongjingJob: (projectId: string, input: RongjingBatchInput) => api<RongjingJob>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs`, input),

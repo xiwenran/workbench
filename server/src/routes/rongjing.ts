@@ -15,7 +15,7 @@ export async function rongjingAction(c:Context,action:()=>Promise<Response>) {
 
 export async function rongjingMedia(file:string,range?:string) {
   const extension=file.slice(file.lastIndexOf('.')).toLowerCase();
-  const mime:Record<string,string>={'.mp4':'video/mp4','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.aac':'audio/aac','.flac':'audio/flac','.ogg':'audio/ogg','.opus':'audio/ogg','.wma':'audio/x-ms-wma'};
+  const mime:Record<string,string>={'.mp4':'video/mp4','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.bmp':'image/bmp','.tif':'image/tiff','.tiff':'image/tiff','.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.aac':'audio/aac','.flac':'audio/flac','.ogg':'audio/ogg','.opus':'audio/ogg','.wma':'audio/x-ms-wma'};
   const stat=await fs.stat(file),headers:Record<string,string>={'Content-Type':mime[extension]??'application/octet-stream','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Accept-Ranges':'bytes'};
   let start=0,end=stat.size-1,status=200;
   if(range){const match=/^bytes=(\d+)-(\d*)$/.exec(range);if(!match)return new Response(null,{status:416,headers:{'Content-Range':`bytes */${stat.size}`}});start=Number(match[1]);end=match[2]?Math.min(Number(match[2]),end):end;if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>end||start<0||start>=stat.size)return new Response(null,{status:416,headers:{'Content-Range':`bytes */${stat.size}`}});status=206;headers['Content-Range']=`bytes ${start}-${end}/${stat.size}`;}
@@ -26,7 +26,7 @@ export async function rongjingMedia(file:string,range?:string) {
 export function createRongjingRouter(svc:WorkbenchService) {
   const app=new Hono(), workspace=svc.rongjingWorkspace;
   app.onError((_error,c)=>c.json({error:'图片操作失败，请检查所选图片与模板'},400));
-  const image=async(file:string)=>new Response(new Uint8Array(await fs.readFile(file)),{headers:{'Content-Type':file.endsWith('.png')?'image/png':'image/jpeg','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+  const image=async(file:string)=>{const type={'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.bmp':'image/bmp','.tif':'image/tiff','.tiff':'image/tiff'}[file.slice(file.lastIndexOf('.')).toLowerCase()]??'image/jpeg';return new Response(new Uint8Array(await fs.readFile(file)),{headers:{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});};
   app.get('/rongjing/templates',async c=>rongjingAction(c,async()=>c.json(await workspace.listTemplates())));
   app.post('/rongjing/backgrounds',async c=>rongjingAction(c,async()=>c.json(await workspace.uploadBackground((await c.req.json()).data),201)));
   app.get('/rongjing/backgrounds/:id',async c=>rongjingAction(c,async()=>image(await workspace.background(c.req.param('id')))));
