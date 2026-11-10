@@ -12,7 +12,7 @@
 .rj-workspace h3 { margin:2px 0 12px; font-size:15px; font-weight:600; }
 .rj-parameters { display:flex; flex-direction:column; flex-shrink:0; background:var(--ui-sidebar,#efefef); border-right:1px solid var(--ui-divider,#e5e5e5); min-height:0; }
 .rj-parameters--editor { width:420px; }.rj-parameters--batch { width:380px; }.rj-parameters--collage { width:340px; }.rj-parameters--watermark { width:392px; }
-.rj-parameter-scroll { overflow-y:auto; padding:16px 14px; flex:1; min-height:0; display:flex; flex-direction:column; gap:10px; }
+.rj-parameter-scroll { overflow-y:auto; overflow-x:hidden; padding:16px 14px; flex:1; min-height:0; display:flex; flex-direction:column; gap:10px; }.rj-parameter-scroll > * { flex-shrink:0; }
 .rj-parameters h3 { text-align:center; }
 .rj-workspace label, .rj-settings label { display:flex; flex-direction:column; gap:6px; font-size:13px; }
 .rj-workspace input:not([type="checkbox"]), .rj-settings input:not([type="checkbox"]) { width:100%; min-width:0; border:1px solid var(--ui-divider,#e5e5e5); background:var(--ui-input,#f0f0f0); color:inherit; padding:9px 10px; border-radius:7px; font:inherit; }
@@ -28,10 +28,11 @@
 .rj-error { color:#b42222; padding:10px 16px; background:#fff3f3; }.rj-feedback { color:#218048; padding:8px 16px; }
 .rj-bottom { flex-shrink:0; display:flex; flex-direction:column; padding:10px 14px 14px; gap:8px; border-top:1px solid var(--ui-divider,#e5e5e5); }.rj-bottom .rj-primary { min-height:44px; }
 .rj-template-list { overflow-y:auto; min-height:90px; max-height:200px; background:var(--ui-white,#fff); border:1px solid var(--ui-divider,#e5e5e5); border-radius:8px; padding:4px; }
-.rj-template-list--library { flex:1; min-height:240px; max-height:min(60vh, 520px); }
+.rj-template-list--library { flex:none; width:100%; min-height:0; max-height:240px; overflow-x:hidden; }
 .rj-template-list__category { margin:8px 8px 4px; font-size:12px; color:var(--t-text-secondary); font-weight:600; }
-.rj-template-list--library button { justify-content:flex-start; }
+.rj-template-list--library button { justify-content:flex-start; width:100%; min-width:0; }
 .rj-template-list button img { width:48px; height:36px; object-fit:cover; border-radius:4px; background:#f0f0f0; flex-shrink:0; }
+.rj-template-list button span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rj-job-progress { margin:16px 0; padding:12px 14px; border:1px solid var(--ui-divider,#e5e5e5); border-radius:8px; display:flex; flex-direction:column; gap:8px; background:var(--ui-white,#fff); }
 .rj-job-progress progress { width:100%; height:10px; }
 
@@ -48,7 +49,7 @@
 }
 .rj-workspace .rj-template-list button[aria-selected="true"] > span,
 .rj-workspace .rj-template-list button[aria-selected="true"] > small { color:inherit; }
-.rj-canvas { flex:1; background:#262626; min-width:0; min-height:0; display:flex; justify-content:center; align-items:center; position:relative; padding:12px; overflow:hidden; color:#999; }.rj-canvas--empty { font-size:17px; }.rj-canvas svg { display:block; position:absolute; inset:12px; width:auto; height:auto; touch-action:none; cursor:crosshair; user-select:none; }
+.rj-canvas { flex:1; background:#262626; min-width:0; min-height:0; display:flex; justify-content:center; align-items:center; position:relative; padding:12px; overflow:hidden; color:#999; }.rj-canvas--empty { font-size:17px; }.rj-canvas svg { display:block; position:absolute; inset:12px; width:calc(100% - 24px); height:calc(100% - 24px); max-width:calc(100% - 24px); max-height:calc(100% - 24px); touch-action:none; cursor:crosshair; user-select:none; }
 .rj-mode-header { padding:14px; border-bottom:1px solid var(--ui-divider,#e5e5e5); }.rj-modes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }.rj-modes button { min-width:0; padding:10px 5px; }.rj-modes small { display:block; margin-top:7px; font-size:10px; line-height:1.5; }
 .rj-source-actions { display:flex; flex-wrap:wrap; align-items:start; }
 .rj-source-actions .wb-file { min-width:0; }
