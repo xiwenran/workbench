@@ -410,6 +410,18 @@ test("保护融景构建保持唯一隔离根，拒绝相对冻结入口", () =>
   assert.throws(() => desktopBuildMode(root, ["--rongjing-worker-root=relative"]));
 });
 
+test("已签名融景程序在未提供签前清单时拒绝复制", async () => {
+  const source = await fs.readFile(new URL("./build-desktop.mjs", import.meta.url), "utf8");
+  const start = source.indexOf("if (mode.rongjingWorkerRoot) {");
+  const end = source.indexOf("await fs.mkdir(path.join(resourceRoot, \"wechat\")", start);
+  assert.ok(start >= 0 && end > start);
+  assert.match(source.slice(start, end), /已签名融景程序须提供 --rongjing-pre-sign-manifest/);
+  const root = path.resolve(".");
+  const mode = desktopBuildMode(root, ["--rongjing-pre-sign-manifest=/tmp/pre-sign.json"]);
+  assert.equal(mode.rongjingPreSignManifest, "/tmp/pre-sign.json");
+  assert.throws(() => desktopBuildMode(root, ["--rongjing-pre-sign-manifest=relative"]));
+});
+
 test("macOS 正式包必须提供融景冻结程序，轻量包除外", async () => {
   const source = await fs.readFile(new URL("./build-desktop.mjs", import.meta.url), "utf8");
   const start = source.indexOf('if (mode.protectedMode && !mode.rongjingWorkerRoot)');

@@ -120,10 +120,12 @@ if (channel === 'production' && codexPlatform === 'darwin' && !mode.lightMode &&
 if (mode.rongjingWorkerRoot) {
   const target = `${codexPlatform}-${codexArch}`;
   const verifyWorker = codexPlatform === 'win32' ? verifyWindowsRongjingWorker : verifyRongjingWorker;
-  await verifyWorker(mode.rongjingWorkerRoot, target);
+  const manifest = JSON.parse(await fs.readFile(path.join(mode.rongjingWorkerRoot, "worker-manifest.json"), "utf8"));
+  if (manifest.signing && !mode.rongjingPreSignManifest) throw new Error("已签名融景程序须提供 --rongjing-pre-sign-manifest");
+  await verifyWorker(mode.rongjingWorkerRoot, target, mode.rongjingPreSignManifest);
   const destination = path.join(resourceRoot, "rongjing", target);
   await copyRuntimeDirectory(mode.rongjingWorkerRoot, destination, { verbatimSymlinks: true, errorOnExist: true, force: false });
-  await verifyWorker(destination, target);
+  await verifyWorker(destination, target, mode.rongjingPreSignManifest);
 }
 await fs.mkdir(path.join(resourceRoot, "wechat"), { recursive: true });
 await build({ ...options, entryPoints: [path.join(root, "server/src/wechat-worker.ts")], outfile: path.join(resourceRoot, "wechat/worker.mjs"), format: "esm" });
