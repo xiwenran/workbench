@@ -90,7 +90,9 @@ function installSchedulerRecovery(scheduler, publisher, storage) {
   let manualContext;
   const originalPublish = scheduler.publishRecords;
   scheduler.publishRecords = function(records, reason, options = {}) {
-    return originalPublish.call(this, records, reason, { ...options, ...(reason === 'manual' ? { recoverBeforePublish: true, recovery: manualContext?.recovery, recoveryRun: manualContext } : {}) });
+    // 人工补发沿用 recoverBeforePublish；到点自动发布用独立标记，保留共享账号间隔。
+    if (reason === 'manual') return originalPublish.call(this, records, reason, { ...options, recoverBeforePublish: true, recovery: manualContext?.recovery, recoveryRun: manualContext });
+    return originalPublish.call(this, records, reason, { ...options, recoverPreviousAttempt: true, recoveryRun: options.recoveryRun ?? { tasks: null } });
   };
   for (const name of ['manualPublishNow', 'publishSpecificRecord']) {
     const original = scheduler[name];
@@ -106,7 +108,7 @@ function installSchedulerRecovery(scheduler, publisher, storage) {
   };
   const originalProcess = scheduler.processSingleRecord;
   scheduler.processSingleRecord = async function(record, options = {}) {
-    if (!options.recoverBeforePublish) return originalProcess.call(this, record, options);
+    if (!options.recoverBeforePublish && !options.recoverPreviousAttempt) return originalProcess.call(this, record, options);
     const titleForLog = record.title;
     const defer = detail => { this.log('warn', `⏸ 《${titleForLog}》${detail}`); return { published: 0, failed: 0, deferred: 1 }; };
     const aborted = () => this.shouldAbortQueuedWork(options.generation);
@@ -126,38 +128,50 @@ function installSchedulerRecovery(scheduler, publisher, storage) {
         return { published: 1, failed: 0 };
       }
       const accountId = publisher.resolveAccountIdFromMapping(this.config.accountMapping, this.config.yixiaoerAccountCache, 'xiaohongshu', record.xiaohongshuAccount);
-      const unchanged = () => accountId === attempt.snapshot.accountId && record.xiaohongshuAccount === attempt.snapshot.accountName
-        && publisher.computeContentHash(record) === attempt.snapshot.contentHash && new Date(record.publishTime).getTime() === attempt.snapshot.publishTimeMs
-        && (record.serverModifiedTime ?? record.modifiedTime ?? null) === attempt.snapshot.observedVersion;
-      if (!unchanged()) return defer('账号、内容、排期或记录版本已变化，请核对后重新安排');
-      const identity = digest({ scope, attempt, record, accountId });
       const run = options.recoveryRun || { tasks: null };
       const tasks = await readTasks(run);
       if (aborted()) return defer('补发已停止');
+      let lookedUpTask = null;
       if (attempt.taskId) {
-        const task = tasks.find(item => String(item.id || item.taskSetId) === String(attempt.taskId));
-        const outcome = publisher.classifyTaskStatus(task?.taskSetStatus);
-        if (outcome === 'published' || outcome === 'failed_confirmed') this.publishAttempts.recordFinalOutcome(scope, attempt.attemptId, { taskId: attempt.taskId, outcome });
-        if (outcome === 'published') {
-          await this.syncAttemptResult(scope, attempt.attemptId);
-          this.log('info', `《${record.title}》原任务已发布，已恢复结果同步`);
-          outstanding.delete(record.recordId);
-          return { published: 1, failed: 0 };
+        lookedUpTask = tasks.find(item => String(item.id || item.taskSetId) === String(attempt.taskId)) || null;
+        if (lookedUpTask) {
+          const outcome = publisher.classifyTaskStatus(lookedUpTask.taskSetStatus);
+          if (outcome === 'published' || outcome === 'failed_confirmed') this.publishAttempts.recordFinalOutcome(scope, attempt.attemptId, { taskId: attempt.taskId, outcome });
+          if (outcome === 'published') {
+            await this.syncAttemptResult(scope, attempt.attemptId);
+            this.log('info', `《${record.title}》原任务已发布，已恢复结果同步`);
+            outstanding.delete(record.recordId);
+            return { published: 1, failed: 0 };
+          }
+          if (outcome === 'accepted') {
+            if (['unknown', 'submitting'].includes(attempt.state)) this.publishAttempts.recordAccepted(scope, attempt.attemptId, { taskId: attempt.taskId });
+            await this.syncAttemptResult(scope, attempt.attemptId);
+            outstanding.delete(record.recordId);
+            return { published: 0, failed: 0, submitted: 1 };
+          }
+          if (outcome !== 'failed_confirmed' && attempt.state !== 'failed_confirmed') return defer('原任务状态仍待确认，已保留原任务');
         }
-        if (outcome === 'accepted') {
-          if (['unknown', 'submitting'].includes(attempt.state)) this.publishAttempts.recordAccepted(scope, attempt.attemptId, { taskId: attempt.taskId });
-          await this.syncAttemptResult(scope, attempt.attemptId);
-          outstanding.delete(record.recordId);
-          return { published: 0, failed: 0, submitted: 1 };
-        }
-        if (outcome !== 'failed_confirmed' && attempt.state !== 'failed_confirmed') return defer('原任务状态仍待确认，已保留原任务');
       }
       const current = this.publishAttempts.read(scope).attempts[attempt.attemptId];
-      let evidence = current.state === 'failed_confirmed' ? { source: 'confirmed-failure' } : legacyRejection(path.join(storage.getRuntimePaths().logsDir, 'publisher-debug.log'), current, record, accountId);
       const title = publisher.resolveTitleForPlatform('小红书', record.title).text;
       const ownerMatches = item => String(item.platformAccountId || '') === accountId || !item.platformAccountId && String(item.nickName || '').trim() === record.xiaohongshuAccount.trim();
       const candidates = tasks.filter(item => String(item.title || '').trim() === title
         && (ownerMatches(item) || String(item.nickName || '').trim() === record.xiaohongshuAccount.trim() || !item.platformAccountId && !item.nickName));
+      const otherCandidates = candidates.filter(item => String(item.id || item.taskSetId) !== String(current.taskId || ''));
+      const publishedOthers = otherCandidates.filter(item => publisher.classifyTaskStatus(item.taskSetStatus) === 'published');
+      const runningOthers = otherCandidates.filter(item => publisher.classifyTaskStatus(item.taskSetStatus) === 'accepted');
+      if (runningOthers.length) return defer('发现可能仍在执行的同账号任务，已保留原任务');
+      if (publishedOthers.length > 1) return defer('发现多条已发布的同账号同标题任务，已保留原事实，请核验');
+      if (publishedOthers.length === 1) {
+        const taskId = String(publishedOthers[0].id || publishedOthers[0].taskSetId);
+        if (['unknown', 'submitting'].includes(current.state)) this.publishAttempts.recordAccepted(scope, current.attemptId, { taskId });
+        this.publishAttempts.recordFinalOutcome(scope, current.attemptId, { taskId, outcome: 'published' });
+        await this.syncAttemptResult(scope, current.attemptId);
+        outstanding.delete(record.recordId);
+        this.log('info', `《${record.title}》原任务已发布，已恢复结果同步`);
+        return { published: 1, failed: 0 };
+      }
+      let evidence = current.state === 'failed_confirmed' ? { source: 'confirmed-failure' } : legacyRejection(path.join(storage.getRuntimePaths().logsDir, 'publisher-debug.log'), current, record, accountId);
       const retry = async (previous, proof) => {
         if (candidates.some(item => String(item.id || item.taskSetId) !== String(previous.taskId || '') && item.taskSetStatus !== 'allfailed')) return defer('发现可能已接收的同账号任务，已保留原事实并停止重试');
         if (aborted()) return defer('补发已停止');
@@ -167,41 +181,16 @@ function installSchedulerRecovery(scheduler, publisher, storage) {
         outstanding.delete(record.recordId);
         storage.save('publish-recovery', Object.fromEntries(Object.entries(tickets()).filter(([, value]) => value.recordId !== record.recordId)));
         this.log('info', `《${record.title}》已保留原回执并恢复补发`);
-        return originalProcess.call(this, record, options);
+        return originalProcess.call(this, latest, options);
       };
       if (!evidence) {
-        const all = tickets();
-        const supplied = options.recovery;
-        const ticket = supplied && all[supplied.token];
-        if (ticket && supplied.confirmExisting === true && ticket.recordId === record.recordId && ticket.identity === identity && ticket.expiresAt > Date.now()
-          && ticket.entry.candidates.some(item => item.taskId === supplied.taskId)) {
-          const task = candidates.find(item => String(item.id || item.taskSetId) === supplied.taskId);
-          if (!task || !ownerMatches(task) || aborted()) return defer('原任务账号、核验结果或停止状态已变化，请重新补发');
-          this.publishAttempts.recordAccepted(scope, current.attemptId, { taskId: supplied.taskId });
-          const outcome = publisher.classifyTaskStatus(task.taskSetStatus);
-          if (outcome === 'published' || outcome === 'failed_confirmed') this.publishAttempts.recordFinalOutcome(scope, current.attemptId, { taskId: supplied.taskId, outcome });
-          outstanding.delete(record.recordId);
-          delete all[supplied.token]; storage.save('publish-recovery', all);
-          if (outcome === 'failed_confirmed') {
-            const updated = this.publishAttempts.read(scope).attempts[current.attemptId];
-            return await retry(updated, { source: 'confirmed-failure' });
-          }
-          await this.syncAttemptResult(scope, current.attemptId);
-          return { published: outcome === 'published' ? 1 : 0, failed: 0, ...(outcome === 'accepted' ? { submitted: 1 } : outcome === 'unknown' ? { deferred: 1 } : {}) };
-        }
-        if (ticket && supplied.confirmUnpublished === true && ticket.recordId === record.recordId && ticket.identity === identity
-          && ticket.expiresAt > Date.now() && candidates.length === 0) {
-          evidence = { source: 'user-confirmed-unpublished', token: supplied.token, checkedAt: Date.now(), taskListHash: digest(tasks.map(item => [item.id || item.taskSetId, item.taskSetStatus])) };
-        } else {
-          if (supplied) return defer('核验结果或记录已变化，请重新点击立即补发');
-          const token = crypto.randomUUID();
-          const reason = current.events.at(-1)?.reason || '原提交结果未知';
-          const entry = { token, recordId: record.recordId, title: record.title, account: record.xiaohongshuAccount, reason, canConfirmUnpublished: candidates.length === 0, candidates: candidates.map(item => ({ taskId: String(item.id || item.taskSetId), status: String(item.taskSetStatus || ''), createdAt: item.createdAt || '', canLink: ownerMatches(item) })) };
-          const fresh = Object.fromEntries(Object.entries(all).filter(([, value]) => value.expiresAt > Date.now() && value.recordId !== record.recordId));
-          storage.save('publish-recovery', { ...fresh, [token]: { recordId: record.recordId, identity, expiresAt: Date.now() + 10 * 60 * 1000, entry } });
-          outstanding.set(record.recordId, entry);
-          return defer(`原提交没有可确认的结果：${reason}。${candidates.length ? '发现同名账号任务，请先核对原任务' : '核单未找到同账号同标题任务，可在本轮补发中确认未发布后重试'}`);
-        }
+        if (Date.now() - current.createdAt < 5 * 60 * 1000) return defer('原任务结果尚未确认，已保留原任务，稍后再试');
+        evidence = {
+          source: 'task-lookup-absent',
+          checkedAt: Date.now(),
+          taskListHash: digest(tasks.map(item => [item.id || item.taskSetId, item.taskSetStatus])),
+          ...(current.taskId && !lookedUpTask ? { missingTaskId: String(current.taskId) } : {}),
+        };
       }
       return await retry(current, evidence);
     } catch (error) { return defer(`恢复核验失败：${error.message}`); }

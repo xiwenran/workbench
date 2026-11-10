@@ -35,9 +35,9 @@ var __copyProps = (to, from, except, desc) => {
 };
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/import-preparation.js
+// ../../..zhifa-frozen-source/src/import-preparation.js
 var require_import_preparation = __commonJS({
-  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/import-preparation.js"(exports2, module2) {
+  "../../..zhifa-frozen-source/src/import-preparation.js"(exports2, module2) {
     var fs = require("fs");
     var path = require("path");
     function parseAttachmentSortKey(name) {
@@ -386,9 +386,9 @@ var require_import_preparation = __commonJS({
   }
 });
 
-// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publish-guard.js
+// ../../..zhifa-frozen-source/src/publish-guard.js
 var require_publish_guard = __commonJS({
-  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publish-guard.js"(exports2, module2) {
+  "../../..zhifa-frozen-source/src/publish-guard.js"(exports2, module2) {
     "use strict";
     var MIN_SAME_ACCOUNT_INTERVAL_MINUTES = 360;
     var MIN_SAME_ACCOUNT_INTERVAL_MS = MIN_SAME_ACCOUNT_INTERVAL_MINUTES * 60 * 1e3;
@@ -577,9 +577,9 @@ var require_publish_guard = __commonJS({
   }
 });
 
-// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/schedule-constraints.json
+// ../../..zhifa-frozen-source/src/schedule-constraints.json
 var require_schedule_constraints = __commonJS({
-  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/schedule-constraints.json"(exports2, module2) {
+  "../../..zhifa-frozen-source/src/schedule-constraints.json"(exports2, module2) {
     module2.exports = {
       minSameAccountIntervalMinutes: 361,
       uniqueMinuteAcrossBatch: true,
@@ -592,9 +592,9 @@ var require_schedule_constraints = __commonJS({
   }
 });
 
-// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/scheduler-allocator.js
+// ../../..zhifa-frozen-source/src/scheduler-allocator.js
 var require_scheduler_allocator = __commonJS({
-  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/scheduler-allocator.js"(exports2, module2) {
+  "../../..zhifa-frozen-source/src/scheduler-allocator.js"(exports2, module2) {
     var fs = require("fs");
     var path = require("path");
     var { parsePublishTimestamp } = require_publish_guard();
@@ -16557,9 +16557,9 @@ var require_axios = __commonJS({
   }
 });
 
-// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/async-utils.js
+// ../../..zhifa-frozen-source/src/async-utils.js
 var require_async_utils = __commonJS({
-  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/async-utils.js"(exports2, module2) {
+  "../../..zhifa-frozen-source/src/async-utils.js"(exports2, module2) {
     "use strict";
     async function mapWithConcurrency(items, limit, worker) {
       const list = Array.isArray(items) ? items : [];
@@ -16585,9 +16585,9 @@ var require_async_utils = __commonJS({
   }
 });
 
-// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/feishu.js
+// ../../..zhifa-frozen-source/src/feishu.js
 var require_feishu = __commonJS({
-  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/feishu.js"(exports2, module2) {
+  "../../..zhifa-frozen-source/src/feishu.js"(exports2, module2) {
     var axios = require_axios().create({ timeout: 3e4 });
     var fs = require("fs");
     var path = require("path");
@@ -17771,7 +17771,8 @@ var require_zhifa_publish_recovery = __commonJS({
       let manualContext;
       const originalPublish = scheduler.publishRecords;
       scheduler.publishRecords = function(records, reason, options = {}) {
-        return originalPublish.call(this, records, reason, { ...options, ...reason === "manual" ? { recoverBeforePublish: true, recovery: manualContext?.recovery, recoveryRun: manualContext } : {} });
+        if (reason === "manual") return originalPublish.call(this, records, reason, { ...options, recoverBeforePublish: true, recovery: manualContext?.recovery, recoveryRun: manualContext });
+        return originalPublish.call(this, records, reason, { ...options, recoverPreviousAttempt: true, recoveryRun: options.recoveryRun ?? { tasks: null } });
       };
       for (const name of ["manualPublishNow", "publishSpecificRecord"]) {
         const original = scheduler[name];
@@ -17791,7 +17792,7 @@ var require_zhifa_publish_recovery = __commonJS({
       };
       const originalProcess = scheduler.processSingleRecord;
       scheduler.processSingleRecord = async function(record, options = {}) {
-        if (!options.recoverBeforePublish) return originalProcess.call(this, record, options);
+        if (!options.recoverBeforePublish && !options.recoverPreviousAttempt) return originalProcess.call(this, record, options);
         const titleForLog = record.title;
         const defer = (detail) => {
           this.log("warn", `\u23F8 \u300A${titleForLog}\u300B${detail}`);
@@ -17814,35 +17815,49 @@ var require_zhifa_publish_recovery = __commonJS({
             return { published: 1, failed: 0 };
           }
           const accountId = publisher.resolveAccountIdFromMapping(this.config.accountMapping, this.config.yixiaoerAccountCache, "xiaohongshu", record.xiaohongshuAccount);
-          const unchanged = () => accountId === attempt.snapshot.accountId && record.xiaohongshuAccount === attempt.snapshot.accountName && publisher.computeContentHash(record) === attempt.snapshot.contentHash && new Date(record.publishTime).getTime() === attempt.snapshot.publishTimeMs && (record.serverModifiedTime ?? record.modifiedTime ?? null) === attempt.snapshot.observedVersion;
-          if (!unchanged()) return defer("\u8D26\u53F7\u3001\u5185\u5BB9\u3001\u6392\u671F\u6216\u8BB0\u5F55\u7248\u672C\u5DF2\u53D8\u5316\uFF0C\u8BF7\u6838\u5BF9\u540E\u91CD\u65B0\u5B89\u6392");
-          const identity = digest({ scope, attempt, record, accountId });
           const run = options.recoveryRun || { tasks: null };
           const tasks = await readTasks(run);
           if (aborted()) return defer("\u8865\u53D1\u5DF2\u505C\u6B62");
+          let lookedUpTask = null;
           if (attempt.taskId) {
-            const task = tasks.find((item) => String(item.id || item.taskSetId) === String(attempt.taskId));
-            const outcome = publisher.classifyTaskStatus(task?.taskSetStatus);
-            if (outcome === "published" || outcome === "failed_confirmed") this.publishAttempts.recordFinalOutcome(scope, attempt.attemptId, { taskId: attempt.taskId, outcome });
-            if (outcome === "published") {
-              await this.syncAttemptResult(scope, attempt.attemptId);
-              this.log("info", `\u300A${record.title}\u300B\u539F\u4EFB\u52A1\u5DF2\u53D1\u5E03\uFF0C\u5DF2\u6062\u590D\u7ED3\u679C\u540C\u6B65`);
-              outstanding.delete(record.recordId);
-              return { published: 1, failed: 0 };
+            lookedUpTask = tasks.find((item) => String(item.id || item.taskSetId) === String(attempt.taskId)) || null;
+            if (lookedUpTask) {
+              const outcome = publisher.classifyTaskStatus(lookedUpTask.taskSetStatus);
+              if (outcome === "published" || outcome === "failed_confirmed") this.publishAttempts.recordFinalOutcome(scope, attempt.attemptId, { taskId: attempt.taskId, outcome });
+              if (outcome === "published") {
+                await this.syncAttemptResult(scope, attempt.attemptId);
+                this.log("info", `\u300A${record.title}\u300B\u539F\u4EFB\u52A1\u5DF2\u53D1\u5E03\uFF0C\u5DF2\u6062\u590D\u7ED3\u679C\u540C\u6B65`);
+                outstanding.delete(record.recordId);
+                return { published: 1, failed: 0 };
+              }
+              if (outcome === "accepted") {
+                if (["unknown", "submitting"].includes(attempt.state)) this.publishAttempts.recordAccepted(scope, attempt.attemptId, { taskId: attempt.taskId });
+                await this.syncAttemptResult(scope, attempt.attemptId);
+                outstanding.delete(record.recordId);
+                return { published: 0, failed: 0, submitted: 1 };
+              }
+              if (outcome !== "failed_confirmed" && attempt.state !== "failed_confirmed") return defer("\u539F\u4EFB\u52A1\u72B6\u6001\u4ECD\u5F85\u786E\u8BA4\uFF0C\u5DF2\u4FDD\u7559\u539F\u4EFB\u52A1");
             }
-            if (outcome === "accepted") {
-              if (["unknown", "submitting"].includes(attempt.state)) this.publishAttempts.recordAccepted(scope, attempt.attemptId, { taskId: attempt.taskId });
-              await this.syncAttemptResult(scope, attempt.attemptId);
-              outstanding.delete(record.recordId);
-              return { published: 0, failed: 0, submitted: 1 };
-            }
-            if (outcome !== "failed_confirmed" && attempt.state !== "failed_confirmed") return defer("\u539F\u4EFB\u52A1\u72B6\u6001\u4ECD\u5F85\u786E\u8BA4\uFF0C\u5DF2\u4FDD\u7559\u539F\u4EFB\u52A1");
           }
           const current = this.publishAttempts.read(scope).attempts[attempt.attemptId];
-          let evidence = current.state === "failed_confirmed" ? { source: "confirmed-failure" } : legacyRejection(path.join(storage.getRuntimePaths().logsDir, "publisher-debug.log"), current, record, accountId);
           const title = publisher.resolveTitleForPlatform("\u5C0F\u7EA2\u4E66", record.title).text;
           const ownerMatches = (item) => String(item.platformAccountId || "") === accountId || !item.platformAccountId && String(item.nickName || "").trim() === record.xiaohongshuAccount.trim();
           const candidates = tasks.filter((item) => String(item.title || "").trim() === title && (ownerMatches(item) || String(item.nickName || "").trim() === record.xiaohongshuAccount.trim() || !item.platformAccountId && !item.nickName));
+          const otherCandidates = candidates.filter((item) => String(item.id || item.taskSetId) !== String(current.taskId || ""));
+          const publishedOthers = otherCandidates.filter((item) => publisher.classifyTaskStatus(item.taskSetStatus) === "published");
+          const runningOthers = otherCandidates.filter((item) => publisher.classifyTaskStatus(item.taskSetStatus) === "accepted");
+          if (runningOthers.length) return defer("\u53D1\u73B0\u53EF\u80FD\u4ECD\u5728\u6267\u884C\u7684\u540C\u8D26\u53F7\u4EFB\u52A1\uFF0C\u5DF2\u4FDD\u7559\u539F\u4EFB\u52A1");
+          if (publishedOthers.length > 1) return defer("\u53D1\u73B0\u591A\u6761\u5DF2\u53D1\u5E03\u7684\u540C\u8D26\u53F7\u540C\u6807\u9898\u4EFB\u52A1\uFF0C\u5DF2\u4FDD\u7559\u539F\u4E8B\u5B9E\uFF0C\u8BF7\u6838\u9A8C");
+          if (publishedOthers.length === 1) {
+            const taskId = String(publishedOthers[0].id || publishedOthers[0].taskSetId);
+            if (["unknown", "submitting"].includes(current.state)) this.publishAttempts.recordAccepted(scope, current.attemptId, { taskId });
+            this.publishAttempts.recordFinalOutcome(scope, current.attemptId, { taskId, outcome: "published" });
+            await this.syncAttemptResult(scope, current.attemptId);
+            outstanding.delete(record.recordId);
+            this.log("info", `\u300A${record.title}\u300B\u539F\u4EFB\u52A1\u5DF2\u53D1\u5E03\uFF0C\u5DF2\u6062\u590D\u7ED3\u679C\u540C\u6B65`);
+            return { published: 1, failed: 0 };
+          }
+          let evidence = current.state === "failed_confirmed" ? { source: "confirmed-failure" } : legacyRejection(path.join(storage.getRuntimePaths().logsDir, "publisher-debug.log"), current, record, accountId);
           const retry = async (previous, proof) => {
             if (candidates.some((item) => String(item.id || item.taskSetId) !== String(previous.taskId || "") && item.taskSetStatus !== "allfailed")) return defer("\u53D1\u73B0\u53EF\u80FD\u5DF2\u63A5\u6536\u7684\u540C\u8D26\u53F7\u4EFB\u52A1\uFF0C\u5DF2\u4FDD\u7559\u539F\u4E8B\u5B9E\u5E76\u505C\u6B62\u91CD\u8BD5");
             if (aborted()) return defer("\u8865\u53D1\u5DF2\u505C\u6B62");
@@ -17852,40 +17867,16 @@ var require_zhifa_publish_recovery = __commonJS({
             outstanding.delete(record.recordId);
             storage.save("publish-recovery", Object.fromEntries(Object.entries(tickets()).filter(([, value]) => value.recordId !== record.recordId)));
             this.log("info", `\u300A${record.title}\u300B\u5DF2\u4FDD\u7559\u539F\u56DE\u6267\u5E76\u6062\u590D\u8865\u53D1`);
-            return originalProcess.call(this, record, options);
+            return originalProcess.call(this, latest, options);
           };
           if (!evidence) {
-            const all = tickets();
-            const supplied = options.recovery;
-            const ticket = supplied && all[supplied.token];
-            if (ticket && supplied.confirmExisting === true && ticket.recordId === record.recordId && ticket.identity === identity && ticket.expiresAt > Date.now() && ticket.entry.candidates.some((item) => item.taskId === supplied.taskId)) {
-              const task = candidates.find((item) => String(item.id || item.taskSetId) === supplied.taskId);
-              if (!task || !ownerMatches(task) || aborted()) return defer("\u539F\u4EFB\u52A1\u8D26\u53F7\u3001\u6838\u9A8C\u7ED3\u679C\u6216\u505C\u6B62\u72B6\u6001\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u8865\u53D1");
-              this.publishAttempts.recordAccepted(scope, current.attemptId, { taskId: supplied.taskId });
-              const outcome = publisher.classifyTaskStatus(task.taskSetStatus);
-              if (outcome === "published" || outcome === "failed_confirmed") this.publishAttempts.recordFinalOutcome(scope, current.attemptId, { taskId: supplied.taskId, outcome });
-              outstanding.delete(record.recordId);
-              delete all[supplied.token];
-              storage.save("publish-recovery", all);
-              if (outcome === "failed_confirmed") {
-                const updated = this.publishAttempts.read(scope).attempts[current.attemptId];
-                return await retry(updated, { source: "confirmed-failure" });
-              }
-              await this.syncAttemptResult(scope, current.attemptId);
-              return { published: outcome === "published" ? 1 : 0, failed: 0, ...outcome === "accepted" ? { submitted: 1 } : outcome === "unknown" ? { deferred: 1 } : {} };
-            }
-            if (ticket && supplied.confirmUnpublished === true && ticket.recordId === record.recordId && ticket.identity === identity && ticket.expiresAt > Date.now() && candidates.length === 0) {
-              evidence = { source: "user-confirmed-unpublished", token: supplied.token, checkedAt: Date.now(), taskListHash: digest(tasks.map((item) => [item.id || item.taskSetId, item.taskSetStatus])) };
-            } else {
-              if (supplied) return defer("\u6838\u9A8C\u7ED3\u679C\u6216\u8BB0\u5F55\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u70B9\u51FB\u7ACB\u5373\u8865\u53D1");
-              const token = crypto.randomUUID();
-              const reason = current.events.at(-1)?.reason || "\u539F\u63D0\u4EA4\u7ED3\u679C\u672A\u77E5";
-              const entry = { token, recordId: record.recordId, title: record.title, account: record.xiaohongshuAccount, reason, canConfirmUnpublished: candidates.length === 0, candidates: candidates.map((item) => ({ taskId: String(item.id || item.taskSetId), status: String(item.taskSetStatus || ""), createdAt: item.createdAt || "", canLink: ownerMatches(item) })) };
-              const fresh = Object.fromEntries(Object.entries(all).filter(([, value]) => value.expiresAt > Date.now() && value.recordId !== record.recordId));
-              storage.save("publish-recovery", { ...fresh, [token]: { recordId: record.recordId, identity, expiresAt: Date.now() + 10 * 60 * 1e3, entry } });
-              outstanding.set(record.recordId, entry);
-              return defer(`\u539F\u63D0\u4EA4\u6CA1\u6709\u53EF\u786E\u8BA4\u7684\u7ED3\u679C\uFF1A${reason}\u3002${candidates.length ? "\u53D1\u73B0\u540C\u540D\u8D26\u53F7\u4EFB\u52A1\uFF0C\u8BF7\u5148\u6838\u5BF9\u539F\u4EFB\u52A1" : "\u6838\u5355\u672A\u627E\u5230\u540C\u8D26\u53F7\u540C\u6807\u9898\u4EFB\u52A1\uFF0C\u53EF\u5728\u672C\u8F6E\u8865\u53D1\u4E2D\u786E\u8BA4\u672A\u53D1\u5E03\u540E\u91CD\u8BD5"}`);
-            }
+            if (Date.now() - current.createdAt < 5 * 60 * 1e3) return defer("\u539F\u4EFB\u52A1\u7ED3\u679C\u5C1A\u672A\u786E\u8BA4\uFF0C\u5DF2\u4FDD\u7559\u539F\u4EFB\u52A1\uFF0C\u7A0D\u540E\u518D\u8BD5");
+            evidence = {
+              source: "task-lookup-absent",
+              checkedAt: Date.now(),
+              taskListHash: digest(tasks.map((item) => [item.id || item.taskSetId, item.taskSetStatus])),
+              ...current.taskId && !lookedUpTask ? { missingTaskId: String(current.taskId) } : {}
+            };
           }
           return await retry(current, evidence);
         } catch (error) {
@@ -17901,9 +17892,9 @@ var require_zhifa_publish_recovery = __commonJS({
   }
 });
 
-// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publisher.js
+// ../../..zhifa-frozen-source/src/publisher.js
 var require_publisher = __commonJS({
-  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publisher.js"(exports2, module2) {
+  "../../..zhifa-frozen-source/src/publisher.js"(exports2, module2) {
     var { providerRejection, accountHealth } = require_zhifa_publish_recovery();
     var path = require("path");
     var fs = require("fs");
@@ -19090,9 +19081,9 @@ ${typeof obj === "string" ? obj : JSON.stringify(obj, null, 2)}
   }
 });
 
-// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/platform-reservations.js
+// ../../..zhifa-frozen-source/src/platform-reservations.js
 var require_platform_reservations = __commonJS({
-  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/platform-reservations.js"(exports2, module2) {
+  "../../..zhifa-frozen-source/src/platform-reservations.js"(exports2, module2) {
     var ACTIVE_PUBLISH_STATUSES = /* @__PURE__ */ new Set(["\u5F85\u5904\u7406", "\u5F85\u53D1\u5E03", "\u53D1\u5E03\u4E2D"]);
     var MIN_RESERVATION_TIME = Date.UTC(2e3, 0, 1);
     var MAX_RESERVATION_TIME = Date.UTC(2100, 0, 1);
@@ -19298,9 +19289,9 @@ var init_publishing_attempt_policy = __esm({
   }
 });
 
-// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publish-attempts.js
+// ../../..zhifa-frozen-source/src/publish-attempts.js
 var require_publish_attempts = __commonJS({
-  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/publish-attempts.js"(exports2, module2) {
+  "../../..zhifa-frozen-source/src/publish-attempts.js"(exports2, module2) {
     "use strict";
     var { publicationClaimConflict: publicationClaimConflict2 } = (init_publishing_attempt_policy(), __toCommonJS(publishing_attempt_policy_exports));
     var fs = require("fs");
@@ -19741,11 +19732,13 @@ var require_publish_attempts = __commonJS({
           if (state.currentPermitId !== attempt.permitId || hash(attempt) !== expectedAttemptHash) reject("STALE_INTENT", "\u539F\u53D1\u5E03\u8BB0\u5F55\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u6838\u9A8C");
           if (attempt.state === "published" || Object.values(state.attempts).some((a) => a.attemptId !== attemptId && !TERMINAL_STATES.has(a.state))) reject("OLD_UNRESOLVED", "\u5B58\u5728\u5176\u4ED6\u672A\u786E\u8BA4\u7684\u53D1\u5E03\u4E8B\u5B9E");
           if (attempt.state !== "failed_confirmed") {
-            if (attempt.taskId || !["unknown", "submitting"].includes(attempt.state)) reject("INVALID_STATE", "\u5F53\u524D\u5C1D\u8BD5\u4E0D\u9002\u7528\u65E0\u4EFB\u52A1\u6062\u590D");
+            const lookupAbsent = evidence?.source === "task-lookup-absent" && typeof evidence.taskListHash === "string" && Number.isFinite(evidence.checkedAt) && this.now() - evidence.checkedAt >= 0 && this.now() - evidence.checkedAt < 6e4;
+            if (!lookupAbsent && (attempt.taskId || !["unknown", "submitting"].includes(attempt.state))) reject("INVALID_STATE", "\u5F53\u524D\u5C1D\u8BD5\u4E0D\u9002\u7528\u65E0\u4EFB\u52A1\u6062\u590D");
+            if (lookupAbsent && !["unknown", "submitting", "accepted"].includes(attempt.state)) reject("INVALID_STATE", "\u5F53\u524D\u5C1D\u8BD5\u4E0D\u9002\u7528\u65E0\u4EFB\u52A1\u6062\u590D");
             const rejected = ["legacy-response", "provider-rejection"].includes(evidence?.source) && evidence.httpStatus === 403 && evidence.code === "CLIENT_OFFLINE";
             const confirmed = evidence?.source === "user-confirmed-unpublished" && typeof evidence.token === "string" && typeof evidence.taskListHash === "string" && Number.isFinite(evidence.checkedAt) && this.now() - evidence.checkedAt >= 0 && this.now() - evidence.checkedAt < 6e4;
-            if (!rejected && !confirmed) reject("INVALID_INTENT", "\u7F3A\u5C11\u660E\u786E\u62D2\u6536\u6216\u672C\u6B21\u6838\u5355\u786E\u8BA4");
-            if (confirmed && this.now() - attempt.createdAt < 5 * 60 * 1e3) reject("INVALID_STATE", "\u539F\u8BF7\u6C42\u53EF\u80FD\u4ECD\u5728\u6267\u884C\uFF0C\u8BF7\u4E94\u5206\u949F\u540E\u518D\u6838\u9A8C");
+            if (!rejected && !confirmed && !lookupAbsent) reject("INVALID_INTENT", "\u7F3A\u5C11\u660E\u786E\u62D2\u6536\u6216\u672C\u6B21\u6838\u5355\u786E\u8BA4");
+            if ((confirmed || lookupAbsent) && this.now() - attempt.createdAt < 5 * 60 * 1e3) reject("INVALID_STATE", "\u539F\u8BF7\u6C42\u53EF\u80FD\u4ECD\u5728\u6267\u884C\uFF0C\u8BF7\u4E94\u5206\u949F\u540E\u518D\u6838\u9A8C");
             this._event(attempt, "failed_confirmed", { recovery: evidence });
           }
           const permit = this._newPermit(state, permitId, { source: "manual", intentId, previousAttemptId: attemptId, recovery: evidence, baselineVersion: state.baseline?.version ?? null, baselineAttemptId: state.baseline?.attemptId ?? null });
@@ -19823,9 +19816,9 @@ var require_publish_attempts = __commonJS({
   }
 });
 
-// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/account-mapping.js
+// ../../..zhifa-frozen-source/src/account-mapping.js
 var require_account_mapping = __commonJS({
-  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/account-mapping.js"(exports2, module2) {
+  "../../..zhifa-frozen-source/src/account-mapping.js"(exports2, module2) {
     "use strict";
     function normalizeAccountAlias(value) {
       return String(value || "").trim();
@@ -20000,9 +19993,9 @@ var require_account_mapping = __commonJS({
   }
 });
 
-// .tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/scheduler.js
+// ../../..zhifa-frozen-source/src/scheduler.js
 var require_scheduler = __commonJS({
-  ".tmp/zhifa-writing-removal-20261103-dc1d7901/frozen/src/scheduler.js"(exports2, module2) {
+  "../../..zhifa-frozen-source/src/scheduler.js"(exports2, module2) {
     var { publishFailureNote } = require_zhifa_publish_recovery();
     var fs = require("fs");
     var path = require("path");

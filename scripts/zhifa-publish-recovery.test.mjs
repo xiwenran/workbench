@@ -14,7 +14,8 @@ function fixture({state='unknown',taskId=null,status='allsuccessful',createdAgo=
  const runtime=createZhifaRuntime({root,publishFactsRoot:path.join(root,'facts'),config:{feishu:{appId:'fixture-app',appSecret:'fixture-secret',appToken:'fixture-base',tableId:'fixture-table'},yixiaoer:{},isMasterPublisher:true,accountMapping:{xiaohongshu:{[name]:account}}}});
  runtime.authorize('xiaohongshu',[name],{[name]:account});
  const scheduler=runtime.getScheduler(),publisher=runtime.publisher,store=scheduler.publishAttempts;
- scheduler.activePlatforms=['xiaohongshu'];scheduler.loadCurrentPendingRecord=async()=>structuredClone(record);scheduler.feishu.downloadAllAttachments=async()=>[];
+ let current=structuredClone(record);
+ scheduler.activePlatforms=['xiaohongshu'];scheduler.loadCurrentPendingRecord=async()=>structuredClone(current);scheduler.feishu.downloadAllAttachments=async()=>[];
  const scope=scheduler.getPublishScope(record,'xiaohongshu');
  const snapshot={status:'待发布',accountId:account,accountName:name,contentHash:publisher.computeContentHash(record),publishTimeMs,observedVersion:1};
  store.now=()=>Date.now()-createdAgo;
@@ -24,17 +25,21 @@ function fixture({state='unknown',taskId=null,status='allsuccessful',createdAgo=
  if(state==='failed_confirmed')store.recordFinalOutcome(scope,attempt.attemptId,{taskId,outcome:state});
  else if(state==='unknown')store.recordUnknown(scope,attempt.attemptId,'蚁小二API错误: read ETIMEDOUT');
  store.now=Date.now;
- const calls={queries:0,submits:0,syncs:0};
+ const calls={queries:0,submits:0,syncs:0,snapshots:[]};
  let tasks=taskId?[{id:taskId,title:record.title,platformAccountId:account,taskSetStatus:status}]:[];
  publisher.getAllPublishTasks=async()=>{calls.queries++;return structuredClone(tasks)};
- publisher.publishRecord=async()=>{
-  calls.submits++;const fresh=store.claim(scope,store.read(scope).currentPermitId,snapshot);
-  store.beginSubmission(scope,fresh.attemptId,snapshot);store.recordAccepted(scope,fresh.attemptId,{taskId:'new-task-'+calls.submits});
+ publisher.publishRecord=async item=>{
+  calls.submits++;
+  const nextSnapshot={status:'待发布',accountId:account,accountName:item.xiaohongshuAccount,contentHash:publisher.computeContentHash(item),publishTimeMs:new Date(item.publishTime).getTime(),observedVersion:item.serverModifiedTime??item.modifiedTime??null};
+  calls.snapshots.push(nextSnapshot);
+  const fresh=store.claim(scope,store.read(scope).currentPermitId,nextSnapshot);
+  store.beginSubmission(scope,fresh.attemptId,nextSnapshot);store.recordAccepted(scope,fresh.attemptId,{taskId:'new-task-'+calls.submits});
+  tasks=[{id:'new-task-'+calls.submits,title:item.title,platformAccountId:account,taskSetStatus:'publishing'}];
   return [{scope,attemptId:fresh.attemptId}];
  };
  scheduler.syncAttemptResult=async()=>{calls.syncs++};
- const run=recovery=>scheduler.processSingleRecord(structuredClone(record),{recoverBeforePublish:true,recovery,recoveryRun:{tasks:null},generation:scheduler.workGeneration,revalidate:true});
- return{root,runtime,scheduler,publisher,store,scope,attempt,calls,run,setTasks:v=>{tasks=v}};
+ const run=(recovery,next=current)=>scheduler.processSingleRecord(structuredClone(next),{recoverBeforePublish:true,recovery,recoveryRun:{tasks:null},generation:scheduler.workGeneration,revalidate:true});
+ return{root,runtime,scheduler,publisher,store,scope,attempt,calls,run,setTasks:v=>{tasks=v},setRecord:v=>{current=structuredClone(v)}};
 }
 test('共用规则下原篇未知仍冻结，独立新篇允许，相同内容换记录继续拒绝',()=>{
  const f=fixture(),snapshot=f.store.read(f.scope).attempts[f.attempt.attemptId].snapshot;
@@ -55,36 +60,50 @@ test('原篇已发布即使签发人工许可仍不能重发，原发布事实�
 });
 for(const [status,key]of [['allsuccessful','published'],['publishing','submitted']])test('原任务'+status+'只恢复跟踪',async()=>{const f=fixture({taskId:'old-task',status});assert.equal((await f.run())[key],1);assert.equal(f.calls.submits,0)});
 test('确认失败后同一次补发恢复新轮，原回执保留',async()=>{const f=fixture({taskId:'old-task',status:'allfailed'});assert.equal((await f.run()).submitted,1);assert.equal(f.calls.submits,1);assert.equal(f.store.read(f.scope).attempts[f.attempt.attemptId].state,'failed_confirmed')});
-test('无编号超时先核单，单条确认后重试，确认重放不重复发送',async()=>{
- const f=fixture();assert.equal((await f.run()).deferred,1);assert.equal(f.calls.submits,0);
- const item=f.scheduler.getStatus().recoveryRequired[0],c={token:item.token,confirmUnpublished:true};assert.equal((await f.run(c)).submitted,1);await f.run(c);assert.equal(f.calls.submits,1);
+test('无编号超时后按当前记录直接补发，重放不重复发送',async()=>{
+ const f=fixture();assert.equal((await f.run()).submitted,1);assert.equal(f.calls.submits,1);
+ assert.equal((await f.run()).submitted,1);assert.equal(f.calls.submits,1);
 });
-test('记录版本变化或核单后出现原任务时确认失效',async()=>{
- for(const changed of ['version','task']){const f=fixture();await f.run();const item=f.scheduler.getStatus().recoveryRequired[0];
-  if(changed==='version')f.scheduler.loadCurrentPendingRecord=async()=>({...record,serverModifiedTime:2,tags:['新标签']});
-  else f.setTasks([{id:'later-task',title:record.title,platformAccountId:account,taskSetStatus:'publishing'}]);
-  assert.equal((await f.run({token:item.token,confirmUnpublished:true})).deferred,1);assert.equal(f.calls.submits,0);
- }
+test('失败后飞书改回待发布且版本变化时按当前记录补发',async()=>{
+ const f=fixture({taskId:'old-task',status:'allfailed',state:'failed_confirmed'});
+ const updated={...record,serverModifiedTime:2,tags:['新标签'],description:'改后的正文'};
+ f.setRecord(updated);
+ assert.equal((await f.run()).submitted,1);assert.equal(f.calls.submits,1);
+ assert.equal(f.calls.snapshots[0].observedVersion,2);
+ assert.equal(f.calls.snapshots[0].contentHash,f.publisher.computeContentHash(updated));
+ assert.notEqual(f.calls.snapshots[0].contentHash,f.store.read(f.scope).attempts[f.attempt.attemptId].snapshot.contentHash);
 });
-test('同名任务需明确确认关联，不能直接当成本轮成功',async()=>{
- const f=fixture();f.setTasks([{id:'matching-task',title:record.title,platformAccountId:account,taskSetStatus:'allsuccessful'}]);await f.run();
- const item=f.scheduler.getStatus().recoveryRequired[0];assert.equal(item.canConfirmUnpublished,false);
- assert.equal((await f.run({token:item.token,confirmExisting:true,taskId:'matching-task'})).published,1);assert.equal(f.calls.submits,0);
+test('原任务已发布只同步不重发，即使记录版本已变化',async()=>{
+ const f=fixture({taskId:'published-task',status:'allsuccessful'});
+ f.setRecord({...record,serverModifiedTime:9,tags:['改过']});
+ assert.equal((await f.run()).published,1);assert.equal(f.calls.submits,0);assert.equal(f.calls.syncs,1);
+});
+test('原任务编号已不在核单结果中时按当前记录补发',async()=>{
+ const f=fixture({taskId:'missing-task',status:'publishing'});
+ f.setTasks([]);
+ assert.equal((await f.run()).submitted,1);assert.equal(f.calls.submits,1);
+});
+test('同名已发布任务只同步不重发，执行中的同名任务暂缓',async()=>{
+ const published=fixture();published.setTasks([{id:'matching-task',title:record.title,platformAccountId:account,taskSetStatus:'allsuccessful'}]);
+ assert.equal((await published.run()).published,1);assert.equal(published.calls.submits,0);
+ const running=fixture();running.setTasks([{id:'running-task',title:record.title,platformAccountId:account,taskSetStatus:'publishing'}]);
+ assert.equal((await running.run()).deferred,1);assert.equal(running.calls.submits,0);
 });
 test('核单失败、停止和刚提交的未知请求均不放行',async()=>{
- const f=fixture();f.publisher.getAllPublishTasks=async()=>{throw new Error('分页不完整')};assert.equal((await f.run()).deferred,1);assert.equal(f.scheduler.getStatus().recoveryRequired.length,0);
- const young=fixture({createdAgo:1000});await young.run();const item=young.scheduler.getStatus().recoveryRequired[0];assert.equal((await young.run({token:item.token,confirmUnpublished:true})).deferred,1);
+ const f=fixture();f.publisher.getAllPublishTasks=async()=>{throw new Error('分页不完整')};assert.equal((await f.run()).deferred,1);assert.equal(f.calls.submits,0);
+ const young=fixture({createdAgo:1000});assert.equal((await young.run()).deferred,1);assert.equal(young.calls.submits,0);
  young.scheduler.stopRequested=true;assert.equal((await young.run()).deferred,1);assert.equal(young.calls.submits,0);
 });
 test('关联失败任务后仍检查其他执行中任务，昵称任务和缺账号任务不能当作查无',async()=>{
- const f=fixture();f.setTasks([{id:'failed-task',title:record.title,platformAccountId:account,taskSetStatus:'allfailed'},{id:'running-task',title:record.title,nickName:name,taskSetStatus:'publishing'}]);await f.run();const item=f.scheduler.getStatus().recoveryRequired[0];
- assert.equal(item.canConfirmUnpublished,false);assert.equal((await f.run({token:item.token,confirmExisting:true,taskId:'failed-task'})).deferred,1);assert.equal(f.calls.submits,0);
- const unknown=fixture();unknown.setTasks([{id:'no-account',title:record.title,taskSetStatus:'publishing'}]);await unknown.run();const ticket=unknown.scheduler.getStatus().recoveryRequired[0];assert.equal(ticket.canConfirmUnpublished,false);assert.equal(ticket.candidates[0].canLink,false);
+ const f=fixture();f.setTasks([{id:'failed-task',title:record.title,platformAccountId:account,taskSetStatus:'allfailed'},{id:'running-task',title:record.title,nickName:name,taskSetStatus:'publishing'}]);
+ assert.equal((await f.run()).deferred,1);assert.equal(f.calls.submits,0);
+ const unknown=fixture();unknown.setTasks([{id:'no-account',title:record.title,taskSetStatus:'publishing'}]);
+ assert.equal((await unknown.run()).deferred,1);assert.equal(unknown.calls.submits,0);
 });
-test('真实立即补发入口自动核验，原单条发布入口携带确认后只发一次',async()=>{
+test('真实立即补发入口自动核验后只发一次',async()=>{
  const f=fixture();f.scheduler.feishu.getPendingRecords=async()=>[structuredClone(record)];f.scheduler.feishu.parseRecord=v=>v;f.publisher.ensureLogin=async()=>{};f.scheduler.syncAccountMappingsForRecords=async()=>{};
- assert.equal((await f.scheduler.manualPublishNow()).deferred,1);const item=f.scheduler.getStatus().recoveryRequired[0];
- assert.equal((await f.scheduler.publishSpecificRecord(record.recordId,{recovery:{token:item.token,confirmUnpublished:true}})).submitted,1);assert.equal(f.calls.submits,1);
+ assert.equal((await f.scheduler.manualPublishNow()).submitted,1);
+ assert.equal((await f.scheduler.publishSpecificRecord(record.recordId)).submitted,1);assert.equal(f.calls.submits,1);
 });
 test('原子恢复拒绝旧轮变化，通用403和超时不能冒充拒收',()=>{
  const f=fixture({taskId:'old-task'}),a=f.store.read(f.scope).attempts[f.attempt.attemptId];f.store.recordUnknown(f.scope,a.attemptId,'新结果');

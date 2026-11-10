@@ -70,11 +70,13 @@ export function patchZhifaRecoverySource(name, source) {
       if (state.currentPermitId !== attempt.permitId || hash(attempt) !== expectedAttemptHash) reject('STALE_INTENT', '原发布记录已变化，请重新核验');
       if (attempt.state === 'published' || Object.values(state.attempts).some(a => a.attemptId !== attemptId && !TERMINAL_STATES.has(a.state))) reject('OLD_UNRESOLVED', '存在其他未确认的发布事实');
       if (attempt.state !== 'failed_confirmed') {
-        if (attempt.taskId || !['unknown', 'submitting'].includes(attempt.state)) reject('INVALID_STATE', '当前尝试不适用无任务恢复');
+        const lookupAbsent = evidence?.source === 'task-lookup-absent' && typeof evidence.taskListHash === 'string' && Number.isFinite(evidence.checkedAt) && this.now() - evidence.checkedAt >= 0 && this.now() - evidence.checkedAt < 60000;
+        if (!lookupAbsent && (attempt.taskId || !['unknown', 'submitting'].includes(attempt.state))) reject('INVALID_STATE', '当前尝试不适用无任务恢复');
+        if (lookupAbsent && !['unknown', 'submitting', 'accepted'].includes(attempt.state)) reject('INVALID_STATE', '当前尝试不适用无任务恢复');
         const rejected = ['legacy-response', 'provider-rejection'].includes(evidence?.source) && evidence.httpStatus === 403 && evidence.code === 'CLIENT_OFFLINE';
         const confirmed = evidence?.source === 'user-confirmed-unpublished' && typeof evidence.token === 'string' && typeof evidence.taskListHash === 'string' && Number.isFinite(evidence.checkedAt) && this.now() - evidence.checkedAt >= 0 && this.now() - evidence.checkedAt < 60000;
-        if (!rejected && !confirmed) reject('INVALID_INTENT', '缺少明确拒收或本次核单确认');
-        if (confirmed && this.now() - attempt.createdAt < 5 * 60 * 1000) reject('INVALID_STATE', '原请求可能仍在执行，请五分钟后再核验');
+        if (!rejected && !confirmed && !lookupAbsent) reject('INVALID_INTENT', '缺少明确拒收或本次核单确认');
+        if ((confirmed || lookupAbsent) && this.now() - attempt.createdAt < 5 * 60 * 1000) reject('INVALID_STATE', '原请求可能仍在执行，请五分钟后再核验');
         this._event(attempt, 'failed_confirmed', { recovery: evidence });
       }
       const permit = this._newPermit(state, permitId, { source: 'manual', intentId, previousAttemptId: attemptId, recovery: evidence, baselineVersion: state.baseline?.version ?? null, baselineAttemptId: state.baseline?.attemptId ?? null });

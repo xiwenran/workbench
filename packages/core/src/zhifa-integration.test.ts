@@ -254,6 +254,77 @@ test("蚁小二自动扫描与比特共用账号计数，人工处理沿用原�
   } finally { await f.service.dispose(); }
 });
 
+test("失败后改回待发布且版本变化时按当前记录补发，已发布任务不重发", async () => {
+  const root = await fs.mkdtemp(path.join(output, "pending-retry-"));
+  const account = "fixture-account", name = "账号甲", publishTimeMs = Date.now() - 86_400_000;
+  const record = { recordId: "rec-retry", title: "待发布重试", description: "原文", tags: [] as string[], attachments: [], videoCover: [], contentType: "图文", xiaohongshuAccount: name, xiaohongshuStatus: "待发布", xiaohongshuPublishChannel: "蚁小二", publishTime: new Date(publishTimeMs).toISOString(), serverModifiedTime: 1 };
+  const runtime = runtimeModule.createZhifaRuntime({
+    root,
+    publishFactsRoot: path.join(root, "facts"),
+    config: { feishu: { appId: "fixture-app", appSecret: "fixture-secret", appToken: "fixture-base", tableId: "fixture-table" }, yixiaoer: {}, isMasterPublisher: true, accountMapping: { xiaohongshu: { [name]: account } } },
+    axiosAdapter: () => { throw new Error("此测试禁止网络"); },
+  });
+  try {
+    runtime.authorize("xiaohongshu", [name], { [name]: account });
+    const scheduler = runtime.getScheduler() as ZhifaScheduler & {
+      activePlatforms: string[];
+      loadCurrentPendingRecord: (id?: string) => Promise<typeof record>;
+      feishu: { downloadAllAttachments: (...args: unknown[]) => Promise<unknown> };
+      publishAttempts: {
+        observeRecord(scope: unknown, record: unknown): { permitId: string };
+        claim(scope: unknown, permitId: string, snapshot: unknown): { attemptId: string };
+        beginSubmission(scope: unknown, attemptId: string, snapshot: unknown): void;
+        recordAccepted(scope: unknown, attemptId: string, task: { taskId: string }): void;
+        recordFinalOutcome(scope: unknown, attemptId: string, result: { taskId: string; outcome: string }): void;
+        read(scope: unknown): { currentPermitId: string; attempts: Record<string, { snapshot: { contentHash: string } }> };
+      };
+      getPublishScope(record: unknown, platform: "xiaohongshu"): unknown;
+      publishRecords(records: unknown[], reason?: string): Promise<{ published?: number; submitted?: number; deferred?: number }>;
+    };
+    const publisher = runtime.publisher as ZhifaRuntime["publisher"] & {
+      computeContentHash(record: unknown): string;
+      getAllPublishTasks: () => Promise<unknown[]>;
+      publishRecord: (item: typeof record) => Promise<unknown[]>;
+    };
+    let current = { ...record, serverModifiedTime: 2, tags: ["新标签"], description: "改后的正文" };
+    scheduler.activePlatforms = ["xiaohongshu"];
+    scheduler.loadCurrentPendingRecord = async () => structuredClone(current);
+    scheduler.feishu.downloadAllAttachments = async () => [];
+    const scope = scheduler.getPublishScope(record, "xiaohongshu");
+    const snapshot = { status: "待发布", accountId: account, accountName: name, contentHash: publisher.computeContentHash(record), publishTimeMs, observedVersion: 1 };
+    const permit = scheduler.publishAttempts.observeRecord(scope, { status: "待发布", modifiedTime: 1 });
+    const attempt = scheduler.publishAttempts.claim(scope, permit.permitId, snapshot);
+    scheduler.publishAttempts.beginSubmission(scope, attempt.attemptId, snapshot);
+    scheduler.publishAttempts.recordAccepted(scope, attempt.attemptId, { taskId: "old-task" });
+    scheduler.publishAttempts.recordFinalOutcome(scope, attempt.attemptId, { taskId: "old-task", outcome: "failed_confirmed" });
+    let submits = 0;
+    publisher.getAllPublishTasks = async () => [{ id: "old-task", title: record.title, platformAccountId: account, taskSetStatus: "allfailed" }];
+    publisher.publishRecord = async item => {
+      submits++;
+      const nextSnapshot = { status: "待发布", accountId: account, accountName: item.xiaohongshuAccount, contentHash: publisher.computeContentHash(item), publishTimeMs: new Date(item.publishTime).getTime(), observedVersion: item.serverModifiedTime ?? null };
+      const fresh = scheduler.publishAttempts.claim(scope, scheduler.publishAttempts.read(scope).currentPermitId, nextSnapshot);
+      scheduler.publishAttempts.beginSubmission(scope, fresh.attemptId, nextSnapshot);
+      scheduler.publishAttempts.recordAccepted(scope, fresh.attemptId, { taskId: "new-task" });
+      return [{ scope, attemptId: fresh.attemptId }];
+    };
+    scheduler.syncAttemptResult = async () => {};
+    const options = { recoverBeforePublish: true, recoveryRun: { tasks: null }, generation: (scheduler as { workGeneration?: number }).workGeneration, revalidate: true };
+    assert.equal((await scheduler.processSingleRecord!(structuredClone(current), options)).submitted, 1);
+    assert.equal(submits, 1);
+    assert.notEqual(scheduler.publishAttempts.read(scope).attempts[attempt.attemptId].snapshot.contentHash, publisher.computeContentHash(current));
+    current = { ...record, recordId: "rec-published", serverModifiedTime: 9, tags: ["改过"] };
+    const publishedScope = scheduler.getPublishScope(current, "xiaohongshu");
+    const publishedSnapshot = { status: "待发布", accountId: account, accountName: name, contentHash: publisher.computeContentHash(record), publishTimeMs, observedVersion: 1 };
+    const publishedPermit = scheduler.publishAttempts.observeRecord(publishedScope, { status: "待发布", modifiedTime: 1 });
+    const publishedAttempt = scheduler.publishAttempts.claim(publishedScope, publishedPermit.permitId, publishedSnapshot);
+    scheduler.publishAttempts.beginSubmission(publishedScope, publishedAttempt.attemptId, publishedSnapshot);
+    scheduler.publishAttempts.recordAccepted(publishedScope, publishedAttempt.attemptId, { taskId: "published-task" });
+    publisher.getAllPublishTasks = async () => [{ id: "published-task", title: current.title, platformAccountId: account, taskSetStatus: "allsuccessful" }];
+    assert.equal((await scheduler.processSingleRecord!(structuredClone(current), { ...options, recoveryRun: { tasks: null } })).published, 1);
+    assert.equal(submits, 1);
+  } finally { runtime.dispose(); }
+});
+
 test("关闭发布主机停止活动租约，关闭期间新发布被拒绝", async () => {
   const f = await fixture({ fakeScheduler: true });
   const current = config(); current.schedule.isMasterPublisher = true; f.setConfig(current);
