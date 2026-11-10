@@ -116,6 +116,7 @@ if (mode.protectedMode) await copyRuntimeDirectory(path.join(root, "vendor/anima
 else await fs.cp(path.join(root, "vendor/animation-effects"), path.join(resourceRoot, "animation-effects"), { recursive: true, force: true });
 if (mode.protectedMode && !mode.rongjingWorkerRoot) throw new Error("保护构建须提供 --rongjing-worker-root 冻结融景程序");
 if (codexPlatform === 'win32' && !mode.rongjingWorkerRoot) throw new Error('Windows 构建须提供 --rongjing-worker-root 完整兼容组件目录');
+if (channel === 'production' && codexPlatform === 'darwin' && !mode.lightMode && !mode.rongjingWorkerRoot) throw new Error('macOS 正式包须提供 --rongjing-worker-root 冻结融景程序');
 if (mode.rongjingWorkerRoot) {
   const target = `${codexPlatform}-${codexArch}`;
   const verifyWorker = codexPlatform === 'win32' ? verifyWindowsRongjingWorker : verifyRongjingWorker;

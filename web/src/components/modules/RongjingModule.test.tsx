@@ -7,6 +7,7 @@ import { CornerCanvas } from "../rongjing/CornerCanvas.js";
 import { RongjingSettings } from "../RongjingSettings.js";
 import { workbenchApi } from "../../lib/workbench-api.js";
 import { rongjingCapabilities } from "@core/rongjing-workspace.js";
+import { TEACHER_COVER_NAME, teacherCoverTemplate } from "@core/teacher-cover-template.js";
 import { RongjingVideoPage, RongjingOperationPage } from "../rongjing/OperationPages.js";
 
 async function rjFeatureDOM() {
@@ -57,6 +58,18 @@ test("拼图新增：背景选择取消与上传失败清空，晚响应不得�
     assert.equal(dom.host.querySelector('[alt="拼图背景预览"]'), null); assert.match(dom.host.textContent ?? "", /上传失败，请重试/);
     await file(); await dom.click("取消背景图"); await act(async () => pending[4]!.resolve(background("cancelled"))); assert.equal(dom.host.querySelector('[alt="拼图背景预览"]'), null);
   } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); Object.assign(globalThis, { FileReader: priorReader }); }
+});
+
+test("拼图默认选中教师课件双页封面模板", async () => {
+  const original = { ...workbenchApi }, dom = await rjFeatureDOM();
+  workbenchApi.getRongjingCollageTemplates = async () => ({ templates: [teacherCoverTemplate] });
+  try {
+    await act(async () => dom.root.render(<RongjingOperationPage page="拼图" projectId="one" capabilities={rongjingCapabilities} onOpenSettings={() => undefined} onBackground={() => undefined} />));
+    const name = dom.host.querySelector('[aria-label="拼图模板名称"]') as HTMLInputElement;
+    assert.equal(name.value, TEACHER_COVER_NAME);
+    const selected = [...dom.host.querySelectorAll<HTMLButtonElement>(".rj-template-list button")].find(node => node.getAttribute("aria-selected") === "true");
+    assert.equal(selected?.textContent, TEACHER_COVER_NAME);
+  } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); }
 });
 
 test("分组新增：移除中间与最后组保持其它模板，关闭该组弹窗，运行中禁改", async () => {

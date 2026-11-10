@@ -7,7 +7,7 @@ export function CornerCanvas({ background, points, onChange, disabled = false }:
     const scale = Math.min(rect.width / background!.width, rect.height / background!.height);
     return [Math.max(0, Math.min(background!.width - 1, (event.clientX - rect.left - (rect.width - background!.width * scale) / 2) / scale)), Math.max(0, Math.min(background!.height - 1, (event.clientY - rect.top - (rect.height - background!.height * scale) / 2) / scale))];
   }
-  return <div className="rj-canvas"><svg aria-label="模板角点画布" role="img" viewBox={`0 0 ${background.width} ${background.height}`} style={{ aspectRatio: `${background.width}/${background.height}` }} onContextMenu={event => { event.preventDefault(); if (!disabled) onChange(points.slice(0, -1)); }} onPointerDown={event => {
+  return <div className="rj-canvas"><svg aria-label="模板角点画布" role="img" viewBox={`0 0 ${background.width} ${background.height}`} preserveAspectRatio="xMidYMid meet" onContextMenu={event => { event.preventDefault(); if (!disabled) onChange(points.slice(0, -1)); }} onPointerDown={event => {
     if (disabled || event.button !== 0) return;
     const point = position(event), rect = event.currentTarget.getBoundingClientRect();
     const scale = Math.min(rect.width / background.width, rect.height / background.height);

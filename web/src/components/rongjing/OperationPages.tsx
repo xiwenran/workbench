@@ -73,7 +73,7 @@ export function RongjingOperationPage({ page, projectId, capabilities, onOpenSet
   const [backends, setBackends] = useState<string[]>([]);
   const [format, setFormat] = useState<"JPEG" | "PNG">("JPEG"), [strength, setStrength] = useState<"low" | "medium" | "high">("medium"), [previewMode, setPreviewMode] = useState("processed"), [previewIndex, setPreviewIndex] = useState(0);
   const [progress, setProgress] = useState<{ done: number; total: number }>();
-  const [collage, setCollage] = useState<RongjingCollageTemplate>(defaultCollage), [savedTemplates, setSavedTemplates] = useState<RongjingCollageTemplate[]>([]), [templateName, setTemplateName] = useState(""), [confirmTrash, setConfirmTrash] = useState(false), [diversify, setDiversify] = useState<"none" | "low" | "medium" | "high">("none");
+  const [collage, setCollage] = useState<RongjingCollageTemplate>(defaultCollage), [savedTemplates, setSavedTemplates] = useState<RongjingCollageTemplate[]>([]), [templateName, setTemplateName] = useState(TEACHER_COVER_NAME), [confirmTrash, setConfirmTrash] = useState(false), [diversify, setDiversify] = useState<"none" | "low" | "medium" | "high">("none");
   const [collageBackground, setCollageBackground] = useState<{ backgroundId: string; previewUrl: string; name: string }>(), [backgroundBlur, setBackgroundBlur] = useState(32), [backgroundUploading, setBackgroundUploading] = useState(false);
   const [backgroundMode, setBackgroundMode] = useState<CollageAppearance['background']>('auto');
   const [collageText, setCollageText] = useState(teacherCoverStyle.defaultText), [savedTexts, setSavedTexts] = useState<string[]>([]), [textSize, setTextSize] = useState(72), [textColor, setTextColor] = useState('#FFFFFF');

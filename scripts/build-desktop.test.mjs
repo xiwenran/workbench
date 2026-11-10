@@ -410,6 +410,20 @@ test("保护融景构建保持唯一隔离根，拒绝相对冻结入口", () =>
   assert.throws(() => desktopBuildMode(root, ["--rongjing-worker-root=relative"]));
 });
 
+test("macOS 正式包必须提供融景冻结程序，轻量包除外", async () => {
+  const source = await fs.readFile(new URL("./build-desktop.mjs", import.meta.url), "utf8");
+  const start = source.indexOf('if (mode.protectedMode && !mode.rongjingWorkerRoot)');
+  const end = source.indexOf("if (mode.rongjingWorkerRoot) {", start);
+  assert.ok(start >= 0 && end > start);
+  const run = new Function("mode", "channel", "codexPlatform", `${source.slice(start, end)}`);
+  assert.throws(() => run({ protectedMode: false, lightMode: false }, "production", "darwin"), /macOS 正式包须提供 --rongjing-worker-root/);
+  assert.doesNotThrow(() => run({ protectedMode: false, lightMode: false, rongjingWorkerRoot: "/tmp/frozen" }, "production", "darwin"));
+  assert.doesNotThrow(() => run({ protectedMode: false, lightMode: true }, "production", "darwin"));
+  assert.doesNotThrow(() => run({ protectedMode: false, lightMode: false }, "candidate", "darwin"));
+  assert.throws(() => run({ protectedMode: true, lightMode: false }, "candidate", "darwin"), /保护构建须提供 --rongjing-worker-root/);
+  assert.throws(() => run({ protectedMode: false, lightMode: false }, "production", "win32"), /Windows 构建须提供 --rongjing-worker-root/);
+});
+
 test("真实文件清单拒绝增项、篡改、缺失、私有规则和越界链接", async () => {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-worker-list-")));
   const bytes = Buffer.from("fixture");
