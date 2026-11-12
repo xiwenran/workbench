@@ -13,12 +13,13 @@ import { sign } from "@electron/osx-sign";
 import { flipFuses } from "@electron/fuses";
 import { verifyWindowsRongjingWorker } from './windows-rongjing-runtime.mjs';
 import { verifyComputerUseRuntime } from './prepare-computer-use-runtime.mjs';
-import { desktopBuildMode, protectedFuses, verifyFrozenSource, verifyRongjingWorker, workerInventory, workerManifestName, workerFramework, workerFrameworkPython, workerCodeResources, verifyWorkerSigningBase } from "./protection-config.mjs";
+import { copyRuntimeDirectory, desktopBuildMode, protectedFuses, verifyFrozenSource, verifyRongjingWorker, workerInventory, workerManifestName, workerFramework, workerFrameworkPython, workerCodeResources, verifyWorkerSigningBase } from "./protection-config.mjs";
 import { inspectProtectedPackage, readDesignatedRequirement,verifyVideoSigning } from "./check-protected.mjs";
 import { manifest as repositoryCodexManifest, verifyCodexResources, desktopRuntimeDirectory } from "./prepare-codex-runtime.mjs";
 import {tsImport} from 'tsx/esm/api';
 import { verifyLightResources } from './package-runtime-components.mjs';
 const {verifyVideoRuntime}=await tsImport('../packages/core/src/video-runtime.ts',import.meta.url);
+const {resolveEchoRuntimeBundle}=await tsImport('../packages/core/src/echo-runtime-bundle.ts',import.meta.url);
 const { desktopBuildChannel, desktopIdentity } = await tsImport('../apps/desktop/src/desktop-profile.ts', import.meta.url);
 
 export function packageChannelOptions(argv, buildInfo) {
@@ -73,6 +74,17 @@ export function protectedRuntimeCopyHook(external) {
       throw new Error(`保护资源复制目标已存在：${destination}`);
     }
     await fs.cp(external, destination, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+  };
+}
+
+export function bundledEchoRuntimeCopyHook(resourceRoot, platform, arch) {
+  const mount = path.join('echo', 'runtime', `${platform}-${arch}`);
+  return async ({ buildPath }) => {
+    // Packager 忽略 .o 文件。按清单完整复制 Python 的固定运行资源。
+    await resolveEchoRuntimeBundle(resourceRoot, platform, arch);
+    await copyRuntimeDirectory(path.join(resourceRoot, mount), path.join(buildPath, 'resources', mount), {
+      verbatimSymlinks: true, errorOnExist: true, force: false
+    });
   };
 }
 
@@ -197,12 +209,14 @@ async function main() {
   if (mode.lightMode && (buildInfo.runId !== mode.runId || buildInfo.sourceCommit !== mode.sourceCommit)) throw new Error('轻量候选不属于当前冻结构建');
   if (mode.protectedMode && platform !== "darwin") throw new Error("首阶段保护包仅验证 macOS，Windows 保护打包尚未验收。");
   const runId = `${buildInfo.version}-${buildInfo.commit}-${Date.now()}`;
+  const vendorIgnore = new RegExp(`[/\\\\]resources[/\\\\]vendor[/\\\\]codex[/\\\\](?!${platform}-${arch}(?:[/\\\\]|$))(?:darwin-arm64|win32-x64)(?:[/\\\\]|$)`);
+  const echoIgnore = /[/\\]resources[/\\]echo[/\\]runtime(?:[/\\]|$)/;
   const packagePaths = await packager({
     dir: runtime, out: mode.isolatedMode ? mode.output : path.join(root, "dist/electron", runId),
     name: identity.name, appBundleId: identity.appId, executableName: "Tuyan",
     platform, arch, electronVersion, overwrite: false, asar: mode.protectedMode, asarIntegrityDigest: true, prune: false,
-    afterCopy: mode.protectedMode ? [protectedRuntimeCopyHook(mode.external)] : undefined,
-    ignore: new RegExp(`[/\\\\]resources[/\\\\]vendor[/\\\\]codex[/\\\\](?!${platform}-${arch}(?:[/\\\\]|$))(?:darwin-arm64|win32-x64)(?:[/\\\\]|$)`),
+    afterCopy: mode.protectedMode ? [protectedRuntimeCopyHook(mode.external)] : [bundledEchoRuntimeCopyHook(runtimeResources, platform, arch)],
+    ignore: mode.protectedMode ? vendorIgnore : [vendorIgnore, echoIgnore],
     icon: path.join(mode.isolatedMode ? mode.sourceRoot : root, "web/public/branding", platform === "darwin" ? "app-icon.icns" : "app-icon.ico"),
     download: { cacheRoot: mode.isolatedMode ? path.join(mode.work, "electron-cache") : path.join(root, ".tmp/electron-phase1/electron-cache") },
     tmpdir: mode.isolatedMode ? path.join(mode.work, "packager") : path.join(root, ".tmp/electron-phase1/packager", `${platform}-${arch}-${runId}`),
@@ -230,6 +244,7 @@ async function main() {
     const packagedResources = platform === "darwin" ? path.join(appPath, "Contents/Resources") : path.join(packagePath, "resources");
     if (mode.lightMode) await verifyLightResources(path.join(packagedResources, mode.protectedMode ? 'runtime-resources' : 'app/resources'), buildInfo);
     else {
+    await resolveEchoRuntimeBundle(path.join(packagedResources, mode.protectedMode ? 'runtime-resources' : 'app/resources'), platform, arch);
     if (platform === 'win32') await verifyWindowsRongjingWorker(path.join(packagedResources, 'app/resources/rongjing', `${platform}-${arch}`), `${platform}-${arch}`);
     await verifyCodexResources(path.join(packagedResources, mode.protectedMode ? "runtime-resources/vendor/codex" : "app/resources/vendor/codex", `${platform}-${arch}`), codexTarget);
     await verifyComputerUseRuntime(path.join(packagedResources, mode.protectedMode ? 'runtime-resources' : 'app/resources', 'computer-use', `${platform}-${arch}`), `${platform}-${arch}`);

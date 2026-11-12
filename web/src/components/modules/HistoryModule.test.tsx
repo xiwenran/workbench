@@ -91,8 +91,7 @@ test("历史页删除沿用已有确认和废纸篓接口", async () => {
     const root = createRoot(host);
     await act(async () => root.render(<HistoryModule bootstrap={bootstrap} selectedProjectId="p1" onShowToast={() => undefined} onError={() => undefined} />));
     await act(async () => button(host, "删除").dispatchEvent(new window.Event("click", { bubbles: true })));
-    const confirm = window.document.querySelector(".studio-btn-danger-lg") as HTMLButtonElement;
-    assert.ok(confirm);
+    const confirm = button(window.document.body, "移到废纸篓");
     await act(async () => confirm.dispatchEvent(new window.Event("click", { bubbles: true })));
     assert.deepEqual(calls, [[visualPath]]);
     assert.equal(host.querySelectorAll(".history-row").length, 0);
@@ -106,14 +105,21 @@ test("历史页删除沿用已有确认和废纸篓接口", async () => {
 test("全局记录按来源区分同名编号，切换会话项目不重读，操作沿用源归属", async context => {
   const first = { id: "p1", name: "会话资料", path: "/tmp/one", status: "active" };
   const second = { id: "p2", name: "内容雷达", path: "/tmp/two", status: "active" };
-  const state = { projects: [first, second], businessWorkspaces: { research: second } } as unknown as BootstrapState;
+  const rongjing = { id: "rj", name: "融景", path: "/tmp/rongjing", status: "active" };
+  const alias = { ...rongjing, id: "rj-alias", path: "/tmp/rongjing/" };
+  const state = { projects: [first, second, alias], businessWorkspaces: { research: second, rongjing } } as unknown as BootstrapState;
   const listCalls: string[] = [], confirmCalls: string[] = [], trashCalls: string[] = [];
+  const artifactCalls: string[] = [];
+  const aiHistory = context.mock.method(workbenchApi, "getRongjingAIHistory", async () => ({ jobs: [] }));
   const confirmed = new Set<string>(), deleted = new Set<string>();
   context.mock.method(projectContentApi, "list", async (projectId: string) => {
     listCalls.push(projectId);
     return deleted.has(projectId) ? [] : [{ ...items[0]!, title: projectId, path: `/${projectId}.png`, preview: `/${projectId}.png`, status: confirmed.has(projectId) ? "confirmed" : "draft" }];
   });
-  context.mock.method(workbenchApi, "listProjectArtifacts", async (projectId: string) => deleted.has(projectId) ? [] : [{ ...artifact, imagePaths: [`/${projectId}.png`] }]);
+  context.mock.method(workbenchApi, "listProjectArtifacts", async (projectId: string) => {
+    artifactCalls.push(projectId);
+    return deleted.has(projectId) ? [] : [{ ...artifact, imagePaths: [`/${projectId}.png`] }];
+  });
   context.mock.method(projectContentApi, "confirm", async (projectId: string) => {
     confirmCalls.push(projectId); confirmed.add(projectId); return { ...items[0]!, title: projectId, status: "confirmed" as const };
   });
@@ -134,6 +140,8 @@ test("全局记录按来源区分同名编号，切换会话项目不重读，�
   try {
     await act(async () => root.render(render("p1")));
     assert.deepEqual(listCalls.sort(), ["p1", "p2"]);
+    assert.deepEqual(artifactCalls.sort(), ["p1", "p2"]);
+    assert.equal(aiHistory.mock.callCount(), 0);
     assert.equal(host.querySelectorAll(".history-row").length, 2);
     await act(async () => root.render(render("unrelated")));
     assert.equal(listCalls.length, 2);
@@ -148,7 +156,7 @@ test("全局记录按来源区分同名编号，切换会话项目不重读，�
     assert.deepEqual(confirmCalls, ["p2"]);
     assert.match(host.querySelector('[aria-label="查看 p1"]')?.textContent ?? "", /草稿/);
     await act(async () => button(host, "删除").click());
-    await act(async () => (document.querySelector(".studio-btn-danger-lg") as HTMLElement).click());
+    await act(async () => button(document.body, "移到废纸篓").click());
     assert.deepEqual(trashCalls, ["p2"]);
     assert.equal(host.querySelectorAll(".history-row").length, 1);
     assert.ok(host.querySelector('[aria-label="查看 p1"]'));

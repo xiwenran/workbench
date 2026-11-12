@@ -1,5 +1,5 @@
 import { ProviderStorageError, storageCode } from '@core/provider-storage-error.js';
-import type { AiProviderId, AiProvidersSnapshot, AiProviderStatus } from "@core/ai-provider-types.js";
+import { aiProviderActionErrors, type AiProviderId, type AiProvidersSnapshot, type AiProviderStatus } from "@core/ai-provider-types.js";
 
 const subscribers = new Set<{ onStatus: (snapshot: AiProvidersSnapshot) => void; onError: () => void }>();
 let statusSource: EventSource | undefined;
@@ -13,7 +13,11 @@ async function request<T = AiProvidersSnapshot>(method: string, action = "", bod
   // A server error must never echo a submitted credential into the interface.
   if (!response.ok) {
     const body = await response.json().catch(() => null) as {code?:unknown}|null;
-    if (body?.code && storageCode(body.code) === body.code) throw new ProviderStorageError(body.code);
+    const code = body?.code;
+    if (code && storageCode(code) === code) throw new ProviderStorageError(code);
+    if (typeof code === "string" && Object.prototype.hasOwnProperty.call(aiProviderActionErrors, code)) {
+      throw new Error(aiProviderActionErrors[code as keyof typeof aiProviderActionErrors]);
+    }
     throw new Error(response.status === 409 ? "请先结束此服务正在执行的任务。" : "AI 服务操作失败，请检查连接后重试。");
   }
   return response.json() as Promise<T>;

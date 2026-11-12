@@ -24,7 +24,7 @@ test('DeepSeek保存未验证、鉴权测试、忙时拒绝与非敏感持久化
  const state=await fs.readFile(service.statePath,'utf8');assert.doesNotMatch(state,/synthetic-key|Bearer/);assert.doesNotMatch(JSON.stringify(await service.status()),/synthetic-key|Bearer/);
  const config=await service.config('deepseek');assert.equal((config.model_providers as any).deepseek.base_url,'https://api.deepseek.com/');assert.doesNotMatch(JSON.stringify(config),/synthetic-key/);
  const restored=new AiProviderService({...service.options,client:new Client()});assert.equal((await restored.execution(undefined,'deepseek')).model,'deepseek-v4-pro');assert.equal((await restored.status()).providers[1].state,'ready');
- valid=false;await assert.rejects(service.test(),/连接验证失败/);assert.equal((await service.status()).providers[1].state,'error');
+ valid=false;await assert.rejects(service.test(),{code:'DEEPSEEK_KEY_REJECTED'});assert.equal((await service.status()).providers[1].state,'error');
  await service.disconnect();assert.equal(key,null);
 });
 
@@ -39,9 +39,9 @@ test('存储告警恢复后清除，独立连接错误保留，未知错误不�
  assert.equal((await read()).errorCode,'STORAGE_ACCESS_DENIED');
  failed=false;assert.equal((await read()).error,undefined);
  await service.test();assert.equal((await read()).state,'ready');
- valid=false;await assert.rejects(service.test(),/连接验证失败/);
+ valid=false;await assert.rejects(service.test(),{code:'DEEPSEEK_KEY_REJECTED'});
  failed=true;assert.equal((await read()).errorCode,'STORAGE_ACCESS_DENIED');
- failed=false;assert.match((await read()).error!,/连接验证失败/);assert.equal((await read()).errorCode,undefined);
+ failed=false;assert.match((await read()).error!,/拒绝了已保存/);assert.equal((await read()).errorCode,undefined);
  const broken=new AiProviderService({...service.options,vault:{...service.options.vault!,has:async()=>{throw new Error('synthetic-private');}}});
  assert.doesNotMatch(JSON.stringify(await broken.status()),/synthetic-private/);
 });
@@ -50,7 +50,7 @@ test('默认服务保存失败时当前进程继续使用旧设置',async()=>{
  const service=new AiProviderService({appDataDir:dir,client:new Client(),busy:()=>false});
  const before=(await service.status()).defaultProvider;
  await fs.chmod(dir,0o500);
- try{await assert.rejects(service.setDefault(before==='deepseek'?'openai':'deepseek'));}
+ try{await assert.rejects(service.setDefault(before==='deepseek'?'openai':'deepseek'),{code:'PROVIDER_SETTINGS_WRITE_FAILED'});}
  finally{await fs.chmod(dir,0o755);}
  assert.equal((await service.status()).defaultProvider,before);
 });

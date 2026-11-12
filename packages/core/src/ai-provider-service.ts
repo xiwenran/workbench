@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import catalog from './deepseek-model-catalog.json' with { type: 'json' };
-import type { AiProviderId, AiExecution, AiProviderStatus, AiProvidersSnapshot } from './ai-provider-types.js';
+import { aiProviderActionErrors, type AiProviderId, type AiExecution, type AiProviderStatus, type AiProvidersSnapshot } from './ai-provider-types.js';
 import type { CodexAccountService } from './codex-account-service.js';
 import type { CodexConversationClient } from './codex-conversation-client.js';
 export interface ProviderKeyVault { read(): Promise<string | null>; write(key: string | null, remember?: boolean): Promise<void>; has(): Promise<boolean>; remembered?(): Promise<boolean> }
@@ -66,7 +66,19 @@ export class AiProviderService {
   subscribe(listener:(snapshot:AiProvidersSnapshot)=>void){this.#listeners.add(listener);return()=>this.#listeners.delete(listener);}
   async #publish(){const snapshot=await this.status();for(const listener of this.#listeners)listener(snapshot);return snapshot;}
   // 先持久化候选值，成功后再切换内存，保存失败时当前进程继续使用旧设置。
-  async #save(next={defaultProvider:this.#default,preference:this.#preference}){const temp=`${this.statePath}.${randomUUID()}.tmp`;await fs.writeFile(temp,JSON.stringify(next),{mode:0o600});await fs.rename(temp,this.statePath);this.#default=next.defaultProvider;this.#preference=next.preference;}
+  async #save(next = { defaultProvider: this.#default, preference: this.#preference }) {
+    const temp = `${this.statePath}.${randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(temp, JSON.stringify(next), { mode: 0o600 });
+      await fs.rename(temp, this.statePath);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code === 'ENOSPC'
+        ? 'PROVIDER_SETTINGS_DISK_FULL' : 'PROVIDER_SETTINGS_WRITE_FAILED';
+      throw new AiProviderError(aiProviderActionErrors[code], 500, code);
+    }
+    this.#default = next.defaultProvider;
+    this.#preference = next.preference;
+  }
   #change(action:()=>Promise<void>,idle=false){const next=this.#mutation.then(async()=>{await this.#load();this.#updating=idle;try{if(idle&&this.options.busy())throw new AiProviderError('请先结束正在执行或排队的任务。',409,'PROVIDER_BUSY');await action();return await this.#publish();}catch(error){await this.#publish();throw error;}finally{this.#updating=false;}});this.#mutation=next.catch(()=>undefined);return next;}
   setDefault(provider:AiProviderId){return this.#change(async()=>{await this.#save({defaultProvider:provider,preference:this.#preference});});}
   setPreference(provider:AiProviderId,value:{model:string;effort:string}){return this.#change(async()=>{if(provider==='workbuddy'){if(!this.options.workbuddy)throw new AiProviderError('WorkBuddy 不可用。',503);await this.options.workbuddy.preference(value);}else if(provider==='openai'){if(!this.options.account)throw new AiProviderError('账户不可用。',503);await this.options.account.setPreference(value);}else{await this.#save({defaultProvider:this.#default,preference:this.#validate(value)});}});}
@@ -82,7 +94,25 @@ export class AiProviderService {
     try{key=await this.options.vault?.read();this.#storageFailure=undefined;}
     catch(error){this.#verified=false;this.#storageFailure=storageError(error);throw this.#storageFailure;}
     if(!key)throw new AiProviderError('请先保存 DeepSeek 密钥。');
-    try{const response=await(this.options.fetch??fetch)('https://api.deepseek.com/models',{headers:{Authorization:`Bearer ${key}`},redirect:'error',signal:AbortSignal.timeout(15000)});if(!response.ok)throw new Error('unavailable');const value=await response.json() as {data?:Array<{id?:string}>};if(!Array.isArray(value.data)||!value.data.some(m=>models.some(option=>option.model===m.id)))throw new Error('model unavailable');this.#verified=true;this.#error='';}
-    catch{this.#verified=false;this.#error='DeepSeek 连接验证失败，请检查密钥、网络或账户状态。';throw new AiProviderError(this.#error,502);}
+    const fail = (code: keyof typeof aiProviderActionErrors): never => {
+      this.#verified = false;
+      this.#error = aiProviderActionErrors[code];
+      throw new AiProviderError(this.#error, 502, code);
+    };
+    const response = await (this.options.fetch ?? fetch)('https://api.deepseek.com/models', {
+      headers: { Authorization: `Bearer ${key}` },
+      redirect: 'error', signal: AbortSignal.timeout(15000)
+    }).catch(() => fail('DEEPSEEK_NETWORK_ERROR'));
+    if (response.status === 401 || response.status === 403) fail('DEEPSEEK_KEY_REJECTED');
+    if (response.status === 402) fail('DEEPSEEK_BALANCE_REQUIRED');
+    if (response.status === 429) fail('DEEPSEEK_RATE_LIMITED');
+    if (!response.ok) fail('DEEPSEEK_SERVICE_ERROR');
+
+    const value = await response.json().catch(() => fail('DEEPSEEK_SERVICE_ERROR')) as { data?: Array<{ id?: string } | null> } | null;
+    if (!Array.isArray(value?.data) || !value.data.some(entry => models.some(model => model.model === entry?.id))) {
+      fail('DEEPSEEK_MODEL_UNAVAILABLE');
+    }
+    this.#verified = true;
+    this.#error = '';
   });}
 }

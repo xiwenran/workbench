@@ -29,10 +29,14 @@ test('多面板共用一条服务状态连接，逐个退订且最后关闭', co
   } finally {a();b();}
 });
 
-test('服务端只允许固定存储错误码进入提示，不显示任意错误文本',async context=>{
+test('服务端只允许固定错误码进入提示，不显示任意错误文本',async context=>{
  let body:unknown={code:'STORAGE_ACCESS_DENIED',error:'synthetic-private'};
  context.mock.method(globalThis,'fetch',async()=>Response.json(body,{status:503}));
  await assert.rejects(aiProviderApi.test(),error=>error instanceof Error&&/系统未允许访问钥匙串/.test(error.message)&&!error.message.includes('synthetic-private'));
+ body={code:'DEEPSEEK_KEY_REJECTED',error:'synthetic-private'};
+ await assert.rejects(aiProviderApi.test(),error=>error instanceof Error&&/DeepSeek 拒绝了已保存/.test(error.message)&&!error.message.includes('synthetic-private'));
+ body={code:'PROVIDER_SETTINGS_DISK_FULL',error:'synthetic-private'};
+ await assert.rejects(aiProviderApi.preference('deepseek','deepseek-flash','high'),/磁盘空间不足/);
  body={code:'PRIVATE_CODE',error:'synthetic-private'};
  await assert.rejects(aiProviderApi.test(),error=>error instanceof Error&&!error.message.includes('synthetic-private'));
 });

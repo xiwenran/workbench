@@ -131,6 +131,7 @@ export async function listProjectContents(
 
   const discovered = artifacts ?? await listProjectArtifacts(root);
   for (const artifact of discovered) {
+    if (artifact.kind === "visual" && artifact.skillName === "rongjing") continue;
     for (const item of itemFromArtifact(artifact)) {
       if (!(await safeExistingFile(root, item.path))) continue;
       if (item.preview && !(await safeExistingFile(root, item.preview))) item.preview = undefined;

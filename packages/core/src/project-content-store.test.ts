@@ -76,9 +76,13 @@ test("内容清单枚举旧正文、文字工具、图片和 PPT；保存与确�
     await fs.writeFile(path.join(root, "visuals", "baoyu-cover-image-1700000000001-1.png"), "image");
     await fs.writeFile(path.join(root, "visuals", "baoyu-slide-deck-1700000000002-1.png"), "page");
     await fs.writeFile(path.join(root, "visuals", "baoyu-slide-deck-1700000000002-1.pptx"), "slides");
+    const rongjingImage = path.join(root, "visuals", "rongjing-1700000000003-1.jpg");
+    await fs.writeFile(rongjingImage, "old composition");
 
     const initial = await listProjectContents(root);
     assert.equal(initial.length, 4);
+    assert.ok(initial.every(item => item.tool !== "rongjing"));
+    assert.equal(await fs.readFile(rongjingImage, "utf8"), "old composition");
     assert.ok(initial.every((item) => item.status === "draft"));
     assert.equal(initial.find((item) => item.kind === "pptx")?.preview?.endsWith(".png"), true);
 
