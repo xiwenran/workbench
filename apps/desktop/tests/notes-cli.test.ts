@@ -125,10 +125,11 @@ test('等待超时只返回原任务，导出和取消均限定原任务', async
   await assert.rejects(f.cli(['job', '--id', '../other']), /编号无效/);
 });
 
-const nativeWorker = '/Applications/工作台.app/Contents/Resources/runtime-resources/rongjing/darwin-arm64/tuyan-rongjing-worker';
+const nativeWorker = process.env.TUYAN_TEST_NATIVE_RONGJING ?? '/Applications/工作台.app/Contents/Resources/runtime-resources/rongjing/darwin-arm64/tuyan-rongjing-worker';
 test('安装组件真实出图：通过工作台路由导入、拼图、模板合成、导出并核对尺寸', { skip: process.platform !== 'darwin' || !existsSync(nativeWorker), timeout: 180000 }, async t => {
   const dir = await root(), project = path.join(dir, 'project'); await fs.mkdir(project);
   const workspace = new RongjingWorkspace(new RongjingWorker({ executable: nativeWorker, dataRoot: path.join(dir, 'data'), timeoutMs: 90000 }), async id => { assert.equal(id, projectId); return project; }, async () => { throw new Error('本测试仅使用已导入来源'); });
+  t.after(() => workspace.stop());
   const f = await fixture(t, workspace);
   const page1 = path.join(dir, 'page-1.png'), page2 = path.join(dir, 'page-2.png'), background = path.join(dir, 'frame.png');
   await fs.writeFile(page1, png(400, 260, '#dce8ff', 'PAGE 1')); await fs.writeFile(page2, png(400, 260, '#ffe4c9', 'PAGE 2')); await fs.writeFile(background, png(800, 600, '#e6e0ec', 'CLASSROOM'));
@@ -136,11 +137,13 @@ test('安装组件真实出图：通过工作台路由导入、拼图、模板�
   const bg = (await f.cli(['background', '--file', background])).result;
   const saved = (await f.cli(['template-save', '--input', await f.input({ template: { backgroundId: bg.backgroundId, name: 'CLI验证', category: 'test', templateType: 'screen', points: [[100,150],[700,150],[700,550],[100,550]], outputWidth: 800, outputHeight: 600 } }), '--confirm'])).result;
   const sources = [{ sourceId: one.sourceId }, { sourceId: two.sourceId }];
-  const collage = (await f.cli(['operation', '--input', await f.input({ kind: 'collage', sources, template: { name: '两页', layout: 'grid', rows: 2, cols: 1, gap: 12, padding: 16, backgroundColor: '#fff', cellAspectRatio: 0, outputWidth: 480, outputHeight: 640, outputCount: 1 }, format: 'PNG' })])).result;
-  const collageJob = (await f.cli(['wait', '--id', collage.id, '--timeout', '90'])).result; assert.equal(collageJob.status, 'completed', JSON.stringify(collageJob));
-  const composed = (await f.cli(['batch', '--input', await f.input({ groups: [{ id: 'pages', name: '两页', sources, templateKeys: [saved.template.key] }], format: 'PNG', fit: 'contain', maxWidth: 0, realismEnabled: false, realismStrength: 0 })])).result;
-  const composedJob = (await f.cli(['wait', '--id', composed.id, '--timeout', '90'])).result; assert.equal(composedJob.status, 'completed', JSON.stringify(composedJob)); assert.equal(composedJob.results.length, 2);
   const exports = path.join(dir, 'exports'); await fs.mkdir(exports);
+  const collage = (await f.cli(['operation', '--input', await f.input({ kind: 'collage', sources, template: { name: '两页', layout: 'grid', rows: 2, cols: 1, gap: 12, padding: 16, backgroundColor: '#fff', cellAspectRatio: 0, outputWidth: 480, outputHeight: 640, outputCount: 1 }, format: 'PNG' }), '--output', exports])).result;
+  const collageJob = (await f.cli(['wait', '--id', collage.id, '--timeout', '90'])).result; assert.equal(collageJob.status, 'completed', JSON.stringify(collageJob));
+  const composed = (await f.cli(['batch', '--input', await f.input({ groups: [{ id: 'pages', name: '两页', sources, templateKeys: [saved.template.key] }], format: 'PNG', fit: 'contain', maxWidth: 0, realismEnabled: false, realismStrength: 0 }), '--output', exports])).result;
+  const composedJob = (await f.cli(['wait', '--id', composed.id, '--timeout', '90'])).result; assert.equal(composedJob.status, 'completed', JSON.stringify(composedJob)); assert.equal(composedJob.results.length, 2);
+  await assert.rejects(fs.stat(path.join(project, 'visuals')), /ENOENT/);
+  assert.deepEqual(await fs.readdir(path.join(project, '.rongjing', 'jobs')), []);
   const a = (await f.cli(['export', '--id', collage.id, '--output', exports])).result, b = (await f.cli(['export', '--id', composed.id, '--output', exports])).result;
   assert.equal(a.files.length, 1); assert.equal(b.files.length, 2);
   assert.deepEqual(imageDimensions(await fs.readFile(a.files[0])), { width: 480, height: 640, extension: 'png' });

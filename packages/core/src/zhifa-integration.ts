@@ -2,6 +2,7 @@
 import fs from "node:fs/promises";
 import { constants, createReadStream } from "node:fs";
 import path from "node:path";
+import { tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { ZhifaBackupService, type ZhifaBackupSettings } from "./zhifa-backup.js";
@@ -61,7 +62,7 @@ export interface ZhifaIntegrationOptions {
 }
 interface Context { root: string; dir: string; signature: string; config: ZhifaRuntimeConfig; runtime: ZhifaRuntime; notes: Map<string, ScannedNote>; sources: ZhifaSource[] }
 type ScannedNote = RawNote & { sourceId: string; topic: string; sourceRoot: string };
-interface FrozenEntry { recoverRecordId?: string; input: ZhifaImportInput & { topic: string }; images: (RawImage & { hash: string })[]; videos: (RawImage & { hash: string })[]; fingerprint: string; fields: JsonObject }
+interface FrozenEntry { recoverRecordId?: string; referenceSourceId?: string; input: ZhifaImportInput & { topic: string }; images: (RawImage & { hash: string })[]; videos: (RawImage & { hash: string })[]; fingerprint: string; fields: JsonObject }
 interface ImportJournal { state: "creating" | "created" | "unknown"; recordId?: string; noteKey?: string; platform?: ZhifaPlatform; topic?: string }
 interface Preview { projectId: string; signature: string; workspaceRevision: number; entries: FrozenEntry[]; view: ZhifaImportPreview; createdAt: number; jobId?: string }
 interface Upload { projectId: string; uploadId: string; sourceId: string; label: string; relativePath: string; files: string[]; bytes: number; complete: boolean; failed?: boolean }
@@ -546,6 +547,17 @@ export class ZhifaIntegrationService {
     const c=await this.#context(projectId);this.#require(c,"feishu","xiaohongshu");
     await c.runtime.feishu.updateRecord(recordId,{"小红书发布状态":status},"xiaohongshu");
   }
+  async assertRegisteredReference(projectId: string, sourceId: string, files: string[]) {
+    const c = await this.#context(projectId);
+    const source = c.sources.find(candidate => candidate.sourceId === sourceId && candidate.absolutePath);
+    if (!source) fail("原笔记目录未登记，请重新选择", 409);
+    const root = await this.#sourceRoot(c, source);
+    for (const file of files) {
+      const real = await fs.realpath(file).catch(() => fail("原笔记图片无法读取，请检查目录", 409));
+      if (real !== file || file === root) fail("原笔记图片路径已变化，请重新预览", 409);
+      inside(root, real);
+    }
+  }
   async #freeze(c: Context, input: ZhifaImportInput): Promise<FrozenEntry> {
     platform(input.platform); text(input.accountName, "目标账号", 200);
     if (typeof input.title !== "string" || !input.title.trim() || typeof input.body !== "string" || !input.body.trim()) fail("文案缺少标题或正文，请回工作台会话按 Skill 规范补齐后再导入");
@@ -578,7 +590,8 @@ export class ZhifaIntegrationService {
         ? { "小红书账号": input.accountName, "小红书发布渠道": input.channel === "bitbrowser" ? "比特浏览器" : "蚁小二", "小红书发布状态": "待处理" }
         : { "抖音账号": input.accountName, "笔记主题": topic }),
     };
-    return { input: structuredClone({ ...input, topic }), images, videos, fingerprint, fields };
+    const referenceSourceId = c.sources.find(source => source.sourceId === input.sourceId && source.absolutePath)?.sourceId;
+    return { input: structuredClone({ ...input, topic }), images, videos, fingerprint, fields, referenceSourceId };
   }
   #topicApprovalFingerprint(previewId: string, entries: FrozenEntry[], approvals: unknown[]) {
     return sha(JSON.stringify({ previewId, entries: entries.map(entry => ({ input: entry.input, fingerprint: entry.fingerprint, images: entry.images.map(image => image.hash), videos: entry.videos.map(video => video.hash) })), approvals }));
@@ -661,18 +674,67 @@ export class ZhifaIntegrationService {
         const current = await this.#freeze(c, entry.input);
         if (JSON.stringify(current.images.map(i => i.hash)) !== JSON.stringify(entry.images.map(i => i.hash)) || JSON.stringify(current.videos.map(i => i.hash)) !== JSON.stringify(entry.videos.map(i => i.hash))) fail("预览后素材发生变化，请重新预览", 409);
       }
-      const snapshot = await this.#snapshotEntries(c, previewId, preview.entries);
-      const job = { id: randomUUID(), projectId, state: "running" as const, progress: { done: 0, total: preview.entries.length, imageDone: 0, imageTotal: 0 }, results: [] as ZhifaImportResult[], materialSnapshot: { previewId, root: snapshot.root, state: "retained" as const } };
+      const copiedEntries = preview.entries.filter(entry => !entry.referenceSourceId);
+      const snapshot = copiedEntries.length ? await this.#snapshotEntries(c, previewId, copiedEntries) : undefined;
+      const job: ZhifaImportJob & { projectId: string } = { id: randomUUID(), projectId, state: "running", progress: { done: 0, total: preview.entries.length, imageDone: 0, imageTotal: 0 }, results: [],
+        ...(snapshot ? { materialSnapshot: { previewId, root: snapshot.root, state: "retained" } } : {}) };
       try { await atomic(path.join(c.dir, `job-${job.id}.json`), job); }
       catch (error) {
-        try { await fs.rm(snapshot.root, { recursive: true, force: true }); }
-        catch { fail(`任务未启动，临时副本未能释放，请核对 ${snapshot.root}`, 503); }
+        if (snapshot) {
+          try { await fs.rm(snapshot.root, { recursive: true, force: true }); }
+          catch { fail(`任务未启动，临时副本未能释放，请核对 ${snapshot.root}`, 503); }
+        }
         throw error;
       }
       preview.jobId = job.id; this.#jobs.set(job.id, job);
-      void this.#runImport(c, { ...preview, entries: snapshot.entries }, job, preview.entries).catch(() => { const current = this.#jobs.get(job.id); if (current) current.state = "failed"; });
+      let copied = 0;
+      const entries = preview.entries.map(entry => entry.referenceSourceId ? entry : snapshot!.entries[copied++]!);
+      void this.#runImport(c, { ...preview, entries }, job, preview.entries).catch(() => { const current = this.#jobs.get(job.id); if (current) current.state = "failed"; });
       return { jobId: job.id };
     });
+  }
+  private async uploadReferenceMedia(c: Context, projectId: string, entry: FrozenEntry, items: FrozenEntry["images"], job: ZhifaImportJob) {
+    const tokens: { fileToken: string }[] = [];
+    for (const media of items) {
+      await this.assertRegisteredReference(projectId, entry.referenceSourceId!, [media.path]);
+      // Only the attachment being sent is frozen. It is never stored under the workbench.
+      const scratch = await fs.mkdtemp(path.join(tmpdir(), 'workbench-attachment-'));
+      try {
+        const file = path.join(scratch, path.basename(media.path));
+        const source = await fs.open(media.path, constants.O_RDONLY | constants.O_NOFOLLOW);
+        try {
+          const info = await source.stat();
+          if (!info.isFile() || info.size !== media.size) fail("原笔记图片已变化，请重新预览", 409);
+          const target = await fs.open(file, 'wx', 0o600);
+          let size = 0;
+          const hash = createHash('sha256');
+          try {
+            for await (const chunk of source.createReadStream({autoClose:false})) {
+              size += chunk.length;
+              if (size > media.size) fail("原笔记图片已变化，请重新预览", 409);
+              hash.update(chunk);
+              await target.writeFile(chunk);
+            }
+          } finally { await target.close(); }
+          if (size !== media.size || hash.digest('hex') !== media.hash) fail("原笔记图片已变化，请重新预览", 409);
+        } finally { await source.close(); }
+        await fs.chmod(file, 0o400);
+        const [token] = await c.runtime.feishu.uploadLocalImagesToFeishu([file], {
+          platform: entry.input.platform, useRecovery: false,
+          onProgress: done => { job.progress.imageDone = tokens.length + done; job.progress.imageTotal = items.length; }
+        });
+        if (!token) fail("飞书未返回附件，请核对导入任务");
+        tokens.push(token);
+      } finally {
+        await fs.rm(scratch, { recursive: true, force: true });
+      }
+    }
+    return tokens;
+  }
+  private async verifyImportMedia(projectId: string, entry: FrozenEntry) {
+    const media = [...entry.images, ...entry.videos];
+    if (entry.referenceSourceId) await this.assertRegisteredReference(projectId, entry.referenceSourceId, media.map(item => item.path));
+    for (const item of media) if (await fileHash(item.path) !== item.hash) fail("已批准素材发生变化，请重新预览", 409);
   }
   async #runImport(c: Context, preview: Preview, job: ZhifaImportJob, originals: FrozenEntry[] = []) {
     for (const entry of preview.entries) {
@@ -686,7 +748,7 @@ export class ZhifaIntegrationService {
       try {
         if (this.#claimedFingerprints.has(claim)) fail("相同内容正在另一导入任务中处理，已跳过以免重复建单", 409);
         this.#claimedFingerprints.add(claim); claimed = true;
-        for (const media of [...entry.images, ...entry.videos]) if (await fileHash(media.path) !== media.hash) fail("已批准素材副本发生变化，请重新预览", 409);
+        await this.verifyImportMedia(preview.projectId, entry);
         const existing = await c.runtime.feishu.findRecordByFingerprint(entry.fingerprint, entry.input.platform);
         if (existing) {
           result.status = "skipped"; result.recordId = existing;
@@ -699,8 +761,10 @@ export class ZhifaIntegrationService {
         else {
           const previous = await json<{ state: string } | null>(journal, null);
           if (previous && ["creating", "unknown", "created"].includes(previous.state)) fail("上次建单结果尚待核实，已阻止重复提交", 409);
-          const upload = (items: RawImage[]) => c.runtime.feishu.uploadLocalImagesToFeishu(items.map(i => i.path), { platform: entry.input.platform, useRecovery: true, onProgress: (done, total) => { job.progress.imageDone = done; job.progress.imageTotal = total; } });
+          const upload = (items: FrozenEntry["images"]) => entry.referenceSourceId ? this.uploadReferenceMedia(c, preview.projectId, entry, items, job)
+            : c.runtime.feishu.uploadLocalImagesToFeishu(items.map(i => i.path), { platform: entry.input.platform, useRecovery: true, onProgress: (done, total) => { job.progress.imageDone = done; job.progress.imageTotal = total; } });
           const images = await upload(entry.images); const videos = entry.videos.length ? await upload(entry.videos) : [];
+          if (entry.referenceSourceId) await this.verifyImportMedia(preview.projectId, entry);
           const fields = { ...entry.fields, "素材": (videos.length ? videos : images).map(i => ({ file_token: i.fileToken })), ...(videos.length ? { "视频封面": images.map(i => ({ file_token: i.fileToken })) } : {}) };
           const linkEvidence=entry.input.channel === "bitbrowser" ? { fields, imageHashes: entry.images.map(i=>i.hash) } : {};
           linkFields=fields;
@@ -712,7 +776,8 @@ export class ZhifaIntegrationService {
         if(entry.input.channel === "bitbrowser") {
           creating=false;
           if(!result.recordId || !linkFields || !this.options.bitbrowser)fail("比特建档关联证据不完整");
-          result.feishuTaskId=await this.options.bitbrowser.attach(preview.projectId,{input:entry.input,recordId:result.recordId,fields:linkFields,images:entry.images.map(i=>i.path)});
+          result.feishuTaskId=await this.options.bitbrowser.attach(preview.projectId,{input:entry.input,recordId:result.recordId,fields:linkFields,images:entry.images.map(i=>i.path),
+            ...(entry.referenceSourceId?{reference:{sourceId:entry.referenceSourceId,imageHashes:entry.images.map(i=>i.hash)}}:{})});
         }
       } catch (error) {
         if (creating) {

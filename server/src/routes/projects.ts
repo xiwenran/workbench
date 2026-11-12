@@ -37,7 +37,12 @@ export function createProjectsRouter(svc: WorkbenchService, initializer?: Projec
   app.get('/projects/:projectId/rongjing/jobs/:jobId',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.readJob(c.req.param('projectId'),c.req.param('jobId')))));
   app.post('/projects/:projectId/rongjing/jobs/:jobId/copy',async c=>rongjingAction(c,async()=>{const body=await c.req.json().catch(()=>({}));return c.json(await svc.rongjingWorkspace.copyResults(c.req.param('projectId'),c.req.param('jobId'),String((body as {directory?:unknown}).directory??'')));}));
   app.post('/projects/:projectId/rongjing/jobs/:jobId/cancel',async c=>rongjingAction(c,async()=>c.json(svc.rongjingWorkspace.cancel(c.req.param('projectId'),c.req.param('jobId')))));
-  app.get('/projects/:projectId/rongjing/jobs/:jobId/results/:index',async c=>rongjingAction(c,async()=>rongjingMedia(await svc.rongjingWorkspace.resultFile(c.req.param('projectId'),c.req.param('jobId'),Number(c.req.param('index'))),c.req.header('Range'))));
+  app.get('/projects/:projectId/rongjing/jobs/:jobId/results/:index',async c=>rongjingAction(c,async()=>{
+    const ids=[c.req.param('projectId'),c.req.param('jobId'),Number(c.req.param('index'))] as const;
+    const direct=await svc.rongjingWorkspace.readDirectBackground(...ids);
+    if(direct)return new Response(new Uint8Array(direct.bytes),{headers:{'Content-Type':direct.contentType,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+    return rongjingMedia(await svc.rongjingWorkspace.resultFile(...ids),c.req.header('Range'));
+  }));
   app.post('/projects/:projectId/rongjing/operations',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.operation(c.req.param('projectId'),await c.req.json()),201)));
   app.post('/projects/:projectId/rongjing/assets',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.uploadAsset(c.req.param('projectId'),c.req.raw.body,c.req.query('kind')??'',c.req.query('name')??'',c.req.raw.signal),201)));
   app.post('/projects/:projectId/rongjing/music',async c=>rongjingAction(c,async()=>c.json(await svc.rongjingWorkspace.importMusic(c.req.param('projectId'),(await c.req.json()).assetId))));

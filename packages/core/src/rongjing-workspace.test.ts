@@ -47,6 +47,16 @@ test('内置背景出图不读取独立API密钥，图片进入现有任务和�
   const result=await workspace.readJob('project',job.id);assert.equal(result.status,'completed');assert.equal(result.results.length,2);assert.equal(generated,2);assert.ok(!actions.includes('ai-background'));
   assert.deepEqual(await fs.readFile(path.join(project,result.results[0].imagePath)),png);
   assert.deepEqual(imageDimensions(await fs.readFile(path.join(project,result.results[1].imagePath))),{width:100,height:100,extension:'png'});
+  const out=path.join(root,'external');await fs.mkdir(out);
+  const started=await workspace.operation('project',{kind:'ai-background',target:'教室',device:'大屏',scene:'教室',greenscreen:true,decor:'',light:'自然光',angle:'正面',extra:'',aspectRatio:'3:4',count:1,outputDirectory:out});
+  await waitJob(workspace,'project',started.id);
+  const direct=await workspace.readJob('project',started.id);
+  assert.equal(direct.status,'completed',direct.error);
+  assert.deepEqual((await workspace.readDirectBackground('project',direct.id,0))?.bytes,png);
+  assert.ok((await workspace.useResultAsBackground('project',direct.id,0)).backgroundId);
+  const directPath=path.join(out,direct.results[0]!.imagePath);
+  await fs.rename(directPath,directPath+'.old');await fs.writeFile(directPath,png);
+  await assert.rejects(workspace.readDirectBackground('project',direct.id,0),/已变化/);
 });
 test('拼图新增：高间距和背景任务参数透传，拒绝非有限间距、模糊和非受管背景',async()=>{
   const base=path.resolve('.tmp/rongjing-collage-20261018/tuyan');await fs.mkdir(base,{recursive:true});const root=await fs.mkdtemp(path.join(base,'dto-'));
@@ -89,7 +99,8 @@ test('独立预览保持项目归属、派生缓存和取消隔离，不登记�
   }} as unknown as RongjingWorker;
   const workspace=new RongjingWorkspace(fake,async id=>{if(id!=='project')throw new Error('项目不存在');return project;},async()=>{throw new Error('未使用');});
   const wait=async(id:string)=>{for(let i=0;i<100;i++){const job=workspace.previewJob('project',id);if(job.status!=='running')return job;await new Promise(resolve=>setTimeout(resolve,5));}throw new Error('预览未结束');};
-  const first=await workspace.startPreview('project',{kind:'dewatermark',source:{sourceId},strength:'low'});
+  const uploaded=await workspace.uploadSource('project',tinyPng);
+  const first=await workspace.startPreview('project',{kind:'dewatermark',source:{sourceId:uploaded.sourceId},strength:'low'});
   assert.throws(()=>workspace.previewJob('other',first.previewId),/当前项目/);
   const result=await wait(first.previewId);assert.equal(result.status,'completed',result.error);
   assert.equal(await workspace.previewFile(first.previewId,'original'),path.join(dataRoot,'derived-previews',first.previewId,'original.png'));
@@ -97,6 +108,8 @@ test('独立预览保持项目归属、派生缓存和取消隔离，不登记�
   pending=true;const second=await workspace.startPreview('project',{kind:'dewatermark',source:{sourceId},strength:'high'});await workspace.cancelPreview('project',second.previewId);
   assert.equal((await wait(second.previewId)).status,'cancelled');assert.equal(workspace.previewJob('project',first.previewId).status,'completed');assert.equal(actions.filter(action=>action==='activity-end').length,1);
   assert.equal((JSON.parse(await fs.readFile(path.join(dataRoot,'derived-previews',first.previewId,'manifest.json'),'utf8'))).version,2);
+  assert.deepEqual(await fs.readdir(path.join(dataRoot,'preview-work')),[]);
+  await workspace.stop();
 });
 test('新版自动缓存清理沿用统一计划及确认动作，不绕过 worker 的占用与归属检查',async()=>{
   const base=path.resolve('.tmp/rongjing-four-20261018/cache-routing');await fs.mkdir(base,{recursive:true});const dataRoot=await fs.mkdtemp(path.join(base,'run-'));
@@ -177,7 +190,9 @@ test('真实两图：全局模板创建编辑、JPEG批量与历史、任务取�
     assert.equal(workspace.job(project.id,started.id).status,'completed');
     await assert.rejects(workspace.start(project.id,{...batch,groups:[{...batch.groups[0]!,templateKeys:['../../outside']}]}),/有效模板/);
     await assert.rejects(workspace.sourceFile(project.id,'../../outside.png'),/标识/);
-    const link=path.join(project.path,'.rongjing','sources','abcdef.png'); await fs.symlink(path.join(root,'a.png'),link);
+    const link=path.join(project.path,'.rongjing','sources','abcdef.png');
+    await fs.mkdir(path.dirname(link),{recursive:true});
+    await fs.symlink(path.join(root,'a.png'),link);
     await assert.rejects(workspace.sourceFile(project.id,'abcdef.png'),/符号链接/);
     const invalid=await workspace.start(project.id,{...batch,groups:[{...batch.groups[0]!,sources:[{artifactId:'../outside',imageIndex:0}]}]});
     assert.equal(invalid.status,'failed');
@@ -240,6 +255,36 @@ function fakeWorker(root:string,templates= [screenTemplate]) {
     return {artifacts:[]};
   }} as unknown as RongjingWorker;
 }
+test('选定目录直接保存，输入和运行文件只在会话期间占用空间',async()=>{
+  const root=await fs.realpath(await fs.mkdtemp(path.resolve('.tmp/rongjing-direct-')));
+  const project=path.join(root,'project'),out=path.join(root,'out');
+  await Promise.all([fs.mkdir(project),fs.mkdir(out)]);
+  const workspace=new RongjingWorkspace(fakeWorker(root),async()=>project,async()=>{throw new Error('未使用');});
+  const {sourceId}=await workspace.uploadSource('p1',tinyPng);
+  const source=await workspace.sourceFile('p1',sourceId);
+  await assert.rejects(workspace.sourceFile('p2',sourceId));
+  try {
+    const started=await workspace.start('p1',{
+      groups:[{id:'g',name:'课件A',sources:[{sourceId}],templateKeys:['room']}],
+      format:'JPEG',fit:'stretch',realismEnabled:false,realismStrength:0,outputDirectory:out
+    });
+    await waitJob(workspace,'p1',started.id);
+    const job=await workspace.readJob('p1',started.id);
+    assert.equal(job.status,'completed',job.error);
+    assert.equal(job.cleanupWarning,undefined);
+    assert.equal(job.outputDirectory,out);
+    const result=path.join(out,'课件A','教室1','1.jpg');
+    assert.deepEqual(await fs.readFile(result),tinyPng);
+    assert.deepEqual((await workspace.copyResults('p1',job.id,out)).files,[result]);
+    await assert.rejects(workspace.resultFile('p1',job.id,0),/保存目录/);
+    assert.deepEqual(await fs.readdir(path.join(project,'.rongjing','jobs')),[]);
+    await assert.rejects(fs.stat(path.join(project,'visuals')), /ENOENT/);
+    await assert.rejects(fs.stat(path.join(project,'.rongjing','sources')), /ENOENT/);
+    const reopened=new RongjingWorkspace(fakeWorker(root),async()=>project,async()=>{throw new Error('未使用');});
+    assert.equal((await reopened.readJob('p1',job.id)).results[0]?.previewUrl,'');
+  } finally { await workspace.stop(); }
+  await assert.rejects(fs.stat(source), /ENOENT/);
+});
 test('批量导出按来源/模板/序号归档，再次导出使用 _2',async()=>{
   const root=await fs.mkdtemp(path.resolve('.tmp/rongjing-parity-batch-'));
   const project=path.join(root,'project');await fs.mkdir(path.join(project,'.rongjing','sources'),{recursive:true});

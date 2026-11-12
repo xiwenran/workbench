@@ -48,6 +48,32 @@ async function prepared(f: Awaited<ReturnType<typeof fixture>>) {
   view = await f.service.createTask('p1', view.revision, f.input);
   return f.service.prepare('p1', view.revision, view.tasks[0]!.id);
 }
+test('飞书关联任务引用登记的原目录，改图或移走目录会在准备前拦住',async()=>{
+ const f=await fixture();
+ const original=path.join(f.root,'original.png');
+ const bytes=await readFile(f.input.images[0]!);
+ await writeFile(original,bytes);
+ const root=await import('node:fs/promises').then(fs=>fs.realpath(f.root));
+ const images=[path.join(root,'original.png')];
+ const link={recordId:'recOriginal',fingerprint:'a'.repeat(64),bindingId:f.bindingId,expected:'b'.repeat(64),sourceId:'original-source'};
+ const service=new PublishingWorkspaceService({...f.options,assertRegisteredReference:async(projectId,sourceId,files)=>{
+  assert.equal(projectId,'p1');
+  assert.equal(sourceId,'original-source');
+  assert.deepEqual(files,images);
+  await readFile(images[0]!).catch(()=>{throw Error('原笔记图片无法读取');});
+ }});
+ try{
+  const id=await service.importFeishuTask('p1',{...f.input,images},link,[createHash('sha256').update(bytes).digest('hex')]);
+  const view=await service.view('p1');
+  assert.deepEqual(view.tasks[0]?.task.images,images);
+  await writeFile(original,Buffer.concat([bytes,Buffer.from('changed')]));
+  await assert.rejects(service.prepare('p1',view.revision,id),/素材已变化/);
+  await rename(original,path.join(root,'moved.png'));
+  await assert.rejects(service.prepare('p1',view.revision,id),/原笔记图片无法读取/);
+  assert.equal(f.prepares(),0);
+  assert.equal(f.submits(),0);
+ }finally{await service.dispose();await f.service.dispose();}
+});
 test('同项目暂时占用时自动排期保持运行，释放后才提交且不虚计一次发布', async () => {
   const f = await fixture();
   const accountCadence = new PublishingAccountCadence(path.join(f.root, 'cadence.json'), f.options.now);

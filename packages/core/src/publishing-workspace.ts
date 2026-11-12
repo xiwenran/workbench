@@ -40,6 +40,7 @@ export interface PublishingWorkspaceState {
 }
 export interface PublishingWorkspaceOptions {
   accountCadence?: PublishingAccountCadence;
+  assertRegisteredReference?(projectId: string, sourceId: string, files: string[]): Promise<void>;
   beforeSubmit?(projectId: string, item: WorkspacePublication & { scheduleScan?: object }): Promise<boolean | FeishuScheduleUpdate>;
   afterOutcome?(projectId: string, item: WorkspacePublication): Promise<void>;
   projectRoot(id: string): Promise<string>;
@@ -189,12 +190,25 @@ export class PublishingWorkspaceService {
           afterSubmissionProgress?.();
         },onDiagnostic);
       };
-      if(key==='prepare'&&recordPreparationFor)return async (...args:Parameters<PublishingAdapter['prepare']>)=>{await thisService.beginAttempt(recordPreparationFor,'preparation',prior);await thisService.save(state);return target.prepare(...args);};
+      if(key==='prepare'&&recordPreparationFor)return async (...args:Parameters<PublishingAdapter['prepare']>)=>{
+        if(recordPreparationFor.feishu?.sourceId && JSON.stringify(args[1])!==JSON.stringify(recordPreparationFor.record?.imageHashes)) {
+          throw new Error('原笔记图片在准备发布时已变化，请重新核对');
+        }
+        await thisService.beginAttempt(recordPreparationFor,'preparation',prior);await thisService.save(state);return target.prepare(...args);
+      };
       const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;
     }}):adapter;
     return { adapter, service: new BrowserPublishingService(dir, recordingAdapter, this.ledger) };
   }
-  private async snapshot(state: PublishingWorkspaceState, task: PublishingTask) {
+  private async snapshot(state: PublishingWorkspaceState, task: PublishingTask, feishu?: FeishuPublicationLink) {
+    if (feishu?.sourceId) {
+      const check = this.options.assertRegisteredReference;
+      if (!check) throw new Error('无法核对已登记的原笔记目录');
+      await check(state.projectId, feishu.sourceId, task.images);
+      const inspection = await inspectPublishingTask(task);
+      await check(state.projectId, feishu.sourceId, task.images);
+      return inspection;
+    }
     const inspection = await inspectPublishingTask(task);
     for (const image of inspection.images) {
       const actual = await realpath(image.path), relative = path.relative(state.projectRoot, actual);
@@ -309,24 +323,28 @@ export class PublishingWorkspaceService {
   async createTask(projectId: string, revision: number, input: { bindingId: string; title: string; content: string; images: string[]; scheduledAt: string; review: PublishingTask['review'] }) {
     return this.createTaskEntry(projectId,revision,input);
   }
-  async importFeishuTask(projectId: string, input: Parameters<PublishingWorkspaceService['createTask']>[2], link: FeishuPublicationLink): Promise<string> {
-    const state=await this.createTaskEntry(projectId,undefined,input,link);
+  async importFeishuTask(projectId: string, input: Parameters<PublishingWorkspaceService['createTask']>[2], link: FeishuPublicationLink, referenceHashes?: string[]): Promise<string> {
+    const state=await this.createTaskEntry(projectId,undefined,input,link,referenceHashes);
     const item=state.tasks.find(item=>item.feishu?.recordId===link.recordId);
     if(!item)throw Error('飞书关联任务未保存');
     return item.id;
   }
-  private async createTaskEntry(projectId: string, revision: number | undefined, input: Parameters<PublishingWorkspaceService['createTask']>[2], feishu?: FeishuPublicationLink) {
+  private async createTaskEntry(projectId: string, revision: number | undefined, input: Parameters<PublishingWorkspaceService['createTask']>[2], feishu?: FeishuPublicationLink, referenceHashes?: string[]) {
     return this.locked(projectId, revision, async state => {
       if (state.tasks.length >= 10000) throw new Error('当前项目任务已达 10000 条，请先归档项目');
       const binding = this.binding(state, input.bindingId), id = randomUUID();
       if (typeof input.scheduledAt !== 'string' || !/(Z|[+-]\d\d:\d\d)$/.test(input.scheduledAt) || !Number.isFinite(Date.parse(input.scheduledAt))) throw new Error('排期须包含明确时区');
       const task: PublishingTask = { schemaVersion: 1, taskId: id, platform: binding.platform, channel: binding.channel, accountId: binding.accountId, profileId: binding.connectionId, title: input.title, content: input.content, images: input.images, review: input.review };
-      const inspected = await this.snapshot(state, task);
       if(feishu) {
         if(binding.channel!=='bitbrowser'||binding.id!==feishu.bindingId||!/^rec[A-Za-z0-9_-]+$/.test(feishu.recordId)||!/^[a-f0-9]{64}$/.test(feishu.expected)||!/^[a-f0-9]{64}$/.test(feishu.fingerprint))throw Error('飞书关联身份无效');
+      }
+      const inspected = await this.snapshot(state, task, feishu);
+      const imageHashes = inspected.images.map(image => image.sha256);
+      if (feishu?.sourceId && JSON.stringify(referenceHashes) !== JSON.stringify(imageHashes)) throw new Error('原笔记图片在建档后已变化，请重新核对');
+      if(feishu) {
         const previous=state.tasks.find(item=>item.feishu?.recordId===feishu.recordId);
         if(previous) {
-          if(JSON.stringify(previous.feishu)!==JSON.stringify(feishu)||previous.bindingId!==binding.id||previous.task.title!==input.title||previous.task.content!==input.content||Date.parse(previous.scheduledAt)!==Date.parse(input.scheduledAt)||JSON.stringify(previous.record?.imageHashes)!==JSON.stringify(inspected.images.map(i=>i.sha256)))throw Error('既有飞书任务内容已变化，未覆盖');
+          if(JSON.stringify(previous.feishu)!==JSON.stringify(feishu)||previous.bindingId!==binding.id||previous.task.title!==input.title||previous.task.content!==input.content||Date.parse(previous.scheduledAt)!==Date.parse(input.scheduledAt)||JSON.stringify(previous.record?.imageHashes)!==JSON.stringify(imageHashes))throw Error('既有飞书任务内容已变化，未覆盖');
           return this.view(projectId);
         }
       }
@@ -336,7 +354,7 @@ export class PublishingWorkspaceService {
       for (const existing of state.tasks.filter(item => item.status !== 'cancelled')) {
         if (existing.record && publicationContentKey({ ...existing.task, imageHashes: existing.record.imageHashes }) === inspected.contentKey) throw new Error('相同内容已在任务列表中');
       }
-      const record: PublishingRecord = { schemaVersion: 1, task: inspected.task, digest: inspected.digest, imageHashes: inspected.images.map(item => item.sha256), status: 'preparing', updatedAt: new Date(this.now()).toISOString() };
+      const record: PublishingRecord = { schemaVersion: 1, task: inspected.task, digest: inspected.digest, imageHashes, status: 'preparing', updatedAt: new Date(this.now()).toISOString() };
       state.tasks.push({ ...(feishu ? {feishu: structuredClone(feishu)} : {}), id, bindingId: binding.id, task: inspected.task, digest: inspected.digest, scheduledAt: new Date(input.scheduledAt).toISOString(), status: 'draft', record, updatedAt: record.updatedAt,attemptStats:this.newAttemptStats() });
       await this.save(state); return this.view(projectId);
     });
@@ -345,7 +363,7 @@ export class PublishingWorkspaceService {
     return this.locked(projectId, revision, async state => {
       const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
       if (item.status !== 'draft') throw new Error('该任务已开始准备，请核对原记录，不重复上传');
-      const snapshot = await this.snapshot(state, item.task);
+      const snapshot = await this.snapshot(state, item.task, item.feishu);
       if (snapshot.digest !== item.digest) throw new Error('素材已变化，请取消任务后重新建立');
       const beforeAttempts=item.attemptStats?.preparationAttempts??0;
       const { adapter, service } = await this.core(state, binding,undefined,item);
@@ -362,7 +380,7 @@ export class PublishingWorkspaceService {
     });
   }
   private async scheduleRecord(state:PublishingWorkspaceState,item:WorkspacePublication) {
-    if ((await this.snapshot(state,item.task)).digest !== item.digest) throw new Error('原任务素材已变化，请保留原记录');
+    if ((await this.snapshot(state,item.task,item.feishu)).digest !== item.digest) throw new Error('原任务素材已变化，请保留原记录');
     return inspectPublishingSchedule(path.join(state.projectRoot,'.publishing','attempts'),item.task,item.digest,this.ledger,item.record);
   }
   async approve(projectId: string, revision: number, taskId: string, digest: string, feishuScan?: { generation: string; change?: FeishuScheduleUpdate }) {
@@ -422,10 +440,11 @@ export class PublishingWorkspaceService {
         let original: PublishingRecord | undefined;
         try { original = await service.read(item.id); }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+        if (item.feishu?.sourceId && (await this.snapshot(state,item.task,item.feishu)).digest !== digest) throw new Error('原任务素材已变化，请保留原记录');
         if (!original) {
           const record = item.record;
           if (record && (record.status !== 'preparing' || record.attemptId || record.preview || record.submissionReceipt || record.submissionLog?.length || record.evidence || record.manualPublication || record.digest !== digest)) throw new Error('原发布记录缺失，保留现场，不能重新上传');
-          if ((await this.snapshot(state, item.task)).digest !== digest) throw new Error('原任务素材已变化，请保留原记录');
+          if (!item.feishu?.sourceId && (await this.snapshot(state, item.task)).digest !== digest) throw new Error('原任务素材已变化，请保留原记录');
           // reserve 前被拦的原任务尚无尝试；仍用原编号，并由统一账本原子检查历史。
           item.record = await service.prepare(item.task);
         } else item.record = await service.retryPreparation(item.id, digest);
@@ -501,6 +520,11 @@ export class PublishingWorkspaceService {
       const active=()=>!generation||this.running.get(projectId)?.generation===generation;
       const beforeAdapterSubmit=lazy?async()=>{
         if(!active())throw new PublishingBeforeClickError();
+        if(item.feishu?.sourceId) {
+          try {
+            if ((await this.snapshot(state,item.task,item.feishu)).digest!==item.digest) throw new Error('原笔记图片已变化');
+          } catch { throw new PublishingBeforeClickError('source-changed'); }
+        }
         if(item.feishu && await this.options.beforeSubmit?.(projectId,structuredClone(item)) !== true)throw new PublishingBeforeClickError();
         if(!active())throw new PublishingBeforeClickError();
       }:undefined;

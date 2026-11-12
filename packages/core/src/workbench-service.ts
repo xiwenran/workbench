@@ -323,11 +323,10 @@ export class WorkbenchService {
   }
 
   dispose(): Promise<void> {
-    this.rongjingWorkspace.stop();
     if (this.#stopping) return this.#stopping;
     this.#taskEngine.stopAccepting();
     return this.#stopping = (async () => {
-      await Promise.all([this.#nativeWorkflow?.dispose(), this.#disposeShell?.(), ...[...this.#providers].map((provider) => provider.dispose?.())]);
+      await Promise.all([this.rongjingWorkspace.stop(), this.#nativeWorkflow?.dispose(), this.#disposeShell?.(), ...[...this.#providers].map((provider) => provider.dispose?.())]);
       await this.#taskEngine.drain();
       this.#providers.clear();
       this.#projectStore.dispose();

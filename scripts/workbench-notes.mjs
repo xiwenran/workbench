@@ -10,7 +10,7 @@ const help = `工作台笔记制作：复用正在运行的工作台及其融景
 查询：context、templates、collage-templates、backends、music、common-texts、history
 导入：source --file 图片；asset --file 文件 --kind office|video|audio；background --file 图片
 批量导入：import-dir --directory 目录 --kind image|office|video|audio [--type ppt|word]
-制作：batch --input 分组参数.json；operation --input 任务参数.json
+制作：batch --input 分组参数.json --output 成品目录；operation --input 任务参数.json --output 成品目录
 双页封面：cover --input 两页来源与文字.json --output 新封面.png
 背景提示词：bg-prompt [--input 场景参数.json]（只取文本，不调用生图）
 任务：job --id 编号；wait --id 编号 [--timeout 300]；cancel --id 编号
@@ -45,7 +45,7 @@ export async function runNotesCli(args, options = {}) {
   }
   const save = ['template-save', 'collage-save', 'common-text-save'].includes(action);
   if (save !== Boolean(flags.confirm)) throw new Error(save ? '保存共享设置须显式 --confirm' : '--confirm 仅用于共享模板或文字保存');
-  const specific = { file: ['source', 'asset', 'background'], kind: ['asset', 'import-dir'], id: ['job', 'wait', 'cancel', 'export', 'preview-status', 'preview-file', 'preview-release'], output: ['export', 'preview-file', 'cover', 'template-preview'], directory: ['import-dir'], type: ['import-dir'], timeout: ['wait'], variant: ['preview-file'] };
+  const specific = { file: ['source', 'asset', 'background'], kind: ['asset', 'import-dir'], id: ['job', 'wait', 'cancel', 'export', 'preview-status', 'preview-file', 'preview-release'], output: ['batch', 'operation', 'export', 'preview-file', 'cover', 'template-preview'], directory: ['import-dir'], type: ['import-dir'], timeout: ['wait'], variant: ['preview-file'] };
   for (const [key, permitted] of Object.entries(specific)) if (flags[key] !== undefined && !permitted.includes(action)) throw new Error(`选项 --${key} 不适用于此命令`);
   let input = {};
   if (flags.input) {
@@ -60,6 +60,7 @@ export async function runNotesCli(args, options = {}) {
   if (flags.id) assign(action.startsWith('preview-') ? 'previewId' : 'jobId', flags.id);
   if (flags.variant) assign('variant', flags.variant);
   if (flags.output && action === 'export') assign('directory', path.resolve(flags.output));
+  if (flags.output && ['batch', 'operation'].includes(action)) assign('outputDirectory', path.resolve(flags.output));
   const socketPath = options.socketPath ?? await socketPathForChannel(flags.channel);
   const send = async (command, value) => {
     let response;

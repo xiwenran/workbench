@@ -252,14 +252,14 @@ node scripts/workbench-publish.mjs --help
 node scripts/workbench-notes.mjs templates
 node scripts/workbench-notes.mjs backends
 node scripts/workbench-notes.mjs source --file /绝对路径/页面.png
-node scripts/workbench-notes.mjs operation --input /绝对路径/制作参数.json
+node scripts/workbench-notes.mjs operation --input /绝对路径/制作参数.json --output /已存在的本轮目录
 node scripts/workbench-notes.mjs wait --id 实际任务编号 --timeout 300
 node scripts/workbench-notes.mjs export --id 实际任务编号 --output /已存在的本轮目录
 ```
 
 教师双页封面用 `cover --input 参数.json --output /新封面.png`。参数为 `{sources:[{sourceId:"第一页"},{sourceId:"第二页"}],title:"课名",subtitle:"实际配套"}`，与拼图界面共用渲染器、模糊背景和黄底文字样式；构建时将 `dist/notes-renderer.js` 一起打包。`bg-prompt` 只返回统一提示词，不触发生图。`template-preview --input --output` 保存本次新建的模板预览，去水印／页面视频试样通过 `preview`、`preview-status`、`preview-file` 查看。
 
-任务失败、等待超时或响应未知时查询原任务及 `history`，不自动重建。输出目录已存在时仅创建新文件；同名成品由任务导出另命名，封面和预览则明确拒绝覆盖。交付以实际文件、页序和画面为准。将本轮 `export.result.files`、`cover.result.path` 交给发布命令的上传会话后，再扫描、预览并按本批授权确认建档；制作来源编号不能替代发布来源编号。命令不直接公开发布或启用调度。
+任务失败、等待超时或响应未知时，查询原任务及 `history`。制作时传 `--output`，成品直接保存到所选目录，同名成品使用新名称；随后对同一目录执行 `export` 可核对本批文件清单。会话关闭时清理导入的临时素材。成品按篇归档后，用发布命令的 `register-source` 登记原目录，再扫描、预览并按本批授权确认建档。排期前会重新校验原文件，目录不可用或图片变化时暂停对应任务。
 
 本机 CLI 当前支持 macOS／Linux。Office 后端须由 `backends` 核对，教师 PPT 明确选原生 `ppt_mac`／`ppt_com`；Windows 外部连接和 Windows 真机导图尚未验收。安装版须包含新连接与封面资源，源码测试不代表当前已安装应用更新。图片输入上限 20 MB，Office／音视频 512 MB；模板背景使用现有 JSON 图片接口。预览下载最多 20 MiB，超限明确失败，原预览任务保留。
 

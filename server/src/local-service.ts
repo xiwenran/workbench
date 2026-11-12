@@ -419,6 +419,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   const accountCadence = new PublishingAccountCadence(path.join(options.appDataDir, 'publishing-account-cadence.json'));
   const publishingWorkspace = new PublishingWorkspaceService({
     accountCadence,
+    assertRegisteredReference: (projectId,sourceId,files)=>zhifaIntegration.assertRegisteredReference(projectId,sourceId,files),
     beforeSubmit: (projectId,item)=>feishuPublishingBridge.beforeSubmit(projectId,item),
     afterOutcome: (projectId,item)=>feishuPublishingBridge.afterOutcome(projectId,item),
     projectRoot: async id => (await svc.getProject(id)).path,

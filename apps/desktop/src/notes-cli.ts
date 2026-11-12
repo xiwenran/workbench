@@ -105,7 +105,7 @@ export async function runNotesCommand(command: string, projectId: string, raw: u
     if (action === 'collage-save') { keys(input, ['name', 'template']); return api(`/api/rongjing/collage-templates/${encodeURIComponent(text(input.name, '拼图预设名称'))}`, { template: object(input.template) }, 'PUT'); }
     keys(input, ['texts']); return api('/api/rongjing/common-texts', input, 'PUT');
   }
-  if (action === 'batch') { keys(input, ['groups', 'format', 'fit', 'maxWidth', 'realismEnabled', 'realismStrength', 'diversify']); return api(`${base}/jobs`, input); }
+  if (action === 'batch') { keys(input, ['groups', 'format', 'fit', 'maxWidth', 'realismEnabled', 'realismStrength', 'diversify', 'outputDirectory']); return api(`${base}/jobs`, input); }
   if (action === 'operation') {
     const allowed: Record<string, string[]> = {
       office: ['assetIds', 'documentType', 'maxPages', 'backend'],
@@ -115,7 +115,7 @@ export async function runNotesCommand(command: string, projectId: string, raw: u
       'ai-background': ['target', 'device', 'scene', 'greenscreen', 'decor', 'light', 'angle', 'extra', 'aspectRatio', 'count'],
     };
     if (!allowed[String(input.kind)]) throw new Error('制作任务类型无效');
-    keys(input, ['kind', ...allowed[String(input.kind)]!]); return api(`${base}/operations`, input);
+    keys(input, ['kind', 'outputDirectory', ...allowed[String(input.kind)]!]); return api(`${base}/operations`, input);
   }
   if (['job', 'cancel', 'export'].includes(action)) {
     keys(input, action === 'export' ? ['jobId', 'directory'] : ['jobId']);

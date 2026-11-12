@@ -7,9 +7,9 @@ import { inspectPublishingTask } from './browser-publishing.js';
 
 type Fields = Record<string, unknown>;
 export class FeishuPublicationMismatch extends Error {}
-export interface FeishuPublicationLink { recordId: string; fingerprint: string; bindingId: string; expected: string }
+export interface FeishuPublicationLink { recordId: string; fingerprint: string; bindingId: string; expected: string; sourceId?: string }
 export interface FeishuScheduleUpdate { scheduledAt: string; expected: string }
-export interface FeishuPublishingImport { input: ZhifaImportInput; recordId: string; fields: Fields; images: string[] }
+export interface FeishuPublishingImport { input: ZhifaImportInput; recordId: string; fields: Fields; images: string[]; reference?: {sourceId: string; imageHashes: string[]} }
 export interface FeishuPublishingImportHandler {
   start?(projectId: string): Promise<void>;
   stop?(projectId: string): void;
@@ -89,6 +89,13 @@ export class FeishuPublishingBridge implements FeishuPublishingImportHandler {
     if(feishuPublicationIdentity(declared)!==expected)throw Error('本次文案与原飞书记录不符，未复用旧确认');
     const state=await this.publishing.view(projectId);
     const link:FeishuPublicationLink={recordId:entry.recordId,fingerprint:text(entry.fields['导入指纹']),bindingId:entry.input.bitbrowser!.bindingId,expected};
+    if(entry.reference) {
+      if(entry.reference.sourceId!==entry.input.sourceId)throw Error('原笔记目录与本次建档来源不一致');
+      return this.publishing.importFeishuTask(projectId,{
+        bindingId:link.bindingId,title:entry.input.title,content:[entry.input.body,...(entry.input.tags||[])].join('\n'),
+        images:entry.images,scheduledAt:entry.input.scheduledAt,review:entry.input.bitbrowser!.review
+      },{...link,sourceId:entry.reference.sourceId},entry.reference.imageHashes);
+    }
     // 导入的冻结层收尾会释放，发布任务单独保留本项目内的实际图片。
     const directory=path.join(state.projectRoot,'.publishing','feishu-materials',entry.recordId);
     for(const dir of [path.dirname(directory),directory]){

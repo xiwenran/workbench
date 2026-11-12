@@ -266,7 +266,7 @@ test("失败后改回待发布且版本变化时按当前记录补发，已发�
   });
   try {
     runtime.authorize("xiaohongshu", [name], { [name]: account });
-    const scheduler = runtime.getScheduler() as ZhifaScheduler & {
+    const scheduler = runtime.getScheduler() as unknown as {
       activePlatforms: string[];
       loadCurrentPendingRecord: (id?: string) => Promise<typeof record>;
       feishu: { downloadAllAttachments: (...args: unknown[]) => Promise<unknown> };
@@ -280,6 +280,8 @@ test("失败后改回待发布且版本变化时按当前记录补发，已发�
       };
       getPublishScope(record: unknown, platform: "xiaohongshu"): unknown;
       publishRecords(records: unknown[], reason?: string): Promise<{ published?: number; submitted?: number; deferred?: number }>;
+      syncAttemptResult(): Promise<void>;
+      processSingleRecord(value: typeof record, options: Record<string, unknown>): Promise<{ published?: number; submitted?: number }>;
     };
     const publisher = runtime.publisher as ZhifaRuntime["publisher"] & {
       computeContentHash(record: unknown): string;
@@ -856,9 +858,31 @@ test("引用模式按原路径登记外部笔记目录，建档后原文件保�
   const job = await importOnce(f, source.sourceId);
   assert.equal(job.state, "completed"); assert.equal(job.results[0].status, "created");
   assert.equal(job.uploadCopyCleanup?.state, "none");
+  assert.equal(job.materialSnapshot, undefined);
   assert.ok(await fs.stat(path.join(external, "主题甲", "模板1", "1.png")));
   await assert.rejects(fs.stat(path.join(f.root, "p1", "zhifa-imports")), /ENOENT/);
   assert.ok(f.state.uploadedFiles.length >= 1);
+  for (const file of f.state.uploadedFiles) {
+    assert.match(file.path, /workbench-attachment-/);
+    assert.deepEqual(file.bytes, png);
+    await assert.rejects(fs.stat(file.path), /ENOENT/);
+  }
+});
+test("引用目录在附件上传期间变化时不创建飞书记录", async () => {
+  let firstImage = "";
+  const f = await fixture({ beforeUpload: async () => { await fs.appendFile(firstImage, "changed"); } });
+  const external = path.join(f.root, "外部笔记", "批次变化");
+  const note = path.join(external, "主题甲", "模板1");
+  await fs.mkdir(note, { recursive: true });
+  firstImage = path.join(note, "1.png");
+  await fs.writeFile(firstImage, png);
+  await fs.writeFile(path.join(note, "2.png"), png);
+  const source = await f.service.registerSource("p1", external);
+  const job = await importOnce(f, source.sourceId);
+  assert.equal(job.state, "failed");
+  assert.match(job.results[0]!.error!, /素材发生变化/);
+  assert.equal(f.state.creates, 0);
+  assert.equal(job.materialSnapshot, undefined);
 });
 test("上传副本建档全部成功后自动删除该笔记副本并记录日志，上传目录与其他内容保留", async () => {
   const f = await fixture();
