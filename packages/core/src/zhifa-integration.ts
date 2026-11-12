@@ -750,6 +750,7 @@ export class ZhifaIntegrationService {
         this.#claimedFingerprints.add(claim); claimed = true;
         await this.verifyImportMedia(preview.projectId, entry);
         const existing = await c.runtime.feishu.findRecordByFingerprint(entry.fingerprint, entry.input.platform);
+        if (entry.recoverRecordId && existing !== entry.recoverRecordId) fail("预览中的原飞书记录已变化，未重新上传或关联其他记录", 409);
         if (existing) {
           result.status = "skipped"; result.recordId = existing;
           if(entry.input.channel === "bitbrowser") {

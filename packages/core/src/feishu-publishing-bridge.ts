@@ -31,7 +31,8 @@ function text(value: unknown): string {
 /** 比较内容、账号、渠道、排期及附件顺序，状态单独作为人工放行条件。 */
 export function feishuPublicationIdentity(fields: Fields): string {
   const names = ['导入指纹', '标题', '正文', '标签', '小红书账号', '小红书发布渠道'];
-  const values = names.map(name => text(fields[name]));
+  // 飞书查询省略空单元格，标签可留空。
+  const values = names.map(name => text(name === '标签' ? fields[name] ?? '' : fields[name]));
   if (typeof fields['发布时间'] !== 'number' || !Number.isFinite(fields['发布时间'])) throw Error('飞书排期格式不符');
   const media = fields['素材'];
   if (!Array.isArray(media) || !media.length || media.some(v => !v || typeof v.file_token !== 'string' || !v.file_token)) throw Error('飞书素材缺失');

@@ -808,6 +808,13 @@ test("飞书已建档但关联失败，再预览只恢复原关联，不重传�
   const {input}=await prepare(f);input.channel="bitbrowser";input.bitbrowser={bindingId:"fixture-binding",review:{rightsConfirmed:true,factsConfirmed:true,platformRulesConfirmed:true,aiGenerated:false,commercial:false}};
   const run=async()=>{const preview=await f.service.previewImport("p1",[input]);assert.equal(preview.summary.ready,1);const {jobId}=await f.service.confirmImport("p1",preview.previewId);let job=await f.service.importJob("p1",jobId);for(let i=0;i<200&&job.state==="running";i++){await new Promise(r=>setTimeout(r,10));job=await f.service.importJob("p1",jobId);}return job;};
   const first=await run();assert.equal(first.state,"failed");assert.equal(first.results[0]!.recordId,"rec-1");assert.equal(f.state.creates,1);const uploads=f.state.uploads;
+  const recovery=await f.service.previewImport("p1",[input]);assert.equal(recovery.records[0]!.recordId,"rec-1");
+  const original=f.state.rows[0]!;
+  f.state.rows[0]={record_id:"rec-other",fields:{...original.fields,"发布时间":Date.parse(input.scheduledAt)+86_400_000}};
+  const changed=await finished(f.service,(await f.service.confirmImport("p1",recovery.previewId)).jobId);
+  assert.equal(changed.state,"failed");assert.match(changed.results[0]!.error!,/原飞书记录已变化/);
+  assert.equal(attach,1);assert.equal(f.state.creates,1);assert.equal(f.state.uploads,uploads);
+  f.state.rows[0]=original;
   const second=await run();assert.equal(second.state,"completed");assert.equal(second.results[0]!.feishuTaskId,"recovered-local-task");assert.equal(f.state.creates,1);assert.equal(f.state.uploads,uploads);
  }finally{await f.service.dispose();}
 });

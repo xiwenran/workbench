@@ -70,6 +70,20 @@ test('比特导入保留素材且只创建草稿，同一飞书记录重复关�
   assert.deepEqual(await fs.readFile(state.tasks[0]!.task.images[0]!),png);
  }finally{await f.service.dispose();}
 });
+test('飞书查询省略空标签时可关联原记录，后续添加标签仍须重新核对',async()=>{
+ const f=await fixture();try{
+  f.entry.input.tags=[];
+  f.entry.fields['标签']='';
+  delete f.row.fields['标签'];
+  const id=await f.bridge.attach('p1',f.entry);
+  const state=await f.service.view('p1'),item=state.tasks.find(task=>task.id===id)!;
+  assert.equal(item.status,'draft');
+  assert.equal(await f.bridge.beforeSubmit('p1',item),false);
+  f.row.fields['标签']='#新标签';
+  await assert.rejects(f.bridge.beforeSubmit('p1',item),/变化/);
+  assert.equal(f.submits(),0);
+ }finally{await f.service.dispose();}
+});
 test('账号错配、缺内容声明、过期时间均在建档前拒绝',async()=>{
  const f=await fixture();try{
   await assert.rejects(f.bridge.validateImport('p1',{...f.input,accountName:'另一个账号'}),/绑定/);
