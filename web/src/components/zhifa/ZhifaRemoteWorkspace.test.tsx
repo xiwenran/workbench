@@ -17,12 +17,12 @@ test("原工作台接真实typed业务桥：恢复项目草稿、审批阻断、
   const originals = Object.fromEntries(methods.map((name) => [name, workbenchApi[name]]));
   const state: ZhifaWorkspaceState = { ...createZhifaWorkspace(), sourceIds: ["source-1"], activeTopic: "source-1:教学", selectedNoteKey: "note-1", accounts: [{ label: "账号一", platform: "xiaohongshu", storeGroup: "店铺一" }], assignments: { "note-1": { xhs: "账号一", dy: "", time: "2026-10-19T10:00", manual: true } }, noteDrafts: { "note-1": { title: "已编辑标题", body: "已编辑正文", tags: ["教学"], imageIndexes: [0], skipped: false } } };
   const serviceStatus: ZhifaIntegrationStatus = { capabilities: { sourceScan: true, remoteAccounts: true, remoteRecords: true, import: true, publisherControl: true, musicValidation: true, schedulerPlatforms: ["xiaohongshu"] }, configured: { feishu: true, yixiaoer: true }, scheduler: { running: true, channels: { yixiaoer: { running: false, scheduledCount: 0 }, bitbrowser: { running: true, scheduledCount: 0 } }, activePlatforms: ["xiaohongshu"], nextCheck: null, scheduledCount: 0, scheduledTasks: [], schedule: {}, recentLogs: [], currentProgress: null }, imports: [] };
-  let approval = true, previewCalls = 0, confirmCalls = 0, startCalls = 0, publishCalls = 0;
+  let approval = true, previewCalls = 0, confirmCalls = 0, startCalls = 0, publishCalls = 0, scanCalls = 0;
   const writes: { projectId: string; revision: number; state: ZhifaWorkspaceState }[] = [];
   workbenchApi.getZhifaStatus = async () => serviceStatus;
   workbenchApi.getZhifaWorkspaceState = async () => ({ revision: 4, state });
   workbenchApi.saveZhifaWorkspaceState = async (projectId, revision, next) => { writes.push({ projectId, revision, state: next }); return { revision: revision + 1, state: next }; };
-  workbenchApi.scanZhifaSources = async (_project, ids) => { assert.deepEqual(ids, ["source-1"]); return { sources: [{ sourceId: "source-1", label: "素材", relativePath: "materials" }], topics: [{ sourceId: "source-1", topic: "教学", notes: [{ sourceId: "source-1", noteKey: "note-1", folderName: "笔记一", topic: "教学", images: [{ name: "1.png", size: 5, imageIndex: 0, url: "/api/zhifa/media?sourceId=source-1&noteKey=note-1" }], videos: [], imageCount: 1, videoCount: 0, hasVideo: false, warnings: [] }] }] }; };
+  workbenchApi.scanZhifaSources = async (_project, ids) => { scanCalls++; assert.deepEqual(ids, ["source-1"]); return { sources: [{ sourceId: "source-1", label: "素材", relativePath: "materials" }], topics: [{ sourceId: "source-1", topic: "教学", notes: [{ sourceId: "source-1", noteKey: "note-1", folderName: "笔记一", topic: "教学", images: [{ name: "1.png", size: 5, imageIndex: 0, url: "/api/zhifa/media?sourceId=source-1&noteKey=note-1" }], videos: [], imageCount: 1, videoCount: 0, hasVideo: false, warnings: [] }] }] }; };
   workbenchApi.listZhifaAccounts = async () => ({ accounts: [{ id: "a1", platformName: "小红书", platformAccountName: "账号一", aliases: [], loginStatus: 1 }], authorization: { xiaohongshu: ["账号一"], douyin: [] } });
   workbenchApi.listZhifaRecords = async () => ({ records: [], nextCursor: null, hasMore: false });
   workbenchApi.validateZhifaSchedule = async () => ({ ok: true, approvals: approval ? [{ message: "主题跨账号需核对" }] : [], schedule: [], stats: { warnings: [], scheduledCount: 1 }, constraints: {} });
@@ -35,15 +35,21 @@ test("原工作台接真实typed业务桥：恢复项目草稿、审批阻断、
   workbenchApi.createZhifaUploadSession = async (_project, label) => { assert.equal(label, "教学"); return { uploadId: "upload-1", sourceId: "source-1" }; };
   workbenchApi.uploadZhifaSourceFile = async (_project, uploadId, relativePath) => { assert.equal(uploadId, "upload-1"); uploaded.push(relativePath); return {}; };
   workbenchApi.completeZhifaUploadSession = async () => { uploadComplete++; return { sourceId: "source-1", label: "素材", relativePath: ".zhifa/uploads/source-1" }; };
-  function Harness({ projectId }: { projectId: string }) {
+  function Harness({ projectId, tab = "import" }: { projectId: string; tab?: "overview" | "publish" | "import" }) {
     const workspace = useZhifaWorkspaceState(projectId);
-    const remote = useZhifaRemoteWorkspace({ projectId, tab: "import", workspace, onOpenSettings() {}, onSelectRemote() {} });
+    const remote = useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSettings() {}, onSelectRemote() {} });
     return <div>{remote.feedback}{remote.controls}{remote.sourceControls}{remote.scanTable}{remote.notePreview}{remote.importReport}<button onClick={() => workspace.update({ startDate: "2026-10-20" })}>修改日期</button></div>;
   }
   const root = createRoot(document.getElementById("root")!);
   const button = (text: string) => { const result = [...document.querySelectorAll("button")].find((entry) => entry.textContent === text); assert.ok(result, text); return result as HTMLButtonElement; };
   try {
+    await act(async () => root.render(<Harness projectId="p1" tab="overview" />));
+    assert.equal(scanCalls, 0);
+    assert.match(document.body.textContent!, /比特 运行中/);
+    await act(async () => root.render(<Harness projectId="p1" tab="publish" />));
+    assert.equal(scanCalls, 0);
     await act(async () => root.render(<Harness projectId="p1" />));
+    assert.equal(scanCalls, 1);
     assert.doesNotMatch(document.body.textContent!, /允许工作台使用此账号|保存所选账号授权/);
     assert.match(document.body.textContent!, /手动改过/);
     await act(async () => button("修改日期").click()); assert.equal(writes[0]?.projectId, "p1"); assert.equal(writes[0]?.revision, 4);

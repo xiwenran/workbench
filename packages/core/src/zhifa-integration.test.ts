@@ -875,6 +875,16 @@ test("引用模式按原路径登记外部笔记目录，建档后原文件保�
     await assert.rejects(fs.stat(file.path), /ENOENT/);
   }
 });
+test("重新扫描已移走的项目素材时提示选择目录，保留原草稿设置", async () => {
+  const f = await fixture();
+  try {
+    const { source } = await prepare(f);
+    const before = await f.service.getWorkspaceState("p1");
+    await fs.rename(path.join(f.root, "p1", "materials"), path.join(f.root, "moved-materials"));
+    await assert.rejects(f.service.scan("p1", [source.sourceId]), /原素材目录已不存在/);
+    assert.deepEqual(await f.service.getWorkspaceState("p1"), before);
+  } finally { await f.service.dispose(); }
+});
 test("引用目录在附件上传期间变化时不创建飞书记录", async () => {
   let firstImage = "";
   const f = await fixture({ beforeUpload: async () => { await fs.appendFile(firstImage, "changed"); } });

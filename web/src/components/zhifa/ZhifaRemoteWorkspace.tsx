@@ -83,11 +83,11 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
     return () => { ++epoch.current; };
   }, [projectId]);
   useEffect(() => {
-    if (!projectId || !workspace.ready || !workspace.state.sourceIds.length) return;
+    if (tab !== "import" || !projectId || !workspace.ready || !workspace.state.sourceIds.length) return;
     const version = epoch.current; let live = true;
     void api.scanZhifaSources(projectId, workspace.state.sourceIds).then((value) => { if (live && version === epoch.current) setScan(value); }).catch((cause) => { if (live && version === epoch.current) setError(`恢复素材来源失败：${message(cause)}`); });
     return () => { live = false; };
-  }, [projectId, workspace.ready]);
+  }, [projectId, tab, workspace.ready]);
   useEffect(() => { if (!workspace.ready) { setScan(undefined); setPreview(undefined); setConfirm(undefined); } }, [workspace.ready]);
   useEffect(() => { if (statusProject.current === projectId && status?.configured.feishu && tab === "publish") void action(() => loadRecords()); }, [projectId, tab, platform, recordStatus, status]);
   useEffect(() => { if (statusProject.current === projectId && status?.configured.yixiaoer && tab === "import" && !accounts) void action(loadAccounts); }, [projectId, tab, status]);

@@ -328,7 +328,13 @@ export class ZhifaIntegrationService {
       if (real !== source.absolutePath || !(await fs.stat(real)).isDirectory()) fail("引用的素材目录已变化，请重新登记");
       return real;
     }
-    return inside(c.root, await fs.realpath(path.join(c.root, source.relativePath)));
+    const real = await fs.realpath(path.join(c.root, source.relativePath)).catch(error => {
+      if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) {
+        fail("原素材目录已不存在，请重新选择素材", 404);
+      }
+      throw error;
+    });
+    return inside(c.root, real);
   }
   async beginUpload(projectId: string, label: string): Promise<ZhifaUploadSession> {
     return this.#locked(projectId, async () => {
