@@ -1,5 +1,27 @@
 # 参数化构图库
 
+## 共用版式与风格切换
+
+版式与风格分别登记。`stylePreset` 可在时间轴顶层指定，并按镜覆盖；当前值为 `apple` 和 `handdraw`。未指定时保留既有工程的渲染行为。初批共用版式如下，换风格时对象角色、裁切、空间关系和事件时间保持一致。
+
+| 版式 | implementation | 对象角色 | 理解任务 |
+|---|---|---|---|
+| 双栏对照 | difference | title、两项 item、两项 label、result | 对照两种做法或前后结果 |
+| 步骤流程 | journey | title、2—4 项 item 或图片、对应 label、result | 说明先后动作和各步交付 |
+| 整页＋局部 | input | title、hero 原图、detail 同图裁切、label、result | 先定位真实界面，再读关键局部 |
+
+`runtime.js` 的 `layoutSlots` 唯一维护槽位；预设只维护字体、层级、颜色、纸面和描绘。`rect` 可为本镜调整槽位。文字先按实际字体换行，再在最低阅读字号内适配；仍放不下则缩减文字或扩区域。标题与正文分别使用字重，避免所有文字同样粗大。
+
+苹果式使用本机 PingFang SC 的 Regular/Medium，通过 `FontFace` 显式加载为 `Video PingFang`。手绘笔记使用工程字体清单中的 `Video WenKai`，字重 400。`player.js` 等待字体加载，失败直接报告；`window.fontProof` 保存载入来源与状态，实际缺字另看成图。手绘为真实截图配逐笔线条、连接和批注，完整 IP 插画描绘仍用专用手绘制作包。
+
+工程字体示例：
+
+```json
+{"stylePreset":"handdraw","fonts":[{"family":"Video WenKai","weight":400,"path":"fonts/LXGWWenKai-Regular.ttf","sha256":"填写实际文件摘要"}]}
+```
+
+手绘边线的 `advance` 或 `reveal` 事件明确开始和结束帧，结果下划线用 `highlight`。镜内进入、聚焦和位移继续使用原事件与动画字段。参考索引中的认可范围仍按实际记录解释，切换风格后的成品须看同阶段截图与连续样段。
+
 ## 共用视觉样例与选择
 
 `assets/scene-library/runtime.js` 统一实际字体、字重、文字层级、局部渐变、图像比例和事件执行；同目录 `index.html` 用既有 D04 页面与场景演示 13 种构图，可播放和拖动。先查看与本镜理解任务对应的样例及原参考，再填写本片的文字、真实素材与动作时点。该样例属于实现检查，不计作新选题或审美认可。

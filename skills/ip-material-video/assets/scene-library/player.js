@@ -1,6 +1,6 @@
 /* One browser adapter for preview and offline per-frame export. */
 const timeline = window.TIMELINE, media = Object.create(null);
-window.readyPromise = Promise.all([document.fonts.ready,...Object.entries(timeline.assets).map(async ([id,a]) => {
+window.readyPromise = Promise.all([window.IPSceneLibrary.loadFonts(timeline).then(proof=>{window.fontProof=proof;}),...Object.entries(timeline.assets).map(async ([id,a]) => {
   if(a.kind === 'image') { const im=new Image();im.src=a.path;await im.decode();media[id]=im; }
   else { const v=document.createElement('video');v.muted=true;v.preload='auto';await new Promise((resolve,reject)=>{v.onloadeddata=resolve;v.onerror=()=>reject(Error('录像无法载入：'+id));v.src=a.path;v.load();});media[id]=v; }
 })]);

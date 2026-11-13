@@ -62,7 +62,7 @@
         "sourceSha256": "9804215b10e6f3b11aacde38b5d4b01fdc2800c54b5116f877ae8aef361c342c",
         "sourceMode": "opening",
         "runtime": "runtime.js",
-        "runtimeSha256": "bfac473baca509b19fe4b75149336a426561292ba9d80321c5fada6520e71ffa",
+        "runtimeSha256": "6d8caa795f2c90731bb6ec55d24c5aa05c4f425baf5fc0ab44603893d811cb42",
         "entry": "IPSceneLibrary.referenceShot(\"opening\")",
         "reference": {
           "referenceId": "N01",
@@ -167,7 +167,7 @@
         "sourceSha256": "9804215b10e6f3b11aacde38b5d4b01fdc2800c54b5116f877ae8aef361c342c",
         "sourceMode": "appfan",
         "runtime": "runtime.js",
-        "runtimeSha256": "bfac473baca509b19fe4b75149336a426561292ba9d80321c5fada6520e71ffa",
+        "runtimeSha256": "6d8caa795f2c90731bb6ec55d24c5aa05c4f425baf5fc0ab44603893d811cb42",
         "entry": "IPSceneLibrary.referenceShot(\"appfan\")",
         "reference": {
           "referenceId": "N02",
@@ -377,7 +377,16 @@
           "文字和字幕避让目标控件"
         ]
       },
-      "adaptationStatus": "requires_continuous_sample_review"
+      "adaptationStatus": "requires_continuous_sample_review",
+      "stylePresets": [
+        "apple",
+        "handdraw"
+      ],
+      "styleValidation": {
+        "technical": "pending",
+        "userApproval": "pending",
+        "scope": "shared layout; style-specific typography and strokes"
+      }
     },
     {
       "id": "desktop",
@@ -495,7 +504,16 @@
           "重要控件在阅读状态完整显示"
         ]
       },
-      "adaptationStatus": "requires_continuous_sample_review"
+      "adaptationStatus": "requires_continuous_sample_review",
+      "stylePresets": [
+        "apple",
+        "handdraw"
+      ],
+      "styleValidation": {
+        "technical": "pending",
+        "userApproval": "pending",
+        "scope": "shared layout; style-specific typography and strokes"
+      }
     },
     {
       "id": "compare",
@@ -594,7 +612,16 @@
           "长文字不会挤掉另一侧参照"
         ]
       },
-      "adaptationStatus": "requires_continuous_sample_review"
+      "adaptationStatus": "requires_continuous_sample_review",
+      "stylePresets": [
+        "apple",
+        "handdraw"
+      ],
+      "styleValidation": {
+        "technical": "pending",
+        "userApproval": "pending",
+        "scope": "shared layout; style-specific typography and strokes"
+      }
     },
     {
       "id": "three",
@@ -804,5 +831,15 @@
       },
       "adaptationStatus": "requires_continuous_sample_review"
     }
-  ]
+  ],
+  "stylePresets": {
+    "apple": {
+      "font": "PingFang SC",
+      "status": "candidate"
+    },
+    "handdraw": {
+      "font": "LXGW WenKai",
+      "status": "candidate"
+    }
+  }
 }

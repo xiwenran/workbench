@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import './runtime.js';
 
 const { render, registry } = globalThis.IPSceneLibrary;
+const {layoutSlots}=globalThis.IPSceneLibrary;
 const image = createCanvas(300,650);
 const imctx=image.getContext('2d');imctx.fillStyle='#fafafa';imctx.fillRect(0,0,300,650);imctx.fillStyle='#5a7cff';imctx.fillRect(30,80,240,55);imctx.fillStyle='#111';imctx.fillRect(30,220,180,18);
 const assets={page:image};
@@ -28,4 +29,24 @@ test('canvas state is restored on a layer failure',()=>{const c=createCanvas(192
 test('带相机动画时图层报错仍恢复原始 Canvas 变换',()=>{
  const c=createCanvas(1920,1080),ctx=c.getContext('2d');const s=shot('desktop',{layers:[{id:'bad',role:'hero',assetId:'missing'}],animations:[{target:'scene',property:'camera',keyframes:[{frame:100,scale:2,focus:[.8,.4]}]}]});
  assert.throws(()=>render(ctx,s,150,{}));assert.equal(ctx.getTransform().a,1);assert.equal(ctx.getTransform().e,0);assert.equal(ctx.getTransform().f,0);
+});
+
+test('两种风格共用相同布局，成像不同；换字体后重新适配',()=>{
+ for(const implementation of registry.sharedLayouts){
+  const base=shot(implementation,{layers:implementation==='input'?[{id:'title',role:'title',text:'先把需求讲清楚'},{id:'hero',role:'hero',assetId:'page'},{id:'detail',role:'detail',assetId:'page'}]:[{id:'title',role:'title',text:'先把需求讲清楚'},{id:'a',role:'item',text:'提供资料\n说明用途'},{id:'b',role:'item',text:'确认方案\n再开始搭建'}]});
+  const apple={...base,stylePreset:'apple'},handdraw={...base,stylePreset:'handdraw'};
+  assert.deepEqual(layoutSlots(apple),layoutSlots(handdraw));
+  assert.notEqual(hash(frame(apple,270)),hash(frame(handdraw,270)));
+ }
+});
+test('手绘线条按明确事件逐笔出现且同帧确定',()=>{
+ const s=shot('difference',{stylePreset:'handdraw',layers:[{id:'a',role:'item',text:'说明用途'},{id:'b',role:'item',text:'确认再做'}],events:[{id:'trace',kind:'advance',startFrame:110,endFrame:170}]});
+ assert.notEqual(hash(frame(s,115)),hash(frame(s,150)));assert.equal(hash(frame(s,150)),hash(frame(s,150)));assert.equal(hash(frame(s,180)),hash(frame(s,270)));
+});
+test('未知风格与超范围版式明确报错',()=>{
+ assert.throws(()=>frame(shot('input',{stylePreset:'unknown'})),/未知视觉风格/);
+ assert.throws(()=>frame(shot('opening',{stylePreset:'apple'})),/尚未适配/);
+});
+test('长文不能靠无限缩字塞进共用槽位',()=>{
+ assert.throws(()=>frame(shot('difference',{stylePreset:'apple',layers:[{id:'long',role:'item',text:'过长内容'.repeat(150)}]})),/text overflow after style fitting/);
 });

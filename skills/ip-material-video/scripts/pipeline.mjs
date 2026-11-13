@@ -60,6 +60,7 @@ export function prepareProject(source,output){
  fs.writeFileSync(path.join(generated,'timeline.js'),'window.TIMELINE='+JSON.stringify(t).replace(/</g,'\\u003c')+';\n');
  fs.writeFileSync(path.join(generated,'project.json'),JSON.stringify(plan,null,2)+'\n');
  const editable=structuredClone(t);editable.audio.path=t.audio.path.replace('../','');editable.audio.wordsPath='generated/words.json';
+  if(editable.fonts)for(const f of editable.fonts)f.path='generated/'+f.path;
  if(editable.compositionPath)editable.compositionPath=editable.compositionPath.replace('../','');
  if(editable.visualReview)for(const key of ['designPath','referenceIndexPath'])if(editable.visualReview[key])editable.visualReview[key]=editable.visualReview[key].replace('../','');
  if(editable.visualReview?.fonts)for(const f of editable.visualReview.fonts)if(f.path)f.path='generated/'+f.path;
@@ -71,6 +72,7 @@ export function prepareProject(source,output){
  if(editable.music)inputs.music={path:editable.music.path,sha256:editable.music.sha256,cues:editable.music.cues};
  if(editable.compositionPath)inputs.composition={path:editable.compositionPath,sha256:editable.compositionSha256};
  if(editable.visualReview?.fonts?.length)inputs.fonts=editable.visualReview.fonts;
+  if(editable.fonts?.length)inputs.renderFonts=editable.fonts;
  fs.writeFileSync(path.join(input,'input-index.json'),JSON.stringify({sourceTimelineSha256:hash(source),inputs},null,2)+'\n');
  fs.writeFileSync(path.join(out,'brief.md'),`# ${t.title}\n\n本工程由已提供的时间轴及锁定声音生成。唯一编辑入口为根目录 timeline.json，generated 为派生文件。\n\n旁白、计时与原始素材已保存到工程内，费用授权与用户认可仍按原制作简报核对。\n`);
  return {out,generated,timeline:t,receipt};
@@ -121,6 +123,7 @@ export function prepareSample(source,output,{fromShot,toShot}={}){
  fs.writeFileSync(path.join(out,'words.json'),JSON.stringify(selected,null,2)+'\n');
  const t=structuredClone(original);t.assets??={};t.captions??=[];t.durationFrames=frames;t.audio={...t.audio,path:audio,sha256:hash(audio),wordsPath:path.join(out,'words.json'),wordsSha256:hash(path.join(out,'words.json'))};
  for(const v of Object.values(t.assets))v.path=path.resolve(base,v.path);
+ for(const f of t.fonts??[])f.path=path.resolve(base,f.path);
  if(t.compositionPath)t.compositionPath=path.resolve(base,t.compositionPath);
  if(t.visualReview){for(const k of ['designPath','referenceIndexPath'])if(t.visualReview[k])t.visualReview[k]=path.resolve(base,t.visualReview[k]);for(const f of t.visualReview.fonts??[])if(f.path)f.path=path.resolve(base,f.path);}
  if(t.music){const dest=path.join(out,'music.wav');trim(path.resolve(out,'validated',compiled.music.path),dest);t.music={...t.music,path:dest,sha256:hash(dest)};delete t.music.cues;}

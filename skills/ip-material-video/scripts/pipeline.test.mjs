@@ -24,6 +24,20 @@ test('完整工程归档声音、实际计时与分段配乐，移走后仍能�
  const music=path.join(f.root,'rebuilt/music.wav');assert.ok(fs.statSync(music).size<80000);assert.equal(sha(music),sha(path.join(moved,'input/music.wav')));
  assert.ok(fs.existsSync(path.join(moved,'input/input-index.json')));assert.ok(fs.existsSync(path.join(moved,'generated/music-inputs/0.wav')));
 });
+test('共用风格与字体随正式工程归档，移走后复编仍指向相同字体',()=>{
+ const f=input();fs.writeFileSync(path.join(f.root,'font.ttf'),'font-path-fixture');
+ f.t.stylePreset='handdraw';f.t.fonts=[{family:'Video WenKai',weight:400,path:'font.ttf',sha256:sha(path.join(f.root,'font.ttf'))}];
+ f.t.shots[0].implementation='difference';fs.writeFileSync(f.file,JSON.stringify(f.t));
+ const out=path.join(f.root,'complete'),moved=path.join(f.root,'moved');prepareProject(f.file,out);fs.renameSync(out,moved);
+ const t=JSON.parse(fs.readFileSync(path.join(moved,'timeline.json')));assert.equal(t.shots[0].stylePreset,'handdraw');assert.equal(sha(path.join(moved,t.fonts[0].path)),t.fonts[0].sha256);
+ const next=path.join(f.root,'again');prepareProject(path.join(moved,'timeline.json'),next);
+ const t2=JSON.parse(fs.readFileSync(path.join(next,'timeline.json')));assert.equal(sha(path.join(next,t2.fonts[0].path)),t.fonts[0].sha256);
+ const selection=prepareSample(path.join(moved,'timeline.json'),path.join(f.root,'sample'),{fromShot:'one',toShot:'one'});prepareProject(selection.file,path.join(f.root,'sample-project'));
+ fs.writeFileSync(path.join(moved,t.fonts[0].path),'changed');assert.throws(()=>compileTimeline(path.join(moved,'timeline.json'),path.join(f.root,'bad')),/输入摘要已变化/);
+});
+test('手绘字体缺失或非法风格在写出前报告',()=>{
+ for(const preset of ['handdraw','unknown']){const f=input();f.t.stylePreset=preset;f.t.shots[0].implementation='difference';fs.writeFileSync(f.file,JSON.stringify(f.t));assert.throws(()=>prepareProject(f.file,path.join(f.root,'bad')),/字体|风格/);assert.equal(fs.existsSync(path.join(f.root,'bad')),false);}
+});
 test('分段配乐真实长度不够时明确失败，不生成假的完整工程',()=>{
  const f=input();f.t.music.cues[1].sourceStart=1;fs.writeFileSync(f.file,JSON.stringify(f.t));assert.throws(()=>prepareProject(f.file,path.join(f.root,'bad')),/配乐分段超过/);
 });

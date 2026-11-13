@@ -27,12 +27,26 @@ export function validateTimeline(input) {
   check([t.audio.sha256,t.audio.wordsSha256].every(s => /^[a-f0-9]{64}$/.test(s)), '需锁定旁白和计时摘要');
   check(Array.isArray(t.shots) && t.shots.length, '缺少镜头');
   t.assets ??= {}; t.captions ??= [];
+  t.fonts ??= [];
+  check(Array.isArray(t.fonts),'字体清单无效');
+  const fontKeys=new Set();
+  for(const f of t.fonts){
+    const key=f.family+':'+(f.weight??400);
+    check(typeof f.family==='string'&&/^[\w -]+$/.test(f.family)&&text(f.path)&&/^[a-f0-9]{64}$/.test(f.sha256)&&[400,500,600].includes(Number(f.weight??400))&&!fontKeys.has(key),'字体文件、摘要或字重无效');fontKeys.add(key);
+  }
+  if(t.stylePreset!==undefined)check(Object.hasOwn(globalThis.IPSceneLibrary.registry.presets,t.stylePreset),'未知视觉风格');
   for (const [key,a] of Object.entries(t.assets)) {
     check(id(key) && ['image','video'].includes(a.kind) && text(a.path) && text(a.source) && text(a.sourceKind) && /^[a-f0-9]{64}$/.test(a.sha256), '素材登记不完整：'+key);
     if (a.kind === 'video') check(finite(a.start ?? 0) && (a.start ?? 0) >= 0, '录像起点无效：'+key);
   }
   let end = 0; const ids = new Set();
   for (const s of t.shots) {
+    s.stylePreset??=t.stylePreset;
+    if(s.stylePreset){
+      check(Object.hasOwn(globalThis.IPSceneLibrary.registry.presets,s.stylePreset),'未知镜头风格：'+s.id);
+      globalThis.IPSceneLibrary.layoutSlots(s);
+      if(s.stylePreset==='handdraw')check(fontKeys.has('Video WenKai:400'),'手绘风格需登记文楷字体文件');
+    }
     check(id(s.id) && !ids.has(s.id), '镜头 ID 缺失或重复'); ids.add(s.id);
     check(range(s,0,t.durationFrames) && s.startFrame === end, '镜头不连续：'+s.id); end = s.endFrame;
     check(text(s.purpose) && text(s.voiceText) && Array.isArray(s.referenceIds) && s.referenceIds.length && s.referenceIds.every(text), '镜头需填写目的、旁白与参考：'+s.id);
@@ -129,6 +143,7 @@ export function compileTimeline(source, output) {
     s.voiceRange={firstUnit:spoken[first].id??'w'+(words.indexOf(spoken[first])+1),lastUnit:spoken[cursor-1].id??'w'+(words.indexOf(spoken[cursor-1])+1)};
   }
   const files={};
+  const fontFiles=t.fonts.map(f=>{const file=localFile(base,f.path,f.sha256);check(/\.(ttf|otf|woff2?)$/i.test(file),'字体格式不支持');return file;});
   for (const [key,a] of Object.entries(t.assets)) {
     const file=localFile(base,a.path,a.sha256), extension=path.extname(file).toLowerCase();
     check((a.kind==='image'?['.png','.jpg','.jpeg','.webp']:['.mp4','.webm']).includes(extension), '素材格式不支持：'+key);
@@ -153,6 +168,7 @@ export function compileTimeline(source, output) {
     }
   }
   fs.mkdirSync(out,{recursive:true}); fs.mkdirSync(path.join(out,'assets'));
+  if(fontFiles.length){fs.mkdirSync(path.join(out,'fonts'));fontFiles.forEach((file,i)=>{const name='fonts/'+i+path.extname(file).toLowerCase();fs.copyFileSync(file,path.join(out,name));t.fonts[i].path=name;});}
   if(musicCues){
     fs.mkdirSync(path.join(out,'music-inputs'));
     const filters=musicCues.map((c,i)=>{const length=(c.endFrame-c.startFrame)/30,fi=(c.fadeInFrames??0)/30,fo=(c.fadeOutFrames??0)/30;return `[${i}:a]atrim=start=${c.sourceStart??0}:duration=${length},asetpts=PTS-STARTPTS,volume=${c.gain??1},afade=t=in:st=0:d=${fi||.000001},afade=t=out:st=${length-fo}:d=${fo||.000001},adelay=${c.startFrame/30*1000}:all=1[m${i}]`;});
@@ -166,7 +182,7 @@ export function compileTimeline(source, output) {
   // Audio stays referenced: the output is a derived project, not an archive of private inputs.
   plan.audio.path=path.relative(out,audio); if(music){plan.music.path=path.relative(out,music);t.music.path=plan.music.path;}
   const runtimeHash=sha(fs.readFileSync(library)),playerHash=sha(fs.readFileSync(new URL('../assets/scene-library/player.js',import.meta.url)));
-  for(const [i,s] of t.shots.entries()) plan.scenes[i].fingerprint=sha(JSON.stringify([s,runtimeHash,playerHash,s.layers.filter(l=>l.assetId).map(l=>t.assets[l.assetId])]));
+  for(const [i,s] of t.shots.entries()) plan.scenes[i].fingerprint=sha(JSON.stringify([s,runtimeHash,playerHash,t.fonts,s.layers.filter(l=>l.assetId).map(l=>t.assets[l.assetId])]));
   fs.copyFileSync(wordsFile,path.join(out,'words.json'));
   t.audio={...t.audio,path:plan.audio.path,wordsPath:'words.json'};
   fs.writeFileSync(path.join(out,'timeline.json'),JSON.stringify(t,null,2)+'\n');
