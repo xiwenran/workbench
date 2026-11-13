@@ -506,6 +506,7 @@ export class ConversationService {
   #skillRegistrationsSaving: Promise<void> = Promise.resolve();
   #links = new Map<string, ConversationLink>();
   #loadedThreads = new Set<string>();
+  #ephemeralThreads = new Map<string, import('./ai-provider-types.js').AiProviderId>();
   #newThreads = new Map<string, CodexThread>();
   #turnMetadata = new Map<string, CodexThread>();
   #nativePermissionProfiles = new Map<string, string>();
@@ -596,6 +597,11 @@ export class ConversationService {
       const threadMetadata = event.params.thread as CodexThread | undefined;
       if (event.method === "thread/started" && !event.params.threadId && typeof threadMetadata?.id === "string") event = { ...event, params: { ...event.params, threadId: threadMetadata.id } };
       const threadId = event.params.threadId as string | undefined;
+      if (threadId && event.method === "thread/started" && threadMetadata?.ephemeral === true) this.#ephemeralThreads.set(threadId, client instanceof ProviderConversationClient ? client.provider : 'openai');
+      if (threadId && this.#ephemeralThreads.has(threadId)) {
+        if (event.method === "thread/closed") this.#ephemeralThreads.delete(threadId);
+        return;
+      }
       if (event.method === "serverRequest/resolved") void this.#collaborationResolved(event).catch(() => {});
       if (!threadId) return;
       if (this.#links.get(threadId)?.collaboration) {
@@ -736,6 +742,7 @@ export class ConversationService {
     };
     this.client.on("event", this.#eventHandler);
     this.#disconnectHandler = (_error,provider) => {
+      for (const [id, owner] of this.#ephemeralThreads) if (!provider || owner === provider) this.#ephemeralThreads.delete(id);
       for (const pending of [...this.#pendingApprovalEvents.values()]) {
         const id = pending.params.threadId;
         if (typeof id === "string" && (!provider || (this.#links.get(id)?.provider ?? "openai") === provider)) {
@@ -4268,6 +4275,7 @@ export class ConversationService {
     await Promise.allSettled(this.#syncAuditing.values());
     await Promise.allSettled(this.#naturalPreparing.values());
     this.#eventListeners.clear();
+    this.#ephemeralThreads.clear();
     this.#events.clear();
     this.#pendingApprovalEvents.clear();
     if (this.options.ownsClient !== false) await this.client.dispose();

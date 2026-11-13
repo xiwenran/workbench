@@ -12,6 +12,18 @@ test("动态监控沿用账号库链接，内容雷达底部复用真实会话",
   const project = { id: "p", path: "/project", name: "测试项目", status: "available" } as BootstrapState["projects"][number];
   context.mock.method(socialResearchApi, "accounts", async () => [{ id: "a1", projectId: "p", name: "木子老师", platform: "xhs" as const, url: "https://www.xiaohongshu.com/user/profile/a1", createdAt: "2026-10-01T00:00:00.000Z" }]);
   context.mock.method(socialResearchApi, "list", async () => []);
+  const board = { items: [], updatedAt: null, problem: null };
+  const topics = { boards: { douyin: board, xiaohongshu: board, bilibili: board, weibo: board }, refreshing: false };
+  context.mock.method(socialResearchApi, "topics", async () => topics);
+  const refresh = context.mock.method(socialResearchApi, "refreshTopics", async () => ({
+    ...topics, boards: { ...topics.boards, xiaohongshu: { ...board, updatedAt: "2026-11-09T12:00:00Z",
+      items: [{ title: "隔离热榜样本", rank: 1, hot: "5 万", url: "https://www.xiaohongshu.com/" }] } },
+  }));
+  let commentCalls = 0;
+  context.mock.method(socialResearchApi, "topicComments", async () => {
+    if (++commentCalls > 1) throw new Error("暂时无法连接易撰");
+    return { items: [{ text: "隔离评论样本", author: "甲", likeCount: null, replyCount: null }], nextCursor: "next", continuationUnknown: false };
+  });
   let failAvailability: ((error: Error) => void) | undefined;
   let availabilitySignal: AbortSignal | undefined;
   context.mock.method(socialResearchApi, "assistantAvailable", async (id: string, signal?: AbortSignal) => {
@@ -89,5 +101,37 @@ test("动态监控沿用账号库链接，内容雷达底部复用真实会话",
     assert.equal(availabilitySignal?.aborted, true);
     await act(async () => failAvailability!(new Error("取消请求")));
     assert.doesNotMatch(host.textContent ?? "", /取消请求|无法检查助理成果/);
+    const topicsTab = [...host.querySelectorAll<HTMLButtonElement>(".research-nav__items button")].find(button => button.textContent === "热点与选题")!;
+    await act(async () => topicsTab.click());
+    assert.match(host.textContent ?? "", /抖音热榜/);
+    assert.match(host.textContent ?? "", /看抖音作品评论/);
+    const selector = host.querySelector<HTMLButtonElement>('button[aria-label="热点平台"]')!;
+    Object.defineProperty(selector, "getBoundingClientRect", { value: () => ({ left: 0, top: 0, bottom: 0 }) });
+    Object.defineProperties(window, { innerWidth: { value: 1280 }, innerHeight: { value: 800 } });
+    await act(async () => selector.click());
+    const choices = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="选择热点平台"] button[aria-selected]')];
+    assert.deepEqual(choices.map(choice => choice.textContent?.replace(/✓$/, "")), ["抖音", "小红书", "B 站", "微博"]);
+    await act(async () => choices[1]!.click());
+    assert.match(host.textContent ?? "", /看小红书作品评论/);
+    assert.equal(refresh.mock.calls.length, 0);
+    const updateButton = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "立即更新")!;
+    await act(async () => updateButton.click());
+    assert.equal(refresh.mock.calls.length, 1);
+    assert.match(host.textContent ?? "", /隔离热榜样本/);
+    const commentInput = host.querySelector<HTMLInputElement>('[aria-label="小红书作品链接或编号"]')!;
+    const commentPropsKey = Object.keys(commentInput).find(key => key.startsWith("__reactProps$"))!;
+    const commentProps = (commentInput as unknown as Record<string, typeof inputProps>)[commentPropsKey]!;
+    const enterWork = (id: string) => act(async () => commentProps.onChange({ target: { value: id } }));
+    const submit = async () => await act(async () => {
+      commentInput.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await enterWork("0123456789abcdef01234567");
+    await submit();
+    assert.match(host.textContent ?? "", /隔离评论样本/);
+    await enterWork("abcdef0123456789abcdef01");
+    await submit();
+    assert.match(host.textContent ?? "", /暂时无法连接易撰/);
+    assert.match(host.textContent ?? "", /隔离评论样本/);
+    assert.match(host.textContent ?? "", /来自 0123456789abcdef01234567/);
   } finally { await act(async () => root.unmount()); }
 });

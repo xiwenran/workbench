@@ -4,14 +4,15 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { windowsSafeIO } from './windows-safe-io.js';
 import { PublishingSafetyStop } from './publishing-safety.js';
-import type { PlatformTrend, PlatformTrendInput } from './operations-feedback-platform-trend.js';
+import { feedbackAccountIds, platformTrendRange, waitForFeedback, type PlatformTrend, type PlatformTrendInput } from './operations-feedback-platform-trend.js';
+import { needsFeedbackTopic, topicInputHash, validateFeedbackTopics, type FeedbackTopicClassification, type FeedbackTopicClassifier } from './operations-feedback-topics.js';
 import { METRIC_KEYS, boundedText, timestamp, parseFeedbackImport, inspectFeedbackTable, feedbackDigest,
   type Metrics, type MetricKey, type FeedbackMapping, type FeedbackImportInput, type ParsedFeedbackImport } from './operations-feedback-import.js';
 
 export type FeedbackPlatform = 'xhs' | 'douyin' | 'x';
 export interface FeedbackAccount { id: string; name: string; platform: FeedbackPlatform; platformAccountId: string; createdAt: string }
-export interface FeedbackPublication { id: string; accountId: string; platformPostId: string; title: string; url: string | null; publishedAt: string | null; topic: string; createdAt: string }
-export interface FeedbackSnapshot { id: string; publicationId: string; observedAt: string; importedAt: string; basis: 'lifetime' | 'period'; periodStart: string | null; periodEnd: string | null; metrics: Metrics; source: { kind: 'file' | 'yixiaoer' | 'bitbrowser'; fileName: string; digest: string; coverage?: string; updatedAt?: string | null } }
+export interface FeedbackPublication { id: string; accountId: string; platformPostId: string; title: string; url: string | null; publishedAt: string | null; topic: string; topicSource?: 'manual' | 'ai'; topicInputHash?: string; createdAt: string }
+export interface FeedbackSnapshot { id: string; publicationId: string; observedAt: string; importedAt: string; basis: 'lifetime' | 'period'; periodStart: string | null; periodEnd: string | null; metrics: Metrics; source: { kind: 'file' | 'yixiaoer' | 'bitbrowser'; fileName: string; digest: string; coverage?: string; updatedAt?: string | null; metricColumns?: Partial<Record<MetricKey, string>> } }
 interface State { version: 1; accounts: FeedbackAccount[]; publications: FeedbackPublication[]; snapshots: FeedbackSnapshot[]; imports: string[]; collectionPlans?: FeedbackCollectionPlan[] }
 export interface FeedbackPreview extends ParsedFeedbackImport { token: string; accountId: string; expiresAt: string; duplicate: boolean }
 export interface FeedbackCollectionPlan { accountId: string; enabled: boolean; intervalHours: 6 | 12 | 24; mapping: FeedbackMapping; nextRunAt: string | null; lastAttemptAt: string | null; lastSuccessAt: string | null; state: 'idle' | 'running' | 'success' | 'failed'; message: string; runId?: string; source?: 'yixiaoer' | 'bitbrowser'; bindingKey?: string }
@@ -19,6 +20,10 @@ export interface SourceBatch { text: string; observedAt: string; fileName: strin
 type SourceKind = 'yixiaoer' | 'bitbrowser';
 interface Pending { projectRoot: string; accountId: string; parsed: ParsedFeedbackImport; expires: number; source?: { kind: SourceKind; bindingKey?: string; coverage: string; bind: boolean; runId?: string; scheduled?: boolean; updatesByPostId?: Record<string,string | null> } }
 interface RemotePending { projectRoot: string; accountId: string; kind: SourceKind; batch: SourceBatch; expires: number }
+interface TrendFlight { work: Promise<PlatformTrend>; controller: AbortController; subscribers: number }
+const SNAPSHOT_LIMIT = 20_000;
+const TREND_TIMEOUT = 25_000;
+const TOPIC_BATCH_SIZE = 40;
 const platforms = ['xhs', 'douyin', 'x'];
 const empty = (): State => ({ version: 1, accounts: [], publications: [], snapshots: [], imports: [] });
 // Directory-relative opens keep IO bound to the opened project even if another
@@ -102,6 +107,8 @@ export class OperationsFeedbackService {
   private reads = new Map<string, Promise<{state:State;digest:string|null}>>();
   private readCache = new Map<string, {identity:string;expires:number;value:{state:State;digest:string|null}}>();
   private sourceFlights = new Map<string, Promise<SourceBatch>>();
+  private trendFlights = new Map<string, TrendFlight>();
+  private topicStates = new Map<string, Omit<FeedbackTopicClassification, 'pendingCount'>>();
   private sourceTails = new Map<string, Promise<unknown>>();
   private sourceActive = 0;
   private sourceWaiters: Array<() => void> = [];
@@ -115,6 +122,7 @@ export class OperationsFeedbackService {
     storagePython?: string | null;
     prepareStorage?: () => Promise<void>;
     canRunScheduled?: () => boolean;
+    classifyTopics?: FeedbackTopicClassifier;
     yixiaoer?: { fetchContents(input: { platform: 'xhs' | 'douyin'; platformAccountId: string; signal?: AbortSignal }): Promise<SourceBatch>; fetchIncrements?(input: PlatformTrendInput): Promise<PlatformTrend> };
     bitbrowser?: { fetchContents(input: { projectId: string; platform:'xhs'; platformAccountId: string; expectedBindingKey?:string; signal?:AbortSignal }): Promise<SourceBatch> };
   }) {}
@@ -193,8 +201,9 @@ export class OperationsFeedbackService {
       const account = state.accounts.find(a => a.id === input.accountId); if (!account) throw new Error('账号不属于当前项目');
       const url = checkUrl(account.platform, input.url || null, postId), existing = state.publications.find(p => p.accountId === account.id && p.platformPostId === postId);
       if (existing) return existing;
-      const publication = { id: randomUUID(), accountId: account.id, platformPostId: postId, title, url,
-        publishedAt: input.publishedAt ? timestamp(input.publishedAt, '发布时间') : null, topic: input.topic ? boundedText(input.topic, '选题', 100) : '', createdAt: new Date().toISOString() };
+      const publication: FeedbackPublication = { id: randomUUID(), accountId: account.id, platformPostId: postId, title, url,
+        publishedAt: input.publishedAt ? timestamp(input.publishedAt, '发布时间') : null, topic: input.topic ? boundedText(input.topic, '选题', 100) : '',
+        ...(input.topic === undefined ? {} : { topicSource: 'manual' }), createdAt: new Date().toISOString() };
       state.publications.push(publication); return publication;
     });
   }
@@ -214,7 +223,7 @@ export class OperationsFeedbackService {
     return this.change(project,state => {
       const item=state.publications.find(p=>p.id===publicationId);
       if(!item)throw new Error('作品不属于当前项目');
-      if(topic!==undefined)item.topic=topic;
+      if(topic!==undefined){item.topic=topic;item.topicSource='manual';delete item.topicInputHash;}
       if(publishedAt!==undefined)item.publishedAt=publishedAt;
       return structuredClone(item);
     });
@@ -249,13 +258,27 @@ export class OperationsFeedbackService {
         if (index < 0) state.collectionPlans.push(plan); else state.collectionPlans[index] = plan;
       }
       if (state.imports.includes(batchKey)) return { duplicate: true, imported: 0 };
-      if (state.snapshots.length + pending.parsed.rows.length > 20_000) throw new Error('当前项目最多保存两万条反馈记录');
+      if (state.snapshots.length + pending.parsed.rows.length > SNAPSHOT_LIMIT) throw new Error('当前项目最多保存两万条反馈记录，已有历史保留');
+      const metricColumns = Object.fromEntries(METRIC_KEYS.filter(key => pending.parsed.mapping[key]).map(key => [key, pending.parsed.mapping[key]]));
+      const latestByPublication = new Map<string, FeedbackSnapshot>();
+      for (const snapshot of state.snapshots) {
+        if (snapshot.basis !== 'lifetime') continue;
+        const latest = latestByPublication.get(snapshot.publicationId);
+        if (!latest || snapshot.observedAt >= latest.observedAt) latestByPublication.set(snapshot.publicationId, snapshot);
+      }
       for (const row of pending.parsed.rows) {
         let publication = state.publications.find(p => p.accountId === account.id && p.platformPostId === row.platformPostId);
         if (!publication) { publication = { id: randomUUID(), accountId: account.id, platformPostId: row.platformPostId, title: row.title, url: row.url, publishedAt: row.publishedAt, topic: '', createdAt: new Date().toISOString() }; state.publications.push(publication); }
+        else if (pending.parsed.basis === 'lifetime' && row.title !== `作品 ${row.platformPostId}`) {
+          const latest = latestByPublication.get(publication.id);
+          const updatedAt = pending.source?.updatesByPostId?.[row.platformPostId];
+          const previousUpdatedAt = latest?.source.updatedAt;
+          if ((!latest || pending.parsed.observedAt > latest.observedAt) &&
+            (!previousUpdatedAt || latest?.source.kind !== pending.source?.kind || (updatedAt && updatedAt > previousUpdatedAt))) publication.title = row.title;
+        }
         state.snapshots.push({ id: randomUUID(), publicationId: publication.id, observedAt: pending.parsed.observedAt, importedAt: new Date().toISOString(),
           basis: pending.parsed.basis, periodStart: pending.parsed.periodStart, periodEnd: pending.parsed.periodEnd, metrics: row.metrics,
-          source: { kind: pending.source?.kind ?? 'file', fileName: pending.parsed.fileName, digest: pending.parsed.digest, ...(pending.source ? { coverage: pending.source.coverage,updatedAt:pending.source.updatesByPostId?.[row.platformPostId] ?? null } : {}) } });
+          source: { kind: pending.source?.kind ?? 'file', fileName: pending.parsed.fileName, digest: pending.parsed.digest, metricColumns, ...(pending.source ? { coverage: pending.source.coverage,updatedAt:pending.source.updatesByPostId?.[row.platformPostId] ?? null } : {}) } });
       }
       state.imports.push(batchKey); return { duplicate: false, imported: pending.parsed.rows.length };
     });
@@ -342,7 +365,13 @@ export class OperationsFeedbackService {
     const controller = new AbortController(); this.controllers.set(key,controller);
     const work = this.performCollection(project, accountId, controller.signal, scheduled);
     this.collections.set(key,work);
-    try { return await work; } finally { this.collections.delete(key); this.controllers.delete(key); }
+    try {
+      const result = await work;
+      if (this.options.classifyTopics && !this.stopped) void this.classifyTopics(project).catch(() => {
+        console.warn('发布反馈选题归类未能启动，请在我的数据中查看项目状态。');
+      });
+      return result;
+    } finally { this.collections.delete(key); this.controllers.delete(key); }
   }
   private async performCollection(project: string, accountId: string, signal: AbortSignal, scheduled: boolean) {
     const runId = randomUUID();
@@ -409,8 +438,84 @@ export class OperationsFeedbackService {
     for (const controller of this.controllers.values()) controller.abort();
     this.remotePending.clear(); this.pending.clear();
   }
+  private topicStatus(root: string, state: State): FeedbackTopicClassification {
+    const pendingCount = state.publications.filter(needsFeedbackTopic).length;
+    const status = this.topicStates.get(root);
+    if (status && (status.state !== 'success' || !pendingCount)) return { ...status, pendingCount };
+    return { state: 'idle', pendingCount, message: '', updatedAt: null };
+  }
+  async classifyTopics(project: string, input: { retry?: boolean } = {}): Promise<FeedbackTopicClassification> {
+    if (input.retry !== undefined && typeof input.retry !== 'boolean') throw new Error('选题归类参数无效');
+    const root = await this.root(project);
+    const state = await this.load(root);
+    if (this.stopped) throw new Error('反馈服务正在关闭');
+    const status = this.topicStatus(root, state);
+    if (status.state === 'running' || (status.state === 'failed' && (!input.retry || status.retryBlocked))) return status;
+    const candidates = state.publications.filter(needsFeedbackTopic).map(item => item.id);
+    if (!candidates.length) return status;
+    const classifier = this.options.classifyTopics;
+    const updatedAt = new Date().toISOString();
+    if (!classifier) {
+      const unavailable = { state: 'failed' as const, updatedAt, message: '工作台未接入 AI 选题服务' };
+      this.topicStates.set(root, unavailable);
+      return { ...unavailable, pendingCount: candidates.length };
+    }
+    const running = { state: 'running' as const, updatedAt, message: '正在归类作品选题' };
+    this.topicStates.set(root, running);
+    void this.runTopicClassification(project, root, candidates, classifier);
+    return { ...running, pendingCount: candidates.length };
+  }
+  private async runTopicClassification(project: string, root: string, candidates: string[], classifier: FeedbackTopicClassifier) {
+    const shutdown = this.shutdown.signal;
+    let failure: string | undefined;
+    let retryBlocked = false;
+    try {
+      for (let offset = 0; offset < candidates.length; offset += TOPIC_BATCH_SIZE) {
+        shutdown.throwIfAborted();
+        if (await this.root(project) !== root) throw new Error('项目目录已变化，请刷新后重试');
+        const ids = new Set(candidates.slice(offset, offset + TOPIC_BATCH_SIZE));
+        const state = await this.load(root);
+        const items = state.publications.filter(item => ids.has(item.id) && needsFeedbackTopic(item)).map(({ id, title }) => ({ id, title }));
+        if (!items.length) continue;
+        const existingTopics = [...new Set(state.publications.map(item => item.topic.trim()).filter(Boolean))].slice(0, 100);
+        const deadline = new AbortController();
+        const timer = setTimeout(() => deadline.abort(), 120_000);
+        timer.unref?.();
+        const signal = AbortSignal.any([shutdown, deadline.signal]);
+        const stopping = () => this.topicStates.set(root, { state:'running', message: shutdown.aborted ? '正在停止 AI 选题归类' : 'AI 选题归类超时，正在停止上次归类', updatedAt:new Date().toISOString() });
+        signal.addEventListener('abort', stopping, { once:true });
+        const interruptedMessage = () => shutdown.aborted ? 'AI 选题归类已停止' : 'AI 选题归类超时，请重试';
+        let output: unknown;
+        try {
+          if (!signal.aborted) output = await classifier({ items, existingTopics, signal });
+        } catch (error) {
+          retryBlocked = (error as {code?:unknown} | null)?.code === 'BACKGROUND_STOP_UNCONFIRMED';
+          throw new Error(retryBlocked ? 'AI 选题归类停止状态未确认，请重新打开工作台后再试' : signal.aborted ? interruptedMessage() : 'AI 未能完成选题归类，请检查 AI 连接后重试');
+        } finally {
+          clearTimeout(timer);
+          signal.removeEventListener('abort', stopping);
+        }
+        if (signal.aborted) throw new Error(interruptedMessage());
+        const topics = validateFeedbackTopics(items, output);
+        const titles = new Map(items.map(item => [item.id, item.title]));
+        await this.change(project, (current, currentRoot) => {
+          shutdown.throwIfAborted();
+          if (currentRoot !== root) throw new Error('项目目录已变化，请刷新后重试');
+          for (const item of current.publications) {
+            if (titles.get(item.id) !== item.title || !needsFeedbackTopic(item)) continue;
+            item.topic = topics.get(item.id)!;
+            item.topicSource = 'ai';
+            item.topicInputHash = topicInputHash(item.title);
+          }
+        });
+      }
+    } catch (error) {
+      failure = shutdown.aborted && !retryBlocked ? 'AI 选题归类已停止' : error instanceof Error ? error.message : 'AI 选题归类未完成，请重试';
+    }
+    this.topicStates.set(root, { state: failure ? 'failed' : 'success', message: failure ?? 'AI 选题归类完成', updatedAt: new Date().toISOString(), ...(retryBlocked ? {retryBlocked:true} : {}) });
+  }
   async view(project: string) {
-    const state = await this.load(await this.root(project));
+    const root = await this.root(project), state = await this.load(root);
     const historyByPublication=new Map<string,FeedbackSnapshot[]>();
     for(const snapshot of state.snapshots){const history=historyByPublication.get(snapshot.publicationId)??[];history.push(snapshot);historyByPublication.set(snapshot.publicationId,history);}
     const publications = state.publications.map(p => {
@@ -427,17 +532,75 @@ export class OperationsFeedbackService {
       })) as Record<Exclude<MetricKey, 'avgWatchSeconds'>, { value: number | null; known: number; total: number; exact: boolean }>;
       return { account, publicationCount: items.length, latestObservedAt: items.flatMap(p => p.history.map(s => s.observedAt)).sort().at(-1) ?? null, metrics };
     });
-    return { accounts: state.accounts, publications, summaries, snapshotCount: state.snapshots.length, collectionPlans: state.collectionPlans ?? [] };
+    const snapshotCount = state.snapshots.length;
+    return { accounts: state.accounts, publications, summaries, snapshotCount, collectionPlans: state.collectionPlans ?? [],
+      storage: { snapshotCount, snapshotLimit: SNAPSHOT_LIMIT, nearLimit: snapshotCount >= SNAPSHOT_LIMIT * .9 },
+      topicClassification: this.topicStatus(root, state) };
   }
-  async platformTrend(project:string,input:{accountId?:string;platform:'xhs'|'douyin';startDate:string;endDate:string}) {
-    const view=await this.view(project);
-    const accounts=view.accounts.filter(a=>a.platform===input.platform&&(!input.accountId||a.id===input.accountId));
-    if(!accounts.length)throw new Error('所选平台或账号不属于当前项目');
+  async platformTrend(project: string, input: Omit<PlatformTrendInput, 'accountName' | 'signal'> & { accountId?: string; accountIds?: string[] }, requestSignal?: AbortSignal) {
+    const startedAt = Date.now();
+    const cancelled = new Error('平台趋势查询已取消');
+    const timeout = new Error('平台趋势读取超时，请缩小日期或账号范围后重试');
+    const deadline = new AbortController();
+    const requestTimer = setTimeout(() => deadline.abort(timeout), TREND_TIMEOUT);
+    requestTimer.unref?.();
+    const requestAbort = () => deadline.abort(cancelled);
+    requestSignal?.addEventListener('abort', requestAbort, { once: true });
+    if (requestSignal?.aborted) requestAbort();
+    const signal = AbortSignal.any([deadline.signal, this.shutdown.signal]);
+    try {
+      signal.throwIfAborted();
+      const query = { platform: input.platform, startDate: input.startDate, endDate: input.endDate };
+      platformTrendRange(query);
+      const ids = new Set(feedbackAccountIds(input));
+      const root = await waitForFeedback(this.root(project), signal);
+      const state = await waitForFeedback(this.load(root), signal);
+      const accounts = state.accounts.filter(account => account.platform === input.platform && (!ids.size || ids.has(account.id)));
+      if (!accounts.length || (ids.size && ids.size !== accounts.length)) throw new Error('所选平台或账号不属于当前项目');
+      signal.throwIfAborted();
+      const key = JSON.stringify([project, root, query, accounts.map(account => account.id).sort()]);
+      let flight = this.trendFlights.get(key);
+      if (!flight) {
+        const controller = new AbortController();
+        const remaining = Math.max(0, TREND_TIMEOUT - (Date.now() - startedAt));
+        const timer = setTimeout(() => controller.abort(timeout), remaining);
+        timer.unref?.();
+        const shared = AbortSignal.any([controller.signal, this.shutdown.signal]);
+        const work = waitForFeedback(this.readPlatformTrend(query, accounts, shared), shared).catch(error => {
+          controller.abort(cancelled);
+          throw error;
+        }).finally(() => {
+          clearTimeout(timer);
+          if (this.trendFlights.get(key)?.controller === controller) this.trendFlights.delete(key);
+        });
+        flight = { controller, work, subscribers: 0 };
+        this.trendFlights.set(key, flight);
+      }
+      flight.subscribers++;
+      try { return await waitForFeedback(flight.work, signal); }
+      finally {
+        if (--flight.subscribers === 0 && this.trendFlights.get(key) === flight) {
+          this.trendFlights.delete(key);
+          flight.controller.abort(cancelled);
+        }
+      }
+    } catch (error) {
+      if (this.shutdown.signal.aborted) throw new Error('平台趋势查询已停止');
+      throw error;
+    } finally {
+      clearTimeout(requestTimer);
+      requestSignal?.removeEventListener('abort', requestAbort);
+    }
+  }
+  private async readPlatformTrend(query: PlatformTrendInput, accounts: FeedbackAccount[], signal: AbortSignal) {
     const source=this.options.yixiaoer;
     if(!source?.fetchIncrements)throw new Error('当前服务尚未接入平台历史，请更新工作台');
-    const query={platform:input.platform,startDate:input.startDate,endDate:input.endDate};
+    const request = (accountName?: string) => this.sourceSlot(async () => {
+      signal.throwIfAborted();
+      return source.fetchIncrements!({ ...query, ...(accountName === undefined ? {} : { accountName }), signal });
+    });
     // Resolve current platform names by stable ID; local names are only display aliases.
-    const overview=await this.sourceSlot(()=>source.fetchIncrements!(query));
+    const overview=await request();
     const byId=new Map(overview.accounts.map(a=>[a.id,a]));
     if(byId.size!==overview.accounts.length)throw new Error('平台返回了重复账号，无法确认统计范围');
     const selected=accounts.map(account=>{
@@ -451,7 +614,7 @@ export class OperationsFeedbackService {
     // before summing a project subset; never subtract unrelated account totals.
     for(let offset=0;offset<selected.length;offset+=2){
       const batch=await Promise.all(selected.slice(offset,offset+2).map(async account=>{
-        const result=await this.sourceSlot(()=>source.fetchIncrements!({...query,accountName:account.name}));
+        const result=await request(account.name);
         if(result.accounts.length!==1||result.accounts[0]!.id!==account.id)throw new Error('平台名称查询存在同名或范围不符，无法确认账号归属');
         return result;
       }));
@@ -466,7 +629,9 @@ export class OperationsFeedbackService {
       };
       return {date,views:sum('views'),likes:sum('likes'),saves:sum('saves'),comments:sum('comments'),followers:sum('followers'),publications:sum('publications')};
     });
-    return {startDate:input.startDate,endDate:input.endDate,observedAt:new Date().toISOString(),accounts:selected,points};
+    return {startDate:query.startDate,endDate:query.endDate,observedAt:new Date().toISOString(),accounts:selected,points};
   }
 }
-export type FeedbackView = Awaited<ReturnType<OperationsFeedbackService['view']>>;
+type CurrentFeedbackView = Awaited<ReturnType<OperationsFeedbackService['view']>>;
+type FeedbackViewStatus = Pick<CurrentFeedbackView, 'storage' | 'topicClassification'>;
+export type FeedbackView = Omit<CurrentFeedbackView, keyof FeedbackViewStatus> & Partial<FeedbackViewStatus>;

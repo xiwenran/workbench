@@ -6,14 +6,33 @@ import { localSessionGuard, type LocalSessionOptions } from '../local-session.js
 import type { ResearchEnvironmentManager } from '../../../packages/core/src/social-research/environment.js';
 import { AssistantPreviewError, type AssistantResult } from "../../../packages/core/src/personal-assistant-preview.js";
 import { Readable } from 'node:stream';
+import type { YizhuanTopics } from '../../../packages/core/src/social-research/yizhuan-topics.js';
 
 export function createSocialResearchRouter(service: SocialResearchWorkspace, options: LocalSessionOptions, environment?: ResearchEnvironmentManager,
-  assistant?: { available(projectId: string): boolean; read(projectId: string, kind: string, id: string): Promise<AssistantResult> }) {
+  assistant?: { available(projectId: string): boolean; read(projectId: string, kind: string, id: string): Promise<AssistantResult> },
+  topics?: Pick<YizhuanTopics, 'view' | 'refresh' | 'comments'>) {
   const app = new Hono();
   app.use('/research/*', localSessionGuard(options));
   app.use('/research/*', bodyLimit({ maxSize: 64 * 1024 }));
   app.use('/research/*', async (c, next) => { c.header('Cache-Control', 'no-store'); await next(); });
   app.onError((error, c) => c.json({ error: error instanceof HTTPException && error.status === 413 ? '采集请求超过大小限制' : error.message || '采集操作失败' }, error instanceof HTTPException ? error.status : 400));
+  if (topics) {
+    app.get('/research/topics', async c => c.json(await topics.view()));
+    app.post('/research/topics/refresh', async c => {
+      const body = await c.req.json();
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length)
+        return c.json({ error: '更新热点不接收额外参数。' }, 400);
+      return c.json(await topics.refresh());
+    });
+    app.post('/research/topics/comments', async c => {
+      const body = await c.req.json();
+      if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        Object.keys(body).some(key => !['platform', 'input', 'cursor'].includes(key)) ||
+        !['douyin', 'xiaohongshu'].includes(body.platform) || typeof body.input !== 'string')
+        return c.json({ error: '评论查询参数无效。' }, 400);
+      return c.json(await topics.comments(body.platform, body.input, body.cursor, c.req.raw.signal));
+    });
+  }
   if (environment) {
     app.get('/research/setup', async c => c.json(await environment.status()));
     app.post('/research/setup/:action', async c => {

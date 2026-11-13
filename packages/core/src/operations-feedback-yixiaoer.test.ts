@@ -21,6 +21,42 @@ test('账号增量沿用CLI官方接口和北京时间日期，缺失保留为�
   await assert.rejects(failing.fetchIncrements(input),error=>!String(error).includes('synthetic-private-key'));
 });
 
+test('平台趋势区分授权、权限、频率、网络及格式错误，取消传给请求且不回显原因', async () => {
+  const input = { platform:'xhs' as const, startDate:'2026-10-19', endDate:'2026-10-25' };
+  for (const [status, message] of [[401, /授权.*401/], [403, /拒绝访问.*403/], [429, /频繁.*429/]] as const) {
+    const client = new YixiaoerFeedbackClient({ credentials, fetch:fetcher(async () => new Response('synthetic-private-key', { status })) });
+    await assert.rejects(client.fetchIncrements(input), error => {
+      assert.match(String(error), message);
+      assert.doesNotMatch(String(error), /synthetic-private-key/);
+      return true;
+    });
+  }
+  for (const [retrieve, message] of [
+    [async () => { throw new Error('synthetic-private-key'); }, /网络请求失败/],
+    [async () => new Response('synthetic-private-key'), /数据格式/],
+    [async () => response({data:{private:'synthetic-private-key'}}), /字段.*识别/]
+  ] as const) {
+    const client = new YixiaoerFeedbackClient({ credentials, fetch:fetcher(retrieve) });
+    await assert.rejects(client.fetchIncrements(input), error => {
+      assert.match(String(error), message);
+      assert.doesNotMatch(String(error), /synthetic-private-key/);
+      return true;
+    });
+  }
+  let resolveStart!: (signal: AbortSignal) => void;
+  const started = new Promise<AbortSignal>(resolve => { resolveStart = resolve; });
+  const controller = new AbortController();
+  const client = new YixiaoerFeedbackClient({ credentials, fetch:fetcher(async (_url, init) => {
+    resolveStart(init.signal!);
+    return new Promise(() => undefined);
+  }) });
+  const pending = client.fetchIncrements({ ...input, signal:controller.signal });
+  const remoteSignal = await started;
+  controller.abort(new Error('synthetic-private-key'));
+  await assert.rejects(pending, /查询已取消/);
+  assert.equal(remoteSignal.aborted, true);
+});
+
 const credentials = async () => ({ teamId: 'team', clientId: '', apiKey: 'synthetic-private-key' });
 const input = { platform: 'xhs' as const, platformAccountId: 'account' };
 const row = (id: number) => ({ platformAccountId: 'account', id: String(id), contentData: { great: 0, read: null }, updatedAt: 123 });

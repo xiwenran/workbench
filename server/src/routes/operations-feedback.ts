@@ -18,9 +18,12 @@ export function createOperationsFeedbackRouter(service: OperationsFeedbackServic
   const base = '/operations-feedback/projects/:projectId';
   app.get(base, async c => c.json(await service.view(c.req.param('projectId'))));
   app.post(base + '/platform-trend', async c => {
-    const b=payload(await c.req.json(),['accountId','platform','startDate','endDate']);
-    if(b.accountId!==undefined&&typeof b.accountId!=='string')throw new Error('账号筛选无效');
-    return c.json(await service.platformTrend(c.req.param('projectId'),b as Parameters<typeof service.platformTrend>[1]));
+    const b=payload(await c.req.json(),['accountId','accountIds','platform','startDate','endDate']);
+    return c.json(await service.platformTrend(c.req.param('projectId'),b as Parameters<typeof service.platformTrend>[1],c.req.raw.signal));
+  });
+  app.post(base + '/topics/classify', async c => {
+    const b=payload(await c.req.json(),['retry']);
+    return c.json(await service.classifyTopics(c.req.param('projectId'),b));
   });
   app.post(base + '/accounts', async c => {
     const b = payload(await c.req.json(), ['platform','name','platformAccountId']);
