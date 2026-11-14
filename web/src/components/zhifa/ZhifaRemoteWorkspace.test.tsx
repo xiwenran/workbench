@@ -45,7 +45,7 @@ test("原工作台接真实typed业务桥：恢复项目草稿、审批阻断、
   try {
     await act(async () => root.render(<Harness projectId="p1" tab="overview" />));
     assert.equal(scanCalls, 0);
-    assert.match(document.body.textContent!, /比特 运行中/);
+    assert.doesNotMatch(document.body.textContent!, /比特/);
     await act(async () => root.render(<Harness projectId="p1" tab="publish" />));
     assert.equal(scanCalls, 0);
     await act(async () => root.render(<Harness projectId="p1" />));
@@ -59,7 +59,7 @@ test("原工作台接真实typed业务桥：恢复项目草稿、审批阻断、
     await act(async () => button("确认导入飞书").click()); assert.equal(confirmCalls, 0); assert.ok(document.querySelector('[role="dialog"]'));
     await act(async () => (document.querySelector('[role="dialog"] .workbench-modal__actions button:last-child') as HTMLButtonElement).click()); assert.equal(confirmCalls, 1); assert.match(document.body.textContent!, /已创建飞书记录/);
     assert.match(document.body.textContent!, /蚁小二 已停止/);
-    assert.match(document.body.textContent!, /比特 运行中/);
+    assert.doesNotMatch(document.body.textContent!, /比特/);
     assert.equal(button("启动").disabled, false);
     await act(async () => button("启动").click()); assert.equal(startCalls, 0);
     await act(async () => button("取消").click()); assert.equal(startCalls, 0);

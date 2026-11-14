@@ -419,6 +419,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   let feishuPublishingBridge: FeishuPublishingBridge;
   const accountCadence = new PublishingAccountCadence(path.join(options.appDataDir, 'publishing-account-cadence.json'));
   const publishingWorkspace = new PublishingWorkspaceService({
+    bitbrowserPublishing: false,
     accountCadence,
     assertRegisteredReference: (projectId,sourceId,files)=>zhifaIntegration.assertRegisteredReference(projectId,sourceId,files),
     beforeSubmit: (projectId,item)=>feishuPublishingBridge.beforeSubmit(projectId,item),
@@ -438,13 +439,6 @@ export async function startLocalService(options: LocalServiceOptions) {
   });
   const zhifaIntegration = new ZhifaIntegrationService({
     accountCadence,
-    bitbrowser: {
-      start: projectId=>feishuPublishingBridge.start(projectId),
-      stop: projectId=>feishuPublishingBridge.stop(projectId),
-      status: projectId=>feishuPublishingBridge.status(projectId),
-      validateImport: (projectId,input,images)=>feishuPublishingBridge.validateImport(projectId,input,images),
-      attach: (projectId,input)=>feishuPublishingBridge.attach(projectId,input)
-    },
     publishingWorkspaceManaged: false,
     backupSettings: { read: () => integrationSettings.readZhifaBackupSettings(), apply: (expected, value) => integrationSettings.applyZhifaBackupSettings(expected, value) },
     ...(fileURLToPath(import.meta.url).endsWith(".ts") ? { runtimeModulePath: fileURLToPath(new URL("../../vendor/zhifa/integration-runtime.mjs", import.meta.url)) } : {}),

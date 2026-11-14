@@ -583,7 +583,8 @@ export class ZhifaIntegrationService {
     text(topic, "笔记主题", 500);
     if (input.channel !== undefined && !["yixiaoer", "bitbrowser"].includes(input.channel)) fail("发布渠道无效");
     if (input.channel === "bitbrowser") {
-      if (!this.options.bitbrowser || input.platform !== "xiaohongshu" || videos.length) fail("比特渠道目前只支持已绑定账号的小红书图文");
+      if (!this.options.bitbrowser) fail("比特浏览器发布已停用，请使用蚁小二");
+      if (input.platform !== "xiaohongshu" || videos.length) fail("比特渠道目前只支持已绑定账号的小红书图文");
       await this.options.bitbrowser.validateImport(this.#projectId(c), input, images.map(i=>i.path));
     } else if (input.bitbrowser) fail("比特绑定与发布渠道不符");
     const all = [...images, ...videos];

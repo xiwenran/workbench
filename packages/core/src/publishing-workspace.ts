@@ -39,6 +39,7 @@ export interface PublishingWorkspaceState {
   bindings: PublishingBinding[]; tasks: WorkspacePublication[];
 }
 export interface PublishingWorkspaceOptions {
+  bitbrowserPublishing?: boolean;
   accountCadence?: PublishingAccountCadence;
   assertRegisteredReference?(projectId: string, sourceId: string, files: string[]): Promise<void>;
   beforeSubmit?(projectId: string, item: WorkspacePublication & { scheduleScan?: object }): Promise<boolean | FeishuScheduleUpdate>;
@@ -68,6 +69,12 @@ export class PublishingWorkspaceService {
   private closed = false;
   constructor(private options: PublishingWorkspaceOptions) { this.ledger = options.ledger || new PublishingLedger(); }
   private now() { return this.options.now?.() ?? Date.now(); }
+  private canPublish(channel: PublishingBinding['channel']) {
+    return channel !== 'bitbrowser' || this.options.bitbrowserPublishing !== false;
+  }
+  private assertPublishChannel(channel: PublishingBinding['channel']) {
+    if (!this.canPublish(channel)) throw new Error('比特浏览器发布已停用，请使用蚁小二。旧任务可继续查询和核验。');
+  }
   private canCatchUp(projectId: string, item: WorkspacePublication) {
     return Boolean(this.options.accountCadence && this.running.get(projectId)?.feishuOnly && item.feishu && item.task.channel === 'bitbrowser');
   }
@@ -225,6 +232,7 @@ export class PublishingWorkspaceService {
   async publicationSummary(projectId:string) {
     const state=await this.view(projectId);
     const availability=await Promise.all(state.bindings.map(async b=>{
+      if (!this.canPublish(b.channel)) return { bindingId: b.id, name: b.name, available: false, reason: '比特浏览器发布已停用' };
       try{await this.ledger.assertAvailable(b.platform,b.accountId);return {bindingId:b.id,name:b.name,available:b.enabled,reason:b.enabled?undefined:'账号绑定已停用'};}
       catch(error){return {bindingId:b.id,name:b.name,available:false,reason:message(error)};}
     }));
@@ -256,7 +264,7 @@ export class PublishingWorkspaceService {
   async feedbackBinding(projectId:string,accountId:string) {
     if(!/^[a-f0-9]{24}$/.test(accountId))throw Error('小红书账号编号无效');
     const state=await this.load(projectId),bindings=state.bindings.filter(b=>b.enabled&&b.platform==='xiaohongshu'&&b.channel==='bitbrowser'&&b.accountId===accountId);
-    if(bindings.length!==1)throw Error('请在设置 → 发布账号中保留一个明确启用的比特账号绑定');
+    if(bindings.length!==1)throw Error('该账号没有可用的既有比特取数绑定，请在「数据更新」中选择蚁小二');
     const binding=bindings[0]!,connection=this.connections.get(projectId);
     const address=connection?.address||'http://127.0.0.1:54345';localEndpoint(address,'http:');
     return {profileId:binding.connectionId,bindingKey:sha(JSON.stringify([projectId,accountId,binding.id,binding.connectionId,address])),connection:{address,apiKey:connection?.apiKey}};
@@ -285,6 +293,7 @@ export class PublishingWorkspaceService {
   async addBinding(projectId: string, revision: number, input: { name: string; channel: PublishingBinding['channel']; accountId: string; connectionId: string }) {
     return this.locked(projectId, revision, async state => {
       if (!input || typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || !['bitbrowser', 'yixiaoer'].includes(input.channel) || !idPattern.test(input.accountId) || !idPattern.test(input.connectionId)) throw new Error('请填写账号名称、平台账号编号和渠道环境编号');
+      this.assertPublishChannel(input.channel);
       if (state.bindings.some(item => item.channel === input.channel && (item.accountId === input.accountId || item.connectionId === input.connectionId))) throw new Error('该账号或渠道环境已登记，请使用原绑定');
       const name = input.name.trim();
       state.bindings.push({ id: randomUUID(), name, platform: 'xiaohongshu', channel: input.channel, accountId: input.accountId, connectionId: input.connectionId, enabled: true });
@@ -333,6 +342,7 @@ export class PublishingWorkspaceService {
     return this.locked(projectId, revision, async state => {
       if (state.tasks.length >= 10000) throw new Error('当前项目任务已达 10000 条，请先归档项目');
       const binding = this.binding(state, input.bindingId), id = randomUUID();
+      this.assertPublishChannel(binding.channel);
       if (typeof input.scheduledAt !== 'string' || !/(Z|[+-]\d\d:\d\d)$/.test(input.scheduledAt) || !Number.isFinite(Date.parse(input.scheduledAt))) throw new Error('排期须包含明确时区');
       const task: PublishingTask = { schemaVersion: 1, taskId: id, platform: binding.platform, channel: binding.channel, accountId: binding.accountId, profileId: binding.connectionId, title: input.title, content: input.content, images: input.images, review: input.review };
       if(feishu) {
@@ -362,6 +372,7 @@ export class PublishingWorkspaceService {
   async prepare(projectId: string, revision: number, taskId: string, feishuApprovalPending=false) {
     return this.locked(projectId, revision, async state => {
       const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
+      this.assertPublishChannel(item.task.channel);
       if (item.status !== 'draft') throw new Error('该任务已开始准备，请核对原记录，不重复上传');
       const snapshot = await this.snapshot(state, item.task, item.feishu);
       if (snapshot.digest !== item.digest) throw new Error('素材已变化，请取消任务后重新建立');
@@ -386,6 +397,7 @@ export class PublishingWorkspaceService {
   async approve(projectId: string, revision: number, taskId: string, digest: string, feishuScan?: { generation: string; change?: FeishuScheduleUpdate }) {
     return this.locked(projectId, revision, async state => {
       const item = this.task(state, taskId);
+      this.assertPublishChannel(item.task.channel);
       const binding = this.binding(state, item.bindingId);
       if (digest !== item.digest || !(feishuScan ? item.feishu && item.task.channel === 'bitbrowser' && ['draft', 'queued'].includes(item.status)
         : ['draft', 'failed', 'prepared'].includes(item.status))) throw new Error('任务或预览已变化，请重新检查');
@@ -431,6 +443,7 @@ export class PublishingWorkspaceService {
   async retryPreparation(projectId: string, revision: number, taskId: string, digest: string, target?: string) {
     return this.locked(projectId, revision, async state => {
       const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
+      this.assertPublishChannel(item.task.channel);
       if (item.record?.manualPublication) throw new Error('人工提交记录只能核验，不能重新准备或自动发布');
       if (item.status !== 'failed' || digest !== item.digest) throw new Error('仅准备失败的原任务可重新准备');
       if (target !== undefined && (typeof target !== 'string' || !/^[A-Fa-f0-9]{32}$/.test(target) || binding.channel !== 'bitbrowser' || item.task.channel !== 'bitbrowser')) throw new Error('原准备页编号无效，且仅限比特任务恢复');
@@ -469,6 +482,7 @@ export class PublishingWorkspaceService {
   async reschedule(projectId: string, revision: number, taskId: string, scheduledAt: string) {
     return this.locked(projectId, revision, async state => {
       const item = this.task(state, taskId);
+      this.assertPublishChannel(item.task.channel);
       if (!['draft', 'prepared', 'queued'].includes(item.status) || !/(Z|[+-]\d\d:\d\d)$/.test(scheduledAt) || !Number.isFinite(Date.parse(scheduledAt))) throw new Error('当前状态或排期无效，提交后的任务不能改排期');
       item.scheduledAt = new Date(scheduledAt).toISOString(); delete item.approvedDigest; delete item.feishuApprovalPending; delete item.feishuReviewRequired;
       if (item.status === 'queued') item.status = 'prepared';
@@ -478,6 +492,7 @@ export class PublishingWorkspaceService {
   async run(projectId: string, revision: number | undefined, taskId: string, generation?: string) {
     return this.locked(projectId, revision, async state => {
       const item = this.task(state, taskId), binding = this.binding(state, item.bindingId);
+      this.assertPublishChannel(item.task.channel);
       if (item.record?.manualPublication) throw new Error('人工提交记录只能核验，不能自动发布');
       if (generation && this.running.get(projectId)?.generation !== generation) return this.view(projectId);
       const scope=generation?this.running.get(projectId)?.scopeDigests:undefined;
@@ -709,6 +724,7 @@ export class PublishingWorkspaceService {
     return this.locked(projectId,revision,async state=>{
       for(const id of taskIds){
         const item=this.task(state,id);this.binding(state,item.bindingId);
+        this.assertPublishChannel(item.task.channel);
         if(item.status!=='queued'||item.feishuReviewRequired||item.record?.manualPublication||(item.task.channel!=='bitbrowser'&&(item.record?.status!=='prepared'||item.record.digest!==item.digest))||item.approvedDigest!==sha(JSON.stringify({digest:item.digest,scheduledAt:item.scheduledAt}))||!Number.isFinite(Date.parse(item.scheduledAt))||Date.parse(item.scheduledAt)<=this.now())throw Error('仅允许按已确认的未来排期启动原已批准任务');
         if(item.task.channel==='bitbrowser')await this.scheduleRecord(state,item);
       }
@@ -734,7 +750,7 @@ export class PublishingWorkspaceService {
     if (!owner || this.flights.has(projectId)) return;
     const flight = (async () => {
       let state = await this.load(projectId);
-      const selected=(item:WorkspacePublication)=>!owner.taskIds||owner.taskIds.has(item.id);
+      const selected=(item:WorkspacePublication)=>this.canPublish(item.task.channel)&&(!owner.taskIds||owner.taskIds.has(item.id));
       const sameScope=(item:WorkspacePublication)=>selected(item)&&(!owner.scopeDigests||owner.scopeDigests.get(item.id)===this.scopeDigest(item));
       const scheduleScan = {};
       let feishuScanUnavailable = false;

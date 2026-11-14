@@ -1,4 +1,3 @@
-import { PublishingAccountSettings } from "../PublishingWorkspacePanel.js";
 import { createPortal } from "react-dom";
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -37,7 +36,7 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "project", name: "项目管理", desc: "登记与新建项目" },
   { id: "data", name: "会话与数据", desc: "归档、导入与存储" },
   { id: "knowledge", name: "知识库", desc: "连接、授权与规则来源" },
-  { id: "publishing", name: "发布账号", desc: "账号、发布渠道与商品店铺" },
+  { id: "publishing", name: "发布账号", desc: "蚁小二账号与商品店铺" },
   { id: "connections", name: "外部连接", desc: "GitHub、飞书、网盘、蚁小二" },
   { id: "wechat", name: "微信", desc: "绑定与会话" },
   { id: "rongjing", name: "合成与排期", desc: "合成默认值、模板与扫描间隔" },
@@ -201,9 +200,8 @@ section === "project" ? (
             <ResearchEnvironmentSettings />
           ) : section === "publishing" ? (
             <div className="settings-page-stack">
-              <div className="studio-settings-tabs" role="tablist" aria-label="发布账号设置">{[["accounts", "蚁小二账号"], ["bitbrowser", "比特账号"], ["connection", "连接设置"], ["shop", "商品店铺"], ["feishu", "商品资料"]].map(([value, label]) => <button type="button" role="tab" key={value} aria-selected={publishingTab === value} className={publishingTab === value ? "is-active" : ""} onClick={() => setPublishingTab(value!)}>{label}</button>)}</div>
+              <div className="studio-settings-tabs" role="tablist" aria-label="发布账号设置">{[["accounts", "蚁小二账号"], ["connection", "连接设置"], ["shop", "商品店铺"], ["feishu", "商品资料"]].map(([value, label]) => <button type="button" role="tab" key={value} aria-selected={publishingTab === value} className={publishingTab === value ? "is-active" : ""} onClick={() => setPublishingTab(value!)}>{label}</button>)}</div>
               <div hidden={publishingTab !== "accounts"}><ZhifaSettings projectId={integrationProjectId || null} part="accounts" /></div>
-              {publishingTab === "bitbrowser" && <PublishingAccountSettings projectId={integrationProjectId || null} onOpenSettings={() => setPublishingTab("connection")} />}
               <div hidden={publishingTab !== "connection"}><ZhifaSettings projectId={integrationProjectId || null} part="yixiaoer" /></div>
               <div hidden={publishingTab !== "shop"}><XiaohongshuProductSettings part="shop" /></div>
               <div hidden={publishingTab !== "feishu"}><XiaohongshuProductSettings part="feishu" /></div>
