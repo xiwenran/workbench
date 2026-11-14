@@ -44,6 +44,12 @@ function responseStatus(status: number) {
   if (status === 429) return '蚁小二请求过于频繁（429），请稍后重试';
   return `蚁小二查询未成功（HTTP ${status}）`;
 }
+function assertBusinessOK(raw: Record<string, unknown>, operation: string) {
+  const status = raw.statusCode;
+  if (typeof status !== 'number' || status === 0) return;
+  if (status === 401 || status === 403 || status === 429) throw new Error(responseStatus(status));
+  throw new Error(`蚁小二服务未能完成${operation}`);
+}
 async function responseJSON(response: Response): Promise<unknown> {
   if (!response.ok) { void response.body?.cancel().catch(() => undefined); throw new YixiaoerResponseError(responseStatus(response.status)); }
   const declared = Number(response.headers.get('content-length'));
@@ -99,10 +105,7 @@ export class YixiaoerFeedbackClient {
       throw new Error('蚁小二平台趋势网络请求失败，请检查网络后重试');
     }
     if (!record(raw)) throw new Error('蚁小二平台趋势响应格式无法识别');
-    if (typeof raw.statusCode === 'number' && raw.statusCode !== 0) {
-      if ([401, 403, 429].includes(raw.statusCode)) throw new Error(responseStatus(raw.statusCode));
-      throw new Error('蚁小二服务未能完成平台趋势查询');
-    }
+    assertBusinessOK(raw, '平台趋势查询');
     return parsePlatformTrend(raw.data,input);
   }
   async fetchContents(input: Input): Promise<{ text: string; observedAt: string; fileName: string; coverage: string; updatesByPostId:Record<string,string|null> }> {
@@ -133,7 +136,8 @@ export class YixiaoerFeedbackClient {
       }
       if (input.signal?.aborted) throw new Error('蚁小二查询已取消');
       // Official client.go assertBusinessOK rejects numeric nonzero statusCode only.
-      if (!record(raw) || (typeof raw.statusCode === 'number' && raw.statusCode !== 0)) throw new Error('蚁小二返回的作品数据结构尚未支持，请改用文件导入');
+      if (!record(raw)) throw new Error('蚁小二返回的作品数据结构尚未支持，请改用文件导入');
+      assertBusinessOK(raw, '作品指标查询');
       const data = Array.isArray(raw.data) ? raw.data : record(raw.data) && Array.isArray(raw.data.data) ? raw.data.data : null;
       if (!data) throw new Error('蚁小二返回的作品数据结构尚未支持，请改用文件导入');
       if (data.length > 100) throw new Error('蚁小二单页作品数量超过支持范围，请改用文件导入');

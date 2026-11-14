@@ -31,6 +31,7 @@ function requestProblem(error: unknown): string {
   if (/^(?:未找到配置文件|配置文件必须包含)/.test(detail))
     return '易撰配置缺失或无法读取，请在本机运行 yizhuan doctor 检查。';
   const status = /^请求失败 HTTP (\d{3})\b/.exec(detail)?.[1];
+  if (status?.startsWith('5')) return `易撰服务暂时不可用（HTTP ${status}），请稍后重试。`;
   if (status) return `易撰查询失败（HTTP ${status}），请在本机运行 yizhuan doctor 检查。`;
   if (detail === 'fetch failed') return '暂时无法连接易撰，请检查网络后重试。';
   return unavailable;
@@ -187,7 +188,7 @@ export class YizhuanTopics {
     for (const platform of topicPlatforms) {
       signal.throwIfAborted();
       try {
-        const query = { intent: 'hot_topics', scope: 'platform', platform, timeRange: 'today' };
+        const query = { intent: 'hot_topics', scope: 'platform', platform, timeRange: 'today', ...(!slot ? { forceRefresh: true } : {}) };
         const result = await this.call(['query', '--json', JSON.stringify(query)], slot ? 'automated' : 'user_initiated', signal);
         const response = record(result);
         const fetchedAt = response?.fetchedAt;

@@ -15,6 +15,7 @@ test('手动合并、北京时间两档、重启去重与单平台失败保留�
   const make = () => new YizhuanTopics(file, async (args, trigger) => {
     const request = JSON.parse(args[2]!);
     assert.equal(request.intent, 'hot_topics');
+    assert.equal(request.forceRefresh, trigger === 'user_initiated' ? true : undefined);
     calls.push({ platform: request.platform, trigger });
     if (failXhs && request.platform === 'xiaohongshu') return { status: 'unsupported' };
     return { status: 'ok', data: { items: [{ title: '榜首', rank: 1, hot: 5 }, { title: '第二', rank: 2, hot: 100 }] } };

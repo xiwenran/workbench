@@ -142,9 +142,9 @@ test('官方业务成功码为数值零，非数值按官方客户端透传，�
     const client = new YixiaoerFeedbackClient({ credentials, fetch: fetcher(async () => response({ statusCode, data: [row(1)] })) });
     assert.equal(JSON.parse((await client.fetchContents(input)).text).length, 1);
   }
-  for (const statusCode of [1, 200, 401]) {
+  for (const [statusCode, message] of [[1, /未能完成作品指标查询/], [200, /未能完成作品指标查询/], [401, /授权.*401/], [403, /拒绝访问.*403/], [429, /频繁.*429/]] as const) {
     const client = new YixiaoerFeedbackClient({ credentials, fetch: fetcher(async () => response({ statusCode, message: 'synthetic-private-key', data: [row(1)] })) });
-    await assert.rejects(client.fetchContents(input), error => { assert.match(String(error), /结构尚未支持/); assert.doesNotMatch(String(error), /synthetic-private-key/); return true; });
+    await assert.rejects(client.fetchContents(input), error => { assert.match(String(error), message); assert.doesNotMatch(String(error), /synthetic-private-key/); return true; });
   }
 });
 
