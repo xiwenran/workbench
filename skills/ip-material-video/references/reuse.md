@@ -28,6 +28,12 @@
 
 已有本次整片制作授权时，沿用通过的样段直接扩完整片，集中检查整篇素材总览、实际编码截图和连续播放。交付整片 MP4、可编辑工程、分镜及素材来源，分别记录导出、解码、实际观看、听验与用户认可范围。
 
+## 手绘认可样段
+
+2026-11-14 个人 AI 助理教程认可样段在关联 IP 内容实操项目 `imagegen/ai-assistant-tutorial-20261114/handdraw-warm-original-hand/`。`scene.js`、`writing-data.js`、`index.html`、`render.mjs` 与本篇原图组成可编辑工程，`receipt.json` 记录本人认可的范围。当前 `handdraw.mp4` 为 25.5 秒无声样段，SHA-256 `7cb01eca042af9ec6920d2edaffefa3ad8ac5776ae28249a4dbd4a346aa2ff71`；`ip-hand.png` 与专用手绘包原图相同，SHA-256 `f5a23feef4edbfa08c2a93f594d7b08434224879bd25eb81c880d5ad1fea79a9`。
+
+此段使用自定义网页。扩片从实际工程复用纸面、文楷、真实笔顺、原白色握笔手、三次变焦与批注。通用 `handdraw` 预设提供版式与风格起点，握笔动作使用本段网页或专用手绘制作包实现。开工前核对实际加载的参考和素材；若缺少关联项目，先补齐原样段和工程。完整教程仍以本篇真实旁白定时，视觉认可范围见回执。
+
 ## D04 完整片回看入口
 
 当前完整质量依据是 312.6 秒连续配音定稿，SHA-256 `bd17fe6d328b76dc68623bcb171be326531b8cfc4349de0597fd76781ab52f9f`。附件为 PersonalWiki 的 `方案/内容产品/attachments/D04-不会编程我用AI做了个记账App-连续配音定稿.mp4`。全片观察窗与检查依据见仓库 `docs/plans/video-reference-20261105/README.md`，可编辑 71 秒工程继续保留。下方 383 秒版本只用于旧声音接点的问题对照
