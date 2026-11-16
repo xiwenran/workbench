@@ -10,7 +10,7 @@ import { OperationsFeedbackPanel } from '../OperationsFeedbackPanel.js';
 import { ResearchTopicsPanel } from '../ResearchTopicsPanel.js';
 import { AuthorMonitorPanel } from '../AuthorMonitorPanel.js';
 
-const pages = [{ id: 'account', label: '动态监控' }, { id: 'downloads', label: '采集与下载' }, { id: 'feedback', label: '后台分析' }, { id: 'topics', label: '热点与选题' }] as const;
+const pages = [{ id: 'account', label: '动态监控' }, { id: 'collection', label: '作品采集' }, { id: 'feedback', label: '后台分析' }, { id: 'topics', label: '热点与选题' }] as const;
 const statusLabels: Record<ResearchJob['status'], string> = {
   running: '采集中', complete: '已保存', partial: '已保存部分内容', blocked: '本次未取得内容', failed: '未完成', unknown: '状态待确认', cancelled: '已停止'
 };
@@ -38,17 +38,11 @@ function ResearchResult({ job }: { job: ResearchJob | null }) {
     <p role={job.status === 'running' ? 'status' : undefined}>{job.message}</p>
     {job.comparison && <p className="research-comparison">{job.comparison.explanation}</p>}
     {job.status === 'running' && <p className="research-muted">可切换模块，采集将在工作台运行期间继续。</p>}
-    {job.downloads && <ol className="research-video-list" aria-label="批量下载结果">{job.downloads.map(item => <li key={item.index}>
+    {job.downloads && <ol className="research-video-list" aria-label="历史素材记录">{job.downloads.map(item => <li key={item.index}>
       <div><strong>{item.title}</strong><span>{job.status === 'unknown' && ['pending', 'downloading'].includes(item.status) ? '状态待确认' :
-        ({ pending: '等待处理', downloading: '正在下载', downloaded: '已保存', partial: '部分保存', duplicate: '重复，已跳过', failed: '未完成' })[item.status]}</span></div>
+        ({ pending: '等待处理', downloading: '正在保存', downloaded: '已保存', partial: '部分保存', duplicate: '重复，已跳过', failed: '未完成' })[item.status]}</span></div>
       {item.error && <p>{item.error}</p>}
-      {!!item.files.length && <details className="research-download-files" open={item.files.length <= 3}>
-        <summary>已保存 {item.files.length}／{item.expectedFiles ?? item.files.length} 个文件</summary>
-        {item.files.map((file, index) => <p key={file.name}><a href={socialResearchApi.downloadUrl(job.projectId, job.id, item.index, index)} download>
-          {file.mime.startsWith('video/') ? '视频' : file.mime.startsWith('audio/') ? '音频' :
-            file.mime === 'text/vtt' ? `字幕 · ${file.name.split('.').at(-2)}` :
-            file.mime === 'application/json' ? '作品信息' : `图片 ${index + 1}`}</a> · {(file.bytes / 1024 ** 2).toFixed(1)} MiB</p>)}
-      </details>}
+      {!!item.files.length && <p className="research-muted">已保存 {item.files.length}／{item.expectedFiles ?? item.files.length} 个文件</p>}
     </li>)}</ol>}
     {job.items.map((item, index) => <article key={index} className="research-item">
       <header><h3>{item.title}</h3>{item.url && <a href={item.url} target="_blank" rel="noreferrer noopener">来源链接 ↗</a>}</header>
@@ -140,7 +134,6 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
   const [platform, setPlatform] = useState<NativePlatform>('xhs');
   const [accountDraft, setAccountDraft] = useState('');
   const [link, setLink] = useState('');
-  const [readOnly, setReadOnly] = useState(false);
   const [jobs, setJobs] = useState<ResearchJobSummary[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [selected, setSelected] = useState<ResearchJob | null>(null);
@@ -153,7 +146,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
   current.current = { projectId, page };
   const running = jobs.some(job => job.status === 'running');
   const selectedAccount = accounts.find(value => value.id === accountId && value.projectId === projectId);
-  const result = page === 'downloads' && selected?.projectId === projectId && selected.id === selectedId ? selected : null;
+  const result = page === 'collection' && selected?.projectId === projectId && selected.id === selectedId ? selected : null;
 
   useEffect(() => {
     setJobs([]); setAccounts([]); setAccountId(''); setAccountDraft(''); setSelectedId(''); setSelected(null);
@@ -169,7 +162,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
   }, [active, page, projectId, revision]);
 
   useEffect(() => {
-    if (!active || page !== 'downloads' || !projectId) return;
+    if (!active || page !== 'collection' || !projectId) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function refresh() {
@@ -187,7 +180,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
 
   const selectedStatus = jobs.find(job => job.id === selectedId)?.status;
   useEffect(() => {
-    if (!active || page !== 'downloads' || !projectId || !selectedId) return;
+    if (!active || page !== 'collection' || !projectId || !selectedId) return;
     let stopped = false;
     void socialResearchApi.get(projectId, selectedId).then(job => { if (!stopped) setSelected(job); })
       .catch(cause => { if (!stopped) setError(cause instanceof Error ? cause.message : '采集结果读取失败。'); });
@@ -195,7 +188,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
   }, [active, page, projectId, selectedId, selectedStatus, revision]);
 
   useEffect(() => {
-    if (!active || page !== 'downloads') return;
+    if (!active || page !== 'collection') return;
     let stopped = false;
     void socialResearchApi.environment('xhs').then(state => { if (!stopped) setEnvironment(state); })
       .catch(() => { if (!stopped) setEnvironment({ available: false, platform: 'xhs', state: 'failed', busy: false, message: '未能读取采集组件状态。' }); });
@@ -215,7 +208,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
   }
 
   async function submit() {
-    if (!projectId || pending || (page === 'downloads' && running)) return;
+    if (!projectId || pending || (page === 'collection' && running)) return;
     setPending(true); setError(''); setNotice('');
     try {
       if (page === 'account') {
@@ -225,23 +218,23 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
         setAccountId(saved.id); setAccountName(''); setAccountDraft('');
         return;
       }
-      const job = await socialResearchApi.start(projectId, { source: readOnly ? 'link' : 'downloads', input: link });
+      const job = await socialResearchApi.start(projectId, { source: 'link', input: link });
       if (ownsRequest()) selectJob(job);
     } catch (cause) { showError(cause, '采集未能启动。'); }
     finally { setPending(false); }
   }
 
-  async function jobAction(action: 'cancel' | 'retry') {
+  async function cancelCollection() {
     if (!result || pending) return;
     setPending(true); setError('');
     try {
-      const job = await socialResearchApi[action](projectId, result.id);
+      const job = await socialResearchApi.cancel(projectId, result.id);
       if (ownsRequest()) selectJob(job);
-    } catch (cause) { showError(cause, '任务操作失败。'); }
+    } catch (cause) { showError(cause, '未能停止采集。'); }
     finally { setPending(false); }
   }
 
-  function sendDownloadsToDraft() {
+  function sendMaterialsToDraft() {
     if (!result?.downloads?.some(item => item.files.length)) return;
     const project = bootstrap?.businessWorkspaces?.research ?? projects.find(item => item.id === projectId);
     const materials = project && project.path.replace(/[\\/]$/, '') + '/research/collections/' + result.id + '/materials.json';
@@ -259,7 +252,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
     </nav>
     <main className={page === 'account' ? 'research-main research-main--monitor' : 'research-main'}>
       <header className="research-header"><h2>{pages.find(item => item.id === page)?.label}</h2>
-        {page === 'downloads' && !!result?.downloads?.some(item => item.files.length) && <button className="ghost-button" type="button" onClick={sendDownloadsToDraft}>在对话中分析</button>}
+        {page === 'collection' && !!result?.downloads?.some(item => item.files.length) && <button className="ghost-button" type="button" onClick={sendMaterialsToDraft}>在对话中分析</button>}
       </header>
       <div className="research-page">
         {error && <p className="research-error" role="alert">{error}</p>}
@@ -288,15 +281,14 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
               <p className="research-muted">{accounts.length ? '选择账号，查看近 7 天的作品和选题变化。' : '添加关注账号后可查看近期作品。'}</p>}
           </div>
         </div>}
-        {page === 'downloads' && <div className="research-workspace">
-          <div className="research-history research-download-history" aria-label="采集与下载">
+        {page === 'collection' && <div className="research-workspace">
+          <div className="research-history research-collection-history" aria-label="作品采集">
             <form className="research-form" onSubmit={event => { event.preventDefault(); void submit(); }}>
               <label className="research-field">作品链接或分享文字
-                <textarea rows={4} value={link} onChange={event => setLink(event.target.value)} maxLength={8000} placeholder="每行一条链接，也可以粘贴到下方对话框" />
+                <textarea rows={4} value={link} onChange={event => setLink(event.target.value)} maxLength={8000} placeholder="粘贴一条作品链接或完整分享文字" />
               </label>
-              <p className="research-muted">支持小红书、抖音作品分享链接及 YouTube 公开视频。</p>
-              <label><input type="checkbox" checked={readOnly} onChange={event => setReadOnly(event.target.checked)} /> 只采集文字或网页资料</label>
-              <button type="submit" className="primary-button" disabled={!link.trim() || !projectId || pending || running}>{readOnly ? '采集内容' : '开始批量下载'}</button>
+              <p className="research-muted">读取作品正文或公开网页内容。</p>
+              <button type="submit" className="primary-button" disabled={!link.trim() || !projectId || pending || running}>采集内容</button>
               {environment && !environment.available && <p className="research-muted" role="status">{environment.message || '采集组件尚未就绪。'}</p>}
             </form>
             <p className="research-muted">采集记录</p>
@@ -306,16 +298,14 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
           </div>
           <div className="research-result-pane">
             {projectId && <AssistantResults key={projectId} projectId={projectId} />}
-            {result?.status === 'running' && <button className="ghost-button" type="button" disabled={pending} onClick={() => void jobAction('cancel')}>停止本次采集</button>}
-            {result?.source === 'downloads' && ['failed', 'partial', 'cancelled'].includes(result.status) &&
-              <button className="ghost-button" type="button" disabled={pending || running} onClick={() => void jobAction('retry')}>重试未完成项</button>}
+            {result?.status === 'running' && <button className="ghost-button" type="button" disabled={pending} onClick={() => void cancelCollection()}>停止本次采集</button>}
             <ResearchResult job={result} />
           </div>
         </div>}
       </div>
       {projectId && page !== 'feedback' && <div className="research-conversation" aria-label="内容雷达会话"><ConversationModule key={projectId} embedded active={active}
         bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={projectId}
-        skillConfigurationRevision={skillConfigurationRevision} composerPlaceholder="粘贴作品分享链接，采集下载或分析已保存资料…"
+        skillConfigurationRevision={skillConfigurationRevision} composerPlaceholder="粘贴作品分享链接，读取正文或分析已保存资料…"
         insertTextRequest={insertText?.projectId === projectId ? insertText : null}
         onTurnCompleted={refresh} onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory} /></div>}
     </main>

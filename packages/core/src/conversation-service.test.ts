@@ -135,7 +135,12 @@ test("内容雷达只在本机创作会话暴露，操作绑定原生工作目�
   try {
     await service.start({ cwd: root });
     const specs = fake.calls.find(call => call.method === "thread/start")!.params.dynamicTools as Array<{ name: string }>;
-    assert.ok(specs.some(tool => tool.name === "tuyan_research"));
+    const researchSpec = specs.find(tool => tool.name === "tuyan_research");
+    assert.ok(researchSpec);
+    assert.doesNotMatch(JSON.stringify(researchSpec), /downloads|批量保存/);
+    await assert.rejects(service.runTool("thread-1", "tuyan_research", {
+      operation: "start_collection", arguments: { source: "downloads", input: "https://www.douyin.com/video/1" }
+    }), /媒体下载已暂停/);
     const result = await service.runTool("thread-1", "tuyan_research", { operation: "list_accounts", arguments: {} });
     assert.deepEqual(result.result, [{ id: "account" }]);
     assert.deepEqual(calls, [{ cwd: root, operation: "list_accounts", args: {} }]);

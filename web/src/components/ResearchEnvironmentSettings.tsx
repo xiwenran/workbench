@@ -35,8 +35,8 @@ export function ResearchEnvironmentSettings() {
       <div className="sc-inline"><button type="button" className="ghost-button" disabled={busy} onClick={() => setRevision(value => value + 1)}>重新检查</button></div>
     </SettingsCard>
     <SettingsCard title="采集范围" description="只读取公开内容，不自动切换个人登录态。">
-      <p className="sc__hint">作品链接可用于图文和视频下载。账号检查只比较已核验的作品编号，首次取得的作品不等于新发布，样本没有新增也不代表账号未更新。</p>
-      <p className="sc__hint">遇到平台限制、数据缺失或网络失败时保留实际状态。停止后已有文件保留，重试会新建任务，仅重新处理未完成项。</p>
+      <p className="sc__hint">作品链接可用于读取公开正文。账号检查使用已核验的作品编号比较样本。</p>
+      <p className="sc__hint">遇到平台限制、数据缺失或网络失败时保留实际状态。停止后保留已采集的资料。</p>
     </SettingsCard>
   </div>;
 }

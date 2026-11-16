@@ -37,8 +37,8 @@ function directlyRequests(text: string, operation: Operation): boolean {
   return false;
 }
 function requestMessage(operation: Operation, confirmed = false): string {
-  const label = operation.operation === "add_account" ? "登记账号" : operation.operation === "start_collection" ? "采集／下载" : operation.args.action === "start" ? "启动读取设备" : "停止读取设备";
-  const impact = operation.operation === "add_account" ? "在当前项目保存账号记录" : operation.operation === "start_collection" ? "访问来源并在当前项目生成采集／下载记录及文件" : "改变该平台读取设备的运行状态";
+  const label = operation.operation === "add_account" ? "登记账号" : operation.operation === "start_collection" ? "采集内容" : operation.args.action === "start" ? "启动读取设备" : "停止读取设备";
+  const impact = operation.operation === "add_account" ? "在当前项目保存账号记录" : operation.operation === "start_collection" ? "访问来源并在当前项目保存采集结果" : "改变该平台读取设备的运行状态";
   const names: Record<string, string> = { name: "账号名称", platform: "平台", url: "主页链接", input: "采集内容", accountId: "账号记录", source: "来源", maxPages: "最多页数", action: "操作" };
   const values: Record<string, string> = { xhs: "小红书", douyin: "抖音", start: "启动", stop: "停止", link: "公开链接", account: "已登记账号" };
   const details = Object.entries(operation.args).map(([key, value]) => `${names[key] ?? key}：${typeof value === "string" ? (["platform", "source", "action"].includes(key) ? values[value] ?? value : value) : JSON.stringify(value)}`).join("\n");

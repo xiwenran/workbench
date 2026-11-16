@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
 import { parseHTML } from "linkedom";
+import type { ResearchJob } from "@core/social-research/workspace.js";
 import type { BootstrapState } from "../../shared/contracts.js";
 import { socialResearchApi } from "../../lib/social-research-api.js";
 import { conversationApi } from "../../lib/conversation-api.js";
@@ -11,10 +12,18 @@ import { SocialResearchModule } from "./SocialResearchModule.js";
 test("动态监控按账号读取作品，采集历史、助理成果和内容雷达会话继续可用", async context => {
   const project = { id: "p", path: "/project", name: "测试项目", status: "available" } as BootstrapState["projects"][number];
   context.mock.method(socialResearchApi, "accounts", async () => [{ id: "a1", projectId: "p", name: "木子老师", platform: "xhs" as const, url: "https://www.xiaohongshu.com/user/profile/a1", createdAt: "2026-10-01T00:00:00.000Z" }]);
+  const oldMedia: ResearchJob = {
+    id: "old-media", projectId: "p", source: "downloads", target: "", createdAt: "2026-10-30T00:00:00.000Z",
+    status: "partial", title: "历史素材", message: "部分资料已保存", items: [], warnings: [],
+    downloads: [{ index: 0, url: "", title: "已采集作品", status: "partial", expectedFiles: 2,
+      files: [{ name: "old.webp", bytes: 30, mime: "image/webp" }] }],
+  };
   context.mock.method(socialResearchApi, "list", async () => [{
     id: "legacy", projectId: "p", source: "xhs" as const, target: "", createdAt: "2026-10-29T00:00:00.000Z",
     status: "failed" as const, title: "旧账号失败记录", message: "旧账号失败详情", warnings: [], itemCount: 0,
-  }]);
+  }, { ...oldMedia, itemCount: 0 }]);
+  context.mock.method(socialResearchApi, "get", async () => oldMedia);
+  const start = context.mock.method(socialResearchApi, "start", async () => ({ ...oldMedia, id: "text", source: "link" as const, downloads: undefined }));
   let nextRefreshFails = false;
   const works = context.mock.method(socialResearchApi, "authorWorks", async (_project: string, accountId: string, refresh = false) => {
     if (refresh && nextRefreshFails) throw new Error("易撰查询超时");
@@ -102,6 +111,16 @@ test("动态监控按账号读取作品，采集历史、助理成果和内容�
     assert.equal(host.querySelector(".research-main--monitor"), null);
     assert.match(host.textContent ?? "", /旧账号失败记录/);
     assert.doesNotMatch(host.textContent ?? "", /旧账号失败详情|实际所选账号作品/);
+    assert.doesNotMatch(host.textContent ?? "", /采集与下载|开始批量下载|重试未完成项/);
+    assert.equal(host.querySelector(".research-result [download]"), null);
+    assert.match(host.textContent ?? "", /在对话中分析/);
+    assert.match(host.querySelector('[aria-label="历史素材记录"]')?.textContent ?? "", /已保存 1／2 个文件/);
+    const collectionInput = host.querySelector<HTMLTextAreaElement>(".research-collection-history textarea")!;
+    const collectionPropsKey = Object.keys(collectionInput).find(key => key.startsWith("__reactProps$"))!;
+    const collectionProps = (collectionInput as unknown as Record<string, { onChange: (event: { target: { value: string } }) => void }>)[collectionPropsKey]!;
+    await act(async () => collectionProps.onChange({ target: { value: "https://example.com/article" } }));
+    await act(async () => collectionInput.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+    assert.deepEqual(start.mock.calls[0]!.arguments, ["p", { source: "link", input: "https://example.com/article" }]);
     const input = host.querySelector<HTMLInputElement>('input[aria-label="助理成果编号"]')!;
     const key = "research-" + "3".repeat(32);
     const propsKey = Object.keys(input).find(key => key.startsWith("__reactProps$"))!;

@@ -2,7 +2,7 @@
 
 ## 当前能力
 
-当前收敛到小红书、抖音作品链接或完整分享文字的正文读取与媒体下载。工作台「采集与下载」和会话 `tuyan_research.start_collection` 的 `source: "downloads"` 共用任务服务，随后用 `get_job` 查询同一任务，逐条查看保存、部分保存、重复及失败状态。只读正文使用 `source: "link"`，与下载任务区分。
+工作台「作品采集」和会话 `tuyan_research.start_collection` 通过 `source: "link"` 读取公开正文，并可使用 `get_job` 查看采集结果。媒体下载暂时暂停，历史记录和已保存的素材可继续查看与分析。
 
 小红书主页动态检测暂时终止，范围为整号自动遍历、跨次识别新增、定时监控和提醒。同行取样按需使用 Computer Use 操作本人已登录的 Chrome，从站内搜索或指定主页低频取得作品分享链接。工作台仍按独立访客环境验收正文与媒体。账号库、历史素材及旧虚拟手机的主页逐篇读取证据保留，自动评论采集保持暂停。
 
@@ -85,7 +85,7 @@
 
 ## 统一入口与研究请求
 
-平台作品由 `OpenSourceResearchCollector` 调用受限 `runtime.mjs` 与完整上游；普通网页、商品和旧 CLI `collect` 保留 HTTP 解析，不能与新 SDK 能力混为一谈。工作台会话通过已有 `tuyan_research` 工具的 `start_collection` 调用同一服务，`source: "downloads"` 保存媒体，`source: "link"` 保存解析记录，账号则按实际平台能力返回样本或受限状态。
+平台作品由 `OpenSourceResearchCollector` 调用受限 `runtime.mjs` 与完整上游。普通网页、商品和旧 CLI `collect` 保留 HTTP 解析。工作台会话通过 `tuyan_research.start_collection` 以 `source: "link"` 保存解析记录，账号按实际平台能力返回样本或受限状态。
 
 新 SDK 每次使用独立未登录浏览器，只转交本次对应平台自然取得的访客状态。浏览器、上游与媒体下载使用研究代理 `127.0.0.1:17897`，验证 TLS，不回退日常代理或直连。媒体地址仅在内存中传递，保存副本保留数量、公开元数据及校验结果。独立运行目录保存过程回执，不能把组件存在、进程退出 0 或首屏成功当成完整采集通过。普通网页仍沿用通用公网 DNS 校验。
 

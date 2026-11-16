@@ -27,7 +27,6 @@ export const socialResearchApi = {
   assistantAvailable: (id: string, signal?: AbortSignal) => request<{ available: boolean }>(assistantResults(id), undefined, signal),
   assistantResult: (id: string, kind: AssistantResultKind, key: string, signal?: AbortSignal) =>
     request<AssistantResult>(`${assistantResults(id)}/${encodeURIComponent(kind)}/${encodeURIComponent(key)}`, undefined, signal),
-  downloadUrl: (id: string, jobId: string, index: number, fileIndex: number) => `/api/research/${project(id)}/${encodeURIComponent(jobId)}/downloads/${index}/files/${fileIndex}`,
   setup: () => request<ResearchSetup>('setup'),
   directory: (root: string, useExisting: boolean) => request<ResearchSetup>('setup/directory', { root, useExisting }),
   installEnvironment: () => request<ResearchSetup>('setup/install', { acceptLicenses: true }),
@@ -42,7 +41,6 @@ export const socialResearchApi = {
   list: (id: string) => request<ResearchJobSummary[]>(project(id)),
   get: (id: string, jobId: string) => request<ResearchJob>(`${project(id)}/${encodeURIComponent(jobId)}`),
   cancel: (id: string, jobId: string) => request<ResearchJob>(`${project(id)}/${encodeURIComponent(jobId)}/cancel`, {}),
-  retry: (id: string, jobId: string) => request<ResearchJob>(`${project(id)}/${encodeURIComponent(jobId)}/retry`, {}),
   start: (id: string, input: ResearchInput) => request<ResearchJob>(project(id), input),
   environment: (platform: NativePlatform) => request<ResearchEnvironment>(`environment/${platform}`),
   device: (platform: NativePlatform, action: 'start' | 'stop') => request<{ state: string }>(`device/${platform}/${action}`, {})
