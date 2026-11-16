@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ResearchAccount } from '@core/social-research/workspace.js';
-import type { AuthorTopic, AuthorWorksResponse } from '@core/social-research/author-works.js';
+import type { AuthorTopic, AuthorWork, AuthorWorksResponse } from '@core/social-research/author-works.js';
 import { socialResearchApi } from '../lib/social-research-api.js';
 
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
 const number = new Intl.NumberFormat('zh-CN');
 const metric = (value: number | null) => value === null ? '—' : number.format(value);
+const knownNumber = (value: number | null): value is number => value !== null;
+// 易撰在有公开互动的作品上也可能返回 0 浏览量。
+const availableViews = (work: AuthorWork) => work.views !== null && work.views > 0 ? work.views : null;
+
+function workInteractions(work: AuthorWork) {
+  const metrics = [work.likes, work.saves, work.comments];
+  return metrics.every(knownNumber) ? metrics.reduce((total, value) => total + value, 0) : null;
+}
 
 export function AuthorMonitorPanel({ account }: { account: ResearchAccount }) {
   const [view, setView] = useState<AuthorWorksResponse | null>(null);
@@ -51,6 +59,14 @@ export function AuthorMonitorPanel({ account }: { account: ResearchAccount }) {
   const previous = view?.items.length ? view.items.length - recent.length : 0;
   const daily = view?.days.map(date => ({ date, count: view.items.filter(item => item.publishedOn === date).length })) ?? [];
   const maxDaily = Math.max(1, ...daily.map(day => day.count));
+  const viewCounts = recent.map(availableViews).filter(knownNumber);
+  const engagement = recent.map(workInteractions).filter(knownNumber).sort((a, b) => a - b);
+  const median = engagement.length ? (engagement[Math.floor(engagement.length / 2)]! + engagement[Math.floor((engagement.length - 1) / 2)]!) / 2 : null;
+  const viewsLabel = account.platform === 'xhs' ? '浏览量' : '播放量';
+  const rankLabel = viewCounts.length ? viewsLabel : '累计互动';
+  const ranked = recent.map(work => ({ work, score: viewCounts.length ? availableViews(work) : workInteractions(work) }))
+    .filter((item): item is { work: AuthorWork; score: number } => item.score !== null)
+    .sort((a, b) => b.score - a.score).slice(0, 3);
   return <>
     <div className="research-monitor__heading">
       <div><h3>{account.name}</h3><a href={account.url} target="_blank" rel="noreferrer">查看主页</a></div>
@@ -59,24 +75,51 @@ export function AuthorMonitorPanel({ account }: { account: ResearchAccount }) {
     {busy === 'works' && <p role="status" className="research-muted">正在从易撰读取近期作品…</p>}
     {error && <p role="alert" className="research-error">{error}</p>}
     {view && <>
-      <p className="research-muted">易撰收录 · {dateTime.format(new Date(view.fetchedAt))} 取得{view.partial ? ' · 仅取得部分作品' : ''}</p>
-      <section className="research-analysis research-monitor__analysis" aria-label="作品分析">
+      <section className="research-monitor__overview" aria-label="近 7 天概况">
         <div className="research-monitor__heading">
-          <h3>近 7 天与前 7 天</h3>
+          <h3>近 7 天概况</h3>
+          <p className="research-muted">易撰收录 · {dateTime.format(new Date(view.fetchedAt))} 取得{view.partial ? ' · 部分作品' : ''}</p>
+        </div>
+        <div className="feedback-dashboard__cards">
+          <div className="feedback-dashboard__stat"><span>作品累计{viewsLabel}</span><strong>{viewCounts.length ? metric(viewCounts.reduce((total, value) => total + value, 0)) : '暂无'}</strong>
+            <small>{viewCounts.length ? `${viewCounts.length}／${recent.length} 篇可统计` : '暂无可核对的数据'}</small></div>
+          <div className="feedback-dashboard__stat"><span>单篇互动中位数</span><strong>{metric(median)}</strong>
+            <small>{engagement.length}／{recent.length} 篇有完整互动</small></div>
+          <div className="feedback-dashboard__stat"><span>近 7 天发布</span><strong>{recent.length} 篇</strong><small>前 7 天 {previous} 篇</small></div>
+          <div className="feedback-dashboard__stat"><span>最近收录的发布日</span><strong>{view.items[0]?.publishedOn.slice(5) ?? '—'}</strong><small>北京时间</small></div>
+        </div>
+      </section>
+      <div className="research-monitor__charts">
+        <section className="feedback-dashboard__chart" aria-label="发布数量趋势">
+          <div className="research-monitor__heading"><h3>发布趋势</h3><span className="research-muted">近 7 天与前 7 天</span></div>
+          <div className="research-monitor__weeks">
+            {[{ title: '前 7 天', days: daily.slice(0, 7) }, { title: '近 7 天', days: daily.slice(7) }].map(week =>
+              <div key={week.title} className="research-monitor__week">
+                <small>{week.title} · {week.days[0]?.date.slice(5)} 至 {week.days[6]?.date.slice(5)}</small>
+                <ol aria-label={week.title + '每日作品数'}>
+                  {week.days.map(day => <li key={day.date} aria-label={`${day.date} 收录 ${day.count} 篇`} title={`${day.date} · ${day.count} 篇`}>
+                    <span>{day.count}</span><i style={{ height: Math.max(2, day.count / maxDaily * 30) }} /><small>{day.date.slice(8)}</small>
+                  </li>)}
+                </ol>
+              </div>)}
+          </div>
+        </section>
+        <section className="feedback-dashboard__chart" aria-label="近期高表现作品">
+          <div className="research-monitor__heading"><h3>近期高表现作品</h3><span className="research-muted">{rankLabel} · 前 3 篇</span></div>
+          {ranked.length ? <ol className="feedback-dashboard__bars research-monitor__ranked">
+            {ranked.map(({ work, score }) => <li key={work.id}>
+              <a href={work.url} target="_blank" rel="noreferrer">{work.title}</a><strong>{metric(score)}</strong>
+              <span className="feedback-dashboard__track" aria-hidden="true"><span style={{ width: `${score / Math.max(1, ranked[0]!.score) * 100}%` }} /></span>
+            </li>)}
+          </ol> : <p className="research-muted">近 7 天暂无可用于排序的作品数据。</p>}
+        </section>
+      </div>
+      <section className="research-analysis research-monitor__analysis" aria-label="可参考的选题">
+        <div className="research-monitor__heading">
+          <h3>可参考的选题</h3>
           <button className="ghost-button" type="button" disabled={!!busy || !view.items.length} onClick={() => void analyze()}>
             {busy === 'topics' ? '正在分析选题…' : '分析选题'}
           </button>
-        </div>
-        <div className="research-monitor__weeks">
-          {[{ title: '前 7 天', count: previous, days: daily.slice(0, 7) }, { title: '近 7 天', count: recent.length, days: daily.slice(7) }].map(week =>
-            <div key={week.title} className="research-monitor__week">
-              <div><strong>{week.count} 篇</strong><small>{week.title} · {week.days[0]?.date.slice(5)} 至 {week.days[6]?.date.slice(5)}</small></div>
-              <ol aria-label={week.title + '每日作品数'}>
-                {week.days.map(day => <li key={day.date} aria-label={`${day.date} 收录 ${day.count} 篇`}>
-                  <span>{day.count}</span><i style={{ height: Math.max(2, day.count / maxDaily * 36) }} /><small>{day.date.slice(8)}</small>
-                </li>)}
-              </ol>
-            </div>)}
         </div>
         {topics && <div className="research-table-scroll"><table aria-label="选题表现对比">
           <thead><tr><th>AI 识别的选题</th><th>前 7 天</th><th>近 7 天</th><th>可参考的作品</th></tr></thead>
@@ -89,16 +132,16 @@ export function AuthorMonitorPanel({ account }: { account: ResearchAccount }) {
             <td>{topic.name !== '未明确选题' && topic.representative ? <a href={topic.representative.url} target="_blank" rel="noreferrer">{topic.representative.title}</a> : '—'}</td>
           </tr>)}</tbody>
         </table></div>}
-        {topics && <p className="research-muted">每格显示收录篇数和单篇累计互动中位数（点赞＋收藏＋评论）。作品发布时间不同，互动累积时长也不同。缺少任一指标的作品不参与中位数。</p>}
+        {topics && <p className="research-muted">按发布周对比篇数和单篇累计互动中位数。互动为点赞、收藏与评论之和，各作品的累计时长随发布时间而异。</p>}
       </section>
       <section className="research-analysis" aria-label="近 7 天作品">
         <h3>近 7 天作品</h3>
         {!recent.length ? <p className="research-muted">易撰本次未返回近 7 天内可核对的作品。</p> :
           <div className="research-table-scroll"><table aria-label="近 7 天作品列表">
-            <thead><tr><th>作品</th><th>发布日</th><th>点赞</th><th>收藏</th><th>评论</th></tr></thead>
+            <thead><tr><th>作品</th><th>发布日</th><th>{viewsLabel}</th><th>点赞</th><th>收藏</th><th>评论</th></tr></thead>
             <tbody>{recent.map(item => <tr key={item.id}>
               <td><a href={item.url} target="_blank" rel="noreferrer">{item.title}</a></td>
-              <td>{item.publishedOn.slice(5)}</td><td>{metric(item.likes)}</td><td>{metric(item.saves)}</td><td>{metric(item.comments)}</td>
+              <td>{item.publishedOn.slice(5)}</td><td>{metric(availableViews(item))}</td><td>{metric(item.likes)}</td><td>{metric(item.saves)}</td><td>{metric(item.comments)}</td>
             </tr>)}</tbody>
           </table></div>}
       </section>

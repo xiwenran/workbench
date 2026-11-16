@@ -32,7 +32,7 @@ test('关注账号选题分析使用当前项目最新作品样本', async () =>
   const account = { id: 'author', projectId: 'owned', platform: 'xhs', name: '示例账号', url: 'https://www.xiaohongshu.com/user/profile/0123456789abcdef01234567' } as const;
   const service = { accounts: async (id: string) => id === 'owned' ? [account] : [] } as unknown as SocialResearchWorkspace;
   const day = '2026-11-16';
-  const work = { id: 'work', title: '神话阅读', publishedOn: day, likes: 9, saves: 4, comments: 2, url: 'https://www.xiaohongshu.com/explore/0123456789abcdef01234567' };
+  const work = { id: 'work', title: '神话阅读', publishedOn: day, views: 120, likes: 9, saves: 4, comments: 2, url: 'https://www.xiaohongshu.com/explore/0123456789abcdef01234567' };
   const view = { boards: {}, refreshing: false } as unknown as Awaited<ReturnType<import('../../../packages/core/src/social-research/yizhuan-topics.js').YizhuanTopics['view']>>;
   const refreshes: boolean[] = [];
   let classifications = 0;

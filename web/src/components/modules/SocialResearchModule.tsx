@@ -257,7 +257,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
       <div className="research-nav__items">{pages.map(item => <button key={item.id} type="button" className={item.id === page ? 'is-active' : ''}
         aria-current={item.id === page ? 'page' : undefined} onClick={() => { setPage(item.id); setError(''); setNotice(''); }}>{item.label}</button>)}</div>
     </nav>
-    <main className="research-main">
+    <main className={page === 'account' ? 'research-main research-main--monitor' : 'research-main'}>
       <header className="research-header"><h2>{pages.find(item => item.id === page)?.label}</h2>
         {page === 'downloads' && !!result?.downloads?.some(item => item.files.length) && <button className="ghost-button" type="button" onClick={sendDownloadsToDraft}>在对话中分析</button>}
       </header>

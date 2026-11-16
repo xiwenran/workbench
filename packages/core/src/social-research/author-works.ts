@@ -6,6 +6,7 @@ export type AuthorWork = {
   title: string;
   url: string;
   publishedOn: string;
+  views: number | null;
   likes: number | null;
   saves: number | null;
   comments: number | null;
@@ -62,7 +63,7 @@ function matchedWork(raw: unknown, platform: 'xiaohongshu' | 'douyin', authorId:
   if (!workId || !title || !Number.isFinite(published)) return null;
   const metrics = object(row?.metrics);
   return { id: workId.toLowerCase(), title, url: url.href, publishedOn: new Date(published + chinaOffset).toISOString().slice(0, 10),
-    likes: count(metrics?.like), saves: count(metrics?.favorite), comments: count(metrics?.comment) };
+    views: count(metrics?.view), likes: count(metrics?.like), saves: count(metrics?.favorite), comments: count(metrics?.comment) };
 }
 
 export async function readAuthorWorks(account: ResearchAccount, now: number, fetchPage: (query: object) =>

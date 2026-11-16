@@ -15,10 +15,13 @@ test("动态监控按账号读取作品，采集历史、助理成果和内容�
     id: "legacy", projectId: "p", source: "xhs" as const, target: "", createdAt: "2026-10-29T00:00:00.000Z",
     status: "failed" as const, title: "旧账号失败记录", message: "旧账号失败详情", warnings: [], itemCount: 0,
   }]);
-  const works = context.mock.method(socialResearchApi, "authorWorks", async (_project: string, accountId: string) => ({
+  const works = context.mock.method(socialResearchApi, "authorWorks", async (_project: string, accountId: string, refresh = false) => ({
     accountId, sampleId: "sample", fetchedAt: "2026-11-16T03:00:00.000Z", partial: false,
     days: Array.from({ length: 14 }, (_, i) => "2026-11-" + String(i + 3).padStart(2, "0")),
-    items: [{ id: "own", title: "实际所选账号作品", url: "https://www.xiaohongshu.com/", publishedOn: "2026-11-15", likes: 9, saves: 2, comments: 0 }],
+    items: [
+      { id: "own", title: "实际所选账号作品", url: "https://www.xiaohongshu.com/", publishedOn: "2026-11-15", views: refresh ? 0 : 985, likes: 9, saves: 2, comments: 0 },
+      { id: "unknown", title: "浏览量待核实的作品", url: "https://www.xiaohongshu.com/", publishedOn: "2026-11-14", views: 0, likes: 50, saves: 8, comments: 4 },
+    ],
   }));
   const board = { items: [], updatedAt: null, problem: null };
   const topics = { boards: { douyin: board, xiaohongshu: board, bilibili: board, weibo: board }, refreshing: false };
@@ -73,11 +76,21 @@ test("动态监控按账号读取作品，采集历史、助理成果和内容�
     assert.equal(host.querySelectorAll(".research-conversation textarea").length, 1);
     assert.match((host.querySelector(".research-conversation textarea") as HTMLTextAreaElement).placeholder, /作品分享链接/);
     assert.deepEqual(works.mock.calls[0]?.arguments.slice(0, 2), ["p", "a1"]);
+    assert.ok(host.querySelector(".research-main--monitor"));
+    assert.match(host.querySelector('[aria-label="近 7 天概况"]')?.textContent ?? "", /作品累计浏览量9851／2 篇可统计/);
+    assert.match(host.querySelector('[aria-label="近期高表现作品"]')?.textContent ?? "", /实际所选账号作品985/);
+    assert.doesNotMatch(host.querySelector('[aria-label="近期高表现作品"]')?.textContent ?? "", /浏览量待核实的作品/);
     assert.match(host.textContent ?? "", /近 7 天与前 7 天/);
     assert.match(host.textContent ?? "", /实际所选账号作品/);
     assert.doesNotMatch(host.textContent ?? "", /旧账号失败/);
+    const refreshWorks = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "刷新作品")!;
+    await act(async () => refreshWorks.click());
+    assert.equal(works.mock.calls[1]?.arguments[2], true);
+    assert.match(host.querySelector('[aria-label="近 7 天概况"]')?.textContent ?? "", /作品累计浏览量暂无/);
+    assert.match(host.querySelector('[aria-label="近期高表现作品"]')?.textContent ?? "", /累计互动.*浏览量待核实的作品62/);
 
     await act(async () => (host.querySelectorAll(".research-nav__items button")[1] as HTMLButtonElement).click());
+    assert.equal(host.querySelector(".research-main--monitor"), null);
     assert.match(host.textContent ?? "", /旧账号失败记录/);
     assert.doesNotMatch(host.textContent ?? "", /旧账号失败详情|实际所选账号作品/);
     const input = host.querySelector<HTMLInputElement>('input[aria-label="助理成果编号"]')!;
