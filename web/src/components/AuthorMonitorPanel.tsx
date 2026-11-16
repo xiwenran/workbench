@@ -67,6 +67,7 @@ export function AuthorMonitorPanel({ account }: { account: ResearchAccount }) {
   const median = engagement.length ? (engagement[Math.floor(engagement.length / 2)]! + engagement[Math.floor((engagement.length - 1) / 2)]!) / 2 : null;
   const viewsLabel = account.platform === 'xhs' ? '浏览量' : '播放量';
   const rankLabel = viewCounts.length ? viewsLabel : '累计互动';
+  const sourceLabel = view?.source === 'monitor' ? '易撰账号监控' : '易撰作品库';
   const ranked = recent.map(work => ({ work, score: viewCounts.length ? availableViews(work) : workInteractions(work) }))
     .filter((item): item is { work: AuthorWork; score: number } => item.score !== null)
     .sort((a, b) => b.score - a.score).slice(0, 3);
@@ -79,12 +80,13 @@ export function AuthorMonitorPanel({ account }: { account: ResearchAccount }) {
     {busy === 'refresh' && <p role="status" className="research-muted">正在从易撰刷新作品…</p>}
     {error && <p role="alert" className="research-error">{error}</p>}
     {!view && !busy && !error && <p className="research-muted">暂无本地记录。点击「刷新作品」从易撰获取。</p>}
-    {view && !view.items.length && <p className="research-muted">易撰在 {dateTime.format(new Date(view.fetchedAt))} 的查询中未返回可核对的作品。</p>}
+    {view?.monitorNote && <p className="research-muted">{view.monitorNote}</p>}
+    {view && !view.items.length && <p className="research-muted">{sourceLabel}在 {dateTime.format(new Date(view.fetchedAt))} 的查询中未返回可核对的作品。</p>}
     {view && !!view.items.length && <>
       <section className="research-monitor__overview" aria-label="近 7 天概况">
         <div className="research-monitor__heading">
           <h3>近 7 天概况</h3>
-          <p className="research-muted">易撰 · 上次获取 {dateTime.format(new Date(view.fetchedAt))}{view.partial ? ' · 部分作品' : ''}</p>
+          <p className="research-muted">{sourceLabel} · 上次查询 {dateTime.format(new Date(view.fetchedAt))}{view.partial ? ' · 部分作品' : ''}</p>
         </div>
         <div className="feedback-dashboard__cards">
           <div className="feedback-dashboard__stat"><span>作品累计{viewsLabel}</span><strong>{viewCounts.length ? metric(viewCounts.reduce((total, value) => total + value, 0)) : '暂无'}</strong>

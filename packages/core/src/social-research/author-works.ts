@@ -16,8 +16,11 @@ export type AuthorWorks = {
   fetchedAt: string;
   days: string[];
   partial: boolean;
+  source?: AuthorWorkSource;
+  monitorNote?: string;
   items: AuthorWork[];
 };
+type AuthorWorkSource = 'monitor' | 'library';
 export type AuthorWorksResponse = AuthorWorks & { sampleId: string };
 export type AuthorTopic = {
   name: string;
@@ -47,18 +50,23 @@ function secureUrl(value: unknown) {
   } catch { return null; }
 }
 
-function matchedWork(raw: unknown, platform: 'xiaohongshu' | 'douyin', authorId: string): AuthorWork | null {
+function matchedWork(raw: unknown, platform: 'xiaohongshu' | 'douyin', authorId: string, source: AuthorWorkSource): AuthorWork | false | null {
   const row = object(raw);
   const url = secureUrl(row?.url);
   if (!url || !(platform === 'xiaohongshu' ? xhsHosts : douyinHosts).includes(url.hostname)) return null;
   const profilePath = /^\/user\/profile\/([a-f0-9]{24})\/([a-f0-9]{24})\/?$/i.exec(url.pathname);
   const returnedId = row?.extAuthorId ?? object(row?.author)?.extAuthorId;
-  if (profilePath && profilePath[1]?.toLowerCase() !== authorId.toLowerCase()) return null;
-  if (returnedId !== undefined && returnedId !== authorId) return null;
-  if (!profilePath && returnedId !== authorId) return null;
+  const normalizeId = (id: string) => platform === 'xiaohongshu' ? id.toLowerCase() : id;
+  if (returnedId !== undefined && (typeof returnedId !== 'string' || !returnedId)) return null;
+  if (profilePath && typeof returnedId === 'string' && normalizeId(profilePath[1]!) !== normalizeId(returnedId)) return null;
+  const owner = profilePath?.[1] ?? returnedId;
+  if (!owner) return null;
+  if (normalizeId(owner) !== normalizeId(authorId)) return false;
   const workId = platform === 'xiaohongshu' ? (profilePath?.[2] ?? /^\/(?:explore|discovery\/item)\/([a-f0-9]{24})\/?$/i.exec(url.pathname)?.[1]) :
     /^\/(?:share\/)?(?:video|note|slides)\/(\d{10,25})\/?$/.exec(url.pathname)?.[1];
-  const published = typeof row?.publishedAt === 'string' && /(?:Z|[+-]\d\d:\d\d)$/.test(row.publishedAt) ? Date.parse(row.publishedAt) : NaN;
+  const publishedAt = typeof row?.publishedAt === 'string' ? row.publishedAt : '';
+  const published = /(?:Z|[+-]\d\d:\d\d)$/.test(publishedAt) ? Date.parse(publishedAt) :
+    source === 'monitor' && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$/.test(publishedAt) ? Date.parse(publishedAt.replace(' ', 'T') + '+08:00') : NaN;
   const title = typeof row?.title === 'string' ? row.title.trim().slice(0, 300) : '';
   if (!workId || !title || !Number.isFinite(published)) return null;
   const metrics = object(row?.metrics);
@@ -67,7 +75,7 @@ function matchedWork(raw: unknown, platform: 'xiaohongshu' | 'douyin', authorId:
 }
 
 export async function readAuthorWorks(account: ResearchAccount, now: number, fetchPage: (query: object) =>
-  Promise<{ items: unknown[]; data: Record<string, unknown> | null; fetchedAt: unknown }>): Promise<AuthorWorks> {
+  Promise<{ items: unknown[]; data: Record<string, unknown> | null; fetchedAt: unknown }>, source: AuthorWorkSource = 'library'): Promise<AuthorWorks> {
   const platform = account.platform === 'xhs' ? 'xiaohongshu' : 'douyin';
   const home = secureUrl(account.url);
   const authorId = home && (platform === 'xiaohongshu' && xhsHosts.includes(home.hostname) ?
@@ -81,17 +89,21 @@ export async function readAuthorWorks(account: ResearchAccount, now: number, fet
   let fetchedAt = new Date(now).toISOString();
   let partial = false;
   let checked = 0;
-  let page = 1;
-  for (let index = 0; index < maxPages; index++) {
-    const response = await fetchPage({ intent: 'works_search', scope: 'public', platform, authorName: account.name,
-      timeRange: '14d', page, pageSize, sort_by: 'published_at', order: 'desc' });
-    if (index === 0 && typeof response.fetchedAt === 'string' && Number.isFinite(Date.parse(response.fetchedAt)))
+  let snapshotId: string | undefined;
+  for (let page = 1; page <= maxPages; page++) {
+    const response = await fetchPage(source === 'monitor' ? { mode: 'timeline', platform,
+      startDate: days[0], endDate: days[13], page, pageSize, ...(snapshotId ? { snapshotId } : {}) } :
+      { intent: 'works_search', scope: 'public', platform, authorName: account.name, timeRange: '14d', page, pageSize, sort_by: 'published_at', order: 'desc' });
+    if (source === 'monitor' && page > 1 && response.data?.snapshotId !== snapshotId)
+      throw new Error('易撰监控快照已变化，请重新刷新作品。');
+    if (page === 1 && typeof response.fetchedAt === 'string' && Number.isFinite(Date.parse(response.fetchedAt)))
       fetchedAt = new Date(response.fetchedAt).toISOString();
     const fingerprint = response.items.map(item => object(item)?.id ?? object(item)?.url ?? null).join('|');
     if (seenPages.has(fingerprint) && response.items.length) { partial = true; break; }
     seenPages.add(fingerprint);
     for (const row of response.items.slice(0, pageSize)) {
-      const work = matchedWork(row, platform, authorId);
+      const work = matchedWork(row, platform, authorId, source);
+      if (work === false && source === 'monitor') continue;
       if (!work) { partial = true; continue; }
       checked++;
       if (days.includes(work.publishedOn) && !accepted.has(work.id)) accepted.set(work.id, work);
@@ -101,11 +113,15 @@ export async function readAuthorWorks(account: ResearchAccount, now: number, fet
       if (response.items.length > 0 && response.data?.hasMore !== false) partial = true;
       break;
     }
-    if (!response.items.length || response.data.nextPage !== page + 1 || index === maxPages - 1) { partial = true; break; }
-    page++;
+    if (!response.items.length || page === maxPages) { partial = true; break; }
+    if (source === 'monitor') {
+      const remoteSnapshot = response.data.snapshotId;
+      if (response.data.page !== page || typeof remoteSnapshot !== 'string' || !remoteSnapshot || remoteSnapshot.length > 200) { partial = true; break; }
+      snapshotId = remoteSnapshot;
+    } else if (response.data.nextPage !== page + 1) { partial = true; break; }
   }
-  if (partial && !checked) throw new Error('易撰未返回可核对归属的作品，请检查账号名称与公开主页。');
-  return { accountId: account.id, fetchedAt, days, partial, items: [...accepted.values()].sort((a, b) => b.publishedOn.localeCompare(a.publishedOn)) };
+  if (partial && !checked) throw new Error(source === 'monitor' ? '监控动态的账号归属或分页范围暂无法核对。' : '易撰未返回可核对归属的作品，请检查账号名称与公开主页。');
+  return { accountId: account.id, fetchedAt, days, partial, source, items: [...accepted.values()].sort((a, b) => b.publishedOn.localeCompare(a.publishedOn)) };
 }
 
 export function interactions(item: AuthorWork): number | null {

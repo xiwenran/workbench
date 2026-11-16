@@ -38,6 +38,8 @@ export class AuthorWorksCache {
       const saved = JSON.parse(await readFile(file, 'utf8')) as AuthorWorksResponse;
       if (saved.accountId !== account.id || saved.sampleId !== snapshotName.exec(latest)?.[2] ||
           !Number.isFinite(Date.parse(saved.fetchedAt)) || typeof saved.partial !== 'boolean' ||
+          saved.source !== undefined && saved.source !== 'monitor' && saved.source !== 'library' ||
+          saved.monitorNote !== undefined && (typeof saved.monitorNote !== 'string' || saved.monitorNote.length > 500) ||
           !Array.isArray(saved.days) || saved.days.length !== 14 || saved.days.some(day => !/^\d{4}-\d{2}-\d{2}$/.test(day)) ||
           !Array.isArray(saved.items) || saved.items.length > 80 || saved.items.some(item => !item || typeof item.title !== 'string' ||
             typeof item.id !== 'string' || typeof item.url !== 'string' || !item.url.startsWith('https://') || !saved.days.includes(item.publishedOn) ||

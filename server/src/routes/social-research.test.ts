@@ -36,18 +36,23 @@ test('动态监控首次也只读缓存，手动刷新成功后保存、重开�
   const work = { id: 'a'.repeat(24), title: '神话阅读', publishedOn: day, views: 120, likes: 9, saves: 4, comments: 2, url: account.url + '/' + 'a'.repeat(24) };
   const root = await mkdtemp(path.join(os.tmpdir(), 'author-cache-'));
   let refreshes = 0;
-  let result: 'works' | 'timeout' | 'empty' = 'works';
+  let result: 'works' | 'timeout' | 'monitor-error' | 'library' | 'empty' = 'works';
   let classifications = 0;
   function openApp() {
     const topics = new YizhuanTopics(path.join(root, 'topics.json'), async (args, trigger, _signal, timeout) => {
       refreshes++;
-      assert.equal(JSON.parse(args[2]!).forceRefresh, true);
+      const monitor = args[0] === 'execute';
+      const input = JSON.parse(args[monitor ? 4 : 2]!);
       assert.equal(trigger, 'user_initiated');
-      assert.equal(timeout, 25_000);
-      if (result === 'timeout') throw new Error('易撰查询超时');
-      const items = result === 'empty' ? [] : [{ title: work.title, url: work.url, publishedAt: day + 'T02:00:00Z',
-        metrics: { view: work.views, like: work.likes, favorite: work.saves, comment: work.comments } }];
-      return { status: items.length ? 'success' : 'empty', fetchedAt: day + 'T03:00:00Z', data: { items, hasMore: false } };
+      assert.equal(timeout, monitor ? 15_000 : 25_000);
+      if (monitor) {
+        assert.deepEqual(args.slice(0, 4), ['execute', '--ability', 'radar', '--params']);
+        assert.deepEqual(input, { mode: 'timeline', platform: 'xiaohongshu', startDate: '2026-11-03', endDate: day, page: 1, pageSize: 20 });
+      } else assert.equal(input.forceRefresh, true);
+      if (result === 'timeout' || result === 'monitor-error' && monitor) throw new Error('易撰查询超时');
+      const items = (monitor ? result === 'works' : result === 'library') ? [{ title: work.title, url: work.url, publishedAt: day + 'T02:00:00Z',
+        metrics: { view: work.views, like: work.likes, favorite: work.saves, comment: work.comments } }] : [];
+      return { status: items.length ? 'success' : 'empty', fetchedAt: day + 'T03:00:00Z', data: { items, hasMore: false, fetchedAt: day + 'T03:00:00Z' } };
     }, () => Date.parse(day + 'T03:00:00Z'));
     const app = new Hono().route('/api', createSocialResearchRouter(service,
       { port: 1234, sessionToken: 'synthetic-session' }, undefined, undefined, topics, async ({ items }) => {
@@ -74,6 +79,7 @@ test('动态监控首次也只读缓存，手动刷新成功后保存、重开�
   const [first, simultaneous] = await Promise.all([refresh(), refresh()]).then(responses => Promise.all(responses.map(r => r.json())));
   assert.deepEqual(first, simultaneous);
   assert.equal(refreshes, 1);
+  assert.equal(first.source, 'monitor');
   app = openApp();
   assert.deepEqual(await current(), first);
   assert.equal(refreshes, 1);
@@ -82,8 +88,13 @@ test('动态监控首次也只读缓存，手动刷新成功后保存、重开�
   assert.equal(failed.status, 400);
   assert.match((await failed.json()).error, /超时/);
   assert.deepEqual(await current(), first);
-  result = 'works';
+  result = 'monitor-error';
+  assert.equal((await refresh()).status, 400);
+  assert.deepEqual(await current(), first);
+  result = 'library';
   const second = await (await refresh()).json();
+  assert.equal(second.source, 'library');
+  assert.match(second.monitorNote, /账号监控尚未返回/);
   assert.notEqual(first.sampleId, second.sampleId);
   assert.equal((await post(source + '/topics', { sampleId: first.sampleId })).status, 409);
   assert.equal((await post(other + '/topics', { sampleId: second.sampleId })).status, 409);

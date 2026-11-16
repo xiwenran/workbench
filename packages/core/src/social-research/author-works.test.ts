@@ -45,3 +45,25 @@ test('重复分页只计算已确认的样本，并标明部分覆盖', async ()
   assert.equal(result.partial, true);
   assert.equal(result.items.length, 1);
 });
+
+test('账号监控只纳入所选作者，续页沿用相同快照与北京时间范围', async () => {
+  const time = '2026-11-16T02:03:00.000Z';
+  const query = { mode: 'timeline', platform: 'xiaohongshu', startDate: '2026-11-03', endDate: '2026-11-16', pageSize: 20 };
+  const requests: object[] = [];
+  const result = await readAuthorWorks(account, now, async next => {
+    requests.push(next);
+    const page = (next as { page: number }).page;
+    return { fetchedAt: time, data: { snapshotId: 'monitor-sample', page, hasMore: page === 1 },
+      items: page === 1 ? [row('a', '2026-11-10 00:03:00', stranger)] : [row('b', '2026-11-09 23:59:00')] };
+  }, 'monitor');
+  assert.deepEqual(requests, [{ ...query, page: 1 }, { ...query, page: 2, snapshotId: 'monitor-sample' }]);
+  assert.equal(result.source, 'monitor');
+  assert.equal(result.partial, false);
+  assert.equal(result.fetchedAt, time);
+  assert.deepEqual(result.items.map(x => [x.id[0], x.publishedOn, x.views, x.likes, x.saves, x.comments]), [['b', '2026-11-09', 120, 8, 2, 0]]);
+  await assert.rejects(readAuthorWorks(account, now, async next => {
+    const page = (next as { page: number }).page;
+    return { fetchedAt: time, data: { page, hasMore: page === 1, snapshotId: 'snapshot-' + page },
+      items: [row('a', '2026-11-10 00:03:00')] };
+  }, 'monitor'), /快照已变化/);
+});

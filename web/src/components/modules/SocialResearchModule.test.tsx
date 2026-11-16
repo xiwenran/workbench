@@ -29,6 +29,8 @@ test("动态监控按账号读取作品，采集历史、助理成果和内容�
     if (refresh && nextRefreshFails) throw new Error("易撰查询超时");
     return {
       accountId, sampleId: "sample", fetchedAt: "2026-11-16T03:00:00.000Z", partial: false,
+      source: refresh ? "library" as const : "monitor" as const,
+      monitorNote: refresh ? "易撰账号监控尚未返回该账号近 14 天的动态。" : undefined,
       days: Array.from({ length: 14 }, (_, i) => "2026-11-" + String(i + 3).padStart(2, "0")),
       items: [
         { id: "own", title: "实际所选账号作品", url: "https://www.xiaohongshu.com/", publishedOn: "2026-11-15", views: refresh ? 0 : 985, likes: 9, saves: 2, comments: 0 },
@@ -92,6 +94,7 @@ test("动态监控按账号读取作品，采集历史、助理成果和内容�
     assert.equal(works.mock.calls[0]?.arguments[2], false);
     assert.ok(host.querySelector(".research-main--monitor"));
     assert.match(host.querySelector('[aria-label="近 7 天概况"]')?.textContent ?? "", /作品累计浏览量9851／2 篇可统计/);
+    assert.match(host.textContent ?? "", /易撰账号监控 · 上次查询/);
     assert.match(host.querySelector('[aria-label="近期高表现作品"]')?.textContent ?? "", /实际所选账号作品985/);
     assert.doesNotMatch(host.querySelector('[aria-label="近期高表现作品"]')?.textContent ?? "", /浏览量待核实的作品/);
     assert.match(host.textContent ?? "", /近 7 天与前 7 天/);
@@ -101,6 +104,7 @@ test("动态监控按账号读取作品，采集历史、助理成果和内容�
     await act(async () => refreshWorks.click());
     assert.equal(works.mock.calls[1]?.arguments[2], true);
     assert.match(host.querySelector('[aria-label="近 7 天概况"]')?.textContent ?? "", /作品累计浏览量暂无/);
+    assert.match(host.textContent ?? "", /易撰账号监控尚未返回.*易撰作品库 · 上次查询/);
     assert.match(host.querySelector('[aria-label="近期高表现作品"]')?.textContent ?? "", /累计互动.*浏览量待核实的作品62/);
     nextRefreshFails = true;
     await act(async () => refreshWorks.click());

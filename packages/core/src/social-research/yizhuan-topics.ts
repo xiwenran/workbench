@@ -157,6 +157,24 @@ export class YizhuanTopics {
     const timeout = AbortSignal.timeout(45_000);
     const signal = AbortSignal.any([this.shutdown.signal, timeout]);
     try {
+      const monitorTimeout = AbortSignal.timeout(18_000);
+      const monitorSignal = AbortSignal.any([signal, monitorTimeout]);
+      let monitorNote = '易撰账号监控尚未返回该账号近 14 天的动态。';
+      let monitorFailed = false;
+      const monitored = await readAuthorWorks(account, this.now(), async query => {
+        monitorSignal.throwIfAborted();
+        const response = await this.call(['execute', '--ability', 'radar', '--params', JSON.stringify(query)], 'user_initiated', monitorSignal, 15_000);
+        monitorSignal.throwIfAborted();
+        const page = itemsOf(response);
+        return { ...page, fetchedAt: page.data?.fetchedAt };
+      }, 'monitor').catch(error => {
+        signal.throwIfAborted();
+        monitorFailed = true;
+        monitorNote = '易撰账号监控读取失败。' + (monitorTimeout.aborted ? '查询超时。' : error instanceof Error ? error.message : unavailable);
+        return null;
+      });
+      if (monitored?.items.length) return await this.authorCache.save(account, monitored);
+
       const works = await readAuthorWorks(account, this.now(), async query => {
         signal.throwIfAborted();
         const response = await this.call(['query', '--json', JSON.stringify({ ...query, forceRefresh: true })], 'user_initiated', signal, 25_000);
@@ -164,7 +182,8 @@ export class YizhuanTopics {
         return { ...itemsOf(response), fetchedAt: record(response)?.fetchedAt };
       });
       signal.throwIfAborted();
-      return await this.authorCache.save(account, works);
+      if (monitorFailed && !works.items.length) throw new Error(monitorNote);
+      return await this.authorCache.save(account, { ...works, monitorNote });
     } catch (error) {
       if (timeout.aborted && signal.reason === timeout.reason) throw new Error('易撰读取近期作品超时，请刷新作品后重试。');
       throw error;
