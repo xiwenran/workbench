@@ -6,14 +6,13 @@ import { localSessionGuard, type LocalSessionOptions } from '../local-session.js
 import type { ResearchEnvironmentManager } from '../../../packages/core/src/social-research/environment.js';
 import { AssistantPreviewError, type AssistantResult } from "../../../packages/core/src/personal-assistant-preview.js";
 import { Readable } from 'node:stream';
-import { randomUUID } from 'node:crypto';
 import type { YizhuanTopics } from '../../../packages/core/src/social-research/yizhuan-topics.js';
-import { analyzeAuthorTopics, type AuthorWorksResponse } from '../../../packages/core/src/social-research/author-works.js';
+import { analyzeAuthorTopics } from '../../../packages/core/src/social-research/author-works.js';
 import type { FeedbackTopicClassifier } from '../../../packages/core/src/operations-feedback-topics.js';
 
 export function createSocialResearchRouter(service: SocialResearchWorkspace, options: LocalSessionOptions, environment?: ResearchEnvironmentManager,
   assistant?: { available(projectId: string): boolean; read(projectId: string, kind: string, id: string): Promise<AssistantResult> },
-  topics?: Pick<YizhuanTopics, 'view' | 'refresh' | 'comments'> & Partial<Pick<YizhuanTopics, 'authorWorks'>>,
+  topics?: Pick<YizhuanTopics, 'view' | 'refresh' | 'comments'> & Partial<Pick<YizhuanTopics, 'cachedAuthorWorks' | 'refreshAuthorWorks'>>,
   classifyAuthor?: FeedbackTopicClassifier) {
   const app = new Hono();
   app.use('/research/*', localSessionGuard(options));
@@ -87,26 +86,33 @@ export function createSocialResearchRouter(service: SocialResearchWorkspace, opt
     return c.json(jobs.map(({ items, ...job }) => ({ ...job, itemCount: items.length })));
   });
   app.get('/research/projects/:projectId/accounts', async c => c.json(await service.accounts(c.req.param('projectId'))));
-  const authorSamples = new Map<string, AuthorWorksResponse>();
   const accountRoute = '/research/projects/:projectId/accounts/:accountId';
+  const getAccount = async (projectId: string, accountId: string) => (await service.accounts(projectId)).find(item => item.id === accountId);
   app.get(accountRoute + '/works', async c => {
     const { projectId, accountId } = c.req.param();
-    const account = (await service.accounts(projectId)).find(item => item.id === accountId);
+    const account = await getAccount(projectId, accountId);
     if (!account) return c.json({ error: '找不到该关注账号。' }, 404);
-    if (!topics?.authorWorks) return c.json({ error: '当前工作台未连接易撰作品查询。' }, 503);
-    const result = { ...await topics.authorWorks(account, c.req.query('refresh') === '1', c.req.raw.signal), sampleId: randomUUID() };
-    const key = JSON.stringify([projectId, accountId]);
-    authorSamples.delete(key);
-    if (authorSamples.size >= 200) authorSamples.delete(authorSamples.keys().next().value!);
-    authorSamples.set(key, result);
-    return c.json(result);
+    if (!topics?.cachedAuthorWorks) return c.json({ error: '当前工作台未启用作品缓存。' }, 503);
+    return c.json(await topics.cachedAuthorWorks(account));
+  });
+  app.post(accountRoute + '/works/refresh', async c => {
+    const body = await c.req.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length)
+      return c.json({ error: '刷新作品不接收额外参数。' }, 400);
+    const { projectId, accountId } = c.req.param();
+    const account = await getAccount(projectId, accountId);
+    if (!account) return c.json({ error: '找不到该关注账号。' }, 404);
+    if (!topics?.refreshAuthorWorks) return c.json({ error: '当前工作台未连接易撰作品查询。' }, 503);
+    return c.json(await topics.refreshAuthorWorks(account));
   });
   app.post(accountRoute + '/topics', async c => {
     const { projectId, accountId } = c.req.param();
     const body = await c.req.json();
-    const result = authorSamples.get(JSON.stringify([projectId, accountId]));
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 1 ||
-      typeof body.sampleId !== 'string' || !result || result.sampleId !== body.sampleId)
+      typeof body.sampleId !== 'string') return c.json({ error: '选题分析参数无效。' }, 400);
+    const account = await getAccount(projectId, accountId);
+    const result = account && await topics?.cachedAuthorWorks?.(account);
+    if (!result || result.sampleId !== body.sampleId)
       return c.json({ error: '作品列表已变化，请刷新该账号后再分析。' }, 409);
     if (!classifyAuthor) return c.json({ error: '请先连接工作台 AI，再分析选题。' }, 503);
     const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(90_000)]);

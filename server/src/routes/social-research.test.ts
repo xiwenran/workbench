@@ -5,6 +5,7 @@ import { Hono } from 'hono';
 import { createSocialResearchRouter } from './social-research.js';
 import type { SocialResearchWorkspace } from '../../../packages/core/src/social-research/workspace.js';
 import type { ResearchEnvironmentManager } from '../../../packages/core/src/social-research/environment.js';
+import { YizhuanTopics } from '../../../packages/core/src/social-research/yizhuan-topics.js';
 
 test('热点读取和评论沿用本机鉴权，只接受固定操作', async () => {
   let refreshes = 0, comments = 0;
@@ -28,48 +29,77 @@ test('热点读取和评论沿用本机鉴权，只接受固定操作', async ()
   assert.equal(comments, 1);
 });
 
-test('关注账号选题分析使用当前项目最新作品样本', async () => {
-  const account = { id: 'author', projectId: 'owned', platform: 'xhs', name: '示例账号', url: 'https://www.xiaohongshu.com/user/profile/0123456789abcdef01234567' } as const;
+test('动态监控首次也只读缓存，手动刷新成功后保存、重开可读、失效样本不可用于分析', async () => {
+  const account = { id: 'author', projectId: 'owned', platform: 'xhs', name: '示例账号', url: 'https://www.xiaohongshu.com/user/profile/0123456789abcdef01234567', createdAt: '2026-11-01T00:00:00Z' } as const;
   const service = { accounts: async (id: string) => id === 'owned' ? [account] : [] } as unknown as SocialResearchWorkspace;
   const day = '2026-11-16';
-  const work = { id: 'work', title: '神话阅读', publishedOn: day, views: 120, likes: 9, saves: 4, comments: 2, url: 'https://www.xiaohongshu.com/explore/0123456789abcdef01234567' };
-  const view = { boards: {}, refreshing: false } as unknown as Awaited<ReturnType<import('../../../packages/core/src/social-research/yizhuan-topics.js').YizhuanTopics['view']>>;
-  const refreshes: boolean[] = [];
+  const work = { id: 'a'.repeat(24), title: '神话阅读', publishedOn: day, views: 120, likes: 9, saves: 4, comments: 2, url: account.url + '/' + 'a'.repeat(24) };
+  const root = await mkdtemp(path.join(os.tmpdir(), 'author-cache-'));
+  let refreshes = 0;
+  let result: 'works' | 'timeout' | 'empty' = 'works';
   let classifications = 0;
-  const app = new Hono().route('/api', createSocialResearchRouter(service,
-    { port: 1234, sessionToken: 'synthetic-session' }, undefined, undefined, {
-      view: async () => view,
-      refresh: async () => view,
-      comments: async () => ({ items: [], nextCursor: null, continuationUnknown: false }),
-      authorWorks: async (requestedAccount, refresh) => {
-        assert.equal(requestedAccount.id, account.id);
-        refreshes.push(refresh ?? false);
-        return { accountId: account.id, days: Array(14).fill(day), partial: false, fetchedAt: day, items: [work] };
-      }
-    }, async ({ items }) => {
+  function openApp() {
+    const topics = new YizhuanTopics(path.join(root, 'topics.json'), async (args, trigger, _signal, timeout) => {
+      refreshes++;
+      assert.equal(JSON.parse(args[2]!).forceRefresh, true);
+      assert.equal(trigger, 'user_initiated');
+      assert.equal(timeout, 25_000);
+      if (result === 'timeout') throw new Error('易撰查询超时');
+      const items = result === 'empty' ? [] : [{ title: work.title, url: work.url, publishedAt: day + 'T02:00:00Z',
+        metrics: { view: work.views, like: work.likes, favorite: work.saves, comment: work.comments } }];
+      return { status: items.length ? 'success' : 'empty', fetchedAt: day + 'T03:00:00Z', data: { items, hasMore: false } };
+    }, () => Date.parse(day + 'T03:00:00Z'));
+    const app = new Hono().route('/api', createSocialResearchRouter(service,
+      { port: 1234, sessionToken: 'synthetic-session' }, undefined, undefined, topics, async ({ items }) => {
       classifications++;
       assert.deepEqual(items, [{ id: work.id, title: work.title }]);
       return [{ id: work.id, topic: work.title }];
     }));
-  withLocalHttp(app, 1234);
+    withLocalHttp(app, 1234);
+    return app;
+  }
+  let app = openApp();
   const source = 'http://127.0.0.1:1234/api/research/projects/owned/accounts/author';
   const headers = { host: '127.0.0.1:1234', 'x-tuyan-session': 'synthetic-session', 'content-type': 'application/json' };
-  const post = (origin: string, sampleId: string) => app.request(origin + '/topics', { method: 'POST', headers, body: JSON.stringify({ sampleId }) });
+  const post = (url: string, body: object = {}) => app.request(url, { method: 'POST', headers, body: JSON.stringify(body) });
+  const current = () => app.request(source + '/works', { headers }).then(response => response.json());
+  const refresh = () => post(source + '/works/refresh');
   assert.equal((await app.request(source + '/works')).status, 401);
   const other = source.replace('/owned/', '/other/');
   assert.equal((await app.request(other + '/works', { headers })).status, 404);
-  const first = await (await app.request(source + '/works', { headers })).json();
-  const second = await (await app.request(source + '/works?refresh=1', { headers })).json();
+  assert.equal(await current(), null);
+  assert.equal(await (await app.request(source + '/works?refresh=1', { headers })).json(), null);
+  assert.equal((await post(source + '/works/refresh', { extra: true })).status, 400);
+  assert.equal(refreshes, 0);
+  const [first, simultaneous] = await Promise.all([refresh(), refresh()]).then(responses => Promise.all(responses.map(r => r.json())));
+  assert.deepEqual(first, simultaneous);
+  assert.equal(refreshes, 1);
+  app = openApp();
+  assert.deepEqual(await current(), first);
+  assert.equal(refreshes, 1);
+  result = 'timeout';
+  const failed = await refresh();
+  assert.equal(failed.status, 400);
+  assert.match((await failed.json()).error, /超时/);
+  assert.deepEqual(await current(), first);
+  result = 'works';
+  const second = await (await refresh()).json();
   assert.notEqual(first.sampleId, second.sampleId);
-  assert.deepEqual(refreshes, [false, true]);
-  assert.equal((await post(source, first.sampleId)).status, 409);
-  assert.equal((await post(other, second.sampleId)).status, 409);
+  assert.equal((await post(source + '/topics', { sampleId: first.sampleId })).status, 409);
+  assert.equal((await post(other + '/topics', { sampleId: second.sampleId })).status, 409);
   assert.equal(classifications, 0);
-  const response = await post(source, second.sampleId);
+  const response = await post(source + '/topics', { sampleId: second.sampleId });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), [{ name: work.title, recent: 1, previous: 0, recentMedian: 15, previousMedian: null,
     recentMeasured: 1, previousMeasured: 0, representative: work }]);
   assert.equal(classifications, 1);
+  result = 'empty';
+  const empty = await (await refresh()).json();
+  assert.deepEqual(empty.items, []);
+  assert.deepEqual(await current(), empty);
+  const directory = path.join(root, 'content-radar-author-works');
+  const [key] = await readdir(directory);
+  assert.equal((await readdir(path.join(directory, key!))).length, 3);
 });
 
 test('任务停止与重试沿用本机会话保护，不接受额外参数', async () => {
@@ -87,7 +117,7 @@ test('任务停止与重试沿用本机会话保护，不接受额外参数', as
   assert.equal((await app.request(url + 'retry', { method: 'POST', headers, body: '{}' })).status, 202);
   assert.equal(cancels, 1); assert.equal(retries, 1);
 });
-import { mkdtemp, mkdir, readFile, writeFile, open } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, open, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';

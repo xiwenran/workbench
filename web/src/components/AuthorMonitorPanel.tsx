@@ -18,7 +18,7 @@ function workInteractions(work: AuthorWork) {
 export function AuthorMonitorPanel({ account }: { account: ResearchAccount }) {
   const [view, setView] = useState<AuthorWorksResponse | null>(null);
   const [topics, setTopics] = useState<AuthorTopic[] | null>(null);
-  const [busy, setBusy] = useState<'works' | 'topics' | null>('works');
+  const [busy, setBusy] = useState<'cache' | 'refresh' | 'topics' | null>('cache');
   const [error, setError] = useState('');
   const request = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -26,7 +26,7 @@ export function AuthorMonitorPanel({ account }: { account: ResearchAccount }) {
     return () => request.current?.abort();
   }, [account.projectId, account.id]);
 
-  function start(kind: 'works' | 'topics') {
+  function start(kind: 'cache' | 'refresh' | 'topics') {
     request.current?.abort();
     request.current = new AbortController();
     setError('');
@@ -34,15 +34,18 @@ export function AuthorMonitorPanel({ account }: { account: ResearchAccount }) {
     return request.current.signal;
   }
   async function loadWorks(refresh: boolean) {
-    const signal = start('works');
+    const signal = start(refresh ? 'refresh' : 'cache');
     try {
       const data = await socialResearchApi.authorWorks(account.projectId, account.id, refresh, signal);
       if (signal.aborted) return;
-      if (data.accountId !== account.id) throw new Error('返回作品与所选账号不一致。');
+      if (data && data.accountId !== account.id) throw new Error('返回作品与所选账号不一致。');
       setView(data);
       setTopics(null);
     } catch (cause) {
-      if (!signal.aborted) setError(cause instanceof Error ? cause.message : '作品读取失败。');
+      if (!signal.aborted) {
+        const problem = cause instanceof Error ? cause.message : '作品读取失败。';
+        setError(refresh && view ? `${problem} 已保留上次保存的数据。` : problem);
+      }
     } finally { if (!signal.aborted) setBusy(null); }
   }
   async function analyze() {
@@ -72,20 +75,23 @@ export function AuthorMonitorPanel({ account }: { account: ResearchAccount }) {
       <div><h3>{account.name}</h3><a href={account.url} target="_blank" rel="noreferrer">查看主页</a></div>
       <button className="ghost-button" type="button" disabled={!!busy} onClick={() => void loadWorks(true)}>刷新作品</button>
     </div>
-    {busy === 'works' && <p role="status" className="research-muted">正在从易撰读取近期作品…</p>}
+    {busy === 'cache' && <p role="status" className="research-muted">正在读取本地记录…</p>}
+    {busy === 'refresh' && <p role="status" className="research-muted">正在从易撰刷新作品…</p>}
     {error && <p role="alert" className="research-error">{error}</p>}
-    {view && <>
+    {!view && !busy && !error && <p className="research-muted">暂无本地记录。点击「刷新作品」从易撰获取。</p>}
+    {view && !view.items.length && <p className="research-muted">易撰在 {dateTime.format(new Date(view.fetchedAt))} 的查询中未返回可核对的作品。</p>}
+    {view && !!view.items.length && <>
       <section className="research-monitor__overview" aria-label="近 7 天概况">
         <div className="research-monitor__heading">
           <h3>近 7 天概况</h3>
-          <p className="research-muted">易撰收录 · {dateTime.format(new Date(view.fetchedAt))} 取得{view.partial ? ' · 部分作品' : ''}</p>
+          <p className="research-muted">易撰 · 上次获取 {dateTime.format(new Date(view.fetchedAt))}{view.partial ? ' · 部分作品' : ''}</p>
         </div>
         <div className="feedback-dashboard__cards">
           <div className="feedback-dashboard__stat"><span>作品累计{viewsLabel}</span><strong>{viewCounts.length ? metric(viewCounts.reduce((total, value) => total + value, 0)) : '暂无'}</strong>
             <small>{viewCounts.length ? `${viewCounts.length}／${recent.length} 篇可统计` : '暂无可核对的数据'}</small></div>
           <div className="feedback-dashboard__stat"><span>单篇互动中位数</span><strong>{metric(median)}</strong>
             <small>{engagement.length}／{recent.length} 篇有完整互动</small></div>
-          <div className="feedback-dashboard__stat"><span>近 7 天发布</span><strong>{recent.length} 篇</strong><small>前 7 天 {previous} 篇</small></div>
+          <div className="feedback-dashboard__stat"><span>近 7 天收录</span><strong>{recent.length} 篇</strong><small>前 7 天 {previous} 篇</small></div>
           <div className="feedback-dashboard__stat"><span>最近收录的发布日</span><strong>{view.items[0]?.publishedOn.slice(5) ?? '—'}</strong><small>北京时间</small></div>
         </div>
       </section>

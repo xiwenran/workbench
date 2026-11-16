@@ -34,7 +34,7 @@ export const socialResearchApi = {
   installApp: (platform: NativePlatform, file: string) => request<{ state: string }>('setup/app', { platform, file }),
   accounts: (id: string) => request<ResearchAccount[]>(`projects/${encodeURIComponent(id)}/accounts`),
   authorWorks: (id: string, accountId: string, refresh: boolean, signal: AbortSignal) =>
-    request<AuthorWorksResponse>(`${account(id, accountId)}/works${refresh ? '?refresh=1' : ''}`, undefined, signal),
+    request<AuthorWorksResponse | null>(`${account(id, accountId)}/works${refresh ? '/refresh' : ''}`, refresh ? {} : undefined, signal),
   authorTopics: (id: string, accountId: string, sampleId: string, signal: AbortSignal) =>
     request<AuthorTopic[]>(`${account(id, accountId)}/topics`, { sampleId }, signal),
   addAccount: (id: string, input: { name: string; platform: NativePlatform; url: string }) =>

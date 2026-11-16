@@ -5,7 +5,8 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { ResearchAccount } from './workspace.js';
-import { readAuthorWorks, type AuthorWorks } from './author-works.js';
+import { readAuthorWorks, type AuthorWorksResponse } from './author-works.js';
+import { AuthorWorksCache } from './author-works-cache.js';
 
 export const topicPlatforms = ['douyin', 'xiaohongshu', 'bilibili', 'weibo'] as const;
 export type TopicPlatform = typeof topicPlatforms[number];
@@ -19,7 +20,7 @@ export type CommentPage = {
   nextCursor: CommentCursor | null; continuationUnknown: boolean;
 };
 type Trigger = 'user_initiated' | 'automated';
-type Call = (args: string[], trigger: Trigger, signal: AbortSignal) => Promise<unknown>;
+type Call = (args: string[], trigger: Trigger, signal: AbortSignal, timeoutMs?: number) => Promise<unknown>;
 type Snapshot = { version: 1; lastSlot: string | null; boards: TopicsView['boards'] };
 const run = promisify(execFile);
 const unavailable = '易撰暂未返回可用数据，请稍后手动重试。';
@@ -40,7 +41,7 @@ function requestProblem(error: unknown): string {
 }
 
 export function localYizhuan(node: string): Call {
-  return async (args, trigger, signal) => {
+  return async (args, trigger, signal, timeoutMs = 15_000) => {
     signal.throwIfAborted();
     const root = path.join(homedir(), '.local', 'share', 'yizhuan-cli');
     const entry = await realpath(path.join(homedir(), '.local', 'bin', 'yizhuan')).catch(() => null);
@@ -48,7 +49,7 @@ export function localYizhuan(node: string): Call {
       throw new Error('本机易撰未就绪，请检查已安装的易撰 CLI。');
     try {
       const { stdout } = await run(node, [entry, ...args], {
-        encoding: 'utf8', maxBuffer: 1_048_576, timeout: 15_000, killSignal: 'SIGKILL', signal,
+        encoding: 'utf8', maxBuffer: 1_048_576, timeout: timeoutMs, killSignal: 'SIGKILL', signal,
         env: { ELECTRON_RUN_AS_NODE: '1', YIZHUAN_TRIGGER: trigger, YIZHUAN_TELEMETRY: '0' },
       });
       return JSON.parse(stdout);
@@ -132,19 +133,38 @@ export class YizhuanTopics {
   private lastTick?: string;
   private retryAfter = 0;
   private refreshProblem?: string;
+  private readonly authorCache: AuthorWorksCache;
+  private readonly authorRefreshes = new Map<string, Promise<AuthorWorksResponse>>();
 
-  constructor(private readonly file: string, private readonly call: Call, private readonly now = Date.now) {}
+  constructor(private readonly file: string, private readonly call: Call, private readonly now = Date.now) {
+    this.authorCache = new AuthorWorksCache(path.join(path.dirname(file), 'content-radar-author-works'));
+  }
 
-  async authorWorks(account: ResearchAccount, refresh: boolean, requestSignal: AbortSignal): Promise<AuthorWorks> {
-    const timeout = AbortSignal.timeout(30_000);
-    const signal = AbortSignal.any([requestSignal, this.shutdown.signal, timeout]);
+  cachedAuthorWorks(account: ResearchAccount) {
+    return this.authorCache.read(account);
+  }
+
+  refreshAuthorWorks(account: ResearchAccount): Promise<AuthorWorksResponse> {
+    const key = this.authorCache.key(account);
+    const inProgress = this.authorRefreshes.get(key);
+    if (inProgress) return inProgress;
+    const refresh = this.fetchAuthorWorks(account).finally(() => this.authorRefreshes.delete(key));
+    this.authorRefreshes.set(key, refresh);
+    return refresh;
+  }
+
+  private async fetchAuthorWorks(account: ResearchAccount): Promise<AuthorWorksResponse> {
+    const timeout = AbortSignal.timeout(45_000);
+    const signal = AbortSignal.any([this.shutdown.signal, timeout]);
     try {
-      return await readAuthorWorks(account, this.now(), async query => {
+      const works = await readAuthorWorks(account, this.now(), async query => {
         signal.throwIfAborted();
-        const response = await this.call(['query', '--json', JSON.stringify({ ...query, ...(refresh ? { forceRefresh: true } : {}) })], 'user_initiated', signal);
+        const response = await this.call(['query', '--json', JSON.stringify({ ...query, forceRefresh: true })], 'user_initiated', signal, 25_000);
         signal.throwIfAborted();
         return { ...itemsOf(response), fetchedAt: record(response)?.fetchedAt };
       });
+      signal.throwIfAborted();
+      return await this.authorCache.save(account, works);
     } catch (error) {
       if (timeout.aborted && signal.reason === timeout.reason) throw new Error('易撰读取近期作品超时，请刷新作品后重试。');
       throw error;
