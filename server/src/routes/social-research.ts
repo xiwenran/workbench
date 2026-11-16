@@ -6,11 +6,15 @@ import { localSessionGuard, type LocalSessionOptions } from '../local-session.js
 import type { ResearchEnvironmentManager } from '../../../packages/core/src/social-research/environment.js';
 import { AssistantPreviewError, type AssistantResult } from "../../../packages/core/src/personal-assistant-preview.js";
 import { Readable } from 'node:stream';
+import { randomUUID } from 'node:crypto';
 import type { YizhuanTopics } from '../../../packages/core/src/social-research/yizhuan-topics.js';
+import { analyzeAuthorTopics, type AuthorWorksResponse } from '../../../packages/core/src/social-research/author-works.js';
+import type { FeedbackTopicClassifier } from '../../../packages/core/src/operations-feedback-topics.js';
 
 export function createSocialResearchRouter(service: SocialResearchWorkspace, options: LocalSessionOptions, environment?: ResearchEnvironmentManager,
   assistant?: { available(projectId: string): boolean; read(projectId: string, kind: string, id: string): Promise<AssistantResult> },
-  topics?: Pick<YizhuanTopics, 'view' | 'refresh' | 'comments'>) {
+  topics?: Pick<YizhuanTopics, 'view' | 'refresh' | 'comments'> & Partial<Pick<YizhuanTopics, 'authorWorks'>>,
+  classifyAuthor?: FeedbackTopicClassifier) {
   const app = new Hono();
   app.use('/research/*', localSessionGuard(options));
   app.use('/research/*', bodyLimit({ maxSize: 64 * 1024 }));
@@ -83,6 +87,31 @@ export function createSocialResearchRouter(service: SocialResearchWorkspace, opt
     return c.json(jobs.map(({ items, ...job }) => ({ ...job, itemCount: items.length })));
   });
   app.get('/research/projects/:projectId/accounts', async c => c.json(await service.accounts(c.req.param('projectId'))));
+  const authorSamples = new Map<string, AuthorWorksResponse>();
+  const accountRoute = '/research/projects/:projectId/accounts/:accountId';
+  app.get(accountRoute + '/works', async c => {
+    const { projectId, accountId } = c.req.param();
+    const account = (await service.accounts(projectId)).find(item => item.id === accountId);
+    if (!account) return c.json({ error: '找不到该关注账号。' }, 404);
+    if (!topics?.authorWorks) return c.json({ error: '当前工作台未连接易撰作品查询。' }, 503);
+    const result = { ...await topics.authorWorks(account, c.req.query('refresh') === '1', c.req.raw.signal), sampleId: randomUUID() };
+    const key = JSON.stringify([projectId, accountId]);
+    authorSamples.delete(key);
+    if (authorSamples.size >= 200) authorSamples.delete(authorSamples.keys().next().value!);
+    authorSamples.set(key, result);
+    return c.json(result);
+  });
+  app.post(accountRoute + '/topics', async c => {
+    const { projectId, accountId } = c.req.param();
+    const body = await c.req.json();
+    const result = authorSamples.get(JSON.stringify([projectId, accountId]));
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 1 ||
+      typeof body.sampleId !== 'string' || !result || result.sampleId !== body.sampleId)
+      return c.json({ error: '作品列表已变化，请刷新该账号后再分析。' }, 409);
+    if (!classifyAuthor) return c.json({ error: '请先连接工作台 AI，再分析选题。' }, 503);
+    const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(90_000)]);
+    return c.json(await analyzeAuthorTopics(result, classifyAuthor, signal));
+  });
   app.post('/research/projects/:projectId/accounts', async c => {
     const body = await c.req.json();
     if (!body || typeof body !== 'object' || Array.isArray(body) ||

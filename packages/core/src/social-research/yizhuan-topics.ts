@@ -4,6 +4,8 @@ import { readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import type { ResearchAccount } from './workspace.js';
+import { readAuthorWorks, type AuthorWorks } from './author-works.js';
 
 export const topicPlatforms = ['douyin', 'xiaohongshu', 'bilibili', 'weibo'] as const;
 export type TopicPlatform = typeof topicPlatforms[number];
@@ -132,6 +134,22 @@ export class YizhuanTopics {
   private refreshProblem?: string;
 
   constructor(private readonly file: string, private readonly call: Call, private readonly now = Date.now) {}
+
+  async authorWorks(account: ResearchAccount, refresh: boolean, requestSignal: AbortSignal): Promise<AuthorWorks> {
+    const timeout = AbortSignal.timeout(30_000);
+    const signal = AbortSignal.any([requestSignal, this.shutdown.signal, timeout]);
+    try {
+      return await readAuthorWorks(account, this.now(), async query => {
+        signal.throwIfAborted();
+        const response = await this.call(['query', '--json', JSON.stringify({ ...query, ...(refresh ? { forceRefresh: true } : {}) })], 'user_initiated', signal);
+        signal.throwIfAborted();
+        return { ...itemsOf(response), fetchedAt: record(response)?.fetchedAt };
+      });
+    } catch (error) {
+      if (timeout.aborted && signal.reason === timeout.reason) throw new Error('易撰读取近期作品超时，请刷新作品后重试。');
+      throw error;
+    }
+  }
 
   private async load(): Promise<Snapshot> {
     const raw = await readFile(this.file, 'utf8').catch((error: NodeJS.ErrnoException) => {

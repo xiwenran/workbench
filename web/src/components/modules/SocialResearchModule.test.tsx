@@ -8,10 +8,18 @@ import { conversationApi } from "../../lib/conversation-api.js";
 import { codexAccountApi } from "../../lib/codex-account-api.js";
 import { SocialResearchModule } from "./SocialResearchModule.js";
 
-test("动态监控沿用账号库链接，内容雷达底部复用真实会话", async context => {
+test("动态监控按账号读取作品，采集历史、助理成果和内容雷达会话继续可用", async context => {
   const project = { id: "p", path: "/project", name: "测试项目", status: "available" } as BootstrapState["projects"][number];
   context.mock.method(socialResearchApi, "accounts", async () => [{ id: "a1", projectId: "p", name: "木子老师", platform: "xhs" as const, url: "https://www.xiaohongshu.com/user/profile/a1", createdAt: "2026-10-01T00:00:00.000Z" }]);
-  context.mock.method(socialResearchApi, "list", async () => []);
+  context.mock.method(socialResearchApi, "list", async () => [{
+    id: "legacy", projectId: "p", source: "xhs" as const, target: "", createdAt: "2026-10-29T00:00:00.000Z",
+    status: "failed" as const, title: "旧账号失败记录", message: "旧账号失败详情", warnings: [], itemCount: 0,
+  }]);
+  const works = context.mock.method(socialResearchApi, "authorWorks", async (_project: string, accountId: string) => ({
+    accountId, sampleId: "sample", fetchedAt: "2026-11-16T03:00:00.000Z", partial: false,
+    days: Array.from({ length: 14 }, (_, i) => "2026-11-" + String(i + 3).padStart(2, "0")),
+    items: [{ id: "own", title: "实际所选账号作品", url: "https://www.xiaohongshu.com/", publishedOn: "2026-11-15", likes: 9, saves: 2, comments: 0 }],
+  }));
   const board = { items: [], updatedAt: null, problem: null };
   const topics = { boards: { douyin: board, xiaohongshu: board, bilibili: board, weibo: board }, refreshing: false };
   context.mock.method(socialResearchApi, "topics", async () => topics);
@@ -61,15 +69,17 @@ test("动态监控沿用账号库链接，内容雷达底部复用真实会话",
     assert.equal(host.querySelectorAll(".research-conversation .conversation__composer").length, 1);
     assert.equal(host.querySelector(".research-conversation .conversation__research-approval"), null);
     assert.doesNotMatch(host.querySelector(".research-conversation")?.textContent ?? "", /允许本轮登记账号|本轮允许登记/);
-    await act(async () => (host.querySelectorAll(".research-nav__items button")[1] as HTMLButtonElement).click());
-    assert.equal(host.querySelector('textarea[aria-label="账号主页链接"]'), null);
+    await act(async () => host.querySelector<HTMLButtonElement>('.research-history > button')!.click());
     assert.equal(host.querySelectorAll(".research-conversation textarea").length, 1);
     assert.match((host.querySelector(".research-conversation textarea") as HTMLTextAreaElement).placeholder, /作品分享链接/);
-    assert.match(host.textContent ?? "", /主页进入笔记、完整分页与自动监控暂未实现/);
-    assert.equal(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, true);
-    assert.equal(host.querySelector('[aria-label="关注账号"] .workbench-select__label')?.textContent, "木子老师 · 小红书");
+    assert.deepEqual(works.mock.calls[0]?.arguments.slice(0, 2), ["p", "a1"]);
+    assert.match(host.textContent ?? "", /近 7 天与前 7 天/);
+    assert.match(host.textContent ?? "", /实际所选账号作品/);
+    assert.doesNotMatch(host.textContent ?? "", /旧账号失败/);
 
-    await act(async () => (host.querySelectorAll(".research-nav__items button")[2] as HTMLButtonElement).click());
+    await act(async () => (host.querySelectorAll(".research-nav__items button")[1] as HTMLButtonElement).click());
+    assert.match(host.textContent ?? "", /旧账号失败记录/);
+    assert.doesNotMatch(host.textContent ?? "", /旧账号失败详情|实际所选账号作品/);
     const input = host.querySelector<HTMLInputElement>('input[aria-label="助理成果编号"]')!;
     const key = "research-" + "3".repeat(32);
     const propsKey = Object.keys(input).find(key => key.startsWith("__reactProps$"))!;

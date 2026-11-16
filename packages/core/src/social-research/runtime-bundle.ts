@@ -68,7 +68,7 @@ export async function resolveResearchRuntimeBundle(resourceRoot: string, platfor
     }
     return {root,manifestSha256:digest,fileCount:keys.length,entry:path.join(root,'browser/runtime.mjs'),upstreamRoot:path.join(root,'upstream'),moduleRoot:path.join(resourceRoot,'browser-automation/node_modules'),youtubeTool:youtubeFile?path.join(root,'youtube/yt-dlp'):undefined,portablePython:{root:path.join(root,'python'),packages:{douyin:path.join(root,'packages/douyin'),xhs:path.join(root,'packages/xhs')}}};
   } catch(error) {
-    if((error as NodeJS.ErrnoException).code==='ENOENT')throw new Error('独立采集组件缺失，请先准备运行资源');
+      if((error as NodeJS.ErrnoException).code==='ENOENT')throw new Error('独立采集组件缺失，请使用包含采集组件的工作台版本');
     if(error instanceof SyntaxError)throw new Error('采集组件清单格式无效');
     throw error;
   }

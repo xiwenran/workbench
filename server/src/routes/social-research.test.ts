@@ -28,6 +28,50 @@ test('热点读取和评论沿用本机鉴权，只接受固定操作', async ()
   assert.equal(comments, 1);
 });
 
+test('关注账号选题分析使用当前项目最新作品样本', async () => {
+  const account = { id: 'author', projectId: 'owned', platform: 'xhs', name: '示例账号', url: 'https://www.xiaohongshu.com/user/profile/0123456789abcdef01234567' } as const;
+  const service = { accounts: async (id: string) => id === 'owned' ? [account] : [] } as unknown as SocialResearchWorkspace;
+  const day = '2026-11-16';
+  const work = { id: 'work', title: '神话阅读', publishedOn: day, likes: 9, saves: 4, comments: 2, url: 'https://www.xiaohongshu.com/explore/0123456789abcdef01234567' };
+  const view = { boards: {}, refreshing: false } as unknown as Awaited<ReturnType<import('../../../packages/core/src/social-research/yizhuan-topics.js').YizhuanTopics['view']>>;
+  const refreshes: boolean[] = [];
+  let classifications = 0;
+  const app = new Hono().route('/api', createSocialResearchRouter(service,
+    { port: 1234, sessionToken: 'synthetic-session' }, undefined, undefined, {
+      view: async () => view,
+      refresh: async () => view,
+      comments: async () => ({ items: [], nextCursor: null, continuationUnknown: false }),
+      authorWorks: async (requestedAccount, refresh) => {
+        assert.equal(requestedAccount.id, account.id);
+        refreshes.push(refresh ?? false);
+        return { accountId: account.id, days: Array(14).fill(day), partial: false, fetchedAt: day, items: [work] };
+      }
+    }, async ({ items }) => {
+      classifications++;
+      assert.deepEqual(items, [{ id: work.id, title: work.title }]);
+      return [{ id: work.id, topic: work.title }];
+    }));
+  withLocalHttp(app, 1234);
+  const source = 'http://127.0.0.1:1234/api/research/projects/owned/accounts/author';
+  const headers = { host: '127.0.0.1:1234', 'x-tuyan-session': 'synthetic-session', 'content-type': 'application/json' };
+  const post = (origin: string, sampleId: string) => app.request(origin + '/topics', { method: 'POST', headers, body: JSON.stringify({ sampleId }) });
+  assert.equal((await app.request(source + '/works')).status, 401);
+  const other = source.replace('/owned/', '/other/');
+  assert.equal((await app.request(other + '/works', { headers })).status, 404);
+  const first = await (await app.request(source + '/works', { headers })).json();
+  const second = await (await app.request(source + '/works?refresh=1', { headers })).json();
+  assert.notEqual(first.sampleId, second.sampleId);
+  assert.deepEqual(refreshes, [false, true]);
+  assert.equal((await post(source, first.sampleId)).status, 409);
+  assert.equal((await post(other, second.sampleId)).status, 409);
+  assert.equal(classifications, 0);
+  const response = await post(source, second.sampleId);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), [{ name: work.title, recent: 1, previous: 0, recentMedian: 15, previousMedian: null,
+    recentMeasured: 1, previousMeasured: 0, representative: work }]);
+  assert.equal(classifications, 1);
+});
+
 test('任务停止与重试沿用本机会话保护，不接受额外参数', async () => {
   let cancels = 0, retries = 0;
   const service = { cancel: async () => { cancels++; return { status: 'cancelled' }; }, retry: async () => { retries++; return { status: 'running' }; } } as unknown as SocialResearchWorkspace;

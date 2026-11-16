@@ -2,6 +2,7 @@ import type { ResearchAccount, ResearchEnvironment, ResearchInput, ResearchJob }
 import type { NativePlatform } from '@core/social-research/native.js';
 import type { AssistantResult, AssistantResultKind } from '@core/personal-assistant-preview.js';
 import type { CommentCursor, CommentPage, CommentPlatform, TopicsView } from '@core/social-research/yizhuan-topics.js';
+import type { AuthorTopic, AuthorWorksResponse } from '@core/social-research/author-works.js';
 export type { AssistantResult, AssistantResultKind };
 export type ResearchJobSummary = Omit<ResearchJob, 'items'> & { itemCount: number };
 export interface ResearchSetup { root: string; supported: boolean; reason: string; platform: string; arch: string; freeBytes: number; minimumFreeBytes: number; configured: boolean; termsUrl: string; windowsNotice: string;
@@ -17,6 +18,7 @@ async function request<T>(url: string, body?: unknown, signal?: AbortSignal): Pr
 }
 const project = (id: string) => `projects/${encodeURIComponent(id)}/jobs`;
 const assistantResults = (id: string) => `projects/${encodeURIComponent(id)}/assistant-results`;
+const account = (projectId: string, accountId: string) => `projects/${encodeURIComponent(projectId)}/accounts/${encodeURIComponent(accountId)}`;
 export const socialResearchApi = {
   topics: (signal?: AbortSignal) => request<TopicsView>('topics', undefined, signal),
   refreshTopics: () => request<TopicsView>('topics/refresh', {}),
@@ -31,6 +33,10 @@ export const socialResearchApi = {
   installEnvironment: () => request<ResearchSetup>('setup/install', { acceptLicenses: true }),
   installApp: (platform: NativePlatform, file: string) => request<{ state: string }>('setup/app', { platform, file }),
   accounts: (id: string) => request<ResearchAccount[]>(`projects/${encodeURIComponent(id)}/accounts`),
+  authorWorks: (id: string, accountId: string, refresh: boolean, signal: AbortSignal) =>
+    request<AuthorWorksResponse>(`${account(id, accountId)}/works${refresh ? '?refresh=1' : ''}`, undefined, signal),
+  authorTopics: (id: string, accountId: string, sampleId: string, signal: AbortSignal) =>
+    request<AuthorTopic[]>(`${account(id, accountId)}/topics`, { sampleId }, signal),
   addAccount: (id: string, input: { name: string; platform: NativePlatform; url: string }) =>
     request<ResearchAccount>(`projects/${encodeURIComponent(id)}/accounts`, input),
   list: (id: string) => request<ResearchJobSummary[]>(project(id)),

@@ -191,7 +191,7 @@ ipcMain.handle("tuyan:select-input", async (event, options: unknown) => {
   const result = await dialog.showOpenDialog(window!, {
     title,
     defaultPath: defaultExistingPath(input.defaultPath),
-    properties: input.mode === "directory" ? ["openDirectory"] : ["openFile", ...(input.multiple === false ? [] : ["multiSelections"])],
+    properties: input.mode === "directory" ? ["openDirectory"] : input.multiple === false ? ["openFile"] : ["openFile", "multiSelections"],
     filters,
   });
   if (result.canceled || !result.filePaths[0]) return null;
