@@ -12,6 +12,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
+mod approval;
+#[cfg(test)]
+mod contract_tests;
+
 const MANIFEST: &str = include_str!("../../../vendor/codex/manifest.json");
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
@@ -77,7 +81,7 @@ impl Runtime {
     }
 
     pub fn connect(&self, codex_home: &Path, home: &Path) -> Result<AppServer, Box<dyn Error>> {
-        let mut process = Command::new(&self.executable);
+        let mut process = self.command(codex_home, home)?;
         process.args([
             "-c",
             "model_provider=\"openai\"",
@@ -89,6 +93,11 @@ impl Runtime {
             "--listen",
             "stdio://",
         ]);
+        AppServer::start(process)
+    }
+
+    fn command(&self, codex_home: &Path, home: &Path) -> Result<Command, Box<dyn Error>> {
+        let mut process = Command::new(&self.executable);
         process.env_clear().current_dir(home);
         for name in [
             "SystemRoot",
@@ -121,7 +130,7 @@ impl Runtime {
             .env("APPDATA", home)
             .env("LOCALAPPDATA", home)
             .env("SHELL", "/bin/sh");
-        AppServer::start(process)
+        Ok(process)
     }
 }
 
@@ -422,4 +431,3 @@ mod tests {
         assert_eq!(ack["params"]["accepted"], true);
     }
 }
-mod approval;

@@ -5069,7 +5069,9 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tempfile",
+ "time",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

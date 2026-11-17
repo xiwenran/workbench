@@ -56,6 +56,9 @@ jobs:
             throw '隔离账号或内置引擎状态不符'
           }
           Get-Content $stdout
+          $env:WORKBENCH_TEST_CODEX_RESOURCES = $resources
+          cargo test --locked --release --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc -- --ignored
+          if ($LASTEXITCODE -ne 0) { throw '项目接口或 Codex 原生协议检查失败' }
       - name: 验证 WebView2 窗口连接隔离服务并自行退出
         run: |
           $run = (Resolve-Path .tmp/windows-rust-check).Path

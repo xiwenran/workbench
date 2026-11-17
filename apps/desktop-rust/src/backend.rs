@@ -234,6 +234,8 @@ async fn route(
     } else if (path == "/api" || path.starts_with("/api/")) && !credentials.verify_session(headers)
     {
         error(StatusCode::UNAUTHORIZED, "工作台会话未授权")
+    } else if let Some(action) = project_action(method, path) {
+        project_request(backend.clone(), action, request.into_body()).await
     } else {
         match (method, path) {
             (&Method::GET, "/health") => json_response(
@@ -281,6 +283,24 @@ async fn route(
                 }
             }
             (&Method::GET, "/api/codex/account/status") => account_status(backend.clone()).await,
+            (&Method::GET, "/api/conversations/directories") => {
+                state_json(backend.clone(), |backend| {
+                    crate::conversations::directories(&backend.engine).map_err(Into::into)
+                })
+                .await
+            }
+            (&Method::GET, "/api/conversations") => {
+                let query = request
+                    .uri()
+                    .query()
+                    .and_then(|query| tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
+                    .map(|url| url.query_pairs().into_owned().collect())
+                    .unwrap_or_default();
+                state_json(backend.clone(), move |backend| {
+                    crate::conversations::list(&backend.engine, &query).map_err(Into::into)
+                })
+                .await
+            }
             (&Method::GET, _)
                 if path
                     .strip_prefix("/api/conversations/")
@@ -335,6 +355,100 @@ async fn route(
         HeaderValue::from_static("no-referrer"),
     );
     Ok(result)
+}
+
+enum ProjectAction {
+    CreateProject,
+    RemoveProject(String),
+    CreateGroup,
+    RenameGroup(String),
+    DeleteGroup(String),
+    MoveToGroup(String),
+}
+
+fn project_action(method: &Method, path: &str) -> Option<ProjectAction> {
+    use ProjectAction::*;
+    let mut parts = path.strip_prefix("/api/")?.split('/');
+    match (
+        method,
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) {
+        (&Method::POST, Some("projects"), None, None, None) => Some(CreateProject),
+        (&Method::POST, Some("groups"), None, None, None) => Some(CreateGroup),
+        (&Method::DELETE, Some("projects"), Some(id), None, None) if !id.is_empty() => {
+            Some(RemoveProject(id.into()))
+        }
+        (&Method::DELETE, Some("groups"), Some(id), None, None) if !id.is_empty() => {
+            Some(DeleteGroup(id.into()))
+        }
+        (&Method::PATCH, Some("groups"), Some(id), Some("rename"), None) if !id.is_empty() => {
+            Some(RenameGroup(id.into()))
+        }
+        (&Method::POST, Some("projects"), Some(id), Some("move-group"), None) if !id.is_empty() => {
+            Some(MoveToGroup(id.into()))
+        }
+        _ => None,
+    }
+}
+
+async fn project_request(
+    backend: Arc<Backend>,
+    action: ProjectAction,
+    body: Incoming,
+) -> Response<Body> {
+    use ProjectAction::*;
+    let data = if matches!(action, RemoveProject(_) | DeleteGroup(_)) {
+        Value::Null
+    } else {
+        let body = match Limited::new(body, 2 * 1024 * 1024).collect().await {
+            Ok(body) => body.to_bytes(),
+            Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "项目请求过大。"),
+        };
+        match serde_json::from_slice::<Value>(&body) {
+            Ok(value) if value.is_object() => value,
+            _ => return error(StatusCode::BAD_REQUEST, "项目请求格式无效。"),
+        }
+    };
+    let created = matches!(action, CreateProject | CreateGroup);
+    let response = tokio::task::spawn_blocking(move || -> Result<Value, (StatusCode, String)> {
+        let workspace = &backend.workspace;
+        let name = || {
+            data["name"]
+                .as_str()
+                .ok_or((StatusCode::BAD_REQUEST, "分组名称无效。".to_owned()))
+        };
+        let result = match action {
+            CreateProject => workspace.create_project(&data),
+            RemoveProject(id) => workspace.remove_project(&id),
+            CreateGroup => workspace.create_group(name()?),
+            RenameGroup(id) => workspace.rename_group(&id, name()?),
+            DeleteGroup(id) => workspace.delete_group(&id),
+            MoveToGroup(id) => {
+                let group = data
+                    .get("groupId")
+                    .filter(|value| value.is_null() || value.is_string())
+                    .ok_or((StatusCode::BAD_REQUEST, "分组编号格式无效。".to_owned()))?;
+                workspace.move_project_to_group(&id, group.as_str())
+            }
+        };
+        result.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
+    })
+    .await;
+    match response {
+        Ok(Ok(value)) => json_response(
+            if created {
+                StatusCode::CREATED
+            } else {
+                StatusCode::OK
+            },
+            value,
+        ),
+        Ok(Err((code, message))) => error(code, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "工作台项目操作失败"),
+    }
 }
 
 async fn state_json(
@@ -410,6 +524,8 @@ fn response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
 
     #[test]
     fn launch_exchange_is_single_use_and_distinct_from_the_session() {
@@ -434,5 +550,100 @@ mod tests {
         assert!(!credentials.verify_origin(&headers));
         headers.insert("x-tuyan-session", HeaderValue::from_static("test-code"));
         assert!(!credentials.verify_session(&headers));
+    }
+
+    #[test]
+    #[ignore = "requires the pinned Codex resources"]
+    fn authenticated_workspace_routes_round_trip_an_isolated_project() {
+        let resources = PathBuf::from(
+            std::env::var_os("WORKBENCH_TEST_CODEX_RESOURCES").expect("pinned resources required"),
+        );
+        let profile = tempfile::tempdir().unwrap();
+        let root = profile.path().canonicalize().unwrap();
+        let app_data = crate::profile::safe_subdir(&root, "appData").unwrap();
+        let renderer = crate::profile::safe_subdir(&root, "renderer").unwrap();
+        std::fs::write(renderer.join("index.html"), "<!doctype html>").unwrap();
+        std::fs::write(renderer.join("workbench.wasm"), []).unwrap();
+        let engine = Engine {
+            runtime: Runtime::load(&resources).unwrap(),
+            codex_home: crate::profile::safe_subdir(&app_data, "codex").unwrap(),
+            home: crate::profile::safe_subdir(&root, "home").unwrap(),
+            app_data,
+            connection: Mutex::new(None),
+        };
+        let history = std::env::var_os("WORKBENCH_TEST_CODEX_TRANSCRIPT").map(|source| {
+            let source = PathBuf::from(source);
+            let bytes = std::fs::read(&source).unwrap();
+            let first = bytes.split(|byte| *byte == b'\n').next().unwrap();
+            let data: Value = serde_json::from_slice(first).unwrap();
+            let id = data["payload"]["id"].as_str().unwrap().to_owned();
+            assert_eq!(data["type"], "session_meta");
+            assert!(crate::conversations::is_thread_id(&id));
+            let date = data["payload"]["timestamp"].as_str().unwrap().get(..10).unwrap();
+            assert!(date.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-'));
+            let sessions = engine.codex_home.join("sessions").join(date.replace('-', "/"));
+            std::fs::create_dir_all(&sessions).unwrap();
+            let fixture = sessions.join(source.file_name().unwrap());
+            std::fs::write(&fixture, &bytes).unwrap();
+            let links = json!([{"threadId":id,"cwd":data["payload"]["cwd"],"provider":"openai", "createdAt":data["payload"]["timestamp"]}]);
+            std::fs::write(engine.app_data.join("codex-managed-conversation-links.json"), links.to_string()).unwrap();
+            (id, fixture, bytes)
+        });
+        let server = Server::start(renderer, engine).unwrap();
+        let host = format!("127.0.0.1:{}", server.port);
+        let origin = server.origin();
+        let call = |method: &str, url: &str, headers: &str, data: &str| {
+            let mut connection = TcpStream::connect(&host).unwrap();
+            connection
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            write!(connection, "{method} {url} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n{data}", data.len()).unwrap();
+            let mut response = String::new();
+            connection.read_to_string(&mut response).unwrap();
+            response
+        };
+        let payload = r#"{"name":"课堂测试","primaryLanguage":"zh"}"#;
+        assert!(call("POST", "/api/projects", "", payload).starts_with("HTTP/1.1 401"));
+        let challenge = format!(
+            "Origin: {origin}\r\nx-tuyan-launch: {}\r\n",
+            server.launch_code
+        );
+        let exchange = call("POST", "/_desktop/session", &challenge, "");
+        assert!(exchange.starts_with("HTTP/1.1 200"));
+        assert!(call("POST", "/_desktop/session", &challenge, "").starts_with("HTTP/1.1 401"));
+        let cookie = exchange
+            .lines()
+            .find_map(|line| line.strip_prefix("set-cookie: "))
+            .expect("session cookie")
+            .split(';')
+            .next()
+            .unwrap();
+        let headers = format!("Cookie: {cookie}\r\nOrigin: {origin}\r\n");
+        let created = call("POST", "/api/projects", &headers, payload);
+        assert!(created.starts_with("HTTP/1.1 201"));
+        let created: Value =
+            serde_json::from_str(created.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let fetched = call("GET", "/api/bootstrap", &headers, "");
+        assert!(fetched.starts_with("HTTP/1.1 200"));
+        let fetched: Value =
+            serde_json::from_str(fetched.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(created["project"]["id"], fetched["projects"][0]["id"]);
+        assert!(PathBuf::from(created["project"]["path"].as_str().unwrap())
+            .join("project.json")
+            .is_file());
+        if let Some((id, path, bytes)) = history {
+            let listed = call("GET", "/api/conversations?scan=1", &headers, "");
+            assert!(listed.starts_with("HTTP/1.1 200"));
+            let listed: Value =
+                serde_json::from_str(listed.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(listed["threads"][0]["id"], id);
+            let read = call("GET", &format!("/api/conversations/{id}"), &headers, "");
+            assert!(read.starts_with("HTTP/1.1 200"));
+            let read: Value = serde_json::from_str(read.split_once("\r\n\r\n").unwrap().1).unwrap();
+            let input = read["turns"][0]["items"][0]["content"].as_array().unwrap();
+            assert!(input.iter().any(|part| part["type"] == "text"));
+            assert!(input.iter().any(|part| part["type"] == "localImage"));
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
     }
 }

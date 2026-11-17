@@ -1,0 +1,414 @@
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::error::Error;
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const CLOSING_MARKS: &str = "，。；：、！？…）》」』】〕〉”’％．.,;:!?)]}";
+
+struct Tools {
+    ffmpeg: PathBuf,
+    ffprobe: PathBuf,
+}
+
+impl Tools {
+    fn load(resources: &Path) -> Result<Self, Box<dyn Error>> {
+        let resources = resources.canonicalize()?;
+        let manifest: Value =
+            serde_json::from_reader(File::open(resources.join("video/runtime-manifest.json"))?)?;
+        let target = match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("macos", "aarch64") => "darwin-arm64",
+            ("windows", "x86_64") => "win32-x64",
+            _ => return Err("此平台的视频资源尚未准备".into()),
+        };
+        if manifest["version"] != 1 || manifest["target"] != target || manifest["available"] != true
+        {
+            return Err("视频资源清单与当前系统不符".into());
+        }
+        let binary = |name: &str| -> Result<PathBuf, Box<dyn Error>> {
+            let relative = if cfg!(windows) {
+                format!("bin/{name}.exe")
+            } else {
+                format!("bin/{name}")
+            };
+            let path = resources.join(&relative);
+            if !fs::symlink_metadata(&path)?.is_file()
+                || path.canonicalize()? != path
+                || manifest["files"][&relative].as_str() != Some(&digest(&path)?)
+            {
+                return Err(format!("视频依赖校验失败：{name}").into());
+            }
+            Ok(path)
+        };
+        Ok(Self {
+            ffmpeg: binary("ffmpeg")?,
+            ffprobe: binary("ffprobe")?,
+        })
+    }
+
+    fn probe(&self, input: &Path) -> Result<Probe, Box<dyn Error>> {
+        let mut command = self.command(&self.ffprobe);
+        command
+            .args(["-show_format", "-show_streams", "-of", "json"])
+            .arg(input);
+        let data: Value = serde_json::from_slice(&run(command)?)?;
+        let streams = data["streams"].as_array().ok_or("视频检查未返回媒体流")?;
+        let has_stream = |kind: &str| {
+            streams
+                .iter()
+                .any(|stream| stream["codec_type"].as_str() == Some(kind))
+        };
+        let duration = data["format"]["duration"]
+            .as_str()
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .ok_or("媒体时长无效")?;
+        Ok(Probe {
+            duration,
+            video: has_stream("video"),
+            audio: has_stream("audio"),
+        })
+    }
+
+    fn command(&self, tool: &Path) -> Command {
+        let mut command = Command::new(tool);
+        command
+            .args(["-v", "error", "-protocol_whitelist", "file,pipe"])
+            .stdin(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        }
+        command
+    }
+}
+
+struct Probe {
+    duration: f64,
+    video: bool,
+    audio: bool,
+}
+
+struct Caption {
+    start: f64,
+    end: f64,
+    text: String,
+}
+
+pub fn assemble_command(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
+    let (Some(resource), Some(manifest), Some(picture), Some(output), Some(fingerprint)) = (
+        args.next(),
+        args.next(),
+        args.next(),
+        args.next(),
+        args.next(),
+    ) else {
+        return Err("用法：--assemble-video <资源目录> <视频清单> <已渲染画面> <新成品目录> <输入摘要> [预览秒数]".into());
+    };
+    let fingerprint = fingerprint
+        .to_str()
+        .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or("视频输入摘要无效")?;
+    let preview = args
+        .next()
+        .map(|value| {
+            value
+                .to_str()
+                .and_then(|value| value.parse::<f64>().ok())
+                .ok_or("预览时长无效")
+        })
+        .transpose()?;
+    if args.next().is_some() {
+        return Err("启动参数数量无效".into());
+    }
+    let tools = Tools::load(&PathBuf::from(resource))?;
+    let manifest = PathBuf::from(manifest).canonicalize()?;
+    let plan: Value = serde_json::from_reader(File::open(&manifest)?)?;
+    let base = manifest.parent().ok_or("视频清单缺少项目目录")?;
+    let picture = PathBuf::from(picture).canonicalize()?;
+    let report = assemble(
+        &tools,
+        &plan,
+        base,
+        &picture,
+        &PathBuf::from(output),
+        fingerprint,
+        preview,
+    )?;
+    println!("{}", serde_json::to_string(&report)?);
+    Ok(())
+}
+
+fn assemble(
+    tools: &Tools,
+    plan: &Value,
+    base: &Path,
+    picture: &Path,
+    destination: &Path,
+    fingerprint: &str,
+    preview: Option<f64>,
+) -> Result<Value, Box<dyn Error>> {
+    let fps = plan["fps"]
+        .as_u64()
+        .filter(|fps| (12..=60).contains(fps))
+        .ok_or("视频帧率无效")?;
+    let voice = local_media(base, &plan["voice"]["path"])?;
+    let voice_info = tools.probe(&voice)?;
+    if !voice_info.audio {
+        return Err("旁白文件没有音频流".into());
+    }
+    let lead = optional_number(&plan["voice"]["lead"], 0.0, 0.0, 5.0)?;
+    let tail = optional_number(&plan["voice"]["tail"], 0.0, 0.0, 5.0)?;
+    let total = number(voice_info.duration, 0.01, 3600.0)? + lead + tail;
+    let duration = preview
+        .map(|preview| number(preview, 0.01, 600.0))
+        .transpose()?
+        .map_or(total, |preview| preview.min(total));
+    let frame_count = (duration * fps as f64 - 1e-6).ceil() as u64;
+    let rendered_duration = frame_count as f64 / fps as f64;
+    if !tools.probe(picture)?.video {
+        return Err("已渲染画面没有视频流".into());
+    }
+    let cues = captions(plan, total)?;
+    let parent = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or("缺少视频输出上级目录")?
+        .canonicalize()?;
+    let destination = parent.join(destination.file_name().ok_or("视频输出目录无效")?);
+    if fs::symlink_metadata(&destination).is_ok() {
+        return Err("视频结果目录已存在".into());
+    }
+    let staging = tempfile::tempdir_in(&parent)?;
+    let video = staging.path().join("film.mp4");
+    let cover = staging.path().join("cover.png");
+    let subtitle = staging.path().join("captions.srt");
+
+    let mut command = tools.command(&tools.ffmpeg);
+    command
+        .arg("-i")
+        .arg(picture)
+        .args(["-protocol_whitelist", "file,pipe", "-i"])
+        .arg(&voice);
+    let filter = format!(
+        "[1:a]adelay={}:all=1,apad,atrim=0:{rendered_duration}[voice]",
+        (lead * 1000.0).round() as u32
+    );
+    let (filter, audio_mix) = if let Some(music) =
+        plan.get("music").filter(|value| !value.is_null())
+    {
+        let music_file = local_media(base, &music["path"])?;
+        let gain = optional_number(&music["gain"], 0.16, 0.0, 0.2)?;
+        if music_file == voice || !tools.probe(&music_file)?.audio {
+            return Err("背景音乐须使用与旁白不同的音频文件".into());
+        }
+        command
+            .args([
+                "-stream_loop",
+                "-1",
+                "-protocol_whitelist",
+                "file,pipe",
+                "-i",
+            ])
+            .arg(music_file);
+        (format!("{filter};[voice]asplit=2[narration][duckkey];[2:a:0]volume={gain}[musicbed];[musicbed][duckkey]sidechaincompress=threshold=0.018:ratio=8:attack=15:release=300:detection=rms:mix=0.75[ducked];[narration][ducked]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.97:level=false:latency=true[a]"), json!({"musicGain":gain,"ducking":"sidechain"}))
+    } else {
+        (format!("{filter};[voice]amix=inputs=1:normalize=0:duration=first,alimiter=limit=0.97:level=false:latency=true[a]"), json!({"mode":"provided-audio"}))
+    };
+    command
+        .arg("-filter_complex")
+        .arg(filter)
+        .args([
+            "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-t",
+        ])
+        .arg(rendered_duration.to_string())
+        .args(["-movflags", "+faststart"])
+        .arg(&video);
+    run(command)?;
+    let result = tools.probe(&video)?;
+    if !result.video || !result.audio || (result.duration - rendered_duration).abs() > 0.2 {
+        return Err("成片缺少音画或时长不符".into());
+    }
+    let mut decode = tools.command(&tools.ffmpeg);
+    decode
+        .args(["-xerror", "-i"])
+        .arg(&video)
+        .args(["-f", "null", "-"]);
+    run(decode)?;
+    let mut cover_command = tools.command(&tools.ffmpeg);
+    cover_command
+        .arg("-i")
+        .arg(&video)
+        .args(["-frames:v", "1", "-update", "1"])
+        .arg(&cover);
+    run(cover_command)?;
+
+    let srt = cues
+        .iter()
+        .filter(|cue| cue.start < duration)
+        .enumerate()
+        .map(|(index, cue)| {
+            format!(
+                "{}\n{} --> {}\n{}\n",
+                index + 1,
+                stamp(cue.start),
+                stamp(cue.end.min(duration)),
+                cue.text
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&subtitle, srt)?;
+    let report = json!({"fingerprint":fingerprint,
+        "result":{"videoPath":destination.join("film.mp4"),"coverPath":destination.join("cover.png"),"subtitlePath":destination.join("captions.srt"),"duration":result.duration,"cacheHit":false},
+        "hashes":{"film.mp4":digest(&video)?,"cover.png":digest(&cover)?,"captions.srt":digest(&subtitle)?},
+        "frames":frame_count,"fullDecode":"pass","narrationSpeed":"unchanged","audioMix":audio_mix,"humanReview":"required","renderer":"rust-assembly"});
+    fs::write(
+        staging.path().join("report.json"),
+        serde_json::to_vec_pretty(&report)?,
+    )?;
+    publish_directory(&staging, &destination)?;
+    Ok(report)
+}
+
+fn local_media(base: &Path, value: &Value) -> Result<PathBuf, Box<dyn Error>> {
+    let value = value
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or("缺少视频素材路径")?;
+    let relative = Path::new(value);
+    let file = base.join(relative).canonicalize()?;
+    if !file.starts_with(base) || !file.is_file() {
+        return Err("视频素材不属于当前项目目录".into());
+    }
+    Ok(file)
+}
+
+fn captions(plan: &Value, duration: f64) -> Result<Vec<Caption>, Box<dyn Error>> {
+    let entries = plan["captions"]
+        .as_array()
+        .filter(|entries| !entries.is_empty())
+        .ok_or("需要已对齐的字幕")?;
+    let mut previous = 0.0;
+    let mut captions = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let start = number(
+            entry["start"].as_f64().ok_or("字幕起点无效")?,
+            previous,
+            duration + 1e-6,
+        )?;
+        let end = number(
+            entry["end"].as_f64().ok_or("字幕终点无效")?,
+            start + 0.01,
+            duration + 1e-6,
+        )?;
+        let text = entry["text"]
+            .as_str()
+            .filter(|text| text.encode_utf16().count() <= 240)
+            .ok_or("字幕长度无效")?;
+        let text = normalize_caption(text);
+        if text.is_empty() || text.lines().count() > 2 {
+            return Err("字幕需要正文且最多两行".into());
+        }
+        captions.push(Caption { start, end, text });
+        previous = end;
+    }
+    Ok(captions)
+}
+
+fn normalize_caption(text: &str) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for raw in text.lines() {
+        let mut line = raw.trim();
+        while let Some(first) = line.chars().next() {
+            let rest = &line[first.len_utf8()..];
+            let decimal = matches!(first, '.' | '．')
+                && rest
+                    .chars()
+                    .next()
+                    .is_some_and(|char| char.is_ascii_digit());
+            if !CLOSING_MARKS.contains(first) || decimal {
+                break;
+            }
+            if let Some(previous) = lines.last_mut() {
+                previous.push(first);
+            }
+            line = rest.trim_start();
+        }
+        if !line.is_empty() {
+            lines.push(line.into());
+        }
+    }
+    lines.join("\n")
+}
+
+fn stamp(seconds: f64) -> String {
+    let ms = (seconds * 1000.0).round() as u64;
+    format!(
+        "{:02}:{:02}:{:02},{:03}",
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    )
+}
+
+fn number(value: f64, minimum: f64, maximum: f64) -> Result<f64, Box<dyn Error>> {
+    if value.is_finite() && (minimum..=maximum).contains(&value) {
+        Ok(value)
+    } else {
+        Err("视频数值参数超出范围".into())
+    }
+}
+
+fn optional_number(
+    value: &Value,
+    fallback: f64,
+    minimum: f64,
+    maximum: f64,
+) -> Result<f64, Box<dyn Error>> {
+    number(
+        if value.is_null() {
+            fallback
+        } else {
+            value.as_f64().ok_or("视频数值参数无效")?
+        },
+        minimum,
+        maximum,
+    )
+}
+
+fn run(mut command: Command) -> Result<Vec<u8>, Box<dyn Error>> {
+    let output = command.output()?;
+    if output.status.success() {
+        return Ok(output.stdout);
+    }
+    let start = output.stderr.len().saturating_sub(4000);
+    Err(format!(
+        "视频组件处理失败（{}）：{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr[start..]).trim()
+    )
+    .into())
+}
+
+fn digest(path: &Path) -> Result<String, io::Error> {
+    let mut hash = Sha256::new();
+    io::copy(&mut File::open(path)?, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn publish_directory(
+    staging: &tempfile::TempDir,
+    destination: &Path,
+) -> Result<(), Box<dyn Error>> {
+    fs::create_dir(destination)?;
+    for file in ["film.mp4", "cover.png", "captions.srt", "report.json"] {
+        fs::rename(staging.path().join(file), destination.join(file))?;
+    }
+    Ok(())
+}

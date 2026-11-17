@@ -5,6 +5,8 @@ use std::ffi::OsString;
 use std::io::BufWriter;
 use std::path::PathBuf;
 
+pub mod video;
+
 type Point = [f64; 2];
 type Quad = [Point; 4];
 

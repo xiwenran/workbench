@@ -6,6 +6,8 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod projects;
+
 const PERSISTENCE_FILE: &str = "settings.json";
 const DATABASE: &str = "content-workbench.sqlite";
 const SIDEBAR: &[&str] = &[

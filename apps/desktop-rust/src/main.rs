@@ -25,7 +25,13 @@ fn run() -> Result<(), Box<dyn Error>> {
     if args.next_if(|arg| arg == "--compose-screen").is_some() {
         return media::compose_screen_command(args);
     }
-    Err("请选择 --native、--check-window、--check-codex 或 --compose-screen".into())
+    if args.next_if(|arg| arg == "--assemble-video").is_some() {
+        return media::video::assemble_command(args);
+    }
+    Err(
+        "请选择 --native、--check-window、--check-codex、--compose-screen 或 --assemble-video"
+            .into(),
+    )
 }
 
 fn app_context() -> tauri::Context<tauri::Wry> {

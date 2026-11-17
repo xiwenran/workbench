@@ -1,7 +1,8 @@
 use crate::backend::Engine;
 use serde_json::{json, Value};
-use std::fs;
-use std::io::ErrorKind;
+
+mod index;
+pub use index::{directories, list};
 
 pub fn is_thread_id(id: &str) -> bool {
     id.len() == 36
@@ -30,7 +31,7 @@ pub fn read(engine: &Engine, id: &str) -> Result<Value, String> {
         .map(|turn| public_value(turn, 0))
         .collect();
     let mut thread = public_value(&Value::Object(thread), 0);
-    let link = read_link(engine, id)?;
+    let link = index::links(engine)?.remove(id);
     if let Some(link) = &link {
         if link.get("chatAnalysis").is_some()
             && thread["name"]
@@ -49,21 +50,6 @@ pub fn read(engine: &Engine, id: &str) -> Result<Value, String> {
         result["link"] = link;
     }
     Ok(result)
-}
-
-fn read_link(engine: &Engine, id: &str) -> Result<Option<Value>, String> {
-    let index = engine
-        .app_data
-        .join("codex-managed-conversation-links.json");
-    let bytes = match fs::read(&index) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err("会话关联索引不可读".into()),
-    };
-    let links: Vec<Value> = serde_json::from_slice(&bytes).map_err(|_| "会话关联索引格式错误")?;
-    Ok(links
-        .into_iter()
-        .rfind(|link| link["threadId"].as_str() == Some(id)))
 }
 
 fn public_value(value: &Value, depth: u8) -> Value {
