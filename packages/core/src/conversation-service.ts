@@ -3110,7 +3110,10 @@ export class ConversationService {
       const values: Record<string, unknown> = {};
       for (const [name, entry] of Object.entries(entries ?? {})) {
         delete result[`${table}.${JSON.stringify(name)}.enabled`];
-        values[name] = restore ? { ...entry } : { ...entry, enabled: false };
+        // config/read uses null for unset options. Replaying null through the
+        // native configuration override produces an empty TOML string.
+        const declared = Object.fromEntries(Object.entries(entry).filter(([, value]) => value !== null));
+        values[name] = restore ? declared : { ...declared, enabled: false };
       }
       result[table] = values;
     }

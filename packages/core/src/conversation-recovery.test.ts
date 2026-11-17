@@ -157,6 +157,13 @@ async function reviewFixture(status: CodexTurn['status'] = 'inProgress', process
 
 test('需核对及legacy缺PID只发同会话只读核对，禁联网工具与提权；首轮后本人消息恢复普通配置',async()=>{
   const f=await reviewFixture();
+  const registeredServers = {
+    fixture: { command: 'node', args: ['fixture'], enabled: true },
+    'with.dot': { command: 'node', args: ['fixture'], enabled: false, tool_timeout_sec: 12.5 }
+  };
+  f.engine.effectiveConfig.mcp_servers = {
+    ...registeredServers, fixture: { ...registeredServers.fixture, tool_timeout_sec: null }
+  };
   const before=await f.service.recoveryCandidates();assert.equal(before[0]?.state,'review');
   const {turnId}=await f.service.resumeRecovery(f.entry.id);
   assert.equal(f.engine.sends.length,2);
@@ -168,6 +175,7 @@ test('需核对及legacy缺PID只发同会话只读核对，禁联网工具与�
   const config=resumed.params.config as Record<string,unknown>;
   assert.equal(config['features.shell_tool'],false);assert.equal(config['features.apps'],false);assert.equal((config.mcp_servers as any).fixture.enabled,false);assert.equal((config.mcp_servers as any).fixture.command,'node');assert.equal((config.mcp_servers as any)['with.dot'].enabled,false);assert.equal(config['mcp_servers."fixture".enabled'],undefined);
   assert.equal(config.web_search,'disabled');
+  assert.deepEqual(config.mcp_servers, { ...registeredServers, fixture: { ...registeredServers.fixture, enabled: false } });
   f.engine.event('item/tool/call',{threadId:f.id,turnId,tool:'tuyan_browser',arguments:{}},'blocked-tool');
   assert.match(JSON.stringify(f.engine.responses.at(-1)),/续做首轮只能核对进度/);
   await assert.rejects(f.service.approve(f.id,'approval',{decision:'accept',connectionNonce:f.engine.connectionNonce}),/不能提升权限/);
@@ -177,7 +185,7 @@ test('需核对及legacy缺PID只发同会话只读核对，禁联网工具与�
   const normalResume=f.engine.calls.filter(c=>c.method==='thread/resume').at(-1)!;
   assert.notEqual(normalResume,resumed);
   assert.equal(normalResume.params.sandbox,undefined);
-  const restored=normalResume.params.config as Record<string,unknown>;assert.equal(restored['features.shell_tool'],true);assert.equal(restored['features.unified_exec'],false);assert.equal(restored['features.view_image'],true);assert.deepEqual(restored.mcp_servers,f.engine.effectiveConfig.mcp_servers);assert.equal(restored.web_search,'cached');
+  const restored=normalResume.params.config as Record<string,unknown>;assert.equal(restored['features.shell_tool'],true);assert.equal(restored['features.unified_exec'],false);assert.equal(restored['features.view_image'],true);assert.deepEqual(restored.mcp_servers,registeredServers);assert.equal(restored.web_search,'cached');
   assert.equal(f.engine.calls.filter(c=>c.method==='thread/unsubscribe').length,2);
   assert.equal(f.engine.sends.at(-1)!.permissions,':workspace');assert.equal(f.engine.sends.at(-1)!.sandboxPolicy,undefined);
   assert.equal((await f.service.recoveryCandidates()).length,0);
