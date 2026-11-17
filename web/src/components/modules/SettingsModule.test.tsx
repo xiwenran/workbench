@@ -88,7 +88,7 @@ test('发布账号直接显示蚁小二已有账号，切换标签保留填写�
 });
 
 
-test('比特账号入口读取固定发布工作区，展示已存绑定且导航不触发写入', async () => {
+test('发布账号设置隐藏比特入口，打开设置不请求既有比特绑定', async () => {
   const hook = registerHooks({ load(url, context, next) { return url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context); } });
   const { window } = parseHTML('<html><body><div id="root"></div></body></html>');
   Object.defineProperty(window, 'location', { configurable: true, value: { protocol: 'http:', hostname: 'localhost', port: '3722' } });
@@ -111,19 +111,11 @@ test('比特账号入口读取固定发布工作区，展示已存绑定且导�
   const project = { id: 'publishing-fixed', name: '发布管理', path: '/publishing', status: 'active' };
   const props = { initialIntegration: 'publishing', selectedProjectId: 'unrelated-chat', activeSection: 'workspace', workspaceDirectories: [], settingsDraft: EMPTY_SETTINGS,
     bootstrap: { settings: EMPTY_SETTINGS, projects: [project], businessWorkspaces: { publishing: project }, tasks: [], groups: [] } } as unknown as React.ComponentProps<typeof SettingsModule>;
-  const tab = (text: string) => { const item = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="发布账号设置"] [role="tab"]')].find(item => item.textContent === text); assert.ok(item, text); return item; };
   try {
     await act(async () => root.render(<SettingsModule {...props} />));
+    assert.deepEqual([...document.querySelectorAll('[aria-label="发布账号设置"] [role="tab"]')].map(item => item.textContent),
+      ['蚁小二账号', '连接设置', '商品店铺', '商品资料']);
     assert.deepEqual(reads, []);
-    await act(async () => tab('比特账号').click());
-    assert.deepEqual(reads, ['publishing-fixed']);
-    assert.match(document.body.textContent!, /保留账号/);
-    assert.match(document.body.textContent!, /saved-window/);
-    assert.match(document.body.textContent!, /已停用/);
-    assert.ok([...document.querySelectorAll('button')].some(button => button.textContent === '登记账号'));
-    assert.ok(document.querySelector('input[aria-label="本机比特接口地址"]'));
-    await act(async () => root.render(<SettingsModule {...props} selectedProjectId="another-chat" />));
-    assert.ok(reads.every(id => id === 'publishing-fixed'));
     assert.deepEqual(writes, []);
   } finally {
     await act(async () => root.unmount());
