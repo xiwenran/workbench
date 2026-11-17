@@ -11,10 +11,10 @@ pub fn isolated_profile(profile: PathBuf) -> Result<(PathBuf, File), Box<dyn Err
         .filter(|path| !path.as_os_str().is_empty())
         .ok_or("应提供独立配置的完整路径")?;
     let leaf = profile.file_name().ok_or("独立配置目录无效")?;
-    let profile = parent.canonicalize()?.join(leaf);
+    let profile = dunce::canonicalize(parent)?.join(leaf);
     let marker = profile.join(".tauri-candidate");
     match fs::symlink_metadata(&profile) {
-        Ok(metadata) if !metadata.is_dir() || profile.canonicalize()? != profile => {
+        Ok(metadata) if !metadata.is_dir() || dunce::canonicalize(&profile)? != profile => {
             return Err("独立配置目录不能指向其他位置".into())
         }
         Ok(_) => (),
@@ -34,7 +34,7 @@ pub fn isolated_profile(profile: PathBuf) -> Result<(PathBuf, File), Box<dyn Err
         }
         Err(error) => return Err(error.into()),
     }
-    if !fs::symlink_metadata(&marker)?.is_file() || marker.canonicalize()? != marker {
+    if !fs::symlink_metadata(&marker)?.is_file() || dunce::canonicalize(&marker)? != marker {
         return Err("独立配置标识无效".into());
     }
     let mut identity = String::new();
@@ -77,9 +77,9 @@ fn private_file() -> OpenOptions {
 }
 
 pub fn safe_subdir(profile: &Path, name: &str) -> Result<PathBuf, Box<dyn Error>> {
-    let folder = profile.join(name);
+    let folder = dunce::canonicalize(profile)?.join(name);
     fs::create_dir_all(&folder)?;
-    if folder.canonicalize()? != folder {
+    if dunce::canonicalize(&folder)? != folder {
         return Err("候选数据目录不能指向其他位置".into());
     }
     Ok(folder)

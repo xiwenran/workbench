@@ -1,6 +1,11 @@
 const accountNotice = document.getElementById('account-notice');
 const decoder = new TextDecoder();
-const elements = new Map([[1, accountNotice], [2, document.getElementById('workspace-title')]]);
+const encoder = new TextEncoder();
+const threadList = document.getElementById('thread-list');
+const elements = new Map([
+  [1, accountNotice], [2, document.getElementById('workspace-title')], [3, threadList],
+  [4, document.getElementById('transcript')], [5, document.getElementById('thread-title')],
+]);
 let wasm;
 
 function read(ptr, len) {
@@ -17,6 +22,10 @@ const dom = {
   set_text(element, ptr, len) {
     const target = elements.get(element);
     if (target) target.textContent = read(ptr, len);
+  },
+  set_markup(element, ptr, len) {
+    const target = elements.get(element);
+    if (target) target.innerHTML = read(ptr, len);
   },
   get(ptr, len, request) {
     const url = new URL(read(ptr, len), location.origin);
@@ -38,6 +47,14 @@ try {
   }
   const { instance } = await WebAssembly.instantiateStreaming(fetch('/workbench.wasm'), { workbench_dom: dom });
   wasm = instance.exports;
+  threadList.addEventListener('click', event => {
+    const target = event.target.closest('button[data-thread]');
+    if (!target) return;
+    const data = encoder.encode(target.dataset.thread);
+    const ptr = wasm.allocate(data.byteLength);
+    new Uint8Array(wasm.memory.buffer, ptr, data.byteLength).set(data);
+    wasm.open_thread(ptr, data.byteLength);
+  });
   wasm.start();
 } catch {
   accountNotice.textContent = '工作台启动失败，请重新打开。';

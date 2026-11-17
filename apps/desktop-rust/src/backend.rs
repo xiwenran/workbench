@@ -22,6 +22,7 @@ use tokio::sync::oneshot;
 const LAUNCH_TTL: Duration = Duration::from_secs(30);
 const CHECK_BOOTSTRAP: u8 = 1;
 const CHECK_ACCOUNT: u8 = 2;
+const CHECK_ATTACHMENT: u8 = 4;
 const POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 struct Credentials {
@@ -144,7 +145,13 @@ impl Server {
                 session: random_token()?,
             },
             renderer,
-            workspace: Workspace::new(engine.app_data.clone()),
+            workspace: Workspace::new(
+                engine.app_data.clone(),
+                crate::profile::safe_subdir(
+                    engine.app_data.parent().ok_or("工作台隔离目录缺失")?,
+                    "projects",
+                )?,
+            ),
             confirmed_requests: Arc::clone(&confirmed_requests),
             engine,
         });
@@ -191,9 +198,11 @@ impl Server {
         format!("http://127.0.0.1:{}", self.port)
     }
 
-    pub fn window_check(&self) -> impl Fn() -> bool + Send + 'static {
+    pub fn window_check(&self, with_attachment: bool) -> impl Fn() -> bool + Send + 'static {
         let requests = Arc::clone(&self.confirmed_requests);
-        move || requests.load(Ordering::Acquire) == (CHECK_BOOTSTRAP | CHECK_ACCOUNT)
+        let expected =
+            CHECK_BOOTSTRAP | CHECK_ACCOUNT | if with_attachment { CHECK_ATTACHMENT } else { 0 };
+        move || requests.load(Ordering::Acquire) & expected == expected
     }
 }
 
@@ -226,6 +235,11 @@ async fn route(
     let confirmed_request = match (method, path) {
         (&Method::GET, "/api/bootstrap") => CHECK_BOOTSTRAP,
         (&Method::GET, "/api/codex/account/status") => CHECK_ACCOUNT,
+        (&Method::GET, path)
+            if path.starts_with("/api/conversations/") && path.ends_with("/file-preview") =>
+        {
+            CHECK_ATTACHMENT
+        }
         _ => 0,
     };
     let credentials = &backend.credentials;
@@ -304,6 +318,51 @@ async fn route(
             (&Method::GET, _)
                 if path
                     .strip_prefix("/api/conversations/")
+                    .and_then(|path| path.strip_suffix("/file-preview"))
+                    .is_some_and(crate::conversations::is_thread_id) =>
+            {
+                let id = path
+                    .trim_start_matches("/api/conversations/")
+                    .trim_end_matches("/file-preview")
+                    .to_owned();
+                let input = request
+                    .uri()
+                    .query()
+                    .and_then(|query| tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
+                    .and_then(|url| {
+                        url.query_pairs()
+                            .find(|(name, _)| name == "path")
+                            .map(|(_, value)| value.into_owned())
+                    })
+                    .unwrap_or_default();
+                let backend = backend.clone();
+                match tokio::task::spawn_blocking(move || {
+                    crate::conversations::preview::get(&backend.engine, &id, &input)
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                {
+                    Ok(Ok(crate::conversations::preview::Preview::Text(value))) => {
+                        json_response(StatusCode::OK, value)
+                    }
+                    Ok(Ok(crate::conversations::preview::Preview::Image { mime, bytes })) => {
+                        let mut result = response(StatusCode::OK, mime, bytes);
+                        result.headers_mut().insert(
+                            header::CONTENT_SECURITY_POLICY,
+                            HeaderValue::from_static("default-src 'none'; sandbox"),
+                        );
+                        result
+                    }
+                    Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
+                    Err(_) => error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "文件无法预览，请稍后重试。",
+                    ),
+                }
+            }
+            (&Method::GET, _)
+                if path
+                    .strip_prefix("/api/conversations/")
                     .is_some_and(crate::conversations::is_thread_id) =>
             {
                 let id = path.trim_start_matches("/api/conversations/").to_owned();
@@ -331,16 +390,23 @@ async fn route(
             _ => error(StatusCode::NOT_FOUND, "请求的功能不可用"),
         }
     };
-    if result.status().is_success() && confirmed_request != 0 {
+    let is_image = result
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|mime| mime.starts_with("image/"));
+    if result.status().is_success()
+        && confirmed_request != 0
+        && (confirmed_request != CHECK_ATTACHMENT || is_image)
+    {
         backend
             .confirmed_requests
             .fetch_or(confirmed_request, Ordering::Release);
     }
     let response_headers = result.headers_mut();
-    response_headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(POLICY),
-    );
+    response_headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(POLICY));
     response_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response_headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -592,15 +658,18 @@ mod tests {
         let server = Server::start(renderer, engine).unwrap();
         let host = format!("127.0.0.1:{}", server.port);
         let origin = server.origin();
-        let call = |method: &str, url: &str, headers: &str, data: &str| {
+        let call_bytes = |method: &str, url: &str, headers: &str, data: &str| {
             let mut connection = TcpStream::connect(&host).unwrap();
             connection
                 .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();
             write!(connection, "{method} {url} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n{data}", data.len()).unwrap();
-            let mut response = String::new();
-            connection.read_to_string(&mut response).unwrap();
+            let mut response = Vec::new();
+            connection.read_to_end(&mut response).unwrap();
             response
+        };
+        let call = |method: &str, url: &str, headers: &str, data: &str| {
+            String::from_utf8(call_bytes(method, url, headers, data)).unwrap()
         };
         let payload = r#"{"name":"课堂测试","primaryLanguage":"zh"}"#;
         assert!(call("POST", "/api/projects", "", payload).starts_with("HTTP/1.1 401"));
@@ -642,7 +711,38 @@ mod tests {
             let read: Value = serde_json::from_str(read.split_once("\r\n\r\n").unwrap().1).unwrap();
             let input = read["turns"][0]["items"][0]["content"].as_array().unwrap();
             assert!(input.iter().any(|part| part["type"] == "text"));
-            assert!(input.iter().any(|part| part["type"] == "localImage"));
+            let attachment = input
+                .iter()
+                .find(|part| part["type"] == "localImage")
+                .unwrap();
+            let attachment_path = attachment["path"].as_str().unwrap();
+            let mut url =
+                tauri::Url::parse(&format!("{origin}/api/conversations/{id}/file-preview"))
+                    .unwrap();
+            url.query_pairs_mut().append_pair("path", attachment_path);
+            let preview_url = format!("{}?{}", url.path(), url.query().unwrap());
+            let attachment = call_bytes("GET", &preview_url, &headers, "");
+            let split = attachment
+                .windows(4)
+                .position(|part| part == b"\r\n\r\n")
+                .unwrap();
+            assert!(
+                attachment.starts_with(b"HTTP/1.1 200"),
+                "{}",
+                String::from_utf8_lossy(&attachment)
+            );
+            assert_eq!(
+                &attachment[split + 4..],
+                std::fs::read(attachment_path).unwrap()
+            );
+            let escape = format!(
+                "{}/../outside.txt",
+                PathBuf::from(attachment_path).parent().unwrap().display()
+            );
+            url.set_query(None);
+            url.query_pairs_mut().append_pair("path", &escape);
+            let request = format!("{}?{}", url.path(), url.query().unwrap());
+            assert!(call("GET", &request, &headers, "").starts_with("HTTP/1.1 400"));
             assert_eq!(std::fs::read(path).unwrap(), bytes);
         }
     }

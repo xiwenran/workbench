@@ -16,7 +16,7 @@ CREATE TABLE projects (
     group_id TEXT REFERENCES project_groups(id)
 );";
 
-const PROJECT_DIRECTORIES: &[&str] = &[
+pub(super) const PROJECT_DIRECTORIES: &[&str] = &[
     "sources",
     "content",
     "translations",
@@ -59,14 +59,13 @@ impl Workspace {
             .settings_guard
             .lock()
             .map_err(|_| "工作台项目暂不可写")?;
-        let candidate = self.app_data.parent().ok_or("工作台隔离目录缺失")?;
-        let projects = crate::profile::safe_subdir(candidate, "projects")?;
+        let projects = self.projects_root.clone();
         let settings = self.load_settings()?;
         if let Some(root) = settings["projectRoot"]
             .as_str()
             .filter(|root| !root.is_empty())
         {
-            if Path::new(root).canonicalize()? != projects {
+            if dunce::canonicalize(root)? != projects {
                 return Err("项目保存位置超出候选隔离目录".into());
             }
         }
@@ -179,7 +178,7 @@ impl Workspace {
     }
 }
 
-fn now() -> Result<String, time::error::Format> {
+pub(super) fn now() -> Result<String, time::error::Format> {
     time::OffsetDateTime::now_utc().format(time::macros::format_description!(
         "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
     ))
@@ -211,7 +210,8 @@ mod tests {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().canonicalize().unwrap();
         let data = crate::profile::safe_subdir(&root, "appData").unwrap();
-        let workspace = Workspace::new(data);
+        let projects = crate::profile::safe_subdir(&root, "projects").unwrap();
+        let workspace = Workspace::new(data, projects);
         let created = workspace
             .create_project(&json!({"name":"语文测试","primaryLanguage":"zh"}))
             .unwrap();

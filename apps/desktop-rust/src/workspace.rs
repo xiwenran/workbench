@@ -6,6 +6,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod business;
 mod projects;
 
 const PERSISTENCE_FILE: &str = "settings.json";
@@ -25,28 +26,36 @@ const SIDEBAR: &[&str] = &[
 
 pub struct Workspace {
     app_data: PathBuf,
+    projects_root: PathBuf,
     settings_guard: Mutex<()>,
 }
 
 impl Workspace {
-    pub fn new(app_data: PathBuf) -> Self {
+    pub fn new(app_data: PathBuf, projects_root: PathBuf) -> Self {
         Self {
             app_data,
+            projects_root,
             settings_guard: Mutex::new(()),
         }
     }
 
     pub fn bootstrap(&self) -> Result<Value, Box<dyn Error>> {
         let settings = self.load_settings()?;
-        Ok(json!({
+        let projects = self.projects()?;
+        let mut output = json!({
             "settings":public_settings(&settings),
             "managedCodex":true,
             "environment":environment(),
-            "projects":self.projects()?,
+            "projects":projects,
             "groups":self.groups()?,
             "tasks":[],
             "extensions":[],
-        }))
+        });
+        match self.business(&projects) {
+            Ok(workspaces) => output["businessWorkspaces"] = workspaces,
+            Err(error) => output["businessWorkspaceError"] = error.to_string().into(),
+        }
+        Ok(output)
     }
 
     pub fn sidebar(&self, input: &Value) -> Result<Value, Box<dyn Error>> {
@@ -218,7 +227,7 @@ fn environment() -> Value {
 
 fn exists_as_scoped_file(path: &Path) -> Result<bool, Box<dyn Error>> {
     match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_file() && path.canonicalize()? == path => Ok(true),
+        Ok(metadata) if metadata.is_file() && dunce::canonicalize(path)? == path => Ok(true),
         Ok(_) => Err("工作台状态文件指向其他位置".into()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error.into()),
@@ -256,7 +265,8 @@ mod tests {
         store.execute("INSERT INTO projects VALUES (?, ?, ?, 'draft', 'zh', '2026-01-01', '2026-01-01', '2026-01-01')",
             ["existing", "课堂样本", directory.path().join("missing").to_str().unwrap()]).unwrap();
         let original = fs::read(&db_path).unwrap();
-        let workspace = Workspace::new(directory.path().canonicalize().unwrap());
+        let root = dunce::canonicalize(directory.path()).unwrap();
+        let workspace = Workspace::new(root.clone(), root.join("projects"));
         let bootstrap = workspace.bootstrap().unwrap();
         assert_eq!(bootstrap["projects"][0]["id"], "existing");
         assert_eq!(bootstrap["projects"][0]["status"], "missing");
@@ -272,7 +282,8 @@ mod tests {
         fs::create_dir(&state).unwrap();
         let old = json!({"workspaceName":"旧工作区","futureSetting":{"revision":1},"hiddenSidebarModules":["skills","skills"]});
         fs::write(state.join(PERSISTENCE_FILE), old.to_string()).unwrap();
-        let workspace = Workspace::new(directory.path().canonicalize().unwrap());
+        let root = dunce::canonicalize(directory.path()).unwrap();
+        let workspace = Workspace::new(root.clone(), root.join("projects"));
         let output = workspace
             .sidebar(&json!({"module":"video","visible":false}))
             .unwrap();

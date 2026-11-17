@@ -118,7 +118,8 @@ pub(super) fn links(engine: &Engine) -> Result<HashMap<String, Value>, String> {
 fn json_array(path: &Path, label: &str) -> Result<Vec<Value>, String> {
     match fs::symlink_metadata(path) {
         Ok(info)
-            if info.is_file() && path.canonicalize().is_ok_and(|resolved| resolved == path) =>
+            if info.is_file()
+                && dunce::canonicalize(path).is_ok_and(|resolved| resolved == path) =>
         {
             ()
         }

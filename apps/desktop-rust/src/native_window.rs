@@ -13,6 +13,11 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
     else {
         return Err("用法：--native <资源目录> <Rust 界面目录> <独立试验配置目录>".into());
     };
+    let with_attachment = match (check, args.next()) {
+        (_, None) => false,
+        (true, Some(flag)) if flag == "--with-attachment" => true,
+        _ => return Err("启动参数无效".into()),
+    };
     if args.next().is_some() {
         return Err("启动参数数量无效".into());
     }
@@ -26,7 +31,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
         connection: Mutex::new(None),
     };
     let server = Server::start(PathBuf::from(renderer).canonicalize()?, engine)?;
-    let verified_requests = server.window_check();
+    let verified_requests = server.window_check(with_attachment);
     let mut launch = Url::parse(&server.origin())?;
     launch.set_fragment(Some(&format!("workbench-launch={}", server.launch_code)));
     let origin = launch.origin();
@@ -64,6 +69,9 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
                     let confirmed = verified_requests();
                     if confirmed {
                         println!("TUYAN_NATIVE_WINDOW_VERIFIED");
+                        if with_attachment {
+                            println!("TUYAN_NATIVE_ATTACHMENT_VERIFIED");
+                        }
                     } else {
                         eprintln!("WebView 未回读工作区及 Codex 状态");
                     }
@@ -73,12 +81,16 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
             Ok(())
         })
         .build(crate::app_context())?;
-    app.run(|handle, event| {
+    let exit_code = app.run_return(|handle, event| {
         if let RunEvent::Exit = event {
             if let Ok(mut guard) = handle.state::<Mutex<Option<Server>>>().lock() {
                 guard.take();
             }
         }
     });
-    Ok(())
+    if exit_code == 0 {
+        Ok(())
+    } else {
+        Err(format!("本地窗口检查结束，返回码 {exit_code}").into())
+    }
 }

@@ -6,9 +6,24 @@
 }
 
 body { margin: 0; }
-.app-shell-v2 { display: grid; grid-template-columns: 200px minmax(0, 1fr); min-height: 100vh; }
-.module-rail { padding: 24px; border-right: 1px solid rgb(0 0 0 / 8%); }
-.main-stage { padding: 14px 20px; }
-.main-stage__header { padding: 12px 16px; background: #fff; border: 1px solid rgb(0 0 0 / 8%); border-radius: 10px; }
-.main-stage__header h1 { margin: 0; font-size: 15px; }
-#account-notice { padding: 20px 16px; }
+.app-shell-v2 { display: grid; grid-template-columns: 128px minmax(0, 1fr); height: 100vh; overflow: hidden; background: #fff; }
+.module-rail { border-right: 1px solid rgb(0 0 0 / 8%); background: #f7f7f7; }
+.workspace-brand { display: block; font-weight: 600; padding: 18px 12px 14px; border-bottom: 1px solid rgb(0 0 0 / 8%); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.nav-current { display: block; margin: 8px 6px; padding: 8px 10px; border-radius: 7px; background: #eaeaea; color: inherit; text-decoration: none; }
+.conversation-layout { display: grid; grid-template-columns: 244px minmax(0, 1fr); min-width: 0; min-height: 0; }
+.sessions { min-height: 0; overflow: auto; padding: 12px; border-right: 1px solid rgb(0 0 0 / 8%); background: #f5f5f5; }
+.sessions h2 { font-size: 14px; font-weight: 600; margin: 2px 6px 12px; }
+.session-item { display: block; width: 100%; text-align: left; background: #fff; border: 1px solid rgb(0 0 0 / 8%); border-radius: 8px; padding: 10px; font: inherit; color: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.session-item + .session-item { margin-top: 5px; }
+.session-item:hover { border-color: #a1a1a1; }
+.empty-sessions { color: #6d6d6d; margin: 6px; }
+.main-stage { display: flex; min-height: 0; min-width: 0; flex-direction: column; padding: 14px 20px; }
+.main-stage__header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; background: #fff; border: 1px solid rgb(0 0 0 / 8%); border-radius: 10px; }
+.main-stage__header h1 { margin: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#account-notice { white-space: nowrap; color: #575757; font-size: 12px; }
+.transcript { min-height: 0; flex: 1; overflow: auto; padding: 20px clamp(12px, 5vw, 60px); }
+.message { width: fit-content; max-width: min(720px, 94%); margin-bottom: 14px; padding: 10px 14px; border-radius: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+.message--user { margin-left: auto; background: #ececec; }
+.message--assistant { background: #fff; }
+.message p { margin: 0; white-space: pre-wrap; }
+.message-image { display: block; max-width: 100%; max-height: 250px; margin-top: 6px; border-radius: 5px; object-fit: contain; }

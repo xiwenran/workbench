@@ -2,6 +2,7 @@ use crate::backend::Engine;
 use serde_json::{json, Value};
 
 mod index;
+pub mod preview;
 pub use index::{directories, list};
 
 pub fn is_thread_id(id: &str) -> bool {

@@ -3,6 +3,7 @@
 mod backend;
 mod codex;
 mod conversations;
+mod file_identity;
 mod media;
 mod native_window;
 mod profile;

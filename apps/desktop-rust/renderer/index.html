@@ -9,11 +9,20 @@
 </head>
 <body>
   <div class="app-shell-v2">
-    <aside class="module-rail" aria-label="模块导航"><span id="workspace-title">工作台</span></aside>
-    <main class="main-stage">
-      <header class="main-stage__header"><h1>AI 对话</h1></header>
-      <div id="account-notice" role="status"></div>
-    </main>
+    <aside class="module-rail" aria-label="模块导航">
+      <span class="workspace-brand" id="workspace-title">工作台</span>
+      <nav><a class="nav-current" href="/" aria-current="page">AI 对话</a></nav>
+    </aside>
+    <div class="conversation-layout">
+      <aside class="sessions" aria-label="会话列表">
+        <h2>创作会话</h2>
+        <div id="thread-list"></div>
+      </aside>
+      <main class="main-stage">
+        <header class="main-stage__header"><h1 id="thread-title">AI 对话</h1><div id="account-notice" role="status"></div></header>
+        <div class="transcript" id="transcript" aria-live="polite"></div>
+      </main>
+    </div>
   </div>
 </body>
 </html>
