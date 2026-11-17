@@ -22,6 +22,7 @@ test("输入区粘贴图片与文件先成为可移除草稿，发送时才交�
   const lateImage = { name: "后续.png", type: "image/png", size: 1, arrayBuffer: () => assert.fail("本机文件不复制") } as unknown as File;
   const oversized = { name: "超大.zip", type: "application/zip", size: 25 * 1024 * 1024 + 1, arrayBuffer: () => assert.fail("超限文件不读取") } as unknown as File;
   let saved = 0, sent: unknown;
+  let rejectFirstSend: ((error: Error) => void) | undefined;
   let selection = Array.from({ length: 17 }, (_, index) => `/work/资料${index}.pdf`);
   let pendingPicker: Promise<string[]> | null = null;
   Object.defineProperty(window, "tuyanDesktop", { value: {
@@ -40,7 +41,11 @@ test("输入区粘贴图片与文件先成为可移除草稿，发送时才交�
   context.mock.method(conversationApi, "saveClientState", async () => ({}));
   context.mock.method(conversationApi, "events", () => () => {});
   context.mock.method(conversationApi, "start", async () => ({ thread: { id: "pasted-thread", cwd: "/work" } }));
-  context.mock.method(conversationApi, "send", async (_id, input) => { sent = input; return { turnId: "pasted-turn" }; });
+  context.mock.method(conversationApi, "send", async (_id, input) => {
+    sent = input;
+    if (!rejectFirstSend) return new Promise((_resolve, reject) => { rejectFirstSend = reject; });
+    return { turnId: "pasted-turn" };
+  });
   const { createRoot } = await import("react-dom/client"), host = window.document.getElementById("root")!, root = createRoot(host);
   try {
     await act(async () => root.render(<ConversationModule bootstrap={{ settings: { projectRoot: "/work" }, projects: [] } as BootstrapState} selectedProjectId="" />));
@@ -72,6 +77,16 @@ test("输入区粘贴图片与文件先成为可移除草稿，发送时才交�
     assert.equal(sent, undefined, "粘贴本身不得调用模型");
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="发送"]')!.click());
     assert.deepEqual((sent as { attachments: unknown }).attachments, [{ path: "/app/clipboard/截图.png", name: "截图.png", type: "localImage" }]);
+    assert.equal(host.querySelector('[aria-label="移除附件截图.png"]'), null);
+    assert.ok(host.querySelector('[aria-label="预览图片 截图.png"]'), "发送中在消息里显示附件");
+    assert.equal(host.querySelector(".conversation__process-title")?.textContent, "发送中");
+    assert.ok(rejectFirstSend);
+    await act(async () => rejectFirstSend!(new Error("发送失败")));
+    assert.ok(host.querySelector('[aria-label="移除附件截图.png"]'), "未建立回合时恢复附件");
+    assert.equal(host.querySelector('[aria-label="预览图片 截图.png"]'), null);
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="发送"]')!.click());
+    assert.ok(host.querySelector('[aria-label="预览图片 截图.png"]'), "原生消息事件到达前保留预览");
+    assert.equal(host.querySelector('[aria-label="移除附件截图.png"]'), null);
     selection = Array.from({ length: 15 }, (_, index) => `/work/补充${index}.pdf`);
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="文件和图片"]')!.click());
     assert.equal(host.querySelectorAll('[aria-label^="移除附件"]').length, 15);

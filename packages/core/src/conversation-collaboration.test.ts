@@ -700,6 +700,37 @@ async function naturalRound(f: Awaited<ReturnType<typeof fixture>>, raw: string,
  for(let n=0;n<200;n++){const snap=await f.service.readCollaboration(threadId);if(snap.intents?.at(-1) && snap.intents.at(-1)!.state!=="preparing")return snap;await new Promise<void>(resolve=>setTimeout(resolve,10));}
  throw new Error("范围准备未结束");
 }
+test("实时会话隐藏内部提示时保留用户图片和媒体预览", async () => {
+  const f = await fixture();
+  try {
+    const png = Buffer.alloc(64);
+    Buffer.from([137,80,78,71,13,10,26,10]).copy(png);
+    png.write("IHDR", 12);
+    png.write("IEND", 56);
+    const file = path.join(f.cwd, "截图.png");
+    await fs.writeFile(file, png);
+    const text = "请新建一个独立会话只读检查";
+    const { turnId } = await f.service.startTurn("parent", { text, composerText: text,
+      attachments: [{ type: "localImage", path: file, name: "截图.png" }] });
+    const sequence = await f.service.readPage("parent");
+    let content: unknown;
+    const unsubscribe = f.service.onEvent("parent", event => {
+      if (event.method === "item/completed") content = (event.params.item as { content: unknown }).content;
+    }, `${sequence.eventEpoch}:${sequence.eventCursor}`);
+    f.client.emit("event", { method: "item/completed", connectionNonce: f.client.connectionNonce,
+      params: { threadId: "parent", turnId, item: { id: "user-with-image", type: "userMessage", content: [
+        { type: "text", text }, { type: "text", text: "PRIVATE_HOST_CONTEXT" },
+        { type: "localImage", path: file }, { type: "image", url: `data:image/png;base64,${png.toString("base64")}` },
+      ] } } });
+    unsubscribe();
+    assert.deepEqual(content, [{ type: "text", text }, { type: "localImage", path: file },
+      { type: "image", mediaUrl: "/api/conversations/parent/media/user-with-image%3Aimage%3A3" }]);
+    assert.deepEqual((await f.service.readMedia("parent", "user-with-image:image:3")).bytes, png);
+  } finally {
+    await f.service.dispose();
+    await fs.rm(f.root, { recursive: true, force: true });
+  }
+});
 test("已有聊天自然语言整理只产范围卡，仍须宿主签名且取消持久化",async()=>{
  const f=await fixture();try{
  const snap=await naturalRound(f,"请新建一个独立会话只读检查",intentId=>({intentId,action:"create",contract:f.contract}));

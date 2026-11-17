@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CodexThread, CodexTurn, ConversationEvent } from "@core/conversation-types.js";
+import type { CodexThread, CodexTurn, ConversationEvent, ConversationTurnInput } from "@core/conversation-types.js";
 import { emptyLiveTimeline, timelineEntries, timelineItemText, type LiveTimeline, type TimelineEntry } from "./conversation-timeline.js";
 
-export type PendingTurn = { threadId: string; text: string; turnId?: string };
+export type PendingTurn = { threadId: string; text: string; attachments?: ConversationTurnInput["attachments"]; turnId?: string };
 export type SessionState = { threadId: string; activeTurn: PendingTurn | null; status: string; stopPending: boolean; turnStatuses: Record<string, { status: string; message?: string }>; failure: string };
 export const emptySession = (threadId = ""): SessionState => ({ threadId, activeTurn: null, status: "", stopPending: false, turnStatuses: {}, failure: "" });
 const terminal = new Set(["completed", "failed", "interrupted", "cancelled"]);
@@ -76,6 +76,9 @@ export function sessionMessages(threadId: string, turns: CodexTurn[], live: Live
     ? `${entry.turnId}:turn/plan/updated` : entry.item.type === "turnDiff" ? `${entry.turnId}:turn/diff/updated` : entry.key)}`;
   const streamed = timelineEntries([], live, pending?.turnId ?? "live");
   const latest = new Map(streamed.map((entry) => [identity(entry), entry]));
+  // Native history can assign new item IDs when rebuilding a finished turn from its rollout.
+  const finishedKinds = new Map(turns.filter(turnIsTerminal).map(turn =>
+    [turn.id, new Set((turn.items ?? []).map(item => item.type))]));
   const projection = stored.map((entry) => {
     const update = latest.get(identity(entry));
     return entry.turnStatus === "inProgress" && update && Number(update.item.uiEventSequence ?? -1) > snapshotCursor
@@ -83,11 +86,12 @@ export function sessionMessages(threadId: string, turns: CodexTurn[], live: Live
   });
   const ids = new Set(stored.map(identity));
   const messages = [...projection, ...streamed.filter((entry) =>
-    !ids.has(identity(entry))).map((entry) => ({ ...entry, key: identity(entry) }))];
+    !ids.has(identity(entry)) && !finishedKinds.get(entry.turnId)?.has(entry.item.type)
+  ).map((entry) => ({ ...entry, key: identity(entry) }))];
   if (pending?.threadId === threadId && (!pending.turnId || !messages.some((entry) =>
     entry.turnId === pending.turnId && entry.item.type === "userMessage"))) {
     messages.push({ key: `ui-optimistic:${threadId}`, turnId: pending.turnId ?? "ui-pending", live: true,
-      item: { type: "userMessage", text: pending.text, optimistic: true } });
+      item: { type: "userMessage", text: pending.text, content: pending.attachments, optimistic: true } });
   }
   return messages;
 }

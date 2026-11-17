@@ -650,13 +650,16 @@ export class ConversationService {
         eventId: `${this.#epoch}:${sequence}` };
       const liveItem = event.params.item as Record<string, unknown> | undefined;
       if (event.method === "turn/started" || liveItem?.type === "userMessage") this.#newThreads.delete(threadId);
-      const natural = this.#naturalIntents.get(threadId);
-      if (natural && liveItem?.type === "userMessage" && safe.params.item && typeof safe.params.item === "object") {
-        (safe.params.item as Record<string, unknown>).content = [{type:"text",text:natural.userText}];
-      }
       const cwd = this.#threadCwds.get(threadId);
-      if (cwd && liveItem?.type === "userMessage" && safe.params.item && typeof safe.params.item === "object") {
-        this.#registerMessageImages(threadId, liveItem, cwd, safe.params.item as Record<string, unknown>);
+      if (liveItem?.type === "userMessage" && safe.params.item && typeof safe.params.item === "object") {
+        const item = safe.params.item as Record<string, unknown>;
+        if (cwd) this.#registerMessageImages(threadId, liveItem, cwd, item);
+        const natural = this.#naturalIntents.get(threadId);
+        if (natural) {
+          const images = Array.isArray(item.content) ? item.content.filter(part => part &&
+            ["localImage", "image", "input_image"].includes(part.type)) : [];
+          item.content = [{ type: "text", text: natural.userText }, ...images];
+        }
       }
       if (cwd && liveItem && typeof liveItem === "object" && typeof liveItem.id === "string" &&
           (liveItem.type === "imageGeneration" || liveItem.type === "imageView")) {

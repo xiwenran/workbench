@@ -52,3 +52,22 @@ test("集中执行状态只由对应原生终态收口，停止与旧线程响�
   assert.equal(state.activeTurn, null);
   assert.equal(state.failure, "发送回执前的真实失败");
 });
+
+test("原生历史使用新条目编号时只显示一份本轮回复，保留其他回合和操作检查", () => {
+  const image = { type: "localImage", path: "/work/截图.png" };
+  const finished = { id: "sent", status: "completed", items: [
+    { id: "item-1", type: "userMessage", content: [{ type: "text", text: "这是什么问题" }, image] },
+    { id: "item-2", type: "agentMessage", phase: "final_answer", text: "诊断结果" },
+  ] };
+  let live = emptyLiveTimeline();
+  for (const [turnId, item] of [
+    ["sent", { id: "user-live", type: "userMessage", text: "这是什么问题" }],
+    ["sent", { id: "answer-live", type: "agentMessage", phase: "final_answer", text: "诊断结果" }],
+    ["other", { id: "user-other", type: "userMessage", text: "这是什么问题" }],
+  ] as const) live = applyTimelineEvent(live, { method: "item/completed", params: { turnId, item } });
+  live = applyTimelineEvent(live, { method: "hook/started", params: { threadId: "thread", turnId: "sent", run: { id: "check", eventName: "preToolUse", startedAt: 1 } } });
+  const visible = sessionMessages("thread", [finished], live, null);
+  assert.deepEqual(visible.filter(entry => entry.item.type !== "hookRun").map(entry => entry.item.id), ["item-1", "item-2", "user-other"]);
+  assert.equal(visible.filter(entry => entry.item.type === "hookRun").length, 1);
+  assert.deepEqual(visible[0]?.item.content, finished.items[0]?.content);
+});

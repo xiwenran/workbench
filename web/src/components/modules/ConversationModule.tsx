@@ -1109,7 +1109,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         if (epoch === threadEpoch.current) setDraft(current => current === draftSnapshot ? "" : current);
         return;
       }
-      pending = { threadId, text: messageWithKnowledgeReference(text, referenceSnapshot) };
+      pending = { threadId, text: messageWithKnowledgeReference(text, referenceSnapshot), attachments: override?.attachments ?? attachments };
       session.dispatch({ type: "begin", pending });
       if (referenceSnapshot) {
         if (!onValidateReference) throw new Error('引用来源尚未核验，请重新选择文字。');
@@ -1435,7 +1435,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     {id:'fork',label:'创建会话分支',description:'从当前会话开启另一条讨论',disabled:!threadId||running||working||!!preparation,run:()=>{setManageTarget(null);setManageAction('fork');setManageOpen(true);}}
   ].filter(command=>!command.disabled&&(!skillQuery||`${command.id} ${command.label}`.toLowerCase().includes(skillQuery)));
   const commandCount=commands.length;
-  const hasComposerInput = Boolean(draft.trim() || selectedSkills.length || attachments.length || productTemplate);
+  const composerAttachments = activeTurn?.threadId === threadId && !activeTurn.turnId && activeTurn.attachments?.length
+    ? attachments.filter(file => !activeTurn.attachments?.includes(file)) : attachments;
+  const hasComposerInput = Boolean(draft.trim() || selectedSkills.length || composerAttachments.length || productTemplate);
   const ownActiveTurn = activeTurn?.threadId === threadId;
   const showComposerStop = (running || ownActiveTurn) && !hasComposerInput && !working;
   const sendLabel=stopPending?'正在停止…':showComposerStop?'暂停':working?'正在发送…':running||ownActiveTurn?({steer:'追加要求',queue:'加入队列',switch:'停止后继续'}[runningInputAction]):workflow&&!threadId?(workflow.kind==='visual'?'生成图片':'开始处理'):'发送';
@@ -1639,7 +1641,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         </div>
         {lastExecution && <small className="conversation__execution-config">本轮已发送：{lastExecution.model} · {lastExecution.effort}{lastExecution.approvalMode && ` · ${{ request: "请求批准", auto: "帮我批准", full: "完全访问权限" }[lastExecution.approvalMode]}`}{lastExecution.permissions && ` · ${({ ":workspace": "当前项目", ":read-only": "只读", ":danger-full-access": "完全访问" } as Record<string, string>)[lastExecution.permissions] ?? lastExecution.permissions}`}</small>}
         {pasteBusy && <p role="status">正在附加剪贴板文件…</p>}
-        {attachments.length > 0 && <div className="conversation__skill-chips">{attachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.type === "localImage" ? <button type="button" className="conversation__attachment-preview" aria-label={`预览附件${file.name}`} onClick={() => { const images = attachments.filter(value => value.type === "localImage").map(value => ({ src: toFileUrl(value.path), name: value.name })); setAttachmentPreview({ images, index: images.findIndex(value => value.src === toFileUrl(file.path)) }); }}><img src={toFileUrl(file.path)} alt="" />{file.name}</button> : file.name}<button aria-label={`移除附件${file.name}`} onClick={() => removeAttachment(file.path)}>×</button></span>)}</div>}
+        {composerAttachments.length > 0 && <div className="conversation__skill-chips">{composerAttachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.type === "localImage" ? <button type="button" className="conversation__attachment-preview" aria-label={`预览附件${file.name}`} onClick={() => { const images = composerAttachments.filter(value => value.type === "localImage").map(value => ({ src: toFileUrl(value.path), name: value.name })); setAttachmentPreview({ images, index: images.findIndex(value => value.src === toFileUrl(file.path)) }); }}><img src={toFileUrl(file.path)} alt="" />{file.name}</button> : file.name}<button aria-label={`移除附件${file.name}`} onClick={() => removeAttachment(file.path)}>×</button></span>)}</div>}
         {queuedMessage && <div className="conversation__queued"><span>待发送：{queuedMessage.text.slice(0, 120)}</span><button type="button" className="ghost-button" onClick={() => { void conversationApi.cancelQueue(threadId).then(() => { setDraft(queuedMessage.text); setAttachments(queuedMessage.attachments ?? []); setQueuedMessage(null); }).catch((cause) => setError(conversationError(cause))); }}>取消并编辑</button></div>}
         {skillSelectionNotice && <p role="status">{skillSelectionNotice}</p>}
         {selectedSkills.length > 0 && <div className="conversation__skill-chips">{selectedSkills.map((selected) => <span className="conversation__skill-chip" key={`${selected.name}:${selected.path}`} title={selected.path}>{selected.name}<small> · {selected.path}</small><button aria-label={`移除技能${selected.name}`} title="移除技能" onClick={() => setSelectedSkills((current) => current.filter((item) => item.name !== selected.name || item.path !== selected.path))}>×</button></span>)}</div>}
