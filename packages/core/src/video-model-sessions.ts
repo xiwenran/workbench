@@ -208,29 +208,33 @@ export class VideoModelSessions {
 
   async #references(input: VideoModelInput): Promise<{ paths: string[]; hashes: string[] }> {
     const references = input.referenceImagePaths ?? [];
-    if (!Array.isArray(references) || references.length > 16) throw new Error("视频参考图片最多 16 张");
+    if (!Array.isArray(references)) throw new Error("视频参考图片清单无效");
     const paths: string[] = [], hashes: string[] = [];
     for (const reference of references) {
       if (typeof reference !== "string" || !path.isAbsolute(reference) || protectedPath(reference)) throw new Error("视频参考图片路径不可用");
       const resolved = await fs.realpath(reference);
       if (!within(input.cwd, resolved) || protectedPath(resolved) || !/\.(?:png|jpe?g|webp)$/i.test(resolved)) throw new Error("参考图片必须位于本视频项目内");
       const stat = await fs.stat(resolved);
-      if (!stat.isFile() || !stat.size || stat.size > 8 * 1024 * 1024) throw new Error("视频参考图片为空或超过大小限制");
+      if (!stat.isFile() || !stat.size) throw new Error("视频参考图片为空或格式无效");
       const handle = await fs.open(resolved, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
-      let bytes: Buffer;
+      const header = Buffer.alloc(12), hash = createHash("sha256");
       try {
         const opened = await handle.stat();
         if (!opened.isFile() || opened.ino !== stat.ino || opened.dev !== stat.dev || opened.size !== stat.size) throw new Error("视频参考图片读取期间发生变化");
-        bytes = Buffer.alloc(opened.size);
-        const read = await handle.read(bytes, 0, bytes.length, 0);
+        await handle.read(header, 0, header.length, 0);
+        let size = 0;
+        for await (const chunk of handle.createReadStream({ start: 0, end: opened.size - 1, autoClose: false })) {
+          hash.update(chunk); size += chunk.length;
+        }
         const after = await handle.stat(), afterPath = await fs.stat(resolved);
-        if (read.bytesRead !== opened.size || after.size !== opened.size || afterPath.ino !== opened.ino || afterPath.dev !== opened.dev || await fs.realpath(reference) !== resolved) throw new Error("视频参考图片读取期间发生变化");
+        if (size !== opened.size || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs ||
+            afterPath.ino !== opened.ino || afterPath.dev !== opened.dev || await fs.realpath(reference) !== resolved) throw new Error("视频参考图片读取期间发生变化");
       } finally { await handle.close(); }
-      const png = bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
-      const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
-      const webp = bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
-      if (bytes.length !== stat.size || (!png && !jpeg && !webp) || await fs.realpath(reference) !== resolved) throw new Error("视频参考图片内容无效或读取期间发生变化");
-      paths.push(resolved); hashes.push(sha(bytes));
+      const png = header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+      const jpeg = header[0] === 255 && header[1] === 216 && header[2] === 255;
+      const webp = header.toString("ascii", 0, 4) === "RIFF" && header.toString("ascii", 8, 12) === "WEBP";
+      if (!png && !jpeg && !webp) throw new Error("视频参考图片内容无效");
+      paths.push(resolved); hashes.push(hash.digest("hex"));
     }
     return { paths, hashes };
   }

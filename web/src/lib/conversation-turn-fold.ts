@@ -13,7 +13,7 @@ export type FoldKind = "user" | "thinking" | "text" | "check" | "tool";
 export function foldKind(item: Pick<TimelineItem, "type">): FoldKind {
   if (item.type === "userMessage") return "user";
   if (item.type === "reasoning" || item.type === "reasoningSummary") return "thinking";
-  if (item.type === "agentMessage") return "text";
+  if (item.type === "agentMessage" || item.type === "exitedReviewMode") return "text";
   if (item.type === "hookRun") return "check";
   return "tool";
 }

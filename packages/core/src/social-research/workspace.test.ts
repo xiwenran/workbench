@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, writeFile, access, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, access, symlink, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { SocialResearchWorkspace, researchItems } from './workspace.js';
@@ -34,6 +34,35 @@ test('链接采集真实保存到项目，重建服务后仍可读取，界面�
   const record = JSON.parse(await readFile(path.join(f.project, 'research', saved.evidencePath!, 'observation.json'), 'utf8'));
   assert.equal(record.data.text, saved.items[0]?.text);
   await assert.rejects(f.service.get('another-project', job.id), /项目不存在/);
+});
+test('大采集记录保存后仍能回读，损坏记录单独提示', async () => {
+  const f = await fixture(async input => {
+    const record = observation();
+    if (input.endsWith('/large')) {
+      record.data.comments = Array.from({length:100}, (_, i) => ({
+        id:`top-${i}`, text:'评'.repeat(8000),
+        replies:[{id:`reply-${i}`, text:'复'.repeat(8000)}]
+      }));
+    }
+    return record;
+  });
+  const jobs = [];
+  for (const suffix of ['small', 'large', 'broken']) {
+    const job = await f.service.start('owned', {source:'link', input:`https://example.com/${suffix}`});
+    await f.service.wait(job.id);
+    jobs.push(job);
+  }
+  const [small, large, broken] = jobs;
+  const jobFile = (id: string) => path.join(f.project, 'research', 'collections', id, 'job.json');
+  assert.ok((await stat(jobFile(large!.id))).size > 4 * 1024 * 1024);
+  await writeFile(jobFile(broken!.id), '{');
+  const restarted = new SocialResearchWorkspace(f.options);
+  const rows = await restarted.list('owned');
+  assert.equal(rows.find(job => job.id === broken!.id)?.title, '采集记录无法读取');
+  assert.equal((await restarted.get('owned', large!.id)).items[0]?.comments.length, 100);
+  assert.equal((await restarted.get('owned', small!.id)).status, 'complete');
+  await assert.rejects(restarted.get('owned', broken!.id), /采集记录读取失败/);
+  assert.equal(await readFile(jobFile(broken!.id), 'utf8'), '{');
 });
 test('会话入口沿用当前项目账号库和采集记录，拒绝自带项目路径', async () => {
   const f = await fixture(async () => observation());

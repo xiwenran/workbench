@@ -172,7 +172,8 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
   onSubtask?: (id: string) => void;
 }) {
   const item = entry.item;
-  const isMessage = item.type === "userMessage" || item.type === "agentMessage";
+  const isReview = item.type === "exitedReviewMode";
+  const isMessage = item.type === "userMessage" || item.type === "agentMessage" || isReview;
   const isSummary = item.type === "reasoning" || item.type === "reasoningSummary";
   const summaryRunning = isSummary && ["inProgress", "running"].includes(text(item.status));
   const attention = needsAttention(item);
@@ -255,8 +256,9 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
   </div>;
   return <article ref={rowRef} className={`conversation__timeline-row conversation__timeline-row--${isMessage ? item.type === "userMessage" ? "user" : "agent" : "event"}${attention ? " conversation__timeline-row--attention" : ""}`} data-entry-key={entry.key}>
     {isMessage ? <>
+      {isReview && <strong>代码审查结果</strong>}
       {messageImages.length > 0 && <ImageThumbnails images={messageImages} />}
-      {body || fullItem ? <TruncatedText value={hasWorkflowConfig ? messageBody.slice(0, configIndex) : messageBody} prose={!readOnly && item.type === "agentMessage"} onFileLink={readOnly ? undefined : onFileLink} /> : !messageImages.length && <p className="conversation__timeline-muted">处理中…</p>}
+      {body || fullItem ? <TruncatedText value={hasWorkflowConfig ? messageBody.slice(0, configIndex) : messageBody} prose={!readOnly && item.type !== "userMessage"} onFileLink={readOnly ? undefined : onFileLink} /> : !messageImages.length && <p className="conversation__timeline-muted">{isReview ? "原生审查未返回正文。" : "处理中…"}</p>}
       {hasWorkflowConfig && <details className="conversation__message-config"><summary>本轮设置与参考</summary><TruncatedText value={messageBody.slice(configIndex + configSeparator.length)} /></details>}
       {detailControl}
       {!readOnly && item.type === "agentMessage" && (fullItem ? timelineItemText(fullItem).trim() : body.trim()) && !entry.live && <div className="conversation__reply-actions">

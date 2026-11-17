@@ -23,6 +23,7 @@ async function fixture(provider: 'openai' | 'deepseek' = 'openai') {
   await log("parent", "parent-turn");
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   let broad = false; let wrongModel = false; let externalTool = false; let turnStatus = "completed"; let listedTurn = "child-turn";
+  let resultText = "真实结果";
   class Client extends EventEmitter {
     async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
       calls.push({ method, params });
@@ -37,7 +38,7 @@ async function fixture(provider: 'openai' | 'deepseek' = 'openai') {
           activePermissionProfile: { id: params.permissions, extends: ":read-only" }, sandbox: profile ? { type: "workspaceWrite", writableRoots: broad ? [cwd] : Object.keys(profile.filesystem), networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true } : { type: "readOnly", networkAccess: false } } as T;
       }
       if (method === "turn/start") return { turn: { id: "child-turn" } } as T;
-      if (method === "thread/turns/list") return { data: [{ id: listedTurn, status: turnStatus, items: [{ type: "agentMessage", phase: "commentary", text: "过程正文" }, { type: "agentMessage", phase: "final_answer", text: "真实结果" }, { type: "reasoning", text: "PRIVATE" }] }] } as T;
+      if (method === "thread/turns/list") return { data: [{ id: listedTurn, status: turnStatus, items: [{ type: "agentMessage", phase: "commentary", text: "过程正文" }, { type: "agentMessage", phase: "final_answer", text: resultText }, { type: "reasoning", text: "PRIVATE" }] }] } as T;
       if (method === "turn/interrupt") { turnStatus = "interrupted"; return {} as T; }
       throw new Error(method);
     }
@@ -50,7 +51,7 @@ async function fixture(provider: 'openai' | 'deepseek' = 'openai') {
     instructions: async () => ({ instructions: "固定规则", config: {} }), execution: async () => ({ model: selectedModel, effort: selectedEffort, provider }), publish: () => {}
   });
   const spawn = (files: string[] = [], id = "call") => service.spawn("parent", "parent-turn", id, "nonce", { name: "测试", message: "只完成合同", writableFiles: files });
-  return { root, home, cwd, links, log, calls, service, spawn, invalidate: () => { parentValid = false; }, broaden: () => { broad = true; }, wrongModel: () => { wrongModel = true; }, external: () => { externalTool = true; }, running: () => { turnStatus = "inProgress"; }, driftTurn: () => { listedTurn = "other-turn"; } };
+  return { root, home, cwd, links, log, calls, service, spawn, setResult: (value: string) => { resultText = value; }, invalidate: () => { parentValid = false; }, broaden: () => { broad = true; }, wrongModel: () => { wrongModel = true; }, external: () => { externalTool = true; }, running: () => { turnStatus = "inProgress"; }, driftTurn: () => { listedTurn = "other-turn"; } };
 }
 
 async function authorizedFixture() {
@@ -223,9 +224,9 @@ test("仅完整空 rollout 原生错误按相同路径有限重读，相似 migr
 });
 
 test("候选只等待准确 turn_context；身份或目录不匹配立即拒绝", async t => {
-  const f = await independentFixture(), original = fs.readFile.bind(fs);
+  const f = await independentFixture(), original = fs.open.bind(fs);
   let reads = 0;
-  const readFile = t.mock.method(fs, "readFile", async (...args: Parameters<typeof fs.readFile>) => {
+  const open = t.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
     if (args[0] === f.file) reads++;
     return original(...args);
   });
@@ -242,7 +243,31 @@ test("候选只等待准确 turn_context；身份或目录不匹配立即拒绝"
   }
   await f.write([f.meta, { ...f.context, payload: { ...f.context.payload, turn_id: "old-turn" } }]); reads = 0;
   await assert.rejects(f.service.readIndependent(f.task, true), /真实回合身份或执行目录未核实/);
-  assert.equal(reads, 21); readFile.mock.restore();
+  assert.equal(reads, 21); open.mock.restore();
+});
+
+test("超过 30 MB 的父回合可派发，并按游标读完原生结果", async () => {
+  const f = await fixture();
+  const file = path.join(f.home, "sessions", "rollout-parent.jsonl");
+  const [meta, context] = (await fs.readFile(file, "utf8")).trim().split("\n");
+  const event = JSON.stringify({ type: "response_item", payload: { text: "x".repeat(1_050_000) } });
+  await fs.writeFile(file, [meta, ...Array(30).fill(event), context, '{"type":"event_msg",'].join("\n"));
+  const result = "甲".repeat(7999) + "😀" + "乙".repeat(14_000) + "全文结尾";
+  f.setResult(result);
+  const task = await f.spawn();
+  let cursor: string | null = task.id, assembled = "";
+  do {
+    const page = await f.service.read("parent", cursor);
+    assembled += page.result;
+    cursor = page.nextResultTaskId ?? null;
+  } while (cursor !== null);
+  assert.equal(assembled, result);
+  await assert.rejects(f.service.read("parent", `${task.id}@8000`), /游标/);
+  await assert.rejects(f.service.read("different-parent", `${task.id}@7999`), /不属于/);
+  await fs.writeFile(file, [meta, context, '{"type":"event_msg",', ""].join("\n"));
+  await assert.rejects(f.spawn([], "corrupt-line"), SyntaxError);
+  await fs.writeFile(file, [meta, context!.replace(f.cwd, "/mismatched"), ""].join("\n"));
+  await assert.rejects(f.spawn([], "second-call"), /执行目录未核实/);
 });
 
 test("主控来源的已知只读和工作区策略按协议补缺省网络false，并交叉核实实际会话", async () => {

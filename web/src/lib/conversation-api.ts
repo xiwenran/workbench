@@ -150,7 +150,7 @@ export const conversationApi = {
   },
   readItemDetail(id: string, turnId: string, itemId: string, offset = 0) {
     const url = `${base}/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}/items/${encodeURIComponent(itemId)}?offset=${offset}`;
-    return request<{ text: string; nextOffset: number | null; detailMode: "fullThreadRead" }>(url);
+    return request<{ text: string; nextOffset: number | null; detailMode: "nativeTurnPage" | "fullThreadRead" }>(url);
   },
   async send(id: string, input: ConversationTurnInput, submissionId?: string) {
     const result = await request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", submissionId ? { ...input, submissionId } : input);

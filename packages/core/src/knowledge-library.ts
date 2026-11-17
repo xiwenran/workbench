@@ -284,7 +284,7 @@ export class KnowledgeLibrary {
     const { target } = await this.resolve(expected, rel, "file");
     if (process.platform === 'win32') {
       const before = await storageLstat(target);
-      const bytes = await this.pinnedBytes(expected, target, KNOWLEDGE_LIMITS.fileBytes, before);
+      const bytes = await this.pinnedBytes(expected, target, before.size, before);
       let content: string;
       try { content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
       catch { return fail('已有知识页不是有效的 UTF-8 文字', 'TARGET_INVALID_UTF8'); }
@@ -295,18 +295,15 @@ export class KnowledgeLibrary {
       if (!sameStorageIdentity(rootStat, freshRoot.stat) || !sameStorageIdentity(parentStat, freshParent.stat) || !sameStorageIdentity(before, current.stat) || before.mtimeMs !== current.stat.mtimeMs || before.ctimeMs !== current.stat.ctimeMs) return fail('读取期间知识页或父目录已变化，请重新预览', 'TARGET_CHANGED');
       return { path: rel, target, parent, rootIdentity: storageIdentity(rootStat), parentIdentity: storageIdentity(parentStat), identity: storageIdentity(before), bytes, content };
     }
-    const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const before = await storageFstat(handle);
       if (!before.isFile()) return fail("追加目标需要是普通文件", "INVALID_FILE_TYPE");
       if (before.nlink !== 1) return fail("追加目标存在硬链接，请选择独立知识页", "HARDLINK_FORBIDDEN", 403);
-      if (before.size > KNOWLEDGE_LIMITS.fileBytes) return fail("文件超过读取上限（1 MiB）", "FILE_TOO_LARGE", 413);
-      const buffer = Buffer.alloc(KNOWLEDGE_LIMITS.fileBytes + 1); let total = 0;
-      while (total < buffer.length) { const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null); if (!bytesRead) break; total += bytesRead; }
+      const bytes = await handle.readFile();
       const after = await storageFstat(handle); const current = await this.resolve(expected, rel, "file");
-      if (total > KNOWLEDGE_LIMITS.fileBytes) return fail("文件超过读取上限（1 MiB）", "FILE_TOO_LARGE", 413);
-      if (before.dev !== after.dev || before.ino !== after.ino || after.dev !== current.stat.dev || after.ino !== current.stat.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) return fail("读取期间知识页已变化，请重新预览", "TARGET_CHANGED");
-      const bytes = buffer.subarray(0, total); let content: string;
+      if (before.dev !== after.dev || before.ino !== after.ino || after.dev !== current.stat.dev || after.ino !== current.stat.ino || before.size !== after.size || bytes.length !== before.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) return fail("读取期间知识页已变化，请重新预览", "TARGET_CHANGED");
+      let content: string;
       try { content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
       catch { return fail("已有知识页不是有效的 UTF-8 文字", "TARGET_INVALID_UTF8"); }
       await this.assertConnection(expected);
@@ -354,7 +351,7 @@ export class KnowledgeLibrary {
     const before = await this.resolve(connection, rel, 'directory');
     const entries: KnowledgeEntry[] = []; let scanned = 0;
     for await (const item of await this.entries(connection, rel)) {
-      if (++scanned > KNOWLEDGE_LIMITS.scanned) return fail('此目录超过 2000 项，无法完成全目录排序；请缩小授权目录或进入子目录。', 'DIRECTORY_SCAN_LIMIT', 413);
+      scanned++;
       if (sensitive(item.name) || (!item.isDirectory() && !item.name.toLowerCase().endsWith('.md'))) continue;
       const file = rel === '.' ? item.name : `${rel}/${item.name}`;
       const { stat } = await this.resolve(connection, file);
@@ -374,21 +371,22 @@ export class KnowledgeLibrary {
     if (!rel.toLowerCase().endsWith(".md")) return fail("仅可读取 Markdown 文件", "INVALID_FILE_TYPE");
     const { target, stat: resolved } = await this.resolve(connection, rel, "file");
     if (process.platform === 'win32') {
-      const bytes = await this.pinnedBytes(connection, target, KNOWLEDGE_LIMITS.fileBytes, resolved);
+      const bytes = await this.pinnedBytes(connection, target, resolved.size, resolved);
       return { path: rel, name: path.basename(rel), content: bytes.toString('utf8'), size: bytes.length, modifiedAt: resolved.mtime.toISOString() };
     }
-    const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const stat = await storageFstat(handle);
       if (!stat.isFile()) return fail("仅可读取普通文件", "INVALID_FILE_TYPE");
       const current = await this.resolve(connection, rel, "file");
       if (current.stat.dev !== stat.dev || current.stat.ino !== stat.ino) return fail("读取期间文件路径发生变化，请重试", "PATH_CHANGED", 403);
-      if (stat.size > KNOWLEDGE_LIMITS.fileBytes) return fail("文件超过读取上限（1 MiB）", "FILE_TOO_LARGE", 413);
-      const buffer = Buffer.alloc(KNOWLEDGE_LIMITS.fileBytes + 1);
-      let total = 0;
-      while (total < buffer.length) { const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null); if (!bytesRead) break; total += bytesRead; }
-      if (total > KNOWLEDGE_LIMITS.fileBytes) return fail("文件超过读取上限（1 MiB）", "FILE_TOO_LARGE", 413);
-      return { path: rel, name: path.basename(rel), content: buffer.subarray(0, total).toString("utf8"), size: total, modifiedAt: stat.mtime.toISOString() };
+      const bytes = await handle.readFile();
+      const after = await storageFstat(handle);
+      const latest = await this.resolve(connection, rel, "file");
+      if (!sameStorageIdentity(after, latest.stat) || bytes.length !== stat.size ||
+          after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs)
+        return fail("读取期间文件发生变化，请重试", "PATH_CHANGED", 403);
+      return { path: rel, name: path.basename(rel), content: bytes.toString("utf8"), size: bytes.length, modifiedAt: stat.mtime.toISOString() };
     } finally { await handle.close(); }
   }
   async read(value: unknown, expected?: KnowledgeConnection) {

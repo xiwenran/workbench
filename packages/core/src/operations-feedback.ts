@@ -44,19 +44,19 @@ try:
   try:
    content=None
    try:
-    fd=os.open('state.json',os.O_RDONLY|os.O_NOFOLLOW,dir_fd=directory)
+    fd=os.open('state.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
     with os.fdopen(fd,'rb') as source:
      st=os.fstat(source.fileno())
-     if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_size>30000000: raise RuntimeError('反馈记录文件异常')
-     content=source.read(30000001)
-     if len(content)>30000000: raise RuntimeError('反馈记录超过容量限制')
+     if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1: raise RuntimeError('反馈记录文件异常')
+     content=source.read(st.st_size+1)
+     after=os.fstat(source.fileno())
+     if len(content)!=st.st_size or after.st_mtime_ns!=st.st_mtime_ns or after.st_ctime_ns!=st.st_ctime_ns: raise RuntimeError('反馈记录读取期间已变化')
    except FileNotFoundError: pass
    digest=hashlib.sha256(content).hexdigest() if content is not None else None
    if p['operation']=='read': print(json.dumps({'found':content is not None,'content':content.decode('utf-8') if content is not None else None,'digest':digest},ensure_ascii=False))
    else:
     if digest!=p.get('expected'): raise RuntimeError('记录已被另一处更新，请刷新后重试')
     encoded=p['content'].encode('utf-8')
-    if len(encoded)>30000000: raise RuntimeError('反馈记录超过容量限制')
     name='state-'+str(uuid.uuid4())+'.next'
     fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=directory)
     with os.fdopen(fd,'wb') as dest: dest.write(encoded);dest.flush();os.fsync(dest.fileno())
@@ -70,16 +70,17 @@ finally: os.close(parent)
 async function directoryIO(root: string, operation: 'read' | 'write', content?: string, expected?: string | null, python?: string | null): Promise<{ found?: boolean; content?: string; digest?: string | null; written?: boolean }> {
   const executable = python === undefined ? '/usr/bin/python3' : python;
   if (!executable || !path.isAbsolute(executable)) throw new Error('反馈安全读写运行资源不可用，请更新工作台');
-  if (process.platform === 'win32') return windowsSafeIO(executable, { operation: 'feedback', parent: path.dirname(root), action: operation, content, expected }, { maxOutput: 65_000_000 });
+  if (process.platform === 'win32') return windowsSafeIO(executable, { operation: 'feedback', parent: path.dirname(root), action: operation, content, expected }, { maxOutput: Infinity });
   return new Promise((resolve,reject) => {
     const child = spawn(executable,['-I','-B','-c',DIRECTORY_IO],{ stdio:['pipe','pipe','pipe'], env:{ PATH:'/usr/bin:/bin',LANG:'C.UTF-8' } });
-    let output = '', failure = '', bytes = 0;
+    const output: string[] = [];
+    let failure = '';
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
     const timer = setTimeout(()=>child.kill(),15_000);
     child.on('error',()=>{ clearTimeout(timer);reject(new Error('安全目录读写环境不可用，请检查本机 Python 运行资源')); });
-    child.stdout.on('data',(part:string)=>{ bytes+=Buffer.byteLength(part);if(bytes>65_000_000)child.kill();else output+=part; });
+    child.stdout.on('data',(part:string)=>{ output.push(part); });
     child.stderr.on('data',(part:string)=>{ if(failure.length<4000)failure+=part; });
-    child.on('close',code=>{ clearTimeout(timer);if(code!==0){reject(new Error(failure.includes('记录已被另一处更新')?'记录已被另一处更新，请刷新后重试':'当前项目目录或反馈文件无法安全读写'));return;}try{resolve(JSON.parse(output));}catch{reject(new Error('安全目录读写未返回有效结果'));} });
+    child.on('close',code=>{ clearTimeout(timer);if(code!==0){reject(new Error(failure.includes('记录已被另一处更新')?'记录已被另一处更新，请刷新后重试':'当前项目目录或反馈文件无法安全读写'));return;}try{resolve(JSON.parse(output.join('')));}catch{reject(new Error('安全目录读写未返回有效结果'));} });
     child.stdin.on('error',()=>{ child.kill();reject(new Error('安全目录读写输入未完成')); });
     child.stdin.end(JSON.stringify({ parent:path.dirname(root),operation,content,expected }));
   });
@@ -131,7 +132,7 @@ export class OperationsFeedbackService {
       const directory=await lstat(root);
       if(!directory.isDirectory()||directory.isSymbolicLink()||await realpath(root)!==root)throw new Error('反馈目录不是当前项目中的普通目录');
       const info = await lstat(path.join(root,'state.json'));
-      if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > 30_000_000) throw new Error('反馈记录文件异常');
+      if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1) throw new Error('反馈记录文件异常');
       return JSON.stringify([directory.dev,directory.ino,info.dev,info.ino,info.size,info.mtimeMs,info.ctimeMs,info.mode]);
     } catch(error) { if((error as NodeJS.ErrnoException).code==='ENOENT')return 'missing';throw error; }
   }
@@ -168,7 +169,6 @@ export class OperationsFeedbackService {
       await this.root(project, true);
       const loaded = await this.readState(root), state = loaded.state, result = await action(state, root);
       const json = JSON.stringify(state, null, 2);
-      if (Buffer.byteLength(json) > 30_000_000) throw new Error('当前项目反馈记录已达容量上限');
       try { await directoryIO(root,'write',json,loaded.digest,this.options.storagePython); }
       finally { this.readCache.delete(root); }
       return result;
@@ -249,10 +249,10 @@ export class OperationsFeedbackService {
         if (index < 0) state.collectionPlans.push(plan); else state.collectionPlans[index] = plan;
       }
       if (state.imports.includes(batchKey)) return { duplicate: true, imported: 0 };
-      if (state.snapshots.length + pending.parsed.rows.length > 20_000) throw new Error('当前项目最多保存两万条反馈记录');
+      const existingPublications = new Map(state.publications.filter(p => p.accountId === account.id).map(p => [p.platformPostId, p]));
       for (const row of pending.parsed.rows) {
-        let publication = state.publications.find(p => p.accountId === account.id && p.platformPostId === row.platformPostId);
-        if (!publication) { publication = { id: randomUUID(), accountId: account.id, platformPostId: row.platformPostId, title: row.title, url: row.url, publishedAt: row.publishedAt, topic: '', createdAt: new Date().toISOString() }; state.publications.push(publication); }
+        let publication = existingPublications.get(row.platformPostId);
+        if (!publication) { publication = { id: randomUUID(), accountId: account.id, platformPostId: row.platformPostId, title: row.title, url: row.url, publishedAt: row.publishedAt, topic: '', createdAt: new Date().toISOString() }; state.publications.push(publication); existingPublications.set(row.platformPostId, publication); }
         state.snapshots.push({ id: randomUUID(), publicationId: publication.id, observedAt: pending.parsed.observedAt, importedAt: new Date().toISOString(),
           basis: pending.parsed.basis, periodStart: pending.parsed.periodStart, periodEnd: pending.parsed.periodEnd, metrics: row.metrics,
           source: { kind: pending.source?.kind ?? 'file', fileName: pending.parsed.fileName, digest: pending.parsed.digest, ...(pending.source ? { coverage: pending.source.coverage,updatedAt:pending.source.updatesByPostId?.[row.platformPostId] ?? null } : {}) } });

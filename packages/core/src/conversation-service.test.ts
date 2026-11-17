@@ -2035,11 +2035,32 @@ test("长条目明确标记截断，按用户请求逐段读取真实详情", as
   assert.equal(item?.truncated, true);
   assert.match(String(item?.detailUrl), /turn-long\/items\/item-long/);
   const first = await service.readItemDetail("thread-1", "turn-long", "item-long");
-  assert.equal(first.detailMode, "fullThreadRead");
+  assert.equal(first.detailMode, "nativeTurnPage");
   assert.equal(typeof first.nextOffset, "number");
   const second = await service.readItemDetail("thread-1", "turn-long", "item-long", first.nextOffset!);
-  assert.ok(second.text.length > 0);
-  assert.equal(fake.calls.at(-1)?.method, "thread/read");
+  assert.equal(JSON.parse(first.text + second.text).text, "甲".repeat(40_000));
+  assert.equal(fake.calls.at(-1)?.method, "thread/turns/list");
+  assert.ok(fake.calls.every(call => call.method !== "thread/read" || call.params.includeTurns === false));
+});
+
+test("代码审查通过原生审查 RPC，启动前只读取元数据和最近回合状态", async () => {
+  class ReviewClient extends FakeClient {
+    override async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
+      if (method === "review/start") {
+        this.calls.push({ method, params });
+        return { turn: { id: "review-turn" }, reviewThreadId: "thread-1" } as T;
+      }
+      return super.request<T>(method, params);
+    }
+  }
+  const fake = new ReviewClient();
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient);
+  const target = { type: "uncommittedChanges" };
+  const result = await service.review("thread-1", target);
+  assert.equal(result.turn.id, "review-turn");
+  assert.deepEqual(fake.calls.find(call => call.method === "thread/read")?.params, { threadId: "thread-1", includeTurns: false });
+  assert.deepEqual(fake.calls.find(call => call.method === "thread/turns/list")?.params, { threadId: "thread-1", limit: 1, sortDirection: "desc", itemsView: "notLoaded" });
+  assert.deepEqual(fake.calls.at(-1), { method: "review/start", params: { threadId: "thread-1", delivery: "inline", target } });
 });
 
 test("执行中的回合拒绝分块详情，reasoning 只公开摘要", async () => {
@@ -2061,7 +2082,7 @@ test("执行中的回合拒绝分块详情，reasoning 只公开摘要", async (
   service.onEvent("thread-1", (event) => events.push(event));
   fake.emit("event", { method: "item/reasoning/textDelta", params: { threadId: "thread-1", delta: "内部推理原文" } });
   fake.emit("event", { method: "item/reasoning/summaryTextDelta", params: { threadId: "thread-1", delta: "公开摘要" } });
-  assert.deepEqual(events.map((event) => event.method), ["item/reasoning/summaryTextDelta"]);
+  assert.deepEqual(events.filter(event => event.method.startsWith("item/reasoning/")).map(event => event.method), ["item/reasoning/summaryTextDelta"]);
 });
 
 test("同参数的并发列表请求只发一次，完成或失败后都允许重试", async () => {

@@ -408,7 +408,7 @@ export class RongjingWorkspace {
     const assetId=`${randomUUID()}${path.extname(name).toLowerCase()}`,file=path.join(directory,assetId),handle=await fs.open(file,'wx',0o600);
     let bytes=0;
     const reader=body.getReader();
-    try {while(true) {signal?.throwIfAborted();const next=await reader.read();if(next.done)break;bytes+=next.value.byteLength;if(bytes>512*1024*1024)throw new Error('单个素材最多 512 MB');await handle.writeFile(next.value);}} catch(error) {await reader.cancel();throw error;} finally {reader.releaseLock();await handle.close();}
+    try {while(true) {signal?.throwIfAborted();const next=await reader.read();if(next.done)break;bytes+=next.value.byteLength;await handle.writeFile(next.value);}} catch(error) {await reader.cancel();throw error;} finally {reader.releaseLock();await handle.close();}
     if(!bytes)throw new Error('素材文件为空');
     await this.action('inspect-asset',{source_root:directory,sources:[file],kind},signal);
     const metadata:RongjingAsset={assetId,name,kind:kind as RongjingAsset['kind'],bytes};
@@ -465,7 +465,7 @@ export class RongjingWorkspace {
   private async readStoredJob(projectId:string,id:string) {
     if(!/^[a-f0-9-]{36}$/.test(id))throw new Error('任务标识无效');
     const project=await this.projectPath(projectId),directory=path.join(project,'.rongjing','job-history');
-    const file=await confinedFile(directory,path.join(directory,`${id}.json`));if((await fs.stat(file)).size>1024*1024)throw new Error('历史记录过大');
+    const file=await confinedFile(directory,path.join(directory,`${id}.json`));
     const job=JSON.parse(await fs.readFile(file,'utf8')) as RongjingJob;
     if(job.projectId!==projectId||job.id!==id||!['completed','failed','cancelled'].includes(job.status)||!Array.isArray(job.results))throw new Error('历史记录不属于当前项目');
     if(job.outputDirectory!==undefined) {
@@ -492,12 +492,15 @@ export class RongjingWorkspace {
     try {names=await fs.readdir(directory);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return {jobs:[] as RongjingJob[]};throw error;}
     if(await fs.realpath(directory)!==directory)throw new Error('历史目录包含符号链接');
     const jobs:RongjingJob[]=[];
-    for(const name of names.filter(name=>/^[a-f0-9-]{36}\.json$/.test(name)).slice(-200)) {
+    const unreadableIds: string[] = [];
+    for(const name of names.filter(name=>/^[a-f0-9-]{36}\.json$/.test(name))) {
       const id=name.slice(0,-5),live=this.jobs.get(id);
-      const job=live?await this.readJob(projectId,id):await this.readStoredJob(projectId,id);
-      jobs.push({...structuredClone(job),updatedAt:(await fs.stat(path.join(directory,name))).mtimeMs});
+      try {
+        const job=live?await this.readJob(projectId,id):await this.readStoredJob(projectId,id);
+        jobs.push({...structuredClone(job),updatedAt:(await fs.stat(path.join(directory,name))).mtimeMs});
+      } catch { unreadableIds.push(id); }
     }
-    return {jobs:jobs.reverse()};
+    return {jobs:jobs.sort((a,b)=>(b.updatedAt ?? 0)-(a.updatedAt ?? 0) || b.id.localeCompare(a.id)), unreadableIds};
   }
   async aiHistory(projectId:string) {return {jobs:(await this.history(projectId)).jobs.filter(job=>job.kind==='ai-background')};}
   async operation(projectId:string,input:RongjingOperationInput) {
@@ -540,13 +543,12 @@ export class RongjingWorkspace {
       await this.activity('activity-begin',id,{kind:'task'});began=true;
       type OpCall={payload:Record<string,unknown>;groupId:string;sourceName?:string;originalNames?:string[];templateKeys?:string[]};
       const calls:OpCall[]=[];
-      let frozenBytes=0;
       const freeze=async(refs:RongjingSource[]|string[],assetKinds?:RongjingAsset['kind'][])=>{
         if(!Array.isArray(refs)||!refs.length)throw new Error('来源数量无效');
         const files:string[]=[],names:string[]=[];
         for(const ref of refs) {
           const original=typeof ref==='string' ? await this.assetFile(projectId,ref,assetKinds??[]) : 'sourceId' in ref ? await this.sourceFile(projectId,ref.sourceId) : await this.artifactSource(projectId,ref);
-          const size=(await fs.stat(original)).size;frozenBytes+=size;if(frozenBytes>2*1024**3)throw new Error('单批素材最多 2 GB，请分批处理');
+          const size=(await fs.stat(original)).size;
           const disk=await fs.statfs(root);if(disk.bavail*disk.bsize<size*2)throw new Error('项目磁盘空间不足，请释放空间后重试');
           const file=path.join(root,`${randomUUID()}${path.extname(original)}`);await fs.copyFile(original,file,constants.COPYFILE_EXCL);
           if(typeof ref!=='string')await this.engine().run('inspect-image',['--input',file]);

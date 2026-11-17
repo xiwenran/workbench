@@ -10,8 +10,26 @@ async function fixture(){
   const service=new VideoWorkspaceService({getProject:async()=>({path:root})});
   const d=await service.create('test',{title:'RAG',template:'characters'});
   const shot={id:randomUUID(),narration:'检索资料再回答',imagePrompt:'语义图',seconds:8};
-  return {service,d,shot};
+  return {root,service,d,shot};
 }
+test('超过旧清单上限的分镜可重新打开，损坏清单只影响对应记录', async () => {
+  const {root, service, d, shot} = await fixture();
+  const shots = Array.from({length:144}, () => ({
+    ...shot, id:randomUUID(), narration:'旁'.repeat(5000), imagePrompt:'画'.repeat(5000)
+  }));
+  await service.update('test', d.id, {revision:d.revision, shots});
+  const broken = await service.create('test', {title:'损坏记录'});
+  const badFile = path.join(root, 'video', broken.id, 'project.json');
+  await fs.writeFile(badFile, '{');
+  const file = path.join(root, 'video', d.id, 'project.json');
+  assert.ok((await fs.stat(file)).size > 4 * 1024 * 1024);
+  const restarted = new VideoWorkspaceService({getProject:async () => ({path:root})});
+  assert.deepEqual((await restarted.get('test', d.id)).shots, shots);
+  const workspace = await restarted.workspace('test');
+  assert.deepEqual(workspace.videos.map(video => video.id), [d.id]);
+  assert.deepEqual(workspace.unreadableIds, [broken.id]);
+  assert.equal(await fs.readFile(badFile, 'utf8'), '{');
+});
 test('视频选题读取固定雷达空间，不把视频保存空间当作雷达来源', async () => {
   const calls: string[] = [];
   const service = new VideoWorkspaceService({ getProject: async () => ({ path: '/unused' }),

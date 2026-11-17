@@ -331,7 +331,6 @@ export class PublishingWorkspaceService {
   }
   private async createTaskEntry(projectId: string, revision: number | undefined, input: Parameters<PublishingWorkspaceService['createTask']>[2], feishu?: FeishuPublicationLink, referenceHashes?: string[]) {
     return this.locked(projectId, revision, async state => {
-      if (state.tasks.length >= 10000) throw new Error('当前项目任务已达 10000 条，请先归档项目');
       const binding = this.binding(state, input.bindingId), id = randomUUID();
       if (typeof input.scheduledAt !== 'string' || !/(Z|[+-]\d\d:\d\d)$/.test(input.scheduledAt) || !Number.isFinite(Date.parse(input.scheduledAt))) throw new Error('排期须包含明确时区');
       const task: PublishingTask = { schemaVersion: 1, taskId: id, platform: binding.platform, channel: binding.channel, accountId: binding.accountId, profileId: binding.connectionId, title: input.title, content: input.content, images: input.images, review: input.review };

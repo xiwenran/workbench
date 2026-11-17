@@ -231,7 +231,7 @@ def execute(p):
     try: os.mkdir(directory)
     except FileExistsError: pass
    if not os.path.lexists(directory): return {'found':False}
-   pins.directory(directory); target=os.path.join(directory,'state.json'); limit=30000000
+   pins.directory(directory); target=os.path.join(directory,'state.json')
    if p['action']=='write':
     lockpath=os.path.join(directory,'.write.lock')
     try: lock=file(lockpath,create=True)
@@ -240,12 +240,12 @@ def execute(p):
    source=None
    try: source=file(target,replaceable=p['action']=='write'); fds.append(source)
    except FileNotFoundError: pass
-   content=read(source,limit) if source is not None else None
+   content=read(source,os.fstat(source).st_size) if source is not None else None
    before=digest(content) if content is not None else None
    if p['action']=='read': return {'found':content is not None,'content':content.decode('utf-8') if content is not None else None,'digest':before}
    if before!=p.get('expected'): raise ValueError('记录已被另一处更新')
    data=p['content'].encode('utf-8')
-   if len(data)>limit: raise ValueError('too_large')
+   limit=max(len(data),len(content) if content is not None else 0)
    if source is not None: os.close(source); fds.remove(source)
    # Revalidate expected content inside the transaction, not a stale outer read.
    transaction_write(target,data,{**p,'before':before},limit,3 if content is not None else 1,content is not None)

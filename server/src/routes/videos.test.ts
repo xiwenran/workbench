@@ -65,6 +65,18 @@ async function prepared(f:Awaited<ReturnType<typeof fixture>>,template:'characte
   return f.service.update('p',d.id,{revision:d.revision,captions:[{start:0,end:.8,text:'测试'}],shots:[{id:randomUUID(),narration:'测试',imagePrompt:'简明示意',seconds:1,imageAssetId:d.assets.find(a=>a.kind==='image')!.id,drawingParts:[{id:'object',polygon:[[0,0],[1,0],[1,1],[0,1]]}]}]});
 }
 
+test('视频编辑入口可保存并回读超过旧 4 MiB 上限的分镜', async () => {
+  const f = await fixture(), video = await f.create();
+  const shots = Array.from({length:144}, () => ({
+    id:randomUUID(), narration:'旁'.repeat(5000), imagePrompt:'画'.repeat(5000), seconds:5
+  }));
+  const saved = await f.json('PATCH', `/${video.id}`, {projectId:'p', revision:video.revision, shots});
+  assert.equal(saved.status, 200);
+  const read = await f.json('GET', `/${video.id}?projectId=p`);
+  assert.equal(read.status, 200);
+  assert.deepEqual((await read.json() as VideoDocument).shots, shots);
+});
+
 test('手绘配乐上传独立登记，原旁白和字幕时间保持',async()=>{
  const f=await fixture();let d=await prepared(f,'handdraw');
  const voice=d.audioAssetId, captions=d.captions;

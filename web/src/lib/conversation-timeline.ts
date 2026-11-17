@@ -214,6 +214,7 @@ function visibleAgentText(value: string): string {
 }
 
 export function timelineItemText(item: TimelineItem): string {
+  if (item.type === "enteredReviewMode" || item.type === "exitedReviewMode") return string(item.review);
   if (item.type === "hostTask") return [string(item.name), string(item.error), string(item.agentThreadId)].filter(Boolean).join("\n");
   if (item.type === "hookRun") {
     const entries = Array.isArray(item.entries) ? item.entries : [];

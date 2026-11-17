@@ -96,7 +96,6 @@ const DEFAULT_MODEL = "gpt-6-sol";
 const MAX_PREFERENCES = 500;
 const PAGE_TURNS = 8;
 const MAX_ITEM_TEXT = 16_384;
-const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
 const EVENT_BUFFER_SIZE = 100;
 function nativeStatus(thread: CodexThread): string | undefined {
   return typeof thread.status === "string" ? thread.status : thread.status?.type;
@@ -409,7 +408,7 @@ const MOBILE_DOUYIN_TOOL_SPEC: DynamicToolSpec = {
   type:'function',name:'tuyan_mobile_douyin',
   description:'当前项目的手机抖音存草稿工具。只操作用户登记的本次图片和唯一手机；用户要求存草稿后才能start。已保存只回查。review提供重开截图，实际查看封面和音乐后才能approve_visual，批准后统一将本次原图移入废纸篓。其他版本及证据保留。不公开发布，不执行任意命令。项目范围来自实际会话，不能覆盖。',
   inputSchema:{type:'object',additionalProperties:false,required:['operation','arguments'],properties:{
-    operation:{type:'string',enum:MOBILE_DOUYIN_OPERATIONS},arguments:{type:'object',description:'start: noteId,title,tags(5项),coverText,可选music；add_note: sourceDirectory或imagePaths；export_material: name,sourcePaths,maxPages(最多17)；compose_note: name,sourcePaths(内页),coverPath,templateKey；production_status: jobId；approve_visual: noteId,screenshotSha256,visualConfirmed:true。制作不操作手机。'}
+    operation:{type:'string',enum:MOBILE_DOUYIN_OPERATIONS},arguments:{type:'object',description:'start: noteId,title,tags(5项),coverText,可选music；add_note: sourceDirectory或imagePaths；export_material: name,sourcePaths,maxPages(默认17)；compose_note: name,sourcePaths(内页),coverPath,templateKey；production_status: jobId；approve_visual: noteId,screenshotSha256,visualConfirmed:true。制作不操作手机。'}
   }}
 };
 const PRODUCT_OPERATIONS = ["workspace", "create_batch", "save_template", "netdisk_upload", "mcp_call", "check_connection"] as const;
@@ -1773,7 +1772,6 @@ export class ConversationService {
     if(value.controls?.provider!==undefined&&!['openai','deepseek','workbuddy'].includes(String(value.controls.provider)))throw new Error('草稿中的 AI 服务无效。');
     const write = this.#clientStateSaving.catch(() => {}).then(async () => {
       const state = await this.clientState();
-      if (!Object.hasOwn(state, key) && Object.keys(state).length >= MAX_PREFERENCES) throw new Error("已保存草稿达到上限，请整理后再保存");
       const next = { ...state, [key]: value };
       const temp = `${this.#clientStatePath}.${randomUUID()}.tmp`;
       await fs.mkdir(path.dirname(temp), { recursive: true });
@@ -1926,22 +1924,29 @@ export class ConversationService {
     if (this.#links.get(threadId)?.hostTask || this.#links.get(threadId)?.collaboration) throw new Error("执行末端不能独立启动审查回合");
     if (!target || !["uncommittedChanges", "baseBranch", "commit", "custom"].includes(String(target.type))) throw new Error("审查范围无效");
     if (target.type !== "uncommittedChanges" && typeof target[target.type === "baseBranch" ? "branch" : target.type === "commit" ? "sha" : "instructions"] !== "string") throw new Error("请填写审查范围");
-    const page = await this.readPage(threadId);
-    if (page.turns.at(-1)?.status === "inProgress" || nativeStatus(page.thread) === "active") throw new Error("请先等待本轮完成");
+    const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
+    if (thread.id !== threadId) throw new Error("审查会话身份不匹配");
+    if (nativeStatus(thread) === "active") throw new Error("请先等待本轮完成");
+    if (!this.#newThreads.has(threadId)) {
+      const { data } = await this.client.request<{ data: CodexTurn[] }>("thread/turns/list", {
+        threadId, limit: 1, sortDirection: "desc", itemsView: "notLoaded"
+      });
+      if (data[0]?.status === "inProgress") throw new Error("请先等待本轮完成");
+    }
     await this.#loadLinks();
     if (this.#links.get(threadId)?.preparation || this.#links.get(threadId)?.chatAnalysis) throw new Error("只读分析会话不用于代码审查");
     if (this.options.managedCodexHome) {
       const home = await fs.realpath(this.options.managedCodexHome);
-      const file = typeof page.thread.path === "string" ? await fs.realpath(page.thread.path) : "";
+      const file = typeof thread.path === "string" ? await fs.realpath(thread.path) : "";
       if (!file.startsWith(home + path.sep)) throw new Error("只能审查工作台原生会话");
     }
     if (!this.#loadedThreads.has(threadId)) {
       const link = this.#links.get(threadId);
       if (link?.echo && !this.options.echoRulePackages) throw new Error("Echo 绑定服务不可用，无法恢复审查规则");
       if (link?.echoHooks && !this.options.echoHooks) throw new Error("Hook 绑定服务不可用，无法恢复审查检查");
-      if (typeof page.thread.cwd !== "string" || !path.isAbsolute(page.thread.cwd)) throw new Error("审查会话工作目录不可用");
+      if (typeof thread.cwd !== "string" || !path.isAbsolute(thread.cwd)) throw new Error("审查会话工作目录不可用");
       const rules = link?.echo ? await this.options.echoRulePackages?.instructionsForBinding(link.echo) : undefined;
-      const hooks = await this.options.echoHooks?.configForBinding(link?.echoHooks, page.thread.cwd!);
+      const hooks = await this.options.echoHooks?.configForBinding(link?.echoHooks, thread.cwd);
       await this.client.request("thread/resume", { threadId, excludeTurns: true, ...(rules ? { developerInstructions: rules.developerInstructions } : {}), ...(hooks ? { config: hooks.config } : {}) });
       this.#loadedThreads.add(threadId);
     }
@@ -2583,31 +2588,24 @@ export class ConversationService {
       }));
       if (!allowed.some(Boolean)) throw new Error("图片不属于此会话工作目录");
       const before = await fs.stat(actual);
-      if (!before.isFile() || before.size > MAX_MEDIA_BYTES) throw new Error("图片大小或类型不受支持");
+      if (!before.isFile()) throw new Error("图片必须是普通文件");
       const handle = await fs.open(actual, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
       try {
         const opened = await handle.stat();
-        if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.size > MAX_MEDIA_BYTES ||
+        if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino ||
             await fs.realpath(actual) !== actual) throw new Error("图片读取期间路径已变化");
-        const bounded = Buffer.allocUnsafe(MAX_MEDIA_BYTES + 1);
-        let length = 0;
-        while (length < bounded.length) {
-          const { bytesRead } = await handle.read(bounded, length, bounded.length - length, length);
-          if (!bytesRead) break;
-          length += bytesRead;
-        }
-        if (length > MAX_MEDIA_BYTES) throw new Error("图片大小超过上限");
+        bytes = await handle.readFile();
         const after = await handle.stat();
         const afterPath = await fs.stat(actual);
-        if (after.dev !== before.dev || after.ino !== before.ino ||
+        if (after.dev !== before.dev || after.ino !== before.ino || bytes.length !== opened.size ||
+            after.size !== opened.size || after.mtimeMs !== opened.mtimeMs ||
             afterPath.dev !== after.dev || afterPath.ino !== after.ino || await fs.realpath(actual) !== actual) {
           throw new Error("图片读取期间路径已变化");
         }
-        bytes = bounded.subarray(0, length);
       } finally { await handle.close(); }
     }
     const contentType = imageType(bytes);
-    if (!contentType || bytes.length > MAX_MEDIA_BYTES) throw new Error("图片格式不受支持");
+    if (!contentType) throw new Error("图片格式不受支持");
     return { bytes, contentType };
   }
 
@@ -2634,11 +2632,11 @@ export class ConversationService {
     const raw = typeof item.result === "string" ? item.result : undefined;
     const key = `${threadId}\0${item.id}`;
     this.#media.delete(key);
-    if (raw && raw.length <= Math.ceil(MAX_MEDIA_BYTES / 3) * 4 + 64) {
+    if (raw) {
       const encoded = raw.replace(/^data:image\/(?:png|jpeg|webp|gif);base64,/, "");
-      if (encoded.length <= Math.ceil(MAX_MEDIA_BYTES / 3) * 4 && /^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+      if (/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
         const bytes = Buffer.from(encoded, "base64");
-        if (bytes.length <= MAX_MEDIA_BYTES && imageType(bytes) &&
+        if (imageType(bytes) &&
             bytes.toString("base64").replace(/=+$/, "") === encoded.replace(/=+$/, "")) {
           this.#media.set(key, { threadId, cwd, bytes });
         }
@@ -2646,7 +2644,7 @@ export class ConversationService {
     }
     if (!this.#media.has(key) && source && path.isAbsolute(source)) this.#media.set(key, { threadId, cwd, savedPath: source });
     let retainedBytes = [...this.#media.values()].reduce((sum, entry) => sum + (entry.bytes?.length ?? 0), 0);
-    while (this.#media.size > 64 || retainedBytes > 24 * 1024 * 1024) {
+    while (this.#media.size > 64 || this.#media.size > 1 && retainedBytes > 24 * 1024 * 1024) {
       const oldest = this.#media.keys().next().value!;
       retainedBytes -= this.#media.get(oldest)?.bytes?.length ?? 0;
       this.#media.delete(oldest);
@@ -2923,14 +2921,23 @@ export class ConversationService {
   }
 
   async readItemDetail(threadId: string, turnId: string, itemId: string, offset = 0): Promise<{
-    text: string; nextOffset: number | null; detailMode: "fullThreadRead";
+    text: string; nextOffset: number | null; detailMode: "nativeTurnPage";
   }> {
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("详情游标无效");
-    // 当前原生 items/list 不支持；只有用户打开详情时才由服务端读取完整原生会话。
-    const response = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: true });
-    const item = response.thread.turns?.find((turn) => turn.id === turnId)?.items?.find((entry) => entry.id === itemId);
+    let targetTurn: CodexTurn | undefined;
+    let cursor: string | null | undefined;
+    const seen = new Set<string>();
+    do {
+      const page: { data: CodexTurn[]; nextCursor?: string | null } = await this.client.request("thread/turns/list", {
+        threadId, ...(cursor ? { cursor } : {}), sortDirection: "desc", limit: PAGE_TURNS, itemsView: "full"
+      });
+      targetTurn = page.data.find(turn => turn.id === turnId);
+      cursor = page.nextCursor;
+      if (cursor && seen.has(cursor)) throw new Error("原生历史分页游标重复");
+      if (cursor) seen.add(cursor);
+    } while (!targetTurn && cursor);
+    const item = targetTurn?.items?.find(entry => entry.id === itemId);
     if (!item) throw new Error("详情不存在");
-    const targetTurn = response.thread.turns?.find((turn) => turn.id === turnId);
     if (!targetTurn || !["completed", "failed", "interrupted", "cancelled"].includes(targetTurn.status)) {
       throw new Error("回合仍在执行，结束后读取完整详情");
     }
@@ -2938,7 +2945,7 @@ export class ConversationService {
       const summary = JSON.stringify(publicValue(item));
       const text = summary.slice(offset, offset + 32_768);
       return { text, nextOffset: offset + text.length < summary.length ? offset + text.length : null,
-        detailMode: "fullThreadRead" };
+        detailMode: "nativeTurnPage" };
     }
     const media = item.type === "imageGeneration" || item.type === "imageView";
     const content = JSON.stringify(item, (key, value) => {
@@ -2951,7 +2958,7 @@ export class ConversationService {
     });
     const text = content.slice(offset, offset + 32_768);
     const nextOffset = offset + text.length < content.length ? offset + text.length : null;
-    return { text, nextOffset, detailMode: "fullThreadRead" };
+    return { text, nextOffset, detailMode: "nativeTurnPage" };
   }
 
   async startTurn(threadId: string, input: ConversationTurnInput): Promise<ConversationTurnResult> {

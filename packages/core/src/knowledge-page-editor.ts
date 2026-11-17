@@ -65,15 +65,15 @@ try:
   a=os.fstat(fd); b=os.stat(name,follow_symlinks=False)
   if not stat.S_ISREG(a.st_mode) or [a.st_dev,a.st_ino]!=p['identity'] or (a.st_dev,a.st_ino)!=(b.st_dev,b.st_ino): raise ValueError('target_changed')
   os.lseek(fd,0,os.SEEK_SET)
-  data=b''
-  while len(data)<=1048576:
-   part=os.read(fd,65536)
-   if not part: break
-   data+=part
-  if hashlib.sha256(data).hexdigest()!=p['before']: raise ValueError('source_changed')
+  digest=hashlib.sha256()
+  remaining=a.st_size
+  while remaining>0:
+   part=os.read(fd,min(65536,remaining))
+   if not part: raise ValueError('source_changed')
+   digest.update(part);remaining-=len(part)
+  if os.read(fd,1) or digest.hexdigest()!=p['before']: raise ValueError('source_changed')
  check()
  data=base64.b64decode(p['content'],validate=True)
- if len(data)>1048576: raise ValueError('too_large')
  tmp,temporary=tempfile.mkstemp(prefix='.reader-',suffix='.tmp',dir='.')
  with os.fdopen(tmp,'wb') as out:
   os.fchmod(out.fileno(),os.fstat(fd).st_mode & 0o777)
@@ -112,7 +112,6 @@ export class KnowledgePageEditor {
     let content = ordinaryContent ?? draft.content;
     if (original.content.startsWith('\uFEFF') && !content.startsWith('\uFEFF')) content = '\uFEFF' + content;
     if (original.content.includes('\r\n') && !original.content.replace(/\r\n/g, '').includes('\n')) content = content.replace(/\r?\n/g, '\r\n');
-    if (Buffer.byteLength(content) > 1024 * 1024) throw new KnowledgeSaveError('正文超过 1 MiB 上限', 'EDITOR_TOO_LARGE', 413);
     validateOrdinaryKnowledgeEdit(original.content, content);
     for (const [id, value] of this.previews) if (value.preview.expiresAt <= Date.now()) this.previews.delete(id);
     if (this.previews.size >= 32) throw new KnowledgeSaveError('待确认保存过多，请稍后重试', 'EDITOR_PREVIEW_LIMIT', 409);
@@ -143,7 +142,7 @@ export class KnowledgePageEditor {
       await fs.writeFile(record, JSON.stringify({ ...details, status: 'prepared' }), { flag: 'wx', mode: 0o600 });
       if (process.platform === 'win32') {
         await this.library.assertConnection(connection); attempted = true;
-        await windowsSafeIO(this.python!, { operation: 'replace', root: connection.root, rootIdentity: storageIdentityPair(original.rootIdentity), parent: original.parent, parentIdentity: storageIdentityPair(original.parentIdentity), name: path.basename(original.target), identity: storageIdentityPair(original.identity), before: hash(original.bytes), content: Buffer.from(preview.content).toString('base64') });
+        await windowsSafeIO(this.python!, { operation: 'replace', root: connection.root, rootIdentity: storageIdentityPair(original.rootIdentity), parent: original.parent, parentIdentity: storageIdentityPair(original.parentIdentity), name: path.basename(original.target), identity: storageIdentityPair(original.identity), before: hash(original.bytes), content: Buffer.from(preview.content).toString('base64'), limit: Math.max(original.bytes.length, Buffer.byteLength(preview.content)) });
       } else {
       const parent = await fs.open(original.parent, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
       try {

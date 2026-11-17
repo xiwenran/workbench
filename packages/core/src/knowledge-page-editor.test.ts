@@ -30,6 +30,21 @@ test('普通保存拒绝修改同步区，草稿和原文保留；外部修改�
   const preview=await f.editor.preview({path:document.path,expectedDocumentId:state.documentId,expectedLibraryId:state.libraryId,expectedSourceSha256:document.sha256});await fs.writeFile(f.target,f.original+'外部修改');
   await assert.rejects(f.editor.confirm({previewId:preview.previewId,expectedPreviewHash:preview.previewHash,confirmed:true}),/已变/);assert.match(await fs.readFile(f.target,'utf8'),/外部修改$/);
 });
+test('超过旧 1 MiB 阈值的原文和草稿可预览、保存、回读', async () => {
+  const f = await fixture();
+  const large = f.original + '原正文。\r\n'.repeat(85_000);
+  await fs.writeFile(f.target, large);
+  const { document, state } = await f.store.snapshot('允许/页.md');
+  const content = large.replace('普通正文', '新正文') + '末尾\r\n';
+  assert.ok(Buffer.byteLength(large) > 1024 ** 2);
+  const identity = { path: document.path, expectedDocumentId: state.documentId, expectedLibraryId: state.libraryId };
+  await f.store.mutate({ ...identity, expectedRevision: state.revision, action: 'draft', value: { content, baseSha256: document.sha256 } });
+  const preview = await f.editor.preview({ ...identity, expectedSourceSha256: document.sha256 });
+  const saved = await f.editor.confirm({ previewId: preview.previewId, expectedPreviewHash: preview.previewHash, confirmed: true });
+  assert.equal((await f.store.snapshot(document.path)).document.content, content);
+  assert.equal(await fs.readFile(f.target, 'utf8'), content);
+  assert.equal(await fs.readFile(path.join(f.app, 'knowledge-edits', saved.recoveryId + '.before.md'), 'utf8'), large);
+});
 test('同步边界重复、缺失、嵌套和删除均拒绝，不把整篇覆盖当来源同步',()=>{
   const zone='<!-- sync:start section="current" -->\n状态\n<!-- sync:end -->';
   validateOrdinaryKnowledgeEdit(zone+'\n正文',zone+'\n新正文');

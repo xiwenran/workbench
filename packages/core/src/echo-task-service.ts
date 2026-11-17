@@ -1,6 +1,8 @@
 import fs from "node:fs/promises";
+import { constants } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { createInterface } from "node:readline";
 import { CodexRpcError, type CodexConversationClient } from "./codex-conversation-client.js";
 import type { CodexThread, CodexTurn, ConversationEvent, ConversationLink, CollaborationTask } from "./conversation-types.js";
 
@@ -29,7 +31,7 @@ export const ECHO_TASK_TOOL_SPECS = [
       writableFiles: { type: "array", maxItems: 20, items: { type: "string" } }
     }
   } },
-  { type: "function", name: "tuyan_read_task", description: "读取当前主控有权接续的原任务状态和公开结果。等待最多 30 秒，未结束时继续返回运行中，不把父轮结束当子任务成功。", inputSchema: {
+  { type: "function", name: "tuyan_read_task", description: "读取当前主控有权接续的原任务状态和公开结果。等待最多 30 秒。结果有 nextResultTaskId 时，以它作为 taskId、wait 设为 false，继续读取完整结果。", inputSchema: {
     type: "object", additionalProperties: false, required: ["taskId", "wait"], properties: { taskId: { type: "string" }, wait: { type: "boolean" } }
   } },
   { type: "function", name: "tuyan_stop_task", description: "停止当前父会话下的实际子任务，只中断准确绑定的回合。", inputSchema: {
@@ -87,16 +89,55 @@ export class EchoTaskService {
     const home = await fs.realpath(this.host.home);
     if (typeof thread.path !== "string" || !path.isAbsolute(thread.path)) throw new Error("执行记录路径缺失");
     const file = await fs.realpath(thread.path);
-    if (!inside(path.join(home, "sessions"), file) || !(await fs.stat(file)).isFile()) throw new Error("执行记录不属于工作台独立运行目录");
-    if ((await fs.stat(file)).size > 30_000_000) throw new Error("执行记录过大，无法核对身份");
+    if (!inside(path.join(home, "sessions"), file)) throw new Error("执行记录不属于工作台独立运行目录");
     for (let attempt = 0; ; attempt++) {
-      const rows = (await fs.readFile(file, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line));
-      if (!rows.some((r) => r.type === "session_meta" && r.payload?.id === thread.id)) throw new Error("执行记录身份不匹配");
-      const context = rows.filter((r) => r.type === "turn_context" && r.payload?.turn_id === turnId).at(-1)?.payload;
+      const context = await this.#readContext(file, thread.id, turnId);
       if (!context && waitForContext && attempt < 20) { await new Promise(resolve => setTimeout(resolve, 250)); continue; }
       if (!context || context.cwd !== thread.cwd) throw new Error("真实回合身份或执行目录未核实");
       return context;
     }
+  }
+
+  async #readContext(file: string, threadId: string, turnId: string) {
+    const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+      const before = await handle.stat();
+      if (!before.isFile() || await fs.realpath(file) !== file) throw new Error("执行记录不是运行目录内的普通文件");
+      if (!before.size) return undefined;
+      const tail = Buffer.alloc(1);
+      if ((await handle.read(tail, 0, 1, before.size - 1)).bytesRead !== 1) throw new Error("执行记录在身份核对期间发生变化");
+      const stream = handle.createReadStream({ autoClose: false, start: 0, end: before.size - 1 });
+      const lines = createInterface({ input: stream, crlfDelay: Infinity });
+      let context: Record<string, unknown> | undefined;
+      let foundSession = false;
+      const accept = (line: string, incompleteTail = false) => {
+        if (!line.trim()) return;
+        let row;
+        try { row = JSON.parse(line); }
+        catch (error) { if (incompleteTail && error instanceof SyntaxError) return; throw error; }
+        if (!foundSession) {
+          if (row?.type !== "session_meta" || row.payload?.id !== threadId) throw new Error("执行记录身份不匹配");
+          foundSession = true;
+        } else if (row?.type === "session_meta" && row.payload?.id !== threadId) {
+          throw new Error("执行记录身份不匹配");
+        } else if (row?.type === "turn_context" && row.payload?.turn_id === turnId) {
+          context = row.payload;
+        }
+      };
+      try {
+        let pending: string | undefined;
+        for await (const line of lines) {
+          if (pending !== undefined) accept(pending);
+          pending = line;
+        }
+        if (pending !== undefined) accept(pending, tail[0] !== 0x0a);
+      } finally { lines.close(); stream.destroy(); }
+      const current = await fs.lstat(file);
+      if (!current.isFile() || current.dev !== before.dev || current.ino !== before.ino || current.size < before.size ||
+          current.size === before.size && current.mtimeMs !== before.mtimeMs) throw new Error("执行记录在身份核对期间发生变化");
+      if (!foundSession) throw new Error("执行记录身份不匹配");
+      return context;
+    } finally { await handle.close(); }
   }
 
   async #isolatedMcpConfig(cwd: string): Promise<Record<string, unknown>> {
@@ -138,7 +179,6 @@ export class EchoTaskService {
     const links = await this.host.links();
     const old = links.find((link) => link.hostTask?.requestId === requestId && link.hostTask.parentThreadId === parentThreadId && link.hostTask.parentTurnId === parentTurnId);
     if (old?.hostTask) return old.hostTask;
-    if (links.filter((link) => ["pendingInit", "running"].includes(link.hostTask?.status ?? "")).length + this.#starting.size >= 5) throw new Error("工作台子任务执行槽已满，请等待现有任务");
     this.#starting.add(`${parentThreadId}:${requestId}`);
     let child: ConversationLink | undefined;
     try {
@@ -447,7 +487,11 @@ export class EchoTaskService {
     return access;
   }
 
-  async read(parentThreadId: string, taskId: string, wait = false, context?: HostTaskCallContext) {
+  async read(parentThreadId: string, requestedId: string, wait = false, context?: HostTaskCallContext) {
+    const cursor = /^([a-f0-9-]{36})@(\d+)$/.exec(requestedId);
+    const taskId = cursor?.[1] ?? requestedId;
+    const resultOffset = cursor ? Number(cursor[2]) : 0;
+    if (!Number.isSafeInteger(resultOffset) || resultOffset < 0) throw new Error("子任务结果游标无效");
     const child = await this.#locate(taskId, parentThreadId);
     await this.#permit(child, parentThreadId, "read", context);
     const task = child.hostTask!;
@@ -470,8 +514,17 @@ export class EchoTaskService {
     task.execution = { model: native.model as string, effort: native.effort as string, evidence: "turn_context" };
     task.status = turn.status === "completed" ? "completed" : turn.status === "inProgress" ? "running" : turn.status === "interrupted" ? "interrupted" : "errored";
     await this.host.save(child); this.host.publish(task);
-    const result = (turn.items ?? []).filter((item) => item.type === "agentMessage" && item.phase === "final_answer" && typeof item.text === "string").map((item) => item.text as string).join("\n\n");
-    return { task: structuredClone(task), childThreadId: child.threadId, result: result.slice(0, 16000), resultTruncated: result.length > 16000 };
+    const result = turn.status === "inProgress" ? "" : (turn.items ?? [])
+      .filter((item) => item.type === "agentMessage" && item.phase === "final_answer" && typeof item.text === "string")
+      .map((item) => item.text as string).join("\n\n");
+    if (resultOffset > result.length || /^[\uDC00-\uDFFF]/.test(result.slice(resultOffset, resultOffset + 1)))
+      throw new Error("子任务结果游标超出可读取范围");
+    let end = Math.min(result.length, resultOffset + 8000);
+    if (/^[\uDC00-\uDFFF]/.test(result.slice(end, end + 1))) end--;
+    const nextResultOffset = end < result.length ? end : null;
+    return { task: structuredClone(task), childThreadId: child.threadId, result: result.slice(resultOffset, end),
+      resultTruncated: nextResultOffset !== null,
+      nextResultTaskId: nextResultOffset === null ? null : `${taskId}@${nextResultOffset}` };
   }
 
   async stop(parentThreadId: string, taskId: string, context?: HostTaskCallContext) {

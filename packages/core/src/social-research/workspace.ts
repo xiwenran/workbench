@@ -429,68 +429,92 @@ export class SocialResearchWorkspace {
     try { directory = await readdir(root, { withFileTypes: true }); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
     const entries = directory.filter(entry => entry.isDirectory() && idPattern.test(entry.name));
-    const jobs = await Promise.all(entries.map(async entry => {
-      let job: ResearchJob;
+    const jobs: ResearchJob[] = [];
+    for (const entry of entries) {
       try {
-        const file = path.join(root, entry.name, 'job.json');
-        const info = await lstat(file);
-        if (!info.isFile() || info.isSymbolicLink() || info.size > 4 * 1024 * 1024) throw new Error('采集记录文件异常');
-        job = JSON.parse(await readFile(file, 'utf8'));
+        const job = await this.readJob(root, projectId, entry.name);
+        if (job) jobs.push(job);
       }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-        throw new Error('采集记录读取失败，请检查项目目录');
-      }
-      if (job.projectId !== projectId || job.id !== entry.name) throw new Error('采集记录归属不一致');
-      if (this.failures.has(job.id)) return this.failures.get(job.id)!;
-      if (!Array.isArray(job.items) || !Array.isArray(job.warnings) || typeof job.createdAt !== 'string' ||
-          !Number.isFinite(Date.parse(job.createdAt)) || !['link', 'downloads', 'xhs', 'douyin'].includes(job.source) ||
-          !['running', 'complete', 'partial', 'blocked', 'failed', 'unknown', 'cancelled'].includes(job.status) ||
-          typeof job.title !== 'string' || typeof job.message !== 'string')
-        throw new Error('采集记录格式无效');
-      job.target = cleanUrl(job.target) || '';
-      if (job.downloads !== undefined) {
-        if (!Array.isArray(job.downloads) || job.downloads.length > 10) throw new Error('下载记录格式无效');
-        job.downloads = job.downloads.map((v, index) => {
-          if (!v || !['pending', 'downloading', 'downloaded', 'partial', 'duplicate', 'failed'].includes(v.status) || !Array.isArray(v.files) || v.files.length > 50) throw new Error('下载状态无效');
-          const validId = v.platform === 'youtube' ? youtubeIdPattern.test(v.noteId ?? '') :
-            v.platform === 'xhs' ? /^[a-f0-9]{24}$/.test(v.noteId ?? '') : v.platform === 'douyin' && /^\d{10,25}$/.test(v.noteId ?? '');
-          if (v.files.length && (!validId || !['video', 'images'].includes(v.kind ?? ''))) throw new Error('下载文件的作品归属无效');
-          if (v.status === 'downloaded' && (!Number.isSafeInteger(v.expectedFiles) || v.expectedFiles! < 1 || v.expectedFiles! > 50 || v.files.length !== v.expectedFiles)) throw new Error('完整下载的文件数量不一致');
-          const files = v.files.map(file => {
-            const prefix = `youtube-${v.noteId}.`;
-            const suffix = typeof file?.name === 'string' && file.name.startsWith(prefix) ? file.name.slice(prefix.length) : '';
-            const validFile = v.platform === 'youtube'
-              ? (['mkv', 'mp4', 'webm', 'mp3', 'json', 'en.vtt', 'zh.vtt', 'zh-Hans.vtt', 'zh-Hant.vtt'].includes(suffix) &&
-                youtubeFileTypes[path.extname(file.name).slice(1)] === file.mime)
-              : file && new RegExp(`^${v.platform}-${v.noteId}-([1-9]|[1-4]\\d|50)\\.(mp4|jpg|png|webp|avif)$`).test(file.name) &&
-                ['video/mp4', 'image/jpeg', 'image/png', 'image/webp', 'image/avif'].includes(file.mime);
-            if (!file || !validFile ||
-              !Number.isSafeInteger(file.bytes) || file.bytes < 12 || file.bytes > maxVideoBytes || !/^[a-f0-9]{64}$/.test(file.sha256)) throw new Error('下载文件名称或校验记录无效');
-            return { name: file.name, mime: file.mime, bytes: file.bytes, sha256: file.sha256 };
-          });
-          return { index, title: text(v.title, 400), url: cleanUrl(v.url) || '', status: v.status,
-            ...(v.noteId ? { noteId: v.noteId, platform: v.platform, kind: v.kind } : {}), files,
-            ...(v.expectedFiles ? { expectedFiles: v.expectedFiles } : {}),
-            ...(v.error ? { error: text(v.error, 300) } : {}) };
+      catch {
+        const info = await lstat(path.join(root, entry.name)).catch(() => undefined);
+        if (!info?.isDirectory() || info.isSymbolicLink()) continue;
+        jobs.push({
+          id: entry.name, projectId, source: 'link', target: '', createdAt: info.mtime.toISOString(),
+          status: 'unknown', title: '采集记录无法读取', message: '记录已保留，请检查该记录所在目录。',
+          warnings: ['此记录的内容或归属无法核实。'], items: []
         });
       }
-      job.warnings = job.warnings.map(warning => text(warning, 1000));
-      if (job.items.some(item => !item || !Array.isArray(item.comments))) throw new Error('采集内容格式无效');
-      job.items = job.items.map(item => ({ title: text(item.title, 400), text: text(item.text),
-        url: cleanUrl(item.url), imageCount: Number.isSafeInteger(item.imageCount) && item.imageCount >= 0 ? item.imageCount : 0,
-        author: text(item.author, 120), likesRaw: raw(item.likesRaw), savesRaw: raw(item.savesRaw), commentsRaw: raw(item.commentsRaw),
-        ...(item.commentCoverage !== undefined ? { commentCoverage: commentCoverage(item.commentCoverage, item.comments, true) } : {}),
-        publishedLabel: raw(item.publishedLabel), comments: comments(item.comments.map(row => ({ ...row, publishedLabel: row.time }))) }));
-      if (job.status === 'running' && !this.active.has(job.id))
-        return { ...job, status: 'unknown' as const, message: '上次采集状态未确认，请检查设备和已保存的证据，勿直接重复运行。' };
-      return job;
-    }));
-    return jobs.filter((job): job is ResearchJob => !!job).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
+    }
+    return jobs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
+  }
+  private async readJob(root: string, projectId: string, id: string): Promise<ResearchJob | null> {
+    const directory = path.join(root, id);
+    const file = path.join(directory, 'job.json');
+    let job: ResearchJob;
+    try {
+      const folder = await lstat(directory);
+      if (!folder.isDirectory() || folder.isSymbolicLink() || await realpath(directory) !== directory)
+        throw new Error('采集记录目录异常');
+      const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const info = await handle.stat(), entry = await lstat(file);
+        if (!info.isFile() || !entry.isFile() || info.dev !== entry.dev || info.ino !== entry.ino ||
+            await realpath(directory) !== directory) throw new Error('采集记录文件异常');
+        job = JSON.parse(await handle.readFile('utf8'));
+      } finally { await handle.close(); }
+    }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw new Error('采集记录读取失败，请检查项目目录', { cause: error });
+    }
+    if (!job || job.projectId !== projectId || job.id !== id) throw new Error('采集记录归属不一致');
+    if (this.failures.has(job.id)) return this.failures.get(job.id)!;
+    if (!Array.isArray(job.items) || !Array.isArray(job.warnings) || typeof job.createdAt !== 'string' ||
+        !Number.isFinite(Date.parse(job.createdAt)) || !['link', 'downloads', 'xhs', 'douyin'].includes(job.source) ||
+        !['running', 'complete', 'partial', 'blocked', 'failed', 'unknown', 'cancelled'].includes(job.status) ||
+        typeof job.title !== 'string' || typeof job.message !== 'string')
+      throw new Error('采集记录格式无效');
+    job.target = cleanUrl(job.target) || '';
+    if (job.downloads !== undefined) {
+      if (!Array.isArray(job.downloads) || job.downloads.length > 10) throw new Error('下载记录格式无效');
+      job.downloads = job.downloads.map((v, index) => {
+        if (!v || !['pending', 'downloading', 'downloaded', 'partial', 'duplicate', 'failed'].includes(v.status) || !Array.isArray(v.files) || v.files.length > 50) throw new Error('下载状态无效');
+        const validId = v.platform === 'youtube' ? youtubeIdPattern.test(v.noteId ?? '') :
+          v.platform === 'xhs' ? /^[a-f0-9]{24}$/.test(v.noteId ?? '') : v.platform === 'douyin' && /^\d{10,25}$/.test(v.noteId ?? '');
+        if (v.files.length && (!validId || !['video', 'images'].includes(v.kind ?? ''))) throw new Error('下载文件的作品归属无效');
+        if (v.status === 'downloaded' && (!Number.isSafeInteger(v.expectedFiles) || v.expectedFiles! < 1 || v.expectedFiles! > 50 || v.files.length !== v.expectedFiles)) throw new Error('完整下载的文件数量不一致');
+        const files = v.files.map(file => {
+          const prefix = `youtube-${v.noteId}.`;
+          const suffix = typeof file?.name === 'string' && file.name.startsWith(prefix) ? file.name.slice(prefix.length) : '';
+          const validFile = v.platform === 'youtube'
+            ? (['mkv', 'mp4', 'webm', 'mp3', 'json', 'en.vtt', 'zh.vtt', 'zh-Hans.vtt', 'zh-Hant.vtt'].includes(suffix) &&
+              youtubeFileTypes[path.extname(file.name).slice(1)] === file.mime)
+            : file && new RegExp(`^${v.platform}-${v.noteId}-([1-9]|[1-4]\\d|50)\\.(mp4|jpg|png|webp|avif)$`).test(file.name) &&
+              ['video/mp4', 'image/jpeg', 'image/png', 'image/webp', 'image/avif'].includes(file.mime);
+          if (!file || !validFile ||
+            !Number.isSafeInteger(file.bytes) || file.bytes < 12 || file.bytes > maxVideoBytes || !/^[a-f0-9]{64}$/.test(file.sha256)) throw new Error('下载文件名称或校验记录无效');
+          return { name: file.name, mime: file.mime, bytes: file.bytes, sha256: file.sha256 };
+        });
+        return { index, title: text(v.title, 400), url: cleanUrl(v.url) || '', status: v.status,
+          ...(v.noteId ? { noteId: v.noteId, platform: v.platform, kind: v.kind } : {}), files,
+          ...(v.expectedFiles ? { expectedFiles: v.expectedFiles } : {}),
+          ...(v.error ? { error: text(v.error, 300) } : {}) };
+      });
+    }
+    job.warnings = job.warnings.map(warning => text(warning, 1000));
+    if (job.items.some(item => !item || !Array.isArray(item.comments))) throw new Error('采集内容格式无效');
+    job.items = job.items.map(item => ({ title: text(item.title, 400), text: text(item.text),
+      url: cleanUrl(item.url), imageCount: Number.isSafeInteger(item.imageCount) && item.imageCount >= 0 ? item.imageCount : 0,
+      author: text(item.author, 120), likesRaw: raw(item.likesRaw), savesRaw: raw(item.savesRaw), commentsRaw: raw(item.commentsRaw),
+      ...(item.commentCoverage !== undefined ? { commentCoverage: commentCoverage(item.commentCoverage, item.comments, true) } : {}),
+      publishedLabel: raw(item.publishedLabel), comments: comments(item.comments.map(row => ({ ...row, publishedLabel: row.time }))) }));
+    if (job.status === 'running' && !this.active.has(job.id))
+      return { ...job, status: 'unknown' as const, message: '上次采集状态未确认，请检查设备和已保存的证据，勿直接重复运行。' };
+    return job;
   }
   async get(projectId: string, id: string) {
     if (!idPattern.test(id)) throw new Error('采集记录编号无效');
-    const job = (await this.list(projectId, Number.MAX_SAFE_INTEGER)).find(job => job.id === id);
+    const job = await this.readJob(await this.root(projectId, false), projectId, id);
     if (!job) throw new Error('没有找到该采集记录');
     return job;
   }

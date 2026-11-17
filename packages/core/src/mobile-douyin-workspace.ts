@@ -5,6 +5,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { constants } from 'node:fs';
+import { Readable } from 'node:stream';
 import type { RongjingWorkspace } from './rongjing-workspace.js';
 
 const exec = promisify(execFile);
@@ -172,7 +173,7 @@ export class MobileDouyinWorkspaceService {
     return this.options.production;
   }
   private async productionFiles(projectId:string,input:unknown,extensions:string[]) {
-    if(!Array.isArray(input)||!input.length||input.length>18)throw new MobileDouyinError('请提供本次素材的路径清单。');
+    if(!Array.isArray(input)||!input.length)throw new MobileDouyinError('请提供本次素材的路径清单。');
     const files:string[]=[];
     for(const value of input){
       const file=await this.sourcePath(projectId,value);const stat=await fs.lstat(file);
@@ -182,7 +183,7 @@ export class MobileDouyinWorkspaceService {
       }else if(stat.isFile()&&extensions.includes(path.extname(file).toLowerCase()))files.push(file);
       else throw new MobileDouyinError('素材格式不适用于本次制作。');
     }
-    if(!files.length||files.length>500||new Set(files).size!==files.length)throw new MobileDouyinError('素材清单为空、重复或超过单批上限。');
+    if(!files.length||new Set(files).size!==files.length)throw new MobileDouyinError('素材清单为空或包含重复文件。');
     return files;
   }
   async makeNote(projectId:string,input:unknown,office=false) {
@@ -191,12 +192,23 @@ export class MobileDouyinWorkspaceService {
     const name=text(data.name,'笔记名称',100);
     const coverPath=office?undefined:await this.sourcePath(projectId,data.coverPath);
     const cover=coverPath?await imageFile(coverPath):undefined;
-    if(!office&&files.length>17)throw new MobileDouyinError('一套笔记最多17张内页，加1张封面。');
+    if(!office&&files.length>17)throw new MobileDouyinError('当前手机选图流程已验证 18 张，含封面；请分篇制作这套草稿。');
     const templateKey=office?undefined:text(data.templateKey,'实拍模板',300);
     const maxPages=office?(data.maxPages??17):undefined;
-    if(office&&(!Number.isSafeInteger(maxPages)||Number(maxPages)<1||Number(maxPages)>17))throw new MobileDouyinError('每份资料本次最多导出17张内页。');
+    if(office&&(!Number.isSafeInteger(maxPages)||Number(maxPages)<1||Number(maxPages)>9999))throw new MobileDouyinError('每份资料的导出页数须为 1 至 9999。');
     const fingerprints=[];
-    for(const file of files){const stat=await fs.stat(file);if(!stat.size||stat.size>200*1024*1024)throw new MobileDouyinError('素材为空或超过200 MB。');fingerprints.push(createHash('sha256').update(await fs.readFile(file)).digest('hex'));}
+    for (const file of files) {
+      const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const before = await handle.stat();
+        if (!before.isFile() || !before.size || await fs.realpath(file) !== file) throw new MobileDouyinError('素材为空或格式无效。');
+        const hash = createHash('sha256');
+        for await (const chunk of handle.createReadStream({ start: 0, end: before.size - 1, autoClose: false })) hash.update(chunk);
+        const after = await fs.lstat(file);
+        if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) throw new MobileDouyinError('素材在读取期间已变化。');
+        fingerprints.push(hash.digest('hex'));
+      } finally { await handle.close(); }
+    }
     const key=createHash('sha256').update(JSON.stringify({files,fingerprints,name,coverPath,coverSha256:cover?.sha256,templateKey,maxPages})).digest('hex');
     const project=await this.project(projectId);
     return this.serial('production:'+project.file,async()=>{
@@ -206,7 +218,19 @@ export class MobileDouyinWorkspaceService {
       if(office){
         const types=new Set(files.map(file=>path.extname(file).toLowerCase()));if(types.size!==1)throw new MobileDouyinError('PPT和Word请分别导出。');
         const assetIds=[];
-        for(const file of files){const bytes=await fs.readFile(file);const asset=await production.uploadAsset(projectId,new Blob([new Uint8Array(bytes)]).stream(),'office',path.basename(file));assetIds.push(asset.assetId);}
+        for (const file of files) {
+          const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+          try {
+            const info = await handle.stat(), current = await fs.lstat(file);
+            if (!info.isFile() || current.ino !== info.ino || current.dev !== info.dev || await fs.realpath(file) !== file) throw new MobileDouyinError('素材路径在读取前已变化。');
+            const bytes = handle.createReadStream({autoClose:false});
+            const stream = Readable.toWeb(bytes) as ReadableStream<Uint8Array>;
+            try {
+              const asset = await production.uploadAsset(projectId, stream, 'office', path.basename(file));
+              assetIds.push(asset.assetId);
+            } finally { bytes.destroy(); }
+          } finally { await handle.close(); }
+        }
         job=await production.operation(projectId,{kind:'office',assetIds,documentType:types.has('.pptx')?'ppt':'word',maxPages:Number(maxPages),backend:'auto'});
       }else{
         const sources=[];
@@ -258,7 +282,8 @@ export class MobileDouyinWorkspaceService {
         files = data.imagePaths as string[];
         if(!fromPicker)for(const file of files)await this.sourcePath(projectId,file);
       }
-      if (files.length < 1 || files.length > 18 || new Set(files).size !== files.length) throw new MobileDouyinError('每篇需要 1 至 18 张不重复图片，第一张为封面。');
+      if (files.length < 1 || new Set(files).size !== files.length) throw new MobileDouyinError('每篇需要不重复的图片，第一张为封面。');
+      if (files.length > 18) throw new MobileDouyinError('当前手机选图流程已验证 18 张，含封面；请分篇添加草稿。');
       const images = await Promise.all(files.map(imageFile));
       const state = await readJson<PhoneProject>(project.file, { notes: [] });
       const key = images.map(image => image.path + ':' + image.sha256).join('|');

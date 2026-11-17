@@ -15,6 +15,15 @@ test("回合结束时区分过程更新和最终回复", () => {
   assert.doesNotMatch(renderedStatus([{ ...progress, turnStatus: "completed", item: { ...progress.item, phase: "final_answer" } }]), new RegExp(status));
 });
 
+test("原生代码审查正文直接显示在最终回复区", () => {
+  const doc = render([
+    entry("review-start", "enteredReviewMode", { review: "当前未提交改动" }),
+    { ...entry("review-end", "exitedReviewMode", { review: "发现一处可能导致丢失数据的问题。" }), turnStatus: "completed" },
+  ]);
+  assert.match(doc.querySelector(".conversation__answer")?.textContent ?? "", /代码审查结果.*发现一处/);
+  assert.doesNotMatch(doc.body.textContent ?? "", /未生成最终回复/);
+});
+
 test("子任务保持逐线程卡片，完成动作与线程状态分离", () => {
   const doc = render([
     entry("spawn", "collabAgentToolCall", { status: "completed", receiverThreadIds: ["child-a", "child-b"], agentsStates: { "child-a": { status: "running" } } }),

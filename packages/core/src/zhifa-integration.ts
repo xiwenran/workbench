@@ -358,7 +358,7 @@ export class ZhifaIntegrationService {
       text(relativePath, "素材相对路径", 1500);
       const segments = relativePath.split("/");
       if (!body || path.isAbsolute(relativePath) || relativePath.includes("\\") || segments.some(s => !s || s.startsWith(".") || s.endsWith(".") || s.endsWith(" ") || /[\x00-\x1f<>:"|?*]/.test(s)) || !/\.(png|jpe?g|webp|gif|mp4|mov|avi|mkv)$/i.test(relativePath)) fail("仅允许上传素材目录中的图片和视频");
-      if (state.files.length >= 5000 || state.files.some(n => n.normalize("NFKC").toLowerCase() === relativePath.normalize("NFKC").toLowerCase())) fail("素材重复或数量超过限制");
+      if (state.files.some(n => n.normalize("NFKC").toLowerCase() === relativePath.normalize("NFKC").toLowerCase())) fail("素材重复");
       const root = path.join(c.root, state.relativePath);
       if (await fs.realpath(root) !== root) fail("上传目录已变化");
       let parent = root;
@@ -366,7 +366,12 @@ export class ZhifaIntegrationService {
       const target = inside(root, path.join(parent, segments.at(-1)!));
       const file = await fs.open(target, "wx", 0o600); const reader = body.getReader(); let bytes = 0;
       try {
-        while (true) { const chunk = await reader.read(); if (chunk.done) break; bytes += chunk.value.byteLength; if (bytes > 300 * 1024 * 1024 || state.bytes + bytes > 1024 * 1024 * 1024) fail("素材大小超过上传限制"); await file.write(chunk.value); }
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          await file.writeFile(chunk.value);
+          bytes += chunk.value.byteLength;
+        }
         if (!bytes) fail("素材文件为空"); await file.sync();
       } catch (error) { state.failed = true; await atomic(path.join(c.dir, `upload-${uploadId}.json`), state); throw error; }
       finally { reader.releaseLock(); await file.close(); }
@@ -416,10 +421,14 @@ export class ZhifaIntegrationService {
     const file = kind === "image" ? note?.images[index] : kind === "video" ? note?.videos?.[index] : undefined;
     if (!note || note.sourceId !== sourceId || !Number.isInteger(index) || !file) fail("素材不存在", 404);
     const real = inside(note.sourceRoot, await fs.realpath(file.path)); if (real !== file.path) fail("素材链接已变化");
-    const bytes = await fs.readFile(real);
-    if (bytes.length > 300 * 1024 * 1024) fail("素材过大");
     const type: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".mp4": "video/mp4", ".mov": "video/quicktime" };
-    return { bytes, contentType: type[path.extname(real).toLowerCase()] || "application/octet-stream" };
+    const handle = await fs.open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = await handle.stat();
+      const current = await fs.lstat(real);
+      if (!info.isFile() || !current.isFile() || current.dev !== info.dev || current.ino !== info.ino || await fs.realpath(real) !== real) fail("素材链接已变化");
+      return { stream: handle.createReadStream(), contentType: type[path.extname(real).toLowerCase()] || "application/octet-stream" };
+    } catch (error) { await handle.close(); throw error; }
   }
   async accounts(projectId: string): Promise<ZhifaAccounts> {
     const c = await this.#context(projectId); this.#require(c, "yixiaoer");
@@ -573,7 +582,25 @@ export class ZhifaIntegrationService {
     if (!note || note.sourceId !== input.sourceId) fail("素材已变化，请重新扫描");
     const indexes = input.imageIndexes ?? note.images.map((_, index) => index);
     if (!Array.isArray(indexes) || indexes.length > 100 || new Set(indexes).size !== indexes.length || indexes.some(index => !Number.isInteger(index) || !note.images[index])) fail("图片选择无效");
-    const freeze = async (media: RawImage) => { const real = inside(note.sourceRoot, await fs.realpath(media.path)); if (real !== media.path) fail("素材链接已变化"); const bytes = await fs.readFile(real); if (!bytes.length || bytes.length > 300 * 1024 * 1024) fail("素材为空或过大"); return { ...media, path: real, size: bytes.length, hash: sha(bytes) }; };
+    const freeze = async (media: RawImage) => {
+      const real = inside(note.sourceRoot, await fs.realpath(media.path));
+      if (real !== media.path) fail("素材链接已变化");
+      const handle = await fs.open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const before = await handle.stat(), entry = await fs.lstat(real);
+        if (!before.isFile() || !before.size || !entry.isFile() || entry.dev !== before.dev || entry.ino !== before.ino ||
+            await fs.realpath(real) !== real) fail("素材为空或路径已变化");
+        const hash = createHash("sha256");
+        let size = 0;
+        for await (const chunk of handle.createReadStream({ start: 0, end: before.size - 1, autoClose: false })) {
+          hash.update(chunk); size += chunk.length;
+        }
+        const after = await fs.lstat(real);
+        if (size !== before.size || after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size ||
+            after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs || await fs.realpath(real) !== real) fail("素材在校验期间已变化");
+        return { ...media, path: real, size, hash: hash.digest("hex") };
+      } finally { await handle.close(); }
+    };
     const images = await Promise.all(indexes.map(index => freeze(note.images[index])));
     const videos = await Promise.all((note.videos || []).map(freeze));
     if (!images.length && !videos.length) fail("笔记没有可用素材");

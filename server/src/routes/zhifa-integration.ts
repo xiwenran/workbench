@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
+import { Readable } from "node:stream";
 import { localSessionGuard, type LocalSessionOptions } from "../local-session.js";
 import { ZhifaIntegrationError, type ZhifaIntegrationService } from "../../../packages/core/src/zhifa-integration.js";
 import { IntegrationSettingsError } from '../../../packages/core/src/integration-settings.js';
@@ -9,9 +10,8 @@ export function createZhifaIntegrationRouter(service: ZhifaIntegrationService, o
   const app = new Hono();
   app.use("/zhifa/*", localSessionGuard(options));
   const ordinaryLimit = bodyLimit({ maxSize: 2 * 1024 * 1024 });
-  const uploadLimit = bodyLimit({ maxSize: 300 * 1024 * 1024 });
   const backupLimit = bodyLimit({ maxSize: 128 * 1024 * 1024 });
-  app.use("/zhifa/*", (c, next) => c.req.method === "PUT" && c.req.path.endsWith("/zhifa/sources/upload") ? uploadLimit(c, next) : c.req.path.endsWith("/zhifa/backups/preview") ? backupLimit(c, next) : ordinaryLimit(c, next));
+  app.use("/zhifa/*", (c, next) => c.req.method === "PUT" && c.req.path.endsWith("/zhifa/sources/upload") ? next() : c.req.path.endsWith("/zhifa/backups/preview") ? backupLimit(c, next) : ordinaryLimit(c, next));
   app.onError((error, c) => c.json({ error: error instanceof ZhifaIntegrationError || error instanceof IntegrationSettingsError ? error.message : error instanceof SyntaxError ? "请求格式无效" : "知发操作失败，请检查连接和运行记录" }, error instanceof ZhifaIntegrationError ? error.status : error instanceof IntegrationSettingsError ? 503 : error instanceof HTTPException ? error.status : error instanceof SyntaxError ? 400 : 500));
   app.post("/zhifa/backups/export", async c => {
     if (!service.backup) return c.json({ error: "此环境未启用知发迁移备份" }, 503);
@@ -34,7 +34,7 @@ export function createZhifaIntegrationRouter(service: ZhifaIntegrationService, o
   app.put("/zhifa/sources/upload", async c => c.json(await service.uploadFile(c.req.query("projectId") || "", c.req.query("uploadId") || "", c.req.query("relativePath") || "", c.req.raw.body)));
   app.post("/zhifa/sources/upload/complete", async c => { const b = await c.req.json(); return c.json(await service.completeUpload(b.projectId, b.uploadId)); });
   app.post("/zhifa/scan", async c => { const b = await c.req.json(); return c.json(await service.scan(b.projectId, b.sourceIds)); });
-  app.get("/zhifa/media", async c => { const result = await service.media(c.req.query("projectId") || "", c.req.query("sourceId") || "", c.req.query("noteKey") || "", c.req.query("kind") || "image", Number(c.req.query("index"))); return new Response(new Uint8Array(result.bytes), { headers: { "content-type": result.contentType, "cache-control": "private, no-store", "x-content-type-options": "nosniff" } }); });
+  app.get("/zhifa/media", async c => { const result = await service.media(c.req.query("projectId") || "", c.req.query("sourceId") || "", c.req.query("noteKey") || "", c.req.query("kind") || "image", Number(c.req.query("index"))); return new Response(Readable.toWeb(result.stream) as ReadableStream<Uint8Array>, { headers: { "content-type": result.contentType, "cache-control": "private, no-store", "x-content-type-options": "nosniff" } }); });
   app.get("/zhifa/accounts", async c => c.json(await service.accounts(c.req.query("projectId") || "")));
   app.post("/zhifa/accounts/authorize", async c => { const b = await c.req.json(); return c.json(await service.authorize(b.projectId, b.platform, b.accountNames)); });
   app.post("/zhifa/connection/test", async c => { const b = await c.req.json(); return c.json(await service.testConnection(b.projectId, b.target)); });

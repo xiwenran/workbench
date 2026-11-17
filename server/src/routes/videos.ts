@@ -67,10 +67,13 @@ async function videoFile(file: string, range: string | undefined, head: boolean)
 export function createVideosRouter(service: VideoWorkspaceService, options: LocalSessionOptions) {
   const app = new Hono();
   app.use('/videos/*', localSessionGuard(options));
-  app.use('/videos/*', async (c, next) => bodyLimit({
-    maxSize: /^\/api\/videos\/[^/]+\/assets$/.test(c.req.path) || /^\/videos\/[^/]+\/assets$/.test(c.req.path) ? 102 * 1024 * 1024 : 1024 * 1024,
-    onError: c => c.json({ error: '视频请求超过大小限制。' }, 413)
-  })(c, next));
+  app.use('/videos/*', async (c, next) => {
+    if (c.req.method === 'PATCH' && /^(?:\/api)?\/videos\/[a-f0-9-]{36}$/.test(c.req.path)) return next();
+    return bodyLimit({
+      maxSize: /^(?:\/api)?\/videos\/[^/]+\/assets$/.test(c.req.path) ? 102 * 1024 * 1024 : 1024 * 1024,
+      onError: c => c.json({ error: '视频请求超过大小限制。' }, 413)
+    })(c, next);
+  });
   app.onError((error, c) => {
     if (error instanceof VideoWorkspaceError) {
       const safe = /^[\u3400-\u9fff]/.test(error.message) && error.message.length < 240 && !/[\\/\n\r]/.test(error.message);

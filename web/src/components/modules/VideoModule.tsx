@@ -160,17 +160,8 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
   }
   function stageReferences(files: File[]) {
     if (disabled || unsaved || lock.current) { setError('请先保存视频修改并等待当前制作结束。'); return; }
-    const freeSlots = Math.max(0, 16 - (video?.referenceAssetIds.length ?? 3) - pendingReferences.length);
-    if (files.length > freeSlots) {
-      setError(`这个视频还能添加 ${freeSlots} 份参考素材。`);
-      return;
-    }
     if (files.some(file => !/\.(png|jpe?g|webp|mp4|mov|webm|m4v)$/i.test(file.name))) {
       setError('参考素材支持 PNG、JPG、WebP、MP4、MOV、WebM 和 M4V。');
-      return;
-    }
-    if (files.some(file => /\.(png|jpe?g|webp)$/i.test(file.name) && file.size > 8 * 1024 * 1024)) {
-      setError('单张参考图最多 8 MB，请压缩后重试。');
       return;
     }
     setError('');
@@ -353,6 +344,7 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
       <div className={`video-scroll${conversationContext ? ' video-settings-panel' : ''}`} hidden={!!conversationContext && sidePanel !== 'settings'}>
         {conversationContext && <header className="video-panel-heading"><strong>制作设置</strong><button aria-label="关闭制作设置" onClick={() => setSidePanel(null)}>×</button></header>}
         {error && <div className="video-error" role="alert">{error}</div>}
+        {!!workspace?.unreadableIds?.length && <p className="video-error" role="status">{workspace.unreadableIds.length} 个视频项目暂时无法读取，原清单已保留。</p>}
         {!workspace && !error && <p role="status">正在读取视频…</p>}
         {!video && workspace && <div className="video-empty"><h2>从一个主题开始</h2></div>}
         {video && <>

@@ -32,13 +32,12 @@ export class KnowledgeReaderStore {
   private async readJson<T>(name: string, fallback: T): Promise<T> {
     const file = path.join(this.root, name);
     try {
-      const stat = await storageLstat(file); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4 * 1024 * 1024) return fail('阅读记录文件类型或大小无效', 'READER_STORAGE_INVALID', 500);
+      const stat = await storageLstat(file); if (!stat.isFile() || stat.isSymbolicLink()) return fail('阅读记录文件类型无效', 'READER_STORAGE_INVALID', 500);
       return JSON.parse(await fs.readFile(file, 'utf8')) as T;
     } catch (cause) { if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return fallback; if (cause instanceof KnowledgeLibraryError) throw cause; return fail('阅读记录损坏，原文件保留，请检查存储', 'READER_STORAGE_INVALID', 500); }
   }
   private async writeJson(name: string, data: unknown) {
     const content = JSON.stringify(data, null, 2) + '\n';
-    if (Buffer.byteLength(content) > 4 * 1024 * 1024) return fail('阅读记录超过存储上限，请先导出并整理标注', 'READER_STORAGE_LIMIT', 413);
     const target = path.join(this.root, name);
     try { if ((await storageLstat(target)).isSymbolicLink()) return fail('阅读记录目标不能是链接', 'READER_STORAGE_INVALID', 500); } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause; }
     const temporary = path.join(this.root, `${name}.${randomUUID()}.tmp`);
@@ -88,7 +87,7 @@ export class KnowledgeReaderStore {
     return this.exclusive(async () => {
       const c = await this.context(document);
       if (c.connection.id !== scope.id || c.connection.authorizationRevision !== scope.authorizationRevision || c.connection.activationNonce !== scope.activationNonce) return fail('原管线知识库已切换，请重新预览', 'READER_CONTEXT_CHANGED');
-      if (c.sha256 !== expectedSourceSha256 || !content.trim() || Buffer.byteLength(content) > 1024 * 1024) return fail('选题原文已变化或草稿无效', 'READER_REVISION_CHANGED');
+      if (c.sha256 !== expectedSourceSha256 || !content.trim()) return fail('选题原文已变化或草稿无效', 'READER_REVISION_CHANGED');
       if (c.state.draft) return fail('此页已有工作台草稿，请先处理现有草稿', 'READER_DRAFT_EXISTS');
       c.state.draft = { content, baseSha256: c.sha256, updatedAt: new Date().toISOString(), version: randomUUID() };
       c.state.revision++;
@@ -128,7 +127,7 @@ export class KnowledgeReaderStore {
         s.annotations = s.annotations.filter(a => a.id !== p.value);
       } else if (p.action === 'draft') {
         const v = p.value as { content?: unknown; baseSha256?: unknown } | undefined;
-        if (!v || typeof v.content !== 'string' || Buffer.byteLength(v.content) > 1024 * 1024 || !validHash(v.baseSha256)) return fail('草稿内容或版本无效');
+        if (!v || typeof v.content !== 'string' || !validHash(v.baseSha256)) return fail('草稿内容或版本无效');
         s.draft = { content: v.content, baseSha256: v.baseSha256, updatedAt: new Date().toISOString(), version: randomUUID() };
       } else if (p.action === 'clear-draft') { delete s.draft;
       } else if (p.action === 'archive') { if (typeof p.value !== 'boolean') return fail('归档状态无效'); s.archived = p.value;

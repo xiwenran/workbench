@@ -3,7 +3,7 @@ import fs, { type FileHandle } from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { KnowledgeLibrary, KnowledgeLibraryError, KNOWLEDGE_LIMITS, type KnowledgeConnection, type KnowledgeCreateTarget, type KnowledgeAppendTarget } from "./knowledge-library.js";
+import { KnowledgeLibrary, KnowledgeLibraryError, type KnowledgeConnection, type KnowledgeCreateTarget, type KnowledgeAppendTarget } from "./knowledge-library.js";
 import { getProjectContent } from "./project-content-store.js";
 import MarkdownIt from "markdown-it";
 import { reserveKnowledgeTargets } from "./knowledge-target-lock.js";
@@ -102,16 +102,13 @@ export class KnowledgeSaveService {
     const { item } = await getProjectContent(project.path, input.contentId);
     const target = path.join(project.path, "content", "items", `${input.contentId}.md`);
     if (item.kind !== "text" || item.tool !== "创作会话" || item.path !== target || await fs.realpath(target) !== target) return fail("只支持当前项目内已保存的会话文字草稿", "SOURCE_FORBIDDEN", 403);
-    const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const handle = await fs.open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const before = await storageFstat(handle);
-      if (!before.isFile() || before.size > KNOWLEDGE_LIMITS.fileBytes) return fail("草稿需要是 1 MiB 以内的普通文字文件", "SOURCE_TOO_LARGE", 413);
-      const buffer = Buffer.alloc(KNOWLEDGE_LIMITS.fileBytes + 1); let total = 0;
-      while (total < buffer.length) { const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null); if (!bytesRead) break; total += bytesRead; }
+      if (!before.isFile()) return fail("草稿需要是普通文字文件", "SOURCE_INVALID");
+      const raw = await handle.readFile();
       const after = await storageFstat(handle); const current = await storageLstat(target);
-      if (total > KNOWLEDGE_LIMITS.fileBytes) return fail("草稿超过 1 MiB 上限", "SOURCE_TOO_LARGE", 413);
-      if (!sameIdentity(before, after) || !sameIdentity(after, current) || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || await fs.realpath(target) !== target) return fail("草稿读取期间变化，请重新预览", "SOURCE_CHANGED", 409);
-      const raw = buffer.subarray(0, total);
+      if (!sameIdentity(before, after) || !sameIdentity(after, current) || raw.length !== before.size || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || await fs.realpath(target) !== target) return fail("草稿读取期间变化，请重新预览", "SOURCE_CHANGED", 409);
       let content: string;
       try { content = new TextDecoder("utf-8", { fatal: true }).decode(raw); } catch { return fail("草稿不是有效的 UTF-8 文字", "SOURCE_INVALID"); }
       if (!content.trim()) return fail("草稿正文为空", "SOURCE_EMPTY");
@@ -152,7 +149,6 @@ export class KnowledgeSaveService {
     const addedContent = current ? source.content : (original ? separator : "") + source.content.trim() + "\n";
     const content = current ? current.output.toString("utf8") : originalContent + addedContent;
     const bytes = Buffer.byteLength(content); const sha256 = hash(content);
-    if (bytes > KNOWLEDGE_LIMITS.fileBytes) return fail("最终知识页超过 1 MiB 上限", "TARGET_TOO_LARGE", 413);
     const previewId = randomUUID(); const expiresAt = this.now() + KNOWLEDGE_SAVE_TTL_MS;
     const details = { previewId, expiresAt, targetPath: location.path, target: location.target, title: source.title,
       content, originalContent, addedContent, ...(source.draftSource ? { draftSource: source.draftSource } : {}), ...(original ? { originalSha256: hash(original.bytes) } : {}),
@@ -211,7 +207,6 @@ export class KnowledgeSaveService {
     const separator = /\n\r?\n$/.test(original.content) ? "" : original.content.endsWith("\n") ? "\n" : "\n\n";
     const addedContent = separator + (reading.length ? "" : "## 延伸阅读\n\n") + `- [[${linkTarget}]]\n`;
     const content = original.content + addedContent; const bytes = Buffer.byteLength(content);
-    if (bytes > KNOWLEDGE_LIMITS.fileBytes) return fail("导航页追加后超过 1 MiB 上限", "TARGET_TOO_LARGE", 413);
     const details: KnowledgeSavePreview = { previewId: randomUUID(), previewHash: "", expiresAt: this.now() + KNOWLEDGE_SAVE_TTL_MS, targetPath: original.path, target: original.target, title: "加入项目导航页", content, originalContent: original.content, addedContent, bytes, sha256: hash(content), sourceSha256: hash(source.bytes), originalSha256: hash(original.bytes), operation: "append", version: KNOWLEDGE_SAVE_VERSION, diff: `--- ${original.path}\n+++ ${original.path}\n仅末尾追加：\n${addedContent.split("\n").map((line) => "+" + line).join("\n")}\n` };
     details.previewHash = hash(JSON.stringify({ ...details, connection, sourcePath: source.path, sourceIdentity: source.identity, targetIdentity: original.identity, rootIdentity: original.rootIdentity, parentIdentity: original.parentIdentity }));
     for (const [id, saved] of this.previews) if (saved.preview.expiresAt <= this.now()) this.previews.delete(id);
@@ -322,7 +317,7 @@ export class KnowledgeSaveService {
       await this.assertSource(binding); await this.assertLocation(binding);
       attempted = true;
       const original = binding.original;
-      const result = await windowsSafeIO(this.library.storagePython, { operation: original ? 'replace' : 'durable_record', root: binding.connection.root, rootIdentity: storageIdentityPair(binding.location.rootIdentity), parent: binding.location.parent, parentIdentity: storageIdentityPair(binding.location.parentIdentity), name: path.basename(binding.location.target), ...(original ? { identity: storageIdentityPair(original.identity), before: hash(original.bytes) } : { first: true }), content: Buffer.from(preview.content).toString('base64'), limit: KNOWLEDGE_LIMITS.fileBytes });
+      const result = await windowsSafeIO(this.library.storagePython, { operation: original ? 'replace' : 'durable_record', root: binding.connection.root, rootIdentity: storageIdentityPair(binding.location.rootIdentity), parent: binding.location.parent, parentIdentity: storageIdentityPair(binding.location.parentIdentity), name: path.basename(binding.location.target), ...(original ? { identity: storageIdentityPair(original.identity), before: hash(original.bytes) } : { first: true }), content: Buffer.from(preview.content).toString('base64'), limit: Math.max(original?.bytes.length ?? 0, preview.bytes) });
       const read = await this.library.snapshotAppendTarget(preview.targetPath, binding.connection);
       if (JSON.stringify(storageIdentityPair(read.identity)) !== JSON.stringify(result.identity) || !sameIdentity(read.parentIdentity, binding.location.parentIdentity) || !sameIdentity(read.rootIdentity, binding.location.rootIdentity) || !read.bytes.equals(Buffer.from(preview.content)) || hash(read.bytes) !== preview.sha256) return fail('保存已提交，但正文或精确身份读回不一致，请核对目标页', 'READBACK_MISMATCH', 500);
       await this.assertLocation(binding, read.identity); await this.assertSource(binding);

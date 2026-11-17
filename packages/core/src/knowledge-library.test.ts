@@ -114,11 +114,12 @@ test("拒绝穿越、未授权目录、非Markdown、链接外逃和缺失目录
   await assert.rejects(f.library.register({ ...f.connection, allowedDirectories: [] }), code("INVALID_CONNECTION"));
 });
 
-test("健康检查显示原目录已失效；读上限与搜索错误明确", async () => {
+test("大文档可以读回及搜索，已移走的原目录明确报错", async () => {
   const f = await fixture(); await f.library.register(f.connection);
-  await fs.writeFile(path.join(f.root, "方案", "大文件.md"), "x".repeat(KNOWLEDGE_LIMITS.fileBytes + 1));
-  await assert.rejects(f.library.read("方案/大文件.md"), code("FILE_TOO_LARGE"));
-  await assert.rejects(f.library.search("样本"), code("FILE_TOO_LARGE"));
+  const content = "x".repeat(KNOWLEDGE_LIMITS.fileBytes + 1) + "\n大文档末尾";
+  await fs.writeFile(path.join(f.root, "方案", "大文件.md"), content);
+  assert.equal((await f.library.read("方案/大文件.md")).content, content);
+  assert.equal((await f.library.search("大文档末尾")).results[0]?.path, "方案/大文件.md");
   await assert.rejects(f.library.search(" "), code("INVALID_QUERY"));
   await fs.rename(f.root, f.root + "-moved");
   assert.equal((await f.library.status()).health.code, "PATH_MISSING");
@@ -223,10 +224,15 @@ test('目录完整排序分页覆盖名称尾最新文件，分页不重不漏�
   await assert.rejects(f.library.listPage('其他', { order: 'name' }), code('PATH_FORBIDDEN'));
 });
 
-test('目录完整排序超过扫描上限明确失败，原有有界 list 保留 truncated 合同', async () => {
+test('超过旧上限的目录按完整排序显示并可继续翻页', async () => {
   const f = await fixture(); await f.library.register(f.connection);
   await fs.mkdir(path.join(f.root, '方案', 'large'));
-  for (let i = 0; i <= KNOWLEDGE_LIMITS.scanned; i++) await fs.writeFile(path.join(f.root, '方案', 'large', `${i}.txt`), '');
-  await assert.rejects(f.library.listPage('方案/large', { order: 'modified' }), code('DIRECTORY_SCAN_LIMIT'));
+  for (let i = 0; i <= KNOWLEDGE_LIMITS.scanned; i++) await fs.writeFile(path.join(f.root, '方案', 'large', `${i}.md`), '');
+  const first = await f.library.listPage('方案/large', { order: 'name' });
+  assert.equal(first.total, KNOWLEDGE_LIMITS.scanned + 1);
+  assert.ok(first.nextCursor);
+  const second = await f.library.listPage('方案/large', { order: 'name', cursor: first.nextCursor });
+  assert.equal(second.entries.length, 100);
+  assert.ok(second.entries.every(entry => !first.entries.some(previous => previous.path === entry.path)));
   assert.equal((await f.library.list('方案/large')).truncated, true);
 });

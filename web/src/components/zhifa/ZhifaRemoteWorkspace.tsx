@@ -131,7 +131,6 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
       return segments.every((segment) => segment && !segment.startsWith(".") && !/^__MACOSX$/i.test(segment)) && /\.(?:jpg|jpeg|png|webp|gif|mp4|mov|avi|mkv)$/i.test(relative);
     });
     if (!allowed.length) throw new Error(`未找到支持的图片或视频，已跳过 ${files.length} 个非媒体或隐藏文件。`);
-    if (allowed.length > 5000 || allowed.some((file) => file.size > 300 * 1024 ** 2) || allowed.reduce((sum, file) => sum + file.size, 0) > 1024 ** 3) throw new Error("素材最多 5000 个文件、每个 300 MiB、合计 1 GiB；请分批导入。");
     const label = (allowed[0]!.webkitRelativePath || allowed[0]!.name).split("/")[0]!;
     const session = await api.createZhifaUploadSession(projectId, label);
     for (const [index, file] of allowed.entries()) {

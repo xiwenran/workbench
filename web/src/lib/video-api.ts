@@ -3,6 +3,7 @@ import type { VideoVoiceEmotion, VideoVoiceQuote } from '@core/video-types.js';
 
 export interface VideoWorkspace {
   videos: VideoDocument[];
+  unreadableIds?: string[];
   templates: Array<{ id: VideoTemplate; name: string; description: string }>;
   modelAvailable: boolean;
   directories?:Record<string,string>;

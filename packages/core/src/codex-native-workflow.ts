@@ -34,10 +34,8 @@ export interface CodexNativeWorkflowOptions {
 }
 type Item = { id?: string; type?: string; text?: string; phase?: string; status?: string; result?: string; savedPath?: string };
 type Turn = { id: string; status: string; items?: Item[]; error?: { message?: string } | null };
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-
 function checkedImage(bytes: Buffer): ImageGenerateResult {
-  if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new Error("原生图片超过大小限制或为空");
+  if (!bytes.length) throw new Error("原生图片为空");
   if (bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) return { binary: bytes, mimeType: "image/png", extension: "png" };
   if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return { binary: bytes, mimeType: "image/jpeg", extension: "jpg" };
   if (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") return { binary: bytes, mimeType: "image/webp", extension: "webp" };
@@ -206,7 +204,7 @@ export class CodexNativeWorkflow {
     let bytes: Buffer;
     if (item.result) {
       const data = item.result.replace(/^data:image\/(png|jpeg|webp);base64,/, "");
-      if (data.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error("原生图片数据无效或过大");
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error("原生图片数据无效");
       bytes = Buffer.from(data, "base64");
       if (bytes.toString("base64").replace(/=+$/, "") !== data.replace(/=+$/, "")) throw new Error("原生图片编码无效");
     } else {
@@ -223,12 +221,12 @@ export class CodexNativeWorkflow {
       const handle = await fs.open(source, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
       try {
         const stat = await handle.stat();
-        if (!stat.isFile() || stat.size > MAX_IMAGE_BYTES || stat.ino !== before.ino || stat.dev !== before.dev || await fs.realpath(source) !== source) throw new Error("原生图片文件无效或过大");
-        bytes = Buffer.alloc(stat.size);
-        const read = await handle.read(bytes, 0, bytes.length, 0);
+        if (!stat.isFile() || stat.ino !== before.ino || stat.dev !== before.dev || await fs.realpath(source) !== source) throw new Error("原生图片文件身份无效");
+        bytes = await handle.readFile();
         const after = await handle.stat();
         const afterPath = await fs.stat(source);
-        if (read.bytesRead !== stat.size || after.size !== stat.size || afterPath.ino !== stat.ino || afterPath.dev !== stat.dev || await fs.realpath(source) !== source) throw new Error("原生图片读取期间文件已变化");
+        if (bytes.length !== stat.size || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs ||
+            afterPath.ino !== stat.ino || afterPath.dev !== stat.dev || await fs.realpath(source) !== source) throw new Error("原生图片读取期间文件已变化");
       } finally { await handle.close(); }
     }
     const result = checkedImage(bytes);
