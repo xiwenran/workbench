@@ -5,7 +5,7 @@ import { knowledgeChatRequest, type KnowledgeChatRequest } from '../../lib/knowl
 import { LarkDocumentMessage } from "../LarkDocumentMessage.js";
 import { KnowledgePipelineReviewPanel } from "../KnowledgePipelineReviewPanel.js";
 import { AuxWorkerTaskPanel } from "../AuxWorkerConnectionPanel.js";
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type KeyboardEvent, type ClipboardEvent, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type MouseEvent, type KeyboardEvent, type ClipboardEvent, type CSSProperties, type ReactNode } from "react";
 import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink, ConversationTurnInput, NativeSkill } from "@core/conversation-types.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { conversationApi, type ConversationPreferences, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
@@ -137,10 +137,11 @@ export function composerSource(source:ComposerDraftSource): import("@core/conver
   return {text:source.text,userRanges};
 }
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onCaptureOutcome, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, onReviewPipelineTopic, onKnowledgeRequest, embedded = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, emptyTitle, emptyMessage, productTemplates = [], onClearProductTemplate, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope, controlledWorkflow }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onCaptureOutcome, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, onReviewPipelineTopic, onKnowledgeRequest, embedded = false, reopenUnfinishedOnEntry = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, emptyTitle, emptyMessage, productTemplates = [], onClearProductTemplate, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope, controlledWorkflow }: {
   controlledWorkflow?: { threadId:string;disabled:boolean;start?:(text:string)=>Promise<void>;send:(text:string)=>Promise<{turnId:string}>;stop:()=>Promise<unknown>;formatEntries?:(entries:import('../../lib/conversation-timeline.js').TimelineEntry[])=>import('../../lib/conversation-timeline.js').TimelineEntry[];results?:ReactNode;attachmentPreview?:ReactNode;attachFiles?:(files:File[])=>void };
   bootstrap: BootstrapState | null;
   embedded?: boolean;
+  reopenUnfinishedOnEntry?: boolean;
   pinnedSkill?: { name: string; path?: string };
   insertTextRequest?: { requestId: string; text: string; threadId?: string; cwd?: string } | null;
   composerPlaceholder?: string;
@@ -398,6 +399,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [taskDetailFocus, setTaskDetailFocus] = useState({ key: "", request: 0 });
   const [error, setError] = useState("");
   const sendLock = useRef(false);
+  const entryLookup = useRef<AbortController | null>(null);
   const pendingSubmission = useRef<{ id: string; threadId: string; accept: (turnId: string) => void } | undefined>(undefined);
   const sentWorkflowByThread = useRef<Record<string, string>>({});
   const readSeq = useRef(0);
@@ -945,6 +947,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }, [threadId]);
 
   async function chooseThread(id: string) {
+    entryLookup.current?.abort();
     setVisualInput(null);
     const targetCwd=!id&&!preparation?newChatCwd.current:cwd;
     const targetKey=id||`new:${workflow?workflow.kind+':'+workflow.tool+':':''}${targetCwd}`;
@@ -969,7 +972,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       setTurns([]);
       setLiveTimeline(emptyLiveTimeline());
       session.dispatch({ type: "select", threadId: id });
-      setThreadLoading(true);
+      setThreadLoading(Boolean(id));
       setThreadError("");
       setOlderCursor(null);
       setOlderLoading(false);
@@ -986,6 +989,51 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     setApprovals([]);
     setLiveTimeline(emptyLiveTimeline());
   }
+
+  const openUnfinishedOnEntry = useEffectEvent(async (signal: AbortSignal) => {
+    if (sendLock.current || (threadId && (running || activeTurn || queuedMessage))) return;
+    const draftAtEntry = draftSource.current;
+    const attachmentsAtEntry = attachmentsRef.current;
+    const findRunning = async () => {
+      let cursor: string | undefined;
+      const seen = new Set<string>();
+      do {
+        const page = await conversationApi.list(cwd, cursor, false, { archived: false });
+        const runningThread = page.threads.find(thread =>
+          thread.cwd === cwd && (typeof thread.status === "string" ? thread.status : thread.status?.type) === "active");
+        if (runningThread) return runningThread.id;
+        cursor = page.nextCursor ?? undefined;
+        if (cursor && seen.has(cursor)) throw new Error("会话分页返回重复游标");
+        if (cursor) seen.add(cursor);
+      } while (!signal.aborted && cursor);
+      return undefined;
+    };
+    const [runningResult, recoveryResult] = await Promise.allSettled([
+      findRunning(),
+      conversationApi.recoveryCandidates(signal),
+    ]);
+    if (signal.aborted || sendLock.current || session.ref.current.activeTurn ||
+        draftAtEntry !== draftSource.current || attachmentsAtEntry !== attachmentsRef.current) return;
+    const recovery = recoveryResult.status === "fulfilled" ? recoveryResult.value.filter(item => item.cwd === cwd) : [];
+    const target = (runningResult.status === "fulfilled" ? runningResult.value : undefined)
+      ?? recovery.find(item => item.threadId === threadId)?.threadId
+      ?? recovery[0]?.threadId;
+    if (target && target !== threadId) void chooseThread(target);
+    if (!target && runningResult.status === "fulfilled" && recoveryResult.status === "fulfilled") {
+      if (threadId) void chooseThread("");
+    } else if (!target) {
+      const failure = runningResult.status === "rejected" ? runningResult.reason
+        : recoveryResult.status === "rejected" ? recoveryResult.reason : undefined;
+      setError(`未能核对原会话状态：${conversationError(failure)}`);
+    }
+  });
+  useEffect(() => {
+    if (!active || !reopenUnfinishedOnEntry || !cwd || !clientStateLoaded) return;
+    const controller = new AbortController();
+    entryLookup.current = controller;
+    void openUnfinishedOnEntry(controller.signal);
+    return () => controller.abort();
+  }, [active, reopenUnfinishedOnEntry, cwd, clientStateLoaded]);
 
   function workflowInput(text: string) {
     if (chatAnalysis) return { text };

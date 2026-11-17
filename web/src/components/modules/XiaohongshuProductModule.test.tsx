@@ -49,6 +49,7 @@ test("商品三入口沿用嵌入会话、固定技能，创建模板和参考�
   context.mock.method(conversationApi, "clientState", async () => ({}));
   context.mock.method(conversationApi, "saveClientState", async () => ({}));
   context.mock.method(conversationApi, "list", async () => ({ threads: [], nextCursor: null }));
+  context.mock.method(conversationApi, "recoveryCandidates", async () => []);
   context.mock.method(conversationApi, "skills", async (cwd: string) => ({ cwd, skills: [workspace.bindings.templates, workspace.bindings.drive].map(binding => ({ ...binding, description: binding.name, enabled: true })), errors: [] }));
   context.mock.method(conversationApi, "events", () => () => {});
   context.mock.method(conversationApi, "readPage", async (id: string) => ({ thread: { id, cwd: "/project" }, turns: [], nextCursor: null, eventCursor: 0, eventEpoch: "test", historyMode: "native" }));
@@ -94,6 +95,66 @@ test("商品三入口沿用嵌入会话、固定技能，创建模板和参考�
       assert.equal(send.mock.callCount(), index + 2);
       assert.deepEqual(send.mock.calls[index + 1]!.arguments[1]!.skillPaths, [binding]);
     }
+  } finally { await act(async () => root.unmount()); }
+});
+
+test("进入商品管理回到未结束会话，任务完成后再次进入默认新会话", async context => {
+  const cwd = "/project";
+  const bootstrap = { settings: { projectRoot: cwd }, projects: [{ id: "p", path: cwd, status: "available" }] } as unknown as BootstrapState;
+  let running = true;
+  let recovery = false;
+  let receive: Parameters<typeof conversationApi.events>[1] | undefined;
+  context.mock.method(xiaohongshuProductApi, "workspace", async () => workspace);
+  context.mock.method(codexAccountApi, "subscribe", () => () => {});
+  context.mock.method(conversationApi, "clientState", async () => ({ "new:/project": { draft: "我的新会话草稿" } }));
+  context.mock.method(conversationApi, "saveClientState", async () => ({}));
+  context.mock.method(conversationApi, "list", async () => ({
+    threads: [
+      { id: "newer", cwd, status: { type: "idle" } },
+      { id: "unrelated", cwd: "/elsewhere", status: { type: "active" } },
+      { id: "original", cwd, status: { type: running ? "active" : "idle" } },
+    ], nextCursor: null,
+  }));
+  context.mock.method(conversationApi, "recoveryCandidates", async () => recovery ? [
+    { id: "other-recovery", threadId: "outside", cwd: "/elsewhere", title: "", state: "ready", reason: "", startedAt: "" },
+    { id: "original-recovery", threadId: "original", cwd, title: "", state: "review", reason: "", startedAt: "" },
+  ] : []);
+  const readPage = context.mock.method(conversationApi, "readPage", async (id: string) => ({
+    thread: { id, cwd }, turns: [{ id: "turn", status: running ? "inProgress" : "completed" }],
+    nextCursor: null, eventCursor: 0, eventEpoch: "test", historyMode: "native",
+  }));
+  context.mock.method(conversationApi, "events", (_id: string, callback: Parameters<typeof conversationApi.events>[1]) => {
+    receive = callback;
+    return () => {};
+  });
+  const send = context.mock.method(conversationApi, "send", async () => ({ turnId: "unexpected" }));
+  const start = context.mock.method(conversationApi, "start", async () => ({ thread: { id: "unexpected" } }));
+  const resume = context.mock.method(conversationApi, "resumeRecovery", async () => ({ turnId: "unexpected" }));
+  const { host, root } = await mount();
+  const render = (active: boolean) => act(async () => root.render(<XiaohongshuProductModule bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="p" active={active} onSelectProject={() => {}} onOpenSettings={() => {}} />));
+  const input = () => host.querySelector<HTMLTextAreaElement>("textarea")!;
+  try {
+    await render(true);
+    assert.equal(readPage.mock.calls[0]?.arguments[0], "original");
+    assert.equal(input().value, "");
+    const originalReads = readPage.mock.callCount();
+    await render(false);
+    await render(true);
+    assert.equal(readPage.mock.callCount(), originalReads);
+
+    await render(false);
+    running = false;
+    await act(async () => receive?.({ method: "turn/completed", params: { threadId: "original", turn: { id: "turn", status: "completed" } } }));
+    await render(true);
+    assert.equal(input().value, "我的新会话草稿");
+    assert.ok(host.querySelector(".conversation__empty"));
+
+    await render(false);
+    recovery = true;
+    await render(true);
+    assert.equal(readPage.mock.calls.at(-1)?.arguments[0], "original");
+    assert.equal(input().value, "");
+    assert.equal(send.mock.callCount() + start.mock.callCount() + resume.mock.callCount(), 0);
   } finally { await act(async () => root.unmount()); }
 });
 
