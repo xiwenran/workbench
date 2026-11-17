@@ -267,6 +267,16 @@ test("跨项目授权区分本人首段、后置材料和真实 Skill，并绑�
           ? patch ?? `touch '${target}'` : patch ?? `*** Begin Patch\n*** Add File: ${target}\n+fixture\n*** End Patch` } }));
     });
   };
+  await t.test("换行分隔导出命令与建目录，后续真实跨项目写入仍被拦截", async () => {
+    const command = `mkdir -p .tmp/notes\nnode /external/workbench-notes.mjs export --id fixture --output "${f.cwd}/.tmp/notes"`;
+    const mode = { root: f.cwd, bash: true };
+    const allowed = await run([], outside, sid, mode, command);
+    assert.equal(allowed.code, 0, allowed.stderr);
+    assert.doesNotMatch(allowed.stdout, /"block"/);
+    const denied = await run([], outside, sid, mode, `${command}\nmkdir -p "${outside}"`);
+    assert.match(JSON.parse(denied.stdout).reason, /拆开可独立执行的同项目步骤并继续/);
+    assert.ok(JSON.parse(denied.stdout).reason.includes(outside));
+  });
   await t.test("15 文件长补丁仍发出完整审批，批准绑定完整正文", async () => {
     const targets = Array.from({ length: 15 }, (_, i) =>
       path.resolve(`.tmp/long-patch-approval-fixture/new file ${i}.ts`));
@@ -306,6 +316,18 @@ test("跨项目授权区分本人首段、后置材料和真实 Skill，并绑�
     const preview = await fs.readFile(path.join(f.appData, "echo-write-previews", sid, card.id + ".preview"), "utf8");
     assert.ok(preview.includes(target));
     assert.ok(preview.endsWith(command));
+    const decline = card.options.find((option: { label: string }) => option.label.startsWith("拒绝"));
+    assert.ok(decline);
+    const call = { type: "response_item", metadata: { client_authored: false }, payload: {
+      type: "function_call", name: "request_user_input", namespace: "functions", call_id: "declined-bash",
+      arguments: JSON.stringify({ questions: [card] }), internal_chat_message_metadata_passthrough: { turn_id: "authorization-turn" }
+    } };
+    const answer = { type: "retained_context", payload: {
+      type: "verified_answer", call_id: "declined-bash", turn_id: "authorization-turn",
+      questions: [{ question: `${card.question}\n${decline.label}: ${decline.description}`, answer: decline.label }]
+    } };
+    const rejected = await run([user(["授权允许写入修改"]), call, answer], target, sid, { root: f.cwd, bash: true }, command);
+    assert.match(JSON.parse(rejected.stdout).reason, /跳过该操作并继续其他工作/);
   });
   for (const text of ["授权修改", "允许修改", "什么意思？授权写入的吧", "先核对。\n授权修改"]) {
     await t.test(`直接授权：${text}`, async () => {
@@ -1321,6 +1343,12 @@ test("历史冻结来源可刷新执行适配，保留原规则和绑定", {skip
   const transcript=path.join(f.appData,"codex/sessions",`rollout-${sid}.jsonl`); await fs.mkdir(path.dirname(transcript),{recursive:true});
   await fs.writeFile(path.join(f.appData,"codex-managed-conversation-links.json"),JSON.stringify([{threadId:sid,cwd:f.cwd,provider:"deepseek",echoHooks:config.binding}]));
   const user=(text:string)=>({type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text}],internal_chat_message_metadata_passthrough:{content_item_kinds:["user.text"]}}});
+  const run = (toolName: string, command: string) => new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
+    const child = execFile("python3", ["-I", "-S", "-B", path.join(execution, "runner.py"), execution, config.binding!.sha256, "cross-project"],
+      { env: { ...process.env, HOME: f.root }, timeout: 30000 }, (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, stdout, stderr }));
+    child.stdin!.end(JSON.stringify({ hook_event_name: "PreToolUse", session_id: sid, turn_id: turn, cwd: f.cwd, transcript_path: transcript,
+      tool_name: toolName, tool_input: { command } }));
+  });
   for(const bash of [false,true]) for(const [messages,blocked] of [
     [["生成交接报告"],false],
     [["停止",...Array(45).fill("知道了")],true],
@@ -1328,12 +1356,25 @@ test("历史冻结来源可刷新执行适配，保留原规则和绑定", {skip
     [["停止",`允许修改 \`${target}\``],false]
   ] as [string[],boolean][]){
     await fs.writeFile(transcript,[{type:"session_meta",payload:{id:sid,model_provider:"deepseek"}},...messages.map(user),{type:"turn_context",payload:{turn_id:turn,cwd:f.cwd,active_permission_profile:{id:":workspace"},file_system_sandbox_policy:{kind:"restricted",entries:[{access:"write",path:{type:"path",path:handoff}}]}}}].map(row=>JSON.stringify(row)).join("\n")+"\n");
-    const checked=await new Promise<{code:number,stdout:string,stderr:string}>(resolve=>{
-      const child=execFile("python3",["-I","-S","-B",path.join(execution,"runner.py"),execution,config.binding!.sha256,"cross-project"],{env:{...process.env,HOME:f.root},timeout:30000},(error,stdout,stderr)=>resolve({code:error?Number(error.code):0,stdout,stderr}));
-      child.stdin!.end(JSON.stringify({hook_event_name:"PreToolUse",session_id:sid,turn_id:turn,cwd:f.cwd,transcript_path:transcript,tool_name:bash?"Bash":"apply_patch",tool_input:{command:bash?`touch '${target}'`:`*** Begin Patch\n*** Add File: ${target}\n+fixture\n*** End Patch`}}));
-    });
+    const checked = await run(bash ? "Bash" : "apply_patch", bash ? `touch '${target}'` : `*** Begin Patch\n*** Add File: ${target}\n+fixture\n*** End Patch`);
     assert.equal(checked.code,0,checked.stderr);
     if(blocked)assert.match(checked.stdout,/"block"/);else assert.doesNotMatch(checked.stdout,/"block"/);
   }
-
+  const command = `mkdir -p .tmp/exports\nnode /other-workbench/scripts/workbench-notes.mjs export --id fixture --output "${f.cwd}/.tmp/exports"`;
+  for (const safe of [command, `printf '%s' '<<'\n${command}`]) {
+    const result = await run("Bash", safe);
+    assert.equal(result.code, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, /"block"/);
+  }
+  assert.doesNotMatch((await run("Bash", "cat <<'END'\nmkdir /other-workbench/example\nEND")).stdout, /"block"/);
+  const outside = "/other-workbench/unapproved folder";
+  for (const realWrite of [`mkdir '${outside}'`, `mkdir \\\n '${outside}'`]) {
+    const result = await run("Bash", `${command}\n${realWrite}`);
+    assert.equal(result.code, 0, result.stderr);
+    assert.ok(JSON.parse(result.stdout).reason.includes(outside));
+  }
+  const literalPath = "/other-workbench/one\\\ntwo";
+  const literal = await run("Bash", `${command}\ntouch '${literalPath}'`);
+  assert.equal(literal.code, 0, literal.stderr);
+  assert.ok(JSON.parse(literal.stdout).reason.includes(literalPath));
 });

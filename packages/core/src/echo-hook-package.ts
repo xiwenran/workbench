@@ -444,6 +444,44 @@ function adapt(relative: string, input: string): string {
     input = input.slice(0, interpreterStart) + 'python3 - "${BASH_SOURCE[0]}" <<\'PY\'\n' + input.slice(interpreterEnd);
     } else {
       replace("python3 <<'PY'", 'python3 - "${BASH_SOURCE[0]}" <<\'PY\'');
+      const legacySeparators = String.raw`_BASH_CMD_SPLIT_RE = re.compile(r"&&|\|\||;|\|")`;
+      replace(legacySeparators, legacySeparators + "\n" + String.raw`_BASH_COMMAND_RE = re.compile(r"""(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]|[^;&|\n'"\\])+""")
+_BASH_WORD_RE = re.compile(r"""(?P<single>'[^']*')|(?P<double>"(?:[^"\\]|\\[\s\S])*")|(?P<escape>\\[\s\S])|(?P<heredoc><<)""")
+
+
+def _join_bash_lines(part):
+    if part["double"]:
+        return re.sub(r"\\[\s\S]", lambda pair: "" if pair[0] == "\\\n" else pair[0], part[0])
+    return "" if part["escape"] == "\\\n" else part[0]
+`);
+      replace('    for sub in _BASH_CMD_SPLIT_RE.split(cmd):', [
+        '    # Preserve legacy handling of heredoc bodies, which can contain shell-like text.',
+        '    legacy = any(part["heredoc"] for part in _BASH_WORD_RE.finditer(cmd))',
+        '    if not legacy:',
+        '        cmd = _BASH_WORD_RE.sub(_join_bash_lines, cmd)',
+        '    for sub in (_BASH_CMD_SPLIT_RE.split(cmd) if legacy else _BASH_COMMAND_RE.findall(cmd)):'
+      ].join('\n'));
+      replace('        tokens = sub.split()\n', [
+        '        literal = not legacy',
+        '        try:',
+        '            tokens = shlex.split(sub) if literal else sub.split()',
+        '        except ValueError:',
+        '            literal = False',
+        '            tokens = sub.split()',
+        ''
+      ].join('\n'));
+      const legacyParseStart = input.indexOf('def _extract_bash_write_targets(');
+      const legacyParseEnd = input.indexOf('\n\nraw = os.environ.get("CROSS_PROJECT_HOOK_INPUT"', legacyParseStart);
+      if (legacyParseStart < 0 || legacyParseEnd < 0) throw new Error('旧版 Bash 写入目标适配定位失败');
+      const legacyParse = input.slice(legacyParseStart, legacyParseEnd)
+        .replace('candidates: list[str] = []', 'candidates: list[tuple[str, bool]] = []')
+        .replace('candidates.append(m.group(1))', 'candidates.append((m.group(1), False))')
+        .replace('candidates.append(args[-1])', 'candidates.append((args[-1], literal))')
+        .replaceAll('candidates.extend(args)', 'candidates.extend((arg, literal) for arg in args)')
+        .replace('for raw in candidates:', 'for raw, literal in candidates:')
+        .replace(String.raw`        raw = raw.strip().strip("'\"")`, String.raw`        if not literal:
+            raw = raw.strip().strip("'\"")`);
+      input = input.slice(0, legacyParseStart) + legacyParse + input.slice(legacyParseEnd);
     }
     input = input.replace('def eligible_project_write(', 'def legacy_eligible_project_write(')
       .replace('def confirm_simple_bash_write(', 'def legacy_confirm_simple_bash_write(');
@@ -920,6 +958,16 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
       replace('for _wt in _extract_bash_write_targets(_cmd, cwd):', '_handoff_bash = simple_handoff_target(_cmd)\n    _native_write = simple_write_shape(_cmd)\n    for _wt in ([resolve_from(cwd, str(_native_write[0]))] if _native_write else [_handoff_bash] if _handoff_bash else _extract_bash_write_targets(_cmd, cwd)):');
       replace('if has_explicit_authorization(_bash_messages):', 'if has_explicit_authorization(_bash_messages, _wt) or (_handoff_bash == _wt and handoff_target_allowed(_wt, _handoff_bash, _bash_messages)) or confirm_simple_bash_write(_cmd, _wt, _bash_messages, _native_write):');
     }
+    const bashDenyStart = input.indexOf('        emit_stderr_summary(\n            "block", "bash-cross-project-write",');
+    const bashDenyEnd = input.indexOf('\n# ── Bash 通用跨项目写入检测结束', bashDenyStart);
+    if (bashDenyStart < 0 || bashDenyEnd < 0) throw new Error('Bash 跨项目拒绝提示适配定位失败');
+    input = input.slice(0, bashDenyStart) + [
+      '        emit_stderr_summary("block", "bash-cross-project-write", f"写入 {_wt}，超出项目边界【{_project_root}】。", "先核对实际写入路径。")',
+      '        block(f"检测到跨项目写入【{_wt}】，超出当前项目【{_project_root}】。"',
+      '              "这条命令未执行。先核对实际写入路径，拆开可独立执行的同项目步骤并继续。"',
+      '              "确需跨项目写入时，将它拆成可预览的单项写入并走本次授权卡。若仍无法核对完整改动，列出具体目标等待确认。"',
+      '              "其余工作继续，回复中交付已核实的产物，并说明仍受阻的步骤。")'
+    ].join('\n') + input.slice(bashDenyEnd);
     replace('or has_explicit_authorization(messages)):', 'or has_explicit_authorization(messages, target)):');
     if (modernSource) replace('approved_paths = cross_project_scope(data.get("transcript_path", "") or "")', 'approved_paths = _authorization_paths if _authorization_active else set()');
     else replace('if has_explicit_authorization(messages):\n    allow()\n\n', '');

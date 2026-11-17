@@ -384,6 +384,8 @@ function TurnView({ entries, running, waiting, runningStatus, sessionKey, focuse
   const processKey = `${turnId}:${entries[0]?.key ?? ""}`;
   const complete = !running;
   const turn = splitTurn(entries, running);
+  const ended = lastInTurn && complete && entries.some((entry) => terminalTurn.has(text(entry.turnStatus)));
+  const missingReply = ended && (!turn.final || turn.final.item.phase === "commentary");
   const [open, setOpenState] = useState(() => resolveInitialProcessOpen(sessionKey, processKey, complete));
   const [dismissedFocus, setDismissedFocus] = useState(-1);
   const wasComplete = useRef(complete);
@@ -419,7 +421,7 @@ function TurnView({ entries, running, waiting, runningStatus, sessionKey, focuse
   });
   return <>
     {turn.users.map(row)}
-    {(showCard || turn.final || turn.attention.length > 0) && <section
+    {(showCard || turn.final || missingReply || turn.attention.length > 0) && <section
       className={showCard ? `conversation__process${shown ? " is-open" : ""}${running ? " is-live" : ""}` : undefined}
       aria-label={showCard ? "本轮处理过程" : "本轮回复"}>
       {showCard && <>
@@ -455,6 +457,7 @@ function TurnView({ entries, running, waiting, runningStatus, sessionKey, focuse
           {streaming && <p className="conversation__answer-streaming" role="status">正在输出…</p>}
         </div>
       </div>}
+      {missingReply && <p className="conversation__process-waiting" role="status">本轮已结束，未生成最终回复。{showCard && "可展开处理记录查看此前的输出。"}</p>}
     </section>}
   </>;
 }

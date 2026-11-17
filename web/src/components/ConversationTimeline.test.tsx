@@ -6,6 +6,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ConversationTimeline, copyConversationText } from "./ConversationTimeline.js";
 import type { TimelineEntry } from "../lib/conversation-timeline.js";
 
+test("回合结束时区分过程更新和最终回复", () => {
+  const status = "本轮已结束，未生成最终回复";
+  const progress = entry("progress", "agentMessage", { phase: "commentary", text: "已生成一张详情图" });
+  const renderedStatus = (entries: TimelineEntry[], props = {}) => render(entries, props).querySelector(".conversation__timeline-segment")?.textContent ?? "";
+  assert.match(renderedStatus([{ ...progress, turnStatus: "interrupted" }]), new RegExp(status));
+  assert.doesNotMatch(renderedStatus([progress], { running: true }), new RegExp(status));
+  assert.doesNotMatch(renderedStatus([{ ...progress, turnStatus: "completed", item: { ...progress.item, phase: "final_answer" } }]), new RegExp(status));
+});
+
 test("子任务保持逐线程卡片，完成动作与线程状态分离", () => {
   const doc = render([
     entry("spawn", "collabAgentToolCall", { status: "completed", receiverThreadIds: ["child-a", "child-b"], agentsStates: { "child-a": { status: "running" } } }),

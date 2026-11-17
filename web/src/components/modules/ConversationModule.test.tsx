@@ -734,6 +734,7 @@ for (const scenario of ["normal", "accepted", "rejected", "edited", "template"] 
       await act(async () => enter());
       assert.equal(queues, 1);
       assert.equal(host.querySelector(".conversation__queued .ghost-button")?.textContent, "取消并编辑");
+      assert.doesNotMatch(host.textContent ?? "", /消息已排队，原生前轮结束后执行/);
       return;
     }
     if (scenario !== "normal") {
