@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "工作台 Tauri 候选",
+  "identifier": "com.xili.contentworkbench.tauri-candidate",
+  "version": "1.1.0",
+  "build": { "frontendDist": "bootstrap" },
+  "app": { "windows": [], "security": { "capabilities": [] } },
+  "bundle": {
+    "active": false,
+    "icon": ["../../web/public/branding/app-icon.png", "../../web/public/branding/app-icon.ico", "../../web/public/branding/app-icon.icns"]
+  }
+}

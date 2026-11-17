@@ -1,0 +1,29 @@
+[package]
+name = "workbench-desktop"
+version = "1.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+getrandom = "0.3"
+http-body-util = "0.1"
+hyper = { version = "1.9", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+image = { version = "0.25.10", default-features = false, features = ["bmp", "jpeg", "png", "tiff", "webp"] }
+rusqlite = { version = "0.38", features = ["bundled"] }
+serde_json = "1.0"
+sha2 = "0.10"
+subtle = "2.6"
+tauri = "=2.10.3"
+tempfile = "3.21"
+tokio = { version = "1.51", features = ["macros", "net", "rt", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+tauri-build = "=2.5.6"
+
+[profile.release]
+debug = 0
+strip = "symbols"

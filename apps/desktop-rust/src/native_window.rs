@@ -1,0 +1,84 @@
+use crate::backend::{Engine, Server};
+use crate::{codex, profile};
+use std::error::Error;
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
+use tauri::{Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
+
+pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), Box<dyn Error>> {
+    let (Some(resources), Some(renderer), Some(profile)) = (args.next(), args.next(), args.next())
+    else {
+        return Err("用法：--native <资源目录> <Rust 界面目录> <独立试验配置目录>".into());
+    };
+    if args.next().is_some() {
+        return Err("启动参数数量无效".into());
+    }
+    let (profile, profile_lock) = profile::isolated_profile(PathBuf::from(profile))?;
+    let data = profile::safe_subdir(&profile, "appData")?;
+    let engine = Engine {
+        runtime: codex::Runtime::load(&PathBuf::from(resources))?,
+        codex_home: profile::safe_subdir(&data, "codex")?,
+        app_data: data,
+        home: profile::safe_subdir(&profile, "home")?,
+        connection: Mutex::new(None),
+    };
+    let server = Server::start(PathBuf::from(renderer).canonicalize()?, engine)?;
+    let verified_requests = server.window_check();
+    let mut launch = Url::parse(&server.origin())?;
+    launch.set_fragment(Some(&format!("workbench-launch={}", server.launch_code)));
+    let origin = launch.origin();
+    let visible_origin = origin.clone();
+    let app = tauri::Builder::default()
+        .manage(Mutex::new(Some(server)))
+        .manage(profile_lock)
+        .setup(move |app| {
+            WebviewWindowBuilder::new(app, "workbench", WebviewUrl::External(launch))
+                .title("工作台")
+                .inner_size(1360.0, 900.0)
+                .min_inner_size(1000.0, 680.0)
+                .incognito(true)
+                .data_directory(profile.join("webview"))
+                .on_navigation(move |url| url.origin() == origin)
+                .on_new_window(|_, _| NewWindowResponse::Deny)
+                .on_page_load(move |_window, page| {
+                    if page.event() == PageLoadEvent::Finished
+                        && page.url().origin() == visible_origin
+                    {
+                        println!(
+                            "TUYAN_NATIVE_PAGE_READY {}",
+                            visible_origin.ascii_serialization()
+                        );
+                    }
+                })
+                .build()?;
+            if check {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let deadline = Instant::now() + Duration::from_secs(35);
+                    while !verified_requests() && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    let confirmed = verified_requests();
+                    if confirmed {
+                        println!("TUYAN_NATIVE_WINDOW_VERIFIED");
+                    } else {
+                        eprintln!("WebView 未回读工作区及 Codex 状态");
+                    }
+                    handle.exit(if confirmed { 0 } else { 1 });
+                });
+            }
+            Ok(())
+        })
+        .build(crate::app_context())?;
+    app.run(|handle, event| {
+        if let RunEvent::Exit = event {
+            if let Ok(mut guard) = handle.state::<Mutex<Option<Server>>>().lock() {
+                guard.take();
+            }
+        }
+    });
+    Ok(())
+}

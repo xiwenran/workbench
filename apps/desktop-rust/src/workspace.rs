@@ -1,0 +1,287 @@
+use rusqlite::{Connection, OpenFlags};
+use serde_json::{json, Value};
+use std::error::Error;
+use std::fs;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+const PERSISTENCE_FILE: &str = "settings.json";
+const DATABASE: &str = "content-workbench.sqlite";
+const SIDEBAR: &[&str] = &[
+    "content-creation",
+    "video",
+    "rongjing",
+    "zhifa",
+    "mobile-douyin",
+    "products",
+    "research",
+    "knowledge",
+    "history",
+    "skills",
+];
+
+pub struct Workspace {
+    app_data: PathBuf,
+    settings_guard: Mutex<()>,
+}
+
+impl Workspace {
+    pub fn new(app_data: PathBuf) -> Self {
+        Self {
+            app_data,
+            settings_guard: Mutex::new(()),
+        }
+    }
+
+    pub fn bootstrap(&self) -> Result<Value, Box<dyn Error>> {
+        let settings = self.load_settings()?;
+        Ok(json!({
+            "settings":public_settings(&settings),
+            "managedCodex":true,
+            "environment":environment(),
+            "projects":self.projects()?,
+            "groups":self.groups()?,
+            "tasks":[],
+            "extensions":[],
+        }))
+    }
+
+    pub fn sidebar(&self, input: &Value) -> Result<Value, Box<dyn Error>> {
+        let module = input["module"]
+            .as_str()
+            .filter(|module| SIDEBAR.contains(module))
+            .ok_or("侧栏导航设置无效。")?;
+        let visible = input["visible"].as_bool().ok_or("侧栏导航设置无效。")?;
+        let _guard = self
+            .settings_guard
+            .lock()
+            .map_err(|_| "工作台设置暂不可写")?;
+        let mut settings = self.load_settings()?;
+        let mut hidden = hidden_modules(&settings);
+        if visible {
+            hidden.retain(|value| value != module);
+        } else if !hidden.iter().any(|value| value == module) {
+            hidden.push(module.to_owned());
+        }
+        settings["hiddenSidebarModules"] = json!(hidden);
+        let state = crate::profile::safe_subdir(&self.app_data, "state")?;
+        write_json(&state.join(PERSISTENCE_FILE), &settings)?;
+        Ok(json!({"hiddenSidebarModules":hidden}))
+    }
+
+    pub fn valid_sidebar_input(input: &Value) -> bool {
+        input["module"]
+            .as_str()
+            .is_some_and(|module| SIDEBAR.contains(&module))
+            && input["visible"].is_boolean()
+    }
+
+    fn load_settings(&self) -> Result<Value, Box<dyn Error>> {
+        let path = self.app_data.join("state").join(PERSISTENCE_FILE);
+        if exists_as_scoped_file(&path)? {
+            let value: Value = serde_json::from_slice(&fs::read(path)?)?;
+            if !value.is_object() {
+                return Err("工作台设置格式无效".into());
+            }
+            return Ok(value);
+        }
+        Ok(
+            json!({"workspaceName":"西里的工作台","projectRoot":"","providers":[],
+            "imageProviders":[{"id":"image-provider-codex","kind":"codex-cli","label":"Codex 本机订阅","model":""}],
+            "defaultImageProviderId":"image-provider-codex","extensions":[]}),
+        )
+    }
+
+    fn database(&self) -> Result<Option<Connection>, Box<dyn Error>> {
+        let path = self.app_data.join("state").join(DATABASE);
+        if !exists_as_scoped_file(&path)? {
+            return Ok(None);
+        }
+        for suffix in ["-wal", "-shm", "-journal"] {
+            exists_as_scoped_file(
+                &self
+                    .app_data
+                    .join("state")
+                    .join(format!("{DATABASE}{suffix}")),
+            )?;
+        }
+        let db = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        db.busy_timeout(std::time::Duration::from_secs(4))?;
+        Ok(Some(db))
+    }
+
+    fn projects(&self) -> Result<Vec<Value>, Box<dyn Error>> {
+        let Some(db) = self.database()? else {
+            return Ok(Vec::new());
+        };
+        let has_group = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name='group_id')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )?;
+        let group = if has_group { "group_id" } else { "NULL" };
+        let mut statement = db.prepare(&format!("SELECT id, name, path, status, primary_language, {group}, created_at, updated_at, last_opened_at FROM projects ORDER BY updated_at DESC"))?;
+        let rows = statement.query_map([], |row| {
+            let path: String = row.get(2)?;
+            let status: String = if Path::new(&path).is_dir() { row.get(3)? } else { "missing".to_owned() };
+            Ok(json!({"id":row.get::<_, String>(0)?,"name":row.get::<_, String>(1)?,"path":path,"status":status,
+                "primaryLanguage":row.get::<_, String>(4)?,"groupId":row.get::<_, Option<String>>(5)?,"createdAt":row.get::<_, String>(6)?,
+                "updatedAt":row.get::<_, String>(7)?,"lastOpenedAt":row.get::<_, String>(8)?}))
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn groups(&self) -> Result<Vec<Value>, Box<dyn Error>> {
+        let Some(db) = self.database()? else {
+            return Ok(Vec::new());
+        };
+        let has_groups = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_groups')", [], |row| row.get::<_, bool>(0))?;
+        if !has_groups {
+            return Ok(Vec::new());
+        }
+        let mut statement = db.prepare(
+            "SELECT id, name, sort_order, created_at FROM project_groups ORDER BY sort_order ASC",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(json!({"id":row.get::<_, String>(0)?,"name":row.get::<_, String>(1)?,"sortOrder":row.get::<_, i64>(2)?,"createdAt":row.get::<_, String>(3)?}))
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+}
+
+fn hidden_modules(settings: &Value) -> Vec<String> {
+    let mut unique = Vec::new();
+    for module in settings["hiddenSidebarModules"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if SIDEBAR.contains(&module) && !unique.iter().any(|value| value == module) {
+            unique.push(module.to_owned());
+        }
+    }
+    unique
+}
+
+fn public_settings(settings: &Value) -> Value {
+    let name = settings["workspaceName"]
+        .as_str()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    let mut result = json!({"workspaceName":name.unwrap_or("西里的工作台"),
+        "projectRoot":settings["projectRoot"].as_str().unwrap_or(""),
+        "providers":[{"id":"provider-codex","kind":"codex-cli","label":"内置 Codex"}],
+        "imageProviders":[{"id":"image-provider-codex","kind":"codex-cli","label":"内置 Codex 出图"}],
+        "defaultImageProviderId":"image-provider-codex","extensions":settings["extensions"].as_array().cloned().unwrap_or_default(),
+    });
+    if settings["hiddenSidebarModules"].is_array() {
+        result["hiddenSidebarModules"] = json!(hidden_modules(settings));
+    }
+    for key in ["skillsRepoUrl", "visualPresetPrefs", "autoPublish"] {
+        if let Some(value) = settings.get(key) {
+            result[key] = value.clone();
+        }
+    }
+    result
+}
+
+fn environment() -> Value {
+    let chrome = if cfg!(target_os = "macos") {
+        [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "",
+        ]
+    } else {
+        [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        ]
+    }
+    .into_iter()
+    .find(|path| Path::new(path).is_file());
+    let chrome = chrome.map_or_else(
+        || json!({"installed":false}),
+        |path| json!({"installed":true,"path":path}),
+    );
+    json!({"tools":{"bun":{"installed":false},"node":{"installed":false},"chrome":chrome},
+        "providers":{"readyCount":0,"totalCount":1,"items":[{"id":"provider-codex","kind":"codex-cli","hasCredential":false}]},
+        "imageProviders":{"readyCount":0,"totalCount":1,"items":[{"id":"image-provider-codex","kind":"codex-cli","hasCredential":false}]},
+        "overall":{"readyForOnboarding":false}})
+}
+
+fn exists_as_scoped_file(path: &Path) -> Result<bool, Box<dyn Error>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() && path.canonicalize()? == path => Ok(true),
+        Ok(_) => Err("工作台状态文件指向其他位置".into()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn write_json(path: &Path, value: &Value) -> Result<(), Box<dyn Error>> {
+    let parent = path.parent().ok_or("工作台状态目录缺失")?;
+    exists_as_scoped_file(path)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    serde_json::to_writer_pretty(&mut file, value)?;
+    file.flush()?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bootstrap_reads_pre_group_index_without_modifying_its_schema() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        fs::create_dir(&state).unwrap();
+        let db_path = state.join(DATABASE);
+        let store = Connection::open(&db_path).unwrap();
+        store
+            .execute_batch(
+                "CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT, path TEXT, status TEXT,
+            primary_language TEXT, created_at TEXT, updated_at TEXT, last_opened_at TEXT);",
+            )
+            .unwrap();
+        store.execute("INSERT INTO projects VALUES (?, ?, ?, 'draft', 'zh', '2026-01-01', '2026-01-01', '2026-01-01')",
+            ["existing", "课堂样本", directory.path().join("missing").to_str().unwrap()]).unwrap();
+        let original = fs::read(&db_path).unwrap();
+        let workspace = Workspace::new(directory.path().canonicalize().unwrap());
+        let bootstrap = workspace.bootstrap().unwrap();
+        assert_eq!(bootstrap["projects"][0]["id"], "existing");
+        assert_eq!(bootstrap["projects"][0]["status"], "missing");
+        assert_eq!(bootstrap["projects"][0]["groupId"], Value::Null);
+        assert_eq!(bootstrap["groups"], json!([]));
+        assert_eq!(fs::read(&db_path).unwrap(), original);
+    }
+
+    #[test]
+    fn sidebar_round_trips_old_settings_and_preserves_other_values() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        fs::create_dir(&state).unwrap();
+        let old = json!({"workspaceName":"旧工作区","futureSetting":{"revision":1},"hiddenSidebarModules":["skills","skills"]});
+        fs::write(state.join(PERSISTENCE_FILE), old.to_string()).unwrap();
+        let workspace = Workspace::new(directory.path().canonicalize().unwrap());
+        let output = workspace
+            .sidebar(&json!({"module":"video","visible":false}))
+            .unwrap();
+        assert_eq!(output, json!({"hiddenSidebarModules":["skills","video"]}));
+        assert_eq!(
+            workspace.load_settings().unwrap()["futureSetting"],
+            old["futureSetting"]
+        );
+        let output = workspace
+            .sidebar(&json!({"module":"skills","visible":true}))
+            .unwrap();
+        assert_eq!(output, json!({"hiddenSidebarModules":["video"]}));
+    }
+}

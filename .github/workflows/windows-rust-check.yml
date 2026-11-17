@@ -1,0 +1,77 @@
+name: Windows x64 Rust 开发检查
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-rust:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.tmp/windows-rust-check/cargo
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 检查 Windows x64 和 Rust/WASM
+        run: |
+          $platform = Get-CimInstance Win32_OperatingSystem
+          Write-Host "$($platform.Caption) / $($platform.Version) / $($platform.OSArchitecture)"
+          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
+            throw '当前运行环境不是原生 x64'
+          }
+          rustup target add x86_64-pc-windows-msvc wasm32-unknown-unknown
+          if ($LASTEXITCODE -ne 0) { throw 'Rust 构建目标准备失败' }
+          cargo test --locked --release --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Windows x64 Rust 测试失败' }
+          cargo build --locked --release --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Windows x64 工作台构建失败' }
+          cargo build --locked --release --manifest-path apps/desktop-rust/renderer/Cargo.toml --target wasm32-unknown-unknown
+          if ($LASTEXITCODE -ne 0) { throw 'Rust/WASM 界面构建失败' }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.0'
+      - name: 启动并回读固定版本 Codex
+        run: |
+          node scripts/prepare-codex-runtime.mjs win32 x64
+          if ($LASTEXITCODE -ne 0) { throw '固定版本 Codex 准备失败' }
+          $manifest = Get-Content vendor/codex/manifest.json -Raw | ConvertFrom-Json
+          $run = (Resolve-Path .tmp/windows-rust-check).Path
+          $resources = Join-Path $run resources
+          New-Item -ItemType Directory -Path (Join-Path $resources vendor/codex) -Force | Out-Null
+          Copy-Item -Path "vendor/codex/$($manifest.version)/win32-x64" -Destination (Join-Path $resources vendor/codex) -Recurse
+          $exe = Join-Path $env:CARGO_TARGET_DIR x86_64-pc-windows-msvc/release/workbench-desktop.exe
+          $stdout = Join-Path $run codex-output.json
+          $stderr = Join-Path $run codex-errors.log
+          $profile = Join-Path $run 'isolated profile'
+          $process = Start-Process -FilePath $exe -ArgumentList @('--check-codex', ('"' + $resources + '"'), ('"' + $profile + '"')) `
+            -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
+          if ($process.ExitCode -ne 0) { Get-Content $stderr; throw 'Codex 回读失败' }
+          $result = Get-Content $stdout -Raw | ConvertFrom-Json
+          if ($result.engineVersion -ne $manifest.version -or $result.accountPresent -or -not $result.requiresOpenaiAuth) {
+            throw '隔离账号或内置引擎状态不符'
+          }
+          Get-Content $stdout
+      - name: 验证 WebView2 窗口连接隔离服务并自行退出
+        run: |
+          $run = (Resolve-Path .tmp/windows-rust-check).Path
+          $resources = Join-Path $run resources
+          $renderer = Join-Path $run renderer
+          New-Item -ItemType Directory -Path $renderer | Out-Null
+          Copy-Item -Path @('apps/desktop-rust/renderer/index.html', 'apps/desktop-rust/renderer/loader.js', 'apps/desktop-rust/renderer/workbench.css') -Destination $renderer
+          Copy-Item (Join-Path $env:CARGO_TARGET_DIR wasm32-unknown-unknown/release/workbench_renderer.wasm) (Join-Path $renderer workbench.wasm)
+          $exe = Join-Path $env:CARGO_TARGET_DIR x86_64-pc-windows-msvc/release/workbench-desktop.exe
+          $stdout = Join-Path $run window-output.log
+          $stderr = Join-Path $run window-errors.log
+          $profile = Join-Path $run 'isolated window profile'
+          $args = @('--check-window', ('"' + $resources + '"'), ('"' + $renderer + '"'), ('"' + $profile + '"'))
+          $process = Start-Process -FilePath $exe -ArgumentList $args -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
+          Get-Content $stdout
+          if ($process.ExitCode -ne 0 -or -not (Select-String -Path $stdout -SimpleMatch 'TUYAN_NATIVE_WINDOW_VERIFIED' -Quiet)) {
+            Get-Content $stderr
+            throw 'WebView2 或本地服务窗口检查失败'
+          }
