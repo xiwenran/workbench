@@ -26,7 +26,7 @@ import { PerformanceDiagnostics } from './performance-diagnostics.js';
 import { PerformanceSampler } from './performance-sampler.js';
 import { publishingCliPath, startPublishingCli } from './publishing-cli.js';
 
-const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, utilityProcess, clipboard, nativeImage, systemPreferences, net } = electron;
+const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, shell, utilityProcess, clipboard, nativeImage, systemPreferences, net } = electron;
 // Resolve the OS vault only when explicitly migrating old encrypted records.
 const legacyEncryption = {
   isEncryptionAvailable: () => electron.safeStorage.isEncryptionAvailable(),
@@ -314,6 +314,62 @@ ipcMain.handle("tuyan:request-microphone", async (event) => {
 ipcMain.handle("tuyan:reveal-path", (event, filePath: unknown) => { assertSender(event); shell.showItemInFolder(absoluteFilePath(filePath)); });
 
 async function start(): Promise<void> {
+  if (process.platform === "darwin") {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { role: "appMenu", label: "工作台", submenu: [
+        { role: "about", label: "关于工作台" },
+        { type: "separator" },
+        { role: "services", label: "服务" },
+        { type: "separator" },
+        { role: "hide", label: "隐藏工作台" },
+        { role: "hideOthers", label: "隐藏其他应用" },
+        { role: "unhide", label: "显示全部应用" },
+        { type: "separator" },
+        { role: "quit", label: "退出工作台" },
+      ] },
+      { role: "fileMenu", label: "文件", submenu: [{ role: "close", label: "关闭窗口" }] },
+      { role: "editMenu", label: "编辑", submenu: [
+        { role: "undo", label: "撤销" },
+        { role: "redo", label: "重做" },
+        { type: "separator" },
+        { role: "cut", label: "剪切" },
+        { role: "copy", label: "复制" },
+        { role: "paste", label: "粘贴" },
+        { role: "pasteAndMatchStyle", label: "粘贴并匹配样式" },
+        { role: "delete", label: "删除" },
+        { role: "selectAll", label: "全选" },
+        { type: "separator" },
+        { label: "替换", submenu: [
+          { role: "showSubstitutions", label: "显示替换选项" },
+          { type: "separator" },
+          { role: "toggleSmartQuotes", label: "智能引号" },
+          { role: "toggleSmartDashes", label: "智能破折号" },
+          { role: "toggleTextReplacement", label: "文本替换" },
+        ] },
+        { label: "朗读", submenu: [
+          { role: "startSpeaking", label: "开始朗读" },
+          { role: "stopSpeaking", label: "停止朗读" },
+        ] },
+      ] },
+      { role: "viewMenu", label: "显示", submenu: [
+        { role: "reload", label: "重新加载" },
+        { role: "forceReload", label: "强制重新加载" },
+        { role: "toggleDevTools", label: "切换开发者工具" },
+        { type: "separator" },
+        { role: "resetZoom", label: "实际大小" },
+        { role: "zoomIn", label: "放大" },
+        { role: "zoomOut", label: "缩小" },
+        { type: "separator" },
+        { role: "togglefullscreen", label: "切换全屏幕" },
+      ] },
+      { role: "windowMenu", label: "窗口", submenu: [
+        { role: "minimize", label: "最小化" },
+        { role: "zoom", label: "缩放" },
+        { type: "separator" },
+        { role: "front", label: "全部置于最前面" },
+      ] },
+    ]));
+  }
   void performanceLog.start().then(enabled => {
     if (enabled && !quitting) performanceSampler.start();
   });
