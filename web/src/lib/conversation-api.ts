@@ -152,8 +152,8 @@ export const conversationApi = {
     const url = `${base}/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}/items/${encodeURIComponent(itemId)}?offset=${offset}`;
     return request<{ text: string; nextOffset: number | null; detailMode: "fullThreadRead" }>(url);
   },
-  async send(id: string, input: ConversationTurnInput) {
-    const result = await request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", input);
+  async send(id: string, input: ConversationTurnInput, submissionId?: string) {
+    const result = await request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", submissionId ? { ...input, submissionId } : input);
     continued(id, result.turnId);
     return result;
   },

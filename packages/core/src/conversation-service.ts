@@ -515,6 +515,7 @@ export class ConversationService {
   #trackedRecovery = new Map<string, { id: string; nonce: string | undefined; turnId?: string; review: boolean; resumed: boolean }>();
   #researchAuthorization = new ResearchChatAuthorization();
   #startingTurns = new Set<string>();
+  #startingSubmissions = new Map<string, { id: string; nonce?: string }>();
   #pendingCompact = new Set<string>();
   #queuedTurns = new Map<string, { expectedTurnId: string; input: ConversationTurnInput; nonce: string | undefined }>();
   #drainingQueues = new Set<string>();
@@ -637,7 +638,14 @@ export class ConversationService {
         return;
       }
       const sequence = ++this.#sequence;
-      const safe: ConversationEvent = { method: event.method, params: publicEventParams(event, appDataDir),
+      const submission = this.#startingSubmissions.get(threadId);
+      const startedTurn = event.params.turn as { id?: unknown } | undefined;
+      const accepted = event.method === "turn/started" && typeof startedTurn?.id === "string" &&
+        submission && submission.nonce === event.connectionNonce;
+      if (accepted) this.#startingSubmissions.delete(threadId);
+      const safe: ConversationEvent = { method: event.method, params: {
+        ...publicEventParams(event, appDataDir), ...(accepted ? { submissionId: submission.id } : {})
+      },
         ...(event.requestId ? { requestId: event.requestId } : {}),
         ...(event.connectionNonce ? { connectionNonce: event.connectionNonce } : {}), sequence, epoch: this.#epoch,
         eventId: `${this.#epoch}:${sequence}` };
@@ -3197,6 +3205,8 @@ export class ConversationService {
   cancelQueue(threadId: string) { const queued = this.queued(threadId); this.#queuedTurns.delete(threadId); return { cancelled: true, queued }; }
 
   async #controlTurn(threadId: string, action: "start" | "steer" | "compact", input: ConversationTurnInput, expectedTurnId?: string, expectedPreviousTurnId?: string, recovery?: RecoveryEntry): Promise<ConversationTurnResult | { ok: true }> {
+    const { submissionId, ...turnInput } = input;
+    input = turnInput;
     await this.#loadLinks();
     const chatAnalysis = this.#links.get(threadId)?.chatAnalysis;
     if (chatAnalysis !== undefined) {
@@ -3585,6 +3595,9 @@ export class ConversationService {
         const handoffRoots = !preparation && !chatAnalysis && provider === "openai" && preparationLink?.echoHooks &&
           !preparationLink.workflowKind && activeProfile === ":workspace" && preparationLink.cwd === current.thread.cwd
           ? await this.#handoffWorkspaceRoots(preparationLink.cwd) : undefined;
+        if (typeof submissionId === "string" && /^[0-9a-f-]{36}$/i.test(submissionId)) {
+          this.#startingSubmissions.set(threadId, { id: submissionId, nonce: this.client.connectionNonce });
+        }
         const response = await this.client.request<{ turn: { id: string } }>("turn/start", {
           threadId,
           ...(handoffRoots?.length ? { runtimeWorkspaceRoots: handoffRoots } : {}),
@@ -3620,6 +3633,7 @@ export class ConversationService {
         if (this.#completedBeforeStart.get(threadId) !== turnId) this.#researchAuthorization.bindTurn(threadId, turnId);
         return { turnId, ...(execution ? { execution: { ...execution, ...(approval ? { approvalMode: input.approvalMode } : {}), ...(permissions ? { permissions } : {}) } } : {}) };
       } finally {
+        this.#startingSubmissions.delete(threadId);
         this.#startingTurns.delete(threadId);
         this.#researchAuthorization.finishStarting(threadId);
         this.#completedBeforeStart.delete(threadId);

@@ -241,6 +241,7 @@ export interface CaptureRecordSuggestion {
 }
 export interface ComposerSource { text:string; userRanges:Array<{start:number;end:number}> }
 export interface ConversationTurnInput {
+  submissionId?: string;
   composerSource?: ComposerSource;
   text: string;
   /** 仅直接发送的输入框原文，参考与自动提示不填。 */

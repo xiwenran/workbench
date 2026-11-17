@@ -620,7 +620,12 @@ test("侧栏先加载全局最近会话，目录会话默认自动加载", async
   }
 });
 
-test("新线程首回合完成前不读取空 rollout，并阻止重复发送", async () => {
+for (const scenario of ["normal", "accepted", "rejected", "edited"] as const) test({
+  normal: "新线程首回合完成前不读取空 rollout，并阻止重复发送",
+  accepted: "原生回合已开始时清空草稿，即使发送接口随后报错",
+  rejected: "原生回合未开始且发送失败时保留草稿",
+  edited: "原生回合确认时保留发送后新写的文字"
+}[scenario], async () => {
   const originals = {
     list: conversationApi.list, skills: conversationApi.skills, start: conversationApi.start,
     preferences: conversationApi.preferences, savePreferences: conversationApi.savePreferences,
@@ -631,6 +636,8 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
   let reads = 0;
   let failCompletionRead = true;
   let sends = 0;
+  let submissionId: string | undefined;
+  let failAfterStart!: (error: Error) => void;
   let interrupts = 0;
   const approvalReplies: Array<{ requestId: string; connectionNonce?: string }> = [];
   let onEvent: ((event: { method: string; params: Record<string, unknown>; requestId?: string; connectionNonce?: string; eventId?: string; sequence?: number }) => void) | null = null;
@@ -640,10 +647,12 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
   conversationApi.savePreferences = async (value) => value;
   conversationApi.skills = async (cwd) => ({ cwd, skills: [], errors: [] });
   conversationApi.start = async () => ({ thread });
-  conversationApi.send = async () => {
+  conversationApi.send = async (_id, _input, id) => {
     sends += 1;
     if (sends === 2) throw new Error("发送失败");
-    return { turnId: "turn-1" };
+    if (scenario === "normal") return { turnId: "turn-1" };
+    submissionId = id;
+    return new Promise((_resolve, reject) => { failAfterStart = reject; });
   };
   conversationApi.readPage = async () => {
     reads += 1;
@@ -691,6 +700,29 @@ test("新线程首回合完成前不读取空 rollout，并阻止重复发送", 
     await act(async () => send.dispatchEvent(new window.Event("click", { bubbles: true })));
     assert.equal(reads, 0);
     assert.equal(sends, 1);
+    if (scenario !== "normal") {
+      assert.ok(submissionId);
+      if (scenario === "rejected") {
+        await act(async () => failAfterStart(new Error("发送失败")));
+        assert.equal(textarea.value, "验证首轮");
+        assert.match(host.textContent ?? "", /发送失败/);
+        assert.equal(host.querySelector(".conversation__running"), null);
+        return;
+      }
+      await act(async () => onEvent?.({ method: "turn/started", params: { threadId: thread.id, turn: { id: "unrelated" }, submissionId: "another-send" } }));
+      assert.equal(textarea.value, "验证首轮", "其他发送的确认不能清空当前草稿");
+      const nextDraft = scenario === "edited" ? "下一条草稿" : "";
+      if (nextDraft) await act(async () => {
+        setter.call(textarea, nextDraft);
+        textarea.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      await act(async () => onEvent?.({ method: "turn/started", params: { threadId: thread.id, turn: { id: "turn-1" }, submissionId } }));
+      assert.equal(textarea.value, nextDraft, "原生确认只清空刚发送的草稿");
+      await act(async () => failAfterStart(new Error("确认回执读取失败")));
+      assert.equal(textarea.value, nextDraft, "后续回执失败不能让已发送的文字再次可发送");
+      assert.match(host.textContent ?? "", /消息已发送，后续确认失败/);
+      return;
+    }
     assert.match(host.textContent ?? "", /验证首轮/);
     const userMessages = () => [...host.querySelectorAll(".conversation__item--user .conversation__item-text, .conversation__timeline-row--user .conversation__timeline-text")].map((item) => item.textContent);
     assert.deepEqual(userMessages(), ["验证首轮"]);

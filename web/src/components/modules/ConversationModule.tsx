@@ -396,6 +396,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const sendLock = useRef(false);
+  const pendingSubmission = useRef<{ id: string; threadId: string; accept: (turnId: string) => void } | undefined>(undefined);
   const sentWorkflowByThread = useRef<Record<string, string>>({});
   const readSeq = useRef(0);
   const usageEventSeq = useRef(0);
@@ -861,6 +862,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const onEvent = (event: ConversationEvent) => {
       const params = event.params;
       if (disposed || (typeof params.threadId === "string" && params.threadId !== threadId)) return;
+      const submission = pendingSubmission.current;
+      if (event.method === "turn/started" && submission && submission.threadId === threadId && params.submissionId === submission.id) {
+        const turnId = (params.turn as { id?: unknown } | undefined)?.id;
+        if (typeof turnId === "string" && turnId) submission.accept(turnId);
+      }
       if (event.method === "conversation/collaborationUpdated" || event.method === "conversation/eventsGap" || event.method === "history/gap" || event.method === "conversation/connectionLost") setCollaborationRevision(value => value + 1);
       if (event.method === "conversation/syncAuditCompleted") {
         const audit = params.audit as import("@core/echo-sync-audit.js").EchoSyncAudit | undefined;
@@ -1019,6 +1025,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     setError("");
     const epoch = threadEpoch.current;
     let pending: PendingTurn | undefined;
+    let accepted = false;
     try {
       if (startWorkflow) {
         await startWorkflow(text);
@@ -1054,29 +1061,40 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         skillPaths: effectiveSkills.map(({ name, path }) => ({ name, path }))
       };
       input.text = messageWithKnowledgeReference(input.text, referenceSnapshot);
-      const started = controlledWorkflow ? await controlledWorkflow.send(input.text) : await conversationApi.send(id, controllerContinuation || chatAnalysis ? { text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : input);
-      if (referenceSnapshot) onReferenceSent?.(referenceSnapshot.id);
+      const sentThreadId = id;
+      const sentPending = pending;
+      const accept = (turnId: string) => {
+        if (accepted) return;
+        accepted = true;
+        if (!threadId) {
+          const value = { draft: "", controls, attachments: [] };
+          draftCache.current[draftKey] = value;
+          void conversationApi.saveClientState(draftKey, value).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`));
+        }
+        if (epoch !== threadEpoch.current) return;
+        session.dispatch({ type: "started", threadId: sentThreadId, pending: sentPending, turnId });
+        if (workflow) sentWorkflowByThread.current[sentThreadId] = JSON.stringify(workflow);
+        if (!session.ref.current.activeTurn) freshThreadIds.current.delete(sentThreadId);
+        setDraft((current) => current === draftSnapshot ? "" : current);
+        setAttachments(current => current === attachments ? [] : current.filter(file => !attachments.includes(file)));
+        if (referenceSnapshot) onReferenceSent?.(referenceSnapshot.id);
+        setSkillSelectionNotice("");
+        setSelectedSource("");
+        onClearProductTemplate?.();
+      };
+      const submissionId = controlledWorkflow ? undefined : globalThis.crypto?.randomUUID?.();
+      if (submissionId) pendingSubmission.current = { id: submissionId, threadId: id, accept };
+      const started = controlledWorkflow ? await controlledWorkflow.send(input.text) : await conversationApi.send(id, controllerContinuation || chatAnalysis ? { text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : input, submissionId);
+      accept(started.turnId);
       if (epoch !== threadEpoch.current) return;
-      session.dispatch({ type: "started", threadId: id, pending, turnId: started.turnId });
-      if (workflow) sentWorkflowByThread.current[id] = JSON.stringify(workflow);
-      if (!threadId) {
-        const value = { draft: "", controls, attachments: [] };
-        draftCache.current[draftKey] = value;
-        void conversationApi.saveClientState(draftKey, value).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`));
-      }
-      if (!session.ref.current.activeTurn) freshThreadIds.current.delete(id);
       if (started.execution) setLastExecution(started.execution);
-      setDraft((current) => current === draftSnapshot ? "" : current);
-      setAttachments([]);
-      setSkillSelectionNotice("");
-      setSelectedSource("");
-      onClearProductTemplate?.();
 
     } catch (cause) {
       if (epoch !== threadEpoch.current) return;
-      setError(conversationError(cause));
-      if (pending) session.dispatch({ type: "sendFailed", threadId: pending.threadId, pending });
+      setError(accepted ? `消息已发送，后续确认失败：${conversationError(cause)}` : conversationError(cause));
+      if (pending && !accepted) session.dispatch({ type: "sendFailed", threadId: pending.threadId, pending });
     } finally {
+      pendingSubmission.current = undefined;
       sendLock.current = false;
       setWorking(false);
     }

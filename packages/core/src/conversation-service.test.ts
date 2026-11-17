@@ -2158,6 +2158,30 @@ test("新会话显式启用原生 paginated 历史模式", async () => {
   assert.equal(fake.calls[0]?.params.historyMode, "paginated");
 });
 
+test("当前原生回合的开始事件携带对应的浏览器发送标识", async () => {
+  class StartEventClient extends FakeClient {
+    readonly connectionNonce = "current";
+    override async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
+      if (method === "turn/start") {
+        assert.equal(params.submissionId, undefined);
+        for (const connectionNonce of ["old", this.connectionNonce]) {
+          this.emit("event", { method: "turn/started", connectionNonce, params: { threadId: "thread-1", turn: { id: "turn-2" } } });
+        }
+      }
+      return super.request<T>(method, params);
+    }
+  }
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), new StartEventClient() as unknown as CodexConversationClient);
+  const submissionId = randomUUID();
+  const receipts: unknown[] = [];
+  try {
+    await service.start({ cwd: "/tmp" });
+    service.onEvent("thread-1", event => { if (event.method === "turn/started") receipts.push(event.params.submissionId); });
+    await service.startTurn("thread-1", { text: "首条消息", submissionId });
+    assert.deepEqual(receipts, [undefined, submissionId]);
+  } finally { await service.dispose(); }
+});
+
 test("新建 thread 的初始状态异常时不跳过原生读取", async () => {
   const fake = new FakeClient();
   fake.runtimeStatus = "active";
