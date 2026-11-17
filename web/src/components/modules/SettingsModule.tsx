@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { AppSettings, ImageProviderSecretConfig, ProviderSecretConfig } from "@core/types.js";
+import { isSidebarModule, SIDEBAR_MODULES, type SidebarModule } from "@core/sidebar-navigation.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import type { SettingsSection } from "../../lib/helpers.js";
 import { defaultImageProviderLabel, imageKindLabel, imageProviderReady, providerKindLabel, providerReady, toFileUrl } from "../../lib/helpers.js";
@@ -25,16 +26,17 @@ import { SettingsNavIcon } from "../SettingsNavIcon.js";
 import { ResearchEnvironmentSettings } from "../ResearchEnvironmentSettings.js";
 import { ComputerUseSettings } from "../ComputerUseSettings.js";
 import { BrowserAutomationSettings } from "../BrowserAutomationSettings.js";
-import { SettingsCard } from "../SettingsKit.js";
+import { SettingsCard, SettingsSwitch } from "../SettingsKit.js";
 import { ZhifaBackupPanel } from "../ZhifaBackupPanel.js";
 import type { PublishingConversationProps } from '../PublishingConversation.js';
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
-type SettingsNavSection = "project" | "workspace" | "ai" | "presets" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "publishing" | "products" | "research" | "computer" | "browser" | "about";
+type SettingsNavSection = "project" | "sidebar" | "workspace" | "ai" | "presets" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "publishing" | "products" | "research" | "computer" | "browser" | "about";
 
 const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "ai", name: "账号与额度", desc: "模型、额度与外观" },
   { id: "project", name: "项目管理", desc: "登记与新建项目" },
+  { id: "sidebar", name: "侧栏导航", desc: "显示或隐藏左栏入口" },
   { id: "data", name: "会话与数据", desc: "归档、导入与存储" },
   { id: "knowledge", name: "知识库", desc: "连接、授权与规则来源" },
   { id: "publishing", name: "发布账号", desc: "账号、发布渠道与商品店铺" },
@@ -64,6 +66,12 @@ export function SettingsModule(props: {
   onImportedConversation?: (threadId: string, cwd: string) => void;
   initialKnowledge?: boolean;
   bootstrap: BootstrapState | null;
+  sidebarNavigation?: {
+    hiddenModules: ReadonlySet<SidebarModule>;
+    saving: boolean;
+    error: string;
+    onChange: (module: SidebarModule, visible: boolean) => void;
+  };
   accountStatus?: CodexAccountStatus | null;
   accountDisconnected?: boolean;
   onRefreshAccount: () => Promise<void>;
@@ -107,6 +115,7 @@ export function SettingsModule(props: {
   onOpenImageSettings: () => void;
   onOpenLlmSettings: () => void;
 }) {
+  const sidebar = props.sidebarNavigation;
   const integrationProjectId = props.bootstrap?.businessWorkspaces?.publishing.id || "";
   // 中列选中的分区：默认停在「项目管理」，避免项目选择又跑回页顶。
   // 只有外部显式跳转（如「去配置 AI 连接」按钮改了 props.activeSection）才跟着切换，
@@ -197,6 +206,18 @@ section === "project" ? (
               onManageWorkspaceDirectory={props.onManageWorkspaceDirectory}
               directoryError={directoryError}
             />
+          ) : section === "sidebar" && sidebar ? (
+            <SettingsCard title="显示在左栏">
+              <p className="sc__hint">AI 对话和设置始终显示。隐藏入口后，模块已有的能力仍可在 AI 对话中调用。</p>
+              {Object.keys(SIDEBAR_MODULES).filter(isSidebarModule).map(module => <SettingsSwitch
+                key={module}
+                label={SIDEBAR_MODULES[module]}
+                checked={!sidebar.hiddenModules.has(module)}
+                disabled={sidebar.saving}
+                onChange={visible => sidebar.onChange(module, visible)}
+              />)}
+              {sidebar.error && <p className="sc__alert" role="alert">{sidebar.error}</p>}
+            </SettingsCard>
           ) : section === "research" ? (
             <ResearchEnvironmentSettings />
           ) : section === "publishing" ? (
@@ -368,7 +389,7 @@ section === "project" ? (
     <div className="studio-settings-shell">
       {/* 中列：设置分区列表，样式对齐内容做图页左列工具项 */}
       <nav className="studio-settings-nav">
-        {NAV_ITEMS.map((item) => {
+        {NAV_ITEMS.filter(item => item.id !== "sidebar" || sidebar).map((item) => {
           const active = shownSection === item.id;
           const desc = navItemDesc(item.id, item.desc);
           return (

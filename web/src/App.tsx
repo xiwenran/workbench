@@ -11,6 +11,7 @@ import type {
   ImageProviderSecretConfig,
   ProviderSecretConfig
 } from "@core/types.js";
+import { SIDEBAR_MODULES, type SidebarModule } from "@core/sidebar-navigation.js";
 import type { BootstrapState, ProjectGroup, WorkspaceDirectory } from "./shared/contracts.js";
 import type { VisualArtifactGroup } from "@core/artifact-store.js";
 import type { SettingsSection } from "./lib/helpers.js";
@@ -83,8 +84,13 @@ import {
 
 // ── 导航类型 ────────────────────────────────────────────────────
 
-/** 各分组下的子页面 */
-const MODULE_ORDER: string[] = ["conversation", "content-creation", "video", "rongjing", "zhifa", "mobile-douyin", "products", "research", "knowledge", "history", "skills", "settings"];
+const SIDEBAR_GROUPS = [
+  [["content-creation", "visual"], ["video", "video"], ["rongjing", "collage"]],
+  [["zhifa", "clock"], ["mobile-douyin", "phone"]],
+  [["products", "products"], ["research", "research"]],
+  [["knowledge", "knowledge"], ["history", "history"], ["skills", "skills"]]
+] as const satisfies ReadonlyArray<ReadonlyArray<readonly [SidebarModule, Parameters<typeof ModuleIcon>[0]["kind"]]>>;
+const MODULE_ORDER: string[] = ["conversation", ...SIDEBAR_GROUPS.flatMap(group => group.map(([id]) => id)), "settings"];
 
 type AppModule =
   | "video"
@@ -151,12 +157,50 @@ export function App() {
   const [visualToolsExpanded, setVisualToolsExpanded] = useState(false);
   const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | "products" | 'publishing' | undefined>();
   const [visitedIntegrations, setVisitedIntegrations] = useState<{ rongjing?: boolean; zhifa?: boolean; products?: boolean }>({});
+  const [sidebarPending, setSidebarPending] = useState<{ module: SidebarModule; visible: boolean } | null>(null);
+  const sidebarSaving = useRef(false);
+  const [sidebarError, setSidebarError] = useState("");
+  const hiddenSidebarModules = new Set(bootstrap?.settings.hiddenSidebarModules);
+  if (sidebarPending) {
+    if (sidebarPending.visible) hiddenSidebarModules.delete(sidebarPending.module);
+    else hiddenSidebarModules.add(sidebarPending.module);
+  }
+  async function handleSidebarVisibility(module: SidebarModule, visible: boolean) {
+    if (sidebarSaving.current) return;
+    sidebarSaving.current = true;
+    setSidebarPending({ module, visible });
+    setSidebarError("");
+    try {
+      const { hiddenSidebarModules } = await getWorkbenchApi().setSidebarVisibility(module, visible);
+      setBootstrap(current => current && { ...current, settings: { ...current.settings, hiddenSidebarModules } });
+    } catch (cause) {
+      setSidebarError(`侧栏导航未保存。${humanizeErrorMessage(cause instanceof Error ? cause.message : String(cause))}`);
+    } finally {
+      sidebarSaving.current = false;
+      setSidebarPending(null);
+    }
+  }
   const [mobileDouyinVisited,setMobileDouyinVisited]=useState(false);
   const [videoVisited, setVideoVisited] = useState(false);
   function openIntegration(kind: "rongjing" | "zhifa" | "products") {
     setVisitedIntegrations(current => ({ ...current, [kind]: true }));
     setActiveModule(kind);
   }
+  const sidebarActions: Record<SidebarModule, () => void> = {
+    "content-creation": () => {
+      setVisualToolsExpanded(activeModule !== "content-creation" || !visualToolsExpanded);
+      setActiveModule("content-creation");
+    },
+    video: () => { setVideoVisited(true); setActiveModule("video"); },
+    rongjing: () => openIntegration("rongjing"),
+    zhifa: () => openIntegration("zhifa"),
+    "mobile-douyin": () => { setMobileDouyinVisited(true); setActiveModule("mobile-douyin"); },
+    products: () => openIntegration("products"),
+    research: () => { setResearchVisited(true); setActiveModule("research"); },
+    knowledge: () => setActiveModule("knowledge"),
+    history: () => setActiveModule("history"),
+    skills: () => setActiveModule("skills")
+  };
   const [conversationSourcePath, setConversationSourcePath] = useState("");
   const [sourceInsertRequest, setSourceInsertRequest] = useState<{ requestId: string; text: string; threadId: string; cwd: string } | null>(null);
   const [openConversation, setOpenConversation] = useState<{ requestId: string; threadId: string; cwd: string } | null>(null);
@@ -935,44 +979,29 @@ export function App() {
           </button>
           </div>
 
-          <div className="nav-rail__group">
-          <div className="cc-sidebar__section">
-            <button type="button" className={`nav-rail__group-btn${activeModule === "content-creation" ? " is-active" : ""}`} aria-expanded={activeModule === "content-creation" && visualToolsExpanded} aria-controls="visual-tool-navigation" onClick={() => { setVisualToolsExpanded(activeModule !== "content-creation" || !visualToolsExpanded); setActiveModule("content-creation"); }}><ModuleIcon kind="visual" /><span className="nav-rail__group-label">图片创作</span><span aria-hidden="true">{activeModule === "content-creation" && visualToolsExpanded ? "▾" : "▸"}</span></button>
-            {activeModule === "content-creation" && visualToolsExpanded && <div id="visual-tool-navigation" className="cc-sidebar__tools" role="group" aria-label="图类选择">
-              {CONTENT_CREATION_TOOLS.map(option => <button key={option.kind} type="button" className={`cc-tool-card${visualKind === option.kind ? " is-active" : ""}`} aria-pressed={visualKind === option.kind} onClick={() => selectVisualTool(option.kind)}><span className="cc-tool-card__name">{option.name}</span></button>)}
-            </div>}
-          </div>
-          <button type="button" className={`nav-rail__group-btn${activeModule === 'video' ? ' is-active' : ''}`} onClick={() => { setVideoVisited(true); setActiveModule('video'); }}><ModuleIcon kind="video" /><span className="nav-rail__group-label">视频制作</span></button>
-          <button className={`nav-rail__group-btn${activeModule === "rongjing" ? " is-active" : ""}`} onClick={() => openIntegration("rongjing")}><ModuleIcon kind="collage" /><span className="nav-rail__group-label">图文合成</span></button>
-          </div>
-          <div className="nav-rail__group">
-          <button className={`nav-rail__group-btn${activeModule === "zhifa" ? " is-active" : ""}`} onClick={() => openIntegration("zhifa")}><ModuleIcon kind="clock" /><span className="nav-rail__group-label">发布排期</span></button>
-          <button type="button" className={`nav-rail__group-btn${activeModule === 'mobile-douyin' ? ' is-active' : ''}`} onClick={()=>{setMobileDouyinVisited(true);setActiveModule('mobile-douyin');}}><ModuleIcon kind="phone"/><span className="nav-rail__group-label">抖音草稿</span></button>
-          </div>
-          <div className="nav-rail__group">
-          <button className={`nav-rail__group-btn${activeModule === "products" ? " is-active" : ""}`} onClick={() => openIntegration("products")}><ModuleIcon kind="products" /><span className="nav-rail__group-label">商品管理</span></button>
-          <button type="button" className={`nav-rail__group-btn${activeModule === "research" ? " is-active" : ""}`} onClick={() => { setResearchVisited(true); setActiveModule("research"); }}><ModuleIcon kind="research" /><span className="nav-rail__group-label">内容雷达</span></button>
-          </div>
-          <div className="nav-rail__group">
-          <button className={`nav-rail__group-btn${activeModule === "knowledge" ? " is-active" : ""}`} onClick={() => setActiveModule("knowledge")}>
-            <ModuleIcon kind="knowledge" />
-            <span className="nav-rail__group-label">知识库</span>
-          </button>
-          <button
-            className={`nav-rail__group-btn${activeModule === "history" ? " is-active" : ""}`}
-            onClick={() => setActiveModule("history")}
-          >
-            <ModuleIcon kind="history" />
-            <span className="nav-rail__group-label">创作记录</span>
-          </button>
-          <button
-            className={`nav-rail__group-btn${activeModule === "skills" ? " is-active" : ""}`}
-            onClick={() => setActiveModule("skills")}
-          >
-            <ModuleIcon kind="skills" />
-            <span className="nav-rail__group-label">扩展技能</span>
-          </button>
-          </div>
+          {SIDEBAR_GROUPS.map(group => {
+            const visible = group.filter(([id]) => !hiddenSidebarModules.has(id));
+            if (!visible.length) return null;
+            return <div key={group[0][0]} className="nav-rail__group">
+              {visible.map(([id, icon]) => {
+                const className = `nav-rail__group-btn${activeModule === id ? " is-active" : ""}`;
+                if (id === "content-creation") {
+                  const expanded = activeModule === id && visualToolsExpanded;
+                  return <div key={id} className="cc-sidebar__section">
+                    <button type="button" className={className} aria-expanded={expanded} aria-controls="visual-tool-navigation" onClick={sidebarActions[id]}>
+                      <ModuleIcon kind={icon} /><span className="nav-rail__group-label">{SIDEBAR_MODULES[id]}</span><span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+                    </button>
+                    {expanded && <div id="visual-tool-navigation" className="cc-sidebar__tools" role="group" aria-label="图类选择">
+                      {CONTENT_CREATION_TOOLS.map(option => <button key={option.kind} type="button" className={`cc-tool-card${visualKind === option.kind ? " is-active" : ""}`} aria-pressed={visualKind === option.kind} onClick={() => selectVisualTool(option.kind)}><span className="cc-tool-card__name">{option.name}</span></button>)}
+                    </div>}
+                  </div>;
+                }
+                return <button key={id} type="button" className={className} onClick={sidebarActions[id]}>
+                  <ModuleIcon kind={icon} /><span className="nav-rail__group-label">{SIDEBAR_MODULES[id]}</span>
+                </button>;
+              })}
+            </div>;
+          })}
 
         </div>
 
@@ -1123,6 +1152,7 @@ export function App() {
               accountDisconnected={codexAccount.disconnected}
               onRefreshAccount={codexAccount.refresh}
               bootstrap={bootstrap}
+              sidebarNavigation={{ hiddenModules: hiddenSidebarModules, saving: Boolean(sidebarPending), error: sidebarError, onChange: handleSidebarVisibility }}
               selectedProjectId={selectedProjectId}
               selectedCwd={selectedCwd}
               newProjectName={newProjectName}

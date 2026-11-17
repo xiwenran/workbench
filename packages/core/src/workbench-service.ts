@@ -446,10 +446,20 @@ export class WorkbenchService {
     };
   }
 
+  async setSidebarVisibility(module: import("./sidebar-navigation.js").SidebarModule, visible: boolean) {
+    const result = await this.#settingsStore.update(prior => {
+      const hidden = new Set(prior.hiddenSidebarModules);
+      if (visible) hidden.delete(module);
+      else hidden.add(module);
+      return { ...prior, hiddenSidebarModules: [...hidden] };
+    });
+    return { hiddenSidebarModules: result.hiddenSidebarModules ?? [] };
+  }
+
   async saveSettings(input: AppSettings): Promise<AppSettings> {
-    // Integration preferences are owned by their authenticated, schema-checked routes.
+    // Dedicated settings routes own these fields, including when another form saves an older snapshot.
     const saved = await this.#settingsStore.update(prior => {
-    let persist = { ...input, integrations: prior.integrations };
+    let persist = { ...input, integrations: prior.integrations, hiddenSidebarModules: prior.hiddenSidebarModules };
     if (this.#nativeWorkflow) {
       if ([...input.providers, ...input.imageProviders].some((entry) => entry.apiKey || entry.endpoint)) {
         throw new Error("内置 Codex 设置不接受 API 密钥或服务地址");

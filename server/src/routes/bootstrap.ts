@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { isSidebarModule } from "../../../packages/core/src/sidebar-navigation.js";
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
 
 export function createBootstrapRouter(svc: WorkbenchService) {
@@ -15,6 +17,14 @@ export function createBootstrapRouter(svc: WorkbenchService) {
     const input = await c.req.json();
     const result = await svc.saveSettings(input);
     return c.json(result);
+  });
+
+  app.patch("/settings/sidebar-navigation", bodyLimit({ maxSize: 1024 }), async (c) => {
+    const input = await c.req.json().catch(() => null);
+    if (!isSidebarModule(input?.module) || typeof input.visible !== "boolean") {
+      return c.json({ error: "侧栏导航设置无效。" }, 400);
+    }
+    return c.json(await svc.setSidebarVisibility(input.module, input.visible));
   });
 
   return app;

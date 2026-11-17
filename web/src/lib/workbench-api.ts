@@ -17,6 +17,7 @@
 
 import type { ProjectInitializationPreview, ProjectInitializationReceipt } from "@core/project-initializer.js";
 import type { AppSettings, ProjectRecord } from "@core/types.js";
+import type { SidebarModule } from "@core/sidebar-navigation.js";
 import type { IntegrationConnectionResult, IntegrationSecretName, RongjingSettings, RongjingSettingsPatch, ZhifaSettings, ZhifaSettingsPatch } from "@core/integration-settings-types.js";
 import type { ZhifaBackup, ZhifaBackupPreview } from "@core/zhifa-backup.js";
 import type { RongjingWorkspace, RongjingTemplateInput, RongjingBatchInput, RongjingJob, RongjingOperationInput, RongjingAsset, RongjingCollageTemplate, RongjingPreviewInput, RongjingPreviewJob } from "@core/rongjing-workspace.js";
@@ -219,6 +220,9 @@ export const workbenchApi = {
 
   async saveSettings(input: AppSettings): Promise<AppSettings> {
     return api<AppSettings>("POST", "/api/settings", input);
+  },
+  setSidebarVisibility(module: SidebarModule, visible: boolean) {
+    return api<{ hiddenSidebarModules: SidebarModule[] }>("PATCH", "/api/settings/sidebar-navigation", { module, visible });
   },
 
   // ── Projects ───────────────────────────────────────────────────────

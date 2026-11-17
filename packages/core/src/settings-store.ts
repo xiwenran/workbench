@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import type { AppSettings } from "./types.js";
 import { validateIntegrationSettings } from "./integration-settings.js";
+import { isSidebarModule } from "./sidebar-navigation.js";
 
 interface SettingsStoreOptions {
   appDataDir: string;
@@ -36,6 +37,9 @@ export class SettingsStore {
       const parsed = JSON.parse(raw) as Partial<AppSettings>;
       return {
         workspaceName: parsed.workspaceName?.trim() || DEFAULT_WORKSPACE_NAME,
+        hiddenSidebarModules: Array.isArray(parsed.hiddenSidebarModules)
+          ? [...new Set(parsed.hiddenSidebarModules.filter(isSidebarModule))]
+          : undefined,
         projectRoot: parsed.projectRoot ?? DEFAULT_SETTINGS.projectRoot,
         providers: parsed.providers ?? DEFAULT_SETTINGS.providers,
         imageProviders: parsed.imageProviders ?? DEFAULT_SETTINGS.imageProviders,
@@ -73,6 +77,7 @@ export class SettingsStore {
   async #write(input: AppSettings, current: AppSettings): Promise<AppSettings> {
     const settings: AppSettings = {
       workspaceName: input.workspaceName?.trim() || DEFAULT_WORKSPACE_NAME,
+      hiddenSidebarModules: input.hiddenSidebarModules ?? current.hiddenSidebarModules,
       projectRoot: input.projectRoot, providers: input.providers, imageProviders: input.imageProviders,
       defaultImageProviderId: input.defaultImageProviderId, visualPresetPrefs: input.visualPresetPrefs,
       extensions: input.extensions, skillsRepoUrl: input.skillsRepoUrl, autoPublish: input.autoPublish,
