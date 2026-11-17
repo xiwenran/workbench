@@ -779,7 +779,7 @@ export class ConversationService {
     if(client instanceof ProviderConversationClient){
       // Only known thread entry points switch context; global preferences/registries retain one owner.
       const api=this as unknown as Record<string,(...args:any[])=>any>;
-      const threadMethods=['read','readPage','readUsage','readSyncAudit','readMedia','readFilePreview','readBridgeTurnResult','readItemDetail','startTurn','steer','compact','queue','interrupt','approve','nativeAction','review','realtime','runTool','readMaintenanceSuggestion','readCaptureSuggestion','cancelCapturePlan','prepareCapturePlan','saveCaptureDraft','claimCollaborationPreview','cancelCollaborationPreview','prepareCollaboration','readCollaborationPreview','confirmCollaboration','readCollaboration','sendCollaboration','stopCollaboration','answerCollaboration','verifyCollaboration','listCollaborationOutcomes','prepareCollaborationOutcome','saveCollaborationOutcome'];
+      const threadMethods=['read','assertThreadExists','readPage','readUsage','readSyncAudit','readMedia','readFilePreview','readBridgeTurnResult','readItemDetail','startTurn','steer','compact','queue','interrupt','approve','nativeAction','review','realtime','runTool','readMaintenanceSuggestion','readCaptureSuggestion','cancelCapturePlan','prepareCapturePlan','saveCaptureDraft','claimCollaborationPreview','cancelCollaborationPreview','prepareCollaboration','readCollaborationPreview','confirmCollaboration','readCollaboration','sendCollaboration','stopCollaboration','answerCollaboration','verifyCollaboration','listCollaborationOutcomes','prepareCollaborationOutcome','saveCollaborationOutcome'];
       for(const name of threadMethods){const original=api[name]!.bind(this);api[name]=(...args:any[])=>client.forThread(args[0],()=>original(...args));}
       for(const name of ['readIngestFinalMessage','readIntakeFinalMessage','registerWorkflowTurn','resolvePipelineReview']){const original=api[name]!.bind(this);api[name]=(...args:any[])=>client.forThread(args[0].threadId,()=>original(...args));}
       const start=this.start.bind(this);this.start=async input=>client.run(input.provider??await options.getDefaultProvider?.()??'openai',()=>start(input));
@@ -2469,6 +2469,11 @@ export class ConversationService {
       return { kernelConsistent: kernel.consistent, ruleSourceChanged: rules.changed, hookSourceChanged: hooks.changed, matrix };
     });
     if (!this.#disposed) this.#eventHandler({ method: "conversation/syncAuditCompleted", params: { threadId, turnId, audit } });
+  }
+
+  async assertThreadExists(threadId: string): Promise<void> {
+    const { thread } = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: false });
+    if (thread.id !== threadId) throw new Error("会话身份不匹配");
   }
 
   async read(threadId: string): Promise<ConversationReadResult> {

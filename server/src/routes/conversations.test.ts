@@ -1,6 +1,7 @@
 import { withLocalHttp } from "../test-http.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +9,7 @@ import test from "node:test";
 import { createConversationsRouter } from "./conversations.js";
 import { ConversationService, InvalidSkillConfigError, SkillConfigReadOnlyError, SkillConfigVerificationError } from "../../../packages/core/src/conversation-service.js";
 import type { WorkbenchService } from "../../../packages/core/src/workbench-service.js";
+import type { CodexConversationClient } from "../../../packages/core/src/codex-conversation-client.js";
 
 test("恢复清单只读且受本机会话保护，续做须明确确认", async () => {
   const sends: string[] = [];
@@ -448,6 +450,33 @@ test("自然范围卡领取受同源令牌保护且保留操作与范围身份",
  const input={previewId:"preview",operationId:"operation",expectedContractHash:"hash"};assert.equal((await app.request(url,{method:"POST",headers,body:JSON.stringify(input)})).status,200);assert.deepEqual(seen,[["thread",input]]);
 });
 
+
+test("新会话辅助任务列表在首发前只验证会话身份", async () => {
+  const reads: unknown[] = [];
+  const client = Object.assign(new EventEmitter(), {
+    async request(method: string, params: { threadId: string; includeTurns: boolean }) {
+      reads.push([method, params]);
+      assert.equal(method, "thread/read");
+      if (params.includeTurns) throw new Error("includeTurns is unavailable before first user message");
+      if (params.threadId !== "fresh") throw new Error("会话不存在");
+      return { thread: { id: params.threadId, cwd: "/tmp" } };
+    },
+    async dispose() {}
+  });
+  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), client as unknown as CodexConversationClient);
+  const lists: string[] = [];
+  const aux = { list: async (id: string) => { lists.push(id); return []; }, userRequest: async () => null };
+  const app = withLocalHttp(createConversationsRouter(service, {} as WorkbenchService, { port: 3722, sessionToken: "fixture-token" }, aux as never), 3722);
+  const get = (id: string) => app.request(`http://localhost:3722/conversations/${id}/aux-workers?turnId=`, { headers: { "X-Tuyan-Session": "fixture-token" } });
+  try {
+    const fresh = await get("fresh");
+    assert.equal(fresh.status, 200);
+    assert.deepEqual(await fresh.json(), { jobs: [], request: null });
+    assert.equal((await get("unknown")).status, 400);
+    assert.deepEqual(lists, ["fresh"]);
+    assert.deepEqual(reads, ["fresh", "unknown"].map(threadId => ["thread/read", { threadId, includeTurns: false }]));
+  } finally { await service.dispose(); }
+});
 
 test("辅助执行沿现有HTTP鉴权，仅从本人来源准备准确预览并核对项目归属", async () => {
   const calls: unknown[] = [];

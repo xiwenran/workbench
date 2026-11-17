@@ -48,7 +48,11 @@ export function createConversationsRouter(
     catch (error) { return c.json({ error: error instanceof Error ? error.message : "连接未保存" }, 400); }
   });
   app.get("/conversations/:id/aux-workers", async c => {
-    try { await service.read(c.req.param("id")); return c.json({ jobs: await aux().list(c.req.param("id")), request: await aux().userRequest(c.req.param("id"), c.req.query("turnId") ?? "") }); }
+    const threadId = c.req.param("id");
+    try {
+      await service.assertThreadExists(threadId);
+      return c.json({ jobs: await aux().list(threadId), request: await aux().userRequest(threadId, c.req.query("turnId") ?? "") });
+    }
     catch (error) { return c.json({ error: error instanceof Error ? error.message : "回执不可读取" }, 400); }
   });
   app.post("/conversations/:id/aux-workers/prepare", async c => {
