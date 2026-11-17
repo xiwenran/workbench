@@ -3380,7 +3380,6 @@ export class ConversationService {
       if (!Array.isArray(skills)) throw new Error("Skill 列表格式无效");
       let productTemplateContext: string | undefined;
       if (input.productTemplateId !== undefined || input.productTemplateIds !== undefined) {
-        if (action === "steer") throw new Error("使用商品模板时请将消息加入下一轮。");
         if (preparation || !this.options.productWorkspace || !skills.some(skill => skill?.name === "xiaohongshu-product-upload") ||
             (input.productTemplateId !== undefined && input.productTemplateIds !== undefined)) throw new Error("商品模板绑定无效。");
         const ids = input.productTemplateIds ?? [input.productTemplateId];
@@ -3536,6 +3535,7 @@ export class ConversationService {
       }
       if (action === "steer") {
         if (preparation) await this.#validatePreparation(preparation, preparationLink!.cwd);
+        if (productTemplateContext) nativeInput.push({ type: "text", text: `\n\n本轮内容要求与参考：\n${productTemplateContext}` });
         const tracked = this.#trackedRecovery.get(threadId);
         if (tracked && tracked.turnId === expectedTurnId && !tracked.review) {
           await this.#recovery!.change(tracked.id, row => ({ ...row, review: true }));

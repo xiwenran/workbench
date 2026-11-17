@@ -198,7 +198,7 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
   const messageBody = fullItem ? timelineItemText(fullItem) : body;
   const configSeparator = "\n\n本轮内容要求与参考：\n";
   const configIndex = item.type === "userMessage" ? messageBody.lastIndexOf(configSeparator) : -1;
-  const hasWorkflowConfig = configIndex >= 0 && /^(初始内容处理入口：|本轮显式调整的样式参考；)/.test(messageBody.slice(configIndex + configSeparator.length));
+  const hasWorkflowConfig = configIndex >= 0 && /^(初始内容处理入口：|本轮显式调整的样式参考；|本轮已在工作台选用 \d+ 组成套商品图片模板。)/.test(messageBody.slice(configIndex + configSeparator.length));
   const output = item.type === "commandExecution" || item.type === "fileChange" || item.type.includes("ToolCall");
   const paths = [item.path, item.outputPath, item.filePath].filter((value): value is string => typeof value === "string" && value.startsWith("/"));
   const contentItems = Array.isArray(displayItem.contentItems) ? displayItem.contentItems : [];

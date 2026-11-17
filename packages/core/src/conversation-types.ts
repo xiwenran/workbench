@@ -269,6 +269,7 @@ export interface ConversationSteerInput {
   composerText?: string;
   expectedTurnId: string;
   text: string;
+  productTemplateIds?: ConversationTurnInput["productTemplateIds"];
   skillPaths?: Array<{ name: string; path: string }>;
   attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }>;
 }

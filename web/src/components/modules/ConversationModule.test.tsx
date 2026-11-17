@@ -620,17 +620,18 @@ test("侧栏先加载全局最近会话，目录会话默认自动加载", async
   }
 });
 
-for (const scenario of ["normal", "accepted", "rejected", "edited"] as const) test({
+for (const scenario of ["normal", "accepted", "rejected", "edited", "template"] as const) test({
   normal: "新线程首回合完成前不读取空 rollout，并阻止重复发送",
   accepted: "原生回合已开始时清空草稿，即使发送接口随后报错",
   rejected: "原生回合未开始且发送失败时保留草稿",
-  edited: "原生回合确认时保留发送后新写的文字"
+  edited: "原生回合确认时保留发送后新写的文字",
+  template: "商品模板会话运行中回车追加，显式排队使用标准取消按钮"
 }[scenario], async () => {
   const originals = {
     list: conversationApi.list, skills: conversationApi.skills, start: conversationApi.start,
     preferences: conversationApi.preferences, savePreferences: conversationApi.savePreferences,
     send: conversationApi.send, readPage: conversationApi.readPage, events: conversationApi.events,
-    interrupt: conversationApi.interrupt, approve: conversationApi.approve
+    interrupt: conversationApi.interrupt, approve: conversationApi.approve, steer: conversationApi.steer, queue: conversationApi.queue
   };
   const thread = { id: "new-thread", cwd: "/workspace/project", status: { type: "idle" } };
   let reads = 0;
@@ -639,18 +640,23 @@ for (const scenario of ["normal", "accepted", "rejected", "edited"] as const) te
   let submissionId: string | undefined;
   let failAfterStart!: (error: Error) => void;
   let interrupts = 0;
+  const productSkill = { name: "xiaohongshu-product-upload", path: "/workspace/project/skills/product/SKILL.md", enabled: true };
+  const steers: Array<Parameters<typeof conversationApi.steer>[1]> = [];
+  let queues = 0;
+  conversationApi.steer = async (_id, input) => { steers.push(input); return { turnId: "turn-1" }; };
+  conversationApi.queue = async () => { queues += 1; return { queued: true }; };
   const approvalReplies: Array<{ requestId: string; connectionNonce?: string }> = [];
   let onEvent: ((event: { method: string; params: Record<string, unknown>; requestId?: string; connectionNonce?: string; eventId?: string; sequence?: number }) => void) | null = null;
   let finishList!: (value: Awaited<ReturnType<typeof conversationApi.list>>) => void;
   conversationApi.list = () => new Promise((resolve) => { finishList = resolve; });
   conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
   conversationApi.savePreferences = async (value) => value;
-  conversationApi.skills = async (cwd) => ({ cwd, skills: [], errors: [] });
+  conversationApi.skills = async (cwd) => ({ cwd, skills: scenario === "template" ? [productSkill] : [], errors: [] });
   conversationApi.start = async () => ({ thread });
   conversationApi.send = async (_id, _input, id) => {
     sends += 1;
     if (sends === 2) throw new Error("发送失败");
-    if (scenario === "normal") return { turnId: "turn-1" };
+    if (scenario === "normal" || scenario === "template") return { turnId: "turn-1" };
     submissionId = id;
     return new Promise((_resolve, reject) => { failAfterStart = reject; });
   };
@@ -685,7 +691,10 @@ for (const scenario of ["normal", "accepted", "rejected", "edited"] as const) te
   const root = createRoot(host);
   try {
     const bootstrap = { settings: { projectRoot: "/workspace/project" }, projects: [] } as BootstrapState;
-    await act(async () => root.render(<ConversationModule bootstrap={bootstrap} selectedProjectId="" />));
+    const view = (template = false) => <ConversationModule bootstrap={bootstrap} selectedProjectId=""
+      pinnedSkill={scenario === "template" ? productSkill : undefined}
+      productTemplates={template ? [{ id: "blue-orange", name: "蓝白＋亮橙" }] : undefined} />;
+    await act(async () => root.render(view()));
     const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
     assert.ok(setter);
@@ -700,6 +709,33 @@ for (const scenario of ["normal", "accepted", "rejected", "edited"] as const) te
     await act(async () => send.dispatchEvent(new window.Event("click", { bubbles: true })));
     assert.equal(reads, 0);
     assert.equal(sends, 1);
+    if (scenario === "template") {
+      await act(async () => root.render(view(true)));
+      await act(async () => {
+        setter.call(textarea, "按这组模板继续");
+        textarea.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      assert.ok(host.querySelector('button[aria-label="追加要求"]'));
+      const enter = () => {
+        const event = new window.Event("keydown", { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "key", { value: "Enter" });
+        textarea.dispatchEvent(event);
+      };
+      await act(async () => { enter(); enter(); });
+      assert.equal(textarea.value, "");
+      assert.equal(steers.length, 1);
+      assert.equal(steers[0]?.expectedTurnId, "turn-1");
+      assert.deepEqual(steers[0]?.productTemplateIds, ["blue-orange"]);
+      assert.equal(queues, 0);
+      await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="运行中输入方式"]')!.click());
+      const queueAction = [...document.querySelectorAll<HTMLButtonElement>('button[role="option"]')].find(button => button.textContent?.includes("排队下一轮"));
+      assert.ok(queueAction);
+      await act(async () => queueAction.click());
+      await act(async () => enter());
+      assert.equal(queues, 1);
+      assert.equal(host.querySelector(".conversation__queued .ghost-button")?.textContent, "取消并编辑");
+      return;
+    }
     if (scenario !== "normal") {
       assert.ok(submissionId);
       if (scenario === "rejected") {

@@ -226,8 +226,16 @@ test("商品模板以应用上下文绑定，用户消息保持原文", async ()
     await assert.rejects(service.startTurn("thread-1", { text: "继续", productTemplateId: "unknown" }), /商品模板绑定无效/);
   } finally { await service.dispose(); }
 });
-test("多组商品模板完整绑定、去重，并拒绝空组与超限输入", async () => {
+test("多组商品模板完整绑定、去重，并支持追加到当前回合", async context => {
   const fake = new FakeClient();
+  const request = fake.request.bind(fake);
+  context.mock.method(fake, "request", async (method: string, params: Record<string, unknown>) => {
+    if (method === "turn/steer") {
+      fake.calls.push({ method, params });
+      return { turnId: params.expectedTurnId };
+    }
+    return request(method, params);
+  });
   const skill = { name: "xiaohongshu-product-upload", path: "/tmp/product/SKILL.md", description: "商品图片", enabled: true };
   fake.skillsResponse = { data: [{ cwd: "/tmp", skills: [skill], errors: [] }] };
   const ids: string[] = [];
@@ -244,6 +252,12 @@ test("多组商品模板完整绑定、去重，并拒绝空组与超限输入",
     for (const file of ["a-cover.png", "a-detail.png", "b-cover.png", "b-detail.png"]) assert.ok(JSON.stringify(turn.additionalContext).includes(file));
     assert.doesNotMatch(JSON.stringify(turn.input), /cover.png|detail.png/);
     for (const invalid of [[], [""], ["a".repeat(121)], Array(33).fill("a")]) await assert.rejects(service.startTurn("thread-1", { text: "继续", skillPaths: [skill], productTemplateIds: invalid }), /商品模板绑定无效/);
+    await service.steer("thread-1", { expectedTurnId: "turn-2", text: "补充另一组模板", skillPaths: [skill], productTemplateIds: ["b", "b"] });
+    const steer = fake.calls.find(call => call.method === "turn/steer")!.params;
+    assert.equal(steer.expectedTurnId, "turn-2");
+    assert.deepEqual((steer.input as Array<{ type: string; text?: string }>)[0], { type: "text", text: "补充另一组模板" });
+    assert.match(JSON.stringify(steer.input), /b-cover.png.*b-detail.png/);
+    assert.deepEqual(ids, ["a", "b", "b"]);
   } finally { await service.dispose(); }
 });
 test("product dynamic tool roundtrip dispatches actual native cwd through existing result response", async () => {

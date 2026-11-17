@@ -291,6 +291,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [runtime, setRuntime] = useState(() => emptyRuntime());
   const [manageOpen, setManageOpen] = useState(false);
   const [inputAction, setInputAction] = useState<"steer" | "queue" | "switch">("steer");
+  const runningInputAction = researchAuthorizationPending && inputAction === "steer" ? "queue" : inputAction;
   const [queuedMessage, setQueuedMessage] = useState<ConversationTurnInput | null>(null);
   const [lastExecution, setLastExecution] = useState<NonNullable<import("@core/conversation-types.js").ConversationTurnResult["execution"]> | null>(null);
   const [clientStateLoaded, setClientStateLoaded] = useState(false);
@@ -1123,7 +1124,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     }
     const snapshot = draft, epoch = threadEpoch.current, referenceSnapshot = messageReference;
     const input: ConversationTurnInput = { ...controls, ...(draft.trim() && !preparation ? {composerSource:composerSource(editComposerDraft(draftSource.current,text,false))} : {}), ...workflowInput(text + (selectedSource && !preparation && !chatAnalysis ? `\n\n参考本地文件：${selectedSource}` : "")), ...(productTemplate ? { productTemplateIds: productTemplates.map(template => template.id) } : {}), skillPaths: effectiveSkills };
-    const action = (productTemplate || researchAuthorizationPending) && inputAction === "steer" ? "queue" : inputAction;
+    const action = runningInputAction;
+    sendLock.current = true;
     setWorking(true); setError("");
     try {
       if (referenceSnapshot) {
@@ -1131,7 +1133,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         await onValidateReference(referenceSnapshot);
         input.text = messageWithKnowledgeReference(input.text, referenceSnapshot);
       }
-      if (action === "steer") await conversationApi.steer(id, controllerContinuation || chatAnalysis ? { expectedTurnId: turnId, text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : { expectedTurnId: turnId, text: input.text, composerSource:input.composerSource, skillPaths: input.skillPaths, attachments: input.attachments });
+      if (action === "steer") await conversationApi.steer(id, controllerContinuation || chatAnalysis ? { expectedTurnId: turnId, text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : {
+        expectedTurnId: turnId, text: input.text, composerSource: input.composerSource, skillPaths: input.skillPaths,
+        attachments: input.attachments, ...(input.productTemplateIds ? { productTemplateIds: input.productTemplateIds } : {})
+      });
       else {
         await conversationApi.queue(id, turnId, controllerContinuation || chatAnalysis ? { text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : input);
         if (epoch === threadEpoch.current) setQueuedMessage(input);
@@ -1148,7 +1153,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       if (workflow) sentWorkflowByThread.current[id] = JSON.stringify(workflow);
       setNotice(action === "steer" ? "" : "消息已排队，原生前轮结束后执行。");
     } catch (cause) { if (epoch === threadEpoch.current) setError(conversationError(cause)); }
-    finally { setWorking(false); }
+    finally { sendLock.current = false; setWorking(false); }
   }
   function addAttachments(files: NonNullable<ConversationTurnInput["attachments"]>): boolean {
     if (chatAnalysis) { setError("微信聊天分析仅接受文字补充。"); return false; }
@@ -1338,7 +1343,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const hasComposerInput = Boolean(draft.trim() || selectedSkills.length || attachments.length || productTemplate);
   const ownActiveTurn = activeTurn?.threadId === threadId;
   const showComposerStop = (running || ownActiveTurn) && !hasComposerInput;
-  const sendLabel=stopPending?'正在停止…':showComposerStop?'暂停':working?'正在发送…':running||ownActiveTurn?({steer:'追加要求',queue:'加入队列',switch:'停止后继续'}[(productTemplate || researchAuthorizationPending) && inputAction === 'steer' ? 'queue' : inputAction]):workflow&&!threadId?(workflow.kind==='visual'?'生成图片':'开始处理'):'发送';
+  const sendLabel=stopPending?'正在停止…':showComposerStop?'暂停':working?'正在发送…':running||ownActiveTurn?({steer:'追加要求',queue:'加入队列',switch:'停止后继续'}[runningInputAction]):workflow&&!threadId?(workflow.kind==='visual'?'生成图片':'开始处理'):'发送';
   function stopCurrentTurn() {
     if (!threadId || independentExecutor || threadLoading) return;
     const id = threadId;
@@ -1539,7 +1544,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {lastExecution && <small className="conversation__execution-config">本轮已发送：{lastExecution.model} · {lastExecution.effort}{lastExecution.approvalMode && ` · ${{ request: "请求批准", auto: "帮我批准", full: "完全访问权限" }[lastExecution.approvalMode]}`}{lastExecution.permissions && ` · ${({ ":workspace": "当前项目", ":read-only": "只读", ":danger-full-access": "完全访问" } as Record<string, string>)[lastExecution.permissions] ?? lastExecution.permissions}`}</small>}
         {pasteBusy && <p role="status">正在附加剪贴板文件…</p>}
         {attachments.length > 0 && <div className="conversation__skill-chips">{attachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.type === "localImage" ? <button type="button" className="conversation__attachment-preview" aria-label={`预览附件${file.name}`} onClick={() => { const images = attachments.filter(value => value.type === "localImage").map(value => ({ src: toFileUrl(value.path), name: value.name })); setAttachmentPreview({ images, index: images.findIndex(value => value.src === toFileUrl(file.path)) }); }}><img src={toFileUrl(file.path)} alt="" />{file.name}</button> : file.name}<button aria-label={`移除附件${file.name}`} onClick={() => removeAttachment(file.path)}>×</button></span>)}</div>}
-        {queuedMessage && <div className="conversation__queued"><span>待发送：{queuedMessage.text.slice(0, 120)}</span><button onClick={() => { void conversationApi.cancelQueue(threadId).then(() => { setDraft(queuedMessage.text); setAttachments(queuedMessage.attachments ?? []); setQueuedMessage(null); }).catch((cause) => setError(conversationError(cause))); }}>取消并编辑</button></div>}
+        {queuedMessage && <div className="conversation__queued"><span>待发送：{queuedMessage.text.slice(0, 120)}</span><button type="button" className="ghost-button" onClick={() => { void conversationApi.cancelQueue(threadId).then(() => { setDraft(queuedMessage.text); setAttachments(queuedMessage.attachments ?? []); setQueuedMessage(null); }).catch((cause) => setError(conversationError(cause))); }}>取消并编辑</button></div>}
         {skillSelectionNotice && <p role="status">{skillSelectionNotice}</p>}
         {selectedSkills.length > 0 && <div className="conversation__skill-chips">{selectedSkills.map((selected) => <span className="conversation__skill-chip" key={`${selected.name}:${selected.path}`} title={selected.path}>{selected.name}<small> · {selected.path}</small><button aria-label={`移除技能${selected.name}`} title="移除技能" onClick={() => setSelectedSkills((current) => current.filter((item) => item.name !== selected.name || item.path !== selected.path))}>×</button></span>)}</div>}
         {selectedSkills.length > 0 && <div aria-label="所选技能运行条件">{selectedSkills.map((selected) => {
@@ -1586,7 +1591,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   <button aria-label="附加应用快照" disabled={!!preparation} onClick={() => setVisualInput("snapshot")}><ComposerMenuIcon kind="snapshot"/><span>应用快照</span><small>选择窗口并预览</small></button>
   <button aria-label="持续目标" disabled={!threadId || !!preparation || running} title="选择空闲会话后设置持续目标" onClick={() => { setManageTarget(null); setManageAction("goal-set"); setManageOpen(true); }}><ComposerMenuIcon kind="goal"/><span>目标</span><small>设置要持续推进的目标</small></button>
   <button aria-label="选择技能" disabled={!!preparation} onClick={()=>{setSkillsRequested(true);setSkillMenuOpen(true);setSlashStart(null);}}><ComposerMenuIcon kind="skill"/><span>技能</span><small>选择已接入的技能</small></button>
-</>} sendAction={<>{(running || ownActiveTurn) && hasComposerInput && <WorkbenchSelect label="运行中输入方式" value={(productTemplate || researchAuthorizationPending) && inputAction === "steer" ? "queue" : inputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={productTemplate || researchAuthorizationPending ? [{ value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }] : [{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<button className="conversation__send" disabled={showComposerStop ? working || stopPending || !threadId || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId) : controlledWorkflow?.disabled || pasteBusy || !hasComposerInput || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId)} onClick={() => showComposerStop ? stopCurrentTurn() : void submitInput()} aria-label={sendLabel} title={showComposerStop ? sendLabel : `${sendLabel} · Enter 发送，Shift+Enter 换行`}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{showComposerStop ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" /> : <path d="M12 19V5m-6 6 6-6 6 6"/>}</svg></button></>} />
+</>} sendAction={<>{(running || ownActiveTurn) && hasComposerInput && <WorkbenchSelect label="运行中输入方式" value={runningInputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={researchAuthorizationPending ? [{ value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }] : [{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<button className="conversation__send" disabled={showComposerStop ? working || stopPending || !threadId || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId) : controlledWorkflow?.disabled || pasteBusy || !hasComposerInput || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId)} onClick={() => showComposerStop ? stopCurrentTurn() : void submitInput()} aria-label={sendLabel} title={showComposerStop ? sendLabel : `${sendLabel} · Enter 发送，Shift+Enter 换行`}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{showComposerStop ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" /> : <path d="M12 19V5m-6 6 6-6 6 6"/>}</svg></button></>} />
 </div>
       </div>}
 {manageOpen && !independentExecutor && <WorkbenchModal compact label={({ rename: "重命名会话", fork: "创建会话分支", archive: "归档会话", restore: "恢复会话", "goal-set": "持续目标", review: "代码审查" } as Record<string, string>)[manageAction] ?? "会话操作"} onClose={() => setManageOpen(false)}><ConversationNativePanel key={`${manageTarget?.id ?? threadId}:${manageAction}`} initialAction={manageAction} onlyActions={[manageAction]} reviewOnly={manageAction === "review"} threadId={manageTarget?.id ?? threadId} onClose={() => setManageOpen(false)} onThread={(id) => { if (manageTarget) selectDirectoryThread(manageTarget.cwd, id); else void chooseThread(id); }} onRefresh={(action) => { const targetId = manageTarget?.id ?? threadId; if (action === "delete" || action === "archive") { setThreads((old) => old.filter((entry) => entry.id !== targetId)); setRecentThreads((old) => old.filter((entry) => entry.id !== targetId)); setPinnedThreads((old) => { const next = { ...old }; delete next[targetId]; return next; }); if (targetId === threadId) void chooseThread(""); } else if (targetId === threadId) void refresh(threadId, action === "revert"); setDirectoryPages({}); setReloadKey((value) => value + 1); setManageOpen(false); }} onReview={async (target) => { const result = await conversationApi.review(threadId, target); setRuntime((state) => ({ ...state, busy: state.turnId === result.turn.id ? state.busy : true, turnId: result.turn.id })); void refresh(threadId); }} /></WorkbenchModal>}
