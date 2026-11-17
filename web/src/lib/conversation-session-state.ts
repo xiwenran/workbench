@@ -18,7 +18,7 @@ export type SessionAction =
 
 export function sessionReducer(state: SessionState, action: SessionAction): SessionState {
   if (action.type === "select") return action.threadId === state.threadId ? state : emptySession(action.threadId);
-  if (action.type === "begin") return { ...emptySession(action.pending.threadId), activeTurn: action.pending, status: "正在处理" };
+  if (action.type === "begin") return { ...emptySession(action.pending.threadId), activeTurn: action.pending, status: "发送中" };
   if (action.threadId !== state.threadId) return state;
   switch (action.type) {
     case "started": {
@@ -26,7 +26,7 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       const confirmed = state.turnStatuses[action.turnId];
       return confirmed && terminal.has(confirmed.status)
         ? { ...emptySession(state.threadId), failure: confirmed.status === "failed" ? confirmed.message ?? "" : "" }
-        : { ...state, activeTurn: { ...action.pending, turnId: action.turnId } };
+        : { ...state, activeTurn: { ...action.pending, turnId: action.turnId }, status: "正在处理" };
     }
     case "sendFailed": return state.activeTurn === action.pending ? emptySession(state.threadId) : state;
     case "read": {
@@ -40,6 +40,7 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       };
     }
     case "event":
+      if (state.activeTurn && !state.activeTurn.turnId) return state;
       if (state.activeTurn?.turnId) {
         const id = action.event.params.turnId ?? (action.event.params.turn as { id?: unknown } | undefined)?.id;
         if (typeof id === "string" && id !== state.activeTurn.turnId) return state;

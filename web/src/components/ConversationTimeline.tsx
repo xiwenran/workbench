@@ -437,7 +437,7 @@ function TurnView({ entries, running, waiting, runningStatus, sessionKey, focuse
           <span className="conversation__fold-chevron" data-open={shown} aria-hidden="true" />
         </button>}
         <div className="conversation__process-body" hidden={!shown}>
-          {body.length ? body : <p className="conversation__process-waiting">等待第一个事件…</p>}
+          {body.length ? body : runningStatus !== "发送中" && <p className="conversation__process-waiting">等待第一个事件…</p>}
         </div>
       </>}
       {turn.attention.length > 0 && <details className="conversation__process-attention">

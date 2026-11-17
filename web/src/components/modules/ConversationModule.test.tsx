@@ -620,10 +620,12 @@ test("侧栏先加载全局最近会话，目录会话默认自动加载", async
   }
 });
 
-for (const scenario of ["normal", "accepted", "rejected", "edited", "template"] as const) test({
+for (const scenario of ["normal", "accepted", "rejected", "rejected-edited", "opening", "edited", "template"] as const) test({
   normal: "新线程首回合完成前不读取空 rollout，并阻止重复发送",
-  accepted: "原生回合已开始时清空草稿，即使发送接口随后报错",
+  accepted: "点击即清空草稿，原生确认后回执报错也不回填",
   rejected: "原生回合未开始且发送失败时保留草稿",
+  "rejected-edited": "发送失败时保留原文与等待期间新增的草稿",
+  opening: "首发创建新会话期间即显示发送中，创建失败时恢复草稿",
   edited: "原生回合确认时保留发送后新写的文字",
   template: "商品模板会话运行中回车追加，显式排队使用标准取消按钮"
 }[scenario], async () => {
@@ -639,11 +641,17 @@ for (const scenario of ["normal", "accepted", "rejected", "edited", "template"] 
   let sends = 0;
   let submissionId: string | undefined;
   let failAfterStart!: (error: Error) => void;
+  let failOpening!: (error: Error) => void;
   let interrupts = 0;
   const productSkill = { name: "xiaohongshu-product-upload", path: "/workspace/project/skills/product/SKILL.md", enabled: true };
   const steers: Array<Parameters<typeof conversationApi.steer>[1]> = [];
+  let finishSteer!: () => void;
   let queues = 0;
-  conversationApi.steer = async (_id, input) => { steers.push(input); return { turnId: "turn-1" }; };
+  conversationApi.steer = async (_id, input) => {
+    steers.push(input);
+    await new Promise<void>(resolve => { finishSteer = resolve; });
+    return { turnId: "turn-1" };
+  };
   conversationApi.queue = async () => { queues += 1; return { queued: true }; };
   const approvalReplies: Array<{ requestId: string; connectionNonce?: string }> = [];
   let onEvent: ((event: { method: string; params: Record<string, unknown>; requestId?: string; connectionNonce?: string; eventId?: string; sequence?: number }) => void) | null = null;
@@ -652,7 +660,8 @@ for (const scenario of ["normal", "accepted", "rejected", "edited", "template"] 
   conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
   conversationApi.savePreferences = async (value) => value;
   conversationApi.skills = async (cwd) => ({ cwd, skills: scenario === "template" ? [productSkill] : [], errors: [] });
-  conversationApi.start = async () => ({ thread });
+  conversationApi.start = async () => scenario === "opening"
+    ? new Promise((_resolve, reject) => { failOpening = reject; }) : { thread };
   conversationApi.send = async (_id, _input, id) => {
     sends += 1;
     if (sends === 2) throw new Error("发送失败");
@@ -708,6 +717,14 @@ for (const scenario of ["normal", "accepted", "rejected", "edited", "template"] 
     assert.equal((send as HTMLButtonElement).disabled, false);
     await act(async () => send.dispatchEvent(new window.Event("click", { bubbles: true })));
     assert.equal(reads, 0);
+    assert.equal(textarea.value, "");
+    if (scenario === "opening") {
+      assert.equal(sends, 0);
+      assert.equal(host.querySelector(".conversation__process-title")?.textContent, "发送中");
+      await act(async () => failOpening(new Error("创建会话失败")));
+      assert.equal(textarea.value, "验证首轮");
+      return;
+    }
     assert.equal(sends, 1);
     if (scenario === "template") {
       await act(async () => root.render(view(true)));
@@ -724,9 +741,11 @@ for (const scenario of ["normal", "accepted", "rejected", "edited", "template"] 
       await act(async () => { enter(); enter(); });
       assert.equal(textarea.value, "");
       assert.equal(steers.length, 1);
+      assert.ok([...host.querySelectorAll('[role="status"]')].some(element => element.textContent === "发送中"));
       assert.equal(steers[0]?.expectedTurnId, "turn-1");
       assert.deepEqual(steers[0]?.productTemplateIds, ["blue-orange"]);
       assert.equal(queues, 0);
+      await act(async () => finishSteer());
       await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="运行中输入方式"]')!.click());
       const queueAction = [...document.querySelectorAll<HTMLButtonElement>('button[role="option"]')].find(button => button.textContent?.includes("排队下一轮"));
       assert.ok(queueAction);
@@ -739,21 +758,27 @@ for (const scenario of ["normal", "accepted", "rejected", "edited", "template"] 
     }
     if (scenario !== "normal") {
       assert.ok(submissionId);
-      if (scenario === "rejected") {
+      assert.equal(host.querySelector(".conversation__process-title")?.textContent, "发送中");
+      if (scenario === "rejected" || scenario === "rejected-edited") {
+        if (scenario === "rejected-edited") await act(async () => {
+          setter.call(textarea, "下一条草稿");
+          textarea.dispatchEvent(new window.Event("input", { bubbles: true }));
+        });
         await act(async () => failAfterStart(new Error("发送失败")));
-        assert.equal(textarea.value, "验证首轮");
+        assert.equal(textarea.value, scenario === "rejected-edited" ? "验证首轮\n\n下一条草稿" : "验证首轮");
         assert.match(host.textContent ?? "", /发送失败/);
         assert.equal(host.querySelector(".conversation__running"), null);
         return;
       }
       await act(async () => onEvent?.({ method: "turn/started", params: { threadId: thread.id, turn: { id: "unrelated" }, submissionId: "another-send" } }));
-      assert.equal(textarea.value, "验证首轮", "其他发送的确认不能清空当前草稿");
+      assert.equal(host.querySelector(".conversation__process-title")?.textContent, "发送中", "仅当前发送的确认可结束等待");
       const nextDraft = scenario === "edited" ? "下一条草稿" : "";
       if (nextDraft) await act(async () => {
         setter.call(textarea, nextDraft);
         textarea.dispatchEvent(new window.Event("input", { bubbles: true }));
       });
       await act(async () => onEvent?.({ method: "turn/started", params: { threadId: thread.id, turn: { id: "turn-1" }, submissionId } }));
+      assert.equal(host.querySelector(".conversation__process-title")?.textContent, "正在处理");
       assert.equal(textarea.value, nextDraft, "原生确认只清空刚发送的草稿");
       await act(async () => failAfterStart(new Error("确认回执读取失败")));
       assert.equal(textarea.value, nextDraft, "后续回执失败不能让已发送的文字再次可发送");

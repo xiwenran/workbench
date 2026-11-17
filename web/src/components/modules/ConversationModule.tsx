@@ -246,6 +246,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [liveTaskPlan, setLiveTaskPlan] = useState<ConversationEvent | null>(null);
   const taskTurnRef = useRef("");
   const [draft, setDraftState] = useState("");
+  const [working, setWorking] = useState(false);
   const draftSource = useRef<ComposerDraftSource>({text:"",mask:""});
   const knowledgePaste = useRef(false);
   const sourceCache = useRef(new Map<string,ComposerDraftSource>());
@@ -293,6 +294,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [inputAction, setInputAction] = useState<"steer" | "queue" | "switch">("steer");
   const runningInputAction = researchAuthorizationPending && inputAction === "steer" ? "queue" : inputAction;
   const [queuedMessage, setQueuedMessage] = useState<ConversationTurnInput | null>(null);
+  const [followupSendingThread, setFollowupSendingThread] = useState("");
   const [lastExecution, setLastExecution] = useState<NonNullable<import("@core/conversation-types.js").ConversationTurnResult["execution"]> | null>(null);
   const [clientStateLoaded, setClientStateLoaded] = useState(false);
   const draftCache = useRef<Record<string, { draft: string; controls?: ConversationControls; attachments?: NonNullable<ConversationTurnInput["attachments"]> }>>({});
@@ -394,7 +396,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   useEffect(()=>{++previewRequest.current;releasePreviewImage();setFilePreview(null);},[threadId]);
   useEffect(()=>{if(!previewOpen){++previewRequest.current;releasePreviewImage();}},[previewOpen]);
   const [taskDetailFocus, setTaskDetailFocus] = useState({ key: "", request: 0 });
-  const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const sendLock = useRef(false);
   const pendingSubmission = useRef<{ id: string; threadId: string; accept: (turnId: string) => void } | undefined>(undefined);
@@ -534,13 +535,13 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     return () => { active = false; };
   }, []);
   useEffect(() => {
-    if (!clientStateLoaded || draftOwner !== draftKey) return;
+    if (!clientStateLoaded || draftOwner !== draftKey || working) return;
     const value = { draft, controls, attachments };
     if(draftSource.current.text===draft)sourceCache.current.set(draftKey,draftSource.current);
     draftCache.current[draftKey] = value;
     const timer = setTimeout(() => { void conversationApi.saveClientState(draftKey, value).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`)); }, 400);
     return () => clearTimeout(timer);
-  }, [draftKey, draftOwner, draft, controls, attachments, clientStateLoaded]);
+  }, [draftKey, draftOwner, draft, controls, attachments, clientStateLoaded, working]);
   useEffect(() => {
     if (!clientStateLoaded || draftOwner === draftKey) return;
     const previous = draftCache.current[draftOwner];
@@ -994,6 +995,30 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     return { text: `${text}\n\n本轮内容要求与参考：\n${context.text}`, attachments: [...attachments, ...context.referenceFiles.filter((file) => !attachments.some((entry) => entry.path === file.path))] };
   }
 
+  function clearDraftForSend(sent: ComposerDraftSource, epoch: number) {
+    setDraft("");
+    return (owner: string) => {
+      if (!sent.text) return;
+      const restore = (current: string, source?: ComposerDraftSource): ComposerDraftSource => {
+        const separator = current ? "\n\n" : "";
+        return { text: sent.text + separator + current,
+          mask: sent.mask + "0".repeat(separator.length) + (source?.text === current ? source.mask : "0".repeat(current.length)) };
+      };
+      if (epoch === threadEpoch.current || currentDraftKey.current === owner) {
+        setDraftState(current => {
+          draftSource.current = restore(current, draftSource.current);
+          return draftSource.current.text;
+        });
+      } else {
+        const value = draftCache.current[owner];
+        const restored = restore(value?.draft ?? "", sourceCache.current.get(owner));
+        sourceCache.current.set(owner, restored);
+        draftCache.current[owner] = { ...value, draft: restored.text };
+        void conversationApi.saveClientState(owner, draftCache.current[owner]).catch(cause => setError(`草稿未保存：${conversationError(cause)}`));
+      }
+    };
+  }
+
   async function send(override?: ConversationTurnInput) {
     if(controlledWorkflow&&(controlledWorkflow.disabled||threadId!==controlledWorkflow.threadId||attachments.length||effectiveSkills.length)){setError('请先保存视频修改并等待制作结束；参考素材从视频工作区添加。');return;}
     if (controllerUnavailable) { setError("本会话已交出主控或交接仍待核实，请打开接续会话。"); return; }
@@ -1025,6 +1050,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     setWorking(true);
     setError("");
     const epoch = threadEpoch.current;
+    const sentSource = editComposerDraft(draftSource.current, draftSnapshot, false);
+    const restoreDraftOnFailure = !startWorkflow && !override ? clearDraftForSend(sentSource, epoch) : undefined;
+    let owner = draftKey;
     let pending: PendingTurn | undefined;
     let accepted = false;
     try {
@@ -1033,6 +1061,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         if (epoch === threadEpoch.current) setDraft(current => current === draftSnapshot ? "" : current);
         return;
       }
+      pending = { threadId, text: messageWithKnowledgeReference(text, referenceSnapshot) };
+      session.dispatch({ type: "begin", pending });
       if (referenceSnapshot) {
         if (!onValidateReference) throw new Error('引用来源尚未核验，请重新选择文字。');
         await onValidateReference(referenceSnapshot);
@@ -1049,15 +1079,16 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         setDraftOwner(id);
         setThreadId(id);
         setThreads((current) => [result.thread, ...current]);
+        owner = id;
+        pending = { ...pending, threadId: id };
+        session.dispatch({ type: "begin", pending });
       }
-      pending = { threadId: id, text: messageWithKnowledgeReference(text, referenceSnapshot) };
-      session.dispatch({ type: "begin", pending });
       const sourceHint = selectedSource && !preparation && !chatAnalysis ? `\n\n参考本地文件：${selectedSource}。请按需要读取，不修改原文。` : "";
       const input: ConversationTurnInput = {
         ...controls,
         ...workflowInput(text + sourceHint),
         ...override,
-        ...(!override && draft.trim() && !preparation && !controlledWorkflow ? {composerSource: composerSource(editComposerDraft(draftSource.current,text,false))} : {}),
+        ...(!override && draft.trim() && !preparation && !controlledWorkflow ? {composerSource: composerSource(editComposerDraft(sentSource,text,false))} : {}),
         ...(productTemplate ? { productTemplateIds: productTemplates.map(template => template.id) } : {}),
         skillPaths: effectiveSkills.map(({ name, path }) => ({ name, path }))
       };
@@ -1076,7 +1107,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         session.dispatch({ type: "started", threadId: sentThreadId, pending: sentPending, turnId });
         if (workflow) sentWorkflowByThread.current[sentThreadId] = JSON.stringify(workflow);
         if (!session.ref.current.activeTurn) freshThreadIds.current.delete(sentThreadId);
-        setDraft((current) => current === draftSnapshot ? "" : current);
+        if (override) setDraft((current) => current === draftSnapshot ? "" : current);
         setAttachments(current => current === attachments ? [] : current.filter(file => !attachments.includes(file)));
         if (referenceSnapshot) onReferenceSent?.(referenceSnapshot.id);
         setSkillSelectionNotice("");
@@ -1092,9 +1123,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
     } catch (cause) {
       if (epoch !== threadEpoch.current) return;
-      setError(accepted ? `消息已发送，后续确认失败：${conversationError(cause)}` : conversationError(cause));
+      const reason = conversationError(cause);
+      setError(accepted ? `消息已发送，后续确认失败：${reason}`
+        : restoreDraftOnFailure && sentSource.text ? `发送失败，草稿已恢复：${reason}` : reason);
       if (pending && !accepted) session.dispatch({ type: "sendFailed", threadId: pending.threadId, pending });
     } finally {
+      if (!accepted) restoreDraftOnFailure?.(owner);
       pendingSubmission.current = undefined;
       sendLock.current = false;
       setWorking(false);
@@ -1122,11 +1156,14 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (effectiveSkills.length && (skillsPending || skillsError || effectiveSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
     }
-    const snapshot = draft, epoch = threadEpoch.current, referenceSnapshot = messageReference;
+    const epoch = threadEpoch.current, referenceSnapshot = messageReference;
     const input: ConversationTurnInput = { ...controls, ...(draft.trim() && !preparation ? {composerSource:composerSource(editComposerDraft(draftSource.current,text,false))} : {}), ...workflowInput(text + (selectedSource && !preparation && !chatAnalysis ? `\n\n参考本地文件：${selectedSource}` : "")), ...(productTemplate ? { productTemplateIds: productTemplates.map(template => template.id) } : {}), skillPaths: effectiveSkills };
     const action = runningInputAction;
     sendLock.current = true;
     setWorking(true); setError("");
+    setFollowupSendingThread(id);
+    const restoreDraftOnFailure = clearDraftForSend(editComposerDraft(draftSource.current, draft, false), epoch);
+    let accepted = false;
     try {
       if (referenceSnapshot) {
         if (!onValidateReference) throw new Error('引用来源尚未核验，请重新选择文字。');
@@ -1145,14 +1182,25 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           catch (cause) { await conversationApi.cancelQueue(id); throw cause; }
         }
       }
+      accepted = true;
       if (referenceSnapshot) onReferenceSent?.(referenceSnapshot.id);
       if (epoch !== threadEpoch.current) return;
-      setDraft((current) => current === snapshot ? "" : current); setAttachments([]);
+      setAttachments(current => current === attachments ? [] : current.filter(file => !attachments.includes(file)));
       onClearProductTemplate?.();
 
       if (workflow) sentWorkflowByThread.current[id] = JSON.stringify(workflow);
-    } catch (cause) { if (epoch === threadEpoch.current) setError(conversationError(cause)); }
-    finally { sendLock.current = false; setWorking(false); }
+    } catch (cause) {
+      if (epoch === threadEpoch.current) {
+        const reason = conversationError(cause);
+        setError(!accepted && draft ? `发送失败，草稿已恢复：${reason}` : reason);
+      }
+    }
+    finally {
+      if (!accepted) restoreDraftOnFailure(id);
+      setFollowupSendingThread("");
+      sendLock.current = false;
+      setWorking(false);
+    }
   }
   function addAttachments(files: NonNullable<ConversationTurnInput["attachments"]>): boolean {
     if (chatAnalysis) { setError("微信聊天分析仅接受文字补充。"); return false; }
@@ -1341,7 +1389,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const commandCount=commands.length;
   const hasComposerInput = Boolean(draft.trim() || selectedSkills.length || attachments.length || productTemplate);
   const ownActiveTurn = activeTurn?.threadId === threadId;
-  const showComposerStop = (running || ownActiveTurn) && !hasComposerInput;
+  const showComposerStop = (running || ownActiveTurn) && !hasComposerInput && !working;
   const sendLabel=stopPending?'正在停止…':showComposerStop?'暂停':working?'正在发送…':running||ownActiveTurn?({steer:'追加要求',queue:'加入队列',switch:'停止后继续'}[runningInputAction]):workflow&&!threadId?(workflow.kind==='visual'?'生成图片':'开始处理'):'发送';
   function stopCurrentTurn() {
     if (!threadId || independentExecutor || threadLoading) return;
@@ -1505,6 +1553,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           if (!item.id || !threadId) throw new Error("这条记录没有可读取的详情标识。");
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
         }} />
+        {followupSendingThread && followupSendingThread === threadId && <p className="conversation__process-waiting" role="status">发送中</p>}
         {!preparation && threadId && !running && !activeTurn && <section aria-label="管线结果入口">{items.filter(({ item }) => item.id && (item.type === 'dynamicToolCall' && item.tool === 'echo_pipeline_preview' || item.type === 'commandExecution' && String(item.command ?? '').includes('bridge.py') && String(item.command ?? '').includes('--bound-context'))).map(entry => <button className="ghost-button" key={entry.key} onClick={() => { setPipelineNotice(''); setPipelineSource({ threadId, turnId: entry.turnId, itemId: String(entry.item.id) }); }}>审阅管线成品</button>)}</section>}
         {controlledWorkflow?.results}
         {pipelineSource && pipelineSource.threadId === threadId && <KnowledgePipelineReviewPanel source={pipelineSource} onClose={() => setPipelineSource(null)} onHandoff={value => {
