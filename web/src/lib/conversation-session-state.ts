@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CodexThread, CodexTurn, ConversationEvent, ConversationTurnInput } from "@core/conversation-types.js";
-import { emptyLiveTimeline, timelineEntries, timelineItemText, type LiveTimeline, type TimelineEntry } from "./conversation-timeline.js";
+import { conversationUserDisplayText, emptyLiveTimeline, timelineEntries, timelineItemText, type LiveTimeline, type TimelineEntry } from "./conversation-timeline.js";
 
 export type PendingTurn = { threadId: string; text: string; attachments?: ConversationTurnInput["attachments"]; turnId?: string };
 export type SessionState = { threadId: string; activeTurn: PendingTurn | null; status: string; stopPending: boolean; turnStatuses: Record<string, { status: string; message?: string }>; failure: string };
@@ -98,7 +98,7 @@ export function sessionMessages(threadId: string, turns: CodexTurn[], live: Live
 
 export function sessionTitle(thread: CodexThread, intent = "", short = true): string {
   if (typeof thread.name === "string" && thread.name.trim()) return thread.name;
-  const raw = typeof thread.preview === "string" && thread.preview.trim() ? thread.preview : intent.trim() || "新会话";
+  const raw = typeof thread.preview === "string" && thread.preview.trim() ? conversationUserDisplayText(thread.preview) : intent.trim() || "新会话";
   if (!short) return raw;
   const characters = Array.from(raw.trim().split(/\r?\n/, 1)[0]);
   return characters.length > 28 ? `${characters.slice(0, 28).join("")}…` : characters.join("");

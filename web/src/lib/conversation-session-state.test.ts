@@ -21,6 +21,7 @@ test("集中消息投影按回合身份保留同句，标题与原生计划不�
   assert.equal(sessionTitle(threads[0]!), "原生名称");
   assert.equal(sessionTitle(sessionThreads([{ id: "thread" }], "thread", optimistic)[0]!), "用户真实意图");
   assert.equal(sessionTitle({ id: "empty" }), "新会话");
+  assert.equal(sessionTitle({ id: "thread", preview: `怎么样了本轮任务规则发现（流程约定，非机械权限拦截）：本人输入来源=composerText，SHA-256=${'a'.repeat(64)}。内部说明` }, "", false), "怎么样了");
 });
 
 test("集中执行状态只由对应原生终态收口，停止与旧线程响应不能伪造完成", () => {

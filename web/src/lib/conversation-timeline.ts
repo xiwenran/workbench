@@ -213,6 +213,15 @@ function visibleAgentText(value: string): string {
   return text === value ? text : text.trimEnd();
 }
 
+// Native history may concatenate text parts into one userMessage. Match the
+// generated headers for these suffixes, including their binding fields.
+const joinedUserContext = /本轮任务规则发现（流程约定，非机械权限拦截）：本人输入来源=composerText，SHA-256=[a-f0-9]{64}。|Echo 管线只读入口（当前回合，新旧聊天共用）：本人输入 SHA-256=[a-f0-9]{64}。|工作台可选范围建议（只整理，不创建或移交）：本人输入原文="(?:[^"\\]|\\.)*"。根据本人原文语义判断/;
+
+export function conversationUserDisplayText(value: string): string {
+  const offset = value.search(joinedUserContext);
+  return offset > 0 ? value.slice(0, offset).trimEnd() || value : value;
+}
+
 export function timelineItemText(item: TimelineItem): string {
   if (item.type === "enteredReviewMode" || item.type === "exitedReviewMode") return string(item.review);
   if (item.type === "hostTask") return [string(item.name), string(item.error), string(item.agentThreadId)].filter(Boolean).join("\n");
@@ -270,17 +279,21 @@ export function timelineItemText(item: TimelineItem): string {
     : userContent ? [item.content]
     : [item.text, item.content, item.message, item.output, item.result, item.summary];
   for (const value of fields) {
-    if (typeof value === "string" && value) return item.type === "agentMessage" ? visibleAgentText(value) : value;
+    if (typeof value === "string" && value) {
+      if (item.type === "userMessage") return conversationUserDisplayText(value);
+      return item.type === "agentMessage" ? visibleAgentText(value) : value;
+    }
     if (Array.isArray(value) && value.length) {
       const text = value.map((part, index) => {
-        if (typeof part === "string") return part;
+        if (typeof part === "string") return item.type === "userMessage" ? conversationUserDisplayText(part) : part;
         const obj = record(part);
         // Native turns append host blocks after the user's own text, including steers.
         if (item.type === "userMessage" && index > 0 && obj.type === "text" &&
             /^(?:Echo 管线只读入口（当前回合，新旧聊天共用）：本人输入 SHA-256=[a-f0-9]{64}。|本轮任务规则发现（流程约定，非机械权限拦截）：|工作台可选范围建议（只整理，不创建或移交）：)/.test(string(obj.text))) return "";
         if (item.type === "userMessage" && obj.type === "skill") return "";
         if (item.type === "userMessage" && ["localImage", "image", "input_image"].includes(string(obj.type))) return "";
-        return string(obj.text) || string(obj.path) || string(obj.diff) || "";
+        const value = string(obj.text) || string(obj.path) || string(obj.diff) || "";
+        return item.type === "userMessage" ? conversationUserDisplayText(value) : value;
       }).filter(Boolean).join("\n");
       return item.type === "agentMessage" ? visibleAgentText(text) : text;
     }

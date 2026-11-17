@@ -78,9 +78,9 @@ test("读取完整详情后规则和助手协议保持隐藏，恢复的正文�
   Object.assign(globalThis,{window,document:window.document,HTMLElement:window.HTMLElement,Node:window.Node,IS_REACT_ACT_ENVIRONMENT:true});
   const {createRoot}=await import('react-dom/client');
   const root=createRoot(document.getElementById('root')!);
-  const rule='本轮任务规则发现（流程约定，非机械权限拦截）：本人输入来源=composerText，内部参数';
+  const rule=`本轮任务规则发现（流程约定，非机械权限拦截）：本人输入来源=composerText，SHA-256=${'a'.repeat(64)}。内部参数`;
   const scope='工作台可选范围建议（只整理，不创建或移交）：nonce=private-scope';
-  const user={id:'user',type:'userMessage',content:[{type:'text',text:'完成了吗'},{type:'image',mediaUrl:'/api/conversations/own/media/image'},{type:'text',text:rule},{type:'text',text:scope}]};
+  const user={id:'user',type:'userMessage',content:[{type:'text',text:'完成了吗'+rule},{type:'image',mediaUrl:'/api/conversations/own/media/image'},{type:'text',text:scope}]};
   const answer={id:'answer',type:'agentMessage',text:'已完成核对。<workbench-collaboration>{"nonce":"private-answer"}</workbench-collaboration>'};
   const entries=[user,answer].map(item=>({key:item.id,turnId:'turn',turnStatus:'completed',item:{...item,...(item.type==='userMessage'?{content:[{type:'text',text:'完成了吗'}]}:{text:'已完成核对。'}),truncated:true}}));
   try {
@@ -90,7 +90,7 @@ test("读取完整详情后规则和助手协议保持隐藏，恢复的正文�
     assert.match(document.body.textContent!,/已完成核对/);
     assert.doesNotMatch(document.body.textContent!,/本人输入来源|private-scope|private-answer|workbench-collaboration/);
     assert.equal(document.querySelectorAll('.image-thumbnails img').length,1);
-    assert.match(user.content[2].text!,/本轮任务规则发现/);
+    assert.match(user.content[0].text!,/本轮任务规则发现/);
   } finally {await act(async()=>root.unmount());}
 });
 const entry = (key: string, type: string, extra = {}, turnId = "turn"): TimelineEntry => ({ key, turnId, item: { id: key, type, ...extra } });

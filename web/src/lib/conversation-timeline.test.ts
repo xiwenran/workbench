@@ -14,6 +14,26 @@ test("没有协作快照时也隐藏附加规则和范围建议，保留本人�
   assert.equal(content.length,4);
 });
 
+test("原生把内部提示与本人输入拼在同一段时只显示本人输入", () => {
+  const userText = "怎么样了";
+  const digest = "ea2fa7ec6244af46f8ba7a8eb62697c89815c6e82e30ec3620c0d0f624a751b3";
+  const rule = `本轮任务规则发现（流程约定，非机械权限拦截）：本人输入来源=composerText，SHA-256=${digest}。内部命令`;
+  const pipeline = `Echo 管线只读入口（当前回合，新旧聊天共用）：本人输入 SHA-256=${digest}。内部管线`;
+  const scope = `工作台可选范围建议（只整理，不创建或移交）：本人输入原文=${JSON.stringify(userText)}。根据本人原文语义判断内部范围`;
+  for (const suffix of [rule + pipeline, pipeline, scope]) {
+    for (const separator of ["", "\n\n"]) {
+      const text = userText + separator + suffix;
+      assert.equal(timelineItemText({ type: "userMessage", text }), userText);
+      assert.equal(timelineItemText({ type: "userMessage", content: [text] }), userText);
+      assert.equal(timelineItemText({ type: "userMessage", content: [{ type: "text", text }] }), userText);
+      assert.equal(timelineItemText({ type: "commandExecution", command: text }), text);
+    }
+    assert.equal(timelineItemText({ type: "userMessage", text: suffix }), suffix);
+  }
+  const question = "能解释一下本轮任务规则发现（流程约定，非机械权限拦截）：这段是做什么的吗？";
+  assert.equal(timelineItemText({ type: "userMessage", text: question }), question);
+});
+
 test("助手协议隐藏独立于协作快照，流式分段保持原记录并隐藏未闭合参数", () => {
   const protocol = '<workbench-collaboration>{"nonce":"fixture-nonce"}</workbench-collaboration>';
   assert.equal(timelineItemText({type:'agentMessage',text:`已整理。${protocol}\n后续正文。`}), '已整理。\n后续正文。');
