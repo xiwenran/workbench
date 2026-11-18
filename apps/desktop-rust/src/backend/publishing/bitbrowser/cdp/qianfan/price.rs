@@ -239,7 +239,7 @@ fn check(
         &page.frame,
         &page.loader,
         &page.path,
-        edit.draft,
+        edit.draft.then_some("isDraft=true"),
         edit.shop,
         guard,
         &mut |_| {},

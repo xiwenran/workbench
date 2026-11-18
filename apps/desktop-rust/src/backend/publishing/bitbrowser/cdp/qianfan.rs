@@ -8,7 +8,9 @@ use std::{
 };
 use tauri::Url;
 mod price;
+mod editor;
 pub(in crate::backend::publishing::bitbrowser) use price::apply_sku;
+pub(in crate::backend::publishing::bitbrowser) use editor::{open_editor, EditorPage};
 
 const ORIGIN: &str = "https://ark.xiaohongshu.com";
 const PAGE: &str = "/app-item/good/edit/";
@@ -112,7 +114,7 @@ fn read(
         frame,
         loader,
         &path,
-        draft,
+        draft.then_some("isDraft=true"),
         shop,
         guard,
         &mut |value| events.observe(session, value),
@@ -130,32 +132,14 @@ fn read(
     {
         return Err("千帆只读结果在读取期间发生变化".into());
     }
-    let body = response["body"]
-        .as_str()
-        .filter(|body| body.len() <= 2 * RESPONSE_LIMIT)
-        .ok_or("千帆商品响应超出有界读取范围")?;
-    let data = match response["base64Encoded"].as_bool() {
-        Some(false) if body.len() <= RESPONSE_LIMIT => serde_json::from_str(body),
-        Some(true) => {
-            let bytes = STANDARD
-                .decode(body)
-                .map_err(|_| "千帆商品响应格式无法核对")?;
-            if bytes.len() > RESPONSE_LIMIT {
-                return Err("千帆商品响应超出有界读取范围".into());
-            }
-            serde_json::from_slice(&bytes)
-        }
-        _ => return Err("千帆商品响应格式无法核对".into()),
-    }
-    .map_err(|_| "千帆商品响应格式无法核对")?;
-    let result = product_snapshot(data, shop, product, draft, seller)?;
+    let result = product_snapshot(decode_product_response(&response)?, shop, product, draft, seller)?;
     check_page(
         browser,
         session,
         frame,
         loader,
         &path,
-        draft,
+        draft.then_some("isDraft=true"),
         shop,
         guard,
         &mut |value| events.observe(session, value),
@@ -175,6 +159,27 @@ fn read(
         path,
         draft,
     })
+}
+
+fn decode_product_response(response: &Value) -> Result<Value, String> {
+    let body = response["body"]
+        .as_str()
+        .filter(|body| body.len() <= 2 * RESPONSE_LIMIT)
+        .ok_or("千帆商品响应超出有界读取范围")?;
+    match response["base64Encoded"].as_bool() {
+        Some(false) if body.len() <= RESPONSE_LIMIT => serde_json::from_str(body),
+        Some(true) => {
+            let bytes = STANDARD
+                .decode(body)
+                .map_err(|_| "千帆商品响应格式无法核对")?;
+            if bytes.len() > RESPONSE_LIMIT {
+                return Err("千帆商品响应超出有界读取范围".into());
+            }
+            serde_json::from_slice(&bytes)
+        }
+        _ => return Err("千帆商品响应格式无法核对".into()),
+    }
+    .map_err(|_| "千帆商品响应格式无法核对".into())
 }
 
 #[derive(Default)]
@@ -310,7 +315,7 @@ fn check_page(
     frame: &str,
     loader: &str,
     path: &str,
-    draft: bool,
+    query: Option<&str>,
     shop: &str,
     guard: &impl Fn() -> Result<(), String>,
     observe: &mut impl FnMut(&Value),
@@ -328,14 +333,14 @@ fn check_page(
         .ok_or("千帆原商品页面地址无法核对")?;
     if url.origin().ascii_serialization() != ORIGIN
         || url.path() != path
-        || url.query() != draft.then_some("isDraft=true")
+        || url.query() != query
         || url.fragment().is_some()
     {
         return Err("千帆已离开原商品页，请核对比特窗口中的登录与店铺状态".into());
     }
     let expression = format!(
         r#"(() => {{
-      if (location.origin!=={origin} || location.pathname!=={path}) return 'wrong';
+      if (location.origin!=={origin} || location.pathname!=={path} || location.search!=={search}) return 'wrong';
       const visible=element=>element.getClientRects().length>0&&getComputedStyle(element).visibility==='visible';
       const warning=[...document.querySelectorAll('.d-modal-mask,[role="dialog"],[class*="captcha"]')].some(el=>
         visible(el)&&/当前页面已失效|页面过期提醒|登录|安全验证|验证码/.test(el.innerText||''));
@@ -351,6 +356,7 @@ fn check_page(
     }})()"#,
         origin = json!(ORIGIN),
         path = json!(path),
+        search = json!(query.map_or_else(String::new, |query| format!("?{query}"))),
         shop = json!(shop)
     );
     guard()?;
@@ -382,6 +388,19 @@ fn count(value: &Value) -> Option<u64> {
         .or_else(|| value.as_str().and_then(|s| s.parse().ok()))
 }
 
+fn product_data(raw: &Value) -> Result<Value, String> {
+    if raw["success"] != true {
+        return Err("千帆未确认商品只读请求成功".into());
+    }
+    match &raw["data"] {
+        Value::String(text) => {
+            serde_json::from_str(text).map_err(|_| "千帆商品只读结构无法核对".into())
+        }
+        value if value.is_object() => Ok(value.clone()),
+        _ => Err("千帆商品只读结构无法核对".into()),
+    }
+}
+
 fn product_snapshot(
     raw: Value,
     shop: &str,
@@ -389,16 +408,7 @@ fn product_snapshot(
     draft: bool,
     seller: Option<&str>,
 ) -> Result<Value, String> {
-    if raw["success"] != true {
-        return Err("千帆未确认商品只读请求成功".into());
-    }
-    let data = match &raw["data"] {
-        Value::String(text) => {
-            serde_json::from_str(text).map_err(|_| "千帆商品只读结构无法核对")?
-        }
-        value if value.is_object() => value.clone(),
-        _ => return Err("千帆商品只读结构无法核对".into()),
-    };
+    let data = product_data(&raw)?;
     let detail = &data["product"]["productDetail"];
     let mut non_price = data["product"].clone();
     if let Some(skus) = non_price

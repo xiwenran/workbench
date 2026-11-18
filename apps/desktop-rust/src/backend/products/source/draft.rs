@@ -12,6 +12,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 const PLAN_FILE: &str = "草稿准备.json";
+const EDITOR_ATTEMPT: &str = "编辑页尝试.json";
 const PLAN_LIMIT: u64 = 2 * 1024 * 1024;
 const CODE_FIELD: &str = "{extraction_code}";
 
@@ -32,6 +33,7 @@ pub(super) fn prepare(
     root: &Dir,
     source: &Value,
     request: &Request,
+    editor_revision: Option<&str>,
     current: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
     let product = draft_fields(source, &request.note_template)?;
@@ -84,6 +86,22 @@ pub(super) fn prepare(
     let key = fingerprint(&content);
     let mut plan = content;
     plan["planRevision"] = json!(key);
+    if let Some(expected) = editor_revision {
+        if expected != key {
+            return Err("千帆模板、图片或发货说明已变化，请重新生成准备清单".into());
+        }
+        verify_stored(project, root, &key, &plan, &guard)?;
+        let mut editor = crate::backend::publishing::open_qianfan_draft_editor(
+            backend,
+            &binding,
+            &plan,
+            &guard,
+            || mark_editor_attempt(project, root, &key, &plan, &guard),
+            || verify_stored(project, root, &key, &plan, &guard),
+        )?;
+        editor["sourceRevision"] = source["sourceRevision"].clone();
+        return Ok(editor);
+    }
     let path = store(project, root, &key, &plan, &guard)?;
     Ok(json!({"sourceRevision":source["sourceRevision"],"plan":plan,"path":path}))
 }
@@ -143,6 +161,49 @@ fn fingerprint(value: &Value) -> String {
     let mut value = value.clone();
     value.sort_all_objects();
     format!("{:x}", Sha256::digest(value.to_string()))
+}
+
+fn verify_stored(
+    project: &Path,
+    root: &Dir,
+    id: &str,
+    plan: &Value,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    let missing = "千帆草稿准备清单已不可读，请重新准备";
+    let products = child(root, "商品")?.ok_or(missing)?;
+    let library = child(&products, "千帆草稿")?.ok_or(missing)?;
+    let folder = child(&library, id)?.ok_or(missing)?;
+    let path = project.join("商品").join("千帆草稿").join(id);
+    directory_current(&path, &folder)?;
+    let bytes = serde_json::to_vec_pretty(plan).map_err(|_| missing)?;
+    if read_limited(&folder, PLAN_FILE, PLAN_LIMIT)? != bytes {
+        return Err("原千帆草稿准备清单已变化".into());
+    }
+    guard()?;
+    directory_current(&path, &folder)
+}
+
+fn mark_editor_attempt(
+    project: &Path,
+    root: &Dir,
+    id: &str,
+    plan: &Value,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    verify_stored(project, root, id, plan, guard)?;
+    let missing = "本次草稿准备目录已变化";
+    let products = child(root, "商品")?.ok_or(missing)?;
+    let library = child(&products, "千帆草稿")?.ok_or(missing)?;
+    let folder = child(&library, id)?.ok_or(missing)?;
+    let path = project.join("商品").join("千帆草稿").join(id);
+    directory_current(&path, &folder)?;
+    guard()?;
+    let marker = serde_json::to_vec(&json!({"planRevision":id,"stage":"opening"}))
+        .map_err(|_| "编辑页尝试记录无法生成")?;
+    write_new(&folder, EDITOR_ATTEMPT, &marker)
+        .map_err(|_| "本清单已有编辑尝试或当前目录不可写，请先核对原编辑页".to_owned())?;
+    directory_current(&path, &folder)
 }
 
 fn store(

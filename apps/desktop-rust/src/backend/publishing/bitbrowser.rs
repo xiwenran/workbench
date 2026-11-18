@@ -43,6 +43,35 @@ pub(in crate::backend) fn apply_qianfan_sku(
     })
 }
 
+pub(in crate::backend) fn open_qianfan_draft_editor(
+    backend: &Backend,
+    binding: &[String; 3],
+    plan: &Value,
+    guard: &impl Fn() -> Result<(), String>,
+    begin: impl FnOnce() -> Result<(), String>,
+    before_edit: impl FnOnce() -> Result<(), String>,
+) -> Result<Value, String> {
+    let [address, window, shop] = binding;
+    let revision = plan["planRevision"].as_str().ok_or("草稿准备清单缺少版本")?;
+    let template = plan["template"]["productId"].as_str().ok_or("草稿准备清单缺少模板商品")?;
+    let seller = plan["template"]["sellerId"].as_str().ok_or("草稿准备清单缺少卖家")?;
+    let title = plan["product"]["title"].as_str().ok_or("草稿准备清单缺少商品标题")?;
+    let details = plan["product"]["description"].as_str().unwrap_or_default();
+    let mut editors = backend.publishing_bitbrowser.product_editors.lock()
+        .map_err(|_| "千帆编辑页状态暂不可用")?;
+    with_product_window(backend, address, window, guard, |endpoint| {
+        let prior = editors.get(revision);
+        if prior.is_some_and(|entry| &entry.endpoint != endpoint) {
+            return Err("本次编辑使用的比特窗口已变化，请先核对原编辑页".into());
+        }
+        let (page, reused) = cdp::qianfan_editor(
+            endpoint, shop, template, seller, [title, details], prior.map(|entry| &entry.page), guard, begin, before_edit,
+        )?;
+        editors.insert(revision.into(), ProductEditor { endpoint: endpoint.clone(), page });
+        Ok(json!({"planRevision":revision,"stage":"text_ready","templateProductId":template,"reused":reused}))
+    })
+}
+
 fn with_product_window<T>(
     backend:&Backend,address:&str,window:&str,guard:&impl Fn()->Result<(),String>,
     operation:impl FnOnce(&tauri::Url)->Result<T,String>,
@@ -70,6 +99,12 @@ pub(in crate::backend) struct Settings {
     connections: Mutex<HashMap<String, Connection>>,
     windows: window::Registry,
     previews: Mutex<HashMap<String, PreviewReceipt>>,
+    product_editors: Mutex<HashMap<String, ProductEditor>>,
+}
+
+struct ProductEditor {
+    endpoint: tauri::Url,
+    page: cdp::QianfanEditorPage,
 }
 
 struct PreviewReceipt {

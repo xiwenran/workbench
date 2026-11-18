@@ -65,6 +65,7 @@ pub(super) fn prepare_draft(
     input: Input,
     revision: &str,
     request: DraftRequest,
+    editor_revision: Option<&str>,
 ) -> Result<Value, String> {
     load(
         backend,
@@ -73,6 +74,7 @@ pub(super) fn prepare_draft(
         Action::PrepareDraft {
             revision,
             request: &request,
+            editor_revision,
         },
         &|| Ok(()),
     )
@@ -89,6 +91,7 @@ enum Action<'a> {
     PrepareDraft {
         revision: &'a str,
         request: &'a DraftRequest,
+        editor_revision: Option<&'a str>,
     },
 }
 
@@ -168,7 +171,11 @@ fn load(
             guard()?;
             Ok(receipt)
         }
-        Action::PrepareDraft { request, .. } => {
+        Action::PrepareDraft {
+            request,
+            editor_revision,
+            ..
+        } => {
             let ids = delivery::selected_records(&result)?;
             let shares = records.delivery_records(&request.share_table_id, &ids, &guard)?;
             let receipt = delivery::verify(
@@ -181,7 +188,16 @@ fn load(
             if receipt["deliveryRevision"] != request.delivery_revision {
                 return Err("发货分享已变化，请重新核对后准备草稿".into());
             }
-            draft::prepare(backend, project, &cwd, &root, &result, request, &guard)
+            draft::prepare(
+                backend,
+                project,
+                &cwd,
+                &root,
+                &result,
+                request,
+                editor_revision,
+                &guard,
+            )
         }
     }
 }

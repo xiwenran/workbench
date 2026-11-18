@@ -11,6 +11,7 @@ use tungstenite::{client::client_with_config, protocol::WebSocketConfig, Message
 mod creator;
 mod qianfan;
 pub(super) use qianfan::apply_sku as qianfan_sku;
+pub(super) use qianfan::{open_editor as qianfan_editor, EditorPage as QianfanEditorPage};
 pub(super) use qianfan::snapshot as qianfan_snapshot;
 mod preview;
 pub(super) use creator::observe_published;
