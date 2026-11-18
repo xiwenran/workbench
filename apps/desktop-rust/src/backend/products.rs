@@ -57,6 +57,7 @@ pub(super) enum Action {
     ConfirmUpload,
     Share,
     ProductSource,
+    DownloadProductSource,
     ProductSnapshot,
     ProductPrice,
 }
@@ -79,6 +80,7 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::POST, "drive/upload/approve") => Some(Action::ConfirmUpload),
         (&Method::POST, "drive/share") => Some(Action::Share),
         (&Method::POST, "feishu/source") => Some(Action::ProductSource),
+        (&Method::POST, "feishu/source/download") => Some(Action::DownloadProductSource),
         (&Method::POST, "qianfan/snapshot") => Some(Action::ProductSnapshot),
         (&Method::POST, "qianfan/price") => Some(Action::ProductPrice),
         (
@@ -139,6 +141,14 @@ struct ProductSource {
     source: source::Input,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DownloadProductSource {
+    project_id: String,
+    source: source::Input,
+    source_revision: String,
+}
+
 pub(super) async fn handle(
     backend: Arc<Backend>,
     action: Action,
@@ -153,6 +163,7 @@ pub(super) async fn handle(
             | Action::ConfirmUpload
             | Action::Share
             | Action::ProductSource
+            | Action::DownloadProductSource
             | Action::ProductSnapshot
             | Action::ProductPrice
     ) {
@@ -167,6 +178,13 @@ pub(super) async fn handle(
         let app = &backend.engine.app_data;
         let resources = backend.engine.runtime.resources();
         match action {
+            Action::DownloadProductSource => {
+                let input: DownloadProductSource = serde_json::from_slice(&body)
+                    .map_err(|_| "飞书图片下载请求无效")?;
+                Ok(json_response(StatusCode::OK, source::download(
+                    &backend, &input.project_id, input.source, &input.source_revision,
+                )?))
+            }
             Action::ProductSource => {
                 let input: ProductSource = serde_json::from_slice(&body).map_err(|_| "商品资料读取参数无效")?;
                 Ok(json_response(

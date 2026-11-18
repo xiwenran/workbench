@@ -1488,6 +1488,8 @@ function bindProductQianfan() {
   const sourceSubmit = sourceForm.querySelector('[type="submit"]');
   const sourceNotice = document.getElementById('product-feishu-source-notice');
   const sourceResult = document.getElementById('product-feishu-source-result');
+  const sourceDownload = document.getElementById('product-feishu-source-download');
+  const sourceReceipt = document.getElementById('product-feishu-source-receipt');
   const pricePanel = document.getElementById('product-qianfan-price');
   const priceForm = document.getElementById('product-qianfan-price-form');
   const priceSku = document.getElementById('product-qianfan-price-sku');
@@ -1504,6 +1506,7 @@ function bindProductQianfan() {
   let project = null;
   let nonce = 0;
   let sourceNonce = 0;
+  let verifiedSource = null;
   let snapshot = null;
   let pricePlan = null;
   let priceBusy = false;
@@ -1521,10 +1524,19 @@ function bindProductQianfan() {
     rows.replaceChildren();
     sourceForm.reset();
     sourceNotice.textContent = '';
-    sourceResult.replaceChildren();
+    clearSource();
     sourceSubmit.disabled = false;
     resetPrice();
     submit.disabled = false;
+  }
+
+  function clearSource() {
+    verifiedSource = null;
+    sourceResult.replaceChildren();
+    sourceDownload.hidden = true;
+    sourceDownload.disabled = false;
+    sourceReceipt.hidden = true;
+    sourceReceipt.textContent = '';
   }
 
   function resetPrice() {
@@ -1621,6 +1633,12 @@ function bindProductQianfan() {
     if (project !== id) reset(id);
     panel.hidden = false;
   });
+  sourceForm.addEventListener('input',()=>{
+    sourceNonce += 1;
+    clearSource();
+    sourceNotice.textContent = '';
+    sourceSubmit.disabled = false;
+  });
   sourceForm.addEventListener('submit',async event=>{
     event.preventDefault();
     if (!project || displayed() !== project || sourceSubmit.disabled) return;
@@ -1631,7 +1649,7 @@ function bindProductQianfan() {
       skuRecordIds:field('skuRecordIds').split(/\s+/).filter(Boolean) };
     sourceSubmit.disabled = true;
     sourceNotice.textContent = '正在读取飞书商品和规格…';
-    sourceResult.replaceChildren();
+    clearSource();
     try {
       const response = await fetch('/api/xiaohongshu-products/feishu/source',{
         method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},
@@ -1658,10 +1676,42 @@ function bindProductQianfan() {
       }
       sourceResult.append(summary,list);
       sourceNotice.textContent = '已核对 ' + data.skus.length + ' 个规格。';
+      const images = data.mainImages.length + data.detailImages.length +
+        data.skus.reduce((count,sku)=>count + sku.images.length,0);
+      if (images && /^[a-f0-9]{64}$/.test(data.sourceRevision)) {
+        verifiedSource = {source,sourceRevision:data.sourceRevision,images};
+        sourceDownload.hidden = false;
+      }
     } catch (error) {
       if (current()) sourceNotice.textContent = error.message;
     } finally {
       if (current()) sourceSubmit.disabled = false;
+    }
+  });
+  sourceDownload.addEventListener('click',async ()=>{
+    if (!verifiedSource || !project || displayed() !== project || sourceDownload.disabled || sourceSubmit.disabled) return;
+    const version = sourceNonce;
+    const current = () => version === sourceNonce && displayed() === project;
+    const {source,sourceRevision,images} = verifiedSource;
+    sourceDownload.disabled = sourceSubmit.disabled = true;
+    sourceReceipt.hidden = false;
+    sourceReceipt.textContent = '正在保存 ' + images + ' 张图片…';
+    try {
+      const response = await fetch('/api/xiaohongshu-products/feishu/source/download',{
+        method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({projectId:project,source,sourceRevision}),
+      });
+      const data = await response.json();
+      if (!current()) return;
+      if (!response.ok) throw new Error(data.error ?? '飞书图片暂不可下载。');
+      if (data.sourceRevision !== sourceRevision || data.fileCount !== images || typeof data.directory !== 'string') {
+        throw new Error('下载回执与核对过的商品资料不符。');
+      }
+      sourceReceipt.textContent = (data.reused ? '已核对原下载' : '已保存') + ' ' + images + ' 张图片 · ' + data.directory;
+    } catch (error) {
+      if (current()) sourceReceipt.textContent = error.message;
+    } finally {
+      if (current()) sourceDownload.disabled = sourceSubmit.disabled = false;
     }
   });
   form.addEventListener('submit',async event=>{

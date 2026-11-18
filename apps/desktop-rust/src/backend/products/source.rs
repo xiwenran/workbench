@@ -7,6 +7,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::atomic::Ordering,
 };
+mod images;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -20,6 +21,25 @@ pub(super) fn read(
     backend: &Backend,
     project: &str,
     input: Input,
+    active: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    load(backend, project, input, None, active)
+}
+
+pub(super) fn download(
+    backend: &Backend,
+    project: &str,
+    input: Input,
+    revision: &str,
+) -> Result<Value, String> {
+    load(backend, project, input, Some(revision), &|| Ok(()))
+}
+
+fn load(
+    backend: &Backend,
+    project: &str,
+    input: Input,
+    download_revision: Option<&str>,
     active: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
     active()?;
@@ -49,14 +69,31 @@ pub(super) fn read(
         }
         Ok(())
     };
-    let (product, rows) = product_records(
+    let mut records = product_records(
         &profile,
         &input.product_record_id,
         &input.sku_record_ids,
         &guard,
     )?;
-    let result = preview(&input, &product, &rows)?;
+    let mut result = preview(&input, &records.product, &records.skus)?;
+    let source = json!([
+        project,
+        profile[0],
+        profile[2],
+        profile[3],
+        profile[4],
+        result["sourceRevision"]
+    ]);
+    result["sourceRevision"] = json!(format!("{:x}", Sha256::digest(source.to_string())));
     guard()?;
+    if let Some(revision) = download_revision {
+        if result["sourceRevision"] != revision {
+            return Err("飞书商品资料已变化，请重新读取后再下载".into());
+        }
+        return images::store(&cwd, &root, &result, &guard, |image, output, current| {
+            records.download_image(image.record, image.field, image.index, output, &current)
+        });
+    }
     Ok(result)
 }
 

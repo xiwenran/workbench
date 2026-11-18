@@ -129,25 +129,33 @@ impl MediaBatch {
         target: &mut File,
         guard: &impl Fn() -> Result<(), String>,
     ) -> Result<(u64, String), String> {
-        let url = asset_url(attachment)?;
-        match transport::download_media(&url, &self.access, attachment.size, target, guard) {
-            Ok(result) => Ok(result),
-            Err(transport::MediaError::Failed(error)) => Err(error),
-            Err(transport::MediaError::Unauthorized) => {
-                guard()?;
-                target
-                    .set_len(0)
-                    .and_then(|_| target.rewind())
-                    .map_err(|_| "无法重新准备附件文件")?;
-                self.access = tenant_token(&self.profile, &transport::post)?;
-                match transport::download_media(&url, &self.access, attachment.size, target, guard)
-                {
-                    Ok(result) => Ok(result),
-                    Err(transport::MediaError::Failed(error)) => Err(error),
-                    Err(transport::MediaError::Unauthorized) => {
-                        Err("飞书附件下载授权未通过".into())
-                    }
-                }
+        download_attachment(&self.profile, &mut self.access, attachment, target, guard)
+    }
+}
+
+pub(super) fn download_attachment(
+    profile: &Profile,
+    access: &mut String,
+    attachment: &Attachment,
+    target: &mut File,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<(u64, String), String> {
+    let url = asset_url(attachment)?;
+    match transport::download_media(&url, access, attachment.size, target, guard) {
+        Ok(result) => Ok(result),
+        Err(transport::MediaError::Failed(error)) => Err(error),
+        Err(transport::MediaError::Unauthorized) => {
+            guard()?;
+            target
+                .set_len(0)
+                .and_then(|_| target.rewind())
+                .map_err(|_| "无法重新准备附件文件")?;
+            *access = tenant_token(profile, &transport::post)?;
+            guard()?;
+            match transport::download_media(&url, access, attachment.size, target, guard) {
+                Ok(result) => Ok(result),
+                Err(transport::MediaError::Failed(error)) => Err(error),
+                Err(transport::MediaError::Unauthorized) => Err("飞书附件下载授权未通过".into()),
             }
         }
     }
@@ -187,32 +195,40 @@ fn parse_assets(fields: &Value, table: &str, record: &str) -> Result<Vec<Attachm
             .map(|item| item["name"].as_str().unwrap_or_default())
             .collect::<Vec<_>>();
         for index in attachment_order(&names) {
-            let entry = &raw[index];
-            let token = entry["file_token"]
-                .as_str()
-                .filter(|token| valid_id(token))
-                .ok_or("飞书附件缺少有效文件标识")?;
-            let name = entry["name"]
-                .as_str()
-                .filter(|name| !name.trim().is_empty() && valid_text(name, 512))
-                .ok_or("飞书附件名称无效")?;
-            let size = entry["size"]
-                .as_u64()
-                .filter(|size| (1..=MAX_SIZE).contains(size))
-                .ok_or("飞书附件大小无效或超过 512 MiB")?;
-            assets.push(Attachment {
-                name: name.into(),
-                size,
-                cover,
-                token: token.into(),
-                extra: read_extra(entry, token, table, record)?,
-            });
+            assets.push(attachment(&raw[index], cover, table, record)?);
         }
     }
     if !assets.iter().any(|asset| !asset.cover) {
         return Err("这条飞书记录没有正文素材".into());
     }
     Ok(assets)
+}
+
+pub(super) fn attachment(
+    entry: &Value,
+    cover: bool,
+    table: &str,
+    record: &str,
+) -> Result<Attachment, String> {
+    let token = entry["file_token"]
+        .as_str()
+        .filter(|token| valid_id(token))
+        .ok_or("飞书附件缺少有效文件标识")?;
+    let name = entry["name"]
+        .as_str()
+        .filter(|name| !name.trim().is_empty() && valid_text(name, 512))
+        .ok_or("飞书附件名称无效")?;
+    let size = entry["size"]
+        .as_u64()
+        .filter(|size| (1..=MAX_SIZE).contains(size))
+        .ok_or("飞书附件大小无效或超过 512 MiB")?;
+    Ok(Attachment {
+        name: name.into(),
+        size,
+        cover,
+        token: token.into(),
+        extra: read_extra(entry, token, table, record)?,
+    })
 }
 
 fn asset_url(attachment: &Attachment) -> Result<Url, String> {

@@ -340,7 +340,7 @@ pub(in crate::backend) fn product_records(
     product: &str,
     skus: &[String],
     guard: &impl Fn() -> Result<(), String>,
-) -> Result<(Value, Vec<Value>), String> {
+) -> Result<ProductRecords, String> {
     let [app_id, app_secret, app_token, product_table, sku_table] = connection;
     if [app_id, app_token, product_table, sku_table].into_iter().any(|id| !valid_id(id))
         || !valid_id(product)
@@ -368,7 +368,43 @@ pub(in crate::backend) fn product_records(
     let product = products.pop().ok_or("飞书未返回本次商品")?;
     profile.table_id.clone_from(sku_table);
     let records = fetch_raw_selected(&profile, skus, &post, &mut access)?;
-    Ok((product, records))
+    Ok(ProductRecords {
+        product,
+        skus: records,
+        product_table: product_table.clone(),
+        profile,
+        access: access.ok_or("飞书商品附件连接暂不可用")?,
+    })
+}
+
+pub(in crate::backend) struct ProductRecords {
+    pub(in crate::backend) product: Value,
+    pub(in crate::backend) skus: Vec<Value>,
+    product_table: String,
+    profile: Profile,
+    access: String,
+}
+
+impl ProductRecords {
+    pub(in crate::backend) fn download_image(
+        &mut self,
+        record: &str,
+        field: &str,
+        index: usize,
+        target: &mut std::fs::File,
+        guard: &impl Fn() -> Result<(), String>,
+    ) -> Result<(u64, String), String> {
+        let (row, table) = match field {
+            "主图" | "详情图" if self.product["record_id"] == record => (&self.product, &self.product_table),
+            "规格图" => (self.skus.iter().find(|row| row["record_id"] == record).ok_or("规格图片不属于本次商品")?,
+                &self.profile.table_id),
+            _ => return Err("图片不属于本次飞书商品资料".into()),
+        };
+        let entries = row["fields"][field].as_array().ok_or("飞书记录缺少本次图片字段")?;
+        let entry = entries.get(index).ok_or("飞书记录缺少本次指定图片")?;
+        let attachment = media::attachment(entry, false, table, record)?;
+        media::download_attachment(&self.profile, &mut self.access, &attachment, target, guard)
+    }
 }
 
 fn read_profile(
