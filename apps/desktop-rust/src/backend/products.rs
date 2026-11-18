@@ -19,10 +19,12 @@ use uuid::Uuid;
 mod conversation;
 mod netdisk;
 mod qianfan;
+mod promotion;
 pub(crate) use qianfan::{compatible_sku_snapshot, SkuValue};
 mod share;
 mod source;
 pub(crate) use source::draft_delivery_digest;
+pub(crate) use source::price_fen as product_price_fen;
 mod tool;
 mod upload;
 pub(super) use tool::bind as bind_conversation_tool;
@@ -67,6 +69,7 @@ pub(super) enum Action {
     ReadSavedProductDraft,
     ProductSnapshot,
     ProductPrice,
+    ProductPromotion,
 }
 
 pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
@@ -96,6 +99,7 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::POST, "feishu/source/draft-readback") => Some(Action::ReadSavedProductDraft),
         (&Method::POST, "qianfan/snapshot") => Some(Action::ProductSnapshot),
         (&Method::POST, "qianfan/price") => Some(Action::ProductPrice),
+        (&Method::POST, "qianfan/promotion") => Some(Action::ProductPromotion),
         (
             &Method::GET,
             "drive/upload/account" | "drive/upload/drafts" | "drive/upload/directory-account",
@@ -212,6 +216,7 @@ pub(super) async fn handle(
             | Action::ReadSavedProductDraft
             | Action::ProductSnapshot
             | Action::ProductPrice
+            | Action::ProductPromotion
     ) {
         match Limited::new(request.into_body(), 32768).collect().await {
             Ok(body) => body.to_bytes(),
@@ -224,6 +229,10 @@ pub(super) async fn handle(
         let app = &backend.engine.app_data;
         let resources = backend.engine.runtime.resources();
         match action {
+            Action::ProductPromotion => {
+                let input=serde_json::from_slice(&body).map_err(|_|"千帆特价请求无效")?;
+                Ok(json_response(StatusCode::OK,promotion::handle(&backend,input)?))
+            }
             Action::ReadSavedProductDraft => {
                 let input:ReadSavedProductDraft=serde_json::from_slice(&body).map_err(|_|"千帆草稿回查请求无效")?;
                 Ok(json_response(StatusCode::OK,source::readback_draft(

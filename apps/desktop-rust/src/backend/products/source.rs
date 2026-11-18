@@ -243,7 +243,7 @@ fn text(value: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn price_fen(value: &Value) -> Option<u64> {
+pub(crate) fn price_fen(value: &Value) -> Option<u64> {
     let decimal = match value {
         Value::String(text) => text.trim().to_owned(),
         Value::Number(number) => number.to_string(),

@@ -9,6 +9,8 @@ use std::{
 use tauri::Url;
 mod editor;
 mod price;
+mod promotion;
+pub(in crate::backend::publishing::bitbrowser) use promotion::snapshot as promotion_snapshot;
 pub(in crate::backend::publishing::bitbrowser) use editor::{
     check_draft, click_save, open_editor, upload_images, EditorPage,
 };

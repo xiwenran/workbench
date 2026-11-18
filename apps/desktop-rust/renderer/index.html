@@ -227,6 +227,25 @@
             </form>
             <button type="button" id="product-qianfan-price-recover" hidden>只读回查保存结果</button>
           </section>
+          <section id="product-qianfan-promotion" hidden>
+            <h3>单品特价</h3>
+            <label>活动编号<input id="product-qianfan-promotion-activity" maxlength="24"></label>
+            <button type="button" id="product-qianfan-promotion-read">核对活动与原价</button>
+            <p id="product-qianfan-promotion-notice" role="status"></p>
+            <form id="product-qianfan-promotion-form" hidden>
+              <fieldset id="product-qianfan-promotion-terms">
+                <legend>新活动设置（北京时间）</legend>
+                <label>活动名称<input name="name" maxlength="100"></label>
+                <label>开始时间<input name="startAt" type="datetime-local"></label>
+                <label>结束时间<input name="endAt" type="datetime-local"></label>
+                <label>期限<select name="durationYears"><option value="1">一年</option><option value="2">两年</option></select></label>
+                <label><input name="autoRenew" type="checkbox" checked>自动续期</label>
+              </fieldset>
+              <div id="product-qianfan-promotion-skus"></div>
+              <button type="submit">生成特价计划</button>
+            </form>
+            <ul id="product-qianfan-promotion-changes" aria-live="polite"></ul>
+          </section>
         </section>
       </section>
       <dialog id="product-preview" aria-label="商品模板预览">

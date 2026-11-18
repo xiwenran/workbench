@@ -1524,6 +1524,7 @@ function bindProductQianfan() {
   let pricePlan = null;
   let priceBusy = false;
   const displayed = () => content.querySelector('[data-product-qianfan]')?.dataset.productQianfan;
+  const promotion = bindProductPromotion(() => snapshot, () => displayed() === project ? project : null);
   const money = value => Number.isSafeInteger(value) && value >= 0
     ? Math.trunc(value / 100) + '.' + String(value % 100).padStart(2,'0') + ' 元' : '待核对';
 
@@ -1581,6 +1582,7 @@ function bindProductQianfan() {
     priceSummary.textContent = '';
     priceConfirm.checked = false;
     priceConfirmForm.hidden = priceRecover.hidden = true;
+    promotion.reset(false);
     showDraftTarget();
   }
 
@@ -1626,6 +1628,7 @@ function bindProductQianfan() {
 
   function render(data) {
     snapshot = data;
+    promotion.reset(!data.draft && data.skus.length > 0);
     showDraftTarget();
     priceSku.replaceChildren();
     for (const sku of data.skus) {
@@ -1978,6 +1981,174 @@ function bindProductQianfan() {
   priceRecover.addEventListener('click',()=>{
     if (pricePlan?.status === 'unknown') void requestPrice('reconcile',{editId:pricePlan.editId,revision:pricePlan.revision});
   });
+}
+
+function bindProductPromotion(product, project) {
+  const get = id => document.getElementById('product-qianfan-promotion' + id);
+  const section = get('');
+  const activity = get('-activity');
+  const read = get('-read');
+  const note = get('-notice');
+  const form = get('-form');
+  const termsFields = get('-terms');
+  const rows = get('-skus');
+  const changes = get('-changes');
+  const submit = form.querySelector('[type="submit"]');
+  let version = 0;
+  let checked = null;
+  function reset(show) {
+    version++;
+    checked = null;
+    section.hidden = !show;
+    form.hidden = true;
+    read.disabled = submit.disabled = false;
+    activity.value = '';
+    note.textContent = '';
+    rows.replaceChildren();
+    changes.replaceChildren();
+  }
+  activity.addEventListener('input',()=>{
+    version++;
+    checked = null;
+    form.hidden = true;
+    changes.replaceChildren();
+    read.disabled = submit.disabled = false;
+  });
+  const money = value => Number.isSafeInteger(value) && value >= 0
+    ? (value / 100).toFixed(2) + ' 元' : '未参加';
+  function select(options) {
+    const control = document.createElement('select');
+    for (const [value,label] of options) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      control.append(option);
+    }
+    return control;
+  }
+  function input(label,type = 'text') {
+    const control = document.createElement('input');
+    control.type = type;
+    control.setAttribute('aria-label',label);
+    return control;
+  }
+  function render(data) {
+    rows.replaceChildren();
+    changes.replaceChildren();
+    if (data.needsActivityChoice) {
+      note.textContent = '请选择活动编号。 ' + data.activities.map(item=>
+        (item.name || '活动') + ' ' + item.activityId).join(' · ');
+      return;
+    }
+    form.hidden = false;
+    termsFields.hidden = Boolean(data.activity);
+    note.textContent = data.activity ? [data.activity.name,data.activity.startAt,data.activity.endAt,
+      data.activity.autoRenew ? '自动续期' : '手动续期'].join(' · ') : '当前商品没有已参与的单品特价活动。';
+    for (const sku of data.skus) {
+      const group = document.createElement('fieldset');
+      group.dataset.skuId = sku.skuId;
+      const legend = document.createElement('legend');
+      const joined = data.members.find(member=>member.skuId === sku.skuId);
+      legend.textContent = sku.name + ' · 原价 ' + money(sku.priceFen) + ' · ' +
+        (joined ? '活动价 ' + money(joined.promoPriceFen) : '未参加');
+      const op = select([['','不处理'],['join','加入活动'],['reprice','改活动价']]);
+      const kind = select([['','规格类型'],['single_ppt','单个 PPT'],['bundle','全部打包']]);
+      op.name = 'operation';
+      kind.name = 'kind';
+      op.setAttribute('aria-label','操作');
+      kind.setAttribute('aria-label','规格类型');
+      const price = input('促销价（元）');
+      price.name = 'price';
+      price.inputMode = 'decimal';
+      price.placeholder = '促销价（元，可用默认值）';
+      const record = input('飞书规格记录编号');
+      record.name = 'record';
+      record.placeholder = '飞书规格记录编号（可选）';
+      group.append(legend,op,kind,price,record);
+      rows.append(group);
+    }
+  }
+  async function request(action,fields) {
+    const original = product();
+    const projectId = project();
+    if (!original || original.draft || !projectId || read.disabled) return;
+    const requestVersion = ++version;
+    const current = () => requestVersion === version && product() === original && project() === projectId;
+    const scope = {projectId,productId:original.productId,sellerId:original.sellerId,
+      activityId:activity.value.trim() || undefined};
+    read.disabled = submit.disabled = true;
+    note.textContent = '正在核对千帆活动与原规格…';
+    changes.replaceChildren();
+    if (action === 'snapshot') {
+      checked = null;
+      form.hidden = true;
+    }
+    try {
+      const response = await fetch('/api/xiaohongshu-products/qianfan/promotion',{
+        method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action,scope,...fields}),
+      });
+      const data = await response.json();
+      if (!current()) return;
+      if (!response.ok) throw new Error(data.error ?? '千帆活动读取未完成。');
+      const result = action === 'snapshot' ? data : data.plan;
+      if (result.productId !== scope.productId || result.sellerId !== scope.sellerId) {
+        throw new Error('活动回执与指定商品不符。');
+      }
+      if (action === 'snapshot') { checked = data; render(data); return; }
+      note.textContent = '已生成特价计划 · ' + data.path;
+      for (const row of result.changes) {
+        const item = document.createElement('li');
+        item.textContent = [row.name,row.operation === 'join' ? '加入' : '改价',
+          money(row.beforePromoPriceFen) + ' → ' + money(row.promoPriceFen)].join(' · ');
+        changes.append(item);
+      }
+      for (const row of result.preserved) {
+        const item = document.createElement('li');
+        item.textContent = row.name + ' · ' + (row.reason === 'samePrice' ? '活动价一致' : '已参加活动');
+        changes.append(item);
+      }
+    } catch (error) {
+      if (current()) note.textContent = error.message;
+    } finally {
+      if (current()) read.disabled = submit.disabled = false;
+    }
+  }
+  read.addEventListener('click',()=>void request('snapshot',{}));
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    if (!checked || form.hidden || submit.disabled) return;
+    const targets = [];
+    for (const group of rows.children) {
+      const field = name => group.querySelector('[name="' + name + '"]').value.trim();
+      const operation = field('operation');
+      if (!operation) continue;
+      const kind = field('kind');
+      const price = field('price');
+      const matched = /^([0-9]+)(?:\.([0-9]{1,2}))?$/.exec(price);
+      const cents = matched ? Number(matched[1])*100 + Number((matched[2] || '').padEnd(2,'0')) : 0;
+      if (!kind || (price && (!Number.isSafeInteger(cents) || cents <= 0))) {
+        note.textContent = '请确认所选规格的类型和促销价。';
+        return;
+      }
+      targets.push({skuId:group.dataset.skuId,kind,operation,promoPriceFen:price ? cents : undefined,
+        recordId:field('record') || undefined});
+    }
+    if (!targets.length) {
+      note.textContent = '请至少指定一个规格的活动操作。';
+      return;
+    }
+    const field = name => form.elements.namedItem(name);
+    const time = name => {
+      const value = field(name).value;
+      return value ? value + (value.length === 16 ? ':00' : '') + '+08:00' : undefined;
+    };
+    const terms = checked.activity ? undefined : {name:field('name').value.trim(),
+      startAt:time('startAt'),endAt:time('endAt'),durationYears:Number(field('durationYears').value),
+      autoRenew:field('autoRenew').checked};
+    void request('plan',{revision:checked.revision,targets,terms});
+  });
+  return {reset};
 }
 
 

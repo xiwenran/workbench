@@ -27,6 +27,15 @@ pub(in crate::backend) fn read_qianfan_product(
     with_product_window(backend,address,window,guard,|endpoint|cdp::qianfan_snapshot(endpoint,shop,product,draft,seller,guard))
 }
 
+pub(in crate::backend) fn read_qianfan_promotion(
+    backend:&Backend,binding:&[String;3],product:&str,seller:&str,activity:Option<&str>,
+    guard:&impl Fn()->Result<(),String>,
+)->Result<Value,String>{
+    let [address,window,shop]=binding;
+    with_product_window(backend,address,window,guard,|endpoint|
+        cdp::qianfan_promotion_snapshot(endpoint,shop,seller,product,activity,guard))
+}
+
 pub(in crate::backend) fn apply_qianfan_sku(
     backend: &Backend,
     address: &str,
