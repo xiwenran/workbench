@@ -15,6 +15,18 @@ const CONNECTION_UPDATED: u32 = 42;
 const SORT_UPDATED: u32 = 43;
 const SEARCH_RESULTS: u32 = 44;
 const QUOTE_DRAFT: u32 = 45;
+const EDITOR: u32 = 46;
+const EDIT_PREVIEW: u32 = 47;
+const EDIT_CONFIRM: u32 = 48;
+
+struct Edit {
+    source: Value,
+    original: String,
+    draft: String,
+    pending: Option<(u32,u32)>,
+    preview: Option<Value>,
+    error: String,
+}
 
 struct Reader {
     books: Vec<Value>,
@@ -31,6 +43,9 @@ struct Reader {
     resolve: Option<u32>,
     document: String,
     document_digest: String,
+    document_text: String,
+    edit: Option<Edit>,
+    saved: bool,
     search: Option<u32>,
     quote: Option<u32>,
     ready: Option<Value>,
@@ -42,7 +57,7 @@ impl Default for Reader {
     fn default() -> Self {
         Self { books:Vec::new(), current:None, root:String::new(), path:String::new(), order:"name".into(), sort_error:String::new(),
             items:Vec::new(), cursor:None, libraries:None, list:None, page:None, resolve:None, document:String::new(),
-            document_digest:String::new(),search:None,quote:None,ready:None,settings:None,connection_error:String::new() }
+            document_digest:String::new(),document_text:String::new(),edit:None,saved:false,search:None,quote:None,ready:None,settings:None,connection_error:String::new() }
     }
 }
 
@@ -60,7 +75,7 @@ thread_local! {
 
 #[no_mangle]
 pub extern "C" fn open_knowledge() {
-    if READER.with(|reader| reader.borrow().settings.is_some()) { return; }
+    if READER.with(|reader| { let reader = reader.borrow(); reader.settings.is_some() || reader.edit.is_some() }) { return; }
     let request = next_request();
     READER.with(|reader| {
         let mut reader = reader.borrow_mut();
@@ -71,6 +86,7 @@ pub extern "C" fn open_knowledge() {
         reader.search = None;
         reader.quote = None;
         reader.document.clear();
+        reader.document_text.clear();
         reader.cursor = None;
         reader.current = None;
     });
@@ -103,6 +119,7 @@ pub unsafe extern "C" fn knowledge_action(ptr: *mut u8, len: usize) {
                 reader.search = None;
                 reader.quote = None;
                 reader.document.clear();
+                reader.document_text.clear();
                 true
             });
             if accepted { clear_page(); list(value, false); }
@@ -123,8 +140,93 @@ pub unsafe extern "C" fn knowledge_action(ptr: *mut u8, len: usize) {
             if !path.is_empty() { list(&path,false); }
         }
         Some("quote") => open_quote(value, action["requestId"].as_str().unwrap_or_default()),
+        Some("edit-preview") => edit_request(Some(value)),
+        Some("edit-confirm") => edit_request(None),
+        Some("edit-resume") => {
+            READER.with(|reader| { if let Some(edit) = reader.borrow_mut().edit.as_mut() { edit.preview = None; } });
+            render_editor();
+        }
+        Some("edit-close") => {
+            if !knowledge_edit_busy() { READER.with(|reader| reader.borrow_mut().edit = None); }
+        }
         _ => (),
     }
+}
+
+#[no_mangle]
+pub extern "C" fn open_knowledge_editor() -> bool {
+    let opened = READER.with(|reader| {
+        let mut reader = reader.borrow_mut();
+        if reader.settings.is_some() || reader.edit.is_some() || reader.document.is_empty() || reader.document_digest.is_empty() { return false; }
+        let Some(book) = reader.book() else { return false; };
+        let source = json!({"libraryId":book["id"],"scope":book["scope"],"path":reader.document,
+            "expectedSourceSha256":reader.document_digest});
+        reader.edit = Some(Edit { source,original:reader.document_text.clone(),draft:reader.document_text.clone(),
+            pending:None,preview:None,error:String::new() });
+        reader.saved = false;
+        true
+    });
+    if opened { render_editor(); }
+    opened
+}
+
+#[no_mangle]
+pub extern "C" fn knowledge_edit_busy() -> bool {
+    READER.with(|reader| reader.borrow().edit.as_ref().is_some_and(|edit| edit.pending.is_some()))
+}
+
+#[no_mangle]
+pub extern "C" fn take_knowledge_save_ack() -> bool {
+    READER.with(|reader| std::mem::take(&mut reader.borrow_mut().saved))
+}
+
+fn edit_request(contents: Option<&str>) {
+    let request = next_request();
+    let action = READER.with(|reader| {
+        let mut reader = reader.borrow_mut();
+        let edit = reader.edit.as_mut()?;
+        if edit.pending.is_some() { return None; }
+        let mut data = edit.source.clone();
+        let target = if let Some(contents) = contents {
+            edit.draft = contents.to_owned();
+            edit.preview = None;
+            data["content"] = contents.into();
+            EDIT_PREVIEW
+        } else {
+            let preview = edit.preview.as_ref()?;
+            data = json!({"previewId":preview["previewId"],"expectedPreviewHash":preview["previewHash"],"confirmed":true});
+            EDIT_CONFIRM
+        };
+        edit.error.clear();
+        edit.pending = Some((request,target));
+        Some((target,data.to_string()))
+    });
+    if let Some((target,body)) = action {
+        render_editor();
+        let path = if target == EDIT_PREVIEW { "/api/knowledge/editor/preview" } else { "/api/knowledge/editor/confirm" };
+        unsafe { post(path.as_ptr(),path.len(),body.as_ptr(),body.len(),request) };
+    }
+}
+
+fn render_editor() {
+    let html = READER.with(|reader| {
+        let reader = reader.borrow();
+        let Some(edit) = &reader.edit else { return String::new(); };
+        let disabled = if edit.pending.is_some() { " disabled" } else { "" };
+        let title = escape(edit.source["path"].as_str().unwrap_or_default().rsplit('/').next().unwrap_or_default());
+        let mut html = format!("<header><h2>{title}</h2></header>");
+        if !edit.error.is_empty() { write!(html,"<p role=\"alert\">{}</p>",escape(&edit.error)).unwrap(); }
+        if let Some(preview) = &edit.preview {
+            let checked = escape(preview["content"].as_str().unwrap_or_default());
+            let original = escape(&edit.original);
+            write!(html,"<div class=\"knowledge-edit-compare\"><section><h3>原文</h3><pre>{original}</pre></section><section><h3>待保存正文</h3><pre>{checked}</pre></section></div><button type=\"button\" data-knowledge-edit=\"edit-resume\"{disabled}>返回编辑</button> <button type=\"button\" data-knowledge-edit=\"edit-confirm\"{disabled}>确认保存</button>").unwrap();
+        } else {
+            write!(html,"<form id=\"knowledge-edit-form\"><label>Markdown 正文<textarea name=\"content\" rows=\"15\"{disabled}>{}</textarea></label><button type=\"submit\"{disabled}>预览修改</button></form>",escape(&edit.draft)).unwrap();
+        }
+        write!(html," <button type=\"button\" data-knowledge-editor-close{disabled}>关闭编辑</button>").unwrap();
+        html
+    });
+    markup(EDITOR,&html);
 }
 
 fn search(value: &str) {
@@ -193,6 +295,7 @@ fn save_settings(path: &str, body: &Value, target: u32) {
             reader.quote = None;
             reader.ready = None;
             reader.document.clear();
+            reader.document_text.clear();
             reader.items.clear();
             reader.current = None;
             reader.cursor = None;
@@ -220,6 +323,7 @@ fn choose_book(index: usize) {
         reader.search = None;
         reader.quote = None;
         reader.document.clear();
+        reader.document_text.clear();
         Some(root)
     });
     if let Some(root) = root { clear_page(); render_controls(); list(&root, false); }
@@ -258,6 +362,7 @@ fn read_page(path: &str) {
         reader.resolve = None;
         reader.quote = None;
         reader.document.clear();
+        reader.document_text.clear();
         Some(format!("/api/knowledge/read?{query}&path={}",url_value(path)))
     });
     if let Some(url) = url { clear_page(); markup(PAGE, "<p role=\"status\">正在读取正文…</p>"); get_path(&url, request); }
@@ -283,6 +388,11 @@ pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) ->
         if reader.settings.is_some_and(|(pending, _)| pending == request) {
             return reader.settings.take().map(|(_, target)| (target, None));
         }
+        if let Some(edit) = reader.edit.as_mut() {
+            if edit.pending.is_some_and(|(pending,_)| pending == request) {
+                return edit.pending.take().map(|(_,target)| (target,None));
+            }
+        }
         if reader.libraries == Some(request) { reader.libraries = None; return Some((LIBRARIES,None)); }
         if reader.list == Some(request) { reader.list = None; return Some((DIRECTORY,None)); }
         if reader.resolve == Some(request) { reader.resolve = None; return Some((RESOLVE,None)); }
@@ -296,6 +406,13 @@ pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) ->
     let Some((target,path)) = target else { return false; };
     let Some(data) = result.filter(|_| status_code == 200) else {
         let message = result.and_then(|data| data["error"].as_str()).unwrap_or("知识库内容暂不可读。");
+        if matches!(target,EDIT_PREVIEW | EDIT_CONFIRM) {
+            READER.with(|reader| {
+                if let Some(edit) = reader.borrow_mut().edit.as_mut() { edit.error = message.to_owned(); edit.preview = None; }
+            });
+            render_editor();
+            return true;
+        }
         if target == PAGE { markup(PAGE, &format!("<p role=\"alert\">{}</p>",escape(message))); }
         else if target == CONNECTION_UPDATED {
             READER.with(|reader| reader.borrow_mut().connection_error = message.to_owned());
@@ -303,7 +420,30 @@ pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) ->
         } else { status(message); if target == SORT_UPDATED { render_controls(); } }
         return true;
     };
-    if target == SEARCH_RESULTS {
+    if target == EDIT_PREVIEW {
+        READER.with(|reader| {
+            if let Some(edit) = reader.borrow_mut().edit.as_mut() {
+                if data["previewId"].is_string() && data["previewHash"].is_string() && data["content"].is_string() {
+                    edit.preview = Some(data.clone());
+                } else { edit.error = "正文预览未确认，请重新预览。".into(); }
+            }
+        });
+        render_editor();
+    } else if target == EDIT_CONFIRM {
+        if data["status"] == "saved" {
+            let path = READER.with(|reader| {
+                let mut reader = reader.borrow_mut();
+                reader.edit = None;
+                reader.saved = true;
+                reader.document.clone()
+            });
+            status(data["warning"].as_str().unwrap_or("正文已保存。"));
+            read_page(&path);
+        } else {
+            READER.with(|reader| { if let Some(edit) = reader.borrow_mut().edit.as_mut() { edit.error = "保存结果未确认，请核对原文后再试。".into(); edit.preview = None; } });
+            render_editor();
+        }
+    } else if target == SEARCH_RESULTS {
         render_search(data);
     } else if target == QUOTE_DRAFT {
         if data["link"]["rustReadOnly"] == true && data["draftState"]["draft"].is_string() {
@@ -367,9 +507,10 @@ pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) ->
                 let mut reader = reader.borrow_mut();
                 reader.document = path.clone();
                 reader.document_digest = data["sha256"].as_str().unwrap_or_default().to_owned();
+                reader.document_text = text.to_owned();
             });
             let (body, headings) = knowledge_markdown::render(text, &path, &query);
-            markup(PAGE,&format!("<header class=\"knowledge-title\"><h2>{}</h2><button type=\"button\" data-quote-knowledge disabled>引用选文</button></header><div class=\"knowledge-text\">{body}</div>",escape(title)));
+            markup(PAGE,&format!("<header class=\"knowledge-title\"><h2>{}</h2><div><button type=\"button\" data-edit-knowledge>编辑</button> <button type=\"button\" data-quote-knowledge disabled>引用选文</button></div></header><div class=\"knowledge-text\">{body}</div>",escape(title)));
             markup(CONTENTS, &headings);
         }
     }

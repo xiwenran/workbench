@@ -11,6 +11,9 @@ pub(crate) use registration::{change_connection, register, save_sort_order, Conn
 #[path = "knowledge_reference.rs"]
 mod reference;
 pub(crate) use reference::{create_draft, reference_item, reference_text};
+#[path = "knowledge_edit.rs"]
+mod edit;
+pub(crate) use edit::Editor;
 
 const MAX_TEXT: u64 = 1 << 20;
 const MAX_IMAGE: u64 = 10 << 20;

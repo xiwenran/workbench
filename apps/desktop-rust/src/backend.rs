@@ -128,6 +128,7 @@ struct Backend {
     selected_images: crate::conversations::preview::SelectedImages,
     queues: turn_queue::Queues,
     visual_pending: Mutex<std::collections::HashSet<(String, String)>>,
+    knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
     rongjing: rongjing::State,
     login: crate::account::LoginState,
     closing: Arc<AtomicBool>,
@@ -176,6 +177,7 @@ impl Server {
             selected_images: selected_images.clone(),
             queues,
             visual_pending: Mutex::new(Default::default()),
+            knowledge_editor: Mutex::new(Default::default()),
             rongjing: Default::default(),
             login: Default::default(),
             closing: Arc::clone(&closing),
@@ -318,11 +320,13 @@ async fn route(
         videos::handle(backend.clone(), action, request).await
     } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/search" | "/api/knowledge/resolve" | "/api/knowledge/asset") {
         knowledge::handle(backend.clone(), request.uri()).await
-    } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference") {
+    } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference" | "/api/knowledge/editor/preview" | "/api/knowledge/editor/confirm") {
         let operation = match path {
             "/api/knowledge/libraries/activate" => knowledge::Update::Activate,
             "/api/knowledge/libraries/remove" => knowledge::Update::Revoke,
             "/api/knowledge/reference" => knowledge::Update::Reference,
+            "/api/knowledge/editor/preview" => knowledge::Update::EditPreview,
+            "/api/knowledge/editor/confirm" => knowledge::Update::EditConfirm,
             _ => knowledge::Update::Sort,
         };
         if request.uri().query().is_some() {

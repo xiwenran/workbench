@@ -44,6 +44,7 @@ const knowledgeDirectory = document.getElementById('knowledge-directory');
 const knowledgeDocument = document.getElementById('knowledge-document');
 const knowledgeContents = document.getElementById('knowledge-contents');
 const knowledgeConnections = document.getElementById('knowledge-connections');
+const knowledgeEditorDialog = document.getElementById('knowledge-editor-dialog');
 let pendingKnowledgeSection = '';
 let selectedKnowledgeText = '';
 const historyPage = document.getElementById('history-page');
@@ -83,6 +84,7 @@ const elements = new Map([
   [33, knowledgeLibraries], [34, knowledgeRoots], [35, knowledgeDirectory],
   [36, knowledgeDocument], [37, knowledgeContents], [38, document.getElementById('knowledge-status')],
   [40, knowledgeOrder], [41, knowledgeConnections],
+  [46, document.getElementById('knowledge-editor-body')],
 ]);
 let wasm;
 let eventSource;
@@ -95,6 +97,7 @@ function deliver(request, status, buffer) {
   const ptr = wasm.allocate(buffer.byteLength);
   new Uint8Array(wasm.memory.buffer, ptr, buffer.byteLength).set(new Uint8Array(buffer));
   wasm.receive(request, status, ptr, buffer.byteLength);
+  if (wasm.take_knowledge_save_ack() && knowledgeEditorDialog.open) knowledgeEditorDialog.close();
   if ((!historyPage.hidden && wasm.open_history_conversation()) || (!visualPage.hidden && wasm.open_visual_conversation())
     || (!knowledgePage.hidden && wasm.open_knowledge_conversation())) {
     activateModule('conversation');
@@ -791,6 +794,10 @@ try {
     else if (event.target.closest('[data-knowledge-more]')) knowledgeAction('more');
   });
   knowledgeDocument.addEventListener('click', event => {
+    if (event.target.closest('[data-edit-knowledge]')) {
+      if (wasm.open_knowledge_editor() && !knowledgeEditorDialog.open) knowledgeEditorDialog.showModal();
+      return;
+    }
     if (event.target.closest('[data-quote-knowledge]') && selectedKnowledgeText) {
       const request = { kind: 'quote', value: selectedKnowledgeText, requestId: crypto.randomUUID() };
       transfer(JSON.stringify(request), (ptr, len) => wasm.knowledge_action(ptr, len));
@@ -815,6 +822,19 @@ try {
   knowledgeDocument.addEventListener('mousedown', event => {
     if (event.target.closest('[data-quote-knowledge]') && selectedKnowledgeText) event.preventDefault();
   });
+  knowledgeEditorDialog.addEventListener('submit', event => {
+    event.preventDefault();
+    knowledgeAction('edit-preview', new FormData(event.target).get('content') ?? '');
+  });
+  knowledgeEditorDialog.addEventListener('click', event => {
+    const action = event.target.closest('[data-knowledge-edit]');
+    if (action) knowledgeAction(action.dataset.knowledgeEdit);
+    if (event.target.closest('[data-knowledge-editor-close]') && !wasm.knowledge_edit_busy()) knowledgeEditorDialog.close();
+  });
+  knowledgeEditorDialog.addEventListener('cancel', event => {
+    if (wasm.knowledge_edit_busy()) event.preventDefault();
+  });
+  knowledgeEditorDialog.addEventListener('close', () => knowledgeAction('edit-close'));
   document.addEventListener('selectionchange', () => {
     if (knowledgePage.hidden) return;
     const control = knowledgeDocument.querySelector('[data-quote-knowledge]');
