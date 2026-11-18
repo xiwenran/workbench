@@ -65,6 +65,20 @@ body { margin: 0; }
 .module-button { display: block; width: calc(100% - 12px); margin: 8px 6px; padding: 8px 10px; border: 0; border-radius: 7px; text-align: left; font: inherit; background: transparent; color: inherit; cursor: pointer; }
 .module-button:hover, .module-button.nav-current { background: #eaeaea; }
 .rongjing-page { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
+.history-panes { display: grid; grid-template-columns: clamp(190px, 29vw, 290px) minmax(0, 1fr); flex: 1; min-height: 0; }
+#history-list, #history-detail { overflow: auto; min-width: 0; padding: 14px 18px; }
+#history-list { border-right: 1px solid rgb(0 0 0 / 8%); padding: 8px; }
+#history-list ul { display: grid; gap: 4px; padding: 0; margin: 0; list-style: none; }
+#history-list button[data-history-index] { display: grid; gap: 4px; width: 100%; padding: 10px; text-align: left; border: 1px solid transparent; border-radius: 7px; background: #fff; color: inherit; overflow-wrap: anywhere; }
+#history-list button[data-history-index]:hover { background: #f7f7f7; }
+#history-list button[aria-pressed="true"] { border-color: #dce2ff; background: #f2f4ff; }
+#history-list small, #history-detail header p { color: #666; }
+#history-detail h2 { margin: 0; font-size: 17px; }
+#history-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.65; }
+#history-detail figure { margin: 16px 0; }
+#history-detail img { display: block; max-width: 100%; max-height: 72vh; object-fit: contain; }
+#history-detail figcaption { margin-top: 8px; overflow-wrap: anywhere; }
+#history-detail a { color: #3e5abc; }
 .skills-list { min-height: 0; overflow: auto; padding: 0 20px; }
 .skills-list article { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: 1px solid rgb(0 0 0 / 8%); }
 .skills-list h2, #skill-picker-title { margin: 0; font-size: 14px; font-weight: 600; }

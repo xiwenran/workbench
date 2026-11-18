@@ -31,6 +31,11 @@ const conversationNav = document.getElementById('conversation-nav');
 const videoPage = document.getElementById('video-page');
 const videoNav = document.getElementById('video-nav');
 const videoList = document.getElementById('video-list');
+const historyPage = document.getElementById('history-page');
+const historyNav = document.getElementById('history-nav');
+const historyList = document.getElementById('history-list');
+const historyDetail = document.getElementById('history-detail');
+const historyDateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 const skillsPage = document.getElementById('skills-page');
 const skillsNav = document.getElementById('skills-nav');
 const skillPicker = document.getElementById('skill-picker');
@@ -55,6 +60,7 @@ const elements = new Map([
   [21, document.getElementById('video-title')], [22, document.getElementById('video-notice')],
   [23, accountActions], [24, document.getElementById('skills-list')],
   [25, document.getElementById('skill-options')],
+  [26, historyList], [27, historyDetail],
 ]);
 let wasm;
 let eventSource;
@@ -164,6 +170,8 @@ const dom = {
     const recoveryExpanded = target === recoveryNotice && target.querySelector('details')?.open;
     const focusedVideo = target === videoList && document.activeElement && target.contains(document.activeElement)
       ? document.activeElement.dataset.videoId : null;
+    const focusedHistory = target === historyList && target.contains(document.activeElement)
+      ? document.activeElement.dataset.historyIndex : null;
     const selectedTemplates = element === 15
       ? new Set([...target.querySelectorAll('input:checked')].map(input => input.value))
       : null;
@@ -173,6 +181,21 @@ const dom = {
     if (element >= 14 && mediaMarkup.get(element) === markup) return;
     if (element >= 14) mediaMarkup.set(element, markup);
     target.innerHTML = markup;
+    if (target === historyDetail) {
+      const time = target.querySelector('time[data-history-date]');
+      if (time) {
+        const date = new Date(Number(time.dataset.historyDate));
+        if (Number.isFinite(date.valueOf())) {
+          time.dateTime = date.toISOString();
+          time.textContent = historyDateFormat.format(date);
+        }
+      }
+      target.scrollTop = 0;
+    }
+    if (focusedHistory != null) {
+      [...target.querySelectorAll('[data-history-index]')]
+        .find(button => button.dataset.historyIndex === focusedHistory)?.focus({ preventScroll: true });
+    }
     if (selectedTemplates) {
       for (const input of target.querySelectorAll('input[name="templateKeys"]')) {
         input.checked = selectedTemplates.has(input.value);
@@ -224,9 +247,10 @@ function changeAttachments(selection, update) {
 function activateModule(module) {
   rongjingPage.hidden = module !== 'rongjing';
   videoPage.hidden = module !== 'video';
+  historyPage.hidden = module !== 'history';
   skillsPage.hidden = module !== 'skills';
   document.querySelector('.conversation-layout').hidden = module !== 'conversation';
-  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [skillsNav, 'skills']]) {
+  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [historyNav, 'history'], [skillsNav, 'skills']]) {
     const selected = module === name;
     button.classList.toggle('nav-current', selected);
     if (selected) button.setAttribute('aria-current', 'page');
@@ -234,6 +258,7 @@ function activateModule(module) {
   }
   if (module === 'rongjing') wasm.open_rongjing();
   if (module === 'skills') wasm.load_skills(false);
+  if (module === 'history') wasm.open_history();
   if (module === 'video') {
     if (!videoPage.querySelector('[data-shot-dirty]')) wasm.open_video();
   } else {
@@ -648,6 +673,12 @@ try {
   bindRongjingTemplateEditor();
   conversationNav.addEventListener('click', () => activateModule('conversation'));
   videoNav.addEventListener('click', () => activateModule('video'));
+  historyNav.addEventListener('click', () => activateModule('history'));
+  historyList.addEventListener('click', event => {
+    if (event.target.closest('[data-reload-history]')) wasm.open_history();
+    const button = event.target.closest('[data-history-index]');
+    if (button) wasm.select_history(Number(button.dataset.historyIndex));
+  });
   skillsNav.addEventListener('click', () => activateModule('skills'));
   document.getElementById('pick-skill').addEventListener('click', () => {
     if (skillPicker.open) return;

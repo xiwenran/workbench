@@ -20,6 +20,7 @@ use subtle::ConstantTimeEq;
 use tokio::sync::oneshot;
 
 mod turn_queue;
+mod history;
 mod rongjing;
 mod videos;
 
@@ -301,6 +302,8 @@ async fn route(
         rongjing::handle(backend.clone(), action, request).await
     } else if let Some(action) = videos::route(method, path) {
         videos::handle(backend.clone(), action, request).await
+    } else if method == Method::GET && matches!(path, "/api/history" | "/api/history/detail" | "/api/history/file") {
+        history::handle(backend.clone(), request.uri()).await
     } else if let Some(action) = project_action(method, path) {
         project_request(backend.clone(), action, request.into_body()).await
     } else if let Some(thread) = turn_queue::thread(method, path) {

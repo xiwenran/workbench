@@ -11,7 +11,7 @@
   <div class="app-shell-v2">
     <aside class="module-rail" aria-label="模块导航">
       <span class="workspace-brand" id="workspace-title">工作台</span>
-      <nav><button class="nav-current module-button" id="conversation-nav" type="button" aria-current="page">AI 对话</button><button class="module-button" id="rongjing-nav" type="button">融景</button><button class="module-button" id="video-nav" type="button">视频制作</button><button class="module-button" id="skills-nav" type="button">扩展技能</button></nav>
+      <nav><button class="nav-current module-button" id="conversation-nav" type="button" aria-current="page">AI 对话</button><button class="module-button" id="rongjing-nav" type="button">融景</button><button class="module-button" id="video-nav" type="button">视频制作</button><button class="module-button" id="history-nav" type="button">创作记录</button><button class="module-button" id="skills-nav" type="button">扩展技能</button></nav>
     </aside>
     <div class="conversation-layout">
       <aside class="sessions" aria-label="会话列表">
@@ -51,6 +51,13 @@
         </form>
       </main>
     </div>
+    <main id="history-page" class="rongjing-page" hidden>
+      <header class="rongjing-header"><h1>创作记录</h1></header>
+      <div class="history-panes">
+        <section id="history-list" aria-label="创作记录列表" aria-live="polite"></section>
+        <section id="history-detail" aria-label="成品预览" aria-live="polite"></section>
+      </div>
+    </main>
     <main id="skills-page" class="rongjing-page" hidden>
       <header class="rongjing-header"><h1>扩展技能</h1></header>
       <section class="skills-list" id="skills-list" aria-label="技能清单" aria-live="polite"></section>

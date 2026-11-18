@@ -10,6 +10,7 @@ mod composer;
 #[path = "../../src/conversation_text.rs"]
 mod conversation_text;
 mod live;
+mod history;
 #[path = "../../src/model_choice.rs"]
 mod model_choice;
 mod rongjing;
@@ -154,6 +155,7 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
     if rongjing::receive(request, status, result.as_ref().ok()) { return; }
     if video::receive(request, status, result.as_ref().ok()) { return; }
     if skills::receive(request, status, result.as_ref().ok()) { return; }
+    if history::receive(request, status, result.as_ref().ok()) { return; }
     if request == RECOVERY_REVIEW {
         if let (201, Ok(ref reply)) = (status, &result) {
             if let (Some(thread), Some(turn)) = (reply["threadId"].as_str(), reply["turnId"].as_str()) {

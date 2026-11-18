@@ -9,6 +9,7 @@ use std::sync::Mutex;
 mod business;
 mod directories;
 mod drafts;
+pub(crate) mod history;
 mod preferences;
 mod projects;
 pub(crate) use projects::now as timestamp;
