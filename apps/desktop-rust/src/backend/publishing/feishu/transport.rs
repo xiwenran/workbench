@@ -2,7 +2,7 @@ use super::{Reply, FEISHU};
 use serde_json::Value;
 use std::{
     io::{Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 use tauri::Url;
@@ -18,25 +18,134 @@ pub(in crate::backend::publishing) fn get_yixiaoer(
     url: &Url,
     api_key: &str,
 ) -> Result<Reply, String> {
+    yixiaoer("GET", url, api_key, None)
+}
+
+pub(in crate::backend::publishing) fn submit_yixiaoer(
+    url: &Url,
+    api_key: &str,
+    body: &Value,
+) -> Result<Reply, String> {
+    yixiaoer("POST", url, api_key, Some(body))
+}
+
+fn yixiaoer(method: &str, url: &Url, api_key: &str, body: Option<&Value>) -> Result<Reply, String> {
     let origin = Url::parse("https://www.yixiaoer.cn").map_err(|_| "蚁小二连接地址无效")?;
+    let allowed = match (method, url.path(), body) {
+        ("POST", "/api/taskSets/v2", Some(body)) => body.is_object() && url.query().is_none(),
+        (
+            "GET",
+            "/api/teams"
+            | "/api/v2/platform/accounts"
+            | "/api/platform-accounts"
+            | "/api/storages/cloud-publish/upload-url"
+            | "/api/v2/taskSets"
+            | "/api/taskSets",
+            None,
+        ) => true,
+        _ => false,
+    };
     if url.origin() != origin.origin()
         || !url.username().is_empty()
         || url.password().is_some()
-        || !matches!(
-            url.path(),
-            "/api/teams" | "/api/v2/platform/accounts" | "/api/platform-accounts"
-                | "/api/v2/taskSets" | "/api/taskSets"
-        )
+        || url.fragment().is_some()
+        || !allowed
         || api_key.trim().is_empty()
         || !super::valid_text(api_key, 8192)
     {
-        return Err("蚁小二账号查询参数无效".into());
+        return Err("蚁小二请求参数无效".into());
     }
     let auth = serde_json::to_string(&format!("Authorization: {api_key}"))
         .map_err(|_| "无法准备蚁小二查询")?;
     let address = serde_json::to_string(url.as_str()).map_err(|_| "无法准备蚁小二查询")?;
-    let config = format!("url = {address}\nheader = {auth}\nheader = \"x-client: openclaw\"\nheader = \"Content-Type: application/json\"\n");
-    send("GET", &config)
+    let mut config = format!("url = {address}\nheader = {auth}\nheader = \"x-client: openclaw\"\nheader = \"Content-Type: application/json\"\n");
+    if let Some(body) = body {
+        let payload = serde_json::to_string(&body.to_string()).map_err(|_| "无法准备蚁小二请求")?;
+        config.push_str(&format!("data-binary = {payload}\n"));
+    }
+    send(method, &config)
+}
+
+pub(in crate::backend::publishing) fn upload_yixiaoer_asset(
+    app_data: &Path,
+    url: &Url,
+    bytes: &[u8],
+    mime: &str,
+) -> Result<(), String> {
+    if !valid_yixiaoer_upload(url)
+        || bytes.is_empty()
+        || !matches!(mime, "image/png" | "image/jpeg" | "image/webp")
+    {
+        return Err("蚁小二图片上传地址或格式无效".into());
+    }
+    let address = serde_json::to_string(url.as_str()).map_err(|_| "无法准备图片上传")?;
+    let size = bytes.len();
+    let config = format!(
+        "url = {address}\nheader = \"Content-Type: {mime}\"\nheader = \"Content-Length: {size}\"\n"
+    );
+    let mut temporary = tempfile::Builder::new()
+        .prefix(".publishing-upload-")
+        .make_in(app_data, super::connection::private_new_file)
+        .map_err(|_| "无法准备私有签名上传配置")?;
+    temporary
+        .write_all(config.as_bytes())
+        .and_then(|_| temporary.flush())
+        .map_err(|_| "无法保存私有签名上传配置")?;
+    let config = temporary.into_temp_path();
+    let mut command = system_command_with_config("PUT", "120", config.as_ref())?;
+    let sink = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    command.args([
+        "--fail",
+        "--globoff",
+        "--output",
+        sink,
+        "--write-out",
+        "%{http_code}",
+        "--upload-file",
+        "-",
+    ]);
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "图片上传客户端无法启动")?;
+    let wrote = child
+        .stdin
+        .take()
+        .ok_or("图片上传请求无法准备")
+        .and_then(|mut stdin| stdin.write_all(bytes).map_err(|_| "图片上传未完成"));
+    if wrote.is_err() {
+        let _ = child.kill();
+    }
+    let returned = child.wait_with_output().map_err(|_| "图片上传未取得结果")?;
+    wrote?;
+    if returned.status.success()
+        && std::str::from_utf8(&returned.stdout)
+            .ok()
+            .and_then(|value| value.trim().parse::<u16>().ok())
+            .is_some_and(|status| (200..300).contains(&status))
+    {
+        Ok(())
+    } else {
+        Err("蚁小二图片上传未完成".into())
+    }
+}
+
+pub(in crate::backend::publishing) fn valid_yixiaoer_upload(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.fragment().is_none()
+        && url.host_str().is_some_and(|host| {
+            ["aliyuncs.com", "myqcloud.com"].into_iter().any(|allowed| {
+                host == allowed
+                    || host
+                        .strip_suffix(allowed)
+                        .is_some_and(|head| head.ends_with('.'))
+            })
+        })
 }
 
 fn send(method: &str, config: &str) -> Result<Reply, String> {
@@ -80,15 +189,22 @@ fn send(method: &str, config: &str) -> Result<Reply, String> {
 }
 
 fn system_command(method: &str, timeout: &str) -> Result<Command, String> {
+    system_command_with_config(method, timeout, Path::new("-"))
+}
+
+fn system_command_with_config(
+    method: &str,
+    timeout: &str,
+    config: &Path,
+) -> Result<Command, String> {
     let executable = system_curl()?;
     let system_directory = executable.parent().ok_or("系统 HTTPS 客户端路径无效")?;
     let mut command = Command::new(&executable);
     command.env_clear().current_dir(system_directory);
+    command
+        .args(["--disable", "--silent", "--config"])
+        .arg(config);
     command.args([
-        "--disable",
-        "--silent",
-        "--config",
-        "-",
         "--proto",
         "=https",
         "--noproxy",

@@ -25,6 +25,23 @@ pub(in crate::backend::publishing) struct MediaBatch {
 }
 
 impl MediaBatch {
+    pub(in crate::backend::publishing) fn legacy_content_hash(
+        &self,
+        record_id: &str,
+        title: &str,
+        description: &str,
+    ) -> Result<String, String> {
+        let assets = self.assets.get(record_id).ok_or("素材所属飞书记录无效")?;
+        Ok(legacy_content_hash(
+            title,
+            description,
+            assets
+                .iter()
+                .filter(|asset| !asset.cover)
+                .map(|asset| asset.token.as_str()),
+        ))
+    }
+
     pub(in crate::backend::publishing) fn refresh_records(&mut self) -> Result<(), String> {
         let ids = self
             .source
@@ -112,6 +129,28 @@ impl MediaBatch {
             }
         }
     }
+}
+
+fn legacy_content_hash<'a>(
+    title: &str,
+    description: &str,
+    tokens: impl Iterator<Item = &'a str>,
+) -> String {
+    use sha2::{Digest, Sha256};
+    let normalize = |text: &str| {
+        text.chars()
+            .filter(|ch| !((*ch != '\u{0085}' && ch.is_whitespace()) || *ch == '\u{feff}'))
+            .collect::<String>()
+    };
+    let mut tokens = tokens.collect::<Vec<_>>();
+    tokens.sort_unstable();
+    let text = format!(
+        "{}\n{}\n{}",
+        normalize(title),
+        normalize(description),
+        tokens.join(",")
+    );
+    format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
 fn parse_assets(fields: &Value, table: &str, record: &str) -> Result<Vec<Attachment>, String> {

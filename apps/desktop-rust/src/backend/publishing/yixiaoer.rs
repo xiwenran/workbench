@@ -11,6 +11,7 @@ use tauri::Url;
 
 mod authorization;
 pub(super) mod receipts;
+pub(super) mod submission;
 pub(in crate::backend) use authorization::update as authorize;
 pub(super) use authorization::snapshot as saved_authorization;
 
@@ -208,6 +209,16 @@ fn read_accounts(
     profile: &Connection,
     request: impl Fn(&Url, &str) -> Result<Reply, String>,
 ) -> Result<Vec<Value>, String> {
+    Ok(read_account_rows(profile, request)?
+        .iter()
+        .map(|row| account(row, row["id"].as_str().unwrap_or_default()))
+        .collect())
+}
+
+fn read_account_rows(
+    profile: &Connection,
+    request: impl Fn(&Url, &str) -> Result<Reply, String>,
+) -> Result<Vec<Value>, String> {
     let one_team = verify_team(profile, &request)?;
     let mut route = "/api/v2/platform/accounts";
     let mut found = Vec::new();
@@ -252,7 +263,7 @@ fn read_accounts(
                 Value::Null if one_team => (),
                 _ => return Err("无法确认蚁小二账号的团队归属".into()),
             }
-            found.push(account(&row, account_id));
+            found.push(row);
         }
         if total.is_some_and(|total| ids.len() >= total)
             || (total.is_none() && size < effective_size)

@@ -35,6 +35,7 @@ pub(super) enum State {
     Submitting,
     Accepted,
     Unknown,
+    FailedConfirmed,
 }
 
 #[derive(Serialize)]
@@ -201,6 +202,8 @@ pub(super) fn submit_once(
     source: &ScanSource,
     record_id: &str,
     snapshot: Snapshot<'_>,
+    preflight: impl Fn() -> Result<(), String>,
+    before_wire: impl FnOnce() -> Result<(), String>,
     post: impl FnOnce() -> Option<String>,
 ) -> Result<Receipt, String> {
     let now = now_ms();
@@ -244,7 +247,7 @@ pub(super) fn submit_once(
         {
             return Err("已有发布许可、尝试或相同内容，请核对原记录".into());
         }
-        Ok(())
+        preflight()
     })();
     if let Err(error) = available {
         release(&root, &retired, &lock)?;
@@ -254,18 +257,25 @@ pub(super) fn submit_once(
     if !root_is_current(app_data, &root)? {
         return Err(WRITE.into());
     }
-    let task_id = post().filter(|id| {
-        !id.is_empty()
-            && id.len() <= 512
-            && !id.chars().any(char::is_whitespace)
-            && !id.chars().any(char::is_control)
-    });
+    let final_preflight = before_wire().and_then(|_| preflight());
+    let task_id = final_preflight
+        .as_ref()
+        .ok()
+        .and_then(|_| post())
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 512
+                && !id.chars().any(char::is_whitespace)
+                && !id.chars().any(char::is_control)
+        });
     if let Some(id) = &task_id {
         if !existing_attempt(&root, |_, attempt| attempt["taskId"] == *id)? {
             receipt.task_id = task_id;
         }
     }
-    receipt.state = if receipt.task_id.is_some() {
+    receipt.state = if final_preflight.is_err() {
+        State::FailedConfirmed
+    } else if receipt.task_id.is_some() {
         State::Accepted
     } else {
         State::Unknown
@@ -282,7 +292,7 @@ pub(super) fn submit_once(
         &updated,
     )?;
     release(&root, &retired, &lock)?;
-    Ok(receipt)
+    final_preflight.map(|_| receipt)
 }
 
 fn now_ms() -> i64 {
@@ -579,6 +589,8 @@ fn publish_once_records_attempt_before_post_and_freezes_ambiguous_result() {
                 content_hash: hash,
                 observed_version: None,
             },
+            || Ok(()),
+            || Ok(()),
             || {
                 calls.set(calls.get() + 1);
                 assert!(attempts.join(LOCK).is_file());

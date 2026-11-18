@@ -59,6 +59,74 @@ impl Manifest {
         self.rows.iter().map(|row| row.files.len()).sum()
     }
 
+    pub(super) fn visit_images<T>(
+        &self,
+        store: &Store<'_>,
+        plan: &Plan,
+        record_id: &str,
+        mut visit: impl FnMut(&str, &[u8]) -> Result<T, String>,
+    ) -> Result<Vec<T>, String> {
+        use sha2::{Digest, Sha256};
+        self.check_files(store, plan, false)?;
+        let row = self
+            .rows
+            .iter()
+            .find(|row| row.platform == "xiaohongshu" && row.record_id == record_id)
+            .ok_or("准备清单缺少所选小红书图文素材")?;
+        if !(1..=18).contains(&row.files.len())
+            || row.files.iter().any(|image| {
+                image.cover
+                    || !matches!(
+                        image.mime.as_str(),
+                        "image/png" | "image/jpeg" | "image/webp"
+                    )
+                    || image.bytes > 20 * 1024 * 1024
+            })
+        {
+            return Err("小红书图文需使用 1–18 张不超过 20 MiB 的 PNG、JPEG 或 WebP 图片".into());
+        }
+        let dir = store
+            .dir
+            .open_dir_nofollow(&self.set)
+            .map_err(|_| "准备素材目录已变化")?;
+        let mut options = OpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+        row.files
+            .iter()
+            .map(|image| {
+                let source = dir
+                    .open_with(&image.file, &options)
+                    .map_err(|_| "准备图片无法读取")?
+                    .into_std();
+                let stamp = identify(&source).map_err(|_| "准备图片无法核对")?;
+                if stamp.links != 1
+                    || !source
+                        .metadata()
+                        .is_ok_and(|info| info.is_file() && info.len() == image.bytes)
+                {
+                    return Err("准备图片已变化".into());
+                }
+                // Submit the checked bytes instead of reopening a mutable pathname in the uploader.
+                let mut bytes = Vec::with_capacity(image.bytes as usize);
+                source
+                    .take(image.bytes + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| "准备图片无法读取")?;
+                if bytes.len() as u64 != image.bytes
+                    || format!("{:x}", Sha256::digest(&bytes)) != image.sha256
+                {
+                    return Err("准备图片内容已变化".into());
+                }
+                visit(&image.mime, &bytes)
+            })
+            .collect()
+    }
+
     pub(super) fn check_files(
         &self,
         store: &Store<'_>,

@@ -1,0 +1,255 @@
+use super::{
+    body_json, feishu, plan_file, respond, saved_authorization, verify_scope, Facts, Key, Phase,
+    Plan, PlanRow, Platform, ProjectAnchor, Store,
+};
+use crate::backend::{
+    publishing::{
+        schedule_scan::attempt::{submit_once, Snapshot},
+        yixiaoer::submission::Sender,
+    },
+    Backend, Body,
+};
+use hyper::{body::Incoming, Response};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Submit {
+    project_id: String,
+    id: String,
+    record_id: String,
+    platform: String,
+    dispatch_fingerprint: Option<String>,
+    confirmed: Option<bool>,
+}
+
+pub(in crate::backend) async fn handle(
+    backend: Arc<Backend>,
+    body: Incoming,
+    send: bool,
+) -> Response<Body> {
+    let request = match body_json::<Submit>(body).await {
+        Ok(input) => input,
+        Err(reply) => return reply,
+    };
+    respond("发布提交状态待核对", move || {
+        submit(&backend, request, send)
+    })
+    .await
+}
+
+fn fingerprint(
+    plan: &Plan,
+    row: &PlanRow,
+    owner: (&str, &str, Option<&str>),
+) -> Result<String, String> {
+    let bytes = serde_json::to_vec(&(plan, &row.key, owner)).map_err(|_| "发布确认摘要无法生成")?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+fn submit(backend: &Backend, request: Submit, send: bool) -> Result<Value, String> {
+    let approved = request.dispatch_fingerprint.as_deref();
+    let confirmed = if send {
+        request.confirmed == Some(true) && approved.is_some_and(super::hex_digest)
+    } else {
+        request.confirmed.is_none() && approved.is_none()
+    };
+    if !confirmed
+        || request.platform != "xiaohongshu"
+        || !super::is_thread_id(&request.project_id)
+        || !super::is_thread_id(&request.id)
+        || !super::valid_record_id(&request.record_id)
+    {
+        return Err("必须确认准备清单中所选的小红书任务".into());
+    }
+    let anchor = ProjectAnchor::open(backend, &request.project_id).map_err(|(_, error)| error)?;
+    let project = anchor.open_directory()?;
+    let store = Store::open(&project, false)?.ok_or("准备清单不存在")?;
+    let _dispatch = send
+        .then(|| store.lock_named(&format!(".submission-{}.lock", request.id)))
+        .transpose()?;
+    let plan = plan_file(&store.dir, &request.project_id, &request.id)?.ok_or("准备清单不存在")?;
+    let key = Key {
+        platform: request.platform,
+        record_id: request.record_id,
+    };
+    let row = plan
+        .rows
+        .iter()
+        .find(|row| row.key == key)
+        .ok_or("记录不在原准备清单")?;
+    if plan.phase != Phase::MaterialsReady || row.channel != "蚁小二" {
+        return Err("所选记录仍需准备素材或渠道不适用".into());
+    }
+    let images = plan.materials.as_ref().ok_or("准备清单缺少图片回执")?;
+    let original_plan = serde_json::to_value(&plan).map_err(|_| "准备清单无法核对")?;
+    let (authorization, revision, mappings) = saved_authorization(&project)?;
+    if !authorization[&key.platform]
+        .as_array()
+        .is_some_and(|names| names.iter().any(|value| value == &row.account))
+        || mappings[&key.platform][&row.account] != row.account_id
+    {
+        return Err("原发布账号已撤销授权或换绑".into());
+    }
+    let platform = Platform::Xiaohongshu;
+    let (source_hash, generation) = feishu::current_scope_hash(backend, platform, &key.record_id)?;
+    if source_hash != row.scope_hash {
+        return Err("飞书原数据表已变化".into());
+    }
+    let current = || -> Result<(), String> {
+        verify_scope(backend, &anchor, &request.project_id)?;
+        store.current()?;
+        let (hash, current_generation) =
+            feishu::current_scope_hash(backend, platform, &key.record_id)?;
+        if hash != source_hash || current_generation != generation {
+            return Err("飞书连接已变化，请重新核对".into());
+        }
+        if saved_authorization(&project)?.1 != revision {
+            return Err("发布账号授权已变化，请重新核对".into());
+        }
+        let live =
+            plan_file(&store.dir, &request.project_id, &request.id)?.ok_or("准备清单已变化")?;
+        if serde_json::to_value(live).map_err(|_| "准备清单无法核对")? != original_plan {
+            return Err("准备清单已变化，请重新核对".into());
+        }
+        Ok(())
+    };
+
+    current()?;
+    let batch = feishu::MediaBatch::open(backend, platform, std::slice::from_ref(&key.record_id))?;
+    let original = ready_record(&batch, row)?.clone();
+    let facts = || Facts::open(&backend.engine.app_data, &project, &request.project_id);
+    if facts()?.record(&batch.source, &key.record_id)?.is_some() {
+        return Err("已有发布尝试或其他发布事实，请查询原回执".into());
+    }
+    let title = original["title"]
+        .as_str()
+        .filter(|title| !title.trim().is_empty())
+        .ok_or("发布标题为空")?;
+    let description = original["description"].as_str().ok_or("发布正文无效")?;
+    let tags = original["tags"]
+        .as_array()
+        .ok_or("发布话题无效")?
+        .iter()
+        .map(|value| value.as_str().ok_or("发布话题无效"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let time = OffsetDateTime::parse(&row.publish_time, &Rfc3339).map_err(|_| "原发布时间无效")?;
+    if send && time > OffsetDateTime::now_utc() {
+        return Err("所选任务尚未到发布时间".into());
+    }
+    let sender = Sender::authorize(backend, &row.account_id, &row.account, &current)?;
+    let approval = fingerprint(&plan, row, sender.approval_identity())?;
+    if !send {
+        images.check_files(&store, &plan, false)?;
+        current()?;
+        return Ok(
+            json!({"projectId":request.project_id,"id":request.id,"recordId":key.record_id,
+            "platform":key.platform,"account":row.account,"title":title,"publishTime":row.publish_time,
+            "dispatchFingerprint":approval}),
+        );
+    }
+    if approved != Some(approval.as_str()) {
+        return Err("发布账号身份或准备清单已变化，请重新确认".into());
+    }
+    let digest = batch.legacy_content_hash(&key.record_id, title, description)?;
+    let uploaded = images.visit_images(&store, &plan, &key.record_id, |mime, bytes| {
+        sender.upload(backend, mime, bytes, &current)
+    })?;
+    let payload = sender.payload(title, description, &tags, &uploaded)?;
+
+    let through_commit = || {
+        current()?;
+        sender.current(backend)
+    };
+    let _prevent_cancel = store.lock()?;
+    let receipt = submit_once(
+        &backend.engine.app_data,
+        &project,
+        &request.project_id,
+        &batch.source,
+        &key.record_id,
+        Snapshot {
+            status: "待发布",
+            publish_time_ms: (time.unix_timestamp_nanos() / 1_000_000) as i64,
+            account_id: &row.account_id,
+            account_name: &row.account,
+            content_hash: &digest,
+            observed_version: original["serverModifiedTime"].as_i64(),
+        },
+        through_commit,
+        || {
+            sender.verify_account(backend, &row.account, &current)?;
+            let latest =
+                feishu::MediaBatch::open(backend, platform, std::slice::from_ref(&key.record_id))?;
+            ready_record(&latest, row)?;
+            Ok(())
+        },
+        || sender.post_once(&payload),
+    )?;
+    Ok(
+        json!({"projectId":request.project_id,"id":request.id,"recordId":key.record_id,
+        "platform":key.platform,"receipt":receipt}),
+    )
+}
+
+fn ready_record<'a>(
+    batch: &'a feishu::MediaBatch,
+    prepared: &PlanRow,
+) -> Result<&'a Value, String> {
+    let id = &prepared.key.record_id;
+    let remote = batch.source.records.first().ok_or("飞书原记录已不存在")?;
+    if remote["recordId"] != *id
+        || batch.source.scope_hash(id)? != prepared.scope_hash
+        || remote["recordFingerprint"] != prepared.fingerprint
+        || remote["xiaohongshuStatus"] != "待发布"
+        || remote["published"] == true
+        || remote["xiaohongshuPublishChannel"] != "蚁小二"
+        || remote["contentType"] != "图文"
+    {
+        return Err("飞书原图文、渠道或发布状态已变化，请重新核对".into());
+    }
+    Ok(remote)
+}
+
+#[cfg(test)]
+#[test]
+fn preview_confirmation_is_bound_to_the_original_platform_account() {
+    let row = PlanRow {
+        key: Key {
+            platform: "xiaohongshu".into(),
+            record_id: "record-a".into(),
+        },
+        title: "样例".into(),
+        account: "同一个显示名".into(),
+        account_id: "same-provider-id".into(),
+        channel: "蚁小二".into(),
+        publish_time: "2026-11-19T11:00:00Z".into(),
+        scope_hash: "fixture".into(),
+        fingerprint: "remote-fingerprint".into(),
+    };
+    let plan = Plan {
+        version: 1,
+        id: "plan-a".into(),
+        project_id: "project-a".into(),
+        scan_id: "scan-a".into(),
+        created_at: "2026-11-19T09:00:00Z".into(),
+        phase: Phase::MaterialsReady,
+        cancelled_at: None,
+        materials: None,
+        rows: vec![row],
+    };
+    let row = &plan.rows[0];
+    let original = fingerprint(&plan, row, ("author-a", "team-a", Some("client-a"))).unwrap();
+    assert_ne!(
+        original,
+        fingerprint(&plan, row, ("author-b", "team-a", Some("client-a"))).unwrap()
+    );
+    assert_ne!(
+        original,
+        fingerprint(&plan, row, ("author-a", "team-a", None)).unwrap()
+    );
+}
