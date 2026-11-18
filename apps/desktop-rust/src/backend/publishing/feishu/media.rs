@@ -25,6 +25,28 @@ pub(in crate::backend::publishing) struct MediaBatch {
 }
 
 impl MediaBatch {
+    pub(in crate::backend::publishing) fn write_status_once(
+        &self,
+        record_id: &str,
+        status: &str,
+    ) -> Result<(), String> {
+        if self.source.records.len() != 1 || self.source.records[0]["recordId"] != record_id {
+            return Err("飞书回写目标与原记录不一致".into());
+        }
+        let url = Url::parse(&format!(
+            "{FEISHU}/open-apis/bitable/v1/apps/{}/tables/{}/records/{record_id}",
+            self.profile.app_token, self.profile.table_id,
+        ))
+        .map_err(|_| "飞书回写地址无效")?;
+        let field = match self.source.platform {
+            Platform::Xiaohongshu => "小红书发布状态",
+            Platform::Douyin => "抖音发布状态",
+        };
+        let payload = serde_json::json!({"fields":{(field):status}});
+        let reply = transport::put_status(&url, &self.access, &payload)?;
+        super::ensure_success(&reply, "飞书状态回写未获确认")
+    }
+
     pub(in crate::backend::publishing) fn legacy_content_hash(
         &self,
         record_id: &str,

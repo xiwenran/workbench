@@ -25,7 +25,7 @@ mod prepare;
 mod attempt;
 pub(in crate::backend) use prepare::{
     cancel as cancel_preparation, check_receipt, create as create_preparation, download_materials,
-    list as list_preparations, route as preparation_route, submit_preparation,
+    list as list_preparations, route as preparation_route, submit_preparation, ReceiptAction,
 };
 
 #[derive(Default)]

@@ -28,7 +28,7 @@ mod materials;
 mod receipts;
 mod submission;
 pub(in crate::backend) use materials::handle as download_materials;
-pub(in crate::backend) use receipts::handle as check_receipt;
+pub(in crate::backend) use receipts::{handle as check_receipt, ReceiptAction};
 pub(in crate::backend) use submission::handle as submit_preparation;
 use materials::Manifest;
 

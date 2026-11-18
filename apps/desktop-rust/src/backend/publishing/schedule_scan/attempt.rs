@@ -22,7 +22,7 @@ const ATTEMPTS: &str = "publish-attempts";
 const LOCK: &str = "mutation.lock";
 
 mod outcome;
-pub(super) use outcome::FinalOutcome;
+pub(super) use outcome::{FinalOutcome, SyncBasis};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -598,7 +598,7 @@ fn publish_once_records_attempt_before_post_and_freezes_ambiguous_result() {
                 account_id: "sample-account",
                 account_name: "示例号",
                 content_hash: hash,
-                observed_version: None,
+                observed_version: Some(100),
             },
             || Ok(()),
             || Ok(()),
@@ -752,4 +752,44 @@ fn publish_once_records_attempt_before_post_and_freezes_ambiguous_result() {
             let journal: Value = serde_json::from_slice(&fs::read(entry.path()).unwrap()).unwrap();
             journal["beforeHash"] == digest(&before) && journal["afterHash"] == after_hash
         }));
+    let read_receipt = || {
+        facts
+            .saved_receipt(
+                &first_scope,
+                "xiaohongshu",
+                "first",
+                "sample-account",
+                "示例号",
+            )
+            .unwrap()
+            .unwrap()
+    };
+    let terminal = read_receipt();
+    let failed = facts.sync_final_outcome(&data, &first_scope, &terminal, |basis, mark| {
+        assert_eq!(
+            (basis.target, basis.version, basis.write_pending),
+            ("已发布", 100, false)
+        );
+        mark()?;
+        Err("response lost".into())
+    });
+    assert!(failed.is_err());
+    assert!(!attempts.join(LOCK).exists());
+    let pending = read_receipt();
+    assert_ne!(pending.revision, terminal.revision);
+    facts
+        .sync_final_outcome(&data, &first_scope, &pending, |basis, _| {
+            assert!(basis.write_pending);
+            Ok(101)
+        })
+        .unwrap();
+    let state: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+    assert_eq!(state["baseline"]["version"], 101);
+    assert_eq!(state["baseline"]["attemptId"], accepted.attempt_id);
+    assert_eq!(state["baseline"]["permitId"], state["currentPermitId"]);
+    let sync = &state["attempts"][&accepted.attempt_id]["sync"];
+    assert_eq!(sync["state"], "synced");
+    assert_eq!(sync["expectedStatus"], "已发布");
+    assert_eq!(sync["expectedVersion"], 101);
+    assert!(sync["feishuWrite"].is_null());
 }

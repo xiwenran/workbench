@@ -14,6 +14,36 @@ pub(super) fn post(url: &Url, token: Option<&str>, body: &Value) -> Result<Reply
     send("POST", &config)
 }
 
+pub(super) fn put_status(url: &Url, token: &str, body: &Value) -> Result<Reply, String> {
+    let parts = url
+        .path_segments()
+        .ok_or("飞书回写地址无效")?
+        .collect::<Vec<_>>();
+    match parts.as_slice() {
+        ["open-apis", "bitable", "v1", "apps", base, "tables", table, "records", record]
+            if [base, table, record]
+                .into_iter()
+                .all(|id| super::valid_id(id))
+                && url.query().is_none()
+                && url.fragment().is_none() =>
+        {
+            ()
+        }
+        _ => return Err("飞书回写地址无效".into()),
+    }
+    let fields = body["fields"].as_object().ok_or("飞书回写字段无效")?;
+    if body.as_object().is_none_or(|body| body.len() != 1)
+        || fields.len() != 1
+        || !fields.iter().all(|(key, value)| {
+            matches!(key.as_str(), "小红书发布状态" | "抖音发布状态")
+                && matches!(value.as_str(), Some("已发布" | "发布失败"))
+        })
+    {
+        return Err("飞书回写字段无效".into());
+    }
+    send("PUT", &request_config(url, Some(token), body)?)
+}
+
 pub(in crate::backend::publishing) fn get_yixiaoer(
     url: &Url,
     api_key: &str,

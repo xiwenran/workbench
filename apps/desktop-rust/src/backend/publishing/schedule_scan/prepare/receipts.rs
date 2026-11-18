@@ -1,10 +1,10 @@
 use super::{
     body_json, feishu, plan_file, respond, saved_authorization, verify_scope, Facts, Phase,
-    PlanRow, ProjectAnchor, Store,
+    PlanRow, Platform, ProjectAnchor, Store,
 };
 use crate::backend::{
     publishing::{
-        schedule_scan::attempt::FinalOutcome,
+        schedule_scan::attempt::{FinalOutcome, SyncBasis},
         yixiaoer::receipts::{lookup, Status},
     },
     Backend, Body,
@@ -14,6 +14,15 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+mod sync;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::backend) enum ReceiptAction {
+    Lookup,
+    Reconcile,
+    SyncFeishu,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Check {
@@ -21,19 +30,20 @@ struct Check {
     id: String,
     record_id: String,
     platform: String,
+    confirmed: Option<bool>,
 }
 
 pub(in crate::backend) async fn handle(
     backend: Arc<Backend>,
     body: Incoming,
-    persist: bool,
+    action: ReceiptAction,
 ) -> Response<Body> {
     let input = match body_json::<Check>(body).await {
         Ok(input) => input,
         Err(reply) => return reply,
     };
     respond("发布回执无法核对", move || {
-        check(&backend, input, persist)
+        check(&backend, input, action)
     })
     .await
 }
@@ -45,12 +55,15 @@ fn selected<'a>(rows: &'a [PlanRow], input: &Check) -> Result<&'a PlanRow, Strin
         .ok_or_else(|| "所选记录不在本准备清单的蚁小二任务中".into())
 }
 
-fn check(backend: &Backend, input: Check, persist: bool) -> Result<Value, String> {
+fn check(backend: &Backend, input: Check, action: ReceiptAction) -> Result<Value, String> {
     if !super::is_thread_id(&input.project_id)
         || !super::is_thread_id(&input.id)
         || !super::valid_record_id(&input.record_id)
     {
         return Err("准备任务或发布平台无效".into());
+    }
+    if action == ReceiptAction::SyncFeishu && input.confirmed != Some(true) {
+        return Err("请确认向飞书原发布记录写回终态".into());
     }
     let platform = super::platform(&input.platform)?;
     let anchor = ProjectAnchor::open(backend, &input.project_id).map_err(|(_, error)| error)?;
@@ -101,6 +114,23 @@ fn check(backend: &Backend, input: Check, persist: bool) -> Result<Value, String
     };
     current()?;
     let receipt = saved()?;
+    if action == ReceiptAction::SyncFeishu {
+        let original = receipt.as_ref().ok_or("未找到原发布尝试")?;
+        let _prevent_cancel = store.lock()?;
+        facts()?.sync_final_outcome(
+            &backend.engine.app_data,
+            &row.scope_hash,
+            original,
+            |basis, mark_write| {
+                sync::synchronize(backend, platform, row, basis, &current, mark_write)
+            },
+        )?;
+        return Ok(
+            json!({"projectId":input.project_id,"id":input.id,"recordId":input.record_id,
+            "platform":input.platform,"attemptId":original.attempt_id,"taskId":original.task_id,
+            "synced":true,"status":original.state}),
+        );
+    }
     let (status, source) = match &receipt {
         Some(receipt) => match receipt.state.as_str() {
             "published" => (Status::Published, "saved"),
@@ -125,7 +155,7 @@ fn check(backend: &Backend, input: Check, persist: bool) -> Result<Value, String
         Status::Pending | Status::Unknown => None,
     };
     let mut recorded = source == "saved" && outcome.is_some();
-    if persist && source == "yixiaoer" {
+    if action == ReceiptAction::Reconcile && source == "yixiaoer" {
         if let (Some(outcome), Some(original)) = (outcome, &receipt) {
             let _prevent_cancel = store.lock()?;
             facts()?.record_final_outcome(

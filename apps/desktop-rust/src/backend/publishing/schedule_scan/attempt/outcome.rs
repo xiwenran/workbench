@@ -16,6 +16,9 @@ use serde_json::{
 };
 use std::{fmt, path::Path};
 
+mod sync;
+pub(in crate::backend::publishing::schedule_scan) use sync::SyncBasis;
+
 #[derive(Clone, Copy)]
 pub(in crate::backend::publishing::schedule_scan) enum FinalOutcome {
     Published,
@@ -45,8 +48,28 @@ impl Facts {
             .as_deref()
             .filter(|id| !id.is_empty())
             .ok_or(INVALID)?;
-        if !hash_name(scope_hash) || !matches!(expected.state.as_str(), "accepted" | "unknown") {
+        if !matches!(expected.state.as_str(), "accepted" | "unknown") {
             return Err("当前发布尝试不能保存渠道终态".into());
+        }
+        self.edit_current_receipt(app_data, scope_hash, expected, |raw, _checkpoint| {
+            let bytes = append_outcome(raw, &expected.attempt_id, task_id, outcome)?;
+            guard()?;
+            Ok(Some(bytes))
+        })
+    }
+
+    fn edit_current_receipt(
+        &self,
+        app_data: &Path,
+        scope_hash: &str,
+        expected: &SavedReceipt,
+        edit: impl FnOnce(
+            &RawValue,
+            &mut dyn FnMut(&[u8]) -> Result<(), String>,
+        ) -> Result<Option<Vec<u8>>, String>,
+    ) -> Result<(), String> {
+        if !hash_name(scope_hash) {
+            return Err(INVALID.into());
         }
         let root = self.attempts.as_ref().ok_or(INVALID)?;
         if !root_is_current(app_data, root)? {
@@ -66,26 +89,51 @@ impl Facts {
                 return Err("发布归属无法按旧版格式核对".into());
             }
             let normalized_before = legacy_bytes(&raw)?;
-            let bytes = append_outcome(&raw, &expected.attempt_id, task_id, outcome)?;
-            guard()?;
-            Ok((digest(&normalized_before), bytes))
+            Ok((digest(&normalized_before), raw))
         })();
-        let (before, bytes) = match next {
+        let (mut before, raw) = match next {
             Ok(updated) => updated,
             Err(error) => {
                 release(root, &retired, &owner)?;
                 return Err(error);
             }
         };
-        save(
-            root,
-            &retired,
-            scope_hash,
-            &scope,
-            &owner,
-            Some(before),
-            &bytes,
-        )?;
+        let mut interrupted_write = false;
+        let edited = edit(&raw, &mut |bytes| {
+            interrupted_write = true;
+            save(
+                root,
+                &retired,
+                scope_hash,
+                &scope,
+                &owner,
+                Some(before.clone()),
+                bytes,
+            )?;
+            before = digest(bytes);
+            interrupted_write = false;
+            Ok(())
+        });
+        let bytes = match edited {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                if !interrupted_write {
+                    release(root, &retired, &owner)?;
+                }
+                return Err(error);
+            }
+        };
+        if let Some(bytes) = bytes {
+            save(
+                root,
+                &retired,
+                scope_hash,
+                &scope,
+                &owner,
+                Some(before),
+                &bytes,
+            )?;
+        }
         release(root, &retired, &owner)
     }
 }
@@ -198,6 +246,7 @@ fn write_legacy_json(raw: &RawValue, output: &mut Vec<u8>) -> Result<(), String>
 
 // The legacy store uses insertion order to find the latest attempt. Keep keys
 // and untouched subtrees in their original order when appending an outcome.
+#[derive(Clone)]
 struct OrderedObject(Vec<(String, Box<RawValue>)>);
 
 impl OrderedObject {
@@ -217,6 +266,16 @@ impl OrderedObject {
             .find(|(field, _)| field == key)
             .ok_or(INVALID)?;
         *current = to_raw_value(value).map_err(|_| WRITE)?;
+        Ok(())
+    }
+
+    fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
+        let encoded = to_raw_value(value).map_err(|_| WRITE)?;
+        if let Some((_, current)) = self.0.iter_mut().find(|(field, _)| field == key) {
+            *current = encoded;
+        } else {
+            self.0.push((key.to_owned(), encoded));
+        }
         Ok(())
     }
 }
