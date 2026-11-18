@@ -355,6 +355,8 @@ async fn route(
         publishing::create_preparation(backend.clone(),request.into_body()).await
     } else if method == Method::POST && path == "/api/publishing/preparations/cancel" {
         publishing::cancel_preparation(backend.clone(),request.into_body()).await
+    } else if method == Method::POST && path == "/api/publishing/preparations/materials" {
+        publishing::download_materials(backend.clone(),request.into_body()).await
     } else if let Some(project) = (method == Method::GET).then(|| publishing::preparation_route(path)).flatten() {
         publishing::list_preparations(backend.clone(),project).await
     } else if let Some(project) = (method == Method::GET).then(|| publishing::schedule_scan_route(path)).flatten() {

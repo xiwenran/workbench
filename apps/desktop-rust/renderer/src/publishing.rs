@@ -136,18 +136,26 @@ pub unsafe extern "C" fn update_publishing_preparations(ptr: *mut u8, len: usize
         }
         let project = page.project.clone()?;
         let (url, body) = match input["action"].as_str()? {
-            "cancel" => {
+            "cancel" | "materials" => {
                 let id = input["id"].as_str()?;
-                if !page
-                    .preparations
-                    .rows
-                    .iter()
-                    .any(|plan| plan["id"] == id && plan["phase"] == "awaiting_materials")
-                {
+                let materials = input["action"] == "materials";
+                if !page.preparations.rows.iter().any(|plan| {
+                    plan["id"] == id
+                        && (plan["phase"] == "awaiting_materials"
+                            || (!materials
+                                && matches!(
+                                    plan["phase"].as_str(),
+                                    Some("materials_ready" | "materials_need_check")
+                                )))
+                }) {
                     return None;
                 }
                 (
-                    "/api/publishing/preparations/cancel",
+                    if materials {
+                        "/api/publishing/preparations/materials"
+                    } else {
+                        "/api/publishing/preparations/cancel"
+                    },
                     json!({"projectId":project,"id":id}),
                 )
             }
@@ -485,6 +493,8 @@ pub(super) fn receive(request: u32, status: u32, value: Option<&Value>) -> bool 
                         page.preparations.retry = None;
                         page.preparations.notice = if data["phase"] == "cancelled" {
                             "准备任务已取消。".into()
+                        } else if data["phase"] == "materials_ready" {
+                            "素材已保存并核对。".into()
                         } else {
                             "已加入准备清单。".into()
                         };
@@ -751,7 +761,7 @@ fn render_schedule_scan(html: &mut String, scan: &ScheduleScan, prepared: &Prepa
                 let already = prepared
                     .rows
                     .iter()
-                    .filter(|plan| plan["phase"] == "awaiting_materials")
+                    .filter(|plan| plan["phase"] != "cancelled")
                     .any(|plan| {
                         rows(&plan["rows"]).iter().any(|selected| {
                             selected["platform"] == row["platform"]
@@ -822,10 +832,11 @@ fn render_preparations(html: &mut String, data: &Preparations) {
     }
     html.push_str("<h3>发布准备清单</h3><ul class=\"publishing-rows\">");
     for batch in &data.rows {
-        let phase = if batch["phase"] == "cancelled" {
-            "已取消"
-        } else {
-            "待准备素材"
+        let phase = match batch["phase"].as_str() {
+            Some("cancelled") => "已取消",
+            Some("materials_ready") => "素材已保存",
+            Some("materials_need_check") => "素材待核对",
+            _ => "待准备素材",
         };
         let time = text(batch, "createdTime", "时间未知");
         write!(html, "<li><strong>{phase}</strong><span>{time}</span><ul>").unwrap();
@@ -841,6 +852,22 @@ fn render_preparations(html: &mut String, data: &Preparations) {
         }
         html.push_str("</ul>");
         if batch["phase"] == "awaiting_materials" && data.pending.is_none() {
+            write!(
+                html,
+                "<button type=\"button\" data-download-preparation=\"{}\">准备素材</button>",
+                text(batch, "id", "")
+            )
+            .unwrap();
+        }
+        if batch["phase"] == "materials_ready" {
+            write!(
+                html,
+                "<small>{} 个文件</small>",
+                batch["materialCount"].as_u64().unwrap_or(0)
+            )
+            .unwrap();
+        }
+        if batch["phase"] != "cancelled" && data.pending.is_none() {
             write!(
                 html,
                 "<button type=\"button\" data-cancel-preparation=\"{}\">取消准备</button>",

@@ -482,12 +482,6 @@ function bindYixiaoerSettings() {
     }
   }
   publishingPage.addEventListener('click', event => {
-    const cancel = event.target.closest('[data-cancel-preparation]');
-    if (cancel) {
-      transfer(JSON.stringify({action:'cancel',id:cancel.dataset.cancelPreparation}),
-        (ptr,len) => wasm.update_publishing_preparations(ptr,len));
-      return;
-    }
     const button = event.target.closest('[data-yixiaoer-settings]');
     if (!button || dialog.open) return;
     project = button.dataset.yixiaoerSettings;
@@ -1537,6 +1531,13 @@ try {
     else wasm.open_publishing();
   });
   publishingPage.addEventListener('click', event => {
+    const preparation = event.target.closest('[data-download-preparation], [data-cancel-preparation]');
+    if (preparation) {
+      const { downloadPreparation, cancelPreparation } = preparation.dataset;
+      transfer(JSON.stringify({action:downloadPreparation ? 'materials' : 'cancel',id:downloadPreparation ?? cancelPreparation}),
+        (ptr,len) => wasm.update_publishing_preparations(ptr,len));
+      return;
+    }
     if (event.target.closest('[data-schedule-scan]')) {
       const platform = Number(publishingPage.querySelector('[data-schedule-scan-platform]').value);
       wasm.scan_publishing_schedule(platform);

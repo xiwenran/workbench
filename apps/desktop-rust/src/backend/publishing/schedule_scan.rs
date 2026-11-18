@@ -23,8 +23,8 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 mod prepare;
 pub(in crate::backend) use prepare::{
-    cancel as cancel_preparation, create as create_preparation, list as list_preparations,
-    route as preparation_route,
+    cancel as cancel_preparation, create as create_preparation, download_materials,
+    list as list_preparations, route as preparation_route,
 };
 
 #[derive(Default)]

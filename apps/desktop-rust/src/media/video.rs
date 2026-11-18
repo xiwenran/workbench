@@ -97,6 +97,48 @@ struct Probe {
     audio: bool,
 }
 
+pub(crate) struct PublicationVideoProbe(Tools);
+
+impl PublicationVideoProbe {
+    pub(crate) fn load(resources: &Path) -> Result<Self, &'static str> {
+        Tools::load(resources)
+            .map(Self)
+            .map_err(|_| "候选包的视频解析资源不可用")
+    }
+
+    pub(crate) fn check(&self, input: &Path) -> Result<(), &'static str> {
+        let mut command = self.0.command(&self.0.ffprobe);
+        command
+            .args([
+                "-f",
+                "mov",
+                "-enable_drefs",
+                "0",
+                "-use_absolute_path",
+                "0",
+                "-show_entries",
+                "format=duration:stream=codec_type",
+                "-of",
+                "json",
+            ])
+            .arg(input);
+        let data: Value = serde_json::from_slice(&run(command).map_err(|_| "视频附件无法解析")?)
+            .map_err(|_| "视频附件无法解析")?;
+        let video = data["streams"]
+            .as_array()
+            .is_some_and(|streams| streams.iter().any(|stream| stream["codec_type"] == "video"));
+        let duration = data["format"]["duration"]
+            .as_str()
+            .and_then(|value| value.parse::<f64>().ok())
+            .is_some_and(|value| value.is_finite() && value > 0.0);
+        if video && duration {
+            Ok(())
+        } else {
+            Err("视频附件缺少有效视频轨道或时长")
+        }
+    }
+}
+
 pub(crate) enum AudioAssetError {
     Runtime,
     Content,

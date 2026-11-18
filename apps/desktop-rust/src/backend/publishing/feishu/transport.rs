@@ -39,38 +39,8 @@ pub(in crate::backend::publishing) fn get_yixiaoer(
 }
 
 fn send(method: &str, config: &str) -> Result<Reply, String> {
-    let executable = system_curl()?;
-    let system_directory = executable.parent().ok_or("系统 HTTPS 客户端路径无效")?;
-    let mut command = Command::new(&executable);
-    command.env_clear().current_dir(system_directory);
-    command.args([
-        "--disable",
-        "--silent",
-        "--config",
-        "-",
-        "--proto",
-        "=https",
-        "--noproxy",
-        "*",
-        "--request",
-        method,
-        "--connect-timeout",
-        "8",
-        "--max-time",
-        "15",
-        "--write-out",
-        "\n%{http_code}",
-    ]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let system_root = system_directory
-            .parent()
-            .ok_or("Windows 系统目录无法读取")?;
-        command
-            .env("SystemRoot", system_root)
-            .creation_flags(0x0800_0000);
-    }
+    let mut command = system_command(method, "15")?;
+    command.args(["--write-out", "\n%{http_code}"]);
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -106,6 +76,145 @@ fn send(method: &str, config: &str) -> Result<Reply, String> {
         return Err("无法建立 HTTPS 连接，请检查网络".into());
     }
     parse_output(&bytes)
+}
+
+fn system_command(method: &str, timeout: &str) -> Result<Command, String> {
+    let executable = system_curl()?;
+    let system_directory = executable.parent().ok_or("系统 HTTPS 客户端路径无效")?;
+    let mut command = Command::new(&executable);
+    command.env_clear().current_dir(system_directory);
+    command.args([
+        "--disable",
+        "--silent",
+        "--config",
+        "-",
+        "--proto",
+        "=https",
+        "--noproxy",
+        "*",
+        "--request",
+        method,
+        "--connect-timeout",
+        "8",
+        "--max-time",
+        timeout,
+    ]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let system_root = system_directory
+            .parent()
+            .ok_or("Windows 系统目录无法读取")?;
+        command
+            .env("SystemRoot", system_root)
+            .creation_flags(0x0800_0000);
+    }
+    Ok(command)
+}
+
+pub(super) enum MediaError {
+    Unauthorized,
+    Failed(String),
+}
+
+pub(super) fn download_media(
+    url: &Url,
+    token: &str,
+    size: u64,
+    output: &mut impl Write,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<(u64, String), MediaError> {
+    use sha2::{Digest, Sha256};
+    let mut run = || -> Result<_, String> {
+        let origin = Url::parse(FEISHU).map_err(|_| "飞书连接地址无效")?;
+        let id = url
+            .path()
+            .strip_prefix("/open-apis/drive/v1/medias/")
+            .and_then(|path| path.strip_suffix("/download"));
+        if url.origin() != origin.origin()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || id.is_none_or(|id| !super::valid_id(id))
+            || !super::valid_id(token)
+        {
+            return Err("飞书附件下载地址无效".into());
+        }
+        let url = serde_json::to_string(url.as_str()).map_err(|_| "无法准备飞书附件下载")?;
+        let header = serde_json::to_string(&format!("Authorization: Bearer {token}"))
+            .map_err(|_| "无法准备飞书附件下载")?;
+        let config = format!("url = {url}\nheader = {header}\n");
+        guard()?;
+        let mut command = system_command("GET", "360")?;
+        command.args([
+            "--fail",
+            "--max-filesize",
+            &size.to_string(),
+            "--write-out",
+            "%{stderr}%{http_code}",
+        ]);
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|_| "系统 HTTPS 客户端无法启动")?;
+        let data = (|| -> Result<_, String> {
+            child
+                .stdin
+                .take()
+                .ok_or("无法准备飞书附件下载")?
+                .write_all(config.as_bytes())
+                .map_err(|_| "无法准备飞书附件下载")?;
+            let mut source = child.stdout.take().ok_or("飞书附件数据无法读取")?;
+            let mut hash = Sha256::new();
+            let mut length = 0u64;
+            let mut buffer = vec![0; 128 * 1024];
+            loop {
+                let read = source.read(&mut buffer).map_err(|_| "飞书附件下载中断")?;
+                if read == 0 {
+                    break;
+                }
+                guard()?;
+                length += read as u64;
+                if length > size {
+                    return Err("飞书附件大小与记录不一致".into());
+                }
+                output
+                    .write_all(&buffer[..read])
+                    .map_err(|_| "无法保存飞书附件")?;
+                hash.update(&buffer[..read]);
+            }
+            Ok((length, format!("{:x}", hash.finalize())))
+        })();
+        if data.is_err() {
+            let _ = child.kill();
+        }
+        let status = child.wait().map_err(|_| "飞书附件下载未完成")?;
+        let (length, digest) = data?;
+        let mut code = String::new();
+        child
+            .stderr
+            .take()
+            .ok_or("飞书附件未返回下载状态")?
+            .take(16)
+            .read_to_string(&mut code)
+            .map_err(|_| "飞书附件未返回下载状态")?;
+        if code.trim() == "401" {
+            return Ok(None);
+        }
+        if !status.success() || code.trim() != "200" {
+            return Err("飞书附件下载未成功".into());
+        }
+        if length != size {
+            return Err("飞书附件大小与记录不一致".into());
+        }
+        Ok(Some((length, digest)))
+    };
+    match run() {
+        Ok(Some(receipt)) => Ok(receipt),
+        Ok(None) => Err(MediaError::Unauthorized),
+        Err(error) => Err(MediaError::Failed(error)),
+    }
 }
 
 // Keep the request URL, authorization header and body off process arguments.

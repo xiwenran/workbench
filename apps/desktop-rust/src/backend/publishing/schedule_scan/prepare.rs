@@ -24,6 +24,10 @@ use uuid::Uuid;
 
 const COLLECTION: &str = "preparations";
 
+mod materials;
+pub(in crate::backend) use materials::handle as download_materials;
+use materials::Manifest;
+
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Key {
@@ -48,6 +52,7 @@ struct PlanRow {
 #[serde(rename_all = "snake_case")]
 enum Phase {
     AwaitingMaterials,
+    MaterialsReady,
     Cancelled,
 }
 
@@ -61,6 +66,8 @@ struct Plan {
     created_at: String,
     phase: Phase,
     cancelled_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    materials: Option<Manifest>,
     rows: Vec<PlanRow>,
 }
 
@@ -76,7 +83,7 @@ impl Plan {
             })
             .collect::<Vec<_>>();
         json!({"id":self.id,"createdAt":self.created_at,"createdTime":super::super::display_time(&self.created_at),
-            "phase":self.phase,"rows":rows})
+            "phase":self.phase,"rows":rows,"materialCount":self.materials.as_ref().map(Manifest::count)})
     }
 
     fn replay(&self, scan: &str, records: &[Key]) -> Result<Value, String> {
@@ -112,13 +119,33 @@ pub(in crate::backend) fn route(path: &str) -> Option<&str> {
 pub(in crate::backend) async fn list(backend: Arc<Backend>, project: &str) -> Response<Body> {
     let project = project.to_owned();
     respond("准备清单无法读取", move || {
-        let scope = ProjectAnchor::open(&backend,&project).map_err(|(_,error)| error)?;
+        let scope = ProjectAnchor::open(&backend, &project).map_err(|(_, error)| error)?;
         let source = scope.open_directory()?;
-        let mut plans = read_all(&source,&project)?;
-        if !scope.current(&backend,&project) { return Err("发布工作区已变化，请刷新".into()); }
-        plans.sort_by(|a,b| b.created_at.cmp(&a.created_at));
-        Ok(json!({"projectId":project,"preparations":plans.iter().map(Plan::view).collect::<Vec<_>>() }))
-    }).await
+        let mut plans = read_all(&source, &project)?;
+        if !scope.current(&backend, &project) {
+            return Err("发布工作区已变化，请刷新".into());
+        }
+        plans.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        let store = Store::open(&source, false)?;
+        let view = plans
+            .iter()
+            .map(|plan| {
+                let mut row = plan.view();
+                if plan.phase == Phase::MaterialsReady
+                    && store.as_ref().is_none_or(|store| {
+                        plan.materials.as_ref().is_none_or(|manifest| {
+                            manifest.check_files(store, plan, false).is_err()
+                        })
+                    })
+                {
+                    row["phase"] = json!("materials_need_check");
+                }
+                row
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({"projectId":project,"preparations":view }))
+    })
+    .await
 }
 
 pub(in crate::backend) async fn create(backend: Arc<Backend>, body: Incoming) -> Response<Body> {
@@ -304,6 +331,7 @@ fn prepare(backend: &Backend, mut input: Create) -> Result<Value, String> {
         created_at: now()?,
         phase: Phase::AwaitingMaterials,
         cancelled_at: None,
+        materials: None,
         rows,
     };
     verify()?;
@@ -389,7 +417,7 @@ fn freeze(
 fn reject_overlap(plans: &[Plan], plan: &Plan) -> Result<(), String> {
     let reserved: HashSet<_> = plans
         .iter()
-        .filter(|plan| plan.phase == Phase::AwaitingMaterials)
+        .filter(|plan| plan.phase != Phase::Cancelled)
         .flat_map(|plan| plan.rows.iter().map(|row| row.scope_hash.as_str()))
         .collect();
     if plan
@@ -508,6 +536,10 @@ impl<'a> Store<'a> {
     }
 
     fn lock(&self) -> Result<File, String> {
+        self.lock_named(".write.lock")
+    }
+
+    fn lock_named(&self, name: &str) -> Result<File, String> {
         self.current()?;
         let mut options = OpenOptions::new();
         options
@@ -522,7 +554,7 @@ impl<'a> Store<'a> {
         }
         let file = self
             .dir
-            .open_with(".write.lock", &options)
+            .open_with(name, &options)
             .map_err(|_| "无法锁定准备清单")?
             .into_std();
         if !file.metadata().is_ok_and(|metadata| metadata.is_file())
@@ -652,6 +684,7 @@ fn publishing_preparation_reopens_replays_and_releases_only_cancelled_rows() {
         created_at: now().unwrap(),
         phase: Phase::AwaitingMaterials,
         cancelled_at: None,
+        materials: None,
         rows: vec![frozen],
     };
     let store = Store::open(&directory, true).unwrap().unwrap();

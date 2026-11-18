@@ -21,10 +21,12 @@ use std::{
 use tauri::Url;
 
 mod connection;
+mod media;
 mod transport;
 pub(crate) use connection::SettingsAction;
 pub(in crate::backend) use connection::{apply_settings, ConnectionState};
 pub(super) use connection::{integration_state, read_settings_root};
+pub(super) use media::MediaBatch;
 pub(super) use transport::get_yixiaoer;
 
 const FEISHU: &str = "https://open.feishu.cn";
@@ -75,6 +77,10 @@ pub(super) struct ProjectAnchor {
 }
 
 impl ProjectAnchor {
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub(super) fn open(backend: &Backend, project: &str) -> Result<Self, (StatusCode, String)> {
         let path = publishing_root(backend, project)?;
         let directory = Dir::open_ambient_dir(&path, ambient_authority())
@@ -483,6 +489,18 @@ fn fetch_selected(
     ids: &[String],
     transport: &impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
 ) -> Result<Vec<Value>, String> {
+    fetch_raw_selected(profile, ids, transport, &mut None)?
+        .iter()
+        .map(|row| record(row, platform))
+        .collect()
+}
+
+fn fetch_raw_selected(
+    profile: &Profile,
+    ids: &[String],
+    transport: &impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
+    token: &mut Option<String>,
+) -> Result<Vec<Value>, String> {
     let url = Url::parse(&format!(
         "{FEISHU}/open-apis/bitable/v1/apps/{}/tables/{}/records/batch_get",
         profile.app_token, profile.table_id
@@ -493,7 +511,7 @@ fn fetch_selected(
         &url,
         &json!({"record_ids":ids,"automatic_fields":true}),
         transport,
-        &mut None,
+        token,
     )?;
     ensure_success(&response, "飞书记录回读失败")?;
     let data = response.data["data"]["records"]
@@ -502,12 +520,14 @@ fn fetch_selected(
     let mut found = std::collections::HashSet::new();
     let mut result = Vec::new();
     for raw in data {
-        let row = record(raw, platform)?;
-        let key = row["recordId"].as_str().ok_or("飞书回读缺少记录编号")?;
+        let key = raw["record_id"]
+            .as_str()
+            .filter(|id| valid_id(id))
+            .ok_or("飞书回读缺少记录编号")?;
         if !ids.iter().any(|id| id == key) || !found.insert(key.to_owned()) {
             return Err("飞书回读返回了其他记录或重复编号".into());
         }
-        result.push(row);
+        result.push(raw.clone());
     }
     if found.len() != ids.len() {
         return Err("部分飞书记录已不可读，请重新扫描后核对".into());
@@ -572,25 +592,12 @@ fn authorized_post(
     transport: &impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
     access: &mut Option<String>,
 ) -> Result<Reply, String> {
-    let token = || -> Result<String, String> {
-        let auth_url = Url::parse(&format!(
-            "{FEISHU}/open-apis/auth/v3/tenant_access_token/internal"
-        ))
-        .map_err(|_| "飞书验证地址无效")?;
-        let reply = transport(
-            &auth_url,
-            None,
-            &json!({"app_id":profile.app_id,"app_secret":profile.app_secret}),
-        )?;
-        ensure_success(&reply, "飞书应用认证未通过")?;
-        id_field(&reply.data["tenant_access_token"]).ok_or_else(|| "飞书未返回有效访问令牌".into())
-    };
     if access.is_none() {
-        *access = Some(token()?);
+        *access = Some(tenant_token(profile, transport)?);
     }
     match transport(url, access.as_deref(), body) {
         Ok(reply) if reply.status == 401 => {
-            *access = Some(token()?);
+            *access = Some(tenant_token(profile, transport)?);
             transport(url, access.as_deref(), body)
         }
         Ok(reply) if matches!(reply.status, 408 | 429 | 502 | 503 | 504) => {
@@ -599,6 +606,23 @@ fn authorized_post(
         }
         other => other,
     }
+}
+
+fn tenant_token(
+    profile: &Profile,
+    transport: &impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
+) -> Result<String, String> {
+    let auth_url = Url::parse(&format!(
+        "{FEISHU}/open-apis/auth/v3/tenant_access_token/internal"
+    ))
+    .map_err(|_| "飞书验证地址无效")?;
+    let reply = transport(
+        &auth_url,
+        None,
+        &json!({"app_id":profile.app_id,"app_secret":profile.app_secret}),
+    )?;
+    ensure_success(&reply, "飞书应用认证未通过")?;
+    id_field(&reply.data["tenant_access_token"]).ok_or_else(|| "飞书未返回有效访问令牌".into())
 }
 
 fn ensure_success(reply: &Reply, message: &str) -> Result<(), String> {
