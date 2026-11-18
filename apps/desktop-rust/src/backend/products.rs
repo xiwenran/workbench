@@ -18,6 +18,7 @@ use time::{macros::format_description, OffsetDateTime};
 use uuid::Uuid;
 mod conversation;
 mod netdisk;
+mod qianfan;
 mod share;
 mod tool;
 mod upload;
@@ -53,6 +54,7 @@ pub(super) enum Action {
     UploadDrafts(String),
     ConfirmUpload,
     Share,
+    ProductSnapshot,
 }
 
 pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
@@ -72,6 +74,7 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::POST, "drive/upload") => Some(Action::UploadFile),
         (&Method::POST, "drive/upload/approve") => Some(Action::ConfirmUpload),
         (&Method::POST, "drive/share") => Some(Action::Share),
+        (&Method::POST, "qianfan/snapshot") => Some(Action::ProductSnapshot),
         (
             &Method::GET,
             "drive/upload/account" | "drive/upload/drafts" | "drive/upload/directory-account",
@@ -136,6 +139,7 @@ pub(super) async fn handle(
             | Action::UploadFile
             | Action::ConfirmUpload
             | Action::Share
+            | Action::ProductSnapshot
     ) {
         match Limited::new(request.into_body(), 32768).collect().await {
             Ok(body) => body.to_bytes(),
@@ -148,6 +152,13 @@ pub(super) async fn handle(
         let app = &backend.engine.app_data;
         let resources = backend.engine.runtime.resources();
         match action {
+            Action::ProductSnapshot => {
+                let input = serde_json::from_slice(&body).map_err(|_| "千帆商品读取参数无效")?;
+                Ok(json_response(
+                    StatusCode::OK,
+                    qianfan::read(&backend, input, &|| Ok(()))?,
+                ))
+            }
             Action::Share => {
                 let input = serde_json::from_slice(&body).map_err(|_| "分享请求格式无效")?;
                 Ok(json_response(

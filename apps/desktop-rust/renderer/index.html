@@ -169,6 +169,17 @@
             <button type="submit">登记查回结果</button>
           </form>
         </section>
+        <section id="product-qianfan" class="product-upload" hidden>
+          <h2>千帆商品读取</h2>
+          <form id="product-qianfan-form">
+            <label>商品编号<input name="productId" maxlength="128" required></label>
+            <label>预期卖家编号<input name="expectedSellerId" maxlength="128"></label>
+            <label><input name="draft" type="checkbox">商品草稿</label>
+            <button type="submit">读取当前商品</button>
+          </form>
+          <p id="product-qianfan-notice" role="status"></p>
+          <div id="product-qianfan-result" aria-live="polite"></div>
+        </section>
       </section>
       <dialog id="product-preview" aria-label="商品模板预览">
         <form method="dialog" class="dialog-actions"><button autofocus type="submit">关闭预览</button></form>

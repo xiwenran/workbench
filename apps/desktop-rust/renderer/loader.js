@@ -1477,6 +1477,96 @@ function bindProductShare() {
 }
 
 
+function bindProductQianfan() {
+  const panel = document.getElementById('product-qianfan');
+  const content = document.getElementById('products-content');
+  if (!panel || !content || !productsPage) return;
+  const form = document.getElementById('product-qianfan-form');
+  const notice = document.getElementById('product-qianfan-notice');
+  const rows = document.getElementById('product-qianfan-result');
+  const submit = form.querySelector('[type="submit"]');
+  let project = null;
+  let nonce = 0;
+  const displayed = () => content.querySelector('[data-product-qianfan]')?.dataset.productQianfan;
+  const money = value => Number.isSafeInteger(value) && value >= 0
+    ? Math.trunc(value / 100) + '.' + String(value % 100).padStart(2,'0') + ' 元' : '待核对';
+
+  function reset(next = null) {
+    nonce += 1;
+    project = next;
+    panel.hidden = !project;
+    form.reset();
+    notice.textContent = '';
+    rows.replaceChildren();
+    submit.disabled = false;
+  }
+
+  function render(data) {
+    const p = document.createElement('p');
+    p.textContent = [data.shopName,data.draft?'草稿':'正式商品',data.title || data.productId,
+      '卖家 ' + data.sellerId].join(' · ');
+    rows.append(p);
+    const list = document.createElement('ul');
+    for (const sku of data.skus) {
+      const item = document.createElement('li');
+      item.textContent = [sku.name, money(sku.priceFen),
+        Number.isSafeInteger(sku.stock) ? '库存 ' + sku.stock : '库存待核对',
+        sku.imagePath ? '有规格图' : '规格图为空'].join(' · ');
+      if (sku.deliveryLink || sku.deliveryContent) {
+        const details = document.createElement('details');
+        const heading = document.createElement('summary');
+        heading.textContent = '发货信息';
+        const text = document.createElement('p');
+        text.textContent = [sku.deliveryLink,sku.deliveryContent].filter(Boolean).join(' · ');
+        details.append(heading,text);
+        item.append(details);
+      }
+      list.append(item);
+    }
+    rows.append(list);
+  }
+
+  new MutationObserver(() => {
+    if (project && displayed() !== project) reset();
+  }).observe(content,{childList:true,subtree:true});
+  productsPage.addEventListener('click',event=>{
+    const id = event.target.closest('[data-product-qianfan]')?.dataset.productQianfan;
+    if (!id || id !== displayed()) return;
+    if (project !== id) reset(id);
+    panel.hidden = false;
+  });
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if (!project || displayed() !== project || submit.disabled) return;
+    const version = ++nonce;
+    const current = () => version === nonce && displayed() === project;
+    const productId = form.querySelector('[name="productId"]').value.trim();
+    const draft = form.querySelector('[name="draft"]').checked;
+    const seller = form.querySelector('[name="expectedSellerId"]').value.trim();
+    submit.disabled = true;
+    notice.textContent = '正在从指定比特窗口读取千帆商品…';
+    rows.replaceChildren();
+    try {
+      const response = await fetch('/api/xiaohongshu-products/qianfan/snapshot',{
+        method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({projectId:project,productId,draft,expectedSellerId:seller || undefined}),
+      });
+      const data = await response.json();
+      if (!current()) return;
+      if (!response.ok) throw new Error(data.error ?? '千帆商品暂不可读取。');
+      if (data.productId !== productId || data.draft !== draft || (seller && seller !== data.sellerId)
+        || !Array.isArray(data.skus)) throw new Error('千帆回读与本次商品编号不符。');
+      render(data);
+      notice.textContent = '已从店铺读取 ' + data.skus.length + ' 个规格。';
+    } catch (error) {
+      if (current()) notice.textContent = error.message;
+    } finally {
+      if (current()) submit.disabled = false;
+    }
+  });
+}
+
+
 function bindProductSettings() {
   const dialog = document.getElementById('product-settings-dialog');
   if (!dialog || !productsPage) return;
@@ -2313,6 +2403,7 @@ try {
   bindProductUpload();
   bindProductDirectoryUpload();
   bindProductShare();
+  bindProductQianfan();
   bindYixiaoerSettings();
   bindBitBrowserSettings();
   bindPublishingScheduleSettings();

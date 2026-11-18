@@ -344,6 +344,7 @@ impl Page {
                 write!(html, " <button type=\"button\" data-product-file-upload=\"{}\">上传网盘文件</button>", escape(id)).unwrap();
                 write!(html, " <button type=\"button\" data-product-directory-upload=\"{}\">上传整目录</button>", escape(id)).unwrap();
                 write!(html, " <button type=\"button\" data-product-share=\"{}\">网盘分享</button>", escape(id)).unwrap();
+                write!(html, " <button type=\"button\" data-product-qianfan=\"{}\">读取千帆商品</button>", escape(id)).unwrap();
             }
             if let Some(path) = data["outputDirectory"].as_str() {
                 write!(

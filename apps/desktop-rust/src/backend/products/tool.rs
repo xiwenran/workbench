@@ -1,4 +1,4 @@
-use super::{netdisk, product_scope, project_directory, settings, share, upload, Backend};
+use super::{netdisk, product_scope, project_directory, qianfan, settings, share, upload, Backend};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -13,9 +13,9 @@ pub(crate) fn spec() -> Value {
         .chain([netdisk::SHARE])
         .collect::<Vec<_>>();
     json!({"type":"function","name":crate::codex::PRODUCT_TOOL,
-        "description":"查询商品工作区和本人百度网盘。上传或分享工具只准备草稿，实际传输和创建分享须本人在商品管理核对并确认。",
+        "description":"查询商品工作区、本人百度网盘或商品上传会话中指定的千帆商品。上传或分享工具只准备草稿，实际传输和创建分享须本人在商品管理核对并确认。",
         "inputSchema":{"type":"object","additionalProperties":false,
-          "properties":{"operation":{"type":"string","enum":["workspace","mcp_call","check_connection","netdisk_upload"]},
+          "properties":{"operation":{"type":"string","enum":["workspace","mcp_call","check_connection","netdisk_upload","qianfan_snapshot"]},
             "arguments":{"type":"object","additionalProperties":false,"properties":{
               "tool":{"type":"string","enum":tools},
               "target":{"type":"string","enum":["mcp"]},
@@ -23,6 +23,9 @@ pub(crate) fn spec() -> Value {
               "remoteDirectory":{"type":"string","description":"网盘 /apps/应用名/ 下的目标目录。"},
               "expectedAccountId":{"type":"string","description":"用户已指定的网盘账号编号，可省略。"},
               "mode":{"type":"string","enum":["single"]},
+              "productId":{"type":"string","description":"已指定的千帆商品或草稿编号。"},
+              "draft":{"type":"boolean"},
+              "expectedSellerId":{"type":"string","description":"可选的既有卖家编号。"},
               "confirmed":{"type":"boolean","description":"旧入口兼容字段。上传仍须在商品界面确认。"},
               "arguments":{"type":"object","additionalProperties":false,"properties":{
                 "dir":{"type":"string"},"page":{"type":"integer"},"num":{"type":"integer"},
@@ -38,7 +41,7 @@ pub(crate) fn spec() -> Value {
 }
 
 pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(), String> {
-    let Some((project, cwd)) =
+    let Some((project, cwd, task)) =
         crate::conversations::sending::product_tool_project(&backend.engine, thread)?
     else {
         return Ok(());
@@ -61,7 +64,15 @@ pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(
                 product_scope(&backend, &project, &cwd, &root)
             };
             current()?;
-            run(&backend, &original_thread, &project, &cwd, input, &current)
+            run(
+                &backend,
+                &original_thread,
+                &project,
+                &cwd,
+                &task,
+                input,
+                &current,
+            )
         }),
     )
 }
@@ -77,6 +88,15 @@ enum Query {
     Check(Check),
     #[serde(rename = "netdisk_upload")]
     Upload(upload::Suggestion),
+    #[serde(rename = "qianfan_snapshot")]
+    Qianfan(Product),
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Product {
+    product_id: String,
+    draft: Option<bool>,
+    expected_seller_id: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -100,11 +120,23 @@ fn run(
     thread: &str,
     project: &str,
     cwd: &Path,
+    task: &str,
     input: &Value,
     guard: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
     let action: Query = serde_json::from_value(input.clone()).map_err(|_| "商品查询参数无效")?;
     let output = match action {
+        Query::Qianfan(product) if task == "upload" => qianfan::read(
+            backend,
+            qianfan::Input {
+                project_id: project.into(),
+                product_id: product.product_id,
+                draft: product.draft,
+                expected_seller_id: product.expected_seller_id,
+            },
+            guard,
+        )?,
+        Query::Qianfan(_) => return Err("请在商品上传会话中读取千帆商品".into()),
         Query::Read(read) if read.tool == netdisk::SHARE => {
             share::offer(backend, project, cwd, &read.arguments, guard)?
         }

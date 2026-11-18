@@ -10,10 +10,31 @@ use std::{
 mod cdp;
 mod client;
 pub(in crate::backend) fn verify_local_product_browser(address: &str) -> Result<(), String> {
+    let connection=product_browser(address)?;
+    runtime()?.block_on(connection.health())
+}
+
+fn product_browser(address:&str)->Result<client::Connection,String>{
     let mut url = tauri::Url::parse(address).map_err(|_| "商品浏览器地址无效")?;
     url.set_path("/");
-    let connection = client::Connection::new(url.as_str(), None, 0)?;
-    runtime()?.block_on(connection.health())
+    client::Connection::new(url.as_str(),None,0)
+}
+
+pub(in crate::backend) fn read_qianfan_product(
+    backend:&Backend,address:&str,window:&str,shop:&str,product:&str,draft:bool,seller:Option<&str>,
+    guard:&impl Fn()->Result<(),String>,
+)->Result<Value,String>{
+    guard()?;
+    let connection=product_browser(address)?;
+    let _lease=backend.publishing_bitbrowser.windows.take(&backend.engine.app_data,window)?;
+    let local=runtime()?;
+    let original=local.block_on(connection.opened_window(window,guard))?.ok_or("指定比特店铺窗口尚未打开")?;
+    let snapshot=cdp::qianfan_snapshot(&original,shop,product,draft,seller,guard)?;
+    if local.block_on(connection.opened_window(window,guard))?.as_ref()!=Some(&original){
+        return Err("原比特店铺窗口在读取期间发生变化".into());
+    }
+    guard()?;
+    Ok(snapshot)
 }
 mod process;
 mod window;

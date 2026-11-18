@@ -295,3 +295,5 @@ body { margin: 0; }
 .product-upload label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .product-upload input:not([type="checkbox"]) { min-width: min(280px, 70vw); font: inherit; padding: 5px 8px; }
 .product-upload fieldset button { justify-self: start; }
+#product-qianfan-form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+#product-qianfan-result details { margin-block: 4px 8px; overflow-wrap: anywhere; }

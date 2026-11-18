@@ -228,6 +228,24 @@ fn read_current(app: &Path) -> Result<(Value, Result<Option<Dir>, String>), Stri
     Ok((config(settings["integrations"].get("products"))?, vault))
 }
 
+pub(super) fn qianfan_binding(app: &Path) -> Result<[String; 3], String> {
+    let (config, _) = read_current(app)?;
+    let fields = &config["qianfan"];
+    let extract = |name: &str| {
+        fields[name]
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .ok_or("请先保存千帆的比特地址、窗口编号和店铺名称")
+    };
+    Ok([
+        extract("bitBrowserUrl")?,
+        extract("windowId")?,
+        extract("shopName")?,
+    ])
+}
+
 pub(super) fn netdisk_profile(app: &Path) -> Result<netdisk::Profile, String> {
     let (config, vault) = read_current(app)?;
     let [token, upload, feishu] = read_secrets(vault.as_ref().map(Option::as_ref));

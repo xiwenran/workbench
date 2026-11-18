@@ -9,6 +9,8 @@ use tauri::Url;
 use tungstenite::{client::client_with_config, protocol::WebSocketConfig, Message, WebSocket};
 
 mod creator;
+mod qianfan;
+pub(super) use qianfan::snapshot as qianfan_snapshot;
 mod preview;
 pub(super) use creator::observe_published;
 pub(super) use preview::prepare_picture;
@@ -84,6 +86,10 @@ struct CreatorPage {
 
 impl Browser {
     fn connect(endpoint: &Url) -> Result<Self, String> {
+        Self::connect_bounded(endpoint, 1024 * 1024)
+    }
+
+    fn connect_bounded(endpoint: &Url, byte_limit: usize) -> Result<Self, String> {
         let port = endpoint.port().ok_or("比特调试端口无效")?;
         let endpoint = debugger_endpoint(endpoint.as_str(), port)?;
         let socket = TcpStream::connect_timeout(
@@ -96,8 +102,8 @@ impl Browser {
             .and_then(|_| socket.set_write_timeout(Some(COMMAND_TIMEOUT)))
             .map_err(|_| "无法设置比特窗口连接时限")?;
         let config = WebSocketConfig::default()
-            .max_message_size(Some(1024 * 1024))
-            .max_frame_size(Some(1024 * 1024));
+            .max_message_size(Some(byte_limit))
+            .max_frame_size(Some(byte_limit));
         let (socket, _) = client_with_config(endpoint.as_str(), socket, Some(config))
             .map_err(|_| "比特原窗口调试握手失败")?;
         Ok(Self { socket, next_id: 0 })
@@ -194,6 +200,16 @@ fn create_owned_page(
     guard: &impl Fn() -> Result<(), String>,
     minimized: bool,
 ) -> Result<String, String> {
+    let target = allocate_owned_page(browser, guard, minimized)?;
+    verify_allocated_page(browser, &target)?;
+    Ok(target)
+}
+
+fn allocate_owned_page(
+    browser: &mut Browser,
+    guard: &impl Fn() -> Result<(), String>,
+    minimized: bool,
+) -> Result<String, String> {
     let listed = browser.command("Target.getTargets", json!({}), None)?;
     let mut existing = HashSet::new();
     for item in listed["targetInfos"]
@@ -217,6 +233,10 @@ fn create_owned_page(
     if existing.contains(target) {
         return Err("核验页与已有页面编号冲突".into());
     }
+    Ok(target.to_owned())
+}
+
+fn verify_allocated_page(browser: &mut Browser, target: &str) -> Result<(), String> {
     let target_info = browser.command("Target.getTargetInfo", json!({"targetId":target}), None)?;
     if target_info["targetInfo"]["targetId"] != target
         || target_info["targetInfo"]["type"] != "page"
@@ -224,7 +244,7 @@ fn create_owned_page(
     {
         return Err("核验页的实际归属已变化，请检查原窗口".into());
     }
-    Ok(target.to_owned())
+    Ok(())
 }
 
 fn close_owned_page(
