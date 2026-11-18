@@ -256,6 +256,17 @@ impl Server {
             CHECK_BOOTSTRAP | CHECK_ACCOUNT | if with_attachment { CHECK_ATTACHMENT } else { 0 };
         move || requests.load(Ordering::Acquire) & expected == expected
     }
+
+    pub(crate) fn knowledge_registrar(&self) -> impl FnOnce(crate::workspace::knowledge::SelectedRoot, Vec<PathBuf>) -> Result<(), String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move |root, folders| {
+            let _guard = backend.native_mutation.lock().map_err(|_| "当前无法保存知识库登记")?;
+            if backend.closing.load(Ordering::Acquire) {
+                return Err("工作台正在关闭，未保存知识库登记".into());
+            }
+            crate::workspace::knowledge::register(&backend.engine.app_data, &root, &folders).map(|_| ())
+        }
+    }
 }
 
 impl Drop for Server {

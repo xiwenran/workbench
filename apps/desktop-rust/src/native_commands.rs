@@ -79,6 +79,35 @@ pub async fn workbench_pick_directory(
 }
 
 #[tauri::command]
+pub async fn workbench_register_knowledge(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+) -> Result<bool, String> {
+    verify_origin(&window, &origin)?;
+    let Some(folder) = rfd::AsyncFileDialog::new()
+        .set_title("选择知识库根目录")
+        .set_parent(&window)
+        .pick_folder().await else { return Ok(false); };
+    let chosen = folder.path().to_owned();
+    let root = tauri::async_runtime::spawn_blocking(move || crate::workspace::knowledge::SelectedRoot::new(chosen))
+        .await.map_err(|_| "知识库根目录不可读取")??;
+    verify_origin(&window, &origin)?;
+    let Some(folders) = rfd::AsyncFileDialog::new()
+        .set_title("选择只读目录，选库根表示读取整个知识库")
+        .set_directory(root.path())
+        .set_parent(&window)
+        .pick_folders().await else { return Ok(false); };
+    verify_origin(&window, &origin)?;
+    let paths = folders.into_iter().map(|folder| folder.path().to_owned()).collect();
+    let register = host.lock().map_err(|_| "知识库服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?.knowledge_registrar();
+    tauri::async_runtime::spawn_blocking(move || register(root, paths))
+        .await.map_err(|_| "知识库登记未完成")??;
+    Ok(true)
+}
+
+#[tauri::command]
 pub async fn workbench_pick_attachments(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,

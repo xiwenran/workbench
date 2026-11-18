@@ -746,6 +746,22 @@ try {
     else activateModule('visual');
   });
   knowledgeNav.addEventListener('click', () => activateModule('knowledge'));
+  document.getElementById('knowledge-register').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    if (button.disabled) return;
+    button.disabled = true;
+    const status = document.getElementById('knowledge-status');
+    status.textContent = '请选择库根，再选择允许读取的目录。';
+    try {
+      const saved = await window.__TAURI_INTERNALS__.invoke('workbench_register_knowledge');
+      if (saved) wasm.open_knowledge();
+      else status.textContent = '';
+    } catch (error) {
+      status.textContent = typeof error === 'string' ? error : '知识库目录尚未登记。';
+    } finally {
+      button.disabled = false;
+    }
+  });
   document.getElementById('knowledge-refresh').addEventListener('click', () => wasm.open_knowledge());
   knowledgeLibraries.addEventListener('change', () => { pendingKnowledgeSection = ''; knowledgeAction('book', knowledgeLibraries.value); });
   knowledgeRoots.addEventListener('change', () => { pendingKnowledgeSection = ''; knowledgeAction('root', knowledgeRoots.value); });

@@ -5,9 +5,14 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{cmp::Ordering, collections::HashSet, fs, io::{self, Read}, path::{Component, Path, PathBuf}, time::UNIX_EPOCH};
 
+#[path = "knowledge_registration.rs"]
+mod registration;
+pub(crate) use registration::{register, SelectedRoot};
+
 const MAX_TEXT: u64 = 1 << 20;
 const MAX_IMAGE: u64 = 10 << 20;
 const PAGE_SIZE: usize = 100;
+const PINNED_REVISION_PREFIX: &str = "rust-dir-";
 
 struct Library {
     id: String,
@@ -16,6 +21,7 @@ struct Library {
     enabled: bool,
     scope: String,
     identity: Option<(u64, u64)>,
+    revision: String,
 }
 
 struct Registry {
@@ -27,6 +33,7 @@ struct Reader {
     library: Library,
     root: Dir,
     identity: Identity,
+    anchors: Vec<(String, Dir)>,
 }
 
 pub(crate) fn libraries(app_data: &Path) -> Result<Value, String> {
@@ -38,19 +45,26 @@ pub(crate) fn libraries(app_data: &Path) -> Result<Value, String> {
     Ok(json!({"activeId":registry.active,"libraries":libraries}))
 }
 
-fn registry(app_data: &Path) -> Result<Registry, String> {
+fn config_value(app_data: &Path) -> Result<Value, String> {
     let path = app_data.join("knowledge-library.json");
-    let value = match read_config(&path) {
-        Ok(value) => value,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Value::Null,
-        Err(_) => return Err("知识库登记无法读取，请检查连接配置".into()),
-    };
+    match read_config(&path) {
+        Ok(value) => Ok(value),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Value::Null),
+        Err(_) => Err("知识库登记无法读取，请检查连接配置".into()),
+    }
+}
+
+fn registry(app_data: &Path) -> Result<Registry, String> {
+    parse_registry(&config_value(app_data)?)
+}
+
+fn parse_registry(value: &Value) -> Result<Registry, String> {
     if value.is_null() { return Ok(Registry { active:None, libraries:Vec::new() }); }
     if value["version"] != 2 {
         if value.get("version").is_some() { return Err("知识库登记版本不支持".into()); }
         let legacy_id = format!("{:x}", Sha256::digest(format!(r#"{{"root":{},"allowedDirectories":{},"enabled":{}}}"#,
             value["root"], value["allowedDirectories"], value["enabled"])));
-        let library = Library::parse(&value, &legacy_id, "legacy", false)?;
+        let library = Library::parse(value, &legacy_id, "legacy", false)?;
         return Ok(Registry { active:Some(legacy_id), libraries:vec![library] });
     }
     let nonce = value["activationNonce"].as_str().filter(|text| !text.is_empty()).ok_or("知识库登记格式无效")?;
@@ -81,13 +95,7 @@ impl Library {
             && !(stored && matches!(key.as_str(), "id" | "rootIdentity" | "authorizationRevision"))) || value["readonly"] != true {
             return Err("知识库需要明确的只读授权".into());
         }
-        let root = value["root"].as_str().map(PathBuf::from).filter(|path| path.is_absolute()
-            && path.components().all(|part| match part {
-                Component::Normal(item) => item.to_str().is_some_and(safe_part),
-                Component::Prefix(prefix) => matches!(prefix.kind(), std::path::Prefix::Disk(_)),
-                Component::RootDir => true,
-                _ => false,
-            })).ok_or("知识库根目录无效")?;
+        let root = value["root"].as_str().map(PathBuf::from).filter(|path| valid_root(path)).ok_or("知识库根目录无效")?;
         let enabled = value["enabled"].as_bool().ok_or("知识库启用状态无效")?;
         let directories = value["allowedDirectories"].as_array().filter(|items| !items.is_empty() && items.len() <= 32)
             .ok_or("知识库没有有效的许可目录")?;
@@ -99,17 +107,29 @@ impl Library {
         let revision = if stored {
             value["authorizationRevision"].as_str().filter(|rev| !rev.is_empty()).ok_or("知识库授权版本无效")?
         } else { "legacy" };
-        let identity = if let Some(identity) = value.get("rootIdentity") {
-            Some(decode_identity(identity)?)
-        } else if revision == "legacy" { None }
-        else { return Err("缺少知识库目录身份，请重新登记".into()) };
+        let identity = match value.get("rootIdentity") {
+            Some(identity) if cfg!(windows) && identity.get("win32").is_none()
+                && identity["dev"].as_u64().is_some() && identity["ino"].as_u64().is_some() => None,
+            Some(identity) => Some(decode_identity(identity)?),
+            None if revision == "legacy" => None,
+            None => return Err("缺少知识库目录身份，请重新登记".into()),
+        };
         let scope = format!("{:x}", Sha256::digest(json!([id,nonce,value]).to_string().as_bytes()));
-        Ok(Self { id:id.to_owned(), root, allowed, enabled, scope, identity })
+        Ok(Self { id:id.to_owned(), root, allowed, enabled, scope, identity, revision:revision.to_owned() })
     }
 
     fn allows(&self, path: &str) -> bool {
         self.allowed.iter().any(|dir| dir == "." || path == dir || path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/')))
     }
+}
+
+fn valid_root(root: &Path) -> bool {
+    root.is_absolute() && root.components().all(|part| match part {
+        Component::Normal(item) => item.to_str().is_some_and(safe_part),
+        Component::Prefix(prefix) => matches!(prefix.kind(), std::path::Prefix::Disk(_)),
+        Component::RootDir => true,
+        _ => false,
+    })
 }
 
 #[cfg(windows)]
@@ -134,22 +154,12 @@ impl Reader {
         if cfg!(windows) && library.identity.is_none() {
             return Err("Windows 知识库需要重新登记目录身份".into());
         }
-        if dunce::canonicalize(&library.root).ok().as_ref() != Some(&library.root) {
-            return Err("知识库根目录不可用或包含符号链接".into());
-        }
-        let file = open_read_only(&library.root).map_err(|_| "知识库根目录不可访问")?;
-        let metadata = file.metadata().map_err(|_| "知识库根目录不可访问")?;
-        let identity = identify(&file).map_err(|_| "知识库根目录身份不可读")?;
-        if !metadata.is_dir() || library.identity.is_some_and(|pair| pair != (identity.device, identity.inode)) {
+        let (root, identity) = open_root(&library.root)?;
+        if library.identity.is_some_and(|pair| pair != (identity.device, identity.inode)) {
             return Err("知识库根目录身份已变化，请重新登记".into());
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            if metadata.file_attributes() & 0x400 != 0 { return Err("知识库根目录包含重解析点".into()); }
-        }
-        let root = Dir::from_std_file(file);
-        Ok(Self { library, root, identity })
+        let anchors = open_anchors(app_data, &library, &root)?;
+        Ok(Self { library, root, identity, anchors })
     }
 
     fn check_path<'a>(&self, path: &'a str) -> Result<&'a str, String> {
@@ -165,6 +175,76 @@ impl Reader {
         }
         Ok(())
     }
+
+    fn location<'a, 'p>(&'a self, path: &'p str) -> io::Result<(&'a Dir, &'p str)> {
+        self.check_path(path).map_err(io::Error::other)?;
+        if self.anchors.is_empty() { return Ok((&self.root, path)); }
+        self.anchors.iter().filter_map(|(part, dir)| {
+            if part == "." { Some((part.len(), dir, path)) }
+            else if part == path { Some((part.len(), dir, ".")) }
+            else { path.strip_prefix(part).and_then(|rest| rest.strip_prefix('/')).map(|suffix| (part.len(), dir, suffix)) }
+        }).max_by_key(|(length, _, _)| *length).map(|(_, dir, suffix)| (dir, suffix))
+            .ok_or_else(|| io::Error::other("路径不在所选的知识库目录内"))
+    }
+
+    fn directory(&self, path: &str) -> io::Result<Dir> {
+        let (root, suffix) = self.location(path)?;
+        directory(root, suffix)
+    }
+
+    fn file(&self, path: &str) -> io::Result<fs::File> {
+        let (root, suffix) = self.location(path)?;
+        if suffix == "." { return Err(io::Error::other("请选择知识文件")); }
+        file(root, suffix)
+    }
+}
+
+fn binding_file(app_data: &Path, revision: &str) -> Result<PathBuf, String> {
+    let id = revision.strip_prefix(PINNED_REVISION_PREFIX)
+        .filter(|id| crate::conversations::is_thread_id(id)).ok_or("知识库目录授权编号无效")?;
+    let parent = app_data.join("knowledge-directory-bindings");
+    if dunce::canonicalize(&parent).ok().as_ref() != Some(&parent) {
+        return Err("找不到知识库目录授权，请重新登记".into());
+    }
+    Ok(parent.join(format!("{id}.json")))
+}
+
+fn open_anchors(app_data: &Path, library: &Library, root: &Dir) -> Result<Vec<(String, Dir)>, String> {
+    if !library.revision.starts_with(PINNED_REVISION_PREFIX) { return Ok(Vec::new()); }
+    let saved = read_config(&binding_file(app_data, &library.revision)?).map_err(|_| "知识库目录授权无法读取，请重新登记")?;
+    let identities = saved["directories"].as_object().filter(|dirs| dirs.len() == library.allowed.len())
+        .ok_or("知识库目录授权范围无效")?;
+    if saved["libraryId"] != library.id { return Err("知识库目录授权归属无效".into()); }
+    library.allowed.iter().map(|path| {
+        let expected = identities.get(path).and_then(Value::as_array).filter(|entry| entry.len() == 2)
+            .ok_or("知识库目录缺少授权身份")?;
+        let dir = directory(root, path).map_err(|_| "已授权的知识库目录已不可用，请重新登记")?;
+        let actual = directory_identity(&dir).map_err(|_| "无法读取知识库目录身份")?;
+        if expected[0].as_u64() != Some(actual.device) || expected[1].as_u64() != Some(actual.inode) {
+            return Err("已授权的知识库目录已被替换，请重新登记".into());
+        }
+        Ok((path.clone(), dir))
+    }).collect()
+}
+
+fn directory_identity(dir: &Dir) -> io::Result<Identity> {
+    identify(&dir.try_clone()?.into_std_file())
+}
+
+fn open_root(path: &Path) -> Result<(Dir, Identity), String> {
+    if !valid_root(path) || dunce::canonicalize(path).ok().as_deref() != Some(path) {
+        return Err("知识库根目录不可用或包含符号链接".into());
+    }
+    let file = open_read_only(path).map_err(|_| "知识库根目录不可访问")?;
+    let metadata = file.metadata().map_err(|_| "知识库根目录不可访问")?;
+    if !metadata.is_dir() { return Err("知识库根目录类型无效".into()); }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 { return Err("知识库根目录包含重解析点".into()); }
+    }
+    let identity = identify(&file).map_err(|_| "知识库根目录身份不可读")?;
+    Ok((Dir::from_std_file(file), identity))
 }
 
 fn read_config(path: &Path) -> io::Result<Value> {
@@ -227,7 +307,7 @@ pub(crate) fn list(app_data: &Path, library: &str, scope: &str, path: &str, orde
     if !matches!(order, "name" | "modified") { return Err("知识库排序方式无效".into()); }
     let reader = Reader::open(app_data, library, scope)?;
     let path = reader.check_path(path)?;
-    let dir = directory(&reader.root, path).map_err(|_| "知识库目录不可读")?;
+    let dir = reader.directory(path).map_err(|_| "知识库目录不可读")?;
     let mut entries = Vec::new();
     for entry in dir.entries().map_err(|_| "知识库目录不可读")? {
         let entry = entry.map_err(|_| "知识库目录条目不可读")?;
@@ -236,7 +316,7 @@ pub(crate) fn list(app_data: &Path, library: &str, scope: &str, path: &str, orde
         let kind = entry.file_type().map_err(|_| "知识库目录条目不可读")?;
         if !kind.is_dir() && !(kind.is_file() && name.to_ascii_lowercase().ends_with(".md")) { continue; }
         let relative = if path == "." { name.to_owned() } else { format!("{path}/{name}") };
-        let modified = (!kind.is_dir()).then(|| file(&reader.root, &relative).ok()).flatten()
+        let modified = (!kind.is_dir()).then(|| reader.file(&relative).ok()).flatten()
             .and_then(|file| file.metadata().ok()).and_then(|meta| meta.modified().ok()).and_then(|time| time.duration_since(UNIX_EPOCH).ok())
             .map(|time| time.as_millis() as u64).unwrap_or_default();
         entries.push(json!({"path":relative,"name":name,"type":if kind.is_dir() {"directory"} else {"file"},"modified":modified}));
@@ -294,7 +374,7 @@ pub(crate) fn resolve_wiki(app_data: &Path, library: &str, scope: &str, document
     if image && !name.rsplit_once('.').is_some_and(|(_,suffix)| matches!(suffix.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif")) {
         return Err("知识页的内嵌图片格式不支持".into());
     }
-    let candidate = |path: &str| reader.check_path(path).is_ok() && file(&reader.root,path).is_ok_and(|file| {
+    let candidate = |path: &str| reader.file(path).is_ok_and(|file| {
         file.metadata().is_ok_and(|meta| meta.is_file()) && identify(&file).is_ok_and(|identity| identity.links == 1)
     });
     let mut matches = HashSet::new();
@@ -309,7 +389,7 @@ pub(crate) fn resolve_wiki(app_data: &Path, library: &str, scope: &str, document
         let mut scanned = 0;
         while let Some(path) = directories.pop().filter(|path| reader.library.allows(path)) {
             if !seen.insert(path.clone()) { continue; }
-            let dir = directory(&reader.root,&path).map_err(|_| "目录不可读，无法唯一定位引用")?;
+            let dir = reader.directory(&path).map_err(|_| "目录不可读，无法唯一定位引用")?;
             for entry in dir.entries().map_err(|_| "目录不可读，无法唯一定位引用")? {
                 scanned += 1;
                 if scanned > 2000 { return Err("库内文件较多，请使用完整的库内引用路径".into()); }
@@ -343,10 +423,10 @@ pub(crate) fn asset(app_data: &Path, library: &str, scope: &str, path: &str) -> 
 fn content(app_data: &Path, library: &str, scope: &str, path: &str, limit: u64) -> Result<Vec<u8>, String> {
     let reader = Reader::open(app_data, library, scope)?;
     let path = reader.check_path(path)?;
-    let opened = file(&reader.root, path).map_err(|_| "知识库文件无法安全打开")?;
+    let opened = reader.file(path).map_err(|_| "知识库文件无法安全打开")?;
     let identity = identify(&opened).map_err(|_| "知识库文件身份无法读取")?;
     let bytes = read_bounded(opened, limit).map_err(|error| error.to_string())?;
-    let current = file(&reader.root, path).and_then(|file| identify(&file)).map_err(|_| "知识库文件在读取期间已移动")?;
+    let current = reader.file(path).and_then(|file| identify(&file)).map_err(|_| "知识库文件在读取期间已移动")?;
     if current != identity { return Err("知识库文件身份发生变化".into()); }
     reader.unchanged(app_data)?;
     Ok(bytes)

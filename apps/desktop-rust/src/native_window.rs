@@ -48,7 +48,8 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
             crate::native_commands::workbench_pick_directory,
             crate::native_commands::workbench_pick_attachments,
             crate::native_commands::workbench_export_rongjing,
-            crate::native_commands::workbench_codex_login
+            crate::native_commands::workbench_codex_login,
+            crate::native_commands::workbench_register_knowledge
         ])
         .setup(move |app| {
             let capability = tauri::ipc::CapabilityBuilder::new("workbench-files")
@@ -57,7 +58,8 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
                 .permission("allow-workbench-pick-directory")
                 .permission("allow-workbench-pick-attachments")
                 .permission("allow-workbench-export-rongjing")
-                .permission("allow-workbench-codex-login");
+                .permission("allow-workbench-codex-login")
+                .permission("allow-workbench-register-knowledge");
             app.add_capability(capability)?;
             WebviewWindowBuilder::new(app, "workbench", WebviewUrl::External(launch))
                 .title("工作台")

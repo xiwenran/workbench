@@ -4,6 +4,7 @@ fn main() {
         "workbench_pick_attachments",
         "workbench_export_rongjing",
         "workbench_codex_login",
+        "workbench_register_knowledge",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(native))
         .expect("Tauri project configuration");
