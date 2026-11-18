@@ -195,6 +195,10 @@ const visualForm = document.getElementById('visual-form');
 const visualPreview = document.getElementById('visual-preview-dialog');
 const publishingPage = document.getElementById('publishing-page');
 const publishingNav = document.getElementById('publishing-nav');
+const productsNav = document.getElementById('products-nav');
+const productsPage = document.getElementById('products-page');
+const productPreview = document.getElementById('product-preview');
+const productTrash = document.getElementById('product-trash');
 const knowledgePage = document.getElementById('knowledge-page');
 const knowledgeNav = document.getElementById('knowledge-nav');
 const knowledgeLibraries = document.getElementById('knowledge-libraries');
@@ -246,6 +250,8 @@ const elements = new Map([
   [40, knowledgeOrder], [41, knowledgeConnections],
   [46, document.getElementById('knowledge-editor-body')],
   [49, document.getElementById('publishing-content')],
+  [50, document.getElementById('products-content')],
+  [51, document.getElementById('product-preview-content')],
 ]);
 let wasm;
 let eventSource;
@@ -491,10 +497,12 @@ function activateModule(module) {
   visualPage.hidden = module !== 'visual';
   knowledgePage.hidden = module !== 'knowledge';
   publishingPage.hidden = module !== 'publishing';
+  if (productsPage) productsPage.hidden = module !== 'products';
   historyPage.hidden = module !== 'history';
   skillsPage.hidden = module !== 'skills';
   document.querySelector('.conversation-layout').hidden = module !== 'conversation';
-  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [visualNav, 'visual'], [publishingNav, 'publishing'], [knowledgeNav, 'knowledge'], [historyNav, 'history'], [skillsNav, 'skills']]) {
+  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [visualNav, 'visual'], [publishingNav, 'publishing'], [productsNav, 'products'], [knowledgeNav, 'knowledge'], [historyNav, 'history'], [skillsNav, 'skills']]) {
+    if (!button) continue;
     const selected = module === name;
     button.classList.toggle('nav-current', selected);
     if (selected) button.setAttribute('aria-current', 'page');
@@ -506,6 +514,7 @@ function activateModule(module) {
   if (module === 'knowledge') wasm.open_knowledge();
   if (module === 'history') wasm.open_history();
   if (module === 'publishing') wasm.open_publishing();
+  if (module === 'products') wasm.open_products();
   if (module === 'video') {
     if (!videoPage.querySelector('[data-shot-dirty]')) wasm.open_video();
   } else {
@@ -1880,6 +1889,36 @@ try {
       (ptr, len) => wasm.save_history_reply(ptr, len));
   });
   skillsNav.addEventListener('click', () => activateModule('skills'));
+  productsNav?.addEventListener('click', () => activateModule('products'));
+  document.getElementById('products-refresh')?.addEventListener('click', () => wasm.open_products());
+  const updateProduct = input => transfer(JSON.stringify(input), (ptr,len) => wasm.update_products(ptr,len));
+  productsPage?.addEventListener('submit', event => {
+    const form = event.target.closest('form[data-product-action]');
+    if (!form) return;
+    event.preventDefault();
+    updateProduct({action:form.dataset.productAction,...Object.fromEntries(new FormData(form))});
+  });
+  productsPage?.addEventListener('click', event => {
+    const preview = event.target.closest('[data-product-preview]');
+    if (preview) {
+      const ready = transfer(preview.dataset.productPreview, (ptr,len) => wasm.open_product_preview(ptr,len));
+      if (ready && !productPreview.open) productPreview.showModal();
+      return;
+    }
+    const remove = event.target.closest('[data-product-trash]');
+    if (remove && !productTrash.open) {
+      if (productPreview.open) productPreview.close();
+      productTrash.returnValue = '';
+      productTrash.dataset.templateId = remove.dataset.productTrash;
+      document.getElementById('product-trash-message').textContent = '将「' + remove.dataset.productName + '」移入模板回收区。';
+      productTrash.showModal();
+    }
+  });
+  productTrash?.addEventListener('close', () => {
+    const id = productTrash.dataset.templateId;
+    delete productTrash.dataset.templateId;
+    if (id && productTrash.returnValue === 'confirm') updateProduct({action:'trash',id});
+  });
   publishingNav.addEventListener('click', () => activateModule('publishing'));
   document.getElementById('publishing-refresh').addEventListener('click', () => {
     const remote = publishingPage.querySelector('[data-feishu-read], [data-yixiaoer-read]');

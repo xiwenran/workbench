@@ -270,3 +270,15 @@ body { margin: 0; }
   .video-settings-fields { grid-template-columns: 1fr; }
 }
 @media (max-width: 670px) { .rongjing-work { grid-template-columns: 1fr; overflow: auto; } .rongjing-controls, .rongjing-results { overflow: visible; } }
+.product-workspace { min-height: 0; overflow: auto; padding: 14px 20px; }
+.product-tools { display: flex; flex-wrap: wrap; align-items: start; gap: 16px; }
+.product-tools form { display: grid; gap: 8px; margin-block: 8px; }
+.product-tools label { display: grid; gap: 4px; }
+.product-tools input { font: inherit; padding: 5px 8px; min-width: min(260px, 70vw); }
+.product-output span { overflow-wrap: anywhere; }
+.product-templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; }
+.product-template { display: grid; gap: 5px; width: 100%; text-align: start; }
+.product-template img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; }
+.product-preview-images { display: grid; gap: 12px; }
+.product-preview-images figure { margin: 0; }
+.product-preview-images img { display: block; max-width: min(72vw, 780px); max-height: 64vh; object-fit: contain; }

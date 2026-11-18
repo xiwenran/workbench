@@ -25,7 +25,8 @@ if (mac && (process.platform !== 'darwin' || !destination.endsWith('.app'))) {
 }
 const sourceCommit = execFileSync('git', ['rev-parse', '--short=8', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 const sourceModified = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal', '--',
-  'apps/desktop-rust', 'vendor/codex/manifest.json', 'web/public/branding'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
+  'apps/desktop-rust', 'vendor/codex/manifest.json', 'web/public/branding',
+  'resources/product-workspace/skills/xiaohongshu-product-upload/assets/product-marketing'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
 const version = `v${config.version} (${sourceCommit})`;
 const engine = JSON.parse(await readFile(await bundledFile(`vendor/codex/${target}/codex-package.json`), 'utf8'));
 const codex = manifests.find(manifest => manifest.version === engine.version);
@@ -118,6 +119,14 @@ try {
   execFileSync(path.resolve(executable), ['--prepare-visual-previews', path.join(root, 'web/public/workflow-previews'), previews]);
   candidate.previewCount = (await readdir(previews)).length;
   candidate.previewBytes = await logicalSize(previews);
+  const productTemplates = path.join(resources, 'product-templates');
+  for (const id of ['blue-orange', 'purple-yellow', 'teal-coral', 'college', 'college-panel', 'college-note', 'editorial']) {
+    const file = id + '.png';
+    await copy(await bundledFile(
+      `resources/product-workspace/skills/xiaohongshu-product-upload/assets/product-marketing/${file}`, root,
+    ), path.join(productTemplates, file));
+  }
+  candidate.productTemplateBytes = await logicalSize(productTemplates);
   for (const name of Object.keys(files)) {
     const relative = `vendor/codex/${target}/${name}`;
     await copy(await bundledFile(relative), path.join(resources, relative));

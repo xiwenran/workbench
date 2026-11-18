@@ -16,6 +16,7 @@ mod knowledge_markdown;
 #[path = "../../src/model_choice.rs"]
 mod model_choice;
 mod publishing;
+mod products;
 mod rongjing;
 mod skills;
 mod transcript;
@@ -165,6 +166,7 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
     if visual::receive(request, status, result.as_ref().ok()) { return; }
     if knowledge::receive(request, status, result.as_ref().ok()) { return; }
     if publishing::receive(request, status, result.as_ref().ok()) { return; }
+    if products::receive(request, status, result.as_ref().ok()) { return; }
     if request == RECOVERY_REVIEW {
         if let (201, Ok(ref reply)) = (status, &result) {
             if let (Some(thread), Some(turn)) = (reply["threadId"].as_str(), reply["turnId"].as_str()) {
@@ -299,6 +301,7 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
             rongjing::workspace(&state);
             video::workspace(&state);
             publishing::workspace(&state);
+            products::workspace(&state);
             if let Some(name) = state["settings"]["workspaceName"].as_str() {
                 set_text(WORKSPACE_TITLE, name.as_ptr(), name.len());
             }
