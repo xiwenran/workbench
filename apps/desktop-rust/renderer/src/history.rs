@@ -1,17 +1,19 @@
 use super::{
-    get, next_request, set_markup,
+    get, next_request, post, selected_thread, set_markup, set_text,
     transcript::{escape, url_value},
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{cell::RefCell, fmt::Write};
 
 const LIST: u32 = 26;
 const DETAIL: u32 = 27;
+const SAVE_NOTICE: u32 = 28;
 
 #[derive(Default)]
 struct History {
     list_request: Option<u32>,
     detail_request: Option<u32>,
+    confirmation: Option<(u32, usize)>,
     selected: Option<usize>,
     records: Vec<Value>,
     errors: Vec<String>,
@@ -19,10 +21,14 @@ struct History {
 
 thread_local! {
     static STATE: RefCell<History> = RefCell::new(History::default());
+    static SAVING_REPLY: RefCell<Option<(u32, String)>> = const { RefCell::new(None) };
 }
 
 #[no_mangle]
 pub extern "C" fn open_history() {
+    if STATE.with(|state| state.borrow().confirmation.is_some()) {
+        return;
+    }
     let request = next_request();
     STATE.with(|state| {
         *state.borrow_mut() = History {
@@ -33,6 +39,59 @@ pub extern "C" fn open_history() {
     markup(LIST, "<p role=\"status\">正在读取记录…</p>");
     markup(DETAIL, "");
     request_get("/api/history", request);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn save_history_reply(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let (Some(thread), Ok(data)) = (selected_thread(), serde_json::from_slice::<Value>(&bytes))
+    else {
+        return;
+    };
+    let (Some(turn), Some(item)) = (data["turnId"].as_str(), data["itemId"].as_str()) else {
+        return;
+    };
+    let request = next_request();
+    if !SAVING_REPLY.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.is_some() {
+            return false;
+        }
+        *state = Some((request, thread.clone()));
+        true
+    }) {
+        return;
+    }
+    save_notice("正在保存这段文字…");
+    request_post(
+        "/api/history/save-reply",
+        &json!({"threadId":thread,"turnId":turn,"itemId":item}),
+        request,
+    );
+}
+
+#[no_mangle]
+pub extern "C" fn confirm_history() {
+    let request = next_request();
+    let pending = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.confirmation.is_some() {
+            return None;
+        }
+        let index = state.selected?;
+        let item = state.records.get(index)?;
+        if item["status"] == "confirmed" {
+            return None;
+        }
+        let body = json!({"projectId":item["projectId"].as_str()?,"id":item["id"].as_str()?});
+        state.confirmation = Some((request, index));
+        state.detail_request = None;
+        Some(body)
+    });
+    if let Some(body) = pending {
+        markup(DETAIL, "<p role=\"status\">正在确认成品…</p>");
+        request_post("/api/history/confirm", &body, request);
+    }
 }
 
 #[no_mangle]
@@ -53,6 +112,9 @@ pub extern "C" fn select_history(index: usize) {
 }
 
 pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
+    if receive_change(request, status, data) {
+        return true;
+    }
     let target = STATE.with(|state| {
         let mut state = state.borrow_mut();
         if state.list_request == Some(request) {
@@ -99,6 +161,69 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
     true
 }
 
+fn receive_change(request: u32, status: u32, data: Option<&Value>) -> bool {
+    let saved_thread = SAVING_REPLY.with(|state| {
+        let mut state = state.borrow_mut();
+        if state
+            .as_ref()
+            .is_some_and(|(pending, _)| *pending == request)
+        {
+            state.take().map(|(_, thread)| thread)
+        } else {
+            None
+        }
+    });
+    if let Some(thread) = saved_thread {
+        if selected_thread().as_deref() == Some(thread.as_str()) {
+            if let Some(name) = data
+                .filter(|_| status == 200)
+                .and_then(|data| data["item"]["projectName"].as_str())
+            {
+                save_notice(&format!("已保存到「{name}」的创作记录。"));
+            } else {
+                save_notice(
+                    data.and_then(|data| data["error"].as_str())
+                        .unwrap_or("保存结果未确认，请在创作记录中查看。"),
+                );
+            }
+        }
+        return true;
+    }
+    let pending = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state
+            .confirmation
+            .is_some_and(|(pending, _)| pending == request)
+        {
+            state
+                .confirmation
+                .take()
+                .map(|(_, index)| (index, state.selected == Some(index)))
+        } else {
+            None
+        }
+    });
+    let Some((index, selected)) = pending else {
+        return false;
+    };
+    if let Some(data) = data.filter(|data| status == 200 && data["item"]["status"] == "confirmed") {
+        STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            state.records[index] = data["item"].clone();
+            if selected {
+                state.detail_request = None;
+            }
+        });
+        render_list();
+        if selected {
+            render_detail(data);
+        }
+    } else if selected {
+        error(DETAIL, data, "确认状态未回读，请重新打开记录。", false);
+    }
+    true
+}
+
 fn render_list() {
     let html = STATE.with(|state| {
         let state = state.borrow();
@@ -133,6 +258,9 @@ fn render_detail(data: &Value) {
     let tool = text(item, "tool");
     let timestamp = item["timestamp"].as_u64().unwrap_or_default();
     let mut content = format!("<header><h2>{title}</h2><p>{tool} · <time data-history-date=\"{timestamp}\"></time></p></header>");
+    if item["status"] != "confirmed" {
+        content.push_str("<button type=\"button\" data-confirm-history>确认成品</button>");
+    }
     if let Some(body) = data["text"].as_str() {
         write!(content, "<pre>{}</pre>", escape(body)).unwrap();
     }
@@ -175,6 +303,23 @@ fn text(item: &Value, field: &str) -> String {
 
 fn request_get(path: &str, request: u32) {
     unsafe { get(path.as_ptr(), path.len(), request) }
+}
+
+fn request_post(path: &str, body: &Value, request: u32) {
+    let body = body.to_string();
+    unsafe {
+        post(
+            path.as_ptr(),
+            path.len(),
+            body.as_ptr(),
+            body.len(),
+            request,
+        )
+    }
+}
+
+pub(super) fn save_notice(message: &str) {
+    unsafe { set_text(SAVE_NOTICE, message.as_ptr(), message.len()) }
 }
 
 fn markup(target: u32, value: &str) {

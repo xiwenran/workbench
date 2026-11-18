@@ -60,7 +60,7 @@ const elements = new Map([
   [21, document.getElementById('video-title')], [22, document.getElementById('video-notice')],
   [23, accountActions], [24, document.getElementById('skills-list')],
   [25, document.getElementById('skill-options')],
-  [26, historyList], [27, historyDetail],
+  [26, historyList], [27, historyDetail], [28, document.getElementById('conversation-save-notice')],
 ]);
 let wasm;
 let eventSource;
@@ -678,6 +678,14 @@ try {
     if (event.target.closest('[data-reload-history]')) wasm.open_history();
     const button = event.target.closest('[data-history-index]');
     if (button) wasm.select_history(Number(button.dataset.historyIndex));
+  });
+  historyDetail.addEventListener('click', event => {
+    if (event.target.closest('[data-confirm-history]')) wasm.confirm_history();
+  });
+  transcriptScroll.addEventListener('click', event => {
+    const button = event.target.closest('[data-save-reply]');
+    if (button) transfer(JSON.stringify({ turnId: button.dataset.turn, itemId: button.dataset.item }),
+      (ptr, len) => wasm.save_history_reply(ptr, len));
   });
   skillsNav.addEventListener('click', () => activateModule('skills'));
   document.getElementById('pick-skill').addEventListener('click', () => {

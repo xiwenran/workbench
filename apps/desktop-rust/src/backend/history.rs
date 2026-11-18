@@ -1,13 +1,63 @@
-use super::{error, state_json, Backend, Body};
+use super::{error, json_response, state_json, Backend, Body};
 use crate::workspace::history;
-use http_body_util::{BodyExt, StreamBody};
+use http_body_util::{BodyExt, Limited, StreamBody};
 use hyper::{
-    body::{Bytes, Frame},
+    body::{Bytes, Frame, Incoming},
     header::{self, HeaderValue},
     Response, StatusCode, Uri,
 };
+use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
 use tokio::io::AsyncReadExt;
+
+pub(super) async fn change(backend: Arc<Backend>, save: bool, body: Incoming) -> Response<Body> {
+    let body = match Limited::new(body, 16 * 1024).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "创作记录请求过大"),
+    };
+    let data: Value = match serde_json::from_slice(&body) {
+        Ok(data) => data,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "创作记录请求格式无效"),
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        let _guard = backend
+            .native_mutation
+            .lock()
+            .map_err(|_| "创作记录暂不可写")?;
+        let fields = data.as_object().ok_or("创作记录请求格式无效")?;
+        let read = |name: &str| {
+            data[name]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .ok_or("缺少创作记录编号")
+        };
+        if save && fields.len() == 3 {
+            let (thread, turn, item) = (read("threadId")?, read("turnId")?, read("itemId")?);
+            let (text, project) =
+                crate::conversations::saved_reply(&backend.engine, thread, turn, item)?;
+            history::save_reply(
+                &backend.workspace,
+                project.as_deref(),
+                thread,
+                turn,
+                item,
+                &text,
+            )
+            .map_err(|error| error.to_string())
+        } else if !save && fields.len() == 2 {
+            history::confirm(&backend.workspace, read("projectId")?, read("id")?)
+                .map_err(|error| error.to_string())
+        } else {
+            Err("创作记录请求格式无效".into())
+        }
+    })
+    .await;
+    match result {
+        Ok(Ok(value)) => json_response(StatusCode::OK, value),
+        Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "创作记录写入失败"),
+    }
+}
 
 pub(super) async fn handle(backend: Arc<Backend>, uri: &Uri) -> Response<Body> {
     if uri.path() == "/api/history" {

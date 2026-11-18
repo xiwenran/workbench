@@ -50,8 +50,8 @@ pub fn render(thread: &str, data: &Value, tokens: Option<&HashMap<String, String
         .as_array()
         .into_iter()
         .flatten()
-        .flat_map(|turn| turn["items"].as_array().into_iter().flatten());
-    for item in items {
+        .flat_map(|turn| turn["items"].as_array().into_iter().flatten().map(move |item| (turn, item)));
+    for (turn, item) in items {
         match item["type"].as_str() {
             Some("userMessage") => {
                 result.push_str("<article class=\"message message--user\">");
@@ -78,6 +78,13 @@ pub fn render(thread: &str, data: &Value, tokens: Option<&HashMap<String, String
                 if let Some(content) = item.get("review").unwrap_or(&item["text"]).as_str() {
                     let visible = crate::conversation_text::ProtocolFilter::default().push(content);
                     text(&mut result, &Value::String(visible));
+                }
+                if data["link"].is_object() && item["type"] == "agentMessage"
+                    && matches!(turn["status"].as_str(), Some("completed" | "interrupted" | "failed" | "cancelled"))
+                {
+                    if let (Some(turn), Some(message)) = (turn["id"].as_str(), item["id"].as_str()) {
+                        write!(result, "<button type=\"button\" data-save-reply data-turn=\"{}\" data-item=\"{}\">保存这段文字</button>", escape(turn), escape(message)).unwrap();
+                    }
                 }
                 result.push_str("</article>");
             }

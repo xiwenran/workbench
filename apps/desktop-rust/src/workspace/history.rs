@@ -15,6 +15,10 @@ use std::{
     time::UNIX_EPOCH,
 };
 
+#[path = "history_write.rs"]
+mod writes;
+pub(crate) use writes::{confirm, save_reply};
+
 const MAX_METADATA: u64 = 2 * 1024 * 1024;
 const MAX_TEXT_PREVIEW: u64 = 4 * 1024 * 1024;
 
@@ -476,5 +480,45 @@ mod tests {
         assert_eq!(mime, Some("image/png"));
         assert_eq!(bytes, fs::read(path.join("visuals").join(name)).unwrap());
         assert!(super::file(&workspace, id, visual_id, "../content/status.json").is_err());
+        let written = save_reply(
+            &workspace,
+            Some(id),
+            "fixture-thread",
+            "fixture-turn",
+            "fixture-message",
+            "# 新成品\n\n完整正文",
+        )
+        .unwrap();
+        let written_id = written["item"]["id"].as_str().unwrap();
+        let md = path.join(format!("content/items/{written_id}.md"));
+        let meta = path.join(format!("content/items/{written_id}.json"));
+        assert_eq!(fs::read_to_string(&md).unwrap(), "# 新成品\n\n完整正文");
+        let original: Value = serde_json::from_slice(&fs::read(&meta).unwrap()).unwrap();
+        assert_eq!(original["source"]["itemId"], "fixture-message");
+        assert_eq!(
+            confirm(&workspace, id, written_id).unwrap()["item"]["status"],
+            "confirmed"
+        );
+        assert_eq!(
+            save_reply(
+                &workspace,
+                Some(id),
+                "fixture-thread",
+                "fixture-turn",
+                "fixture-message",
+                "改后的回复"
+            )
+            .unwrap()["item"]["id"],
+            written_id
+        );
+        assert_eq!(fs::read_to_string(&md).unwrap(), "# 新成品\n\n完整正文");
+        assert_eq!(
+            confirm(&workspace, id, "normalized").unwrap()["item"]["status"],
+            "confirmed"
+        );
+        let states: Value =
+            serde_json::from_slice(&fs::read(path.join("content/status.json")).unwrap()).unwrap();
+        assert_eq!(states[visual_id], "confirmed");
+        assert_eq!(states["normalized"], "confirmed");
     }
 }

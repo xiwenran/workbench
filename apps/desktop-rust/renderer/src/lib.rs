@@ -375,6 +375,7 @@ fn request_thread(id: &str) {
     unsafe {
         if changed {
             flush_drafts();
+            history::save_notice("");
             COMPOSER.with(|composer| composer.borrow_mut().selection += 1);
             render_composer();
             LIVE.with(|timeline| timeline.replace(live::Timeline::new(request)));

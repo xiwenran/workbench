@@ -18,6 +18,39 @@ pub mod sending;
 pub(crate) mod skills;
 pub use index::list;
 
+pub(crate) fn saved_reply(
+    engine: &Engine,
+    thread: &str,
+    turn: &str,
+    item: &str,
+) -> Result<(String, Option<String>), String> {
+    if !is_thread_id(thread)
+        || [turn, item].into_iter().any(|id| id.is_empty() || id.len() > 512 || id.contains('\0'))
+    {
+        return Err("会话正文编号无效".into());
+    }
+    let link = index::links(engine)?.remove(thread).ok_or("此会话尚未登记到工作台")?;
+    let server = engine.server()?;
+    let data = server.request("thread/read", json!({"threadId":thread, "includeTurns":true}))?;
+    if data["thread"]["id"] != thread || data["thread"]["cwd"] != link["cwd"] {
+        return Err("原生会话归属不符".into());
+    }
+    let text = data["thread"]["turns"].as_array().into_iter().flatten()
+        .find(|row| {
+            row["id"] == turn
+                && matches!(row["status"].as_str(), Some("completed" | "interrupted" | "failed" | "cancelled"))
+        })
+        .and_then(|row| row["items"].as_array())
+        .and_then(|rows| rows.iter().find(|row| row["id"] == item && row["type"] == "agentMessage"))
+        .and_then(|row| row["text"].as_str()).ok_or("回复尚未结束或无法读取正文")?;
+    let visible = crate::conversation_text::ProtocolFilter::default().push(text);
+    let visible = public_text_with_limit(&visible, usize::MAX);
+    if visible.trim().is_empty() {
+        return Err("回复没有可保存的正文".into());
+    }
+    Ok((visible, link["projectId"].as_str().map(str::to_owned)))
+}
+
 pub fn is_thread_id(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(index, byte)| {
@@ -136,6 +169,10 @@ fn private_field(key: &str) -> bool {
 }
 
 fn public_text(text: &str) -> String {
+    public_text_with_limit(text, 16_384)
+}
+
+fn public_text_with_limit(text: &str, limit: usize) -> String {
     let mut text = text.to_owned();
     while let Some((start, open)) = ["<workbench-lark>", "<workbench-lark-context>"]
         .iter()
@@ -178,7 +215,7 @@ fn public_text(text: &str) -> String {
     let mut units = 0;
     for (index, char) in text.char_indices() {
         units += char.len_utf16();
-        if units > 16_384 {
+        if units > limit {
             text.truncate(index);
             text.push('…');
             break;
@@ -190,6 +227,44 @@ fn public_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the bundled runtime and an isolated legacy reply fixture"]
+    fn saves_the_full_native_reply_and_confirms_the_legacy_record() {
+        use crate::{codex::Runtime, profile::safe_subdir, workspace::{history, Workspace}};
+        use std::{fs, path::PathBuf, sync::Mutex};
+        let resources = PathBuf::from(std::env::var_os("WORKBENCH_TEST_CODEX_RESOURCES").unwrap());
+        let original = PathBuf::from(std::env::var_os("WORKBENCH_TEST_HISTORY_REPLY_TRANSCRIPT").unwrap());
+        let raw = fs::read(&original).unwrap();
+        let meta: Value = serde_json::from_slice(raw.split(|byte| *byte == b'\n').next().unwrap()).unwrap();
+        let thread = meta["payload"]["id"].as_str().unwrap();
+        let date = meta["payload"]["timestamp"].as_str().unwrap().get(..10).unwrap().replace('-', "/");
+        let temporary = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(temporary.path()).unwrap();
+        let app_data = safe_subdir(&root, "appData").unwrap();
+        let codex_home = safe_subdir(&app_data, "codex").unwrap();
+        let sessions = codex_home.join("sessions").join(date);
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(sessions.join(original.file_name().unwrap()), raw).unwrap();
+        let links = json!([{"threadId":thread,"cwd":meta["payload"]["cwd"],"provider":"openai"}]);
+        fs::write(app_data.join("codex-managed-conversation-links.json"), links.to_string()).unwrap();
+        let workspace = Workspace::new(app_data.clone(), safe_subdir(&root, "projects").unwrap());
+        let engine = Engine { runtime:Runtime::load(&resources).unwrap(), app_data, codex_home,
+            home:safe_subdir(&root, "home").unwrap(), connection:Mutex::new(None) };
+        let raw = engine.request("thread/read", json!({"threadId":thread,"includeTurns":true})).unwrap();
+        let (turn, message, expected) = raw["thread"]["turns"].as_array().unwrap().iter().find_map(|turn| {
+            turn["items"].as_array()?.iter().find(|item| item["type"] == "agentMessage")
+                .map(|item| (turn["id"].as_str().unwrap(), item["id"].as_str().unwrap(), item["text"].as_str().unwrap()))
+        }).expect("native reply in the fixture");
+        let (text, project) = saved_reply(&engine, thread, turn, message).unwrap();
+        assert_eq!(text, expected);
+        let saved = history::save_reply(&workspace, project.as_deref(), thread, turn, message, &text).unwrap();
+        let project_id = saved["item"]["projectId"].as_str().unwrap();
+        let item = saved["item"]["id"].as_str().unwrap();
+        let confirmed = history::confirm(&workspace, project_id, item).unwrap();
+        assert_eq!(confirmed["item"]["status"], "confirmed");
+        assert_eq!(confirmed["text"], text);
+    }
 
     #[test]
     fn public_history_preserves_image_paths_and_excludes_sensitive_fields() {
