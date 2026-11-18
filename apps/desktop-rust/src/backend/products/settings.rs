@@ -260,6 +260,22 @@ pub(super) fn netdisk_profile(app: &Path) -> Result<netdisk::Profile, String> {
     })
 }
 
+pub(super) fn feishu_profile(app: &Path) -> Result<[String; 5], String> {
+    let (config, vault) = read_current(app)?;
+    let vault = vault?.ok_or("请先保存商品飞书应用密钥")?;
+    let secret = account_slot(&vault, Slot::FeishuAppSecret.name())?
+        .filter(|value| !value.is_empty())
+        .ok_or("请先保存商品飞书应用密钥")?;
+    let field = |name: &str| {
+        config["feishu"][name]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .ok_or("请先关联飞书商品表和规格表")
+    };
+    Ok([field("appId")?, secret, field("appToken")?, field("productTableId")?, field("skuTableId")?])
+}
+
 fn version(config: &Value, session: &str) -> String {
     let mut hash = Sha256::new();
     hash.update(config.to_string());

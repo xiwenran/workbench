@@ -334,6 +334,43 @@ struct Profile {
     table_id: String,
 }
 
+// The caller supplies the configured product Base. Requests stay on the same Feishu origin.
+pub(in crate::backend) fn product_records(
+    connection: &[String; 5],
+    product: &str,
+    skus: &[String],
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<(Value, Vec<Value>), String> {
+    let [app_id, app_secret, app_token, product_table, sku_table] = connection;
+    if [app_id, app_token, product_table, sku_table].into_iter().any(|id| !valid_id(id))
+        || !valid_id(product)
+        || skus.is_empty()
+        || skus.len() > 100
+        || skus.iter().any(|id| !valid_id(id))
+    {
+        return Err("飞书商品表、规格表或记录编号无效".into());
+    }
+    let post = |url: &Url, access: Option<&str>, data: &Value| {
+        guard()?;
+        let result = transport::post(url, access, data);
+        guard()?;
+        result
+    };
+    let mut profile = Profile {
+        app_id: app_id.clone(),
+        app_secret: app_secret.clone(),
+        app_token: app_token.clone(),
+        table_id: product_table.clone(),
+    };
+    let mut access = None;
+    let product_id = [product.to_owned()];
+    let mut products = fetch_raw_selected(&profile, &product_id, &post, &mut access)?;
+    let product = products.pop().ok_or("飞书未返回本次商品")?;
+    profile.table_id.clone_from(sku_table);
+    let records = fetch_raw_selected(&profile, skus, &post, &mut access)?;
+    Ok((product, records))
+}
+
 fn read_profile(
     app_data: &Path,
     platform: Platform,

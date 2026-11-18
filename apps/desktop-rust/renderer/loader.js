@@ -1484,6 +1484,10 @@ function bindProductQianfan() {
   const form = document.getElementById('product-qianfan-form');
   const notice = document.getElementById('product-qianfan-notice');
   const rows = document.getElementById('product-qianfan-result');
+  const sourceForm = document.getElementById('product-feishu-source-form');
+  const sourceSubmit = sourceForm.querySelector('[type="submit"]');
+  const sourceNotice = document.getElementById('product-feishu-source-notice');
+  const sourceResult = document.getElementById('product-feishu-source-result');
   const pricePanel = document.getElementById('product-qianfan-price');
   const priceForm = document.getElementById('product-qianfan-price-form');
   const priceSku = document.getElementById('product-qianfan-price-sku');
@@ -1499,6 +1503,7 @@ function bindProductQianfan() {
   const submit = form.querySelector('[type="submit"]');
   let project = null;
   let nonce = 0;
+  let sourceNonce = 0;
   let snapshot = null;
   let pricePlan = null;
   let priceBusy = false;
@@ -1508,11 +1513,16 @@ function bindProductQianfan() {
 
   function reset(next = null) {
     nonce += 1;
+    sourceNonce += 1;
     project = next;
     panel.hidden = !project;
     form.reset();
     notice.textContent = '';
     rows.replaceChildren();
+    sourceForm.reset();
+    sourceNotice.textContent = '';
+    sourceResult.replaceChildren();
+    sourceSubmit.disabled = false;
     resetPrice();
     submit.disabled = false;
   }
@@ -1610,6 +1620,49 @@ function bindProductQianfan() {
     if (!id || id !== displayed()) return;
     if (project !== id) reset(id);
     panel.hidden = false;
+  });
+  sourceForm.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if (!project || displayed() !== project || sourceSubmit.disabled) return;
+    const version = ++sourceNonce;
+    const current = () => version === sourceNonce && displayed() === project;
+    const field = name => sourceForm.elements.namedItem(name).value.trim();
+    const source = { sourceShop:field('sourceShop'), productRecordId:field('productRecordId'),
+      skuRecordIds:field('skuRecordIds').split(/\s+/).filter(Boolean) };
+    sourceSubmit.disabled = true;
+    sourceNotice.textContent = '正在读取飞书商品和规格…';
+    sourceResult.replaceChildren();
+    try {
+      const response = await fetch('/api/xiaohongshu-products/feishu/source',{
+        method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({projectId:project,source}),
+      });
+      const data = await response.json();
+      if (!current()) return;
+      if (!response.ok) throw new Error(data.error ?? '飞书商品资料暂不可读取。');
+      if (data.sourceShop !== source.sourceShop || data.productRecordId !== source.productRecordId
+        || data.skus.length !== source.skuRecordIds.length
+        || data.skus.some((sku,index)=>sku.recordId !== source.skuRecordIds[index])) {
+        throw new Error('飞书回读与指定的商品或规格不符。');
+      }
+      const summary = document.createElement('p');
+      summary.textContent = [data.sourceShop,data.title,'主图 ' + data.mainImages.length + ' 张',
+        '详情图 ' + data.detailImages.length + ' 张'].join(' · ');
+      const list = document.createElement('ul');
+      for (const sku of data.skus) {
+        const item = document.createElement('li');
+        item.textContent = [sku.name,money(sku.priceFen),'库存 ' + sku.stock,
+          sku.images.length ? '有规格图' : '缺规格图',
+          sku.deliveryShareRecordId ? '已关联发货记录' : '缺发货记录'].join(' · ');
+        list.append(item);
+      }
+      sourceResult.append(summary,list);
+      sourceNotice.textContent = '已核对 ' + data.skus.length + ' 个规格。';
+    } catch (error) {
+      if (current()) sourceNotice.textContent = error.message;
+    } finally {
+      if (current()) sourceSubmit.disabled = false;
+    }
   });
   form.addEventListener('submit',async event=>{
     event.preventDefault();

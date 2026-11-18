@@ -1,4 +1,4 @@
-use super::{netdisk, product_scope, project_directory, qianfan, settings, share, upload, Backend};
+use super::{netdisk, product_scope, project_directory, qianfan, settings, share, source, upload, Backend};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -15,6 +15,8 @@ pub(crate) fn spec() -> Value {
     let sku_value = json!({"description":"新规格值。名称用字符串，发货信息用链接和说明，价格用整数分。",
         "anyOf":[{"type":"string"},{"type":"integer","minimum":1},
             {"type":"object","additionalProperties":false,"properties":{"link":{"type":"string"},"content":{"type":"string"}},"required":["link","content"]}]});
+    let source_records = json!({"type":"array","items":{"type":"string"},"minItems":1,"maxItems":100,
+        "description":"本次选定的飞书规格编号，保持商品展示顺序。"});
     let mcp_arguments = json!({"type":"object","additionalProperties":false,"properties":{
         "dir":{"type":"string"},"page":{"type":"integer"},"num":{"type":"integer"},
         "key":{"type":"string","description":"文件名搜索关键词。"},
@@ -25,9 +27,9 @@ pub(crate) fn spec() -> Value {
         "expectedAccountId":{"type":"string","description":"查询对象详情及第 2 页以后时，必须填写原查询返回的账号编号。"}
     }});
     json!({"type":"function","name":crate::codex::PRODUCT_TOOL,
-        "description":"查询商品工作区、本人百度网盘或指定的千帆商品。上传、分享和规格变更只准备计划，实际执行须本人在商品管理核对并确认。",
+        "description":"查询商品工作区、已配置的飞书商品资料、本人百度网盘或指定的千帆商品。上传、分享和规格变更只准备计划，实际执行须本人在商品管理核对并确认。",
         "inputSchema":{"type":"object","additionalProperties":false,
-          "properties":{"operation":{"type":"string","enum":["workspace","mcp_call","check_connection","netdisk_upload","qianfan_snapshot","qianfan_price_plan","qianfan_sku_plan"]},
+          "properties":{"operation":{"type":"string","enum":["workspace","mcp_call","check_connection","netdisk_upload","feishu_product_source","qianfan_snapshot","qianfan_price_plan","qianfan_sku_plan"]},
             "arguments":{"type":"object","additionalProperties":false,"properties":{
               "tool":{"type":"string","enum":tools},
               "target":{"type":"string","enum":["mcp"]},
@@ -36,6 +38,9 @@ pub(crate) fn spec() -> Value {
               "expectedAccountId":{"type":"string","description":"用户已指定的网盘账号编号，可省略。"},
               "mode":{"type":"string","enum":["single"]},
               "productId":{"type":"string","description":"已指定的千帆商品或草稿编号。"},
+              "productRecordId":{"type":"string","description":"已指定的飞书商品记录编号。"},
+              "skuRecordIds":source_records,
+              "sourceShop":{"type":"string","description":"飞书商品表中的原店铺名称。"},
               "draft":{"type":"boolean"},
               "expectedSellerId":{"type":"string","description":"可选的既有卖家编号。"},
               "skuId":{"type":"string","description":"准备规格变更时使用已读回的规格编号。"},
@@ -95,6 +100,8 @@ enum Query {
     Check(Check),
     #[serde(rename = "netdisk_upload")]
     Upload(upload::Suggestion),
+    #[serde(rename = "feishu_product_source")]
+    Source(source::Input),
     #[serde(rename = "qianfan_snapshot")]
     Qianfan(Product),
     #[serde(rename = "qianfan_price_plan")]
@@ -155,6 +162,8 @@ fn run(
 ) -> Result<Value, String> {
     let action: Query = serde_json::from_value(input.clone()).map_err(|_| "商品查询参数无效")?;
     let output = match action {
+        Query::Source(input) if task == "upload" => source::read(backend, project, input, guard)?,
+        Query::Source(_) => return Err("请在商品上传会话中读取飞书商品资料".into()),
         Query::Price(input) if task == "upload" => qianfan::price_action(
             backend,
             qianfan::PriceAction::Plan {

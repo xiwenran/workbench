@@ -29,6 +29,7 @@ mod bitbrowser;
 pub(super) use bitbrowser::verify_local_product_browser;
 pub(super) use bitbrowser::read_qianfan_product;
 pub(super) use bitbrowser::apply_qianfan_sku;
+pub(super) use feishu::product_records;
 pub(super) use feishu::{account_slot, persist_account_slot, private_new_file, read_settings_root, system_command};
 pub(crate) use bitbrowser::Action as BitBrowserSettingsAction;
 pub(super) use bitbrowser::{apply as update_bitbrowser_settings, Settings as BitBrowserSettings};

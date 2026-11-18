@@ -171,6 +171,17 @@
         </section>
         <section id="product-qianfan" class="product-upload" hidden>
           <h2>千帆商品读取</h2>
+          <details>
+            <summary>核对飞书商品资料</summary>
+            <form id="product-feishu-source-form">
+              <label>飞书表中的店铺名称<input name="sourceShop" maxlength="256" required></label>
+              <label>飞书商品记录编号<input name="productRecordId" maxlength="160" required></label>
+              <label>飞书规格记录编号（每行一个，按展示顺序）<textarea name="skuRecordIds" rows="3" maxlength="16100" required></textarea></label>
+              <button type="submit">读取资料</button>
+            </form>
+            <p id="product-feishu-source-notice" role="status"></p>
+            <div id="product-feishu-source-result" aria-live="polite"></div>
+          </details>
           <form id="product-qianfan-form">
             <label>商品编号<input name="productId" maxlength="128" required></label>
             <label>预期卖家编号<input name="expectedSellerId" maxlength="128"></label>

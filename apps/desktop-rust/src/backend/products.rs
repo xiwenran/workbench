@@ -21,6 +21,7 @@ mod netdisk;
 mod qianfan;
 pub(crate) use qianfan::{compatible_sku_snapshot, SkuValue};
 mod share;
+mod source;
 mod tool;
 mod upload;
 pub(super) use tool::bind as bind_conversation_tool;
@@ -55,6 +56,7 @@ pub(super) enum Action {
     UploadDrafts(String),
     ConfirmUpload,
     Share,
+    ProductSource,
     ProductSnapshot,
     ProductPrice,
 }
@@ -76,6 +78,7 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::POST, "drive/upload") => Some(Action::UploadFile),
         (&Method::POST, "drive/upload/approve") => Some(Action::ConfirmUpload),
         (&Method::POST, "drive/share") => Some(Action::Share),
+        (&Method::POST, "feishu/source") => Some(Action::ProductSource),
         (&Method::POST, "qianfan/snapshot") => Some(Action::ProductSnapshot),
         (&Method::POST, "qianfan/price") => Some(Action::ProductPrice),
         (
@@ -129,6 +132,13 @@ struct Batch {
     product_name: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProductSource {
+    project_id: String,
+    source: source::Input,
+}
+
 pub(super) async fn handle(
     backend: Arc<Backend>,
     action: Action,
@@ -142,6 +152,7 @@ pub(super) async fn handle(
             | Action::UploadFile
             | Action::ConfirmUpload
             | Action::Share
+            | Action::ProductSource
             | Action::ProductSnapshot
             | Action::ProductPrice
     ) {
@@ -156,6 +167,13 @@ pub(super) async fn handle(
         let app = &backend.engine.app_data;
         let resources = backend.engine.runtime.resources();
         match action {
+            Action::ProductSource => {
+                let input: ProductSource = serde_json::from_slice(&body).map_err(|_| "商品资料读取参数无效")?;
+                Ok(json_response(
+                    StatusCode::OK,
+                    source::read(&backend, &input.project_id, input.source, &|| Ok(()))?,
+                ))
+            }
             Action::ProductPrice => {
                 let input = serde_json::from_slice(&body).map_err(|_| "千帆价格请求无效")?;
                 Ok(json_response(
