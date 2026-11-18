@@ -47,6 +47,7 @@ pub(super) enum Action {
     ListConversations(String, Option<String>),
     StartConversation,
     UploadAccount(String),
+    DirectoryAccount(String),
     UploadFile,
     UploadDrafts(String),
     ConfirmUpload,
@@ -68,10 +69,15 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::POST, "batches") => Some(Action::Batch),
         (&Method::POST, "drive/upload") => Some(Action::UploadFile),
         (&Method::POST, "drive/upload/approve") => Some(Action::ConfirmUpload),
-        (&Method::GET, "drive/upload/account" | "drive/upload/drafts") => {
+        (
+            &Method::GET,
+            "drive/upload/account" | "drive/upload/drafts" | "drive/upload/directory-account",
+        ) => {
             let url = tauri::Url::parse(&format!("http://localhost{uri}")).ok()?;
             let (_, project) = url.query_pairs().find(|(key, _)| key == "projectId")?;
-            Some(if path.ends_with("/account") {
+            Some(if path.ends_with("/directory-account") {
+                Action::DirectoryAccount(project.into_owned())
+            } else if path.ends_with("/account") {
                 Action::UploadAccount(project.into_owned())
             } else {
                 Action::UploadDrafts(project.into_owned())
@@ -138,6 +144,10 @@ pub(super) async fn handle(
         let app = &backend.engine.app_data;
         let resources = backend.engine.runtime.resources();
         match action {
+            Action::DirectoryAccount(project) => Ok(json_response(
+                StatusCode::OK,
+                upload::directory_account(&backend, &project)?,
+            )),
             Action::UploadDrafts(project) => Ok(json_response(
                 StatusCode::OK,
                 upload::drafts(&backend, &project)?,
@@ -155,11 +165,22 @@ pub(super) async fn handle(
                 upload::account(&backend, &project)?,
             )),
             Action::UploadFile => {
-                let input = serde_json::from_slice(&body).map_err(|_| "商品上传请求格式无效")?;
-                Ok(json_response(
-                    StatusCode::OK,
-                    upload::upload(&backend, input)?,
-                ))
+                let mut value: Value =
+                    serde_json::from_slice(&body).map_err(|_| "商品上传请求格式无效")?;
+                let result = if value["mode"] == "directory" {
+                    value
+                        .as_object_mut()
+                        .ok_or("目录上传请求格式无效")?
+                        .remove("mode");
+                    let input =
+                        serde_json::from_value(value).map_err(|_| "目录上传请求格式无效")?;
+                    upload::directory_action(&backend, input)?
+                } else {
+                    let input =
+                        serde_json::from_value(value).map_err(|_| "商品上传请求格式无效")?;
+                    upload::upload(&backend, input)?
+                };
+                Ok(json_response(StatusCode::OK, result))
             }
             Action::StartConversation => {
                 let input = serde_json::from_slice(&body).map_err(|_| "商品会话请求格式无效")?;
@@ -397,6 +418,15 @@ fn custom_id(id: &str) -> bool {
 }
 
 fn metadata(dir: &Dir, name: &str, limit: u64) -> Result<std::fs::File, String> {
+    metadata_between(dir, name, 1, limit)
+}
+
+fn metadata_between(
+    dir: &Dir,
+    name: &str,
+    minimum: u64,
+    limit: u64,
+) -> Result<std::fs::File, String> {
     let mut options = OpenOptions::new();
     options.read(true).follow(FollowSymlinks::No);
     #[cfg(unix)]
@@ -410,7 +440,7 @@ fn metadata(dir: &Dir, name: &str, limit: u64) -> Result<std::fs::File, String> 
         .into_std();
     let meta = file.metadata().map_err(|_| "商品资料文件无法核对")?;
     let id = identify(&file).map_err(|_| "商品资料文件无法核对")?;
-    if !meta.is_file() || id.links != 1 || meta.len() == 0 || meta.len() > limit {
+    if !meta.is_file() || id.links != 1 || !(minimum..=limit).contains(&meta.len()) {
         return Err("商品资料文件格式或大小无效".into());
     }
     Ok(file)

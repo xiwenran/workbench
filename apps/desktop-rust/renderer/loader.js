@@ -1185,6 +1185,157 @@ function bindProductUpload() {
 }
 
 
+function bindProductDirectoryUpload() {
+  const panel = document.getElementById('product-directory-upload');
+  const content = document.getElementById('products-content');
+  if (!panel || !content || !productsPage) return;
+  const planForm = document.getElementById('product-directory-plan');
+  const planFields = planForm.querySelector('fieldset');
+  const statusForm = document.getElementById('product-directory-status');
+  const accountView = document.getElementById('product-directory-account');
+  const receiptView = document.getElementById('product-directory-receipt');
+  const notice = document.getElementById('product-directory-notice');
+  const confirmation = document.getElementById('product-directory-confirm');
+  const confirmGroup = document.getElementById('product-directory-actions');
+  const runButton = document.getElementById('product-directory-run');
+  const recoverButton = document.getElementById('product-directory-recover');
+  const base = '/api/xiaohongshu-products/drive/upload';
+  let project = null;
+  let account = null;
+  let batch = null;
+  let busy = false;
+  let revision = 0;
+  let refreshVersion = 0;
+
+  const displayed = () => content.querySelector('[data-product-directory-upload]')?.dataset.productDirectoryUpload;
+  const active = version => version === revision && project === displayed();
+  const matchingAccount = () => account && batch?.accountId === account;
+
+  function update() {
+    planFields.disabled = busy || !account;
+    confirmGroup.hidden = !batch;
+    confirmation.disabled = busy || batch?.active || batch?.status !== 'planned' || !matchingAccount();
+    runButton.disabled = confirmation.disabled || !confirmation.checked;
+    recoverButton.disabled = busy || Boolean(batch?.active) || !matchingAccount() || !['running','needs_reconcile'].includes(batch?.status);
+  }
+  function render(result) {
+    batch = result;
+    statusForm.elements.namedItem('batchId').value = result.batchId;
+    const summaries = {planned:'待确认',running:'上传中',needs_reconcile:'待回查',complete:'已确认'};
+    const verified = Object.values(result.results ?? {}).filter(row => row.status === 'verified').length;
+    receiptView.textContent = [
+      result.active && result.status !== 'running' ? '正在回查' : summaries[result.status],result.sourcePath,result.remoteDirectory,
+      result.fileCount + ' 个文件，' + result.directoryCount + ' 个目录',
+      Number(result.totalBytes).toLocaleString('zh-CN') + ' 字节，已核对 ' + verified + ' 项'
+    ].join(' · ');
+    confirmation.checked = false;
+    notice.textContent = result.error?.message ?? '';
+    update();
+  }
+
+  async function accountLookup() {
+    if (!project || busy || !active(revision)) return;
+    const version = revision;
+    busy = true;
+    update();
+    notice.textContent = '正在核对网盘资料授权账号…';
+    try {
+      const response = await fetch(base + '/directory-account?projectId=' + encodeURIComponent(project),{
+        credentials:'same-origin',redirect:'error'
+      });
+      const result = await response.json();
+      if (!active(version)) return;
+      if (!response.ok || result.projectId !== project || !/^[0-9]{1,25}$/.test(result.accountId ?? '')) {
+        throw new Error(result.error ?? '未取得原网盘账号。');
+      }
+      account = result.accountId;
+      accountView.textContent = '资料授权账号 ' + account;
+      notice.textContent = '';
+    } catch (error) {
+      if (active(version)) notice.textContent = error.message;
+    } finally {
+      if (active(version)) { busy = false;update(); }
+    }
+  }
+  async function request(phase, fields, blocking) {
+    if (!project || !active(revision) || (blocking && busy)) return;
+    const version = revision;
+    const turn = ++refreshVersion;
+    if (blocking) { busy = true;update(); }
+    const statuses = {plan:'正在扫描并计算源目录清单…',run:'正在传输，原批次进度可刷新。',recover:'正在只读回查原目标…'};
+    if (statuses[phase]) notice.textContent = statuses[phase];
+    try {
+      const response = await fetch(base,{
+        method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({mode:'directory',phase,projectId:project,...fields}),
+      });
+      const result = await response.json();
+      if (!active(version) || (!blocking && turn !== refreshVersion)) return;
+      if (!response.ok || result.projectId !== project || !/^[0-9a-f]{32}$/.test(result.batchId ?? '')
+        || (fields.batchId && result.batchId !== fields.batchId)) {
+        throw new Error(result.error ?? '未取得原目录批次回执。');
+      }
+      if (blocking) refreshVersion += 1;
+      render(result);
+    } catch (error) {
+      if (active(version) && (blocking || turn === refreshVersion)) notice.textContent = error.message;
+    } finally {
+      if (blocking && active(version)) { busy = false;update(); }
+    }
+  }
+
+  function reset(value = null) {
+    revision += 1;
+    project = value;
+    account = batch = null;
+    busy = false;
+    planForm.reset();
+    statusForm.reset();
+    accountView.textContent = receiptView.textContent = notice.textContent = '';
+    confirmation.checked = false;
+    panel.hidden = !value;
+    update();
+  }
+  new MutationObserver(() => {
+    if (project && project !== displayed()) reset();
+  }).observe(content,{childList:true,subtree:true});
+  productsPage.addEventListener('click',event => {
+    const next = event.target.closest('[data-product-directory-upload]')?.dataset.productDirectoryUpload;
+    if (!next || next !== displayed()) return;
+    if (project !== next) reset(next);
+    panel.hidden = false;
+    if (!account) void accountLookup();
+  });
+  document.getElementById('product-directory-check').addEventListener('click',() => void accountLookup());
+  planForm.addEventListener('submit',event => {
+    event.preventDefault();
+    if (!account || busy) return;
+    const sourcePath = planForm.elements.namedItem('sourcePath').value;
+    const remoteDirectory = planForm.elements.namedItem('remoteDirectory').value;
+    const explicit = planForm.elements.namedItem('approveExternal').checked;
+    const fields = {sourcePath,remoteDirectory,accountId:account};
+    if (explicit) Object.assign(fields,{approvedSourceRoot:sourcePath,confirmed:true});
+    void request('plan',fields,true);
+  });
+  statusForm.addEventListener('submit',event => {
+    event.preventDefault();
+    const batchId = statusForm.elements.namedItem('batchId').value.trim();
+    if (/^[0-9a-f]{32}$/.test(batchId) && (!busy || batch?.batchId === batchId)) {
+      void request('status',{batchId},false);
+    }
+  });
+  confirmation.addEventListener('change',update);
+  runButton.addEventListener('click',() => {
+    if (!runButton.disabled && batch) void request('run',{batchId:batch.batchId,
+      manifestSha256:batch.manifestSha256,confirmed:true},true);
+  });
+  recoverButton.addEventListener('click',() => {
+    if (!recoverButton.disabled && batch) void request('recover',{batchId:batch.batchId,
+      manifestSha256:batch.manifestSha256},true);
+  });
+}
+
+
 function bindProductSettings() {
   const dialog = document.getElementById('product-settings-dialog');
   if (!dialog || !productsPage) return;
@@ -2019,6 +2170,7 @@ try {
   bindFeishuSettings();
   bindProductSettings();
   bindProductUpload();
+  bindProductDirectoryUpload();
   bindYixiaoerSettings();
   bindBitBrowserSettings();
   bindPublishingScheduleSettings();

@@ -21,8 +21,10 @@ use std::{
 };
 use tauri::Url;
 
+mod directory;
 mod draft;
 mod wire;
+pub(super) use directory::{action as directory_action, read_account as directory_account};
 pub(in crate::backend) use draft::Board;
 pub(super) use draft::{approve, list as drafts, offer, Suggestion};
 use wire::Payload;
@@ -181,26 +183,43 @@ fn current(
     Ok(())
 }
 
-fn claim<'a>(backend: &'a Backend, path: &str) -> Result<Lease<'a>, String> {
+fn paths_overlap(first: &str, second: &str) -> bool {
+    first == second
+        || first == "/"
+        || second == "/"
+        || first
+            .strip_prefix(second)
+            .is_some_and(|tail| tail.starts_with('/'))
+        || second
+            .strip_prefix(first)
+            .is_some_and(|tail| tail.starts_with('/'))
+}
+
+fn claim(backend: &Backend, path: &str) -> Result<Lease, String> {
+    claim_named(backend, path, None)
+}
+
+fn claim_named(backend: &Backend, path: &str, batch: Option<String>) -> Result<Lease, String> {
     let mut targets = backend
         .product_upload_targets
         .lock()
         .map_err(|_| "商品上传状态暂不可读取")?;
-    if !targets.insert(path.into()) {
+    if targets.keys().any(|target| paths_overlap(target, path)) {
         return Err("原网盘目标正在上传，请等待当前请求".into());
     }
+    targets.insert(path.into(), batch);
     Ok(Lease {
-        backend,
+        targets: backend.product_upload_targets.clone(),
         path: path.into(),
     })
 }
-struct Lease<'a> {
-    backend: &'a Backend,
+struct Lease {
+    targets: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Option<String>>>>,
     path: String,
 }
-impl Drop for Lease<'_> {
+impl Drop for Lease {
     fn drop(&mut self) {
-        if let Ok(mut active) = self.backend.product_upload_targets.lock() {
+        if let Ok(mut active) = self.targets.lock() {
             active.remove(&self.path);
         }
     }
@@ -266,16 +285,28 @@ struct Source {
     size: u64,
     blocks: Vec<String>,
     md5: String,
+    allow_empty: bool,
 }
 impl Source {
     fn open(parent: Dir, name: String, path: PathBuf) -> Result<Self, String> {
-        let mut file = metadata(&parent, &name, FILE_LIMIT)?;
+        Self::open_for(parent, name, path, false)
+    }
+    fn open_for(parent: Dir, name: String, path: PathBuf, directory: bool) -> Result<Self, String> {
+        let open = if directory {
+            super::metadata_between(&parent, &name, 0, u64::MAX)
+        } else {
+            metadata(&parent, &name, FILE_LIMIT)
+        };
+        let mut file = open?;
         let stat = file.metadata().map_err(|_| "项目文件状态无法读取")?;
         let identity = identify(&file).map_err(|_| "项目文件身份无法核对")?;
         let size = stat.len();
         let modified = stat.modified().map_err(|_| "项目文件时间无法读取")?;
         let mut full = Md5::new();
         let mut blocks = Vec::new();
+        if size == 0 {
+            blocks.push(format!("{:x}", Md5::digest([])));
+        }
         let mut chunk = vec![0u8; CHUNK.min(size) as usize];
         for start in (0..size).step_by(CHUNK as usize) {
             let bytes = &mut chunk[..CHUNK.min(size - start) as usize];
@@ -294,12 +325,17 @@ impl Source {
             size,
             blocks,
             md5: format!("{:x}", full.finalize()),
+            allow_empty: directory,
         };
         source.check()?;
         Ok(source)
     }
     fn check(&self) -> Result<(), String> {
-        let file = metadata(&self.parent, &self.name, FILE_LIMIT)?;
+        let file = if self.allow_empty {
+            super::metadata_between(&self.parent, &self.name, 0, u64::MAX)?
+        } else {
+            metadata(&self.parent, &self.name, FILE_LIMIT)?
+        };
         let unchanged = |file: &File| {
             identify(file).is_ok_and(|id| id == self.identity)
                 && file.metadata().is_ok_and(|metadata| {
@@ -361,7 +397,6 @@ impl Store {
             .map_err(|_| "原上传回执损坏")?;
         if !hash(&receipt.key, 64)
             || !hash(&receipt.md5, 32)
-            || !(1..=FILE_LIMIT).contains(&receipt.size)
             || receipt
                 .fs_id
                 .as_deref()
@@ -461,6 +496,7 @@ where
     }
     fn lookup(&self, remote: &str) -> Result<Option<Value>, String> {
         let parent = remote.rsplit_once('/').ok_or_else(fail)?.0;
+        let parent = if parent.is_empty() { "/" } else { parent };
         let mut pages = HashSet::new();
         for start in (0..1_000_000).step_by(LOOKUP_PAGE) {
             let raw = self.call(

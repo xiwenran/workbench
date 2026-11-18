@@ -342,6 +342,7 @@ impl Page {
             if let Some((id, _)) = &self.project {
                 write!(html, "<button type=\"button\" data-product-settings=\"{}\">商品设置</button>", escape(id)).unwrap();
                 write!(html, " <button type=\"button\" data-product-file-upload=\"{}\">上传网盘文件</button>", escape(id)).unwrap();
+                write!(html, " <button type=\"button\" data-product-directory-upload=\"{}\">上传整目录</button>", escape(id)).unwrap();
             }
             if let Some(path) = data["outputDirectory"].as_str() {
                 write!(
