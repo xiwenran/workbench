@@ -25,6 +25,7 @@ use uuid::Uuid;
 const COLLECTION: &str = "preparations";
 
 mod materials;
+mod bitbrowser_preview;
 mod receipts;
 mod scheduler;
 mod submission;
@@ -35,6 +36,7 @@ pub(in crate::backend::publishing) use scheduler::list_scheduled_jobs;
 pub(in crate::backend::publishing) use scheduler::conversation_enqueue;
 pub(in crate::backend::publishing) use submission::{conversation_preview, Submit as ChatSchedule};
 pub(in crate::backend::publishing) use materials::conversation_download;
+pub(in crate::backend::publishing) use bitbrowser_preview::{browser_preview_confirmed, browser_preview_offer, BrowserApproval};
 pub(in crate::backend) use submission::handle as submit_preparation;
 use materials::Manifest;
 
@@ -88,7 +90,7 @@ impl Plan {
             .iter()
             .map(|row| {
                 json!({"recordId":row.key.record_id,"platform":row.key.platform,
-            "title":row.title,"account":row.account,"publishTime":row.publish_time,
+            "title":row.title,"account":row.account,"channel":row.channel,"publishTime":row.publish_time,
             "publishTimeDisplay":super::super::display_time(&row.publish_time)})
             })
             .collect::<Vec<_>>();

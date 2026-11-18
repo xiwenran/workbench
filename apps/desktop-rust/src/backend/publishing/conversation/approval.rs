@@ -1,5 +1,7 @@
 use super::{
-    schedule_scan::{conversation_enqueue, ChatSchedule},
+    schedule_scan::{
+        browser_preview_confirmed, conversation_enqueue, BrowserApproval, ChatSchedule,
+    },
     Backend, ProjectAnchor,
 };
 use crate::backend::{error, json_response, Body};
@@ -25,7 +27,7 @@ struct Ticket {
     id: String,
     project: String,
     anchor: Arc<ProjectAnchor>,
-    input: ChatSchedule,
+    input: ApprovedInput,
     preview: Value,
     phase: Phase,
     expires: Instant,
@@ -38,11 +40,20 @@ enum Phase {
     Dismissed,
 }
 
+#[derive(Clone)]
+pub(super) enum ApprovedInput {
+    Schedule(ChatSchedule),
+    Browser(BrowserApproval),
+}
+
 impl Ticket {
     fn response(&self) -> Value {
         let status = match &self.phase {
             Phase::Pending => "pending",
             Phase::Saving => "saving",
+            Phase::Enqueued(_) if matches!(&self.input, ApprovedInput::Browser(_)) => {
+                "browser_preview_ready"
+            }
             Phase::Enqueued(_) => "enqueued",
             Phase::Dismissed => "dismissed",
         };
@@ -67,7 +78,7 @@ impl Board {
         thread: &str,
         project: &str,
         anchor: ProjectAnchor,
-        input: ChatSchedule,
+        input: ApprovedInput,
         preview: Value,
     ) -> Result<Value, String> {
         let mut tickets = self.0.lock().map_err(|_| "排期确认暂不可用")?;
@@ -118,7 +129,7 @@ impl Board {
         thread: &str,
         project: &str,
         decision: Decision,
-        enqueue: impl FnOnce(Arc<ProjectAnchor>, ChatSchedule) -> Result<Value, String>,
+        enqueue: impl FnOnce(Arc<ProjectAnchor>, ApprovedInput) -> Result<Value, String>,
     ) -> Result<Value, String> {
         if !is_thread_id(&decision.approval_id) {
             return Err("排期确认编号无效".into());
@@ -215,7 +226,14 @@ pub(in crate::backend) async fn handle(
                     }
                     Ok(())
                 };
-                conversation_enqueue(&backend, input, &current)
+                match input {
+                    ApprovedInput::Schedule(approval) => {
+                        conversation_enqueue(&backend, approval, &current)
+                    }
+                    ApprovedInput::Browser(approval) => {
+                        browser_preview_confirmed(&backend, approval, &current)
+                    }
+                }
             })
     })
     .await
@@ -235,8 +253,8 @@ fn original_conversation_can_confirm_an_approval_once() {
         "original-thread",
         "original-project",
         ProjectAnchor::fixture(root.path()),
-        serde_json::from_value(json!({"projectId":"original-project","id":"original-plan","recordId":"original-record",
-            "platform":"xiaohongshu","dispatchFingerprint":"frozen","confirmed":true})).unwrap(),
+        ApprovedInput::Schedule(serde_json::from_value(json!({"projectId":"original-project","id":"original-plan","recordId":"original-record",
+            "platform":"xiaohongshu","dispatchFingerprint":"frozen","confirmed":true})).unwrap()),
         json!({"title":"原图文"}),
     ).unwrap();
     let request = || Decision {
@@ -265,6 +283,9 @@ fn original_conversation_can_confirm_an_approval_once() {
             "original-project",
             request(),
             |_, approved| {
+                let ApprovedInput::Schedule(approved) = approved else {
+                    panic!("unexpected preview action")
+                };
                 assert_eq!(
                     serde_json::to_value(approved).unwrap()["recordId"],
                     "original-record"

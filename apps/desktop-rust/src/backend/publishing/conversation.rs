@@ -38,9 +38,9 @@ pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(
 
 pub(crate) fn spec() -> Value {
     json!({"type":"function","name":crate::codex::PUBLISHING_TOOL,
-        "description":"在当前发布项目查询排期、准备所选资料、生成小红书或抖音图文排期确认卡。预览请指定原记录和平台。排期由用户在工作台确认卡中确认。",
+        "description":"在当前发布项目查询排期、准备资料，并由用户确认入队或打开比特图文预览。准备清单中渠道是比特浏览器时用 browserPreview，其他图文用 previewSchedule。比特预览等待用户确认上传并填入文字。",
         "inputSchema":{"type":"object","additionalProperties":false,
-            "properties":{"action":{"type":"string","enum":["scan","preparations","jobs","prepare","download","previewSchedule"]},
+            "properties":{"action":{"type":"string","enum":["scan","preparations","jobs","prepare","download","previewSchedule","browserPreview"]},
             "platform":{"type":"string","enum":["xiaohongshu","douyin","all"]},
             "records":{"type":"array","items":{"type":"object","additionalProperties":false,
                 "properties":{"recordId":{"type":"string"},"platform":{"type":"string","enum":["xiaohongshu","douyin"]}},
@@ -71,6 +71,10 @@ enum Action {
         preparation_id: String,
         record_id: String,
         platform: Option<String>,
+    },
+    BrowserPreview {
+        preparation_id: String,
+        record_id: String,
     },
 }
 
@@ -142,7 +146,29 @@ fn run(
                 thread,
                 project,
                 scope,
-                approval,
+                approval::ApprovedInput::Schedule(approval),
+                preview.clone(),
+            )?;
+            json!({"status":"needs_confirmation","preview":preview})
+        }
+        Action::BrowserPreview {
+            preparation_id,
+            record_id,
+        } => {
+            let scope = ProjectAnchor::open(backend, project).map_err(|(_, error)| error)?;
+            let (preview, approval) = schedule_scan::browser_preview_offer(
+                backend,
+                project,
+                &preparation_id,
+                &record_id,
+                alive,
+            )?;
+            alive()?;
+            backend.publishing_approvals.offer(
+                thread,
+                project,
+                scope,
+                approval::ApprovedInput::Browser(approval),
                 preview.clone(),
             )?;
             json!({"status":"needs_confirmation","preview":preview})

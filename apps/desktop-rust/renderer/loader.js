@@ -19,13 +19,17 @@ function renderPublishingConfirmation(thread, ticket, message = '') {
   card.className = 'approval-card';
   card.setAttribute('aria-label', '排期确认');
   const preview = ticket.preview ?? {};
+  const browserPreview = preview.operation === 'browser_preview';
+  if (browserPreview) card.setAttribute('aria-label', '比特图文预览确认');
   const line = (tag, value) => {
     const element = document.createElement(tag);
     element.textContent = value;
     card.append(element);
     return element;
   };
-  line('strong', ticket.status === 'enqueued' ? '已加入排期' : '排期确认');
+  line('strong', browserPreview
+    ? (ticket.status === 'browser_preview_ready' ? '比特图文预览已就绪' : '比特图文预览确认')
+    : (ticket.status === 'enqueued' ? '已加入排期' : '排期确认'));
   line('p', preview.title ?? '');
   const date = new Date(preview.publishTime);
   const scheduled = Number.isFinite(date.getTime())
@@ -47,7 +51,7 @@ function renderPublishingConfirmation(thread, ticket, message = '') {
   if (ticket.status === 'pending' || ticket.status === 'saving') {
     const actions = document.createElement('div');
     actions.className = 'dialog-actions';
-    for (const [confirm, label] of [[true, '确认加入排期'], [false, '取消']]) {
+    for (const [confirm, label] of [[true, browserPreview ? '确认在比特上传并预览' : '确认加入排期'], [false, '取消']]) {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = label;

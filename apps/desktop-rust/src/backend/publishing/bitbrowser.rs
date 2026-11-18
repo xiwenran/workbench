@@ -11,11 +11,143 @@ mod cdp;
 mod client;
 mod process;
 mod window;
+pub(in crate::backend::publishing) use cdp::{ImageIdentity, Picture};
 
 #[derive(Default)]
 pub(in crate::backend) struct Settings {
     connections: Mutex<HashMap<String, Connection>>,
     windows: window::Registry,
+    previews: Mutex<HashMap<String, PreviewReceipt>>,
+}
+
+struct PreviewReceipt {
+    target: Option<String>,
+    _sources: tempfile::TempDir,
+}
+
+pub(in crate::backend::publishing) fn bindings_for_preview(
+    backend: &Backend,
+    anchor: &ProjectAnchor,
+    project: &str,
+    account: &str,
+) -> Result<(Value, u64), String> {
+    let rows = bindings(anchor, project)?;
+    let mut matching = rows
+        .into_iter()
+        .filter(|row| row["enabled"] == true && row["name"] == account);
+    let binding = matching
+        .next()
+        .ok_or("原排期账号没有已启用的比特发布绑定")?;
+    if matching.next().is_some() {
+        return Err("原排期账号对应多个比特发布绑定".into());
+    }
+    let revision = local_connection(backend, project)?.revision;
+    Ok((binding, revision))
+}
+
+fn local_connection(backend: &Backend, project: &str) -> Result<Connection, String> {
+    backend
+        .publishing_bitbrowser
+        .connections
+        .lock()
+        .map_err(|_| "比特连接设置暂不可用")
+        .map(|connections| connections.get(project).cloned().unwrap_or_default())
+        .map_err(str::to_owned)
+}
+
+pub(in crate::backend::publishing) struct Preview<'a> {
+    pub(in crate::backend::publishing) project: &'a str,
+    pub(in crate::backend::publishing) scope: &'a str,
+    pub(in crate::backend::publishing) binding: &'a Value,
+    pub(in crate::backend::publishing) revision: u64,
+    pub(in crate::backend::publishing) title: &'a str,
+    pub(in crate::backend::publishing) body: &'a str,
+    pub(in crate::backend::publishing) pictures: &'a [Picture],
+    pub(in crate::backend::publishing) sources: tempfile::TempDir,
+}
+
+pub(in crate::backend::publishing) fn browser_preview(
+    backend: &Backend,
+    preview: Preview<'_>,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    let profile = preview.binding["profileId"]
+        .as_str()
+        .ok_or("原比特窗口编号缺失")?;
+    let uid = preview.binding["accountId"]
+        .as_str()
+        .ok_or("原比特发布账号编号缺失")?;
+    let connection = local_connection(backend, preview.project)?;
+    let current = || {
+        guard()?;
+        if local_connection(backend, preview.project)?.revision != preview.revision {
+            return Err("比特原连接已变化，请重新确认预览".into());
+        }
+        Ok(())
+    };
+    current()?;
+    let operation = backend
+        .publishing_bitbrowser
+        .windows
+        .take(&backend.engine.app_data, profile)?;
+    if let Some(receipt) = backend
+        .publishing_bitbrowser
+        .previews
+        .lock()
+        .map_err(|_| "比特预览状态不可读取")?
+        .get(preview.scope)
+    {
+        return Err(if receipt.target.is_some() {
+            "原记录的比特预览已就绪，请查看原窗口"
+        } else {
+            "原记录已发起比特预览，请核对原窗口"
+        }
+        .into());
+    }
+    let runtime = runtime()?;
+    let window = runtime.block_on(operation.acquire(&connection, &current))?;
+    cdp::verify_account(&window.endpoint, uid, &current)?;
+    let sources = preview.sources;
+    let mark_page = || {
+        current()?;
+        let mut receipts = backend
+            .publishing_bitbrowser
+            .previews
+            .lock()
+            .map_err(|_| "比特预览状态不可读取")?;
+        match receipts.entry(preview.scope.into()) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(PreviewReceipt {
+                    target: None,
+                    _sources: sources,
+                });
+                Ok(())
+            }
+            std::collections::hash_map::Entry::Occupied(_) => {
+                Err("原记录已有比特预览，请核对原窗口".into())
+            }
+        }
+    };
+    let target = cdp::prepare_picture(
+        &window.endpoint,
+        uid,
+        preview.title,
+        preview.body,
+        preview.pictures,
+        &current,
+        mark_page,
+    )?;
+    runtime.block_on(operation.confirm_current(&connection, &window, &current))?;
+    current()?;
+    backend
+        .publishing_bitbrowser
+        .previews
+        .lock()
+        .map_err(|_| "比特原预览回执未能保存")?
+        .get_mut(preview.scope)
+        .ok_or("比特原预览回执已变化")?
+        .target = Some(target);
+    Ok(json!({"status":"browser_preview_ready","pictureCount":preview.pictures.len()}))
 }
 
 #[derive(Deserialize)]

@@ -28,8 +28,8 @@ pub(in crate::backend) use prepare::{
     list as list_preparations, manage_schedule, route as preparation_route, start_schedule, submit_preparation, ReceiptAction, ScheduleAction,
 };
 pub(super) use prepare::{
-    conversation_download, conversation_enqueue, conversation_prepare, conversation_preview,
-    list_preparation_views, list_scheduled_jobs, ChatSchedule,
+    browser_preview_confirmed, browser_preview_offer, conversation_download, conversation_enqueue, conversation_prepare, conversation_preview,
+    list_preparation_views, list_scheduled_jobs, BrowserApproval, ChatSchedule,
 };
 
 pub(super) fn scan_project(backend: &Backend, project: &str, platforms: Vec<String>) -> Result<Value, String> {

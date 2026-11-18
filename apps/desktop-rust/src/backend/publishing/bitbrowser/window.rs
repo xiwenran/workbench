@@ -170,10 +170,7 @@ impl Use<'_> {
         window: Window,
         guard: &impl Fn() -> Result<(), String>,
     ) -> Result<bool, String> {
-        guard()?;
-        if existing(connection, &self.profile, guard).await?.as_ref() != Some(&window.endpoint) {
-            return Err("比特原窗口归属已变化，请检查当前窗口".into());
-        }
+        self.confirm_current(connection, &window, guard).await?;
         let Some(started) = window.started else {
             return Ok(false);
         };
@@ -203,6 +200,19 @@ impl Use<'_> {
             "比特原窗口还未确认关闭"
         }
         .into())
+    }
+
+    pub(super) async fn confirm_current(
+        &self,
+        connection: &Connection,
+        window: &Window,
+        guard: &impl Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
+        guard()?;
+        if existing(connection, &self.profile, guard).await?.as_ref() != Some(&window.endpoint) {
+            return Err("比特原窗口归属已变化，请检查当前窗口".into());
+        }
+        guard()
     }
 }
 

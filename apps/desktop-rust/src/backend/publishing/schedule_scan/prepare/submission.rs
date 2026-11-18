@@ -273,7 +273,7 @@ pub(super) fn submit(
     )
 }
 
-fn ready_record<'a>(
+pub(super) fn ready_record<'a>(
     batch: &'a feishu::MediaBatch,
     prepared: &PlanRow,
 ) -> Result<&'a Value, String> {
@@ -289,7 +289,7 @@ fn ready_record<'a>(
         || remote[status] != "待发布"
         || remote["published"] == true
         || (batch.source.platform == Platform::Xiaohongshu
-            && remote["xiaohongshuPublishChannel"] != "蚁小二")
+            && remote["xiaohongshuPublishChannel"] != prepared.channel)
         || remote["contentType"] != "图文"
     {
         return Err("飞书原图文、渠道或发布状态已变化，请重新核对".into());

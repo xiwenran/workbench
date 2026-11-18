@@ -8,6 +8,9 @@ use std::{
 use tauri::Url;
 use tungstenite::{client::client_with_config, protocol::WebSocketConfig, Message, WebSocket};
 
+mod preview;
+pub(super) use preview::prepare_picture;
+pub(in crate::backend::publishing) use preview::{ImageIdentity, Picture};
 const CREATOR: &str = "https://creator.xiaohongshu.com";
 const ACCOUNT_PAGE: &str = "https://creator.xiaohongshu.com/new/note-manager";
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(8);
