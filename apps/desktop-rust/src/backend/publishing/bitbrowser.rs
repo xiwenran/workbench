@@ -68,9 +68,60 @@ pub(in crate::backend) fn open_qianfan_draft_editor(
         let (page, reused) = cdp::qianfan_editor(
             endpoint, shop, template, seller, [title, details], skus, prior.map(|entry| &entry.page), guard, begin, before_edit,
         )?;
-        editors.insert(revision.into(), ProductEditor { endpoint: endpoint.clone(), page });
+        if !reused {
+            editors.insert(revision.into(), ProductEditor {
+                endpoint: endpoint.clone(), page, picture_proof:None, transfer:None,
+            });
+        }
         Ok(json!({"planRevision":revision,"stage":"fields_ready","templateProductId":template,
             "skuCount":skus.len(),"reused":reused}))
+    })
+}
+
+pub(in crate::backend) fn upload_qianfan_draft_images(
+    backend: &Backend,
+    binding: &[String;3],
+    plan: &Value,
+    skus: &[Value],
+    guard: &impl Fn() -> Result<(), String>,
+    stage: impl FnOnce() -> Result<(tempfile::TempDir, Value), String>,
+    mark: impl FnOnce() -> Result<(), String>,
+) -> Result<Value, String> {
+    let [address, window, shop] = binding;
+    let revision=plan["planRevision"].as_str().ok_or("草稿准备清单缺少版本")?;
+    let template=plan["template"]["productId"].as_str().ok_or("草稿准备清单缺少模板")?;
+    let title=plan["product"]["title"].as_str().ok_or("草稿准备清单缺少标题")?;
+    let details=plan["product"]["description"].as_str().unwrap_or_default();
+    let mut editors=backend.publishing_bitbrowser.product_editors.lock().map_err(|_|"千帆编辑页状态暂不可用")?;
+    let editor=editors.get_mut(revision).ok_or("请先在原比特窗口填写本清单的商品资料")?;
+    with_product_window(backend,address,window,guard,|endpoint|{
+        if &editor.endpoint!=endpoint {return Err("原比特品牌窗口已变化，请核对原编辑页".into());}
+        if editor.transfer.is_some() {return Err("原图片上传结果待回查，保留现场供核对".into());}
+        let reused=editor.picture_proof.is_some();
+        let mut pending=if reused {None} else {Some(stage()?)};
+        let files=pending.as_ref().map(|(_,files)|files.clone())
+            .or_else(|| editor.picture_proof.as_ref().map(|receipt| receipt.files.clone()))
+            .ok_or("缺少本次图片核对依据")?;
+        let mut mark=Some(mark);
+        let proof=cdp::qianfan_editor_images(endpoint,&editor.page,shop,template,[title,details],
+            skus,&files,editor.picture_proof.as_ref().map(|receipt| &receipt.urls),guard,||{
+                if let Some(mark)=mark.take(){
+                    mark()?;
+                    editor.transfer=pending.take().map(|(directory,_)|directory);
+                }
+                Ok(())
+            })?;
+        let count=proof.iter().map(Vec::len).sum::<usize>();
+        let mut metadata=files;
+        for group in metadata.as_array_mut().ok_or("图片分组无效")? {
+            for file in group["files"].as_array_mut().ok_or("图片文件清单无效")? {
+                file.as_object_mut().ok_or("图片文件信息无效")?.remove("path");
+            }
+        }
+        editor.picture_proof=Some(ProductPictureReceipt {urls:proof,files:metadata});
+        editor.transfer=None;
+        Ok(json!({"planRevision":revision,"stage":"images_ready","templateProductId":template,
+            "imageCount":count,"reused":reused}))
     })
 }
 
@@ -107,6 +158,13 @@ pub(in crate::backend) struct Settings {
 struct ProductEditor {
     endpoint: tauri::Url,
     page: cdp::QianfanEditorPage,
+    picture_proof: Option<ProductPictureReceipt>,
+    transfer: Option<tempfile::TempDir>,
+}
+
+struct ProductPictureReceipt {
+    urls: Vec<Vec<String>>,
+    files: Value,
 }
 
 struct PreviewReceipt {

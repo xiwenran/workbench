@@ -10,7 +10,7 @@ use tauri::Url;
 mod price;
 mod editor;
 pub(in crate::backend::publishing::bitbrowser) use price::apply_sku;
-pub(in crate::backend::publishing::bitbrowser) use editor::{open_editor, EditorPage};
+pub(in crate::backend::publishing::bitbrowser) use editor::{open_editor, upload_images, EditorPage};
 
 const ORIGIN: &str = "https://ark.xiaohongshu.com";
 const PAGE: &str = "/app-item/good/edit/";

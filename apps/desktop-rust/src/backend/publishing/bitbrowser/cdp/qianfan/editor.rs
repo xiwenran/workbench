@@ -9,13 +9,16 @@ use tauri::Url;
 const PATH: &str = "/app-item/good/create";
 const TITLE: &str = "系统已自动在商品标题前拼接品牌名称，请勿重复填写品牌名称。";
 const CATEGORY: &str = "电子资源>课件/教案/手抄报";
+mod images;
 mod specs;
+pub(in crate::backend::publishing::bitbrowser) use images::upload as upload_images;
 
 #[derive(Clone)]
 pub(in crate::backend::publishing::bitbrowser) struct EditorPage {
     target: String,
     frame: String,
     loader: String,
+    image_baseline: Option<Vec<Vec<String>>>,
 }
 
 pub(in crate::backend::publishing::bitbrowser) fn open_editor(
@@ -95,10 +98,11 @@ pub(in crate::backend::publishing::bitbrowser) fn open_editor(
         if !navigation["errorText"].is_null() {
             return Err("千帆相似商品编辑页无法打开".into());
         }
-        let page = EditorPage {
+        let mut page = EditorPage {
             target: target.clone(),
             frame: field(&navigation, "frameId")?.into(),
             loader: field(&navigation, "loaderId")?.into(),
+            image_baseline: None,
         };
         let deadline = Instant::now() + Duration::from_secs(20);
         let request = loop {
@@ -162,6 +166,8 @@ pub(in crate::backend::publishing::bitbrowser) fn open_editor(
         }
         .fill(skus)?;
         verify(&mut browser, &page, &session, shop, &query, text, guard)?;
+        page.image_baseline =
+            images::snapshot(&mut browser, &page, &session, shop, &query, skus, guard).ok();
         show(&mut browser, &target, guard)?;
         Ok(page)
     })();

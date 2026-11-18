@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 const PLAN_FILE: &str = "草稿准备.json";
 const EDITOR_ATTEMPT: &str = "编辑页尝试.json";
+const IMAGE_ATTEMPT: &str = "图片上传尝试.json";
 const PLAN_LIMIT: u64 = 2 * 1024 * 1024;
 const CODE_FIELD: &str = "{extraction_code}";
 
@@ -35,6 +36,7 @@ pub(super) fn prepare(
     request: &Request,
     delivery: &[Value],
     editor_revision: Option<&str>,
+    upload_images: bool,
     current: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
     let product = draft_fields(source, &request.note_template)?;
@@ -93,15 +95,27 @@ pub(super) fn prepare(
         }
         verify_stored(project, root, &key, &plan, &guard)?;
         let skus = browser_skus(&plan["product"]["skus"], delivery)?;
-        let mut editor = crate::backend::publishing::open_qianfan_draft_editor(
-            backend,
-            &binding,
-            &plan,
-            &skus,
-            &guard,
-            || mark_editor_attempt(project, root, &key, &plan, &guard),
-            || verify_stored(project, root, &key, &plan, &guard),
-        )?;
+        let mut editor = if upload_images {
+            crate::backend::publishing::upload_qianfan_draft_images(
+                backend,
+                &binding,
+                &plan,
+                &skus,
+                &guard,
+                || images::stage_upload(project, root, source, &images, app, &guard),
+                || mark_attempt(project, root, &key, &plan, IMAGE_ATTEMPT, &guard),
+            )?
+        } else {
+            crate::backend::publishing::open_qianfan_draft_editor(
+                backend,
+                &binding,
+                &plan,
+                &skus,
+                &guard,
+                || mark_attempt(project, root, &key, &plan, EDITOR_ATTEMPT, &guard),
+                || verify_stored(project, root, &key, &plan, &guard),
+            )?
+        };
         editor["sourceRevision"] = source["sourceRevision"].clone();
         return Ok(editor);
     }
@@ -207,11 +221,12 @@ fn verify_stored(
     directory_current(&path, &folder)
 }
 
-fn mark_editor_attempt(
+fn mark_attempt(
     project: &Path,
     root: &Dir,
     id: &str,
     plan: &Value,
+    attempt: &str,
     guard: &impl Fn() -> Result<(), String>,
 ) -> Result<(), String> {
     verify_stored(project, root, id, plan, guard)?;
@@ -222,10 +237,10 @@ fn mark_editor_attempt(
     let path = project.join("商品").join("千帆草稿").join(id);
     directory_current(&path, &folder)?;
     guard()?;
-    let marker = serde_json::to_vec(&json!({"planRevision":id,"stage":"opening"}))
+    let marker = serde_json::to_vec(&json!({"planRevision":id,"stage":"started"}))
         .map_err(|_| "编辑页尝试记录无法生成")?;
-    write_new(&folder, EDITOR_ATTEMPT, &marker)
-        .map_err(|_| "本清单已有编辑尝试或当前目录不可写，请先核对原编辑页".to_owned())?;
+    write_new(&folder, attempt, &marker)
+        .map_err(|_| "本清单已有同项尝试或当前目录不可写，请先核对原编辑页".to_owned())?;
     directory_current(&path, &folder)
 }
 

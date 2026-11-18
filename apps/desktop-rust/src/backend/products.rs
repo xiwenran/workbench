@@ -61,6 +61,7 @@ pub(super) enum Action {
     CheckProductDelivery,
     PrepareProductDraft,
     OpenProductDraftEditor,
+    UploadProductDraftImages,
     ProductSnapshot,
     ProductPrice,
 }
@@ -87,6 +88,7 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::POST, "feishu/source/delivery") => Some(Action::CheckProductDelivery),
         (&Method::POST, "feishu/source/draft") => Some(Action::PrepareProductDraft),
         (&Method::POST, "feishu/source/draft-editor") => Some(Action::OpenProductDraftEditor),
+        (&Method::POST, "feishu/source/draft-images") => Some(Action::UploadProductDraftImages),
         (&Method::POST, "qianfan/snapshot") => Some(Action::ProductSnapshot),
         (&Method::POST, "qianfan/price") => Some(Action::ProductPrice),
         (
@@ -192,6 +194,7 @@ pub(super) async fn handle(
             | Action::CheckProductDelivery
             | Action::PrepareProductDraft
             | Action::OpenProductDraftEditor
+            | Action::UploadProductDraftImages
             | Action::ProductSnapshot
             | Action::ProductPrice
     ) {
@@ -206,16 +209,18 @@ pub(super) async fn handle(
         let app = &backend.engine.app_data;
         let resources = backend.engine.runtime.resources();
         match action {
-            Action::PrepareProductDraft | Action::OpenProductDraftEditor => {
+            Action::PrepareProductDraft | Action::OpenProductDraftEditor | Action::UploadProductDraftImages => {
                 let input: PrepareProductDraft = serde_json::from_slice(&body)
                     .map_err(|_| "千帆草稿准备请求无效")?;
                 let editor_revision = match action {
-                    Action::OpenProductDraftEditor => Some(input.plan_revision.as_deref().ok_or("请选择已核对的草稿清单")?),
+                    Action::OpenProductDraftEditor | Action::UploadProductDraftImages =>
+                        Some(input.plan_revision.as_deref().ok_or("请选择已核对的草稿清单")?),
                     _ if input.plan_revision.is_none() => None,
                     _ => return Err("准备千帆草稿请求含有意外清单版本".into()),
                 };
                 Ok(json_response(StatusCode::OK, source::prepare_draft(
                     &backend, &input.project_id, input.source, &input.source_revision, input.draft, editor_revision,
+                    matches!(action,Action::UploadProductDraftImages),
                 )?))
             }
             Action::CheckProductDelivery => {

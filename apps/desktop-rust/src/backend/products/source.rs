@@ -66,6 +66,7 @@ pub(super) fn prepare_draft(
     revision: &str,
     request: DraftRequest,
     editor_revision: Option<&str>,
+    upload_images: bool,
 ) -> Result<Value, String> {
     load(
         backend,
@@ -75,6 +76,7 @@ pub(super) fn prepare_draft(
             revision,
             request: &request,
             editor_revision,
+            upload_images,
         },
         &|| Ok(()),
     )
@@ -92,6 +94,7 @@ enum Action<'a> {
         revision: &'a str,
         request: &'a DraftRequest,
         editor_revision: Option<&'a str>,
+        upload_images: bool,
     },
 }
 
@@ -174,6 +177,7 @@ fn load(
         Action::PrepareDraft {
             request,
             editor_revision,
+            upload_images,
             ..
         } => {
             let ids = delivery::selected_records(&result)?;
@@ -197,6 +201,7 @@ fn load(
                 request,
                 &receipt.fields,
                 editor_revision,
+                upload_images,
                 &guard,
             )
         }

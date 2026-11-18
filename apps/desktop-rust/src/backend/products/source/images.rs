@@ -257,6 +257,109 @@ pub(super) fn verified(
     verify(&directory, summary, &planned(summary)?, &guard)
 }
 
+pub(super) fn stage_upload(
+    project: &Path,
+    root: &Dir,
+    summary: &Value,
+    manifest: &Manifest,
+    app: &Path,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<(tempfile::TempDir, Value), String> {
+    use std::io::Write;
+    if manifest
+        .files
+        .iter()
+        .any(|file| file.bytes > 50 * 1024 * 1024)
+    {
+        return Err("准备清单中有超过 50 MiB 的千帆图片".into());
+    }
+    let revision = summary["sourceRevision"]
+        .as_str()
+        .ok_or("商品图片版本缺失")?;
+    let missing = "本次已核对的图片目录不可读";
+    let goods = child(root, "商品")?.ok_or(missing)?;
+    let library = child(&goods, "飞书资料")?.ok_or(missing)?;
+    let batch = child(&library, revision)?.ok_or(missing)?;
+    let batch_path = project.join("商品").join("飞书资料").join(revision);
+    let directory = tempfile::Builder::new()
+        .prefix(".qianfan-upload-")
+        .tempdir_in(app)
+        .map_err(|_| "无法准备千帆图片临时目录")?;
+    let skus = summary["skus"].as_array().ok_or("商品图片规格无法核对")?;
+    let mut groups = vec![
+        json!({"kind":"main","name":"","files":[]}),
+        json!({"kind":"detail","name":"","files":[]}),
+    ];
+    for sku in skus {
+        groups.push(json!({"kind":"sku","name":sku["name"],"files":[]}));
+    }
+    let expected = planned(summary)?;
+    if expected.len() != manifest.files.len() {
+        return Err("商品图片清单长度已变化".into());
+    }
+    for (index, (row, image)) in manifest.files.iter().zip(expected).enumerate() {
+        guard()?;
+        directory_current(&batch_path, &batch)?;
+        let group = child(&batch, image.field)?.ok_or(missing)?;
+        let group_path = batch_path.join(image.field);
+        directory_current(&group_path, &group)?;
+        let name = image.leaf(row.kind.extension());
+        let original = metadata(&group, &name, image.size)?;
+        let filename = format!("tuyan-{:03}.{}", index + 1, row.kind.extension());
+        let path = directory.path().join(filename);
+        let mut target = crate::backend::publishing::private_new_file(&path)
+            .map_err(|_| "无法创建本次千帆图片副本")?;
+        let mut source = original.take(image.size + 1);
+        let mut total = 0;
+        let mut digest = Sha256::new();
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = source
+                .read(&mut buffer)
+                .map_err(|_| "无法读取本次商品图片")?;
+            if read == 0 {
+                break;
+            }
+            total += read as u64;
+            if total > image.size {
+                return Err("商品图片在准备传输时变化".into());
+            }
+            digest.update(&buffer[..read]);
+            target
+                .write_all(&buffer[..read])
+                .map_err(|_| "无法暂存本次商品图片")?;
+        }
+        if total != image.size || format!("{:x}", digest.finalize()) != row.sha256 {
+            return Err("商品图片与本次准备清单不一致".into());
+        }
+        target.flush().map_err(|_| "无法暂存本次商品图片")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            target
+                .set_permissions(std::fs::Permissions::from_mode(0o400))
+                .map_err(|_| "无法锁定本次图片传输副本")?;
+        }
+        let group_index = match image.field {
+            "主图" => 0,
+            "详情图" => 1,
+            _ => {
+                2 + skus
+                    .iter()
+                    .position(|sku| sku["recordId"] == image.record)
+                    .ok_or("规格图片归属已变化")?
+            }
+        };
+        let path = path.to_str().ok_or("本次图片传输路径无法显示")?;
+        groups[group_index]["files"]
+            .as_array_mut()
+            .ok_or("图片分组无效")?
+            .push(json!({"path":path,"bytes":total,"sha256":row.sha256}));
+    }
+    guard()?;
+    Ok((directory, json!(groups)))
+}
+
 fn verify(
     dir: &Dir,
     summary: &Value,
@@ -311,7 +414,7 @@ fn product_source_images_commit_complete_batch_and_reuse_original_files() {
     let asset = json!({"name":"封面.png","bytes":bytes.len()});
     let summary = json!({"sourceRevision":revision,"productRecordId":"recProduct",
         "mainImages":[asset.clone()],"detailImages":[asset.clone()],
-        "skus":[{"recordId":"recFirst","images":[asset]}]});
+        "skus":[{"recordId":"recFirst","name":"第一课","images":[asset]}]});
     let count = Cell::new(0);
     let write_image = |_: &Image<'_>, out: &mut File, current: &dyn Fn() -> Result<(), String>| {
         current()?;
@@ -322,6 +425,15 @@ fn product_source_images_commit_complete_batch_and_reuse_original_files() {
     let original = store(&project, &root, &summary, &|| Ok(()), write_image).unwrap();
     assert_eq!(original["fileCount"], 3);
     assert_eq!(original["reused"], false);
+    let manifest = verified(&project, &root, &summary, &|| Ok(())).unwrap();
+    let (staging, groups) =
+        stage_upload(&project, &root, &summary, &manifest, &project, &|| Ok(())).unwrap();
+    let staged = Path::new(groups[2]["files"][0]["path"].as_str().unwrap());
+    assert!(staged.starts_with(staging.path()));
+    assert_eq!(groups[2]["name"], "第一课");
+    assert_eq!(std::fs::read(staged).unwrap(), bytes);
+    drop(staging);
+    assert!(!staged.exists());
     let destination = Path::new(original["directory"].as_str().unwrap());
     assert_eq!(
         std::fs::read(destination.join("规格图/001.png")).unwrap(),

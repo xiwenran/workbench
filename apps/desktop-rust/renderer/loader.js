@@ -1496,6 +1496,7 @@ function bindProductQianfan() {
   const draftNote = document.getElementById('product-qianfan-draft-note');
   const draftPlan = document.getElementById('product-qianfan-draft-plan');
   const draftEditor = document.getElementById('product-qianfan-draft-editor');
+  const draftImages = document.getElementById('product-qianfan-draft-images');
   const pricePanel = document.getElementById('product-qianfan-price');
   const priceForm = document.getElementById('product-qianfan-price-form');
   const priceSku = document.getElementById('product-qianfan-price-sku');
@@ -1545,7 +1546,7 @@ function bindProductQianfan() {
     sourceImagesReady = false;
     sourceResult.replaceChildren();
     sourceDownload.hidden = sourceDelivery.hidden = true;
-    sourceDownload.disabled = sourceDelivery.disabled = draftPlan.disabled = draftEditor.disabled = false;
+    sourceDownload.disabled = sourceDelivery.disabled = draftPlan.disabled = draftEditor.disabled = draftImages.disabled = false;
     sourceReceipt.hidden = true;
     sourceReceipt.textContent = '';
     showDraftTarget();
@@ -1563,6 +1564,8 @@ function bindProductQianfan() {
       preparedDraft = null;
     }
     draftEditor.hidden = !preparedDraft;
+    draftImages.hidden = !preparedDraft?.fieldsReady;
+    draftImages.textContent = preparedDraft?.imagesReady ? '回查千帆图片' : '上传已核对图片到千帆';
   }
 
   function resetPrice() {
@@ -1722,7 +1725,7 @@ function bindProductQianfan() {
     const version = sourceNonce;
     const current = () => version === sourceNonce && displayed() === project;
     const {source,sourceRevision} = verifiedSource;
-    sourceDownload.disabled = sourceDelivery.disabled = sourceSubmit.disabled = draftPlan.disabled = draftEditor.disabled = true;
+    sourceDownload.disabled = sourceDelivery.disabled = sourceSubmit.disabled = draftPlan.disabled = draftEditor.disabled = draftImages.disabled = true;
     sourceReceipt.hidden = false;
     sourceReceipt.textContent = message;
     try {
@@ -1740,7 +1743,7 @@ function bindProductQianfan() {
     } catch (error) {
       if (current()) sourceReceipt.textContent = error.message;
     } finally {
-      if (current()) sourceDownload.disabled = sourceDelivery.disabled = sourceSubmit.disabled = draftPlan.disabled = draftEditor.disabled = false;
+      if (current()) sourceDownload.disabled = sourceDelivery.disabled = sourceSubmit.disabled = draftPlan.disabled = draftEditor.disabled = draftImages.disabled = false;
     }
   }
   sourceDownload.addEventListener('click',()=>{
@@ -1784,7 +1787,7 @@ function bindProductQianfan() {
     const draft = {...deliveryVersion,templateProductId:template.productId,
       sellerId:template.sellerId,noteTemplate:draftNote.value.trim()};
     preparedDraft = null;
-    draftEditor.hidden = true;
+    draftEditor.hidden = draftImages.hidden = true;
     void runSourceAction('draft','正在重新核对商品资料、图片和千帆模板…',{draft},data=>{
       if (data.plan?.status !== 'prepared' || data.plan.template?.productId !== template.productId
         || data.plan.template?.sellerId !== template.sellerId || typeof data.path !== 'string'
@@ -1800,7 +1803,7 @@ function bindProductQianfan() {
   });
   draftNote.addEventListener('input',()=>{
     preparedDraft = null;
-    draftEditor.hidden = true;
+    draftEditor.hidden = draftImages.hidden = true;
   });
   draftEditor.addEventListener('click',()=>{
     if (!preparedDraft || draftEditor.hidden || draftEditor.disabled) return;
@@ -1811,7 +1814,28 @@ function bindProductQianfan() {
         || data.templateProductId !== draft.templateProductId || data.skuCount !== verifiedSource.skus.length) {
         throw new Error('千帆编辑页回执与准备清单不符。');
       }
+      if (preparedDraft?.planRevision === planRevision) {
+        preparedDraft.fieldsReady = true;
+        showDraftTarget();
+      }
       return '千帆编辑页已填入商品文字及 ' + data.skuCount + ' 个规格的价格、库存和发货信息。图片与保存待处理。';
+    });
+  });
+  draftImages.addEventListener('click',()=>{
+    if (!preparedDraft?.fieldsReady || draftImages.hidden || draftImages.disabled) return;
+    const {draft,planRevision} = preparedDraft;
+    const expectedCount = verifiedSource.images;
+    if (draft.noteTemplate !== draftNote.value.trim()) return;
+    void runSourceAction('draft-images','正在核对原编辑页和图片…',{draft,planRevision},data=>{
+      if (data.planRevision !== planRevision || data.stage !== 'images_ready'
+        || data.templateProductId !== draft.templateProductId || data.imageCount !== expectedCount) {
+        throw new Error('千帆图片回执与准备清单不符。');
+      }
+      if (preparedDraft?.planRevision === planRevision) {
+        preparedDraft.imagesReady = true;
+        showDraftTarget();
+      }
+      return '已回读千帆编辑页的 ' + data.imageCount + ' 张图片。草稿保存待处理。';
     });
   });
   form.addEventListener('submit',async event=>{

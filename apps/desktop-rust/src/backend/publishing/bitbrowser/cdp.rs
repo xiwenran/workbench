@@ -12,6 +12,7 @@ mod creator;
 mod qianfan;
 pub(super) use qianfan::apply_sku as qianfan_sku;
 pub(super) use qianfan::{open_editor as qianfan_editor, EditorPage as QianfanEditorPage};
+pub(super) use qianfan::upload_images as qianfan_editor_images;
 pub(super) use qianfan::snapshot as qianfan_snapshot;
 mod preview;
 pub(super) use creator::observe_published;
