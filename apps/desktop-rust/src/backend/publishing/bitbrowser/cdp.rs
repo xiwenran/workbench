@@ -179,21 +179,26 @@ pub(super) fn verify_account(
     {
         return Err("核验页的实际归属已变化，请检查原窗口".into());
     }
-    let verified = verify_page(&mut browser, target, expected, guard);
-    if matches!(&verified, Ok(AccountStatus::Challenge)) {
+    let verified = verify_page(&mut browser, target, expected, guard)
+        .map_err(|message| format!("{message}。已保留本次核验页"))?;
+    if matches!(verified, AccountStatus::Challenge) {
         return Err("小红书要求安全验证，核验已停止并保留本次页面".into());
     }
+    guard()?;
     let closed = browser
         .command("Target.closeTarget", json!({"targetId":target}), None)
         .is_ok_and(|reply| reply["success"] == true);
     if !closed {
-        return Err(match verified {
-            Ok(_) => "账号已对上，但本次核验页未确认关闭，请检查原窗口".into(),
-            Err(message) => format!("{message}。本次核验页未确认关闭，请检查原窗口"),
-        });
+        return Err("账号已对上，但本次核验页未确认关闭，请检查原窗口".into());
     }
-    verified?;
     guard()
+}
+
+pub(super) fn close_owned_window(endpoint: &Url) -> Result<(), String> {
+    let mut browser = Browser::connect(endpoint)?;
+    browser
+        .command("Browser.close", json!({}), None)
+        .map(|_| ())
 }
 
 fn verify_page(
@@ -285,7 +290,7 @@ fn bitbrowser_verifies_uid_and_releases_only_its_owned_temporary_page() {
     use std::net::TcpListener;
     let expected = "0123456789abcdef01234567";
     let scenario = |status: Value, matches: bool| {
-        let retain_page = status["state"] == "challenge";
+        let retain_page = !matches;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let endpoint = Url::parse(&format!(
             "ws://127.0.0.1:{}/devtools/browser/fixture",
@@ -354,14 +359,12 @@ fn bitbrowser_verifies_uid_and_releases_only_its_owned_temporary_page() {
         scenario(json!({"state":"identified","id":expected}), true),
         Ok(())
     );
-    assert_eq!(
-        scenario(
-            json!({"state":"identified","id":"fedcba9876543210fedcba98"}),
-            false
-        )
-        .unwrap_err(),
-        "创作者页面账号与原绑定不一致"
-    );
+    assert!(scenario(
+        json!({"state":"identified","id":"fedcba9876543210fedcba98"}),
+        false
+    )
+    .unwrap_err()
+    .contains("创作者页面账号与原绑定不一致"));
     assert!(scenario(json!({"state":"challenge"}), false)
         .unwrap_err()
         .contains("安全验证"));

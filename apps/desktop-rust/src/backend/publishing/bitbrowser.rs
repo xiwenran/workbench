@@ -9,9 +9,14 @@ use std::{
 
 mod cdp;
 mod client;
+mod process;
+mod window;
 
 #[derive(Default)]
-pub(in crate::backend) struct Settings(Mutex<HashMap<String, Connection>>);
+pub(in crate::backend) struct Settings {
+    connections: Mutex<HashMap<String, Connection>>,
+    windows: window::Registry,
+}
 
 #[derive(Deserialize)]
 #[serde(
@@ -50,7 +55,7 @@ pub(in crate::backend) fn apply(
         Ok(())
     };
     scope_current()?;
-    let state = &backend.publishing_bitbrowser.0;
+    let state = &backend.publishing_bitbrowser.connections;
     let known = || {
         state
             .lock()
@@ -111,24 +116,30 @@ pub(in crate::backend) fn apply(
                 Ok(())
             };
             let runtime = runtime()?;
+            if verify {
+                let account = original["accountId"].as_str().ok_or("原绑定缺少账号编号")?;
+                let operation = backend
+                    .publishing_bitbrowser
+                    .windows
+                    .take(&backend.engine.app_data, profile)?;
+                let window = runtime.block_on(operation.acquire(&connection, &bound))?;
+                cdp::verify_account(&window.endpoint, account, &bound)?;
+                let requested = window.requested;
+                let closed = runtime.block_on(operation.release(&connection, window, &bound))?;
+                bound()?;
+                let lifecycle = if closed {
+                    "released"
+                } else if requested {
+                    "retained"
+                } else {
+                    "reused"
+                };
+                return Ok(
+                    json!({"bindingId":binding_id,"state":"account_verified","windowLifecycle":lifecycle}),
+                );
+            }
             let endpoint = runtime.block_on(connection.opened_window(profile, &bound))?;
             bound()?;
-            if verify {
-                let endpoint = endpoint
-                    .as_ref()
-                    .ok_or("请先打开原绑定的比特窗口再核验账号")?;
-                let account = original["accountId"].as_str().ok_or("原绑定缺少账号编号")?;
-                cdp::verify_account(endpoint, account, &bound)?;
-                if runtime
-                    .block_on(connection.opened_window(profile, &bound))?
-                    .as_ref()
-                    != Some(endpoint)
-                {
-                    return Err("账号核验期间原窗口已变化，请重新核对".into());
-                }
-                bound()?;
-                return Ok(json!({"bindingId":binding_id,"state":"account_verified"}));
-            }
             Ok(
                 json!({"bindingId":binding_id,"state":if endpoint.is_some() {"ready"} else {"not_open"}}),
             )

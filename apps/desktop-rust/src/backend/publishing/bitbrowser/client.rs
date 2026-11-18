@@ -191,22 +191,69 @@ impl Connection {
     }
 
     async fn post(&self, path: &str, data: &Value) -> Result<Value, String> {
-        let result = request(
+        self.post_with_timeout(path, data, Duration::from_secs(12))
+            .await
+    }
+
+    pub(super) async fn alive_pid(&self, profile: &str) -> Result<Option<u32>, String> {
+        if !valid_id(profile) {
+            return Err("比特窗口编号无效".into());
+        }
+        let response = self
+            .post("/browser/pids/alive", &json!({"ids":[profile]}))
+            .await?;
+        let values = response.as_object().ok_or("比特存活窗口格式无效")?;
+        values
+            .get(profile)
+            .map(|value| {
+                value
+                    .as_u64()
+                    .and_then(|pid| u32::try_from(pid).ok())
+                    .filter(|pid| *pid > 0)
+                    .ok_or_else(|| "比特存活窗口进程号无效".into())
+            })
+            .transpose()
+    }
+
+    pub(super) async fn launch(&self, profile: &str, marker: &str) -> Result<Url, String> {
+        if !valid_id(profile) || !super::window::valid_marker(marker) {
+            return Err("比特启动编号无法核对".into());
+        }
+        let reply = self
+            .post_with_timeout(
+                "/browser/open",
+                &json!({"id":profile,"args":[marker]}),
+                Duration::from_secs(120),
+            )
+            .await?;
+        let address = reply["ws"].as_str().ok_or("比特未返回原窗口调试地址")?;
+        let parsed = Url::parse(address).map_err(|_| "比特未返回原窗口调试地址")?;
+        debugger_endpoint(address, parsed.port().ok_or("比特未返回调试端口")?)
+    }
+
+    async fn post_with_timeout(
+        &self,
+        path: &str,
+        data: &Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let result = request_with_timeout(
             self.socket,
             Method::POST,
             path,
             self.key.as_ref(),
             Some(data),
+            timeout,
         )
         .await?;
         if result["success"] != true {
-            return Err("比特本地接口拒绝本次查询，请检查接口设置".into());
+            return Err("比特本地接口拒绝本次请求，请检查接口设置".into());
         }
         Ok(result["data"].clone())
     }
 }
 
-async fn devtools_version(port: u16) -> Result<Url, String> {
+pub(super) async fn devtools_version(port: u16) -> Result<Url, String> {
     let socket = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let response = request(socket, Method::GET, "/json/version", None, None).await?;
     let endpoint = response["webSocketDebuggerUrl"]
@@ -259,10 +306,21 @@ async fn request(
     key: Option<&HeaderValue>,
     data: Option<&Value>,
 ) -> Result<Value, String> {
+    request_with_timeout(socket, method, path, key, data, Duration::from_secs(12)).await
+}
+
+async fn request_with_timeout(
+    socket: SocketAddr,
+    method: Method,
+    path: &str,
+    key: Option<&HeaderValue>,
+    data: Option<&Value>,
+    timeout: Duration,
+) -> Result<Value, String> {
     if !socket.ip().is_loopback() {
         return Err("比特接口不在本机".into());
     }
-    tokio::time::timeout(Duration::from_secs(12), async {
+    tokio::time::timeout(timeout, async {
         let stream = tokio::net::TcpStream::connect(socket)
             .await
             .map_err(|_| "比特本地连接未就绪")?;
@@ -386,6 +444,8 @@ async fn bitbrowser_uses_only_the_bound_local_window_without_forwarding_the_key(
                 ]}}),
             ),
             ("POST /browser/ports ", true, running.clone()),
+            ("POST /browser/ports ", true, running.clone()),
+            ("POST /browser/ports ", true, running.clone()),
             ("POST /browser/ports ", true, running),
         ],
     );
@@ -393,6 +453,8 @@ async fn bitbrowser_uses_only_the_bound_local_window_without_forwarding_the_key(
     let devtools = fixture(
         browser,
         vec![
+            ("GET /json/version ", false, version.clone()),
+            ("GET /json/version ", false, version.clone()),
             ("GET /json/version ", false, version.clone()),
             ("GET /json/version ", false, version),
         ],
@@ -404,12 +466,17 @@ async fn bitbrowser_uses_only_the_bound_local_window_without_forwarding_the_key(
     let profiles = json!(connection.profiles(&|| Ok(())).await.unwrap());
     assert_eq!(profiles[0]["id"], "original-window");
     assert!(!profiles.to_string().contains("fixture-private"));
-    let url = connection
-        .opened_window("original-window", &|| Ok(()))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(url.port(), Some(browser_port));
+    let temp = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(temp.path()).unwrap();
+    let registry = super::window::Registry::default();
+    let operation = registry.take(&root, "original-window").unwrap();
+    let window = operation.acquire(&connection, &|| Ok(())).await.unwrap();
+    assert_eq!(window.endpoint.port(), Some(browser_port));
+    assert!(!window.requested);
+    assert_eq!(
+        operation.release(&connection, window, &|| Ok(())).await,
+        Ok(false)
+    );
     assert!(connection
         .with_settings("http://example.com:1234", None, false)
         .is_err());

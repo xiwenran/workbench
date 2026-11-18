@@ -672,7 +672,8 @@ function bindBitBrowserSettings() {
       } else if (action.type === 'checkWindow') {
         notice.textContent = result.state === 'ready' ? '原窗口可连接，登录账号身份待核对。' : '本地接口未显示该窗口已打开。';
       } else if (action.type === 'verifyAccount' && result.state === 'account_verified') {
-        notice.textContent = '小红书登录账号与原发布绑定一致。';
+        const lifecycle = ({released:'本次启动的窗口已关闭。', retained:'窗口归属未确认，已保留。'})[result.windowLifecycle] ?? '';
+        notice.textContent = '小红书登录账号与原发布绑定一致。' + lifecycle;
       }
     } catch (error) {
       notice.textContent = typeof error === 'string' ? error : '比特浏览器操作未完成。';
