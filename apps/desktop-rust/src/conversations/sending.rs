@@ -127,8 +127,11 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     // Keep them disabled until interrupt can target a turn atomically across that boundary.
     let mut input = json!({"cwd":cwd,"approvalPolicy":"never","approvalsReviewer":"user",
         "sandbox":"read-only","historyMode":"legacy","config":{"features.goals":false}});
+    let product_drive = history_source.as_ref().is_some_and(|source| source["productWorkspace"]["task"] == "drive");
     if publishing {
         input["dynamicTools"] = json!([crate::backend::conversation_tool_spec()]);
+    } else if product_drive {
+        input["dynamicTools"] = json!([crate::backend::product_tool_spec()]);
     }
     let response = server.request("thread/start", input)?;
     verify_policy(&response)?;
@@ -152,6 +155,8 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     }
     if publishing {
         link["rustPublishingTool"] = Value::Bool(true);
+    } else if product_drive {
+        link["rustProductTool"] = Value::Bool(true);
     }
     if let Some(source) = history_source {
         link["historySource"] = source;
@@ -538,6 +543,19 @@ pub(crate) fn publishing_tool_project(engine: &Engine, thread: &str) -> Result<O
     };
     let project = link["projectId"].as_str().filter(|id| is_thread_id(id)).ok_or("发布会话的项目编号无效")?;
     let cwd = link["cwd"].as_str().map(PathBuf::from).filter(|path| path.is_absolute()).ok_or("发布会话的目录无效")?;
+    Ok(Some((project.into(), cwd)))
+}
+
+pub(crate) fn product_tool_project(engine: &Engine, thread: &str) -> Result<Option<(String, PathBuf)>, String> {
+    let links = index::links(engine)?;
+    let Some(link) = links.get(thread).filter(|link| plain_read_only(link)
+        && link["rustProductTool"] == true
+        && link["historySource"]["productWorkspace"]["task"] == "drive") else {
+        return Ok(None);
+    };
+    let project = link["projectId"].as_str().filter(|id| is_thread_id(id)
+        && link["historySource"]["projectId"] == *id).ok_or("原商品会话的项目编号无效")?;
+    let cwd = link["cwd"].as_str().map(PathBuf::from).filter(|path| path.is_absolute()).ok_or("原商品会话的目录无效")?;
     Ok(Some((project.into(), cwd)))
 }
 

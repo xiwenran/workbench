@@ -1,4 +1,4 @@
-use super::{product_scope, project_directory, Backend};
+use super::{netdisk, product_scope, project_directory, Backend};
 use crate::backend::publishing::{
     account_slot, persist_account_slot, read_settings_root, verify_local_product_browser,
 };
@@ -44,6 +44,7 @@ pub(crate) enum Action {
     Save { patch: Value, revision: String },
     SetSecret { slot: Slot, value: Option<String> },
     CheckBrowser { revision: String },
+    CheckDrive { revision: String },
 }
 
 pub(in crate::backend) fn apply(
@@ -66,6 +67,18 @@ pub(in crate::backend) fn apply(
         .map_err(|_| "商品设置暂不可用")?;
     guard()?;
     let (original, vault) = read_current(app)?;
+    if let Action::CheckDrive { revision } = &action {
+        if *revision != revision_for(&original) {
+            return Err("商品设置已变化，请重新读取".into());
+        }
+        drop(lock);
+        let profile = netdisk_profile(app)?;
+        netdisk::query(backend, profile, "user_info", &json!({}), &guard)?;
+        if revision_for(&read_current(app)?.0) != *revision {
+            return Err("检查期间商品设置已变化，请重新读取".into());
+        }
+        return Ok(json!({"status":"connected","message":"百度网盘资料连接和账号查询已通过。"}));
+    }
     if let Action::CheckBrowser { revision } = &action {
         if *revision != revision_for(&original) {
             return Err("商品设置已变化，请重新读取".into());
@@ -131,7 +144,7 @@ pub(in crate::backend) fn apply(
                 revision,
             )
         }
-        Action::CheckBrowser { .. } => unreachable!(),
+        Action::CheckBrowser { .. } | Action::CheckDrive { .. } => unreachable!(),
     };
     guard()?;
     Ok(result)
@@ -213,6 +226,20 @@ fn valid_field(field: &str, value: &str) -> bool {
 fn read_current(app: &Path) -> Result<(Value, Result<Option<Dir>, String>), String> {
     let (settings, vault) = read_settings_root(app)?;
     Ok((config(settings["integrations"].get("products"))?, vault))
+}
+
+pub(super) fn netdisk_profile(app: &Path) -> Result<netdisk::Profile, String> {
+    let (config, vault) = read_current(app)?;
+    let [token, upload, feishu] = read_secrets(vault.as_ref().map(Option::as_ref));
+    let url = config["mcp"]["url"]
+        .as_str()
+        .and_then(|raw| Url::parse(raw).ok())
+        .map(|url| url.to_string())
+        .unwrap_or_default();
+    Ok(netdisk::Profile {
+        url,
+        secrets: [token?, upload?, feishu?],
+    })
 }
 
 fn version(config: &Value, session: &str) -> String {

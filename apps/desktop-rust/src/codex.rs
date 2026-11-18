@@ -15,6 +15,7 @@ use tokio::sync::broadcast;
 mod approval;
 mod host_tools;
 pub(crate) use host_tools::PUBLISHING as PUBLISHING_TOOL;
+pub(crate) use host_tools::PRODUCT as PRODUCT_TOOL;
 #[cfg(test)]
 mod contract_tests;
 
@@ -254,11 +255,15 @@ impl AppServer {
     }
 
     pub(crate) fn bind_publishing_tool(&self, thread: &str, handler: host_tools::Handler) -> Result<(), String> {
+        self.bind_host_tool(thread,PUBLISHING_TOOL,handler)
+    }
+
+    pub(crate) fn bind_host_tool(&self, thread: &str, tool: &'static str, handler: host_tools::Handler) -> Result<(), String> {
         let mut state = self.state.lock().map_err(|_| "内置引擎连接状态无效")?;
         if state.closed || !crate::conversations::is_thread_id(thread) {
-            return Err("无法绑定发布会话工具".into());
+            return Err("无法绑定当前会话工具".into());
         }
-        state.host_tools.bind(thread, handler);
+        state.host_tools.bind(thread, tool,handler);
         Ok(())
     }
 
@@ -450,7 +455,7 @@ fn receive(
         let Ok(mut state) = state.lock() else { break };
         if let Some(method) = message["method"].as_str().map(str::to_owned) {
             let mut params = message.get_mut("params").map(Value::take).unwrap_or_else(|| json!({}));
-            if method == "item/tool/call" && params["tool"] == PUBLISHING_TOOL {
+            if method == "item/tool/call" && matches!(params["tool"].as_str(),Some(PUBLISHING_TOOL|PRODUCT_TOOL)) {
                 dispatch.deliver(&state, message["id"].clone(), params);
                 continue;
             }

@@ -261,6 +261,7 @@ fn products_conversation_opens_one_native_draft_on_retry() {
     let first = start(backend, request).unwrap();
     assert_eq!(first["link"]["cwd"], product["path"]);
     assert_eq!(first["link"]["rustReadOnly"], true);
+    assert_eq!(first["link"]["rustProductTool"], true);
     assert_eq!(
         first["draftState"]["attachments"],
         json!([{"type":"skill","name":"baidu-netdisk","path":skill}])

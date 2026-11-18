@@ -24,6 +24,7 @@ mod history;
 mod knowledge;
 mod products;
 pub(crate) use products::settings::Action as ProductSettingsAction;
+pub(crate) use products::conversation_tool_spec as product_tool_spec;
 pub(crate) mod document_export;
 mod publishing;
 pub(crate) use publishing::{BitBrowserSettingsAction, FeishuSettingsAction, YixiaoerSettingsAction};
@@ -911,6 +912,7 @@ async fn sending_request(
                     crate::conversations::sending::legacy_turn(&backend.engine, &backend.workspace, &thread, &input, &backend.closing)?
                 } else {
                     publishing::bind_conversation_tool(&backend, &thread)?;
+                    products::bind_conversation_tool(&backend, &thread)?;
                     crate::conversations::sending::turn(&backend.engine, &thread, &input, false)?
                 };
                 if input["submissionId"].as_str().is_some_and(|id| backend.queues.confirm_submission(&thread, id).is_err()) {

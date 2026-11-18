@@ -1014,6 +1014,7 @@ function bindProductSettings() {
   const close = document.getElementById('product-settings-close');
   const save = document.getElementById('product-settings-save');
   const check = document.getElementById('product-settings-check-browser');
+  const checkDrive = document.getElementById('product-settings-check-drive');
   const publicFields = Array.from(fields.querySelectorAll('[name]'));
   const slots = Array.from(fields.querySelectorAll('[data-product-slot]'));
   const labels = {saved:'已保存', absent:'尚未配置', unreadable:'无法读取'};
@@ -1049,10 +1050,11 @@ function bindProductSettings() {
     }
     busy = true;
     fields.disabled = close.disabled = save.disabled = retry.disabled = true;
-    notice.textContent = action.type === 'checkBrowser' ? '正在检查本机比特接口…' : '';
+    const checking = ['checkBrowser','checkDrive'].includes(action.type);
+    notice.textContent = checking ? '正在检查连接…' : '';
     try {
       const result = await native.invoke('workbench_product_settings', {project, action});
-      if (action.type === 'checkBrowser') {
+      if (checking) {
         notice.textContent = result.message;
       } else {
         if (typeof result.revision !== 'string' || !/^[0-9a-f]{64}$/.test(result.revision)) {
@@ -1111,6 +1113,7 @@ function bindProductSettings() {
     });
   }
   check.addEventListener('click', () => void run({type:'checkBrowser',revision}, ''));
+  checkDrive?.addEventListener('click', () => void run({type:'checkDrive',revision}, ''));
   retry.addEventListener('click', () => void run({type:'read'}, '', true));
   close.addEventListener('click', () => { if (!busy) dialog.close(); });
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });

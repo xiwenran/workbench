@@ -7,6 +7,7 @@ use std::{
 };
 
 pub(crate) const PUBLISHING: &str = "workbench_publishing";
+pub(crate) const PRODUCT: &str = "tuyan_product";
 pub(crate) type Handler =
     Arc<dyn Fn(&Value, &dyn Fn() -> bool) -> Result<Value, String> + Send + Sync>;
 
@@ -16,15 +17,26 @@ pub(super) struct Registry {
 }
 
 struct Bound {
+    tool: &'static str,
     handler: Handler,
     turn: Option<String>,
 }
 
 impl Registry {
-    pub(super) fn bind(&mut self, thread: &str, handler: Handler) {
-        let turn = self.bindings.remove(thread).and_then(|prior| prior.turn);
-        self.bindings
-            .insert(thread.to_owned(), Bound { handler, turn });
+    pub(super) fn bind(&mut self, thread: &str, tool: &'static str, handler: Handler) {
+        let turn = self
+            .bindings
+            .remove(thread)
+            .filter(|prior| prior.tool == tool)
+            .and_then(|prior| prior.turn);
+        self.bindings.insert(
+            thread.to_owned(),
+            Bound {
+                tool,
+                handler,
+                turn,
+            },
+        );
     }
 
     pub(super) fn started(&mut self, thread: &str, turn: &str) {
@@ -43,10 +55,10 @@ impl Registry {
         }
     }
 
-    fn handler(&self, thread: &str, turn: &str) -> Option<Handler> {
+    fn handler(&self, thread: &str, turn: &str, tool: &str) -> Option<Handler> {
         self.bindings
             .get(thread)
-            .filter(|bound| bound.turn.as_deref() == Some(turn))
+            .filter(|bound| bound.turn.as_deref() == Some(turn) && bound.tool == tool)
             .map(|bound| Arc::clone(&bound.handler))
     }
 }
@@ -60,6 +72,7 @@ struct Job {
     rpc_id: Value,
     thread: String,
     turn: String,
+    tool: String,
     arguments: Value,
 }
 
@@ -71,23 +84,30 @@ impl Dispatch {
         let (work, queued) = mpsc::sync_channel::<Job>(4);
         let sink = writer.clone();
         std::thread::Builder::new()
-            .name("workbench-publishing-tool".into())
+            .name("workbench-host-tool".into())
             .spawn(move || {
                 while let Ok(work) = queued.recv() {
                     let handler = connection.lock().ok().and_then(|state| {
                         (!state.closed)
-                            .then(|| state.host_tools.handler(&work.thread, &work.turn))
+                            .then(|| {
+                                state
+                                    .host_tools
+                                    .handler(&work.thread, &work.turn, &work.tool)
+                            })
                             .flatten()
                     });
                     let current = || {
                         connection.lock().is_ok_and(|state| {
                             !state.closed
-                                && state.host_tools.handler(&work.thread, &work.turn).is_some()
+                                && state
+                                    .host_tools
+                                    .handler(&work.thread, &work.turn, &work.tool)
+                                    .is_some()
                         })
                     };
                     let result = match handler {
                         Some(handler) => handler(&work.arguments, &current),
-                        None => Err("发布查询与当前回合不匹配".into()),
+                        None => Err("工具与当前会话回合不匹配".into()),
                     };
                     let result = if current() {
                         result
@@ -106,11 +126,13 @@ impl Dispatch {
         }
         let thread = params["threadId"].as_str().unwrap_or_default();
         let turn = params["turnId"].as_str().unwrap_or_default();
-        if !params["namespace"].is_null() || state.host_tools.handler(thread, turn).is_none() {
+        let tool = params["tool"].as_str().unwrap_or_default();
+        if !params["namespace"].is_null() || state.host_tools.handler(thread, turn, tool).is_none()
+        {
             reply(
                 &self.writer,
                 id,
-                Err("发布查询仅可用于当前已绑定的发布会话".into()),
+                Err("此工具只能在原绑定会话的当前回合使用".into()),
             );
             return;
         }
@@ -118,6 +140,7 @@ impl Dispatch {
             rpc_id: id,
             thread: thread.into(),
             turn: turn.into(),
+            tool: tool.into(),
             arguments: params["arguments"].clone(),
         };
         if let Err(error) = self.work.try_send(job) {
@@ -127,7 +150,7 @@ impl Dispatch {
             reply(
                 &self.writer,
                 pending.rpc_id,
-                Err("发布查询暂忙，请稍后重试".into()),
+                Err("工作台查询暂忙，请稍后重试".into()),
             );
         }
     }
@@ -144,9 +167,27 @@ fn reply(writer: &Weak<Mutex<ChildStdin>>, id: Value, result: Result<Value, Stri
     };
     if text.len() > 96 * 1024 {
         success = false;
-        text = "发布查询结果过大，请限定到一个平台后再查。".into();
+        text = "查询结果过大，请缩小范围后重试。".into();
     }
     let response = json!({"id":id,"result":{"success":success,
         "contentItems":[{"type":"inputText","text":text}]}});
     let _ = writeln!(pipe, "{response}");
+}
+
+#[cfg(test)]
+#[test]
+fn netdisk_tool_requires_its_declared_thread_and_active_turn() {
+    let thread = "00000000-0000-4000-8000-000000000021";
+    let turn = "00000000-0000-4000-8000-000000000022";
+    let other = "00000000-0000-4000-8000-000000000023";
+    let mut registry = Registry::default();
+    registry.bind(thread, PRODUCT, Arc::new(|_, _| Ok(json!({}))));
+    assert!(registry.handler(thread, turn, PRODUCT).is_none());
+    registry.started(thread, turn);
+    assert!(registry.handler(thread, turn, PRODUCT).is_some());
+    assert!(registry.handler(thread, turn, PUBLISHING).is_none());
+    assert!(registry.handler(other, turn, PRODUCT).is_none());
+    assert!(registry.handler(thread, other, PRODUCT).is_none());
+    registry.completed(thread, turn);
+    assert!(registry.handler(thread, turn, PRODUCT).is_none());
 }

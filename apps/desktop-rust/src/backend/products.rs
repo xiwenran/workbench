@@ -17,6 +17,10 @@ use std::{
 use time::{macros::format_description, OffsetDateTime};
 use uuid::Uuid;
 mod conversation;
+mod netdisk;
+mod tool;
+pub(super) use tool::bind as bind_conversation_tool;
+pub(crate) use tool::spec as conversation_tool_spec;
 pub(super) mod settings;
 
 const PREFIX: &str = "/api/xiaohongshu-products/";

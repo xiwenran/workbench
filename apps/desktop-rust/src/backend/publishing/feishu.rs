@@ -23,6 +23,7 @@ use tauri::Url;
 mod connection;
 mod media;
 mod transport;
+pub(in crate::backend) use transport::system_command;
 pub(crate) use connection::SettingsAction;
 pub(in crate::backend) use connection::{apply_settings, ConnectionState};
 pub(super) use connection::integration_state;

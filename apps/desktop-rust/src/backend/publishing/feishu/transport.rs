@@ -228,7 +228,7 @@ fn send(method: &str, config: &str) -> Result<Reply, String> {
     parse_output(&bytes)
 }
 
-fn system_command(method: &str, timeout: &str) -> Result<Command, String> {
+pub(in crate::backend) fn system_command(method: &str, timeout: &str) -> Result<Command, String> {
     system_command_with_config(method, timeout, Path::new("-"))
 }
 
