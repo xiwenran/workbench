@@ -16,7 +16,7 @@
     "copywriting-validation.js": "cccb08949f04d95447e4620c59c625e0f22e9446542101633c50b9baa9b4b27f"
   },
   "adapterSources": {
-    "prepare-zhifa-integration.mjs": "89c04662f8e43b16afbc75d3f386b8a2ba8f66d5d0cc9d1363c2706f6e2577e7",
+    "prepare-zhifa-integration.mjs": "82c67da05d5a8199eb4fbb85c1e3806a5f71b6ad282d508ada592b4c615d093e",
     "zhifa-integration-entry.cjs": "569a3a1001b2a32f3109d17f296e33c796adeb9a8a72405099792bce9d0cfb84",
     "zhifa-integration-config.cjs": "f8c56095d5b46798d5fb0a87bb2de4bb04242dab9b1201ed47a0e2411ae42025",
     "zhifa-integration-writing.cjs": "ea4d4e837b662859617fd5d40a5a0b4d805b6c818099da48e343c4c032d3ee17",
@@ -137,7 +137,7 @@
     "util",
     "zlib"
   ],
-  "bundleSha256": "a15ba2778c786d779f3b68b5b8a912ddd22c485b0fbd8d75ebc97ef289b1083c",
+  "bundleSha256": "2a97b2dd6354e516a2a5b959e5814d193e749f9baf88f977f29ae24b016444a3",
   "exclusions": [
     "server",
     "config-store",

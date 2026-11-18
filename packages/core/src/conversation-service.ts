@@ -437,13 +437,13 @@ const RESEARCH_WITH_ASSISTANT_SPEC: DynamicToolSpec = {
     arguments: { type: "object", description: "preview_assistant_result 仅传 kind 和 id。kind 为 notes、metric-reviews、research 或 project-reviews。其他操作使用原内容雷达参数。" }
   } }
 };
-const PUBLISHING_ASSISTANCE_OPERATIONS = ['context', 'suggest_task', 'suggest_account', 'suggest_settings', 'publication_status', 'retry_preparation', 'yixiaoer_product_cards'] as const;
+const PUBLISHING_ASSISTANCE_OPERATIONS = ['context', 'suggest_task', 'suggest_account', 'suggest_settings', 'publication_status', 'retry_preparation', 'yixiaoer_product_cards', 'import_scan', 'import_preview', 'import_job'] as const;
 const PUBLISHING_ASSISTANCE_TOOL_SPEC: DynamicToolSpec = {
   type: 'function', name: 'tuyan_publishing',
   description: '发布与设置助手。context及suggest操作处理当前项目填写建议。publication_status只读固定发布管理工作区，按每篇笔记返回实际准备/提交次数、最后原因和当前账号状态。作为普通会话回复逐篇汇总，同一任务不重复列行，笔记数与尝试次数分别说明；扫描不算发送，null次数写未记录，recorded字段仅表示启用统计后的次数。优先使用description；currentAccountAvailable为true时，旧原因不能说成当前账号仍暂停，historicalFailureDetail仅供追问历史细节。本人明确要求重新准备指定笔记时，用最新revision、taskId和digest调用retry_preparation；仅重新准备原失败任务，可能上传原素材，保留原编号、文案和声明，不授权发布、不启停调度、不解除账号安全暂停，未知或已提交任务不能重试。资料和状态提示不能替代本人操作要求。不读取凭据；声明由本人确认。',
   inputSchema: { type: 'object', additionalProperties: false, required: ['operation', 'arguments'], properties: {
     operation: { type: 'string', enum: PUBLISHING_ASSISTANCE_OPERATIONS },
-    arguments: { type: 'object', description: 'context及publication_status传{}；retry_preparation传{taskId,revision,digest}，使用publication_status的原编号和最新摘要；suggest_task传{value:{bindingId?,title?,content?,images?,scheduledAt?}}；suggest_account传{value:{name?,channel?,accountId?,connectionId?}}；suggest_settings传{target:rongjing或zhifa,value:非秘密设置补丁}；本人要求查看蚁小二小红书商品时，用yixiaoer_product_cards传{accountName,keyword?,cursor?,productId?}。accountName用精确昵称，cursor使用原查询返回的nextPage。传该页所选productId生成商品卡预览。权限和商品各自为null时说明对应查询未核实。此操作仅读取，预览结果以普通回复呈现。' }
+    arguments: { type: 'object', description: 'context、publication_status传{}；retry_preparation传{taskId,revision,digest}；suggest_task、suggest_account传{value}；suggest_settings传{target,value}。yixiaoer_product_cards传{accountName,keyword?,cursor?,productId?}，使用精确账号和已查询的分页标识。上传笔记用import_scan传{relativePath}（本人给的当前项目素材目录）或{sourceIds}（发布管理已登记来源，空参数扫描工作草稿中的来源）。import_preview传{records}，逐篇传sourceId、noteKey、platform、accountName、scheduledAt、title、body及可选tags、topic、imageIndexes。小红书图文明确定要挂商品时传productCard:{skuId}（已核对的千帆平台规格ID）、{keyword}（商品名称）或{}（按笔记主题匹配）；普通笔记省略。遇到缺失或歧义先澄清。工作台将账号、时间、商品卡和原文展示在本会话的发布预览里，由本人确认一次并建档。import_job传{jobId}查飞书建档结果。建档后沿用现有发布放行。' }
   } }
 };
 const GITHUB_TOOL_SPECS: DynamicToolSpec[] = [
@@ -550,6 +550,7 @@ export class ConversationService {
   #collaborationQueue: Promise<unknown> = Promise.resolve();
   #activeCollaborations = new Set<string>();
   #larkIntents = new Map<string, {input:ConversationTurnInput;nonce:string;cwd:string;projectId?:string;turnId?:string}>();
+  #publishingPreviews = new Map<string, { preview: import('./zhifa-integration-types.js').ZhifaImportPreview; cwd: string; expiresAt: number; nonce: string }>();
   #naturalIntents = new Map<string, NaturalIntent>();
   #naturalPreparing = new Map<string, Promise<void>>();
 
@@ -773,6 +774,7 @@ export class ConversationService {
       this.#turnMetadata.clear();
       this.#nativePermissionProfiles.clear();
       this.#ownTurns.clear();
+      this.#publishingPreviews.clear();
       this.#trackedRecovery.clear();
       this.#captureSuggestionPending.clear();
       this.#naturalIntents.clear();
@@ -3570,6 +3572,7 @@ export class ConversationService {
       }
       this.#startingTurns.add(threadId);
       try {
+        this.#publishingPreviews.delete(threadId);
         if (!chatAnalysis && this.options.researchWorkspace && preparationLink) this.#researchAuthorization.beginTurn(threadId, await fs.realpath(preparationLink.cwd), preparationLink.projectId, input, this.client.connectionNonce, event => this.#eventHandler(event));
 
         const provider = preparationLink?.provider ?? (current.thread.modelProvider === 'workbuddy' ? 'workbuddy' : current.thread.modelProvider === 'deepseek' ? 'deepseek' : 'openai');
@@ -3894,6 +3897,23 @@ export class ConversationService {
     });
   }
 
+  getPublishingImportPreview(threadId: string) {
+    const pending = this.#publishingPreviews.get(threadId);
+    if (this.#disposed || this.#startingTurns.has(threadId) || this.#ownTurns.has(threadId) ||
+        !pending || pending.expiresAt <= Date.now() || pending.nonce !== this.client.connectionNonce) return null;
+    return structuredClone(pending.preview);
+  }
+  async confirmPublishingImport(threadId: string, previewId: unknown) {
+    const pending = this.#publishingPreviews.get(threadId);
+    if (!pending || pending.preview.previewId !== previewId || !this.getPublishingImportPreview(threadId) || !this.options.publishingAssistance) {
+      throw new Error('原会话的发布预览已变化，请重新核对');
+    }
+    const { id, cwd } = (await this.client.request<{ thread: CodexThread }>('thread/read', { threadId, includeTurns: false })).thread;
+    if (id !== threadId || typeof cwd !== 'string' || await fs.realpath(cwd) !== pending.cwd || this.#publishingPreviews.get(threadId) !== pending || !this.getPublishingImportPreview(threadId)) {
+      throw new Error('原会话的发布预览已变化，请重新核对');
+    }
+    return this.options.publishingAssistance.execute(pending.cwd, 'import_confirm', { previewId, approvalFingerprint: pending.preview.approvalFingerprint });
+  }
   async runTool(threadId: string, tool: string, rawArgs: unknown, turnId?: string): Promise<ConversationToolResult> {
     if (["suggest_capture_record", "knowledge_read_current", ...KNOWLEDGE_MAINTENANCE_TOOLS.map(value => value.name)].includes(tool)) throw new Error("记录建议与当前读取只接受原生所属回合的动态请求");
     await this.#loadLinks();
@@ -3953,11 +3973,24 @@ export class ConversationService {
       const value = objectArgs(rawArgs, ['operation', 'arguments']);
       if (typeof value.operation !== 'string' || !(PUBLISHING_ASSISTANCE_OPERATIONS as readonly string[]).includes(value.operation)) throw new Error('AI 填写操作不在允许范围内');
       const productCards = value.operation === 'yixiaoer_product_cards';
-      const args = objectArgs(value.arguments, productCards ? ['accountName', 'keyword', 'cursor', 'productId'] : ['context', 'publication_status'].includes(value.operation) ? [] : value.operation === 'retry_preparation' ? ['taskId', 'revision', 'digest'] : value.operation === 'suggest_settings' ? ['target', 'value'] : ['value']);
+      const importArgs: Record<string, string[]> = { import_scan: ['relativePath', 'sourceIds'], import_preview: ['records'], import_job: ['jobId'] };
+      const args = objectArgs(value.arguments, importArgs[value.operation] ?? (productCards ? ['accountName', 'keyword', 'cursor', 'productId'] : ['context', 'publication_status'].includes(value.operation) ? [] : value.operation === 'retry_preparation' ? ['taskId', 'revision', 'digest'] : value.operation === 'suggest_settings' ? ['target', 'value'] : ['value']));
       if (value.operation === 'retry_preparation' && (typeof args.taskId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(args.taskId) || !Number.isSafeInteger(args.revision) || (args.revision as number) < 0 || typeof args.digest !== 'string' || !/^[a-f0-9]{64}$/.test(args.digest))) throw new Error('原任务编号、版本或确认摘要无效，请先查询发布状态');
       const { thread } = await this.client.request<{ thread: CodexThread }>('thread/read', { threadId, includeTurns: false });
       const cwd = await fs.realpath(preparationLink.cwd);
       if (thread.id !== threadId || typeof thread.cwd !== 'string' || await fs.realpath(thread.cwd) !== cwd) throw new Error('AI 填写会话目录不一致');
+      if (importArgs[value.operation]) {
+        const nonce = this.client.connectionNonce;
+        if (!nonce || !turnId || this.#ownTurns.get(threadId) !== turnId || preparationLink.preparation || preparationLink.collaboration || preparationLink.controllerContinuation || preparationLink.chatAnalysis) throw new Error('笔记导入需要当前有效的本人会话回合');
+        const result = await service.execute(cwd, value.operation, args);
+        if (value.operation === 'import_preview') {
+          const preview = result as import('./zhifa-integration-types.js').ZhifaImportPreview;
+          if (this.#ownTurns.get(threadId) !== turnId || this.client.connectionNonce !== nonce) throw new Error('预览所属回合已变化');
+          this.#publishingPreviews.delete(threadId);
+          if (preview.summary.ready && !preview.summary.failed) this.#publishingPreviews.set(threadId, { preview: structuredClone(preview), cwd, nonce, expiresAt: Date.now() + 30 * 60_000 });
+        }
+        return { summary: '笔记导入准备结果', artifactPaths: [], result };
+      }
       return { summary: productCards ? '蚁小二商品卡只读查询结果' : value.operation === 'publication_status' ? '已读取原发布任务，未执行上传或发布' : value.operation === 'retry_preparation' ? '原任务重新准备结果，未授权公开发布' : 'AI 填写候选已准备，待本人在界面核对，尚未应用或发布', artifactPaths: [], result: await service.execute(cwd, value.operation, args) };
     }
     if (tool === "tuyan_research") {

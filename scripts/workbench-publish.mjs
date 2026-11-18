@@ -34,6 +34,8 @@ retry-preparation 用于显式恢复准备失败的原任务，会执行准备�
 取得编号不代表已执行；任务无进度、工作台已重启或预览过期时停止核对飞书记录。
 输入文件只包含该命令的业务参数。例如 records：{"platform":"xiaohongshu","limit":20}。
 product-cards：{"accountName":"小红书发布账号昵称"}，可选 keyword 或 cursor。传入该页返回的 productId 可预览商品卡。
+preview 可在小红书图文 records 的单条记录加入 productCard。用 {"skuId":"已核对的规格ID"} 精确匹配，或用 {"keyword":"商品名"} 搜索；用户明确要求挂对应商品时，{} 使用笔记主题。无挂卡要求时省略。
+预览中的 productCard.name 和账号一起展示给本人。整批确认后使用原 previewId 和返回的 approvalFingerprint（--approve-topics）；确认会自动写入飞书挂车规格ID。
 start-publication 返回成功表示排期已启动，发布结果以原任务回执为准；本命令不提供立即发布，不修改或删除已有飞书记录。
 当前本机连接支持 macOS/Linux。工作台未运行或版本缺少此入口时会明确失败。`;
 

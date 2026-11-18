@@ -24,6 +24,7 @@ import { WorkbenchContextMenu, type ContextMenuAction } from "../WorkbenchContex
 import { conversationWorkflowContext, type ConversationWorkflow } from "@core/conversation-workflow.js";
 import { messageWithKnowledgeReference } from '../../lib/knowledge-reference.js';
 import { ConversationApproval, ConversationQuestion, type ApprovalRequest } from "../ConversationApproval.js";
+import { ConversationPublishingPreview } from "../ConversationPublishingPreview.js";
 import { ConversationControlBar } from "../ConversationControlBar.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { emptyRuntime, runtimeEvent, type ConversationControls } from "../../lib/conversation-controls.js";
@@ -1604,6 +1605,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
         }} />
         {followupSendingThread && followupSendingThread === threadId && <p className="conversation__process-waiting" role="status">发送中</p>}
+        {!preparation && threadId && lastTurn?.status === "completed" && !running && !activeTurn &&
+          <ConversationPublishingPreview key={`publishing:${threadId}:${lastTurn.id}`} threadId={threadId} />}
         {!preparation && threadId && !running && !activeTurn && <section aria-label="管线结果入口">{items.filter(({ item }) => item.id && (item.type === 'dynamicToolCall' && item.tool === 'echo_pipeline_preview' || item.type === 'commandExecution' && String(item.command ?? '').includes('bridge.py') && String(item.command ?? '').includes('--bound-context'))).map(entry => <button className="ghost-button" key={entry.key} onClick={() => { setPipelineNotice(''); setPipelineSource({ threadId, turnId: entry.turnId, itemId: String(entry.item.id) }); }}>审阅管线成品</button>)}</section>}
         {controlledWorkflow?.results}
         {pipelineSource && pipelineSource.threadId === threadId && <KnowledgePipelineReviewPanel source={pipelineSource} onClose={() => setPipelineSource(null)} onHandoff={value => {

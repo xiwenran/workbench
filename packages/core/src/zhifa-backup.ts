@@ -19,6 +19,7 @@ const object = (value: unknown): value is Record<string, unknown> => Boolean(val
 const media = /\.(png|jpe?g|webp|gif|mp4|mov|avi|mkv|pdf|pptx|docx)$/i;
 const runtime = /^\.zhifa\/(workspace\.json|(?:drafts|plans)\/[a-f0-9-]{36}\.json|runtime\/(sources|account-mappings|import-recovery|writing-cache|job-[\w-]+|import-[a-f0-9]+)\.json)$/;
 const draftImage = /\.(png|jpe?g|webp|gif|svg)$/i;
+const approvedCardFact = /^approved-card-[a-f0-9]{64}\.json$/;
 const fact = /^(ledger|history)\.json$|^publish-attempts\/(mutation\.lock|[a-f0-9]{64}\/state\.json)$/;
 function safe(name: string) { if (!name || name.includes("\\") || name.includes("\0") || path.posix.normalize(name) !== name || name.startsWith("/") || name.split("/").some(part => [".", "..", "__proto__", "constructor", "prototype"].includes(part))) throw new Error("备份文件路径无效"); }
 function visible(name: string) { safe(name); if (name.split("/").some(part => part.startsWith(".") || part === "node_modules")) throw new Error("素材路径包含隐藏目录或依赖目录"); }
@@ -50,6 +51,12 @@ function validateFact(name: string, value: string) {
   if (name === "publish-attempts/mutation.lock") { if (decode(value).length > 65536) throw new Error("冻结记录过大"); return; }
   const data = jsonFile(value);
   if (!object(data)) throw new Error("发布事实格式无效");
+  if (approvedCardFact.test(name)) {
+    if (Object.keys(data).length !== 3 || typeof data.skuId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(data.skuId) ||
+        typeof data.accountId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(data.accountId) ||
+        typeof data.name !== 'string' || !data.name.trim() || data.name.length > 500) throw new Error("商品卡确认记录无效");
+    return;
+  }
   if (!name.startsWith("publish-attempts/")) return;
   if (data.schema !== 1 || !object(data.scope) || !object(data.permits) || !object(data.attempts)) throw new Error("发布尝试格式无效");
   const scope = Object.fromEntries(["baseToken", "tableId", "recordId", "platform"].map(key => [key, typeof (data.scope as Record<string, unknown>)[key] === "string" ? String((data.scope as Record<string, unknown>)[key]).trim() : ""]));
@@ -105,6 +112,9 @@ export class ZhifaBackupService {
     }
     for (const source of project.sources) { visible(source.relativePath); const directory = await checked(project.root, source.relativePath); if (!(await fs.stat(directory)).isDirectory()) throw new Error("已登记素材目录缺失，请先恢复素材目录后备份"); await walk(project.root, source.relativePath, name => media.test(name), projectFiles); }
     for (const name of ["ledger.json", "history.json"]) { const value = await read(project.factsRoot, name); if (value !== null) publishFacts[name] = value; }
+    for (const name of (await fs.readdir(project.factsRoot)).filter(name => approvedCardFact.test(name))) {
+      const value = await read(project.factsRoot, name); if (value !== null) publishFacts[name] = value;
+    }
     const frozen = await read(project.factsRoot, "publish-attempts/mutation.lock");
     if (frozen !== null) publishFacts["publish-attempts/mutation.lock"] = frozen;
     await walk(project.factsRoot, "publish-attempts", name => fact.test(name), publishFacts);
@@ -158,7 +168,7 @@ export class ZhifaBackupService {
       const workspace = backup.projectFiles[".zhifa/workspace.json"];
       if (workspace) { const parsed = jsonFile(workspace); if (!object(parsed) || !Number.isSafeInteger(parsed.revision)) throw new Error("工作草稿版本无效"); if (parsed.state !== null) project.validate(parsed.state as ZhifaWorkspaceState, sources); }
       for (const [name, value] of Object.entries(backup.publishFacts)) {
-        safe(name); if (!fact.test(name)) throw new Error("发布事实路径无效"); validateFact(name, value);
+        safe(name); if (!fact.test(name) && !approvedCardFact.test(name)) throw new Error("发布事实路径无效"); validateFact(name, value);
         if (before.publishFacts[name]) backup.publishFacts[name] = Buffer.from(JSON.stringify(mergeFacts(jsonFile(before.publishFacts[name]), jsonFile(value)))).toString("base64");
         validateFact(name, backup.publishFacts[name]);
       }

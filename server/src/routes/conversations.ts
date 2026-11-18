@@ -22,6 +22,14 @@ export function createConversationsRouter(
   app.use("/conversations/*", localSessionGuard(options));
   app.use("/conversations/*", bodyLimit({ maxSize: 2 * 1024 * 1024 }));
 
+  app.get('/conversations/:id/publishing-preview', c => c.json(service.getPublishingImportPreview(c.req.param('id'))));
+  app.post('/conversations/:id/publishing-preview/confirm', async c => {
+    const input = await c.req.json().catch(() => null);
+    if (input?.confirmed !== true || typeof input.previewId !== 'string') return c.json({ error: '请明确确认当前的发布预览' }, 400);
+    try { return c.json(await service.confirmPublishingImport(c.req.param('id'), input.previewId)); }
+    catch (error) { return c.json({ error: error instanceof Error ? error.message : '飞书建档未确认' }, 409); }
+  });
+
   app.get("/conversations/recovery", async c => {
     try { return c.json(await service.recoveryCandidates()); }
     catch (error) { return c.json({ error: error instanceof Error ? error.message : "会话恢复清单不可用" }, 503); }

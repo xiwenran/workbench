@@ -17289,6 +17289,7 @@ var require_feishu = __commonJS({
         }
         return {
           recordId: record.record_id,
+          xiaohongshuCartSkuId: getText(f["小红书挂车规格ID"]),
           title: getText(f["\u6807\u9898"]),
           description: getText(f["\u6B63\u6587"]),
           tags,
@@ -18597,7 +18598,8 @@ ${typeof obj === "string" ? obj : JSON.stringify(obj, null, 2)}
       writeDebugLog("\u5B8C\u6574 payload (\u53D1\u5F80 /taskSets/v2)", payload);
       let data;
       try {
-        await params._permitGate.beforeSubmit();
+        const product = await params._permitGate.beforeSubmit();
+        if (product) contentPublishForm.shopping_cart = [product];
         data = await publishTaskApi(yixiaoerConfig, payload);
         await params._permitGate.accepted(data);
         writeDebugLog("\u8681\u5C0F\u4E8C API \u6210\u529F\u54CD\u5E94", data);
@@ -18958,7 +18960,7 @@ ${typeof obj === "string" ? obj : JSON.stringify(obj, null, 2)}
             const fresh = await context.getLatest(record.recordId, key);
             if (!fresh || fresh[`${key}Account`] !== accountName) throw new Error("\u63D0\u4EA4\u524D\u8D26\u53F7\u6216\u4EBA\u5DE5\u610F\u56FE\u5DF2\u53D8\u5316");
             const mapped = context.resolveAccountId ? context.resolveAccountId(key, fresh[`${key}Account`]) : resolveAccountIdFromMapping(accountMapping, config.yixiaoerAccountCache, key, fresh[`${key}Account`]);
-            if (mapped !== accountId || computeContentHash(fresh) !== contentHash) throw new Error("\u63D0\u4EA4\u524D\u8D26\u53F7\u6620\u5C04\u6216\u5185\u5BB9\u5DF2\u53D8\u5316");
+            if (mapped !== accountId || computeContentHash(fresh) !== contentHash || (key === "xiaohongshu" && fresh.xiaohongshuCartSkuId !== record.xiaohongshuCartSkuId)) throw new Error("\u63D0\u4EA4\u524D\u8D26\u53F7\u6620\u5C04\u6216\u5185\u5BB9\u5DF2\u53D8\u5316");
             return { status: fresh[`${key}Status`], accountName, accountId, contentHash, publishTimeMs: new Date(fresh.publishTime).getTime(), observedVersion: fresh.serverModifiedTime ?? fresh.modifiedTime ?? null };
           };
           const health = accountHealth(accountId, accountId ? await getAccountList() : []);
@@ -18982,9 +18984,18 @@ ${typeof obj === "string" ? obj : JSON.stringify(obj, null, 2)}
             releaseAccount = resolve;
           }));
           const beforeSubmit = async () => {
-            const snapshot = await latestSnapshot();
+            let snapshot = await latestSnapshot();
+            let product = null;
+            if (key === "xiaohongshu") {
+              const skuId = record.xiaohongshuCartSkuId || "";
+              if (skuId && (record.contentType !== "图文" || typeof context.resolveProductCard !== "function")) throw new Error("当前发布入口无法核实商品卡");
+              if (context.resolveProductCard) product = await context.resolveProductCard({ recordId: record.recordId, accountName, accountId, skuId });
+              if (skuId && product?.yixiaoerId !== skuId) throw new Error("待提交商品卡与已确认规格不符");
+              if (product) snapshot = await latestSnapshot();
+            }
             attempt = context.store.claim(scope, permitId, snapshot);
             context.store.beginSubmission(scope, attempt.attemptId, snapshot);
+            return product;
           };
           const accepted = (data) => {
             const taskId = extractTaskMeta(data).taskId;
@@ -20444,7 +20455,7 @@ ${entry}`;
             detail: `\u6B63\u5728\u6309\u5DF2\u914D\u7F6E\u6E20\u9053\u63D0\u4EA4\u300A${record.title}\u300B`
           });
           const results = await publisher.publishRecord(record, publishConfig, this.config.accountMapping, {
-            publishContext: { preparePermit: (id, key) => this.prepareRecordPermit(id, key), store: this.publishAttempts, scopeFor: (item, key) => this.getPublishScope(item, key), getLatest: (id, key) => this.loadCurrentPendingRecord(id, key), resolveAccountId: (key, name) => publisher.resolveAccountIdFromMapping(this.config.accountMapping, this.config.yixiaoerAccountCache, key, name) },
+            publishContext: { resolveProductCard: this.resolveProductCard, preparePermit: (id, key) => this.prepareRecordPermit(id, key), store: this.publishAttempts, scopeFor: (item, key) => this.getPublishScope(item, key), getLatest: (id, key) => this.loadCurrentPendingRecord(id, key), resolveAccountId: (key, name) => publisher.resolveAccountIdFromMapping(this.config.accountMapping, this.config.yixiaoerAccountCache, key, name) },
             beforeSubmit: async (platform, account) => {
               let current;
               try {
@@ -21101,6 +21112,7 @@ exports.createRuntime = function(options) {
       const Scheduler = require_scheduler();
       scheduler = new Scheduler(options.config);
       recovery.installSchedulerRecovery(scheduler, publisher, storage);
+      scheduler.resolveProductCard = options.resolveProductCard;
     }
     return scheduler;
   };

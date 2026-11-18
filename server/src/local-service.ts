@@ -480,6 +480,23 @@ export async function startLocalService(options: LocalServiceOptions) {
       if (operation === 'yixiaoer_product_cards') {
         return zhifaIntegration.yixiaoerProductOptions((await svc.getBusinessWorkspaces()).publishing.id, args);
       }
+      if (operation === 'import_scan' || operation === 'import_preview' || operation === 'import_confirm' || operation === 'import_job') {
+        const publishingId = (await svc.getBusinessWorkspaces()).publishing.id;
+        if (operation === 'import_preview') return zhifaIntegration.previewImport(publishingId, args.records as import('../../packages/core/src/zhifa-integration-types.js').ZhifaImportInput[]);
+        if (operation === 'import_confirm') return zhifaIntegration.confirmImport(publishingId, args.previewId as string, args.approvalFingerprint as string | undefined);
+        if (operation === 'import_job') return zhifaIntegration.importJob(publishingId, args.jobId as string);
+        if (args.relativePath === undefined) {
+          const sourceIds = args.sourceIds === undefined ? (await zhifaIntegration.getWorkspaceState(publishingId)).state?.sourceIds ?? [] : args.sourceIds;
+          return zhifaIntegration.scan(publishingId, sourceIds as string[]);
+        }
+        if (args.sourceIds !== undefined || typeof args.relativePath !== 'string' || !args.relativePath.trim()) throw new Error('请选择一个已登记来源或当前项目的素材目录');
+        const root = await fs.realpath((await svc.getProject(projectId)).path);
+        const folder = await fs.realpath(path.resolve(root, args.relativePath));
+        const relative = path.relative(root, folder);
+        if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) throw new Error('请选择当前项目下的素材目录或使用已登记来源');
+        const source = await zhifaIntegration.registerSource(publishingId, folder);
+        return zhifaIntegration.scan(publishingId, [source.sourceId]);
+      }
       if (operation === 'retry_preparation') return publishingWorkspace.retryPreparation((await svc.getBusinessWorkspaces()).publishing.id, args.revision as number, args.taskId as string, args.digest as string);
       if (operation === 'context') return publishingAssistance.context(projectId);
       if (operation === 'suggest_task') return publishingAssistance.suggest(projectId, 'task', args.value);
