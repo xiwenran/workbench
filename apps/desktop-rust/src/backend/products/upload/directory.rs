@@ -824,6 +824,41 @@ fn remote_identity(raw: &Value, entry: &Entry, target: &str) -> Option<String> {
 
 #[cfg(test)]
 #[test]
+fn product_directory_manifest_keeps_fractional_timestamps() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = dunce::canonicalize(temp.path()).unwrap();
+    let mtime_ms = Number::from_f64(f64::from_bits(0x427a1f0ff32f8006)).unwrap();
+    let mut batch = Batch {
+        id: "a".repeat(32),
+        project_id: "project".into(),
+        source: app.join("source"),
+        remote: "/apps/shop/资料".into(),
+        account_id: "1234".into(),
+        entries: vec![Entry {
+            relative: String::new(),
+            directory: true,
+            size: 0,
+            dev: 1,
+            ino: 2,
+            mtime_ms: mtime_ms.clone(),
+            md5: None,
+        }],
+        manifest_sha256: String::new(),
+        status: BatchStatus::Planned,
+        results: BTreeMap::new(),
+        error: None,
+        registration: None,
+    };
+    batch.manifest_sha256 = batch.digest().unwrap();
+    let journal = Journal::open(&app).unwrap();
+    journal.save(&batch).unwrap();
+    let original = journal.load(&batch.id).unwrap();
+    assert_eq!(original.entries[0].mtime_ms, mtime_ms);
+    assert_eq!(original.digest().unwrap(), batch.manifest_sha256);
+}
+
+#[cfg(test)]
+#[test]
 fn product_directory_upload_recovers_unknown_without_remote_writes() {
     use std::{
         cell::{Cell, RefCell},
