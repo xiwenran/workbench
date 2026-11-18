@@ -19,6 +19,9 @@ use time::{
     OffsetDateTime,
 };
 
+mod local;
+pub(super) use local::{handle as local_handle, route as local_route};
+
 pub(super) fn route(method: &Method, path: &str) -> Option<String> {
     let id = path
         .strip_prefix("/api/publishing/projects/")?

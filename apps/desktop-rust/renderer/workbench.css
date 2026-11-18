@@ -80,6 +80,16 @@ body { margin: 0; }
 .publishing-rows li, .publishing-draft { padding: 8px 0; border-bottom: 1px solid rgb(0 0 0 / 8%); overflow-wrap: anywhere; }
 .publishing-rows li { display: grid; gap: 4px; }
 .publishing-draft p { white-space: pre-wrap; margin: 6px 0; }
+#publishing-local-dialog { width: min(630px, calc(100vw - 32px)); max-height: 90vh; border: 1px solid #ddd; border-radius: 10px; padding: 16px; }
+#publishing-local-dialog::backdrop { background: rgb(0 0 0 / 24%); }
+#publishing-local-dialog h2 { margin: 0; font-size: 16px; }
+#publishing-local-dialog fieldset { display: grid; gap: 8px; border: 0; padding: 0; margin: 0; }
+#publishing-local-dialog label { display: grid; grid-template-columns: minmax(90px, 105px) minmax(0, 1fr); align-items: center; gap: 8px; }
+#publishing-local-dialog input, #publishing-local-dialog select, #publishing-local-dialog textarea { min-width: 0; font: inherit; }
+#publishing-local-images, #publishing-local-entries { display: flex; flex-direction: column; gap: 5px; padding-left: 22px; margin: 0; }
+#publishing-local-images img { width: 64px; height: 54px; object-fit: contain; vertical-align: middle; margin-right: 8px; }
+#publishing-local-images button, #publishing-local-entries button { margin-left: 6px; }
+#publishing-local-validation > p { margin: 4px 0; overflow-wrap: anywhere; }
 .history-panes { display: grid; grid-template-columns: clamp(190px, 29vw, 290px) minmax(0, 1fr); flex: 1; min-height: 0; }
 .knowledge-panes { display: grid; grid-template-columns: minmax(180px, 235px) minmax(0, 1fr) minmax(125px, 185px); flex: 1; min-height: 0; }
 .knowledge-header-actions { display: flex; gap: 8px; }

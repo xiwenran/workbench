@@ -467,6 +467,12 @@ fn render_detail(data: &Value) {
     if item["status"] != "confirmed" {
         content.push_str("<button type=\"button\" data-confirm-history>确认成品</button>");
     }
+    if item["files"].as_array().is_some_and(|files| files.iter().any(|file| file["image"] == true))
+        && item["id"].as_str().is_some_and(|id| id.starts_with("visual:") || id.starts_with("text-tool::"))
+    {
+        write!(content, " <button type=\"button\" data-local-publishing-draft data-project=\"{}\" data-artifact=\"{}\">整理本地草稿</button>",
+            text(item, "projectId"), text(item, "id")).unwrap();
+    }
     if let Some(body) = data["text"].as_str() {
         write!(content, "<pre>{}</pre>", escape(body)).unwrap();
     }

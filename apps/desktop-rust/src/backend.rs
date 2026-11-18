@@ -322,6 +322,8 @@ async fn route(
         videos::handle(backend.clone(), action, request).await
     } else if let Some(project) = publishing::route(method, path) {
         publishing::handle(backend.clone(), project).await
+    } else if let Some(action) = publishing::local_route(method, request.uri()) {
+        publishing::local_handle(backend.clone(), action, request.into_body()).await
     } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/search" | "/api/knowledge/resolve" | "/api/knowledge/asset") {
         knowledge::handle(backend.clone(), request.uri()).await
     } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference" | "/api/knowledge/editor/preview" | "/api/knowledge/editor/confirm") {

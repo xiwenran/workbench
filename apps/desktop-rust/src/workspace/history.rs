@@ -97,6 +97,43 @@ pub(crate) fn file(
     Ok((open_file(&root, path)?, image_mime(path)))
 }
 
+pub(crate) fn publishing_images(root: &Dir, artifact: &str) -> io::Result<Vec<PathBuf>> {
+    let paths = if let Some(text) = artifact.strip_prefix("text-tool::") {
+        let (tool, name) = text.split_once("::").ok_or_else(invalid_artifact)?;
+        let segment = |value: &str| {
+            let mut components = Path::new(value).components();
+            matches!(components.next(), Some(std::path::Component::Normal(_)))
+                && components.next().is_none()
+                && !value.contains(['/', '\\', ':'])
+        };
+        if !segment(tool) || !segment(name) {
+            return Err(invalid_artifact());
+        }
+        vec![Path::new("text-tools").join(tool).join(name)]
+    } else {
+        let (tool, timestamp) = artifact
+            .strip_prefix("visual:").unwrap_or(artifact).rsplit_once("::")
+            .ok_or_else(invalid_artifact)?;
+        let timestamp = parse_timestamp(timestamp).ok_or_else(invalid_artifact)?;
+        let folder = Path::new("visuals");
+        entries(root, folder, false)?.into_iter()
+            .filter(|name| visual_key(name) == Some((tool, timestamp)))
+            .map(|name| folder.join(name)).collect()
+    };
+    let images = paths.into_iter().filter(|path| image_mime(path).is_some()).collect::<Vec<_>>();
+    if images.is_empty() {
+        return Err(invalid_artifact());
+    }
+    for image in &images {
+        open_file(root, image)?;
+    }
+    Ok(images)
+}
+
+fn invalid_artifact() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "请选择当前项目的图片作品")
+}
+
 pub(crate) fn continuation(
     workspace: &Workspace,
     project: &str,

@@ -155,6 +155,37 @@
       <div class="dialog-actions"><button value="cancel" formnovalidate>取消</button><button value="confirm">确认</button></div>
     </form>
   </dialog>
+  <dialog id="publishing-local-dialog" aria-labelledby="publishing-local-title">
+    <h2 id="publishing-local-title">整理本地草稿</h2>
+    <p id="publishing-local-notice" class="directory-notice" role="status"></p>
+    <form id="publishing-local-draft">
+      <fieldset>
+        <label>已保存草稿<select name="savedDraft"></select></label>
+        <ol id="publishing-local-images" aria-label="草稿图片顺序"></ol>
+        <label>封面<select name="coverIndex"></select></label>
+        <label>标题<input name="title"></label>
+        <label>正文<textarea name="body" rows="5"></textarea></label>
+        <div class="dialog-actions"><button type="submit" id="publishing-draft-save">保存本地草稿</button><button type="button" id="publishing-plan-open">制作本地排期计划</button></div>
+      </fieldset>
+    </form>
+    <form id="publishing-local-plan" hidden>
+      <fieldset>
+        <button id="publishing-plan-back" type="button">返回草稿</button>
+        <label>已保存计划<select name="savedPlan"></select></label>
+        <label>计划草稿<select name="draftId"></select></label>
+        <label>目标平台<select name="platform"><option value="xiaohongshu">小红书</option><option value="douyin">抖音</option></select></label>
+        <label>目标账号<input name="account" maxlength="100"></label>
+        <label>店铺分组<input name="storeGroup" maxlength="100"></label>
+        <label>北京时间<input name="schedule" type="datetime-local" step="60"></label>
+        <button id="publishing-plan-add" type="button">添加排期</button>
+        <label>导入计划<input type="file" name="planFile" accept=".json,application/json"></label>
+        <ol id="publishing-local-entries" aria-label="本地排期"></ol>
+        <div id="publishing-local-validation" aria-live="polite"></div>
+        <div class="dialog-actions"><button type="submit" id="publishing-plan-preview">校验本地计划</button><button type="button" id="publishing-plan-save">保存本地计划</button></div>
+      </fieldset>
+    </form>
+    <div class="dialog-actions"><button id="publishing-local-close" type="button">关闭</button></div>
+  </dialog>
   <dialog id="rongjing-template-dialog" aria-labelledby="rongjing-template-title">
     <form id="rongjing-template-form">
       <h2 id="rongjing-template-title">新建融景模板</h2>

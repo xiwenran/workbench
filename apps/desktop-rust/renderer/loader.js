@@ -431,6 +431,224 @@ async function importRongjing(input) {
   transfer(JSON.stringify({project, group, files: imported, error}), (ptr, len) => wasm.finish_rongjing_import(ptr, len));
 }
 
+function bindLocalPublishing() {
+  const dialog = document.getElementById('publishing-local-dialog');
+  const draftForm = document.getElementById('publishing-local-draft');
+  const planForm = document.getElementById('publishing-local-plan');
+  const imagesList = document.getElementById('publishing-local-images');
+  const entriesList = document.getElementById('publishing-local-entries');
+  const validation = document.getElementById('publishing-local-validation');
+  const title = document.getElementById('publishing-local-title');
+  const notice = document.getElementById('publishing-local-notice');
+  const close = document.getElementById('publishing-local-close');
+  const draftSave = document.getElementById('publishing-draft-save');
+  const planOpen = document.getElementById('publishing-plan-open');
+  const planSave = document.getElementById('publishing-plan-save');
+  const planPreview = document.getElementById('publishing-plan-preview');
+  const field = (form, name) => form.querySelector(`[name="${name}"]`);
+  let project, historyId, artifact, images = [], drafts = [], allDrafts = [], plans = [];
+  let draftId = '', planId = '', entries = [], preview = null, busy = false;
+
+  async function localRequest(path, body) {
+    const request = { credentials: 'same-origin', redirect: 'error' };
+    if (body !== undefined) Object.assign(request, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const response = await fetch(`/api/projects/${encodeURIComponent(project)}${path}`, request);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || '本地发布记录操作未完成');
+    return data;
+  }
+  const options = (select, rows, selected) => {
+    select.replaceChildren(...rows.map(([value, label]) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      return option;
+    }));
+    select.value = selected;
+  };
+  const control = (caption, action, disabled = false) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = caption;
+    button.disabled = disabled;
+    button.addEventListener('click', action);
+    return button;
+  };
+  const updateButtons = () => {
+    close.disabled = busy;
+    for (const form of [draftForm, planForm]) form.querySelector('fieldset').disabled = busy;
+    draftSave.disabled = !images.length || Boolean(draftId);
+    planOpen.disabled = !drafts.length;
+    planPreview.disabled = !entries.length;
+    planSave.disabled = !preview || Boolean(planId);
+  };
+  const run = async action => {
+    if (busy) return;
+    busy = true;
+    notice.textContent = '';
+    updateButtons();
+    try { await action(); }
+    catch (error) { notice.textContent = error.message || '本地发布记录操作未完成'; }
+    finally { busy = false; updateButtons(); }
+  };
+  const show = planning => {
+    title.textContent = planning ? '本地排期计划' : '整理本地草稿';
+    draftForm.hidden = planning;
+    planForm.hidden = !planning;
+    updateButtons();
+  };
+  const showImages = cover => {
+    imagesList.replaceChildren(...images.map((image, index) => {
+      const row = document.createElement('li');
+      const thumbnail = document.createElement('img');
+      const params = new URLSearchParams({ projectId: project, id: historyId, name: image.name });
+      thumbnail.src = `/api/history/file?${params}`;
+      thumbnail.alt = image.name;
+      thumbnail.loading = 'lazy';
+      row.append(thumbnail, `图片 ${index + 1}`);
+      const move = offset => {
+        const coverImage = images[Number(field(draftForm, 'coverIndex').value)];
+        const target = index + offset;
+        [images[index], images[target]] = [images[target], images[index]];
+        draftId = '';
+        showImages(Math.max(0, images.indexOf(coverImage)));
+      };
+      row.append(control('前移', () => move(-1), index === 0), control('后移', () => move(1), index === images.length - 1));
+      return row;
+    }));
+    options(field(draftForm, 'coverIndex'), images.map((_, index) => [String(index), `图片 ${index + 1}`]), String(cover));
+    updateButtons();
+  };
+  function showDraft(data) {
+    draftId = data.id || '';
+    images = [...data.images];
+    field(draftForm, 'title').value = data.title;
+    field(draftForm, 'body').value = data.body;
+    options(field(draftForm, 'savedDraft'), [['', '选择草稿'], ...drafts.map(item => [item.id, item.title || '未命名草稿'])], draftId);
+    showImages(data.coverIndex);
+  }
+  function showPlan() {
+    entriesList.replaceChildren(...entries.map((entry, index) => {
+      const row = document.createElement('li');
+      const draft = allDrafts.find(item => item.id === entry.draftId);
+      row.append(`${entry.scheduledAt.slice(0, 16).replace('T', ' ')} · ${entry.account.label} · ${draft?.title || '未命名草稿'}`,
+        control('移除', () => { entries.splice(index, 1); preview = null; planId = ''; showPlan(); }));
+      return row;
+    }));
+    const facts = preview?.validation;
+    const messages = facts ? ['本地校验完成。', ...facts.approvals.map(item => item.message), ...facts.stats.warnings] : [];
+    validation.replaceChildren(...messages.map(message => {
+      const p = document.createElement('p');
+      p.textContent = message;
+      return p;
+    }));
+    updateButtons();
+  }
+
+  historyDetail.addEventListener('click', event => {
+    const action = event.target.closest('[data-local-publishing-draft]');
+    if (!action || dialog.open) return;
+    project = action.dataset.project;
+    historyId = action.dataset.artifact;
+    artifact = historyId.startsWith('visual:') ? historyId.slice(7) : historyId;
+    draftForm.reset(); planForm.reset();
+    images = []; drafts = []; entries = []; draftId = ''; planId = ''; preview = null;
+    showDraft({ images: [], title: '', body: '', coverIndex: 0 });
+    show(false);
+    dialog.showModal();
+    void run(async () => {
+      const [data, saved] = await Promise.all([
+        localRequest('/local-drafts/preview', { artifactId: artifact }),
+        localRequest(`/local-drafts?artifactId=${encodeURIComponent(artifact)}`),
+      ]);
+      drafts = saved;
+      showDraft(data);
+    });
+  });
+  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+  close.addEventListener('click', () => { if (!busy) dialog.close(); });
+  field(draftForm, 'savedDraft').addEventListener('change', event => {
+    if (event.target.value) void run(async () => showDraft(await localRequest(`/local-drafts/${encodeURIComponent(event.target.value)}`)));
+  });
+  draftForm.addEventListener('input', event => {
+    if (event.target.name === 'savedDraft' || !draftId) return;
+    draftId = ''; updateButtons();
+  });
+  draftForm.addEventListener('submit', event => {
+    event.preventDefault();
+    if (draftSave.disabled) return;
+    void run(async () => {
+      const data = await localRequest('/local-drafts', {
+        artifactId: artifact, imageIndexes: images.map(image => image.imageIndex),
+        coverIndex: Number(field(draftForm, 'coverIndex').value),
+        title: field(draftForm, 'title').value, body: field(draftForm, 'body').value,
+      });
+      drafts.unshift(data);
+      showDraft(data);
+      notice.textContent = '已保存本地草稿。';
+    });
+  });
+  planOpen.addEventListener('click', () => void run(async () => {
+    [allDrafts, plans] = await Promise.all([localRequest('/local-drafts'), localRequest('/local-plans')]);
+    options(field(planForm, 'draftId'), allDrafts.map(item => [item.id, item.title || '未命名草稿']), draftId || drafts[0]?.id);
+    options(field(planForm, 'savedPlan'), [['', '选择计划'], ...plans.map(item => [item.id, `${item.entries.length} 条 · ${item.createdAt.slice(0, 10)}`])], planId);
+    show(true); showPlan();
+  }));
+  document.getElementById('publishing-plan-back').addEventListener('click', () => show(false));
+  field(planForm, 'savedPlan').addEventListener('change', event => {
+    if (!event.target.value) return;
+    void run(async () => {
+      preview = await localRequest(`/local-plans/${encodeURIComponent(event.target.value)}`);
+      entries = [...preview.entries]; planId = preview.id; showPlan();
+    });
+  });
+  document.getElementById('publishing-plan-add').addEventListener('click', () => {
+    const draftId = field(planForm, 'draftId').value;
+    const label = field(planForm, 'account').value.trim();
+    const storeGroup = field(planForm, 'storeGroup').value.trim();
+    const when = field(planForm, 'schedule').value;
+    if (!draftId || !label || !storeGroup || !when) {
+      notice.textContent = '请选择草稿并填写目标账号、店铺分组和北京时间。';
+      return;
+    }
+    entries.push({
+      draftId, account: { label, storeGroup, platform: field(planForm, 'platform').value },
+      scheduledAt: `${when.slice(0, 16)}+08:00`,
+    });
+    notice.textContent = ''; preview = null; planId = ''; showPlan();
+  });
+  field(planForm, 'planFile').addEventListener('change', event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    void run(async () => {
+      if (file.size > 1024 * 1024) throw new Error('请选择 1 MB 以内的计划文件');
+      const input = JSON.parse(await file.text());
+      preview = await localRequest('/local-plans/preview', input);
+      entries = [...preview.entries]; planId = ''; showPlan();
+    });
+  });
+  planForm.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!entries.length) return;
+    void run(async () => { preview = await localRequest('/local-plans/preview', { entries }); showPlan(); });
+  });
+  planSave.addEventListener('click', () => {
+    if (planSave.disabled) return;
+    void run(async () => {
+      preview = await localRequest('/local-plans', { entries: preview.entries });
+      planId = preview.id;
+      plans.unshift(preview);
+      options(field(planForm, 'savedPlan'), [['', '选择计划'], ...plans.map(item => [item.id, `${item.entries.length} 条 · ${item.createdAt.slice(0, 10)}`])], planId);
+      notice.textContent = '已保存本地排期计划。';
+      showPlan();
+      if (!publishingPage.hidden) wasm.reload_publishing();
+    });
+  });
+}
+
 function bindRongjingTemplateEditor() {
   const dialog = document.getElementById('rongjing-template-dialog');
   const form = document.getElementById('rongjing-template-form');
@@ -926,6 +1144,7 @@ try {
   cancelQueuedTurn.addEventListener('click', () => wasm.cancel_queued_turn());
   rongjingNav.addEventListener('click', () => activateModule('rongjing'));
   bindRongjingTemplateEditor();
+  bindLocalPublishing();
   conversationNav.addEventListener('click', () => activateModule('conversation'));
   videoNav.addEventListener('click', () => activateModule('video'));
   visualNav.addEventListener('click', () => {
