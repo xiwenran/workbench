@@ -31,6 +31,9 @@ const conversationNav = document.getElementById('conversation-nav');
 const videoPage = document.getElementById('video-page');
 const videoNav = document.getElementById('video-nav');
 const videoList = document.getElementById('video-list');
+const skillsPage = document.getElementById('skills-page');
+const skillsNav = document.getElementById('skills-nav');
+const skillPicker = document.getElementById('skill-picker');
 const mediaMarkup = new Map();
 let composerSelection = 0;
 let composerThread = null;
@@ -50,7 +53,8 @@ const elements = new Map([
   [17, document.getElementById('rongjing-output')], [18, document.getElementById('rongjing-history')],
   [19, videoList], [20, document.getElementById('video-detail')],
   [21, document.getElementById('video-title')], [22, document.getElementById('video-notice')],
-  [23, accountActions],
+  [23, accountActions], [24, document.getElementById('skills-list')],
+  [25, document.getElementById('skill-options')],
 ]);
 let wasm;
 let eventSource;
@@ -220,14 +224,16 @@ function changeAttachments(selection, update) {
 function activateModule(module) {
   rongjingPage.hidden = module !== 'rongjing';
   videoPage.hidden = module !== 'video';
+  skillsPage.hidden = module !== 'skills';
   document.querySelector('.conversation-layout').hidden = module !== 'conversation';
-  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video']]) {
+  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [skillsNav, 'skills']]) {
     const selected = module === name;
     button.classList.toggle('nav-current', selected);
     if (selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
   if (module === 'rongjing') wasm.open_rongjing();
+  if (module === 'skills') wasm.load_skills(false);
   if (module === 'video') {
     if (!videoPage.querySelector('[data-shot-dirty]')) wasm.open_video();
   } else {
@@ -504,7 +510,7 @@ function renderAttachments(files, disabled) {
       row.append(image);
     }
     const label = document.createElement('span');
-    label.textContent = file.name;
+    label.textContent = file.skill ? `技能 · ${file.name}` : file.name;
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.textContent = '移除';
@@ -642,6 +648,20 @@ try {
   bindRongjingTemplateEditor();
   conversationNav.addEventListener('click', () => activateModule('conversation'));
   videoNav.addEventListener('click', () => activateModule('video'));
+  skillsNav.addEventListener('click', () => activateModule('skills'));
+  document.getElementById('pick-skill').addEventListener('click', () => {
+    if (skillPicker.open) return;
+    skillPicker.showModal();
+    wasm.load_skills(true);
+  });
+  skillsPage.addEventListener('click', event => {
+    if (event.target.closest('[data-reload-skills]')) wasm.load_skills(false);
+  });
+  skillPicker.addEventListener('click', event => {
+    if (event.target.closest('[data-reload-skills]')) wasm.load_skills(true);
+    const button = event.target.closest('[data-skill-index]');
+    if (button && wasm.choose_skill(Number(button.dataset.skillIndex))) skillPicker.close();
+  });
   document.getElementById('video-create').addEventListener('click', () => {
     transfer(crypto.randomUUID(), (ptr, len) => wasm.start_video_draft(ptr, len));
   });

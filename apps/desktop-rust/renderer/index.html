@@ -11,7 +11,7 @@
   <div class="app-shell-v2">
     <aside class="module-rail" aria-label="模块导航">
       <span class="workspace-brand" id="workspace-title">工作台</span>
-      <nav><button class="nav-current module-button" id="conversation-nav" type="button" aria-current="page">AI 对话</button><button class="module-button" id="rongjing-nav" type="button">融景</button><button class="module-button" id="video-nav" type="button">视频制作</button></nav>
+      <nav><button class="nav-current module-button" id="conversation-nav" type="button" aria-current="page">AI 对话</button><button class="module-button" id="rongjing-nav" type="button">融景</button><button class="module-button" id="video-nav" type="button">视频制作</button><button class="module-button" id="skills-nav" type="button">扩展技能</button></nav>
     </aside>
     <div class="conversation-layout">
       <aside class="sessions" aria-label="会话列表">
@@ -37,6 +37,7 @@
             <button type="button" data-pick-attachment="image">图片</button>
             <button type="button" data-pick-attachment="file">文件</button>
             <button type="button" data-pick-attachment="folder">目录</button>
+            <button type="button" id="pick-skill">技能</button>
           </fieldset>
           <fieldset id="execution-fields" class="execution-fields" hidden>
             <label>模型 <select id="composer-model"></select></label>
@@ -50,6 +51,10 @@
         </form>
       </main>
     </div>
+    <main id="skills-page" class="rongjing-page" hidden>
+      <header class="rongjing-header"><h1>扩展技能</h1></header>
+      <section class="skills-list" id="skills-list" aria-label="技能清单" aria-live="polite"></section>
+    </main>
     <main id="rongjing-page" class="rongjing-page" hidden>
       <header class="rongjing-header"><h1>融景</h1><button id="rongjing-new-template" type="button">新建模板</button></header>
       <div class="rongjing-work">
@@ -127,6 +132,11 @@
       <p class="directory-notice" id="rongjing-template-notice" role="status"></p>
       <div class="dialog-actions"><button id="rongjing-close-template" type="button">取消</button><button type="submit">保存模板</button></div>
     </form>
+  </dialog>
+  <dialog id="skill-picker" aria-labelledby="skill-picker-title">
+    <h2 id="skill-picker-title">选择技能</h2>
+    <div id="skill-options" class="skills-list" aria-live="polite"></div>
+    <form method="dialog" class="dialog-actions"><button type="submit">关闭</button></form>
   </dialog>
 </body>
 </html>

@@ -15,6 +15,7 @@ pub mod preview;
 pub mod recovery;
 pub(crate) use recovery::recovery_id;
 pub mod sending;
+pub(crate) mod skills;
 pub use index::list;
 
 pub fn is_thread_id(id: &str) -> bool {

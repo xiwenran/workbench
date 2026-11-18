@@ -315,6 +315,7 @@ fn send_turn(
         }
         server
     };
+    super::skills::verify_selected(&server, link, &native_input)?;
     let choice = if expected.is_none() && legacy.is_none() {
         crate::account::turn_execution(&server, &engine.app_data, execution.as_ref())?
     } else { None };
@@ -576,7 +577,7 @@ pub(super) fn is_active(thread: &Value) -> bool {
     thread["status"] == "active" || thread["status"]["type"] == "active"
 }
 
-fn read_linked_thread(server: &AppServer, id: &str, link: &Value) -> Result<Value, String> {
+pub(super) fn read_linked_thread(server: &AppServer, id: &str, link: &Value) -> Result<Value, String> {
     let mut read = server.request("thread/read", json!({"threadId":id,"includeTurns":false}))?;
     let thread = read["thread"].take();
     if thread["id"] != id

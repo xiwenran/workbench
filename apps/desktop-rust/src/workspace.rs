@@ -66,6 +66,15 @@ impl Workspace {
         Ok(output)
     }
 
+    pub(crate) fn skill_directory(&self) -> Result<PathBuf, Box<dyn Error>> {
+        let settings = self.load_settings()?;
+        Ok(settings["projectRoot"]
+            .as_str()
+            .filter(|path| Path::new(path).is_absolute())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.projects_root.clone()))
+    }
+
     pub fn sidebar(&self, input: &Value) -> Result<Value, Box<dyn Error>> {
         let module = input["module"]
             .as_str()

@@ -13,6 +13,7 @@ mod live;
 #[path = "../../src/model_choice.rs"]
 mod model_choice;
 mod rongjing;
+mod skills;
 mod transcript;
 mod video;
 
@@ -152,6 +153,7 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
     let result = serde_json::from_slice::<Value>(&bytes);
     if rongjing::receive(request, status, result.as_ref().ok()) { return; }
     if video::receive(request, status, result.as_ref().ok()) { return; }
+    if skills::receive(request, status, result.as_ref().ok()) { return; }
     if request == RECOVERY_REVIEW {
         if let (201, Ok(ref reply)) = (status, &result) {
             if let (Some(thread), Some(turn)) = (reply["threadId"].as_str(), reply["turnId"].as_str()) {
@@ -449,7 +451,7 @@ fn render_composer() {
             let preview = if item["type"] == "localImage" {
                 current.as_ref().map(|id| transcript::image_url(id,path,Some(&draft.preview_tokens)))
             } else { None };
-            serde_json::json!({"name":item["name"],"preview":preview})
+            serde_json::json!({"name":item["name"],"preview":preview,"skill":item["type"] == "skill"})
         })).collect();
         serde_json::json!({"enabled":draft.is_some_and(|draft| draft.enabled),"selection":composer.selection,"thread":current,"attachments":files,"storedDraftReady":composer.loaded,
             "execution":draft.and_then(|draft| composer.execution_state(draft)),

@@ -398,6 +398,15 @@ async fn route(
             (&Method::GET, "/api/conversations/directories") => {
                 state_json(backend.clone(), |backend| backend.workspace.directories()).await
             }
+            (&Method::GET, "/api/conversations/skills") => {
+                let thread = request.uri().query()
+                    .and_then(|query| tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
+                    .and_then(|url| url.query_pairs().find(|(key, _)| key == "threadId")
+                        .map(|(_, value)| value.into_owned()));
+                state_json(backend.clone(), move |backend| {
+                    crate::conversations::skills::catalogue(&backend.engine, &backend.workspace, thread.as_deref()).map_err(Into::into)
+                }).await
+            }
             (&Method::POST, "/api/conversations/directories")
             | (&Method::DELETE, "/api/conversations/directories") => {
                 let add = method == Method::POST;
@@ -667,7 +676,7 @@ async fn patch_draft_request(backend: Arc<Backend>, body: Incoming) -> Response<
                     }) && item["name"]
                         .as_str()
                         .is_some_and(|name| !name.trim().is_empty())
-                        && matches!(item["type"].as_str(), Some("localImage" | "mention"))
+                        && matches!(item["type"].as_str(), Some("localImage" | "mention" | "skill"))
                 })
             {
                 return error(StatusCode::BAD_REQUEST, "草稿附件格式无效");

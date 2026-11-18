@@ -157,7 +157,7 @@ impl Composer {
             for file in incoming.iter().filter(|item| {
                 item["path"].is_string()
                     && item["name"].is_string()
-                    && matches!(item["type"].as_str(), Some("localImage" | "mention"))
+                    && matches!(item["type"].as_str(), Some("localImage" | "mention" | "skill"))
             }) {
                 if !merged
                     .iter()

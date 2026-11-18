@@ -65,6 +65,14 @@ body { margin: 0; }
 .module-button { display: block; width: calc(100% - 12px); margin: 8px 6px; padding: 8px 10px; border: 0; border-radius: 7px; text-align: left; font: inherit; background: transparent; color: inherit; cursor: pointer; }
 .module-button:hover, .module-button.nav-current { background: #eaeaea; }
 .rongjing-page { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
+.skills-list { min-height: 0; overflow: auto; padding: 0 20px; }
+.skills-list article { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: 1px solid rgb(0 0 0 / 8%); }
+.skills-list h2, #skill-picker-title { margin: 0; font-size: 14px; font-weight: 600; }
+.skills-list p { margin: 5px 0; line-height: 1.5; overflow-wrap: anywhere; }
+.skills-list small { color: #666; }
+.skills-list button { flex: none; }
+#skill-picker { box-sizing: border-box; width: min(580px, 90vw); border: 1px solid #ddd; border-radius: 10px; padding: 16px; }
+#skill-options { padding: 0; max-height: 55vh; }
 .rongjing-header { padding: 14px 20px; border-bottom: 1px solid rgb(0 0 0 / 8%); }
 .rongjing-header h1 { margin: 0; font-size: 15px; }
 .rongjing-header { display: flex; align-items: center; justify-content: space-between; }

@@ -12,6 +12,9 @@ pub fn request_items(input: &[Value]) -> Result<Vec<Value>, String> {
     input
         .iter()
         .map(|attachment| {
+            if attachment["type"] == "skill" {
+                return super::skills::skill_item(attachment);
+            }
             let kind = attachment["type"]
                 .as_str()
                 .filter(|kind| matches!(*kind, "localImage" | "mention"))
