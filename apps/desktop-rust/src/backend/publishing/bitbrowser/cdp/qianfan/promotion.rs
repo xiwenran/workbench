@@ -13,6 +13,8 @@ const LIST: &str = "/app-promotion/single-item-special-price/list";
 const EDIT: &str = "/app-promotion/single-item-special-price/edit/";
 const GROUPS: &str = "/promotion/groups";
 const MEMBERS: &str = "/promotion/selected/skus";
+mod form;
+pub(in crate::backend::publishing::bitbrowser) use form::{fill,Editor};
 
 pub(in crate::backend::publishing::bitbrowser) fn snapshot(
     endpoint: &Url,
@@ -107,7 +109,7 @@ pub(in crate::backend::publishing::bitbrowser) fn snapshot(
     outcome
 }
 
-#[derive(Clone)]
+#[derive(Clone,serde::Serialize,serde::Deserialize)]
 struct Page {
     frame: String,
     loader: String,

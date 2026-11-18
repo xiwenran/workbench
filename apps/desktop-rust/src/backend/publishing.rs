@@ -29,6 +29,7 @@ mod bitbrowser;
 pub(super) use bitbrowser::verify_local_product_browser;
 pub(super) use bitbrowser::read_qianfan_product;
 pub(super) use bitbrowser::read_qianfan_promotion;
+pub(super) use bitbrowser::fill_qianfan_promotion;
 pub(super) use bitbrowser::apply_qianfan_sku;
 pub(super) use bitbrowser::open_qianfan_draft_editor;
 pub(super) use bitbrowser::upload_qianfan_draft_images;

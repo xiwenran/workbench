@@ -16,6 +16,7 @@ pub(super) use qianfan::upload_images as qianfan_editor_images;
 pub(super) use qianfan::{click_save as qianfan_click_save, check_draft as qianfan_check_draft};
 pub(super) use qianfan::snapshot as qianfan_snapshot;
 pub(super) use qianfan::promotion_snapshot as qianfan_promotion_snapshot;
+pub(super) use qianfan::{promotion_fill as qianfan_promotion_fill,PromotionEditor};
 mod preview;
 pub(super) use creator::observe_published;
 pub(super) use preview::prepare_picture;

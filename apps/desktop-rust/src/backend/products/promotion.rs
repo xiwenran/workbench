@@ -1,5 +1,5 @@
 use super::{
-    directory_current, ensure_dir, product_scope, project_directory, read_limited, settings,
+    child, directory_current, ensure_dir, product_scope, project_directory, read_limited, settings,
     write_new, Backend,
 };
 use serde::Deserialize;
@@ -30,6 +30,11 @@ pub(super) enum Action {
         revision: String,
         targets: Vec<Target>,
         terms: Option<Terms>,
+    },
+    Fill {
+        scope: Scope,
+        plan_revision: String,
+        read_only: Option<bool>,
     },
 }
 
@@ -77,7 +82,9 @@ pub(super) struct Terms {
 
 pub(super) fn handle(backend: &Backend, action: Action) -> Result<Value, String> {
     let scope = match &action {
-        Action::Snapshot { scope } | Action::Plan { scope, .. } => scope,
+        Action::Snapshot { scope } | Action::Plan { scope, .. } | Action::Fill { scope, .. } => {
+            scope
+        }
     };
     let (cwd, root) = project_directory(backend, &scope.project_id)?;
     let app = &backend.engine.app_data;
@@ -93,21 +100,101 @@ pub(super) fn handle(backend: &Backend, action: Action) -> Result<Value, String>
         Ok(())
     };
     guard()?;
-    let mut snapshot = crate::backend::publishing::read_qianfan_promotion(
-        backend,
-        &binding,
-        &scope.product_id,
-        &scope.seller_id,
-        scope.activity_id.as_deref(),
-        &guard,
-    )?;
-    for field in ["activities", "members"] {
-        if let Some(rows) = snapshot[field].as_array_mut() {
-            rows.sort_by_cached_key(Value::to_string);
+    if let Action::Fill {
+        plan_revision,
+        read_only,
+        ..
+    } = &action
+    {
+        if plan_revision.len() != 64
+            || !plan_revision
+                .bytes()
+                .all(|ch| ch.is_ascii_digit() || (b'a'..=b'f').contains(&ch))
+        {
+            return Err("特价准备计划编号无效".into());
         }
+        let goods = child(&root, "商品")?.ok_or("原特价计划不存在")?;
+        let library = child(&goods, "千帆单品特价")?.ok_or("原特价计划不存在")?;
+        let path = cwd.join("商品").join("千帆单品特价");
+        let filename = format!("{plan_revision}.json");
+        let bytes = read_limited(&library, &filename, 1_048_576)?;
+        let plan: Value = serde_json::from_slice(&bytes).map_err(|_| "原特价计划不可读")?;
+        let mut payload = plan.clone();
+        payload
+            .as_object_mut()
+            .ok_or("原特价计划格式无效")?
+            .remove("planRevision");
+        if plan["planRevision"] != *plan_revision
+            || fingerprint(&payload) != *plan_revision
+            || plan["productId"] != scope.product_id
+            || plan["sellerId"] != scope.seller_id
+            || scope
+                .activity_id
+                .as_ref()
+                .is_some_and(|id| plan["activity"]["activityId"] != *id)
+            || plan["status"] != "planned"
+        {
+            return Err("特价活动、成员或原价已变化，请重新生成准备计划".into());
+        }
+        let current = || {
+            guard()?;
+            directory_current(&path, &library)
+        };
+        let editor_name = format!("{plan_revision}.editor.json");
+        let attempt_name = format!("{plan_revision}.fill-attempt.json");
+        current()?;
+        let prior: Option<Value> = match library.symlink_metadata(&editor_name) {
+            Ok(_) => Some(
+                serde_json::from_slice(&read_limited(&library, &editor_name, 65_536)?)
+                    .map_err(|_| "原特价编辑页记录无法读取")?,
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return Err("原特价编辑页记录无法核对".into()),
+        };
+        if prior.is_none() {
+            if *read_only == Some(true) {
+                return Err("原活动计划没有可回读的本次编辑页记录".into());
+            }
+            match library.symlink_metadata(&attempt_name) {
+                Ok(_) => return Err("原特价填写尝试未登记编辑页，请先核对比特原窗口".into()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                Err(_) => return Err("原特价填写记录无法核对".into()),
+            }
+            let actual = checked_snapshot(backend, &binding, scope, &current)?;
+            if plan["snapshotRevision"] != actual["revision"]
+                || plan["activity"]["activityId"] != actual["activity"]["activityId"]
+            {
+                return Err("特价活动、成员或原价已变化，请重新生成准备计划".into());
+            }
+        }
+        return crate::backend::publishing::fill_qianfan_promotion(
+            backend,
+            &binding,
+            &plan,
+            &current,
+            prior.as_ref(),
+            || {
+                current()?;
+                if read_limited(&library, &filename, 1_048_576)? != bytes {
+                    return Err("原特价计划文件已变化".into());
+                }
+                write_new(
+                    &library,
+                    &attempt_name,
+                    &serde_json::to_vec(&json!({"planRevision":plan_revision,"state":"started"}))
+                        .map_err(|_| "特价填写记录无法生成")?,
+                )
+                .map_err(|_| "已有原特价填写尝试或目录不可写，请先核对原编辑页".to_owned())
+            },
+            |record| {
+                current()?;
+                let bytes = serde_json::to_vec(record).map_err(|_| "原特价编辑页记录无法生成")?;
+                write_new(&library, &editor_name, &bytes)
+                    .map_err(|_| "原特价编辑页记录无法保存".into())
+            },
+        );
     }
-    let revision = fingerprint(&json!([scope.project_id, binding, snapshot]));
-    snapshot["revision"] = json!(revision);
+    let snapshot = checked_snapshot(backend, &binding, scope, &guard)?;
     let Action::Plan {
         revision: expected,
         targets,
@@ -117,7 +204,7 @@ pub(super) fn handle(backend: &Backend, action: Action) -> Result<Value, String>
     else {
         return Ok(snapshot);
     };
-    if expected != &revision {
+    if snapshot["revision"] != *expected {
         return Err("商品原价或活动已变化，请重新查询特价".into());
     }
     let mut plan = build_plan(
@@ -150,6 +237,30 @@ pub(super) fn handle(backend: &Backend, action: Action) -> Result<Value, String>
     }
     guard()?;
     Ok(json!({"plan":plan,"path":path.join(filename)}))
+}
+
+fn checked_snapshot(
+    backend: &Backend,
+    binding: &[String; 3],
+    scope: &Scope,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    let mut snapshot = crate::backend::publishing::read_qianfan_promotion(
+        backend,
+        binding,
+        &scope.product_id,
+        &scope.seller_id,
+        scope.activity_id.as_deref(),
+        guard,
+    )?;
+    for field in ["activities", "members"] {
+        if let Some(rows) = snapshot[field].as_array_mut() {
+            rows.sort_by_cached_key(Value::to_string);
+        }
+    }
+    let revision = fingerprint(&json!([scope.project_id, binding, snapshot]));
+    snapshot["revision"] = json!(revision);
+    Ok(snapshot)
 }
 
 fn build_plan(

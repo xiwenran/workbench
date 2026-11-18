@@ -36,6 +36,34 @@ pub(in crate::backend) fn read_qianfan_promotion(
         cdp::qianfan_promotion_snapshot(endpoint,shop,seller,product,activity,guard))
 }
 
+pub(in crate::backend) fn fill_qianfan_promotion(
+    backend:&Backend,binding:&[String;3],plan:&Value,guard:&impl Fn()->Result<(),String>,
+    prior:Option<&Value>,
+    mark: impl FnOnce()->Result<(),String>,
+    opened:impl FnOnce(&Value)->Result<(),String>,
+)->Result<Value,String>{
+    let [address,window,shop]=binding;
+    if plan["shopName"]!=*shop || plan["windowId"]!=*window{
+        return Err("特价计划属于其他店铺或窗口".into());
+    }
+    let revision=plan["planRevision"].as_str().ok_or("特价计划版本缺失")?;
+    with_product_window(backend,address,window,guard,|endpoint|{
+        use sha2::{Digest,Sha256};
+        let endpoint_hash=format!("{:x}",Sha256::digest(endpoint.as_str()));
+        let prior=prior.map(|record| {
+            if record["endpointSha256"]!=endpoint_hash||record["planRevision"]!=revision{
+                return Err("原特价编辑窗口已变化".to_owned());
+            }
+            serde_json::from_value::<cdp::PromotionEditor>(record["editor"].clone())
+                .map_err(|_|"原特价编辑页记录无法读取".to_owned())
+        }).transpose()?;
+        let (_,reused)=cdp::qianfan_promotion_fill(endpoint,plan,prior.as_ref(),guard,mark,|editor|
+            opened(&json!({"endpointSha256":endpoint_hash,"planRevision":revision,"editor":editor})))?;
+        Ok(json!({"planRevision":revision,"state":"filled","productId":plan["productId"],
+            "sellerId":plan["sellerId"],"reused":reused}))
+    })
+}
+
 pub(in crate::backend) fn apply_qianfan_sku(
     backend: &Backend,
     address: &str,
