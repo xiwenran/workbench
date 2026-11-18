@@ -1,0 +1,596 @@
+use super::{child, optional_json, publishing_root};
+use crate::{
+    backend::{error, json_response, Backend, Body},
+    conversations::is_thread_id,
+    file_identity::identify,
+};
+use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, OpenOptions},
+};
+use hyper::{Response, StatusCode, Uri};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    io::{self, Read},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
+use tauri::Url;
+
+mod transport;
+
+const FEISHU: &str = "https://open.feishu.cn";
+const ACCOUNT_RECORD_LIMIT: u64 = 65_536;
+
+pub(in crate::backend) async fn handle(backend: Arc<Backend>, uri: &Uri) -> Response<Body> {
+    let input = match RecordQuery::parse(uri.query()) {
+        Ok(input) => input,
+        Err(message) => return error(StatusCode::BAD_REQUEST, message),
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        use super::super::rongjing::export_directory_is_current;
+        let root_error = || {
+            (
+                StatusCode::CONFLICT,
+                "发布工作区已变化，请刷新后查询".into(),
+            )
+        };
+        let project_root = publishing_root(&backend, &input.project)?;
+        let directory = Dir::open_ambient_dir(&project_root, ambient_authority())
+            .map_err(|_| root_error())?
+            .into_std_file();
+        let identity = identify(&directory).map_err(|_| root_error())?;
+        let profile = read_profile(&backend.engine.app_data, input.platform)
+            .map_err(|message| (StatusCode::SERVICE_UNAVAILABLE, message))?;
+        if publishing_root(&backend, &input.project)? != project_root
+            || !export_directory_is_current(&project_root, &identity)
+        {
+            return Err(root_error());
+        }
+        fetch_records(&profile, &input, transport::post)
+            .map_err(|message| (StatusCode::BAD_GATEWAY, message))
+    })
+    .await;
+    match result {
+        Ok(Ok(data)) => json_response(StatusCode::OK, data),
+        Ok(Err((status, message))) => error(status, &message),
+        Err(_) => error(StatusCode::BAD_GATEWAY, "飞书记录查询未完成"),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Platform {
+    Xiaohongshu,
+    Douyin,
+}
+
+impl Platform {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Xiaohongshu => "xiaohongshu",
+            Self::Douyin => "douyin",
+        }
+    }
+    fn status_field(self) -> &'static str {
+        match self {
+            Self::Xiaohongshu => "小红书发布状态",
+            Self::Douyin => "抖音发布状态",
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::Xiaohongshu => "小红书",
+            Self::Douyin => "抖音",
+        }
+    }
+    fn app_slot(self) -> &'static str {
+        match self {
+            Self::Xiaohongshu => "xiaohongshuAppToken",
+            Self::Douyin => "douyinAppToken",
+        }
+    }
+}
+
+struct RecordQuery {
+    project: String,
+    platform: Platform,
+    cursor: String,
+    limit: u8,
+    status: String,
+}
+
+impl RecordQuery {
+    fn parse(query: Option<&str>) -> Result<Self, &'static str> {
+        let url = Url::parse(&format!("http://127.0.0.1/?{}", query.unwrap_or_default()))
+            .map_err(|_| "飞书查询参数无效")?;
+        let mut values = HashMap::new();
+        for (key, value) in url.query_pairs() {
+            if matches!(
+                key.as_ref(),
+                "projectId" | "platform" | "cursor" | "limit" | "status"
+            ) && values
+                .insert(key.into_owned(), value.into_owned())
+                .is_some()
+            {
+                return Err("飞书查询参数重复");
+            }
+        }
+        let project = values
+            .remove("projectId")
+            .filter(|id| is_thread_id(id))
+            .ok_or("发布工作区编号无效")?;
+        let platform = match values.get("platform").map(String::as_str) {
+            Some("xiaohongshu") => Platform::Xiaohongshu,
+            Some("douyin") => Platform::Douyin,
+            _ => return Err("请选择小红书或抖音"),
+        };
+        let limit = values.get("limit").map_or(Ok(80), |value| {
+            value
+                .parse::<u8>()
+                .ok()
+                .filter(|limit| (1..=100).contains(limit))
+                .ok_or("每页条数须为 1 至 100")
+        })?;
+        let cursor = values.remove("cursor").unwrap_or_default();
+        let status = values.remove("status").unwrap_or_default();
+        if !valid_text(&cursor, 2000) || !valid_text(&status, 20) {
+            return Err("飞书分页标识或状态无效");
+        }
+        Ok(Self {
+            project,
+            platform,
+            cursor,
+            limit,
+            status,
+        })
+    }
+}
+
+// Credential values stay with the native host. This type has no renderer or log representation.
+struct Profile {
+    app_id: String,
+    app_secret: String,
+    app_token: String,
+    table_id: String,
+}
+
+fn read_profile(app_data: &Path, platform: Platform) -> Result<Profile, String> {
+    let root = Dir::open_ambient_dir(app_data, ambient_authority())
+        .map_err(|_| "工作台配置目录无法打开")?;
+    let file = root
+        .try_clone()
+        .map_err(|_| "工作台配置目录无法核对")?
+        .into_std_file();
+    let id = identify(&file).map_err(|_| "工作台配置目录无法核对")?;
+    if !super::super::rongjing::export_directory_is_current(app_data, &id) {
+        return Err("工作台配置目录已变化".into());
+    }
+    let state = child(&root, "state")?;
+    let settings =
+        optional_json(state.as_ref(), "settings.json")?.ok_or("当前工作台配置缺少飞书连接")?;
+    let vault =
+        child(&root, "local-credentials-v3")?.ok_or("当前工作台配置缺少已保存的飞书连接凭据")?;
+    private(
+        &vault
+            .try_clone()
+            .map_err(|_| "连接目录无法核对")?
+            .into_std_file(),
+        true,
+    )?;
+    let feishu = &settings["integrations"]["zhifa"]["feishu"];
+    let app_id = id_field(&feishu["appId"]).ok_or("飞书应用编号未配置或无效")?;
+    let app_secret =
+        account_slot(&vault, "feishuAppSecret")?.ok_or("当前工作台配置缺少飞书应用凭据")?;
+    let selected = &feishu["tables"][platform.key()]["tableId"];
+    let table = match id_field(selected) {
+        Some(table) => account_slot(&vault, platform.app_slot())?.map(|key| (key, table)),
+        None => None,
+    };
+    let (app_token, table_id) = if let Some(pair) = table {
+        pair
+    } else {
+        (
+            account_slot(&vault, "feishuAppToken")?.ok_or("当前平台缺少飞书多维表连接")?,
+            id_field(&feishu["tableId"]).ok_or("当前平台缺少飞书数据表编号")?,
+        )
+    };
+    if !valid_id(&app_token) {
+        return Err("飞书多维表连接格式无效".into());
+    }
+    if !super::super::rongjing::export_directory_is_current(app_data, &id) {
+        return Err("工作台配置目录已变化".into());
+    }
+    Ok(Profile {
+        app_id,
+        app_secret,
+        app_token,
+        table_id,
+    })
+}
+
+fn account_slot(directory: &Dir, slot: &'static str) -> Result<Option<String>, String> {
+    let name = format!("{slot}.json");
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let open = || {
+        directory
+            .open_with(&name, &options)
+            .map(|file| file.into_std())
+    };
+    let mut file = match open() {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("保存的飞书连接无法读取".into()),
+    };
+    let before = private(&file, false)?;
+    let observed = identify(&file).map_err(|_| "保存的飞书连接无法核对")?;
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(ACCOUNT_RECORD_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "保存的飞书连接无法读取")?;
+    let after = open().map_err(|_| "保存的飞书连接已变化")?;
+    let after_meta = private(&after, false)?;
+    if identify(&after).ok().as_ref() != Some(&observed)
+        || before.len() != bytes.len() as u64
+        || before.len() != after_meta.len()
+        || before.modified().ok() != after_meta.modified().ok()
+    {
+        return Err("保存的飞书连接已变化".into());
+    }
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| "保存的飞书连接格式无效")?;
+    if value["version"] != 3
+        || value["slot"] != slot
+        || value["revision"].as_str().is_none_or(str::is_empty)
+        || value.get("key").is_none()
+    {
+        return Err("保存的飞书连接格式无效".into());
+    }
+    match (value["mode"].as_str(), &value["key"]) {
+        (Some("remember" | "session"), Value::Null) => Ok(None),
+        (Some("remember"), Value::String(value))
+            if !value.trim().is_empty() && valid_text(value, 8192) =>
+        {
+            Ok(Some(value.clone()))
+        }
+        _ => Err("保存的飞书连接格式无效".into()),
+    }
+}
+
+fn private(file: &std::fs::File, directory: bool) -> Result<std::fs::Metadata, String> {
+    let metadata = file.metadata().map_err(|_| "飞书连接文件无法核对")?;
+    if (directory && !metadata.is_dir())
+        || (!directory
+            && (!metadata.is_file()
+                || metadata.len() > ACCOUNT_RECORD_LIMIT
+                || identify(file)
+                    .map(|identity| identity.links != 1)
+                    .unwrap_or(true)))
+    {
+        return Err("飞书连接文件形式无效".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o077 != 0 {
+            return Err("保存的飞书连接目录或文件权限不符".into());
+        }
+    }
+    Ok(metadata)
+}
+
+fn valid_text(text: &str, limit: usize) -> bool {
+    text.encode_utf16().count() <= limit && !text.chars().any(char::is_control)
+}
+
+fn id_field(field: &Value) -> Option<String> {
+    field
+        .as_str()
+        .filter(|value| valid_id(value))
+        .map(str::to_owned)
+}
+
+fn valid_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 160
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+struct Reply {
+    status: u16,
+    data: Value,
+}
+
+fn fetch_records(
+    profile: &Profile,
+    input: &RecordQuery,
+    transport: impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
+) -> Result<Value, String> {
+    let auth_url = Url::parse(&format!(
+        "{FEISHU}/open-apis/auth/v3/tenant_access_token/internal"
+    ))
+    .map_err(|_| "飞书验证地址无效")?;
+    let auth_body = json!({"app_id":profile.app_id,"app_secret":profile.app_secret});
+    let token = || -> Result<String, String> {
+        let reply = transport(&auth_url, None, &auth_body)?;
+        ensure_success(&reply, "飞书应用认证未通过")?;
+        id_field(&reply.data["tenant_access_token"]).ok_or_else(|| "飞书未返回有效访问令牌".into())
+    };
+    let mut records_url = Url::parse(&format!(
+        "{FEISHU}/open-apis/bitable/v1/apps/{}/tables/{}/records/search",
+        profile.app_token, profile.table_id
+    ))
+    .map_err(|_| "飞书数据表连接无效")?;
+    records_url
+        .query_pairs_mut()
+        .append_pair("page_size", &input.limit.to_string());
+    if !input.cursor.is_empty() {
+        records_url
+            .query_pairs_mut()
+            .append_pair("page_token", &input.cursor);
+    }
+    let mut body = json!({"automatic_fields":true});
+    if !input.status.is_empty() {
+        body["filter"] = json!({"conjunction":"and","conditions":[
+            {"field_name":input.platform.status_field(),"operator":"is","value":[input.status]}
+        ]});
+    }
+    let mut access = token()?;
+    let response = match transport(&records_url, Some(&access), &body) {
+        Ok(reply) if reply.status == 401 => {
+            access = token()?;
+            transport(&records_url, Some(&access), &body)?
+        }
+        Ok(reply) if matches!(reply.status, 408 | 429 | 502 | 503 | 504) => {
+            std::thread::sleep(Duration::from_secs(2));
+            transport(&records_url, Some(&access), &body)?
+        }
+        other => other?,
+    };
+    ensure_success(&response, "飞书记录读取失败")?;
+    let records = response.data["data"]["items"]
+        .as_array()
+        .ok_or("飞书返回的记录格式无效")?;
+    let records = records
+        .iter()
+        .map(|item| record(item, input.platform))
+        .collect::<Result<Vec<_>, _>>()?;
+    let more = response.data["data"]["has_more"]
+        .as_bool()
+        .ok_or("飞书返回的分页状态无效")?;
+    let cursor = if more {
+        Some(
+            response.data["data"]["page_token"]
+                .as_str()
+                .filter(|text| !text.is_empty() && *text != input.cursor && valid_text(text, 2000))
+                .ok_or("飞书返回的分页标识无效")?,
+        )
+    } else {
+        None
+    };
+    Ok(json!({"records":records,"hasMore":more,"nextCursor":cursor}))
+}
+
+fn ensure_success(reply: &Reply, message: &str) -> Result<(), String> {
+    if (200..300).contains(&reply.status) && reply.data["code"] == 0 {
+        return Ok(());
+    }
+    let http_status = reply.status;
+    let code = reply.data["code"].as_i64();
+    Err(code.map_or_else(
+        || format!("{message}（HTTP {http_status}）"),
+        |code| format!("{message}（错误码 {code}）"),
+    ))
+}
+
+fn record(value: &Value, platform: Platform) -> Result<Value, String> {
+    let id = value["record_id"]
+        .as_str()
+        .filter(|value| valid_id(value))
+        .ok_or("飞书记录编号无效")?;
+    let fields = value["fields"].as_object().ok_or("飞书记录缺少字段")?;
+    let field = |name: &str| fields.get(name).unwrap_or(&Value::Null);
+    let select = |name: &str| -> Result<String, String> {
+        let item = field(name);
+        if item.is_array() {
+            return Err(format!("请将飞书字段「{name}」设为单选"));
+        }
+        Ok(item
+            .as_str()
+            .or_else(|| item["text"].as_str())
+            .unwrap_or_default()
+            .to_owned())
+    };
+    let content_type = select("内容类型")?;
+    let channel = select("小红书发布渠道")?;
+    let publish_time = date(field("发布时间"));
+    Ok(json!({
+        "recordId":id,"title":text(field("标题")),"description":text(field("正文")),
+        "tags":tags(field("标签")),"contentType":if content_type.is_empty() {"图文"} else {&content_type},
+        "attachments":attachment_metadata(field("素材")),"videoCover":attachment_metadata(field("视频封面")),
+        "xiaohongshuAccount":select("小红书账号")?,"douyinAccount":select("抖音账号")?,
+        "xiaohongshuPublishChannel":if channel.is_empty() {"蚁小二"} else {&channel},
+        "xiaohongshuStatus":select("小红书发布状态")?,"douyinStatus":select("抖音发布状态")?,
+        "publishTimeDisplay":publish_time.as_deref().map(super::display_time),
+        "publishTime":publish_time,
+        "published":select("发布状态")? == "已发布","note":text(field("备注")),
+        "topic":text(field("笔记主题")),"platform":platform.name(),
+        "musicKeyword":text(field("配乐关键词")),"musicSongName":text(field("指定歌曲名")),
+        "createdTime":value["created_time"].as_i64().unwrap_or(0),
+        "modifiedTime":value["last_modified_time"].as_i64().or_else(|| value["modified_time"].as_i64()),
+        "serverModifiedTime":value["last_modified_time"].as_i64(),
+    }))
+}
+
+fn text(value: &Value) -> String {
+    if let Some(value) = value.as_str() {
+        return value.to_owned();
+    }
+    if value.is_number() {
+        return value.to_string();
+    }
+    if let Some(parts) = value.as_array() {
+        return parts
+            .iter()
+            .map(|part| {
+                part.as_str()
+                    .or_else(|| part["text"].as_str())
+                    .unwrap_or_default()
+            })
+            .collect();
+    }
+    value
+        .get("value")
+        .map(text)
+        .or_else(|| value["text"].as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+fn tags(value: &Value) -> Vec<String> {
+    let data = value.get("value").unwrap_or(value);
+    if let Some(parts) = data.as_array() {
+        return parts
+            .iter()
+            .filter_map(|part| {
+                let candidate = part.as_str().or_else(|| {
+                    ["text", "name", "value", "label", "title"]
+                        .iter()
+                        .find_map(|key| part.get(key).and_then(Value::as_str))
+                })?;
+                let name = candidate.trim().trim_start_matches('#').trim();
+                (!name.is_empty()).then(|| name.to_owned())
+            })
+            .collect();
+    }
+    let candidate = data
+        .as_str()
+        .or_else(|| {
+            ["text", "name", "label", "title"]
+                .iter()
+                .find_map(|key| data.get(key).and_then(Value::as_str))
+        })
+        .unwrap_or_default();
+    candidate
+        .split(['#', '\n', ',', '，'])
+        .map(str::trim)
+        .filter(|tag| !tag.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn date(value: &Value) -> Option<String> {
+    use time::{
+        format_description::well_known::Rfc3339, macros::format_description, OffsetDateTime,
+    };
+    let date = if let Some(ms) = value.as_i64() {
+        OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000).ok()?
+    } else {
+        OffsetDateTime::parse(value.as_str()?, &Rfc3339).ok()?
+    };
+    date.checked_to_offset(time::UtcOffset::UTC)?
+        .format(format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
+        ))
+        .ok()
+}
+
+fn attachment_metadata(value: &Value) -> Vec<Value> {
+    value.as_array().into_iter().flatten().filter_map(|attachment| {
+        Some(json!({"name":attachment["name"].as_str()?,"size":attachment["size"].as_u64(),"type":attachment["type"].as_str()}))
+    }).collect()
+}
+
+#[cfg(test)]
+#[test]
+fn feishu_readback_preserves_platform_pagination_and_keeps_credentials_in_host() {
+    use std::cell::Cell;
+
+    let input = RecordQuery::parse(Some("projectId=10111213-1415-4617-8819-202122232425&platform=douyin&limit=25&cursor=next%2Bpage&status=%E5%B7%B2%E5%8F%91%E5%B8%83")).unwrap();
+    let profile = Profile {
+        app_id: "example-app".into(),
+        app_secret: "fixture-key".into(),
+        app_token: "example-base".into(),
+        table_id: "tbl-example".into(),
+    };
+    let requests = Cell::new(0);
+    let transport = |url: &Url, token: Option<&str>, body: &Value| {
+        requests.set(requests.get() + 1);
+        let config = transport::contract_probe(url, token, body)?;
+        if requests.get() == 1 || requests.get() == 3 {
+            assert!(url.path().ends_with("/tenant_access_token/internal"));
+            assert_eq!(body["app_secret"], "fixture-key");
+            assert!(config.contains("fixture-key"));
+            return Ok(Reply {
+                status: 200,
+                data: json!({"code":0,"tenant_access_token":"example-access"}),
+            });
+        }
+        assert!(url.path().ends_with("/tables/tbl-example/records/search"));
+        assert!(url
+            .query_pairs()
+            .any(|(name, value)| name == "page_token" && value == "next+page"));
+        assert!(url
+            .query_pairs()
+            .any(|(name, value)| name == "page_size" && value == "25"));
+        assert_eq!(
+            body["filter"]["conditions"][0]["field_name"],
+            "抖音发布状态"
+        );
+        assert_eq!(body["filter"]["conditions"][0]["value"][0], "已发布");
+        assert_eq!(token, Some("example-access"));
+        if requests.get() == 2 {
+            return Ok(Reply {
+                status: 401,
+                data: Value::Null,
+            });
+        }
+        Ok(Reply {
+            status: 200,
+            data: json!({"code":0,"data":{"items":[{
+            "record_id":"rec-example","last_modified_time":1795000000000_i64,"fields":{
+                "标题":[{"text":"旧文案"},{"text":" 样例"}],"正文":{"value":[{"text":"正文"}]},
+                "标签":"#标签甲，标签乙","抖音账号":{"text":"示例号"},"抖音发布状态":"已发布",
+                "发布时间":1795000000000_i64,
+                "素材":[{"name":"封面.png","size":100,"file_token":"fixture-attachment","tmp_url":"private-download"}]
+            }
+        }], "has_more":true,"page_token":"second"}}),
+        })
+    };
+    let result = fetch_records(&profile, &input, transport).unwrap();
+    assert_eq!(requests.get(), 4);
+    let record = &result["records"][0];
+    assert_eq!(record["title"], "旧文案 样例");
+    assert_eq!(record["description"], "正文");
+    assert_eq!(record["tags"], json!(["标签甲", "标签乙"]));
+    assert_eq!(record["platform"], "抖音");
+    assert_eq!(record["douyinAccount"], "示例号");
+    assert_eq!(record["attachments"][0]["name"], "封面.png");
+    assert_eq!(record["publishTime"].as_str().unwrap().len(), 24);
+    assert_eq!(result["nextCursor"], "second");
+    let dto = result.to_string();
+    for value in [
+        "fixture-key",
+        "example-access",
+        "fixture-attachment",
+        "private-download",
+        "example-base",
+    ] {
+        assert!(!dto.contains(value));
+    }
+    assert!(transport::contract_probe(
+        &Url::parse("https://example.org/").unwrap(),
+        Some("example-access"),
+        &json!({})
+    )
+    .is_err());
+}

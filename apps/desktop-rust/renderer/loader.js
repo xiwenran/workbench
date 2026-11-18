@@ -1314,8 +1314,19 @@ try {
   });
   skillsNav.addEventListener('click', () => activateModule('skills'));
   publishingNav.addEventListener('click', () => activateModule('publishing'));
-  document.getElementById('publishing-refresh').addEventListener('click', () => wasm.reload_publishing());
+  document.getElementById('publishing-refresh').addEventListener('click', () => {
+    const remote = publishingPage.querySelector('[data-feishu-read]');
+    if (remote) remote.click();
+    else wasm.reload_publishing();
+  });
   publishingPage.addEventListener('click', event => {
+    const remote = event.target.closest('[data-feishu-read], [data-feishu-more]');
+    if (remote) {
+      const platform = Number(publishingPage.querySelector('[data-feishu-platform]').value);
+      const status = Number(publishingPage.querySelector('[data-feishu-status]').value);
+      wasm.load_feishu_publishing(platform, status, remote.hasAttribute('data-feishu-more'));
+      return;
+    }
     const panel = event.target.closest('[data-publishing-panel]');
     if (!panel) return;
     const id = Number(panel.dataset.publishingPanel);

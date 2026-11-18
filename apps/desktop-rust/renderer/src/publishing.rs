@@ -1,8 +1,11 @@
 use super::{get, next_request, set_markup, thread_id, transcript::escape};
+use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde_json::Value;
 use std::{cell::RefCell, fmt::Write};
 
 const PAGE: u32 = 49;
+const REMOTE_PLATFORMS: [(&str, &str); 2] = [("xiaohongshu", "小红书"), ("douyin", "抖音")];
+const REMOTE_STATUSES: [&str; 4] = ["", "待发布", "发布失败", "已发布"];
 
 #[derive(Default)]
 struct Page {
@@ -13,6 +16,18 @@ struct Page {
     error: String,
     panel: u8,
     activity: bool,
+    feishu: RemoteRecords,
+}
+
+#[derive(Default)]
+struct RemoteRecords {
+    platform: usize,
+    status: usize,
+    pending: Option<(u32, bool)>,
+    records: Vec<Value>,
+    next_cursor: Option<String>,
+    loaded: bool,
+    error: String,
 }
 
 thread_local! {
@@ -33,6 +48,7 @@ pub(super) fn workspace(value: &Value) {
         page.pending = None;
         page.data = None;
         page.error.clear();
+        page.feishu = RemoteRecords::default();
         page.opened
     });
     if refresh {
@@ -74,7 +90,7 @@ pub extern "C" fn select_publishing_panel(panel: u32) {
     STATE.with(|state| {
         let mut page = state.borrow_mut();
         match panel {
-            0..=3 => page.panel = panel as u8,
+            0..=3 | 6 => page.panel = panel as u8,
             4 | 5 => {
                 page.panel = 2;
                 page.activity = panel == 5;
@@ -85,9 +101,77 @@ pub extern "C" fn select_publishing_panel(panel: u32) {
     });
 }
 
+#[no_mangle]
+pub extern "C" fn load_feishu_publishing(platform: usize, status: usize, append: bool) {
+    let outgoing = STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        if page.feishu.pending.is_some() || page.panel != 6 { return None; }
+        let project = page.project.as_ref()?;
+        let platform_key = REMOTE_PLATFORMS.get(platform)?.0;
+        let status_text = REMOTE_STATUSES.get(status)?;
+        let append = append && page.feishu.platform == platform && page.feishu.status == status;
+        let cursor = if append { page.feishu.next_cursor.as_deref()? } else { "" };
+        let path = format!("/api/zhifa/records?projectId={project}&platform={platform_key}&limit=80&cursor={}&status={}",
+            utf8_percent_encode(cursor, NON_ALPHANUMERIC), utf8_percent_encode(status_text, NON_ALPHANUMERIC));
+        if !append {
+            page.feishu.records.clear();
+            page.feishu.next_cursor = None;
+            page.feishu.loaded = false;
+        }
+        page.feishu.error.clear();
+        page.feishu.platform = platform;
+        page.feishu.status = status;
+        let request = next_request();
+        page.feishu.pending = Some((request, append));
+        page.render();
+        Some((path, request))
+    });
+    if let Some((path, request)) = outgoing {
+        unsafe { get(path.as_ptr(), path.len(), request) };
+    }
+}
+
 pub(super) fn receive(request: u32, status: u32, value: Option<&Value>) -> bool {
     STATE.with(|state| {
         let mut page = state.borrow_mut();
+        if page
+            .feishu
+            .pending
+            .is_some_and(|(expected, _)| expected == request)
+        {
+            let append = page.feishu.pending.take().is_some_and(|(_, append)| append);
+            if let Some(page_data) =
+                value.filter(|data| status == 200 && data["records"].is_array())
+            {
+                if !append {
+                    page.feishu.records.clear();
+                }
+                for record in rows(&page_data["records"]) {
+                    let Some(id) = record["recordId"].as_str() else {
+                        continue;
+                    };
+                    if let Some(index) = page
+                        .feishu
+                        .records
+                        .iter()
+                        .position(|row| row["recordId"] == id)
+                    {
+                        page.feishu.records[index] = record.clone();
+                    } else {
+                        page.feishu.records.push(record.clone());
+                    }
+                }
+                page.feishu.next_cursor = page_data["nextCursor"].as_str().map(str::to_owned);
+                page.feishu.loaded = true;
+            } else {
+                page.feishu.error = value
+                    .and_then(|reply| reply["error"].as_str())
+                    .unwrap_or("飞书记录读取失败，请重试。")
+                    .into();
+            }
+            page.render();
+            return true;
+        }
         if page.pending != Some(request) {
             return false;
         }
@@ -127,7 +211,14 @@ impl Page {
             write!(html, "<button type=\"button\" data-publishing-panel=\"{panel}\" aria-pressed=\"{}\">{name}</button>",
                 u8::try_from(panel).ok() == Some(self.panel)).unwrap();
         }
+        write!(html, "<button type=\"button\" data-publishing-panel=\"6\" aria-pressed=\"{}\">飞书记录</button>",
+            self.panel == 6).unwrap();
         html.push_str("</aside><section class=\"publishing-detail\" aria-label=\"发布记录\" aria-live=\"polite\">");
+        if self.panel == 6 {
+            render_feishu(&mut html, &self.feishu, self.project.is_some());
+            html.push_str("</section>");
+            return html;
+        }
         if self.pending.is_some() {
             html.push_str("<p role=\"status\">正在读取发布记录…</p>");
         }
@@ -154,6 +245,106 @@ impl Page {
         }
         html.push_str("</section>");
         html
+    }
+}
+
+fn render_feishu(html: &mut String, data: &RemoteRecords, project_available: bool) {
+    let disabled = if data.pending.is_some() || !project_available {
+        " disabled"
+    } else {
+        ""
+    };
+    write!(html, "<h2>飞书发布记录</h2><div class=\"publishing-tabs\"><label>平台 <select data-feishu-platform{disabled}>").unwrap();
+    for (index, (_, name)) in REMOTE_PLATFORMS.iter().enumerate() {
+        let selected = if index == data.platform {
+            " selected"
+        } else {
+            ""
+        };
+        write!(html, "<option value=\"{index}\"{selected}>{name}</option>").unwrap();
+    }
+    write!(
+        html,
+        "</select></label><label>发布状态 <select data-feishu-status{disabled}>"
+    )
+    .unwrap();
+    for (index, status) in REMOTE_STATUSES.iter().enumerate() {
+        let selected = if index == data.status {
+            " selected"
+        } else {
+            ""
+        };
+        let label = if status.is_empty() {
+            "全部状态"
+        } else {
+            status
+        };
+        write!(html, "<option value=\"{index}\"{selected}>{label}</option>").unwrap();
+    }
+    write!(html, "</select></label><button type=\"button\" data-feishu-read{disabled}>读取记录</button></div>").unwrap();
+    if data.pending.is_some() {
+        html.push_str("<p role=\"status\">正在读取飞书记录…</p>");
+    }
+    if !data.error.is_empty() {
+        write!(html, "<p role=\"alert\">{}</p>", escape(&data.error)).unwrap();
+    }
+    if !project_available {
+        html.push_str("<p>发布工作区尚未登记，或原目录不可用。</p>");
+    } else if data.loaded && data.records.is_empty() {
+        html.push_str("<p>当前条件下没有飞书记录。</p>");
+    } else if !data.records.is_empty() {
+        html.push_str("<ul class=\"publishing-rows\">");
+        let (account, status) = if data.platform == 0 {
+            ("xiaohongshuAccount", "xiaohongshuStatus")
+        } else {
+            ("douyinAccount", "douyinStatus")
+        };
+        for record in &data.records {
+            let fallback = if record["published"] == true {
+                "飞书标记已发布"
+            } else {
+                "状态未填写"
+            };
+            write!(
+                html,
+                "<li><strong>{}</strong><span>{} · {}</span><small>{}</small>",
+                text(record, "title", "未命名记录"),
+                text(record, account, "账号未填写"),
+                text(record, "publishTimeDisplay", "时间未填写"),
+                text(record, status, fallback)
+            )
+            .unwrap();
+            let body = text(record, "description", "");
+            let attachments = rows(&record["attachments"]);
+            if !body.is_empty() || !attachments.is_empty() {
+                write!(
+                    html,
+                    "<details class=\"publishing-remote-detail\"><summary>记录详情</summary>"
+                )
+                .unwrap();
+                if !body.is_empty() {
+                    write!(html, "<p>{body}</p>").unwrap();
+                }
+                if !attachments.is_empty() {
+                    let names = attachments
+                        .iter()
+                        .map(|item| text(item, "name", "未命名附件"))
+                        .collect::<Vec<_>>()
+                        .join("、");
+                    write!(html, "<p>附件 {names}</p>").unwrap();
+                }
+                html.push_str("</details>");
+            }
+            html.push_str("</li>");
+        }
+        html.push_str("</ul>");
+    }
+    if data.next_cursor.is_some() {
+        write!(
+            html,
+            "<button type=\"button\" data-feishu-more{disabled}>加载更多</button>"
+        )
+        .unwrap();
     }
 }
 

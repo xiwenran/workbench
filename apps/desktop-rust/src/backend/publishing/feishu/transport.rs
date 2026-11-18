@@ -1,0 +1,150 @@
+use super::{Reply, FEISHU};
+use serde_json::Value;
+use std::{
+    io::{Read, Write},
+    path::PathBuf,
+    process::{Command, Stdio},
+};
+use tauri::Url;
+
+const MAX_RESPONSE: u64 = 16 * 1024 * 1024;
+
+pub(super) fn post(url: &Url, token: Option<&str>, body: &Value) -> Result<Reply, String> {
+    let config = request_config(url, token, body)?;
+    let executable = system_curl()?;
+    let system_directory = executable.parent().ok_or("系统 HTTPS 客户端路径无效")?;
+    let mut command = Command::new(&executable);
+    command.env_clear().current_dir(system_directory);
+    command.args([
+        "--disable",
+        "--silent",
+        "--config",
+        "-",
+        "--proto",
+        "=https",
+        "--noproxy",
+        "*",
+        "--request",
+        "POST",
+        "--connect-timeout",
+        "8",
+        "--max-time",
+        "15",
+        "--write-out",
+        "\n%{http_code}",
+    ]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let system_root = system_directory
+            .parent()
+            .ok_or("Windows 系统目录无法读取")?;
+        command
+            .env("SystemRoot", system_root)
+            .creation_flags(0x0800_0000);
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "系统 HTTPS 客户端无法启动")?;
+    let output = (|| -> Result<Vec<u8>, String> {
+        child
+            .stdin
+            .take()
+            .ok_or("无法准备飞书请求")?
+            .write_all(config.as_bytes())
+            .map_err(|_| "无法准备飞书请求")?;
+        let mut bytes = Vec::new();
+        child
+            .stdout
+            .take()
+            .ok_or("飞书连接响应无法读取")?
+            .take(MAX_RESPONSE + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "飞书连接响应无法读取")?;
+        if bytes.len() as u64 > MAX_RESPONSE {
+            return Err("飞书响应超出单页读取范围".into());
+        }
+        Ok(bytes)
+    })();
+    if output.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|_| "飞书连接进程未完成")?;
+    let bytes = output?;
+    if !status.success() {
+        return Err("无法通过 HTTPS 连接飞书，请检查网络".into());
+    }
+    parse_output(&bytes)
+}
+
+// Keep the request URL, authorization header and body off process arguments.
+// Curl reads this fixed-shape configuration from an anonymous stdin pipe.
+fn request_config(url: &Url, token: Option<&str>, body: &Value) -> Result<String, String> {
+    let origin = Url::parse(FEISHU).map_err(|_| "飞书连接地址无效")?;
+    if url.origin() != origin.origin() || !url.username().is_empty() || url.password().is_some() {
+        return Err("飞书连接地址无效".into());
+    }
+    if !body.is_object() || token.is_some_and(|token| !super::valid_id(token)) {
+        return Err("飞书请求格式无效".into());
+    }
+    let quoted = |value: &str| serde_json::to_string(value).map_err(|_| "无法准备飞书请求");
+    let mut config = format!(
+        "url = {}\nheader = \"Content-Type: application/json\"\ndata-binary = {}\n",
+        quoted(url.as_str())?,
+        quoted(&body.to_string())?
+    );
+    if let Some(token) = token {
+        config.push_str(&format!(
+            "header = {}\n",
+            quoted(&format!("Authorization: Bearer {token}"))?
+        ));
+    }
+    Ok(config)
+}
+
+fn parse_output(bytes: &[u8]) -> Result<Reply, String> {
+    let end = bytes
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .ok_or("飞书连接未返回状态")?;
+    let status = std::str::from_utf8(&bytes[end + 1..])
+        .ok()
+        .and_then(|text| text.trim().parse::<u16>().ok())
+        .filter(|status| (100..600).contains(status))
+        .ok_or("飞书连接状态无效")?;
+    let data = match serde_json::from_slice(&bytes[..end]) {
+        Ok(value) => value,
+        Err(_) if !(200..300).contains(&status) => Value::Null,
+        Err(_) => return Err("飞书返回了无法读取的响应".into()),
+    };
+    Ok(Reply { status, data })
+}
+
+#[cfg(target_os = "macos")]
+fn system_curl() -> Result<PathBuf, String> {
+    Ok(PathBuf::from("/usr/bin/curl"))
+}
+
+#[cfg(windows)]
+fn system_curl() -> Result<PathBuf, String> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buffer = [0u16; 32_768];
+    let size = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if size == 0 || size >= buffer.len() {
+        return Err("Windows 系统目录无法读取".into());
+    }
+    Ok(PathBuf::from(OsString::from_wide(&buffer[..size])).join("curl.exe"))
+}
+
+#[cfg(test)]
+pub(super) fn contract_probe(
+    url: &Url,
+    token: Option<&str>,
+    body: &Value,
+) -> Result<String, String> {
+    request_config(url, token, body)
+}
