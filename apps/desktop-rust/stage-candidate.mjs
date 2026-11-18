@@ -150,6 +150,7 @@ try {
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>workbench-desktop</string>
 <key>CFBundleIconFile</key><string>app-icon.icns</string>
+<key>NSAppleEventsUsageDescription</key><string>将你选中的 PowerPoint 或 Word 资料导出为页图。</string>
 </dict></plist>`;
     await writeFile(path.join(bundle, 'Contents/Info.plist'), plist, { flag: 'wx' });
     await copy(path.join(root, 'web/public/branding/app-icon.icns'), path.join(resources, 'app-icon.icns'));

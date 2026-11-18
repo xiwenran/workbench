@@ -93,6 +93,16 @@
     </main>
     <main id="rongjing-page" class="rongjing-page" hidden>
       <header class="rongjing-header"><h1>融景</h1><button id="rongjing-new-template" type="button">新建模板</button></header>
+      <details class="rongjing-controls" id="rongjing-document-export">
+        <summary>资料导出</summary>
+        <form class="rongjing-options">
+          <label>资料类型<select name="format"><option value="ppt">PowerPoint</option><option value="word">Word</option><option value="pdf">PDF</option></select></label>
+          <label>每份最多页数<input type="number" name="maxPages" min="1" max="500" value="17" required></label>
+          <button type="submit" name="source" value="files">选择资料</button>
+          <button type="submit" name="source" value="folder">选择资料文件夹</button>
+        </form>
+        <div id="rongjing-document-notice" role="status"></div>
+      </details>
       <div class="rongjing-work">
         <form id="rongjing-form" class="rongjing-controls">
           <div class="rongjing-source-controls">

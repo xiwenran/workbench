@@ -990,6 +990,32 @@ try {
   for (const id of ['rongjing-files', 'rongjing-folder']) {
     document.getElementById(id).addEventListener('change', event => void importRongjing(event.currentTarget));
   }
+  const documentExport = document.querySelector('#rongjing-document-export form');
+  documentExport.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (documentExport.getAttribute('aria-busy') === 'true') return;
+    const notice = document.getElementById('rongjing-document-notice');
+    const fields = new FormData(documentExport);
+    const buttons = documentExport.querySelectorAll('button');
+    documentExport.setAttribute('aria-busy', 'true');
+    buttons.forEach(button => { button.disabled = true; });
+    notice.textContent = '选择资料和保存目录，页图生成后会在这里显示结果。';
+    try {
+      const result = await window.__TAURI_INTERNALS__.invoke('workbench_export_document_pages', {
+        format: fields.get('format'),
+        folder: event.submitter?.value === 'folder',
+        maxPages: Number(fields.get('maxPages')),
+      });
+      notice.textContent = result
+        ? `已导出 ${result.documents} 份资料的 ${result.count} 张页图，保存到 ${result.directory}`
+        : '';
+    } catch (error) {
+      notice.textContent = typeof error === 'string' ? error : '资料导出失败';
+    } finally {
+      buttons.forEach(button => { button.disabled = false; });
+      documentExport.removeAttribute('aria-busy');
+    }
+  });
   rongjingForm.addEventListener('submit', event => {
     event.preventDefault();
     const form = new FormData(rongjingForm);

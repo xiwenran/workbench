@@ -166,6 +166,11 @@ body { margin: 0; }
 .rongjing-controls fieldset { min-width: 0; border: 0; padding: 0; margin: 16px 0; }
 .rongjing-controls legend { padding: 0; font-weight: 600; margin-bottom: 8px; }
 .rongjing-source-controls, .rongjing-options, .rongjing-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#rongjing-document-export { padding: 12px 16px; }
+#rongjing-document-export[open] > * + * { margin-top: 10px; }
+#rongjing-document-export input { width: 6ch; }
+#rongjing-document-notice { font-size: 13px; overflow-wrap: anywhere; }
+#rongjing-document-notice:empty { display: none; }
 .rongjing-file-choice { position: relative; display: inline-flex; padding: 6px 10px; background: #fff; border: 1px solid #d6d6d6; border-radius: 7px; cursor: pointer; }
 .rongjing-file-choice input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .rongjing-file-choice:focus-within, .rongjing-card:focus-within { outline: 2px solid #5a7cff; outline-offset: 2px; }

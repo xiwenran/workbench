@@ -48,6 +48,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
             crate::native_commands::workbench_pick_directory,
             crate::native_commands::workbench_pick_attachments,
             crate::native_commands::workbench_export_rongjing,
+            crate::native_commands::workbench_export_document_pages,
             crate::native_commands::workbench_codex_login,
             crate::native_commands::workbench_register_knowledge
         ])

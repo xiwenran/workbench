@@ -22,6 +22,7 @@ use tokio::sync::oneshot;
 mod turn_queue;
 mod history;
 mod knowledge;
+pub(crate) mod document_export;
 mod rongjing;
 mod videos;
 

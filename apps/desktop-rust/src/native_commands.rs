@@ -58,6 +58,57 @@ pub async fn workbench_export_rongjing(
 }
 
 #[tauri::command]
+pub async fn workbench_export_document_pages(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    format: String,
+    folder: bool,
+    max_pages: u32,
+) -> Result<Option<crate::backend::document_export::Export>, String> {
+    use crate::backend::document_export::{export, folder_documents, select_documents, Format};
+
+    verify_origin(&window, &origin)?;
+    let format = Format::from_selection(&format)?;
+    if !(1..=500).contains(&max_pages) {
+        return Err("每份资料请选择导出 1 至 500 页".into());
+    }
+    let dialog = rfd::AsyncFileDialog::new().set_parent(&window);
+    let sources = if folder {
+        let Some(chosen) = dialog.set_title("选择资料文件夹").pick_folder().await else {
+            return Ok(None);
+        };
+        let path = chosen.path().to_owned();
+        tauri::async_runtime::spawn_blocking(move || folder_documents(&path, format))
+            .await.map_err(|_| "未能读取资料文件夹")??
+    } else {
+        let Some(chosen) = dialog
+            .set_title("选择资料文件")
+            .add_filter("资料", format.extensions())
+            .pick_files().await else {
+                return Ok(None);
+            };
+        chosen.into_iter().map(|file| file.path().to_owned()).collect()
+    };
+    if sources.is_empty() {
+        return Err("所选位置没有该类型的资料".into());
+    }
+    let sources = tauri::async_runtime::spawn_blocking(move || select_documents(sources, format))
+        .await.map_err(|_| "无法核对所选资料")??;
+    verify_origin(&window, &origin)?;
+    let Some(output) = rfd::AsyncFileDialog::new()
+        .set_title("选择页图保存目录")
+        .set_parent(&window)
+        .pick_folder().await else {
+            return Ok(None);
+        };
+    verify_origin(&window, &origin)?;
+    let directory = output.path().to_owned();
+    tauri::async_runtime::spawn_blocking(move || export(sources, format, max_pages, &directory))
+        .await.map_err(|_| "资料导出未完成")?
+        .map(Some)
+}
+
+#[tauri::command]
 pub async fn workbench_pick_directory(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,

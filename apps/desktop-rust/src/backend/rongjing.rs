@@ -1254,14 +1254,14 @@ pub(super) fn export(
     Ok(json!({"directory":result?,"count":images.len()}))
 }
 
-fn export_directory_is_current(path: &Path, expected: &crate::file_identity::Identity) -> bool {
+pub(super) fn export_directory_is_current(path: &Path, expected: &crate::file_identity::Identity) -> bool {
     dunce::canonicalize(path).ok().as_deref() == Some(path)
         && open_read_only(path)
             .and_then(|file| identify(&file))
             .is_ok_and(|actual| actual.device == expected.device && actual.inode == expected.inode)
 }
 
-fn copy_export_image(
+pub(super) fn copy_export_image(
     root: &Dir,
     input: &Path,
     output: &Dir,
