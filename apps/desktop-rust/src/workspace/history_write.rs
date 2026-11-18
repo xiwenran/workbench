@@ -117,7 +117,7 @@ pub(crate) fn confirm(
     detail(workspace, project, id)
 }
 
-fn ensure_dir(root: &Dir, name: &str) -> io::Result<Dir> {
+pub(super) fn ensure_dir(root: &Dir, name: &str) -> io::Result<Dir> {
     match root.create_dir(name) {
         Ok(()) => (),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
@@ -126,7 +126,7 @@ fn ensure_dir(root: &Dir, name: &str) -> io::Result<Dir> {
     root.open_dir_nofollow(name)
 }
 
-fn existing(dir: &Dir, name: &str, limit: u64) -> io::Result<Option<Vec<u8>>> {
+pub(super) fn existing(dir: &Dir, name: &str, limit: u64) -> io::Result<Option<Vec<u8>>> {
     match open_file(dir, Path::new(name)) {
         Ok(file) => read_limited(file, limit).map(Some),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -134,7 +134,12 @@ fn existing(dir: &Dir, name: &str, limit: u64) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
-fn write_record(dir: &Dir, name: &str, bytes: &[u8], previous: Option<&[u8]>) -> io::Result<()> {
+pub(super) fn write_record(
+    dir: &Dir,
+    name: &str,
+    bytes: &[u8],
+    previous: Option<&[u8]>,
+) -> io::Result<()> {
     let temporary = format!(".history-{}.tmp", uuid::Uuid::new_v4());
     let mut options = OpenOptions::new();
     options

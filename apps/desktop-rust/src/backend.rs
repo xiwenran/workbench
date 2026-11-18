@@ -126,6 +126,7 @@ struct Backend {
     native_mutation: Mutex<()>,
     selected_images: crate::conversations::preview::SelectedImages,
     queues: turn_queue::Queues,
+    visual_pending: Mutex<std::collections::HashSet<(String, String)>>,
     rongjing: rongjing::State,
     login: crate::account::LoginState,
     closing: Arc<AtomicBool>,
@@ -173,6 +174,7 @@ impl Server {
             native_mutation: Mutex::new(()),
             selected_images: selected_images.clone(),
             queues,
+            visual_pending: Mutex::new(Default::default()),
             rongjing: Default::default(),
             login: Default::default(),
             closing: Arc::clone(&closing),
@@ -590,7 +592,7 @@ async fn route(
                 let id = path.trim_start_matches("/api/conversations/").to_owned();
                 let backend = backend.clone();
                 match tokio::task::spawn_blocking(move || {
-                    let mut history = crate::conversations::read(&backend.engine, &id)?;
+                    let mut history = crate::conversations::read(&backend.engine, &backend.workspace, &id)?;
                     history["turnQueue"] = turn_queue::snapshot(&backend, &id)?;
                     if history["link"].is_object() && history["link"]["rustReadOnly"] != true {
                         match crate::conversations::legacy_send::offer(&backend.engine, &backend.workspace, &history["thread"], &history["link"]) {
@@ -789,6 +791,7 @@ async fn sending_request(
                 if input["submissionId"].as_str().is_some_and(|id| backend.queues.confirm_submission(&thread, id).is_err()) {
                     response["warning"] = "消息已发送，排队回执未能更新".into();
                 }
+                history::watch_visual_turn(&backend, &thread, &response["turnId"]);
                 Ok(response)
             }
             SendingAction::Steer(thread) => crate::conversations::sending::turn(&backend.engine, &thread, &input, true),

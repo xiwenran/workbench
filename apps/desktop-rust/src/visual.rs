@@ -101,6 +101,7 @@ pub(crate) fn start(
     }
     let prompt = draft_prompt(&settings, history_id.is_some())?;
     let hash = format!("{:x}", Sha256::digest(settings.to_string().as_bytes()));
+    crate::visual_output::remember_settings(engine, request, &settings)?;
     let provenance = json!({"itemId":history_id,"visual":{
         "skillName":settings["skillName"],"dimensions":settings["dimensions"],
         "aspectRatio":settings["aspectRatio"],"sourceMode":settings["sourceMode"],"settingsDigest":hash,

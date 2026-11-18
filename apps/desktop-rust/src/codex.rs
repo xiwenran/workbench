@@ -428,12 +428,13 @@ fn receive(
 ) {
     for line in BufReader::new(output).lines() {
         let Ok(line) = line else { break };
-        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+        let Ok(mut message) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
         let Ok(mut state) = state.lock() else { break };
-        if let Some(method) = message["method"].as_str() {
-            let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
+        if let Some(method) = message["method"].as_str().map(str::to_owned) {
+            let mut params = message.get_mut("params").map(Value::take).unwrap_or_else(|| json!({}));
+            trim_media_events(&mut params);
             if method == "account/login/completed" {
                 if let Some(id) = params["loginId"].as_str().filter(|id| crate::conversations::is_thread_id(id)) {
                     state.login_results.retain(|(recorded, _)| recorded != id);
@@ -502,7 +503,7 @@ fn receive(
                     error["message"].as_str().unwrap_or("请求失败")
                 ))
             } else {
-                Ok(message["result"].clone())
+                Ok(message["result"].take())
             };
             let _ = reply.send(result);
         }
@@ -524,6 +525,24 @@ fn receive(
             let _ = events.send(event);
         }
         let _ = events.send(Value::Null);
+    }
+}
+
+fn trim_media_events(params: &mut Value) {
+    fn strip(item: &mut Value) {
+        if matches!(item["type"].as_str(), Some("imageGeneration" | "imageView")) {
+            if let Some(item) = item.as_object_mut() {
+                for field in ["result", "savedPath", "path", "imagePath", "image"] {
+                    item.remove(field);
+                }
+            }
+        }
+    }
+    if let Some(item) = params.get_mut("item") {
+        strip(item);
+    }
+    if let Some(items) = params.get_mut("turn").and_then(|turn| turn.get_mut("items")).and_then(Value::as_array_mut) {
+        items.iter_mut().for_each(strip);
     }
 }
 

@@ -18,6 +18,9 @@ use std::{
 #[path = "history_write.rs"]
 mod writes;
 pub(crate) use writes::{confirm, save_reply};
+#[path = "visual_history_write.rs"]
+mod visual_writes;
+pub(crate) use visual_writes::save_generated;
 
 const MAX_METADATA: u64 = 2 * 1024 * 1024;
 const MAX_TEXT_PREVIEW: u64 = 4 * 1024 * 1024;

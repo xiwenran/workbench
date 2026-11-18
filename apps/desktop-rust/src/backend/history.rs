@@ -10,6 +10,91 @@ use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
 use tokio::io::AsyncReadExt;
 
+pub(super) fn watch_visual_turn(backend: &Arc<Backend>, thread: &str, turn: &Value) {
+    let Some(turn) = turn.as_str().filter(|turn| !turn.is_empty()) else {
+        return;
+    };
+    let key = (thread.to_owned(), turn.to_owned());
+    let Ok(mut pending) = backend.visual_pending.lock() else {
+        return;
+    };
+    if !pending.insert(key.clone()) {
+        return;
+    }
+    drop(pending);
+    let backend = Arc::downgrade(backend);
+    tokio::spawn(async move {
+        wait_for_visual_turn(&backend, &key.0, &key.1).await;
+        if let Some(backend) = backend.upgrade() {
+            if let Ok(mut pending) = backend.visual_pending.lock() {
+                pending.remove(&key);
+            }
+        }
+    });
+}
+
+async fn wait_for_visual_turn(backend: &std::sync::Weak<Backend>, thread: &str, turn: &str) {
+    let Some(active) = backend.upgrade() else {
+        return;
+    };
+    let session = thread.to_owned();
+    let setup = tokio::task::spawn_blocking(move || {
+        let link = crate::conversations::visual_link(&active.engine, &session).ok()??;
+        let server = active.engine.server().ok()?;
+        Some((server, link))
+    })
+    .await;
+    let Ok(Some((server, link))) = setup else {
+        return;
+    };
+    let mut events = server.subscribe();
+    if server
+        .owned_turn(thread)
+        .is_some_and(|owned| owned.id == turn)
+    {
+        let terminal = tokio::time::timeout(std::time::Duration::from_secs(900), async {
+            loop {
+                let event = events.recv().await.ok()?;
+                if event.is_null() {
+                    return None;
+                }
+                if event["method"] == "turn/completed"
+                    && event["params"]["threadId"] == thread
+                    && event["params"]["turn"]["id"] == turn
+                {
+                    return Some(event["params"]["turn"]["status"] == "completed");
+                }
+            }
+        })
+        .await;
+        if matches!(terminal, Ok(Some(false)) | Err(_)) {
+            return;
+        }
+    }
+    let Some(backend) = backend.upgrade() else {
+        return;
+    };
+    if backend.closing.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    let thread = thread.to_owned();
+    let turn = turn.to_owned();
+    let result = tokio::task::spawn_blocking(move || {
+        let meta = server.request("thread/read", serde_json::json!({"threadId":thread,"includeTurns":false}))?;
+        if meta["thread"]["id"] != thread || meta["thread"]["cwd"] != link["cwd"] {
+            return Err("原生图片会话归属不一致".to_owned());
+        }
+        let page = server.request("thread/turns/list", serde_json::json!({"threadId":thread,"limit":1,"sortDirection":"desc","itemsView":"full"}))?;
+        if let Some(result) = page["data"].as_array().into_iter().flatten().find(|row| row["id"] == turn) {
+            crate::visual_output::adopt_turn(&backend.engine, &backend.workspace, &link, &meta["thread"]["cwd"], result)?;
+        }
+        Ok::<(), String>(())
+    }).await;
+    if !matches!(result, Ok(Ok(()))) {
+        eprintln!("原生图片后台保存未确认，将在打开会话时重新核对");
+    }
+}
+
 pub(super) enum Change {
     SaveReply,
     Confirm,

@@ -62,24 +62,39 @@ pub fn is_thread_id(id: &str) -> bool {
         })
 }
 
-pub fn read(engine: &Engine, id: &str) -> Result<Value, String> {
+pub(crate) fn visual_link(engine: &Engine, id: &str) -> Result<Option<Value>, String> {
+    Ok(index::links(engine)?.remove(id).filter(|link| link["historySource"]["visual"].is_object()))
+}
+
+pub fn read(engine: &Engine, workspace: &crate::workspace::Workspace, id: &str) -> Result<Value, String> {
     let server = engine.server()?;
-    let response = server.request("thread/read", json!({"threadId":id,"includeTurns":true}))?;
+    let mut response = server.request("thread/read", json!({"threadId":id,"includeTurns":true}))?;
     if response["thread"]["id"].as_str() != Some(id) {
         return Err("会话身份不匹配".into());
     }
-    let mut thread = response["thread"]
-        .as_object()
-        .cloned()
-        .ok_or("会话元数据格式无效")?;
+    let Value::Object(mut thread) = response["thread"].take() else {
+        return Err("会话元数据格式无效".into());
+    };
     let native_turns = thread.remove("turns").unwrap_or_else(|| json!([]));
     let native_turns = native_turns.as_array().ok_or("会话回合格式无效")?;
+    let cwd = thread.get("cwd").cloned().unwrap_or_default();
+    let live = sending::is_active(&Value::Object(thread.clone()));
+    let link = index::links(engine)?.remove(id);
     let turns: Vec<_> = native_turns
         .iter()
-        .map(|turn| public_value(turn, 0))
+        .map(|turn| {
+            let mut display = public_value(turn, 0);
+            if let Some(link) = &link {
+                match crate::visual_output::adopt_turn(engine, workspace, link, &cwd, turn) {
+                    Ok(Some(group)) => display["visualGroup"] = group,
+                    Ok(None) => (),
+                    Err(error) => display["visualImportError"] = public_text(&error).into(),
+                }
+            }
+            display
+        })
         .collect();
     let mut thread = public_value(&Value::Object(thread), 0);
-    let link = index::links(engine)?.remove(id);
     if let Some(link) = &link {
         if link.get("chatAnalysis").is_some()
             && thread["name"]
@@ -95,10 +110,10 @@ pub fn read(engine: &Engine, id: &str) -> Result<Value, String> {
     thread["turns"] = json!(turns);
     let mut result = json!({"thread":thread,"turns":turns});
     if let Some(link) = link {
-        if link["cwd"] == response["thread"]["cwd"] {
+        if link["cwd"] == cwd {
             result["compacting"] = server.compacting(id).into();
         }
-        if sending::is_active(&response["thread"]) && link["cwd"] == response["thread"]["cwd"] {
+        if live && link["cwd"] == cwd {
             if let Some(turn) = server.owned_turn(id) {
                 result["ownedTurn"] = json!({"id":turn.id,"canSteer":turn.can_steer});
             }
@@ -131,6 +146,9 @@ pub(crate) fn public_value(value: &Value, depth: u8) -> Value {
                 }
             }
             public
+        }
+        Value::Object(_) if matches!(value["type"].as_str(), Some("imageGeneration" | "imageView")) => {
+            json!({"type":value["type"],"id":value["id"],"status":value["status"],"mediaStatus":"unavailable"})
         }
         Value::Object(items) => Value::Object(
             items
@@ -297,6 +315,35 @@ mod tests {
         let legacy = crate::visual::restore(&workspace, project_id, old_visual).unwrap();
         assert!(legacy["settings"].is_null() && legacy["notice"].is_string());
         assert_eq!(legacy["item"]["files"][0]["name"], "tuyan-cover-1700000000000-0.png");
+
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let image = fs::read(&previous_image).unwrap();
+        let visual_thread = work["thread"]["id"].as_str().unwrap();
+        let generated = engine.codex_home.join("generated_images").join(visual_thread);
+        fs::create_dir_all(&generated).unwrap();
+        let image_path = generated.join("saved.png");
+        fs::write(&image_path, &image).unwrap();
+        let import = json!({"id":"visual-result-fixture","status":"completed","items":[
+            {"id":"inline","type":"imageGeneration","status":"completed","result":STANDARD.encode(&image)},
+            {"id":"saved","type":"imageGeneration","status":"completed","savedPath":image_path}
+        ]});
+        let group = crate::visual_output::adopt_turn(&engine, &workspace, &work["link"], &work["thread"]["cwd"], &import)
+            .unwrap().unwrap();
+        let group_id = group["id"].as_str().unwrap();
+        assert_eq!(group["files"].as_array().unwrap().len(), 2);
+        for file in group["files"].as_array().unwrap() {
+            let (mut source, _) = history::file(&workspace, project_id, group_id, file["name"].as_str().unwrap()).unwrap();
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut source, &mut bytes).unwrap();
+            assert_eq!(bytes, image);
+        }
+        assert_eq!(crate::visual_output::adopt_turn(&engine, &workspace, &work["link"], &work["thread"]["cwd"], &import)
+            .unwrap().unwrap(), group);
+        let restored = crate::visual::restore(&workspace, project_id, group_id).unwrap();
+        assert_eq!(restored["settings"]["sourceText"], "历史原文");
+        assert_eq!(restored["settings"]["dimensions"]["style"], "cover-scene");
+        assert!(crate::visual_output::load_image(&engine.codex_home, visual_thread,
+            &json!({"id":"saved","savedPath":previous_image})).is_err());
     }
 
     #[test]

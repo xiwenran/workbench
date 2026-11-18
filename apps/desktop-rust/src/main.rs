@@ -15,6 +15,7 @@ mod profile;
 mod workspace;
 mod visual;
 mod visual_catalog;
+mod visual_output;
 
 use std::error::Error;
 use std::path::PathBuf;

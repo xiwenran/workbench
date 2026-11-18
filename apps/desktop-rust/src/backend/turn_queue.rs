@@ -387,7 +387,7 @@ async fn observe(backend: Weak<Backend>, thread: String, mut job: Job) {
 }
 
 fn drain(
-    backend: &Backend,
+    backend: &Arc<Backend>,
     thread: &str,
     id: &str,
     previous: &str,
@@ -445,6 +445,7 @@ fn drain(
                 "conversation/queueStarted",
                 json!({"threadId":thread,"turnId":value["turnId"]}),
             );
+            super::history::watch_visual_turn(backend, thread, &value["turnId"]);
         }
         Err(message) => {
             if let Some(row) = rows
