@@ -37,6 +37,7 @@ pub(super) fn verify(
     sku_rows: &[Value],
     share_rows: &[Value],
     table: &str,
+    note_template: Option<&str>,
 ) -> Result<Value, String> {
     verify_at(
         source,
@@ -44,6 +45,7 @@ pub(super) fn verify(
         share_rows,
         table,
         OffsetDateTime::now_utc(),
+        note_template,
     )
 }
 
@@ -67,6 +69,7 @@ fn verify_at(
     share_rows: &[Value],
     table: &str,
     now: OffsetDateTime,
+    note_template: Option<&str>,
 ) -> Result<Value, String> {
     let product = source["productRecordId"]
         .as_str()
@@ -119,6 +122,9 @@ fn verify_at(
             let code = text(&share_fields["提取码"])
                 .filter(|code| code.len() == 4 && code.bytes().all(|ch| ch.is_ascii_alphanumeric()))
                 .ok_or("分享登记缺少四位提取码")?;
+            if let Some(template) = note_template {
+                verify_delivery_note(template, &code)?;
+            }
             let link = &share_fields["分享链接"];
             let raw = link
                 .as_str()
@@ -140,6 +146,32 @@ fn verify_at(
     let revision = &source["sourceRevision"];
     let digest = Sha256::digest(json!([revision, table, proof]).to_string());
     Ok(json!({"sourceRevision":revision,"deliveryRevision":format!("{digest:x}"),"skus":receipts}))
+}
+
+fn verify_delivery_note(template: &str, code: &str) -> Result<(), String> {
+    let note = template.replace("{extraction_code}", code);
+    if !template.contains("{extraction_code}")
+        || !note
+            .split(|ch: char| !ch.is_ascii_alphanumeric())
+            .any(|part| part == code)
+    {
+        return Err("发货说明需要在独立位置填写本规格提取码".into());
+    }
+    for label in ["提取码", "提取密码"] {
+        for (index, _) in note.match_indices(label) {
+            let suffix = &note[index + label.len()..];
+            let code_start = suffix
+                .trim_start_matches(|ch: char| ch.is_whitespace() || matches!(ch, ':' | '：'));
+            let code_len = code_start
+                .bytes()
+                .take_while(u8::is_ascii_alphanumeric)
+                .count();
+            if code_len == 4 && &code_start[..4] != code {
+                return Err("发货说明中有与登记结果冲突的提取码".into());
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -185,7 +217,7 @@ fn product_delivery_validates_reciprocal_links_expiry_and_private_access() {
         ),
     ];
     let now = OffsetDateTime::parse("2035-05-01T00:00:00Z", &Rfc3339).unwrap();
-    let verify = |rows: &[Value]| verify_at(&source, &skus, rows, "tblShares", now);
+    let verify = |rows: &[Value]| verify_at(&source, &skus, rows, "tblShares", now, None);
     let receipt = verify(&shares).unwrap();
     assert_eq!(receipt["skus"][0]["recordId"], "recFirst");
     assert!(receipt["skus"][0]["expiresAtMs"].is_null());
@@ -194,6 +226,10 @@ fn product_delivery_validates_reciprocal_links_expiry_and_private_access() {
     for private in ["a1b2", "pan.baidu.com", "/课件"] {
         assert!(!serialized.contains(private));
     }
+    assert!(
+        verify_delivery_note("提取码：{extraction_code}。打开链接输入提取码。", "a1b2").is_ok()
+    );
+    assert!(verify_delivery_note("提取码：{extraction_code}。提取码 b2c3", "a1b2").is_err());
     for (field, invalid) in [
         ("关联规格", json!(["recOther"])),
         ("网盘完整路径", json!("/另一商品")),

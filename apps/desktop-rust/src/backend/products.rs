@@ -59,6 +59,7 @@ pub(super) enum Action {
     ProductSource,
     DownloadProductSource,
     CheckProductDelivery,
+    PrepareProductDraft,
     ProductSnapshot,
     ProductPrice,
 }
@@ -83,6 +84,7 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::POST, "feishu/source") => Some(Action::ProductSource),
         (&Method::POST, "feishu/source/download") => Some(Action::DownloadProductSource),
         (&Method::POST, "feishu/source/delivery") => Some(Action::CheckProductDelivery),
+        (&Method::POST, "feishu/source/draft") => Some(Action::PrepareProductDraft),
         (&Method::POST, "qianfan/snapshot") => Some(Action::ProductSnapshot),
         (&Method::POST, "qianfan/price") => Some(Action::ProductPrice),
         (
@@ -160,6 +162,15 @@ struct ProductDelivery {
     share_table_id: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PrepareProductDraft {
+    project_id: String,
+    source: source::Input,
+    source_revision: String,
+    draft: source::DraftRequest,
+}
+
 pub(super) async fn handle(
     backend: Arc<Backend>,
     action: Action,
@@ -176,6 +187,7 @@ pub(super) async fn handle(
             | Action::ProductSource
             | Action::DownloadProductSource
             | Action::CheckProductDelivery
+            | Action::PrepareProductDraft
             | Action::ProductSnapshot
             | Action::ProductPrice
     ) {
@@ -190,6 +202,13 @@ pub(super) async fn handle(
         let app = &backend.engine.app_data;
         let resources = backend.engine.runtime.resources();
         match action {
+            Action::PrepareProductDraft => {
+                let input: PrepareProductDraft = serde_json::from_slice(&body)
+                    .map_err(|_| "千帆草稿准备请求无效")?;
+                Ok(json_response(StatusCode::OK, source::prepare_draft(
+                    &backend, &input.project_id, input.source, &input.source_revision, input.draft,
+                )?))
+            }
             Action::CheckProductDelivery => {
                 let input: ProductDelivery = serde_json::from_slice(&body)
                     .map_err(|_| "飞书发货核对请求无效")?;

@@ -33,14 +33,14 @@ impl Image<'_> {
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Manifest {
+pub(super) struct Manifest {
     source: Value,
-    files: Vec<Receipt>,
+    pub(super) files: Vec<Receipt>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Receipt {
+pub(super) struct Receipt {
     record_id: String,
     group: String,
     filename: String,
@@ -229,12 +229,40 @@ fn image_kind(file: &mut File) -> Result<ImageKind, String> {
     Ok(kind)
 }
 
+pub(super) fn verified(
+    project: &Path,
+    root: &Dir,
+    summary: &Value,
+    current: &impl Fn() -> Result<(), String>,
+) -> Result<Manifest, String> {
+    let revision = summary["sourceRevision"]
+        .as_str()
+        .filter(|revision| {
+            revision.len() == 64
+                && revision
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+        .ok_or("商品图片版本无效")?;
+    let missing = "请先下载本次核对的飞书商品图片";
+    let products = child(root, "商品")?.ok_or(missing)?;
+    let library = child(&products, "飞书资料")?.ok_or(missing)?;
+    let directory = child(&library, revision)?.ok_or(missing)?;
+    let path = project.join("商品").join("飞书资料").join(revision);
+    let guard = || {
+        current()?;
+        directory_current(&path, &directory)
+    };
+    guard()?;
+    verify(&directory, summary, &planned(summary)?, &guard)
+}
+
 fn verify(
     dir: &Dir,
     summary: &Value,
     images: &[Image<'_>],
     current: &impl Fn() -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<Manifest, String> {
     let manifest: Manifest = serde_json::from_slice(&read_limited(dir, MANIFEST, MANIFEST_LIMIT)?)
         .map_err(|_| "已下载的飞书图片清单无法核对")?;
     if manifest.source != *summary || manifest.files.len() != images.len() {
@@ -259,7 +287,8 @@ fn verify(
             return Err("已下载的飞书图片已变化".into());
         }
     }
-    current()
+    current()?;
+    Ok(manifest)
 }
 
 #[cfg(test)]

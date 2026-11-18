@@ -1491,6 +1491,10 @@ function bindProductQianfan() {
   const sourceDownload = document.getElementById('product-feishu-source-download');
   const sourceDelivery = document.getElementById('product-feishu-source-delivery');
   const sourceReceipt = document.getElementById('product-feishu-source-receipt');
+  const draftPrepare = document.getElementById('product-qianfan-draft-prepare');
+  const draftTarget = document.getElementById('product-qianfan-draft-target');
+  const draftNote = document.getElementById('product-qianfan-draft-note');
+  const draftPlan = document.getElementById('product-qianfan-draft-plan');
   const pricePanel = document.getElementById('product-qianfan-price');
   const priceForm = document.getElementById('product-qianfan-price-form');
   const priceSku = document.getElementById('product-qianfan-price-sku');
@@ -1508,6 +1512,8 @@ function bindProductQianfan() {
   let nonce = 0;
   let sourceNonce = 0;
   let verifiedSource = null;
+  let deliveryVersion = null;
+  let sourceImagesReady = false;
   let snapshot = null;
   let pricePlan = null;
   let priceBusy = false;
@@ -1533,11 +1539,22 @@ function bindProductQianfan() {
 
   function clearSource() {
     verifiedSource = null;
+    deliveryVersion = null;
+    sourceImagesReady = false;
     sourceResult.replaceChildren();
     sourceDownload.hidden = sourceDelivery.hidden = true;
-    sourceDownload.disabled = sourceDelivery.disabled = false;
+    sourceDownload.disabled = sourceDelivery.disabled = draftPlan.disabled = false;
     sourceReceipt.hidden = true;
     sourceReceipt.textContent = '';
+    showDraftTarget();
+  }
+
+  function showDraftTarget() {
+    draftPrepare.hidden = !verifiedSource || !sourceImagesReady || !deliveryVersion
+      || !snapshot || snapshot.draft || !snapshot.sellerId;
+    draftTarget.textContent = draftPrepare.hidden ? '' :
+      '模板商品 ' + (snapshot.title || snapshot.productId) + ' · ' + snapshot.shopName +
+      ' · 卖家 ' + snapshot.sellerId;
   }
 
   function resetPrice() {
@@ -1547,6 +1564,7 @@ function bindProductQianfan() {
     priceSummary.textContent = '';
     priceConfirm.checked = false;
     priceConfirmForm.hidden = priceRecover.hidden = true;
+    showDraftTarget();
   }
 
   function setPricePlan(data) {
@@ -1591,6 +1609,7 @@ function bindProductQianfan() {
 
   function render(data) {
     snapshot = data;
+    showDraftTarget();
     priceSku.replaceChildren();
     for (const sku of data.skus) {
       const option = document.createElement('option');
@@ -1695,7 +1714,7 @@ function bindProductQianfan() {
     const version = sourceNonce;
     const current = () => version === sourceNonce && displayed() === project;
     const {source,sourceRevision} = verifiedSource;
-    sourceDownload.disabled = sourceDelivery.disabled = sourceSubmit.disabled = true;
+    sourceDownload.disabled = sourceDelivery.disabled = sourceSubmit.disabled = draftPlan.disabled = true;
     sourceReceipt.hidden = false;
     sourceReceipt.textContent = message;
     try {
@@ -1713,7 +1732,7 @@ function bindProductQianfan() {
     } catch (error) {
       if (current()) sourceReceipt.textContent = error.message;
     } finally {
-      if (current()) sourceDownload.disabled = sourceDelivery.disabled = sourceSubmit.disabled = false;
+      if (current()) sourceDownload.disabled = sourceDelivery.disabled = sourceSubmit.disabled = draftPlan.disabled = false;
     }
   }
   sourceDownload.addEventListener('click',()=>{
@@ -1723,6 +1742,8 @@ function bindProductQianfan() {
       if (data.fileCount !== images || typeof data.directory !== 'string') {
         throw new Error('下载回执与核对过的商品资料不符。');
       }
+      sourceImagesReady = true;
+      showDraftTarget();
       return (data.reused ? '已核对原下载' : '已保存') + ' ' + images + ' 张图片 · ' + data.directory;
     });
   });
@@ -1736,7 +1757,7 @@ function bindProductQianfan() {
     }
     const skus = verifiedSource.skus;
     void runSourceAction('delivery','正在核对飞书发货分享…',{shareTableId},data=>{
-      if (!Array.isArray(data.skus) || data.skus.length !== skus.length
+      if (!/^[a-f0-9]{64}$/.test(data.deliveryRevision) || !Array.isArray(data.skus) || data.skus.length !== skus.length
         || data.skus.some((row,index)=>row.recordId !== skus[index].recordId
           || row.shareRecordId !== skus[index].deliveryShareRecordId
           || (row.expiresAtMs !== null && !Number.isFinite(row.expiresAtMs)))) {
@@ -1744,7 +1765,22 @@ function bindProductQianfan() {
       }
       const expiry = data.skus.map(row=>row.expiresAtMs).filter(Number.isFinite);
       const earliest = expiry.length ? ' · 最早到期 ' + new Date(Math.min(...expiry)).toLocaleString() : ' · 无到期时间';
+      deliveryVersion = {shareTableId,deliveryRevision:data.deliveryRevision};
+      showDraftTarget();
       return '飞书登记中有 ' + data.skus.length + ' 个规格的有效发货分享' + earliest;
+    });
+  });
+  draftPlan.addEventListener('click',()=>{
+    if (draftPrepare.hidden || draftPlan.disabled || !deliveryVersion || !snapshot) return;
+    const template = snapshot;
+    const draft = {...deliveryVersion,templateProductId:template.productId,
+      sellerId:template.sellerId,noteTemplate:draftNote.value.trim()};
+    void runSourceAction('draft','正在重新核对商品资料、图片和千帆模板…',{draft},data=>{
+      if (data.plan?.status !== 'prepared' || data.plan.template?.productId !== template.productId
+        || data.plan.template?.sellerId !== template.sellerId || typeof data.path !== 'string') {
+        throw new Error('草稿准备回执与指定的千帆模板不符。');
+      }
+      return '已保存草稿准备清单 · ' + data.plan.product.title + ' · ' + data.path;
     });
   });
   form.addEventListener('submit',async event=>{

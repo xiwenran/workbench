@@ -8,7 +8,9 @@ use std::{
     sync::atomic::Ordering,
 };
 mod delivery;
+mod draft;
 mod images;
+pub(super) use draft::Request as DraftRequest;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -57,6 +59,25 @@ pub(super) fn check_delivery(
     )
 }
 
+pub(super) fn prepare_draft(
+    backend: &Backend,
+    project: &str,
+    input: Input,
+    revision: &str,
+    request: DraftRequest,
+) -> Result<Value, String> {
+    load(
+        backend,
+        project,
+        input,
+        Action::PrepareDraft {
+            revision,
+            request: &request,
+        },
+        &|| Ok(()),
+    )
+}
+
 #[derive(Clone, Copy)]
 enum Action<'a> {
     Read,
@@ -64,6 +85,10 @@ enum Action<'a> {
     CheckDelivery {
         revision: &'a str,
         share_table: &'a str,
+    },
+    PrepareDraft {
+        revision: &'a str,
+        request: &'a DraftRequest,
     },
 }
 
@@ -118,7 +143,13 @@ fn load(
     ]);
     result["sourceRevision"] = json!(format!("{:x}", Sha256::digest(source.to_string())));
     guard()?;
-    if let Action::Download(revision) | Action::CheckDelivery { revision, .. } = action {
+    let revision = match action {
+        Action::Read => None,
+        Action::Download(revision)
+        | Action::CheckDelivery { revision, .. }
+        | Action::PrepareDraft { revision, .. } => Some(revision),
+    };
+    if let Some(revision) = revision {
         if result["sourceRevision"] != revision {
             return Err("飞书商品资料已变化，请重新读取后再操作".into());
         }
@@ -133,9 +164,24 @@ fn load(
         Action::CheckDelivery { share_table, .. } => {
             let ids = delivery::selected_records(&result)?;
             let shares = records.delivery_records(share_table, &ids, &guard)?;
-            let receipt = delivery::verify(&result, &records.skus, &shares, share_table)?;
+            let receipt = delivery::verify(&result, &records.skus, &shares, share_table, None)?;
             guard()?;
             Ok(receipt)
+        }
+        Action::PrepareDraft { request, .. } => {
+            let ids = delivery::selected_records(&result)?;
+            let shares = records.delivery_records(&request.share_table_id, &ids, &guard)?;
+            let receipt = delivery::verify(
+                &result,
+                &records.skus,
+                &shares,
+                &request.share_table_id,
+                Some(&request.note_template),
+            )?;
+            if receipt["deliveryRevision"] != request.delivery_revision {
+                return Err("发货分享已变化，请重新核对后准备草稿".into());
+            }
+            draft::prepare(backend, project, &cwd, &root, &result, request, &guard)
         }
     }
 }

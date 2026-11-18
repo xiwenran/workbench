@@ -184,6 +184,11 @@
             <div id="product-feishu-source-result" aria-live="polite"></div>
             <button type="button" id="product-feishu-source-download" hidden>下载核对过的图片</button>
             <button type="button" id="product-feishu-source-delivery" hidden>核对发货分享</button>
+            <section id="product-qianfan-draft-prepare" hidden>
+              <p id="product-qianfan-draft-target"></p>
+              <label>发货说明<textarea id="product-qianfan-draft-note" maxlength="2048">提取码：{extraction_code}。打开商品提供的百度网盘链接，输入提取码即可获取资料。</textarea></label>
+              <button type="button" id="product-qianfan-draft-plan">生成千帆草稿准备清单</button>
+            </section>
             <p id="product-feishu-source-receipt" role="status" hidden></p>
           </details>
           <form id="product-qianfan-form">
