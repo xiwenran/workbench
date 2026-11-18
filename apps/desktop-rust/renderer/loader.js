@@ -1488,6 +1488,10 @@ function bindProductQianfan() {
   const priceForm = document.getElementById('product-qianfan-price-form');
   const priceSku = document.getElementById('product-qianfan-price-sku');
   const priceValue = document.getElementById('product-qianfan-price-value');
+  const skuKind = document.getElementById('product-qianfan-sku-kind');
+  const skuName = priceForm.querySelector('[name="skuName"]');
+  const deliveryLink = priceForm.querySelector('[name="deliveryLink"]');
+  const deliveryContent = priceForm.querySelector('[name="deliveryContent"]');
   const priceSummary = document.getElementById('product-qianfan-price-summary');
   const priceConfirmForm = document.getElementById('product-qianfan-price-confirm');
   const priceConfirm = document.getElementById('product-qianfan-confirm-price');
@@ -1528,21 +1532,51 @@ function bindProductQianfan() {
     priceConfirmForm.hidden = data.status !== 'planned';
     priceRecover.hidden = data.status !== 'unknown';
     const state = {planned:'待确认',unknown:'保存结果待回查',verified:'已回读确认'};
-    priceSummary.textContent = [state[data.status],data.shopName,data.productId,data.skuName,
-      money(data.beforePriceFen) + ' → ' + money(data.afterPriceFen)].join(' · ');
+    const kind = data.kind ?? 'price';
+    const valueLabel = value => {
+      if (kind === 'name') return value;
+      if (kind === 'delivery') return '链接「' + (value.link || '空') + '」，说明「' + (value.content || '空') + '」';
+      return money(value);
+    };
+    const label = {price:'价格',name:'规格名称',delivery:'发货信息'};
+    priceSummary.textContent = [state[data.status],data.shopName,data.productId,data.skuName,label[kind],
+      valueLabel(data.before ?? data.beforePriceFen) + ' → ' +
+      valueLabel(data.after ?? data.afterPriceFen)].join(' · ');
+  }
+
+  function setSkuFields() {
+    for (const field of priceForm.querySelectorAll('[data-sku-field]')) {
+      field.hidden = field.dataset.skuField !== skuKind.value;
+      field.querySelector('input,textarea').disabled = field.hidden;
+    }
+    const sku = snapshot?.skus.find(item => item.skuId === priceSku.value);
+    priceValue.value = '';
+    skuName.value = sku?.name ?? '';
+    deliveryLink.value = sku?.deliveryLink ?? '';
+    deliveryContent.value = sku?.deliveryContent ?? '';
+    invalidatePricePlan();
+  }
+
+  function invalidatePricePlan() {
+    if (pricePlan?.status === 'planned') {
+      pricePlan = null;
+      priceConfirm.checked = false;
+      priceConfirmForm.hidden = true;
+      priceSummary.textContent = '';
+    }
   }
 
   function render(data) {
     snapshot = data;
     priceSku.replaceChildren();
     for (const sku of data.skus) {
-      if (!Number.isSafeInteger(sku.priceFen)) continue;
       const option = document.createElement('option');
       option.value = sku.skuId;
       option.textContent = sku.name + ' · ' + money(sku.priceFen);
       priceSku.append(option);
     }
-    priceValue.value = '';
+    skuKind.value = 'price';
+    setSkuFields();
     pricePanel.hidden = !priceSku.children.length;
     const p = document.createElement('p');
     p.textContent = [data.shopName,data.draft?'草稿':'正式商品',data.title || data.productId,
@@ -1612,7 +1646,8 @@ function bindProductQianfan() {
     const version = nonce;
     const current = () => version === nonce && displayed() === project;
     priceBusy = true;
-    priceSummary.textContent = action === 'approve' ? '正在核对原表单并保存价格…' : '正在读取价格计划或回执…';
+    invalidatePricePlan();
+    priceSummary.textContent = action === 'approve' ? '正在核对原表单并保存变更…' : '正在读取规格变更计划或回执…';
     try {
       const response = await fetch('/api/xiaohongshu-products/qianfan/price',{
         method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},
@@ -1620,9 +1655,9 @@ function bindProductQianfan() {
       });
       const data = await response.json();
       if (!current()) return;
-      if (!response.ok) throw new Error(data.error ?? '千帆价格操作暂不可用。');
+      if (!response.ok) throw new Error(data.error ?? '千帆规格操作暂不可用。');
       if (data.sellerId !== snapshot.sellerId || data.productId !== snapshot.productId || data.draft !== snapshot.draft) {
-        throw new Error('价格计划或回执与原商品归属不符。');
+        throw new Error('规格变更计划或回执与原商品归属不符。');
       }
       setPricePlan(data);
     } catch (error) {
@@ -1631,17 +1666,34 @@ function bindProductQianfan() {
       if (current()) priceBusy = false;
     }
   }
+  skuKind.addEventListener('change',setSkuFields);
+  priceSku.addEventListener('change',setSkuFields);
+  priceForm.addEventListener('input',invalidatePricePlan);
   priceForm.addEventListener('submit',event=>{
     event.preventDefault();
-    if (!snapshot) return;
+    if (!snapshot || !priceSku.value) return;
+    const scope = {productId:snapshot.productId,draft:snapshot.draft,
+      expectedSellerId:snapshot.sellerId,skuId:priceSku.value};
+    if (skuKind.value === 'name') {
+      void requestPrice('planField',{...scope,value:skuName.value.trim()});
+      return;
+    }
+    if (skuKind.value === 'delivery') {
+      if (snapshot.skuFieldFingerprints?.[priceSku.value]?.deliveryKnown !== true) {
+        priceSummary.textContent = '千帆没有返回完整的原发货链接和说明，暂不能编辑。';
+        return;
+      }
+      void requestPrice('planField',{...scope,
+        value:{link:deliveryLink.value.trim(),content:deliveryContent.value}});
+      return;
+    }
     const match = /^([0-9]+)(?:\.([0-9]{1,2}))?$/.exec(priceValue.value.trim());
     const cents = match ? Number(match[1])*100 + Number((match[2] || '').padEnd(2,'0')) : 0;
-    if (!Number.isSafeInteger(cents) || cents <= 0 || !priceSku.value) {
+    if (!Number.isSafeInteger(cents) || cents <= 0) {
       priceSummary.textContent = '请输入有效价格，最多两位小数。';
       return;
     }
-    void requestPrice('plan',{productId:snapshot.productId,draft:snapshot.draft,
-      expectedSellerId:snapshot.sellerId,skuId:priceSku.value,priceFen:cents});
+    void requestPrice('plan',{...scope,priceFen:cents});
   });
   document.getElementById('product-qianfan-price-read').addEventListener('click',()=>{
     if (snapshot) void requestPrice('readProduct',{productId:snapshot.productId,draft:snapshot.draft});

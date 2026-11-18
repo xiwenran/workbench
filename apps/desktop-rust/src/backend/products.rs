@@ -19,6 +19,7 @@ use uuid::Uuid;
 mod conversation;
 mod netdisk;
 mod qianfan;
+pub(crate) use qianfan::{compatible_sku_snapshot, SkuValue};
 mod share;
 mod tool;
 mod upload;

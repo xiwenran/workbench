@@ -27,11 +27,20 @@ pub(in crate::backend) fn read_qianfan_product(
     with_product_window(backend,address,window,guard,|endpoint|cdp::qianfan_snapshot(endpoint,shop,product,draft,seller,guard))
 }
 
-pub(in crate::backend) fn apply_qianfan_price(
-    backend:&Backend,address:&str,window:&str,baseline:&Value,sku:&str,before:u64,after:u64,
-    guard:&impl Fn()->Result<(),String>,mark:impl FnOnce()->Result<(),String>,
-)->Result<(),String>{
-    with_product_window(backend,address,window,guard,|endpoint|cdp::qianfan_price(endpoint,baseline,sku,before,after,guard,mark))
+pub(in crate::backend) fn apply_qianfan_sku(
+    backend: &Backend,
+    address: &str,
+    window: &str,
+    baseline: &Value,
+    sku: &str,
+    before: &crate::backend::SkuValue,
+    after: &crate::backend::SkuValue,
+    guard: &impl Fn() -> Result<(), String>,
+    mark: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    with_product_window(backend, address, window, guard, |endpoint| {
+        cdp::qianfan_sku(endpoint, baseline, sku, before, after, guard, mark)
+    })
 }
 
 fn with_product_window<T>(

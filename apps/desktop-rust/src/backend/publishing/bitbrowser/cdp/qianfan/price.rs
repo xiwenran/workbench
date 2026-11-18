@@ -2,16 +2,17 @@ use super::{
     allocate_owned_page, check_page, close_owned_page, key, label, read, verify_allocated_page,
     Browser, ProductPage, ORIGIN, RESPONSE_LIMIT,
 };
+use crate::backend::{compatible_sku_snapshot, SkuValue};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 use tauri::Url;
 
-pub(in crate::backend::publishing::bitbrowser) fn apply_price(
+pub(in crate::backend::publishing::bitbrowser) fn apply_sku(
     endpoint: &Url,
     baseline: &Value,
     sku: &str,
-    before: u64,
-    after: u64,
+    before: &SkuValue,
+    after: &SkuValue,
     guard: &impl Fn() -> Result<(), String>,
     mark: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
@@ -31,12 +32,12 @@ pub(in crate::backend::publishing::bitbrowser) fn apply_price(
     let rows = baseline["skus"].as_array().ok_or("原商品缺少有效规格")?;
     let found = rows
         .iter()
-        .find(|row| row["skuId"] == sku && row["priceFen"] == before)
+        .find(|row| row["skuId"] == sku && before.in_row(row).as_ref() == Some(before))
         .and_then(|item| item["name"].as_str())
         .filter(|name| label(name, 4096))
         .ok_or("原规格或价格无法核对")?;
     if rows.iter().filter(|row| row["name"] == found).count() != 1 {
-        return Err("原千帆表单存在同名规格，无法安全修改价格".into());
+        return Err("原千帆表单存在同名规格，无法唯一定位".into());
     }
     guard()?;
     let mut browser = Browser::connect_bounded(endpoint, 2 * RESPONSE_LIMIT)?;
@@ -53,10 +54,10 @@ pub(in crate::backend::publishing::bitbrowser) fn apply_price(
     };
     owned(&mut browser, guard, |browser, target| {
         let page = read(browser, target, shop, product, draft, Some(seller), guard)?;
-        if page.snapshot != *baseline {
+        if !compatible_sku_snapshot(baseline, &page.snapshot) {
             return Err("当前千帆商品或规格已变化，请重新预览".into());
         }
-        write_price(browser, &page, &opts, guard, mark)
+        write_fields(browser, &page, &opts, guard, mark)
     })
 }
 
@@ -68,8 +69,8 @@ struct Edit<'a> {
     seller: &'a str,
     name: &'a str,
     sku: &'a str,
-    before: u64,
-    after: u64,
+    before: &'a SkuValue,
+    after: &'a SkuValue,
 }
 
 fn owned<T>(
@@ -88,45 +89,106 @@ fn owned<T>(
     }
 }
 
-fn write_price(
+#[derive(Clone, Copy)]
+enum Field {
+    Price,
+    Name,
+    Link,
+    Content,
+}
+struct Change {
+    field: Field,
+    before: String,
+    after: String,
+    typed: String,
+}
+
+fn fields(edit: &Edit<'_>) -> Result<Vec<Change>, String> {
+    let change = |field, before: String, after: String, typed: String| Change {
+        field,
+        before,
+        after,
+        typed,
+    };
+    Ok(match (edit.before, edit.after) {
+        (SkuValue::Price(before), SkuValue::Price(after)) => vec![change(
+            Field::Price,
+            before.to_string(),
+            after.to_string(),
+            format!("{}.{:02}", after / 100, after % 100),
+        )],
+        (SkuValue::Name(before), SkuValue::Name(after)) => vec![change(
+            Field::Name,
+            before.clone(),
+            after.clone(),
+            after.clone(),
+        )],
+        (
+            SkuValue::Delivery { link, content },
+            SkuValue::Delivery {
+                link: next_link,
+                content: next_content,
+            },
+        ) => vec![
+            change(
+                Field::Link,
+                link.clone(),
+                next_link.clone(),
+                next_link.clone(),
+            ),
+            change(
+                Field::Content,
+                content.clone(),
+                next_content.clone(),
+                next_content.clone(),
+            ),
+        ],
+        _ => return Err("规格计划前后字段不一致".into()),
+    })
+}
+
+fn write_fields(
     browser: &mut Browser,
     page: &ProductPage,
     edit: &Edit<'_>,
     guard: &impl Fn() -> Result<(), String>,
     mark: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
+    let changes = fields(edit)?;
     let save = if edit.draft { "保存草稿" } else { "保存" };
     check(browser, page, edit, guard)?;
     if evaluate(browser, page, &save_script(page, save, None), guard)? != true {
         return Err("未识别唯一可用的保存按钮，请核对当前商品编辑页".into());
     }
-    let query_price = field_script(page, edit, "read");
-    let mut value = evaluate(browser, page, &query_price, guard)?;
-    if value.is_null() {
+    let mut final_guards = Vec::with_capacity(changes.len());
+    for change in &changes {
+        let query = field_script(page, edit, change, false, false);
+        let mut value = evaluate(browser, page, &query, guard)?;
         let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline && scroll_prices(browser, page, guard)? {
+        while value.is_null() && Instant::now() < deadline && scroll_prices(browser, page, guard)? {
             std::thread::sleep(Duration::from_millis(120));
-            value = evaluate(browser, page, &query_price, guard)?;
-            if value.is_string() {
-                break;
-            }
+            value = evaluate(browser, page, &query, guard)?;
         }
-    }
-    if value != edit.before.to_string() {
-        return Err("规格行或表单原价格与服务端不一致".into());
-    }
-    let focused = evaluate(browser, page, &field_script(page, edit, "focus"), guard)?;
-    if focused != true {
-        return Err("规格价格控件未取得焦点".into());
-    }
-    replace_selection(
-        browser,
-        page,
-        &format!("{}.{:02}", edit.after / 100, edit.after % 100),
-        guard,
-    )?;
-    if evaluate(browser, page, &query_price, guard)? != edit.after.to_string() {
-        return Err("规格变更后的表单价格回读不符".into());
+        if value != change.before {
+            return Err("规格行或表单原字段与服务端不一致".into());
+        }
+        if change.before != change.after {
+            if evaluate(
+                browser,
+                page,
+                &field_script(page, edit, change, false, true),
+                guard,
+            )? != true
+            {
+                return Err("指定规格控件未取得焦点".into());
+            }
+            replace_selection(browser, page, &change.typed, guard)?;
+        }
+        let query = field_script(page, edit, change, true, false);
+        if evaluate(browser, page, &query, guard)? != change.after {
+            return Err("规格变更后的表单字段回读不符".into());
+        }
+        final_guards.push((query, change.after.as_str()));
     }
     let fresh = owned(browser, guard, |browser, target| {
         read(
@@ -139,12 +201,14 @@ fn write_price(
             guard,
         )
     })?;
-    if fresh.snapshot != *edit.baseline {
+    if !compatible_sku_snapshot(edit.baseline, &fresh.snapshot) {
         return Err("提交前千帆原商品已变化，停止保存".into());
     }
     check(browser, page, edit, guard)?;
-    if evaluate(browser, page, &query_price, guard)? != edit.after.to_string() {
-        return Err("提交前千帆表单价格已变化".into());
+    for (query, value) in &final_guards {
+        if evaluate(browser, page, query, guard)? != *value {
+            return Err("提交前千帆表单内容已变化".into());
+        }
     }
     if evaluate(browser, page, &save_script(page, save, None), guard)? != true {
         return Err("提交前保存按钮已变化".into());
@@ -154,7 +218,7 @@ fn write_price(
     if evaluate(
         browser,
         page,
-        &save_script(page, save, Some((edit, &query_price))),
+        &save_script(page, save, Some(&final_guards)),
         guard,
     )? != true
     {
@@ -236,13 +300,26 @@ fn replace_selection(
     guard: &impl Fn() -> Result<(), String>,
 ) -> Result<(), String> {
     guard()?;
-    browser
-        .command(
-            "Input.insertText",
-            json!({"text":text}),
-            Some(&page.session),
-        )
-        .map(|_| ())
+    if text.is_empty() {
+        for event in ["keyDown", "keyUp"] {
+            guard()?;
+            browser.command(
+                "Input.dispatchKeyEvent",
+                json!({"type":event,"key":"Backspace","code":"Backspace",
+                "windowsVirtualKeyCode":8,"nativeVirtualKeyCode":8}),
+                Some(&page.session),
+            )?;
+        }
+        Ok(())
+    } else {
+        browser
+            .command(
+                "Input.insertText",
+                json!({"text":text}),
+                Some(&page.session),
+            )
+            .map(|_| ())
+    }
 }
 
 const PRICE_HEADINGS: &str = r#"
@@ -271,62 +348,108 @@ fn visible(page: &ProductPage) -> String {
     )
 }
 
-fn field_script(page: &ProductPage, edit: &Edit<'_>, action: &str) -> String {
+const ROW: &str = r#"
+  const candidates=[...document.querySelectorAll('tbody tr')].filter(row=>{
+    const first=row.cells[0];if(!first||!visible(row))return false;
+    const matched=[first,...first.querySelectorAll('span,div,a')].some(el=>visible(el)&&(el.innerText||'').trim()===name);
+    return matched&&(!row.hasAttribute('data-sku-id')||row.getAttribute('data-sku-id')===sku);
+  });
+  if(candidates.length!==1)return null;
+  const row=candidates[0];
+"#;
+
+const SALE: &str = r#"
+  const table=row.closest('table');
+  const headers=[...(table?.tHead?.rows||[])].filter(header=>
+    header.cells.length===row.cells.length&&[...header.cells].every(cell=>cell.colSpan===1&&cell.rowSpan===1));
+  const indexes=new Set(headers.flatMap(header=>[...header.cells].filter(priceHeading).map(cell=>cell.cellIndex)));
+  if(indexes.size!==1)return null;
+  const column=row.cells[[...indexes][0]];
+  if(!column||column.colSpan!==1||[...row.cells].some(cell=>cell.colSpan!==1))return null;
+  const fields=[...column.querySelectorAll('input[placeholder="请输入"]')].filter(visible);
+"#;
+
+const NAME: &str = r#"
+  const fields=[...document.querySelectorAll('div[id^="anchor-cell-variantValue"] input[placeholder="请输入规格值"]')]
+    .filter(input=>visible(input)&&input.value===name&&
+      (!input.closest('[data-sku-id]')||input.closest('[data-sku-id]').getAttribute('data-sku-id')===sku));
+"#;
+
+fn field_script(
+    page: &ProductPage,
+    edit: &Edit<'_>,
+    change: &Change,
+    after: bool,
+    focus: bool,
+) -> String {
+    let name = if after && matches!(change.field, Field::Name) {
+        change.after.as_str()
+    } else {
+        edit.name
+    };
+    let selector = match change.field {
+        Field::Price => format!("{PRICE_HEADINGS}{ROW}{SALE}"),
+        Field::Name => NAME.into(),
+        Field::Link | Field::Content => {
+            let placeholder = match change.field {
+                Field::Link => "请输入准确的发货内容链接",
+                _ => "请输入准确的发货内容说明",
+            };
+            format!("{ROW} const fields=[...row.querySelectorAll('input[placeholder],textarea[placeholder]')].filter(input=>visible(input)&&input.placeholder.startsWith({}));",json!(placeholder))
+        }
+    };
+    let value = if matches!(change.field, Field::Price) {
+        r#"
+      const number=/^([0-9]+)(?:\.([0-9]{1,2}))?$/.exec(input.value.trim());
+      const result=number?String(BigInt(number[1])*100n+BigInt((number[2]||'').padEnd(2,'0'))):null;
+    "#
+    } else {
+        "const result=input.value;"
+    };
     format!(
         r#"(() => {{
       {visible}
-      {headings}
-      const name={name},sku={sku};
-      const candidates=[...document.querySelectorAll('tbody tr')].filter(row=>{{
-        const first=row.cells[0];if(!first||!visible(row))return false;
-        const matched=[first,...first.querySelectorAll('span,div,a')].some(el=>visible(el)&&(el.innerText||'').trim()===name);
-        return matched&&(!row.hasAttribute('data-sku-id')||row.getAttribute('data-sku-id')===sku);
-      }});
-      if(candidates.length!==1)return null;
-      const row=candidates[0],table=row.closest('table');
-      const headers=[...(table?.tHead?.rows||[])].filter(header=>
-        header.cells.length===row.cells.length&&[...header.cells].every(cell=>cell.colSpan===1&&cell.rowSpan===1));
-      const indexes=new Set(headers.flatMap(header=>[...header.cells].filter(priceHeading).map(cell=>cell.cellIndex)));
-      if(indexes.size!==1)return null;
-      const column=row.cells[[...indexes][0]];
-      if(!column||column.colSpan!==1||[...row.cells].some(cell=>cell.colSpan!==1))return null;
-      const fields=[...column.querySelectorAll('input[placeholder="请输入"]')].filter(visible);
+      const name={name},sku={sku};{selector}
       if(fields.length!==1)return null;
       const input=fields[0];
       if(input.disabled||input.readOnly)return null;
-      const number=/^([0-9]+)(?:\.([0-9]{{1,2}}))?$/.exec(input.value.trim());
-      const fen=number?String(BigInt(number[1])*100n+BigInt((number[2]||'').padEnd(2,'0'))):null;
+      {value}
       if({focus}){{
-        if(fen!=={before})return null;
+        if(result!=={before})return null;
         input.focus();input.select();
         return document.activeElement===input;
       }}
-      return fen;
+      return result;
     }})()"#,
         visible = visible(page),
-        headings = PRICE_HEADINGS,
-        name = json!(edit.name),
+        name = json!(name),
         sku = json!(edit.sku),
-        focus = action == "focus",
-        before = json!(edit.before.to_string())
+        selector = selector,
+        value = value,
+        focus = focus,
+        before = json!(change.before)
     )
 }
 
-fn save_script(page: &ProductPage, name: &str, check_price: Option<(&Edit<'_>, &str)>) -> String {
-    let press = check_price.map_or_else(
+fn save_script(page: &ProductPage, name: &str, checks: Option<&[(String, &str)]>) -> String {
+    let press = checks.map_or_else(
         || "return true;".into(),
-        |(edit, check)| {
+        |checks| {
+            let verify = checks
+                .iter()
+                .map(|(check, value)| format!("if (({check}) !== {}) return false;", json!(value)))
+                .collect::<Vec<_>>()
+                .join("\n");
             format!(
                 r#"
-      if (({check}) !== {expected}) return false;
-      button.scrollIntoView({{block:'nearest',inline:'nearest'}});
-      const rect=button.getBoundingClientRect();
-      const hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
-      if(!hit||!button.contains(hit))return false;
-      button.click();
-      return true;
-    "#,
-                expected = json!(edit.after.to_string())
+          {verify}
+          button.scrollIntoView({{block:'nearest',inline:'nearest'}});
+          const rect=button.getBoundingClientRect();
+          const hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+          if(!hit||!button.contains(hit))return false;
+          button.click();
+          return true;
+        "#
             )
         },
     );

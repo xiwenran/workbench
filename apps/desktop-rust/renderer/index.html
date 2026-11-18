@@ -180,17 +180,25 @@
           <p id="product-qianfan-notice" role="status"></p>
           <div id="product-qianfan-result" aria-live="polite"></div>
           <section id="product-qianfan-price" hidden>
-            <h3>规格价格</h3>
+            <h3>编辑规格</h3>
             <form id="product-qianfan-price-form">
               <label>规格<select id="product-qianfan-price-sku" required></select></label>
-              <label>新价格（元）<input id="product-qianfan-price-value" inputmode="decimal" required></label>
-              <button type="submit">预览价格变更</button>
-              <button type="button" id="product-qianfan-price-read">读取原价格计划</button>
+              <label>编辑项<select id="product-qianfan-sku-kind">
+                <option value="price">价格</option>
+                <option value="name">规格名称</option>
+                <option value="delivery">发货信息</option>
+              </select></label>
+              <label data-sku-field="price">新价格（元）<input id="product-qianfan-price-value" inputmode="decimal" required></label>
+              <label data-sku-field="name" hidden>新规格名称<input name="skuName" required disabled></label>
+              <label data-sku-field="delivery" hidden>发货链接<input name="deliveryLink" type="url" disabled></label>
+              <label data-sku-field="delivery" hidden>发货说明<textarea name="deliveryContent" disabled></textarea></label>
+              <button type="submit">预览变更</button>
+              <button type="button" id="product-qianfan-price-read">读取原变更计划</button>
             </form>
             <p id="product-qianfan-price-summary" role="status"></p>
             <form id="product-qianfan-price-confirm" hidden>
-              <label><input id="product-qianfan-confirm-price" type="checkbox" required>确认原规格和前后价格</label>
-              <button type="submit">保存规格价格</button>
+              <label><input id="product-qianfan-confirm-price" type="checkbox" required>确认原规格和变更内容</label>
+              <button type="submit">保存变更</button>
             </form>
             <button type="button" id="product-qianfan-price-recover" hidden>只读回查保存结果</button>
           </section>

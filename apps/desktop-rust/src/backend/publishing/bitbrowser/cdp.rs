@@ -10,8 +10,8 @@ use tungstenite::{client::client_with_config, protocol::WebSocketConfig, Message
 
 mod creator;
 mod qianfan;
+pub(super) use qianfan::apply_sku as qianfan_sku;
 pub(super) use qianfan::snapshot as qianfan_snapshot;
-pub(super) use qianfan::apply_price as qianfan_price;
 mod preview;
 pub(super) use creator::observe_published;
 pub(super) use preview::prepare_picture;

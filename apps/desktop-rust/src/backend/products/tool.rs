@@ -12,10 +12,22 @@ pub(crate) fn spec() -> Value {
         .copied()
         .chain([netdisk::SHARE])
         .collect::<Vec<_>>();
+    let sku_value = json!({"description":"新规格值。名称用字符串，发货信息用链接和说明，价格用整数分。",
+        "anyOf":[{"type":"string"},{"type":"integer","minimum":1},
+            {"type":"object","additionalProperties":false,"properties":{"link":{"type":"string"},"content":{"type":"string"}},"required":["link","content"]}]});
+    let mcp_arguments = json!({"type":"object","additionalProperties":false,"properties":{
+        "dir":{"type":"string"},"page":{"type":"integer"},"num":{"type":"integer"},
+        "key":{"type":"string","description":"文件名搜索关键词。"},
+        "fsids":{"type":"array","minItems":1,"maxItems":10,"items":{"type":"string"},"description":"从查询结果取得的原对象编号。"},
+        "fsid_list":{"type":"string","description":"作为 JSON 字符串的网盘对象编号数组，用于生成分享草稿。"},
+        "period":{"type":"integer","description":"分享有效天数，以设置的时间为准。"},
+        "pwd":{"type":"string","description":"四位分享提取码。"},
+        "expectedAccountId":{"type":"string","description":"查询对象详情及第 2 页以后时，必须填写原查询返回的账号编号。"}
+    }});
     json!({"type":"function","name":crate::codex::PRODUCT_TOOL,
-        "description":"查询商品工作区、本人百度网盘或商品上传会话中指定的千帆商品。上传或分享工具只准备草稿，实际传输和创建分享须本人在商品管理核对并确认。",
+        "description":"查询商品工作区、本人百度网盘或指定的千帆商品。上传、分享和规格变更只准备计划，实际执行须本人在商品管理核对并确认。",
         "inputSchema":{"type":"object","additionalProperties":false,
-          "properties":{"operation":{"type":"string","enum":["workspace","mcp_call","check_connection","netdisk_upload","qianfan_snapshot","qianfan_price_plan"]},
+          "properties":{"operation":{"type":"string","enum":["workspace","mcp_call","check_connection","netdisk_upload","qianfan_snapshot","qianfan_price_plan","qianfan_sku_plan"]},
             "arguments":{"type":"object","additionalProperties":false,"properties":{
               "tool":{"type":"string","enum":tools},
               "target":{"type":"string","enum":["mcp"]},
@@ -26,18 +38,11 @@ pub(crate) fn spec() -> Value {
               "productId":{"type":"string","description":"已指定的千帆商品或草稿编号。"},
               "draft":{"type":"boolean"},
               "expectedSellerId":{"type":"string","description":"可选的既有卖家编号。"},
-              "skuId":{"type":"string","description":"准备价格变更时使用已读回的规格编号。"},
+              "skuId":{"type":"string","description":"准备规格变更时使用已读回的规格编号。"},
               "priceFen":{"type":"integer","description":"拟修改到的规格价格，单位分。此操作只准备价格计划。"},
+              "value":sku_value,
               "confirmed":{"type":"boolean","description":"旧入口兼容字段。上传仍须在商品界面确认。"},
-              "arguments":{"type":"object","additionalProperties":false,"properties":{
-                "dir":{"type":"string"},"page":{"type":"integer"},"num":{"type":"integer"},
-                "key":{"type":"string","description":"文件名搜索关键词。"},
-                "fsids":{"type":"array","minItems":1,"maxItems":10,"items":{"type":"string"},"description":"从查询结果取得的原对象编号。"},
-                "fsid_list":{"type":"string","description":"作为 JSON 字符串的网盘对象编号数组，用于生成分享草稿。"},
-                "period":{"type":"integer","description":"分享有效天数，以设置的时间为准。"},
-                "pwd":{"type":"string","description":"四位分享提取码。"},
-                "expectedAccountId":{"type":"string","description":"查询对象详情及第 2 页以后时，必须填写原查询返回的账号编号。"}
-              }}
+              "arguments":mcp_arguments
             }}},
           "required":["operation","arguments"]}})
 }
@@ -94,6 +99,8 @@ enum Query {
     Qianfan(Product),
     #[serde(rename = "qianfan_price_plan")]
     Price(Price),
+    #[serde(rename = "qianfan_sku_plan")]
+    Sku(Sku),
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -103,6 +110,15 @@ struct Price {
     expected_seller_id: String,
     sku_id: String,
     price_fen: u64,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Sku {
+    product_id: String,
+    draft: Option<bool>,
+    expected_seller_id: String,
+    sku_id: String,
+    value: qianfan::SkuValue,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -152,6 +168,19 @@ fn run(
             guard,
         )?,
         Query::Price(_) => return Err("请在商品上传会话中准备千帆价格计划".into()),
+        Query::Sku(input) if task == "upload" => qianfan::price_action(
+            backend,
+            qianfan::PriceAction::PlanField {
+                project_id: project.into(),
+                product_id: input.product_id,
+                draft: input.draft == Some(true),
+                expected_seller_id: input.expected_seller_id,
+                sku_id: input.sku_id,
+                value: input.value,
+            },
+            guard,
+        )?,
+        Query::Sku(_) => return Err("请在商品上传会话中准备千帆规格变更".into()),
         Query::Qianfan(product) if task == "upload" => qianfan::read(
             backend,
             qianfan::Input {

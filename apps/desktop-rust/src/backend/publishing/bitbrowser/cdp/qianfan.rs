@@ -8,7 +8,7 @@ use std::{
 };
 use tauri::Url;
 mod price;
-pub(in crate::backend::publishing::bitbrowser) use price::apply_price;
+pub(in crate::backend::publishing::bitbrowser) use price::apply_sku;
 
 const ORIGIN: &str = "https://ark.xiaohongshu.com";
 const PAGE: &str = "/app-item/good/edit/";
@@ -415,6 +415,27 @@ fn product_snapshot(
     non_price.sort_all_objects();
     let encoded = serde_json::to_vec(&non_price).map_err(|_| "千帆商品完整内容无法核对")?;
     let non_price_fingerprint = format!("{:x}", Sha256::digest(encoded));
+    if let Some(skus) = non_price
+        .get_mut("productDetail")
+        .and_then(|value| value.get_mut("skuList"))
+        .and_then(Value::as_array_mut)
+    {
+        for sku in skus {
+            if let Some(delivery) = sku.get_mut("deliveryInfo").and_then(Value::as_object_mut) {
+                delivery.remove("deliveryLink");
+                delivery.remove("deliveryContent");
+            }
+            if let Some(variants) = sku.get_mut("skuVariantInfos").and_then(Value::as_array_mut) {
+                for variant in variants {
+                    if let Some(value) = variant.as_object_mut() {
+                        value.remove("variantValue");
+                    }
+                }
+            }
+        }
+    }
+    let encoded = serde_json::to_vec(&non_price).map_err(|_| "千帆规格编辑基线无法核对")?;
+    let non_editable_fingerprint = format!("{:x}", Sha256::digest(encoded));
     let item = &detail["item"];
     let owner = item["sellerId"]
         .as_str()
@@ -439,6 +460,7 @@ fn product_snapshot(
         _ => return Err("千帆商品缺少可核对的规格列表".into()),
     };
     let mut ids = HashSet::new();
+    let mut field_fingerprints = serde_json::Map::new();
     let mut rows = Vec::with_capacity(raw_rows.len());
     for raw in raw_rows {
         if raw["itemId"] != product {
@@ -476,10 +498,38 @@ fn product_snapshot(
             return Err("千帆正式商品的价格或库存无法核对".into());
         }
         let delivery = &raw["deliveryInfo"];
-        rows.push(json!({"skuId":id,"name":name,"priceFen":price,"stock":stock,"imagePath":image,
-            "deliveryLink":delivery["deliveryLink"].as_str().filter(|value|value.len()<=8192),
-            "deliveryContent":delivery["deliveryContent"].as_str().filter(|value|value.len()<=16384),
-            "available":raw["available"].as_bool(),"buyable":raw["buyable"].as_bool()}));
+        let link = delivery.get("deliveryLink");
+        let content = delivery.get("deliveryContent");
+        let delivery_known = [(link, 8192), (content, 16384)]
+            .iter()
+            .all(|(field, limit)| {
+                field.is_some_and(|value| {
+                    value.is_null() || value.as_str().is_some_and(|text| text.len() <= *limit)
+                })
+            });
+        let raw_field = |value: Option<&Value>| json!([value.is_some(), value]);
+        let raw_fields = [
+            ("price", raw_field(raw["basePriceInfo"].get("price"))),
+            ("name", json!(name)),
+            ("delivery", json!([raw_field(link), raw_field(content)])),
+        ];
+        let mut fingerprints = raw_fields
+            .into_iter()
+            .map(|(key, field)| {
+                (
+                    key.to_string(),
+                    json!(format!("{:x}", Sha256::digest(field.to_string()))),
+                )
+            })
+            .collect::<serde_json::Map<String, Value>>();
+        fingerprints.insert("deliveryKnown".into(), json!(delivery_known));
+        field_fingerprints.insert(id.to_string(), json!(fingerprints));
+        rows.push(
+            json!({"skuId":id,"name":name,"priceFen":price,"stock":stock,"imagePath":image,
+            "deliveryLink":link.and_then(Value::as_str).filter(|value|value.len()<=8192),
+            "deliveryContent":content.and_then(Value::as_str).filter(|value|value.len()<=16384),
+            "available":raw["available"].as_bool(),"buyable":raw["buyable"].as_bool()}),
+        );
     }
     let images = item["images"]
         .as_array()
@@ -493,6 +543,8 @@ fn product_snapshot(
     Ok(
         json!({"productId":product,"sellerId":owner,"shopName":shop,"draft":draft,"title":title,
         "nonPriceFingerprint":non_price_fingerprint,
+        "nonEditableFingerprint":non_editable_fingerprint,
+        "skuFieldFingerprints":field_fingerprints,
         "mainImages":images,"freeReturn":item["freeReturn"].as_bool(),
         "expectedPurchaseTime":count(&item["expectedPurchaseTime"]),"skus":rows}),
     )
@@ -523,10 +575,22 @@ fn qianfan_product_snapshot_rejects_wrong_ownership_and_accepts_empty_sku_images
     assert_eq!(value["skus"][0]["imagePath"], "");
     assert_eq!(value["skus"][0]["priceFen"], 199);
     assert_eq!(value["skus"][0]["stock"], 5);
+    assert_eq!(
+        value["skuFieldFingerprints"]["sku-one"]["deliveryKnown"],
+        true
+    );
     let mut next = base.clone();
     next["data"]["product"]["productDetail"]["skuList"][0]["basePriceInfo"]["price"] = 239.into();
     let price = product_snapshot(next.clone(), "备案店", "one", false, Some("seller")).unwrap();
     assert_eq!(price["nonPriceFingerprint"], value["nonPriceFingerprint"]);
+    assert_eq!(
+        price["nonEditableFingerprint"],
+        value["nonEditableFingerprint"]
+    );
+    assert_ne!(
+        price["skuFieldFingerprints"]["sku-one"]["price"],
+        value["skuFieldFingerprints"]["sku-one"]["price"]
+    );
     next["data"]["product"]["productDetail"]["item"]["description"] = "修改过的详情".into();
     let description = product_snapshot(next, "备案店", "one", false, Some("seller")).unwrap();
     assert_ne!(
