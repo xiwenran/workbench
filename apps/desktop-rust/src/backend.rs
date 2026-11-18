@@ -135,6 +135,7 @@ struct Backend {
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
     publishing_feishu: Mutex<publishing::FeishuConnection>,
     publishing_scan: publishing::ScheduleScanState,
+    publishing_approvals: publishing::PublishingApprovals,
     rongjing: rongjing::State,
     login: crate::account::LoginState,
     closing: Arc<AtomicBool>,
@@ -186,6 +187,7 @@ impl Server {
             knowledge_editor: Mutex::new(Default::default()),
             publishing_feishu: Mutex::new(Default::default()),
             publishing_scan: Default::default(),
+            publishing_approvals: Default::default(),
             rongjing: Default::default(),
             login: Default::default(),
             closing: Arc::clone(&closing),
@@ -337,6 +339,8 @@ async fn route(
     } else if (path == "/api" || path.starts_with("/api/")) && !credentials.verify_session(headers)
     {
         error(StatusCode::UNAUTHORIZED, "工作台会话未授权")
+    } else if let Some(thread) = publishing::approval_route(method, path) {
+        publishing::handle_conversation_approval(backend.clone(), thread.to_owned(), method.clone(), request.into_body()).await
     } else if let Some(action) = rongjing::route(method, path) {
         rongjing::handle(backend.clone(), action, request).await
     } else if let Some(action) = videos::route(method, path) {

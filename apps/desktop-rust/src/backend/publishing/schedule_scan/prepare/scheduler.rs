@@ -110,7 +110,7 @@ pub(in crate::backend) async fn handle(
             Err(reply) => return reply,
         };
         return respond("发布排期未加入队列", move || {
-            enqueue(&backend, request)
+            enqueue(&backend, request, &|| Ok(()))
         })
         .await;
     }
@@ -124,7 +124,12 @@ pub(in crate::backend) async fn handle(
     .await
 }
 
-fn enqueue(backend: &Backend, approval: Submit) -> Result<Value, String> {
+fn enqueue(
+    backend: &Backend,
+    approval: Submit,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    guard()?;
     let digest = approval
         .dispatch_fingerprint
         .as_deref()
@@ -136,7 +141,10 @@ fn enqueue(backend: &Backend, approval: Submit) -> Result<Value, String> {
     let mut preview = approval.clone();
     preview.confirmed = None;
     preview.dispatch_fingerprint = None;
-    let checked = submit(backend, preview, false, &|| policy::enabled(backend))?;
+    let checked = submit(backend, preview, false, &|| {
+        guard()?;
+        policy::enabled(backend)
+    })?;
     if checked["dispatchFingerprint"] != digest {
         return Err("发布准备或账号已变化，请重新确认".into());
     }
@@ -150,6 +158,7 @@ fn enqueue(backend: &Backend, approval: Submit) -> Result<Value, String> {
     }
     let app_data = &backend.engine.app_data;
     edit_queue(app_data, |queue| {
+        guard()?;
         policy::enabled(backend)?;
         if let Some(existing) = queue.jobs.values().find(|job| {
             job.approval.project_id == approval.project_id
@@ -185,8 +194,26 @@ fn enqueue(backend: &Backend, approval: Submit) -> Result<Value, String> {
     })
 }
 
-pub(in crate::backend::publishing) fn list_scheduled_jobs(backend: &Backend, project: &str) -> Result<Value, String> {
-    query(backend, Filter { project_id: project.into(), id: None }, ScheduleAction::List)
+pub(in crate::backend::publishing) fn conversation_enqueue(
+    backend: &Backend,
+    approved: Submit,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    enqueue(backend, approved, guard)
+}
+
+pub(in crate::backend::publishing) fn list_scheduled_jobs(
+    backend: &Backend,
+    project: &str,
+) -> Result<Value, String> {
+    query(
+        backend,
+        Filter {
+            project_id: project.into(),
+            id: None,
+        },
+        ScheduleAction::List,
+    )
 }
 
 fn query(backend: &Backend, input: Filter, action: ScheduleAction) -> Result<Value, String> {

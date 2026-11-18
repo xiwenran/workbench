@@ -626,7 +626,8 @@ mod tests {
         let server = AppServer::start(command).unwrap();
         let calls = Arc::new(AtomicU64::new(0));
         let seen = calls.clone();
-        server.bind_publishing_tool("00000000-0000-4000-8000-000000000591", Arc::new(move |input| {
+        server.bind_publishing_tool("00000000-0000-4000-8000-000000000591", Arc::new(move |input, current| {
+            assert!(current());
             assert_eq!(input["action"], "jobs");
             seen.fetch_add(1, Ordering::Relaxed);
             Ok(json!({"record":"fixture-row"}))

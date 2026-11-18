@@ -236,10 +236,34 @@ pub(in crate::backend) async fn handle(backend: Arc<Backend>, body: Incoming) ->
         Ok(input) => input,
         Err(reply) => return reply,
     };
-    respond("准备素材未完成", move || prepare(&backend, request)).await
+    respond("准备素材未完成", move || {
+        prepare(&backend, request, &|| Ok(()))
+    })
+    .await
 }
 
-fn prepare(backend: &Backend, request: Cancel) -> Result<Value, String> {
+pub(in crate::backend::publishing) fn conversation_download(
+    backend: &Backend,
+    project: &str,
+    id: &str,
+    alive: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    prepare(
+        backend,
+        Cancel {
+            project_id: project.into(),
+            id: id.into(),
+        },
+        alive,
+    )
+}
+
+fn prepare(
+    backend: &Backend,
+    request: Cancel,
+    alive: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    alive()?;
     if !is_thread_id(&request.project_id) || !is_thread_id(&request.id) {
         return Err("准备任务编号无效".into());
     }
@@ -265,6 +289,7 @@ fn prepare(backend: &Backend, request: Cancel) -> Result<Value, String> {
     let (authorization, revision, mappings) = saved_authorization(&project)?;
     let generation = integration_state(backend)?.generation();
     let network = || {
+        alive()?;
         if backend.closing.load(Ordering::Acquire)
             || integration_state(backend)?.generation() != generation
         {

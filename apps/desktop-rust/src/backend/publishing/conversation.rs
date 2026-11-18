@@ -3,6 +3,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+mod approval;
+pub(in crate::backend) use approval::{handle as handle_approval, route as approval_route, Board};
+
 pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(), String> {
     let Some((project, cwd)) =
         crate::conversations::sending::publishing_tool_project(&backend.engine, thread)?
@@ -14,50 +17,75 @@ pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(
         return Err("发布会话与当前发布工作区不匹配".into());
     }
     let app = Arc::downgrade(backend);
+    let thread_id = thread.to_owned();
     backend.engine.server()?.bind_publishing_tool(
         thread,
-        Arc::new(move |arguments| {
+        Arc::new(move |arguments, active| {
             let backend = app.upgrade().ok_or("原工作台已关闭")?;
-            if !anchor.current(&backend, &project) {
-                return Err("原发布工作区已变化，请打开对应会话".into());
-            }
-            read(&backend, &project, arguments)
+            let alive = || {
+                if !active()
+                    || backend.closing.load(std::sync::atomic::Ordering::Acquire)
+                    || !anchor.current(&backend, &project)
+                {
+                    return Err("原发布会话或工作区已变化".into());
+                }
+                Ok(())
+            };
+            run(&backend, &thread_id, &project, arguments, &alive)
         }),
     )
 }
 
 pub(crate) fn spec() -> Value {
     json!({"type":"function","name":crate::codex::PUBLISHING_TOOL,
-        "description":"在当前发布项目查询飞书排期、现有素材准备清单，或查看已确认的排期任务。只读，不会发布。排期扫描按平台选择。",
+        "description":"在当前发布项目查询排期、准备所选记录及资料、生成小红书图文排期确认卡。准备资料请使用选中的原记录编号。排期由用户在工作台确认卡中确认。",
         "inputSchema":{"type":"object","additionalProperties":false,
-            "properties":{"action":{"type":"string","enum":["scan","preparations","jobs"]},
-            "platform":{"type":"string","enum":["xiaohongshu","douyin","all"]}},"required":["action"]}})
+            "properties":{"action":{"type":"string","enum":["scan","preparations","jobs","prepare","download","previewSchedule"]},
+            "platform":{"type":"string","enum":["xiaohongshu","douyin","all"]},
+            "records":{"type":"array","items":{"type":"object","additionalProperties":false,
+                "properties":{"recordId":{"type":"string"},"platform":{"type":"string","enum":["xiaohongshu","douyin"]}},
+                "required":["recordId","platform"]}},
+            "preparationId":{"type":"string"},"recordId":{"type":"string"}},"required":["action"]}})
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Input {
-    action: Action,
-    platform: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 enum Action {
-    Scan,
+    Scan {
+        platform: Option<String>,
+    },
     Preparations,
     Jobs,
+    Prepare {
+        records: Value,
+    },
+    Download {
+        preparation_id: String,
+    },
+    PreviewSchedule {
+        preparation_id: String,
+        record_id: String,
+    },
 }
 
-fn read(backend: &Backend, project: &str, arguments: &Value) -> Result<Value, String> {
-    if backend.closing.load(std::sync::atomic::Ordering::Acquire) {
-        return Err("工作台正在关闭".into());
-    }
-    let input: Input = serde_json::from_value(arguments.clone()).map_err(|_| "发布查询参数无效")?;
-    let anchor = ProjectAnchor::open(backend, project).map_err(|(_, message)| message)?;
-    let result = match input.action {
-        Action::Scan => {
-            let platforms = match input.platform.as_deref().unwrap_or("all") {
+fn run(
+    backend: &Backend,
+    thread: &str,
+    project: &str,
+    arguments: &Value,
+    alive: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    alive()?;
+    let input: Action =
+        serde_json::from_value(arguments.clone()).map_err(|_| "发布会话操作参数无效")?;
+    let result = match input {
+        Action::Scan { platform } => {
+            let platforms = match platform.as_deref().unwrap_or("all") {
                 "xiaohongshu" => vec!["xiaohongshu".to_owned()],
                 "douyin" => vec!["douyin".to_owned()],
                 "all" => vec!["xiaohongshu".to_owned(), "douyin".to_owned()],
@@ -73,7 +101,7 @@ fn read(backend: &Backend, project: &str, arguments: &Value) -> Result<Value, St
             cap_rows(&mut report, "rows");
             report
         }
-        Action::Preparations if input.platform.is_none() => {
+        Action::Preparations => {
             let mut data = schedule_scan::list_preparation_views(backend, project)?;
             cap_rows(&mut data, "preparations");
             if let Some(plans) = data["preparations"].as_array_mut() {
@@ -83,18 +111,41 @@ fn read(backend: &Backend, project: &str, arguments: &Value) -> Result<Value, St
             }
             data
         }
-        Action::Jobs if input.platform.is_none() => {
+        Action::Jobs => {
             let mut data = schedule_scan::list_scheduled_jobs(backend, project)?;
             cap_rows(&mut data, "jobs");
             data
         }
-        _ => return Err("只有飞书排期扫描需要选择平台".into()),
+        Action::Prepare { records } => {
+            schedule_scan::conversation_prepare(backend, project, &records, alive)?
+        }
+        Action::Download { preparation_id } => {
+            schedule_scan::conversation_download(backend, project, &preparation_id, alive)?
+        }
+        Action::PreviewSchedule {
+            preparation_id,
+            record_id,
+        } => {
+            let scope = ProjectAnchor::open(backend, project).map_err(|(_, message)| message)?;
+            let (preview, approval) = schedule_scan::conversation_preview(
+                backend,
+                project,
+                &preparation_id,
+                &record_id,
+                alive,
+            )?;
+            alive()?;
+            backend.publishing_approvals.offer(
+                thread,
+                project,
+                scope,
+                approval,
+                preview.clone(),
+            )?;
+            json!({"status":"needs_confirmation","preview":preview})
+        }
     };
-    if backend.closing.load(std::sync::atomic::Ordering::Acquire)
-        || !anchor.current(backend, project)
-    {
-        return Err("发布工作区已变化，请重新查询".into());
-    }
+    alive()?;
     Ok(result)
 }
 

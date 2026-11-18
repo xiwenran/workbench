@@ -7,6 +7,98 @@ const threadList = document.getElementById('thread-list');
 const archiveList = document.getElementById('archive-list');
 const transcriptScroll = document.querySelector('.transcript');
 const approvalPanel = document.getElementById('approval-panel');
+const publishingConfirmation = document.getElementById('publishing-confirmation');
+let publishingConfirmationThread;
+let publishingConfirmationVersion = 0;
+
+function renderPublishingConfirmation(thread, ticket, message = '') {
+  publishingConfirmation.replaceChildren();
+  publishingConfirmation.hidden = !ticket || ticket.status === 'dismissed';
+  if (publishingConfirmation.hidden) return;
+  const card = document.createElement('section');
+  card.className = 'approval-card';
+  card.setAttribute('aria-label', '排期确认');
+  const preview = ticket.preview ?? {};
+  const line = (tag, value) => {
+    const element = document.createElement(tag);
+    element.textContent = value;
+    card.append(element);
+    return element;
+  };
+  line('strong', ticket.status === 'enqueued' ? '已加入排期' : '排期确认');
+  line('p', preview.title ?? '');
+  const date = new Date(preview.publishTime);
+  const scheduled = Number.isFinite(date.getTime())
+    ? new Intl.DateTimeFormat('zh-CN', {dateStyle:'medium',timeStyle:'short'}).format(date)
+    : preview.publishTime ?? '';
+  line('p', [preview.account, scheduled, Number.isInteger(preview.imageCount) ? preview.imageCount + ' 张图片' : null]
+    .filter(Boolean).join(' · '));
+  if (preview.description) {
+    const description = line('p', preview.description);
+    description.style.whiteSpace = 'pre-wrap';
+  }
+  if (Array.isArray(preview.tags) && preview.tags.length) {
+    line('p', preview.tags.map(tag => '#' + tag).join(' '));
+  }
+  if (ticket.status === 'enqueued' && ticket.job?.id) line('p', '排期编号 ' + ticket.job.id);
+  if (message) line('p', message).setAttribute('role', 'status');
+  if (ticket.status === 'pending' || ticket.status === 'saving') {
+    const actions = document.createElement('div');
+    actions.className = 'dialog-actions';
+    for (const [confirm, label] of [[true, '确认加入排期'], [false, '取消']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.disabled = ticket.status === 'saving';
+      button.addEventListener('click', () => void decidePublishingConfirmation(thread, ticket, confirm));
+      actions.append(button);
+    }
+    card.append(actions);
+  }
+  publishingConfirmation.append(card);
+}
+
+function publishingConfirmationPath(thread) {
+  return '/api/conversations/' + encodeURIComponent(thread) + '/publishing-approval';
+}
+
+async function refreshPublishingConfirmation(thread) {
+  const revision = ++publishingConfirmationVersion;
+  try {
+    const response = await fetch(publishingConfirmationPath(thread), {credentials:'same-origin'});
+    if (!response.ok) return;
+    const ticket = await response.json();
+    if (thread === publishingConfirmationThread && revision === publishingConfirmationVersion) {
+      renderPublishingConfirmation(thread, ticket);
+    }
+  } catch { /* Preserve the current card if the local service is temporarily unavailable. */ }
+}
+
+async function decidePublishingConfirmation(thread, ticket, confirm) {
+  if (thread !== publishingConfirmationThread) return;
+  const revision = ++publishingConfirmationVersion;
+  renderPublishingConfirmation(thread, {...ticket,status:'saving'});
+  try {
+    const response = await fetch(publishingConfirmationPath(thread), {
+      method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({approvalId:ticket.approvalId,confirm}),
+    });
+    const next = await response.json();
+    if (!response.ok) throw new Error(next.error ?? '排期确认未完成。');
+    if (thread === publishingConfirmationThread) {
+      if (revision === publishingConfirmationVersion) renderPublishingConfirmation(thread, next);
+      else void refreshPublishingConfirmation(thread);
+    }
+  } catch (error) {
+    if (thread === publishingConfirmationThread) {
+      if (revision === publishingConfirmationVersion) {
+        renderPublishingConfirmation(thread, ticket, error.message ?? '排期确认未完成。');
+      } else {
+        void refreshPublishingConfirmation(thread);
+      }
+    }
+  }
+}
 const recoveryNotice = document.getElementById('recovery-notice');
 const composer = document.getElementById('composer');
 const draft = document.getElementById('composer-draft');
@@ -257,8 +349,16 @@ const dom = {
     eventSource?.close();
     const subscription = new EventSource(url);
     eventSource = subscription;
+    const thread = url.pathname.split('/')[3];
+    publishingConfirmationThread = thread;
+    renderPublishingConfirmation(thread, null);
+    void refreshPublishingConfirmation(thread);
     const receive = event => {
-      if (eventSource === subscription) transfer(event.data, (ptr, len) => wasm.receive_event(generation, ptr, len));
+      if (eventSource !== subscription) return;
+      transfer(event.data, (ptr, len) => wasm.receive_event(generation, ptr, len));
+      try {
+        if (JSON.parse(event.data).method === 'turn/completed') void refreshPublishingConfirmation(thread);
+      } catch { /* Native event parsing is owned by the renderer. */ }
     };
     subscription.addEventListener('message', receive);
     subscription.addEventListener('gap', receive);

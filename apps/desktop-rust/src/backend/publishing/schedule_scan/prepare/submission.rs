@@ -18,13 +18,46 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 #[derive(Clone, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct Submit {
+pub(in crate::backend::publishing) struct Submit {
     pub(super) project_id: String,
     pub(super) id: String,
     pub(super) record_id: String,
     pub(super) platform: String,
     pub(super) dispatch_fingerprint: Option<String>,
     pub(super) confirmed: Option<bool>,
+}
+
+pub(in crate::backend::publishing) fn conversation_preview(
+    backend: &Backend,
+    project: &str,
+    preparation: &str,
+    record: &str,
+    alive: &impl Fn() -> Result<(), String>,
+) -> Result<(Value, Submit), String> {
+    let mut input = Submit {
+        project_id: project.into(),
+        id: preparation.into(),
+        record_id: record.into(),
+        platform: "xiaohongshu".into(),
+        dispatch_fingerprint: None,
+        confirmed: None,
+    };
+    let mut view = submit(backend, input.clone(), false, alive)?;
+    let time = view["publishTime"]
+        .as_str()
+        .and_then(|raw| OffsetDateTime::parse(raw, &Rfc3339).ok())
+        .ok_or("原任务缺少有效发布时间")?;
+    if time <= OffsetDateTime::now_utc() {
+        return Err("排期确认须使用未来的原发布时间".into());
+    }
+    let digest = view
+        .as_object_mut()
+        .and_then(|fields| fields.remove("dispatchFingerprint"))
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or("发布确认摘要无法读取")?;
+    input.dispatch_fingerprint = Some(digest);
+    input.confirmed = Some(true);
+    Ok((view, input))
 }
 
 pub(in crate::backend) async fn handle(
@@ -155,7 +188,8 @@ pub(super) fn submit(
         return Ok(
             json!({"projectId":request.project_id,"id":request.id,"recordId":key.record_id,
             "platform":key.platform,"account":row.account,"title":title,"publishTime":row.publish_time,
-            "dispatchFingerprint":approval}),
+            "dispatchFingerprint":approval,"description":description,"tags":tags,
+            "imageCount":original["attachments"].as_array().map_or(0, Vec::len)}),
         );
     }
     if approved != Some(approval.as_str()) {

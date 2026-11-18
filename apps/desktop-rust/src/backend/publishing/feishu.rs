@@ -77,6 +77,11 @@ pub(super) struct ProjectAnchor {
 }
 
 impl ProjectAnchor {
+    #[cfg(test)]
+    pub(super) fn fixture(path: &Path) -> Self {
+        let directory = Dir::open_ambient_dir(path, ambient_authority()).unwrap().into_std_file();
+        Self { path: path.into(), directory }
+    }
     pub(super) fn path(&self) -> &Path {
         &self.path
     }

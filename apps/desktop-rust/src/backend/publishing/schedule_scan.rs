@@ -27,9 +27,16 @@ pub(in crate::backend) use prepare::{
     cancel as cancel_preparation, check_receipt, create as create_preparation, download_materials,
     list as list_preparations, manage_schedule, route as preparation_route, start_schedule, submit_preparation, ReceiptAction, ScheduleAction,
 };
-pub(super) use prepare::{list_preparation_views, list_scheduled_jobs};
+pub(super) use prepare::{
+    conversation_download, conversation_enqueue, conversation_prepare, conversation_preview,
+    list_preparation_views, list_scheduled_jobs, ChatSchedule,
+};
 
 pub(super) fn scan_project(backend: &Backend, project: &str, platforms: Vec<String>) -> Result<Value, String> {
+    Ok(scan(backend, Input { project_id: project.into(), platforms }, false)?.snapshot)
+}
+
+pub(super) fn scan_for_preparation(backend: &Backend, project: &str, platforms: Vec<String>) -> Result<Stored, String> {
     scan(backend, Input { project_id: project.into(), platforms }, false)
 }
 
@@ -39,7 +46,8 @@ pub(in crate::backend) struct State {
     last: Mutex<Option<Stored>>,
 }
 
-struct Stored {
+#[derive(Clone)]
+pub(super) struct Stored {
     project: String,
     generation: u64,
     authorization_revision: String,
@@ -66,7 +74,7 @@ pub(in crate::backend) async fn handle(backend: Arc<Backend>, body: Incoming) ->
     let Ok(input) = serde_json::from_slice::<Input>(&body.to_bytes()) else {
         return error(StatusCode::BAD_REQUEST, "排期扫描参数无效");
     };
-    match tokio::task::spawn_blocking(move || scan(&backend, input, true)).await {
+    match tokio::task::spawn_blocking(move || scan(&backend, input, true).map(|stored| stored.snapshot)).await {
         Ok(Ok(data)) => json_response(StatusCode::OK, data),
         Ok(Err(message)) => error(StatusCode::CONFLICT, &message),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "排期扫描未完成"),
@@ -105,7 +113,7 @@ pub(in crate::backend) async fn latest(backend: Arc<Backend>, project: &str) -> 
     }
 }
 
-fn scan(backend: &Backend, input: Input, keep_snapshot: bool) -> Result<Value, String> {
+fn scan(backend: &Backend, input: Input, keep_snapshot: bool) -> Result<Stored, String> {
     if !is_thread_id(&input.project_id) || input.platforms.is_empty() || input.platforms.len() > 2 {
         return Err("请先选择发布工作区和扫描平台".into());
     }
@@ -172,20 +180,16 @@ fn scan(backend: &Backend, input: Input, keep_snapshot: bool) -> Result<Value, S
         "scannedAt":scanned_at,"scannedTime":super::display_time(&scanned_at),
         "rows":rows,"dueCount":due_count,"waitingCount":waiting_count,
         "reviewCount":rows.len()-due_count-waiting_count});
+    let stored = Stored { project: input.project_id, generation, authorization_revision: revision, snapshot };
     if keep_snapshot {
         let mut last = backend
             .publishing_scan
             .last
             .lock()
             .map_err(|_| "排期扫描状态不可写")?;
-        *last = Some(Stored {
-            project: input.project_id,
-            generation,
-            authorization_revision: revision,
-            snapshot: snapshot.clone(),
-        });
+        *last = Some(stored.clone());
     }
-    Ok(snapshot)
+    Ok(stored)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

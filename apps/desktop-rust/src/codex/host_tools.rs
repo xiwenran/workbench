@@ -7,7 +7,8 @@ use std::{
 };
 
 pub(crate) const PUBLISHING: &str = "workbench_publishing";
-pub(crate) type Handler = Arc<dyn Fn(&Value) -> Result<Value, String> + Send + Sync>;
+pub(crate) type Handler =
+    Arc<dyn Fn(&Value, &dyn Fn() -> bool) -> Result<Value, String> + Send + Sync>;
 
 #[derive(Default)]
 pub(super) struct Registry {
@@ -78,15 +79,17 @@ impl Dispatch {
                             .then(|| state.host_tools.handler(&work.thread, &work.turn))
                             .flatten()
                     });
+                    let current = || {
+                        connection.lock().is_ok_and(|state| {
+                            !state.closed
+                                && state.host_tools.handler(&work.thread, &work.turn).is_some()
+                        })
+                    };
                     let result = match handler {
-                        Some(handler) => handler(&work.arguments),
+                        Some(handler) => handler(&work.arguments, &current),
                         None => Err("发布查询与当前回合不匹配".into()),
                     };
-                    let still_current = connection.lock().is_ok_and(|state| {
-                        !state.closed
-                            && state.host_tools.handler(&work.thread, &work.turn).is_some()
-                    });
-                    let result = if still_current {
+                    let result = if current() {
                         result
                     } else {
                         Err("原会话已结束".into())

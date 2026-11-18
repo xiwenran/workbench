@@ -32,6 +32,9 @@ pub(in crate::backend) use materials::handle as download_materials;
 pub(in crate::backend) use receipts::{handle as check_receipt, ReceiptAction};
 pub(in crate::backend) use scheduler::{handle as manage_schedule, start as start_schedule, ScheduleAction};
 pub(in crate::backend::publishing) use scheduler::list_scheduled_jobs;
+pub(in crate::backend::publishing) use scheduler::conversation_enqueue;
+pub(in crate::backend::publishing) use submission::{conversation_preview, Submit as ChatSchedule};
+pub(in crate::backend::publishing) use materials::conversation_download;
 pub(in crate::backend) use submission::handle as submit_preparation;
 use materials::Manifest;
 
@@ -162,7 +165,7 @@ pub(in crate::backend) async fn create(backend: Arc<Backend>, body: Incoming) ->
         Err(reply) => return reply,
     };
     respond("准备清单保存未完成", move || {
-        prepare(&backend, request)
+        prepare(&backend, request, None, &|| Ok(()))
     })
     .await
 }
@@ -221,7 +224,30 @@ fn verify_scope(backend: &Backend, scope: &ProjectAnchor, project: &str) -> Resu
     Ok(())
 }
 
-fn prepare(backend: &Backend, mut input: Create) -> Result<Value, String> {
+pub(in crate::backend::publishing) fn conversation_prepare(
+    backend: &Backend,
+    project: &str,
+    records: &Value,
+    alive: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    let records: Vec<Key> = serde_json::from_value(records.clone()).map_err(|_| "请指定原记录编号和平台")?;
+    if records.is_empty() || records.len() > 100 {
+        return Err("请选择 1 至 100 条原排期记录".into());
+    }
+    let mut platforms = records.iter().map(|row| row.platform.clone()).collect::<Vec<_>>();
+    platforms.sort();
+    platforms.dedup();
+    alive()?;
+    let scan = super::scan_for_preparation(backend, project, platforms)?;
+    let id = scan.snapshot["scanId"].as_str().ok_or("飞书排期缺少扫描编号")?.to_owned();
+    prepare(backend, Create { project_id: project.into(), request_id: Uuid::new_v4().to_string(),
+        scan_id: id, records }, Some(scan), alive)
+}
+
+fn prepare(backend: &Backend, mut input: Create, independent: Option<super::Stored>,
+    alive: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    alive()?;
     if !is_thread_id(&input.project_id)
         || !is_thread_id(&input.request_id)
         || !is_thread_id(&input.scan_id)
@@ -248,7 +274,8 @@ fn prepare(backend: &Backend, mut input: Create) -> Result<Value, String> {
             return plan.replay(&input.scan_id, &input.records);
         }
     }
-    let (shown, generation, revision) = {
+    let from_page = independent.is_none();
+    let snapshot = if let Some(stored) = independent { stored } else {
         let scan = backend
             .publishing_scan
             .last
@@ -260,24 +287,24 @@ fn prepare(backend: &Backend, mut input: Create) -> Result<Value, String> {
                 stored.project == input.project_id && stored.snapshot["scanId"] == input.scan_id
             })
             .ok_or("扫描结果已变化，请重新选择")?;
-        (
-            latest.snapshot.clone(),
-            latest.generation,
-            latest.authorization_revision.clone(),
-        )
+        latest.clone()
     };
-    let expected = expected_rows(&shown, &input.records)?;
+    let generation = snapshot.generation;
+    let revision = snapshot.authorization_revision;
+    let expected = expected_rows(&snapshot.snapshot, &input.records)?;
     let (authorization, saved_revision, mappings) = saved_authorization(&directory)?;
     if saved_revision != revision {
         return Err("账号授权已变化，请重新扫描".into());
     }
     let verify = || {
+        alive()?;
         verify_scope(backend, &scope, &input.project_id)?;
         if integration_state(backend)?.generation() != generation
             || saved_authorization(&directory)?.1 != revision
         {
             return Err("飞书连接或账号授权已变化，请重新扫描".into());
         }
+        if !from_page { return Ok(()); }
         let latest = backend
             .publishing_scan
             .last
