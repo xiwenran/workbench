@@ -16,13 +16,13 @@ export interface PublishingCliOptions {
 }
 const publicationWrites = new Set(['retry-preparation', 'approve-publication', 'start-publication']);
 const publicationCommands = new Set(['publication-status', ...publicationWrites]);
-const commands = new Set(['context', 'status', 'accounts', 'workspace', 'save-workspace', 'records', 'job', 'register-source', 'upload-start', 'upload-file', 'upload-complete', 'scan', 'validate', 'preview', 'confirm', ...publicationCommands]);
+const commands = new Set(['context', 'status', 'accounts', 'product-cards', 'workspace', 'save-workspace', 'records', 'job', 'register-source', 'upload-start', 'upload-file', 'upload-complete', 'scan', 'validate', 'preview', 'confirm', ...publicationCommands]);
 function object(value: unknown): Input {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('发布命令参数须为对象');
   return value as Input;
 }
-function text(value: unknown, name: string): string {
-  if (typeof value !== 'string' || !value.trim() || value.length > 1500 || /[\x00-\x1f]/.test(value)) throw new Error(`${name}无效`);
+function text(value: unknown, name: string, max = 1500): string {
+  if (typeof value !== 'string' || !value.trim() || value.length > max || /[\x00-\x1f]/.test(value)) throw new Error(`${name}无效`);
   return value;
 }
 function keys(value: Input, allowed: string[]) {
@@ -189,6 +189,14 @@ async function openPublishingCli(options: PublishingCliOptions) {
       }
       const query = new URLSearchParams({ projectId });
       if (['status', 'accounts'].includes(command)) { keys(input, []); return await api(`/api/zhifa/${command}?${query}`); }
+      if (command === 'product-cards') {
+        keys(input, ['accountName', 'keyword', 'cursor', 'productId']);
+        query.set('accountName', text(input.accountName, '小红书发布账号'));
+        if (input.keyword !== undefined) query.set('keyword', text(input.keyword, '商品搜索词', 200));
+        if (input.cursor !== undefined) query.set('cursor', text(input.cursor, '商品分页位置', 2000));
+        if (input.productId !== undefined) query.set('productId', identifier(input.productId, '商品编号'));
+        return await api(`/api/zhifa/yixiaoer/product-cards?${query}`);
+      }
       if (command === 'workspace') { keys(input, []); return await api(`/api/zhifa/workspace-state?${query}`); }
       if (command === 'save-workspace') { keys(input, ['expectedRevision', 'state']); return await api('/api/zhifa/workspace-state', { ...input, projectId }, 'PUT'); }
       if (command === 'records') {

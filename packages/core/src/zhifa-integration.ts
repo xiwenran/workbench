@@ -13,6 +13,7 @@ export * from "./zhifa-integration-types.js";
 
 import type { FeishuPublishingImportHandler } from "./feishu-publishing-bridge.js";
 import type { PublishingAccountCadence } from "./publishing-account-cadence.js";
+import { YixiaoerProductError, type YixiaoerPublishingAdapter } from "./publishing-yixiaoer.js";
 import { ensurePublishAccountAuthorized } from "./publishing-authorization.js";
 
 type JsonObject = Record<string, unknown>;
@@ -49,6 +50,7 @@ export interface ZhifaRuntime {
 }
 export interface ZhifaIntegrationOptions {
   bitbrowser?: FeishuPublishingImportHandler;
+  yixiaoerProducts?: Pick<YixiaoerPublishingAdapter, 'productOptions'>;
   accountCadence?: PublishingAccountCadence;
   publishingWorkspaceManaged?: boolean;
   /** 建档全部成功后自动删除上传会话复制进项目的笔记副本，默认开启；传 false 保留副本。 */
@@ -436,6 +438,22 @@ export class ZhifaIntegrationService {
     const accounts: ZhifaAccount[] = (await c.runtime.publisher.getAccountList()).map(account => ({ id: String(account.id || ""), platformName: String(account.platformName || ""), platformAccountName: String(account.platformAccountName || ""), aliases: c.runtime.publisher.collectAccountAliases(account), loginStatus: (account.status ?? account.loginStatus) as string | number | undefined, frozen: Boolean(account.isFreeze ?? account.frozen), operable: account.operable === undefined ? undefined : Boolean(account.operable), authenticated: account.authenticated === undefined ? undefined : Boolean(account.authenticated) }));
     const auth = c.runtime.authorization();
     return { accounts, authorization: { xiaohongshu: auth.xiaohongshu || [], douyin: auth.douyin || [] } };
+  }
+  async yixiaoerProductOptions(projectId: string, input: {
+    accountName?: unknown; keyword?: unknown; cursor?: unknown; productId?: unknown;
+  }) {
+    const adapter = this.options.yixiaoerProducts;
+    if (!adapter) fail('此工作台未启用蚁小二商品预览', 503);
+    const accountName = text(input.accountName, '小红书发布账号', 200);
+    const keyword = input.keyword === undefined ? undefined : text(input.keyword, '商品搜索词', 200, true);
+    const cursor = input.cursor === undefined ? undefined : text(input.cursor, '商品分页位置', 2000, true);
+    const productId = input.productId === undefined ? undefined : text(input.productId, '商品编号', 128);
+    await this.options.getProjectRoot(projectId);
+    try {
+      return await adapter.productOptions({ accountName, keyword, cursor, productId });
+    } catch (error) {
+      fail(error instanceof YixiaoerProductError ? error.message : '蚁小二商品查询失败，请检查账号和连接状态', 409);
+    }
   }
   async authorize(projectId: string, value: unknown, names: string[]) {
     return this.#locked(projectId, async () => {

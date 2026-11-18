@@ -440,6 +440,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   });
   const zhifaIntegration = new ZhifaIntegrationService({
     accountCadence,
+    yixiaoerProducts: new YixiaoerPublishingAdapter({ credentials: () => credentials.zhifaYixiaoer() }),
     publishingWorkspaceManaged: false,
     backupSettings: { read: () => integrationSettings.readZhifaBackupSettings(), apply: (expected, value) => integrationSettings.applyZhifaBackupSettings(expected, value) },
     ...(fileURLToPath(import.meta.url).endsWith(".ts") ? { runtimeModulePath: fileURLToPath(new URL("../../vendor/zhifa/integration-runtime.mjs", import.meta.url)) } : {}),
@@ -475,6 +476,9 @@ export async function startLocalService(options: LocalServiceOptions) {
       const args = raw as Record<string, unknown>;
       if (operation === 'publication_status') {
         return publishingWorkspace.publicationSummary((await svc.getBusinessWorkspaces()).publishing.id);
+      }
+      if (operation === 'yixiaoer_product_cards') {
+        return zhifaIntegration.yixiaoerProductOptions((await svc.getBusinessWorkspaces()).publishing.id, args);
       }
       if (operation === 'retry_preparation') return publishingWorkspace.retryPreparation((await svc.getBusinessWorkspaces()).publishing.id, args.revision as number, args.taskId as string, args.digest as string);
       if (operation === 'context') return publishingAssistance.context(projectId);
