@@ -8,6 +8,7 @@ use std::{cell::RefCell, fmt::Write};
 
 const FORM: u32 = 30;
 const NOTICE: u32 = 31;
+const PREVIEW: u32 = 32;
 
 #[derive(Default)]
 struct Visual {
@@ -17,6 +18,7 @@ struct Visual {
     starting: Option<u32>,
     retry: Option<(Value, String)>,
     ready: Option<Value>,
+    preview: Option<(&'static Value, usize)>,
 }
 
 thread_local! {
@@ -224,6 +226,93 @@ pub extern "C" fn open_visual_conversation() -> bool {
         .is_some_and(history::open_project_conversation)
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn open_visual_preview(ptr: *mut u8, len: usize) -> bool {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(style) = std::str::from_utf8(&bytes) else {
+        return false;
+    };
+    let ready = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let Some(option) = state.settings["skillName"]
+            .as_str()
+            .and_then(visual_catalog::find)
+            .and_then(style_options)
+            .and_then(|options| options.iter().find(|item| item["value"] == style))
+        else {
+            return false;
+        };
+        if preview_page(option, 0).is_none() {
+            return false;
+        }
+        state.preview = Some((option, 0));
+        true
+    });
+    if ready {
+        render_preview();
+    }
+    ready
+}
+
+#[no_mangle]
+pub extern "C" fn step_visual_preview(direction: i32) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if let Some((option, page)) = state.preview {
+            let next = if direction < 0 {
+                page.saturating_sub(1)
+            } else {
+                page.saturating_add(1)
+            };
+            if preview_page(option, next).is_some() {
+                state.preview = Some((option, next));
+            }
+        }
+    });
+    render_preview();
+}
+
+fn style_options(catalogue: &Value) -> Option<&Vec<Value>> {
+    catalogue["dimensions"]
+        .as_array()?
+        .iter()
+        .find(|field| field["key"] == "style")?["options"]
+        .as_array()
+}
+
+fn preview_page(option: &Value, index: usize) -> Option<(&str, &str)> {
+    let (url, label) = if let Some(pages) = option["previewPages"].as_array() {
+        let page = pages.get(index)?;
+        (page["url"].as_str()?, page["label"].as_str()?)
+    } else if index == 0 {
+        (option["previewUrl"].as_str()?, option["label"].as_str()?)
+    } else {
+        return None;
+    };
+    visual_catalog::preview_file(url).map(|_| (url, label))
+}
+
+fn render_preview() {
+    let html = STATE.with(|state| {
+        let state = state.borrow();
+        let (option, index) = state.preview?;
+        let (url, label) = preview_page(option, index)?;
+        let title = field(&option["label"]);
+        let style = field(&option["value"]);
+        let label = escape(label);
+        let pages = option["previewPages"].as_array().map_or(1, Vec::len);
+        let paging = if pages > 1 {
+            let previous = if index == 0 { " disabled" } else { "" };
+            let next = if index + 1 >= pages { " disabled" } else { "" };
+            format!("<div class=\"visual-preview-paging\"><button type=\"button\" data-preview-step=\"-1\"{previous}>上一页</button><span>{} / {pages}</span><button type=\"button\" data-preview-step=\"1\"{next}>下一页</button></div>", index + 1)
+        } else { String::new() };
+        Some(format!("<header><h2>{title}</h2><span>{label}</span></header><img src=\"{}\" alt=\"{title} {label}\">{paging}<button type=\"button\" data-use-visual-style=\"{style}\">使用此风格</button>", escape(url)))
+    });
+    if let Some(html) = html {
+        unsafe { set_markup(PREVIEW, html.as_ptr(), html.len()) };
+    }
+}
+
 fn render() {
     let html = STATE.with(|state| {
         let state = state.borrow();
@@ -265,6 +354,16 @@ fn render() {
                 }
             }
             html.push_str("</section>");
+        }
+        if let Some(options) = style_options(catalogue) {
+            html.push_str("<section class=\"visual-gallery\"><h2>模板参考图</h2><div>");
+            for item in options {
+                let Some((url, _)) = preview_page(item, 0) else { continue; };
+                let title = field(&item["label"]);
+                let style = field(&item["value"]);
+                write!(html, "<button type=\"button\" data-visual-preview=\"{style}\"><img src=\"{}\" alt=\"{title}\" loading=\"lazy\" decoding=\"async\"><span>{title}</span></button>", escape(url)).unwrap();
+            }
+            html.push_str("</div></section>");
         }
         html
     });

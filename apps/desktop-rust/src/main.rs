@@ -16,6 +16,7 @@ mod workspace;
 mod visual;
 mod visual_catalog;
 mod visual_output;
+mod visual_previews;
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -44,6 +45,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     if args.next_if(|arg| arg == "--compose-screen").is_some() {
         return media::compose_screen_command(args);
     }
+    if args.next_if(|arg| arg == "--prepare-visual-previews").is_some() {
+        return visual_previews::command(args);
+    }
     if args.next_if(|arg| arg == "--assemble-video").is_some() {
         return media::video::assemble_command(args);
     }
@@ -51,7 +55,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         return media::video::handdraw::render_command(args);
     }
     Err(
-        "请选择 --native、--check-window、--check-codex、--compose-screen、--assemble-video 或 --render-handdraw".into(),
+        "请选择 --native、--check-window、--check-codex、--compose-screen、--prepare-visual-previews、--assemble-video 或 --render-handdraw".into(),
     )
 }
 

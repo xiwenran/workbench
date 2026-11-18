@@ -114,6 +114,10 @@ try {
     await copy(path.join(desktop, 'renderer', name), path.join(resources, 'renderer', name));
   }
   await copy(wasm, path.join(resources, 'renderer/workbench.wasm'));
+  const previews = path.join(resources, 'renderer/workflow-previews');
+  execFileSync(path.resolve(executable), ['--prepare-visual-previews', path.join(root, 'web/public/workflow-previews'), previews]);
+  candidate.previewCount = (await readdir(previews)).length;
+  candidate.previewBytes = await logicalSize(previews);
   for (const name of Object.keys(files)) {
     const relative = `vendor/codex/${target}/${name}`;
     await copy(await bundledFile(relative), path.join(resources, relative));

@@ -34,6 +34,7 @@ const videoList = document.getElementById('video-list');
 const visualPage = document.getElementById('visual-page');
 const visualNav = document.getElementById('visual-nav');
 const visualForm = document.getElementById('visual-form');
+const visualPreview = document.getElementById('visual-preview-dialog');
 const historyPage = document.getElementById('history-page');
 const historyNav = document.getElementById('history-nav');
 const historyList = document.getElementById('history-list');
@@ -67,6 +68,7 @@ const elements = new Map([
   [25, document.getElementById('skill-options')],
   [26, historyList], [27, historyDetail], [28, document.getElementById('conversation-save-notice')], [29, historyTools],
   [30, visualForm], [31, document.getElementById('visual-notice')],
+  [32, document.getElementById('visual-preview-content')],
 ]);
 let wasm;
 let eventSource;
@@ -267,6 +269,13 @@ function visualSettings(form) {
   settings.dimensions = Object.fromEntries([...form.querySelectorAll('[data-visual-dimension]')]
     .map(field => [field.dataset.visualDimension, field.value]));
   return settings;
+}
+
+function changePreviewPage(direction) {
+  wasm.step_visual_preview(direction);
+  const next = visualPreview.querySelector(`[data-preview-step="${direction}"]:not(:disabled)`)
+    ?? visualPreview.querySelector('[data-preview-step]:not(:disabled)');
+  next?.focus({ preventScroll: true });
 }
 
 function activateModule(module) {
@@ -714,6 +723,30 @@ try {
     event.preventDefault();
     const input = { requestId: crypto.randomUUID(), settings: visualSettings(event.target) };
     transfer(JSON.stringify(input), (ptr, len) => wasm.start_visual(ptr, len));
+  });
+  visualForm.addEventListener('click', event => {
+    const sample = event.target.closest('[data-visual-preview]');
+    if (!sample || visualPreview.open) return;
+    const ready = transfer(sample.dataset.visualPreview, (ptr, len) => wasm.open_visual_preview(ptr, len));
+    if (ready) visualPreview.showModal();
+  });
+  visualPreview.addEventListener('click', event => {
+    const step = event.target.closest('[data-preview-step]');
+    if (step) changePreviewPage(Number(step.dataset.previewStep));
+    const style = event.target.closest('[data-use-visual-style]');
+    if (!style) return;
+    const control = visualForm.querySelector('[data-visual-dimension="style"]');
+    if (control && [...control.options].some(item => item.value === style.dataset.useVisualStyle)) {
+      control.value = style.dataset.useVisualStyle;
+      visualPreview.close();
+      control.focus();
+    }
+  });
+  visualPreview.addEventListener('keydown', event => {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      changePreviewPage(event.key === 'ArrowLeft' ? -1 : 1);
+    }
   });
   historyNav.addEventListener('click', () => {
     if (wasm.open_history_conversation()) activateModule('conversation');

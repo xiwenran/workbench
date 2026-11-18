@@ -619,6 +619,9 @@ async fn route(
             (&Method::GET, "/workbench.css") => {
                 asset(&backend, "workbench.css", "text/css; charset=utf-8")
             }
+            (&Method::GET, path) if crate::visual_catalog::preview_file(path).is_some() => {
+                visual_preview(&backend, &path[1..])
+            }
             _ => error(StatusCode::NOT_FOUND, "请求的功能不可用"),
         }
     };
@@ -1215,6 +1218,15 @@ fn asset(backend: &Backend, file: &str, content_type: &'static str) -> Response<
     match std::fs::read(backend.renderer.join(file)) {
         Ok(bytes) => response(StatusCode::OK, content_type, bytes),
         Err(_) => error(StatusCode::NOT_FOUND, "界面资源不可用"),
+    }
+}
+
+fn visual_preview(backend: &Backend, file: &str) -> Response<Body> {
+    let webp = backend.renderer.join(file).with_extension("webp");
+    match std::fs::read(webp) {
+        Ok(bytes) => response(StatusCode::OK, "image/webp", bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => asset(backend, file, "image/png"),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "模板参考图无法读取"),
     }
 }
 
