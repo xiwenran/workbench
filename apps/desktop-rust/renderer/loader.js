@@ -20,7 +20,9 @@ function renderPublishingConfirmation(thread, ticket, message = '') {
   card.setAttribute('aria-label', '排期确认');
   const preview = ticket.preview ?? {};
   const browserPreview = preview.operation === 'browser_preview';
+  const browserSubmit = preview.operation === 'browser_submit';
   if (browserPreview) card.setAttribute('aria-label', '比特图文预览确认');
+  if (browserSubmit) card.setAttribute('aria-label', '比特图文发布确认');
   const line = (tag, value) => {
     const element = document.createElement(tag);
     element.textContent = value;
@@ -29,7 +31,10 @@ function renderPublishingConfirmation(thread, ticket, message = '') {
   };
   line('strong', browserPreview
     ? (ticket.status === 'browser_preview_ready' ? '比特图文预览已就绪' : '比特图文预览确认')
-    : (ticket.status === 'enqueued' ? '已加入排期' : '排期确认'));
+    : browserSubmit
+      ? (ticket.status !== 'browser_submitted' ? '比特图文发布确认'
+        : ticket.job?.receipt?.state === 'accepted' ? '小红书已受理，待核验' : '本次提交结果待核对')
+      : (ticket.status === 'enqueued' ? '已加入排期' : '排期确认'));
   line('p', preview.title ?? '');
   const date = new Date(preview.publishTime);
   const scheduled = Number.isFinite(date.getTime())
@@ -51,11 +56,31 @@ function renderPublishingConfirmation(thread, ticket, message = '') {
     const topics = Number.isInteger(ticket.job.topicCount) ? ticket.job.topicCount + ' 个话题已绑定' : '';
     line('p', [topics, ticket.job.declarationLabel].filter(Boolean).join(' · '));
   }
+  if (browserSubmit && preview.declarationLabel) line('p', preview.declarationLabel);
+  if (ticket.status === 'browser_submitted' && ticket.job?.receipt?.taskId) {
+    line('p', '作品编号 ' + ticket.job.receipt.taskId);
+  }
   if (message) line('p', message).setAttribute('role', 'status');
   if (ticket.status === 'pending' || ticket.status === 'saving') {
     const actions = document.createElement('div');
     actions.className = 'dialog-actions';
     let declaration;
+    const reviewFields = new Map();
+    if (browserSubmit) {
+      for (const [field, text] of [
+        ['rightsConfirmed','确认已获得图文使用授权'],
+        ['factsConfirmed','确认内容与事实相符'],
+        ['platformRulesConfirmed','确认内容和发布方式符合平台规则'],
+      ]) {
+        const label = document.createElement('label');
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.disabled = ticket.status === 'saving';
+        reviewFields.set(field, input);
+        label.append(input, text);
+        line('p', '').append(label);
+      }
+    }
     if (browserPreview) {
       const label = document.createElement('label');
       label.textContent = '平台内容类型声明 ';
@@ -72,14 +97,23 @@ function renderPublishingConfirmation(thread, ticket, message = '') {
       label.append(declaration);
       card.append(label);
     }
-    for (const [confirm, label] of [[true, browserPreview ? '确认在比特上传并预览' : '确认加入排期'], [false, '取消']]) {
+    for (const [confirm, label] of [[true, browserSubmit ? '确认发布这条图文'
+      : browserPreview ? '确认在比特上传并预览' : '确认加入排期'], [false, '取消']]) {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = label;
-      const update = () => { button.disabled = ticket.status === 'saving' || (confirm && browserPreview && !declaration?.value); };
+      const update = () => { button.disabled = ticket.status === 'saving' ||
+        (confirm && browserPreview && !declaration?.value) ||
+        (confirm && browserSubmit && [...reviewFields.values()].some(input => !input.checked)); };
       update();
       declaration?.addEventListener('change', update);
-      button.addEventListener('click', () => void decidePublishingConfirmation(thread, ticket, confirm, confirm ? declaration?.value : undefined));
+      for (const input of reviewFields.values()) input.addEventListener('change', update);
+      button.addEventListener('click', () => {
+        const review = browserSubmit && confirm
+          ? Object.fromEntries([...reviewFields].map(([key, input]) => [key,input.checked]))
+          : undefined;
+        void decidePublishingConfirmation(thread, ticket, confirm, confirm ? declaration?.value : undefined, review);
+      });
       actions.append(button);
     }
     card.append(actions);
@@ -103,15 +137,17 @@ async function refreshPublishingConfirmation(thread) {
   } catch { /* Preserve the current card if the local service is temporarily unavailable. */ }
 }
 
-async function decidePublishingConfirmation(thread, ticket, confirm, declaration) {
+async function decidePublishingConfirmation(thread, ticket, confirm, declaration, review) {
   if (thread !== publishingConfirmationThread) return;
   if (confirm && ticket.preview?.operation === 'browser_preview' && !declaration) return;
+  if (confirm && ticket.preview?.operation === 'browser_submit' &&
+      !(review?.rightsConfirmed && review.factsConfirmed && review.platformRulesConfirmed)) return;
   const revision = ++publishingConfirmationVersion;
   renderPublishingConfirmation(thread, {...ticket,status:'saving'});
   try {
     const response = await fetch(publishingConfirmationPath(thread), {
       method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({approvalId:ticket.approvalId,confirm,declaration}),
+      body:JSON.stringify({approvalId:ticket.approvalId,confirm,declaration,review}),
     });
     const next = await response.json();
     if (!response.ok) throw new Error(next.error ?? '排期确认未完成。');

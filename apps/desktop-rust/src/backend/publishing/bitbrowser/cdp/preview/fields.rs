@@ -28,14 +28,14 @@ impl Declaration {
     }
 }
 
-const TOPICS: &str = r#"(() => Array.from((__EDITOR__)?.querySelectorAll('a.tiptap-topic')||[]).map(e=>{
+pub(super) const TOPICS: &str = r#"(() => Array.from((__EDITOR__)?.querySelectorAll('a.tiptap-topic')||[]).map(e=>{
     const topic=JSON.parse(e.getAttribute('data-topic')||'null');
     if(!topic||!/^[a-f0-9]{24}$/.test(topic.id)||typeof topic.name!=='string'||!topic.name||
       e.getAttribute('contenteditable')!=='false'||e.firstChild?.nodeValue!=='#'+topic.name) throw Error('话题绑定无法核对');
     return {id:topic.id,name:topic.name};
 }))()"#;
 
-const CONTENT: &str = r#"(() => {
+pub(super) const CONTENT: &str = r#"(() => {
   const editor=(__EDITOR__); if(!editor) throw Error('正文未就绪');
   const nodes=Array.from(editor.childNodes);
   if(editor.classList.contains('tiptap')) {

@@ -10,7 +10,11 @@ use tungstenite::{client::client_with_config, protocol::WebSocketConfig, Message
 
 mod preview;
 pub(super) use preview::prepare_picture;
-pub(in crate::backend::publishing) use preview::{topic_names, Declaration, ImageIdentity, Picture};
+pub(in crate::backend::publishing) use preview::SubmitOutcome;
+pub(super) use preview::{submit_picture, Original, PreparedPage};
+pub(in crate::backend::publishing) use preview::{
+    topic_names, Declaration, ImageIdentity, Picture,
+};
 const CREATOR: &str = "https://creator.xiaohongshu.com";
 const ACCOUNT_PAGE: &str = "https://creator.xiaohongshu.com/new/note-manager";
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(8);
@@ -97,6 +101,16 @@ impl Browser {
         params: Value,
         session: Option<&str>,
     ) -> Result<Value, String> {
+        self.command_observing(method, params, session, &mut |_| {})
+    }
+
+    fn command_observing(
+        &mut self,
+        method: &str,
+        params: Value,
+        session: Option<&str>,
+        observe: &mut impl FnMut(&Value),
+    ) -> Result<Value, String> {
         self.next_id = self
             .next_id
             .checked_add(1)
@@ -109,6 +123,24 @@ impl Browser {
             .send(Message::Text(request.to_string().into()))
             .map_err(|_| "浏览器调试请求未完成")?;
         let deadline = Instant::now() + COMMAND_TIMEOUT;
+        while Instant::now() < deadline {
+            let reply = self.read_message(deadline)?;
+            if reply["method"].is_string() && reply["id"].is_null() {
+                observe(&reply);
+                continue;
+            }
+            if reply["id"] != self.next_id || reply["sessionId"].as_str() != session {
+                return Err("浏览器调试回执归属不符".into());
+            }
+            if reply["error"].is_object() || !reply["result"].is_object() {
+                return Err("浏览器调试操作未获确认".into());
+            }
+            return Ok(reply["result"].clone());
+        }
+        Err("浏览器调试操作超时".into())
+    }
+
+    fn read_message(&mut self, deadline: Instant) -> Result<Value, String> {
         while let Some(time) = deadline.checked_duration_since(Instant::now()) {
             if time.is_zero() {
                 break;
@@ -117,21 +149,10 @@ impl Browser {
                 .get_mut()
                 .set_read_timeout(Some(time))
                 .map_err(|_| "无法设置浏览器调试时限")?;
-            let message = self.socket.read().map_err(|_| "浏览器调试结果未知或超时")?;
-            match message {
+            match self.socket.read().map_err(|_| "浏览器调试结果未知或超时")? {
                 Message::Text(text) => {
-                    let reply: Value =
-                        serde_json::from_str(&text).map_err(|_| "浏览器返回了无效调试消息")?;
-                    if reply["method"].is_string() && reply["id"].is_null() {
-                        continue;
-                    }
-                    if reply["id"] != self.next_id || reply["sessionId"].as_str() != session {
-                        return Err("浏览器调试回执归属不符".into());
-                    }
-                    if reply["error"].is_object() || !reply["result"].is_object() {
-                        return Err("浏览器调试操作未获确认".into());
-                    }
-                    return Ok(reply["result"].clone());
+                    return serde_json::from_str(&text)
+                        .map_err(|_| "浏览器返回了无效调试消息".into())
                 }
                 Message::Ping(_) | Message::Pong(_) => continue,
                 _ => return Err("浏览器调试连接已中断".into()),

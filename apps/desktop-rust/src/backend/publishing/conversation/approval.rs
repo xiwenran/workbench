@@ -1,6 +1,7 @@
 use super::{
     schedule_scan::{
-        browser_preview_confirmed, conversation_enqueue, BrowserApproval, ChatSchedule,
+        browser_preview_confirmed, browser_submit_confirmed, conversation_enqueue, BrowserApproval,
+        ChatSchedule, PublicationReview,
     },
     Backend, ProjectAnchor,
 };
@@ -33,6 +34,7 @@ struct Ticket {
     phase: Phase,
     expires: Instant,
     declaration: Option<Declaration>,
+    review: Option<PublicationReview>,
 }
 
 enum Phase {
@@ -46,6 +48,7 @@ enum Phase {
 pub(super) enum ApprovedInput {
     Schedule(ChatSchedule),
     Browser(BrowserApproval),
+    BrowserSubmit(BrowserApproval),
 }
 
 impl Ticket {
@@ -55,6 +58,9 @@ impl Ticket {
             Phase::Saving => "saving",
             Phase::Enqueued(_) if matches!(&self.input, ApprovedInput::Browser(_)) => {
                 "browser_preview_ready"
+            }
+            Phase::Enqueued(_) if matches!(&self.input, ApprovedInput::BrowserSubmit(_)) => {
+                "browser_submitted"
             }
             Phase::Enqueued(_) => "enqueued",
             Phase::Dismissed => "dismissed",
@@ -73,6 +79,7 @@ struct Decision {
     approval_id: String,
     confirm: bool,
     declaration: Option<Declaration>,
+    review: Option<PublicationReview>,
 }
 
 impl Board {
@@ -103,6 +110,7 @@ impl Board {
             phase: Phase::Pending,
             expires: Instant::now() + LIFE,
             declaration: None,
+            review: None,
         };
         let response = ticket.response();
         tickets.insert(thread.into(), ticket);
@@ -137,6 +145,7 @@ impl Board {
             Arc<ProjectAnchor>,
             ApprovedInput,
             Option<Declaration>,
+            Option<PublicationReview>,
         ) -> Result<Value, String>,
     ) -> Result<Value, String> {
         if !is_thread_id(&decision.approval_id) {
@@ -158,17 +167,30 @@ impl Board {
             {
                 return Err("请为比特图文预览明确选择内容类型声明".into());
             }
+            if decision.confirm {
+                match (&ticket.input, decision.review) {
+                    (ApprovedInput::BrowserSubmit(_), Some(review)) if review.complete() => (),
+                    (ApprovedInput::BrowserSubmit(_), _) => {
+                        return Err("请先确认原图文的授权、事实和平台规则".into())
+                    }
+                    (_, None) => (),
+                    _ => return Err("此操作不接受正式发布确认".into()),
+                }
+            }
             match ticket.phase {
                 Phase::Pending if decision.confirm => {
                     ticket.phase = Phase::Saving;
                     ticket.declaration = decision.declaration;
+                    ticket.review = decision.review;
                 }
                 Phase::Pending => {
                     ticket.phase = Phase::Dismissed;
                     return Ok(ticket.response());
                 }
                 Phase::Enqueued(_)
-                    if decision.confirm && ticket.declaration == decision.declaration =>
+                    if decision.confirm
+                        && ticket.declaration == decision.declaration
+                        && ticket.review == decision.review =>
                 {
                     return Ok(ticket.response())
                 }
@@ -177,7 +199,7 @@ impl Board {
             }
             (Arc::clone(&ticket.anchor), ticket.input.clone())
         };
-        let result = enqueue(anchor, input, decision.declaration);
+        let result = enqueue(anchor, input, decision.declaration, decision.review);
         let mut tickets = self.0.lock().map_err(|_| "排期已处理，请查询原任务")?;
         let ticket = tickets
             .get_mut(thread)
@@ -191,6 +213,7 @@ impl Board {
             Err(error) => {
                 ticket.phase = Phase::Pending;
                 ticket.declaration = None;
+                ticket.review = None;
                 Err(error)
             }
         }
@@ -240,7 +263,7 @@ pub(in crate::backend) async fn handle(
             &thread,
             &project,
             decision,
-            |anchor, input, declaration| {
+            |anchor, input, declaration, review| {
                 let current = || {
                     if backend.closing.load(std::sync::atomic::Ordering::Acquire)
                         || anchor.path() != cwd
@@ -258,6 +281,12 @@ pub(in crate::backend) async fn handle(
                         &backend,
                         approval,
                         declaration.ok_or("缺少已经确认的内容声明")?,
+                        &current,
+                    ),
+                    ApprovedInput::BrowserSubmit(approval) => browser_submit_confirmed(
+                        &backend,
+                        approval,
+                        review.ok_or("缺少用户的正式发布确认")?,
                         &current,
                     ),
                 }
@@ -289,13 +318,14 @@ fn original_conversation_can_confirm_an_approval_once() {
         approval_id: ticket["approvalId"].as_str().unwrap().to_owned(),
         confirm: true,
         declaration: None,
+        review: None,
     };
     assert!(board
         .decide(
             "different-thread",
             "original-project",
             request(),
-            |_, _, _| panic!("different owner")
+            |_, _, _, _| panic!("different owner")
         )
         .is_err());
     assert!(board
@@ -303,7 +333,7 @@ fn original_conversation_can_confirm_an_approval_once() {
             "original-thread",
             "different-project",
             request(),
-            |_, _, _| panic!("different project")
+            |_, _, _, _| panic!("different project")
         )
         .is_err());
     let first = board
@@ -311,8 +341,9 @@ fn original_conversation_can_confirm_an_approval_once() {
             "original-thread",
             "original-project",
             request(),
-            |_, approved, declaration| {
+            |_, approved, declaration, review| {
                 assert!(declaration.is_none());
+                assert!(review.is_none());
                 let ApprovedInput::Schedule(approved) = approved else {
                     panic!("unexpected preview action")
                 };
@@ -331,7 +362,7 @@ fn original_conversation_can_confirm_an_approval_once() {
                 "original-thread",
                 "original-project",
                 request(),
-                |_, _, _| panic!("duplicate queue entry")
+                |_, _, _, _| panic!("duplicate queue entry")
             )
             .unwrap(),
         first
@@ -348,7 +379,7 @@ fn original_conversation_can_confirm_an_approval_once() {
             "original-thread",
             "original-project",
             request(),
-            |_, _, _| panic!("expired approval")
+            |_, _, _, _| panic!("expired approval")
         )
         .is_err());
 }

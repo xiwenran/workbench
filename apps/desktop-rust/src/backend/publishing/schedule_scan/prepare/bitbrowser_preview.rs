@@ -1,15 +1,17 @@
 use super::{
+    super::attempt::{submit_observed, Snapshot},
     feishu, plan_file, saved_authorization, valid_record_id, verify_scope, Facts, Key, Phase,
     Platform, ProjectAnchor, Store,
 };
 use crate::backend::{
-    publishing::bitbrowser::{self, Declaration, ImageIdentity, Picture, Preview},
+    publishing::bitbrowser::{self, Declaration, ImageIdentity, Picture, Preview, SubmitOutcome},
     Backend,
 };
 use image::{
     codecs::{png::PngDecoder, webp::WebPDecoder},
     DynamicImage, ImageDecoder, ImageFormat, ImageReader,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -17,6 +19,7 @@ use std::{
     io::{Cursor, Write},
     path::Path,
 };
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 #[derive(Clone)]
 pub(in crate::backend::publishing) struct BrowserApproval {
@@ -26,6 +29,28 @@ pub(in crate::backend::publishing) struct BrowserApproval {
     fingerprint: String,
 }
 
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(in crate::backend::publishing) struct PublicationReview {
+    rights_confirmed: bool,
+    facts_confirmed: bool,
+    platform_rules_confirmed: bool,
+}
+
+impl PublicationReview {
+    pub(in crate::backend::publishing) fn complete(self) -> bool {
+        self.rights_confirmed && self.facts_confirmed && self.platform_rules_confirmed
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Operation<'a> {
+    Preview,
+    Fill(&'a str, Declaration),
+    Inspect,
+    Submit(&'a str),
+}
+
 pub(in crate::backend::publishing) fn browser_preview_offer(
     backend: &Backend,
     project: &str,
@@ -33,7 +58,7 @@ pub(in crate::backend::publishing) fn browser_preview_offer(
     record: &str,
     guard: &impl Fn() -> Result<(), String>,
 ) -> Result<(Value, BrowserApproval), String> {
-    let (view, fingerprint) = prepare(backend, project, plan, record, None, guard)?;
+    let (view, fingerprint) = prepare(backend, project, plan, record, Operation::Preview, guard)?;
     Ok((
         view,
         BrowserApproval {
@@ -56,10 +81,49 @@ pub(in crate::backend::publishing) fn browser_preview_confirmed(
         &approval.project,
         &approval.plan,
         &approval.record,
-        Some((&approval.fingerprint, declaration)),
+        Operation::Fill(&approval.fingerprint, declaration),
         guard,
     )
     .map(|(result, _)| result)
+}
+
+pub(in crate::backend::publishing) fn browser_submit_offer(
+    backend: &Backend,
+    project: &str,
+    plan: &str,
+    record: &str,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<(Value, BrowserApproval), String> {
+    let (view, fingerprint) = prepare(backend, project, plan, record, Operation::Inspect, guard)?;
+    Ok((
+        view,
+        BrowserApproval {
+            project: project.into(),
+            plan: plan.into(),
+            record: record.into(),
+            fingerprint,
+        },
+    ))
+}
+
+pub(in crate::backend::publishing) fn browser_submit_confirmed(
+    backend: &Backend,
+    approval: BrowserApproval,
+    review: PublicationReview,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    if !review.complete() {
+        return Err("请先确认原图文的授权、事实和平台规则".into());
+    }
+    prepare(
+        backend,
+        &approval.project,
+        &approval.plan,
+        &approval.record,
+        Operation::Submit(&approval.fingerprint),
+        guard,
+    )
+    .map(|(view, _)| view)
 }
 
 fn prepare(
@@ -67,7 +131,7 @@ fn prepare(
     project_id: &str,
     plan_id: &str,
     record: &str,
-    approved: Option<(&str, Declaration)>,
+    operation: Operation<'_>,
     guard: &impl Fn() -> Result<(), String>,
 ) -> Result<(Value, String), String> {
     guard()?;
@@ -78,8 +142,7 @@ fn prepare(
     let anchor = ProjectAnchor::open(backend, project_id).map_err(|(_, error)| error)?;
     let project = anchor.open_directory()?;
     let store = Store::open(&project, false)?.ok_or("找不到比特图文准备清单")?;
-    let lock = approved
-        .is_some()
+    let lock = matches!(operation, Operation::Fill(..) | Operation::Submit(..))
         .then(|| store.lock_named(&format!(".bit-preview-{plan_id}.lock")))
         .transpose()?;
     let plan = plan_file(&store.dir, project_id, plan_id)?.ok_or("找不到比特图文准备清单")?;
@@ -154,9 +217,9 @@ fn prepare(
     let body = content_with_topics(description, &record_view["tags"])?;
     let encoded = serde_json::to_vec(&(&original, record, &binding, connection_revision))
         .map_err(|_| "比特图文预览摘要无法核对")?;
-    let fingerprint = format!("{:x}", Sha256::digest(encoded));
+    let mut fingerprint = format!("{:x}", Sha256::digest(encoded));
     manifest.check_files(&store, &plan, false)?;
-    if let Some((expected, declaration)) = approved {
+    if let Operation::Fill(expected, declaration) = operation {
         if expected != fingerprint {
             return Err("本次比特原任务已变化，请重新生成预览".into());
         }
@@ -193,6 +256,102 @@ fn prepare(
         )?;
         drop(lock);
         return Ok((verified, fingerprint));
+    }
+    if matches!(operation, Operation::Inspect | Operation::Submit(..)) {
+        let timely =
+            OffsetDateTime::parse(&row.publish_time, &Rfc3339).map_err(|_| "原比特发布时间无效")?;
+        if timely > OffsetDateTime::now_utc() {
+            return Err("尚未到原排期时间，请到期后确认发布".into());
+        }
+        let publication_host = || -> Result<(), String> {
+            current()?;
+            let (settings, _) = feishu::read_settings_root(&backend.engine.app_data)?;
+            if settings["integrations"]["zhifa"]["schedule"]["isMasterPublisher"] != true {
+                return Err("当前设备尚未启用发布主机".into());
+            }
+            Ok(())
+        };
+        publication_host()?;
+        let prepared =
+            bitbrowser::prepared_preview(backend, &scope, &binding, connection_revision)?;
+        if prepared.declaration == Declaration::Commercial
+            && !["广告", "商业合作", "推广"]
+                .iter()
+                .any(|phrase| body.contains(phrase))
+        {
+            return Err("商业推广图文需要在正文中明确说明商业性质".into());
+        }
+        if [
+            "全网第一",
+            "百分之百有效",
+            "保证收益",
+            "稳赚",
+            "包过",
+            "永久不封",
+            "绝不封号",
+            "绝不被检测",
+        ]
+        .iter()
+        .any(|phrase| title.contains(phrase) || body.contains(phrase))
+        {
+            return Err("图文含绝对化承诺，请先核对原文".into());
+        }
+        let verified =
+            serde_json::to_vec(&(&fingerprint, &prepared)).map_err(|_| "原比特预览无法核对")?;
+        fingerprint = format!("{:x}", Sha256::digest(verified));
+        if let Operation::Submit(expected) = operation {
+            if expected != fingerprint {
+                return Err("原比特预览或发布任务已变化，请重新确认发布".into());
+            }
+            let account_id = binding["accountId"].as_str().ok_or("原比特账号编号缺失")?;
+            let hash = remote.legacy_content_hash(record, title, description)?;
+            let _prevent_cancel = store.lock()?;
+            let receipt = submit_observed(
+                &backend.engine.app_data,
+                &project,
+                project_id,
+                &remote.source,
+                record,
+                Snapshot {
+                    status: "待发布",
+                    publish_time_ms: (timely.unix_timestamp_nanos() / 1_000_000) as i64,
+                    account_id,
+                    account_name: &row.account,
+                    content_hash: &hash,
+                    observed_version: record_view["serverModifiedTime"].as_i64(),
+                },
+                publication_host,
+                || {
+                    publication_host()?;
+                    let latest =
+                        feishu::MediaBatch::open(backend, Platform::Xiaohongshu, &[record.into()])?;
+                    super::submission::ready_record(&latest, row)?;
+                    Ok(())
+                },
+                || match bitbrowser::publish_prepared(
+                    backend,
+                    project_id,
+                    &prepared,
+                    title,
+                    &body,
+                    &publication_host,
+                ) {
+                    SubmitOutcome::Accepted(id) => Ok(Some(id)),
+                    SubmitOutcome::Unknown => Ok(None),
+                    SubmitOutcome::NotAttempted(error) => Err(error),
+                },
+            )?;
+            return Ok((
+                json!({"status":"browser_submitted","receipt":receipt}),
+                fingerprint,
+            ));
+        }
+        return Ok((
+            json!({"platform":"xiaohongshu","operation":"browser_submit","recordId":record,
+            "title":title,"description":body,"imageCount":count,"account":row.account,
+            "publishTime":row.publish_time,"declarationLabel":prepared.declaration.label()}),
+            fingerprint,
+        ));
     }
     current()?;
     Ok((

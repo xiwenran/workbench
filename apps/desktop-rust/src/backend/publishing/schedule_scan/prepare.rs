@@ -36,7 +36,10 @@ pub(in crate::backend::publishing) use scheduler::list_scheduled_jobs;
 pub(in crate::backend::publishing) use scheduler::conversation_enqueue;
 pub(in crate::backend::publishing) use submission::{conversation_preview, Submit as ChatSchedule};
 pub(in crate::backend::publishing) use materials::conversation_download;
-pub(in crate::backend::publishing) use bitbrowser_preview::{browser_preview_confirmed, browser_preview_offer, BrowserApproval};
+pub(in crate::backend::publishing) use bitbrowser_preview::{
+    browser_preview_confirmed, browser_preview_offer, browser_submit_confirmed, browser_submit_offer,
+    BrowserApproval, PublicationReview,
+};
 pub(in crate::backend) use submission::handle as submit_preparation;
 use materials::Manifest;
 

@@ -11,7 +11,9 @@ mod cdp;
 mod client;
 mod process;
 mod window;
-pub(in crate::backend::publishing) use cdp::{topic_names, Declaration, ImageIdentity, Picture};
+pub(in crate::backend::publishing) use cdp::{
+    topic_names, Declaration, ImageIdentity, Picture, SubmitOutcome,
+};
 
 #[derive(Default)]
 pub(in crate::backend) struct Settings {
@@ -21,9 +23,18 @@ pub(in crate::backend) struct Settings {
 }
 
 struct PreviewReceipt {
-    target: Option<String>,
-    fields: Option<Value>,
+    prepared: Option<ReadyPreview>,
     _sources: tempfile::TempDir,
+}
+
+#[derive(Clone, serde::Serialize)]
+pub(in crate::backend::publishing) struct ReadyPreview {
+    endpoint: tauri::Url,
+    page: cdp::PreparedPage,
+    binding: Value,
+    revision: u64,
+    images: Vec<ImageIdentity>,
+    pub(in crate::backend::publishing) declaration: Declaration,
 }
 
 pub(in crate::backend::publishing) fn bindings_for_preview(
@@ -99,7 +110,7 @@ pub(in crate::backend::publishing) fn browser_preview(
         .map_err(|_| "比特预览状态不可读取")?
         .get(preview.scope)
     {
-        return Err(if receipt.target.is_some() {
+        return Err(if receipt.prepared.is_some() {
             "原记录的比特预览已就绪，请查看原窗口"
         } else {
             "原记录已发起比特预览，请核对原窗口"
@@ -120,8 +131,7 @@ pub(in crate::backend::publishing) fn browser_preview(
         match receipts.entry(preview.scope.into()) {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(PreviewReceipt {
-                    target: None,
-                    fields: None,
+                    prepared: None,
                     _sources: sources,
                 });
                 Ok(())
@@ -131,7 +141,7 @@ pub(in crate::backend::publishing) fn browser_preview(
             }
         }
     };
-    let (target, fields) = cdp::prepare_picture(
+    let page = cdp::prepare_picture(
         &window.endpoint,
         uid,
         preview.title,
@@ -151,13 +161,80 @@ pub(in crate::backend::publishing) fn browser_preview(
     let receipt = receipts
         .get_mut(preview.scope)
         .ok_or("比特原预览回执已变化")?;
-    receipt.target = Some(target);
-    receipt.fields = Some(fields);
+    let topic_count = page.fields["topics"].as_array().map_or(0, Vec::len);
+    receipt.prepared = Some(ReadyPreview {
+        endpoint: window.endpoint,
+        page,
+        binding: preview.binding.clone(),
+        revision: preview.revision,
+        images: preview
+            .pictures
+            .iter()
+            .map(|picture| picture.actual.clone())
+            .collect(),
+        declaration: preview.declaration,
+    });
     Ok(
         json!({"status":"browser_preview_ready","pictureCount":preview.pictures.len(),
-        "topicCount":receipt.fields.as_ref().and_then(|fields| fields["topics"].as_array()).map_or(0, Vec::len),
+        "topicCount":topic_count,
         "declarationLabel":preview.declaration.label()}),
     )
+}
+
+pub(in crate::backend::publishing) fn prepared_preview(
+    backend: &Backend,
+    scope: &str,
+    binding: &Value,
+    revision: u64,
+) -> Result<ReadyPreview, String> {
+    backend
+        .publishing_bitbrowser
+        .previews
+        .lock()
+        .map_err(|_| "比特原预览不可读取")?
+        .get(scope)
+        .and_then(|entry| entry.prepared.as_ref())
+        .filter(|entry| entry.binding == *binding && entry.revision == revision)
+        .cloned()
+        .ok_or_else(|| "当前比特绑定没有已核对的原预览".into())
+}
+
+pub(in crate::backend::publishing) fn publish_prepared(
+    backend: &Backend,
+    project: &str,
+    snapshot: &ReadyPreview,
+    title: &str,
+    body: &str,
+    guard: &impl Fn() -> Result<(), String>,
+) -> SubmitOutcome {
+    let run = || -> Result<SubmitOutcome, String> {
+        guard()?;
+        let connection = local_connection(backend, project)?;
+        if snapshot.revision != connection.revision {
+            return Err("原比特连接已变化".into());
+        }
+        let profile = snapshot.binding["profileId"]
+            .as_str()
+            .ok_or("原比特窗口编号无效")?;
+        let uid = snapshot.binding["accountId"]
+            .as_str()
+            .ok_or("原比特账号编号无效")?;
+        let operation = backend
+            .publishing_bitbrowser
+            .windows
+            .take(&backend.engine.app_data, profile)?;
+        runtime()?.block_on(operation.confirm_endpoint(&connection, &snapshot.endpoint, guard))?;
+        let original = cdp::Original {
+            page: &snapshot.page,
+            account: uid,
+            title,
+            body,
+            images: &snapshot.images,
+            declaration: snapshot.declaration,
+        };
+        Ok(cdp::submit_picture(&snapshot.endpoint, &original, guard))
+    };
+    run().unwrap_or_else(SubmitOutcome::NotAttempted)
 }
 
 #[derive(Deserialize)]

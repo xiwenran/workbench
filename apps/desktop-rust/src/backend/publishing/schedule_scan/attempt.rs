@@ -215,6 +215,30 @@ pub(super) fn submit_once(
     before_wire: impl FnOnce() -> Result<(), String>,
     post: impl FnOnce() -> Option<String>,
 ) -> Result<Receipt, String> {
+    submit_observed(
+        app_data,
+        project,
+        project_id,
+        source,
+        record_id,
+        snapshot,
+        preflight,
+        before_wire,
+        || Ok(post()),
+    )
+}
+
+pub(super) fn submit_observed(
+    app_data: &Path,
+    project: &Dir,
+    project_id: &str,
+    source: &ScanSource,
+    record_id: &str,
+    snapshot: Snapshot<'_>,
+    preflight: impl Fn() -> Result<(), String>,
+    before_wire: impl FnOnce() -> Result<(), String>,
+    post: impl FnOnce() -> Result<Option<String>, String>,
+) -> Result<Receipt, String> {
     let now = now_ms();
     if snapshot.status != "待发布"
         || !(1..=now).contains(&snapshot.publish_time_ms)
@@ -266,11 +290,11 @@ pub(super) fn submit_once(
     if !root_is_current(app_data, &root)? {
         return Err(WRITE.into());
     }
-    let final_preflight = before_wire().and_then(|_| preflight());
-    let task_id = final_preflight
+    let outcome = before_wire().and_then(|_| preflight()).and_then(|_| post());
+    let task_id = outcome
         .as_ref()
         .ok()
-        .and_then(|_| post())
+        .and_then(|id| id.clone())
         .filter(|id| {
             !id.is_empty()
                 && id.len() <= 512
@@ -282,7 +306,7 @@ pub(super) fn submit_once(
             receipt.task_id = task_id;
         }
     }
-    receipt.state = if final_preflight.is_err() {
+    receipt.state = if outcome.is_err() {
         State::FailedConfirmed
     } else if receipt.task_id.is_some() {
         State::Accepted
@@ -301,7 +325,7 @@ pub(super) fn submit_once(
         &updated,
     )?;
     release(&root, &retired, &lock)?;
-    final_preflight.map(|_| receipt)
+    outcome.map(|_| receipt)
 }
 
 fn now_ms() -> i64 {

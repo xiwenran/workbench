@@ -208,8 +208,18 @@ impl Use<'_> {
         window: &Window,
         guard: &impl Fn() -> Result<(), String>,
     ) -> Result<(), String> {
+        self.confirm_endpoint(connection, &window.endpoint, guard)
+            .await
+    }
+
+    pub(super) async fn confirm_endpoint(
+        &self,
+        connection: &Connection,
+        endpoint: &Url,
+        guard: &impl Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
         guard()?;
-        if existing(connection, &self.profile, guard).await?.as_ref() != Some(&window.endpoint) {
+        if existing(connection, &self.profile, guard).await?.as_ref() != Some(endpoint) {
             return Err("比特原窗口归属已变化，请检查当前窗口".into());
         }
         guard()

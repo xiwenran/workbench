@@ -1,5 +1,5 @@
 use super::{field, Browser, ACCOUNT, CREATOR};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -9,7 +9,10 @@ use std::{
 use tauri::Url;
 
 mod fields;
+mod submission;
 pub(in crate::backend::publishing) use fields::{topic_names, Declaration};
+pub(in crate::backend::publishing) use submission::SubmitOutcome;
+pub(in crate::backend::publishing::bitbrowser) use submission::{submit_picture, Original};
 
 const PUBLISH_PAGE: &str =
     "https://creator.xiaohongshu.com/publish/publish?source=official&target=image";
@@ -84,13 +87,21 @@ pub(in crate::backend::publishing) struct Picture {
     pub(in crate::backend::publishing) actual: ImageIdentity,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(in crate::backend::publishing) struct ImageIdentity {
     pub(in crate::backend::publishing) width: u32,
     pub(in crate::backend::publishing) height: u32,
     pub(in crate::backend::publishing) sha256: String,
     pub(in crate::backend::publishing) pixels: String,
+}
+
+#[derive(Clone, Serialize)]
+pub(in crate::backend::publishing::bitbrowser) struct PreparedPage {
+    pub(super) target: String,
+    frame: String,
+    loader: String,
+    pub(in crate::backend::publishing::bitbrowser) fields: Value,
 }
 
 pub(in crate::backend::publishing::bitbrowser) fn prepare_picture(
@@ -102,7 +113,7 @@ pub(in crate::backend::publishing::bitbrowser) fn prepare_picture(
     declaration: Declaration,
     guard: &impl Fn() -> Result<(), String>,
     mark_page: impl FnOnce() -> Result<(), String>,
-) -> Result<(String, Value), String> {
+) -> Result<PreparedPage, String> {
     let topics = fields::topic_names(body)?;
     guard()?;
     let mut browser = Browser::connect(endpoint)?;
@@ -238,7 +249,12 @@ pub(in crate::backend::publishing::bitbrowser) fn prepare_picture(
     page.check()?;
     page.verify_text(TITLE, title)?;
     let fields = page.verify_content_settings(body, &topics, declaration)?;
-    Ok((target.to_owned(), fields))
+    Ok(PreparedPage {
+        target: target.to_owned(),
+        frame: page.frame.to_owned(),
+        loader: page.loader.to_owned(),
+        fields,
+    })
 }
 
 struct Page<'a, G> {
@@ -566,7 +582,7 @@ fn bitbrowser_preview_fills_only_the_new_bound_editor() {
         path: "/fixture/1.png".into(),
         actual: serde_json::from_value(image).unwrap(),
     };
-    let (target, fields) = prepare_picture(
+    let prepared = prepare_picture(
         &endpoint,
         uid,
         "标题",
@@ -577,9 +593,12 @@ fn bitbrowser_preview_fills_only_the_new_bound_editor() {
         || Ok(()),
     )
     .unwrap();
-    assert_eq!(target, "prepared-page");
-    assert_eq!(fields["topics"][0]["id"], uid);
-    assert_eq!(fields["settings"]["declaration"], "笔记含AI合成内容");
+    assert_eq!(prepared.target, "prepared-page");
+    assert_eq!(prepared.fields["topics"][0]["id"], uid);
+    assert_eq!(
+        prepared.fields["settings"]["declaration"],
+        "笔记含AI合成内容"
+    );
     server.join().unwrap();
     assert!(done.load(Ordering::Relaxed));
 }
