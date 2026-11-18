@@ -2,7 +2,7 @@ use super::{
     super::{
         child, directory_current, ensure_dir, qianfan, read_limited, settings, write_new, Backend,
     },
-    images,
+    images, save, DraftOperation,
 };
 use cap_std::fs::Dir;
 use serde::Deserialize;
@@ -36,7 +36,7 @@ pub(super) fn prepare(
     request: &Request,
     delivery: &[Value],
     editor_revision: Option<&str>,
-    upload_images: bool,
+    operation: DraftOperation,
     current: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
     let product = draft_fields(source, &request.note_template)?;
@@ -95,8 +95,11 @@ pub(super) fn prepare(
         }
         verify_stored(project, root, &key, &plan, &guard)?;
         let skus = browser_skus(&plan["product"]["skus"], delivery)?;
-        let mut editor = if upload_images {
-            crate::backend::publishing::upload_qianfan_draft_images(
+        let mut editor = match operation {
+            DraftOperation::Save => {
+                return save::run(backend, &binding, &plan, Some(&skus), &guard)
+            }
+            DraftOperation::Images => crate::backend::publishing::upload_qianfan_draft_images(
                 backend,
                 &binding,
                 &plan,
@@ -104,9 +107,8 @@ pub(super) fn prepare(
                 &guard,
                 || images::stage_upload(project, root, source, &images, app, &guard),
                 || mark_attempt(project, root, &key, &plan, IMAGE_ATTEMPT, &guard),
-            )?
-        } else {
-            crate::backend::publishing::open_qianfan_draft_editor(
+            )?,
+            DraftOperation::Editor => crate::backend::publishing::open_qianfan_draft_editor(
                 backend,
                 &binding,
                 &plan,
@@ -114,13 +116,65 @@ pub(super) fn prepare(
                 &guard,
                 || mark_attempt(project, root, &key, &plan, EDITOR_ATTEMPT, &guard),
                 || verify_stored(project, root, &key, &plan, &guard),
-            )?
+            )?,
+            DraftOperation::Prepare => return Err("千帆准备请求不应提供编辑清单版本".into()),
         };
         editor["sourceRevision"] = source["sourceRevision"].clone();
         return Ok(editor);
     }
     let path = store(project, root, &key, &plan, &guard)?;
     Ok(json!({"sourceRevision":source["sourceRevision"],"plan":plan,"path":path}))
+}
+
+pub(in crate::backend::products) fn readback(
+    backend: &Backend,
+    project_id: &str,
+    revision: &str,
+) -> Result<Value, String> {
+    if revision.len() != 64
+        || !revision
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err("原千帆准备清单版本无效".into());
+    }
+    let (project, root) = super::super::project_directory(backend, project_id)?;
+    let missing = "本商品工作区找不到原千帆准备清单";
+    let goods = child(&root, "商品")?.ok_or(missing)?;
+    let drafts = child(&goods, "千帆草稿")?.ok_or(missing)?;
+    let dir = child(&drafts, revision)?.ok_or(missing)?;
+    let bytes = read_limited(&dir, PLAN_FILE, PLAN_LIMIT)?;
+    let saved: Value = serde_json::from_slice(&bytes).map_err(|_| "原千帆准备清单无法读取")?;
+    let mut content = saved.clone();
+    content
+        .as_object_mut()
+        .ok_or("原千帆准备清单结构无效")?
+        .remove("planRevision");
+    if saved["planRevision"] != revision
+        || saved["projectId"] != project_id
+        || saved["status"] != "prepared"
+        || saved["version"] != 1
+        || fingerprint(&content) != revision
+    {
+        return Err("原千帆准备清单已变化".into());
+    }
+    let app = &backend.engine.app_data;
+    let binding = settings::qianfan_binding(app)?;
+    if saved["template"]["windowId"] != binding[1] || saved["template"]["shopName"] != binding[2] {
+        return Err("请用原千帆店铺和比特窗口回查这份草稿".into());
+    }
+    let guard = || {
+        if backend.closing.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("工作台正在关闭".into());
+        }
+        super::super::product_scope(backend, project_id, &project, &root)?;
+        directory_current(&project.join("商品").join("千帆草稿").join(revision), &dir)?;
+        if settings::qianfan_binding(app)? != binding {
+            return Err("原千帆店铺或比特窗口已变化".into());
+        }
+        Ok(())
+    };
+    save::run(backend, &binding, &saved, None, &guard)
 }
 
 fn browser_skus(skus: &Value, delivery: &[Value]) -> Result<Vec<Value>, String> {

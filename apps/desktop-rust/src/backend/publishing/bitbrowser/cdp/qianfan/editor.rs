@@ -9,15 +9,19 @@ use tauri::Url;
 const PATH: &str = "/app-item/good/create";
 const TITLE: &str = "系统已自动在商品标题前拼接品牌名称，请勿重复填写品牌名称。";
 const CATEGORY: &str = "电子资源>课件/教案/手抄报";
+mod attributes;
 mod images;
+mod save;
 mod specs;
 pub(in crate::backend::publishing::bitbrowser) use images::upload as upload_images;
+pub(in crate::backend::publishing::bitbrowser) use save::{check_draft, click_save};
 
 #[derive(Clone)]
 pub(in crate::backend::publishing::bitbrowser) struct EditorPage {
     target: String,
     frame: String,
     loader: String,
+    path: String,
     image_baseline: Option<Vec<Vec<String>>>,
 }
 
@@ -28,6 +32,7 @@ pub(in crate::backend::publishing::bitbrowser) fn open_editor(
     seller: &str,
     text: [&str; 2],
     skus: &[Value],
+    pages: &str,
     prior: Option<&EditorPage>,
     guard: &impl Fn() -> Result<(), String>,
     begin: impl FnOnce() -> Result<(), String>,
@@ -48,11 +53,11 @@ pub(in crate::backend::publishing::bitbrowser) fn open_editor(
     guard()?;
     let mut browser = Browser::connect_bounded(endpoint, 2 * RESPONSE_LIMIT)?;
     if let Some(prior) = prior {
-        let pages = browser.command("Target.getTargets", json!({}), None)?;
-        let pages = pages["targetInfos"]
+        let targets = browser.command("Target.getTargets", json!({}), None)?;
+        let targets = targets["targetInfos"]
             .as_array()
             .ok_or("无法确认上次打开的草稿编辑页")?;
-        if pages.iter().any(|page| page["targetId"] == prior.target) {
+        if targets.iter().any(|page| page["targetId"] == prior.target) {
             let session = attach(&mut browser, &prior.target, guard)?;
             verify(&mut browser, prior, &session, shop, &query, text, guard)?;
             specs::Form {
@@ -64,6 +69,15 @@ pub(in crate::backend::publishing::bitbrowser) fn open_editor(
                 guard,
             }
             .verify(skus)?;
+            attributes::Form {
+                browser: &mut browser,
+                page: prior,
+                session: &session,
+                shop,
+                query: &query,
+                guard,
+            }
+            .wait(pages, false)?;
             show(&mut browser, &prior.target, guard)?;
             return Ok((prior.clone(), true));
         }
@@ -102,6 +116,7 @@ pub(in crate::backend::publishing::bitbrowser) fn open_editor(
             target: target.clone(),
             frame: field(&navigation, "frameId")?.into(),
             loader: field(&navigation, "loaderId")?.into(),
+            path: PATH.into(),
             image_baseline: None,
         };
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -132,7 +147,15 @@ pub(in crate::backend::publishing::bitbrowser) fn open_editor(
             guard()?;
             let check = scoped(&mut browser, &page, &session, shop, &query, guard);
             if check.is_ok() {
-                let observed = evaluate(&mut browser, &session, &query, shop, None, guard)?;
+                let observed = evaluate(
+                    &mut browser,
+                    &page.path,
+                    &session,
+                    &query,
+                    shop,
+                    None,
+                    guard,
+                )?;
                 if let [Some(title), Some(description)] =
                     [observed[0].as_str(), observed[1].as_str()]
                 {
@@ -151,7 +174,16 @@ pub(in crate::backend::publishing::bitbrowser) fn open_editor(
             }
             scoped(&mut browser, &page, &session, shop, &query, guard)?;
             let edit = json!({"index":index,"before":before[index],"value":value});
-            if evaluate(&mut browser, &session, &query, shop, Some(edit), guard)? != true {
+            if evaluate(
+                &mut browser,
+                &page.path,
+                &session,
+                &query,
+                shop,
+                Some(edit),
+                guard,
+            )? != true
+            {
                 return Err("千帆表单字段发生变化，停止填写".into());
             }
         }
@@ -165,6 +197,15 @@ pub(in crate::backend::publishing::bitbrowser) fn open_editor(
             guard,
         }
         .fill(skus)?;
+        attributes::Form {
+            browser: &mut browser,
+            page: &page,
+            session: &session,
+            shop,
+            query: &query,
+            guard,
+        }
+        .fill(pages)?;
         verify(&mut browser, &page, &session, shop, &query, text, guard)?;
         page.image_baseline =
             images::snapshot(&mut browser, &page, &session, shop, &query, skus, guard).ok();
@@ -236,7 +277,7 @@ fn scoped(
         session,
         &page.frame,
         &page.loader,
-        PATH,
+        &page.path,
         Some(query),
         shop,
         guard,
@@ -254,7 +295,7 @@ fn verify(
     guard: &impl Fn() -> Result<(), String>,
 ) -> Result<(), String> {
     scoped(browser, page, session, shop, query, guard)?;
-    if evaluate(browser, session, query, shop, None, guard)? != json!(text) {
+    if evaluate(browser, &page.path, session, query, shop, None, guard)? != json!(text) {
         return Err("本次编辑页标题或详情与准备清单不符".into());
     }
     Ok(())
@@ -287,6 +328,7 @@ fn show(
 
 fn evaluate(
     browser: &mut Browser,
+    path: &str,
     session: &str,
     query: &str,
     shop: &str,
@@ -296,7 +338,7 @@ fn evaluate(
     guard()?;
     let reply = browser.command(
         "Runtime.evaluate",
-        json!({"expression":editor_script(query,shop,edit),
+        json!({"expression":editor_script(path,query,shop,edit),
         "returnByValue":true,"userGesture":false}),
         Some(session),
     )?;
@@ -307,7 +349,7 @@ fn evaluate(
     Ok(reply["result"]["value"].clone())
 }
 
-fn editor_script(query: &str, shop: &str, edit: Option<Value>) -> String {
+fn editor_script(path: &str, query: &str, shop: &str, edit: Option<Value>) -> String {
     format!(
         r#"(() => {{
       if(location.origin!=={origin} || location.pathname!=={path} || location.search!=={search} || location.hash) return null;
@@ -335,7 +377,7 @@ fn editor_script(query: &str, shop: &str, edit: Option<Value>) -> String {
       return true;
     }})()"#,
         origin = json!(ORIGIN),
-        path = json!(PATH),
+        path = json!(path),
         search = json!(format!("?{query}")),
         shop = json!(shop),
         title = json!(TITLE),

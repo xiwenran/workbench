@@ -1,4 +1,4 @@
-use super::{attach, scoped, show, specs, verify, Browser, EditorPage, CATEGORY, ORIGIN, PATH};
+use super::{attach, scoped, show, specs, verify, Browser, EditorPage, CATEGORY, ORIGIN};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -123,7 +123,7 @@ pub(in crate::backend::publishing::bitbrowser) fn upload(
     Ok(completed)
 }
 
-fn selectors(skus: &[Value]) -> Result<Vec<Value>, String> {
+pub(super) fn selectors(skus: &[Value]) -> Result<Vec<Value>, String> {
     let mut result = vec![
         json!({"kind":"main","name":""}),
         json!({"kind":"detail","name":""}),
@@ -200,7 +200,7 @@ impl<F: Fn() -> Result<(), String>> Form<'_, F> {
             .as_object_mut()
             .ok_or("千帆图片分组无效")?
             .extend(request.as_object().ok_or("千帆图片操作无效")?.clone());
-        let scope = json!({"origin":ORIGIN,"path":PATH,"search":format!("?{}",self.query),
+        let scope = json!({"origin":ORIGIN,"path":self.page.path,"search":format!("?{}",self.query),
             "shop":self.shop,"category":CATEGORY});
         let expression = format!("{}({scope},{params})", include_str!("images_form.js"));
         let reply = self.browser.command(
@@ -351,7 +351,7 @@ impl<F: Fn() -> Result<(), String>> Form<'_, F> {
     }
 }
 
-fn original_url(raw: &str) -> Result<Url, String> {
+pub(super) fn original_url(raw: &str) -> Result<Url, String> {
     let mut url = Url::parse(raw).map_err(|_| "千帆图片原地址无效")?;
     let host = url.host_str().unwrap_or_default();
     if url.scheme() != "https"

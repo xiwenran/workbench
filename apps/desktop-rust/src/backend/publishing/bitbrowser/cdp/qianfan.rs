@@ -7,10 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::Url;
-mod price;
 mod editor;
+mod price;
+pub(in crate::backend::publishing::bitbrowser) use editor::{
+    check_draft, click_save, open_editor, upload_images, EditorPage,
+};
 pub(in crate::backend::publishing::bitbrowser) use price::apply_sku;
-pub(in crate::backend::publishing::bitbrowser) use editor::{open_editor, upload_images, EditorPage};
 
 const ORIGIN: &str = "https://ark.xiaohongshu.com";
 const PAGE: &str = "/app-item/good/edit/";
@@ -52,6 +54,7 @@ struct ProductPage {
     loader: String,
     path: String,
     draft: bool,
+    returns_code: Option<u64>,
 }
 
 fn read(
@@ -132,7 +135,10 @@ fn read(
     {
         return Err("千帆只读结果在读取期间发生变化".into());
     }
-    let result = product_snapshot(decode_product_response(&response)?, shop, product, draft, seller)?;
+    let raw = decode_product_response(&response)?;
+    let returns_code =
+        count(&product_data(&raw)?["product"]["productDetail"]["item"]["freeReturn"]);
+    let result = product_snapshot(raw, shop, product, draft, seller)?;
     check_page(
         browser,
         session,
@@ -158,6 +164,7 @@ fn read(
         loader: loader.into(),
         path,
         draft,
+        returns_code,
     })
 }
 

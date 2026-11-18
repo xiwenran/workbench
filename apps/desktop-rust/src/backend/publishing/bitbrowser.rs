@@ -58,6 +58,7 @@ pub(in crate::backend) fn open_qianfan_draft_editor(
     let seller = plan["template"]["sellerId"].as_str().ok_or("草稿准备清单缺少卖家")?;
     let title = plan["product"]["title"].as_str().ok_or("草稿准备清单缺少商品标题")?;
     let details = plan["product"]["description"].as_str().unwrap_or_default();
+    let pages = plan["product"]["pageRange"].as_str().ok_or("草稿准备清单缺少页数范围")?;
     let mut editors = backend.publishing_bitbrowser.product_editors.lock()
         .map_err(|_| "千帆编辑页状态暂不可用")?;
     with_product_window(backend, address, window, guard, |endpoint| {
@@ -66,7 +67,7 @@ pub(in crate::backend) fn open_qianfan_draft_editor(
             return Err("本次编辑使用的比特窗口已变化，请先核对原编辑页".into());
         }
         let (page, reused) = cdp::qianfan_editor(
-            endpoint, shop, template, seller, [title, details], skus, prior.map(|entry| &entry.page), guard, begin, before_edit,
+            endpoint, shop, template, seller, [title, details], skus, pages, prior.map(|entry| &entry.page), guard, begin, before_edit,
         )?;
         if !reused {
             editors.insert(revision.into(), ProductEditor {
@@ -75,6 +76,46 @@ pub(in crate::backend) fn open_qianfan_draft_editor(
         }
         Ok(json!({"planRevision":revision,"stage":"fields_ready","templateProductId":template,
             "skuCount":skus.len(),"reused":reused}))
+    })
+}
+
+pub(in crate::backend) fn save_qianfan_draft(
+    backend:&Backend,binding:&[String;3],plan:&Value,skus:&[Value],guard:&impl Fn()->Result<(),String>,
+    mark:impl FnOnce(&[Vec<String>])->Result<(),String>,
+    observed:impl FnOnce(&str)->Result<(),String>,
+)->Result<String,String>{
+    let [address,window,shop]=binding;
+    let revision=plan["planRevision"].as_str().ok_or("草稿清单版本缺失")?;
+    let template=plan["template"]["productId"].as_str().ok_or("草稿模板编号缺失")?;
+    let title=plan["product"]["title"].as_str().ok_or("草稿标题缺失")?;
+    let details=plan["product"]["description"].as_str().unwrap_or_default();
+    let pages=plan["product"]["pageRange"].as_str().ok_or("草稿页数范围缺失")?;
+    let editors=backend.publishing_bitbrowser.product_editors.lock().map_err(|_|"千帆编辑页状态暂不可用")?;
+    let editor=editors.get(revision).ok_or("请先填写本次草稿商品及图片")?;
+    let proof=editor.picture_proof.as_ref().ok_or("请先完成本次草稿图片核对")?;
+    if editor.transfer.is_some(){return Err("本次图片上传结果尚未确认".into());}
+    with_product_window(backend,address,window,guard,|endpoint|{
+        if &editor.endpoint!=endpoint {return Err("千帆原编辑窗口已变化".into());}
+        cdp::qianfan_editor_images(endpoint,&editor.page,shop,template,[title,details],skus,
+            &proof.files,Some(&proof.urls),guard,||Err("本次保存流程只读核对图片".into()))?;
+        let id=cdp::qianfan_click_save(endpoint,&editor.page,shop,template,[title,details],
+            skus,pages,&proof.urls,guard,||mark(&proof.urls))?;
+        observed(&id)?;
+        Ok(id)
+    })
+}
+
+pub(in crate::backend) fn read_saved_qianfan_draft(
+    backend:&Backend,binding:&[String;3],plan:&Value,skus:&[Value],draft:&str,
+    pictures:&[Vec<String>],delivery:&[String],guard:&impl Fn()->Result<(),String>,
+)->Result<(),String>{
+    let [address,window,shop]=binding;
+    let seller=plan["template"]["sellerId"].as_str().ok_or("草稿卖家编号缺失")?;
+    let title=plan["product"]["title"].as_str().ok_or("草稿标题缺失")?;
+    let details=plan["product"]["description"].as_str().unwrap_or_default();
+    let pages=plan["product"]["pageRange"].as_str().ok_or("草稿页数范围缺失")?;
+    with_product_window(backend,address,window,guard,|endpoint|{
+        cdp::qianfan_check_draft(endpoint,shop,seller,draft,[title,details],skus,pages,pictures,delivery,guard)
     })
 }
 

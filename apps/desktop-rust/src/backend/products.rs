@@ -22,6 +22,7 @@ mod qianfan;
 pub(crate) use qianfan::{compatible_sku_snapshot, SkuValue};
 mod share;
 mod source;
+pub(crate) use source::draft_delivery_digest;
 mod tool;
 mod upload;
 pub(super) use tool::bind as bind_conversation_tool;
@@ -62,6 +63,8 @@ pub(super) enum Action {
     PrepareProductDraft,
     OpenProductDraftEditor,
     UploadProductDraftImages,
+    SaveProductDraft,
+    ReadSavedProductDraft,
     ProductSnapshot,
     ProductPrice,
 }
@@ -89,6 +92,8 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::POST, "feishu/source/draft") => Some(Action::PrepareProductDraft),
         (&Method::POST, "feishu/source/draft-editor") => Some(Action::OpenProductDraftEditor),
         (&Method::POST, "feishu/source/draft-images") => Some(Action::UploadProductDraftImages),
+        (&Method::POST, "feishu/source/draft-save") => Some(Action::SaveProductDraft),
+        (&Method::POST, "feishu/source/draft-readback") => Some(Action::ReadSavedProductDraft),
         (&Method::POST, "qianfan/snapshot") => Some(Action::ProductSnapshot),
         (&Method::POST, "qianfan/price") => Some(Action::ProductPrice),
         (
@@ -174,6 +179,14 @@ struct PrepareProductDraft {
     source_revision: String,
     draft: source::DraftRequest,
     plan_revision: Option<String>,
+    confirmed: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase",deny_unknown_fields)]
+struct ReadSavedProductDraft {
+    project_id:String,
+    plan_revision:String,
 }
 
 pub(super) async fn handle(
@@ -195,6 +208,8 @@ pub(super) async fn handle(
             | Action::PrepareProductDraft
             | Action::OpenProductDraftEditor
             | Action::UploadProductDraftImages
+            | Action::SaveProductDraft
+            | Action::ReadSavedProductDraft
             | Action::ProductSnapshot
             | Action::ProductPrice
     ) {
@@ -209,18 +224,31 @@ pub(super) async fn handle(
         let app = &backend.engine.app_data;
         let resources = backend.engine.runtime.resources();
         match action {
-            Action::PrepareProductDraft | Action::OpenProductDraftEditor | Action::UploadProductDraftImages => {
+            Action::ReadSavedProductDraft => {
+                let input:ReadSavedProductDraft=serde_json::from_slice(&body).map_err(|_|"千帆草稿回查请求无效")?;
+                Ok(json_response(StatusCode::OK,source::readback_draft(
+                    &backend,&input.project_id,&input.plan_revision,
+                )?))
+            }
+            Action::PrepareProductDraft | Action::OpenProductDraftEditor | Action::UploadProductDraftImages
+            | Action::SaveProductDraft => {
                 let input: PrepareProductDraft = serde_json::from_slice(&body)
                     .map_err(|_| "千帆草稿准备请求无效")?;
-                let editor_revision = match action {
-                    Action::OpenProductDraftEditor | Action::UploadProductDraftImages =>
-                        Some(input.plan_revision.as_deref().ok_or("请选择已核对的草稿清单")?),
-                    _ if input.plan_revision.is_none() => None,
-                    _ => return Err("准备千帆草稿请求含有意外清单版本".into()),
+                let operation = match action {
+                    Action::PrepareProductDraft if input.plan_revision.is_none() => source::DraftOperation::Prepare,
+                    Action::OpenProductDraftEditor => source::DraftOperation::Editor,
+                    Action::UploadProductDraftImages => source::DraftOperation::Images,
+                    Action::SaveProductDraft if input.confirmed == Some(true) => source::DraftOperation::Save,
+                    _ => return Err("请选择已核对的草稿清单并明确操作".into()),
+                };
+                let editor_revision = if matches!(operation,source::DraftOperation::Prepare) {
+                    None
+                } else {
+                    Some(input.plan_revision.as_deref().ok_or("请选择已核对的草稿清单")?)
                 };
                 Ok(json_response(StatusCode::OK, source::prepare_draft(
                     &backend, &input.project_id, input.source, &input.source_revision, input.draft, editor_revision,
-                    matches!(action,Action::UploadProductDraftImages),
+                    operation,
                 )?))
             }
             Action::CheckProductDelivery => {

@@ -1,4 +1,4 @@
-use super::{scoped, Browser, EditorPage, CATEGORY, ORIGIN, PATH};
+use super::{scoped, Browser, EditorPage, CATEGORY, ORIGIN};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -21,7 +21,7 @@ impl<F: Fn() -> Result<(), String>> Form<'_, F> {
             self.query,
             self.guard,
         )?;
-        let scope = json!({"origin":ORIGIN,"path":PATH,"search":format!("?{}",self.query),
+        let scope = json!({"origin":ORIGIN,"path":self.page.path,"search":format!("?{}",self.query),
             "shop":self.shop,"category":CATEGORY});
         let script = format!("{}({scope},{request})", include_str!("specs_form.js"));
         let reply = self.browser.command(
@@ -131,14 +131,40 @@ impl<F: Fn() -> Result<(), String>> Form<'_, F> {
     }
 
     pub(super) fn verify(&mut self, skus: &[Value]) -> Result<(), String> {
+        self.verify_with(skus, |_, observed, sku| matches_sku(observed, sku))
+    }
+
+    pub(super) fn verify_saved(
+        &mut self,
+        skus: &[Value],
+        delivery: &[String],
+    ) -> Result<(), String> {
+        self.verify_with(skus, |index, observed, sku| {
+            observed["priceFen"]
+                .as_str()
+                .and_then(|value| value.parse::<u64>().ok())
+                == sku["priceFen"].as_u64()
+                && observed["stock"]
+                    .as_str()
+                    .and_then(|value| value.parse::<u64>().ok())
+                    == sku["stock"].as_u64()
+                && saved_delivery_matches(&observed["link"], &observed["note"], delivery.get(index))
+        })
+    }
+
+    fn verify_with(
+        &mut self,
+        skus: &[Value],
+        matches: impl Fn(usize, &Value, &Value) -> bool,
+    ) -> Result<(), String> {
         let names = sku_names(skus)?;
         if self.names()?.0 != names {
             return Err("已填写的规格与原准备清单不符".into());
         }
         self.run(json!({"op":"top"}))?;
-        for (sku, name) in skus.iter().zip(&names) {
+        for (index, (sku, name)) in skus.iter().zip(&names).enumerate() {
             let row = self.row(name, &names, true)?;
-            if !matches_sku(&row, sku) {
+            if !matches(index, &row, sku) {
                 return Err("千帆规格价格、库存或发货字段未按准备清单保留".into());
             }
         }
@@ -151,6 +177,15 @@ impl<F: Fn() -> Result<(), String>> Form<'_, F> {
         }
         Ok(())
     }
+}
+
+pub(super) fn saved_delivery_matches(link: &Value, note: &Value, proof: Option<&String>) -> bool {
+    link.as_str()
+        .zip(note.as_str())
+        .zip(proof)
+        .is_some_and(|((link, note), proof)| {
+            crate::backend::draft_delivery_digest(link, note) == *proof
+        })
 }
 
 fn sku_names(skus: &[Value]) -> Result<Vec<String>, String> {

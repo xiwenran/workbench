@@ -24,6 +24,7 @@ mod history;
 mod knowledge;
 mod products;
 pub(crate) use products::{compatible_sku_snapshot, SkuValue};
+pub(crate) use products::draft_delivery_digest;
 pub(crate) use products::settings::Action as ProductSettingsAction;
 pub(crate) use products::conversation_tool_spec as product_tool_spec;
 pub(crate) mod document_export;

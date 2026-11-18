@@ -10,7 +10,10 @@ use std::{
 mod delivery;
 mod draft;
 mod images;
+mod save;
+pub(super) use draft::readback as readback_draft;
 pub(super) use draft::Request as DraftRequest;
+pub(crate) use save::delivery_digest as draft_delivery_digest;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -66,7 +69,7 @@ pub(super) fn prepare_draft(
     revision: &str,
     request: DraftRequest,
     editor_revision: Option<&str>,
-    upload_images: bool,
+    operation: DraftOperation,
 ) -> Result<Value, String> {
     load(
         backend,
@@ -76,10 +79,18 @@ pub(super) fn prepare_draft(
             revision,
             request: &request,
             editor_revision,
-            upload_images,
+            operation,
         },
         &|| Ok(()),
     )
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum DraftOperation {
+    Prepare,
+    Editor,
+    Images,
+    Save,
 }
 
 #[derive(Clone, Copy)]
@@ -94,7 +105,7 @@ enum Action<'a> {
         revision: &'a str,
         request: &'a DraftRequest,
         editor_revision: Option<&'a str>,
-        upload_images: bool,
+        operation: DraftOperation,
     },
 }
 
@@ -177,7 +188,7 @@ fn load(
         Action::PrepareDraft {
             request,
             editor_revision,
-            upload_images,
+            operation,
             ..
         } => {
             let ids = delivery::selected_records(&result)?;
@@ -201,7 +212,7 @@ fn load(
                 request,
                 &receipt.fields,
                 editor_revision,
-                upload_images,
+                operation,
                 &guard,
             )
         }
