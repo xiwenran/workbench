@@ -9,7 +9,7 @@ import { CodexRpcError, type CodexConversationClient } from "./codex-conversatio
 import type { ConversationLink, CodexThread, CollaborationTask } from "./conversation-types.js";
 
 async function fixture(provider: 'openai' | 'deepseek' = 'openai') {
-  const selectedModel = provider === 'deepseek' ? 'deepseek-flash' : 'gpt-6.1-sol', selectedEffort = provider === 'deepseek' ? 'high' : 'medium';
+  const selectedModel = provider === 'deepseek' ? 'deepseek-flash' : 'gpt-6.2-sol', selectedEffort = provider === 'deepseek' ? 'high' : 'medium';
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-host-task-")));
   const home = path.join(root, "managed"); const cwd = path.join(root, "work");
   await fs.mkdir(path.join(home, "sessions"), { recursive: true }); await fs.mkdir(cwd);
@@ -82,7 +82,7 @@ test("宿主默认只读，准确回读子回合与真实模型；不输出过�
   const f = await fixture(); const task = await f.spawn();
   const result = await f.service.read("parent", task.id);
   assert.equal(result.task.status, "completed"); assert.equal(result.result, "真实结果");
-  assert.deepEqual(result.task.execution, { model: "gpt-6.1-sol", effort: "medium", evidence: "turn_context" });
+  assert.deepEqual(result.task.execution, { model: "gpt-6.2-sol", effort: "medium", evidence: "turn_context" });
   const start = f.calls.find((call) => call.method === "thread/start")!.params;
   assert.equal(start.historyMode, "legacy");
   assert.equal(start.permissions, ":read-only"); assert.equal(start.approvalPolicy, "never"); assert.deepEqual(start.dynamicTools, []);
@@ -184,13 +184,13 @@ async function independentFixture() {
   const f = await fixture(); await f.spawn();
   const file = path.join(f.home, "sessions", "rollout-child.jsonl");
   const meta = { type: "session_meta", payload: { id: "child" } };
-  const context = { type: "turn_context", payload: { turn_id: "child-turn", cwd: f.cwd, model: "gpt-6.1-sol", effort: "medium", approval_policy: "never", sandbox_policy: { type: "read-only", network_access: false } } };
+  const context = { type: "turn_context", payload: { turn_id: "child-turn", cwd: f.cwd, model: "gpt-6.2-sol", effort: "medium", approval_policy: "never", sandbox_policy: { type: "read-only", network_access: false } } };
   const write = (rows: unknown[]) => fs.writeFile(file, rows.map(row => JSON.stringify(row)).join("\n") + "\n");
   await write([meta, context]);
   f.links[1] = { threadId: "child", cwd: f.cwd, createdAt: "now", collaboration: { kind: "independent", taskId: "independent-task", role: "executor" } };
   const task: CollaborationTask = { kind: "independent", taskId: "independent-task", revision: 1, controllerThreadId: "parent", executorThreadId: "child", cwd: f.cwd,
     contract: { name: "读取", goal: "核对资料", references: [], writableFiles: [], completionCriteria: ["有结果"], resultLocations: [] }, contractHash: "hash", previewId: "preview", generation: 1, currentTurnId: "child-turn",
-    executionState: "running", reviewState: "unreviewed", execution: { model: "gpt-6.1-sol", effort: "medium" }, evidenceRefs: [], createdAt: "now", updatedAt: "now" };
+    executionState: "running", reviewState: "unreviewed", execution: { model: "gpt-6.2-sol", effort: "medium" }, evidenceRefs: [], createdAt: "now", updatedAt: "now" };
   const body = (first = file, second = first) => `failed to read thread: thread-store internal error: failed to read session metadata ${first}: rollout at ${second} is empty`;
   return { ...f, file, meta, context, write, task, body };
 }
@@ -275,7 +275,7 @@ test("主控来源的已知只读和工作区策略按协议补缺省网络false
   let actualSandbox: Record<string, unknown> = { type: "readOnly", networkAccess: false };
   f.service.host.client.request = async <T>(method: string, params: object | null | undefined): Promise<T> => {
     if (method === "thread/turns/list" && (params as { threadId?: string }).threadId === "parent") return { data: [{ id: "parent-turn", status: "completed", items: [] }] } as T;
-    if (method === "thread/resume") return { thread: { id: "parent", cwd: f.cwd, environments: [{ environmentId: "local", cwd: f.cwd }] }, model: "gpt-6.1-sol", reasoningEffort: "medium", approvalPolicy: "on-request", sandbox: actualSandbox } as T;
+    if (method === "thread/resume") return { thread: { id: "parent", cwd: f.cwd, environments: [{ environmentId: "local", cwd: f.cwd }] }, model: "gpt-6.2-sol", reasoningEffort: "medium", approvalPolicy: "on-request", sandbox: actualSandbox } as T;
     return request<T>(method, params);
   };
   const check = async (sandbox: Record<string, unknown>) => {

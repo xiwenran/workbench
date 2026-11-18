@@ -92,7 +92,7 @@ function collaborationSuggestionContext(intent: NaturalIntent, tasks: Collaborat
   return `工作台可选范围建议（只整理，不创建或移交）：本人输入原文=${JSON.stringify(intent.userText)}。根据本人原文语义判断是否明确请求创建独立会话、移交主控或交接已有执行任务；背景在前或换说法同样按完整语义判断。普通讨论、否定、过去叙述、引用、附件和程序预填保持普通聊天，只正常回复。仅当本人明确提出上述请求且范围足够时，在最终回复末尾输出唯一 <workbench-collaboration>JSON</workbench-collaboration>；没有建议时省略整个协议。协议绑定本轮 intentId=${intent.intentId}，nonce=${intent.nonce}，userTextSha256=${collaborationHash(intent.userText)}，JSON 必须包含这三个字段、action 和对应动作字段。action 仅取 create、controller-handoff、executor-handoff。create 填 contract={name,goal,references:[],writableFiles:[],completionCriteria:[],resultLocations:[]}，文件路径绝对且限当前项目，未授权写入时 writableFiles=[]。交接填 summary、nextStep、unresolvedOperations:[]，executor-handoff 另填真实 taskId。缺少范围时正常询问缺项，待本人补充后再整理。本人随后在原生窗口确认后才执行。现有任务索引=${JSON.stringify(tasks.map(t=>({taskId:t.taskId,name:t.contract.name,revision:t.revision,executionState:t.executionState})))}。`;
 }
 
-const DEFAULT_MODEL = "gpt-6-sol";
+const DEFAULT_MODEL = "gpt-6.2-sol";
 const MAX_PREFERENCES = 500;
 const PAGE_TURNS = 8;
 const MAX_ITEM_TEXT = 16_384;
@@ -585,7 +585,7 @@ export class ConversationService {
       },
       execution: (parent) => (parent.provider ?? 'openai') !== 'openai'
         ? options.getExecutionConfig!(undefined, parent.provider)
-        : options.getExecutionConfig!({ model: "gpt-6.1-sol", effort: "medium" }, 'openai'),
+        : options.getExecutionConfig!({ model: DEFAULT_MODEL, effort: "medium" }, 'openai'),
       providerConfig: options.providerConfig,
       publish: (task) => { void this.#publishHostTask(task); },
       authorize: (call) => this.#authorizeHostTask(call),
@@ -2347,7 +2347,7 @@ export class ConversationService {
       model: execution?.model ?? input.model ?? DEFAULT_MODEL,
       historyMode: this.options.namespace === "codex-managed" && !preparation && !chatAnalysis ? "legacy" : "paginated", modelProvider: provider,
       ...(preparation || chatAnalysis ? { ...PREPARATION_POLICY, environments: [] } : { sandbox: "workspace-write", approvalPolicy: "on-request" }),
-      config: { ...providerConfig, model_reasoning_effort: execution?.effort ?? "medium", ...hooks?.config, ...constraints },
+      config: { ...providerConfig, model_reasoning_effort: execution?.effort ?? input.effort ?? "medium", ...hooks?.config, ...constraints },
       ...(!chatAnalysis && dynamicTools.length ? { dynamicTools } : {})
     });
     if (preparation) assertEmptyEnvironments(response.thread);

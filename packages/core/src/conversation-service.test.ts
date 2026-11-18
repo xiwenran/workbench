@@ -74,6 +74,20 @@ async function productConversationFixture(options: { configured?: boolean; manag
   return { service, fake, executed, root, call };
 }
 
+test("普通会话默认使用 6.2 Sol medium，手选 Astra 或 Terra 保留其档位", async () => {
+  const f = await productConversationFixture();
+  try {
+    const start = () => f.fake.calls.filter(call => call.method === "thread/start").at(-1)!.params;
+    assert.equal(start().model, "gpt-6.2-sol");
+    assert.equal((start().config as Record<string, unknown>).model_reasoning_effort, "medium");
+    for (const [model, effort] of [["gpt-6.2-astra", "high"], ["gpt-6.1-terra", "max"]] as const) {
+      await f.service.start({ cwd: f.root, model, effort });
+      assert.equal(start().model, model);
+      assert.equal((start().config as Record<string, unknown>).model_reasoning_effort, effort);
+    }
+  } finally { await f.service.dispose(); }
+});
+
 test("product dynamic tool registers only with configured managed namespace and retains provider behavior", async () => {
   for (const options of [{}, { configured: false }, { managed: false }]) {
     const f = await productConversationFixture(options);
@@ -732,7 +746,7 @@ async function sourceImportFixture() {
     }
   }
   const fake = new ImportClient(); const service = new ConversationService(path.join(root, "appData"), fake as unknown as CodexConversationClient, undefined, {
-    namespace: "codex-managed", managedCodexHome: managedHome, sourceStore: store, getExecutionConfig: async () => ({ model: "gpt-6.1-sol", effort: "medium" })
+    namespace: "codex-managed", managedCodexHome: managedHome, sourceStore: store, getExecutionConfig: async () => ({ model: "gpt-6.2-astra", effort: "medium" })
   });
   return { root, sourceHome, managedHome, targetCwd, sourceId, sourcePath, content, store, fake, service };
 }
@@ -747,7 +761,7 @@ test("来源导入独立新thread关联，锁按来源ID覆盖不同opaque选择
   await assert.rejects(f.service.importSource(sameSource.sourceKey, { revision: sameSource.revision, cwd: f.targetCwd }), /正在导入/);
   const fork = f.fake.calls.find((call) => call.method === "thread/fork")!;
   assert.notEqual(fork.params.path, f.sourcePath); assert.equal(fork.params.threadId, f.sourceId);
-  assert.equal(fork.params.deferGoalContinuation, true); assert.equal(fork.params.model, "gpt-6.1-sol");
+  assert.equal(fork.params.deferGoalContinuation, true); assert.equal(fork.params.model, "gpt-6.2-astra");
   assert.deepEqual(fork.params.config, { model_reasoning_effort: "medium" });
   assert.equal(fork.params.approvalPolicy, "on-request"); assert.equal(fork.params.sandbox, "workspace-write");
   release(); const result = await first; assert.notEqual(result.thread.id, f.sourceId);

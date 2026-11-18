@@ -207,7 +207,7 @@ export class EchoTaskService {
       }
       const provider = parent.provider ?? 'openai';
       const target = await this.host.execution(parent);
-      if (provider === 'openai' && (target.model !== "gpt-6.1-sol" || target.effort !== "medium")) throw new Error("宿主执行需要账户真实支持的 Sol／medium，不自动换档");
+      if (provider === 'openai' && (target.model !== "gpt-6.2-sol" || target.effort !== "medium")) throw new Error("宿主执行需要账户真实支持的 Sol／medium，不自动换档");
       if (provider !== 'openai' && target.provider !== provider) throw new Error('子任务 AI 服务与父会话不一致。');
       const fixed = await this.host.instructions(parent);
       const isolatedMcp = await this.#isolatedMcpConfig(cwd);
@@ -297,7 +297,7 @@ export class EchoTaskService {
     }
     const execution = await this.host.execution(parent), fixed = await this.host.instructions(parent);
     const provider = parent.provider ?? "openai";
-    if (provider === "openai" && (execution.model !== "gpt-6.1-sol" || execution.effort !== "medium") || provider !== "openai" && execution.provider !== provider) throw new Error("协作执行服务或档位不一致");
+    if (provider === "openai" && (execution.model !== "gpt-6.2-sol" || execution.effort !== "medium") || provider !== "openai" && execution.provider !== provider) throw new Error("协作执行服务或档位不一致");
     const result = await this.host.client.request<NativeSession>("thread/start", {
       cwd: task.cwd, model: execution.model, modelProvider: provider, allowProviderModelFallback: false, historyMode: "paginated", environments: policy.environments,
       approvalPolicy: "never", approvalsReviewer: "user", permissions: policy.permissions,

@@ -86,7 +86,7 @@ export const ECHO_HOOK_FROZEN_SOURCES: Readonly<Record<string, string>> = Object
 export const ECHO_WORKFLOW_HOOK_SOURCES: Readonly<Record<string, string>> = Object.freeze({
   "scripts/shared/cleanup-authorization.py": "64ac007a221f5f1b09427d63b92e87703f3dc6f56970f191954c44a7124add9c",
   ...ECHO_HOOK_FROZEN_SOURCES,
-  "scripts/shared/precheck-self-claim.sh": "a1ce7ae8cf1fd69ccad8d201ca7e1d91c2b0d26ace0b315730ce2ee9995f49a3",
+  "scripts/shared/precheck-self-claim.sh": "7cfc0fba993610774885445ea77d34ab9fc88ce798a6c2d2da32f1f0e2b5e125",
   "scripts/shared/precheck-capture-route.sh": "689c0ff603bb0b965a274dbf922c292db9febacaf174ad2324aa43e7ede701d8",
   "scripts/codex/precheck-zhifa.sh": "c854d897c3e3d7ee9787a6cd012bf638dabe74260262ca4f44fc3517864fd201"
 });
@@ -118,6 +118,7 @@ const preBoardRetirementSourceSets = Object.freeze({
 const prePermissionSourceSets: Record<1 | 2, string> = {"1": "0725a185612394d5fc17e8c39b290e17b680f9671db39bc96d711dbc122830ad", "2": "9fce3d0ad63b547f5e40bc5f3a14bf188868b0debbca0b7e9e229d3bd7753b1f"};
 export const isKnownEchoHookSourceSet = (version: 1 | 2, sources: Record<string, string>) =>
   [sourcesFor(version), previousSourcesFor(version)].some(known => JSON.stringify(sources) === JSON.stringify(known)) ||
+  (version === 2 && hash(JSON.stringify(sources)) === "e458a93b8c9addbb2ce71a0b9d4dd61ef3bd91ae15cfe03efeb063f210486e6a") ||
   hash(JSON.stringify(sources)) === preBoardRetirementSourceSets[version] ||
   hash(JSON.stringify(sources)) === prePermissionSourceSets[version];
 const checksFor = (version: 1 | 2) => version === 2 ? workflowChecks : checks;

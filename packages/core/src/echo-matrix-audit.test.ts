@@ -118,11 +118,11 @@ async function fixture() {
   }
   await fs.writeFile(path.join(root, "config/project-registry.yml"), 'version: 1\nprojects:\n  - {id: sample, path: "~/sample", needs_agents: true, agents_file: AGENTS.md, status: active}\n  - {id: archived, status: archived}\n');
   await fs.writeFile(path.join(root, "config/skill-end-registry.yml"), 'version: 1\nskills:\n  - {name: review, ends: [codex]}\n  - {name: disabled, ends: []}\n');
-  await fs.appendFile(path.join(root, ".agents/skills/subagent-dispatch/SKILL.md"), '\nSol 当前模型 ID：`gpt-6.1-sol`；默认 effort：`medium`\n');
-  await fs.appendFile(path.join(root, "scripts/shared/precheck-self-claim.sh"), '\n"Sol": "gpt-6.1-sol"\n');
+  await fs.appendFile(path.join(root, ".agents/skills/subagent-dispatch/SKILL.md"), '\nSol 当前模型 ID：`gpt-6.2-sol`；默认 effort：`medium`\n');
+  await fs.appendFile(path.join(root, "scripts/shared/precheck-self-claim.sh"), '\n"Sol": "gpt-6.2-sol"\n');
   await fs.mkdir(path.join(root, "scripts/echo-bridge"));
-  await fs.writeFile(path.join(root, "scripts/echo-bridge/bridge_mcp.py"), 'DESKTOP_INTAKE_CREATE_DEFAULT_MODEL = "gpt-6.1-sol"\nraise RuntimeError("source must not execute")\n');
-  await fs.writeFile(path.join(root, "scripts/echo-bridge/mcp_selftest.py"), 'DESKTOP_INTAKE_MODEL = "gpt-6.1-sol"\n');
+  await fs.writeFile(path.join(root, "scripts/echo-bridge/bridge_mcp.py"), 'DESKTOP_INTAKE_CREATE_DEFAULT_MODEL = "gpt-6.2-sol"\nraise RuntimeError("source must not execute")\n');
+  await fs.writeFile(path.join(root, "scripts/echo-bridge/mcp_selftest.py"), 'DESKTOP_INTAKE_MODEL = "gpt-6.2-sol"\n');
   const keyBoundary = "~/.config/anthropic-key post-commit 不能代替会话内 Obsidian 主路径";
   for (const file of ["config/AGENTS.md", "config/CLAUDE.md", "config/rule-sync-matrix.yml"]) await fs.appendFile(path.join(root, file), file.endsWith(".yml") ? '\n# 硬拦 ' + keyBoundary + '\n' : '\n硬拦 ' + keyBoundary + '\n未提交改动 git diff --cached --name-only\n');
   await fs.appendFile(path.join(root, "scripts/shared/precheck-self-claim.sh"), '\n软提醒 硬拦\n');
@@ -485,7 +485,7 @@ test("登记重复、字段类型与路径越界拒绝，模型常量不能靠�
     await fs.writeFile(skill, value); await assert.rejects(auditEchoMatrix(root), /未核实/);
   }
   await fs.writeFile(skill, originalSkill);
-  for (const text of ['# DESKTOP_INTAKE_CREATE_DEFAULT_MODEL = "gpt-6.1-sol"\nDESKTOP_INTAKE_CREATE_DEFAULT_MODEL = "different"', 'DESKTOP_INTAKE_CREATE_DEFAULT_MODEL = "gpt-6.1-sol"\nDESKTOP_INTAKE_CREATE_DEFAULT_MODEL = "gpt-6.1-sol"']) {
+  for (const text of ['# DESKTOP_INTAKE_CREATE_DEFAULT_MODEL = "gpt-6.2-sol"\nDESKTOP_INTAKE_CREATE_DEFAULT_MODEL = "different"', 'DESKTOP_INTAKE_CREATE_DEFAULT_MODEL = "gpt-6.2-sol"\nDESKTOP_INTAKE_CREATE_DEFAULT_MODEL = "gpt-6.2-sol"']) {
     await fs.writeFile(bridge, text); assert.equal((await auditEchoMatrix(root)).registryConfig?.checks.find(check => check.id === "model-machine-values")?.state, "attention");
   }
 });

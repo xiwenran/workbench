@@ -289,7 +289,7 @@ def managed_execution_context(app_data, event, rows, sha, engine_version):
     native = next((row.get("payload", {}) for row in rows if row.get("type") == "session_meta"), {})
     if provider not in ("openai", "deepseek") or link.get("provider", "openai") != provider or parent[0].get("provider", "openai") != provider or native.get("model_provider", "openai") != provider:
         raise ValueError("host task provider mismatch")
-    supported = (task.get("model") == "gpt-6.1-sol" and task.get("effort") == "medium") if provider == "openai" else (task.get("model") in ("deepseek-flash", "deepseek-v4-pro") and task.get("effort") in ("low", "high", "max"))
+    supported = (task.get("model") in ("gpt-6.2-sol", "gpt-6.1-sol") and task.get("effort") == "medium") if provider == "openai" else (task.get("model") in ("deepseek-flash", "deepseek-v4-pro") and task.get("effort") in ("low", "high", "max"))
     if context.get("turn_id") != task["turnId"] or event["turn_id"] != task["turnId"] or not supported or context.get("model") != task["model"] or context.get("effort") != task["effort"]:
         raise ValueError("host task actual execution mismatch")
     policy = context.get("sandbox_policy", {})

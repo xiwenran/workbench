@@ -27,6 +27,7 @@ test("旧 15 项与新 20 项固定来源都可读取，其他组合仍拒绝", 
   assert.equal(isKnownEchoHookSourceSet(2, { ...ECHO_WORKFLOW_HOOK_SOURCES }), true);
   assert.equal(isKnownEchoHookSourceSet(1, previous), true);
   assert.equal(isKnownEchoHookSourceSet(2, previousWorkflow), true);
+  assert.equal(isKnownEchoHookSourceSet(2, { ...ECHO_WORKFLOW_HOOK_SOURCES, "scripts/shared/precheck-self-claim.sh": "a1ce7ae8cf1fd69ccad8d201ca7e1d91c2b0d26ace0b315730ce2ee9995f49a3" }), true);
   assert.equal(isKnownEchoHookSourceSet(2, { ...previousWorkflow, "scripts/pre-push-sanitize.sh": "changed" }), false);
 });
 
@@ -37,6 +38,7 @@ test("看板退役前已安装的固定来源继续识别，任意来源变化�
     sources["scripts/shared/pretool-cross-project-check.sh"] = "daec4bf9c2ad5cc59791d679a27cde50c6c5acee217e91e98c38976428e34259";
     delete sources["scripts/shared/cleanup-authorization.py"];
     delete sources["scripts/shared/storage_permissions.py"];
+    if (version === 2) sources["scripts/shared/precheck-self-claim.sh"] = "a1ce7ae8cf1fd69ccad8d201ca7e1d91c2b0d26ace0b315730ce2ee9995f49a3";
     assert.equal(isKnownEchoHookSourceSet(version, sources), true);
     assert.equal(isKnownEchoHookSourceSet(version === 1 ? 2 : 1, sources), false);
     for (const name of Object.keys(sources)) {
@@ -1068,7 +1070,7 @@ for (const provider of ['openai', 'deepseek'] as const) test(`宿主检查核对
   const binding = { sha256: sha, adapterVersion: 2, engineVersion: CODEX_ENGINE_VERSION };
   const sid = "host-child", turnId = "host-turn", file = path.join(f.cwd, "allowed.txt");
   const transcript = path.join(f.appData, "codex/sessions", `rollout-${sid}.jsonl`); await fs.mkdir(path.dirname(transcript), { recursive: true });
-  const context = { turn_id: turnId, cwd: f.cwd, model: provider === 'openai' ? "gpt-6.1-sol" : 'deepseek-flash', effort: provider === 'openai' ? "medium" : 'high', approval_policy: "never", sandbox_policy: { type: "workspace-write", writable_roots: [file], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true } };
+  const context = { turn_id: turnId, cwd: f.cwd, model: provider === 'openai' ? "gpt-6.2-sol" : 'deepseek-flash', effort: provider === 'openai' ? "medium" : 'high', approval_policy: "never", sandbox_policy: { type: "workspace-write", writable_roots: [file], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true } };
   const log = async (payload = context, nativeProvider: string = provider) => fs.writeFile(transcript, [{ type: "session_meta", payload: { id: sid, model_provider: nativeProvider } }, { type: "turn_context", payload }].map(row => JSON.stringify(row)).join("\n") + "\n");
   await log();
   const task = { kind: "tuyan-host", provider, id: "task", requestId: "call", parentThreadId: "host-parent", parentTurnId: "parent-turn", turnId, name: "施工", cwd: f.cwd, writableFiles: [file], model: context.model, effort: context.effort, status: "running" };
@@ -1087,6 +1089,18 @@ for (const provider of ['openai', 'deepseek'] as const) test(`宿主检查核对
   const missingTurn = await run({ ...event, turn_id: undefined }); assert.equal(missingTurn.code, 2); assert.match(missingTurn.stderr, /turn identity missing/);
   const mismatchedTurn = await run({ ...event, turn_id: "old-turn" }); assert.equal(mismatchedTurn.code, 2); assert.match(mismatchedTurn.stderr, /actual execution mismatch/);
   const accepted = await run(event); assert.equal(accepted.code, 0); assert.ok(!accepted.stdout.includes('"block"'), accepted.stderr);
+  if (provider === 'openai') {
+    const legacy = { ...context, model: "gpt-6.1-sol" };
+    await log(legacy);
+    assert.equal((await run(event)).code, 2);
+    links[1]!.hostTask = { ...task, model: legacy.model };
+    await fs.writeFile(index, JSON.stringify(links));
+    const recovered = await run(event);
+    assert.equal(recovered.code, 0, recovered.stderr);
+    assert.ok(!recovered.stdout.includes('"block"'), recovered.stderr);
+    links[1]!.hostTask = task;
+    await fs.writeFile(index, JSON.stringify(links));
+  }
   await log(context, 'forged'); const wrongProvider = await run(event); assert.equal(wrongProvider.code, 2); assert.match(wrongProvider.stderr, /provider mismatch/); await log();
   const skill = await run(event, "skill-entry"); assert.equal(skill.code, 0);
   const nested = await run({ ...event, tool_name: "collaborationspawn_agent", tool_input: { message: "允许再派子代理，目标档位：Sol／medium" } });

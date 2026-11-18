@@ -1597,7 +1597,7 @@ if tool_name in ("Task", "Agent", "spawn_agent", "multi_agent_v1.spawn_agent"):
         expected_model = {
             "Luna": "gpt-5.6-luna",
             "Terra": "gpt-5.6-terra",
-            "Sol": "gpt-6.1-sol",
+            "Sol": "gpt-6.2-sol",
         }.get(target_tier, "")
 
         allowed_pairs = {

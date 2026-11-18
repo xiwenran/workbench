@@ -33,7 +33,7 @@ async function fixture(projectRegistered = false, inheritedMcp = false) {
     const file = path.join(home, "sessions", `${id}.jsonl`);
     const session = sessions.get(id) as { sandbox?: { writableRoots?: string[] } } | undefined;
     const sandbox = session?.sandbox?.writableRoots?.length || !readonly ? { type: "workspace-write", network_access: false, writable_roots: session?.sandbox?.writableRoots ?? [cwd], exclude_tmpdir_env_var: true, exclude_slash_tmp: true } : { type: "read-only" };
-    await fs.writeFile(file, [{ type: "session_meta", payload: { id } }, { type: "turn_context", payload: { turn_id: turn, cwd, model: "gpt-6.1-sol", effort: "medium", approval_policy: "never", sandbox_policy: sandbox } }].map(r => JSON.stringify(r)).join("\n"));
+    await fs.writeFile(file, [{ type: "session_meta", payload: { id } }, { type: "turn_context", payload: { turn_id: turn, cwd, model: "gpt-6.2-sol", effort: "medium", approval_policy: "never", sandbox_policy: sandbox } }].map(r => JSON.stringify(r)).join("\n"));
     const t = threads.get(id)!; t.path = file;
   };
   class Client extends EventEmitter {
@@ -53,7 +53,7 @@ async function fixture(projectRegistered = false, inheritedMcp = false) {
         threads.set(child, thread); turns.set(child, []);
         const config = params.config as { permissions?: Record<string, { filesystem: Record<string, unknown> }> };
         const files = config.permissions ? Object.keys(Object.values(config.permissions)[0]!.filesystem) : [];
-        const session = { thread, model: "gpt-6.1-sol", reasoningEffort: "medium", approvalPolicy: "never", activePermissionProfile: { id: params.permissions, extends: ":read-only" },
+        const session = { thread, model: "gpt-6.2-sol", reasoningEffort: "medium", approvalPolicy: "never", activePermissionProfile: { id: params.permissions, extends: ":read-only" },
           sandbox: files.length ? { type: "workspaceWrite", networkAccess: false, writableRoots: files, excludeTmpdirEnvVar: true, excludeSlashTmp: true } : { type: "readOnly", networkAccess: false } };
         rememberMcp(child, params, "start");
         sessions.set(child, session);
@@ -85,13 +85,13 @@ async function fixture(projectRegistered = false, inheritedMcp = false) {
   const client = new Client();
   threads.set("parent", { id: "parent", cwd, status: { type: "idle" }, environments: [{ environmentId: "local", cwd }] });
   turns.set("parent", [{ id: "parent-turn", status: "completed", items: [{ id: "parent-user", type: "userMessage", content: [{ type: "text", text: "交给新会话处理" }] }] }]);
-  sessions.set("parent", { thread: threads.get("parent"), model: "gpt-6.1-sol", reasoningEffort: "medium", approvalPolicy: "never", sandbox: { type: "workspaceWrite", networkAccess: false, writableRoots: [cwd] } });
+  sessions.set("parent", { thread: threads.get("parent"), model: "gpt-6.2-sol", reasoningEffort: "medium", approvalPolicy: "never", sandbox: { type: "workspaceWrite", networkAccess: false, writableRoots: [cwd] } });
   await log("parent", "parent-turn", false);
   await fs.writeFile(path.join(root, "codex-managed-conversation-links.json"), JSON.stringify([{ threadId: "parent", cwd, ...(projectRegistered ? { projectId: "registered-project" } : {}), createdAt: "now", echo: { fake: true } }]));
   const keys = generateKeyPairSync("ed25519");
   const options: ConversationServiceOptions = { namespace: "codex-managed", managedCodexHome: home, ownsClient: false,
     collaborationPublicKey: keys.publicKey.export({ type: "spki", format: "pem" }).toString(),
-    getExecutionConfig: async () => ({ model: "gpt-6.1-sol", effort: "medium" }),
+    getExecutionConfig: async () => ({ model: "gpt-6.2-sol", effort: "medium" }),
     echoRulePackages: { instructionsForNew: async () => ({developerInstructions:"固定规则",binding:{fake:true}}), instructionsForBinding: async () => ({ developerInstructions: "固定规则" }) } as unknown as ConversationServiceOptions["echoRulePackages"] };
   const make = () => new ConversationService(root, client as unknown as CodexConversationClient, projectRegistered ? { getProject: async () => ({ id: "registered-project", path: cwd }) } as unknown as ConstructorParameters<typeof ConversationService>[2] : undefined, options);
   const service = make();
@@ -947,7 +947,7 @@ test("evidence service: native completed event audits the real host parent and c
   const links = JSON.parse(await fs.readFile(linksFile, "utf8"));
   const child = links.find((link: any) => link.threadId === t.executorThreadId);
   delete child.collaboration;
-  const host = { kind: "tuyan-host", id: "host-task-one", requestId: "spawn-item", parentThreadId: "parent", parentTurnId: "parent-turn", name: "host", cwd: f.cwd, writableFiles: [], model: "gpt-6.1-sol", effort: "medium", turnId: t.currentTurnId, status: "completed" };
+  const host = { kind: "tuyan-host", id: "host-task-one", requestId: "spawn-item", parentThreadId: "parent", parentTurnId: "parent-turn", name: "host", cwd: f.cwd, writableFiles: [], model: "gpt-6.2-sol", effort: "medium", turnId: t.currentTurnId, status: "completed" };
   child.hostTask = host;
   await fs.writeFile(linksFile, JSON.stringify(links));
   const parent = f.turns.get("parent")![0]!;
@@ -958,7 +958,7 @@ test("evidence service: native completed event audits the real host parent and c
     let result = await audit.read("parent");
     for (let n = 0; n < 100 && !result; n++) { await new Promise(resolve => setTimeout(resolve, 5)); result = await audit.read("parent"); }
     assert.equal(result?.checks.find(check => check.id === "host-execution")?.state, "passed");
-    assert.equal(result?.hostTasks?.[0]?.context?.model, "gpt-6.1-sol");
+    assert.equal(result?.hostTasks?.[0]?.context?.model, "gpt-6.2-sol");
     assert.deepEqual(result?.hostTasks?.[0]?.reportItemIds, ["native-report"]);
     assert.equal(result?.hostTasks?.[0]?.turnId, t.currentTurnId);
   } finally { await service.dispose(); }
