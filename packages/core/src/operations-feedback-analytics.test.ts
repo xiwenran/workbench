@@ -8,7 +8,7 @@ const metric = (value: number | null, exact = true): MetricValue => ({ value, ex
 const snapshot = (id: string, values: Partial<Record<typeof FEEDBACK_ANALYTICS_METRICS[number], number | null>>, observedAt = '2026-10-23T00:00:00Z', options: { exact?: boolean; basis?: 'period' | 'lifetime'; importedAt?: string } = {}): FeedbackSnapshot => ({
   id, publicationId: 'unused', observedAt, importedAt: options.importedAt ?? observedAt, basis: options.basis ?? 'lifetime', periodStart: null, periodEnd: null,
   metrics: Object.fromEntries(['views','likes','saves','comments','shares','impressions','followersGained','profileClicks','linkClicks','avgWatchSeconds'].map(key => [key, metric(values[key as keyof typeof values] ?? null, options.exact ?? true)])) as Metrics,
-  source: { kind: 'file', fileName: '样本.json', digest: id }
+  source: { kind: 'file', fileName: '样本.json', digest: id, metricColumns: { views: 'views' } }
 });
 const account = (id: string, platform: FeedbackAccount['platform'] = 'xhs'): FeedbackAccount => ({ id, platform, name: `${id}账号`, platformAccountId: id, createdAt: '2026-10-01T00:00:00Z' });
 const publication = (id: string, accountId: string, history: FeedbackSnapshot[], publishedAt: string | null = null, topic = ''): FeedbackView['publications'][number] => ({
@@ -108,4 +108,36 @@ test('辅指标可排序筛选，全缺失与空结果不变成零，原始来�
   assert.equal(result.rows.find(row=>row.publication.id==='one')!.sourceUpdatedAt,'2026-10-22T12:00:00Z');
   const noRows=buildFeedbackAnalytics(view([],[]));assert.deepEqual(noRows.rows,[]);assert.deepEqual(noRows.overview,[]);assert.deepEqual(noRows.groups.accounts,[]);
   assert.equal(buildFeedbackAnalytics(data,{metric:'likes'}).overview[0]!.metrics.likes.median,2);
+});
+
+test('账号集合允许跨平台和空集合，拒绝重复、未知及冲突参数', () => {
+  const data = view([account('a'), account('b'), account('d', 'douyin')], [
+    publication('a1', 'a', []), publication('b1', 'b', []), publication('d1', 'd', [])
+  ]);
+  assert.deepEqual(buildFeedbackAnalytics(data, { accountIds: ['d', 'a'] }).rows.map(row => row.account.id), ['a', 'd']);
+  assert.equal(buildFeedbackAnalytics(data, { accountIds: [] }).rows.length, 3);
+  assert.equal(buildFeedbackAnalytics(data, { accountId: 'b' }).rows[0]!.account.id, 'b');
+  for (const filters of [{ accountIds: ['a', 'a'] }, { accountIds: ['missing'] }, { accountIds: [' a'] }, { accountIds: [3] }, { accountId: 'a', accountIds: ['a'] }]) {
+    assert.throws(() => buildFeedbackAnalytics(data, filters as never), /账号/);
+  }
+});
+
+test('增长仅比较相同来源及映射，旧来源时间与旧快照保留原因', () => {
+  const previous = snapshot('previous', { views: 5 }, '2026-10-21T00:00:00Z');
+  previous.source.kind = 'yixiaoer';
+  previous.source.updatedAt = '2026-10-20T00:00:00Z';
+  const current = snapshot('current', { views: 8 });
+  const evaluate = (source: FeedbackSnapshot['source']) => buildFeedbackAnalytics(view([account('a')], [publication('p', 'a', [previous, { ...current, source }])])).rows[0]!;
+  assert.match(evaluate(current.source).growthReason!, /来源不同/);
+  const sameSource = { ...current.source, kind: 'yixiaoer' as const, updatedAt: '2026-10-22T00:00:00Z' };
+  assert.equal(evaluate(sameSource).growth, 3);
+  assert.match(evaluate({ ...sameSource, metricColumns: { views: 'read' } }).growthReason!, /来源字段不同/);
+  assert.match(evaluate({ ...sameSource, metricColumns: undefined }).growthReason!, /缺少来源字段/);
+  for (const updatedAt of [previous.source.updatedAt, '2026-10-19T00:00:00Z', null]) {
+    const row = evaluate({ ...sameSource, updatedAt });
+    assert.equal(row.growth, null);
+    assert.match(row.growthReason!, /未确认来源数据已更新/);
+    assert.equal(row.selectedMetric!.value, 8);
+    assert.equal(row.historySeries.length, 2);
+  }
 });

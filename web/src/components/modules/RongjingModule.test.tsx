@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import React, { act } from "react";
 import { parseHTML } from "linkedom";
+import { createCanvas } from "@napi-rs/canvas";
 import { RongjingModule } from "./RongjingModule.js";
 import { CornerCanvas } from "../rongjing/CornerCanvas.js";
 import { RongjingSettings } from "../RongjingSettings.js";
@@ -254,20 +255,32 @@ test("模板库加载错误与自动识别错误分离", async () => {
   } finally { await act(async () => root.unmount()); Object.assign(workbenchApi, original); Object.assign(globalThis, { FileReader: previousReader }); }
 });
 
-test("融景保留六页、草稿与宿主设置；图片导入经模板分配进入真实任务接口", async () => {
+test("融景保留六页、草稿与宿主设置；桌面选择 JPG 后可分配模板并开始合成", async () => {
   const original = { ...workbenchApi };
   const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
-  Object.defineProperty(window, "location", { value: { protocol: "http:" } });
+  Object.defineProperty(window, "location", { value: { protocol: "http:", hostname: "127.0.0.1", port: "3000" } });
+  Object.defineProperty(window, "top", { configurable: true, value: window });
+  const jpg = createCanvas(100, 100).toBuffer("image/jpeg");
+  Object.defineProperty(window, "tuyanDesktop", { configurable: true, value: {
+    selectInput: async () => ({ directory: null, files: [{ name: "家长会.jpg", relativePath: "", data: new Uint8Array(jpg) }] }),
+  } });
   Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
   const previousReader = globalThis.FileReader;
-  class FixtureReader { result = "data:image/png;base64,AAAA"; onload?: () => void; readAsDataURL() { this.onload?.(); } }
+  class FixtureReader { result = `data:application/octet-stream;base64,${jpg.toString("base64")}`; onload?: () => void; readAsDataURL() { this.onload?.(); } }
   Object.assign(globalThis, { FileReader: FixtureReader });
   workbenchApi.getRongjingWorkspace = async () => ({ available: true, capabilities: rongjingCapabilities, templates: [{ key: "template-a", name: "教室模板", category: "教室场景", templateType: "screen", points: [[0,0],[99,0],[99,99],[0,99]], outputWidth: 0, outputHeight: 0, width: 100, height: 100, backgroundUrl: "/fixture/bg.png" }] });
   let uploads = 0, starts = 0;
   workbenchApi.getRongjingOfficeBackends = async () => ({ backends: ["libreoffice"] });
   workbenchApi.getRongjingCollageTemplates = async () => ({ templates: [] });
-  workbenchApi.uploadRongjingSource = async () => { uploads++; return { sourceId: "source-a", width: 100, height: 100, previewUrl: "/fixture/source.png" }; };
+  workbenchApi.uploadRongjingSource = async (_project, data, name) => {
+    assert.ok(data instanceof File);
+    assert.equal(data.type, "");
+    assert.equal(name, "家长会.jpg");
+    assert.deepEqual(Buffer.from(await data.arrayBuffer()), jpg);
+    uploads++;
+    return { sourceId: "source-a", width: 100, height: 100, previewUrl: "/fixture/source.jpg" };
+  };
   workbenchApi.startRongjingJob = async (projectId, input) => { starts++; assert.equal(projectId, "project-a"); assert.deepEqual(input.groups[0]?.templateKeys, ["template-a"]); assert.deepEqual(input.groups[0]?.sources, [{ sourceId: "source-a" }]); return { id: "job-a", projectId, status: "completed", total: 1, completed: 1, results: [{ id: "result-a", groupId: input.groups[0]!.id, templateKey: "template-a", artifactId: "result-a", imagePath: "visuals/result.jpg", previewUrl: "/fixture/result.jpg" }] }; };
   const host = document.createElement("div"); document.body.append(host);
   const { createRoot } = await import("react-dom/client"), root = createRoot(host);
@@ -280,16 +293,16 @@ test("融景保留六页、草稿与宿主设置；图片导入经模板分配�
     await click("模板配置"); assert.equal((host.querySelector('input[placeholder="例如：手机竖屏"]') as HTMLInputElement).value, "教室模板");
     assert.equal([...host.querySelectorAll(".rj-nav button")].some(button => button.textContent === "设置"), false);
     await click("批量导出"); await click("图片批量");
-    const input = host.querySelector('[aria-label="选择批量图片"]') as HTMLInputElement;
-    Object.defineProperty(input, "files", { configurable: true, value: [{ name: "sample.png", size: 4 }] });
-    await act(async () => input.dispatchEvent(new window.Event("change", { bubbles: true })));
-    assert.equal(uploads, 1); await click("统一选模板…");
+    await click("选择图片");
+    assert.equal(uploads, 1);
+    assert.match(host.textContent ?? "", /已导入 1 张图片/);
+    await click("统一选模板…");
     const all = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "全选")!;
     await act(async () => all.click());
     const confirm = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "确定")!;
     await act(async () => confirm.click()); await click("开始合成");
     assert.equal(starts, 1); assert.ok(host.querySelector('a[href="/fixture/result.jpg"]')); assert.match(host.textContent ?? "", /合成完成/);
-  } finally { await act(async () => root.unmount()); Object.assign(workbenchApi, original); Object.assign(globalThis, { FileReader: previousReader }); }
+  } finally { await act(async () => root.unmount()); Object.assign(workbenchApi, original); Object.assign(globalThis, { FileReader: previousReader }); Reflect.deleteProperty(window, "tuyanDesktop"); }
 });
 
 test("角点画布按图像坐标放点、拖动并右键撤销", async () => {

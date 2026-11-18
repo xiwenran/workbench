@@ -149,7 +149,12 @@ test("内容雷达只在本机创作会话暴露，操作绑定原生工作目�
   try {
     await service.start({ cwd: root });
     const specs = fake.calls.find(call => call.method === "thread/start")!.params.dynamicTools as Array<{ name: string }>;
-    assert.ok(specs.some(tool => tool.name === "tuyan_research"));
+    const researchSpec = specs.find(tool => tool.name === "tuyan_research");
+    assert.ok(researchSpec);
+    assert.doesNotMatch(JSON.stringify(researchSpec), /downloads|批量保存/);
+    await assert.rejects(service.runTool("thread-1", "tuyan_research", {
+      operation: "start_collection", arguments: { source: "downloads", input: "https://www.douyin.com/video/1" }
+    }), /媒体下载已暂停/);
     const result = await service.runTool("thread-1", "tuyan_research", { operation: "list_accounts", arguments: {} });
     assert.deepEqual(result.result, [{ id: "account" }]);
     assert.deepEqual(calls, [{ cwd: root, operation: "list_accounts", args: {} }]);
@@ -184,6 +189,29 @@ test("内容雷达只在本机创作会话暴露，操作绑定原生工作目�
     assert.equal(calls.length, 3);
   } finally { await service.dispose(); }
 });
+test("临时线程的通知不会进入创作会话的实时事件或重放缓存", async () => {
+  const appData = await fs.mkdtemp(path.join(os.tmpdir(), "ephemeral-conversation-"));
+  const fake = new FakeClient();
+  const service = new ConversationService(appData, fake as unknown as CodexConversationClient);
+  try {
+    const live: string[] = [];
+    const unsubscribe = service.onEvent("temporary", event => live.push(event.method));
+    fake.emit("event", { method: "thread/started", params: { thread: { id: "temporary", ephemeral: true } } });
+    fake.emit("event", { method: "item/completed", params: { threadId: "temporary", item: { type: "agentMessage", text: "后台输出" } } });
+    fake.emit("event", { method: "turn/completed", params: { threadId: "temporary", turn: { id: "turn-bg", status: "completed" } } });
+    fake.emit("event", { method: "thread/closed", params: { threadId: "temporary" } });
+    unsubscribe();
+    assert.deepEqual(live, ["conversation/approvalSnapshot"]);
+    const replayed: string[] = [];
+    service.onEvent("temporary", event => replayed.push(event.method))();
+    assert.deepEqual(replayed, ["conversation/approvalSnapshot"]);
+    fake.emit("event", { method: "thread/started", params: { thread: { id: "normal", ephemeral: false } } });
+    const regular: string[] = [];
+    service.onEvent("normal", event => regular.push(event.method))();
+    assert.deepEqual(regular, ["thread/started", "conversation/approvalSnapshot"]);
+  } finally { await service.dispose(); }
+});
+
 test("雷达未知副作用记录跨服务重开阻止重放，已知失败解除且只读仍可用", async () => {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "research-reopen-")));
   const appData = path.join(root, "appData"), calls: string[] = [];
