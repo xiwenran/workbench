@@ -1,0 +1,348 @@
+use super::{get, next_request, set_markup, thread_id, transcript::escape};
+use serde_json::Value;
+use std::{cell::RefCell, fmt::Write};
+
+const PAGE: u32 = 49;
+
+#[derive(Default)]
+struct Page {
+    project: Option<String>,
+    opened: bool,
+    pending: Option<u32>,
+    data: Option<Value>,
+    error: String,
+    panel: u8,
+    activity: bool,
+}
+
+thread_local! {
+    static STATE: RefCell<Page> = RefCell::new(Page { panel: 2, ..Page::default() });
+}
+
+pub(super) fn workspace(value: &Value) {
+    let project = &value["businessWorkspaces"]["publishing"];
+    let id = project["id"]
+        .as_str()
+        .filter(|id| thread_id(id) && project["status"] != "missing");
+    let refresh = STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        if page.project.as_deref() == id {
+            return false;
+        }
+        page.project = id.map(str::to_owned);
+        page.pending = None;
+        page.data = None;
+        page.error.clear();
+        page.opened
+    });
+    if refresh {
+        reload_publishing();
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn open_publishing() {
+    STATE.with(|state| state.borrow_mut().opened = true);
+    reload_publishing();
+}
+
+#[no_mangle]
+pub extern "C" fn reload_publishing() {
+    let outgoing = STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        if page.pending.is_some() {
+            return None;
+        }
+        page.error.clear();
+        let outgoing = page.project.as_ref().map(|id| {
+            (
+                format!("/api/publishing/projects/{id}/overview"),
+                next_request(),
+            )
+        });
+        page.pending = outgoing.as_ref().map(|(_, request)| *request);
+        page.render();
+        outgoing
+    });
+    if let Some((path, request)) = outgoing {
+        unsafe { get(path.as_ptr(), path.len(), request) };
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn select_publishing_panel(panel: u32) {
+    STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        match panel {
+            0..=3 => page.panel = panel as u8,
+            4 | 5 => {
+                page.panel = 2;
+                page.activity = panel == 5;
+            }
+            _ => return,
+        }
+        page.render();
+    });
+}
+
+pub(super) fn receive(request: u32, status: u32, value: Option<&Value>) -> bool {
+    STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        if page.pending != Some(request) {
+            return false;
+        }
+        page.pending = None;
+        if let Some(data) = value.filter(|data| {
+            status == 200
+                && data["projectId"].as_str() == page.project.as_deref()
+                && data["tasks"].is_array()
+                && data["accounts"].is_array()
+        }) {
+            page.data = Some(data.clone());
+        } else {
+            page.error = value
+                .and_then(|data| data["error"].as_str())
+                .unwrap_or("无法读取发布记录，请刷新。")
+                .to_owned();
+        }
+        page.render();
+        true
+    })
+}
+
+impl Page {
+    fn render(&self) {
+        let html = self.markup();
+        unsafe { set_markup(PAGE, html.as_ptr(), html.len()) };
+    }
+
+    fn markup(&self) -> String {
+        let mut html = String::from(
+            "<aside class=\"publishing-overview\" aria-label=\"运行总览\"><h2>运行总览</h2>",
+        );
+        for (panel, name) in ["运行概况", "当前任务", "排期与动态", "排期窗口"]
+            .into_iter()
+            .enumerate()
+        {
+            write!(html, "<button type=\"button\" data-publishing-panel=\"{panel}\" aria-pressed=\"{}\">{name}</button>",
+                u8::try_from(panel).ok() == Some(self.panel)).unwrap();
+        }
+        html.push_str("</aside><section class=\"publishing-detail\" aria-label=\"发布记录\" aria-live=\"polite\">");
+        if self.pending.is_some() {
+            html.push_str("<p role=\"status\">正在读取发布记录…</p>");
+        }
+        if !self.error.is_empty() {
+            write!(html, "<p role=\"alert\">{}</p>", escape(&self.error)).unwrap();
+        }
+        if let Some(data) = &self.data {
+            let unreadable = data["unreadableLocalRecords"].as_u64().unwrap_or(0);
+            if unreadable > 0 {
+                write!(
+                    html,
+                    "<p role=\"status\">有 {unreadable} 条旧草稿或计划无法读取。</p>"
+                )
+                .unwrap();
+            }
+            match self.panel {
+                0 => render_status(&mut html, data),
+                1 => render_current(&mut html, data),
+                2 => render_schedule(&mut html, data, self.activity),
+                _ => render_windows(&mut html, data),
+            }
+        } else if self.project.is_none() {
+            html.push_str("<p>发布工作区尚未登记，或原目录不可用。</p>");
+        }
+        html.push_str("</section>");
+        html
+    }
+}
+
+fn render_status(html: &mut String, data: &Value) {
+    let accounts = rows(&data["accounts"]);
+    let tasks = rows(&data["tasks"]);
+    let status = if data["schedulerRunning"] == true {
+        "运行中"
+    } else {
+        "本应用未启动"
+    };
+    write!(html, "<h2>运行概况</h2><dl class=\"publishing-meta\"><dt>调度</dt><dd>{status}</dd><dt>本地排队</dt><dd>{} 条</dd><dt>本地草稿</dt><dd>{} 篇</dd></dl><h3>已登记账号</h3>",
+        tasks.iter().filter(|row| row["status"] == "queued").count(),
+        rows(&data["localDrafts"]).len()).unwrap();
+    if accounts.is_empty() {
+        html.push_str("<p>暂无本地账号登记。</p>");
+        return;
+    }
+    html.push_str("<ul class=\"publishing-rows\">");
+    for account in accounts {
+        let state = match account["enabled"].as_bool() {
+            Some(false) => "已停用",
+            Some(true) => "已启用",
+            None => "排期设置",
+        };
+        let name = text(account, "name", "未命名账号");
+        let platform = platform(account);
+        write!(
+            html,
+            "<li><strong>{name}</strong><span>{platform} · {state}</span>"
+        )
+        .unwrap();
+        if let Some(time) = account["lastVerified"].as_str() {
+            write!(html, "<small>上次核对 {}</small>", escape(time)).unwrap();
+        }
+        html.push_str("</li>");
+    }
+    html.push_str("</ul>");
+}
+
+fn render_current(html: &mut String, data: &Value) {
+    html.push_str("<h2>当前任务</h2>");
+    let incomplete = rows(&data["tasks"])
+        .iter()
+        .filter(|row| {
+            matches!(
+                row["status"].as_str(),
+                Some("preparing" | "submitting" | "unknown")
+            )
+        })
+        .collect::<Vec<_>>();
+    render_tasks(html, &incomplete, "暂无待核对的准备或提交记录。", false);
+    html.push_str("<h3>本地草稿</h3>");
+    let drafts = rows(&data["localDrafts"]);
+    if drafts.is_empty() {
+        html.push_str("<p>暂无本地草稿。</p>");
+    }
+    for draft in drafts {
+        let title = text(draft, "title", "未命名草稿");
+        let created = text(draft, "createdTime", "时间未知");
+        let body = text(draft, "body", "");
+        let images = draft["imageCount"].as_u64().unwrap_or(0);
+        write!(html, "<details class=\"publishing-draft\"><summary>{title}</summary><small>{created} · {images} 张图</small><p>{body}</p></details>").unwrap();
+    }
+}
+
+fn render_schedule(html: &mut String, data: &Value, activity: bool) {
+    write!(html, "<h2>排期与动态</h2><div class=\"publishing-tabs\" role=\"group\" aria-label=\"排期与动态\"><button type=\"button\" data-publishing-panel=\"4\" aria-pressed=\"{}\">即将发布</button><button type=\"button\" data-publishing-panel=\"5\" aria-pressed=\"{activity}\">最近动态</button></div>", !activity).unwrap();
+    let tasks = rows(&data["tasks"]);
+    if activity {
+        let mut entries: Vec<_> = tasks.iter().collect();
+        entries.sort_by(|a, b| raw(b, "updatedAt").cmp(raw(a, "updatedAt")));
+        render_tasks(html, &entries, "暂无本地发布动态。", true);
+        return;
+    }
+    let mut queued: Vec<_> = tasks
+        .iter()
+        .filter(|row| row["status"] == "queued")
+        .collect();
+    queued.sort_by(|a, b| raw(a, "scheduledAt").cmp(raw(b, "scheduledAt")));
+    render_tasks(html, &queued, "暂无本地已排队任务。", false);
+    let plans = rows(&data["localSchedule"]);
+    if !plans.is_empty() {
+        html.push_str(
+            "<h3>本地计划</h3><p>这些时间来自保存的排期草稿。</p><ul class=\"publishing-rows\">",
+        );
+        for plan in plans {
+            write!(
+                html,
+                "<li><strong>{}</strong><span>{} · {} · {}</span></li>",
+                text(plan, "title", "草稿标题未读取"),
+                platform(plan),
+                text(plan, "account", "账号未读取"),
+                text(plan, "scheduledTime", "时间未知")
+            )
+            .unwrap();
+        }
+        html.push_str("</ul>");
+    }
+}
+
+fn render_tasks(html: &mut String, tasks: &[&Value], empty: &str, activity: bool) {
+    if tasks.is_empty() {
+        write!(html, "<p>{empty}</p>").unwrap();
+        return;
+    }
+    html.push_str("<ul class=\"publishing-rows\">");
+    let when = if activity {
+        "updatedTime"
+    } else {
+        "scheduledTime"
+    };
+    for task in tasks {
+        let status = match task["status"].as_str() {
+            Some("draft") => "草稿",
+            Some("preparing") => "准备中",
+            Some("prepared") => "已准备",
+            Some("queued") => "已排队",
+            Some("submitting") => "提交中",
+            Some("unknown") => "结果待核对",
+            Some("published") if task["recordedEvidence"] == "published" => "已确认发布",
+            Some("published") => "发布历史记录",
+            Some("failed") => "失败",
+            Some("cancelled") => "已取消",
+            _ => "状态待核对",
+        };
+        write!(
+            html,
+            "<li><strong>{}</strong><span>{} · {} · {}</span><small>{status}{}</small></li>",
+            text(task, "title", "未命名任务"),
+            platform(task),
+            text(task, "account", "账号未读取"),
+            text(task, when, "时间未知"),
+            if task["loginRequired"] == true {
+                " · 需登录"
+            } else {
+                ""
+            }
+        )
+        .unwrap();
+    }
+    html.push_str("</ul>");
+}
+
+fn render_windows(html: &mut String, data: &Value) {
+    html.push_str("<h2>排期窗口</h2>");
+    let windows = rows(&data["windows"]);
+    if windows.is_empty() {
+        html.push_str("<p>暂无本地保存的时间窗口。</p>");
+        return;
+    }
+    html.push_str("<ul class=\"publishing-rows\">");
+    for window in windows {
+        write!(
+            html,
+            "<li>{} 至 {}</li>",
+            text(window, "start", "—"),
+            text(window, "end", "—")
+        )
+        .unwrap();
+    }
+    html.push_str("</ul>");
+    if let Some(interval) = data["intervalMin"].as_u64() {
+        write!(html, "<p>本地排期间隔 {interval} 分钟。</p>").unwrap();
+    }
+}
+
+fn rows(value: &Value) -> &[Value] {
+    value.as_array().map(Vec::as_slice).unwrap_or(&[])
+}
+
+fn raw<'a>(value: &'a Value, field: &str) -> &'a str {
+    value[field].as_str().unwrap_or_default()
+}
+
+fn text(value: &Value, field: &str, fallback: &str) -> String {
+    escape(
+        value[field]
+            .as_str()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or(fallback),
+    )
+}
+
+fn platform(row: &Value) -> &'static str {
+    match row["platform"].as_str() {
+        Some("xiaohongshu") => "小红书",
+        Some("douyin") => "抖音",
+        Some("x") => "X",
+        _ => "平台未读取",
+    }
+}

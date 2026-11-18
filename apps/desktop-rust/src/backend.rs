@@ -23,6 +23,7 @@ mod turn_queue;
 mod history;
 mod knowledge;
 pub(crate) mod document_export;
+mod publishing;
 mod rongjing;
 mod videos;
 
@@ -319,6 +320,8 @@ async fn route(
         rongjing::handle(backend.clone(), action, request).await
     } else if let Some(action) = videos::route(method, path) {
         videos::handle(backend.clone(), action, request).await
+    } else if let Some(project) = publishing::route(method, path) {
+        publishing::handle(backend.clone(), project).await
     } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/search" | "/api/knowledge/resolve" | "/api/knowledge/asset") {
         knowledge::handle(backend.clone(), request.uri()).await
     } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference" | "/api/knowledge/editor/preview" | "/api/knowledge/editor/confirm") {

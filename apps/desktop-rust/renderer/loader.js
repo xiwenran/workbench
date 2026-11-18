@@ -35,6 +35,8 @@ const visualPage = document.getElementById('visual-page');
 const visualNav = document.getElementById('visual-nav');
 const visualForm = document.getElementById('visual-form');
 const visualPreview = document.getElementById('visual-preview-dialog');
+const publishingPage = document.getElementById('publishing-page');
+const publishingNav = document.getElementById('publishing-nav');
 const knowledgePage = document.getElementById('knowledge-page');
 const knowledgeNav = document.getElementById('knowledge-nav');
 const knowledgeLibraries = document.getElementById('knowledge-libraries');
@@ -85,6 +87,7 @@ const elements = new Map([
   [36, knowledgeDocument], [37, knowledgeContents], [38, document.getElementById('knowledge-status')],
   [40, knowledgeOrder], [41, knowledgeConnections],
   [46, document.getElementById('knowledge-editor-body')],
+  [49, document.getElementById('publishing-content')],
 ]);
 let wasm;
 let eventSource;
@@ -321,10 +324,11 @@ function activateModule(module) {
   videoPage.hidden = module !== 'video';
   visualPage.hidden = module !== 'visual';
   knowledgePage.hidden = module !== 'knowledge';
+  publishingPage.hidden = module !== 'publishing';
   historyPage.hidden = module !== 'history';
   skillsPage.hidden = module !== 'skills';
   document.querySelector('.conversation-layout').hidden = module !== 'conversation';
-  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [visualNav, 'visual'], [knowledgeNav, 'knowledge'], [historyNav, 'history'], [skillsNav, 'skills']]) {
+  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [visualNav, 'visual'], [publishingNav, 'publishing'], [knowledgeNav, 'knowledge'], [historyNav, 'history'], [skillsNav, 'skills']]) {
     const selected = module === name;
     button.classList.toggle('nav-current', selected);
     if (selected) button.setAttribute('aria-current', 'page');
@@ -335,6 +339,7 @@ function activateModule(module) {
   if (module === 'visual') wasm.open_visual();
   if (module === 'knowledge') wasm.open_knowledge();
   if (module === 'history') wasm.open_history();
+  if (module === 'publishing') wasm.open_publishing();
   if (module === 'video') {
     if (!videoPage.querySelector('[data-shot-dirty]')) wasm.open_video();
   } else {
@@ -1089,6 +1094,15 @@ try {
       (ptr, len) => wasm.save_history_reply(ptr, len));
   });
   skillsNav.addEventListener('click', () => activateModule('skills'));
+  publishingNav.addEventListener('click', () => activateModule('publishing'));
+  document.getElementById('publishing-refresh').addEventListener('click', () => wasm.reload_publishing());
+  publishingPage.addEventListener('click', event => {
+    const panel = event.target.closest('[data-publishing-panel]');
+    if (!panel) return;
+    const id = Number(panel.dataset.publishingPanel);
+    wasm.select_publishing_panel(id);
+    publishingPage.querySelector(`[data-publishing-panel="${id}"]`)?.focus({ preventScroll: true });
+  });
   document.getElementById('pick-skill').addEventListener('click', () => {
     if (skillPicker.open) return;
     skillPicker.showModal();
