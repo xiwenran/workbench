@@ -1,13 +1,15 @@
-use super::{get, next_request, selected_thread, set_markup, transcript::escape, COMPOSER};
+use super::{get, next_request, post, selected_thread, set_markup, transcript::escape, COMPOSER};
 use serde_json::{json, Value};
 use std::{cell::RefCell, fmt::Write};
 
 const PAGE: u32 = 24;
 const PICKER: u32 = 25;
+const PATH: &str = "/api/conversations/skills";
 
 #[derive(Default)]
 struct Inventory {
     page: Option<u32>,
+    page_skills: Vec<Value>,
     picker: Option<(u32, String)>,
     choices: Option<(String, Vec<Value>)>,
 }
@@ -19,7 +21,7 @@ thread_local! {
 #[no_mangle]
 pub extern "C" fn load_skills(picker: bool) {
     let request = next_request();
-    let mut path = "/api/conversations/skills".to_owned();
+    let mut path = PATH.to_owned();
     if picker {
         let Some(thread) = selected_thread() else {
             return;
@@ -31,7 +33,17 @@ pub extern "C" fn load_skills(picker: bool) {
             state.picker = Some((request, thread));
         });
     } else {
-        INVENTORY.with(|state| state.borrow_mut().page = Some(request));
+        if !INVENTORY.with(|state| {
+            let mut state = state.borrow_mut();
+            if state.page.is_some() {
+                return false;
+            }
+            state.page_skills.clear();
+            state.page = Some(request);
+            true
+        }) {
+            return;
+        }
     }
     let loading = "<p role=\"status\">正在读取技能…</p>";
     unsafe {
@@ -41,6 +53,41 @@ pub extern "C" fn load_skills(picker: bool) {
             loading.len(),
         );
         get(path.as_ptr(), path.len(), request);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn toggle_skill(index: usize) {
+    let request = next_request();
+    let input = INVENTORY.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.page.is_some() {
+            return None;
+        }
+        let skill = state
+            .page_skills
+            .get(index)
+            .filter(|skill| skill["configWritable"] == true)?;
+        let previous = skill["enabled"].as_bool()?;
+        let data =
+            json!({"path":skill["path"].as_str()?, "previous":previous, "enabled":!previous});
+        state.page = Some(request);
+        state.page_skills.clear();
+        Some(data.to_string())
+    });
+    if let Some(input) = input {
+        let path = "/api/conversations/skills/config";
+        let status = "<p role=\"status\">正在保存技能状态…</p>";
+        unsafe {
+            set_markup(PAGE, status.as_ptr(), status.len());
+            post(
+                path.as_ptr(),
+                path.len(),
+                input.as_ptr(),
+                input.len(),
+                request,
+            );
+        }
     }
 }
 
@@ -91,7 +138,14 @@ pub(super) fn receive(request: u32, status: u32, result: Option<&Value>) -> bool
                         Some(false) => "已停用",
                         None => "状态未知",
                     };
-                    write!(markup, "<article><div><h2>{name}</h2><p>{description}</p><small>{source} · {status}</small></div></article>").unwrap();
+                    write!(markup, "<article><div><h2>{name}</h2><p>{description}</p><small>{source} · {status}</small></div>").unwrap();
+                    if skill["configWritable"] == true {
+                        if let Some(enabled) = skill["enabled"].as_bool() {
+                            let label = if enabled { "停用" } else { "启用" };
+                            write!(markup, "<button type=\"button\" data-skill-toggle=\"{index}\" aria-label=\"{label} {name}\">{label}</button>").unwrap();
+                        }
+                    }
+                    markup.push_str("</article>");
                 }
             }
             if skills.is_empty() {
@@ -104,13 +158,15 @@ pub(super) fn receive(request: u32, status: u32, result: Option<&Value>) -> bool
             }
             if let Some(thread) = thread {
                 INVENTORY.with(|state| state.borrow_mut().choices = Some((thread, skills)));
+            } else {
+                INVENTORY.with(|state| state.borrow_mut().page_skills = skills);
             }
         }
     }
     if markup.is_empty() {
         let message = result
             .and_then(|data| data["error"].as_str())
-            .unwrap_or("无法读取技能，请重试。");
+            .unwrap_or("技能状态未确认，请重新读取清单。");
         write!(
             markup,
             "<p role=\"alert\">{}</p><button type=\"button\" data-reload-skills>重新读取</button>",

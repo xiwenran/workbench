@@ -656,6 +656,8 @@ try {
   });
   skillsPage.addEventListener('click', event => {
     if (event.target.closest('[data-reload-skills]')) wasm.load_skills(false);
+    const button = event.target.closest('[data-skill-toggle]');
+    if (button) wasm.toggle_skill(Number(button.dataset.skillToggle));
   });
   skillPicker.addEventListener('click', event => {
     if (event.target.closest('[data-reload-skills]')) wasm.load_skills(true);

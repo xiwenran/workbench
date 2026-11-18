@@ -1,7 +1,10 @@
 use super::{index, is_thread_id, sending::read_linked_thread};
 use crate::{backend::Engine, codex::AppServer, workspace::Workspace};
 use serde_json::{json, Value};
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 pub(crate) fn catalogue(
     engine: &Engine,
@@ -21,11 +24,76 @@ pub(crate) fn catalogue(
             false,
         );
     }
+    let cwd = workspace_cwd(workspace)?;
+    read(&server, &cwd, false)
+}
+
+fn workspace_cwd(workspace: &Workspace) -> Result<PathBuf, String> {
     let cwd = workspace
         .skill_directory()
         .map_err(|error| error.to_string())?;
-    let cwd = dunce::canonicalize(cwd).map_err(|_| "技能工作目录不可用")?;
-    read(&server, &cwd, false)
+    dunce::canonicalize(cwd).map_err(|_| "技能工作目录不可用".into())
+}
+
+pub(crate) fn configure(
+    engine: &Engine,
+    workspace: &Workspace,
+    input: &Value,
+) -> Result<Value, String> {
+    let fields = input.as_object().ok_or("技能启停参数无效")?;
+    if fields.len() != 3 {
+        return Err("技能启停参数无效".into());
+    }
+    let (Some(path), Some(previous), Some(enabled)) = (
+        input["path"].as_str(),
+        input["previous"].as_bool(),
+        input["enabled"].as_bool(),
+    ) else {
+        return Err("技能启停参数无效".into());
+    };
+    let cwd = workspace_cwd(workspace)?;
+    let server = engine.server()?;
+    set_enabled(&server, &cwd, path, previous, enabled)
+}
+
+fn set_enabled(
+    server: &AppServer,
+    cwd: &Path,
+    path: &str,
+    previous: bool,
+    enabled: bool,
+) -> Result<Value, String> {
+    let before = read(server, cwd, true)?;
+    let skill = find_skill(&before, path)
+        .filter(|skill| skill["configWritable"] == true)
+        .ok_or("该技能已变更或由系统管理，请重新读取清单")?;
+    if skill["enabled"] == enabled {
+        return Ok(before);
+    }
+    if skill["enabled"] != previous {
+        return Err("技能状态已变更，请重新读取清单".into());
+    }
+    if !Path::new(path).is_file() {
+        return Err("技能源文件不可用，请重新读取清单".into());
+    }
+    let written = server.request(
+        "skills/config/write",
+        json!({"path":path, "enabled":enabled}),
+    )?;
+    let after = read(server, cwd, true)?;
+    if written["effectiveEnabled"] != enabled
+        || !find_skill(&after, path).is_some_and(|skill| skill["enabled"] == enabled)
+    {
+        return Err("技能状态未按请求生效，请重新读取清单".into());
+    }
+    Ok(after)
+}
+
+fn find_skill<'a>(catalogue: &'a Value, path: &str) -> Option<&'a Value> {
+    catalogue["skills"]
+        .as_array()?
+        .iter()
+        .find(|skill| skill["path"] == path)
 }
 
 pub(super) fn skill_item(value: &Value) -> Result<Value, String> {
@@ -92,9 +160,13 @@ fn read(server: &AppServer, cwd: &Path, refresh: bool) -> Result<Value, String> 
         let item = skill_item(skill)?;
         let path = item["path"].as_str().ok_or("技能路径无效")?;
         if seen.insert(path.to_owned()) {
+            let config_writable = skill["enabled"].is_boolean()
+                && !skill["pluginId"].is_string()
+                && matches!(skill["scope"].as_str(), Some("user" | "repo" | "admin"));
             skills.push(
                 json!({"name":item["name"], "path":path, "description":skill["description"],
-                "scope":skill["scope"], "pluginId":skill["pluginId"], "enabled":skill["enabled"]}),
+                "scope":skill["scope"], "pluginId":skill["pluginId"], "enabled":skill["enabled"],
+                "configWritable":config_writable}),
             );
         }
     }
@@ -140,5 +212,11 @@ mod tests {
         verify_selected(&server, &link, &[chosen.clone()]).unwrap();
         let forged = json!({"type":"skill", "name":"unlisted", "path":chosen["path"]});
         assert!(verify_selected(&server, &link, &[forged]).is_err());
+        let path = source.to_str().unwrap();
+        let disabled = set_enabled(&server, &cwd, path, true, false).unwrap();
+        assert_eq!(find_skill(&disabled, path).unwrap()["enabled"], false);
+        assert!(verify_selected(&server, &link, std::slice::from_ref(&chosen)).is_err());
+        let reenabled = set_enabled(&server, &cwd, path, false, true).unwrap();
+        assert_eq!(find_skill(&reenabled, path).unwrap()["enabled"], true);
     }
 }

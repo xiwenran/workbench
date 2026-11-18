@@ -407,6 +407,9 @@ async fn route(
                     crate::conversations::skills::catalogue(&backend.engine, &backend.workspace, thread.as_deref()).map_err(Into::into)
                 }).await
             }
+            (&Method::POST, "/api/conversations/skills/config") => {
+                skill_config_request(backend.clone(), request.into_body()).await
+            }
             (&Method::POST, "/api/conversations/directories")
             | (&Method::DELETE, "/api/conversations/directories") => {
                 let add = method == Method::POST;
@@ -925,6 +928,25 @@ async fn native_state(
         Ok(Ok(value)) => json_response(StatusCode::OK, value),
         Ok(Err(message)) => error(StatusCode::SERVICE_UNAVAILABLE, &message),
         Err(_) => error(StatusCode::SERVICE_UNAVAILABLE, "内置引擎状态不可读取"),
+    }
+}
+
+async fn skill_config_request(backend: Arc<Backend>, body: Incoming) -> Response<Body> {
+    let bytes = match Limited::new(body, 64 * 1024).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "技能启停请求过大"),
+    };
+    let input = match serde_json::from_slice(&bytes) {
+        Ok(input) => input,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "技能启停请求必须是有效 JSON"),
+    };
+    match tokio::task::spawn_blocking(move || {
+        let _guard = backend.native_mutation.lock().map_err(|_| "工作台设置操作暂不可用")?;
+        crate::conversations::skills::configure(&backend.engine, &backend.workspace, &input)
+    }).await {
+        Ok(Ok(value)) => json_response(StatusCode::OK, value),
+        Ok(Err(message)) => error(StatusCode::CONFLICT, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "技能启停操作失败"),
     }
 }
 
