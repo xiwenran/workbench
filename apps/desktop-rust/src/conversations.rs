@@ -273,6 +273,30 @@ mod tests {
         let reopened = sending::continue_from_history(&engine, &workspace, &cwd, project_id, item, request, attachment).unwrap();
         assert_eq!(reopened["thread"]["id"], opened["thread"]["id"]);
         assert_eq!(history::detail(&workspace, project_id, item).unwrap()["text"], text);
+        let visual_root = cwd.join("visuals");
+        fs::create_dir(&visual_root).unwrap();
+        let previous_image = visual_root.join("tuyan-cover-1700000000000-0.png");
+        image::RgbImage::new(1, 1).save(&previous_image).unwrap();
+        let settings = json!({"skillName":"tuyan-cover","dimensions":{"style":"cover-scene","density":"rich"},
+            "aspectRatio":"3:2","sourceMode":"project","sourceText":"历史原文","extraRequirements":"保持原有配色"});
+        let mut edit = settings.clone();
+        edit["schemaVersion"] = 1.into();
+        edit["projectId"] = project_id.into();
+        fs::write(visual_root.join("edit-tuyan-cover-1700000000000.json"), edit.to_string()).unwrap();
+        let old_visual = "visual:tuyan-cover::1700000000000";
+        let restored = crate::visual::restore(&workspace, project_id, old_visual).unwrap();
+        assert_eq!(restored["settings"], settings);
+        let work = crate::visual::start(&engine, &workspace, &json!({"requestId":"00000000-0000-4000-8000-000000000063",
+            "settings":settings,"origin":{"projectId":project_id,"id":old_visual}})).unwrap();
+        let draft = work["draftState"]["draft"].as_str().unwrap();
+        assert!(draft.contains("场景光影") && draft.contains("历史原文") && draft.contains("保持原有配色"));
+        assert_eq!(work["draftState"]["attachments"][0]["path"], json!(previous_image));
+        assert_eq!(work["link"]["historySource"]["visual"]["aspectRatio"], "3:2");
+        edit["dimensions"]["style"] = "older-style".into();
+        fs::write(visual_root.join("edit-tuyan-cover-1700000000000.json"), edit.to_string()).unwrap();
+        let legacy = crate::visual::restore(&workspace, project_id, old_visual).unwrap();
+        assert!(legacy["settings"].is_null() && legacy["notice"].is_string());
+        assert_eq!(legacy["item"]["files"][0]["name"], "tuyan-cover-1700000000000-0.png");
     }
 
     #[test]

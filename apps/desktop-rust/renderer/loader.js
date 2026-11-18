@@ -31,6 +31,9 @@ const conversationNav = document.getElementById('conversation-nav');
 const videoPage = document.getElementById('video-page');
 const videoNav = document.getElementById('video-nav');
 const videoList = document.getElementById('video-list');
+const visualPage = document.getElementById('visual-page');
+const visualNav = document.getElementById('visual-nav');
+const visualForm = document.getElementById('visual-form');
 const historyPage = document.getElementById('history-page');
 const historyNav = document.getElementById('history-nav');
 const historyList = document.getElementById('history-list');
@@ -63,6 +66,7 @@ const elements = new Map([
   [23, accountActions], [24, document.getElementById('skills-list')],
   [25, document.getElementById('skill-options')],
   [26, historyList], [27, historyDetail], [28, document.getElementById('conversation-save-notice')], [29, historyTools],
+  [30, visualForm], [31, document.getElementById('visual-notice')],
 ]);
 let wasm;
 let eventSource;
@@ -75,7 +79,9 @@ function deliver(request, status, buffer) {
   const ptr = wasm.allocate(buffer.byteLength);
   new Uint8Array(wasm.memory.buffer, ptr, buffer.byteLength).set(new Uint8Array(buffer));
   wasm.receive(request, status, ptr, buffer.byteLength);
-  if (!historyPage.hidden && wasm.open_history_conversation()) activateModule('conversation');
+  if ((!historyPage.hidden && wasm.open_history_conversation()) || (!visualPage.hidden && wasm.open_visual_conversation())) {
+    activateModule('conversation');
+  }
 }
 
 function request(path, options, id) {
@@ -255,13 +261,22 @@ function filterHistory() {
   transfer(JSON.stringify({ tool: historyTools.value, since }), (ptr, len) => wasm.filter_history(ptr, len));
 }
 
+function visualSettings(form) {
+  const data = new FormData(form);
+  const settings = Object.fromEntries(data);
+  settings.dimensions = Object.fromEntries([...form.querySelectorAll('[data-visual-dimension]')]
+    .map(field => [field.dataset.visualDimension, field.value]));
+  return settings;
+}
+
 function activateModule(module) {
   rongjingPage.hidden = module !== 'rongjing';
   videoPage.hidden = module !== 'video';
+  visualPage.hidden = module !== 'visual';
   historyPage.hidden = module !== 'history';
   skillsPage.hidden = module !== 'skills';
   document.querySelector('.conversation-layout').hidden = module !== 'conversation';
-  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [historyNav, 'history'], [skillsNav, 'skills']]) {
+  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [visualNav, 'visual'], [historyNav, 'history'], [skillsNav, 'skills']]) {
     const selected = module === name;
     button.classList.toggle('nav-current', selected);
     if (selected) button.setAttribute('aria-current', 'page');
@@ -269,6 +284,7 @@ function activateModule(module) {
   }
   if (module === 'rongjing') wasm.open_rongjing();
   if (module === 'skills') wasm.load_skills(false);
+  if (module === 'visual') wasm.open_visual();
   if (module === 'history') wasm.open_history();
   if (module === 'video') {
     if (!videoPage.querySelector('[data-shot-dirty]')) wasm.open_video();
@@ -684,6 +700,21 @@ try {
   bindRongjingTemplateEditor();
   conversationNav.addEventListener('click', () => activateModule('conversation'));
   videoNav.addEventListener('click', () => activateModule('video'));
+  visualNav.addEventListener('click', () => {
+    if (wasm.open_visual_conversation()) activateModule('conversation');
+    else activateModule('visual');
+  });
+  document.getElementById('visual-reset').addEventListener('click', () => wasm.reset_visual());
+  visualForm.addEventListener('change', event => {
+    if (event.target.matches('[name="skillName"]')) {
+      transfer(JSON.stringify(visualSettings(event.target.form)), (ptr, len) => wasm.select_visual_template(ptr, len));
+    }
+  });
+  visualForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const input = { requestId: crypto.randomUUID(), settings: visualSettings(event.target) };
+    transfer(JSON.stringify(input), (ptr, len) => wasm.start_visual(ptr, len));
+  });
   historyNav.addEventListener('click', () => {
     if (wasm.open_history_conversation()) activateModule('conversation');
     else activateModule('history');
@@ -699,6 +730,12 @@ try {
     if (event.target.closest('[data-confirm-history]')) wasm.confirm_history();
     if (event.target.closest('[data-continue-history]')) {
       transfer(crypto.randomUUID(), (ptr, len) => wasm.continue_history(ptr, len));
+    }
+    const visual = event.target.closest('[data-visual-history]');
+    if (visual) {
+      activateModule('visual');
+      transfer(JSON.stringify({ projectId: visual.dataset.project, id: visual.dataset.item }),
+        (ptr, len) => wasm.open_visual_history(ptr, len));
     }
   });
   transcriptScroll.addEventListener('click', event => {

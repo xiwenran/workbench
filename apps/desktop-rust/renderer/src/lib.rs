@@ -17,6 +17,9 @@ mod rongjing;
 mod skills;
 mod transcript;
 mod video;
+mod visual;
+#[path = "../../src/visual_catalog.rs"]
+mod visual_catalog;
 
 #[link(wasm_import_module = "workbench_dom")]
 extern "C" {
@@ -156,6 +159,7 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
     if video::receive(request, status, result.as_ref().ok()) { return; }
     if skills::receive(request, status, result.as_ref().ok()) { return; }
     if history::receive(request, status, result.as_ref().ok()) { return; }
+    if visual::receive(request, status, result.as_ref().ok()) { return; }
     if request == RECOVERY_REVIEW {
         if let (201, Ok(ref reply)) = (status, &result) {
             if let (Some(thread), Some(turn)) = (reply["threadId"].as_str(), reply["turnId"].as_str()) {

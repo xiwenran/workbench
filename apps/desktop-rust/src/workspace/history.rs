@@ -122,6 +122,102 @@ pub(crate) fn continuation(
     Ok((source.root, attachment))
 }
 
+pub(crate) struct VisualOrigin {
+    pub project: String,
+    pub cwd: PathBuf,
+    pub item: Value,
+    pub settings: Option<Value>,
+    pub settings_notice: Option<&'static str>,
+    pub attachments: Vec<Value>,
+}
+
+pub(crate) fn visual_origin(
+    workspace: &Workspace,
+    project: &str,
+    id: &str,
+) -> Result<VisualOrigin, Box<dyn Error>> {
+    let (source, root, item) = find(workspace, project, id)?;
+    if !item.id.starts_with("visual:") {
+        return Err("该记录不属于图片创作".into());
+    }
+    crate::visual::catalog(&item.tool)?;
+    let path = PathBuf::from("visuals").join(format!("edit-{}-{}.json", item.tool, item.timestamp));
+    let (settings, settings_notice) = match open_file(&root, &path) {
+        Ok(file) => {
+            let bytes = read_limited(file, MAX_METADATA)?;
+            let previous = serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .filter(|meta| {
+                    meta["schemaVersion"] == 1
+                        && meta["projectId"] == source.id
+                        && meta["skillName"] == item.tool
+                })
+                .and_then(|meta| crate::visual::settings(&meta).ok());
+            if previous.is_some() {
+                (previous, None)
+            } else {
+                (None, Some("旧参数无法恢复，请重新选择创作参数。"))
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            (None, Some("旧记录只保存了成品，请重新选择创作参数。"))
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let mut attachments = Vec::new();
+    for path in &item.files {
+        open_file(&root, path)?;
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("原素材文件名无效")?;
+        let media = matches!(
+            image_mime(path),
+            Some("image/png" | "image/jpeg" | "image/webp")
+        );
+        attachments.push(json!({"type": if media { "localImage" } else { "mention" },"path":source.root.join(path),"name":name}));
+    }
+    let verified = crate::conversations::attachments::request_items(&attachments)?;
+    if verified
+        .iter()
+        .zip(&attachments)
+        .any(|(verified, item)| verified["path"] != item["path"])
+    {
+        return Err("原成品文件位置已变化".into());
+    }
+    let entry = summary(&source, &item);
+    Ok(VisualOrigin {
+        project: source.id,
+        cwd: source.root,
+        item: entry,
+        settings,
+        settings_notice,
+        attachments,
+    })
+}
+
+pub(crate) fn visual_work_directory(
+    workspace: &Workspace,
+) -> Result<(String, PathBuf), Box<dyn Error>> {
+    let project = workspace.business(&workspace.projects()?)?["creation"]["id"]
+        .as_str()
+        .ok_or("内容创作目录不可用")?
+        .to_owned();
+    let (sources, _) = sources(workspace)?;
+    let source = sources
+        .into_iter()
+        .find(|source| source.id == project)
+        .ok_or("内容创作目录不可用")?;
+    Ok((source.id, source.root))
+}
+
+pub(crate) fn visual_text(cwd: &Path) -> Result<String, Box<dyn Error>> {
+    let root = Dir::open_ambient_dir(cwd, ambient_authority())?;
+    let file = open_file(&root, Path::new("content/normalized.md"))
+        .map_err(|_| "项目没有可读的当前正文，请粘贴参考正文")?;
+    Ok(String::from_utf8(read_limited(file, MAX_TEXT_PREVIEW)?)?)
+}
+
 fn summary(source: &Source, item: &Item) -> Value {
     let files: Vec<_> = item.files.iter().map(|path| {
         json!({"name":path.file_name().and_then(|name| name.to_str()), "image":image_mime(path).is_some()})

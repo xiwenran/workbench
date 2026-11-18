@@ -14,6 +14,7 @@ pub(super) enum Change {
     SaveReply,
     Confirm,
     Continue,
+    VisualStart,
 }
 
 pub(super) async fn change(
@@ -21,7 +22,12 @@ pub(super) async fn change(
     action: Change,
     body: Incoming,
 ) -> Response<Body> {
-    let body = match Limited::new(body, 16 * 1024).collect().await {
+    let limit = if matches!(&action, Change::VisualStart) {
+        2 * 1024 * 1024
+    } else {
+        16 * 1024
+    };
+    let body = match Limited::new(body, limit).collect().await {
         Ok(body) => body.to_bytes(),
         Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "创作记录请求过大"),
     };
@@ -75,6 +81,7 @@ pub(super) async fn change(
                     attachment,
                 )
             }
+            Change::VisualStart => crate::visual::start(&backend.engine, &backend.workspace, &data),
             _ => Err("创作记录请求格式无效".into()),
         }
     })
@@ -106,6 +113,12 @@ pub(super) async fn handle(backend: Arc<Backend>, uri: &Uri) -> Response<Body> {
     if uri.path() == "/api/history/detail" {
         return state_json(backend, move |backend| {
             history::detail(&backend.workspace, &project, &id)
+        })
+        .await;
+    }
+    if uri.path() == "/api/visual/history" {
+        return state_json(backend, move |backend| {
+            crate::visual::restore(&backend.workspace, &project, &id).map_err(Into::into)
         })
         .await;
     }

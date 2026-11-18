@@ -69,10 +69,25 @@ pub(crate) fn continue_from_history(
     submission: &str,
     attachment: Value,
 ) -> Result<Value, String> {
+    open_project_draft(engine, workspace, cwd, project, submission, &json!({"itemId":item}), "", &[attachment])
+}
+
+pub(crate) fn open_project_draft(
+    engine: &Engine,
+    workspace: &Workspace,
+    cwd: &Path,
+    project: &str,
+    submission: &str,
+    source: &Value,
+    text: &str,
+    attachments: &[Value],
+) -> Result<Value, String> {
     if !is_thread_id(submission) {
         return Err("继续编辑请求编号无效".into());
     }
-    let origin = json!({"projectId":project,"itemId":item,"submissionId":submission});
+    let mut origin = source.clone();
+    origin["projectId"] = project.into();
+    origin["submissionId"] = submission.into();
     let existing = index::records(engine)?.into_iter()
         .find(|record| record["historySource"]["submissionId"] == submission);
     let mut reply = if let Some(link) = existing {
@@ -86,17 +101,16 @@ pub(crate) fn continue_from_history(
         create_resolved(engine, cwd, Some(project), Some(origin))?
     };
     let thread = reply["thread"]["id"].as_str().filter(|id| is_thread_id(id)).ok_or("编辑会话编号无效")?;
-    let attachments = &[attachment];
     let stored = workspace.drafts().map_err(|error| error.to_string())?;
     let draft = if let Some(existing) = stored.get(thread) {
         existing.clone()
     } else {
-        let result = workspace.patch_draft_text(thread, "", "", Some((&[], attachments)), None)
+        let result = workspace.patch_draft_text(thread, "", text, Some((&[], attachments)), None)
             .map_err(|error| error.to_string())?;
         if result["saved"] != true {
             return Err("会话已创建，所选成品尚未加入草稿，请重试".into());
         }
-        json!({"draft":"","attachments":attachments})
+        json!({"draft":text,"attachments":attachments})
     };
     reply["draftState"] = draft;
     Ok(reply)

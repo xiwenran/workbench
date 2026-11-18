@@ -148,6 +148,10 @@ pub extern "C" fn open_history_conversation() -> bool {
     let Some(history) = CONTINUED.with(|state| state.borrow_mut().take()) else {
         return false;
     };
+    open_project_conversation(history)
+}
+
+pub(super) fn open_project_conversation(history: Value) -> bool {
     let Some(thread) = history["thread"]["id"]
         .as_str()
         .filter(|id| super::thread_id(id))
@@ -452,6 +456,13 @@ fn render_detail(data: &Value) {
         .is_some_and(|id| !id.starts_with("visual:"))
     {
         content.push_str("<button type=\"button\" data-continue-history>继续编辑</button> ");
+    } else if item["tool"]
+        .as_str()
+        .and_then(super::visual_catalog::find)
+        .is_some()
+    {
+        write!(content, "<button type=\"button\" data-visual-history data-project=\"{}\" data-item=\"{}\">继续编辑</button> ",
+            text(item, "projectId"), text(item, "id")).unwrap();
     }
     if item["status"] != "confirmed" {
         content.push_str("<button type=\"button\" data-confirm-history>确认成品</button>");

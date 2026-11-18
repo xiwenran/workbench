@@ -302,12 +302,13 @@ async fn route(
         rongjing::handle(backend.clone(), action, request).await
     } else if let Some(action) = videos::route(method, path) {
         videos::handle(backend.clone(), action, request).await
-    } else if method == Method::GET && matches!(path, "/api/history" | "/api/history/detail" | "/api/history/file") {
+    } else if method == Method::GET && matches!(path, "/api/history" | "/api/history/detail" | "/api/history/file" | "/api/visual/history") {
         history::handle(backend.clone(), request.uri()).await
-    } else if method == Method::POST && matches!(path, "/api/history/save-reply" | "/api/history/confirm" | "/api/history/continue") {
+    } else if method == Method::POST && matches!(path, "/api/history/save-reply" | "/api/history/confirm" | "/api/history/continue" | "/api/visual/start") {
         let action = match path {
             "/api/history/save-reply" => history::Change::SaveReply,
             "/api/history/continue" => history::Change::Continue,
+            "/api/visual/start" => history::Change::VisualStart,
             _ => history::Change::Confirm,
         };
         history::change(backend.clone(), action, request.into_body()).await

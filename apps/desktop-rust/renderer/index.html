@@ -11,7 +11,7 @@
   <div class="app-shell-v2">
     <aside class="module-rail" aria-label="模块导航">
       <span class="workspace-brand" id="workspace-title">工作台</span>
-      <nav><button class="nav-current module-button" id="conversation-nav" type="button" aria-current="page">AI 对话</button><button class="module-button" id="rongjing-nav" type="button">融景</button><button class="module-button" id="video-nav" type="button">视频制作</button><button class="module-button" id="history-nav" type="button">创作记录</button><button class="module-button" id="skills-nav" type="button">扩展技能</button></nav>
+      <nav><button class="nav-current module-button" id="conversation-nav" type="button" aria-current="page">AI 对话</button><button class="module-button" id="visual-nav" type="button">图片创作</button><button class="module-button" id="rongjing-nav" type="button">融景</button><button class="module-button" id="video-nav" type="button">视频制作</button><button class="module-button" id="history-nav" type="button">创作记录</button><button class="module-button" id="skills-nav" type="button">扩展技能</button></nav>
     </aside>
     <div class="conversation-layout">
       <aside class="sessions" aria-label="会话列表">
@@ -52,6 +52,11 @@
         </form>
       </main>
     </div>
+    <main id="visual-page" class="rongjing-page" hidden>
+      <header class="rongjing-header"><h1>图片创作</h1><button type="button" id="visual-reset">新建</button></header>
+      <p id="visual-notice" class="directory-notice" role="status"></p>
+      <div id="visual-form" class="visual-form"></div>
+    </main>
     <main id="history-page" class="rongjing-page" hidden>
       <header class="rongjing-header"><h1>创作记录</h1>
         <div class="history-filters">

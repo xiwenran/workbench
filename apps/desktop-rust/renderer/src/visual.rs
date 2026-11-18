@@ -1,0 +1,311 @@
+use super::{
+    get, history, next_request, post, set_markup, set_text,
+    transcript::{escape, url_value},
+    visual_catalog,
+};
+use serde_json::{json, Value};
+use std::{cell::RefCell, fmt::Write};
+
+const FORM: u32 = 30;
+const NOTICE: u32 = 31;
+
+#[derive(Default)]
+struct Visual {
+    settings: Value,
+    origin: Option<Value>,
+    loading: Option<u32>,
+    starting: Option<u32>,
+    retry: Option<(Value, String)>,
+    ready: Option<Value>,
+}
+
+thread_local! {
+    static STATE: RefCell<Visual> = RefCell::new(Visual::default());
+}
+
+fn first_settings() -> Value {
+    json!({"skillName":"tuyan-cards","aspectRatio":"3:4","dimensions":{},"sourceMode":"paste",
+        "sourceText":"","extraRequirements":""})
+}
+
+#[no_mangle]
+pub extern "C" fn open_visual() {
+    let initial = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.settings.is_object() {
+            return false;
+        }
+        state.settings = first_settings();
+        true
+    });
+    if initial {
+        render();
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn open_visual_history(ptr: *mut u8, len: usize) {
+    let Some(input) = take_json(ptr, len) else {
+        return;
+    };
+    let (Some(project), Some(id)) = (input["projectId"].as_str(), input["id"].as_str()) else {
+        return;
+    };
+    let request = next_request();
+    let accepted = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.starting.is_some() {
+            return false;
+        }
+        state.origin = None;
+        state.settings = first_settings();
+        state.retry = None;
+        state.loading = Some(request);
+        true
+    });
+    if accepted {
+        form("<p role=\"status\">正在读取原参数…</p>");
+        notice("");
+        let path = format!(
+            "/api/visual/history?projectId={}&id={}",
+            url_value(project),
+            url_value(id)
+        );
+        get(path.as_ptr(), path.len(), request);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn select_visual_template(ptr: *mut u8, len: usize) {
+    let Some(mut settings) = take_json(ptr, len) else {
+        return;
+    };
+    let Some(skill) = settings["skillName"]
+        .as_str()
+        .and_then(visual_catalog::find)
+    else {
+        return;
+    };
+    settings["dimensions"] = json!({});
+    settings["aspectRatio"] = default_ratio(skill).into();
+    STATE.with(|state| state.borrow_mut().settings = settings);
+    render();
+}
+
+#[no_mangle]
+pub extern "C" fn reset_visual() {
+    if STATE.with(|state| state.borrow().starting.is_some()) {
+        return;
+    }
+    STATE.with(|state| {
+        *state.borrow_mut() = Visual {
+            settings: first_settings(),
+            ..Default::default()
+        }
+    });
+    notice("");
+    render();
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn start_visual(ptr: *mut u8, len: usize) {
+    let Some(input) = take_json(ptr, len) else {
+        return;
+    };
+    let Some(proposal) = input["requestId"]
+        .as_str()
+        .filter(|id| super::thread_id(id))
+    else {
+        return;
+    };
+    let request = next_request();
+    let body = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.starting.is_some() || state.loading.is_some() {
+            return None;
+        }
+        let mut body = json!({"settings":input["settings"]});
+        if let Some(origin) = &state.origin {
+            body["origin"] = json!({"projectId":origin["projectId"],"id":origin["id"]});
+        }
+        let selected = state
+            .retry
+            .as_ref()
+            .filter(|(previous, _)| previous == &body)
+            .map(|(_, id)| id.as_str())
+            .unwrap_or(proposal)
+            .to_owned();
+        state.retry = Some((body.clone(), selected.clone()));
+        state.settings = input["settings"].clone();
+        state.starting = Some(request);
+        body["requestId"] = selected.into();
+        Some(body.to_string())
+    });
+    if let Some(body) = body {
+        notice("正在准备图片创作会话…");
+        let path = "/api/visual/start";
+        post(
+            path.as_ptr(),
+            path.len(),
+            body.as_ptr(),
+            body.len(),
+            request,
+        );
+    }
+}
+
+pub(super) fn receive(request: u32, status: u32, result: Option<&Value>) -> bool {
+    let state = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.loading == Some(request) {
+            state.loading = None;
+            return Some(true);
+        }
+        if state.starting == Some(request) {
+            state.starting = None;
+            return Some(false);
+        }
+        None
+    });
+    let Some(restoring) = state else {
+        return false;
+    };
+    let valid = result.filter(|_| status == 200);
+    if restoring {
+        if let Some(data) = valid.filter(|data| {
+            data["item"]["tool"]
+                .as_str()
+                .and_then(visual_catalog::find)
+                .is_some()
+        }) {
+            let previous = data["settings"].is_object();
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                state.origin = Some(data["item"].clone());
+                if previous {
+                    state.settings = data["settings"].clone();
+                } else {
+                    let tool = data["item"]["tool"].as_str().unwrap_or_default();
+                    state.settings["skillName"] = tool.into();
+                    state.settings["aspectRatio"] = visual_catalog::find(tool)
+                        .map(default_ratio)
+                        .unwrap_or_default()
+                        .into();
+                }
+            });
+            notice(data["notice"].as_str().unwrap_or(if previous {
+                "已恢复原创作参数和同批成品。"
+            } else {
+                "请重新选择创作参数。"
+            }));
+        } else {
+            notice(error(result, "无法读取旧图片创作参数。"));
+        }
+        render();
+    } else if let Some(data) = valid.filter(|data| {
+        data["link"]["rustReadOnly"] == true && data["draftState"]["draft"].is_string()
+    }) {
+        STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            state.retry = None;
+            state.ready = Some(data.clone());
+        });
+        notice("");
+    } else {
+        notice(error(result, "图片创作会话暂未确认，请重试。"));
+    }
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn open_visual_conversation() -> bool {
+    STATE
+        .with(|state| state.borrow_mut().ready.take())
+        .is_some_and(history::open_project_conversation)
+}
+
+fn render() {
+    let html = STATE.with(|state| {
+        let state = state.borrow();
+        let settings = &state.settings;
+        let Some(catalogue) = settings["skillName"].as_str().and_then(visual_catalog::find) else { return String::new(); };
+        let mut html = String::from("<form id=\"visual-settings\"><div class=\"visual-options\"><label>创作类型<select name=\"skillName\">");
+        for tool in visual_catalog::catalogs() {
+            option(&mut html, &tool["skillName"], &tool["displayName"], &catalogue["skillName"]);
+        }
+        html.push_str("</select></label>");
+        for dimension in catalogue["dimensions"].as_array().into_iter().flatten() {
+            let Some(key) = dimension["key"].as_str() else { continue; };
+            let configured = &settings["dimensions"][key];
+            if matches!(key, "count" | "slides") && configured.is_null() { continue; }
+            let selected = if configured.is_null() { &dimension["default"] } else { configured };
+            write!(html,"<label>{}<select data-visual-dimension=\"{}\">",field(&dimension["label"]),escape(key)).unwrap();
+            for choice in dimension["options"].as_array().into_iter().flatten() {
+                option(&mut html, &choice["value"], &choice["label"], selected);
+            }
+            html.push_str("</select></label>");
+        }
+        html.push_str("<label>画幅<select name=\"aspectRatio\">");
+        for ratio in catalogue["aspectRatios"].as_array().into_iter().flatten() {
+            option(&mut html, &ratio["value"], &ratio["label"], &settings["aspectRatio"]);
+        }
+        html.push_str("</select></label><label>正文来源<select name=\"sourceMode\">");
+        option(&mut html,&json!("project"),&json!("项目正文"),&settings["sourceMode"]);
+        option(&mut html,&json!("paste"),&json!("粘贴正文"),&settings["sourceMode"]);
+        write!(html,"</select></label></div><label>参考正文<textarea name=\"sourceText\" rows=\"7\">{}</textarea></label><label>补充要求<textarea name=\"extraRequirements\" rows=\"3\">{}</textarea></label><button type=\"submit\">打开创作会话</button></form>",field(&settings["sourceText"]),field(&settings["extraRequirements"])).unwrap();
+        if let Some(origin) = &state.origin {
+            write!(html,"<section class=\"visual-sources\"><h2>{}</h2>",field(&origin["projectName"])).unwrap();
+            let project = origin["projectId"].as_str().unwrap_or_default();
+            let id = origin["id"].as_str().unwrap_or_default();
+            for file in origin["files"].as_array().into_iter().flatten() {
+                let Some(name) = file["name"].as_str() else { continue; };
+                if file["image"] == true {
+                    let url = format!("/api/history/file?projectId={}&id={}&name={}",url_value(project),url_value(id),url_value(name));
+                    write!(html,"<img src=\"{}\" alt=\"{}\" loading=\"lazy\">",escape(&url),escape(name)).unwrap();
+                }
+            }
+            html.push_str("</section>");
+        }
+        html
+    });
+    form(&html);
+}
+
+fn default_ratio(catalogue: &Value) -> &str {
+    catalogue["aspectRatios"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|ratio| ratio["default"] == true)
+        .and_then(|ratio| ratio["value"].as_str())
+        .unwrap_or("3:4")
+}
+
+fn option(html: &mut String, value: &Value, label: &Value, selected: &Value) {
+    let selected = if value == selected { " selected" } else { "" };
+    write!(
+        html,
+        "<option value=\"{}\"{selected}>{}</option>",
+        field(value),
+        field(label)
+    )
+    .unwrap();
+}
+
+fn field(value: &Value) -> String {
+    escape(value.as_str().unwrap_or_default())
+}
+fn error<'a>(result: Option<&'a Value>, fallback: &'a str) -> &'a str {
+    result
+        .and_then(|data| data["error"].as_str())
+        .unwrap_or(fallback)
+}
+fn form(html: &str) {
+    unsafe { set_markup(FORM, html.as_ptr(), html.len()) }
+}
+fn notice(message: &str) {
+    unsafe { set_text(NOTICE, message.as_ptr(), message.len()) }
+}
+unsafe fn take_json(ptr: *mut u8, len: usize) -> Option<Value> {
+    serde_json::from_slice(&Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len))).ok()
+}

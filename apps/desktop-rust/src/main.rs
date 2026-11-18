@@ -13,6 +13,8 @@ mod native_commands;
 mod native_window;
 mod profile;
 mod workspace;
+mod visual;
+mod visual_catalog;
 
 use std::error::Error;
 use std::path::PathBuf;
