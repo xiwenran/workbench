@@ -822,7 +822,12 @@ export class PublishingWorkspaceService {
         if (this.running.get(projectId)?.generation !== owner.generation) return;
         state = await this.verify(projectId, undefined, item.id);
       }
-      const blocked = new Set(state.tasks.filter(item => (item.status==='preparing'||item.status==='submitting'&&!(item.task.channel==='bitbrowser'&&item.record?.submissionReceipt?.source==='observed-create-response'&&item.record.evidence?.status==='pending'))).map(item => item.task.accountId));
+      const blocked = new Set(state.tasks.filter(item => {
+        if (item.status === 'preparing') return this.canPublish(item.task.channel);
+        // 停用渠道时，结果未明的旧提交仍参与同账号的防重保护。
+        return item.status === 'submitting' && !(item.task.channel === 'bitbrowser' &&
+          item.record?.submissionReceipt?.source === 'observed-create-response' && item.record.evidence?.status === 'pending');
+      }).map(item => item.task.accountId));
       const due = state.tasks.filter(item => selected(item) && (!owner.feishuOnly || item.feishu) && (!feishuScanUnavailable || !item.feishu)
         && !heldByFeishu.has(item.id)
         && item.status === 'queued' && !item.feishuReviewRequired && !blocked.has(item.task.accountId)

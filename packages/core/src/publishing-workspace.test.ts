@@ -69,6 +69,34 @@ test('停用比特发布后保留历史和取数绑定，旧排期不会准备�
     assert.equal((await service.feedbackBinding('p2', oldBinding.bindings[0]!.accountId)).profileId, 'window2');
   } finally { await service.dispose(); await f.service.dispose(); }
 });
+test('停用比特后旧准备任务不挡蚁小二，提交未明仍阻塞同账号', async () => {
+  for (const legacyStatus of ['preparing', 'submitting'] as const) {
+    const f = await fixture();
+    let view = await prepared(f);
+    const oldBitbrowser = view.tasks[0]!;
+    view = await f.service.addBinding('p1', view.revision, { name: '账号A', channel: 'yixiaoer', accountId: 'authorA', connectionId: 'window2' });
+    const yixiaoer = view.bindings.find(binding => binding.channel === 'yixiaoer')!;
+    view = await f.service.verifyBinding('p1', view.revision, yixiaoer.id);
+    view = await f.service.createTask('p1', view.revision, { ...f.input, bindingId: yixiaoer.id, title: '另一篇待发布作品' });
+    const newTask = view.tasks.find(task => task.bindingId === yixiaoer.id)!;
+    view = await f.service.prepare('p1', view.revision, newTask.id);
+    view = await f.service.approve('p1', view.revision, newTask.id, newTask.digest);
+    await f.service.dispose();
+
+    const file = path.join(f.root, 'p1', '.publishing', 'workspace.json');
+    const state = JSON.parse(await readFile(file, 'utf8')) as typeof view;
+    state.tasks.find(task => task.id === oldBitbrowser.id)!.status = legacyStatus;
+    await writeFile(file, JSON.stringify(state));
+
+    const service = new PublishingWorkspaceService({ ...f.options, bitbrowserPublishing: false });
+    try {
+      await service.start('p1');
+      await service.tick('p1');
+      assert.equal(f.submits(), legacyStatus === 'preparing' ? 1 : 0, legacyStatus);
+      assert.equal((await service.view('p1')).tasks.find(task => task.id === oldBitbrowser.id)?.status, legacyStatus);
+    } finally { await service.dispose(); }
+  }
+});
 test('飞书关联任务引用登记的原目录，改图或移走目录会在准备前拦住',async()=>{
  const f=await fixture();
  const original=path.join(f.root,'original.png');
