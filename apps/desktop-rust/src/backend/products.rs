@@ -18,6 +18,7 @@ use time::{macros::format_description, OffsetDateTime};
 use uuid::Uuid;
 mod conversation;
 mod netdisk;
+mod share;
 mod tool;
 mod upload;
 pub(super) use tool::bind as bind_conversation_tool;
@@ -51,6 +52,7 @@ pub(super) enum Action {
     UploadFile,
     UploadDrafts(String),
     ConfirmUpload,
+    Share,
 }
 
 pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
@@ -69,6 +71,7 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::POST, "batches") => Some(Action::Batch),
         (&Method::POST, "drive/upload") => Some(Action::UploadFile),
         (&Method::POST, "drive/upload/approve") => Some(Action::ConfirmUpload),
+        (&Method::POST, "drive/share") => Some(Action::Share),
         (
             &Method::GET,
             "drive/upload/account" | "drive/upload/drafts" | "drive/upload/directory-account",
@@ -132,6 +135,7 @@ pub(super) async fn handle(
             | Action::StartConversation
             | Action::UploadFile
             | Action::ConfirmUpload
+            | Action::Share
     ) {
         match Limited::new(request.into_body(), 32768).collect().await {
             Ok(body) => body.to_bytes(),
@@ -144,6 +148,13 @@ pub(super) async fn handle(
         let app = &backend.engine.app_data;
         let resources = backend.engine.runtime.resources();
         match action {
+            Action::Share => {
+                let input = serde_json::from_slice(&body).map_err(|_| "分享请求格式无效")?;
+                Ok(json_response(
+                    StatusCode::OK,
+                    share::handle(&backend, input)?,
+                ))
+            }
             Action::DirectoryAccount(project) => Ok(json_response(
                 StatusCode::OK,
                 upload::directory_account(&backend, &project)?,

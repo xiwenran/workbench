@@ -1336,6 +1336,147 @@ function bindProductDirectoryUpload() {
 }
 
 
+function bindProductShare() {
+  const panel = document.getElementById('product-share-panel');
+  const content = document.getElementById('products-content');
+  if (!panel || !content || !productsPage) return;
+  const select = document.getElementById('product-share-select');
+  const facts = document.getElementById('product-share-facts');
+  const notice = document.getElementById('product-share-notice');
+  const approve = document.getElementById('product-share-approve');
+  const reconcile = document.getElementById('product-share-reconcile');
+  const confirm = document.getElementById('product-share-confirm');
+  const outcome = document.getElementById('product-share-outcome');
+  const evidence = document.getElementById('product-share-found');
+  const foundLink = document.getElementById('product-share-found-url');
+  const foundCode = document.getElementById('product-share-found-code');
+  const result = document.getElementById('product-share-result');
+  const statusLabel = {planned:'待确认',submitting:'待回查',unknown:'待回查',responded:'已有回执',retry_allowed:'待重新确认'};
+  let project = null;
+  let epoch = 0;
+  let busy = false;
+  let share = null;
+  const displayed = () => content.querySelector('[data-product-share]')?.dataset.productShare;
+  const active = version => version === epoch && project === displayed();
+
+  function display(data) {
+    share = data;
+    facts.replaceChildren();
+    result.textContent = '';
+    confirm.checked = false;
+    approve.hidden = !['planned','retry_allowed'].includes(share?.status);
+    reconcile.hidden = share?.status !== 'unknown';
+    if (!share) return;
+    const line = document.createElement('p');
+    const period = share.period === 0 ? '永久分享' : share.period + ' 天';
+    line.textContent = [statusLabel[share.status], '账号 ' + share.accountId, period, '提取码 ' + share.extractCode].join(' · ');
+    facts.append(line);
+    const list = document.createElement('ul');
+    for (const object of share.objects ?? []) {
+      const item = document.createElement('li');
+      item.textContent = (object.isdir === 1 ? '目录 ' : '文件 ') + object.path;
+      list.append(item);
+    }
+    facts.append(list);
+    if (share.result) result.textContent = '分享链接 ' + share.result.url + ' · 提取码 ' + share.result.extractCode;
+  }
+
+  function options(items) {
+    const empty = document.createElement('option');
+    empty.value = '';
+    empty.textContent = '选择会话准备的分享';
+    select.replaceChildren(empty);
+    for (const item of items) {
+      const row = document.createElement('option');
+      row.value = item.shareId;
+      row.textContent = [statusLabel[item.status],item.path,item.count + ' 项'].filter(Boolean).join(' · ');
+      select.append(row);
+    }
+  }
+
+  function reset(next = null) {
+    epoch += 1;
+    project = next;
+    busy = false;
+    display(null);
+    options([]);
+    notice.textContent = '';
+    panel.hidden = !project;
+  }
+
+  async function request(action,fields = {}) {
+    if (!active(epoch) || !project || busy) return;
+    const version = epoch;
+    busy = true;
+    select.disabled = true;
+    notice.textContent = action === 'approve' ? '正在确认原网盘对象并提交…' : '正在读取分享记录…';
+    try {
+      const response = await fetch('/api/xiaohongshu-products/drive/share',{
+        method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action,projectId:project,...fields}),
+      });
+      const data = await response.json();
+      if (!active(version)) return;
+      if (!response.ok) throw new Error(data.error ?? '分享操作暂不可用。');
+      if (action === 'list') {
+        if (data.projectId !== project || !Array.isArray(data.shares)) throw new Error('分享列表归属不符。');
+        options(data.shares.filter(item => /^[0-9a-f]{64}$/.test(item.shareId ?? '')));
+        display(null);
+        notice.textContent = data.shares.length ? '' : '尚无会话准备的分享。';
+      } else {
+        if (data.shareId !== fields.shareId || !Array.isArray(data.objects)) throw new Error('分享回执归属不符。');
+        display(data);
+        notice.textContent = data.status === 'unknown' ? '本次结果待核对，请先在网盘检查分享，再登记查回结果。' : '';
+      }
+    } catch (error) {
+      if (active(version)) notice.textContent = error.message;
+    } finally {
+      if (active(version)) {
+        busy = false;
+        select.disabled = false;
+      }
+    }
+  }
+
+  new MutationObserver(() => {
+    if (project && displayed() !== project) reset();
+  }).observe(content,{childList:true,subtree:true});
+  productsPage.addEventListener('click',event => {
+    const id = event.target.closest('[data-product-share]')?.dataset.productShare;
+    if (!id || id !== displayed()) return;
+    if (project !== id) reset(id);
+    panel.hidden = false;
+    void request('list');
+  });
+  document.getElementById('product-share-refresh').addEventListener('click',() => void request('list'));
+  select.addEventListener('change',() => {
+    display(null);
+    if (select.value) void request('read',{shareId:select.value});
+  });
+  approve.addEventListener('submit',event => {
+    event.preventDefault();
+    if (share && confirm.checked) void request('approve',{
+      shareId:share.shareId,planRevision:share.planRevision,confirmed:true
+    });
+  });
+  outcome.addEventListener('change',() => {
+    evidence.hidden = outcome.value !== 'exists';
+    foundLink.required = foundCode.required = !evidence.hidden;
+  });
+  reconcile.addEventListener('submit',event => {
+    event.preventDefault();
+    const checked = document.getElementById('product-share-reconcile-confirm').checked;
+    if (share?.status !== 'unknown' || !checked) return;
+    const fields = {shareId:share.shareId,planRevision:share.planRevision,confirmed:true,
+      outcome:outcome.value,note:document.getElementById('product-share-note').value};
+    if (outcome.value === 'exists') Object.assign(fields,{url:foundLink.value,extractCode:foundCode.value});
+    void request('reconcile',fields);
+    reconcile.reset();
+    outcome.dispatchEvent(new Event('change'));
+  });
+}
+
+
 function bindProductSettings() {
   const dialog = document.getElementById('product-settings-dialog');
   if (!dialog || !productsPage) return;
@@ -2171,6 +2312,7 @@ try {
   bindProductSettings();
   bindProductUpload();
   bindProductDirectoryUpload();
+  bindProductShare();
   bindYixiaoerSettings();
   bindBitBrowserSettings();
   bindPublishingScheduleSettings();

@@ -1,4 +1,4 @@
-use super::{netdisk, product_scope, project_directory, settings, upload, Backend};
+use super::{netdisk, product_scope, project_directory, settings, share, upload, Backend};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -7,12 +7,17 @@ use std::{
 };
 
 pub(crate) fn spec() -> Value {
+    let tools = netdisk::TOOLS
+        .iter()
+        .copied()
+        .chain([netdisk::SHARE])
+        .collect::<Vec<_>>();
     json!({"type":"function","name":crate::codex::PRODUCT_TOOL,
-        "description":"查询商品工作区和本人百度网盘。netdisk_upload 只准备一个项目文件的上传草稿，实际上传须本人在商品管理核对并点击确认。",
+        "description":"查询商品工作区和本人百度网盘。上传或分享工具只准备草稿，实际传输和创建分享须本人在商品管理核对并确认。",
         "inputSchema":{"type":"object","additionalProperties":false,
           "properties":{"operation":{"type":"string","enum":["workspace","mcp_call","check_connection","netdisk_upload"]},
             "arguments":{"type":"object","additionalProperties":false,"properties":{
-              "tool":{"type":"string","enum":netdisk::TOOLS},
+              "tool":{"type":"string","enum":tools},
               "target":{"type":"string","enum":["mcp"]},
               "sourcePath":{"type":"string","description":"当前项目内的源文件路径。"},
               "remoteDirectory":{"type":"string","description":"网盘 /apps/应用名/ 下的目标目录。"},
@@ -23,6 +28,9 @@ pub(crate) fn spec() -> Value {
                 "dir":{"type":"string"},"page":{"type":"integer"},"num":{"type":"integer"},
                 "key":{"type":"string","description":"文件名搜索关键词。"},
                 "fsids":{"type":"array","minItems":1,"maxItems":10,"items":{"type":"string"},"description":"从查询结果取得的原对象编号。"},
+                "fsid_list":{"type":"string","description":"作为 JSON 字符串的网盘对象编号数组，用于生成分享草稿。"},
+                "period":{"type":"integer","description":"分享有效天数，以设置的时间为准。"},
+                "pwd":{"type":"string","description":"四位分享提取码。"},
                 "expectedAccountId":{"type":"string","description":"查询对象详情及第 2 页以后时，必须填写原查询返回的账号编号。"}
               }}
             }}},
@@ -78,6 +86,8 @@ struct Empty {}
 struct Read {
     tool: String,
     arguments: Value,
+    #[serde(rename = "confirmed")]
+    _legacy_confirmation: Option<bool>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -95,6 +105,9 @@ fn run(
 ) -> Result<Value, String> {
     let action: Query = serde_json::from_value(input.clone()).map_err(|_| "商品查询参数无效")?;
     let output = match action {
+        Query::Read(read) if read.tool == netdisk::SHARE => {
+            share::offer(backend, project, cwd, &read.arguments, guard)?
+        }
         Query::Upload(input) => upload::offer(backend, thread, project, cwd, input, guard)?,
         Query::Workspace(_) => json!({"projectId":project,"outputDirectory":cwd.join("商品")}),
         Query::Read(read) => netdisk::query(

@@ -11,8 +11,9 @@ const ORIGIN: &str = "https://mcp-pan.baidu.com";
 const FAILURE: &str = "百度网盘连接或响应未通过核验，请检查已保存的设置与授权";
 const ACCOUNT: &str = "user_info";
 const FILES: &str = "file_list";
+pub(super) const SHARE: &str = "file_sharelink_set";
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Profile {
     pub(super) url: String,
     pub(super) secrets: [Option<String>; 3],
@@ -31,7 +32,7 @@ impl Profile {
             .ok_or_else(|| "请先保存百度网盘资料连接凭据".into())
     }
 
-    fn hide_private(&self, output: &Value) -> Result<(), String> {
+    pub(super) fn hide_private(&self, output: &Value) -> Result<(), String> {
         fn contains(value: &Value, private: &str) -> bool {
             match value {
                 Value::String(text) => text.contains(private),
@@ -81,6 +82,20 @@ fn query_with(
     query: &Query,
     mut rpc: impl FnMut(&str, Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
+    initialize(&mut rpc)?;
+    let tool = query.tool();
+    let (account_schema, requested_schema) = schemas(&mut rpc, tool)?;
+    let (account, display_name) = current_account(&mut rpc, &account_schema)?;
+    query.verify_account(&account)?;
+    if tool == ACCOUNT {
+        return Ok(json!({"errno":0,"data":{"uk":account,"netdisk_name":display_name}}));
+    }
+    let params = query.arguments(&requested_schema.ok_or(FAILURE)?)?;
+    let raw = payload(rpc("tools/call", json!({"name":tool,"arguments":params}))?)?;
+    Ok(json!({"errno":0,"data":query.response(&raw,&account)?}))
+}
+
+fn initialize(rpc: &mut impl FnMut(&str, Value) -> Result<Value, String>) -> Result<(), String> {
     let start = rpc(
         "initialize",
         json!({"protocolVersion":"2024-11-05","capabilities":{},
@@ -93,18 +108,57 @@ fn query_with(
         return Err(FAILURE.into());
     }
     rpc("notifications/initialized", json!({}))?;
-    let tool = query.tool();
-    let (account_schema, requested_schema) = schemas(&mut rpc, tool)?;
-    validate_arguments(&account_schema, &json!({}), 0)?;
+    Ok(())
+}
+
+fn current_account(
+    rpc: &mut impl FnMut(&str, Value) -> Result<Value, String>,
+    schema: &Value,
+) -> Result<(String, Option<String>), String> {
+    validate_arguments(schema, &json!({}), 0)?;
     let user = payload(rpc("tools/call", json!({"name":ACCOUNT,"arguments":{}}))?)?;
-    let (account, display_name) = account(&user)?;
-    query.verify_account(&account)?;
-    if tool == ACCOUNT {
-        return Ok(json!({"errno":0,"data":{"uk":account,"netdisk_name":display_name}}));
+    account(&user)
+}
+
+pub(super) fn issue_share(
+    backend: &Backend,
+    profile: &Profile,
+    expected_account: &str,
+    args: &Value,
+    scope: &impl Fn() -> Result<(), String>,
+    mark: impl FnOnce() -> Result<(), String>,
+) -> Result<Value, String> {
+    let guard = || {
+        scope()?;
+        if &settings::netdisk_profile(&backend.engine.app_data)? != profile {
+            return Err("原分享账号授权已变化".into());
+        }
+        Ok(())
+    };
+    let mut session = wire::Session::connect(profile.token()?, &guard)?;
+    let mut rpc = |method: &str, params: Value| session.rpc(method, params, &guard);
+    issue_share_with(&mut rpc, expected_account, args, mark).and_then(|result| {
+        profile.hide_private(&result)?;
+        guard()?;
+        Ok(result)
+    })
+}
+
+fn issue_share_with(
+    rpc: &mut impl FnMut(&str, Value) -> Result<Value, String>,
+    expected_account: &str,
+    args: &Value,
+    mark: impl FnOnce() -> Result<(), String>,
+) -> Result<Value, String> {
+    initialize(rpc)?;
+    let (account_schema, sharing) = schemas(rpc, SHARE)?;
+    let (account, _) = current_account(rpc, &account_schema)?;
+    if account != expected_account {
+        return Err("原分享账号已变化".into());
     }
-    let params = query.arguments(&requested_schema.ok_or(FAILURE)?)?;
-    let raw = payload(rpc("tools/call", json!({"name":tool,"arguments":params}))?)?;
-    Ok(json!({"errno":0,"data":query.response(&raw,&account)?}))
+    validate_arguments(&sharing.ok_or(FAILURE)?, args, 0)?;
+    mark()?;
+    payload(rpc("tools/call", json!({"name":SHARE,"arguments":args}))?)
 }
 
 fn schemas(
@@ -387,4 +441,50 @@ fn netdisk_directory_uses_discovered_tools_and_the_same_account() {
     assert!(query
         .response(&json!({"list":[{"fsid":1,"path":"/其他/文件"}]}), id)
         .is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn product_share_marks_before_the_only_provider_write() {
+    use std::cell::Cell;
+    let marked = Cell::new(false);
+    let writes = Cell::new(0);
+    let args = json!({"fsid_list":"[\"5\"]","period":0,"pwd":"6666"});
+    let mut rpc = |method: &str, params: Value| {
+        Ok(match method {
+            "initialize" => {
+                json!({"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{}})
+            }
+            "notifications/initialized" => json!({}),
+            "tools/list" => json!({"tools":[
+                {"name":ACCOUNT,"inputSchema":{"type":"object"}},
+                {"name":SHARE,"inputSchema":{"type":"object","properties":{
+                    "fsid_list":{"type":"string"},"period":{"type":"integer"},"pwd":{"type":"string"}
+                }}}
+            ]}),
+            "tools/call" if params["name"] == ACCOUNT => json!({"structuredContent":{"uk":1234}}),
+            "tools/call" => {
+                assert_eq!(params["name"], SHARE);
+                assert!(marked.get());
+                writes.set(writes.get() + 1);
+                json!({"structuredContent":{"link":"https://pan.baidu.com/s/fixture","pwd":"6666","period":0}})
+            }
+            _ => unreachable!(),
+        })
+    };
+    assert!(issue_share_with(&mut rpc, "9876", &args, || {
+        marked.set(true);
+        Ok(())
+    })
+    .is_err());
+    assert!(!marked.get());
+    assert!(issue_share_with(&mut rpc, "1234", &args, || Err("不可保存回执".into())).is_err());
+    assert_eq!(writes.get(), 0);
+    let result = issue_share_with(&mut rpc, "1234", &args, || {
+        marked.set(true);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(result["link"], "https://pan.baidu.com/s/fixture");
+    assert_eq!(writes.get(), 1);
 }

@@ -145,6 +145,30 @@
             <button type="button" id="product-directory-recover" disabled>只读回查</button>
           </div>
         </section>
+        <section id="product-share-panel" class="product-upload" hidden>
+          <h2>网盘分享</h2>
+          <label>分享草稿<select id="product-share-select"></select></label>
+          <button type="button" id="product-share-refresh">刷新分享记录</button>
+          <div id="product-share-facts"></div>
+          <p id="product-share-notice" role="status"></p>
+          <p id="product-share-result"></p>
+          <form id="product-share-approve" hidden>
+            <label><input type="checkbox" id="product-share-confirm" required>确认以上网盘账号、分享对象及有效期</label>
+            <button type="submit">创建分享</button>
+          </form>
+          <form id="product-share-reconcile" hidden>
+            <label>实际查回结果<select id="product-share-outcome" required>
+              <option value="">请选择</option><option value="exists">已核对存在</option><option value="absent">已核对未创建</option>
+            </select></label>
+            <div id="product-share-found" hidden>
+              <label>已核对链接<input id="product-share-found-url" type="url"></label>
+              <label>提取码<input id="product-share-found-code" maxlength="4"></label>
+            </div>
+            <label>查回依据<input id="product-share-note" maxlength="512" required></label>
+            <label><input type="checkbox" id="product-share-reconcile-confirm" required>本人已核对原账号的这次分享</label>
+            <button type="submit">登记查回结果</button>
+          </form>
+        </section>
       </section>
       <dialog id="product-preview" aria-label="商品模板预览">
         <form method="dialog" class="dialog-actions"><button autofocus type="submit">关闭预览</button></form>
