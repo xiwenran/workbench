@@ -1528,9 +1528,21 @@ try {
   document.getElementById('publishing-refresh').addEventListener('click', () => {
     const remote = publishingPage.querySelector('[data-feishu-read], [data-yixiaoer-read]');
     if (remote) remote.click();
-    else wasm.reload_publishing();
+    else wasm.open_publishing();
   });
   publishingPage.addEventListener('click', event => {
+    const preparation = event.target.closest('[data-download-preparation], [data-cancel-preparation]');
+    if (preparation) {
+      const { downloadPreparation, cancelPreparation } = preparation.dataset;
+      transfer(JSON.stringify({action:downloadPreparation ? 'materials' : 'cancel',id:downloadPreparation ?? cancelPreparation}),
+        (ptr,len) => wasm.update_publishing_preparations(ptr,len));
+      return;
+    }
+    if (event.target.closest('[data-schedule-scan]')) {
+      const platform = Number(publishingPage.querySelector('[data-schedule-scan-platform]').value);
+      wasm.scan_publishing_schedule(platform);
+      return;
+    }
     if (event.target.closest('[data-yixiaoer-read]')) {
       wasm.load_yixiaoer_accounts();
       return;
@@ -1547,6 +1559,26 @@ try {
     const id = Number(panel.dataset.publishingPanel);
     wasm.select_publishing_panel(id);
     publishingPage.querySelector(`[data-publishing-panel="${id}"]`)?.focus({ preventScroll: true });
+  });
+  publishingPage.addEventListener('submit', event => {
+    const preparation = event.target.closest('[data-schedule-prepare]');
+    if (preparation) {
+      event.preventDefault();
+      const records = [...preparation.querySelectorAll('input[data-prepare-record]:checked')].map(input => ({
+        recordId: input.dataset.prepareRecord, platform: input.dataset.platform,
+      }));
+      transfer(JSON.stringify({action:'create',scanId:preparation.dataset.schedulePrepare,requestId:crypto.randomUUID(),records}),
+        (ptr,len) => wasm.update_publishing_preparations(ptr,len));
+      return;
+    }
+    const form = event.target.closest('[data-yixiaoer-authorization]');
+    if (!form) return;
+    event.preventDefault();
+    const choices = [...form.querySelectorAll('input[data-account-id]:checked')].map(input => ({
+      name: input.value, id: input.dataset.accountId,
+    }));
+    transfer(JSON.stringify({ platform: form.dataset.yixiaoerAuthorization, choices }),
+      (ptr, len) => wasm.authorize_yixiaoer_accounts(ptr, len));
   });
   document.getElementById('pick-skill').addEventListener('click', () => {
     if (skillPicker.open) return;

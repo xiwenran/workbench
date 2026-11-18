@@ -1,6 +1,6 @@
-use super::{get, next_request, set_markup, thread_id, transcript::escape};
+use super::{get, next_request, post, set_markup, thread_id, transcript::escape};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 use std::{cell::RefCell, fmt::Write};
 
 const PAGE: u32 = 49;
@@ -18,6 +18,25 @@ struct Page {
     activity: bool,
     feishu: RemoteRecords,
     yixiaoer: Accounts,
+    scan: ScheduleScan,
+    preparations: Preparations,
+}
+
+#[derive(Default)]
+struct Preparations {
+    pending: Option<(u32, bool)>,
+    rows: Vec<Value>,
+    error: String,
+    notice: String,
+    retry: Option<(String, String)>,
+}
+
+#[derive(Default)]
+struct ScheduleScan {
+    request: Option<(u32, bool)>,
+    platform: u32,
+    result: Option<Value>,
+    error: String,
 }
 
 #[derive(Default)]
@@ -25,6 +44,14 @@ struct Accounts {
     pending: Option<u32>,
     page: Option<Value>,
     error: String,
+    notice: String,
+    authorization: Option<AuthorizationEdit>,
+}
+
+struct AuthorizationEdit {
+    request: Option<u32>,
+    platform: String,
+    choices: Vec<Value>,
 }
 
 #[derive(Default)]
@@ -58,10 +85,14 @@ pub(super) fn workspace(value: &Value) {
         page.error.clear();
         page.feishu = RemoteRecords::default();
         page.yixiaoer = Accounts::default();
+        page.scan = ScheduleScan::default();
+        page.preparations = Preparations::default();
         page.opened
     });
     if refresh {
         reload_publishing();
+        load_schedule_scan();
+        load_preparations();
     }
 }
 
@@ -69,6 +100,156 @@ pub(super) fn workspace(value: &Value) {
 pub extern "C" fn open_publishing() {
     STATE.with(|state| state.borrow_mut().opened = true);
     reload_publishing();
+    load_schedule_scan();
+    load_preparations();
+}
+
+fn load_preparations() {
+    let outgoing = STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        if page.preparations.pending.is_some() {
+            return None;
+        }
+        let path = format!(
+            "/api/publishing/projects/{}/preparations",
+            page.project.as_ref()?
+        );
+        let request = next_request();
+        page.preparations.pending = Some((request, false));
+        Some((path, request))
+    });
+    if let Some((path, request)) = outgoing {
+        unsafe { get(path.as_ptr(), path.len(), request) };
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn update_publishing_preparations(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
+        return;
+    };
+    let outgoing = STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        if page.panel != 2 || page.activity || page.preparations.pending.is_some() {
+            return None;
+        }
+        let project = page.project.clone()?;
+        let (url, body) = match input["action"].as_str()? {
+            "cancel" | "materials" => {
+                let id = input["id"].as_str()?;
+                let materials = input["action"] == "materials";
+                if !page.preparations.rows.iter().any(|plan| {
+                    plan["id"] == id
+                        && (plan["phase"] == "awaiting_materials"
+                            || (!materials
+                                && matches!(
+                                    plan["phase"].as_str(),
+                                    Some("materials_ready" | "materials_need_check")
+                                )))
+                }) {
+                    return None;
+                }
+                (
+                    if materials {
+                        "/api/publishing/preparations/materials"
+                    } else {
+                        "/api/publishing/preparations/cancel"
+                    },
+                    json!({"projectId":project,"id":id}),
+                )
+            }
+            "create" => {
+                let current = page.scan.result.as_ref()?;
+                let scan_id = input["scanId"].as_str()?;
+                if current["scanId"] != scan_id {
+                    return None;
+                }
+                let rows = input["records"].as_array()?;
+                if rows.is_empty() {
+                    page.preparations.error = "请先选择需要准备的排期记录。".into();
+                    page.render();
+                    return None;
+                }
+                let key = json!([scan_id, rows]).to_string();
+                let previous = page
+                    .preparations
+                    .retry
+                    .as_ref()
+                    .filter(|(signature, _)| signature == &key)
+                    .map(|(_, id)| id.clone());
+                let request_id = previous.or_else(|| {
+                    input["requestId"]
+                        .as_str()
+                        .filter(|id| thread_id(id))
+                        .map(str::to_owned)
+                })?;
+                page.preparations.retry = Some((key, request_id.clone()));
+                (
+                    "/api/publishing/preparations",
+                    json!({"projectId":project,
+                    "scanId":scan_id,"requestId":request_id,"records":rows}),
+                )
+            }
+            _ => return None,
+        };
+        let request = next_request();
+        page.preparations.pending = Some((request, true));
+        page.preparations.error.clear();
+        page.preparations.notice.clear();
+        page.render();
+        Some((url, body.to_string(), request))
+    });
+    if let Some((url, body, request)) = outgoing {
+        post(url.as_ptr(), url.len(), body.as_ptr(), body.len(), request);
+    }
+}
+
+fn load_schedule_scan() {
+    let outgoing = STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        if page.scan.request.is_some() {
+            return None;
+        }
+        let path = format!(
+            "/api/publishing/projects/{}/schedule-scan",
+            page.project.as_ref()?
+        );
+        let request = next_request();
+        page.scan.request = Some((request, false));
+        Some((path, request))
+    });
+    if let Some((path, request)) = outgoing {
+        unsafe { get(path.as_ptr(), path.len(), request) };
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn scan_publishing_schedule(platform: u32) {
+    let platforms = match platform {
+        0 => json!(["xiaohongshu"]),
+        1 => json!(["douyin"]),
+        2 => json!(["xiaohongshu", "douyin"]),
+        _ => return,
+    };
+    let outgoing = STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        if page.panel != 2 || page.activity || page.scan.request.is_some() {
+            return None;
+        }
+        let body = json!({"projectId":page.project.as_ref()?,"platforms":platforms}).to_string();
+        let request = next_request();
+        page.scan.request = Some((request, true));
+        page.scan.platform = platform;
+        page.scan.result = None;
+        page.scan.error.clear();
+        page.render();
+        Some((body, request))
+    });
+    if let Some((body, request)) = outgoing {
+        let url = "/api/publishing/schedule/scan";
+        unsafe { post(url.as_ptr(), url.len(), body.as_ptr(), body.len(), request) };
+    }
 }
 
 #[no_mangle]
@@ -150,6 +331,10 @@ pub extern "C" fn invalidate_feishu_publishing() {
             status,
             ..RemoteRecords::default()
         };
+        page.scan = ScheduleScan {
+            platform: page.scan.platform,
+            ..ScheduleScan::default()
+        };
         page.render();
     });
 }
@@ -158,7 +343,7 @@ pub extern "C" fn invalidate_feishu_publishing() {
 pub extern "C" fn load_yixiaoer_accounts() {
     let request = STATE.with(|state| {
         let mut page = state.borrow_mut();
-        if page.panel != 7 || page.yixiaoer.pending.is_some() {
+        if page.panel != 7 || page.yixiaoer.pending.is_some() || page.yixiaoer.saving() {
             return None;
         }
         let path = format!("/api/zhifa/accounts?projectId={}", page.project.as_ref()?);
@@ -166,6 +351,7 @@ pub extern "C" fn load_yixiaoer_accounts() {
         page.yixiaoer.pending = Some(request);
         page.yixiaoer.page = None;
         page.yixiaoer.error.clear();
+        page.yixiaoer.notice.clear();
         page.render();
         Some((path, request))
     });
@@ -179,13 +365,213 @@ pub extern "C" fn invalidate_yixiaoer_accounts() {
     STATE.with(|state| {
         let mut page = state.borrow_mut();
         page.yixiaoer = Accounts::default();
+        page.scan = ScheduleScan {
+            platform: page.scan.platform,
+            ..ScheduleScan::default()
+        };
         page.render();
     });
+}
+
+impl Accounts {
+    fn saving(&self) -> bool {
+        self.authorization
+            .as_ref()
+            .is_some_and(|edit| edit.request.is_some())
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn authorize_yixiaoer_accounts(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
+        return;
+    };
+    let Some(platform) = input["platform"]
+        .as_str()
+        .filter(|platform| REMOTE_PLATFORMS.iter().any(|(key, _)| key == platform))
+    else {
+        return;
+    };
+    let Some(choices) = input["choices"].as_array() else {
+        return;
+    };
+    let outgoing = STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        if page.panel != 7 || page.yixiaoer.saving() || page.yixiaoer.pending.is_some() {
+            return None;
+        }
+        let project = page.project.clone()?;
+        let revision = page
+            .yixiaoer
+            .page
+            .as_ref()
+            .and_then(|data| data["authorizationRevision"].as_str())
+            .map(str::to_owned);
+        let mut expected = Map::new();
+        let mut names = Vec::new();
+        let mut valid = true;
+        for choice in choices {
+            let Some(name) = choice["name"].as_str() else {
+                valid = false;
+                break;
+            };
+            let Some(account) = choice["id"].as_str().filter(|id| !id.is_empty()) else {
+                valid = false;
+                break;
+            };
+            expected.insert(name.to_owned(), json!(account));
+            names.push(name);
+        }
+        page.yixiaoer.authorization = Some(AuthorizationEdit {
+            request: None,
+            platform: platform.into(),
+            choices: choices.to_vec(),
+        });
+        page.yixiaoer.notice.clear();
+        page.yixiaoer.error.clear();
+        let outgoing = if let Some(revision) = revision.filter(|_| valid) {
+            let request = next_request();
+            if let Some(edit) = page.yixiaoer.authorization.as_mut() {
+                edit.request = Some(request);
+            }
+            Some((
+                request,
+                json!({"projectId":project,"platform":platform,"accountNames":names,
+                "expectedRevision":revision,"expectedAccounts":expected})
+                .to_string(),
+            ))
+        } else {
+            page.yixiaoer.error = if valid {
+                "请先刷新账号清单后保存。".into()
+            } else {
+                "有账号暂时无法核对。请刷新账号清单，或取消勾选需要移除的授权。".into()
+            };
+            None
+        };
+        page.render();
+        outgoing
+    });
+    if let Some((request, body)) = outgoing {
+        let route = "/api/zhifa/accounts/authorize";
+        post(
+            route.as_ptr(),
+            route.len(),
+            body.as_ptr(),
+            body.len(),
+            request,
+        );
+    }
 }
 
 pub(super) fn receive(request: u32, status: u32, value: Option<&Value>) -> bool {
     STATE.with(|state| {
         let mut page = state.borrow_mut();
+        if page
+            .preparations
+            .pending
+            .is_some_and(|(expected, _)| expected == request)
+        {
+            let mutation = page
+                .preparations
+                .pending
+                .take()
+                .is_some_and(|(_, mutation)| mutation);
+            if let Some(data) = value.filter(|_| status == 200) {
+                if mutation {
+                    if let Some(id) = data["id"].as_str().filter(|id| thread_id(id)) {
+                        if let Some(index) = page
+                            .preparations
+                            .rows
+                            .iter()
+                            .position(|plan| plan["id"] == id)
+                        {
+                            page.preparations.rows[index] = data.clone();
+                        } else {
+                            page.preparations.rows.insert(0, data.clone());
+                        }
+                        page.preparations.retry = None;
+                        page.preparations.notice = if data["phase"] == "cancelled" {
+                            "准备任务已取消。".into()
+                        } else if data["phase"] == "materials_ready" {
+                            "素材已保存并核对。".into()
+                        } else {
+                            "已加入准备清单。".into()
+                        };
+                    } else {
+                        page.preparations.error = "准备清单未收到有效回执，请刷新核对。".into();
+                    }
+                } else if data["projectId"].as_str() == page.project.as_deref() {
+                    page.preparations.rows = rows(&data["preparations"]).to_vec();
+                }
+            } else {
+                page.preparations.error = value
+                    .and_then(|data| data["error"].as_str())
+                    .unwrap_or("准备清单操作未完成，请刷新核对。")
+                    .into();
+            }
+            page.render();
+            return true;
+        }
+        if page
+            .scan
+            .request
+            .is_some_and(|(expected, _)| expected == request)
+        {
+            let scanning = page.scan.request.take().is_some_and(|(_, scan)| scan);
+            if let Some(data) = value.filter(|data| {
+                status == 200
+                    && data["projectId"].as_str() == page.project.as_deref()
+                    && data["rows"].is_array()
+            }) {
+                page.scan.result = Some(data.clone());
+            } else if status == 200 && !scanning && value.is_some_and(Value::is_null) {
+                page.scan.result = None;
+            } else if scanning {
+                page.scan.error = value
+                    .and_then(|reply| reply["error"].as_str())
+                    .unwrap_or("排期扫描未完成")
+                    .into();
+            }
+            page.render();
+            return true;
+        }
+        if page
+            .yixiaoer
+            .authorization
+            .as_ref()
+            .is_some_and(|edit| edit.request == Some(request))
+        {
+            if let Some(reply) = value.filter(|reply| {
+                status == 200
+                    && reply["authorizationRevision"].is_string()
+                    && reply["xiaohongshu"].is_array()
+                    && reply["douyin"].is_array()
+            }) {
+                if let Some(data) = page.yixiaoer.page.as_mut() {
+                    data["authorization"] =
+                        json!({"xiaohongshu":reply["xiaohongshu"],"douyin":reply["douyin"]});
+                    data["authorizationRevision"] = reply["authorizationRevision"].clone();
+                    data["authorizationBindings"] = reply["authorizationBindings"].clone();
+                }
+                page.yixiaoer.authorization = None;
+                page.yixiaoer.notice = "账号授权已保存。".into();
+                page.scan = ScheduleScan {
+                    platform: page.scan.platform,
+                    ..ScheduleScan::default()
+                };
+            } else {
+                if let Some(edit) = page.yixiaoer.authorization.as_mut() {
+                    edit.request = None;
+                }
+                page.yixiaoer.error = value
+                    .and_then(|reply| reply["error"].as_str())
+                    .unwrap_or("账号授权保存未确认，请重新读取。")
+                    .into();
+            }
+            page.render();
+            return true;
+        }
         if page.yixiaoer.pending == Some(request) {
             page.yixiaoer.pending = None;
             if let Some(data) = value.filter(|data| status == 200 && data["accounts"].is_array()) {
@@ -309,7 +695,13 @@ impl Page {
             match self.panel {
                 0 => render_status(&mut html, data),
                 1 => render_current(&mut html, data),
-                2 => render_schedule(&mut html, data, self.activity),
+                2 => {
+                    if !self.activity {
+                        render_schedule_scan(&mut html, &self.scan, &self.preparations);
+                        render_preparations(&mut html, &self.preparations);
+                    }
+                    render_schedule(&mut html, data, self.activity);
+                }
                 _ => render_windows(&mut html, data),
             }
         } else if self.project.is_none() {
@@ -320,18 +712,186 @@ impl Page {
     }
 }
 
+fn render_schedule_scan(html: &mut String, scan: &ScheduleScan, prepared: &Preparations) {
+    let disabled = if scan.request.is_some() {
+        " disabled"
+    } else {
+        ""
+    };
+    write!(html,"<section aria-label=\"飞书排期扫描\"><div class=\"publishing-tabs\"><label>扫描平台 <select data-schedule-scan-platform{disabled}>").unwrap();
+    for (index, name) in ["小红书", "抖音", "小红书和抖音"].into_iter().enumerate() {
+        let selected = if scan.platform as usize == index {
+            " selected"
+        } else {
+            ""
+        };
+        write!(html, "<option value=\"{index}\"{selected}>{name}</option>").unwrap();
+    }
+    write!(html,"</select></label><button type=\"button\" data-schedule-scan{disabled}>扫描飞书排期</button></div>").unwrap();
+    if scan.request.is_some_and(|(_, active)| active) {
+        html.push_str("<p role=\"status\">正在扫描飞书排期…</p>");
+    }
+    if !scan.error.is_empty() {
+        write!(html, "<p role=\"alert\">{}</p>", escape(&scan.error)).unwrap();
+    }
+    if let Some(result) = &scan.result {
+        let time = text(result, "scannedTime", "时间未知");
+        write!(
+            html,
+            "<h3>飞书排期</h3><p>扫描时间 {time} · 已到排期 {} 条 · 等待 {} 条 · 待核对 {} 条</p>",
+            result["dueCount"].as_u64().unwrap_or(0),
+            result["waitingCount"].as_u64().unwrap_or(0),
+            result["reviewCount"].as_u64().unwrap_or(0)
+        )
+        .unwrap();
+        let entries = rows(&result["rows"]);
+        if entries.is_empty() {
+            html.push_str("<p>当前平台暂无待发布记录。</p>");
+        } else {
+            let scan_id = text(result, "scanId", "");
+            let selection = prepared
+                .retry
+                .as_ref()
+                .and_then(|(key, _)| serde_json::from_str::<Value>(key).ok())
+                .filter(|value| value[0] == result["scanId"]);
+            write!(html,"<form class=\"publishing-prepare\" data-schedule-prepare=\"{scan_id}\"><fieldset{}><legend>选择要准备的记录</legend><ul class=\"publishing-rows\">",
+                if prepared.pending.is_some() { " disabled" } else { "" }).unwrap();
+            let mut available = false;
+            for row in entries {
+                let already = prepared
+                    .rows
+                    .iter()
+                    .filter(|plan| plan["phase"] != "cancelled")
+                    .any(|plan| {
+                        rows(&plan["rows"]).iter().any(|selected| {
+                            selected["platform"] == row["platform"]
+                                && selected["recordId"] == row["recordId"]
+                        })
+                    });
+                let selectable =
+                    !already && matches!(row["status"].as_str(), Some("waiting" | "due"));
+                available |= selectable;
+                html.push_str("<li>");
+                if selectable {
+                    let checked = if selection.as_ref().is_some_and(|selection| {
+                        rows(&selection[1]).iter().any(|selected| {
+                            selected["platform"] == row["platform"]
+                                && selected["recordId"] == row["recordId"]
+                        })
+                    }) {
+                        " checked"
+                    } else {
+                        ""
+                    };
+                    write!(html,"<label><input type=\"checkbox\" data-prepare-record=\"{}\" data-platform=\"{}\"{checked}> {}</label>",
+                        text(row,"recordId",""),text(row,"platform",""),text(row,"title","未命名记录")).unwrap();
+                } else {
+                    write!(
+                        html,
+                        "<strong>{}</strong>",
+                        text(row, "title", "未命名记录")
+                    )
+                    .unwrap();
+                }
+                write!(
+                    html,
+                    "<span>{} · {} · {}</span><small>{}</small></li>",
+                    platform(row),
+                    text(row, "account", "账号未填写"),
+                    text(row, "publishTimeDisplay", "时间未填写"),
+                    if already {
+                        "已加入准备清单".into()
+                    } else {
+                        text(row, "reason", "需核对")
+                    }
+                )
+                .unwrap();
+            }
+            html.push_str("</ul>");
+            if available {
+                html.push_str("<button type=\"submit\">加入准备清单</button>");
+            }
+            html.push_str("</fieldset></form>");
+        }
+    }
+    html.push_str("</section>");
+}
+
+fn render_preparations(html: &mut String, data: &Preparations) {
+    if !data.error.is_empty() {
+        write!(html, "<p role=\"alert\">{}</p>", escape(&data.error)).unwrap();
+    }
+    if !data.notice.is_empty() {
+        write!(html, "<p role=\"status\">{}</p>", escape(&data.notice)).unwrap();
+    }
+    if data.pending.is_some_and(|(_, mutation)| mutation) {
+        html.push_str("<p role=\"status\">正在核对准备清单…</p>");
+    }
+    if data.rows.is_empty() {
+        return;
+    }
+    html.push_str("<h3>发布准备清单</h3><ul class=\"publishing-rows\">");
+    for batch in &data.rows {
+        let phase = match batch["phase"].as_str() {
+            Some("cancelled") => "已取消",
+            Some("materials_ready") => "素材已保存",
+            Some("materials_need_check") => "素材待核对",
+            _ => "待准备素材",
+        };
+        let time = text(batch, "createdTime", "时间未知");
+        write!(html, "<li><strong>{phase}</strong><span>{time}</span><ul>").unwrap();
+        for row in rows(&batch["rows"]) {
+            write!(
+                html,
+                "<li>{} · {} · {}</li>",
+                text(row, "title", "未命名记录"),
+                text(row, "account", "账号未填写"),
+                text(row, "publishTimeDisplay", "时间未填写")
+            )
+            .unwrap();
+        }
+        html.push_str("</ul>");
+        if batch["phase"] == "awaiting_materials" && data.pending.is_none() {
+            write!(
+                html,
+                "<button type=\"button\" data-download-preparation=\"{}\">准备素材</button>",
+                text(batch, "id", "")
+            )
+            .unwrap();
+        }
+        if batch["phase"] == "materials_ready" {
+            write!(
+                html,
+                "<small>{} 个文件</small>",
+                batch["materialCount"].as_u64().unwrap_or(0)
+            )
+            .unwrap();
+        }
+        if batch["phase"] != "cancelled" && data.pending.is_none() {
+            write!(
+                html,
+                "<button type=\"button\" data-cancel-preparation=\"{}\">取消准备</button>",
+                text(batch, "id", "")
+            )
+            .unwrap();
+        }
+        html.push_str("</li>");
+    }
+    html.push_str("</ul>");
+}
+
 fn render_yixiaoer(html: &mut String, state: &Accounts, project: Option<&str>) {
     html.push_str("<h2>蚁小二账号</h2>");
     let Some(project) = project else {
         html.push_str("<p>发布工作区尚未登记，或原目录不可用。</p>");
         return;
     };
-    let disabled = if state.pending.is_some() {
+    let disabled = if state.pending.is_some() || state.saving() {
         " disabled"
     } else {
         ""
     };
-    write!(html, "<div class=\"publishing-tabs\"><button type=\"button\" data-yixiaoer-read{disabled}>读取账号</button><button type=\"button\" data-yixiaoer-settings=\"{}\">连接设置</button></div>",
+    write!(html, "<div class=\"publishing-tabs\"><button type=\"button\" data-yixiaoer-read{disabled}>读取账号</button><button type=\"button\" data-yixiaoer-settings=\"{}\"{disabled}>连接设置</button></div>",
         escape(project)).unwrap();
     if state.pending.is_some() {
         html.push_str("<p role=\"status\">正在读取蚁小二账号…</p>");
@@ -339,10 +899,14 @@ fn render_yixiaoer(html: &mut String, state: &Accounts, project: Option<&str>) {
     if !state.error.is_empty() {
         write!(html, "<p role=\"alert\">{}</p>", escape(&state.error)).unwrap();
     }
+    if !state.notice.is_empty() {
+        write!(html, "<p role=\"status\">{}</p>", escape(&state.notice)).unwrap();
+    }
     let Some(data) = &state.page else { return };
     let accounts = rows(&data["accounts"]);
     if accounts.is_empty() {
         html.push_str("<p>蚁小二未返回账号。</p>");
+        render_authorization(html, state, data);
         return;
     }
     html.push_str("<ul class=\"publishing-rows\">");
@@ -368,19 +932,125 @@ fn render_yixiaoer(html: &mut String, state: &Accounts, project: Option<&str>) {
         } else {
             "登录状态未知".into()
         };
-        let permission = authorization(account, accounts, &data["authorization"]);
+        let permission = authorization(
+            account,
+            accounts,
+            &data["authorization"],
+            &data["authorizationBindings"],
+        );
         write!(html, "<li><strong>{name}</strong><span>{platform} · {status}</span><small>{permission}</small></li>").unwrap();
     }
     html.push_str("</ul>");
+    render_authorization(html, state, data);
 }
 
-fn authorization(account: &Value, accounts: &[Value], authorization: &Value) -> &'static str {
-    let platform = |row: &Value| match row["platformName"].as_str() {
+fn account_platform(row: &Value) -> &'static str {
+    match row["platformName"].as_str() {
         Some("小红书" | "xiaohongshu") => "xiaohongshu",
         Some("抖音" | "douyin") => "douyin",
         _ => "",
+    }
+}
+
+fn render_authorization(html: &mut String, state: &Accounts, data: &Value) {
+    let disabled = if state.saving() || !data["authorizationRevision"].is_string() {
+        " disabled"
+    } else {
+        ""
     };
-    let key = platform(account);
+    for (platform, label) in REMOTE_PLATFORMS {
+        let accounts = rows(&data["accounts"])
+            .iter()
+            .filter(|row| account_platform(row) == platform)
+            .collect::<Vec<_>>();
+        let known = rows(&data["authorization"][platform]);
+        let edit = state
+            .authorization
+            .as_ref()
+            .filter(|edit| edit.platform == platform);
+        if accounts.is_empty() && known.is_empty() && edit.is_none() {
+            continue;
+        }
+        let open = if edit.is_some() { " open" } else { "" };
+        write!(html, "<details class=\"publishing-authorization\"{open}><summary>{label}授权</summary><form data-yixiaoer-authorization=\"{platform}\"><fieldset{disabled}><legend>允许发布的账号</legend>").unwrap();
+
+        let unique_id = |name: &Value| -> Option<&str> {
+            let mut matches = accounts
+                .iter()
+                .filter(|row| rows(&row["aliases"]).contains(name));
+            let id = matches.next()?.get("id").and_then(Value::as_str)?;
+            matches.next().is_none().then_some(id)
+        };
+        let mut options: Vec<(Value, Option<&str>)> = known
+            .iter()
+            .map(|name| {
+                let identity = unique_id(name).filter(|identity| {
+                    name.as_str()
+                        .and_then(|name| data["authorizationBindings"][platform][name].as_str())
+                        == Some(*identity)
+                });
+                (name.clone(), identity)
+            })
+            .collect();
+        for row in &accounts {
+            let aliases = rows(&row["aliases"]);
+            if known
+                .iter()
+                .any(|name| aliases.contains(name) && unique_id(name) == row["id"].as_str())
+            {
+                continue;
+            }
+            if let Some(name) = aliases.iter().find(|name| {
+                unique_id(name) == row["id"].as_str()
+                    && !options.iter().any(|(saved, _)| saved == *name)
+            }) {
+                options.push((name.clone(), unique_id(name)));
+            }
+        }
+        if options.is_empty() {
+            html.push_str("<p>当前账号名称均有歧义。</p>");
+        }
+        for (name, identity) in options {
+            let Some(name) = name.as_str() else {
+                continue;
+            };
+            let checked = if edit.map_or_else(
+                || known.iter().any(|item| item == name),
+                |edit| edit.choices.iter().any(|choice| choice["name"] == name),
+            ) {
+                " checked"
+            } else {
+                ""
+            };
+            let hint = if identity.is_some() {
+                ""
+            } else {
+                " · 当前无法核对"
+            };
+            let name = escape(name);
+            let identity = escape(identity.unwrap_or_default());
+            write!(html, "<label><input type=\"checkbox\" data-account-id=\"{identity}\" value=\"{name}\"{checked}> {name}{hint}</label>").unwrap();
+        }
+        let caption = if state.saving() {
+            "正在保存授权…"
+        } else {
+            "保存授权"
+        };
+        write!(
+            html,
+            "<button type=\"submit\">{caption}</button></fieldset></form></details>"
+        )
+        .unwrap();
+    }
+}
+
+fn authorization(
+    account: &Value,
+    accounts: &[Value],
+    authorization: &Value,
+    bindings: &Value,
+) -> &'static str {
+    let key = account_platform(account);
     if key.is_empty() {
         return "无本地授权记录";
     }
@@ -393,10 +1063,14 @@ fn authorization(account: &Value, accounts: &[Value], authorization: &Value) -> 
         matched = true;
         let count = accounts
             .iter()
-            .filter(|row| platform(row) == key && rows(&row["aliases"]).contains(name))
+            .filter(|row| account_platform(row) == key && rows(&row["aliases"]).contains(name))
             .count();
         if count > 1 {
             return "授权名称待核对";
+        }
+        let saved = name.as_str().and_then(|name| bindings[key][name].as_str());
+        if saved.is_none() || saved != account["id"].as_str() {
+            return "授权对应关系待核对";
         }
     }
     if matched {

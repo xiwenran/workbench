@@ -21,10 +21,12 @@ use std::{
 use tauri::Url;
 
 mod connection;
+mod media;
 mod transport;
 pub(crate) use connection::SettingsAction;
 pub(in crate::backend) use connection::{apply_settings, ConnectionState};
 pub(super) use connection::{integration_state, read_settings_root};
+pub(super) use media::MediaBatch;
 pub(super) use transport::get_yixiaoer;
 
 const FEISHU: &str = "https://open.feishu.cn";
@@ -75,6 +77,10 @@ pub(super) struct ProjectAnchor {
 }
 
 impl ProjectAnchor {
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub(super) fn open(backend: &Backend, project: &str) -> Result<Self, (StatusCode, String)> {
         let path = publishing_root(backend, project)?;
         let directory = Dir::open_ambient_dir(&path, ambient_authority())
@@ -99,13 +105,13 @@ impl ProjectAnchor {
 }
 
 #[derive(Clone, Copy)]
-enum Platform {
+pub(super) enum Platform {
     Xiaohongshu,
     Douyin,
 }
 
 impl Platform {
-    fn key(self) -> &'static str {
+    pub(super) fn key(self) -> &'static str {
         match self {
             Self::Xiaohongshu => "xiaohongshu",
             Self::Douyin => "douyin",
@@ -117,7 +123,7 @@ impl Platform {
             Self::Douyin => "抖音发布状态",
         }
     }
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Xiaohongshu => "小红书",
             Self::Douyin => "抖音",
@@ -129,6 +135,118 @@ impl Platform {
             Self::Douyin => "douyinAppToken",
         }
     }
+}
+
+pub(super) struct ScanSource {
+    pub(super) platform: Platform,
+    pub(super) records: Vec<Value>,
+    base: String,
+    table: String,
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct PublicationScope {
+    base_token: String,
+    table_id: String,
+    record_id: String,
+    pub(super) platform: String,
+}
+
+impl ScanSource {
+    pub(super) fn publication_scope(&self, id: &str) -> PublicationScope {
+        PublicationScope {
+            base_token: self.base.clone(),
+            table_id: self.table.clone(),
+            record_id: id.into(),
+            platform: self.platform.key().into(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn fixture() -> Self {
+        Self {
+            platform: Platform::Xiaohongshu,
+            records: Vec::new(),
+            base: "fixture-base".into(),
+            table: "fixture-table".into(),
+        }
+    }
+
+    pub(super) fn scope_hash(&self, record: &str) -> Result<String, String> {
+        self.publication_scope(record).digest()
+    }
+
+    pub(super) fn matches_scope(&self, scope: &Value, record: &str) -> bool {
+        scope["baseToken"] == self.base
+            && scope["tableId"] == self.table
+            && scope["recordId"] == record
+            && scope["platform"] == self.platform.key()
+    }
+}
+
+impl PublicationScope {
+    pub(super) fn digest(&self) -> Result<String, String> {
+        use sha2::{Digest, Sha256};
+        let bytes = serde_json::to_vec(self).map_err(|_| "发布事实归属无效")?;
+        Ok(format!("{:x}", Sha256::digest(bytes)))
+    }
+}
+
+pub(super) fn scan_pending(
+    backend: &Backend,
+    project: &str,
+    platform: Platform,
+    guard: impl Fn() -> Result<(), String>,
+) -> Result<ScanSource, String> {
+    let (profile, generation) = connection::resolve(backend, platform)?;
+    let mut cursor = String::new();
+    let mut token = None;
+    let mut seen = std::collections::HashSet::new();
+    let mut ids = std::collections::HashSet::new();
+    let mut records = Vec::new();
+    loop {
+        guard()?;
+        if !connection::unchanged(backend, generation) {
+            return Err("飞书连接已变化，请重新扫描".into());
+        }
+        let page = fetch_page(
+            &profile,
+            &RecordQuery {
+                project: project.into(),
+                platform,
+                cursor: cursor.clone(),
+                limit: 80,
+                status: "待发布".into(),
+            },
+            &transport::post,
+            &mut token,
+        )?;
+        for record in page["records"].as_array().ok_or("飞书排期返回格式无效")? {
+            let key = record["recordId"].as_str().ok_or("飞书记录缺少编号")?;
+            if !ids.insert(key.to_owned()) {
+                return Err("飞书排期分页出现重复记录，请重试".into());
+            }
+            records.push(record.clone());
+        }
+        let Some(next) = page["nextCursor"].as_str() else {
+            break;
+        };
+        if !seen.insert(next.to_owned()) {
+            return Err("飞书排期分页出现循环，请重试".into());
+        }
+        cursor = next.into();
+    }
+    guard()?;
+    if !connection::unchanged(backend, generation) {
+        return Err("飞书连接已变化，请重新扫描".into());
+    }
+    Ok(ScanSource {
+        platform,
+        records,
+        base: profile.app_token,
+        table: profile.table_id,
+    })
 }
 
 struct RecordQuery {
@@ -351,16 +469,88 @@ fn fetch_records(
     input: &RecordQuery,
     transport: impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
 ) -> Result<Value, String> {
-    let auth_url = Url::parse(&format!(
-        "{FEISHU}/open-apis/auth/v3/tenant_access_token/internal"
+    fetch_page(profile, input, &transport, &mut None)
+}
+
+pub(super) fn selected_records(
+    backend: &Backend,
+    platform: Platform,
+    ids: &[String],
+) -> Result<ScanSource, String> {
+    if ids.is_empty() || ids.len() > 100 || ids.iter().any(|id| !valid_id(id)) {
+        return Err("请选择 1 至 100 条有效飞书记录".into());
+    }
+    let (profile, generation) = connection::resolve(backend, platform)?;
+    let records = fetch_selected(&profile, platform, ids, &transport::post)?;
+    if !connection::unchanged(backend, generation) {
+        return Err("飞书连接已变化，请重新核对".into());
+    }
+    Ok(ScanSource {
+        platform,
+        records,
+        base: profile.app_token,
+        table: profile.table_id,
+    })
+}
+
+fn fetch_selected(
+    profile: &Profile,
+    platform: Platform,
+    ids: &[String],
+    transport: &impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
+) -> Result<Vec<Value>, String> {
+    fetch_raw_selected(profile, ids, transport, &mut None)?
+        .iter()
+        .map(|row| record(row, platform))
+        .collect()
+}
+
+fn fetch_raw_selected(
+    profile: &Profile,
+    ids: &[String],
+    transport: &impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
+    token: &mut Option<String>,
+) -> Result<Vec<Value>, String> {
+    let url = Url::parse(&format!(
+        "{FEISHU}/open-apis/bitable/v1/apps/{}/tables/{}/records/batch_get",
+        profile.app_token, profile.table_id
     ))
-    .map_err(|_| "飞书验证地址无效")?;
-    let auth_body = json!({"app_id":profile.app_id,"app_secret":profile.app_secret});
-    let token = || -> Result<String, String> {
-        let reply = transport(&auth_url, None, &auth_body)?;
-        ensure_success(&reply, "飞书应用认证未通过")?;
-        id_field(&reply.data["tenant_access_token"]).ok_or_else(|| "飞书未返回有效访问令牌".into())
-    };
+    .map_err(|_| "飞书批量回读地址无效")?;
+    let response = authorized_post(
+        profile,
+        &url,
+        &json!({"record_ids":ids,"automatic_fields":true}),
+        transport,
+        token,
+    )?;
+    ensure_success(&response, "飞书记录回读失败")?;
+    let data = response.data["data"]["records"]
+        .as_array()
+        .ok_or("飞书回读缺少记录")?;
+    let mut found = std::collections::HashSet::new();
+    let mut result = Vec::new();
+    for raw in data {
+        let key = raw["record_id"]
+            .as_str()
+            .filter(|id| valid_id(id))
+            .ok_or("飞书回读缺少记录编号")?;
+        if !ids.iter().any(|id| id == key) || !found.insert(key.to_owned()) {
+            return Err("飞书回读返回了其他记录或重复编号".into());
+        }
+        result.push(raw.clone());
+    }
+    if found.len() != ids.len() {
+        return Err("部分飞书记录已不可读，请重新扫描后核对".into());
+    }
+    Ok(result)
+}
+
+fn fetch_page(
+    profile: &Profile,
+    input: &RecordQuery,
+    transport: &impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
+    access: &mut Option<String>,
+) -> Result<Value, String> {
     let mut records_url = Url::parse(&format!(
         "{FEISHU}/open-apis/bitable/v1/apps/{}/tables/{}/records/search",
         profile.app_token, profile.table_id
@@ -380,18 +570,7 @@ fn fetch_records(
             {"field_name":input.platform.status_field(),"operator":"is","value":[input.status]}
         ]});
     }
-    let mut access = token()?;
-    let response = match transport(&records_url, Some(&access), &body) {
-        Ok(reply) if reply.status == 401 => {
-            access = token()?;
-            transport(&records_url, Some(&access), &body)?
-        }
-        Ok(reply) if matches!(reply.status, 408 | 429 | 502 | 503 | 504) => {
-            std::thread::sleep(Duration::from_secs(2));
-            transport(&records_url, Some(&access), &body)?
-        }
-        other => other?,
-    };
+    let response = authorized_post(profile, &records_url, &body, transport, access)?;
     ensure_success(&response, "飞书记录读取失败")?;
     let records = response.data["data"]["items"]
         .as_array()
@@ -414,6 +593,46 @@ fn fetch_records(
         None
     };
     Ok(json!({"records":records,"hasMore":more,"nextCursor":cursor}))
+}
+
+fn authorized_post(
+    profile: &Profile,
+    url: &Url,
+    body: &Value,
+    transport: &impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
+    access: &mut Option<String>,
+) -> Result<Reply, String> {
+    if access.is_none() {
+        *access = Some(tenant_token(profile, transport)?);
+    }
+    match transport(url, access.as_deref(), body) {
+        Ok(reply) if reply.status == 401 => {
+            *access = Some(tenant_token(profile, transport)?);
+            transport(url, access.as_deref(), body)
+        }
+        Ok(reply) if matches!(reply.status, 408 | 429 | 502 | 503 | 504) => {
+            std::thread::sleep(Duration::from_secs(2));
+            transport(url, access.as_deref(), body)
+        }
+        other => other,
+    }
+}
+
+fn tenant_token(
+    profile: &Profile,
+    transport: &impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
+) -> Result<String, String> {
+    let auth_url = Url::parse(&format!(
+        "{FEISHU}/open-apis/auth/v3/tenant_access_token/internal"
+    ))
+    .map_err(|_| "飞书验证地址无效")?;
+    let reply = transport(
+        &auth_url,
+        None,
+        &json!({"app_id":profile.app_id,"app_secret":profile.app_secret}),
+    )?;
+    ensure_success(&reply, "飞书应用认证未通过")?;
+    id_field(&reply.data["tenant_access_token"]).ok_or_else(|| "飞书未返回有效访问令牌".into())
 }
 
 fn ensure_success(reply: &Reply, message: &str) -> Result<(), String> {
@@ -449,7 +668,7 @@ fn record(value: &Value, platform: Platform) -> Result<Value, String> {
     let content_type = select("内容类型")?;
     let channel = select("小红书发布渠道")?;
     let publish_time = date(field("发布时间"));
-    Ok(json!({
+    let mut output = json!({
         "recordId":id,"title":text(field("标题")),"description":text(field("正文")),
         "tags":tags(field("标签")),"contentType":if content_type.is_empty() {"图文"} else {&content_type},
         "attachments":attachment_metadata(field("素材")),"videoCover":attachment_metadata(field("视频封面")),
@@ -464,7 +683,112 @@ fn record(value: &Value, platform: Platform) -> Result<Value, String> {
         "createdTime":value["created_time"].as_i64().unwrap_or(0),
         "modifiedTime":value["last_modified_time"].as_i64().or_else(|| value["modified_time"].as_i64()),
         "serverModifiedTime":value["last_modified_time"].as_i64(),
-    }))
+    });
+    use sha2::{Digest, Sha256};
+    let attachments = |key: &str| {
+        field(key)
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                json!([
+                    entry["file_token"],
+                    entry["name"],
+                    entry["size"],
+                    entry["type"]
+                ])
+            })
+            .collect::<Vec<_>>()
+    };
+    // URL signatures are renewed by Feishu; stable file tokens identify the selected materials.
+    let semantic_fields = [
+        "recordId",
+        "title",
+        "description",
+        "tags",
+        "contentType",
+        "xiaohongshuAccount",
+        "douyinAccount",
+        "xiaohongshuPublishChannel",
+        "xiaohongshuStatus",
+        "douyinStatus",
+        "published",
+        "publishTime",
+        "topic",
+        "note",
+        "platform",
+        "musicKeyword",
+        "musicSongName",
+    ]
+    .into_iter()
+    .map(|key| &output[key])
+    .collect::<Vec<_>>();
+    let material = json!([
+        semantic_fields,
+        attachments("素材"),
+        attachments("视频封面")
+    ]);
+    output["recordFingerprint"] = json!(format!(
+        "{:x}",
+        Sha256::digest(material.to_string().as_bytes())
+    ));
+    Ok(output)
+}
+
+#[cfg(test)]
+#[test]
+fn publishing_preparation_batches_only_requested_records_with_stable_materials() {
+    let profile = Profile {
+        app_id: "fixture-app".into(),
+        app_secret: "fixture-secret".into(),
+        app_token: "fixture-base".into(),
+        table_id: "fixture-table".into(),
+    };
+    let fixture = |id: &str, file: &str, link: &str| {
+        json!({"record_id":id,"fields":{
+            "标题":"待核对样例","发布时间":1795000000000_i64,"小红书账号":"样例号","小红书发布状态":"待发布",
+            "素材":[{"name":"封面.png","file_token":file,"tmp_url":link}]
+        }})
+    };
+    let same = record(
+        &fixture("rec-one", "asset-a", "url-first"),
+        Platform::Xiaohongshu,
+    )
+    .unwrap();
+    let twice = record(
+        &fixture("rec-one", "asset-a", "url-renewed"),
+        Platform::Xiaohongshu,
+    )
+    .unwrap();
+    let changed = record(
+        &fixture("rec-one", "asset-b", "url-first"),
+        Platform::Xiaohongshu,
+    )
+    .unwrap();
+    assert_eq!(same["recordFingerprint"], twice["recordFingerprint"]);
+    assert_ne!(same["recordFingerprint"], changed["recordFingerprint"]);
+    let ids = vec!["rec-one".into()];
+    let loaded = fetch_selected(&profile,Platform::Xiaohongshu,&ids,&|url,token,body| {
+        if url.path().ends_with("/internal") {
+            assert!(token.is_none());
+            return Ok(Reply {status:200,data:json!({"code":0,"tenant_access_token":"fixture-access"})});
+        }
+        assert!(url.path().ends_with("/records/batch_get"));
+        assert_eq!(body, &json!({"record_ids":["rec-one"],"automatic_fields":true}));
+        assert_eq!(token,Some("fixture-access"));
+        Ok(Reply {status:200,data:json!({"code":0,"data":{"records":[fixture("rec-one","asset-a","url-renewed")]}})})
+    }).unwrap();
+    assert_eq!(loaded[0]["recordFingerprint"], same["recordFingerprint"]);
+    assert!(!json!(loaded).to_string().contains("asset-a"));
+    let wrong = fetch_selected(&profile, Platform::Xiaohongshu, &ids, &|url, _, _| {
+        let data = if url.path().ends_with("/internal") {
+            json!({"code":0,"tenant_access_token":"fixture-access"})
+        } else {
+            json!({"code":0,"data":{"records":[fixture("wrong-id","asset-a","url-first")]}})
+        };
+        Ok(Reply { status: 200, data })
+    });
+    assert!(wrong.is_err());
 }
 
 fn text(value: &Value) -> String {

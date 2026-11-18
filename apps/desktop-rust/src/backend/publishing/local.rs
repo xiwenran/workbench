@@ -469,10 +469,24 @@ fn dir_identity(dir: &Dir) -> Result<Identity, String> {
 }
 
 fn sort_images(images: &mut [DraftImage]) {
-    let names = images
+    let order = attachment_order(
+        &images
+            .iter()
+            .map(|image| image.name.as_str())
+            .collect::<Vec<_>>(),
+    );
+    let ranks = order
         .iter()
-        .map(|image| {
-            let name = &image.name;
+        .enumerate()
+        .map(|(rank, &index)| (images[index].image_index, rank))
+        .collect::<std::collections::HashMap<_, _>>();
+    images.sort_by_key(|image| ranks[&image.image_index]);
+}
+
+pub(super) fn attachment_order(names: &[&str]) -> Vec<usize> {
+    let names = names
+        .iter()
+        .map(|&name| {
             let name = name
                 .get(..13)
                 .filter(|prefix| {
@@ -496,21 +510,15 @@ fn sort_images(images: &mut [DraftImage]) {
         })
         .flatten()
         .filter(|keys| keys.windows(2).all(|pair| pair[0].0 == pair[1].0));
-    let keys = images
-        .iter()
-        .zip(names.iter())
-        .enumerate()
-        .map(|(index, (image, name))| {
-            let key = uniform
-                .as_ref()
-                .map(|values| (values[index].1, -1))
-                .or_else(|| numeric_image_key(name));
-            (image.image_index, key)
-        })
-        .collect::<std::collections::HashMap<_, _>>();
-    images.sort_by_key(|image| {
-        keys[&image.image_index].map_or((true, 0, 0), |(major, minor)| (false, major, minor))
+    let mut order = (0..names.len()).collect::<Vec<_>>();
+    order.sort_by_key(|&index| {
+        uniform
+            .as_ref()
+            .map(|values| (values[index].1, -1))
+            .or_else(|| numeric_image_key(&names[index]))
+            .map_or((true, 0, 0), |(major, minor)| (false, major, minor))
     });
+    order
 }
 
 fn uniform_image_key(name: &str) -> Option<(String, u64)> {
