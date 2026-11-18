@@ -43,6 +43,7 @@ export interface PublishingWorkspaceOptions {
   accountCadence?: PublishingAccountCadence;
   assertRegisteredReference?(projectId: string, sourceId: string, files: string[]): Promise<void>;
   beforeSubmit?(projectId: string, item: WorkspacePublication & { scheduleScan?: object }): Promise<boolean | FeishuScheduleUpdate>;
+  feishuImages?(projectId: string, item: WorkspacePublication): Promise<{ images: string[]; release(): Promise<void> }>;
   afterOutcome?(projectId: string, item: WorkspacePublication): Promise<void>;
   projectRoot(id: string): Promise<string>;
   adapter(binding: PublishingBinding, connection?: { address: string; apiKey?: string }, existingPreparationTarget?: string): PublishingAdapter & { account(profile: string): Promise<{ id: string; name: string }>; close(): void };
@@ -177,7 +178,7 @@ export class PublishingWorkspaceService {
     stats.last={phase,outcome:failed?'failed':item.status,at:new Date(this.now()).toISOString(),...(item.message?{reason:item.message}:{})};
     if(failed)stats.lastFailure={phase,at:stats.last.at,...(item.message?{reason:item.message}:{})};
   }
-  private async core(state: PublishingWorkspaceState, binding: PublishingBinding, existingPreparationTarget?: string,recordPreparationFor?:WorkspacePublication,beforeAdapterSubmit?:()=>Promise<void>,afterSubmissionProgress?:()=>void) {
+  private async core(state: PublishingWorkspaceState, binding: PublishingBinding, existingPreparationTarget?: string,recordPreparationFor?:WorkspacePublication,beforeAdapterSubmit?:()=>Promise<void>,afterSubmissionProgress?:()=>void,imageFiles?:string[]) {
     const dir = path.join(state.projectRoot, '.publishing', 'attempts');
     await mkdir(dir, { recursive: true, mode: 0o700 });
     if (await realpath(dir) !== dir) throw new Error('发布尝试目录包含异常链接');
@@ -205,7 +206,7 @@ export class PublishingWorkspaceService {
       };
       const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;
     }}):adapter;
-    return { adapter, service: new BrowserPublishingService(dir, recordingAdapter, this.ledger) };
+    return { adapter, service: new BrowserPublishingService(dir, recordingAdapter, this.ledger, {}, imageFiles) };
   }
   private async snapshot(state: PublishingWorkspaceState, task: PublishingTask, feishu?: FeishuPublicationLink) {
     if (feishu?.sourceId) {
@@ -390,7 +391,10 @@ export class PublishingWorkspaceService {
     });
   }
   private async scheduleRecord(state:PublishingWorkspaceState,item:WorkspacePublication) {
-    if ((await this.snapshot(state,item.task,item.feishu)).digest !== item.digest) throw new Error('原任务素材已变化，请保留原记录');
+    const digest = item.feishu && this.options.feishuImages
+      ? sha(JSON.stringify({ task: item.task, imageHashes: item.record?.imageHashes }))
+      : (await this.snapshot(state,item.task,item.feishu)).digest;
+    if (digest !== item.digest) throw new Error('原任务素材已变化，请保留原记录');
     return inspectPublishingSchedule(path.join(state.projectRoot,'.publishing','attempts'),item.task,item.digest,this.ledger,item.record);
   }
   async approve(projectId: string, revision: number, taskId: string, digest: string, feishuScan?: { generation: string; change?: FeishuScheduleUpdate }) {
@@ -532,9 +536,20 @@ export class PublishingWorkspaceService {
         }
       }
       const active=()=>!generation||this.running.get(projectId)?.generation===generation;
+      let media: Awaited<ReturnType<NonNullable<PublishingWorkspaceOptions['feishuImages']>>> | undefined;
+      if (lazy && item.feishu && this.options.feishuImages) {
+        try {
+          media = await this.options.feishuImages(projectId, item);
+          if ((await inspectPublishingTask(item.task, media.images)).digest !== item.digest) throw new Error('飞书附件与原任务不一致');
+        } catch (error) {
+          await media?.release();
+          item.message = message(error); await this.save(state);
+          return this.view(projectId);
+        }
+      }
       const beforeAdapterSubmit=lazy?async()=>{
         if(!active())throw new PublishingBeforeClickError();
-        if(item.feishu?.sourceId) {
+        if(item.feishu?.sourceId && !media) {
           try {
             if ((await this.snapshot(state,item.task,item.feishu)).digest!==item.digest) throw new Error('原笔记图片已变化');
           } catch { throw new PublishingBeforeClickError('source-changed'); }
@@ -542,7 +557,10 @@ export class PublishingWorkspaceService {
         if(item.feishu && await this.options.beforeSubmit?.(projectId,structuredClone(item)) !== true)throw new PublishingBeforeClickError();
         if(!active())throw new PublishingBeforeClickError();
       }:undefined;
-      const { adapter, service } = await this.core(state,binding,undefined,lazy?item:undefined,beforeAdapterSubmit,()=>{if(!active())throw new PublishingBeforeClickError();});
+      const { adapter, service } = await this.core(state,binding,undefined,lazy?item:undefined,beforeAdapterSubmit,()=>{if(!active())throw new PublishingBeforeClickError();},media?.images).catch(async error => {
+        await media?.release();
+        throw error;
+      });
       let durable=false;
       try {
         if(!active()){durable=true;return this.view(projectId);}
@@ -595,7 +613,15 @@ export class PublishingWorkspaceService {
             try{await adapter.release(item.task,item.record?.preview);}
             catch(error){item.message=[item.message,'本次发布窗口未确认关闭：'+message(error)].filter(Boolean).join('；');await this.save(state);}
           }
-        } finally {adapter.close();}
+        } finally {
+          try { adapter.close(); } finally {
+            try { await media?.release(); }
+            catch (error) {
+              item.message = [item.message, '本次飞书下载副本清理失败：' + message(error)].filter(Boolean).join('；');
+              await this.save(state);
+            }
+          }
+        }
       }
       return this.view(projectId);
     });

@@ -56,6 +56,7 @@ export interface ZhifaIntegrationOptions {
   publishingWorkspaceManaged?: boolean;
   /** 建档全部成功后自动删除上传会话复制进项目的笔记副本，默认开启；传 false 保留副本。 */
   releaseUploadCopies?: boolean;
+  releaseProduction?(jobIds: string[], uploaded: string[], inUse: string[]): Promise<ZhifaUploadCopyCleanup>;
   backupSettings?: ZhifaBackupSettings;
   dataRoot: string;
   getProjectRoot(projectId: string): Promise<string>;
@@ -67,7 +68,8 @@ interface Context { root: string; dir: string; signature: string; config: ZhifaR
 type ScannedNote = RawNote & { sourceId: string; topic: string; sourceRoot: string };
 interface FrozenEntry { recoverRecordId?: string; referenceSourceId?: string; input: ZhifaImportInput & { topic: string }; images: (RawImage & { hash: string })[]; videos: (RawImage & { hash: string })[]; fingerprint: string; fields: JsonObject; productCard?: ZhifaProductCard }
 interface ImportJournal { state: "creating" | "created" | "unknown"; recordId?: string; noteKey?: string; platform?: ZhifaPlatform; topic?: string }
-interface Preview { projectId: string; signature: string; workspaceRevision: number; entries: FrozenEntry[]; view: ZhifaImportPreview; createdAt: number; jobId?: string }
+type ProductionImport = ZhifaImportInput & { productionJobIds?: string[] };
+interface Preview { projectId: string; signature: string; workspaceRevision: number; entries: FrozenEntry[]; view: ZhifaImportPreview; createdAt: number; jobId?: string; productionJobIds?: string[] }
 interface Upload { projectId: string; uploadId: string; sourceId: string; label: string; relativePath: string; files: string[]; bytes: number; complete: boolean; failed?: boolean }
 interface PublishLease { token: string; projectId: string; context: Context | null; runtime: ZhifaRuntime | null; preparing: boolean; manualInFlight: boolean; schedulerOwned: boolean; stopRequested: boolean }
 export class ZhifaIntegrationError extends Error { constructor(message: string, public status: 400 | 409 | 404 | 503 = 400) { super(message); } }
@@ -614,6 +616,15 @@ export class ZhifaIntegrationService {
     const c=await this.#context(projectId); this.#require(c,"feishu","xiaohongshu");
     return c.runtime.feishu.getRecords(undefined,"xiaohongshu");
   }
+  async downloadFeishuPublicationAttachment(projectId: string, fileToken: string, directory: string) {
+    const c = await this.#context(projectId);
+    this.#require(c, "feishu", "xiaohongshu");
+    const feishu = c.runtime.feishu as ZhifaRuntime["feishu"] & {
+      downloadAttachment?(token: string, destination: string): Promise<string>;
+    };
+    if (!feishu.downloadAttachment) fail("飞书附件下载入口不可用", 503);
+    return feishu.downloadAttachment(fileToken, directory);
+  }
   async updateBitbrowserStatus(projectId: string, recordId: string, status: "发布中" | "已发布" | "发布失败") {
     if(!/^[A-Za-z0-9_-]{1,200}$/.test(recordId)||!["发布中","已发布","发布失败"].includes(status))fail("飞书状态更新参数不符");
     const c=await this.#context(projectId);this.#require(c,"feishu","xiaohongshu");
@@ -735,9 +746,18 @@ export class ZhifaIntegrationService {
       throw error;
     }
   }
-  async previewImport(projectId: string, records: ZhifaImportInput[]): Promise<ZhifaImportPreview> {
+  async previewImport(projectId: string, records: ProductionImport[]): Promise<ZhifaImportPreview> {
     const c = await this.#context(projectId);
     if (!Array.isArray(records) || !records.length || records.length > 500) fail("请选择 1 至 500 条笔记");
+    const productionJobIds = records.find(record => record?.productionJobIds !== undefined)?.productionJobIds;
+    if (productionJobIds !== undefined) {
+      if (!Array.isArray(productionJobIds) || !productionJobIds.length || productionJobIds.length > 500
+          || new Set(productionJobIds).size !== productionJobIds.length
+          || productionJobIds.some(id => typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id))
+          || records.some(record => JSON.stringify(record?.productionJobIds) !== JSON.stringify(productionJobIds))) {
+        fail("整批笔记须关联同一份制作任务清单");
+      }
+    }
     this.#require(c, "feishu");
     const entries: FrozenEntry[] = []; const results: ZhifaImportResult[] = [];
     const previewId = randomUUID(); let approvals: ZhifaScheduleValidation["approvals"] = [];
@@ -771,7 +791,7 @@ export class ZhifaIntegrationService {
       catch (error) { const message = error instanceof Error ? error.message : "排期校验失败"; for (const item of results) if (item.status === "preview") { item.status = "failed"; item.error = message; } entries.length = 0; }
     }
     const view: ZhifaImportPreview = { previewId, ...(approvals.length && entries.length ? { approvals } : {}), ...(entries.length && (approvals.length || entries.some(entry => entry.productCard)) ? { approvalFingerprint: this.#topicApprovalFingerprint(previewId, entries, approvals) } : {}), records: results, summary: { total: results.length, ready: entries.length, skipped: results.filter(r => r.status === "skipped").length, failed: results.filter(r => r.status === "failed").length } };
-    this.#previews.set(view.previewId, { projectId, signature: c.signature, workspaceRevision: (await this.getWorkspaceState(projectId)).revision, entries, view, createdAt: Date.now() });
+    this.#previews.set(view.previewId, { projectId, signature: c.signature, workspaceRevision: (await this.getWorkspaceState(projectId)).revision, entries, view, createdAt: Date.now(), productionJobIds: productionJobIds?.slice() });
     return structuredClone(view);
   }
   async confirmImport(projectId: string, previewId: string, approvalFingerprint?: string) {
@@ -926,6 +946,25 @@ export class ZhifaIntegrationService {
       catch { job.materialSnapshot.cleanupError = "建档已完成，冻结副本未能释放，请按本任务路径核对"; }
     }
     job.uploadCopyCleanup = await this.#releaseUploadCopies(c, originals, job, failed).catch(error => ({ state: "kept" as const, removed: [], reason: error instanceof Error ? error.message : "副本清理异常，已保留" }));
+    if (this.options.releaseProduction && this.options.releaseUploadCopies !== false
+        && !failed && job.results.length === preview.view.summary.total
+        && job.results.every(result => result.status === "created" && result.recordId)) {
+      const release = this.options.releaseProduction;
+      const paths = (entries: FrozenEntry[]) => entries.flatMap(entry => [...entry.images, ...entry.videos].map(media => media.path));
+      const cleanup: ZhifaUploadCopyCleanup = await this.#locked(preview.projectId, async () => {
+        const inUse = [...this.#previews.values()].filter(other => other.jobId
+          ? other.jobId !== job.id && this.#jobs.get(other.jobId)?.state === "running"
+          : Date.now() - other.createdAt <= 30 * 60 * 1000).flatMap(other => paths(other.entries));
+        return release(preview.productionJobIds ?? [], paths(originals), inUse);
+      }).catch(error => ({ state: "kept" as const, removed: [], reason: error instanceof Error ? error.message : "制作副本清理异常，已保留" }));
+      if (cleanup.state !== "none") {
+        const earlier = job.uploadCopyCleanup;
+        const removed = [...earlier.removed, ...cleanup.removed];
+        const state = earlier.state === "partial" || cleanup.state === "partial" || (cleanup.state === "kept" && removed.length)
+          ? "partial" : cleanup.state;
+        job.uploadCopyCleanup = { ...cleanup, state, removed, errors: [...earlier.errors ?? [], ...cleanup.errors ?? []] };
+      }
+    }
     job.state = failed ? "failed" : "completed";
     await atomic(path.join(c.dir, `job-${job.id}.json`), job);
   }

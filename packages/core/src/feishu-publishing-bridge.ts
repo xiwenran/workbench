@@ -1,4 +1,5 @@
 import fs, { constants } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { PublishingWorkspaceService, WorkspacePublication } from './publishing-workspace.js';
@@ -20,6 +21,7 @@ export interface FeishuPublishingImportHandler {
 export interface FeishuPublishingBridgeOptions {
   rows(projectId: string): Promise<Fields[]>;
   updateStatus(projectId: string, recordId: string, status: '发布中' | '已发布' | '发布失败'): Promise<void>;
+  download?(projectId: string, fileToken: string, directory: string): Promise<string>;
   now?(): number;
 }
 const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
@@ -90,12 +92,12 @@ export class FeishuPublishingBridge implements FeishuPublishingImportHandler {
     if(feishuPublicationIdentity(declared)!==expected)throw Error('本次文案与原飞书记录不符，未复用旧确认');
     const state=await this.publishing.view(projectId);
     const link:FeishuPublicationLink={recordId:entry.recordId,fingerprint:text(entry.fields['导入指纹']),bindingId:entry.input.bitbrowser!.bindingId,expected};
-    if(entry.reference) {
-      if(entry.reference.sourceId!==entry.input.sourceId)throw Error('原笔记目录与本次建档来源不一致');
+    if(entry.reference || this.options.download) {
+      if(entry.reference && entry.reference.sourceId!==entry.input.sourceId)throw Error('原笔记目录与本次建档来源不一致');
       return this.publishing.importFeishuTask(projectId,{
         bindingId:link.bindingId,title:entry.input.title,content:[entry.input.body,...(entry.input.tags||[])].join('\n'),
         images:entry.images,scheduledAt:entry.input.scheduledAt,review:entry.input.bitbrowser!.review
-      },{...link,sourceId:entry.reference.sourceId},entry.reference.imageHashes);
+      },entry.reference ? {...link,sourceId:entry.reference.sourceId} : link,entry.reference?.imageHashes);
     }
     // 导入的冻结层收尾会释放，发布任务单独保留本项目内的实际图片。
     const directory=path.join(state.projectRoot,'.publishing','feishu-materials',entry.recordId);
@@ -113,6 +115,34 @@ export class FeishuPublishingBridge implements FeishuPublishingImportHandler {
       await fs.chmod(target,0o400);images.push(target);
     }
     return this.publishing.importFeishuTask(projectId,{bindingId:link.bindingId,title:entry.input.title,content:[entry.input.body,...(entry.input.tags||[])].join('\n'),images,scheduledAt:entry.input.scheduledAt,review:entry.input.bitbrowser!.review},link);
+  }
+  async downloadForPublication(projectId: string, item: WorkspacePublication) {
+    const download = this.options.download;
+    if (!download || !item.feishu || item.task.channel !== 'bitbrowser') throw new Error('飞书取图入口不可用');
+    const fields = await this.row(projectId, item.feishu.recordId);
+    if (feishuPublicationIdentity(fields) !== item.feishu.expected
+        || text(fields['小红书发布状态']) !== '待发布') throw new FeishuPublicationMismatch('飞书记录已变化，等待核对');
+    const attachments = fields['素材'] as { file_token: string }[];
+    if (attachments.length !== item.task.images.length) throw new FeishuPublicationMismatch('飞书附件张数已变化');
+    const directory = await fs.mkdtemp(path.join(await fs.realpath(tmpdir()), 'workbench-feishu-publish-'));
+    const release = () => fs.rm(directory, { recursive: true, force: true });
+    try {
+      const images: string[] = [];
+      for (const [index, attachment] of attachments.entries()) {
+        if (!/^[A-Za-z0-9_-]{1,200}$/.test(attachment.file_token)) throw new Error('飞书附件编号无效');
+        const file = await download(projectId, attachment.file_token, directory);
+        if (path.dirname(file) !== directory || await fs.realpath(file) !== file || !(await fs.lstat(file)).isFile()) {
+          throw new Error('飞书下载文件不在本次临时目录');
+        }
+        const output = path.join(directory, `${index}${path.extname(item.task.images[index]!)}`);
+        await fs.rename(file, output);
+        images.push(output);
+      }
+      return { images, release };
+    } catch (error) {
+      await release();
+      throw error;
+    }
   }
   async beforeSubmit(projectId: string, item: WorkspacePublication & { scheduleScan?: object }): Promise<boolean | FeishuScheduleUpdate> {
     if(!item.feishu)return true;

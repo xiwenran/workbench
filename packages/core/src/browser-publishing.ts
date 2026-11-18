@@ -128,9 +128,10 @@ async function inspectImages(task: PublishingTask) {
   }));
 }
 /** 本地预检可由 Codex 或后续工作台表单调用，不连接浏览器或写发布记录。 */
-export async function inspectPublishingTask(input: unknown) {
+export async function inspectPublishingTask(input: unknown, imageFiles?: string[]) {
   const task = validatePublishingTask(input);
-  const images = await inspectImages(task);
+  if (imageFiles && imageFiles.length !== task.images.length) throw new Error('飞书附件张数与原任务不一致');
+  const images = await inspectImages(imageFiles ? { ...task, images: imageFiles } : task);
   const digest = hash(JSON.stringify({ task, imageHashes: images.map(image => image.sha256) }));
   return { task, images, digest, contentKey: publicationContentKey({ ...task, imageHashes: images.map(image => image.sha256) }), reviewReport: reviewPublishingContent(task) };
 }
@@ -176,7 +177,10 @@ export async function inspectPublishingSchedule(stateDir: string, task: Publishi
 
 /** 业务核心供 Codex 命令行与后续工作台服务共用，浏览器细节通过 adapter 注入。 */
 export class BrowserPublishingService {
-  constructor(readonly stateDir: string, private adapter: PublishingAdapter, readonly ledger = new PublishingLedger(), private cleanupOptions: PublishingSnapshotCleanupOptions = {}) {}
+  constructor(readonly stateDir: string, private adapter: PublishingAdapter, readonly ledger = new PublishingLedger(), private cleanupOptions: PublishingSnapshotCleanupOptions = {}, private imageFiles?: string[]) {}
+  private mediaTask(task: PublishingTask): PublishingTask {
+    return this.imageFiles ? { ...task, images: this.imageFiles } : task;
+  }
   private file(id: string) { taskId(id); return path.join(this.stateDir, `${id}.json`); }
   async read(id: string): Promise<PublishingRecord> {
     return readPublishingRecord(this.file(id), id);
@@ -211,7 +215,7 @@ export class BrowserPublishingService {
     });
   }
   async prepare(input: unknown) {
-    const inspection = await inspectPublishingTask(input);
+    const inspection = await inspectPublishingTask(input, this.imageFiles);
     const { task } = inspection;
     const hashes = inspection.images.map(image => image.sha256);
     const reviewReport = this.requireReview(task);
@@ -227,7 +231,7 @@ export class BrowserPublishingService {
       try {
         const handle = await open(this.file(task.taskId), 'wx', 0o600);
         try { await handle.writeFile(JSON.stringify(record)); await handle.sync(); } finally { await handle.close(); }
-        const preview = await this.adapter.prepare(task,[...hashes]);
+        const preview = await this.adapter.prepare(this.mediaTask(task),[...hashes]);
         checkPreview(task, preview, hashes);
         record.preview = preview; record.status = 'prepared';
         await this.save(record);
@@ -248,8 +252,9 @@ export class BrowserPublishingService {
       await this.ledger.assertAvailable(record.task.platform, record.task.accountId);
       this.requireReview(record.task);
       if (confirmedDigest !== record.digest) throw new Error('确认摘要不匹配，需先确认当前预览');
-      if (JSON.stringify((await inspectImages(record.task)).map(image => image.sha256)) !== JSON.stringify(record.imageHashes)) throw new Error('素材字节已变化，请准备新的任务并重新确认');
-      try { checkPreview(record.task, await this.adapter.inspect(record.task, record.preview), record.imageHashes, record.preview); }
+      const taskWithMedia = this.mediaTask(record.task);
+      if (JSON.stringify((await inspectImages(taskWithMedia)).map(image => image.sha256)) !== JSON.stringify(record.imageHashes)) throw new Error('素材字节已变化，请准备新的任务并重新确认');
+      try { checkPreview(record.task, await this.adapter.inspect(taskWithMedia, record.preview), record.imageHashes, record.preview); }
       catch (error) {
         const code = error instanceof PublishingSafetyStop ? submissionFailureCode(error) : 'validation-failed';
         record.submissionFailure = { stage: 'not-started', code, at: new Date().toISOString(), noPointerInput: true };
@@ -291,7 +296,7 @@ export class BrowserPublishingService {
           });
           progressQueue=job;void job.catch(()=>{progressFailed=true;});return job;
         };
-        const receipt = await this.adapter.submit(record.task, record.preview, onProgress,onDiagnostic);
+        const receipt = await this.adapter.submit(taskWithMedia, record.preview, onProgress,onDiagnostic);
         await progressQueue;
         acceptingProgress = false;
         if (receipt) { record.submissionReceipt = receipt; await this.save(record); }
@@ -318,13 +323,14 @@ export class BrowserPublishingService {
       if (confirmedDigest !== record.digest) throw new Error('重新准备的确认摘要不符');
       await this.ledger.assertAvailable(record.task.platform, record.task.accountId);
       this.requireReview(record.task);
-      if (JSON.stringify((await inspectImages(record.task)).map(image => image.sha256)) !== JSON.stringify(record.imageHashes)) throw new Error('原任务素材已变化，请保留原记录并建立新任务');
+      const taskWithMedia = this.mediaTask(record.task);
+      if (JSON.stringify((await inspectImages(taskWithMedia)).map(image => image.sha256)) !== JSON.stringify(record.imageHashes)) throw new Error('原任务素材已变化，请保留原记录并建立新任务');
       if (baseline) checkPreview(record.task, baseline, record.imageHashes);
       await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, 'preparing');
       record.status = 'preparing'; delete record.preview; await this.save(record);
       try {
         // 已经上传且经操作者核对的页面只读回验，不再次上传。
-        const preview = baseline ? await this.adapter.inspect(record.task, baseline) : await this.adapter.prepare(record.task,[...record.imageHashes]);
+        const preview = baseline ? await this.adapter.inspect(taskWithMedia, baseline) : await this.adapter.prepare(taskWithMedia,[...record.imageHashes]);
         checkPreview(record.task, preview, record.imageHashes, baseline);
         record.preview = preview; record.status = 'prepared'; await this.save(record);
         await this.ledger.update(record.task.platform, record.task.accountId, attempt.id, 'prepared'); return record;

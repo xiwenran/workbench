@@ -255,6 +255,61 @@ function fakeWorker(root:string,templates= [screenTemplate]) {
     return {artifacts:[]};
   }} as unknown as RongjingWorker;
 }
+test('整批制作副本按完成任务收尾，原课件和无关文件保留', async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.resolve('.tmp/rongjing-production-release-')));
+  const project = path.join(root, 'project'), out = path.join(root, 'out');
+  await Promise.all([fs.mkdir(project), fs.mkdir(out)]);
+  const workspace = new RongjingWorkspace(fakeWorker(root), async () => project, async () => { throw new Error('测试不使用项目附件'); });
+  const original = path.join(root, '原始课件.pptx'), unrelated = path.join(out, '另外一批.png');
+  const source = Buffer.from('原始课件内容');
+  await fs.writeFile(original, source);
+  await fs.writeFile(unrelated, tinyPng);
+  try {
+    const asset = await workspace.uploadAsset('p1', new Blob([new Uint8Array(source)]).stream(), 'office', '原始课件.pptx');
+    const office = await workspace.operation('p1', { kind: 'office', assetIds: [asset.assetId], documentType: 'ppt', maxPages: 3, backend: 'auto' });
+    await waitJob(workspace, 'p1', office.id);
+    const copied = await workspace.copyResults('p1', office.id, out);
+    assert.equal((await workspace.releaseUploadedProduction('p1', [office.id], [unrelated])).state, 'kept');
+    assert.equal((await workspace.releaseUploadedProduction('p1', [], [copied.files[0]!])).state, 'kept');
+    assert.equal((await workspace.releaseUploadedProduction('p1', [], copied.files, [copied.files[1]!])).state, 'kept');
+    const released = await workspace.releaseUploadedProduction('p1', [], copied.files);
+    assert.equal(released.state, 'released');
+    assert.equal(released.removed.length, 5);
+    assert.equal(released.removed.filter(file => file.endsWith('.pptx')).length, 1);
+    for (const file of released.removed) await assert.rejects(fs.stat(file), /ENOENT/);
+    assert.deepEqual(await fs.readFile(original), source);
+    assert.deepEqual(await fs.readFile(unrelated), tinyPng);
+  } finally { await workspace.stop(); }
+});
+test('整批制作副本顺着合成成品清理已用页图，保留未选页和原封面', async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.resolve('.tmp/rongjing-production-chain-')));
+  const project = path.join(root, 'project'), out = path.join(root, 'out');
+  await Promise.all([fs.mkdir(project), fs.mkdir(out)]);
+  let page: string;
+  const workspace = new RongjingWorkspace(fakeWorker(root), async () => project, async () => page);
+  try {
+    const asset = await workspace.uploadAsset('p1', new Blob(['临时课件副本']).stream(), 'office', '原始课件.pptx');
+    const office = await waitJob(workspace, 'p1', (await workspace.operation('p1', {
+      kind: 'office', assetIds: [asset.assetId], documentType: 'ppt', maxPages: 2, backend: 'auto'
+    })).id);
+    assert.equal(office.status, 'completed');
+    page = path.join(project, office.results[0]!.imagePath);
+    const composition = await waitJob(workspace, 'p1', (await workspace.start('p1', {
+      groups: [{ id: 'note', name: '测试笔记', sources: [{ artifactId: office.results[0]!.artifactId, imageIndex: 0 }], templateKeys: ['room'] }],
+      format: 'JPEG', fit: 'stretch', realismEnabled: false, realismStrength: 0
+    })).id);
+    assert.equal(composition.status, 'completed');
+    const cover = path.join(out, '原始封面.png');
+    await fs.writeFile(cover, tinyPng);
+    const final = await workspace.copyResults('p1', composition.id, out);
+    const released = await workspace.releaseUploadedProduction('p1', [], [cover, ...final.files]);
+    assert.equal(released.state, 'released');
+    assert.equal(released.removed.length, 4);
+    assert.equal(released.removed.filter(file => file.endsWith('.pptx')).length, 1);
+    assert.ok((await fs.stat(path.join(project, office.results[1]!.imagePath))).isFile());
+    assert.deepEqual(await fs.readFile(cover), tinyPng);
+  } finally { await workspace.stop(); }
+});
 test('选定目录直接保存，输入和运行文件只在会话期间占用空间',async()=>{
   const root=await fs.realpath(await fs.mkdtemp(path.resolve('.tmp/rongjing-direct-')));
   const project=path.join(root,'project'),out=path.join(root,'out');

@@ -424,6 +424,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     accountCadence,
     assertRegisteredReference: (projectId,sourceId,files)=>zhifaIntegration.assertRegisteredReference(projectId,sourceId,files),
     beforeSubmit: (projectId,item)=>feishuPublishingBridge.beforeSubmit(projectId,item),
+    feishuImages: (projectId,item)=>feishuPublishingBridge.downloadForPublication(projectId,item),
     afterOutcome: (projectId,item)=>feishuPublishingBridge.afterOutcome(projectId,item),
     projectRoot: async id => (await svc.getProject(id)).path,
     adapter: (binding, connection, existingPreparationTarget) => binding.channel === 'bitbrowser'
@@ -440,6 +441,8 @@ export async function startLocalService(options: LocalServiceOptions) {
   });
   const zhifaIntegration = new ZhifaIntegrationService({
     accountCadence,
+    releaseProduction: async (jobIds, uploaded, inUse) => svc.rongjingWorkspace.releaseUploadedProduction(
+      (await svc.getBusinessWorkspaces()).rongjing.id, jobIds, uploaded, inUse),
     yixiaoerProducts: new YixiaoerPublishingAdapter({ credentials: () => credentials.zhifaYixiaoer() }),
     publishingWorkspaceManaged: false,
     backupSettings: { read: () => integrationSettings.readZhifaBackupSettings(), apply: (expected, value) => integrationSettings.applyZhifaBackupSettings(expected, value) },
@@ -454,6 +457,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   });
   feishuPublishingBridge = new FeishuPublishingBridge(publishingWorkspace,{
     rows: projectId=>zhifaIntegration.bitbrowserRows(projectId),
+    download: (projectId,fileToken,directory)=>zhifaIntegration.downloadFeishuPublicationAttachment(projectId,fileToken,directory),
     updateStatus: (projectId,recordId,status)=>zhifaIntegration.updateBitbrowserStatus(projectId,recordId,status)
   });
   const githubRepositories = new GitHubRepositoryService(options.appDataDir, { listLocalProjects: async () => {

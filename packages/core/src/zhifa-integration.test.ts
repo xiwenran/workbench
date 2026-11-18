@@ -11,7 +11,7 @@ const runtimeModule = await import(pathToFileURL(path.resolve("vendor/zhifa/inte
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6Xs8AAAAASUVORK5CYII=", "base64");
 const config = (): ZhifaRuntimeConfig => ({ feishu: { appId: "fixture-app", appSecret: "fixture-secret", appToken: "fixture-base", tableId: "fixture-table", tables: { xiaohongshu: { appToken: null, tableId: "" }, douyin: { appToken: null, tableId: "" } } }, yixiaoer: { teamId: "fixture-team", clientId: "", apiKey: "fixture-key" }, schedule: { periods: [], isMasterPublisher: false }, defaultMusic: null });
 function workspace(sourceIds: string[]): ZhifaWorkspaceState { return { schemaVersion: 1, sourceIds, activeTopic: "", selectedNoteKey: "", accounts: [{ label: "账号甲", platform: "xiaohongshu", storeGroup: "店铺甲" }], windows: [{ start: "09:00", end: "18:00" }], intervalMin: 30, startDate: "2026-11-01", assignments: {}, topicOverrides: {}, noteDrafts: {} }; }
-async function fixture(options: { releaseUploadCopies?: boolean; bitbrowser?: ZhifaIntegrationOptions["bitbrowser"]; unknownCreate?: boolean; lostCreateResponse?: boolean; fingerprintError?: boolean; fakeScheduler?: boolean; schedulerStatus?: Partial<ZhifaSchedulerStatus>; slowUploadMs?: number; beforeUpload?: (files: string[]) => Promise<void>; cadence?: (root: string) => PublishingAccountCadence } = {}) {
+async function fixture(options: { releaseUploadCopies?: boolean; releaseProduction?: ZhifaIntegrationOptions["releaseProduction"]; bitbrowser?: ZhifaIntegrationOptions["bitbrowser"]; unknownCreate?: boolean; lostCreateResponse?: boolean; fingerprintError?: boolean; fakeScheduler?: boolean; schedulerStatus?: Partial<ZhifaSchedulerStatus>; slowUploadMs?: number; beforeUpload?: (files: string[]) => Promise<void>; cadence?: (root: string) => PublishingAccountCadence } = {}) {
   await fs.mkdir(output, { recursive: true }); const root = await fs.mkdtemp(path.join(output, "fixture-"));
   await fs.mkdir(path.join(root, "p1", "materials", "主题甲", "模板1"), { recursive: true }); await fs.mkdir(path.join(root, "p2"));
   await fs.writeFile(path.join(root, "p1", "materials", "主题甲", "模板1", "1.png"), png);
@@ -71,7 +71,7 @@ async function fixture(options: { releaseUploadCopies?: boolean; bitbrowser?: Zh
     }
     return runtime;
   };
-  const openService = () => new ZhifaIntegrationService({ releaseUploadCopies: options.releaseUploadCopies, bitbrowser: options.bitbrowser, accountCadence, dataRoot: root, getProjectRoot: async id => { assert.ok(["p1", "p2"].includes(id)); return path.join(root, id); }, getRuntimeConfig: async () => runtimeConfig, runtimeFactory });
+  const openService = () => new ZhifaIntegrationService({ releaseUploadCopies: options.releaseUploadCopies, releaseProduction: options.releaseProduction, bitbrowser: options.bitbrowser, accountCadence, dataRoot: root, getProjectRoot: async id => { assert.ok(["p1", "p2"].includes(id)); return path.join(root, id); }, getRuntimeConfig: async () => runtimeConfig, runtimeFactory });
   return { service: openService(), openService, root, state, accountCadence, scheduler: () => fakeScheduler, setConfig(value: ZhifaRuntimeConfig) { runtimeConfig = value; } };
 }
 async function prepare(f: Awaited<ReturnType<typeof fixture>>) {
@@ -836,11 +836,11 @@ test('原总览合并比特运行与队列，按原记录去重并保留旧扫�
  }finally{await f.service.dispose();}
 });
 
-async function importOnce(f: Awaited<ReturnType<typeof fixture>>, sourceId: string) {
+async function importOnce(f: Awaited<ReturnType<typeof fixture>>, sourceId: string, productionJobIds?: string[]) {
   const scan = await f.service.scan("p1", [sourceId]); const note = scan.topics[0].notes[0];
   const current = await f.service.getWorkspaceState("p1");
   await f.service.saveWorkspaceState("p1", current.revision, workspace([sourceId]));
-  const preview = await f.service.previewImport("p1", [{ sourceId, noteKey: note.noteKey, platform: "xiaohongshu", accountName: "账号甲", scheduledAt: "2026-11-01T09:00+08:00", title: "主题甲", body: "资料正文", tags: ["语文"] }]);
+  const preview = await f.service.previewImport("p1", [{ sourceId, noteKey: note.noteKey, platform: "xiaohongshu", accountName: "账号甲", scheduledAt: "2026-11-01T09:00+08:00", title: "主题甲", body: "资料正文", tags: ["语文"], productionJobIds }]);
   assert.equal(preview.summary.ready, 1, JSON.stringify(preview));
   const { jobId } = await f.service.confirmImport("p1", preview.previewId);
   return finished(f.service, jobId);
@@ -924,6 +924,24 @@ test("上传副本在建档未全部成功或关闭开关时保留", async () =>
   const failedJob = await importOnce(broken, pending.source.sourceId);
   assert.equal(failedJob.state, "failed"); assert.equal(failedJob.uploadCopyCleanup?.state, "kept");
   assert.ok(await fs.stat(path.join(pending.uploadRoot, "主题甲", "模板1", "2.png")));
+});
+test("整批制作副本只在原上传任务全部成功后进入清理", async () => {
+  const ids = ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"];
+  const calls: { jobIds: string[]; files: string[] }[] = [];
+  const release: NonNullable<ZhifaIntegrationOptions["releaseProduction"]> = async (jobIds, files) => {
+    calls.push({ jobIds, files });
+    return { state: "released", removed: files };
+  };
+  const ok = await fixture({ releaseProduction: release });
+  const source = await uploadSource(ok);
+  const job = await importOnce(ok, source.source.sourceId);
+  assert.equal(job.state, "completed");
+  assert.deepEqual(calls.map(call => call.jobIds), [[]]);
+  assert.equal(calls[0].files.length, 2);
+  const fail = await fixture({ releaseProduction: release, unknownCreate: true });
+  const pending = await uploadSource(fail);
+  assert.equal((await importOnce(fail, pending.source.sourceId, ids)).state, "failed");
+  assert.equal(calls.length, 1);
 });
 test("上传副本目录混有其他内容时不删除", async () => {
   const f = await fixture();

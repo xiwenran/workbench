@@ -7,6 +7,8 @@ import { RongjingWorker, confinedFile, imageDimensions } from './rongjing-worker
 import { allocateDewatermarkFile, allocateUniqueDirectory, cleanFilename, copyPublishedTree, sanitizeSourceName, uniqueTemplateLabels } from './rongjing-output-paths.js';
 import {RongjingBackupService,type RongjingBackupPreferencesAccess} from './rongjing-backup.js';
 
+type ProductionFile = { path: string; dev: number; ino: number; size: number; mtimeMs: number; ctimeMs: number; output?: string };
+type ProductionUse = { files: Map<string, ProductionFile>; inputs: Set<string> };
 export interface RongjingTemplateInput { backgroundId?: string; name: string; category?: string; points: number[][]; templateType: 'screen'|'document_paper'; outputWidth?: number; outputHeight?: number }
 export interface RongjingTemplateDTO { key: string; name: string; category: string; templateType: 'screen'|'document_paper'; points: number[][]; outputWidth: number; outputHeight: number; width: number; height: number; backgroundUrl: string }
 export type RongjingSource = {sourceId: string} | {artifactId: string; imageIndex: number};
@@ -51,6 +53,7 @@ export class RongjingWorkspace {
   private gate: Promise<void> = Promise.resolve();
   private sessionInputRoot?: Promise<OwnedDirectory>;
   private sessionInputs = new Map<string, string>();
+  private productionUse = new Map<string, ProductionUse>();
   private directResults = new Map<string, {jobId:string;file:string;dev:number;ino:number;size:number;mtimeMs:number}>();
   private stopping?: Promise<void>;
   private previews = new Map<string,string>();
@@ -216,6 +219,9 @@ export class RongjingWorkspace {
     return target;
   }
   async copyResults(projectId:string,jobId:string,directory:string) {
+    return this.exclusive(()=>this.copyResultsLocked(projectId,jobId,directory));
+  }
+  private async copyResultsLocked(projectId:string,jobId:string,directory:string) {
     const target=await this.outputFolder(directory);
     const job=await this.readJob(projectId,jobId); if(job.status!=='completed'||!job.results.length) throw new Error('任务尚未生成可导出的成品');
     if(job.outputDirectory) {
@@ -229,7 +235,90 @@ export class RongjingWorkspace {
       if(index<0) throw new Error('成品不存在');
       return resolved[index]!;
     });
+    for (const [index, file] of files.entries()) await this.recordProductionFile(job, file, resolved[index]!);
     return {directory:target,files};
+  }
+
+  private async recordProductionFile(job: RongjingJob, file: string, output?: string) {
+    const use = this.productionUse.get(job.id) ?? { files: new Map<string, ProductionFile>(), inputs: new Set<string>() };
+    this.productionUse.set(job.id, use);
+    if (!output) use.inputs.add(file);
+    if (!/\.(pptx?|png|jpe?g|webp)$/i.test(file)) return;
+    if (!output && this.sessionInputs.get(`${job.projectId}:${path.basename(file)}`) !== path.dirname(file)) return;
+    const info = await fs.lstat(file);
+    if (info.isFile() && info.nlink === 1 && await fs.realpath(file) === file) {
+      use.files.set(file, { path: file, dev: info.dev, ino: info.ino, size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, output });
+    }
+  }
+
+  async releaseUploadedProduction(projectId: string, jobIds: string[], uploaded: string[], inUse: string[] = []) {
+    return this.exclusive(async () => {
+      const held = (reason: string) => ({ state: 'kept' as const, removed: [], reason });
+      const eligible = new Map([...this.productionUse].filter(([id]) => {
+        const job = this.jobs.get(id)?.job;
+        return job?.projectId === projectId && job.status === 'completed' && (!jobIds.length || jobIds.includes(id));
+      }));
+      if (!jobIds.length && ![...eligible.values()].some(use => uploaded.some(file => use.files.get(file)?.output))) {
+        return { state: 'none' as const, removed: [] };
+      }
+      if (jobIds.some(id => !eligible.has(id)) || !uploaded.length) return held('制作任务未完成或本次会话缺少文件归属记录');
+      const used = new Set(uploaded), usedAsInput = new Set<string>(), related = new Map<string, ProductionFile[]>();
+      let advanced = true;
+      while (advanced) {
+        advanced = false;
+        for (const [id, use] of eligible) {
+          if (related.has(id)) continue;
+          const output = [...use.files.values()].filter(file => file.output);
+          const covered = new Set(output.filter(file => used.has(file.path)).map(file => file.output));
+          const job = this.jobs.get(id)!.job;
+          const intermediateOffice = job.kind === 'office' && output.some(file => usedAsInput.has(file.path));
+          const completeOutput = output.every(file => covered.has(file.output));
+          if (!output.length || (!intermediateOffice && !completeOutput)) continue;
+          if (completeOutput) related.set(id, [...use.files.values()]);
+          else {
+            const directory = job.outputDirectory ?? await this.projectPath(projectId);
+            const assets = new Set(job.results.filter(result => covered.has(path.join(directory, result.imagePath)))
+              .map(result => result.sourceKey));
+            related.set(id, [...use.files.values()].filter(file => file.output ? covered.has(file.output) : assets.has(path.basename(file.path))));
+          }
+          for (const file of use.inputs) {
+            used.add(file);
+            usedAsInput.add(file);
+          }
+          advanced = true;
+        }
+      }
+      if (jobIds.some(id => !related.has(id))) return held('制作任务与上传成品不属于同一完整链路');
+      const files = new Map<string, ProductionFile>();
+      for (const selected of related.values()) for (const file of selected) files.set(file.path, file);
+      if (!uploaded.some(file => files.get(file)?.output)) return held('上传文件与本批制作成品未全部对应');
+      if (inUse.some(file => files.has(file))) return held('本批文件还有其他上传任务引用');
+      for (const [id, use] of this.productionUse) {
+        if (!related.has(id) && ([...use.inputs].some(file => files.has(file)) ||
+          [...use.files.keys()].some(file => files.has(file)))) return held('本批文件还有其他制作任务引用');
+      }
+      const removed: string[] = [], errors: string[] = [];
+      for (const file of files.values()) {
+        try {
+          const info = await fs.lstat(file.path);
+          if (!info.isFile() || info.nlink !== 1 || await fs.realpath(file.path) !== file.path ||
+              info.dev !== file.dev || info.ino !== file.ino || info.size !== file.size || info.mtimeMs !== file.mtimeMs || info.ctimeMs !== file.ctimeMs) {
+            throw new Error('文件身份已变化，保留');
+          }
+          await fs.unlink(file.path);
+          removed.push(file.path);
+          const key = `${projectId}:${path.basename(file.path)}`;
+          if (this.sessionInputs.get(key) === path.dirname(file.path)) this.sessionInputs.delete(key);
+          for (const id of related.keys()) this.productionUse.get(id)?.files.delete(file.path);
+        } catch (error) {
+          errors.push(`${file.path}: ${(error as NodeJS.ErrnoException).code === 'ENOENT' ? '原路径已不存在' : (error as Error).message}`);
+        }
+      }
+      if (!errors.length) for (const id of related.keys()) {
+        if (!this.productionUse.get(id)?.files.size) this.productionUse.delete(id);
+      }
+      return { state: errors.length ? 'partial' as const : 'released' as const, removed, ...(errors.length ? { errors } : {}) };
+    });
   }
   job(projectId:string,id:string) { const entry=this.jobs.get(id); if(!entry||entry.job.projectId!==projectId) throw new Error('批量任务不存在'); return structuredClone(entry.job); }
   cancel(projectId:string,id:string) { this.job(projectId,id); const entry=this.jobs.get(id)!; if(entry.job.status==='running') entry.controller.abort(); return this.job(projectId,id); }
@@ -548,6 +637,7 @@ export class RongjingWorkspace {
         const files:string[]=[],names:string[]=[];
         for(const ref of refs) {
           const original=typeof ref==='string' ? await this.assetFile(projectId,ref,assetKinds??[]) : 'sourceId' in ref ? await this.sourceFile(projectId,ref.sourceId) : await this.artifactSource(projectId,ref);
+          await this.recordProductionFile(job, original);
           const size=(await fs.stat(original)).size;
           const disk=await fs.statfs(root);if(disk.bavail*disk.bsize<size*2)throw new Error('项目磁盘空间不足，请释放空间后重试');
           const file=path.join(root,`${randomUUID()}${path.extname(original)}`);await fs.copyFile(original,file,constants.COPYFILE_EXCL);
@@ -581,6 +671,7 @@ export class RongjingWorkspace {
   }
   private safeError(error:unknown) {const message=error instanceof Error?error.message:'';return /^[\u3400-\u9fff]/.test(message)&&!/[\/\\\n]/.test(message)&&message.length<120?message:'处理失败，请检查素材、参数与运行依赖';}
   private async addResult(project:string,job:RongjingJob,file:string,result:Omit<RongjingJob['results'][number],'id'|'artifactId'|'imagePath'|'previewUrl'>) {
+    await this.recordProductionFile(job, file, file);
     const id=randomUUID();
     if(job.outputDirectory&&job.kind==='ai-background'){
       const {dev,ino,size,mtimeMs}=await fs.lstat(file);
@@ -691,6 +782,7 @@ export class RongjingWorkspace {
       const frozen=[] as {groupId:string;groupName:string;source:string;keys:string[]}[];
       for(const group of input.groups) for(const source of group.sources) {
         const original='sourceId' in source ? await this.sourceFile(projectId,source.sourceId) : await this.artifactSource(projectId,source);
+        await this.recordProductionFile(job, original);
         const file=path.join(root,`${randomUUID()}${path.extname(original)}`);
         await fs.copyFile(original,file,constants.COPYFILE_EXCL);
         await this.engine().run('inspect-image',['--input',file]);
