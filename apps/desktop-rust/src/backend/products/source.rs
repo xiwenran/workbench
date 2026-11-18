@@ -169,7 +169,7 @@ fn load(
             let shares = records.delivery_records(share_table, &ids, &guard)?;
             let receipt = delivery::verify(&result, &records.skus, &shares, share_table, None)?;
             guard()?;
-            Ok(receipt)
+            Ok(receipt.receipt)
         }
         Action::PrepareDraft {
             request,
@@ -185,7 +185,7 @@ fn load(
                 &request.share_table_id,
                 Some(&request.note_template),
             )?;
-            if receipt["deliveryRevision"] != request.delivery_revision {
+            if receipt.receipt["deliveryRevision"] != request.delivery_revision {
                 return Err("发货分享已变化，请重新核对后准备草稿".into());
             }
             draft::prepare(
@@ -195,6 +195,7 @@ fn load(
                 &root,
                 &result,
                 request,
+                &receipt.fields,
                 editor_revision,
                 &guard,
             )

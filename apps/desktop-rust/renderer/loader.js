@@ -1807,10 +1807,11 @@ function bindProductQianfan() {
     const {draft,planRevision} = preparedDraft;
     if (draft.noteTemplate !== draftNote.value.trim()) return;
     void runSourceAction('draft-editor','正在核对清单并打开千帆编辑页…',{draft,planRevision},data=>{
-      if (data.planRevision !== planRevision || data.stage !== 'text_ready' || data.templateProductId !== draft.templateProductId) {
+      if (data.planRevision !== planRevision || data.stage !== 'fields_ready'
+        || data.templateProductId !== draft.templateProductId || data.skuCount !== verifiedSource.skus.length) {
         throw new Error('千帆编辑页回执与准备清单不符。');
       }
-      return '千帆编辑页已填入标题和详情描述。规格、图片与保存待处理。';
+      return '千帆编辑页已填入商品文字及 ' + data.skuCount + ' 个规格的价格、库存和发货信息。图片与保存待处理。';
     });
   });
   form.addEventListener('submit',async event=>{

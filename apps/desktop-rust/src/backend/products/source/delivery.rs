@@ -32,13 +32,18 @@ pub(super) fn selected_records(source: &Value) -> Result<Vec<String>, String> {
         .collect()
 }
 
+pub(super) struct Verified {
+    pub(super) receipt: Value,
+    pub(super) fields: Vec<Value>,
+}
+
 pub(super) fn verify(
     source: &Value,
     sku_rows: &[Value],
     share_rows: &[Value],
     table: &str,
     note_template: Option<&str>,
-) -> Result<Value, String> {
+) -> Result<Verified, String> {
     verify_at(
         source,
         sku_rows,
@@ -70,7 +75,7 @@ fn verify_at(
     table: &str,
     now: OffsetDateTime,
     note_template: Option<&str>,
-) -> Result<Value, String> {
+) -> Result<Verified, String> {
     let product = source["productRecordId"]
         .as_str()
         .filter(|id| record_id(id))
@@ -85,6 +90,7 @@ fn verify_at(
     let mut urls = HashSet::new();
     let mut proof = Vec::with_capacity(skus.len());
     let mut receipts = Vec::with_capacity(skus.len());
+    let mut fields = Vec::new();
     for (sku, share_record_id) in skus.iter().zip(shares) {
         let id = sku["recordId"].as_str().ok_or("本次发货规格无法核对")?;
         let sku_fields = sku_records.get(id).ok_or("规格记录与本次核对范围不符")?;
@@ -122,9 +128,9 @@ fn verify_at(
             let code = text(&share_fields["提取码"])
                 .filter(|code| code.len() == 4 && code.bytes().all(|ch| ch.is_ascii_alphanumeric()))
                 .ok_or("分享登记缺少四位提取码")?;
-            if let Some(template) = note_template {
-                verify_delivery_note(template, &code)?;
-            }
+            let note = note_template
+                .map(|template| verify_delivery_note(template, &code))
+                .transpose()?;
             let link = &share_fields["分享链接"];
             let raw = link
                 .as_str()
@@ -137,18 +143,24 @@ fn verify_at(
             Ok((
                 expiry,
                 json!([id, share_record_id, identity, valid_days, expiry, raw, code]),
+                note.map(|note| json!({"recordId":id,"link":raw,"note":note})),
             ))
         };
-        let (expiry, evidence) = check().map_err(|error| format!("规格 {id}：{error}"))?;
+        let (expiry, evidence, delivery) =
+            check().map_err(|error| format!("规格 {id}：{error}"))?;
         proof.push(evidence);
+        fields.extend(delivery);
         receipts.push(json!({"recordId":id,"shareRecordId":share_record_id,"expiresAtMs":expiry}));
     }
     let revision = &source["sourceRevision"];
     let digest = Sha256::digest(json!([revision, table, proof]).to_string());
-    Ok(json!({"sourceRevision":revision,"deliveryRevision":format!("{digest:x}"),"skus":receipts}))
+    Ok(Verified {
+        receipt: json!({"sourceRevision":revision,"deliveryRevision":format!("{digest:x}"),"skus":receipts}),
+        fields,
+    })
 }
 
-fn verify_delivery_note(template: &str, code: &str) -> Result<(), String> {
+fn verify_delivery_note(template: &str, code: &str) -> Result<String, String> {
     let note = template.replace("{extraction_code}", code);
     if !template.contains("{extraction_code}")
         || !note
@@ -171,7 +183,7 @@ fn verify_delivery_note(template: &str, code: &str) -> Result<(), String> {
             }
         }
     }
-    Ok(())
+    Ok(note)
 }
 
 #[cfg(test)]
@@ -218,7 +230,9 @@ fn product_delivery_validates_reciprocal_links_expiry_and_private_access() {
     ];
     let now = OffsetDateTime::parse("2035-05-01T00:00:00Z", &Rfc3339).unwrap();
     let verify = |rows: &[Value]| verify_at(&source, &skus, rows, "tblShares", now, None);
-    let receipt = verify(&shares).unwrap();
+    let verified = verify(&shares).unwrap();
+    assert!(verified.fields.is_empty());
+    let receipt = verified.receipt;
     assert_eq!(receipt["skus"][0]["recordId"], "recFirst");
     assert!(receipt["skus"][0]["expiresAtMs"].is_null());
     assert!(receipt["skus"][1]["expiresAtMs"].as_i64().unwrap() > now.unix_timestamp() * 1000);

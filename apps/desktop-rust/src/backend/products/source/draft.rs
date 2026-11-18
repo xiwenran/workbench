@@ -33,6 +33,7 @@ pub(super) fn prepare(
     root: &Dir,
     source: &Value,
     request: &Request,
+    delivery: &[Value],
     editor_revision: Option<&str>,
     current: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
@@ -91,10 +92,12 @@ pub(super) fn prepare(
             return Err("千帆模板、图片或发货说明已变化，请重新生成准备清单".into());
         }
         verify_stored(project, root, &key, &plan, &guard)?;
+        let skus = browser_skus(&plan["product"]["skus"], delivery)?;
         let mut editor = crate::backend::publishing::open_qianfan_draft_editor(
             backend,
             &binding,
             &plan,
+            &skus,
             &guard,
             || mark_editor_attempt(project, root, &key, &plan, &guard),
             || verify_stored(project, root, &key, &plan, &guard),
@@ -104,6 +107,26 @@ pub(super) fn prepare(
     }
     let path = store(project, root, &key, &plan, &guard)?;
     Ok(json!({"sourceRevision":source["sourceRevision"],"plan":plan,"path":path}))
+}
+
+fn browser_skus(skus: &Value, delivery: &[Value]) -> Result<Vec<Value>, String> {
+    let skus = skus
+        .as_array()
+        .filter(|skus| !skus.is_empty() && skus.len() == delivery.len())
+        .ok_or("飞书规格与发货核对结果不一致")?;
+    skus.iter().zip(delivery).map(|(sku, delivery)| {
+        if sku["recordId"] != delivery["recordId"] {
+            return Err("发货资料与原规格不一致".into());
+        }
+        let name = sku["name"].as_str().filter(|name| !name.trim().is_empty() && name.trim()==*name
+            && name.len()<=4096 && !name.chars().any(char::is_control)).ok_or("规格名称无效")?;
+        let price = sku["priceFen"].as_u64().filter(|price| *price>0).ok_or("规格价格无法核对")?;
+        let stock = sku["stock"].as_u64().ok_or("规格库存无法核对")?;
+        let link = delivery["link"].as_str().ok_or("规格缺少已核对发货链接")?;
+        let note = delivery["note"].as_str().ok_or("规格缺少已核对发货说明")?;
+        Ok(json!({"name":name,"priceFen":price.to_string(),"price":format!("{}.{:02}",price/100,price%100),
+            "stock":stock.to_string(),"link":link,"note":note}))
+    }).collect()
 }
 
 fn draft_fields(source: &Value, note: &str) -> Result<Value, String> {

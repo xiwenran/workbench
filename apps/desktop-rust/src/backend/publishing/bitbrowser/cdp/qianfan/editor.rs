@@ -9,6 +9,7 @@ use tauri::Url;
 const PATH: &str = "/app-item/good/create";
 const TITLE: &str = "系统已自动在商品标题前拼接品牌名称，请勿重复填写品牌名称。";
 const CATEGORY: &str = "电子资源>课件/教案/手抄报";
+mod specs;
 
 #[derive(Clone)]
 pub(in crate::backend::publishing::bitbrowser) struct EditorPage {
@@ -23,6 +24,7 @@ pub(in crate::backend::publishing::bitbrowser) fn open_editor(
     template: &str,
     seller: &str,
     text: [&str; 2],
+    skus: &[Value],
     prior: Option<&EditorPage>,
     guard: &impl Fn() -> Result<(), String>,
     begin: impl FnOnce() -> Result<(), String>,
@@ -50,6 +52,15 @@ pub(in crate::backend::publishing::bitbrowser) fn open_editor(
         if pages.iter().any(|page| page["targetId"] == prior.target) {
             let session = attach(&mut browser, &prior.target, guard)?;
             verify(&mut browser, prior, &session, shop, &query, text, guard)?;
+            specs::Form {
+                browser: &mut browser,
+                page: prior,
+                session: &session,
+                shop,
+                query: &query,
+                guard,
+            }
+            .verify(skus)?;
             show(&mut browser, &prior.target, guard)?;
             return Ok((prior.clone(), true));
         }
@@ -140,6 +151,16 @@ pub(in crate::backend::publishing::bitbrowser) fn open_editor(
                 return Err("千帆表单字段发生变化，停止填写".into());
             }
         }
+        verify(&mut browser, &page, &session, shop, &query, text, guard)?;
+        specs::Form {
+            browser: &mut browser,
+            page: &page,
+            session: &session,
+            shop,
+            query: &query,
+            guard,
+        }
+        .fill(skus)?;
         verify(&mut browser, &page, &session, shop, &query, text, guard)?;
         show(&mut browser, &target, guard)?;
         Ok(page)

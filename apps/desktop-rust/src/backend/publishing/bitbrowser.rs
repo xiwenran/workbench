@@ -47,6 +47,7 @@ pub(in crate::backend) fn open_qianfan_draft_editor(
     backend: &Backend,
     binding: &[String; 3],
     plan: &Value,
+    skus: &[Value],
     guard: &impl Fn() -> Result<(), String>,
     begin: impl FnOnce() -> Result<(), String>,
     before_edit: impl FnOnce() -> Result<(), String>,
@@ -65,10 +66,11 @@ pub(in crate::backend) fn open_qianfan_draft_editor(
             return Err("本次编辑使用的比特窗口已变化，请先核对原编辑页".into());
         }
         let (page, reused) = cdp::qianfan_editor(
-            endpoint, shop, template, seller, [title, details], prior.map(|entry| &entry.page), guard, begin, before_edit,
+            endpoint, shop, template, seller, [title, details], skus, prior.map(|entry| &entry.page), guard, begin, before_edit,
         )?;
         editors.insert(revision.into(), ProductEditor { endpoint: endpoint.clone(), page });
-        Ok(json!({"planRevision":revision,"stage":"text_ready","templateProductId":template,"reused":reused}))
+        Ok(json!({"planRevision":revision,"stage":"fields_ready","templateProductId":template,
+            "skuCount":skus.len(),"reused":reused}))
     })
 }
 
