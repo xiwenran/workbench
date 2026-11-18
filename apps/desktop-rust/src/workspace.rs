@@ -7,7 +7,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 mod business;
+mod directories;
+mod drafts;
+mod preferences;
 mod projects;
+pub(crate) use projects::now as timestamp;
+pub use directories::{DirectoryInput, DirectoryUpdateError};
+pub use drafts::draft_input;
+pub use preferences::{model_preference, normalize_preferences};
+pub(crate) use preferences::model_preference_at;
 
 const PERSISTENCE_FILE: &str = "settings.json";
 const DATABASE: &str = "content-workbench.sqlite";
@@ -125,7 +133,7 @@ impl Workspace {
         Ok(Some(db))
     }
 
-    fn projects(&self) -> Result<Vec<Value>, Box<dyn Error>> {
+    pub(crate) fn projects(&self) -> Result<Vec<Value>, Box<dyn Error>> {
         let Some(db) = self.database()? else {
             return Ok(Vec::new());
         };
@@ -234,7 +242,7 @@ fn exists_as_scoped_file(path: &Path) -> Result<bool, Box<dyn Error>> {
     }
 }
 
-fn write_json(path: &Path, value: &Value) -> Result<(), Box<dyn Error>> {
+pub(crate) fn write_json(path: &Path, value: &Value) -> Result<(), Box<dyn Error>> {
     let parent = path.parent().ok_or("工作台状态目录缺失")?;
     exists_as_scoped_file(path)?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;

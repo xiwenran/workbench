@@ -2,9 +2,193 @@ use super::index::links;
 use crate::backend::Engine;
 use crate::file_identity::{identify, open_read_only};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::error::Error;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+
+const MAX_SELECTIONS: usize = 512;
+
+#[derive(Clone)]
+pub struct SelectedImages {
+    path: PathBuf,
+    grants: Arc<Mutex<Option<VecDeque<SelectedImage>>>>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct SelectedImage {
+    token: String,
+    thread: String,
+    path: PathBuf,
+    identity: crate::file_identity::Identity,
+    digest: [u8; 32],
+}
+
+impl SelectedImages {
+    pub fn open(app_data: &Path) -> Self {
+        Self {
+            path: app_data.join("conversation-image-selections.json"),
+            grants: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn load(&self, grants: &mut Option<VecDeque<SelectedImage>>) -> Result<(), Box<dyn Error>> {
+        if grants.is_some() {
+            return Ok(());
+        }
+        match std::fs::symlink_metadata(&self.path) {
+            Ok(metadata) if metadata.is_file() && dunce::canonicalize(&self.path)? == self.path => {
+                let file = open_read_only(&self.path)?;
+                let mut bytes = Vec::new();
+                file.take(32 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+                if bytes.len() > 32 * 1024 * 1024 {
+                    return Err("图片选择记录过大".into());
+                }
+                let entries: VecDeque<SelectedImage> = serde_json::from_slice(&bytes)?;
+                if entries.len() > MAX_SELECTIONS {
+                    return Err("图片选择记录数超出预期".into());
+                }
+                *grants = Some(entries);
+            }
+            Ok(_) => return Err("图片选择记录路径无效".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                *grants = Some(VecDeque::new())
+            }
+            Err(error) => return Err(error.into()),
+        }
+        Ok(())
+    }
+
+    pub fn issue(&self, thread: &str, path: &Path) -> Result<uuid::Uuid, Box<dyn Error>> {
+        if !super::is_thread_id(thread) {
+            return Err("附件会话编号无效".into());
+        }
+        if !path.is_absolute()
+            || path.to_str().is_none_or(denied)
+            || dunce::canonicalize(path)? != path
+        {
+            return Err("图片路径不可预览".into());
+        }
+        let identity = identify(&open_read_only(path)?)?;
+        let preview = read_selected_image(path, &identity)?;
+        let Preview::Image { bytes, .. } = preview else {
+            return Err("所选文件不是图片".into());
+        };
+        let token = uuid::Uuid::new_v4();
+        let grant = SelectedImage {
+            token: token.to_string(),
+            thread: thread.to_owned(),
+            path: path.to_owned(),
+            identity,
+            digest: Sha256::digest(bytes).into(),
+        };
+        let mut slot = self.grants.lock().map_err(|_| "附件预览状态不可用")?;
+        self.load(&mut slot)?;
+        let mut next = slot.as_ref().expect("loaded image selections").clone();
+        next.retain(|old| old.thread != thread || old.path != path);
+        if next.len() >= MAX_SELECTIONS {
+            next.pop_front();
+        }
+        next.push_back(grant);
+        crate::workspace::write_json(&self.path, &json!(next))?;
+        *slot = Some(next);
+        Ok(token)
+    }
+
+    pub fn read(&self, thread: &str, token: &str) -> Result<Preview, Box<dyn Error>> {
+        let token = uuid::Uuid::parse_str(token)?.to_string();
+        let grant = self
+            .find(thread, |grant| grant.token == token)?
+            .ok_or("图片不属于当前会话或选择已失效")?;
+        Self::read_grant(&grant)
+    }
+
+    pub fn read_path(&self, thread: &str, path: &str) -> Result<Option<Preview>, Box<dyn Error>> {
+        self.find(thread, |grant| grant.path == Path::new(path))?
+            .as_ref()
+            .map(Self::read_grant)
+            .transpose()
+    }
+
+    fn find(
+        &self,
+        thread: &str,
+        selector: impl Fn(&SelectedImage) -> bool,
+    ) -> Result<Option<SelectedImage>, Box<dyn Error>> {
+        let mut slot = self.grants.lock().map_err(|_| "附件预览状态不可用")?;
+        self.load(&mut slot)?;
+        Ok(slot
+            .as_ref()
+            .expect("loaded image selections")
+            .iter()
+            .find(|grant| grant.thread == thread && selector(grant))
+            .cloned())
+    }
+
+    fn read_grant(grant: &SelectedImage) -> Result<Preview, Box<dyn Error>> {
+        let preview = read_selected_image(&grant.path, &grant.identity)?;
+        let Preview::Image { ref bytes, .. } = preview else {
+            return Err("所选文件不是图片".into());
+        };
+        let observed: [u8; 32] = Sha256::digest(bytes).into();
+        if observed != grant.digest {
+            return Err("图片内容已变化，请重新选择。".into());
+        }
+        Ok(preview)
+    }
+}
+
+pub fn get_selected(
+    engine: &Engine,
+    images: &SelectedImages,
+    thread: &str,
+    token: &str,
+) -> Result<Preview, Box<dyn Error>> {
+    if !links(engine)?.contains_key(thread) {
+        return Err("此会话没有可确认的项目目录。".into());
+    }
+    images.read(thread, token)
+}
+
+pub fn get_with_selection(
+    engine: &Engine,
+    images: &SelectedImages,
+    thread: &str,
+    path: &str,
+) -> Result<Preview, Box<dyn Error>> {
+    let scoped_error = match get(engine, thread, path) {
+        Ok(preview) => return Ok(preview),
+        Err(error) => error,
+    };
+    if !links(engine)?.contains_key(thread) {
+        return Err(scoped_error);
+    }
+    images.read_path(thread, path)?.ok_or(scoped_error)
+}
+
+fn read_selected_image(
+    path: &Path,
+    expected: &crate::file_identity::Identity,
+) -> Result<Preview, Box<dyn Error>> {
+    let input = path.to_str().ok_or("图片路径无效")?;
+    if denied(input) {
+        return Err("图片路径不可预览".into());
+    }
+    let parent = path.parent().and_then(Path::to_str).ok_or("图片目录无效")?;
+    if dunce::canonicalize(path)? != path || &identify(&open_read_only(path)?)? != expected {
+        return Err("图片位置或身份已变化，请重新选择。".into());
+    }
+    let preview = read(parent, input)?;
+    if &identify(&open_read_only(path)?)? != expected {
+        return Err("图片身份已变化，请重新选择。".into());
+    }
+    Ok(preview)
+}
 
 pub enum Preview {
     Image { mime: &'static str, bytes: Vec<u8> },
@@ -101,7 +285,7 @@ fn read(cwd: &str, input: &str) -> Result<Preview, Box<dyn Error>> {
     ))
 }
 
-fn denied(path: &str) -> bool {
+pub(super) fn denied(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     lower.ends_with(".key")
         || lower.ends_with(".pem")
@@ -127,7 +311,7 @@ fn denied(path: &str) -> bool {
         })
 }
 
-fn image_mime(bytes: &[u8]) -> Option<&'static str> {
+pub(super) fn image_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
     } else if bytes.starts_with(&[255, 216, 255]) {

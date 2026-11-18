@@ -11,18 +11,122 @@
   <div class="app-shell-v2">
     <aside class="module-rail" aria-label="模块导航">
       <span class="workspace-brand" id="workspace-title">工作台</span>
-      <nav><a class="nav-current" href="/" aria-current="page">AI 对话</a></nav>
+      <nav><button class="nav-current module-button" id="conversation-nav" type="button" aria-current="page">AI 对话</button><button class="module-button" id="rongjing-nav" type="button">融景</button><button class="module-button" id="video-nav" type="button">视频制作</button></nav>
     </aside>
     <div class="conversation-layout">
       <aside class="sessions" aria-label="会话列表">
-        <h2>创作会话</h2>
+        <div class="sessions__heading"><h2>创作会话</h2><button id="register-directory" class="directory-action" type="button" title="添加目录" aria-label="添加目录">+</button></div>
+        <div id="directory-list"></div>
+        <p id="directory-notice" class="directory-notice" role="status"></p>
         <div id="thread-list"></div>
+        <details id="archives"><summary>归档会话</summary><div id="archive-list"></div></details>
+        <p id="thread-notice" class="directory-notice" role="status"></p>
       </aside>
       <main class="main-stage">
-        <header class="main-stage__header"><h1 id="thread-title">AI 对话</h1><div id="account-notice" role="status"></div></header>
-        <div class="transcript" id="transcript" aria-live="polite"></div>
+        <header class="main-stage__header"><h1 id="thread-title">AI 对话</h1><button id="stop-turn" type="button" hidden>停止</button><div class="account-area"><span id="account-notice" role="status"></span><span id="account-actions"></span></div></header>
+        <div id="account-action-error" class="directory-notice" role="status"></div>
+        <div id="recovery-notice"></div>
+        <div class="transcript" aria-live="polite"><div id="transcript"></div><div id="live-transcript"></div></div>
+        <div class="approval-panel" id="approval-panel" aria-live="polite"></div>
+        <p id="legacy-send-policy" class="directory-notice" role="status" hidden></p>
+        <form id="composer" class="composer" hidden>
+          <label for="composer-draft">消息</label>
+          <textarea id="composer-draft" rows="3" maxlength="250000"></textarea>
+          <div id="composer-attachments" class="composer-attachments"></div>
+          <fieldset id="attachment-tools" class="attachment-tools">
+            <button type="button" data-pick-attachment="image">图片</button>
+            <button type="button" data-pick-attachment="file">文件</button>
+            <button type="button" data-pick-attachment="folder">目录</button>
+          </fieldset>
+          <fieldset id="execution-fields" class="execution-fields" hidden>
+            <label>模型 <select id="composer-model"></select></label>
+            <label>思考强度 <select id="composer-effort"></select></label>
+          </fieldset>
+          <p id="composer-error" class="directory-notice" role="status"></p>
+          <div id="turn-queue" hidden><span id="turn-queue-text"></span> <button id="cancel-queued-turn" type="button">取消并编辑</button></div>
+          <button id="queue-turn" type="button" hidden>下一轮发送</button>
+          <button id="compact-thread" type="button" hidden>压缩会话</button>
+          <button id="composer-send" type="submit">发送</button>
+        </form>
       </main>
     </div>
+    <main id="rongjing-page" class="rongjing-page" hidden>
+      <header class="rongjing-header"><h1>融景</h1><button id="rongjing-new-template" type="button">新建模板</button></header>
+      <div class="rongjing-work">
+        <form id="rongjing-form" class="rongjing-controls">
+          <div class="rongjing-source-controls">
+            <label class="rongjing-file-choice">选择图片<input id="rongjing-files" type="file" multiple accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff"></label>
+            <label class="rongjing-file-choice">选择文件夹<input id="rongjing-folder" type="file" webkitdirectory multiple></label>
+          </div>
+          <div id="rongjing-sources" aria-live="polite"></div>
+          <fieldset><legend>模板</legend><div id="rongjing-templates" class="rongjing-templates"></div></fieldset>
+          <div class="rongjing-options">
+            <label>适配<select name="fit"><option value="cover">居中裁切</option><option value="contain">完整页面</option><option value="stretch">拉伸</option></select></label>
+            <label>格式<select name="format"><option value="PNG">PNG</option><option value="JPEG">JPEG</option></select></label>
+            <label>宽度<select name="maxWidth"><option value="0">模板尺寸</option><option value="1920">1920</option><option value="2560">2560</option><option value="3840">3840</option></select></label>
+          </div>
+          <div class="rongjing-options">
+            <label><span><input type="checkbox" name="realismEnabled" value="on" checked> 实拍增强</span></label>
+            <label>强度<input type="range" name="realismStrength" min="0" max="100" value="70" aria-label="实拍增强强度"></label>
+          </div>
+          <div id="rongjing-actions"></div>
+        </form>
+        <section class="rongjing-results" aria-label="合成结果">
+          <div id="rongjing-output"></div>
+          <details id="rongjing-history-panel"><summary>合成历史</summary><div id="rongjing-history"></div></details>
+        </section>
+      </div>
+    </main>
+    <section id="video-page" class="conversation-layout" hidden>
+      <aside class="sessions" aria-label="视频列表">
+        <div class="sessions__heading">
+          <h2>视频制作</h2>
+          <button id="video-create" class="directory-action" type="button" title="新建视频" aria-label="新建视频">+</button>
+        </div>
+        <div id="video-list"></div>
+        <p id="video-notice" class="directory-notice" role="status"></p>
+      </aside>
+      <main class="main-stage">
+        <header class="main-stage__header"><h1 id="video-title">视频制作</h1></header>
+        <div class="transcript" id="video-detail"></div>
+      </main>
+    </section>
   </div>
+  <dialog id="thread-action-dialog">
+    <form method="dialog">
+      <h2 id="thread-action-title"></h2>
+      <p id="thread-action-description" hidden>归档当前会话及其原生子线程，之后可从归档记录恢复。</p>
+      <label id="thread-name-field" hidden>会话名称 <input id="thread-name" maxlength="100000"></label>
+      <div class="dialog-actions"><button value="cancel" formnovalidate>取消</button><button value="confirm">确认</button></div>
+    </form>
+  </dialog>
+  <dialog id="rongjing-template-dialog" aria-labelledby="rongjing-template-title">
+    <form id="rongjing-template-form">
+      <h2 id="rongjing-template-title">新建融景模板</h2>
+      <div class="rongjing-template-fields">
+        <label>模板名称<input name="name" maxlength="180" required></label>
+        <label>分组<input name="category" maxlength="80"></label>
+        <label>类型<select name="templateType"><option value="screen">屏幕</option><option value="document_paper">纸张</option></select></label>
+        <label>背景图<input name="background" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" required></label>
+      </div>
+      <div id="rongjing-template-picture" hidden>
+        <img id="rongjing-template-image" alt="点击背景图片标记四角">
+        <div id="rongjing-template-markers" aria-hidden="true"></div>
+      </div>
+      <fieldset id="rongjing-template-points" disabled>
+        <legend>点击标记四角，或输入像素坐标</legend>
+        <div class="rongjing-template-fields">
+          <label>角 1 X<input name="x1" type="number" min="0" step="any" required></label><label>角 1 Y<input name="y1" type="number" min="0" step="any" required></label>
+          <label>角 2 X<input name="x2" type="number" min="0" step="any" required></label><label>角 2 Y<input name="y2" type="number" min="0" step="any" required></label>
+          <label>角 3 X<input name="x3" type="number" min="0" step="any" required></label><label>角 3 Y<input name="y3" type="number" min="0" step="any" required></label>
+          <label>角 4 X<input name="x4" type="number" min="0" step="any" required></label><label>角 4 Y<input name="y4" type="number" min="0" step="any" required></label>
+          <label>输出宽度<input name="outputWidth" type="number" min="0" max="10000" step="1"></label>
+          <label>输出高度<input name="outputHeight" type="number" min="0" max="10000" step="1"></label>
+        </div>
+      </fieldset>
+      <p class="directory-notice" id="rongjing-template-notice" role="status"></p>
+      <div class="dialog-actions"><button id="rongjing-close-template" type="button">取消</button><button type="submit">保存模板</button></div>
+    </form>
+  </dialog>
 </body>
 </html>

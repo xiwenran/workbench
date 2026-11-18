@@ -1,0 +1,144 @@
+use serde_json::{json, Value};
+use std::sync::Mutex;
+use tauri::{State, Url, WebviewWindow};
+
+pub struct TrustedOrigin(pub Url);
+
+#[tauri::command]
+pub async fn workbench_codex_login(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    cancel: bool,
+) -> Result<(), String> {
+    verify_origin(&window, &origin)?;
+    let action = host
+        .lock()
+        .map_err(|_| "工作台服务暂不可用")?
+        .as_ref()
+        .ok_or("工作台服务已停止")?
+        .codex_login_action(cancel);
+    tauri::async_runtime::spawn_blocking(action)
+        .await
+        .map_err(|_| "登录请求未完成")?
+}
+
+#[tauri::command]
+pub async fn workbench_export_rongjing(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    project: String,
+    job: String,
+) -> Result<Option<Value>, String> {
+    verify_origin(&window, &origin)?;
+    if !crate::conversations::is_thread_id(&project) || !crate::conversations::is_thread_id(&job) {
+        return Err("融景任务编号无效".into());
+    }
+    let folder = rfd::AsyncFileDialog::new()
+        .set_title("选择融景成品保存目录")
+        .set_parent(&window)
+        .pick_folder()
+        .await;
+    let Some(folder) = folder else {
+        return Ok(None);
+    };
+    verify_origin(&window, &origin)?;
+    let export = host
+        .lock()
+        .map_err(|_| "工作台服务暂不可用")?
+        .as_ref()
+        .ok_or("工作台服务已停止")?
+        .rongjing_exporter();
+    let path = folder.path().to_owned();
+    tauri::async_runtime::spawn_blocking(move || export(&project, &job, &path))
+        .await
+        .map_err(|_| "成品导出未完成")?
+        .map(Some)
+}
+
+#[tauri::command]
+pub async fn workbench_pick_directory(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+) -> Result<Option<String>, String> {
+    verify_origin(&window, &origin)?;
+    let folder = rfd::AsyncFileDialog::new()
+        .set_title("选择项目目录")
+        .set_parent(&window)
+        .pick_folder()
+        .await;
+    folder
+        .map(|folder| {
+            let path = dunce::canonicalize(folder.path()).map_err(|_| "选择的文件夹不可用")?;
+            path.into_os_string()
+                .into_string()
+                .map_err(|_| "选择的目录名称无法保存".into())
+        })
+        .transpose()
+}
+
+#[tauri::command]
+pub async fn workbench_pick_attachments(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    kind: String,
+    thread: String,
+    images: State<'_, crate::conversations::preview::SelectedImages>,
+) -> Result<Vec<Value>, String> {
+    verify_origin(&window, &origin)?;
+    if !crate::conversations::is_thread_id(&thread) {
+        return Err("附件会话编号无效".into());
+    }
+    let dialog = rfd::AsyncFileDialog::new().set_parent(&window);
+    let chosen = match kind.as_str() {
+        "image" => {
+            dialog
+                .set_title("选择图片附件")
+                .add_filter("图片", &["png", "jpg", "jpeg", "webp", "gif"])
+                .pick_files()
+                .await
+        }
+        "file" => dialog.set_title("选择文件附件").pick_files().await,
+        "folder" => dialog.set_title("选择目录附件").pick_folders().await,
+        _ => return Err("附件类型无效".into()),
+    }
+    .unwrap_or_default();
+    let mut attachments =
+        Vec::with_capacity(chosen.len().min(crate::conversations::attachments::LIMIT));
+    if chosen.len() > crate::conversations::attachments::LIMIT {
+        return Err("附件数量超过 16 项".into());
+    }
+    for file in chosen {
+        let path = file.path().to_str().ok_or("附件路径无法保存")?;
+        attachments.push(json!({"path":path,"name":file.file_name(),"type":if kind=="image" { "localImage" } else { "mention" }}));
+    }
+    let canonical = crate::conversations::attachments::request_items(&attachments)?;
+    for (attachment, resolved) in attachments.iter_mut().zip(canonical) {
+        attachment["path"] = resolved["path"].clone();
+    }
+    if kind == "image" {
+        let images = images.inner().clone();
+        attachments = tauri::async_runtime::spawn_blocking(move || {
+            for attachment in &mut attachments {
+                if let Some(path) = attachment["path"].as_str() {
+                    if let Ok(token) = images.issue(&thread, std::path::Path::new(path)) {
+                        attachment["previewToken"] = token.to_string().into();
+                    }
+                }
+            }
+            attachments
+        })
+        .await
+        .map_err(|_| "图片预览准备失败")?;
+    }
+    Ok(attachments)
+}
+
+fn verify_origin(window: &WebviewWindow, origin: &TrustedOrigin) -> Result<(), String> {
+    let observed = window.url().map_err(|_| "无法确认工作台窗口来源")?;
+    if window.label() != "workbench" || observed.origin() != origin.0.origin() {
+        return Err("当前窗口不能访问文件选择器".into());
+    }
+    Ok(())
+}

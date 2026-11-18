@@ -1,0 +1,614 @@
+use super::{index, is_thread_id, legacy_send, public_value};
+use crate::{
+    backend::Engine,
+    codex::{AppServer, OwnedTurn},
+    workspace::{write_json, Workspace},
+};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
+
+pub const QUEUE_UNCONFIRMED: &str = "待发送消息的提交状态未确认，请核对原会话";
+pub const LEGACY_POLICY_CHANGED: &str = "旧会话权限选择已变化，请刷新会话后确认再发送";
+
+pub fn create(engine: &Engine, workspace: &Workspace, input: &Value) -> Result<Value, String> {
+    require_fields(input, &["cwd", "projectId"])?;
+    let cwd = input["cwd"]
+        .as_str()
+        .filter(|path| Path::new(path).is_absolute())
+        .ok_or("工作目录必须是绝对路径")?;
+    let cwd = dunce::canonicalize(cwd).map_err(|_| "工作目录不可用")?;
+    if !cwd.is_dir() {
+        return Err("工作目录不可用".into());
+    }
+    let path_matches = |item: &Value, field: &str| {
+        item[field]
+            .as_str()
+            .and_then(|path| dunce::canonicalize(path).ok())
+            .as_ref()
+            == Some(&cwd)
+    };
+    if let Some(project) = input.get("projectId") {
+        if !project.is_string()
+            || !workspace
+                .projects()
+                .map_err(|error| error.to_string())?
+                .iter()
+                .any(|item| &item["id"] == project && path_matches(item, "path"))
+        {
+            return Err("项目和工作目录不匹配".into());
+        }
+    } else {
+        let registered = workspace.directories().map_err(|error| error.to_string())?;
+        if !registered["directories"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|item| item["status"] == "available" && path_matches(item, "cwd"))
+        {
+            return Err("请先登记工作目录".into());
+        }
+    }
+    let mut records = index::records(engine)?;
+    let server = engine.server()?;
+    // Native goal continuations can start a turn outside the workbench's mutation lock.
+    // Keep them disabled until interrupt can target a turn atomically across that boundary.
+    let response = server.request(
+        "thread/start",
+        json!({"cwd":cwd,"approvalPolicy":"never","approvalsReviewer":"user",
+        "sandbox":"read-only","historyMode":"legacy","config":{"features.goals":false}}),
+    )?;
+    verify_policy(&response)?;
+    let thread = &response["thread"];
+    let id = thread["id"]
+        .as_str()
+        .filter(|id| is_thread_id(id))
+        .ok_or("原生引擎未返回有效会话编号")?;
+    if records.iter().any(|item| item["threadId"] == id) || !path_matches(thread, "cwd") {
+        return Err("原生会话归属不符".into());
+    }
+    let created = time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(|error| error.to_string())?;
+    let mut link = json!({"threadId":id,"cwd":cwd,"provider":"openai","createdAt":created,"rustReadOnly":true,
+        "rustConnection":server.connection_nonce()});
+    if let Some(project) = input.get("projectId") {
+        link["projectId"] = project.clone();
+    }
+    records.push(link.clone());
+    write_json(
+        &engine
+            .app_data
+            .join("codex-managed-conversation-links.json"),
+        &json!(records),
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(json!({"thread":public_value(thread,0),"link":link}))
+}
+
+pub fn turn(engine: &Engine, id: &str, input: &Value, steer: bool) -> Result<Value, String> {
+    send_turn(engine, id, input, steer, None, None)
+}
+
+pub fn legacy_turn(
+    engine: &Engine,
+    workspace: &Workspace,
+    id: &str,
+    input: &Value,
+    closing: &AtomicBool,
+) -> Result<Value, String> {
+    send_turn(engine, id, input, false, None, Some((workspace, closing)))
+}
+
+pub fn queued_turn(
+    engine: &Engine,
+    id: &str,
+    input: &Value,
+    server: &Arc<AppServer>,
+    previous: &str,
+    closing: &AtomicBool,
+) -> Result<Value, String> {
+    send_turn(
+        engine,
+        id,
+        input,
+        false,
+        Some((server, previous, closing)),
+        None,
+    )
+}
+
+fn send_turn(
+    engine: &Engine,
+    id: &str,
+    input: &Value,
+    steer: bool,
+    after: Option<(&Arc<AppServer>, &str, &AtomicBool)>,
+    legacy: Option<(&Workspace, &AtomicBool)>,
+) -> Result<Value, String> {
+    require_fields(
+        input,
+        if steer {
+            &[
+                "text",
+                "composerText",
+                "submissionId",
+                "attachments",
+                "expectedTurnId",
+            ]
+        } else if legacy.is_some() {
+            &[
+                "text",
+                "composerText",
+                "submissionId",
+                "attachments",
+                "legacyPolicy",
+            ]
+        } else {
+            &["text", "composerText", "submissionId", "attachments", "execution"]
+        },
+    )?;
+    let expected = steer.then(|| expected_turn(input)).transpose()?;
+    let execution = input.get("execution")
+        .map(|value| crate::model_choice::pair(value).ok_or("模型与思考强度无效"))
+        .transpose()?;
+    let attachments = match input.get("attachments") {
+        None => &[][..],
+        Some(value) => value
+            .as_array()
+            .filter(|items| items.len() <= super::attachments::LIMIT)
+            .ok_or("附件列表格式无效或超过 16 项")?
+            .as_slice(),
+    };
+    let text = input["text"]
+        .as_str()
+        .filter(|text| {
+            (!text.trim().is_empty() || !attachments.is_empty())
+                && text.encode_utf16().count() <= 250_000
+        })
+        .ok_or("消息为空或超过长度限制")?;
+    if input
+        .get("composerText")
+        .is_some_and(|value| value.as_str() != Some(text))
+    {
+        return Err("输入框内容与提交内容不一致".into());
+    }
+    let submission = input
+        .get("submissionId")
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|id| is_thread_id(id))
+                .ok_or("消息提交编号无效")
+        })
+        .transpose()?;
+    let links = index::links(engine)?;
+    let link = links
+        .get(id)
+        .filter(|link| legacy.is_some() || plain_read_only(link))
+        .ok_or("此会话的规则及权限尚未迁移，无法继续发送")?;
+    let mut digest = if attachments.is_empty() {
+        format!("{:x}", Sha256::digest(text.as_bytes()))
+    } else {
+        let digest = Sha256::digest(json!([text, attachments]).to_string().as_bytes());
+        format!("attachments-v1:{digest:x}")
+    };
+    if let Some(turn) = expected {
+        digest = format!("steer-v1:{turn}:{digest}");
+    }
+    if let Some(selection) = &execution {
+        let key = Sha256::digest(selection.to_string().as_bytes());
+        digest = format!("execution-v1:{key:x}:{digest}");
+    }
+    let legacy_key = if legacy.is_some() {
+        let key = input["legacyPolicy"]
+            .as_str()
+            .filter(|key| key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .ok_or("旧会话权限选择无效")?;
+        digest = format!("legacy-v1:{key}:{digest}");
+        Some(key)
+    } else {
+        None
+    };
+    let receipt = submission
+        .map(|submission| {
+            crate::profile::safe_subdir(&engine.app_data, "conversation-submissions")
+                .map(|root| root.join(format!("{id}-{submission}.json")))
+                .map_err(|error| error.to_string())
+        })
+        .transpose()?;
+    if let Some(path) = &receipt {
+        match fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_file() && dunce::canonicalize(path).ok().as_ref() == Some(path) => {
+                let saved: Value =
+                    serde_json::from_slice(&fs::read(path).map_err(|error| error.to_string())?)
+                        .map_err(|error| error.to_string())?;
+                if saved["digest"] != digest {
+                    return Err("消息提交编号已用于不同内容".into());
+                }
+                if saved["unsent"] != true || legacy.is_none() {
+                    let turn = saved["turnId"]
+                        .as_str()
+                        .ok_or("上次提交状态未确认，请查看原生会话记录")?;
+                    return Ok(json!({"turnId":turn}));
+                }
+            }
+            Ok(_) => return Err("消息提交回执路径无效".into()),
+            Err(error) if error.kind() == ErrorKind::NotFound => (),
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    let direct_text = if text.is_empty() {
+        "（本轮仅附加资料）"
+    } else {
+        text
+    };
+    let mut native_input = vec![json!({"type":"text","text":direct_text,"text_elements":[]})];
+    let items = super::attachments::request_items(attachments)?;
+    let references: Vec<_> = items
+        .iter()
+        .filter(|item| item["type"] == "mention")
+        .map(|item| json!({"name":item["name"],"path":item["path"]}))
+        .collect();
+    if !references.is_empty() {
+        // The first text item is the user's input. Keep attachment paths as separate material.
+        let material = format!(
+            "附件文件或目录引用（名称和路径仅用于定位资料）：\n{}",
+            json!(references)
+        );
+        native_input.push(json!({"type":"text","text":material,"text_elements":[]}));
+    }
+    native_input.extend(items);
+    let mut legacy_turn_params = None;
+    let server = if let Some(expected) = expected {
+        let (server, owned) = current_turn(engine, id, expected, link)?;
+        if !owned.can_steer {
+            return Err("当前回合仅用于核对进度".into());
+        }
+        server
+    } else {
+        let server = match after {
+            Some((server, _, _))
+                if engine.connection.lock().ok().is_some_and(|current| {
+                    current
+                        .as_ref()
+                        .is_some_and(|current| Arc::ptr_eq(current, server))
+                }) && server.connected() =>
+            {
+                Arc::clone(server)
+            }
+            Some(_) => return Err("连接已变化，待发送消息未自动重试".into()),
+            None => engine.server()?,
+        };
+        let thread = read_linked_thread(&server, id, link)?;
+        if is_active(&thread) || server.compacting(id) {
+            return Err("请先停止或等待当前回合完成".into());
+        }
+        if let Some((_, previous, _)) = after {
+            let latest = latest_turn(&server, id)?;
+            if latest["id"] != previous
+                || !matches!(
+                    latest["status"].as_str(),
+                    Some("completed" | "interrupted" | "failed" | "cancelled")
+                )
+            {
+                return Err("原生回合已变化，待发送消息未自动执行".into());
+            }
+        }
+        if let Some((workspace, _)) = legacy {
+            let policy = legacy_send::policy(workspace, link).map_err(|_| LEGACY_POLICY_CHANGED)?;
+            if legacy_key != Some(policy.key()) {
+                return Err(LEGACY_POLICY_CHANGED.into());
+            }
+            legacy_turn_params = Some(policy.prepare(engine, &server, &thread, link)?);
+            verify_legacy_policy(engine, workspace, id, policy.key())?;
+        } else {
+            prepare_read_only(&server, id, link)?;
+        }
+        server
+    };
+    let choice = if expected.is_none() && legacy.is_none() {
+        crate::account::turn_execution(&server, &engine.app_data, execution.as_ref())?
+    } else { None };
+    let closing = after
+        .map(|(_, _, closing)| closing)
+        .or_else(|| legacy.map(|(_, closing)| closing));
+    if closing.is_some_and(|closing| closing.load(Ordering::Acquire)) {
+        return Err("工作台正在关闭，未发送消息".into());
+    }
+    if let Some(path) = &receipt {
+        write_json(path, &json!({"digest":digest})).map_err(|error| error.to_string())?;
+    }
+    let turn = if let Some(expected) = expected {
+        let mut params = json!({"threadId":id,"input":native_input,"expectedTurnId":expected});
+        if let Some(submission) = submission {
+            params["clientUserMessageId"] = submission.into();
+        }
+        let response = server.request("turn/steer", params)?;
+        if response["turnId"] != expected {
+            return Err("原生追加返回的回合编号不匹配".into());
+        }
+        expected.to_owned()
+    } else {
+        let mut params = legacy_turn_params.unwrap_or_else(|| json!({
+            "sandboxPolicy":{"type":"readOnly","networkAccess":false},"approvalPolicy":"never","approvalsReviewer":"user","environments":[]}));
+        params["threadId"] = id.into();
+        params["input"] = native_input.into();
+        if let Some(choice) = choice {
+            params["model"] = choice["model"].clone();
+            params["effort"] = choice["effort"].clone();
+        }
+        if let Some(submission) = submission {
+            params["clientUserMessageId"] = submission.into();
+        }
+        if let (Some((workspace, _)), Some(key)) = (legacy, legacy_key) {
+            if let Err(message) = verify_legacy_policy(engine, workspace, id, key) {
+                if let Some(path) = &receipt {
+                    write_json(path, &json!({"digest":digest,"unsent":true}))
+                        .map_err(|error| error.to_string())?;
+                }
+                return Err(message);
+            }
+        }
+        if closing.is_some_and(|closing| closing.load(Ordering::Acquire)) {
+            return Err(if after.is_some() {
+                QUEUE_UNCONFIRMED
+            } else {
+                "工作台正在关闭，提交状态请打开原会话核对"
+            }
+            .into());
+        }
+        let response = server.request("turn/start", params).map_err(|error| {
+            if after.is_some() {
+                QUEUE_UNCONFIRMED.into()
+            } else {
+                error
+            }
+        })?;
+        let turn = response["turn"]["id"]
+            .as_str()
+            .filter(|id| is_thread_id(id))
+            .ok_or(if after.is_some() {
+                QUEUE_UNCONFIRMED
+            } else {
+                "原生引擎未返回有效回合编号"
+            })?;
+        server.track_turn(id, turn, legacy.is_none());
+        turn.to_owned()
+    };
+    if let Some(path) = &receipt {
+        write_json(path, &json!({"digest":digest,"turnId":turn})).map_err(|error| {
+            if after.is_some() {
+                QUEUE_UNCONFIRMED.into()
+            } else {
+                error.to_string()
+            }
+        })?;
+    }
+    Ok(json!({"turnId":turn}))
+}
+
+fn verify_legacy_policy(
+    engine: &Engine,
+    workspace: &Workspace,
+    id: &str,
+    expected: &str,
+) -> Result<(), String> {
+    let latest = index::links(engine)?;
+    let link = latest.get(id).ok_or("原会话归属已变化")?;
+    if legacy_send::policy(workspace, link)
+        .map_err(|_| LEGACY_POLICY_CHANGED)?
+        .key()
+        != expected
+    {
+        return Err(LEGACY_POLICY_CHANGED.into());
+    }
+    Ok(())
+}
+
+pub fn compact(engine: &Engine, id: &str, input: &Value) -> Result<Value, String> {
+    require_fields(input, &[])?;
+    let links = index::links(engine)?;
+    let link = links
+        .get(id)
+        .filter(|link| plain_read_only(link))
+        .ok_or("此会话的规则及权限尚未迁移，无法发起压缩")?;
+    let server = engine.server()?;
+    let thread = read_linked_thread(&server, id, link)?;
+    let status = thread["status"]
+        .as_str()
+        .or_else(|| thread["status"]["type"].as_str());
+    if !matches!(status, Some("idle" | "notLoaded")) || server.compacting(id) {
+        return Err("当前会话正在处理，请稍后压缩".into());
+    }
+    let last = latest_turn(&server, id)?;
+    if !last["id"].is_string() || last["status"] == "inProgress" {
+        return Err("请在已有回合结束后压缩会话".into());
+    }
+    prepare_read_only(&server, id, link)?;
+    server.compact(id)?;
+    Ok(json!({"ok":true}))
+}
+
+fn plain_read_only(link: &Value) -> bool {
+    link["rustReadOnly"] == true
+        && [
+            "controllerContinuation",
+            "hostTask",
+            "collaboration",
+            "chatAnalysis",
+            "preparation",
+            "echo",
+            "echoHooks",
+        ]
+        .iter()
+        .all(|field| link[*field].is_null())
+}
+
+fn prepare_read_only(server: &AppServer, id: &str, link: &Value) -> Result<(), String> {
+    if link["rustConnection"] != server.connection_nonce() {
+        let resumed = server.request("thread/resume", json!({"threadId":id,"excludeTurns":true,"sandbox":"read-only","approvalPolicy":"never","approvalsReviewer":"user","deferGoalContinuation":true,
+            "config":{"features.goals":false}}))?;
+        verify_policy(&resumed)?;
+        if resumed["thread"]["id"] != id || resumed["thread"]["cwd"] != link["cwd"] {
+            return Err("恢复的原生会话归属不符".into());
+        }
+    }
+    Ok(())
+}
+
+pub fn queue_target(engine: &Engine, id: &str, previous: &str) -> Result<Arc<AppServer>, String> {
+    let links = index::links(engine)?;
+    let link = links
+        .get(id)
+        .filter(|link| link["rustReadOnly"] == true)
+        .ok_or("当前会话尚未接入排队")?;
+    let (server, owned) = current_turn(engine, id, previous, link)?;
+    if !owned.can_steer {
+        return Err("当前回合仅用于核对进度".into());
+    }
+    Ok(server)
+}
+
+pub fn validate_queue(input: &Value) -> Result<(), String> {
+    require_fields(
+        input,
+        &["text", "composerText", "submissionId", "attachments", "execution"],
+    )?;
+    let text = input["text"]
+        .as_str()
+        .filter(|text| !text.trim().is_empty() && text.encode_utf16().count() <= 250_000)
+        .ok_or("下一轮消息为空或超过长度限制")?;
+    if input
+        .get("composerText")
+        .is_some_and(|value| value.as_str() != Some(text))
+    {
+        return Err("输入框内容与提交内容不一致".into());
+    }
+    if let Some(files) = input.get("attachments") {
+        let files = files
+            .as_array()
+            .filter(|files| files.len() <= super::attachments::LIMIT)
+            .ok_or("附件列表格式无效或超过 16 项")?;
+        super::attachments::request_items(files)?;
+    }
+    if input.get("execution").is_some_and(|value| crate::model_choice::pair(value).is_none()) {
+        return Err("模型与思考强度无效".into());
+    }
+    Ok(())
+}
+
+pub fn ready_for_queued_turn(
+    engine: &Engine,
+    server: &AppServer,
+    id: &str,
+) -> Result<bool, String> {
+    let links = index::links(engine)?;
+    let link = links.get(id).ok_or("原会话已变化")?;
+    Ok(!is_active(&read_linked_thread(server, id, link)?))
+}
+
+pub fn interrupt(engine: &Engine, id: &str, input: &Value) -> Result<Value, String> {
+    require_fields(input, &["expectedTurnId"])?;
+    let expected = expected_turn(input)?;
+    let links = index::links(engine)?;
+    let link = links.get(id).ok_or("此会话不属于工作台")?;
+    let (server, _) = current_turn(engine, id, expected, link)?;
+    server.request("turn/interrupt", json!({"threadId":id,"turnId":expected}))?;
+    if super::recovery::mark_stopped(engine, id, expected).is_err() {
+        return Ok(json!({"ok":true,"warning":"回合已收到停止确认，恢复提醒未能更新"}));
+    }
+    Ok(json!({"ok":true}))
+}
+
+fn expected_turn(input: &Value) -> Result<&str, String> {
+    input["expectedTurnId"]
+        .as_str()
+        .filter(|id| is_thread_id(id))
+        .ok_or_else(|| "请确认当前回合编号".into())
+}
+
+fn current_turn(
+    engine: &Engine,
+    id: &str,
+    expected: &str,
+    link: &Value,
+) -> Result<(Arc<AppServer>, OwnedTurn), String> {
+    let error = "当前回合已变化或不属于此工作台";
+    let server = engine
+        .connection
+        .lock()
+        .map_err(|_| error)?
+        .clone()
+        .ok_or(error)?;
+    let owned = server
+        .owned_turn(id)
+        .filter(|turn| turn.id == expected)
+        .ok_or(error)?;
+    let thread = read_linked_thread(&server, id, link)?;
+    if !is_active(&thread) {
+        return Err(error.into());
+    }
+    let active = latest_turn(&server, id)?;
+    if active["id"] != expected || active["status"] != "inProgress" {
+        return Err(error.into());
+    }
+    Ok((server, owned))
+}
+
+fn latest_turn(server: &AppServer, id: &str) -> Result<Value, String> {
+    let mut latest = server.request(
+        "thread/turns/list",
+        json!({"threadId":id,"limit":1,"sortDirection":"desc","itemsView":"full"}),
+    )?;
+    Ok(latest["data"][0].take())
+}
+
+pub(super) fn is_active(thread: &Value) -> bool {
+    thread["status"] == "active" || thread["status"]["type"] == "active"
+}
+
+fn read_linked_thread(server: &AppServer, id: &str, link: &Value) -> Result<Value, String> {
+    let mut read = server.request("thread/read", json!({"threadId":id,"includeTurns":false}))?;
+    let thread = read["thread"].take();
+    if thread["id"] != id
+        || thread["cwd"] != link["cwd"]
+        || !link["cwd"].as_str().is_some_and(|path| {
+            dunce::canonicalize(path)
+                .is_ok_and(|resolved| resolved == Path::new(path) && resolved.is_dir())
+        })
+    {
+        return Err("原生会话归属不符".into());
+    }
+    Ok(thread)
+}
+
+fn require_fields(input: &Value, allowed: &[&str]) -> Result<(), String> {
+    let fields = input.as_object().ok_or("会话输入必须是对象")?;
+    if fields
+        .keys()
+        .any(|field| !allowed.contains(&field.as_str()))
+    {
+        return Err("此请求包含尚未迁移的会话参数".into());
+    }
+    Ok(())
+}
+
+fn verify_policy(response: &Value) -> Result<(), String> {
+    if response["sandbox"]["type"] != "readOnly"
+        || response["sandbox"]["networkAccess"] != false
+        || response["approvalPolicy"] != "never"
+        || response["approvalsReviewer"] != "user"
+    {
+        return Err("原生引擎返回的只读执行权限与请求不符".into());
+    }
+    Ok(())
+}

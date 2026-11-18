@@ -1,4 +1,5 @@
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fmt::Write;
 
 pub fn escape(content: &str) -> String {
@@ -16,7 +17,7 @@ pub fn escape(content: &str) -> String {
     result
 }
 
-fn url_value(value: &str) -> String {
+pub(super) fn url_value(value: &str) -> String {
     let mut encoded = String::new();
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
@@ -28,7 +29,21 @@ fn url_value(value: &str) -> String {
     encoded
 }
 
-pub fn render(thread: &str, data: &Value) -> String {
+pub fn image_url(thread: &str, path: &str, tokens: Option<&HashMap<String, String>>) -> String {
+    if let Some(token) = tokens.and_then(|tokens| tokens.get(path)) {
+        format!(
+            "/api/conversations/{thread}/file-preview?selected={}",
+            url_value(token)
+        )
+    } else {
+        format!(
+            "/api/conversations/{thread}/file-preview?path={}",
+            url_value(path)
+        )
+    }
+}
+
+pub fn render(thread: &str, data: &Value, tokens: Option<&HashMap<String, String>>) -> String {
     let mut result = String::new();
     let mut first_image = true;
     let items = data["turns"]
@@ -50,7 +65,7 @@ pub fn render(thread: &str, data: &Value) -> String {
                                 } else {
                                     "lazy"
                                 };
-                                write!(result,"<img class=\"message-image\" src=\"/api/conversations/{thread}/file-preview?path={}\" alt=\"图片附件\" loading=\"{loading}\">",url_value(path)).expect("string formatting");
+                                write!(result,"<img class=\"message-image\" src=\"{}\" alt=\"图片附件\" loading=\"{loading}\">",image_url(thread,path,tokens)).expect("string formatting");
                             }
                         }
                         _ => (),
@@ -60,8 +75,14 @@ pub fn render(thread: &str, data: &Value) -> String {
             }
             Some("agentMessage" | "exitedReviewMode") => {
                 result.push_str("<article class=\"message message--assistant\">");
-                text(&mut result, item.get("review").unwrap_or(&item["text"]));
+                if let Some(content) = item.get("review").unwrap_or(&item["text"]).as_str() {
+                    let visible = crate::conversation_text::ProtocolFilter::default().push(content);
+                    text(&mut result, &Value::String(visible));
+                }
                 result.push_str("</article>");
+            }
+            Some("contextCompaction") => {
+                result.push_str("<p class=\"directory-notice\">已压缩会话上下文</p>");
             }
             _ => (),
         }

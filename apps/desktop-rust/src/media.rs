@@ -5,15 +5,35 @@ use std::ffi::OsString;
 use std::io::BufWriter;
 use std::path::PathBuf;
 
+mod paper;
+mod realism;
 pub mod video;
 
 type Point = [f64; 2];
-type Quad = [Point; 4];
+pub(crate) type Quad = [Point; 4];
 
-enum Fit {
+#[derive(Clone, Copy)]
+pub(crate) enum Fit {
     Stretch,
     Contain,
     Cover,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Surface {
+    Screen,
+    Paper,
+}
+
+impl Fit {
+    pub(crate) fn parse(value: &str) -> Result<Self, &'static str> {
+        match value {
+            "stretch" => Ok(Self::Stretch),
+            "contain" => Ok(Self::Contain),
+            "cover" => Ok(Self::Cover),
+            _ => Err("图片适配方式无效"),
+        }
+    }
 }
 
 pub fn compose_screen_command(
@@ -26,15 +46,10 @@ pub fn compose_screen_command(
         args.next(),
         args.next(),
     ) else {
-        return Err("用法：--compose-screen <页面> <背景> <四角 JSON> <stretch|contain|cover> <新 PNG／JPEG 路径> [输出宽度]".into());
+        return Err("用法：--compose-screen <页面> <背景> <四角 JSON> <stretch|contain|cover> <新 PNG／JPEG 路径> [输出宽度] [实拍强度]".into());
     };
     let points: Quad = serde_json::from_str(points.to_str().ok_or("四角坐标无效")?)?;
-    let fit = match fit.to_str() {
-        Some("stretch") => Fit::Stretch,
-        Some("contain") => Fit::Contain,
-        Some("cover") => Fit::Cover,
-        _ => return Err("图片适配方式无效".into()),
-    };
+    let fit = Fit::parse(fit.to_str().unwrap_or_default())?;
     let width = args
         .next()
         .map(|width| {
@@ -46,6 +61,16 @@ pub fn compose_screen_command(
         .unwrap_or(Some(0))
         .filter(|width| [0, 1920, 2560, 3840].contains(width))
         .ok_or("图片输出宽度无效")?;
+    let strength = args
+        .next()
+        .map(|value| {
+            value
+                .to_str()
+                .and_then(|value| value.parse::<u8>().ok())
+                .filter(|value| *value <= 100)
+        })
+        .unwrap_or(Some(0))
+        .ok_or("实拍强度无效")?;
     if args.next().is_some() {
         return Err("启动参数数量无效".into());
     }
@@ -62,7 +87,16 @@ pub fn compose_screen_command(
         .with_guessed_format()?
         .decode()?
         .into_rgb8();
-    let result = compose_screen(source, background, points, fit, width)?;
+    let result = compose(
+        source,
+        background,
+        points,
+        fit,
+        width,
+        None,
+        strength,
+        Surface::Screen,
+    )?;
 
     // The caller allocates a path for this run. Never overwrite an existing export.
     let mut encoded = std::io::Cursor::new(Vec::new());
@@ -91,19 +125,30 @@ pub fn compose_screen_command(
     Ok(())
 }
 
-fn compose_screen(
+pub(crate) fn compose(
     source: RgbImage,
     background: RgbImage,
     points: Quad,
     fit: Fit,
     width: u32,
+    template_size: Option<(u32, u32)>,
+    realism_strength: u8,
+    surface: Surface,
 ) -> Result<RgbImage, &'static str> {
     let (background_width, background_height) = background.dimensions();
     let mut points = order_points(points)?;
-    let mut result = if width != 0 && width != background_width {
-        let height = (f64::from(width) * f64::from(background_height) / f64::from(background_width))
+    let (template_width, template_height) =
+        template_size.unwrap_or((background_width, background_height));
+    check_image_size(template_width, template_height)?;
+    let (width, height) = if width == 0 {
+        (template_width, template_height)
+    } else {
+        let height = (f64::from(width) * f64::from(template_height) / f64::from(template_width))
             .round_ties_even()
             .max(1.0) as u32;
+        (width, height)
+    };
+    let mut result = if (width, height) != (background_width, background_height) {
         check_image_size(width, height)?;
         for point in &mut points {
             point[0] *= f64::from(width) / f64::from(background_width);
@@ -114,7 +159,10 @@ fn compose_screen(
         check_image_size(background_width, background_height)?;
         background
     };
-    let source = fit_image(source, points, fit)?;
+    let mut source = fit_image(source, points, fit)?;
+    if surface == Surface::Paper {
+        source = paper::prepare(source);
+    }
     let transform = perspective(points, source.width(), source.height())?;
     let (w, h) = result.dimensions();
     let min_x = points
@@ -144,6 +192,14 @@ fn compose_screen(
     if min_x == max_x || min_y == max_y {
         return Err("模板四角在背景范围之外");
     }
+    let realism = (realism_strength > 0).then(|| {
+        realism::Realism::prepare(
+            &result,
+            points,
+            [min_x, min_y, max_x, max_y],
+            realism_strength,
+        )
+    });
 
     // Keep the mask small when a template places the screen in a small region.
     let padding = 8u32;
@@ -166,7 +222,9 @@ fn compose_screen(
         });
         Luma([if present { 255 } else { 0 }])
     });
-    let soft = imageops::blur(&eroded, 2.0);
+    let soft = imageops::blur(&eroded, if surface == Surface::Paper { 3.0 } else { 2.0 });
+    let paper = (surface == Surface::Paper)
+        .then(|| paper::Layer::new(&source, &result, transform, [min_x, min_y, max_x, max_y]));
     for y in min_y..max_y {
         for x in min_x..max_x {
             let mask_x = x - min_x + padding;
@@ -174,9 +232,14 @@ fn compose_screen(
             if hard[(mask_x, mask_y)][0] == 0 {
                 continue;
             }
-            let opacity = f32::from(soft[(mask_x, mask_y)][0]) / 255.0;
+            let mut opacity = f32::from(soft[(mask_x, mask_y)][0]) / 255.0;
             let [sx, sy] = transform_point(transform, f64::from(x) + 0.5, f64::from(y) + 0.5);
-            let sample = sample_bilinear(&source, sx, sy);
+            let sample = if let Some(paper) = &paper {
+                opacity *= paper::source_edge(source.dimensions(), sx, sy) * 0.96;
+                paper.pixel(x, y)
+            } else {
+                sample_bilinear(&source, sx, sy)
+            };
             let pixel = result.get_pixel_mut(x, y);
             for channel in 0..3 {
                 pixel[channel] =
@@ -184,10 +247,13 @@ fn compose_screen(
             }
         }
     }
+    if let Some(realism) = realism {
+        realism.apply(&mut result);
+    }
     Ok(result)
 }
 
-fn check_image_size(w: u32, h: u32) -> Result<(), &'static str> {
+pub(crate) fn check_image_size(w: u32, h: u32) -> Result<(), &'static str> {
     if w == 0 || h == 0 || w.max(h) > 30_000 || u64::from(w) * u64::from(h) > 40_000_000 {
         return Err("输出尺寸过大或无效，请降低分辨率");
     }
@@ -198,7 +264,7 @@ fn cross(a: Point, b: Point, p: Point) -> f64 {
     (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
 }
 
-fn order_points(points: Quad) -> Result<Quad, &'static str> {
+pub(crate) fn order_points(points: Quad) -> Result<Quad, &'static str> {
     if points.iter().flatten().any(|part| !part.is_finite()) {
         return Err("模板角点无效");
     }

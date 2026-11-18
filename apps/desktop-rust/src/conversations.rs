@@ -1,9 +1,21 @@
 use crate::backend::Engine;
 use serde_json::{json, Value};
 
+pub mod actions;
+pub(crate) mod approval_preview;
+pub mod approvals;
+pub(crate) mod attachments;
+mod echo_rules;
+mod echo_hooks;
+mod echo_hook_bundle;
+pub mod events;
+pub(crate) mod legacy_send;
 mod index;
 pub mod preview;
-pub use index::{directories, list};
+pub mod recovery;
+pub(crate) use recovery::recovery_id;
+pub mod sending;
+pub use index::list;
 
 pub fn is_thread_id(id: &str) -> bool {
     id.len() == 36
@@ -17,7 +29,8 @@ pub fn is_thread_id(id: &str) -> bool {
 }
 
 pub fn read(engine: &Engine, id: &str) -> Result<Value, String> {
-    let response = engine.request("thread/read", json!({"threadId":id,"includeTurns":true}))?;
+    let server = engine.server()?;
+    let response = server.request("thread/read", json!({"threadId":id,"includeTurns":true}))?;
     if response["thread"]["id"].as_str() != Some(id) {
         return Err("会话身份不匹配".into());
     }
@@ -48,12 +61,20 @@ pub fn read(engine: &Engine, id: &str) -> Result<Value, String> {
     thread["turns"] = json!(turns);
     let mut result = json!({"thread":thread,"turns":turns});
     if let Some(link) = link {
+        if link["cwd"] == response["thread"]["cwd"] {
+            result["compacting"] = server.compacting(id).into();
+        }
+        if sending::is_active(&response["thread"]) && link["cwd"] == response["thread"]["cwd"] {
+            if let Some(turn) = server.owned_turn(id) {
+                result["ownedTurn"] = json!({"id":turn.id,"canSteer":turn.can_steer});
+            }
+        }
         result["link"] = link;
     }
     Ok(result)
 }
 
-fn public_value(value: &Value, depth: u8) -> Value {
+pub(crate) fn public_value(value: &Value, depth: u8) -> Value {
     if let Some(text) = value.as_str() {
         return public_text(text).into();
     }

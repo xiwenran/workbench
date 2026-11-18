@@ -1,12 +1,59 @@
 const accountNotice = document.getElementById('account-notice');
+const accountActions = document.getElementById('account-actions');
+const accountActionError = document.getElementById('account-action-error');
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 const threadList = document.getElementById('thread-list');
+const archiveList = document.getElementById('archive-list');
+const transcriptScroll = document.querySelector('.transcript');
+const approvalPanel = document.getElementById('approval-panel');
+const recoveryNotice = document.getElementById('recovery-notice');
+const composer = document.getElementById('composer');
+const draft = document.getElementById('composer-draft');
+const send = document.getElementById('composer-send');
+const stopTurn = document.getElementById('stop-turn');
+const queueTurn = document.getElementById('queue-turn');
+const compactThread = document.getElementById('compact-thread');
+const turnQueue = document.getElementById('turn-queue');
+const queueText = document.getElementById('turn-queue-text');
+const cancelQueuedTurn = document.getElementById('cancel-queued-turn');
+const composerError = document.getElementById('composer-error');
+const legacySendPolicy = document.getElementById('legacy-send-policy');
+const attachmentList = document.getElementById('composer-attachments');
+const attachmentTools = document.getElementById('attachment-tools');
+const executionFields = document.getElementById('execution-fields');
+const composerModel = document.getElementById('composer-model');
+const composerEffort = document.getElementById('composer-effort');
+const rongjingPage = document.getElementById('rongjing-page');
+const rongjingForm = document.getElementById('rongjing-form');
+const rongjingNav = document.getElementById('rongjing-nav');
+const conversationNav = document.getElementById('conversation-nav');
+const videoPage = document.getElementById('video-page');
+const videoNav = document.getElementById('video-nav');
+const videoList = document.getElementById('video-list');
+const mediaMarkup = new Map();
+let composerSelection = 0;
+let composerThread = null;
+let displayedExecution = '';
+let attachmentPickerOpen = false;
+let accountActionOpen = false;
+let rongjingExportOpen = false;
 const elements = new Map([
   [1, accountNotice], [2, document.getElementById('workspace-title')], [3, threadList],
   [4, document.getElementById('transcript')], [5, document.getElementById('thread-title')],
+  [6, document.getElementById('directory-list')], [7, document.getElementById('directory-notice')],
+  [8, archiveList], [9, document.getElementById('thread-notice')],
+  [10, document.getElementById('live-transcript')],
+  [11, approvalPanel],
+  [12, recoveryNotice], [14, document.getElementById('rongjing-actions')],
+  [15, document.getElementById('rongjing-templates')], [16, document.getElementById('rongjing-sources')],
+  [17, document.getElementById('rongjing-output')], [18, document.getElementById('rongjing-history')],
+  [19, videoList], [20, document.getElementById('video-detail')],
+  [21, document.getElementById('video-title')], [22, document.getElementById('video-notice')],
+  [23, accountActions],
 ]);
 let wasm;
+let eventSource;
 
 function read(ptr, len) {
   return decoder.decode(new Uint8Array(wasm.memory.buffer, ptr, len));
@@ -18,23 +65,456 @@ function deliver(request, status, buffer) {
   wasm.receive(request, status, ptr, buffer.byteLength);
 }
 
+function request(path, options, id) {
+  const url = new URL(path, location.origin);
+  if (url.origin !== location.origin || !url.pathname.startsWith('/api/')) return;
+  void fetch(url, { ...options, credentials: 'same-origin', redirect: 'error' })
+    .then(async result => deliver(id, result.status, await result.arrayBuffer()))
+    .catch(() => deliver(id, 0, new ArrayBuffer(0)));
+}
+
+function transfer(value, callback) {
+  const data = encoder.encode(value);
+  const ptr = wasm.allocate(data.byteLength);
+  new Uint8Array(wasm.memory.buffer, ptr, data.byteLength).set(data);
+  return callback(ptr, data.byteLength);
+}
+
+function renderApprovalPanel(markup) {
+  const formFields = () => [...approvalPanel.querySelectorAll('form[data-approval-form] [name]')];
+  const fieldKey = field => [field.form.dataset.generation, field.form.dataset.approvalForm, field.name].join(':');
+  const previous = new Map(formFields().map(field => [fieldKey(field), field.value]));
+  const focused = formFields().find(field => field === document.activeElement);
+  const focusKey = focused && fieldKey(focused);
+  approvalPanel.innerHTML = markup;
+  for (const field of formFields()) {
+    const key = fieldKey(field);
+    if (previous.has(key)) field.value = previous.get(key);
+    if (key === focusKey && !field.matches(':disabled')) field.focus({ preventScroll: true });
+  }
+}
+
+function renderExecution(execution) {
+  executionFields.hidden = !execution;
+  if (!execution) return;
+  executionFields.disabled = execution.disabled;
+  const { models, selected } = execution;
+  const key = JSON.stringify([models, selected]);
+  if (key === displayedExecution) return;
+  displayedExecution = key;
+  const option = (value, label) => {
+    const row = document.createElement('option');
+    row.value = value;
+    row.textContent = label;
+    return row;
+  };
+  composerModel.replaceChildren(...models.map(model => option(model.model, model.displayName || model.model)));
+  composerModel.value = selected.model;
+  const current = models.find(model => model.model === selected.model);
+  const levels = current?.supportedReasoningEfforts?.length ? current.supportedReasoningEfforts : [selected.effort];
+  const names = { none: '关闭', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' };
+  composerEffort.replaceChildren(...levels.map(level => option(level, names[level] ?? level)));
+  composerEffort.value = selected.effort;
+}
+
 const dom = {
+  set_composer(ptr, len) {
+    const state = JSON.parse(read(ptr, len));
+    composer.hidden = !state.enabled;
+    const legacyScope = state.legacyPermissions === ':workspace' ? '当前项目权限 · 请求本人批准' :
+      state.legacyPermissions === ':read-only' ? '只读权限 · 请求本人批准' : '';
+    legacySendPolicy.textContent = legacyScope || state.legacyNotice || '';
+    legacySendPolicy.hidden = !legacySendPolicy.textContent;
+    composerSelection = state.selection;
+    composerThread = state.thread;
+    renderExecution(state.execution);
+    draft.disabled = state.disabled;
+    send.disabled = state.disabled || !state.storedDraftReady;
+    send.textContent = state.retrying ? '重试提交' : state.steering ? '追加要求' : '发送';
+    stopTurn.hidden = !state.canStop && !state.stopping;
+    stopTurn.disabled = state.stopping;
+    stopTurn.textContent = state.stopping ? '正在停止…' : '停止';
+    queueTurn.hidden = !state.canQueue;
+    queueTurn.disabled = !state.storedDraftReady;
+    compactThread.hidden = !state.canCompact && !state.compacting;
+    compactThread.disabled = state.compacting;
+    compactThread.textContent = state.compacting ? '正在压缩…' : '压缩会话';
+    turnQueue.hidden = !state.queue && !state.cancelledQueue;
+    cancelQueuedTurn.disabled = state.cancelling || (state.cancelledQueue && !state.canRestoreQueue);
+    cancelQueuedTurn.textContent = state.cancelledQueue ? '取回原稿' : '取消并编辑';
+    const preview = (state.cancelledQueue ?? state.queue)?.input?.text?.slice(0,120) ?? '';
+    queueText.textContent = state.cancelledQueue ? `已取消：${preview}` : state.queueError || `待发送：${preview}`;
+    if (draft.value !== state.text) draft.value = state.text;
+    composerError.textContent = state.error;
+    attachmentTools.disabled = state.disabled || !state.storedDraftReady;
+    renderAttachments(state.attachments, attachmentTools.disabled);
+  },
   set_text(element, ptr, len) {
-    const target = elements.get(element);
+    const target = element === 13 ? document.getElementById('recovery-error') : elements.get(element);
     if (target) target.textContent = read(ptr, len);
   },
   set_markup(element, ptr, len) {
     const target = elements.get(element);
-    if (target) target.innerHTML = read(ptr, len);
+    if (!target) return;
+    if (target === approvalPanel) { renderApprovalPanel(read(ptr, len)); return; }
+    const recoveryExpanded = target === recoveryNotice && target.querySelector('details')?.open;
+    const focusedVideo = target === videoList && document.activeElement && target.contains(document.activeElement)
+      ? document.activeElement.dataset.videoId : null;
+    const selectedTemplates = element === 15
+      ? new Set([...target.querySelectorAll('input:checked')].map(input => input.value))
+      : null;
+    const transcript = element === 4 || element === 10;
+    const follow = transcript && transcriptScroll.scrollHeight - transcriptScroll.scrollTop - transcriptScroll.clientHeight < 48;
+    const markup = read(ptr, len);
+    if (element >= 14 && mediaMarkup.get(element) === markup) return;
+    if (element >= 14) mediaMarkup.set(element, markup);
+    target.innerHTML = markup;
+    if (selectedTemplates) {
+      for (const input of target.querySelectorAll('input[name="templateKeys"]')) {
+        input.checked = selectedTemplates.has(input.value);
+      }
+    }
+    if (focusedVideo) {
+      [...target.querySelectorAll('[data-video-id]')]
+        .find(button => button.dataset.videoId === focusedVideo)?.focus({ preventScroll: true });
+    }
+    if (recoveryExpanded && target.querySelector('details')) target.querySelector('details').open = true;
+    if (follow) transcriptScroll.scrollTop = transcriptScroll.scrollHeight;
   },
-  get(ptr, len, request) {
+  get(ptr, len, id) {
+    request(read(ptr, len), { method: 'GET' }, id);
+  },
+  subscribe_events(ptr, len, generation) {
     const url = new URL(read(ptr, len), location.origin);
-    if (url.origin !== location.origin || !url.pathname.startsWith('/api/')) return;
-    void fetch(url, { credentials: 'same-origin', redirect: 'error' })
-      .then(async result => deliver(request, result.status, await result.arrayBuffer()))
-      .catch(() => deliver(request, 0, new ArrayBuffer(0)));
+    if (url.origin !== location.origin || !url.pathname.startsWith('/api/conversations/')) return;
+    eventSource?.close();
+    const subscription = new EventSource(url);
+    eventSource = subscription;
+    const receive = event => {
+      if (eventSource === subscription) transfer(event.data, (ptr, len) => wasm.receive_event(generation, ptr, len));
+    };
+    subscription.addEventListener('message', receive);
+    subscription.addEventListener('gap', receive);
+  },
+  post(ptr, len, body, size, id) {
+    request(read(ptr, len), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: read(body, size) }, id);
+  },
+  patch(ptr, len, body, size, id) {
+    request(read(ptr, len), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: read(body, size) }, id);
+  },
+  delete_request(ptr, len, id) {
+    request(read(ptr, len), { method: 'DELETE' }, id);
+  },
+  pick_directory() {
+    // The host owns the platform dialog and admits only this window's origin.
+    void Promise.resolve().then(() => window.__TAURI_INTERNALS__.invoke('workbench_pick_directory'))
+      .then(path => transfer(path ?? '', (ptr, len) => wasm.directory_picked(ptr, len, 1)))
+      .catch(() => transfer('', (ptr, len) => wasm.directory_picked(ptr, len, 0)));
   },
 };
+
+function changeAttachments(selection, update) {
+  transfer(JSON.stringify(update), (ptr, len) => wasm.change_attachments(selection, ptr, len));
+}
+
+function activateModule(module) {
+  rongjingPage.hidden = module !== 'rongjing';
+  videoPage.hidden = module !== 'video';
+  document.querySelector('.conversation-layout').hidden = module !== 'conversation';
+  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video']]) {
+    const selected = module === name;
+    button.classList.toggle('nav-current', selected);
+    if (selected) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  if (module === 'rongjing') wasm.open_rongjing();
+  if (module === 'video') {
+    if (!videoPage.querySelector('[data-shot-dirty]')) wasm.open_video();
+  } else {
+    videoPage.querySelectorAll('video, audio').forEach(media => media.pause());
+  }
+}
+
+function addVideoShot(form) {
+  const list = form.querySelector('[data-shot-list]');
+  if (list.childElementCount >= 500) return;
+  const source = form.querySelector('[data-shot-template]').content;
+  const shot = source.cloneNode(true).firstElementChild;
+  shot.dataset.shotId = crypto.randomUUID();
+  shot.querySelector('[data-shot-number]').textContent = `第 ${list.childElementCount + 1} 段`;
+  list.append(shot);
+  form.dataset.shotDirty = '';
+  shot.querySelector('[name="narration"]').focus();
+}
+
+function saveVideoShots(form) {
+  const shots = Array.from(form.querySelector('[data-shot-list]').children, row => {
+    const fields = Object.fromEntries(['title', 'narration', 'imagePrompt', 'seconds', 'imageAssetId']
+      .map(name => [name, row.querySelector(`[name="${name}"]`).value ?? '']));
+    return { ...fields, id: row.dataset.shotId };
+  });
+  const body = JSON.stringify({ revision: Number(form.dataset.revision), shots });
+  transfer(body, (ptr, len) => wasm.save_video_shots(ptr, len));
+}
+
+async function importVideo(form) {
+  const file = form.querySelector('input[type="file"]').files?.[0];
+  const captions = form.dataset.videoImport === 'captions';
+  const { id, projectId, revision } = form.dataset;
+  const role = form.querySelector('select[name="role"]')?.value;
+  const image = role === 'image' || role === 'reference';
+  const limit = (captions ? 1 : image ? 20 : 100) * 1024 * 1024;
+  if (!file?.size || file.size > limit || (captions && !/\.srt$/i.test(file.name))) {
+    document.getElementById('video-notice').textContent = captions
+      ? '请选择有效的 SRT 字幕文件' : '请选择大小合适的图片或音频';
+    return;
+  }
+  const ticket = transfer(JSON.stringify({ id, projectId }), (ptr, len) => wasm.begin_video_import(ptr, len, Number(captions)));
+  if (!ticket) return;
+  const path = `/api/videos/${id}/${captions ? 'captions' : 'assets'}`;
+  if (captions) {
+    try {
+      const body = JSON.stringify({ projectId, revision: Number(revision), srt: await file.text() });
+      request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }, ticket);
+    } catch {
+      deliver(ticket, 0, new ArrayBuffer(0));
+    }
+    return;
+  }
+  const body = new FormData();
+  body.set('projectId', projectId);
+  body.set('revision', revision);
+  body.set('kind', image ? 'image' : 'audio');
+  if (role === 'reference') body.set('reference', 'true');
+  if (role === 'music') body.set('music', 'true');
+  body.set('file', file);
+  request(path, { method: 'POST', body }, ticket);
+}
+
+async function importRongjing(input) {
+  const project = new FormData(rongjingForm).get('project');
+  const files = [...input.files];
+  input.value = '';
+  if (!files.length || !project || !wasm.begin_rongjing_import()) return;
+  const imported = [];
+  let failures = 0;
+  const eligible = files.filter(file => !(file.webkitRelativePath ?? '').split('/').some(part => part.startsWith('.') || part.startsWith('~$'))
+    && !file.name.startsWith('.') && /\.(png|jpe?g|bmp|webp|tiff?)$/i.test(file.name));
+  if (input.hasAttribute('webkitdirectory')) {
+    const collator = new Intl.Collator('zh-CN', { numeric: true });
+    eligible.sort((a, b) => collator.compare(a.webkitRelativePath, b.webkitRelativePath));
+  }
+  for (const file of eligible) {
+    try {
+      const path = `/api/projects/${encodeURIComponent(project)}/rongjing/sources`;
+      const result = await fetch(path, { method: 'POST', credentials: 'same-origin', redirect: 'error',
+        headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+      if (!result.ok) throw new Error('upload');
+      const { sourceId } = await result.json();
+      imported.push({ sourceId, name: file.name });
+    } catch { failures++; }
+  }
+  const error = eligible.length === 0 ? '没有找到可导入的图片。' : failures ? `${failures} 张图片未能导入，请检查格式和大小。` : '';
+  const group = input.hasAttribute('webkitdirectory') ? eligible[0]?.webkitRelativePath?.split('/')[0] : imported[0]?.name;
+  transfer(JSON.stringify({project, group, files: imported, error}), (ptr, len) => wasm.finish_rongjing_import(ptr, len));
+}
+
+function bindRongjingTemplateEditor() {
+  const dialog = document.getElementById('rongjing-template-dialog');
+  const form = document.getElementById('rongjing-template-form');
+  const title = document.getElementById('rongjing-template-title');
+  const picture = document.getElementById('rongjing-template-picture');
+  const image = document.getElementById('rongjing-template-image');
+  const markers = document.getElementById('rongjing-template-markers');
+  const coordinates = document.getElementById('rongjing-template-points');
+  const notice = document.getElementById('rongjing-template-notice');
+  const save = form.querySelector('button[type="submit"]');
+  const field = name => form.querySelector(`[name="${name}"]`);
+  const axes = Array.from({ length: 4 }, (_, index) => [field(`x${index + 1}`), field(`y${index + 1}`)]);
+  let background, submissionId, editing, expectedRevision;
+  let generation = 0;
+  const points = () => axes.map(pair => pair.every(input => input.value !== '') ? pair.map(input => Number(input.value)) : null);
+  const draw = () => {
+    markers.replaceChildren();
+    if (!background) return;
+    points().forEach((point, index) => {
+      if (!point) return;
+      const [x, y] = point;
+      if (!(x >= 0 && y >= 0 && x < background.width && y < background.height)) return;
+      const marker = document.createElement('span');
+      marker.style.left = `${x / background.width * 100}%`;
+      marker.style.top = `${y / background.height * 100}%`;
+      marker.textContent = String(index + 1);
+      markers.append(marker);
+    });
+  };
+  const resetBackground = () => {
+    background = null;
+    coordinates.disabled = true;
+    picture.hidden = true;
+    image.removeAttribute('src');
+    for (const pair of axes) for (const field of pair) field.value = '';
+    draw();
+  };
+
+  const showEditor = key => {
+    const expected = ++generation;
+    editing = key;
+    expectedRevision = null;
+    title.textContent = editing ? '编辑融景模板' : '新建融景模板';
+    form.reset();
+    resetBackground();
+    notice.textContent = '';
+    save.disabled = Boolean(editing);
+    field('background').disabled = Boolean(editing);
+    field('background').required = !editing;
+    submissionId = editing ? undefined : crypto.randomUUID();
+    dialog.showModal();
+    return expected;
+  };
+  const showBackground = (data, url) => {
+    background = data;
+    image.src = url;
+    picture.hidden = false;
+    coordinates.disabled = false;
+    draw();
+  };
+  document.getElementById('rongjing-new-template').addEventListener('click', () => showEditor(null));
+  document.getElementById('rongjing-templates').addEventListener('click', async event => {
+    const edit = event.target.closest('[data-rongjing-edit]');
+    if (!edit) return;
+    const key = edit.dataset.rongjingEdit;
+    const expected = showEditor(key);
+    notice.textContent = '正在读取模板…';
+    const path = `/api/rongjing/templates/${encodeURIComponent(key)}`;
+    try {
+      const response = await fetch(path, { credentials: 'same-origin', redirect: 'error' });
+      const { template, error } = await response.json();
+      if (generation !== expected || !dialog.open) return;
+      if (!response.ok || template?.key !== key || !template.revision || !template.width || !template.height) {
+        notice.textContent = error || '模板无法读取';
+        return;
+      }
+      expectedRevision = template.revision;
+      for (const name of ['name', 'category', 'templateType', 'outputWidth', 'outputHeight']) {
+        field(name).value = template[name] ?? '';
+      }
+      template.points.forEach(([x, y], index) => {
+        axes[index][0].value = String(x);
+        axes[index][1].value = String(y);
+      });
+      showBackground(template, `${path}/background?revision=${encodeURIComponent(template.revision)}`);
+      notice.textContent = '';
+      save.disabled = false;
+      field('background').disabled = false;
+    } catch {
+      if (generation === expected) notice.textContent = '模板无法读取';
+    }
+  });
+  document.getElementById('rongjing-close-template').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => { generation++; });
+  field('background').addEventListener('change', async event => {
+    const file = event.target.files?.[0];
+    const expected = ++generation;
+    if (!file?.size || file.size > 20 * 1024 * 1024) {
+      notice.textContent = '请选择 20 MB 以内的背景图';
+      return;
+    }
+    notice.textContent = '正在读取背景…';
+    save.disabled = true;
+    try {
+      const result = await fetch('/api/rongjing/backgrounds', {
+        method: 'POST', credentials: 'same-origin', redirect: 'error',
+        headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+      });
+      const data = await result.json();
+      if (generation !== expected || !dialog.open) return;
+      if (!result.ok || !data.backgroundId || !data.width || !data.height) {
+        notice.textContent = data.error || '背景图无法读取';
+        return;
+      }
+      resetBackground();
+      showBackground(data, `/api/rongjing/backgrounds/${encodeURIComponent(data.backgroundId)}`);
+      notice.textContent = '';
+    } catch {
+      if (generation === expected) notice.textContent = '背景图无法读取';
+    } finally {
+      if (generation === expected) save.disabled = false;
+    }
+  });
+  image.addEventListener('click', event => {
+    const next = points().findIndex(point => !point);
+    if (next < 0 || !background) return;
+    const rect = image.getBoundingClientRect();
+    const x = (event.clientX - rect.left) * background.width / rect.width;
+    const y = (event.clientY - rect.top) * background.height / rect.height;
+    axes[next][0].value = String(Math.floor(Math.max(0, Math.min(background.width - 1, x))));
+    axes[next][1].value = String(Math.floor(Math.max(0, Math.min(background.height - 1, y))));
+    draw();
+  });
+  coordinates.addEventListener('input', draw);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const corners = points();
+    if (!background || corners.some(point => point === null)) {
+      notice.textContent = '请先选择背景并标记四角';
+      return;
+    }
+    const expected = generation;
+    const body = {
+      name: field('name').value, category: field('category').value, templateType: field('templateType').value,
+      backgroundId: background.backgroundId, points: corners, submissionId, expectedRevision: expectedRevision ?? undefined,
+      outputWidth: Number(field('outputWidth').value), outputHeight: Number(field('outputHeight').value),
+    };
+    save.disabled = true;
+    field('background').disabled = true;
+    try {
+      const path = editing ? `/api/rongjing/templates/${encodeURIComponent(editing)}` : '/api/rongjing/templates';
+      const result = await fetch(path, {
+        method: editing ? 'PUT' : 'POST', credentials: 'same-origin', redirect: 'error',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      const data = await result.json();
+      if (result.ok && data.template?.key) {
+        wasm.refresh_rongjing_templates();
+        if (generation === expected && dialog.open) dialog.close();
+      } else if (generation === expected) {
+        notice.textContent = data.error || '模板未保存，请重试';
+      }
+    } catch {
+      if (generation === expected) notice.textContent = '未收到保存确认，可以重试';
+    } finally {
+      if (generation === expected) {
+        save.disabled = false;
+        field('background').disabled = false;
+      }
+    }
+  });
+}
+
+function renderAttachments(files, disabled) {
+  attachmentList.replaceChildren(...files.map((file, index) => {
+    const row = document.createElement('div');
+    if (file.preview) {
+      const image = document.createElement('img');
+      image.src = file.preview;
+      image.alt = '';
+      image.addEventListener('error', () => image.remove(), { once: true });
+      row.append(image);
+    }
+    const label = document.createElement('span');
+    label.textContent = file.name;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '移除';
+    remove.disabled = disabled;
+    const selection = composerSelection;
+    remove.addEventListener('click', () => changeAttachments(selection, { remove: index }));
+    row.append(label, remove);
+    return row;
+  }));
+}
 
 try {
   const code = new URLSearchParams(location.hash.slice(1)).get('workbench-launch');
@@ -47,13 +527,248 @@ try {
   }
   const { instance } = await WebAssembly.instantiateStreaming(fetch('/workbench.wasm'), { workbench_dom: dom });
   wasm = instance.exports;
-  threadList.addEventListener('click', event => {
-    const target = event.target.closest('button[data-thread]');
+  const dialog = document.getElementById('thread-action-dialog');
+  const title = document.getElementById('thread-action-title');
+  const field = document.getElementById('thread-name-field');
+  const name = document.getElementById('thread-name');
+  const description = document.getElementById('thread-action-description');
+  let pendingAction;
+  const manageThread = input => transfer(JSON.stringify(input), (ptr, len) => wasm.manage_thread(ptr, len));
+  const clickThread = event => {
+    const target = event.target.closest('button[data-thread], button[data-action]');
     if (!target) return;
-    const data = encoder.encode(target.dataset.thread);
-    const ptr = wasm.allocate(data.byteLength);
-    new Uint8Array(wasm.memory.buffer, ptr, data.byteLength).set(data);
-    wasm.open_thread(ptr, data.byteLength);
+    if (target.dataset.thread) {
+      transfer(target.dataset.thread, (ptr, len) => wasm.open_thread(ptr, len));
+      return;
+    }
+    const { id, action } = target.dataset;
+    if (action === 'restore') { manageThread({ id, action }); return; }
+    pendingAction = { id, action };
+    const rename = action === 'rename';
+    title.textContent = rename ? '重命名会话' : '归档会话';
+    field.hidden = !rename;
+    name.required = rename;
+    name.value = rename ? target.parentElement.querySelector('[data-thread]').textContent : '';
+    description.hidden = rename;
+    dialog.returnValue = 'cancel';
+    dialog.showModal();
+    if (rename) name.select();
+  };
+  threadList.addEventListener('click', clickThread);
+  archiveList.addEventListener('click', clickThread);
+  recoveryNotice.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    if (button.hasAttribute('data-recheck-recovery')) { wasm.load_recovery(); return; }
+    if (button.dataset.reviewRecovery) {
+      transfer(button.dataset.reviewRecovery, (ptr, len) => wasm.review_recovery(ptr, len));
+      return;
+    }
+    if (button.dataset.continueRecovery) {
+      transfer(button.dataset.continueRecovery, (ptr, len) => wasm.continue_recovery(ptr, len));
+      return;
+    }
+    if (button.dataset.dismissRecovery || button.hasAttribute('data-dismiss-all-recovery')) {
+      const ids = button.dataset.dismissRecovery ? [button.dataset.dismissRecovery] :
+        [...recoveryNotice.querySelectorAll('button[data-dismiss-recovery]')].map(row => row.dataset.dismissRecovery);
+      transfer(JSON.stringify(ids), (ptr, len) => wasm.dismiss_recovery(ptr, len));
+      return;
+    }
+    clickThread(event);
+  });
+  document.getElementById('archives').addEventListener('toggle', event => {
+    if (event.currentTarget.open) wasm.load_archived_threads();
+  });
+  dialog.addEventListener('close', () => {
+    if (pendingAction && dialog.returnValue === 'confirm') manageThread({ ...pendingAction, name: name.value, confirmed: true });
+    pendingAction = undefined;
+  });
+  document.getElementById('register-directory').addEventListener('click', () => wasm.request_directory());
+  document.getElementById('directory-list').addEventListener('click', event => {
+    const button = event.target.closest('button[data-create-cwd]');
+    if (button) transfer(button.dataset.createCwd, (ptr, len) => wasm.create_conversation(ptr, len));
+  });
+  let draftTimer;
+  draft.addEventListener('input', () => {
+    transfer(draft.value, (ptr, len) => wasm.set_draft(ptr, len));
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => wasm.flush_drafts(), 400);
+  });
+  executionFields.addEventListener('change', event => {
+    if (event.target !== composerModel && event.target !== composerEffort) return;
+    const selection = { selection: composerSelection, model: composerModel.value };
+    if (event.target === composerEffort) selection.effort = composerEffort.value;
+    transfer(JSON.stringify(selection), (ptr, len) => wasm.select_execution(ptr, len));
+  });
+  window.addEventListener('pagehide', () => wasm.flush_drafts());
+  accountActions.addEventListener('click', async event => {
+    const retry = event.target.closest('[data-codex-account-retry]');
+    if (retry) {
+      accountActionError.textContent = '';
+      wasm.refresh_account();
+      return;
+    }
+    const button = event.target.closest('[data-codex-login], [data-codex-login-cancel]');
+    if (!button || accountActionOpen) return;
+    accountActionOpen = true;
+    button.disabled = true;
+    accountActionError.textContent = '';
+    try {
+      await window.__TAURI_INTERNALS__.invoke('workbench_codex_login', {
+        cancel: button.hasAttribute('data-codex-login-cancel'),
+      });
+    } catch (error) {
+      accountActionError.textContent = typeof error === 'string' ? error : '登录请求未完成';
+    } finally {
+      accountActionOpen = false;
+      button.disabled = false;
+      wasm.refresh_account();
+    }
+  });
+  setInterval(() => wasm.poll_account_login(), 1500);
+  composer.addEventListener('submit', event => {
+    event.preventDefault();
+    transfer(draft.value, (ptr, len) => wasm.set_draft(ptr, len));
+    transfer(crypto.randomUUID(), (ptr, len) => wasm.send_draft(ptr, len));
+  });
+  stopTurn.addEventListener('click', () => wasm.stop_turn());
+  compactThread.addEventListener('click', () => wasm.compact_thread());
+  queueTurn.addEventListener('click', () => {
+    transfer(draft.value, (ptr, len) => wasm.set_draft(ptr, len));
+    transfer(crypto.randomUUID(), (ptr, len) => wasm.queue_draft(ptr, len));
+  });
+  cancelQueuedTurn.addEventListener('click', () => wasm.cancel_queued_turn());
+  rongjingNav.addEventListener('click', () => activateModule('rongjing'));
+  bindRongjingTemplateEditor();
+  conversationNav.addEventListener('click', () => activateModule('conversation'));
+  videoNav.addEventListener('click', () => activateModule('video'));
+  document.getElementById('video-create').addEventListener('click', () => {
+    transfer(crypto.randomUUID(), (ptr, len) => wasm.start_video_draft(ptr, len));
+  });
+  videoList.addEventListener('click', event => {
+    const button = event.target.closest('[data-video-id]');
+    if (button) transfer(button.dataset.videoId, (ptr, len) => wasm.select_video(ptr, len));
+  });
+  document.getElementById('video-detail').addEventListener('submit', event => {
+    const shotForm = event.target.closest('[data-shot-form]');
+    if (shotForm) {
+      event.preventDefault();
+      saveVideoShots(shotForm);
+      return;
+    }
+    if (videoPage.querySelector('[data-shot-dirty]')) {
+      event.preventDefault();
+      document.getElementById('video-notice').textContent = '请先保存分镜修改';
+      return;
+    }
+    const importForm = event.target.closest('[data-video-import]');
+    if (importForm) {
+      event.preventDefault();
+      void importVideo(importForm);
+      return;
+    }
+    const form = event.target.closest('[data-video-settings]');
+    if (!form) return;
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(form));
+    fields.targetSeconds = Number(fields.targetSeconds);
+    transfer(JSON.stringify(fields), (ptr, len) => wasm.save_video_settings(ptr, len));
+  });
+  document.getElementById('video-detail').addEventListener('click', event => {
+    const add = event.target.closest('[data-add-video-shot]');
+    if (add) addVideoShot(add.closest('[data-shot-form]'));
+    const render = event.target.closest('[data-video-preview], [data-video-approve], [data-video-final]');
+    if (render && !render.disabled) {
+      if (videoPage.querySelector('[data-shot-dirty]')) {
+        document.getElementById('video-notice').textContent = '请先保存分镜修改';
+      } else {
+        const { videoPreview, videoApprove, videoFinal } = render.dataset;
+        const action = videoFinal ? 2 : videoApprove ? 1 : 0;
+        transfer(videoPreview ?? videoApprove ?? videoFinal, (ptr, len) => wasm.start_video_render(ptr, len, action));
+      }
+    }
+  });
+  document.getElementById('video-detail').addEventListener('input', event => {
+    const form = event.target.closest('[data-shot-form]');
+    if (form) form.dataset.shotDirty = '';
+  });
+  document.getElementById('video-detail').addEventListener('change', event => {
+    const shots = event.target.closest('[data-shot-form]');
+    if (shots) shots.dataset.shotDirty = '';
+    if (event.target.name === 'template' && event.target.value === 'material') {
+      event.target.closest('form').querySelector('[name="ratio"]').value = '16:9';
+    }
+  });
+  for (const id of ['rongjing-files', 'rongjing-folder']) {
+    document.getElementById(id).addEventListener('change', event => void importRongjing(event.currentTarget));
+  }
+  rongjingForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const form = new FormData(rongjingForm);
+    const input = Object.fromEntries(form);
+    input.templateKeys = form.getAll('templateKeys');
+    input.submissionId = crypto.randomUUID();
+    transfer(JSON.stringify(input), (ptr, len) => wasm.submit_rongjing(ptr, len));
+  });
+  rongjingForm.addEventListener('click', event => {
+    if (event.target.closest('[data-rongjing-stop]')) wasm.cancel_rongjing();
+    if (event.target.closest('[data-rongjing-retry]')) wasm.retry_rongjing();
+  });
+  document.getElementById('rongjing-history-panel').addEventListener('toggle', event => {
+    if (event.currentTarget.open) wasm.history_rongjing();
+  });
+  document.getElementById('rongjing-history').addEventListener('click', event => {
+    const button = event.target.closest('[data-rongjing-job]');
+    if (button) transfer(button.dataset.rongjingJob, (ptr, len) => wasm.select_rongjing(ptr, len));
+  });
+  document.getElementById('rongjing-output').addEventListener('click', async event => {
+    const button = event.target.closest('[data-rongjing-export]');
+    if (!button || rongjingExportOpen) return;
+    const notice = button.parentElement.querySelector('[data-rongjing-export-notice]');
+    notice.textContent = '';
+    button.disabled = true;
+    rongjingExportOpen = true;
+    try {
+      const result = await window.__TAURI_INTERNALS__.invoke('workbench_export_rongjing', {
+        project: button.dataset.project, job: button.dataset.rongjingExport,
+      });
+      if (result && button.isConnected) notice.textContent = `已保存 ${result.count} 张图片到 ${result.directory}`;
+    } catch (error) {
+      if (button.isConnected) notice.textContent = typeof error === 'string' ? error : '成品保存失败';
+    } finally {
+      button.disabled = false;
+      rongjingExportOpen = false;
+    }
+  });
+  setInterval(() => wasm.poll_rongjing(), 600);
+  setInterval(() => {
+    if (!videoPage.hidden) wasm.poll_video_preview();
+  }, 700);
+  attachmentTools.addEventListener('click', async event => {
+    const button = event.target.closest('button[data-pick-attachment]');
+    if (!button || attachmentPickerOpen || !composerThread) return;
+    const selection = composerSelection;
+    attachmentPickerOpen = true;
+    try {
+      const files = await window.__TAURI_INTERNALS__.invoke('workbench_pick_attachments', { kind: button.dataset.pickAttachment, thread: composerThread });
+      if (files.length) changeAttachments(selection, { files });
+    } catch (error) {
+      changeAttachments(selection, { error: typeof error === 'string' ? error : '附件选择失败' });
+    } finally { attachmentPickerOpen = false; }
+  });
+  approvalPanel.addEventListener('click', event => {
+    const button = event.target.closest('button[data-approval]');
+    if (button && !button.disabled) {
+      wasm.respond_to_approval(Number(button.dataset.generation), Number(button.dataset.approval), button.dataset.accept === '1' ? 1 : 0);
+    }
+  });
+  approvalPanel.addEventListener('submit', event => {
+    const form = event.target;
+    if (!form.matches('form[data-approval-form]')) return;
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(form));
+    transfer(JSON.stringify(fields), (ptr, len) => wasm.submit_approval_form(
+      Number(form.dataset.generation), Number(form.dataset.approvalForm), ptr, len));
   });
   wasm.start();
 } catch {

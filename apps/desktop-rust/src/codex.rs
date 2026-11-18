@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::error::Error;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
@@ -16,29 +16,25 @@ mod approval;
 #[cfg(test)]
 mod contract_tests;
 
-const MANIFEST: &str = include_str!("../../../vendor/codex/manifest.json");
+const BASELINE_MANIFEST: &str = include_str!("../../../vendor/codex/manifest.json");
+const CANDIDATE_MANIFEST: &str = include_str!("../codex-manifest.json");
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub struct Runtime {
     version: String,
+    resources: PathBuf,
     executable: PathBuf,
     path_dir: PathBuf,
 }
 
 impl Runtime {
     pub fn load(resource_root: &Path) -> Result<Self, Box<dyn Error>> {
-        let manifest: Value = serde_json::from_str(MANIFEST)?;
-        let version = manifest["version"]
-            .as_str()
-            .ok_or("内置引擎清单缺少版本")?
-            .to_owned();
         let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
             ("macos", "aarch64") => "darwin-arm64",
             ("windows", "x86_64") => "win32-x64",
             _ => return Err("此平台没有匹配的内置引擎".into()),
         };
-        let target = &manifest["targets"][platform];
         let target_root = resource_root
             .canonicalize()?
             .join("vendor/codex")
@@ -46,6 +42,19 @@ impl Runtime {
         if target_root.canonicalize()? != target_root {
             return Err("内置引擎目录指向其他位置".into());
         }
+        let package = target_root.join("codex-package.json");
+        let meta = fs::symlink_metadata(&package)?;
+        if !meta.is_file() || meta.len() > 128 * 1024 || package.canonicalize()? != package {
+            return Err("内置引擎版本记录无效".into());
+        }
+        let package: Value = serde_json::from_reader(File::open(package)?)?;
+        let version = package["version"].as_str().ok_or("内置引擎清单缺少版本")?;
+        let manifests = [CANDIDATE_MANIFEST, BASELINE_MANIFEST].map(serde_json::from_str::<Value>);
+        let [candidate, baseline] = manifests;
+        let manifest = [candidate?, baseline?].into_iter()
+            .find(|manifest| manifest["version"] == version)
+            .ok_or("内置引擎版本与工作台固定清单不符")?;
+        let target = &manifest["targets"][platform];
         let files = target["files"].as_object().ok_or("内置引擎清单缺少文件")?;
         for (relative, expected) in files {
             let relative_path = Path::new(relative);
@@ -70,7 +79,8 @@ impl Runtime {
             .filter(|value| files.contains_key(*value))
             .ok_or("内置引擎清单缺少可执行入口")?;
         Ok(Self {
-            version,
+            version: version.to_owned(),
+            resources: dunce::canonicalize(resource_root)?,
             executable: target_root.join(executable),
             path_dir: target_root.join("codex-path"),
         })
@@ -79,6 +89,8 @@ impl Runtime {
     pub fn version(&self) -> &str {
         &self.version
     }
+
+    pub(crate) fn resources(&self) -> &Path { &self.resources }
 
     pub fn connect(&self, codex_home: &Path, home: &Path) -> Result<AppServer, Box<dyn Error>> {
         let mut process = self.command(codex_home, home)?;
@@ -141,12 +153,24 @@ struct ConnectionState {
     closed: bool,
     pending: HashMap<u64, PendingSender>,
     approvals: HashMap<String, Approval>,
+    journal: crate::conversations::events::Journal,
+    owned_turns: HashMap<String, OwnedTurn>,
+    pending_compactions: HashSet<String>,
+    login_results: VecDeque<(String, bool)>,
+}
+
+#[derive(Clone)]
+pub struct OwnedTurn {
+    pub id: String,
+    pub can_steer: bool,
+    compaction: bool,
 }
 
 struct Approval {
     id: Value,
     method: String,
     params: Value,
+    answered: bool,
 }
 
 pub struct AppServer {
@@ -186,6 +210,10 @@ impl AppServer {
                 closed: false,
                 pending: HashMap::new(),
                 approvals: HashMap::new(),
+                journal: Default::default(),
+                owned_turns: HashMap::new(),
+                pending_compactions: HashSet::new(),
+                login_results: VecDeque::new(),
             })),
             events,
             connection_nonce,
@@ -219,12 +247,109 @@ impl AppServer {
         self.state.lock().is_ok_and(|state| !state.closed)
     }
 
+    pub fn track_turn(&self, thread: &str, turn: &str, can_steer: bool) {
+        if let Ok(mut state) = self.state.lock() {
+            if !state.closed && !state.journal.completed(thread, turn) {
+                state.owned_turns.insert(
+                    thread.into(),
+                    OwnedTurn { id: turn.into(), can_steer, compaction: false },
+                );
+            }
+        }
+    }
+
+    pub fn owned_turn(&self, thread: &str) -> Option<OwnedTurn> {
+        let state = self.state.lock().ok()?;
+        state.owned_turns.get(thread).filter(|_| !state.closed).cloned()
+    }
+
+    pub fn compacting(&self, thread: &str) -> bool {
+        self.state.lock().is_ok_and(|state| {
+            !state.closed && (state.pending_compactions.contains(thread)
+                || state.owned_turns.get(thread).is_some_and(|turn| turn.compaction))
+        })
+    }
+
+    pub fn compact(&self, thread: &str) -> Result<(), String> {
+        {
+            let mut state = self.state.lock().map_err(|_| "内置引擎连接状态无效")?;
+            if state.closed || state.owned_turns.contains_key(thread)
+                || !state.pending_compactions.insert(thread.into()) {
+                return Err("当前会话正在处理，请稍后压缩".into());
+            }
+        }
+        match self.request("thread/compact/start", json!({"threadId":thread})) {
+            Ok(_) => Ok(()),
+            Err(message) if message.starts_with("Codex -") && message.contains(": ") => {
+                if let Ok(mut state) = self.state.lock() { state.pending_compactions.remove(thread); }
+                Err(message)
+            }
+            Err(_) => Err("压缩请求结果未确认，请查看原会话状态。".into()),
+        }
+    }
+
+    pub fn connection_nonce(&self) -> &str {
+        &self.connection_nonce
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<Value> {
         self.events.subscribe()
     }
 
+    pub(crate) fn take_login_result(&self, id: &str) -> Option<bool> {
+        let mut state = self.state.lock().ok()?;
+        let index = state.login_results.iter().position(|(recorded, _)| recorded == id)?;
+        state.login_results.remove(index).map(|(_, success)| success)
+    }
+
+    pub(crate) fn publish_conversation_event(&self, method: &str, params: Value) {
+        if let Ok(mut state) = self.state.lock() {
+            let mut event = json!({"method":method,"params":params,"connectionNonce":self.connection_nonce});
+            state.journal.record(&mut event, &self.connection_nonce);
+            let _ = self.events.send(event);
+        }
+    }
+
+    pub fn conversation_events(
+        &self,
+        app_data: &Path,
+        thread: &str,
+        after: Option<&str>,
+    ) -> Result<crate::conversations::events::Subscription, String> {
+        let state = self.state.lock().map_err(|_| "内置引擎连接状态无效")?;
+        if state.closed {
+            return Err("内置引擎已断开".into());
+        }
+        let receiver = self.subscribe();
+        let requests = state
+            .approvals
+            .iter()
+            .filter_map(|(id, request)| {
+                if request.answered || request.params["threadId"] != thread {
+                    return None;
+                }
+                crate::conversations::events::snapshot_request(
+                    app_data,
+                    id,
+                    &self.connection_nonce,
+                    &request.method,
+                    &request.params,
+                )
+            })
+            .collect();
+        Ok(state.journal.subscription(
+            thread,
+            &self.connection_nonce,
+            after,
+            requests,
+            receiver,
+            Some(app_data.to_owned()),
+        ))
+    }
+
     pub fn respond_approval(
         &self,
+        app_data: &Path,
         thread_id: &str,
         request_id: &str,
         nonce: &str,
@@ -236,12 +361,22 @@ impl AppServer {
         }
         let request = state
             .approvals
-            .get(request_id)
-            .filter(|request| request.params["threadId"].as_str() == Some(thread_id))
+            .get_mut(request_id)
+            .filter(|request| {
+                !request.answered && request.params["threadId"].as_str() == Some(thread_id)
+            })
             .ok_or("审批请求不存在或不属于此会话")?;
         approval::validate(&request.method, &request.params, &result)?;
+        if request.method == "item/tool/requestUserInput" {
+            crate::conversations::approval_preview::validate_reply(
+                app_data,
+                thread_id,
+                &request.params,
+                &result,
+            )?;
+        }
         let native_id = request.id.clone();
-        state.approvals.remove(request_id);
+        request.answered = true;
         self.write(json!({ "id": native_id, "result": result }))
     }
 
@@ -299,6 +434,32 @@ fn receive(
         let Ok(mut state) = state.lock() else { break };
         if let Some(method) = message["method"].as_str() {
             let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
+            if method == "account/login/completed" {
+                if let Some(id) = params["loginId"].as_str().filter(|id| crate::conversations::is_thread_id(id)) {
+                    state.login_results.retain(|(recorded, _)| recorded != id);
+                    state.login_results.push_back((id.to_owned(), params["success"] == true));
+                    if state.login_results.len() > 8 {
+                        state.login_results.pop_front();
+                    }
+                }
+                continue;
+            }
+            if method == "turn/started" {
+                if let (Some(thread), Some(turn)) = (params["threadId"].as_str(), params["turn"]["id"].as_str()) {
+                    if state.pending_compactions.remove(thread) {
+                        state.owned_turns.insert(thread.into(), OwnedTurn { id:turn.into(), can_steer:false, compaction:true });
+                    }
+                }
+            }
+            if method == "turn/completed" {
+                if let Some(thread) = params["threadId"].as_str() {
+                    if state.owned_turns.get(thread).is_some_and(|turn| {
+                        params["turn"]["id"] == turn.id
+                    }) {
+                        state.owned_turns.remove(thread);
+                    }
+                }
+            }
             let mut event = json!({ "method": method, "params": params, "connectionNonce": nonce });
             if let Some(key) = request_key(&message["id"]) {
                 state.approvals.insert(
@@ -307,14 +468,22 @@ fn receive(
                         id: message["id"].clone(),
                         method: method.to_owned(),
                         params,
+                        answered: false,
                     },
                 );
                 event["requestId"] = Value::String(key);
             } else if method == "serverRequest/resolved" {
                 if let Some(key) = request_key(&params["requestId"]) {
-                    state.approvals.remove(&key);
+                    if let Some(original) = state.approvals.remove(&key) {
+                        if event["params"]["threadId"].is_null() {
+                            if let Some(thread) = original.params["threadId"].as_str() {
+                                event["params"]["threadId"] = thread.into();
+                            }
+                        }
+                    }
                 }
             }
+            state.journal.record(&mut event, &nonce);
             let _ = events.send(event);
             continue;
         }
@@ -346,11 +515,15 @@ fn receive(
         let threads: std::collections::HashSet<_> = state
             .approvals
             .drain()
+            .filter(|(_, request)| !request.answered)
             .filter_map(|(_, request)| request.params["threadId"].as_str().map(str::to_owned))
             .collect();
         for thread_id in threads {
-            let _ = events.send(json!({"method":"conversation/connectionLost","params":{"threadId":thread_id,"connectionNonce":nonce},"connectionNonce":nonce}));
+            let mut event = json!({"method":"conversation/connectionLost","params":{"threadId":thread_id,"connectionNonce":nonce},"connectionNonce":nonce});
+            state.journal.record(&mut event, &nonce);
+            let _ = events.send(event);
         }
+        let _ = events.send(Value::Null);
     }
 }
 
@@ -413,16 +586,40 @@ mod tests {
         let nonce = event["connectionNonce"].as_str().unwrap();
         let id = event["requestId"].as_str().unwrap();
         assert!(server
-            .respond_approval("another-thread", id, nonce, json!({"decision":"accept"}))
+            .respond_approval(
+                Path::new("."),
+                "another-thread",
+                id,
+                nonce,
+                json!({"decision":"accept"})
+            )
             .is_err());
         assert!(server
-            .respond_approval("fixture-thread", id, "old", json!({"decision":"accept"}))
+            .respond_approval(
+                Path::new("."),
+                "fixture-thread",
+                id,
+                "old",
+                json!({"decision":"accept"})
+            )
             .is_err());
         assert!(server
-            .respond_approval("fixture-thread", id, nonce, json!({"decision":"decline"}))
+            .respond_approval(
+                Path::new("."),
+                "fixture-thread",
+                id,
+                nonce,
+                json!({"decision":"decline"})
+            )
             .is_ok());
         assert!(server
-            .respond_approval("fixture-thread", id, nonce, json!({"decision":"accept"}))
+            .respond_approval(
+                Path::new("."),
+                "fixture-thread",
+                id,
+                nonce,
+                json!({"decision":"accept"})
+            )
             .is_err());
         let ack = runtime
             .block_on(async { tokio::time::timeout(Duration::from_secs(3), events.recv()).await })
