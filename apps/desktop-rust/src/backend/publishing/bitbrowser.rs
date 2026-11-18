@@ -7,6 +7,7 @@ use std::{
     sync::{atomic::Ordering, Mutex},
 };
 
+mod cdp;
 mod client;
 
 #[derive(Default)]
@@ -29,6 +30,9 @@ pub(crate) enum Action {
     },
     ListWindows,
     CheckWindow {
+        binding_id: String,
+    },
+    VerifyAccount {
         binding_id: String,
     },
 }
@@ -80,6 +84,7 @@ pub(in crate::backend) fn apply(
         }
         Ok(())
     };
+    let verify = matches!(&action, Action::VerifyAccount { .. });
     match action {
         Action::Read => Ok(view(&anchor, project, &connection)),
         Action::ListWindows => {
@@ -92,16 +97,37 @@ pub(in crate::backend) fn apply(
             current()?;
             Ok(json!({"windows":profiles}))
         }
-        Action::CheckWindow { binding_id } => {
+        Action::CheckWindow { binding_id } | Action::VerifyAccount { binding_id } => {
             let before = bindings(&anchor, project)?;
             let original = original_binding(&before, &binding_id)?;
             let profile = original["profileId"]
                 .as_str()
                 .ok_or("比特绑定的窗口编号无效")?;
-            let endpoint = runtime()?.block_on(connection.opened_window(profile, &current))?;
-            current()?;
-            if original_binding(&bindings(&anchor, project)?, &binding_id)? != original {
-                return Err("比特发布窗口绑定已变化，请重新核对".into());
+            let bound = || {
+                current()?;
+                if original_binding(&bindings(&anchor, project)?, &binding_id)? != original {
+                    return Err("比特发布窗口绑定已变化，请重新核对".into());
+                }
+                Ok(())
+            };
+            let runtime = runtime()?;
+            let endpoint = runtime.block_on(connection.opened_window(profile, &bound))?;
+            bound()?;
+            if verify {
+                let endpoint = endpoint
+                    .as_ref()
+                    .ok_or("请先打开原绑定的比特窗口再核验账号")?;
+                let account = original["accountId"].as_str().ok_or("原绑定缺少账号编号")?;
+                cdp::verify_account(endpoint, account, &bound)?;
+                if runtime
+                    .block_on(connection.opened_window(profile, &bound))?
+                    .as_ref()
+                    != Some(endpoint)
+                {
+                    return Err("账号核验期间原窗口已变化，请重新核对".into());
+                }
+                bound()?;
+                return Ok(json!({"bindingId":binding_id,"state":"account_verified"}));
             }
             Ok(
                 json!({"bindingId":binding_id,"state":if endpoint.is_some() {"ready"} else {"not_open"}}),

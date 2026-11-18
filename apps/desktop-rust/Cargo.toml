@@ -27,6 +27,7 @@ tauri = "=2.10.3"
 tempfile = "3.21"
 time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
 tokio = { version = "1.51", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
+tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 uuid = { version = "1.23", features = ["v4"] }
 icu_normalizer = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
 

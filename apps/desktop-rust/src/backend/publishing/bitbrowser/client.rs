@@ -230,7 +230,7 @@ fn local_ip(url: &Url) -> Result<IpAddr, String> {
     }
 }
 
-fn debugger_endpoint(input: &str, port: u16) -> Result<Url, String> {
+pub(super) fn debugger_endpoint(input: &str, port: u16) -> Result<Url, String> {
     let endpoint = Url::parse(input).map_err(|_| "比特窗口返回的调试地址无效")?;
     let prefix = "/devtools/browser/";
     let target = endpoint

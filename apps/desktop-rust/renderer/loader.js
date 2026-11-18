@@ -617,6 +617,7 @@ function bindBitBrowserSettings() {
   const keyStatus = document.getElementById('bitbrowser-key-status');
   const binding = document.getElementById('bitbrowser-selected-binding');
   const check = document.getElementById('bitbrowser-check-window');
+  const verify = document.getElementById('bitbrowser-verify-account');
   const list = document.getElementById('bitbrowser-list-windows');
   const details = document.getElementById('bitbrowser-window-list');
   const reload = document.getElementById('bitbrowser-settings-reload');
@@ -628,7 +629,7 @@ function bindBitBrowserSettings() {
   const controls = () => {
     const locked = busy || revision === undefined;
     form.querySelector('fieldset').disabled = binding.disabled = list.disabled = locked;
-    check.disabled = locked || !binding.value;
+    check.disabled = verify.disabled = locked || !binding.value;
     clear.disabled = locked || !configured;
     close.disabled = reload.disabled = busy;
   };
@@ -670,6 +671,8 @@ function bindBitBrowserSettings() {
         details.open = true;
       } else if (action.type === 'checkWindow') {
         notice.textContent = result.state === 'ready' ? '原窗口可连接，登录账号身份待核对。' : '本地接口未显示该窗口已打开。';
+      } else if (action.type === 'verifyAccount' && result.state === 'account_verified') {
+        notice.textContent = '小红书登录账号与原发布绑定一致。';
       }
     } catch (error) {
       notice.textContent = typeof error === 'string' ? error : '比特浏览器操作未完成。';
@@ -701,6 +704,7 @@ function bindBitBrowserSettings() {
   list.addEventListener('click', () => void run({type:'listWindows'}));
   binding.addEventListener('change', controls);
   check.addEventListener('click', () => void run({type:'checkWindow', bindingId:binding.value}));
+  verify.addEventListener('click', () => void run({type:'verifyAccount', bindingId:binding.value}));
   close.addEventListener('click', () => { if (!busy) dialog.close(); });
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   dialog.addEventListener('close', () => { key.value = ''; });
