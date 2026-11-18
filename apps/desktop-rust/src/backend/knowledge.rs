@@ -1,0 +1,53 @@
+use super::{error, json_response, response, Backend, Body};
+use crate::workspace::knowledge;
+use hyper::{header::{self, HeaderValue}, Response, StatusCode, Uri};
+use std::{collections::HashMap, sync::Arc};
+
+pub(super) async fn handle(backend: Arc<Backend>, uri: &Uri) -> Response<Body> {
+    let path = uri.path().to_owned();
+    let mut fields = HashMap::new();
+    if let Some(query) = uri.query() {
+        let Ok(url) = tauri::Url::parse(&format!("http://localhost/?{query}")) else {
+            return error(StatusCode::BAD_REQUEST, "知识库参数无效");
+        };
+        for (name, value) in url.query_pairs() {
+            if fields.insert(name.into_owned(), value.into_owned()).is_some() {
+                return error(StatusCode::BAD_REQUEST, "知识库参数重复");
+            }
+        }
+    }
+    if path == "/api/knowledge/libraries" && !fields.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "知识库清单不需要额外参数");
+    }
+    let result = tokio::task::spawn_blocking(move || {
+        let app_data = &backend.engine.app_data;
+        if path == "/api/knowledge/libraries" {
+            return knowledge::libraries(app_data).map(|rows| json_response(StatusCode::OK, rows));
+        }
+        let read = |name: &str| fields.get(name).map(String::as_str).filter(|value| !value.is_empty()).ok_or("知识库参数不完整");
+        let (id, scope) = (read("libraryId")?, read("scope")?);
+        match path.as_str() {
+            "/api/knowledge/directory" => knowledge::list(app_data, id, scope, read("path")?, read("order")?, fields.get("cursor").map(String::as_str))
+                .map(|page| json_response(StatusCode::OK, page)),
+            "/api/knowledge/read" => knowledge::read(app_data, id, scope, read("path")?).map(|page| json_response(StatusCode::OK, page)),
+            "/api/knowledge/resolve" => knowledge::resolve_wiki(app_data, id, scope, read("document")?, read("wiki")?, false)
+                .map(|path| json_response(StatusCode::OK, serde_json::json!({"path":path}))),
+            "/api/knowledge/asset" => {
+                let name = if fields.contains_key("wiki") {
+                    knowledge::resolve_wiki(app_data,id,scope,read("document")?,read("wiki")?,true)?
+                } else { read("path")?.to_owned() };
+                knowledge::asset(app_data, id, scope, &name).map(|(mime, bytes)| {
+                let mut image = response(StatusCode::OK, mime, bytes);
+                image.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; sandbox"));
+                image
+                })
+            }
+            _ => Err("知识库入口不可用".into()),
+        }
+    }).await;
+    match result {
+        Ok(Ok(value)) => value,
+        Ok(Err(message)) => error(StatusCode::FORBIDDEN, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "知识库暂不可读取"),
+    }
+}

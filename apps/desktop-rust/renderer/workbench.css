@@ -66,6 +66,23 @@ body { margin: 0; }
 .module-button:hover, .module-button.nav-current { background: #eaeaea; }
 .rongjing-page { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
 .history-panes { display: grid; grid-template-columns: clamp(190px, 29vw, 290px) minmax(0, 1fr); flex: 1; min-height: 0; }
+.knowledge-panes { display: grid; grid-template-columns: minmax(180px, 235px) minmax(0, 1fr) minmax(125px, 185px); flex: 1; min-height: 0; }
+.knowledge-panes > * { overflow: auto; min-width: 0; padding: 14px; }
+.knowledge-sidebar { border-right: 1px solid rgb(0 0 0 / 8%); }
+.knowledge-sidebar label { display: grid; gap: 5px; margin-bottom: 8px; }
+.knowledge-sidebar select { width: 100%; font: inherit; }
+#knowledge-directory ul, #knowledge-contents { list-style: none; padding: 0; margin: 0; }
+#knowledge-directory button, #knowledge-contents button { display: block; width: 100%; text-align: left; padding: 7px; border: 0; border-radius: 6px; background: transparent; overflow-wrap: anywhere; }
+#knowledge-directory button:hover, #knowledge-contents button:hover { background: #f2f4ff; }
+#knowledge-document { line-height: 1.72; padding: 12px 25px 25px; overflow-wrap: anywhere; }
+#knowledge-document img { max-width: 100%; height: auto; }
+#knowledge-document pre, #knowledge-document table { max-width: 100%; overflow: auto; }
+#knowledge-document table { border-collapse: collapse; }
+#knowledge-document th, #knowledge-document td { border: 1px solid #ddd; padding: 4px 8px; }
+.knowledge-title { border-bottom: 1px solid #eee; margin-bottom: 14px; }
+.knowledge-title h2, .knowledge-contents h2 { font-size: 15px; margin: 0 0 9px; }
+.knowledge-contents { border-left: 1px solid rgb(0 0 0 / 8%); }
+@media (max-width: 760px) { .knowledge-panes { grid-template-columns: minmax(140px, 190px) minmax(0, 1fr); } .knowledge-contents { display: none; } }
 .visual-form { display: grid; grid-template-columns: minmax(0, 680px) minmax(0, 240px); gap: 20px; align-items: start; overflow: auto; padding: 14px 20px; }
 #visual-settings, .visual-options { display: grid; gap: 10px; }
 .visual-options { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
