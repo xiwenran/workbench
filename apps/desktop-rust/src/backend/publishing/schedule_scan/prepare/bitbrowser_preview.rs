@@ -1,5 +1,5 @@
 use super::{
-    super::attempt::{submit_observed, Snapshot},
+    super::attempt::{submit_observed, BrowserOrigin, Snapshot},
     feishu, plan_file, saved_authorization, valid_record_id, verify_scope, Facts, Key, Phase,
     Platform, ProjectAnchor, Store,
 };
@@ -304,6 +304,7 @@ fn prepare(
                 return Err("原比特预览或发布任务已变化，请重新确认发布".into());
             }
             let account_id = binding["accountId"].as_str().ok_or("原比特账号编号缺失")?;
+            let browser_origin = BrowserOrigin::for_binding(plan_id, &binding)?;
             let hash = remote.legacy_content_hash(record, title, description)?;
             let _prevent_cancel = store.lock()?;
             let receipt = submit_observed(
@@ -320,6 +321,7 @@ fn prepare(
                     content_hash: &hash,
                     observed_version: record_view["serverModifiedTime"].as_i64(),
                 },
+                Some(&browser_origin),
                 publication_host,
                 || {
                     publication_host()?;

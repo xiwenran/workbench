@@ -4,7 +4,8 @@ use super::{
 };
 use crate::backend::{
     publishing::{
-        schedule_scan::attempt::{FinalOutcome, SyncBasis},
+        bitbrowser,
+        schedule_scan::attempt::{BrowserOrigin, FinalOutcome, SyncBasis},
         yixiaoer::receipts::{lookup, Status},
     },
     Backend, Body,
@@ -74,8 +75,11 @@ pub(in crate::backend) async fn handle(
 fn selected<'a>(rows: &'a [PlanRow], input: &Check) -> Result<&'a PlanRow, String> {
     rows.iter()
         .find(|row| row.key.record_id == input.record_id && row.key.platform == input.platform)
-        .filter(|row| row.channel == "蚁小二")
-        .ok_or_else(|| "所选记录不在本准备清单的蚁小二任务中".into())
+        .filter(|row| {
+            row.channel == "蚁小二"
+                || (row.channel == "比特浏览器" && input.platform == "xiaohongshu")
+        })
+        .ok_or_else(|| "所选发布任务不在本准备清单中".into())
 }
 
 fn check(
@@ -112,6 +116,20 @@ fn check(
     {
         return Err("原发布账号授权已变化，请核对当前绑定".into());
     }
+    let browser = (row.channel == "比特浏览器")
+        .then(|| {
+            bitbrowser::bindings_for_preview(backend, &anchor, &input.project_id, &row.account)
+        })
+        .transpose()?;
+    let browser_origin = browser
+        .as_ref()
+        .map(|(binding, _)| BrowserOrigin::for_binding(&input.id, binding))
+        .transpose()?;
+    let account_id = if let Some((binding, _)) = &browser {
+        binding["accountId"].as_str().ok_or("原比特账号编号缺失")?
+    } else {
+        &row.account_id
+    };
     let current = || {
         schedule_is_current()?;
         verify_scope(backend, &anchor, &input.project_id)?;
@@ -124,6 +142,13 @@ fn check(
         if saved_authorization(&dir)?.1 != revision {
             return Err("原发布账号授权已变化，请核对当前绑定".into());
         }
+        if let Some(original) = &browser {
+            if &bitbrowser::bindings_for_preview(backend, &anchor, &input.project_id, &row.account)?
+                != original
+            {
+                return Err("原比特账号或连接已变化，请重新核对".into());
+            }
+        }
         let observed = plan_file(&store.dir, &input.project_id, &input.id)?
             .ok_or("准备任务已变化，请重新读取")?;
         if serde_json::to_value(observed).map_err(|_| "准备任务无法核对")? != original {
@@ -133,18 +158,28 @@ fn check(
     };
     let facts = || Facts::open(&backend.engine.app_data, &dir, &input.project_id);
     let saved = || {
-        facts()?.saved_receipt(
+        let receipt = facts()?.saved_receipt(
             &row.scope_hash,
             &input.platform,
             &input.record_id,
-            &row.account_id,
+            account_id,
             &row.account,
-        )
+        )?;
+        if receipt
+            .as_ref()
+            .is_some_and(|receipt| receipt.browser_origin != browser_origin)
+        {
+            return Err("原回执未登记同一渠道、准备清单和账号绑定，请核对原尝试".into());
+        }
+        Ok::<_, String>(receipt)
     };
     current()?;
     let receipt = saved()?;
     if action == ReceiptAction::SyncFeishu {
         let original = receipt.as_ref().ok_or("未找到原发布尝试")?;
+        if browser.is_some() && original.state != "published" {
+            return Err("请先从创作者中心核对原作品的发布终态".into());
+        }
         let _prevent_cancel = store.lock()?;
         facts()?.sync_final_outcome(
             &backend.engine.app_data,
@@ -165,8 +200,28 @@ fn check(
             "published" => (Status::Published, "saved"),
             "failed_confirmed" => (Status::Failed, "saved"),
             _ => match &receipt.task_id {
+                Some(post_id) if browser.is_some() => {
+                    let (binding, connection_revision) =
+                        browser.as_ref().ok_or("原比特绑定已变化")?;
+                    let submitted_at = receipt.created_at.ok_or("原比特回执缺少提交时间")?;
+                    let found = bitbrowser::observe_publication(
+                        backend,
+                        &input.project_id,
+                        binding,
+                        *connection_revision,
+                        post_id,
+                        &row.title,
+                        submitted_at,
+                        &current,
+                    )?;
+                    if found {
+                        (Status::Published, "creator-published-list")
+                    } else {
+                        (Status::Pending, "xiaohongshu-create-response")
+                    }
+                }
                 Some(task_id) => (
-                    lookup(backend, platform, task_id, &row.account_id, &current)?,
+                    lookup(backend, platform, task_id, account_id, &current)?,
                     "yixiaoer",
                 ),
                 None => (Status::Unknown, "saved"),
@@ -184,7 +239,8 @@ fn check(
         Status::Pending | Status::Unknown => None,
     };
     let mut recorded = source == "saved" && outcome.is_some();
-    if action == ReceiptAction::Reconcile && source == "yixiaoer" {
+    if action == ReceiptAction::Reconcile && matches!(source, "yixiaoer" | "creator-published-list")
+    {
         if let (Some(outcome), Some(original)) = (outcome, &receipt) {
             let _prevent_cancel = store.lock()?;
             facts()?.record_final_outcome(

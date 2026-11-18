@@ -1887,6 +1887,13 @@ try {
     else wasm.open_publishing();
   });
   publishingPage.addEventListener('click', event => {
+    const receipt = event.target.closest('[data-publishing-receipt]');
+    if (receipt) {
+      const {publishingReceipt, plan, record} = receipt.dataset;
+      transfer(JSON.stringify({action:publishingReceipt,id:plan,recordId:record}),
+        (ptr,len) => wasm.update_publishing_preparations(ptr,len));
+      return;
+    }
     const preparation = event.target.closest('[data-download-preparation], [data-cancel-preparation]');
     if (preparation) {
       const { downloadPreparation, cancelPreparation } = preparation.dataset;

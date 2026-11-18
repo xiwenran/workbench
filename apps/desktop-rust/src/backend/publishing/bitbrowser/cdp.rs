@@ -8,7 +8,9 @@ use std::{
 use tauri::Url;
 use tungstenite::{client::client_with_config, protocol::WebSocketConfig, Message, WebSocket};
 
+mod creator;
 mod preview;
+pub(super) use creator::observe_published;
 pub(super) use preview::prepare_picture;
 pub(in crate::backend::publishing) use preview::SubmitOutcome;
 pub(super) use preview::{submit_picture, Original, PreparedPage};
@@ -70,8 +72,14 @@ struct Browser {
 }
 
 enum AccountStatus {
-    Matched,
+    Matched(CreatorPage),
     Challenge,
+}
+
+struct CreatorPage {
+    session: String,
+    frame: String,
+    loader: String,
 }
 
 impl Browser {
@@ -172,6 +180,20 @@ pub(super) fn verify_account(
     }
     guard()?;
     let mut browser = Browser::connect(endpoint)?;
+    let target = create_owned_page(&mut browser, guard, true)?;
+    let verified = verify_page(&mut browser, &target, expected, guard)
+        .map_err(|message| format!("{message}。已保留本次核验页"))?;
+    if matches!(verified, AccountStatus::Challenge) {
+        return Err("小红书要求安全验证，核验已停止并保留本次页面".into());
+    }
+    close_owned_page(&mut browser, &target, guard)
+}
+
+fn create_owned_page(
+    browser: &mut Browser,
+    guard: &impl Fn() -> Result<(), String>,
+    minimized: bool,
+) -> Result<String, String> {
     let listed = browser.command("Target.getTargets", json!({}), None)?;
     let mut existing = HashSet::new();
     for item in listed["targetInfos"]
@@ -184,13 +206,12 @@ pub(super) fn verify_account(
         }
     }
     guard()?;
+    let mut options = json!({"url":"about:blank","background":minimized,"newWindow":true});
+    if minimized {
+        options["windowState"] = json!("minimized");
+    }
     let created = browser
-        .command(
-            "Target.createTarget",
-            json!({"url":"about:blank",
-        "background":true,"newWindow":true,"windowState":"minimized"}),
-            None,
-        )
+        .command("Target.createTarget", options, None)
         .map_err(|_| "账号核验页建立结果未知，请保留原窗口并检查是否已有新页")?;
     let target = field(&created, "targetId")?;
     if existing.contains(target) {
@@ -203,11 +224,14 @@ pub(super) fn verify_account(
     {
         return Err("核验页的实际归属已变化，请检查原窗口".into());
     }
-    let verified = verify_page(&mut browser, target, expected, guard)
-        .map_err(|message| format!("{message}。已保留本次核验页"))?;
-    if matches!(verified, AccountStatus::Challenge) {
-        return Err("小红书要求安全验证，核验已停止并保留本次页面".into());
-    }
+    Ok(target.to_owned())
+}
+
+fn close_owned_page(
+    browser: &mut Browser,
+    target: &str,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
     guard()?;
     let closed = browser
         .command("Target.closeTarget", json!({"targetId":target}), None)
@@ -281,7 +305,11 @@ fn verify_page(
                 {
                     return Err("账号核验期间创作者页面已变化".into());
                 }
-                return Ok(AccountStatus::Matched);
+                return Ok(AccountStatus::Matched(CreatorPage {
+                    session: session.into(),
+                    frame: frame_id.into(),
+                    loader: loader_id.into(),
+                }));
             }
             Some("identified" | "conflict") => return Err("创作者页面账号与原绑定不一致".into()),
             Some("challenge") => return Ok(AccountStatus::Challenge),

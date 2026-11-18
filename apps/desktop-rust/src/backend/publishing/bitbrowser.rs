@@ -237,6 +237,37 @@ pub(in crate::backend::publishing) fn publish_prepared(
     run().unwrap_or_else(SubmitOutcome::NotAttempted)
 }
 
+pub(in crate::backend::publishing) fn observe_publication(
+    backend: &Backend,
+    project: &str,
+    binding: &Value,
+    revision: u64,
+    post: &str,
+    title: &str,
+    submitted_at: i64,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<bool, String> {
+    guard()?;
+    let connection = local_connection(backend, project)?;
+    if connection.revision != revision {
+        return Err("原比特连接已变化".into());
+    }
+    let profile = binding["profileId"].as_str().ok_or("原比特窗口编号无效")?;
+    let account = binding["accountId"].as_str().ok_or("原比特账号编号无效")?;
+    let operation = backend
+        .publishing_bitbrowser
+        .windows
+        .take(&backend.engine.app_data, profile)?;
+    let runtime = runtime()?;
+    let window = runtime.block_on(operation.acquire(&connection, guard))?;
+    let published =
+        cdp::observe_published(&window.endpoint, account, post, title, submitted_at, guard)?;
+    runtime.block_on(operation.confirm_current(&connection, &window, guard))?;
+    runtime.block_on(operation.release(&connection, window, guard))?;
+    guard()?;
+    Ok(published)
+}
+
 #[derive(Deserialize)]
 #[serde(
     tag = "type",

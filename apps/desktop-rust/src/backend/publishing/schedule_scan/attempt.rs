@@ -8,7 +8,7 @@ use crate::{
 };
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Value};
 use sha2::{Digest, Sha256};
 use std::{io::ErrorKind, path::Path};
@@ -57,7 +57,30 @@ pub(super) struct SavedReceipt {
     pub(super) attempt_id: String,
     pub(super) state: String,
     pub(super) task_id: Option<String>,
+    pub(super) created_at: Option<i64>,
+    pub(super) browser_origin: Option<BrowserOrigin>,
     revision: String,
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct BrowserOrigin {
+    pub(super) preparation_id: String,
+    pub(super) binding_id: String,
+    pub(super) profile_id: String,
+}
+
+impl BrowserOrigin {
+    pub(super) fn for_binding(preparation: &str, binding: &Value) -> Result<Self, String> {
+        Ok(Self {
+            preparation_id: preparation.into(),
+            binding_id: binding["id"].as_str().ok_or("原比特绑定编号缺失")?.into(),
+            profile_id: binding["profileId"]
+                .as_str()
+                .ok_or("原比特窗口编号缺失")?
+                .into(),
+        })
+    }
 }
 
 impl Facts {
@@ -118,6 +141,11 @@ impl Facts {
             attempt_id: attempt_id.to_owned(),
             state: attempt["state"].as_str().ok_or(INVALID)?.to_owned(),
             task_id,
+            created_at: attempt["createdAt"].as_i64(),
+            browser_origin: attempt
+                .get("browserOrigin")
+                .map(|value| serde_json::from_value(value.clone()).map_err(|_| INVALID.to_owned()))
+                .transpose()?,
             revision: digest(raw.get().as_bytes()),
         }))
     }
@@ -150,6 +178,8 @@ struct Attempt<'a> {
     created_at: i64,
     events: &'a [Value],
     sync: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    browser_origin: Option<&'a BrowserOrigin>,
 }
 
 // Keep the JSON member order of the Electron store, including the nested scope.
@@ -161,6 +191,7 @@ fn encode(
     receipt: &Receipt,
     created_at: i64,
     events: &[Value],
+    browser_origin: Option<&BrowserOrigin>,
 ) -> Result<Vec<u8>, String> {
     use std::collections::BTreeMap;
     #[derive(Serialize)]
@@ -196,6 +227,7 @@ fn encode(
                 created_at,
                 events,
                 sync: json!({"state":"pending"}),
+                browser_origin,
             },
         )]),
     })
@@ -222,6 +254,7 @@ pub(super) fn submit_once(
         source,
         record_id,
         snapshot,
+        None,
         preflight,
         before_wire,
         || Ok(post()),
@@ -235,6 +268,7 @@ pub(super) fn submit_observed(
     source: &ScanSource,
     record_id: &str,
     snapshot: Snapshot<'_>,
+    browser_origin: Option<&BrowserOrigin>,
     preflight: impl Fn() -> Result<(), String>,
     before_wire: impl FnOnce() -> Result<(), String>,
     post: impl FnOnce() -> Result<Option<String>, String>,
@@ -265,7 +299,15 @@ pub(super) fn submit_observed(
         task_id: None,
     };
     let mut events = vec![json!({"state": receipt.state, "at": now})];
-    let initial = encode(&scope, &permit_id, &snapshot, &receipt, now, &events)?;
+    let initial = encode(
+        &scope,
+        &permit_id,
+        &snapshot,
+        &receipt,
+        now,
+        &events,
+        browser_origin,
+    )?;
 
     let lock = acquire(&root, &retired, &scope)?;
     let available = (|| {
@@ -314,7 +356,15 @@ pub(super) fn submit_observed(
         State::Unknown
     };
     events.push(json!({"state": receipt.state, "at": now_ms(), "taskId": receipt.task_id}));
-    let updated = encode(&scope, &permit_id, &snapshot, &receipt, now, &events)?;
+    let updated = encode(
+        &scope,
+        &permit_id,
+        &snapshot,
+        &receipt,
+        now,
+        &events,
+        browser_origin,
+    )?;
     save(
         &root,
         &retired,

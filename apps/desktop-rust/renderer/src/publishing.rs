@@ -30,6 +30,8 @@ struct Preparations {
     error: String,
     notice: String,
     retry: Option<(String, String)>,
+    receipt_pending: Option<(u32, String, String, bool)>,
+    receipt: Option<Value>,
 }
 
 #[derive(Default)]
@@ -134,11 +136,54 @@ pub unsafe extern "C" fn update_publishing_preparations(ptr: *mut u8, len: usize
     };
     let outgoing = STATE.with(|state| {
         let mut page = state.borrow_mut();
-        if page.panel != 2 || page.activity || page.preparations.pending.is_some() {
+        if page.panel != 2
+            || page.activity
+            || page.preparations.pending.is_some()
+            || page.preparations.receipt_pending.is_some()
+        {
             return None;
         }
         let project = page.project.clone()?;
-        let (url, body) = match input["action"].as_str()? {
+        let action = input["action"].as_str()?;
+        if matches!(action, "verifyReceipt" | "syncReceipt") {
+            let id = input["id"].as_str()?;
+            let record = input["recordId"].as_str()?;
+            let sync = action == "syncReceipt";
+            let preparations = &mut page.preparations;
+            if !preparations.rows.iter().any(|plan| {
+                plan["id"] == id
+                    && plan["phase"] == "materials_ready"
+                    && rows(&plan["rows"]).iter().any(|row| {
+                        row["recordId"] == record
+                            && row["platform"] == "xiaohongshu"
+                            && row["channel"] == "比特浏览器"
+                    })
+            }) || (sync
+                && !preparations.receipt.as_ref().is_some_and(|receipt| {
+                    receipt["id"] == id
+                        && receipt["recordId"] == record
+                        && receipt["recorded"] == true
+                        && receipt["status"] == "published"
+                        && receipt["synced"] != true
+                }))
+            {
+                return None;
+            }
+            let request = next_request();
+            preparations.receipt_pending = Some((request, id.into(), record.into(), sync));
+            preparations.error.clear();
+            preparations.notice.clear();
+            page.render();
+            let route = if sync {
+                "/api/publishing/preparations/sync"
+            } else {
+                "/api/publishing/preparations/reconcile"
+            };
+            let body = json!({"projectId":project,"id":id,"recordId":record,
+                "platform":"xiaohongshu","confirmed":sync});
+            return Some((route, body.to_string(), request));
+        }
+        let (url, body) = match action {
             "cancel" | "materials" => {
                 let id = input["id"].as_str()?;
                 let materials = input["action"] == "materials";
@@ -472,6 +517,40 @@ pub(super) fn receive(request: u32, status: u32, value: Option<&Value>) -> bool 
         let mut page = state.borrow_mut();
         if page
             .preparations
+            .receipt_pending
+            .as_ref()
+            .is_some_and(|pending| pending.0 == request)
+        {
+            let (_, id, record, sync) = page.preparations.receipt_pending.take().unwrap();
+            if let Some(result) = value.filter(|data| {
+                status == 200
+                    && data["projectId"].as_str() == page.project.as_deref()
+                    && data["id"] == id
+                    && data["recordId"] == record
+                    && data["platform"] == "xiaohongshu"
+                    && (!sync || data["synced"] == true)
+            }) {
+                let status = match result["status"].as_str() {
+                    Some("published") if sync => "飞书已读回原记录的发布状态。",
+                    Some("published") => "创作者中心已确认原作品发布。",
+                    Some("pending") => "平台已受理，创作者中心尚未确认发布。",
+                    Some("failed") => "本次发布尝试已确认失败。",
+                    _ if result["attemptId"].is_null() => "该记录尚无发布尝试。",
+                    _ => "原发布结果待核对。",
+                };
+                page.preparations.notice = status.into();
+                page.preparations.receipt = Some(result.clone());
+            } else {
+                page.preparations.error = value
+                    .and_then(|data| data["error"].as_str())
+                    .unwrap_or("原发布结果未能核对，请重试。")
+                    .into();
+            }
+            page.render();
+            return true;
+        }
+        if page
+            .preparations
             .pending
             .is_some_and(|(expected, _)| expected == request)
         {
@@ -700,7 +779,9 @@ impl Page {
                 1 => render_current(&mut html, data),
                 2 => {
                     if !self.activity {
-                        if let Some((project, cwd)) = self.project.as_deref().zip(self.project_path.as_deref()) {
+                        if let Some((project, cwd)) =
+                            self.project.as_deref().zip(self.project_path.as_deref())
+                        {
                             write!(html, "<button type=\"button\" data-open-publishing-conversation=\"{}\" data-cwd=\"{}\">在 AI 对话中查询</button>", escape(project), escape(cwd)).unwrap();
                         }
                         render_schedule_scan(&mut html, &self.scan, &self.preparations);
@@ -833,6 +914,13 @@ fn render_preparations(html: &mut String, data: &Preparations) {
     if data.pending.is_some_and(|(_, mutation)| mutation) {
         html.push_str("<p role=\"status\">正在核对准备清单…</p>");
     }
+    if let Some((_, _, _, sync)) = &data.receipt_pending {
+        html.push_str(if *sync {
+            "<p role=\"status\">正在同步飞书…</p>"
+        } else {
+            "<p role=\"status\">正在核对原作品…</p>"
+        });
+    }
     if data.rows.is_empty() {
         return;
     }
@@ -849,12 +937,37 @@ fn render_preparations(html: &mut String, data: &Preparations) {
         for row in rows(&batch["rows"]) {
             write!(
                 html,
-                "<li>{} · {} · {}</li>",
+                "<li>{} · {} · {}",
                 text(row, "title", "未命名记录"),
                 text(row, "account", "账号未填写"),
                 text(row, "publishTimeDisplay", "时间未填写")
             )
             .unwrap();
+            if batch["phase"] == "materials_ready"
+                && row["channel"] == "比特浏览器"
+                && row["platform"] == "xiaohongshu"
+            {
+                let id = text(batch, "id", "");
+                let record = text(row, "recordId", "");
+                let receipt = data.receipt.as_ref().filter(|receipt| {
+                    receipt["id"] == batch["id"] && receipt["recordId"] == row["recordId"]
+                });
+                let disabled = if data.receipt_pending.is_some() || data.pending.is_some() {
+                    " disabled"
+                } else {
+                    ""
+                };
+                if receipt.is_some_and(|receipt| receipt["synced"] == true) {
+                    html.push_str(" <small>已同步飞书</small>");
+                } else if receipt.is_some_and(|receipt| {
+                    receipt["recorded"] == true && receipt["status"] == "published"
+                }) {
+                    write!(html, " <button type=\"button\" data-publishing-receipt=\"syncReceipt\" data-plan=\"{id}\" data-record=\"{record}\"{disabled}>同步飞书</button>").unwrap();
+                } else {
+                    write!(html, " <button type=\"button\" data-publishing-receipt=\"verifyReceipt\" data-plan=\"{id}\" data-record=\"{record}\"{disabled}>核对发布结果</button>").unwrap();
+                }
+            }
+            html.push_str("</li>");
         }
         html.push_str("</ul>");
         if batch["phase"] == "awaiting_materials" && data.pending.is_none() {
