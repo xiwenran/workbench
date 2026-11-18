@@ -3,6 +3,7 @@ fn main() {
         "workbench_pick_directory",
         "workbench_pick_attachments",
         "workbench_export_rongjing",
+        "workbench_export_document_pages",
         "workbench_codex_login",
         "workbench_register_knowledge",
     ]);

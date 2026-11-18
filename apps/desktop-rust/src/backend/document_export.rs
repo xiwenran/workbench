@@ -58,8 +58,11 @@ pub(crate) fn folder_documents(folder: &Path, format: Format) -> Result<Vec<Path
     let mut paths = Vec::new();
     for entry in fs::read_dir(folder).map_err(|_| "资料目录不可读取")? {
         let entry = entry.map_err(|_| "资料目录不可读取")?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
         if !entry.file_type().map_err(|_| "资料类型不可读取")?.is_file()
-            || entry.file_name().to_string_lossy().starts_with("~$")
+            || name.starts_with('.')
+            || name.starts_with("~$")
         {
             continue;
         }

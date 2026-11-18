@@ -59,6 +59,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
                 .permission("allow-workbench-pick-directory")
                 .permission("allow-workbench-pick-attachments")
                 .permission("allow-workbench-export-rongjing")
+                .permission("allow-workbench-export-document-pages")
                 .permission("allow-workbench-codex-login")
                 .permission("allow-workbench-register-knowledge");
             app.add_capability(capability)?;

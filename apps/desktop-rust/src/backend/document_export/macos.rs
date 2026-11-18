@@ -1,4 +1,4 @@
-use super::{run_tool, Format};
+use super::{run_tool, Format, MAX_BYTES};
 use image::{ImageFormat, RgbaImage};
 use std::ffi::{c_char, c_void, CString};
 use std::fs::File;
@@ -11,6 +11,8 @@ use std::time::Duration;
 
 #[path = "office_package.rs"]
 mod office_package;
+#[path = "office_staging.rs"]
+mod office_staging;
 
 pub(super) fn preserve_quarantine(source: &File, copy: &File) -> Result<(), String> {
     let attribute = c"com.apple.quarantine";
@@ -68,18 +70,25 @@ pub(super) fn convert_office(input: &Path, output: &Path, format: Format) -> Res
         .map_err(|_| "无法保留 Office 下载来源标记")?;
     preserve_quarantine(&original, &safe_file)?;
     drop(safe_file);
-    let mut command = Command::new("/usr/bin/osascript");
-    command
-        .args(["-e", script])
-        .arg(&safe_input)
-        .arg(output)
-        .arg(safe_input.file_name().ok_or("Office 资料名称无效")?);
-    run_tool(
-        command,
-        &format!("{name} 导出 PDF"),
-        Duration::from_secs(930),
-    )
-    .map(|_| ())
+    let invoke = |source: &Path, pdf: &Path| {
+        let mut command = Command::new("/usr/bin/osascript");
+        command
+            .args(["-e", script])
+            .arg(source)
+            .arg(pdf)
+            .arg(source.file_name().ok_or("Office 资料名称无效")?);
+        run_tool(
+            command,
+            &format!("{name} 导出 PDF"),
+            Duration::from_secs(930),
+        )
+        .map(|_| ())
+    };
+    if matches!(format, Format::PowerPoint) {
+        office_staging::convert_powerpoint(&safe_input, output, invoke)
+    } else {
+        invoke(&safe_input, output)
+    }
 }
 
 pub(super) fn render_pdf(input: &Path, destination: &Path, max_pages: u32) -> Result<u32, String> {
