@@ -96,6 +96,23 @@ fn find_skill<'a>(catalogue: &'a Value, path: &str) -> Option<&'a Value> {
         .find(|skill| skill["path"] == path)
 }
 
+pub(crate) fn managed_skill(
+    engine: &Engine,
+    cwd: &Path,
+    name: &str,
+) -> Result<Option<Value>, String> {
+    let path = engine.codex_home.join("skills").join(name).join("SKILL.md");
+    if dunce::canonicalize(&path).ok().as_ref() != Some(&path) {
+        return Ok(None);
+    }
+    let server = engine.server()?;
+    let catalogue = read(&server, cwd, true)?;
+    find_skill(&catalogue, path.to_str().ok_or("技能路径无效")?)
+        .filter(|skill| skill["name"] == name && skill["enabled"] == true)
+        .map(skill_item)
+        .transpose()
+}
+
 pub(super) fn skill_item(value: &Value) -> Result<Value, String> {
     let name = value["name"]
         .as_str()

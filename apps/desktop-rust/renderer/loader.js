@@ -266,7 +266,8 @@ function deliver(request, status, buffer) {
   wasm.receive(request, status, ptr, buffer.byteLength);
   if (wasm.take_knowledge_save_ack() && knowledgeEditorDialog.open) knowledgeEditorDialog.close();
   if ((!historyPage.hidden && wasm.open_history_conversation()) || (!visualPage.hidden && wasm.open_visual_conversation())
-    || (!knowledgePage.hidden && wasm.open_knowledge_conversation())) {
+    || (!knowledgePage.hidden && wasm.open_knowledge_conversation())
+    || (productsPage && !productsPage.hidden && wasm.open_product_conversation())) {
     activateModule('conversation');
   }
 }
@@ -1899,6 +1900,23 @@ try {
     updateProduct({action:form.dataset.productAction,...Object.fromEntries(new FormData(form))});
   });
   productsPage?.addEventListener('click', event => {
+    const conversation = event.target.closest('[data-product-conversation]');
+    if (conversation) {
+      updateProduct({action:'start',task:conversation.dataset.productConversation,requestId:crypto.randomUUID()});
+      return;
+    }
+    const resume = event.target.closest('[data-resume-product]');
+    if (resume) {
+      if (transfer(resume.dataset.resumeProduct, (ptr,len) => wasm.resume_product_conversation(ptr,len))) {
+        activateModule('conversation');
+      }
+      return;
+    }
+    const history = event.target.closest('[data-product-history], [data-product-history-more]');
+    if (history) {
+      updateProduct({action:history.hasAttribute('data-product-history-more')?'historyMore':'history'});
+      return;
+    }
     const preview = event.target.closest('[data-product-preview]');
     if (preview) {
       const ready = transfer(preview.dataset.productPreview, (ptr,len) => wasm.open_product_preview(ptr,len));
@@ -1912,6 +1930,14 @@ try {
       productTrash.dataset.templateId = remove.dataset.productTrash;
       document.getElementById('product-trash-message').textContent = '将「' + remove.dataset.productName + '」移入模板回收区。';
       productTrash.showModal();
+    }
+  });
+  productsPage?.addEventListener('change', event => {
+    const choice = event.target.closest('[data-product-template-choice]');
+    if (choice) {
+      const id = choice.dataset.productTemplateChoice;
+      updateProduct({action:'toggleTemplate',id});
+      productsPage.querySelector(`[data-product-template-choice="${id}"]`)?.focus({preventScroll:true});
     }
   });
   productTrash?.addEventListener('close', () => {

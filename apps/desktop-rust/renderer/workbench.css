@@ -282,3 +282,5 @@ body { margin: 0; }
 .product-preview-images { display: grid; gap: 12px; }
 .product-preview-images figure { margin: 0; }
 .product-preview-images img { display: block; max-width: min(72vw, 780px); max-height: 64vh; object-fit: contain; }
+.product-conversations { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 10px; }
+.product-template-choice { display: flex; align-items: center; gap: 4px; margin-block: 5px; }

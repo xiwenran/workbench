@@ -16,6 +16,7 @@ use std::{
 };
 use time::{macros::format_description, OffsetDateTime};
 use uuid::Uuid;
+mod conversation;
 
 const PREFIX: &str = "/api/xiaohongshu-products/";
 const TEMPLATES: &[(&str, &str)] = &[
@@ -36,6 +37,8 @@ pub(super) enum Action {
     Add,
     Trash(String),
     Batch,
+    ListConversations(String, Option<String>),
+    StartConversation,
 }
 
 pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
@@ -52,6 +55,15 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         }
         (&Method::POST, "templates") => Some(Action::Add),
         (&Method::POST, "batches") => Some(Action::Batch),
+        (&Method::POST, "conversations") => Some(Action::StartConversation),
+        (&Method::GET, "conversations") => {
+            let url = tauri::Url::parse(&format!("http://localhost{uri}")).ok()?;
+            let values: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+            Some(Action::ListConversations(
+                values.get("projectId")?.clone(),
+                values.get("cursor").cloned(),
+            ))
+        }
         (&Method::GET, _) => {
             let id = path.strip_prefix("templates/")?.strip_suffix("/preview")?;
             (custom_id(id) || TEMPLATES.iter().any(|(name, _)| *name == id))
@@ -85,7 +97,10 @@ pub(super) async fn handle(
     action: Action,
     request: Request<Incoming>,
 ) -> Response<Body> {
-    let body = if matches!(action, Action::Add | Action::Batch) {
+    let body = if matches!(
+        action,
+        Action::Add | Action::Batch | Action::StartConversation
+    ) {
         match Limited::new(request.into_body(), 32768).collect().await {
             Ok(body) => body.to_bytes(),
             Err(_) => return error(StatusCode::BAD_REQUEST, "商品请求格式无效"),
@@ -97,6 +112,17 @@ pub(super) async fn handle(
         let app = &backend.engine.app_data;
         let resources = backend.engine.runtime.resources();
         match action {
+            Action::StartConversation => {
+                let input = serde_json::from_slice(&body).map_err(|_| "商品会话请求格式无效")?;
+                Ok(json_response(
+                    StatusCode::CREATED,
+                    conversation::start(&backend, input)?,
+                ))
+            }
+            Action::ListConversations(project, cursor) => Ok(json_response(
+                StatusCode::OK,
+                conversation::list(&backend, &project, cursor)?,
+            )),
             Action::Workspace(project) => {
                 let (path, root) = project_directory(&backend, &project)?;
                 let groups = catalog(resources, app)?;

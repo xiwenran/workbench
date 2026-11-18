@@ -12,6 +12,8 @@ enum Action {
     Add,
     Trash,
     Batch,
+    Start,
+    Threads,
 }
 
 #[derive(Default)]
@@ -22,6 +24,11 @@ struct Page {
     workspace: Option<Value>,
     notice: String,
     error: String,
+    selected: Vec<String>,
+    ready: Option<Value>,
+    retry: Option<(Value, String)>,
+    threads: Option<Vec<Value>>,
+    cursor: Option<String>,
 }
 
 thread_local! {
@@ -72,8 +79,38 @@ pub unsafe extern "C" fn update_products(ptr: *mut u8, size: usize) {
         if page.pending.is_some() {
             return;
         }
+        let action = input["action"].as_str();
+        if action == Some("toggleTemplate") {
+            if let Some(id) = input["id"].as_str().filter(|id| {
+                page.templates().iter().any(|group| group["id"] == *id)
+            }) {
+                if let Some(index) = page.selected.iter().position(|item| item == id) {
+                    page.selected.remove(index);
+                } else {
+                    page.selected.push(id.into());
+                }
+                page.render();
+            }
+            return;
+        }
         let Some((project, _)) = page.project.as_ref() else { return };
-        let (action, path, body) = match input["action"].as_str() {
+        if matches!(action, Some("history" | "historyMore")) {
+            let mut url = format!("{API}conversations?projectId={project}");
+            if action == Some("historyMore") {
+                let Some(cursor) = page.cursor.as_deref() else { return };
+                write!(url,"&cursor={}",percent_encoding::utf8_percent_encode(cursor,percent_encoding::NON_ALPHANUMERIC)).unwrap();
+            } else {
+                page.threads = None;
+                page.cursor = None;
+            }
+            let request = next_request();
+            page.pending = Some((request, Action::Threads));
+            page.error.clear();
+            page.render();
+            get(url.as_ptr(), url.len(), request);
+            return;
+        }
+        let (action, path, body) = match action {
             Some("add") => (Action::Add, format!("{API}templates"), json!({
                 "projectId": project, "name": input["name"], "referencePath": input["referencePath"]
             })),
@@ -88,6 +125,17 @@ pub unsafe extern "C" fn update_products(ptr: *mut u8, size: usize) {
                 }
                 (Action::Trash, format!("{API}templates/{id}/trash"), json!({}))
             }
+            Some("start") => {
+                let Some(task) = input["task"].as_str().filter(|task| matches!(*task, "templates" | "drive" | "upload")) else { return };
+                let Some(received) = input["requestId"].as_str().filter(|id| thread_id(id)) else { return };
+                let template_ids = if task == "templates" { page.selected.clone() } else { Vec::new() };
+                let mut start = json!({"projectId":project,"task":task,"templateIds":template_ids});
+                let request_id = page.retry.as_ref().filter(|(key,_)| *key == start)
+                    .map(|(_,id)| id.clone()).unwrap_or_else(|| received.to_owned());
+                page.retry = Some((start.clone(), request_id.clone()));
+                start["requestId"] = request_id.into();
+                (Action::Start, format!("{API}conversations"), start)
+            }
             _ => return,
         };
         let request = next_request();
@@ -98,6 +146,36 @@ pub unsafe extern "C" fn update_products(ptr: *mut u8, size: usize) {
         page.render();
         post(path.as_ptr(), path.len(), body.as_ptr(), body.len(), request);
     });
+}
+
+#[no_mangle]
+pub extern "C" fn open_product_conversation() -> bool {
+    let ready = PAGE.with(|page| page.borrow_mut().ready.take());
+    let Some(reply) = ready else { return false };
+    let notice = reply["notice"].as_str().unwrap_or_default().to_owned();
+    let opened = super::history::open_project_conversation(reply);
+    if opened && !notice.is_empty() {
+        super::show_directory_notice(&notice);
+    }
+    opened
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn resume_product_conversation(ptr: *mut u8, size: usize) -> bool {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, size));
+    let Ok(id) = std::str::from_utf8(&bytes) else {
+        return false;
+    };
+    let owned = PAGE.with(|page| {
+        page.borrow()
+            .threads
+            .as_ref()
+            .is_some_and(|threads| threads.iter().any(|thread| thread["id"] == id))
+    });
+    if owned && thread_id(id) {
+        super::request_thread(id);
+    }
+    owned && thread_id(id)
 }
 
 #[no_mangle]
@@ -154,7 +232,44 @@ pub(super) fn receive(request: u32, status: u32, result: Option<&Value>) -> bool
                             .as_ref()
                             .is_some_and(|(id, _)| result["projectId"] == *id) =>
                 {
+                    let groups = result["templates"].as_array().unwrap();
+                    page.selected
+                        .retain(|id| groups.iter().any(|group| group["id"] == *id));
                     page.workspace = Some(result.clone());
+                }
+                Action::Start
+                    if result["link"]["rustReadOnly"] == true
+                        && page.project.as_ref().is_some_and(|(id, cwd)| {
+                            result["link"]["projectId"] == *id && result["link"]["cwd"] == *cwd
+                        })
+                        && result["draftState"]["draft"].is_string()
+                        && result["thread"]["id"].as_str().is_some_and(thread_id) =>
+                {
+                    page.notice = result["notice"].as_str().unwrap_or_default().into();
+                    page.ready = Some(result.clone());
+                    page.retry = None;
+                }
+                Action::Threads
+                    if result["threads"].is_array()
+                        && page
+                            .project
+                            .as_ref()
+                            .is_some_and(|(id, _)| result["projectId"] == *id) =>
+                {
+                    let next = result["nextCursor"]
+                        .as_str()
+                        .filter(|value| !value.is_empty());
+                    page.cursor = next
+                        .filter(|next| page.cursor.as_deref() != Some(*next))
+                        .map(str::to_owned);
+                    let threads = page.threads.get_or_insert_with(Vec::new);
+                    for row in result["threads"].as_array().unwrap() {
+                        if row["id"].as_str().is_some_and(thread_id)
+                            && !threads.iter().any(|item| item["id"] == row["id"])
+                        {
+                            threads.push(row.clone());
+                        }
+                    }
                 }
                 Action::Add if result["custom"] == true && result["id"].is_string() => {
                     page.notice = "模板已登记。".into();
@@ -232,6 +347,39 @@ impl Page {
                 )
                 .unwrap();
             }
+            let disabled = if self.pending.is_some() {
+                " disabled"
+            } else {
+                ""
+            };
+            write!(html, "<div class=\"product-conversations\"><button type=\"button\" data-product-conversation=\"templates\"{disabled}>模板生成</button><button type=\"button\" data-product-conversation=\"drive\"{disabled}>网盘资料</button><button type=\"button\" data-product-conversation=\"upload\"{disabled}>商品上传</button><button type=\"button\" data-product-history{disabled}>会话记录</button></div>").unwrap();
+            if let Some(threads) = &self.threads {
+                html.push_str(
+                    "<section aria-label=\"商品会话记录\"><ul class=\"publishing-rows\">",
+                );
+                for thread in threads {
+                    let id = thread["id"].as_str().unwrap_or_default();
+                    let label = thread["name"]
+                        .as_str()
+                        .filter(|name| !name.is_empty())
+                        .or_else(|| thread["preview"].as_str().filter(|text| !text.is_empty()))
+                        .unwrap_or("商品会话");
+                    write!(
+                        html,
+                        "<li><button type=\"button\" data-resume-product=\"{id}\">{}</button></li>",
+                        escape(label)
+                    )
+                    .unwrap();
+                }
+                if threads.is_empty() {
+                    html.push_str("<li>暂无商品会话。</li>");
+                }
+                html.push_str("</ul>");
+                if self.cursor.is_some() {
+                    write!(html, "<button type=\"button\" data-product-history-more{disabled}>加载更多</button>").unwrap();
+                }
+                html.push_str("</section>");
+            }
             html.push_str("<div class=\"product-templates\">");
             for group in self.templates() {
                 let Some(id) = group["id"].as_str().filter(|id| safe_id(id)) else {
@@ -243,6 +391,12 @@ impl Page {
                 let title = group["name"].as_str().unwrap_or_default();
                 write!(html, "<article><button type=\"button\" class=\"product-template\" data-product-preview=\"{id}\"><img src=\"{}\" loading=\"lazy\" alt=\"\"><span>{}</span><small>{} 张</small></button>",
                     escape(url), escape(title), images(group).len()).unwrap();
+                let checked = if self.selected.iter().any(|choice| choice == id) {
+                    " checked"
+                } else {
+                    ""
+                };
+                write!(html, "<label class=\"product-template-choice\"><input type=\"checkbox\" data-product-template-choice=\"{id}\"{checked}{disabled}>用于模板生成</label>").unwrap();
                 if group["custom"] == true && images(group).len() == 1 {
                     trash_button(&mut html, group, self.pending.is_some());
                 }
