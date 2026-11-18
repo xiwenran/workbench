@@ -10,7 +10,17 @@ use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
 use tokio::io::AsyncReadExt;
 
-pub(super) async fn change(backend: Arc<Backend>, save: bool, body: Incoming) -> Response<Body> {
+pub(super) enum Change {
+    SaveReply,
+    Confirm,
+    Continue,
+}
+
+pub(super) async fn change(
+    backend: Arc<Backend>,
+    action: Change,
+    body: Incoming,
+) -> Response<Body> {
     let body = match Limited::new(body, 16 * 1024).collect().await {
         Ok(body) => body.to_bytes(),
         Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "创作记录请求过大"),
@@ -31,24 +41,41 @@ pub(super) async fn change(backend: Arc<Backend>, save: bool, body: Incoming) ->
                 .filter(|value| !value.is_empty())
                 .ok_or("缺少创作记录编号")
         };
-        if save && fields.len() == 3 {
-            let (thread, turn, item) = (read("threadId")?, read("turnId")?, read("itemId")?);
-            let (text, project) =
-                crate::conversations::saved_reply(&backend.engine, thread, turn, item)?;
-            history::save_reply(
-                &backend.workspace,
-                project.as_deref(),
-                thread,
-                turn,
-                item,
-                &text,
-            )
-            .map_err(|error| error.to_string())
-        } else if !save && fields.len() == 2 {
-            history::confirm(&backend.workspace, read("projectId")?, read("id")?)
+        match action {
+            Change::SaveReply if fields.len() == 3 => {
+                let (thread, turn, item) = (read("threadId")?, read("turnId")?, read("itemId")?);
+                let (text, project) =
+                    crate::conversations::saved_reply(&backend.engine, thread, turn, item)?;
+                history::save_reply(
+                    &backend.workspace,
+                    project.as_deref(),
+                    thread,
+                    turn,
+                    item,
+                    &text,
+                )
                 .map_err(|error| error.to_string())
-        } else {
-            Err("创作记录请求格式无效".into())
+            }
+            Change::Confirm if fields.len() == 2 => {
+                history::confirm(&backend.workspace, read("projectId")?, read("id")?)
+                    .map_err(|error| error.to_string())
+            }
+            Change::Continue if fields.len() == 3 => {
+                let (project, id, request_id) =
+                    (read("projectId")?, read("id")?, read("requestId")?);
+                let (cwd, attachment) = history::continuation(&backend.workspace, project, id)
+                    .map_err(|error| error.to_string())?;
+                crate::conversations::sending::continue_from_history(
+                    &backend.engine,
+                    &backend.workspace,
+                    &cwd,
+                    project,
+                    id,
+                    request_id,
+                    attachment,
+                )
+            }
+            _ => Err("创作记录请求格式无效".into()),
         }
     })
     .await;

@@ -264,6 +264,15 @@ mod tests {
         let confirmed = history::confirm(&workspace, project_id, item).unwrap();
         assert_eq!(confirmed["item"]["status"], "confirmed");
         assert_eq!(confirmed["text"], text);
+        let (cwd, attachment) = history::continuation(&workspace, project_id, item).unwrap();
+        let request = "00000000-0000-4000-8000-000000000062";
+        let opened = sending::continue_from_history(&engine, &workspace, &cwd, project_id, item, request, attachment.clone()).unwrap();
+        assert_ne!(opened["thread"]["id"], thread);
+        assert_eq!(opened["link"]["projectId"], project_id);
+        assert_eq!(opened["draftState"]["attachments"], json!([attachment.clone()]));
+        let reopened = sending::continue_from_history(&engine, &workspace, &cwd, project_id, item, request, attachment).unwrap();
+        assert_eq!(reopened["thread"]["id"], opened["thread"]["id"]);
+        assert_eq!(history::detail(&workspace, project_id, item).unwrap()["text"], text);
     }
 
     #[test]

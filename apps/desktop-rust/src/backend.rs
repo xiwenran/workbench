@@ -304,9 +304,13 @@ async fn route(
         videos::handle(backend.clone(), action, request).await
     } else if method == Method::GET && matches!(path, "/api/history" | "/api/history/detail" | "/api/history/file") {
         history::handle(backend.clone(), request.uri()).await
-    } else if method == Method::POST && matches!(path, "/api/history/save-reply" | "/api/history/confirm") {
-        let save = path == "/api/history/save-reply";
-        history::change(backend.clone(), save, request.into_body()).await
+    } else if method == Method::POST && matches!(path, "/api/history/save-reply" | "/api/history/confirm" | "/api/history/continue") {
+        let action = match path {
+            "/api/history/save-reply" => history::Change::SaveReply,
+            "/api/history/continue" => history::Change::Continue,
+            _ => history::Change::Confirm,
+        };
+        history::change(backend.clone(), action, request.into_body()).await
     } else if let Some(action) = project_action(method, path) {
         project_request(backend.clone(), action, request.into_body()).await
     } else if let Some(thread) = turn_queue::thread(method, path) {

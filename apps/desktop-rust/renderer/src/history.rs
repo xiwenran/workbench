@@ -3,42 +3,164 @@ use super::{
     transcript::{escape, url_value},
 };
 use serde_json::{json, Value};
-use std::{cell::RefCell, fmt::Write};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
 
 const LIST: u32 = 26;
 const DETAIL: u32 = 27;
 const SAVE_NOTICE: u32 = 28;
+const TOOLS: u32 = 29;
 
 #[derive(Default)]
 struct History {
     list_request: Option<u32>,
     detail_request: Option<u32>,
     confirmation: Option<(u32, usize)>,
+    continuing: Option<(u32, usize)>,
+    continuation_attempts: BTreeMap<(String, String), String>,
     selected: Option<usize>,
     records: Vec<Value>,
     errors: Vec<String>,
+    since: u64,
+    tool: String,
 }
 
 thread_local! {
     static STATE: RefCell<History> = RefCell::new(History::default());
     static SAVING_REPLY: RefCell<Option<(u32, String)>> = const { RefCell::new(None) };
+    static CONTINUED: RefCell<Option<Value>> = const { RefCell::new(None) };
 }
 
 #[no_mangle]
 pub extern "C" fn open_history() {
-    if STATE.with(|state| state.borrow().confirmation.is_some()) {
+    if STATE.with(|state| {
+        let state = state.borrow();
+        state.confirmation.is_some() || state.continuing.is_some()
+    }) {
         return;
     }
     let request = next_request();
     STATE.with(|state| {
-        *state.borrow_mut() = History {
-            list_request: Some(request),
-            ..Default::default()
-        }
+        let mut state = state.borrow_mut();
+        state.list_request = Some(request);
+        state.detail_request = None;
+        state.selected = None;
+        state.records.clear();
+        state.errors.clear();
     });
     markup(LIST, "<p role=\"status\">正在读取记录…</p>");
     markup(DETAIL, "");
     request_get("/api/history", request);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn filter_history(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
+        return;
+    };
+    let (Some(tool), Some(since)) = (input["tool"].as_str(), input["since"].as_u64()) else {
+        return;
+    };
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        state.since = since;
+        state.tool = tool.to_owned();
+    });
+    apply_filters();
+}
+
+fn visible(state: &History, item: &Value) -> bool {
+    (state.tool.is_empty() || item["tool"] == state.tool)
+        && item["timestamp"].as_u64().unwrap_or(0) >= state.since
+}
+
+fn apply_filters() {
+    let next = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.list_request.is_some() {
+            return None;
+        }
+        if state
+            .selected
+            .is_some_and(|index| visible(&state, &state.records[index]))
+        {
+            return Some((state.selected, false));
+        }
+        state.selected = None;
+        state.detail_request = None;
+        Some((
+            state.records.iter().position(|item| visible(&state, item)),
+            true,
+        ))
+    });
+    match next {
+        Some((Some(index), true)) => select_history(index),
+        Some((None, _)) => {
+            render_list();
+            markup(DETAIL, "");
+        }
+        Some(_) => render_list(),
+        None => (),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn continue_history(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(proposed) = std::str::from_utf8(&bytes) else {
+        return;
+    };
+    let request = next_request();
+    let input = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.continuing.is_some() || state.confirmation.is_some() {
+            return None;
+        }
+        let index = state.selected?;
+        let item = state.records.get(index)?;
+        let project = item["projectId"].as_str()?.to_owned();
+        let id = item["id"].as_str()?.to_owned();
+        if id.starts_with("visual:") || !super::thread_id(proposed) {
+            return None;
+        }
+        let submission = state
+            .continuation_attempts
+            .entry((project.clone(), id.clone()))
+            .or_insert_with(|| proposed.to_owned())
+            .clone();
+        let body = json!({"projectId":project,"id":id,"requestId":submission});
+        state.continuing = Some((request, index));
+        state.detail_request = None;
+        Some(body)
+    });
+    if let Some(input) = input {
+        markup(DETAIL, "<p role=\"status\">正在打开编辑会话…</p>");
+        request_post("/api/history/continue", &input, request);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn open_history_conversation() -> bool {
+    let Some(history) = CONTINUED.with(|state| state.borrow_mut().take()) else {
+        return false;
+    };
+    let Some(thread) = history["thread"]["id"]
+        .as_str()
+        .filter(|id| super::thread_id(id))
+    else {
+        return false;
+    };
+    super::COMPOSER.with(|composer| {
+        let mut composer = composer.borrow_mut();
+        composer.restore(&json!({(thread):history["draftState"]}));
+        composer.update(thread, &history);
+    });
+    super::request_thread(thread);
+    true
 }
 
 #[no_mangle]
@@ -75,7 +197,7 @@ pub extern "C" fn confirm_history() {
     let request = next_request();
     let pending = STATE.with(|state| {
         let mut state = state.borrow_mut();
-        if state.confirmation.is_some() {
+        if state.confirmation.is_some() || state.continuing.is_some() {
             return None;
         }
         let index = state.selected?;
@@ -99,7 +221,11 @@ pub extern "C" fn select_history(index: usize) {
     let request = next_request();
     let path = STATE.with(|state| {
         let mut state = state.borrow_mut();
-        let query = item_query(state.records.get(index)?)?;
+        let item = state
+            .records
+            .get(index)
+            .filter(|item| visible(&state, item))?;
+        let query = item_query(item)?;
         state.selected = Some(index);
         state.detail_request = Some(request);
         Some(format!("/api/history/detail?{query}"))
@@ -145,11 +271,8 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
                     .filter_map(|row| row.as_str().map(str::to_owned))
                     .collect();
             });
-            if records.is_empty() {
-                render_list();
-            } else {
-                select_history(0);
-            }
+            render_tools();
+            apply_filters();
         } else {
             error(LIST, data, "无法读取创作记录。", true);
         }
@@ -162,6 +285,44 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
 }
 
 fn receive_change(request: u32, status: u32, data: Option<&Value>) -> bool {
+    let continuing = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state
+            .continuing
+            .is_some_and(|(pending, _)| pending == request)
+        {
+            state
+                .continuing
+                .take()
+                .map(|(_, index)| (index, state.selected == Some(index)))
+        } else {
+            None
+        }
+    });
+    if let Some((index, selected)) = continuing {
+        if let Some(data) = data.filter(|data| {
+            status == 200
+                && data["thread"]["id"].is_string()
+                && data["link"]["rustReadOnly"] == true
+                && data["draftState"]["draft"].is_string()
+        }) {
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                if let Some(key) = state.records.get(index).and_then(|item| {
+                    Some((
+                        item["projectId"].as_str()?.to_owned(),
+                        item["id"].as_str()?.to_owned(),
+                    ))
+                }) {
+                    state.continuation_attempts.remove(&key);
+                }
+            });
+            CONTINUED.with(|state| state.replace(Some(data.clone())));
+        } else if selected {
+            error(DETAIL, data, "未能打开编辑会话，请重新打开原记录。", false);
+        }
+        return true;
+    }
     let saved_thread = SAVING_REPLY.with(|state| {
         let mut state = state.borrow_mut();
         if state
@@ -231,11 +392,16 @@ fn render_list() {
         for error in &state.errors {
             write!(html, "<p role=\"alert\">{}</p>", escape(error)).unwrap();
         }
-        if state.records.is_empty() {
-            html.push_str("<p>暂无创作记录。</p>");
+        if !state.records.iter().any(|item| visible(&state, item)) {
+            html.push_str(if state.records.is_empty() {
+                "<p>暂无创作记录。</p>"
+            } else {
+                "<p>没有符合当前筛选的记录。</p>"
+            });
         } else {
             html.push_str("<ul>");
             for (index, item) in state.records.iter().enumerate() {
+                if !visible(&state, item) { continue; }
                 let title = text(item, "title");
                 let project = text(item, "projectName");
                 let selected = if state.selected == Some(index) { "true" } else { "false" };
@@ -249,15 +415,44 @@ fn render_list() {
     markup(LIST, &html);
 }
 
+fn render_tools() {
+    let html = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if !state.records.iter().any(|item| item["tool"] == state.tool) {
+            state.tool.clear();
+        }
+        let mut html = "<option value=\"\">全部工具</option>".to_owned();
+        let tools: BTreeSet<_> = state
+            .records
+            .iter()
+            .filter_map(|item| item["tool"].as_str())
+            .collect();
+        for tool in tools {
+            let selected = if tool == state.tool { " selected" } else { "" };
+            let value = escape(tool);
+            let label = escape(tool_label(tool));
+            write!(html, "<option value=\"{value}\"{selected}>{label}</option>").unwrap();
+        }
+        html
+    });
+    markup(TOOLS, &html);
+}
+
 fn render_detail(data: &Value) {
     let item = &data["item"];
     let Some(query) = item_query(item) else {
         return;
     };
     let title = text(item, "title");
-    let tool = text(item, "tool");
+    let tool = escape(tool_label(item["tool"].as_str().unwrap_or_default()));
     let timestamp = item["timestamp"].as_u64().unwrap_or_default();
     let mut content = format!("<header><h2>{title}</h2><p>{tool} · <time data-history-date=\"{timestamp}\"></time></p></header>");
+    if item["id"]
+        .as_str()
+        .is_some_and(|id| !id.starts_with("visual:"))
+    {
+        content.push_str("<button type=\"button\" data-continue-history>继续编辑</button> ");
+    }
     if item["status"] != "confirmed" {
         content.push_str("<button type=\"button\" data-confirm-history>确认成品</button>");
     }
@@ -299,6 +494,24 @@ fn item_query(item: &Value) -> Option<String> {
 
 fn text(item: &Value, field: &str) -> String {
     escape(item[field].as_str().unwrap_or_default())
+}
+
+fn tool_label(tool: &str) -> &str {
+    match tool {
+        "tuyan-cards" => "小红书卡片",
+        "tuyan-infographic" => "信息图",
+        "tuyan-cover" => "封面图",
+        "tuyan-comic" => "知识漫画",
+        "tuyan-illustration" => "文章配图",
+        "tuyan-slides" => "PPT 幻灯片",
+        "translate" => "翻译",
+        "format" => "整理排版",
+        "html" => "转网页 HTML",
+        "url-to-markdown" => "网页转 Markdown",
+        "youtube" => "YouTube 字幕",
+        "images" => "图片压缩",
+        _ => tool,
+    }
 }
 
 fn request_get(path: &str, request: u32) {

@@ -66,6 +66,8 @@ body { margin: 0; }
 .module-button:hover, .module-button.nav-current { background: #eaeaea; }
 .rongjing-page { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
 .history-panes { display: grid; grid-template-columns: clamp(190px, 29vw, 290px) minmax(0, 1fr); flex: 1; min-height: 0; }
+.history-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.history-filters select { max-width: 175px; padding: 5px 8px; border: 1px solid #ddd; border-radius: 6px; background: #fff; color: inherit; font: inherit; }
 #history-list, #history-detail { overflow: auto; min-width: 0; padding: 14px 18px; }
 #history-list { border-right: 1px solid rgb(0 0 0 / 8%); padding: 8px; }
 #history-list ul { display: grid; gap: 4px; padding: 0; margin: 0; list-style: none; }

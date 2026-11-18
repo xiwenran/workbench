@@ -57,6 +57,52 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value) -> Result<V
             return Err("请先登记工作目录".into());
         }
     }
+    create_resolved(engine, &cwd, input.get("projectId").and_then(Value::as_str), None)
+}
+
+pub(crate) fn continue_from_history(
+    engine: &Engine,
+    workspace: &Workspace,
+    cwd: &Path,
+    project: &str,
+    item: &str,
+    submission: &str,
+    attachment: Value,
+) -> Result<Value, String> {
+    if !is_thread_id(submission) {
+        return Err("继续编辑请求编号无效".into());
+    }
+    let origin = json!({"projectId":project,"itemId":item,"submissionId":submission});
+    let existing = index::records(engine)?.into_iter()
+        .find(|record| record["historySource"]["submissionId"] == submission);
+    let mut reply = if let Some(link) = existing {
+        if link["historySource"] != origin || link["cwd"] != json!(cwd) || link["rustReadOnly"] != true {
+            return Err("继续编辑请求已用于另一份成品".into());
+        }
+        let thread = link["threadId"].as_str().filter(|id| is_thread_id(id)).ok_or("编辑会话编号无效")?;
+        let server = engine.server()?;
+        json!({"thread":read_linked_thread(&server, thread, &link)?,"link":link})
+    } else {
+        create_resolved(engine, cwd, Some(project), Some(origin))?
+    };
+    let thread = reply["thread"]["id"].as_str().filter(|id| is_thread_id(id)).ok_or("编辑会话编号无效")?;
+    let attachments = &[attachment];
+    let stored = workspace.drafts().map_err(|error| error.to_string())?;
+    let draft = if let Some(existing) = stored.get(thread) {
+        existing.clone()
+    } else {
+        let result = workspace.patch_draft_text(thread, "", "", Some((&[], attachments)), None)
+            .map_err(|error| error.to_string())?;
+        if result["saved"] != true {
+            return Err("会话已创建，所选成品尚未加入草稿，请重试".into());
+        }
+        json!({"draft":"","attachments":attachments})
+    };
+    reply["draftState"] = draft;
+    Ok(reply)
+}
+
+fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>) -> Result<Value, String> {
     let mut records = index::records(engine)?;
     let server = engine.server()?;
     // Native goal continuations can start a turn outside the workbench's mutation lock.
@@ -72,7 +118,9 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value) -> Result<V
         .as_str()
         .filter(|id| is_thread_id(id))
         .ok_or("原生引擎未返回有效会话编号")?;
-    if records.iter().any(|item| item["threadId"] == id) || !path_matches(thread, "cwd") {
+    if records.iter().any(|item| item["threadId"] == id)
+        || thread["cwd"].as_str().and_then(|path| dunce::canonicalize(path).ok()).as_deref() != Some(cwd)
+    {
         return Err("原生会话归属不符".into());
     }
     let created = time::OffsetDateTime::now_utc()
@@ -80,8 +128,11 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value) -> Result<V
         .map_err(|error| error.to_string())?;
     let mut link = json!({"threadId":id,"cwd":cwd,"provider":"openai","createdAt":created,"rustReadOnly":true,
         "rustConnection":server.connection_nonce()});
-    if let Some(project) = input.get("projectId") {
-        link["projectId"] = project.clone();
+    if let Some(project) = project {
+        link["projectId"] = project.into();
+    }
+    if let Some(source) = history_source {
+        link["historySource"] = source;
     }
     records.push(link.clone());
     write_json(

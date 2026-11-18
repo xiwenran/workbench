@@ -94,6 +94,34 @@ pub(crate) fn file(
     Ok((open_file(&root, path)?, image_mime(path)))
 }
 
+pub(crate) fn continuation(
+    workspace: &Workspace,
+    project: &str,
+    id: &str,
+) -> Result<(PathBuf, Value), Box<dyn Error>> {
+    let (source, root, item) = find(workspace, project, id)?;
+    if item.id.starts_with("visual:") {
+        return Err("这份图片创作记录需要从它原来的工具继续编辑".into());
+    }
+    let file = item.files.first().ok_or("成品文件不可用")?;
+    open_file(&root, file)?;
+    let name = file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("成品文件名无效")?;
+    let mode = match image_mime(file) {
+        Some("image/png" | "image/jpeg" | "image/webp") => "localImage",
+        _ => "mention",
+    };
+    let attachment = json!({"type":mode,"name":name,"path":source.root.join(file)});
+    let verified =
+        crate::conversations::attachments::request_items(std::slice::from_ref(&attachment))?;
+    if verified[0]["path"] != attachment["path"] {
+        return Err("成品文件位置已变化，请重新打开记录".into());
+    }
+    Ok((source.root, attachment))
+}
+
 fn summary(source: &Source, item: &Item) -> Value {
     let files: Vec<_> = item.files.iter().map(|path| {
         json!({"name":path.file_name().and_then(|name| name.to_str()), "image":image_mime(path).is_some()})

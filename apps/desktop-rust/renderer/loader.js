@@ -35,6 +35,8 @@ const historyPage = document.getElementById('history-page');
 const historyNav = document.getElementById('history-nav');
 const historyList = document.getElementById('history-list');
 const historyDetail = document.getElementById('history-detail');
+const historyRange = document.getElementById('history-range');
+const historyTools = document.getElementById('history-tools');
 const historyDateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 const skillsPage = document.getElementById('skills-page');
 const skillsNav = document.getElementById('skills-nav');
@@ -60,7 +62,7 @@ const elements = new Map([
   [21, document.getElementById('video-title')], [22, document.getElementById('video-notice')],
   [23, accountActions], [24, document.getElementById('skills-list')],
   [25, document.getElementById('skill-options')],
-  [26, historyList], [27, historyDetail], [28, document.getElementById('conversation-save-notice')],
+  [26, historyList], [27, historyDetail], [28, document.getElementById('conversation-save-notice')], [29, historyTools],
 ]);
 let wasm;
 let eventSource;
@@ -73,6 +75,7 @@ function deliver(request, status, buffer) {
   const ptr = wasm.allocate(buffer.byteLength);
   new Uint8Array(wasm.memory.buffer, ptr, buffer.byteLength).set(new Uint8Array(buffer));
   wasm.receive(request, status, ptr, buffer.byteLength);
+  if (!historyPage.hidden && wasm.open_history_conversation()) activateModule('conversation');
 }
 
 function request(path, options, id) {
@@ -242,6 +245,14 @@ const dom = {
 
 function changeAttachments(selection, update) {
   transfer(JSON.stringify(update), (ptr, len) => wasm.change_attachments(selection, ptr, len));
+}
+
+function filterHistory() {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  if (historyRange.value === 'week') start.setDate(start.getDate() - (start.getDay() + 6) % 7);
+  const since = historyRange.value === 'all' ? 0 : start.getTime();
+  transfer(JSON.stringify({ tool: historyTools.value, since }), (ptr, len) => wasm.filter_history(ptr, len));
 }
 
 function activateModule(module) {
@@ -673,7 +684,12 @@ try {
   bindRongjingTemplateEditor();
   conversationNav.addEventListener('click', () => activateModule('conversation'));
   videoNav.addEventListener('click', () => activateModule('video'));
-  historyNav.addEventListener('click', () => activateModule('history'));
+  historyNav.addEventListener('click', () => {
+    if (wasm.open_history_conversation()) activateModule('conversation');
+    else activateModule('history');
+  });
+  historyRange.addEventListener('change', filterHistory);
+  historyTools.addEventListener('change', filterHistory);
   historyList.addEventListener('click', event => {
     if (event.target.closest('[data-reload-history]')) wasm.open_history();
     const button = event.target.closest('[data-history-index]');
@@ -681,6 +697,9 @@ try {
   });
   historyDetail.addEventListener('click', event => {
     if (event.target.closest('[data-confirm-history]')) wasm.confirm_history();
+    if (event.target.closest('[data-continue-history]')) {
+      transfer(crypto.randomUUID(), (ptr, len) => wasm.continue_history(ptr, len));
+    }
   });
   transcriptScroll.addEventListener('click', event => {
     const button = event.target.closest('[data-save-reply]');

@@ -53,7 +53,14 @@
       </main>
     </div>
     <main id="history-page" class="rongjing-page" hidden>
-      <header class="rongjing-header"><h1>创作记录</h1></header>
+      <header class="rongjing-header"><h1>创作记录</h1>
+        <div class="history-filters">
+          <select id="history-range" aria-label="按时间筛选">
+            <option value="all">全部时间</option><option value="today">今天</option><option value="week">本周</option>
+          </select>
+          <select id="history-tools" aria-label="按工具筛选"><option value="">全部工具</option></select>
+        </div>
+      </header>
       <div class="history-panes">
         <section id="history-list" aria-label="创作记录列表" aria-live="polite"></section>
         <section id="history-detail" aria-label="成品预览" aria-live="polite"></section>
