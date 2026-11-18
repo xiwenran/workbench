@@ -177,11 +177,13 @@
               <label>飞书表中的店铺名称<input name="sourceShop" maxlength="256" required></label>
               <label>飞书商品记录编号<input name="productRecordId" maxlength="160" required></label>
               <label>飞书规格记录编号（每行一个，按展示顺序）<textarea name="skuRecordIds" rows="3" maxlength="16100" required></textarea></label>
+              <label>发货分享表 ID（核对发货时填写）<input name="shareTableId" maxlength="160"></label>
               <button type="submit">读取资料</button>
             </form>
             <p id="product-feishu-source-notice" role="status"></p>
             <div id="product-feishu-source-result" aria-live="polite"></div>
             <button type="button" id="product-feishu-source-download" hidden>下载核对过的图片</button>
+            <button type="button" id="product-feishu-source-delivery" hidden>核对发货分享</button>
             <p id="product-feishu-source-receipt" role="status" hidden></p>
           </details>
           <form id="product-qianfan-form">

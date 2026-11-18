@@ -386,6 +386,37 @@ pub(in crate::backend) struct ProductRecords {
 }
 
 impl ProductRecords {
+    pub(in crate::backend) fn delivery_records(
+        &mut self,
+        table: &str,
+        ids: &[String],
+        guard: &impl Fn() -> Result<(), String>,
+    ) -> Result<Vec<Value>, String> {
+        if !valid_id(table) || table == self.product_table || table == self.profile.table_id
+        {
+            return Err("请填写本商品的飞书发货分享表编号".into());
+        }
+        if ids.is_empty() || ids.len() > self.skus.len() || ids.iter().any(|id| !valid_id(id)) {
+            return Err("本次发货记录编号无效".into());
+        }
+        let post = |url: &Url, access: Option<&str>, data: &Value| {
+            guard()?;
+            let result = transport::post(url, access, data);
+            guard()?;
+            result
+        };
+        let profile = Profile {
+            app_id: self.profile.app_id.clone(),
+            app_secret: self.profile.app_secret.clone(),
+            app_token: self.profile.app_token.clone(),
+            table_id: table.into(),
+        };
+        let mut access = Some(self.access.clone());
+        let result = fetch_raw_selected(&profile, ids, &post, &mut access)?;
+        self.access = access.ok_or("飞书发货表连接暂不可用")?;
+        Ok(result)
+    }
+
     pub(in crate::backend) fn download_image(
         &mut self,
         record: &str,

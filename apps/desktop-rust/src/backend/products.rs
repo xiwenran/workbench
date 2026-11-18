@@ -58,6 +58,7 @@ pub(super) enum Action {
     Share,
     ProductSource,
     DownloadProductSource,
+    CheckProductDelivery,
     ProductSnapshot,
     ProductPrice,
 }
@@ -81,6 +82,7 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::POST, "drive/share") => Some(Action::Share),
         (&Method::POST, "feishu/source") => Some(Action::ProductSource),
         (&Method::POST, "feishu/source/download") => Some(Action::DownloadProductSource),
+        (&Method::POST, "feishu/source/delivery") => Some(Action::CheckProductDelivery),
         (&Method::POST, "qianfan/snapshot") => Some(Action::ProductSnapshot),
         (&Method::POST, "qianfan/price") => Some(Action::ProductPrice),
         (
@@ -143,10 +145,19 @@ struct ProductSource {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct DownloadProductSource {
+struct ConfirmedProductSource {
     project_id: String,
     source: source::Input,
     source_revision: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProductDelivery {
+    project_id: String,
+    source: source::Input,
+    source_revision: String,
+    share_table_id: String,
 }
 
 pub(super) async fn handle(
@@ -164,6 +175,7 @@ pub(super) async fn handle(
             | Action::Share
             | Action::ProductSource
             | Action::DownloadProductSource
+            | Action::CheckProductDelivery
             | Action::ProductSnapshot
             | Action::ProductPrice
     ) {
@@ -178,8 +190,15 @@ pub(super) async fn handle(
         let app = &backend.engine.app_data;
         let resources = backend.engine.runtime.resources();
         match action {
+            Action::CheckProductDelivery => {
+                let input: ProductDelivery = serde_json::from_slice(&body)
+                    .map_err(|_| "飞书发货核对请求无效")?;
+                Ok(json_response(StatusCode::OK, source::check_delivery(
+                    &backend, &input.project_id, input.source, &input.source_revision, &input.share_table_id,
+                )?))
+            }
             Action::DownloadProductSource => {
-                let input: DownloadProductSource = serde_json::from_slice(&body)
+                let input: ConfirmedProductSource = serde_json::from_slice(&body)
                     .map_err(|_| "飞书图片下载请求无效")?;
                 Ok(json_response(StatusCode::OK, source::download(
                     &backend, &input.project_id, input.source, &input.source_revision,

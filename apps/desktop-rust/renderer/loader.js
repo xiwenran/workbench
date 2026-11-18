@@ -1489,6 +1489,7 @@ function bindProductQianfan() {
   const sourceNotice = document.getElementById('product-feishu-source-notice');
   const sourceResult = document.getElementById('product-feishu-source-result');
   const sourceDownload = document.getElementById('product-feishu-source-download');
+  const sourceDelivery = document.getElementById('product-feishu-source-delivery');
   const sourceReceipt = document.getElementById('product-feishu-source-receipt');
   const pricePanel = document.getElementById('product-qianfan-price');
   const priceForm = document.getElementById('product-qianfan-price-form');
@@ -1533,8 +1534,8 @@ function bindProductQianfan() {
   function clearSource() {
     verifiedSource = null;
     sourceResult.replaceChildren();
-    sourceDownload.hidden = true;
-    sourceDownload.disabled = false;
+    sourceDownload.hidden = sourceDelivery.hidden = true;
+    sourceDownload.disabled = sourceDelivery.disabled = false;
     sourceReceipt.hidden = true;
     sourceReceipt.textContent = '';
   }
@@ -1678,9 +1679,10 @@ function bindProductQianfan() {
       sourceNotice.textContent = '已核对 ' + data.skus.length + ' 个规格。';
       const images = data.mainImages.length + data.detailImages.length +
         data.skus.reduce((count,sku)=>count + sku.images.length,0);
-      if (images && /^[a-f0-9]{64}$/.test(data.sourceRevision)) {
-        verifiedSource = {source,sourceRevision:data.sourceRevision,images};
-        sourceDownload.hidden = false;
+      if (/^[a-f0-9]{64}$/.test(data.sourceRevision)) {
+        verifiedSource = {source,sourceRevision:data.sourceRevision,images,skus:data.skus};
+        sourceDownload.hidden = !images;
+        sourceDelivery.hidden = false;
       }
     } catch (error) {
       if (current()) sourceNotice.textContent = error.message;
@@ -1688,31 +1690,62 @@ function bindProductQianfan() {
       if (current()) sourceSubmit.disabled = false;
     }
   });
-  sourceDownload.addEventListener('click',async ()=>{
-    if (!verifiedSource || !project || displayed() !== project || sourceDownload.disabled || sourceSubmit.disabled) return;
+  async function runSourceAction(action, message, fields, formatReceipt) {
+    if (!verifiedSource || !project || displayed() !== project || sourceSubmit.disabled) return;
     const version = sourceNonce;
     const current = () => version === sourceNonce && displayed() === project;
-    const {source,sourceRevision,images} = verifiedSource;
-    sourceDownload.disabled = sourceSubmit.disabled = true;
+    const {source,sourceRevision} = verifiedSource;
+    sourceDownload.disabled = sourceDelivery.disabled = sourceSubmit.disabled = true;
     sourceReceipt.hidden = false;
-    sourceReceipt.textContent = '正在保存 ' + images + ' 张图片…';
+    sourceReceipt.textContent = message;
     try {
-      const response = await fetch('/api/xiaohongshu-products/feishu/source/download',{
+      const response = await fetch('/api/xiaohongshu-products/feishu/source/' + action,{
         method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({projectId:project,source,sourceRevision}),
+        body:JSON.stringify({projectId:project,source,sourceRevision,...fields}),
       });
       const data = await response.json();
       if (!current()) return;
-      if (!response.ok) throw new Error(data.error ?? '飞书图片暂不可下载。');
-      if (data.sourceRevision !== sourceRevision || data.fileCount !== images || typeof data.directory !== 'string') {
-        throw new Error('下载回执与核对过的商品资料不符。');
+      if (!response.ok) throw new Error(data.error ?? '飞书商品资料操作未完成。');
+      if (data.sourceRevision !== sourceRevision) {
+        throw new Error('回执与核对过的商品资料不符。');
       }
-      sourceReceipt.textContent = (data.reused ? '已核对原下载' : '已保存') + ' ' + images + ' 张图片 · ' + data.directory;
+      sourceReceipt.textContent = formatReceipt(data);
     } catch (error) {
       if (current()) sourceReceipt.textContent = error.message;
     } finally {
-      if (current()) sourceDownload.disabled = sourceSubmit.disabled = false;
+      if (current()) sourceDownload.disabled = sourceDelivery.disabled = sourceSubmit.disabled = false;
     }
+  }
+  sourceDownload.addEventListener('click',()=>{
+    const images = verifiedSource?.images;
+    if (!images) return;
+    void runSourceAction('download','正在保存 ' + images + ' 张图片…',{}, data=>{
+      if (data.fileCount !== images || typeof data.directory !== 'string') {
+        throw new Error('下载回执与核对过的商品资料不符。');
+      }
+      return (data.reused ? '已核对原下载' : '已保存') + ' ' + images + ' 张图片 · ' + data.directory;
+    });
+  });
+  sourceDelivery.addEventListener('click',()=>{
+    if (!verifiedSource || sourceSubmit.disabled) return;
+    const shareTableId = sourceForm.elements.namedItem('shareTableId').value.trim();
+    if (!shareTableId) {
+      sourceReceipt.hidden = false;
+      sourceReceipt.textContent = '请填写本商品的飞书发货分享表编号。';
+      return;
+    }
+    const skus = verifiedSource.skus;
+    void runSourceAction('delivery','正在核对飞书发货分享…',{shareTableId},data=>{
+      if (!Array.isArray(data.skus) || data.skus.length !== skus.length
+        || data.skus.some((row,index)=>row.recordId !== skus[index].recordId
+          || row.shareRecordId !== skus[index].deliveryShareRecordId
+          || (row.expiresAtMs !== null && !Number.isFinite(row.expiresAtMs)))) {
+        throw new Error('发货回执与核对过的规格不符。');
+      }
+      const expiry = data.skus.map(row=>row.expiresAtMs).filter(Number.isFinite);
+      const earliest = expiry.length ? ' · 最早到期 ' + new Date(Math.min(...expiry)).toLocaleString() : ' · 无到期时间';
+      return '飞书登记中有 ' + data.skus.length + ' 个规格的有效发货分享' + earliest;
+    });
   });
   form.addEventListener('submit',async event=>{
     event.preventDefault();

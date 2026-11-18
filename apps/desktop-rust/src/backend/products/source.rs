@@ -7,6 +7,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::atomic::Ordering,
 };
+mod delivery;
 mod images;
 
 #[derive(Deserialize)]
@@ -23,7 +24,7 @@ pub(super) fn read(
     input: Input,
     active: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
-    load(backend, project, input, None, active)
+    load(backend, project, input, Action::Read, active)
 }
 
 pub(super) fn download(
@@ -32,14 +33,45 @@ pub(super) fn download(
     input: Input,
     revision: &str,
 ) -> Result<Value, String> {
-    load(backend, project, input, Some(revision), &|| Ok(()))
+    load(backend, project, input, Action::Download(revision), &|| {
+        Ok(())
+    })
+}
+
+pub(super) fn check_delivery(
+    backend: &Backend,
+    project: &str,
+    input: Input,
+    revision: &str,
+    share_table: &str,
+) -> Result<Value, String> {
+    load(
+        backend,
+        project,
+        input,
+        Action::CheckDelivery {
+            revision,
+            share_table,
+        },
+        &|| Ok(()),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Action<'a> {
+    Read,
+    Download(&'a str),
+    CheckDelivery {
+        revision: &'a str,
+        share_table: &'a str,
+    },
 }
 
 fn load(
     backend: &Backend,
     project: &str,
     input: Input,
-    download_revision: Option<&str>,
+    action: Action<'_>,
     active: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
     active()?;
@@ -86,15 +118,26 @@ fn load(
     ]);
     result["sourceRevision"] = json!(format!("{:x}", Sha256::digest(source.to_string())));
     guard()?;
-    if let Some(revision) = download_revision {
+    if let Action::Download(revision) | Action::CheckDelivery { revision, .. } = action {
         if result["sourceRevision"] != revision {
-            return Err("飞书商品资料已变化，请重新读取后再下载".into());
+            return Err("飞书商品资料已变化，请重新读取后再操作".into());
         }
-        return images::store(&cwd, &root, &result, &guard, |image, output, current| {
-            records.download_image(image.record, image.field, image.index, output, &current)
-        });
     }
-    Ok(result)
+    match action {
+        Action::Read => Ok(result),
+        Action::Download(_) => {
+            images::store(&cwd, &root, &result, &guard, |image, output, current| {
+                records.download_image(image.record, image.field, image.index, output, &current)
+            })
+        }
+        Action::CheckDelivery { share_table, .. } => {
+            let ids = delivery::selected_records(&result)?;
+            let shares = records.delivery_records(share_table, &ids, &guard)?;
+            let receipt = delivery::verify(&result, &records.skus, &shares, share_table)?;
+            guard()?;
+            Ok(receipt)
+        }
+    }
 }
 
 fn record_id(value: &str) -> bool {
