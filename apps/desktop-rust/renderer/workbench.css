@@ -72,6 +72,10 @@ body { margin: 0; }
 .knowledge-sidebar { border-right: 1px solid rgb(0 0 0 / 8%); }
 .knowledge-sidebar label { display: grid; gap: 5px; margin-bottom: 8px; }
 .knowledge-sidebar select { width: 100%; font: inherit; }
+.knowledge-connection-list { padding: 6px 0; margin: 4px 0; }
+#knowledge-connections > div { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 7px; }
+#knowledge-connections span { overflow-wrap: anywhere; }
+#knowledge-connections button { flex: none; }
 #knowledge-directory ul, #knowledge-contents { list-style: none; padding: 0; margin: 0; }
 #knowledge-directory button, #knowledge-contents button { display: block; width: 100%; text-align: left; padding: 7px; border: 0; border-radius: 6px; background: transparent; overflow-wrap: anywhere; }
 #knowledge-directory button:hover, #knowledge-contents button:hover { background: #f2f4ff; }

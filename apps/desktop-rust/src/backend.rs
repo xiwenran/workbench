@@ -318,6 +318,17 @@ async fn route(
         videos::handle(backend.clone(), action, request).await
     } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/resolve" | "/api/knowledge/asset") {
         knowledge::handle(backend.clone(), request.uri()).await
+    } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference") {
+        let operation = match path {
+            "/api/knowledge/libraries/activate" => knowledge::Update::Activate,
+            "/api/knowledge/libraries/remove" => knowledge::Update::Revoke,
+            _ => knowledge::Update::Sort,
+        };
+        if request.uri().query().is_some() {
+            error(StatusCode::BAD_REQUEST, "知识库设置不接受额外参数")
+        } else {
+            knowledge::update(backend.clone(), operation, request.into_body()).await
+        }
     } else if method == Method::GET && matches!(path, "/api/history" | "/api/history/detail" | "/api/history/file" | "/api/visual/history") {
         history::handle(backend.clone(), request.uri()).await
     } else if method == Method::POST && matches!(path, "/api/history/save-reply" | "/api/history/confirm" | "/api/history/continue" | "/api/visual/start") {

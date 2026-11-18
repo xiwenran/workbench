@@ -1,6 +1,6 @@
 use super::{
     binding_file, config_value, directory, directory_identity, libraries, open_root,
-    parse_registry, relative, Identity, PINNED_REVISION_PREFIX,
+    parse_registry, relative, Identity, Reader, Registry, PINNED_REVISION_PREFIX,
 };
 use serde_json::{json, Map, Value};
 use std::path::{Component, Path, PathBuf};
@@ -60,7 +60,7 @@ pub(crate) fn register(
         }
     }
 
-    let mut value = config_value(app_data)?;
+    let value = config_value(app_data)?;
     let registry = parse_registry(&value)?;
     let before = registry
         .libraries
@@ -85,14 +85,7 @@ pub(crate) fn register(
     let entry = json!({"id":id,"root":root.path,"allowedDirectories":allowed,"enabled":true,
         "readonly":true,"rootIdentity":identity,"authorizationRevision":revision});
 
-    if value["version"] != 2 {
-        let legacy = registry.libraries.first().map(|item| {
-            value["id"] = item.id.clone().into();
-            value["authorizationRevision"] = "legacy".into();
-            value.clone()
-        });
-        value = json!({"version":2,"libraries":legacy.into_iter().collect::<Vec<_>>()});
-    }
+    let mut value = version_two(value, &registry);
     let rows = value["libraries"]
         .as_array_mut()
         .ok_or("知识库登记格式无效")?;
@@ -106,7 +99,80 @@ pub(crate) fn register(
     let path = binding_file(app_data, &revision)?;
     crate::workspace::write_json(&path, &json!({"libraryId":id,"directories":identities}))
         .map_err(|error| error.to_string())?;
-    crate::workspace::write_json(&app_data.join("knowledge-library.json"), &value)
+    save_registry(app_data, &value)
+}
+
+pub(crate) enum ConnectionChange {
+    Activate,
+    Revoke,
+}
+
+pub(crate) fn change_connection(
+    app_data: &Path,
+    id: &str,
+    scope: &str,
+    change: ConnectionChange,
+) -> Result<Value, String> {
+    let raw = config_value(app_data)?;
+    let registry = parse_registry(&raw)?;
+    let connection = registry
+        .libraries
+        .iter()
+        .find(|row| row.id == id && row.scope == scope)
+        .ok_or("知识库连接已变化，请刷新后重试")?;
+    let mut value = version_two(raw, &registry);
+    match change {
+        ConnectionChange::Activate => {
+            if !connection.enabled {
+                return Err("请先开启知识库只读连接".into());
+            }
+            Reader::open(app_data, id, scope)?;
+            if registry.active.as_deref() == Some(id) {
+                return libraries(app_data);
+            }
+            value["activeId"] = id.into();
+        }
+        ConnectionChange::Revoke => {
+            value["libraries"]
+                .as_array_mut()
+                .ok_or("知识库登记格式无效")?
+                .retain(|row| row["id"] != id);
+            if registry.active.as_deref() == Some(id) {
+                value["activeId"] = Value::Null;
+            }
+        }
+    }
+    value["activationNonce"] = uuid().into();
+    save_registry(app_data, &value)
+}
+
+pub(crate) fn save_sort_order(app_data: &Path, order: &str) -> Result<Value, String> {
+    if !matches!(order, "name" | "modified") {
+        return Err("知识库排序只接受名称或最近修改".into());
+    }
+    let value = json!({"order":order});
+    crate::workspace::write_json(&app_data.join("knowledge-sort-preference.json"), &value)
+        .map_err(|error| error.to_string())?;
+    Ok(value)
+}
+
+fn version_two(mut raw: Value, registry: &Registry) -> Value {
+    if raw["version"] == 2 {
+        return raw;
+    }
+    let rows = if let Some(item) = registry.libraries.first() {
+        raw["id"] = item.id.clone().into();
+        raw["authorizationRevision"] = "legacy".into();
+        vec![raw]
+    } else {
+        Vec::new()
+    };
+    json!({"version":2,"libraries":rows,"activeId":registry.active,"activationNonce":"legacy"})
+}
+
+fn save_registry(app_data: &Path, value: &Value) -> Result<Value, String> {
+    parse_registry(value)?;
+    crate::workspace::write_json(&app_data.join("knowledge-library.json"), value)
         .map_err(|error| error.to_string())?;
     libraries(app_data)
 }
@@ -119,6 +185,79 @@ fn uuid() -> String {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn activation_revocation_and_sort_use_existing_profile_formats() {
+        let scratch = tempfile::Builder::new()
+            .prefix("knowledge-connections-")
+            .tempdir()
+            .unwrap();
+        let fixture = dunce::canonicalize(scratch.path()).unwrap();
+        let profile = fixture.join("profile");
+        let first = fixture.join("first");
+        let second = fixture.join("second");
+        for folder in [&profile, &first, &second] {
+            fs::create_dir(folder).unwrap();
+        }
+        fs::write(first.join("课文.md"), "第一库正文").unwrap();
+        let one = register(
+            &profile,
+            &SelectedRoot::new(first.clone()).unwrap(),
+            std::slice::from_ref(&first),
+        )
+        .unwrap();
+        let first_id = one["activeId"].as_str().unwrap();
+        let two = register(
+            &profile,
+            &SelectedRoot::new(second.clone()).unwrap(),
+            std::slice::from_ref(&second),
+        )
+        .unwrap();
+        let first_scope = two["libraries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|book| book["id"] == first_id)
+            .unwrap()["scope"]
+            .as_str()
+            .unwrap();
+        let active =
+            change_connection(&profile, first_id, first_scope, ConnectionChange::Activate).unwrap();
+        assert_eq!(active["activeId"], first_id);
+        assert!(
+            change_connection(&profile, first_id, first_scope, ConnectionChange::Revoke).is_err()
+        );
+        let active_scope = active["libraries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|book| book["id"] == first_id)
+            .unwrap()["scope"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            super::super::read(&profile, first_id, active_scope, "课文.md").unwrap()["content"],
+            "第一库正文"
+        );
+
+        save_sort_order(&profile, "modified").unwrap();
+        assert_eq!(libraries(&profile).unwrap()["sortOrder"], "modified");
+        assert_eq!(
+            super::super::read_config(&profile.join("knowledge-sort-preference.json")).unwrap(),
+            json!({"order":"modified"})
+        );
+        assert!(save_sort_order(&profile, "unknown").is_err());
+        let revoked =
+            change_connection(&profile, first_id, active_scope, ConnectionChange::Revoke).unwrap();
+        assert!(revoked["activeId"].is_null());
+        assert_eq!(revoked["libraries"].as_array().unwrap().len(), 1);
+        assert!(super::super::read(&profile, first_id, active_scope, "课文.md").is_err());
+        assert_eq!(
+            fs::read_to_string(first.join("课文.md")).unwrap(),
+            "第一库正文"
+        );
+        assert_eq!(revoked["sortOrder"], "modified");
+    }
 
     #[test]
     fn registration_records_only_the_chosen_directories_and_revalidates_root() {

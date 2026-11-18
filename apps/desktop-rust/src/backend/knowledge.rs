@@ -1,7 +1,44 @@
 use super::{error, json_response, response, Backend, Body};
-use crate::workspace::knowledge;
-use hyper::{header::{self, HeaderValue}, Response, StatusCode, Uri};
+use crate::workspace::knowledge::{self, ConnectionChange};
+use http_body_util::{BodyExt, Limited};
+use hyper::{body::Incoming, header::{self, HeaderValue}, Response, StatusCode, Uri};
+use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
+
+pub(super) enum Update { Activate, Revoke, Sort }
+
+pub(super) async fn update(backend: Arc<Backend>, operation: Update, body: Incoming) -> Response<Body> {
+    let body = match Limited::new(body, 8 * 1024).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "知识库设置请求过大"),
+    };
+    let value: Value = match serde_json::from_slice(&body) {
+        Ok(value) => value,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "知识库设置必须是有效 JSON"),
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        let _guard = backend.native_mutation.lock().map_err(|_| "知识库设置暂不可写")?;
+        let app_data = &backend.engine.app_data;
+        let fields = value.as_object().ok_or("知识库设置必须是对象")?;
+        match operation {
+            Update::Sort if fields.len() == 1 => {
+                knowledge::save_sort_order(app_data, value["order"].as_str().ok_or("排序方式无效")?)
+            }
+            Update::Activate | Update::Revoke if fields.len() == 2 => {
+                let id = value["id"].as_str().ok_or("知识库编号无效")?;
+                let scope = value["scope"].as_str().ok_or("知识库授权范围无效")?;
+                let change = if matches!(operation, Update::Activate) { ConnectionChange::Activate } else { ConnectionChange::Revoke };
+                knowledge::change_connection(app_data, id, scope, change)
+            }
+            _ => Err("知识库设置参数无效".into()),
+        }
+    }).await;
+    match result {
+        Ok(Ok(value)) => json_response(StatusCode::OK, value),
+        Ok(Err(message)) => error(StatusCode::CONFLICT, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "知识库设置暂不可写"),
+    }
+}
 
 pub(super) async fn handle(backend: Arc<Backend>, uri: &Uri) -> Response<Body> {
     let path = uri.path().to_owned();

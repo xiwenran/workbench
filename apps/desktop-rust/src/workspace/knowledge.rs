@@ -7,7 +7,7 @@ use std::{cmp::Ordering, collections::HashSet, fs, io::{self, Read}, path::{Comp
 
 #[path = "knowledge_registration.rs"]
 mod registration;
-pub(crate) use registration::{register, SelectedRoot};
+pub(crate) use registration::{change_connection, register, save_sort_order, ConnectionChange, SelectedRoot};
 
 const MAX_TEXT: u64 = 1 << 20;
 const MAX_IMAGE: u64 = 10 << 20;
@@ -42,7 +42,25 @@ pub(crate) fn libraries(app_data: &Path) -> Result<Value, String> {
         let name = library.root.file_name().and_then(|name| name.to_str()).unwrap_or("知识库");
         json!({"id":library.id,"name":name,"enabled":library.enabled,"scope":library.scope,"directories":library.allowed})
     }).collect();
-    Ok(json!({"activeId":registry.active,"libraries":libraries}))
+    let mut result = json!({"activeId":registry.active,"libraries":libraries});
+    match sort_order(app_data) {
+        Ok(order) => result["sortOrder"] = order.into(),
+        Err(error) => result["sortError"] = error.into(),
+    }
+    Ok(result)
+}
+
+fn sort_order(app_data: &Path) -> Result<String, String> {
+    let path = app_data.join("knowledge-sort-preference.json");
+    let value = match read_config(&path) {
+        Ok(value) => value,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok("name".into()),
+        Err(_) => return Err("无法读取知识库排序设置".into()),
+    };
+    let order = value["order"].as_str().filter(|order| matches!(*order, "name" | "modified"))
+        .filter(|_| value.as_object().is_some_and(|fields| fields.len() == 1))
+        .ok_or("知识库排序设置无效，请重新选择")?;
+    Ok(order.to_owned())
 }
 
 fn config_value(app_data: &Path) -> Result<Value, String> {

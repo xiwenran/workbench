@@ -43,6 +43,7 @@ const knowledgeOrder = document.getElementById('knowledge-order');
 const knowledgeDirectory = document.getElementById('knowledge-directory');
 const knowledgeDocument = document.getElementById('knowledge-document');
 const knowledgeContents = document.getElementById('knowledge-contents');
+const knowledgeConnections = document.getElementById('knowledge-connections');
 let pendingKnowledgeSection = '';
 const historyPage = document.getElementById('history-page');
 const historyNav = document.getElementById('history-nav');
@@ -80,6 +81,7 @@ const elements = new Map([
   [32, document.getElementById('visual-preview-content')],
   [33, knowledgeLibraries], [34, knowledgeRoots], [35, knowledgeDirectory],
   [36, knowledgeDocument], [37, knowledgeContents], [38, document.getElementById('knowledge-status')],
+  [40, knowledgeOrder], [41, knowledgeConnections],
 ]);
 let wasm;
 let eventSource;
@@ -766,6 +768,10 @@ try {
   knowledgeLibraries.addEventListener('change', () => { pendingKnowledgeSection = ''; knowledgeAction('book', knowledgeLibraries.value); });
   knowledgeRoots.addEventListener('change', () => { pendingKnowledgeSection = ''; knowledgeAction('root', knowledgeRoots.value); });
   knowledgeOrder.addEventListener('change', () => knowledgeAction('order', knowledgeOrder.value));
+  knowledgeConnections.addEventListener('click', event => {
+    const action = event.target.closest('[data-knowledge-revoke]');
+    if (action) { pendingKnowledgeSection = ''; knowledgeAction('revoke', action.dataset.knowledgeRevoke); }
+  });
   knowledgeDirectory.addEventListener('click', event => {
     const folder = event.target.closest('[data-knowledge-folder]');
     const page = event.target.closest('[data-knowledge-page]');
