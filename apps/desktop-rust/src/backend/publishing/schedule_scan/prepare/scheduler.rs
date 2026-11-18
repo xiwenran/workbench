@@ -256,12 +256,12 @@ fn tick(backend: &Backend) -> Result<(), String> {
     let app_data = &backend.engine.app_data;
     let (dir, queue) = read_queue(app_data)?;
     let now = now_ms();
-    if !queue.jobs.values().any(|job| job.waiting(now)) || policy::enabled(backend).is_err() {
+    if !queue.jobs.values().any(|job| job.waiting(now)) || !policy::active(backend)? {
         return Ok(());
     }
     let _worker = lock(&dir, ".publishing-schedule-worker.lock")?;
     let (_, queue) = read_queue(app_data)?;
-    let job = next_job(&queue, now, policy::open_now(backend).is_ok());
+    let job = next_job(&queue, now, policy::window(backend)?);
     let Some(job) = job else { return Ok(()) };
     if job.phase != Phase::Queued {
         return follow(backend, job);
@@ -315,12 +315,16 @@ fn tick(backend: &Backend) -> Result<(), String> {
     }
 }
 
-fn next_job(queue: &Queue, now: i64, window_open: bool) -> Option<&Job> {
+fn next_job(queue: &Queue, now: i64, (window_open, periodic_check): (bool, bool)) -> Option<&Job> {
     queue
         .jobs
         .values()
         .filter(|job| job.waiting(now))
-        .filter(|job| job.phase != Phase::Queued || window_open)
+        .filter(|job| {
+            // Start on time while the app is running. Recover overdue jobs at a configured check.
+            job.phase != Phase::Queued
+                || (window_open && (periodic_check || now.saturating_sub(job.next_at) < 60_000))
+        })
         .min_by_key(|job| (job.next_at, job.due_at))
 }
 
@@ -545,13 +549,21 @@ fn scheduled_queue_reopens_without_resubmitting_a_running_job() {
     })
     .unwrap();
     let (_, queued) = read_queue(&path).unwrap();
-    assert!(next_job(&queued, now - 1, true).is_none());
-    assert!(next_job(&queued, now, false).is_none());
-    assert_eq!(next_job(&queued, now, true).unwrap().phase, Phase::Queued);
+    assert!(next_job(&queued, now - 1, (true, true)).is_none());
+    assert!(next_job(&queued, now, (false, false)).is_none());
+    assert_eq!(
+        next_job(&queued, now, (true, false)).unwrap().phase,
+        Phase::Queued
+    );
+    assert!(next_job(&queued, now + 60_000, (true, false)).is_none());
+    assert_eq!(
+        next_job(&queued, now + 60_000, (true, true)).unwrap().phase,
+        Phase::Queued
+    );
     transition(&path, &job, Phase::Running, now, "running").unwrap();
     assert!(transition(&path, &job, Phase::Queued, now, "stale").is_err());
     let (_, reopened) = read_queue(&path).unwrap();
-    let recovering = next_job(&reopened, now, false).unwrap();
+    let recovering = next_job(&reopened, now, (false, false)).unwrap();
     assert_eq!(recovering.phase, Phase::Running);
     transition(
         &path,
@@ -562,9 +574,11 @@ fn scheduled_queue_reopens_without_resubmitting_a_running_job() {
     )
     .unwrap();
     let (_, following) = read_queue(&path).unwrap();
-    assert!(next_job(&following, now, true).is_none());
+    assert!(next_job(&following, now, (true, false)).is_none());
     assert_eq!(
-        next_job(&following, now + FOLLOWUP_MS, true).unwrap().phase,
+        next_job(&following, now + FOLLOWUP_MS, (true, false))
+            .unwrap()
+            .phase,
         Phase::Following
     );
 }

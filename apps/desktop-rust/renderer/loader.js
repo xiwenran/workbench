@@ -508,6 +508,93 @@ function bindYixiaoerSettings() {
   dialog.addEventListener('close', () => { key.value = ''; });
 }
 
+function bindPublishingScheduleSettings() {
+  const dialog = document.getElementById('publishing-schedule-dialog');
+  const form = document.getElementById('publishing-schedule-form');
+  const periods = document.getElementById('publishing-schedule-periods');
+  const template = document.getElementById('publishing-schedule-period');
+  const notice = document.getElementById('publishing-schedule-notice');
+  const add = document.getElementById('publishing-schedule-add');
+  const reload = document.getElementById('publishing-schedule-reload');
+  const close = document.getElementById('publishing-schedule-close');
+  const master = form.querySelector('[name="isMasterPublisher"]');
+  let project, revision, busy = false;
+  const controls = () => {
+    form.querySelector('fieldset').disabled = busy || !revision;
+    add.disabled = busy || !revision || periods.children.length >= 24;
+    reload.disabled = close.disabled = busy;
+  };
+  function appendPeriod(period) {
+    const row = template.content.firstElementChild.cloneNode(true);
+    for (const field of ['startTime', 'endTime', 'intervalMinutes']) {
+      row.querySelector('[name="' + field + '"]').value = period[field];
+    }
+    periods.append(row);
+  }
+  async function run(action) {
+    if (busy) return;
+    busy = true;
+    controls();
+    notice.textContent = '';
+    try {
+      const native = window.__TAURI_INTERNALS__;
+      if (!native?.invoke) throw '请从桌面工作台打开发布设置。';
+      const data = await native.invoke('workbench_yixiaoer_settings', {project, action});
+      if (typeof data.revision !== 'string' || !Array.isArray(data.schedule?.periods)) {
+        throw '发布设置的回执无法读取。';
+      }
+      revision = data.revision;
+      master.checked = data.schedule.isMasterPublisher === true;
+      periods.replaceChildren();
+      data.schedule.periods.forEach(appendPeriod);
+      if (action.type === 'saveSchedule') notice.textContent = '发布设置已保存。';
+    } catch (error) {
+      notice.textContent = typeof error === 'string' ? error : '发布设置未能读取或保存。';
+    } finally {
+      busy = false;
+      controls();
+    }
+  }
+  publishingPage.addEventListener('click', event => {
+    const button = event.target.closest('[data-publishing-schedule-settings]');
+    if (!button || dialog.open) return;
+    project = button.dataset.publishingScheduleSettings;
+    revision = undefined;
+    form.reset();
+    periods.replaceChildren();
+    controls();
+    dialog.showModal();
+    void run({type: 'readSchedule'});
+  });
+  add.addEventListener('click', () => {
+    if (add.disabled) return;
+    appendPeriod({startTime: '09:00', endTime: '18:00', intervalMinutes: 30});
+    controls();
+  });
+  periods.addEventListener('click', event => {
+    const button = event.target.closest('[data-remove-publishing-period]');
+    if (!button || busy) return;
+    button.closest('.publishing-schedule-period').remove();
+    controls();
+  });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (busy || !revision) return;
+    const schedule = {
+      isMasterPublisher: master.checked,
+      periods: [...periods.children].map(row => ({
+        startTime: row.querySelector('[name="startTime"]').value,
+        endTime: row.querySelector('[name="endTime"]').value,
+        intervalMinutes: Number(row.querySelector('[name="intervalMinutes"]').value),
+      })),
+    };
+    void run({type: 'saveSchedule', expectedRevision: revision, schedule});
+  });
+  reload.addEventListener('click', () => void run({type: 'readSchedule'}));
+  close.addEventListener('click', () => { if (!busy) dialog.close(); });
+  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+}
+
 function bindFeishuSettings() {
   const dialog = document.getElementById('feishu-settings-dialog');
   const metadata = document.getElementById('feishu-settings-metadata');
@@ -1356,6 +1443,7 @@ try {
   bindLocalPublishing();
   bindFeishuSettings();
   bindYixiaoerSettings();
+  bindPublishingScheduleSettings();
   conversationNav.addEventListener('click', () => activateModule('conversation'));
   videoNav.addEventListener('click', () => activateModule('video'));
   visualNav.addEventListener('click', () => {

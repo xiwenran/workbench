@@ -181,6 +181,33 @@
       <button type="button" id="yixiaoer-settings-close">关闭</button>
     </div>
   </dialog>
+  <dialog id="publishing-schedule-dialog" aria-labelledby="publishing-schedule-title">
+    <h2 id="publishing-schedule-title">发布设置</h2>
+    <p id="publishing-schedule-notice" class="directory-notice" role="status"></p>
+    <form id="publishing-schedule-form">
+      <fieldset disabled>
+        <label><input type="checkbox" role="switch" name="isMasterPublisher">此设备作为发布主机</label>
+        <p>启用后，本机在所设时段执行已经确认的排期。跨午夜的时段请分两段设置。</p>
+        <div id="publishing-schedule-periods"></div>
+        <div class="dialog-actions">
+          <button type="button" id="publishing-schedule-add">添加时段</button>
+          <button type="submit">保存发布设置</button>
+        </div>
+      </fieldset>
+    </form>
+    <div class="dialog-actions">
+      <button type="button" id="publishing-schedule-reload">重新读取</button>
+      <button type="button" id="publishing-schedule-close">关闭</button>
+    </div>
+  </dialog>
+  <template id="publishing-schedule-period">
+    <div class="publishing-schedule-period">
+      <label>开始<input name="startTime" type="time" required></label>
+      <label>结束<input name="endTime" type="time" required></label>
+      <label>检查间隔（分钟）<input name="intervalMinutes" type="number" min="1" max="1440" step="1" required></label>
+      <button type="button" data-remove-publishing-period>移除此时段</button>
+    </div>
+  </template>
   <dialog id="feishu-settings-dialog" aria-labelledby="feishu-settings-title">
     <h2 id="feishu-settings-title">飞书发布表格</h2>
     <p id="feishu-settings-notice" class="directory-notice" role="status"></p>

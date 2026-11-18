@@ -13,6 +13,8 @@ pub(crate) mod history;
 pub(crate) mod knowledge;
 mod preferences;
 mod projects;
+mod publishing_schedule;
+pub(crate) use publishing_schedule::PublishingSchedule;
 pub(crate) use projects::now as timestamp;
 pub use directories::{DirectoryInput, DirectoryUpdateError};
 pub use drafts::draft_input;

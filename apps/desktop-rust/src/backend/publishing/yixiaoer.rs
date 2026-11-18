@@ -2,6 +2,7 @@ use super::feishu::{get_yixiaoer, integration_state, read_settings_root, Project
 use crate::{
     backend::{error, json_response, Backend, Body},
     conversations::is_thread_id,
+    workspace::PublishingSchedule,
 };
 use hyper::{Response, StatusCode, Uri};
 use serde::Deserialize;
@@ -31,6 +32,8 @@ pub(crate) enum SettingsAction {
     SetKey { input: String, remember: bool },
     RestoreSaved,
     Check,
+    ReadSchedule,
+    SaveSchedule { schedule: PublishingSchedule, expected_revision: String },
 }
 
 #[derive(PartialEq, Eq)]
@@ -123,7 +126,9 @@ pub(in crate::backend) fn apply_settings(
     }
     let project_scope = ProjectAnchor::open(backend, project).map_err(|(_, error)| error)?;
     let current = || {
-        if project_scope.current(backend, project) {
+        if !backend.closing.load(std::sync::atomic::Ordering::Acquire)
+            && project_scope.current(backend, project)
+        {
             Ok(())
         } else {
             Err("发布工作区已变化，请重新打开账号设置".to_owned())
@@ -160,6 +165,12 @@ pub(in crate::backend) fn apply_settings(
             settings.set_yixiaoer_key(root, &input, remember)?
         }
         SettingsAction::RestoreSaved => settings.restore_yixiaoer_key(),
+        SettingsAction::ReadSchedule => return backend.workspace.publishing_schedule(),
+        SettingsAction::SaveSchedule { schedule, expected_revision } => {
+            let saved = backend.workspace.save_publishing_schedule(schedule, &expected_revision, current)?;
+            settings.change_generation();
+            return Ok(saved);
+        }
         SettingsAction::Check => unreachable!(),
     }
     let (data, vault) = read_settings_root(root)?;

@@ -1,70 +1,40 @@
 use super::{read_settings_root, Backend, Ordering};
-use serde_json::{json, Value};
+use crate::workspace::PublishingSchedule;
+
+pub(super) fn active(backend: &Backend) -> Result<bool, String> {
+    Ok(configured(backend)?.is_master_publisher)
+}
 
 pub(super) fn enabled(backend: &Backend) -> Result<(), String> {
-    schedule(backend).map(|_| ())
+    if active(backend)? {
+        Ok(())
+    } else {
+        Err("本机未启用发布主机".into())
+    }
 }
 
 pub(super) fn open_now(backend: &Backend) -> Result<(), String> {
-    let settings = schedule(backend)?;
-    if available(&settings, local_minute()?)? {
+    if window(backend)?.0 {
         Ok(())
     } else {
         Err("当前不在配置的发布时段".into())
     }
 }
 
-fn schedule(backend: &Backend) -> Result<Value, String> {
+pub(super) fn window(backend: &Backend) -> Result<(bool, bool), String> {
+    let schedule = configured(backend)?;
+    if !schedule.is_master_publisher {
+        return Ok((false, false));
+    }
+    Ok(schedule.dispatch_window(local_minute()?))
+}
+
+fn configured(backend: &Backend) -> Result<PublishingSchedule, String> {
     if backend.closing.load(Ordering::Acquire) {
         return Err("工作台正在关闭".into());
     }
     let (settings, _) = read_settings_root(&backend.engine.app_data)?;
-    let schedule = &settings["integrations"]["zhifa"]["schedule"];
-    if schedule["isMasterPublisher"] != true {
-        return Err("本机未启用发布主机".into());
-    }
-    Ok(schedule.clone())
-}
-
-fn available(schedule: &Value, minute: u16) -> Result<bool, String> {
-    let defaults = json!([{"startTime":"06:00","endTime":"22:00","intervalMinutes":30}]);
-    let configured = &schedule["periods"];
-    let periods = if configured.is_null() {
-        &defaults
-    } else {
-        configured
-    };
-    let periods = periods.as_array().ok_or("发布时段格式无效")?;
-    let windows = periods
-        .iter()
-        .map(|period| {
-            let start = clock_minutes(&period["startTime"])?;
-            let end = clock_minutes(&period["endTime"])?;
-            if start > end {
-                return Err("发布时段的起止时间无效".into());
-            }
-            Ok((start, end))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    Ok(windows
-        .iter()
-        .any(|&(start, end)| (start..=end).contains(&minute)))
-}
-
-fn clock_minutes(value: &Value) -> Result<u16, String> {
-    let raw = value.as_str().ok_or("发布时段格式无效")?;
-    let (hours, minutes) = raw.split_once(':').ok_or("发布时段格式无效")?;
-    let hours = hours
-        .parse::<u16>()
-        .ok()
-        .filter(|value| *value < 24)
-        .ok_or("发布时段格式无效")?;
-    let minutes = minutes
-        .parse::<u16>()
-        .ok()
-        .filter(|value| *value < 60)
-        .ok_or("发布时段格式无效")?;
-    Ok(hours * 60 + minutes)
+    PublishingSchedule::from_stored(&settings["integrations"]["zhifa"]["schedule"])
 }
 
 #[cfg(unix)]
@@ -89,12 +59,21 @@ fn local_minute() -> Result<u16, String> {
 
 #[cfg(test)]
 #[test]
-fn scheduled_queue_preserves_configured_windows_and_default() {
-    assert_eq!(available(&json!({}), 6 * 60), Ok(true));
-    assert_eq!(available(&json!({}), 22 * 60 + 1), Ok(false));
-    let custom = json!({"periods":[{"startTime":"08:00","endTime":"09:00"},{"startTime":"14:30","endTime":"16:00"}]});
-    assert_eq!(available(&custom, 14 * 60 + 30), Ok(true));
-    assert_eq!(available(&custom, 9 * 60 + 1), Ok(false));
-    assert_eq!(available(&json!({"periods":[]}), 12 * 60), Ok(false));
-    assert!(available(&json!({"periods":"invalid"}), 12 * 60).is_err());
+fn scheduled_queue_preserves_configured_windows_and_scan_intervals() {
+    use serde_json::json;
+    let read = |settings| PublishingSchedule::from_stored(&settings).unwrap();
+    assert_eq!(read(json!({})).dispatch_window(6 * 60), (true, true));
+    assert_eq!(read(json!({})).dispatch_window(22 * 60 + 1), (false, false));
+    let custom = read(json!({"periods":[
+        {"startTime":"08:00","endTime":"09:00","intervalMinutes":15},
+        {"startTime":"14:30","endTime":"16:00","intervalMinutes":30}
+    ]}));
+    assert_eq!(custom.dispatch_window(14 * 60 + 30), (true, true));
+    assert_eq!(custom.dispatch_window(14 * 60 + 31), (true, false));
+    assert_eq!(custom.dispatch_window(9 * 60 + 1), (false, false));
+    assert_eq!(
+        read(json!({"periods":[]})).dispatch_window(12 * 60),
+        (false, false)
+    );
+    assert!(PublishingSchedule::from_stored(&json!({"periods":"invalid"})).is_err());
 }
