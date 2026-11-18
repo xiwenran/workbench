@@ -3,7 +3,10 @@ use super::{
     PlanRow, ProjectAnchor, Store,
 };
 use crate::backend::{
-    publishing::yixiaoer::receipts::{lookup, Status},
+    publishing::{
+        schedule_scan::attempt::FinalOutcome,
+        yixiaoer::receipts::{lookup, Status},
+    },
     Backend, Body,
 };
 use hyper::{body::Incoming, Response};
@@ -20,12 +23,19 @@ struct Check {
     platform: String,
 }
 
-pub(in crate::backend) async fn handle(backend: Arc<Backend>, body: Incoming) -> Response<Body> {
+pub(in crate::backend) async fn handle(
+    backend: Arc<Backend>,
+    body: Incoming,
+    persist: bool,
+) -> Response<Body> {
     let input = match body_json::<Check>(body).await {
         Ok(input) => input,
         Err(reply) => return reply,
     };
-    respond("发布回执无法读取", move || check(&backend, input)).await
+    respond("发布回执无法核对", move || {
+        check(&backend, input, persist)
+    })
+    .await
 }
 
 fn selected<'a>(rows: &'a [PlanRow], input: &Check) -> Result<&'a PlanRow, String> {
@@ -35,7 +45,7 @@ fn selected<'a>(rows: &'a [PlanRow], input: &Check) -> Result<&'a PlanRow, Strin
         .ok_or_else(|| "所选记录不在本准备清单的蚁小二任务中".into())
 }
 
-fn check(backend: &Backend, input: Check) -> Result<Value, String> {
+fn check(backend: &Backend, input: Check, persist: bool) -> Result<Value, String> {
     if !super::is_thread_id(&input.project_id)
         || !super::is_thread_id(&input.id)
         || !super::valid_record_id(&input.record_id)
@@ -79,8 +89,9 @@ fn check(backend: &Backend, input: Check) -> Result<Value, String> {
         }
         Ok(())
     };
+    let facts = || Facts::open(&backend.engine.app_data, &dir, &input.project_id);
     let saved = || {
-        Facts::open(&backend.engine.app_data, &dir, &input.project_id)?.saved_receipt(
+        facts()?.saved_receipt(
             &row.scope_hash,
             &input.platform,
             &input.record_id,
@@ -108,9 +119,28 @@ fn check(backend: &Backend, input: Check) -> Result<Value, String> {
         return Err("原发布回执已变化，请重新核对".into());
     }
     current()?;
+    let outcome = match status {
+        Status::Published => Some(FinalOutcome::Published),
+        Status::Failed => Some(FinalOutcome::Failed),
+        Status::Pending | Status::Unknown => None,
+    };
+    let mut recorded = source == "saved" && outcome.is_some();
+    if persist && source == "yixiaoer" {
+        if let (Some(outcome), Some(original)) = (outcome, &receipt) {
+            let _prevent_cancel = store.lock()?;
+            facts()?.record_final_outcome(
+                &backend.engine.app_data,
+                &row.scope_hash,
+                original,
+                outcome,
+                current,
+            )?;
+            recorded = true;
+        }
+    }
     Ok(
         json!({"projectId":input.project_id,"id":input.id,"recordId":input.record_id,
-        "platform":input.platform,"status":status,"source":source,
+        "platform":input.platform,"status":status,"source":source,"recorded":recorded,
         "attemptId":receipt.as_ref().map(|item| &item.attempt_id),
         "taskId":receipt.and_then(|item| item.task_id)}),
     )

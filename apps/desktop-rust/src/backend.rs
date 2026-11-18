@@ -357,8 +357,9 @@ async fn route(
         publishing::cancel_preparation(backend.clone(),request.into_body()).await
     } else if method == Method::POST && path == "/api/publishing/preparations/materials" {
         publishing::download_materials(backend.clone(),request.into_body()).await
-    } else if method == Method::POST && path == "/api/publishing/preparations/receipt" {
-        publishing::check_receipt(backend.clone(), request.into_body()).await
+    } else if method == Method::POST && matches!(path, "/api/publishing/preparations/receipt" | "/api/publishing/preparations/reconcile") {
+        let persist = path == "/api/publishing/preparations/reconcile";
+        publishing::check_receipt(backend.clone(), request.into_body(), persist).await
     } else if method == Method::POST && matches!(path, "/api/publishing/preparations/submit" | "/api/publishing/preparations/dispatch-preview") {
         let send = path == "/api/publishing/preparations/submit";
         publishing::submit_preparation(backend.clone(), request.into_body(), send).await

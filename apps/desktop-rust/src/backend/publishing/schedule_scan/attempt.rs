@@ -1,12 +1,15 @@
 use super::{child, optional_json, Facts, ScanSource};
 use crate::{
-    backend::{publishing::feishu::PublicationScope, rongjing::export_directory_is_current},
+    backend::{
+        publishing::{feishu::PublicationScope, read_anchored_json, read_json},
+        rongjing::export_directory_is_current,
+    },
     file_identity::identify,
 };
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{json, value::RawValue, Value};
 use sha2::{Digest, Sha256};
 use std::{io::ErrorKind, path::Path};
 use time::OffsetDateTime;
@@ -17,6 +20,9 @@ const WRITE: &str = "发布事实无法安全保存，请核对原尝试";
 const INVALID: &str = "原发布事实格式无效，请核对原尝试";
 const ATTEMPTS: &str = "publish-attempts";
 const LOCK: &str = "mutation.lock";
+
+mod outcome;
+pub(super) use outcome::FinalOutcome;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +57,7 @@ pub(super) struct SavedReceipt {
     pub(super) attempt_id: String,
     pub(super) state: String,
     pub(super) task_id: Option<String>,
+    revision: String,
 }
 
 impl Facts {
@@ -74,7 +81,8 @@ impl Facts {
         let Some(dir) = child(root, scope_hash)? else {
             return Ok(None);
         };
-        let state = optional_json(Some(&dir), "state.json")?.ok_or(INVALID)?;
+        let raw: Box<RawValue> = read_json(Some(&dir), "state.json")?.ok_or(INVALID)?;
+        let state: Value = serde_json::from_str(raw.get()).map_err(|_| INVALID)?;
         let scope: PublicationScope =
             serde_json::from_value(state["scope"].clone()).map_err(|_| INVALID)?;
         if state["schema"] != 1
@@ -110,6 +118,7 @@ impl Facts {
             attempt_id: attempt_id.to_owned(),
             state: attempt["state"].as_str().ok_or(INVALID)?.to_owned(),
             task_id,
+            revision: digest(raw.get().as_bytes()),
         }))
     }
 }
@@ -378,7 +387,9 @@ fn acquire(root: &Dir, retired: &Dir, scope: &PublicationScope) -> Result<String
         Err(error) if error.kind() == ErrorKind::NotFound => (),
         Err(_) => return Err(WRITE.into()),
     }
-    if optional_json(Some(root), "lock-origin.json")?.is_none() {
+    // The Electron writer retains the hard link in retired-locks after creating the origin.
+    let read_origin = || read_anchored_json::<Value>(Some(root), "lock-origin.json", 2);
+    if read_origin()?.is_none() {
         let staged = format!("{owner}.origin.tmp");
         stage(
             retired,
@@ -393,10 +404,10 @@ fn acquire(root: &Dir, retired: &Dir, scope: &PublicationScope) -> Result<String
             Err(_) => return Err(WRITE.into()),
         }
     }
-    let origin = optional_json(Some(root), "lock-origin.json")?.ok_or(INVALID)?;
+    let origin = read_origin()?.ok_or(INVALID)?;
     let origin = origin["id"]
         .as_str()
-        .filter(|id| id.len() == 36 && Uuid::parse_str(id).is_ok())
+        .filter(|id| Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == *id))
         .ok_or(INVALID)?;
     let staged = format!("{owner}.lock");
     #[derive(Serialize)]
@@ -681,4 +692,64 @@ fn publish_once_records_attempt_before_post_and_freezes_ambiguous_result() {
                         == after
             }));
     }
+    let state_path = attempts.join(&first_scope).join("state.json");
+    fs::hard_link(
+        attempts.join("lock-origin.json"),
+        attempts.join("retired-locks/legacy.origin.tmp"),
+    )
+    .unwrap();
+    let before = fs::read(&state_path).unwrap();
+    let formatted =
+        String::from_utf8(before.clone())
+            .unwrap()
+            .replacen("\"schema\":1", "\"schema\" : 1", 1);
+    fs::write(&state_path, &formatted).unwrap();
+    let saved = facts
+        .saved_receipt(
+            &first_scope,
+            "xiaohongshu",
+            "first",
+            "sample-account",
+            "示例号",
+        )
+        .unwrap()
+        .unwrap();
+    assert!(facts
+        .record_final_outcome(&data, &first_scope, &saved, FinalOutcome::Published, || {
+            Err("authorization changed".into())
+        })
+        .is_err());
+    assert_eq!(fs::read_to_string(&state_path).unwrap(), formatted);
+    assert!(!attempts.join(LOCK).exists());
+    facts
+        .record_final_outcome(&data, &first_scope, &saved, FinalOutcome::Published, || {
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        facts.record(&source, "first").unwrap(),
+        Some(Gate::Released)
+    );
+    let after = fs::read(&state_path).unwrap();
+    assert!(facts
+        .record_final_outcome(&data, &first_scope, &saved, FinalOutcome::Failed, || Ok(()))
+        .is_err());
+    assert_eq!(fs::read(&state_path).unwrap(), after);
+    let state: Value = serde_json::from_slice(&after).unwrap();
+    let attempt = &state["attempts"][&accepted.attempt_id];
+    assert_eq!(attempt["events"].as_array().unwrap().len(), 3);
+    assert_eq!(attempt["events"][2]["taskId"], "provider-1");
+    assert_eq!(attempt["sync"]["state"], "pending");
+    let after_hash = digest(&after);
+    assert!(fs::read_dir(attempts.join("retired-locks"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".transaction.json"))
+        .any(|entry| {
+            let journal: Value = serde_json::from_slice(&fs::read(entry.path()).unwrap()).unwrap();
+            journal["beforeHash"] == digest(&before) && journal["afterHash"] == after_hash
+        }));
 }

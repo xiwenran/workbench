@@ -307,6 +307,21 @@ fn child(root: &Dir, name: &str) -> Result<Option<Dir>, String> {
 }
 
 fn optional_json(directory: Option<&Dir>, name: &str) -> Result<Option<Value>, String> {
+    read_json(directory, name)
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(
+    directory: Option<&Dir>,
+    name: &str,
+) -> Result<Option<T>, String> {
+    read_anchored_json(directory, name, 1)
+}
+
+fn read_anchored_json<T: serde::de::DeserializeOwned>(
+    directory: Option<&Dir>,
+    name: &str,
+    max_links: u64,
+) -> Result<Option<T>, String> {
     let Some(directory) = directory else {
         return Ok(None);
     };
@@ -329,7 +344,7 @@ fn optional_json(directory: Option<&Dir>, name: &str) -> Result<Option<Value>, S
     };
     let before = file.metadata().map_err(|_| "发布记录无法读取")?;
     let identity = identify(&file).map_err(|_| "发布记录无法读取")?;
-    if !before.is_file() || identity.links != 1 {
+    if !before.is_file() || !(1..=max_links).contains(&identity.links) {
         return Err("发布记录必须是普通文件".into());
     }
     let value = serde_json::from_reader(BufReader::new(&file)).map_err(|_| "发布记录格式无效")?;
