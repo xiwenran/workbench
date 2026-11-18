@@ -1006,86 +1006,180 @@ function bindFeishuSettings() {
 
 function bindProductUpload() {
   const form = document.getElementById('product-upload-form');
-  if (!form || !productsPage) return;
+  const content = document.getElementById('products-content');
+  if (!form || !content || !productsPage) return;
   const fields = document.getElementById('product-upload-fields');
   const accountLabel = document.getElementById('product-upload-account');
   const notice = document.getElementById('product-upload-notice');
   const retry = document.getElementById('product-upload-retry');
   const confirmation = document.getElementById('product-upload-confirmed');
+  const select = document.getElementById('product-upload-draft');
+  const submit = form.querySelector('[type="submit"]');
+  const source = fields.querySelector('[name="sourcePath"]');
+  const directory = fields.querySelector('[name="remoteDirectory"]');
+  const base = '/api/xiaohongshu-products/drive/upload';
   let project = null;
   let account = null;
+  let drafts = [];
   let busy = false;
-  const base = '/api/xiaohongshu-products/drive/upload';
+  let epoch = 0;
 
-  function status(message) { notice.textContent = message; }
-  function buttons() {
+  const displayedProject = () => content.querySelector('[data-product-file-upload]')?.dataset.productFileUpload;
+  const current = version => version === epoch && project === displayedProject();
+  const selected = () => drafts.find(draft => draft.draftId === select.value);
+  const mismatch = () => {
+    const expected = selected()?.expectedAccountId;
+    return expected && expected !== account;
+  };
+
+  function updateControls() {
     fields.disabled = busy || !account;
     retry.disabled = busy;
+    select.disabled = busy || !drafts.length;
+    submit.disabled = Boolean(busy || !account || mismatch());
   }
+
+  function drawDrafts() {
+    const blank = document.createElement('option');
+    blank.value = '';
+    blank.textContent = '手动选择文件';
+    select.replaceChildren(blank);
+    for (const draft of drafts) {
+      const row = document.createElement('option');
+      row.value = draft.draftId;
+      row.textContent = draft.filename + ' · ' + draft.remoteDirectory;
+      select.append(row);
+    }
+    source.readOnly = directory.readOnly = false;
+  }
+
+  function reset(next = null) {
+    epoch += 1;
+    project = next;
+    account = null;
+    drafts = [];
+    busy = false;
+    form.reset();
+    drawDrafts();
+    accountLabel.textContent = notice.textContent = '';
+    updateControls();
+    form.hidden = !next;
+  }
+
+  async function get(suffix) {
+    const response = await fetch(base + suffix + '?projectId=' + encodeURIComponent(project), {
+      credentials:'same-origin',redirect:'error'
+    });
+    const result = await response.json();
+    if (!response.ok || result.projectId !== project) {
+      throw new Error(result.error ?? '未取得当前商品项目的上传信息。');
+    }
+    return result;
+  }
+
   async function load() {
-    if (!project || busy) return;
+    if (!project || !current(epoch) || busy) return;
+    const version = epoch;
     account = null;
     confirmation.checked = false;
     busy = true;
-    buttons();
+    updateControls();
     accountLabel.textContent = '';
-    status('正在核对上传账号…');
+    notice.textContent = '正在核对上传账号和会话草稿…';
     try {
-      const response = await fetch(base + '/account?projectId=' + encodeURIComponent(project), {
-        credentials:'same-origin',redirect:'error'
-      });
-      const data = await response.json();
-      if (!response.ok || data.projectId !== project || !/^[0-9]{1,25}$/.test(data.accountId ?? '')) {
-        throw new Error(data.error ?? '未取得可核对的上传账号。');
+      const [profile, offers] = await Promise.allSettled([get('/account'),get('/drafts')]);
+      if (!current(version)) return;
+      if (offers.status === 'fulfilled' && Array.isArray(offers.value.drafts)) {
+        drafts = offers.value.drafts.filter(draft =>
+          /^[0-9a-f-]{36}$/.test(draft.draftId ?? '') && typeof draft.filename === 'string'
+          && typeof draft.sourcePath === 'string' && typeof draft.remoteDirectory === 'string');
+      } else {
+        drafts = [];
       }
-      account = data.accountId;
+      source.value = directory.value = '';
+      drawDrafts();
+      if (profile.status === 'rejected') throw profile.reason;
+      if (!/^[0-9]{1,25}$/.test(profile.value.accountId ?? '')) {
+        throw new Error('未取得可核对的上传账号。');
+      }
+      account = profile.value.accountId;
       accountLabel.textContent = '上传账号 ' + account;
-      status('');
+      notice.textContent = offers.status === 'rejected' ? '会话草稿暂不可读取，可手动填写。' : '';
     } catch (error) {
-      status(error.message ?? '上传账号暂不可核对。');
+      if (current(version)) notice.textContent = error?.message ?? '上传账号暂不可核对。';
     } finally {
-      busy = false;
-      buttons();
+      if (current(version)) {
+        busy = false;
+        updateControls();
+      }
     }
   }
 
+  const observer = new MutationObserver(() => {
+    if (project && displayedProject() !== project) reset();
+  });
+  observer.observe(content,{childList:true,subtree:true});
   productsPage.addEventListener('click', event => {
     const opener = event.target.closest('[data-product-file-upload]');
-    if (!opener) return;
-    form.hidden = false;
-    if (!busy && project !== opener.dataset.productFileUpload) {
-      project = opener.dataset.productFileUpload;
-      form.reset();
+    const next = opener?.dataset.productFileUpload;
+    if (!next || next !== displayedProject()) return;
+    if (project !== next) {
+      reset(next);
+      void load();
+    } else if (!account) {
       void load();
     }
+    form.hidden = false;
   });
   retry.addEventListener('click', () => void load());
+  select.addEventListener('change', () => {
+    const draft = selected();
+    source.value = draft?.sourcePath ?? '';
+    directory.value = draft?.remoteDirectory ?? '';
+    source.readOnly = directory.readOnly = Boolean(draft);
+    confirmation.checked = false;
+    notice.textContent = mismatch() ? '原会话草稿的账号与当前上传账号不同。' :
+      draft ? '草稿已锁定原文件和目录。' : '';
+    updateControls();
+  });
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (busy || !account || !confirmation.checked) return;
-    const sourcePath = fields.querySelector('[name="sourcePath"]').value;
-    const remoteDirectory = fields.querySelector('[name="remoteDirectory"]').value;
-    const input = {projectId:project,expectedAccountId:account,sourcePath,remoteDirectory,confirmed:true};
+    if (!current(epoch) || busy || !account || !confirmation.checked || mismatch()) return;
+    const version = epoch;
+    const draft = selected();
+    const input = {projectId:project,expectedAccountId:account,confirmed:true};
+    if (draft) input.draftId = draft.draftId;
+    else Object.assign(input,{sourcePath:source.value,remoteDirectory:directory.value});
     busy = true;
-    buttons();
-    status('正在传输并核对网盘结果…');
+    updateControls();
+    notice.textContent = '正在传输并核对网盘结果…';
     try {
-      const response = await fetch(base, {
+      const response = await fetch(base + (draft ? '/approve' : ''), {
         method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},
         body:JSON.stringify(input)
       });
       const data = await response.json();
+      if (!current(version)) return;
       if (!response.ok) throw new Error(data.error ?? '商品文件上传未完成。');
       if (data.accountId !== account) throw new Error('上传回执与原确认账号不一致，请核对。');
-      if (data.status === 'uploaded') status('网盘已确认文件 ' + data.remotePath);
-      else if (data.status === 'unknown') status('原提交结果待核对。重新确认同一文件与目标可回查原结果。');
-      else status('尚未取得确认的网盘回执，请核对原记录。');
+      if (data.status === 'uploaded') {
+        notice.textContent = '网盘已确认文件 ' + data.remotePath;
+        if (draft) {
+          drafts = drafts.filter(entry => entry.draftId !== draft.draftId);
+          drawDrafts();
+          source.value = directory.value = '';
+        }
+      }
+      else if (data.status === 'unknown') notice.textContent = '原提交结果待核对。重新确认同一文件与目标可回查原结果。';
+      else notice.textContent = '尚未取得确认的网盘回执，请核对原记录。';
     } catch (error) {
-      status(error.message ?? '上传回执暂未确认。');
+      if (current(version)) notice.textContent = error.message ?? '上传回执暂未确认。';
     } finally {
-      busy = false;
-      confirmation.checked = false;
-      buttons();
+      if (current(version)) {
+        busy = false;
+        confirmation.checked = false;
+        updateControls();
+      }
     }
   });
 }

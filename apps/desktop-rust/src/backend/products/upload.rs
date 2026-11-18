@@ -21,7 +21,10 @@ use std::{
 };
 use tauri::Url;
 
+mod draft;
 mod wire;
+pub(in crate::backend) use draft::Board;
+pub(super) use draft::{approve, list as drafts, offer, Suggestion};
 use wire::Payload;
 
 const CHUNK: u64 = 4 * 1024 * 1024;
@@ -99,13 +102,33 @@ pub(super) fn upload(backend: &Backend, input: Input) -> Result<Value, String> {
         return Err("项目文件名不适用于网盘".into());
     }
     let remote = format!("{directory}/{name}");
-    let app = &backend.engine.app_data;
-    let token = credential(app)?;
-    let guard = || current(backend, &input.project_id, &cwd, &root, &token);
-    guard()?;
     let _lease = claim(backend, &remote)?;
     let source = Source::open(parent, name, source_path)?;
-    let store = Store::open(app, &remote)?;
+    execute(
+        backend,
+        &input.project_id,
+        &cwd,
+        &root,
+        &source,
+        &remote,
+        &input.expected_account_id,
+    )
+}
+
+fn execute(
+    backend: &Backend,
+    project: &str,
+    cwd: &Path,
+    root: &Dir,
+    source: &Source,
+    remote: &str,
+    expected: &str,
+) -> Result<Value, String> {
+    let app = &backend.engine.app_data;
+    let token = credential(app)?;
+    let guard = || current(backend, project, cwd, root, &token);
+    guard()?;
+    let store = Store::open(app, remote)?;
     let current = || {
         guard()?;
         store.current()?;
@@ -116,18 +139,10 @@ pub(super) fn upload(backend: &Backend, input: Input) -> Result<Value, String> {
         wire: |url: &Url, body: Payload<'_>| wire::send(app, url, body),
         current,
     };
-    let expected = &input.expected_account_id;
-    if drive.account()? != *expected {
+    if drive.account()? != expected {
         return Err("上传凭据的网盘账号已变化，请重新核对".into());
     }
-    let receipt = transfer(
-        &drive,
-        &store,
-        &source,
-        &input.project_id,
-        &remote,
-        expected,
-    )?;
+    let receipt = transfer(&drive, &store, source, project, remote, expected)?;
     (drive.current)()?;
     serde_json::to_value(receipt).map_err(|_| "上传回执无法显示".into())
 }

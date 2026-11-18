@@ -22,6 +22,7 @@ mod tool;
 mod upload;
 pub(super) use tool::bind as bind_conversation_tool;
 pub(crate) use tool::spec as conversation_tool_spec;
+pub(super) use upload::Board as ProductUploadDrafts;
 pub(super) mod settings;
 
 const PREFIX: &str = "/api/xiaohongshu-products/";
@@ -47,6 +48,8 @@ pub(super) enum Action {
     StartConversation,
     UploadAccount(String),
     UploadFile,
+    UploadDrafts(String),
+    ConfirmUpload,
 }
 
 pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
@@ -64,10 +67,15 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::POST, "templates") => Some(Action::Add),
         (&Method::POST, "batches") => Some(Action::Batch),
         (&Method::POST, "drive/upload") => Some(Action::UploadFile),
-        (&Method::GET, "drive/upload/account") => {
+        (&Method::POST, "drive/upload/approve") => Some(Action::ConfirmUpload),
+        (&Method::GET, "drive/upload/account" | "drive/upload/drafts") => {
             let url = tauri::Url::parse(&format!("http://localhost{uri}")).ok()?;
             let (_, project) = url.query_pairs().find(|(key, _)| key == "projectId")?;
-            Some(Action::UploadAccount(project.into_owned()))
+            Some(if path.ends_with("/account") {
+                Action::UploadAccount(project.into_owned())
+            } else {
+                Action::UploadDrafts(project.into_owned())
+            })
         }
         (&Method::POST, "conversations") => Some(Action::StartConversation),
         (&Method::GET, "conversations") => {
@@ -113,7 +121,11 @@ pub(super) async fn handle(
 ) -> Response<Body> {
     let body = if matches!(
         action,
-        Action::Add | Action::Batch | Action::StartConversation | Action::UploadFile
+        Action::Add
+            | Action::Batch
+            | Action::StartConversation
+            | Action::UploadFile
+            | Action::ConfirmUpload
     ) {
         match Limited::new(request.into_body(), 32768).collect().await {
             Ok(body) => body.to_bytes(),
@@ -126,6 +138,18 @@ pub(super) async fn handle(
         let app = &backend.engine.app_data;
         let resources = backend.engine.runtime.resources();
         match action {
+            Action::UploadDrafts(project) => Ok(json_response(
+                StatusCode::OK,
+                upload::drafts(&backend, &project)?,
+            )),
+            Action::ConfirmUpload => {
+                let input =
+                    serde_json::from_slice(&body).map_err(|_| "上传草稿确认请求格式无效")?;
+                Ok(json_response(
+                    StatusCode::OK,
+                    upload::approve(&backend, input)?,
+                ))
+            }
             Action::UploadAccount(project) => Ok(json_response(
                 StatusCode::OK,
                 upload::account(&backend, &project)?,

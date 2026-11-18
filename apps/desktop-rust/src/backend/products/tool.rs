@@ -1,4 +1,4 @@
-use super::{netdisk, product_scope, project_directory, settings, Backend};
+use super::{netdisk, product_scope, project_directory, settings, upload, Backend};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -8,12 +8,17 @@ use std::{
 
 pub(crate) fn spec() -> Value {
     json!({"type":"function","name":crate::codex::PRODUCT_TOOL,
-        "description":"查询商品工作区、核对本人百度网盘账号、读取容量与目录、搜索文件名并核对对象详情。",
+        "description":"查询商品工作区和本人百度网盘。netdisk_upload 只准备一个项目文件的上传草稿，实际上传须本人在商品管理核对并点击确认。",
         "inputSchema":{"type":"object","additionalProperties":false,
-          "properties":{"operation":{"type":"string","enum":["workspace","mcp_call","check_connection"]},
+          "properties":{"operation":{"type":"string","enum":["workspace","mcp_call","check_connection","netdisk_upload"]},
             "arguments":{"type":"object","additionalProperties":false,"properties":{
               "tool":{"type":"string","enum":netdisk::TOOLS},
               "target":{"type":"string","enum":["mcp"]},
+              "sourcePath":{"type":"string","description":"当前项目内的源文件路径。"},
+              "remoteDirectory":{"type":"string","description":"网盘 /apps/应用名/ 下的目标目录。"},
+              "expectedAccountId":{"type":"string","description":"用户已指定的网盘账号编号，可省略。"},
+              "mode":{"type":"string","enum":["single"]},
+              "confirmed":{"type":"boolean","description":"旧入口兼容字段。上传仍须在商品界面确认。"},
               "arguments":{"type":"object","additionalProperties":false,"properties":{
                 "dir":{"type":"string"},"page":{"type":"integer"},"num":{"type":"integer"},
                 "key":{"type":"string","description":"文件名搜索关键词。"},
@@ -35,6 +40,7 @@ pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(
         return Err("原商品会话与当前工作区不匹配".into());
     }
     let app = Arc::downgrade(backend);
+    let original_thread = thread.to_owned();
     backend.engine.server()?.bind_host_tool(
         thread,
         crate::codex::PRODUCT_TOOL,
@@ -47,7 +53,7 @@ pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(
                 product_scope(&backend, &project, &cwd, &root)
             };
             current()?;
-            run(&backend, &project, &cwd, input, &current)
+            run(&backend, &original_thread, &project, &cwd, input, &current)
         }),
     )
 }
@@ -61,6 +67,8 @@ enum Query {
     Read(Read),
     #[serde(rename = "check_connection")]
     Check(Check),
+    #[serde(rename = "netdisk_upload")]
+    Upload(upload::Suggestion),
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -79,6 +87,7 @@ struct Check {
 
 fn run(
     backend: &Backend,
+    thread: &str,
     project: &str,
     cwd: &Path,
     input: &Value,
@@ -86,6 +95,7 @@ fn run(
 ) -> Result<Value, String> {
     let action: Query = serde_json::from_value(input.clone()).map_err(|_| "商品查询参数无效")?;
     let output = match action {
+        Query::Upload(input) => upload::offer(backend, thread, project, cwd, input, guard)?,
         Query::Workspace(_) => json!({"projectId":project,"outputDirectory":cwd.join("商品")}),
         Query::Read(read) => netdisk::query(
             backend,
