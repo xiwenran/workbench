@@ -16,15 +16,15 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Submit {
-    project_id: String,
-    id: String,
-    record_id: String,
-    platform: String,
-    dispatch_fingerprint: Option<String>,
-    confirmed: Option<bool>,
+pub(super) struct Submit {
+    pub(super) project_id: String,
+    pub(super) id: String,
+    pub(super) record_id: String,
+    pub(super) platform: String,
+    pub(super) dispatch_fingerprint: Option<String>,
+    pub(super) confirmed: Option<bool>,
 }
 
 pub(in crate::backend) async fn handle(
@@ -37,7 +37,7 @@ pub(in crate::backend) async fn handle(
         Err(reply) => return reply,
     };
     respond("发布提交状态待核对", move || {
-        submit(&backend, request, send)
+        submit(&backend, request, send, &|| Ok(()))
     })
     .await
 }
@@ -51,7 +51,12 @@ fn fingerprint(
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
-fn submit(backend: &Backend, request: Submit, send: bool) -> Result<Value, String> {
+pub(super) fn submit(
+    backend: &Backend,
+    request: Submit,
+    send: bool,
+    schedule_is_current: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
     let approved = request.dispatch_fingerprint.as_deref();
     let confirmed = if send {
         request.confirmed == Some(true) && approved.is_some_and(super::hex_digest)
@@ -101,6 +106,7 @@ fn submit(backend: &Backend, request: Submit, send: bool) -> Result<Value, Strin
         return Err("飞书原数据表已变化".into());
     }
     let current = || -> Result<(), String> {
+        schedule_is_current()?;
         verify_scope(backend, &anchor, &request.project_id)?;
         store.current()?;
         let (hash, current_generation) =

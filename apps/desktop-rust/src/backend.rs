@@ -198,6 +198,7 @@ impl Server {
             tokio::net::TcpListener::from_std(socket)?
         };
         let (stop, mut stopped) = oneshot::channel();
+        publishing::start_schedule(&backend)?;
         let state = Arc::clone(&backend);
         let worker = thread::spawn(move || {
             runtime.block_on(async {
@@ -351,6 +352,13 @@ async fn route(
         publishing::authorize_yixiaoer_accounts(backend.clone(), request.into_body()).await
     } else if method == Method::POST && path == "/api/publishing/schedule/scan" {
         publishing::scan_schedule(backend.clone(), request.into_body()).await
+    } else if method == Method::POST && matches!(path, "/api/publishing/schedule/queue" | "/api/publishing/schedule/jobs" | "/api/publishing/schedule/cancel") {
+        let action = match path {
+            "/api/publishing/schedule/queue" => publishing::ScheduleAction::Queue,
+            "/api/publishing/schedule/cancel" => publishing::ScheduleAction::Cancel,
+            _ => publishing::ScheduleAction::List,
+        };
+        publishing::manage_schedule(backend.clone(), request.into_body(), action).await
     } else if method == Method::POST && path == "/api/publishing/preparations" {
         publishing::create_preparation(backend.clone(),request.into_body()).await
     } else if method == Method::POST && path == "/api/publishing/preparations/cancel" {

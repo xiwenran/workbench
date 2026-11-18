@@ -33,6 +33,28 @@ struct Check {
     confirmed: Option<bool>,
 }
 
+pub(super) fn scheduled_receipt(
+    backend: &Backend,
+    project: &str,
+    preparation: &str,
+    record: &str,
+    action: ReceiptAction,
+    schedule_is_current: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    check(
+        backend,
+        Check {
+            project_id: project.to_owned(),
+            id: preparation.to_owned(),
+            record_id: record.to_owned(),
+            platform: "xiaohongshu".into(),
+            confirmed: Some(true),
+        },
+        action,
+        schedule_is_current,
+    )
+}
+
 pub(in crate::backend) async fn handle(
     backend: Arc<Backend>,
     body: Incoming,
@@ -43,7 +65,7 @@ pub(in crate::backend) async fn handle(
         Err(reply) => return reply,
     };
     respond("发布回执无法核对", move || {
-        check(&backend, input, action)
+        check(&backend, input, action, &|| Ok(()))
     })
     .await
 }
@@ -55,7 +77,12 @@ fn selected<'a>(rows: &'a [PlanRow], input: &Check) -> Result<&'a PlanRow, Strin
         .ok_or_else(|| "所选记录不在本准备清单的蚁小二任务中".into())
 }
 
-fn check(backend: &Backend, input: Check, action: ReceiptAction) -> Result<Value, String> {
+fn check(
+    backend: &Backend,
+    input: Check,
+    action: ReceiptAction,
+    schedule_is_current: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
     if !super::is_thread_id(&input.project_id)
         || !super::is_thread_id(&input.id)
         || !super::valid_record_id(&input.record_id)
@@ -85,6 +112,7 @@ fn check(backend: &Backend, input: Check, action: ReceiptAction) -> Result<Value
         return Err("原发布账号授权已变化，请核对当前绑定".into());
     }
     let current = || {
+        schedule_is_current()?;
         verify_scope(backend, &anchor, &input.project_id)?;
         store.current()?;
         let (scope, latest_generation) =
