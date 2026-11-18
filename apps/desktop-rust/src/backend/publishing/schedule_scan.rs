@@ -24,7 +24,7 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 mod prepare;
 mod attempt;
 pub(in crate::backend) use prepare::{
-    cancel as cancel_preparation, create as create_preparation, download_materials,
+    cancel as cancel_preparation, check_receipt, create as create_preparation, download_materials,
     list as list_preparations, route as preparation_route,
 };
 

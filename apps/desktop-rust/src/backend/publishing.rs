@@ -32,7 +32,7 @@ pub(super) use feishu::{apply_settings as update_feishu_settings, ConnectionStat
 pub(crate) use feishu::SettingsAction as FeishuSettingsAction;
 pub(super) use schedule_scan::{handle as scan_schedule,latest as schedule_scan_latest,
     route as schedule_scan_route,State as ScheduleScanState};
-pub(super) use schedule_scan::{cancel_preparation, create_preparation, list_preparations, preparation_route,download_materials};
+pub(super) use schedule_scan::{cancel_preparation, check_receipt, create_preparation, list_preparations, preparation_route,download_materials};
 
 pub(super) fn route(method: &Method, path: &str) -> Option<String> {
     let id = path

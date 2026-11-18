@@ -25,6 +25,7 @@ pub(in crate::backend::publishing) fn get_yixiaoer(
         || !matches!(
             url.path(),
             "/api/teams" | "/api/v2/platform/accounts" | "/api/platform-accounts"
+                | "/api/v2/taskSets" | "/api/taskSets"
         )
         || api_key.trim().is_empty()
         || !super::valid_text(api_key, 8192)

@@ -25,7 +25,9 @@ use uuid::Uuid;
 const COLLECTION: &str = "preparations";
 
 mod materials;
+mod receipts;
 pub(in crate::backend) use materials::handle as download_materials;
+pub(in crate::backend) use receipts::handle as check_receipt;
 use materials::Manifest;
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash)]

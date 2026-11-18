@@ -193,6 +193,21 @@ impl PublicationScope {
     }
 }
 
+pub(super) fn current_scope_hash(
+    backend: &Backend,
+    platform: Platform,
+    record_id: &str,
+) -> Result<(String, u64), String> {
+    let (profile, generation) = connection::resolve(backend, platform)?;
+    let scope = PublicationScope {
+        base_token: profile.app_token,
+        table_id: profile.table_id,
+        record_id: record_id.to_owned(),
+        platform: platform.key().into(),
+    };
+    Ok((scope.digest()?, generation))
+}
+
 pub(super) fn scan_pending(
     backend: &Backend,
     project: &str,

@@ -10,6 +10,7 @@ use std::{collections::HashSet, sync::Arc};
 use tauri::Url;
 
 mod authorization;
+pub(super) mod receipts;
 pub(in crate::backend) use authorization::update as authorize;
 pub(super) use authorization::snapshot as saved_authorization;
 
@@ -31,6 +32,7 @@ pub(crate) enum SettingsAction {
     Check,
 }
 
+#[derive(PartialEq, Eq)]
 struct Connection {
     team: String,
     key: String,

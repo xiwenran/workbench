@@ -45,6 +45,74 @@ pub(super) struct Receipt {
     task_id: Option<String>,
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) struct SavedReceipt {
+    pub(super) attempt_id: String,
+    pub(super) state: String,
+    pub(super) task_id: Option<String>,
+}
+
+impl Facts {
+    pub(super) fn saved_receipt(
+        &self,
+        scope_hash: &str,
+        platform: &str,
+        record_id: &str,
+        account_id: &str,
+        account: &str,
+    ) -> Result<Option<SavedReceipt>, String> {
+        if !hash_name(scope_hash) {
+            return Err(INVALID.into());
+        }
+        let Some(root) = &self.attempts else {
+            return Ok(None);
+        };
+        if super::exists(root, LOCK)? {
+            return Err(BUSY.into());
+        }
+        let Some(dir) = child(root, scope_hash)? else {
+            return Ok(None);
+        };
+        let state = optional_json(Some(&dir), "state.json")?.ok_or(INVALID)?;
+        let scope: PublicationScope =
+            serde_json::from_value(state["scope"].clone()).map_err(|_| INVALID)?;
+        if state["schema"] != 1
+            || scope.digest()? != scope_hash
+            || scope.platform != platform
+            || state["scope"]["recordId"] != record_id
+        {
+            return Err(INVALID.into());
+        }
+        let attempts = validated_attempts(&state)?;
+        let Some(current) = state["currentPermitId"].as_str() else {
+            return Ok(None);
+        };
+        let Some(attempt_id) = state["permits"][current]["attemptId"].as_str() else {
+            return Ok(None);
+        };
+        let attempt = attempts.get(attempt_id).ok_or(INVALID)?;
+        if attempt["permitId"] != current
+            || attempt["snapshot"]["accountId"] != account_id
+            || attempt["snapshot"]["accountName"] != account
+        {
+            return Err("原发布回执与所选账号不一致".into());
+        }
+        let task_id = match &attempt["taskId"] {
+            Value::Null => None,
+            Value::String(id) if !id.is_empty() => Some(id.clone()),
+            _ => return Err(INVALID.into()),
+        };
+        if super::exists(root, LOCK)? {
+            return Err(BUSY.into());
+        }
+        Ok(Some(SavedReceipt {
+            attempt_id: attempt_id.to_owned(),
+            state: attempt["state"].as_str().ok_or(INVALID)?.to_owned(),
+            task_id,
+        }))
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PermitId<'a> {
@@ -547,6 +615,31 @@ fn publish_once_records_attempt_before_post_and_freezes_ambiguous_result() {
     assert_eq!(calls.get(), 2);
     assert!(!attempts.join(LOCK).exists());
     let facts = Facts::open(&data, &project, "fixture-project").unwrap();
+    let first_scope = source.scope_hash("first").unwrap();
+    let saved = facts
+        .saved_receipt(
+            &first_scope,
+            "xiaohongshu",
+            "first",
+            "sample-account",
+            "示例号",
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.attempt_id, accepted.attempt_id);
+    assert_eq!(saved.task_id.as_deref(), Some("provider-1"));
+    assert!(facts
+        .saved_receipt(&first_scope, "xiaohongshu", "first", "different", "示例号")
+        .is_err());
+    assert!(facts
+        .saved_receipt(
+            &first_scope,
+            "xiaohongshu",
+            "other",
+            "sample-account",
+            "示例号"
+        )
+        .is_err());
     for id in ["first", "other-content"] {
         assert_eq!(
             facts.record(&source, id).unwrap(),
