@@ -80,6 +80,7 @@ pub(super) enum Action {
     Background(String),
     UploadBackground,
     UploadedBackground(String),
+    DetectTemplate,
     CreateTemplate,
     ReadTemplate(String),
     UpdateTemplate(String),
@@ -104,6 +105,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
             percent_decode_str(key).decode_utf8().ok()?.into_owned(),
         )),
         (&Method::POST, ["rongjing", "backgrounds"]) => Some(Action::UploadBackground),
+        (&Method::POST, ["rongjing", "detect"]) => Some(Action::DetectTemplate),
         (&Method::GET, ["rongjing", "backgrounds", id]) => {
             Some(Action::UploadedBackground((*id).into()))
         }
@@ -149,7 +151,7 @@ pub(super) async fn handle(
     if let Some(limit) = match action {
         Action::Upload(_) | Action::UploadBackground if is_binary => Some(MAX_INPUT),
         Action::Upload(_) | Action::UploadBackground => Some(28_000_256),
-        Action::CreateTemplate | Action::UpdateTemplate(_) => Some(16 * 1024),
+        Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate => Some(16 * 1024),
         Action::Start(_) => Some(2 * 1024 * 1024),
         _ => None,
     } {
@@ -175,7 +177,7 @@ fn execute(
     let result = match action {
         Action::Templates => {
             let (templates, unreadable) = templates(&root)?;
-            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"imageImport":true,"imageBatch":true,"resolution":true,"templateOutputSize":true,"realism":true},
+            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"imageImport":true,"imageBatch":true,"resolution":true,"templateOutputSize":true,"realism":true},
                 "templates":templates.iter().map(Template::dto).collect::<Vec<_>>(),"unreadableKeys":unreadable})
         }
         Action::Background(key) => {
@@ -205,6 +207,15 @@ fn execute(
         Action::UploadedBackground(id) => {
             let (path, directory) = uploaded_background(&root, &id)?;
             return image_response(path, &directory);
+        }
+        Action::DetectTemplate => {
+            let input: Value = serde_json::from_slice(&body).map_err(|_| "识别参数无效")?;
+            let _renderer = backend
+                .rongjing
+                .renderer
+                .lock()
+                .map_err(|_| "图片处理暂不可用")?;
+            detect_template(&root, &input)?
         }
         Action::ReadTemplate(key) => json!({"template":template(&root, &key)?.dto()}),
         Action::CreateTemplate | Action::UpdateTemplate(_) => {
@@ -407,6 +418,95 @@ fn uploaded_background(root: &Path, id: &str) -> Result<(PathBuf, PathBuf), Stri
     }
     let uploads = root.join("uploads");
     Ok((uploads.join(id), uploads))
+}
+
+fn detect_template(root: &Path, input: &Value) -> Result<Value, String> {
+    let paper = match input["templateType"].as_str() {
+        Some("screen") => false,
+        Some("document_paper") => true,
+        _ => return Err("模板类型无效".into()),
+    };
+    let bytes = match (input["backgroundId"].as_str(), input["templateKey"].as_str()) {
+        (Some(id), None) if input["templateKey"].is_null() => {
+            let (file, directory) = uploaded_background(root, id)?;
+            read_file(&directory, &file, MAX_INPUT)?
+        }
+        (None, Some(key)) if input["backgroundId"].is_null() => {
+            let saved = template(root, key)?;
+            if input
+                .get("expectedRevision")
+                .is_some_and(|revision| revision != &saved.revision())
+            {
+                return Err("模板已更新，请重新打开后识别".into());
+            }
+            unchanged(
+                &root.join("backgrounds"),
+                &saved.background,
+                MAX_PREVIEW,
+                &saved.digest,
+            )?
+        }
+        _ => return Err("请提供单个背景或模板".into()),
+    };
+    let image = decode(&bytes)?;
+    let points = media::detection::corners(&image, paper)
+        .ok_or("未识别到四个边角，请在背景图上手动标记")?;
+    Ok(json!({"points": points, "width": image.width(), "height": image.height()}))
+}
+
+#[cfg(test)]
+#[test]
+fn rongjing_automatic_corners_use_the_selected_background() {
+    let root = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(root.path()).unwrap();
+    let backgrounds = root.join("backgrounds");
+    fs::create_dir(&backgrounds).unwrap();
+    let id = format!("{}.png", Uuid::new_v4());
+    let path = backgrounds.join(&id);
+    for (kind, expected, foreground, background) in [
+        (
+            "screen",
+            [[117.0, 96.0], [507.0, 112.0], [492.0, 316.0], [108.0, 305.0]],
+            [28, 30, 33],
+            [156, 138, 118],
+        ),
+        (
+            "document_paper",
+            [[170.0, 30.0], [407.0, 52.0], [387.0, 425.0], [146.0, 404.0]],
+            [245, 241, 218],
+            [107, 68, 53],
+        ),
+    ] {
+        let image = image::RgbImage::from_fn(640, 480, |x, y| {
+            let x = f64::from(x);
+            let y = f64::from(y);
+            let inside = (0..4).all(|i| {
+                let [a, b] = expected[i];
+                let [c, d] = expected[(i + 1) % 4];
+                (c - a) * (y - b) >= (d - b) * (x - a)
+            });
+            image::Rgb(if inside { foreground } else { background })
+        });
+        image.save(&path).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let detected =
+            detect_template(&root, &json!({"backgroundId": id, "templateType": kind})).unwrap();
+        let points: Quad = serde_json::from_value(detected["points"].clone()).unwrap();
+        assert_eq!(
+            (detected["width"].as_u64(), detected["height"].as_u64()),
+            (Some(640), Some(480))
+        );
+        for (observed, reference) in points.into_iter().zip(expected) {
+            let error = (observed[0] - reference[0]).hypot(observed[1] - reference[1]);
+            assert!(error < 10.0, "{kind}: {observed:?} vs {reference:?}");
+        }
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+    let blank = image::RgbImage::from_pixel(640, 480, image::Rgb([162, 162, 162]));
+    blank.save(&path).unwrap();
+    let error = detect_template(&root, &json!({"backgroundId": id, "templateType": "screen"}))
+        .unwrap_err();
+    assert!(error.contains("手动标记"));
 }
 
 fn save_template(

@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::io::BufWriter;
 use std::path::PathBuf;
 
+pub(crate) mod detection;
 mod paper;
 mod realism;
 pub mod video;

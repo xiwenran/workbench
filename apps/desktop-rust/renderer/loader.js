@@ -434,12 +434,14 @@ function bindRongjingTemplateEditor() {
   const image = document.getElementById('rongjing-template-image');
   const markers = document.getElementById('rongjing-template-markers');
   const coordinates = document.getElementById('rongjing-template-points');
+  const detect = document.getElementById('rongjing-detect-template');
   const notice = document.getElementById('rongjing-template-notice');
   const save = form.querySelector('button[type="submit"]');
   const field = name => form.querySelector(`[name="${name}"]`);
   const axes = Array.from({ length: 4 }, (_, index) => [field(`x${index + 1}`), field(`y${index + 1}`)]);
   let background, submissionId, editing, expectedRevision;
   let generation = 0;
+  let cornerChanges = 0;
   const points = () => axes.map(pair => pair.every(input => input.value !== '') ? pair.map(input => Number(input.value)) : null);
   const draw = () => {
     markers.replaceChildren();
@@ -458,6 +460,7 @@ function bindRongjingTemplateEditor() {
   const resetBackground = () => {
     background = null;
     coordinates.disabled = true;
+    detect.disabled = false;
     picture.hidden = true;
     image.removeAttribute('src');
     for (const pair of axes) for (const field of pair) field.value = '';
@@ -484,6 +487,7 @@ function bindRongjingTemplateEditor() {
     image.src = url;
     picture.hidden = false;
     coordinates.disabled = false;
+    detect.disabled = false;
     draw();
   };
   document.getElementById('rongjing-new-template').addEventListener('click', () => showEditor(null));
@@ -525,10 +529,12 @@ function bindRongjingTemplateEditor() {
     const expected = ++generation;
     if (!file?.size || file.size > 20 * 1024 * 1024) {
       notice.textContent = '请选择 20 MB 以内的背景图';
+      detect.disabled = false;
       return;
     }
     notice.textContent = '正在读取背景…';
     save.disabled = true;
+    detect.disabled = true;
     try {
       const result = await fetch('/api/rongjing/backgrounds', {
         method: 'POST', credentials: 'same-origin', redirect: 'error',
@@ -546,7 +552,49 @@ function bindRongjingTemplateEditor() {
     } catch {
       if (generation === expected) notice.textContent = '背景图无法读取';
     } finally {
-      if (generation === expected) save.disabled = false;
+      if (generation === expected) {
+        save.disabled = false;
+        detect.disabled = false;
+      }
+    }
+  });
+  detect.addEventListener('click', async () => {
+    if (!background || detect.disabled || save.disabled) return;
+    const expected = generation;
+    const expectedChanges = cornerChanges;
+    const selected = background;
+    const templateType = field('templateType').value;
+    detect.disabled = true;
+    notice.textContent = '正在识别四角…';
+    try {
+      const result = await fetch('/api/rongjing/detect', {
+        method: 'POST', credentials: 'same-origin', redirect: 'error',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(selected.backgroundId ? { backgroundId: selected.backgroundId } : { templateKey: editing, expectedRevision }),
+          templateType,
+        }),
+      });
+      const data = await result.json();
+      if (generation !== expected || selected !== background || !dialog.open || save.disabled) return;
+      if (cornerChanges !== expectedChanges || field('templateType').value !== templateType) {
+        notice.textContent = '';
+        return;
+      }
+      if (!result.ok || data.width !== selected.width || data.height !== selected.height || data.points?.length !== 4) {
+        notice.textContent = data.error || '未识别到四个边角，请手动标记';
+        return;
+      }
+      data.points.forEach(([x, y], index) => {
+        axes[index][0].value = String(Math.round(x * 10) / 10);
+        axes[index][1].value = String(Math.round(y * 10) / 10);
+      });
+      draw();
+      notice.textContent = '已标记四角，可微调后保存。';
+    } catch {
+      if (generation === expected && dialog.open) notice.textContent = '自动识别失败，请手动标记四角';
+    } finally {
+      if (generation === expected) detect.disabled = false;
     }
   });
   image.addEventListener('click', event => {
@@ -557,9 +605,14 @@ function bindRongjingTemplateEditor() {
     const y = (event.clientY - rect.top) * background.height / rect.height;
     axes[next][0].value = String(Math.floor(Math.max(0, Math.min(background.width - 1, x))));
     axes[next][1].value = String(Math.floor(Math.max(0, Math.min(background.height - 1, y))));
+    cornerChanges++;
     draw();
   });
-  coordinates.addEventListener('input', draw);
+  coordinates.addEventListener('input', event => {
+    if (!/^[xy][1-4]$/.test(event.target.name)) return;
+    cornerChanges++;
+    draw();
+  });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (save.disabled) return;
