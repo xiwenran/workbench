@@ -4,7 +4,7 @@ import type {FeedbackAnalyticsRow,FeedbackAnalyticsMetric} from '@core/operation
 import {feedbackTopicGroups,feedbackTopicBatches} from '@core/operations-feedback-dashboard.js';
 
 export function FeedbackTopics({rows,metric,label,onOpen,disabled}:{rows:FeedbackAnalyticsRow[];metric:FeedbackAnalyticsMetric;label:string;onOpen:(id:string)=>void;disabled:boolean}) {
-  const [mode,setMode]=useState<'tag'|'title'>(rows.some(row=>row.publication.topic.trim())?'tag':'title');
+  const [mode,setMode]=useState<'tag'|'title'>('tag');
   const [selected,setSelected]=useState('');
   const groups=feedbackTopicGroups(rows,metric,mode);
   const current=groups.find(g=>g.name===selected)??groups[0];
@@ -12,7 +12,7 @@ export function FeedbackTopics({rows,metric,label,onOpen,disabled}:{rows:Feedbac
   const batches=feedbackTopicBatches(current?.rows??[],metric);
   const batchMax=Math.max(1,...batches.map(b=>b.median??0));
   return <section className="feedback-dashboard__chart feedback-dashboard__wide" aria-label="选题运营">
-    <div className="feedback-dashboard__heading"><h3>选题表现与变化</h3><WorkbenchSelect label="选题分组方式" value={mode} options={[{value:'tag',label:'已标注选题'},{value:'title',label:'标题中的课题（临时分组）'}]} onChange={v=>{setMode(v as typeof mode);setSelected('');}}/></div>
+    <div className="feedback-dashboard__heading"><h3>选题表现与变化</h3><WorkbenchSelect label="选题分组方式" value={mode} options={[{value:'tag',label:'按已保存选题分组'},{value:'title',label:'按标题课题分组（临时）'}]} onChange={v=>{setMode(v as typeof mode);setSelected('');}}/></div>
     <p className="research-muted">{mode==='title'?'从标题的《课题》临时归组，未写回选题标签。':'按已保存的选题标签分组。'}点击选题查看代表作品；未分类单列。</p>
     <div className="feedback-topics__layout"><ul className="feedback-dashboard__bars feedback-topics__list">{groups.map(group=><li key={group.name}>
       <button aria-pressed={current?.name===group.name} disabled={disabled} onClick={()=>setSelected(group.name)}>{group.name}<small>{group.rows.length} 篇 · {group.known} 篇有数</small></button><strong>{group.median===null?'未取得':`${group.exact?'':'约 '}${group.median.toLocaleString('zh-CN')}`}</strong><span className="feedback-dashboard__track"><span style={{width:`${(group.median??0)/max*100}%`}}/></span>

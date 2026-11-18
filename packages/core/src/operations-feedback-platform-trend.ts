@@ -1,4 +1,19 @@
-export interface PlatformTrendInput { platform: 'xhs'|'douyin'; startDate: string; endDate: string; accountName?: string }
+export interface PlatformTrendInput { platform: 'xhs'|'douyin'; startDate: string; endDate: string; accountName?: string; signal?: AbortSignal }
+export function feedbackAccountIds(input: { accountId?: string; accountIds?: string[] }): string[] {
+  if (input.accountId !== undefined && input.accountIds !== undefined) throw new Error('账号筛选不能同时传入单个账号和账号列表');
+  const ids = input.accountIds === undefined ? (input.accountId === undefined || input.accountId === '' ? [] : [input.accountId]) : input.accountIds;
+  if (!Array.isArray(ids) || ids.length > 100 || ids.some(id => typeof id !== 'string' || !id || id.length > 128 || /[\x00-\x20\x7f]/.test(id)) || new Set(ids).size !== ids.length) throw new Error('账号筛选无效');
+  return ids;
+}
+
+export function waitForFeedback<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
 export interface PlatformTrendPoint { date: string; views: number|null; likes: number|null; saves: number|null; comments: number|null; followers: number|null; publications: number|null }
 export interface PlatformTrend { startDate: string; endDate: string; accounts: Array<{id:string;name:string}>; points: PlatformTrendPoint[]; observedAt: string }
 export function platformTrendRange(input: PlatformTrendInput) {

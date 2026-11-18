@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import type { Server } from 'node:http';
+import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import { OperationsFeedbackService } from '../../../packages/core/src/operations-feedback.js';
 import { createOperationsFeedbackRouter } from './operations-feedback.js';
@@ -31,7 +33,7 @@ test('平台历史路由保持本机授权，按项目账号过滤，拒绝混�
   assert.equal((await post('/platform-trend',{...input,url:'https://other.example'})).status,400);
   assert.equal((await post('/platform-trend',input,'other')).status,400);
   assert.equal((await post('/platform-trend',input)).status,200);
-  assert.deepEqual(inputs,[{platform:'xhs',startDate:'2026-10-19',endDate:'2026-10-25'}]);
+  assert.deepEqual(inputs.map(({signal,...query}:any)=>{assert.ok(signal instanceof AbortSignal);return query;}),[{platform:'xhs',startDate:'2026-10-19',endDate:'2026-10-25'}]);
   foreign=true;const bad=await post('/platform-trend',input);assert.equal(bad.status,400);assert.match((await bad.json()).error,/账号/);
   assert.equal((await service.view('owned')).snapshotCount,0);
 });
@@ -45,15 +47,121 @@ test('项目账号子集用平台ID解析真实名称后查询，别名不传上
     return {startDate:input.startDate,endDate:input.endDate,observedAt:'2026-10-26T00:00:00Z',accounts:input.accountName?(ambiguous?names:selected):names,points:[{date:'2026-10-19',views:input.accountName==='平台甲'?10:input.accountName==='平台乙'?20:999,likes:input.accountName==='平台甲'?0:null,saves:0,comments:0,followers:0,publications:0}]};
   }});
   const a=await service.addAccount('owned',{platform:'xhs',platformAccountId:'a',name:'本地别名甲'});
-  await service.addAccount('owned',{platform:'xhs',platformAccountId:'b',name:'本地别名乙'});
+  const b=await service.addAccount('owned',{platform:'xhs',platformAccountId:'b',name:'本地别名乙'});
+  const douyin=await service.addAccount('owned',{platform:'douyin',platformAccountId:'d',name:'抖音账号'});
   const input={platform:'xhs',startDate:'2026-10-19',endDate:'2026-10-25'};
   const single=await post('/platform-trend',{...input,accountId:a.id});assert.equal(single.status,200);assert.equal((await single.json()).points[0].views,10);
   assert.deepEqual(calls,['全部','平台甲']);calls.length=0;
-  const all=await post('/platform-trend',input);assert.equal(all.status,200);const result=await all.json();
+  for (const accountIds of [[a.id, 'foreign'], [a.id, douyin.id], [a.id, a.id], [4]]) {
+    assert.equal((await post('/platform-trend',{...input, accountIds})).status,400);
+  }
+  assert.equal((await post('/platform-trend',{...input, accountId:a.id, accountIds:[a.id]})).status,400);
+  assert.deepEqual(calls,[]);
+  const all=await post('/platform-trend',{...input,accountIds:[b.id,a.id]});assert.equal(all.status,200);const result=await all.json();
   assert.deepEqual(result.accounts.map((a:any)=>a.id),['a','b']);assert.equal(result.points[0].views,30);assert.equal(result.points[0].likes,null);assert.equal(result.points[0].saves,0);
   assert.deepEqual(calls,['全部','平台甲','平台乙']);ambiguous=true;
   const rejected=await post('/platform-trend',input);assert.equal(rejected.status,400);assert.match((await rejected.json()).error,/归属|范围|同名/);
   assert.equal((await service.view('owned')).snapshotCount,0);
+});
+
+test('平台趋势共享相同账号集合的请求，取消一个读取者后仍可完成另一读取', async () => {
+  const names = [{id:'a',name:'平台甲'},{id:'b',name:'平台乙'}];
+  let calls = 0;
+  let resolveStart!: (signal: AbortSignal) => void;
+  let finish!: () => void;
+  let observed!: AbortSignal;
+  let started = new Promise<AbortSignal>(resolve => { resolveStart = resolve; });
+  const { app, base, headers, service } = await fixture({ fetchContents: async () => { throw Error('unused'); }, fetchIncrements: async input => {
+    calls++;
+    observed = input.signal!;
+    await new Promise<void>(resolve => {
+      finish = resolve;
+      observed.addEventListener('abort', resolve as () => void, { once: true });
+      resolveStart(observed);
+    });
+    return { startDate: input.startDate, endDate: input.endDate, observedAt: '2026-10-26T00:00:00Z', accounts: names, points: [] };
+  } });
+  const a = await service.addAccount('owned', { platform: 'xhs', platformAccountId: 'a', name: '甲' });
+  const b = await service.addAccount('owned', { platform: 'xhs', platformAccountId: 'b', name: '乙' });
+  const query = { platform: 'xhs', startDate: '2026-10-19', endDate: '2026-10-25' };
+  const request = (accountIds: string[], signal?: AbortSignal) => app.request(base + 'owned/platform-trend', { method: 'POST', headers, body: JSON.stringify({ ...query, accountIds }), signal });
+  const controller = new AbortController();
+  const cancelled = request([a.id, b.id], controller.signal);
+  await started;
+  const completed = request([b.id, a.id]);
+  await new Promise(resolve => setTimeout(resolve, 80));
+  controller.abort();
+  assert.match((await (await cancelled).json()).error, /取消/);
+  assert.equal(observed.aborted, false);
+  finish();
+  assert.equal((await completed).status, 200);
+  assert.equal(calls, 1);
+
+  const options = { port: 0, sessionToken: headers['x-tuyan-session'] };
+  const router = createOperationsFeedbackRouter(service, options);
+  const listener = serve({ fetch: router.fetch, port: 0, hostname:'127.0.0.1' }) as Server;
+  try {
+    if (!listener.listening) await new Promise<void>((resolve, reject) => {
+      listener.once('listening', resolve);
+      listener.once('error', reject);
+    });
+    const address = listener.address();
+    assert.ok(address && typeof address !== 'string');
+    options.port = address.port;
+    const only = new AbortController();
+    started = new Promise(resolve => { resolveStart = resolve; });
+    const stopped = fetch(`http://127.0.0.1:${address.port}/operations-feedback/projects/owned/platform-trend`, { method:'POST', headers, signal:only.signal, body:JSON.stringify({ ...query, accountIds:[] }) });
+    const rejected = assert.rejects(stopped, { name:'AbortError' });
+    const remote = await started;
+    const aborted = new Promise<void>(resolve => remote.addEventListener('abort', () => resolve(), { once:true }));
+    only.abort();
+    await rejected;
+    await aborted;
+    assert.equal(remote.aborted, true);
+    assert.equal(calls, 2);
+  } finally {
+    service.dispose();
+    await new Promise<void>((resolve, reject) => {
+      listener.close(error => error ? reject(error) : resolve());
+      listener.closeAllConnections();
+    });
+  }
+});
+
+test('平台趋势总时限覆盖概览及后续账号查询，到期中止上游', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const names = [{id:'a',name:'平台甲'},{id:'outside',name:'项目外账号'}];
+  let resolveStart!: (signal: AbortSignal) => void;
+  const started = new Promise<AbortSignal>(resolve => { resolveStart = resolve; });
+  const { post, service } = await fixture({ fetchContents: async () => { throw Error('unused'); }, fetchIncrements: async input => {
+    if (!input.accountName) {
+      context.mock.timers.tick(20_000);
+      return { startDate: input.startDate, endDate: input.endDate, observedAt: '2026-10-26T00:00:00Z', accounts: names, points: [] };
+    }
+    resolveStart(input.signal!);
+    return new Promise((_resolve, reject) => input.signal!.addEventListener('abort', () => reject(input.signal!.reason), { once: true }));
+  } });
+  await service.addAccount('owned', { platform: 'xhs', platformAccountId: 'a', name: '甲' });
+  const request = post('/platform-trend', { platform: 'xhs', startDate: '2026-10-19', endDate: '2026-10-25' });
+  const signal = await started;
+  context.mock.timers.tick(4_999);
+  assert.equal(signal.aborted, false);
+  context.mock.timers.tick(1);
+  const result = await request;
+  assert.match((await result.json()).error, /趋势读取超时/);
+  assert.equal(signal.aborted, true);
+});
+
+test('选题归类路由使用同一授权并拒绝非布尔重试参数', async () => {
+  const { app, base, post, service } = await fixture();
+  const suffix = '/topics/classify';
+  assert.equal((await app.request(base + 'owned' + suffix, { method:'POST', body:'{}' })).status,401);
+  for (const body of [{ retry:'true' }, { retry:null }, { projectId:'other' }, []]) {
+    assert.equal((await post(suffix, body)).status,400);
+  }
+  const response = await post(suffix, {});
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(), (await service.view('owned')).topicClassification);
 });
 
 test('运营反馈读写要求本机会话和同源，拒绝未知参数且不写入账号', async () => {

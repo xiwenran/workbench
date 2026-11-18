@@ -50,6 +50,146 @@ class FakeRpc extends EventEmitter {
 const opts = (client: FakeRpc, cwd = os.tmpdir()): CodexNativeWorkflowOptions => ({ client, cwd, generatedRoots: [cwd], getExecutionConfig: async () => ({ model: "account-model", effort: "medium" }), timeoutMs: 1000 });
 const ready = async () => { await new Promise<void>((resolve) => setImmediate(resolve)); };
 
+class BackgroundRpc extends FakeRpc {
+  ephemeral: boolean | undefined = true;
+  override async request<T>(method: string, params: any): Promise<T> {
+    if (method === "config/read") {
+      this.calls.push({ method, params });
+      return { config: { mcp_servers: {
+        "fixture.server": { command: "fixture-command", args: ["mcp"], enabled: true, tool_timeout_sec: null },
+        "fixture.remote": { url: "https://example.test/mcp", enabled: false, startup_timeout_sec: null }
+      }, plugins: { 'fixture@local': { enabled: true } } } } as T;
+    }
+    if (method === "thread/unsubscribe") {
+      this.calls.push({ method, params });
+      return { status: "unsubscribed" } as T;
+    }
+    if (method === "thread/start") {
+      const started = await super.request<{ thread: object; model: string; reasoningEffort: string }>(method, params);
+      return { ...started, thread: { ...started.thread, ephemeral: this.ephemeral, environments: [] },
+        sandbox: { type: "readOnly", networkAccess: false }, approvalPolicy: "never", approvalsReviewer: "user" } as T;
+    }
+    return super.request(method, params);
+  }
+  override complete(threadId: string, items: object[], status = "completed") {
+    for (const [index, item] of items.entries()) this.emit("event", { method: "item/completed", params: { threadId, turnId: `u${threadId}`, item: { ...item, id: `item-${index}` } } });
+    super.complete(threadId, [], status);
+  }
+}
+
+test("后台分析只发送到当前模型的临时线程，从早到的最终正文事件取结果", async () => {
+  const rpc = new BackgroundRpc();
+  rpc.items = [{ type: "agentMessage", phase: "commentary", text: "过程" }, { type: "agentMessage", phase: "final_answer", text: '{"groups":[]}' }];
+  const unexpected = () => assert.fail("后台分析不加载 Echo 或登记会话");
+  const workflow = new CodexNativeWorkflow({ ...opts(rpc),
+    getExecutionConfig: async kind => { assert.equal(kind, 'text'); return { model: "chosen-model", effort: "low", provider: "deepseek" }; },
+    getProviderConfig: async provider => { assert.equal(provider, "deepseek"); return { model_catalog_json: "fixture" }; },
+    echoRules: { instructionsForNew: unexpected }, echoHooks: { configForNew: unexpected }, onThreadStarted: unexpected, onTurnStarted: unexpected
+  });
+  assert.equal(await workflow.backgroundText("输入资料"), '{"groups":[]}');
+  assert.deepEqual(rpc.calls.map(call => call.method), ["config/read", "thread/start", "turn/start", "thread/unsubscribe"]);
+  const [, thread, turn] = rpc.calls.map(call => call.params);
+  assert.equal(thread.ephemeral, true); assert.equal(thread.modelProvider, "deepseek"); assert.equal(thread.model, "chosen-model");
+  assert.equal(thread.sandbox, "read-only"); assert.equal(thread.approvalPolicy, "never"); assert.deepEqual(thread.environments, []);
+  for (const key of ["features.hooks", "features.shell_tool"]) assert.equal(thread.config[key], false);
+  assert.deepEqual(thread.config.mcp_servers, {
+    "fixture.server": { command: "node", args: ["--version"], enabled: false },
+    "fixture.remote": { command: "node", args: ["--version"], enabled: false }
+  });
+  assert.deepEqual(thread.config.plugins, { 'fixture@local': { enabled: false } });
+  assert.equal(thread.config.model_catalog_json, "fixture");
+  assert.equal(turn.approvalPolicy, "never"); assert.deepEqual(turn.environments, []);
+  assert.deepEqual(turn.sandboxPolicy, { type: "readOnly", networkAccess: false });
+  assert.equal(turn.input[0].text, "输入资料");
+  assert.equal(rpc.listenerCount("event"), 0); assert.equal(rpc.listenerCount("disconnect"), 0);
+});
+
+test("后台分析未确认临时线程时不会提交正文", async () => {
+  const rpc = new BackgroundRpc(); rpc.ephemeral = undefined;
+  await assert.rejects(new CodexNativeWorkflow(opts(rpc)).backgroundText("输入资料"), /未确认临时线程/);
+  assert.deepEqual(rpc.calls.map(call => call.method), ["config/read", "thread/start", "thread/unsubscribe"]);
+});
+
+test("后台分析忽略其他回合和服务断连，失败时不交正文", async () => {
+  const rpc = new BackgroundRpc(); rpc.auto = false;
+  const workflow = new CodexNativeWorkflow(opts(rpc));
+  const pending = workflow.backgroundText("输入资料");
+  const rejected = assert.rejects(pending, /后台分析失败/);
+  await ready();
+  rpc.emit("disconnect", new Error("other"), "deepseek");
+  rpc.complete("other", [{ type: "agentMessage", text: "别的线程" }]);
+  rpc.emit("event", { method: "item/completed", params: { threadId: "t1", turnId: "wrong", item: { id: "foreign", type: "agentMessage", text: "别的回合" } } });
+  rpc.emit("event", { method: "turn/completed", params: { threadId: "t1", turn: { id: "wrong", status: "completed" } } });
+  rpc.complete("t1", [{ type: "agentMessage", text: "未完成" }], "failed");
+  await rejected;
+  const next = assert.rejects(workflow.backgroundText("再分析"), /连接已中断/);
+  await ready();
+  rpc.emit("disconnect", new Error("current"), "openai");
+  await next;
+  assert.equal(rpc.calls.some(call => call.method === "turn/interrupt"), false);
+  assert.equal(rpc.listenerCount("event"), 0); assert.equal(rpc.listenerCount("disconnect"), 0);
+});
+
+test("后台分析取消、关闭或超时后中断自己的回合并释放临时线程", async () => {
+  for (const cause of ["signal", "dispose", "timeout"]) {
+    const rpc = new BackgroundRpc(); rpc.auto = false;
+    const workflow = new CodexNativeWorkflow({ ...opts(rpc), timeoutMs: cause === "timeout" ? 10 : 1000 });
+    const controller = new AbortController();
+    const rejected = assert.rejects(workflow.backgroundText("输入资料", { signal: controller.signal }), cause === "timeout" ? /超时/ : /取消/);
+    assert.equal(workflow.hasActiveWork(), true);
+    await ready();
+    if (cause === "signal") controller.abort();
+    if (cause === "dispose") await workflow.dispose();
+    await rejected;
+    assert.deepEqual(rpc.calls.slice(-2), [{ method: "turn/interrupt", params: { threadId: "t1", turnId: "ut1" } }, { method: "thread/unsubscribe", params: { threadId: "t1" } }]);
+    assert.equal(workflow.hasActiveWork(), false);
+    assert.equal(rpc.listenerCount("event"), 0); assert.equal(rpc.listenerCount("disconnect"), 0);
+  }
+});
+
+test("后台分析启动回执超时后，先向临时线程提交启动中断再取消订阅", async () => {
+  const rpc = new BackgroundRpc(); rpc.auto = false;
+  const request = rpc.request.bind(rpc);
+  rpc.request = async <T>(method: string, params: any): Promise<T> => {
+    const response = await request<T>(method, params);
+    if (method === "turn/start") throw new Error("Codex turn/start 超时");
+    if (method === "turn/interrupt") {
+      // 回合已经启动，启动通知晚于 RPC 超时。
+      assert.equal(rpc.turns.get(params.threadId)?.status, "inProgress");
+      assert.equal(params.turnId, "");
+      setImmediate(() => {
+        rpc.emit("event", { method: "turn/started", params: { threadId: params.threadId, turn: rpc.turns.get(params.threadId) } });
+        rpc.complete(params.threadId, [], "interrupted");
+      });
+    }
+    if (method === "thread/unsubscribe") assert.equal(rpc.turns.get(params.threadId)?.status, "interrupted");
+    return response;
+  };
+  const workflow = new CodexNativeWorkflow(opts(rpc));
+  await assert.rejects(workflow.backgroundText("输入资料"), /turn\/start 超时/);
+  assert.deepEqual(rpc.calls.slice(-2), [{ method: "turn/interrupt", params: { threadId: "t1", turnId: "" } }, { method: "thread/unsubscribe", params: { threadId: "t1" } }]);
+  assert.equal(rpc.turns.get("t1")?.status, "interrupted");
+  assert.equal(rpc.listenerCount("event"), 0);
+});
+
+test("后台分析无法确认中断时返回稳定错误码，不暴露远端诊断", async () => {
+  const rpc = new BackgroundRpc(); rpc.auto = false;
+  const request = rpc.request.bind(rpc);
+  rpc.request = async <T>(method: string, params: any): Promise<T> => {
+    if (method === "turn/interrupt") throw new Error("远端内部信息");
+    return request<T>(method, params);
+  };
+  const controller = new AbortController();
+  const workflow = new CodexNativeWorkflow(opts(rpc));
+  const rejected = assert.rejects(workflow.backgroundText("输入资料", { signal: controller.signal }), {
+    code: "BACKGROUND_STOP_UNCONFIRMED", message: "AI 后台分析未确认停止，请重启工作台后再试"
+  });
+  await ready();
+  controller.abort();
+  await rejected;
+  assert.equal(rpc.listenerCount("event"), 0);
+});
+
 test("文字和图片工作流创建前加载通用核与Hook，后置登记绑定与配置相同", async () => {
   const rpc = new FakeRpc(); const registered: NativeWorkflowThreadLink[] = [];
   const binding = { sha256: "a".repeat(64), adapterVersion: 1 as const, engineVersion: "0.160.0" as const };

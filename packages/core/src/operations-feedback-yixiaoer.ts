@@ -1,4 +1,4 @@
-import { parsePlatformTrend, platformTrendRange, type PlatformTrendInput } from './operations-feedback-platform-trend.js';
+import { parsePlatformTrend, platformTrendRange, waitForFeedback, type PlatformTrendInput } from './operations-feedback-platform-trend.js';
 const ENDPOINT = 'https://www.yixiaoer.cn/api/contents/overviews';
 const MAX_BYTES = 2_000_000;
 const platformNames = { xhs: '小红书', douyin: '抖音' } as const;
@@ -37,11 +37,24 @@ function flatten(row: Record<string, unknown>): FlatRow {
   return result;
 }
 
+class YixiaoerResponseError extends Error {}
+function responseStatus(status: number) {
+  if (status === 401) return '蚁小二授权已失效（401），请在设置中更新授权';
+  if (status === 403) return '蚁小二拒绝访问（403），请检查该平台和账号的数据权限';
+  if (status === 429) return '蚁小二请求过于频繁（429），请稍后重试';
+  return `蚁小二查询未成功（HTTP ${status}）`;
+}
+function assertBusinessOK(raw: Record<string, unknown>, operation: string) {
+  const status = raw.statusCode;
+  if (typeof status !== 'number' || status === 0) return;
+  if (status === 401 || status === 403 || status === 429) throw new Error(responseStatus(status));
+  throw new Error(`蚁小二服务未能完成${operation}`);
+}
 async function responseJSON(response: Response): Promise<unknown> {
-  if (!response.ok) { await response.body?.cancel().catch(() => undefined); throw new Error('蚁小二查询未成功，请检查现有设置中的授权与账号状态'); }
+  if (!response.ok) { void response.body?.cancel().catch(() => undefined); throw new YixiaoerResponseError(responseStatus(response.status)); }
   const declared = Number(response.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > MAX_BYTES) { await response.body?.cancel().catch(() => undefined); throw new Error('蚁小二响应超过 2 MB，请缩小查询范围'); }
-  if (!response.body) throw new Error('蚁小二返回了空响应，请稍后重试');
+  if (Number.isFinite(declared) && declared > MAX_BYTES) { void response.body?.cancel().catch(() => undefined); throw new YixiaoerResponseError('蚁小二响应超过 2 MB，请缩小查询范围'); }
+  if (!response.body) throw new YixiaoerResponseError('蚁小二返回了空响应，请稍后重试');
   const reader = response.body.getReader();
   let bytes = 0;
   const chunks: Uint8Array[] = [];
@@ -50,7 +63,7 @@ async function responseJSON(response: Response): Promise<unknown> {
       const part = await reader.read();
       if (part.done) break;
       bytes += part.value.byteLength;
-      if (bytes > MAX_BYTES) { await reader.cancel().catch(() => undefined); throw new Error('蚁小二响应超过 2 MB，请缩小查询范围'); }
+      if (bytes > MAX_BYTES) { void reader.cancel().catch(() => undefined); throw new YixiaoerResponseError('蚁小二响应超过 2 MB，请缩小查询范围'); }
       chunks.push(part.value);
     }
   } finally { reader.releaseLock(); }
@@ -58,7 +71,7 @@ async function responseJSON(response: Response): Promise<unknown> {
   for (const part of chunks) { joined.set(part, offset); offset += part.byteLength; }
   let parsed: unknown;
   try { parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(joined)); }
-  catch { throw new Error('蚁小二返回的数据无法读取，请稍后重试'); }
+  catch { throw new YixiaoerResponseError('蚁小二返回的数据格式无法读取，请稍后重试'); }
   return parsed;
 }
 
@@ -70,17 +83,29 @@ export class YixiaoerFeedbackClient {
   async fetchIncrements(input: PlatformTrendInput) {
     const range=platformTrendRange(input);
     if(input.accountName!==undefined&&(typeof input.accountName!=='string'||input.accountName.length>80))throw new Error('账号名称无效');
-    let raw:unknown;
+    const timeout = AbortSignal.timeout(30_000);
+    const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
+    let connection: Credentials;
+    let raw: unknown;
     try {
-      const connection=await this.options.credentials();
-      if(!connection?.apiKey?.trim())throw new Error('missing');
+      signal.throwIfAborted();
+      try { connection = await waitForFeedback(this.options.credentials(), signal); }
+      catch { throw new YixiaoerResponseError('蚁小二授权读取失败，请在设置中检查连接'); }
+      if(typeof connection?.apiKey !== 'string' || !connection.apiKey.trim() || /[\r\n]/.test(connection.apiKey)) throw new YixiaoerResponseError('请在设置 → 知发中配置蚁小二授权');
       const url=new URL('https://www.yixiaoer.cn/api/overview/incremental');
       url.searchParams.set('platform',platformNames[input.platform]);
       url.searchParams.set('startTime',String(range.startTime));url.searchParams.set('endTime',String(range.endTime));
       if(input.accountName)url.searchParams.set('name',input.accountName);
-      raw=await responseJSON(await this.fetcher(url,{method:'GET',headers:{Authorization:connection.apiKey,'x-client':'web','x-platform':'windows','x-version':'2.7.3'},redirect:'error',signal:AbortSignal.timeout(30_000)}));
-    } catch {throw new Error('平台历史读取失败，请检查蚁小二连接与账号状态');}
-    if(!record(raw)||(typeof raw.statusCode==='number'&&raw.statusCode!==0))throw new Error('平台历史查询未成功');
+      const response = await waitForFeedback(this.fetcher(url,{method:'GET',headers:{Authorization:connection.apiKey,'x-client':'web','x-platform':'windows','x-version':'2.7.3'},redirect:'error',signal}), signal);
+      raw = await waitForFeedback(responseJSON(response), signal);
+    } catch (error) {
+      if (timeout.aborted) throw new Error('蚁小二平台趋势读取超时，请缩小查询范围');
+      if (input.signal?.aborted) throw new Error('蚁小二平台趋势查询已取消');
+      if (error instanceof YixiaoerResponseError) throw error;
+      throw new Error('蚁小二平台趋势网络请求失败，请检查网络后重试');
+    }
+    if (!record(raw)) throw new Error('蚁小二平台趋势响应格式无法识别');
+    assertBusinessOK(raw, '平台趋势查询');
     return parsePlatformTrend(raw.data,input);
   }
   async fetchContents(input: Input): Promise<{ text: string; observedAt: string; fileName: string; coverage: string; updatesByPostId:Record<string,string|null> }> {
@@ -98,19 +123,21 @@ export class YixiaoerFeedbackClient {
       url.searchParams.set('platformAccountId', input.platformAccountId);
       url.searchParams.set('page', String(page)); url.searchParams.set('size', '100');
       let raw: unknown;
+      const timeout = AbortSignal.timeout(30_000);
       try {
-        const signal = AbortSignal.any([...(input.signal ? [input.signal] : []), AbortSignal.timeout(30_000)]);
+        const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
         const response = await this.fetcher(url, { method: 'GET', headers: { Authorization: credentials.apiKey, 'Content-Type': 'application/json', 'x-client': 'openclaw' }, redirect: 'error', signal });
         raw = await responseJSON(response);
       } catch (error) {
         if (input.signal?.aborted) throw new Error('蚁小二查询已取消');
-        // Only locally defined messages can escape; remote errors may contain credentials.
-        if (error instanceof Error && ['蚁小二响应超过 2 MB，请缩小查询范围', '蚁小二返回了空响应，请稍后重试', '蚁小二返回的数据无法读取，请稍后重试', '蚁小二查询未成功，请检查现有设置中的授权与账号状态'].includes(error.message)) throw new Error(error.message);
-        throw new Error('蚁小二查询未完成，请检查网络和现有连接设置后重试');
+        if (timeout.aborted) throw new Error('蚁小二作品数据读取超时，请稍后重试');
+        if (error instanceof YixiaoerResponseError) throw error;
+        throw new Error('蚁小二作品数据网络请求失败，请检查网络后重试');
       }
       if (input.signal?.aborted) throw new Error('蚁小二查询已取消');
       // Official client.go assertBusinessOK rejects numeric nonzero statusCode only.
-      if (!record(raw) || (typeof raw.statusCode === 'number' && raw.statusCode !== 0)) throw new Error('蚁小二返回的作品数据结构尚未支持，请改用文件导入');
+      if (!record(raw)) throw new Error('蚁小二返回的作品数据结构尚未支持，请改用文件导入');
+      assertBusinessOK(raw, '作品指标查询');
       const data = Array.isArray(raw.data) ? raw.data : record(raw.data) && Array.isArray(raw.data.data) ? raw.data.data : null;
       if (!data) throw new Error('蚁小二返回的作品数据结构尚未支持，请改用文件导入');
       if (data.length > 100) throw new Error('蚁小二单页作品数量超过支持范围，请改用文件导入');
