@@ -8,6 +8,9 @@ use std::{
 };
 use tauri::Url;
 
+mod fields;
+pub(in crate::backend::publishing) use fields::{topic_names, Declaration};
+
 const PUBLISH_PAGE: &str =
     "https://creator.xiaohongshu.com/publish/publish?source=official&target=image";
 const TITLE: &str = r#"document.querySelector('input[placeholder*="标题"]')"#;
@@ -96,9 +99,11 @@ pub(in crate::backend::publishing::bitbrowser) fn prepare_picture(
     title: &str,
     body: &str,
     pictures: &[Picture],
+    declaration: Declaration,
     guard: &impl Fn() -> Result<(), String>,
     mark_page: impl FnOnce() -> Result<(), String>,
-) -> Result<String, String> {
+) -> Result<(String, Value), String> {
+    let topics = fields::topic_names(body)?;
     guard()?;
     let mut browser = Browser::connect(endpoint)?;
     let listed = browser.command("Target.getTargets", json!({}), None)?;
@@ -222,6 +227,8 @@ pub(in crate::backend::publishing::bitbrowser) fn prepare_picture(
     )?;
     page.fill(TITLE, title)?;
     page.fill(BODY, body)?;
+    page.bind_topics(&topics)?;
+    page.declarations(declaration)?;
     if page.count()? != pictures.len() {
         return Err("比特预览的图片数量已变化".into());
     }
@@ -230,8 +237,8 @@ pub(in crate::backend::publishing::bitbrowser) fn prepare_picture(
     }
     page.check()?;
     page.verify_text(TITLE, title)?;
-    page.verify_text(BODY, body)?;
-    Ok(target.to_owned())
+    let fields = page.verify_content_settings(body, &topics, declaration)?;
+    Ok((target.to_owned(), fields))
 }
 
 struct Page<'a, G> {
@@ -344,7 +351,11 @@ impl<G: Fn() -> Result<(), String>> Page<'_, G> {
         }
         self.check()?;
         self.command("Input.insertText", json!({"text":value}))?;
-        self.verify_text(selector, value)
+        if selector == BODY {
+            self.verify_body(value)
+        } else {
+            self.verify_text(selector, value)
+        }
     }
     fn verify_text(&mut self, selector: &str, value: &str) -> Result<(), String> {
         let actual = self.eval(
@@ -448,6 +459,8 @@ fn bitbrowser_preview_fills_only_the_new_bound_editor() {
         let mut socket = tungstenite::accept(stream).unwrap();
         let mut uploaded = 0;
         let mut inserted = Vec::new();
+        let mut declared = "添加内容类型声明";
+        let mut bound_topic = false;
         while let Ok(Message::Text(text)) = socket.read() {
             let request: Value = serde_json::from_str(&text).unwrap();
             let result = match request["method"].as_str().unwrap() {
@@ -478,6 +491,10 @@ fn bitbrowser_preview_fills_only_the_new_bound_editor() {
                     inserted.push(request["params"]["text"].as_str().unwrap().to_owned());
                     json!({})
                 }
+                "Input.dispatchKeyEvent" => {
+                    assert_eq!(request["params"]["key"], "Backspace");
+                    json!({})
+                }
                 "Runtime.evaluate" => {
                     if request["params"]["returnByValue"] == false {
                         json!({"result":{"objectId":"image-input"}})
@@ -491,6 +508,34 @@ fn bitbrowser_preview_fills_only_the_new_bound_editor() {
                             json!(false)
                         } else if expr.contains("img-preview-area") {
                             json!(uploaded)
+                        } else if expr.contains("getBoundingClientRect")
+                            && expr.contains(".editor-length-wrapper")
+                        {
+                            json!({"title":{"count":2,"limit":20},"body":{"count":8,"limit":1000},
+                                "visibility":"公开可见","scheduled":false,"original":false,"declaration":declared})
+                        } else if expr.contains("ProseMirror-trailingBreak") {
+                            json!("原正文 #课件")
+                        } else if expr.starts_with("(() => Array.from")
+                            && expr.contains("a.tiptap-topic")
+                        {
+                            if bound_topic {
+                                json!([{"id":uid,"name":"课件"}])
+                            } else {
+                                json!([])
+                            }
+                        } else if expr.contains("querySelector('#creator-editor-topic-container')")
+                        {
+                            json!(false)
+                        } else if expr.contains("creator-editor-topic-container .item")
+                            && expr.contains("e.click();")
+                        {
+                            bound_topic = true;
+                            json!(true)
+                        } else if expr.contains(".d-options-wrapper") && expr.contains("e.click();")
+                        {
+                            assert!(expr.contains("笔记含AI合成内容"));
+                            declared = "笔记含AI合成内容";
+                            json!(true)
                         } else if expr.contains("e?.value??e?.innerText") {
                             let index = usize::from(expr.contains("contenteditable"));
                             json!(inserted[index])
@@ -511,7 +556,9 @@ fn bitbrowser_preview_fills_only_the_new_bound_editor() {
                 .unwrap();
         }
         assert_eq!(uploaded, 1);
-        assert_eq!(inserted, ["标题", "原正文"]);
+        assert_eq!(inserted, ["标题", "原正文 #课件", "#", "课件"]);
+        assert_eq!(declared, "笔记含AI合成内容");
+        assert!(bound_topic);
         thread_done.store(true, Ordering::Relaxed);
     });
     let endpoint = Url::parse(&format!("ws://{address}/devtools/browser/fixture")).unwrap();
@@ -519,17 +566,20 @@ fn bitbrowser_preview_fills_only_the_new_bound_editor() {
         path: "/fixture/1.png".into(),
         actual: serde_json::from_value(image).unwrap(),
     };
-    let target = prepare_picture(
+    let (target, fields) = prepare_picture(
         &endpoint,
         uid,
         "标题",
-        "原正文",
+        "原正文 #课件",
         &[picture],
+        Declaration::AiGenerated,
         &|| Ok(()),
         || Ok(()),
     )
     .unwrap();
     assert_eq!(target, "prepared-page");
+    assert_eq!(fields["topics"][0]["id"], uid);
+    assert_eq!(fields["settings"]["declaration"], "笔记含AI合成内容");
     server.join().unwrap();
     assert!(done.load(Ordering::Relaxed));
 }

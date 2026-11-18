@@ -4,6 +4,7 @@ use super::{
     },
     Backend, ProjectAnchor,
 };
+use crate::backend::publishing::bitbrowser::Declaration;
 use crate::backend::{error, json_response, Body};
 use crate::conversations::{is_thread_id, sending::publishing_tool_project};
 use http_body_util::{BodyExt, Limited};
@@ -31,6 +32,7 @@ struct Ticket {
     preview: Value,
     phase: Phase,
     expires: Instant,
+    declaration: Option<Declaration>,
 }
 
 enum Phase {
@@ -70,6 +72,7 @@ impl Ticket {
 struct Decision {
     approval_id: String,
     confirm: bool,
+    declaration: Option<Declaration>,
 }
 
 impl Board {
@@ -99,6 +102,7 @@ impl Board {
             preview,
             phase: Phase::Pending,
             expires: Instant::now() + LIFE,
+            declaration: None,
         };
         let response = ticket.response();
         tickets.insert(thread.into(), ticket);
@@ -129,7 +133,11 @@ impl Board {
         thread: &str,
         project: &str,
         decision: Decision,
-        enqueue: impl FnOnce(Arc<ProjectAnchor>, ApprovedInput) -> Result<Value, String>,
+        enqueue: impl FnOnce(
+            Arc<ProjectAnchor>,
+            ApprovedInput,
+            Option<Declaration>,
+        ) -> Result<Value, String>,
     ) -> Result<Value, String> {
         if !is_thread_id(&decision.approval_id) {
             return Err("排期确认编号无效".into());
@@ -144,19 +152,32 @@ impl Board {
                         && ticket.expires > Instant::now()
                 })
                 .ok_or("原会话的排期确认已变化或过期")?;
+            if decision.confirm
+                && matches!(&ticket.input, ApprovedInput::Browser(_))
+                    != decision.declaration.is_some()
+            {
+                return Err("请为比特图文预览明确选择内容类型声明".into());
+            }
             match ticket.phase {
-                Phase::Pending if decision.confirm => ticket.phase = Phase::Saving,
+                Phase::Pending if decision.confirm => {
+                    ticket.phase = Phase::Saving;
+                    ticket.declaration = decision.declaration;
+                }
                 Phase::Pending => {
                     ticket.phase = Phase::Dismissed;
                     return Ok(ticket.response());
                 }
-                Phase::Enqueued(_) if decision.confirm => return Ok(ticket.response()),
+                Phase::Enqueued(_)
+                    if decision.confirm && ticket.declaration == decision.declaration =>
+                {
+                    return Ok(ticket.response())
+                }
                 Phase::Saving => return Err("正在保存此排期，请核对原任务".into()),
                 _ => return Err("此排期确认已经结束".into()),
             }
             (Arc::clone(&ticket.anchor), ticket.input.clone())
         };
-        let result = enqueue(anchor, input);
+        let result = enqueue(anchor, input, decision.declaration);
         let mut tickets = self.0.lock().map_err(|_| "排期已处理，请查询原任务")?;
         let ticket = tickets
             .get_mut(thread)
@@ -169,6 +190,7 @@ impl Board {
             }
             Err(error) => {
                 ticket.phase = Phase::Pending;
+                ticket.declaration = None;
                 Err(error)
             }
         }
@@ -214,9 +236,11 @@ pub(in crate::backend) async fn handle(
                 .publishing_approvals
                 .get(&backend, &thread, &project, &cwd);
         };
-        backend
-            .publishing_approvals
-            .decide(&thread, &project, decision, |anchor, input| {
+        backend.publishing_approvals.decide(
+            &thread,
+            &project,
+            decision,
+            |anchor, input, declaration| {
                 let current = || {
                     if backend.closing.load(std::sync::atomic::Ordering::Acquire)
                         || anchor.path() != cwd
@@ -230,11 +254,15 @@ pub(in crate::backend) async fn handle(
                     ApprovedInput::Schedule(approval) => {
                         conversation_enqueue(&backend, approval, &current)
                     }
-                    ApprovedInput::Browser(approval) => {
-                        browser_preview_confirmed(&backend, approval, &current)
-                    }
+                    ApprovedInput::Browser(approval) => browser_preview_confirmed(
+                        &backend,
+                        approval,
+                        declaration.ok_or("缺少已经确认的内容声明")?,
+                        &current,
+                    ),
                 }
-            })
+            },
+        )
     })
     .await
     {
@@ -260,13 +288,14 @@ fn original_conversation_can_confirm_an_approval_once() {
     let request = || Decision {
         approval_id: ticket["approvalId"].as_str().unwrap().to_owned(),
         confirm: true,
+        declaration: None,
     };
     assert!(board
         .decide(
             "different-thread",
             "original-project",
             request(),
-            |_, _| panic!("different owner")
+            |_, _, _| panic!("different owner")
         )
         .is_err());
     assert!(board
@@ -274,7 +303,7 @@ fn original_conversation_can_confirm_an_approval_once() {
             "original-thread",
             "different-project",
             request(),
-            |_, _| panic!("different project")
+            |_, _, _| panic!("different project")
         )
         .is_err());
     let first = board
@@ -282,7 +311,8 @@ fn original_conversation_can_confirm_an_approval_once() {
             "original-thread",
             "original-project",
             request(),
-            |_, approved| {
+            |_, approved, declaration| {
+                assert!(declaration.is_none());
                 let ApprovedInput::Schedule(approved) = approved else {
                     panic!("unexpected preview action")
                 };
@@ -301,7 +331,7 @@ fn original_conversation_can_confirm_an_approval_once() {
                 "original-thread",
                 "original-project",
                 request(),
-                |_, _| panic!("duplicate queue entry")
+                |_, _, _| panic!("duplicate queue entry")
             )
             .unwrap(),
         first
@@ -318,7 +348,7 @@ fn original_conversation_can_confirm_an_approval_once() {
             "original-thread",
             "original-project",
             request(),
-            |_, _| panic!("expired approval")
+            |_, _, _| panic!("expired approval")
         )
         .is_err());
 }

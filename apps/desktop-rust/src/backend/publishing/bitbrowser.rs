@@ -11,7 +11,7 @@ mod cdp;
 mod client;
 mod process;
 mod window;
-pub(in crate::backend::publishing) use cdp::{ImageIdentity, Picture};
+pub(in crate::backend::publishing) use cdp::{topic_names, Declaration, ImageIdentity, Picture};
 
 #[derive(Default)]
 pub(in crate::backend) struct Settings {
@@ -22,6 +22,7 @@ pub(in crate::backend) struct Settings {
 
 struct PreviewReceipt {
     target: Option<String>,
+    fields: Option<Value>,
     _sources: tempfile::TempDir,
 }
 
@@ -63,6 +64,7 @@ pub(in crate::backend::publishing) struct Preview<'a> {
     pub(in crate::backend::publishing) title: &'a str,
     pub(in crate::backend::publishing) body: &'a str,
     pub(in crate::backend::publishing) pictures: &'a [Picture],
+    pub(in crate::backend::publishing) declaration: Declaration,
     pub(in crate::backend::publishing) sources: tempfile::TempDir,
 }
 
@@ -119,6 +121,7 @@ pub(in crate::backend::publishing) fn browser_preview(
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(PreviewReceipt {
                     target: None,
+                    fields: None,
                     _sources: sources,
                 });
                 Ok(())
@@ -128,26 +131,33 @@ pub(in crate::backend::publishing) fn browser_preview(
             }
         }
     };
-    let target = cdp::prepare_picture(
+    let (target, fields) = cdp::prepare_picture(
         &window.endpoint,
         uid,
         preview.title,
         preview.body,
         preview.pictures,
+        preview.declaration,
         &current,
         mark_page,
     )?;
     runtime.block_on(operation.confirm_current(&connection, &window, &current))?;
     current()?;
-    backend
+    let mut receipts = backend
         .publishing_bitbrowser
         .previews
         .lock()
-        .map_err(|_| "比特原预览回执未能保存")?
+        .map_err(|_| "比特原预览回执未能保存")?;
+    let receipt = receipts
         .get_mut(preview.scope)
-        .ok_or("比特原预览回执已变化")?
-        .target = Some(target);
-    Ok(json!({"status":"browser_preview_ready","pictureCount":preview.pictures.len()}))
+        .ok_or("比特原预览回执已变化")?;
+    receipt.target = Some(target);
+    receipt.fields = Some(fields);
+    Ok(
+        json!({"status":"browser_preview_ready","pictureCount":preview.pictures.len(),
+        "topicCount":receipt.fields.as_ref().and_then(|fields| fields["topics"].as_array()).map_or(0, Vec::len),
+        "declarationLabel":preview.declaration.label()}),
+    )
 }
 
 #[derive(Deserialize)]

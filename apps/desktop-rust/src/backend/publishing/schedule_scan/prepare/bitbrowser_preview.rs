@@ -3,7 +3,7 @@ use super::{
     Platform, ProjectAnchor, Store,
 };
 use crate::backend::{
-    publishing::bitbrowser::{self, ImageIdentity, Picture, Preview},
+    publishing::bitbrowser::{self, Declaration, ImageIdentity, Picture, Preview},
     Backend,
 };
 use image::{
@@ -48,6 +48,7 @@ pub(in crate::backend::publishing) fn browser_preview_offer(
 pub(in crate::backend::publishing) fn browser_preview_confirmed(
     backend: &Backend,
     approval: BrowserApproval,
+    declaration: Declaration,
     guard: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
     prepare(
@@ -55,7 +56,7 @@ pub(in crate::backend::publishing) fn browser_preview_confirmed(
         &approval.project,
         &approval.plan,
         &approval.record,
-        Some(&approval.fingerprint),
+        Some((&approval.fingerprint, declaration)),
         guard,
     )
     .map(|(result, _)| result)
@@ -66,7 +67,7 @@ fn prepare(
     project_id: &str,
     plan_id: &str,
     record: &str,
-    approved: Option<&str>,
+    approved: Option<(&str, Declaration)>,
     guard: &impl Fn() -> Result<(), String>,
 ) -> Result<(Value, String), String> {
     guard()?;
@@ -146,15 +147,16 @@ fn prepare(
                 && title.encode_utf16().count() <= 20
         })
         .ok_or("比特图文标题须为单行非空文字，最长 20 个 UTF-16 单位")?;
-    let body = record_view["description"]
+    let description = record_view["description"]
         .as_str()
         .filter(|body| !body.trim().is_empty() && body.encode_utf16().count() <= 1000)
         .ok_or("比特图文正文须为非空文字，最长 1000 个 UTF-16 单位")?;
+    let body = content_with_topics(description, &record_view["tags"])?;
     let encoded = serde_json::to_vec(&(&original, record, &binding, connection_revision))
         .map_err(|_| "比特图文预览摘要无法核对")?;
     let fingerprint = format!("{:x}", Sha256::digest(encoded));
     manifest.check_files(&store, &plan, false)?;
-    if let Some(expected) = approved {
+    if let Some((expected, declaration)) = approved {
         if expected != fingerprint {
             return Err("本次比特原任务已变化，请重新生成预览".into());
         }
@@ -182,8 +184,9 @@ fn prepare(
                 binding: &binding,
                 revision: connection_revision,
                 title,
-                body,
+                body: &body,
                 pictures: &pictures,
+                declaration,
                 sources: stage,
             },
             &current,
@@ -197,6 +200,35 @@ fn prepare(
         "description":body,"imageCount":count,"account":row.account,"publishTime":row.publish_time}),
         fingerprint,
     ))
+}
+
+fn content_with_topics(description: &str, tags: &Value) -> Result<String, String> {
+    let mut known = bitbrowser::topic_names(description)?;
+    let tags = tags.as_array().ok_or("原比特图文的标签无法读取")?;
+    let mut body = description.to_owned();
+    for tag in tags {
+        let tag = tag
+            .as_str()
+            .map(str::trim)
+            .ok_or("原比特图文的标签无法读取")?;
+        let name = tag.strip_prefix('#').unwrap_or(tag);
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-'))
+        {
+            return Err("原图文含无法绑定的标签，请核对飞书标签后重试".into());
+        }
+        if !known.contains(&name) {
+            body.push_str("\n#");
+            body.push_str(name);
+            known.push(name);
+        }
+    }
+    if body.encode_utf16().count() > 1000 {
+        return Err("加入原标签后正文超过 1000 个 UTF-16 单位".into());
+    }
+    Ok(body)
 }
 
 fn snapshot_picture(
@@ -336,4 +368,16 @@ fn bitbrowser_preview_snapshots_only_a_single_verified_picture() {
     doubled.extend(jpg.get_ref());
     assert_ne!(single_jpeg(&doubled), Some(true));
     assert!(snapshot_picture(root.path(), 2, "image/jpeg", &doubled).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn bitbrowser_preview_preserves_feishu_tags_and_inline_punctuation() {
+    let body =
+        content_with_topics("原正文 #课件，欢迎", &json!(["课件", "#语文", "教学"])).unwrap();
+    assert_eq!(body, "原正文 #课件，欢迎\n#语文\n#教学");
+    assert_eq!(
+        bitbrowser::topic_names(&body).unwrap(),
+        ["课件", "语文", "教学"]
+    );
 }

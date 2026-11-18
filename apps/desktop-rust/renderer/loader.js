@@ -47,16 +47,39 @@ function renderPublishingConfirmation(thread, ticket, message = '') {
     line('p', preview.tags.map(tag => '#' + tag).join(' '));
   }
   if (ticket.status === 'enqueued' && ticket.job?.id) line('p', '排期编号 ' + ticket.job.id);
+  if (ticket.status === 'browser_preview_ready' && ticket.job?.declarationLabel) {
+    const topics = Number.isInteger(ticket.job.topicCount) ? ticket.job.topicCount + ' 个话题已绑定' : '';
+    line('p', [topics, ticket.job.declarationLabel].filter(Boolean).join(' · '));
+  }
   if (message) line('p', message).setAttribute('role', 'status');
   if (ticket.status === 'pending' || ticket.status === 'saving') {
     const actions = document.createElement('div');
     actions.className = 'dialog-actions';
+    let declaration;
+    if (browserPreview) {
+      const label = document.createElement('label');
+      label.textContent = '平台内容类型声明 ';
+      declaration = document.createElement('select');
+      declaration.setAttribute('aria-label', '平台内容类型声明');
+      for (const [value, text] of [['','请选择'],['none','无内容类型声明'],
+        ['aiGenerated','笔记含AI合成内容'],['commercial','内容包含营销广告']]) {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = text;
+        declaration.append(option);
+      }
+      declaration.disabled = ticket.status === 'saving';
+      label.append(declaration);
+      card.append(label);
+    }
     for (const [confirm, label] of [[true, browserPreview ? '确认在比特上传并预览' : '确认加入排期'], [false, '取消']]) {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = label;
-      button.disabled = ticket.status === 'saving';
-      button.addEventListener('click', () => void decidePublishingConfirmation(thread, ticket, confirm));
+      const update = () => { button.disabled = ticket.status === 'saving' || (confirm && browserPreview && !declaration?.value); };
+      update();
+      declaration?.addEventListener('change', update);
+      button.addEventListener('click', () => void decidePublishingConfirmation(thread, ticket, confirm, confirm ? declaration?.value : undefined));
       actions.append(button);
     }
     card.append(actions);
@@ -80,14 +103,15 @@ async function refreshPublishingConfirmation(thread) {
   } catch { /* Preserve the current card if the local service is temporarily unavailable. */ }
 }
 
-async function decidePublishingConfirmation(thread, ticket, confirm) {
+async function decidePublishingConfirmation(thread, ticket, confirm, declaration) {
   if (thread !== publishingConfirmationThread) return;
+  if (confirm && ticket.preview?.operation === 'browser_preview' && !declaration) return;
   const revision = ++publishingConfirmationVersion;
   renderPublishingConfirmation(thread, {...ticket,status:'saving'});
   try {
     const response = await fetch(publishingConfirmationPath(thread), {
       method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({approvalId:ticket.approvalId,confirm}),
+      body:JSON.stringify({approvalId:ticket.approvalId,confirm,declaration}),
     });
     const next = await response.json();
     if (!response.ok) throw new Error(next.error ?? '排期确认未完成。');
