@@ -437,14 +437,79 @@ function bindRongjingTemplateEditor() {
   const detect = document.getElementById('rongjing-detect-template');
   const notice = document.getElementById('rongjing-template-notice');
   const save = form.querySelector('button[type="submit"]');
+  const previewPane = document.getElementById('rongjing-template-preview');
+  const previewImage = document.getElementById('rongjing-preview-image');
+  const previewNotice = document.getElementById('rongjing-preview-notice');
+  const viewCorners = document.getElementById('rongjing-view-corners');
+  const viewPreview = document.getElementById('rongjing-view-preview');
   const field = name => form.querySelector(`[name="${name}"]`);
   const axes = Array.from({ length: 4 }, (_, index) => [field(`x${index + 1}`), field(`y${index + 1}`)]);
   let background, submissionId, editing, expectedRevision;
+  let sample, previewTimer, previewRequest;
+  let sampleRevision = 0;
+  let previewRevision = 0;
+  let showPreview = false;
+  let backgroundLoading = false;
   let generation = 0;
   let cornerChanges = 0;
   const points = () => axes.map(pair => pair.every(input => input.value !== '') ? pair.map(input => Number(input.value)) : null);
+  const backgroundRef = selected => selected.backgroundId
+    ? { backgroundId: selected.backgroundId } : { templateKey: editing, expectedRevision };
+  const switchView = preview => {
+    showPreview = preview;
+    picture.hidden = !background || preview;
+    previewPane.hidden = !preview;
+    viewCorners.setAttribute('aria-pressed', String(!preview));
+    viewPreview.setAttribute('aria-pressed', String(preview));
+  };
+  const refreshPreview = () => {
+    const revision = ++previewRevision;
+    clearTimeout(previewTimer);
+    previewRequest?.abort();
+    previewImage.hidden = true;
+    previewImage.removeAttribute('src');
+    if (!sample || !background || backgroundLoading) {
+      viewPreview.disabled = true;
+      if (showPreview) switchView(false);
+      return;
+    }
+    viewPreview.disabled = false;
+    const corners = points();
+    if (corners.some(point => !point || point.some(value => !Number.isFinite(value)))) {
+      previewNotice.textContent = '请先标记四角。';
+      return;
+    }
+    previewNotice.textContent = '正在生成预览…';
+    const body = {
+      ...backgroundRef(background), sourceBackgroundId: sample, points: corners,
+      templateType: field('templateType').value, fit: 'stretch',
+      outputWidth: Number(field('outputWidth').value), outputHeight: Number(field('outputHeight').value),
+    };
+    previewTimer = setTimeout(async () => {
+      const request = new AbortController();
+      previewRequest = request;
+      try {
+        const response = await fetch('/api/rongjing/previews', {
+          method: 'POST', credentials: 'same-origin', redirect: 'error', signal: request.signal,
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+        const data = await response.json();
+        if (revision !== previewRevision || !dialog.open) return;
+        if (!response.ok || !/^[0-9a-f-]{36}$/.test(data.previewId ?? '')) {
+          previewNotice.textContent = data.error || '合成预览失败';
+          return;
+        }
+        previewImage.hidden = false;
+        previewImage.src = `/api/rongjing/previews/${data.previewId}`;
+        previewNotice.textContent = '';
+      } catch {
+        if (revision === previewRevision && dialog.open) previewNotice.textContent = '合成预览失败';
+      }
+    }, 300);
+  };
   const draw = () => {
     markers.replaceChildren();
+    refreshPreview();
     if (!background) return;
     points().forEach((point, index) => {
       if (!point) return;
@@ -473,6 +538,10 @@ function bindRongjingTemplateEditor() {
     expectedRevision = null;
     title.textContent = editing ? '编辑融景模板' : '新建融景模板';
     form.reset();
+    sample = null;
+    sampleRevision++;
+    backgroundLoading = false;
+    switchView(false);
     resetBackground();
     notice.textContent = '';
     save.disabled = Boolean(editing);
@@ -485,7 +554,7 @@ function bindRongjingTemplateEditor() {
   const showBackground = (data, url) => {
     background = data;
     image.src = url;
-    picture.hidden = false;
+    switchView(false);
     coordinates.disabled = false;
     detect.disabled = false;
     draw();
@@ -523,18 +592,64 @@ function bindRongjingTemplateEditor() {
     }
   });
   document.getElementById('rongjing-close-template').addEventListener('click', () => dialog.close());
-  dialog.addEventListener('close', () => { generation++; });
+  dialog.addEventListener('close', () => {
+    generation++;
+    sampleRevision++;
+    sample = null;
+    refreshPreview();
+  });
+  viewCorners.addEventListener('click', () => switchView(false));
+  viewPreview.addEventListener('click', () => switchView(true));
+  previewImage.addEventListener('error', () => {
+    if (previewImage.hidden || !dialog.open) return;
+    previewImage.hidden = true;
+    previewNotice.textContent = '预览图片无法读取，请重新选择试样图后生成。';
+  });
+  field('previewSource').addEventListener('change', async event => {
+    const file = event.target.files?.[0];
+    const revision = ++sampleRevision;
+    sample = null;
+    refreshPreview();
+    if (!file?.size || file.size > 20 * 1024 * 1024) {
+      notice.textContent = '请选择 20 MB 以内的试样图';
+      return;
+    }
+    notice.textContent = '正在读取试样图…';
+    try {
+      const response = await fetch('/api/rongjing/preview-sources', {
+        method: 'POST', credentials: 'same-origin', redirect: 'error',
+        headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+      });
+      const data = await response.json();
+      if (revision !== sampleRevision || !dialog.open) return;
+      if (!response.ok || !data.backgroundId) {
+        notice.textContent = data.error || '试样图无法读取';
+        return;
+      }
+      sample = data.backgroundId;
+      notice.textContent = '';
+      refreshPreview();
+      if (background && points().every(point => point)) switchView(true);
+    } catch {
+      if (revision === sampleRevision && dialog.open) notice.textContent = '试样图无法读取';
+    }
+  });
   field('background').addEventListener('change', async event => {
     const file = event.target.files?.[0];
     const expected = ++generation;
     if (!file?.size || file.size > 20 * 1024 * 1024) {
       notice.textContent = '请选择 20 MB 以内的背景图';
       detect.disabled = false;
+      backgroundLoading = false;
+      save.disabled = Boolean(editing && !background);
+      refreshPreview();
       return;
     }
     notice.textContent = '正在读取背景…';
     save.disabled = true;
     detect.disabled = true;
+    backgroundLoading = true;
+    refreshPreview();
     try {
       const result = await fetch('/api/rongjing/backgrounds', {
         method: 'POST', credentials: 'same-origin', redirect: 'error',
@@ -555,6 +670,8 @@ function bindRongjingTemplateEditor() {
       if (generation === expected) {
         save.disabled = false;
         detect.disabled = false;
+        backgroundLoading = false;
+        refreshPreview();
       }
     }
   });
@@ -571,7 +688,7 @@ function bindRongjingTemplateEditor() {
         method: 'POST', credentials: 'same-origin', redirect: 'error',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...(selected.backgroundId ? { backgroundId: selected.backgroundId } : { templateKey: editing, expectedRevision }),
+          ...backgroundRef(selected),
           templateType,
         }),
       });
@@ -609,10 +726,14 @@ function bindRongjingTemplateEditor() {
     draw();
   });
   coordinates.addEventListener('input', event => {
-    if (!/^[xy][1-4]$/.test(event.target.name)) return;
+    if (!/^[xy][1-4]$/.test(event.target.name)) {
+      if (event.target.name === 'outputWidth' || event.target.name === 'outputHeight') refreshPreview();
+      return;
+    }
     cornerChanges++;
     draw();
   });
+  field('templateType').addEventListener('change', refreshPreview);
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (save.disabled) return;

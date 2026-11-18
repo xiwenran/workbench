@@ -2,7 +2,7 @@ use super::{error, json_response, response, Backend, Body};
 use crate::{
     conversations::is_thread_id,
     file_identity::{identify, open_read_only},
-    media::{self, Fit, Quad},
+    media::{self, Fit, Quad, Surface},
 };
 use base64::Engine as _;
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
@@ -13,14 +13,14 @@ use cap_std::{
 use http_body_util::{BodyExt, Limited};
 use hyper::{
     body::{Bytes, Incoming},
-    Method, Request, Response, StatusCode,
+    header, Method, Request, Response, StatusCode,
 };
 use image::{ImageFormat, ImageReader};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, VecDeque},
     fs,
     io::{self, BufReader, Cursor, ErrorKind, Read, Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
@@ -34,6 +34,7 @@ use uuid::Uuid;
 
 const MAX_INPUT: usize = 20 * 1024 * 1024;
 const MAX_PREVIEW: usize = 160 * 1024 * 1024;
+const MAX_TEMPLATE_PREVIEWS: usize = 8;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -41,6 +42,55 @@ pub(super) struct State {
     jobs: Mutex<HashMap<String, Arc<RunningJob>>>,
     renderer: Mutex<()>,
     registration: Mutex<()>,
+    previews: Mutex<PreviewFiles>,
+}
+
+#[derive(Default)]
+struct PreviewFiles {
+    samples: VecDeque<PreviewFile>,
+    results: VecDeque<PreviewFile>,
+}
+
+struct PreviewFile {
+    id: String,
+    file: fs::File,
+    size: usize,
+}
+
+fn keep_preview(
+    files: &mut VecDeque<PreviewFile>,
+    file: fs::File,
+    budget: usize,
+) -> Result<String, String> {
+    let size = file.metadata().map_err(|_| "无法核对预览文件")?.len();
+    if size == 0 || size > budget as u64 {
+        return Err("预览文件大小无效".into());
+    }
+    let size = size as usize;
+    let mut used = files.iter().map(|entry| entry.size).sum::<usize>();
+    while used + size > budget || files.len() >= MAX_TEMPLATE_PREVIEWS {
+        let Some(oldest) = files.pop_front() else { break };
+        used -= oldest.size;
+    }
+    let id = Uuid::new_v4().to_string();
+    files.push_back(PreviewFile { id: id.clone(), file, size });
+    Ok(id)
+}
+
+fn preview_bytes(files: &mut VecDeque<PreviewFile>, id: &str) -> Result<Option<Vec<u8>>, String> {
+    let Some(index) = files.iter().position(|file| file.id == id) else { return Ok(None) };
+    let mut entry = files.remove(index).ok_or("无法获取预览文件")?;
+    let read = (|| {
+        entry.file.rewind()?;
+        let mut bytes = Vec::with_capacity(entry.size);
+        (&mut entry.file).take(entry.size as u64 + 1).read_to_end(&mut bytes)?;
+        if bytes.len() != entry.size {
+            return Err(io::Error::other("预览文件长度有变化"));
+        }
+        Ok(bytes)
+    })();
+    files.push_back(entry);
+    read.map(Some).map_err(|_| "预览文件不可读取".into())
 }
 
 pub(super) fn remove_project(
@@ -81,6 +131,9 @@ pub(super) enum Action {
     UploadBackground,
     UploadedBackground(String),
     DetectTemplate,
+    UploadPreviewSample,
+    CreatePreview,
+    ReadPreview(String),
     CreateTemplate,
     ReadTemplate(String),
     UpdateTemplate(String),
@@ -106,6 +159,11 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
         )),
         (&Method::POST, ["rongjing", "backgrounds"]) => Some(Action::UploadBackground),
         (&Method::POST, ["rongjing", "detect"]) => Some(Action::DetectTemplate),
+        (&Method::POST, ["rongjing", "preview-sources"]) => Some(Action::UploadPreviewSample),
+        (&Method::POST, ["rongjing", "previews"]) => Some(Action::CreatePreview),
+        (&Method::GET, ["rongjing", "previews", id]) if is_thread_id(id) => {
+            Some(Action::ReadPreview((*id).into()))
+        }
         (&Method::GET, ["rongjing", "backgrounds", id]) => {
             Some(Action::UploadedBackground((*id).into()))
         }
@@ -142,6 +200,26 @@ pub(super) async fn handle(
     action: Action,
     request: Request<Incoming>,
 ) -> Response<Body> {
+    let preview_range = if matches!(&action, Action::ReadPreview(_)) {
+        if let Some(query) = request.uri().query() {
+            let variant = tauri::Url::parse(&format!("http://127.0.0.1/?{query}"))
+                .ok().and_then(|url| url.query_pairs().find(|(key, _)| key == "variant")
+                    .map(|(_, value)| value.into_owned()));
+            match variant.as_deref() {
+                None | Some("processed") => (),
+                Some("original") => return error(StatusCode::BAD_REQUEST, "此预览没有原图版本"),
+                Some(_) => return error(StatusCode::BAD_REQUEST, "预览版本无效"),
+            }
+        }
+        let ranges = request.headers().get_all(header::RANGE);
+        let mut ranges = ranges.iter();
+        ranges.next().map(|value| {
+            if ranges.next().is_some() { String::new() }
+            else { value.to_str().unwrap_or_default().to_owned() }
+        })
+    } else {
+        None
+    };
     let is_binary = request
         .headers()
         .get("content-type")
@@ -149,9 +227,9 @@ pub(super) async fn handle(
         .is_some_and(|value| value.split(';').next() == Some("application/octet-stream"));
     let mut body = Bytes::new();
     if let Some(limit) = match action {
-        Action::Upload(_) | Action::UploadBackground if is_binary => Some(MAX_INPUT),
-        Action::Upload(_) | Action::UploadBackground => Some(28_000_256),
-        Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate => Some(16 * 1024),
+        Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample if is_binary => Some(MAX_INPUT),
+        Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample => Some(28_000_256),
+        Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate | Action::CreatePreview => Some(16 * 1024),
         Action::Start(_) => Some(2 * 1024 * 1024),
         _ => None,
     } {
@@ -160,7 +238,9 @@ pub(super) async fn handle(
         };
         body = read.to_bytes();
     }
-    match tokio::task::spawn_blocking(move || execute(&backend, action, body, is_binary)).await {
+    match tokio::task::spawn_blocking(move || {
+        execute(&backend, action, body, is_binary, preview_range.as_deref())
+    }).await {
         Ok(Ok(result)) => result,
         Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "图片处理失败"),
@@ -172,12 +252,13 @@ fn execute(
     action: Action,
     body: Bytes,
     binary: bool,
+    preview_range: Option<&str>,
 ) -> Result<Response<Body>, String> {
     let root = backend.engine.app_data.join("rongjing");
     let result = match action {
         Action::Templates => {
             let (templates, unreadable) = templates(&root)?;
-            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"imageImport":true,"imageBatch":true,"resolution":true,"templateOutputSize":true,"realism":true},
+            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"resolution":true,"templateOutputSize":true,"realism":true},
                 "templates":templates.iter().map(Template::dto).collect::<Vec<_>>(),"unreadableKeys":unreadable})
         }
         Action::Background(key) => {
@@ -216,6 +297,48 @@ fn execute(
                 .lock()
                 .map_err(|_| "图片处理暂不可用")?;
             detect_template(&root, &input)?
+        }
+        Action::UploadPreviewSample => {
+            let decoded;
+            let bytes = if binary {
+                &body[..]
+            } else {
+                decoded = decode_upload(&body)?;
+                decoded.as_slice()
+            };
+            if bytes.len() > MAX_INPUT {
+                return Err("请选择 20 MB 以内的试样图".into());
+            }
+            inspect(bytes)?;
+            let mut file = tempfile::tempfile().map_err(|_| "无法暂存试样图")?;
+            file.write_all(bytes).map_err(|_| "无法暂存试样图")?;
+            let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
+            let id = keep_preview(&mut previews.samples, file, 2 * MAX_INPUT)?;
+            return Ok(json_response(StatusCode::CREATED, json!({"backgroundId": id})));
+        }
+        Action::CreatePreview => {
+            let input: Value = serde_json::from_slice(&body).map_err(|_| "预览参数无效")?;
+            let source = input["sourceBackgroundId"].as_str().ok_or("请先选择试样图")?;
+            let sample = if is_thread_id(source) {
+                let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
+                preview_bytes(&mut previews.samples, source)?
+                    .ok_or("试样图已过期，请重新选择")?
+            } else {
+                let (path, directory) = uploaded_background(&root, source)?;
+                read_file(&directory, &path, MAX_INPUT)?
+            };
+            let _renderer = backend.rongjing.renderer.lock().map_err(|_| "图片处理暂不可用")?;
+            let file = render_template_preview(&root, &input, &sample)?;
+            let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
+            let id = keep_preview(&mut previews.results, file, MAX_PREVIEW)?;
+            json!({"previewId": id, "previewUrl": format!("/api/rongjing/previews/{id}")})
+        }
+        Action::ReadPreview(id) => {
+            let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
+            return Ok(match preview_bytes(&mut previews.results, &id)? {
+                Some(bytes) => template_preview_response(bytes, preview_range),
+                None => error(StatusCode::NOT_FOUND, "预览已过期，请重新生成"),
+            });
         }
         Action::ReadTemplate(key) => json!({"template":template(&root, &key)?.dto()}),
         Action::CreateTemplate | Action::UpdateTemplate(_) => {
@@ -420,16 +543,11 @@ fn uploaded_background(root: &Path, id: &str) -> Result<(PathBuf, PathBuf), Stri
     Ok((uploads.join(id), uploads))
 }
 
-fn detect_template(root: &Path, input: &Value) -> Result<Value, String> {
-    let paper = match input["templateType"].as_str() {
-        Some("screen") => false,
-        Some("document_paper") => true,
-        _ => return Err("模板类型无效".into()),
-    };
-    let bytes = match (input["backgroundId"].as_str(), input["templateKey"].as_str()) {
+fn template_background_bytes(root: &Path, input: &Value) -> Result<Vec<u8>, String> {
+    match (input["backgroundId"].as_str(), input["templateKey"].as_str()) {
         (Some(id), None) if input["templateKey"].is_null() => {
             let (file, directory) = uploaded_background(root, id)?;
-            read_file(&directory, &file, MAX_INPUT)?
+            read_file(&directory, &file, MAX_INPUT)
         }
         (None, Some(key)) if input["backgroundId"].is_null() => {
             let saved = template(root, key)?;
@@ -444,14 +562,138 @@ fn detect_template(root: &Path, input: &Value) -> Result<Value, String> {
                 &saved.background,
                 MAX_PREVIEW,
                 &saved.digest,
-            )?
+            )
         }
-        _ => return Err("请提供单个背景或模板".into()),
-    };
+        _ => Err("请提供单个背景或模板".into()),
+    }
+}
+
+fn detect_template(root: &Path, input: &Value) -> Result<Value, String> {
+    let paper = template_surface(input)? == Surface::Paper;
+    let bytes = template_background_bytes(root, input)?;
     let image = decode(&bytes)?;
     let points = media::detection::corners(&image, paper)
         .ok_or("未识别到四个边角，请在背景图上手动标记")?;
     Ok(json!({"points": points, "width": image.width(), "height": image.height()}))
+}
+
+fn template_surface(input: &Value) -> Result<Surface, String> {
+    match input["templateType"].as_str() {
+        Some("screen") => Ok(Surface::Screen),
+        Some("document_paper") => Ok(Surface::Paper),
+        _ => Err("模板类型无效".into()),
+    }
+}
+
+fn template_points(input: &Value, (width, height): (u32, u32)) -> Result<Quad, String> {
+    let points: Quad =
+        serde_json::from_value(input["points"].clone()).map_err(|_| "请标记四个角")?;
+    let points = media::order_points(points)?;
+    if points.iter().any(|[x, y]| {
+        *x < 0.0 || *y < 0.0 || *x >= f64::from(width) || *y >= f64::from(height)
+    }) {
+        return Err("模板四角越过背景".into());
+    }
+    Ok(points)
+}
+
+fn template_output(input: &Value) -> Result<Option<(u32, u32)>, String> {
+    let dimension = |field| {
+        input.get(field).map_or(Ok(0), |value| {
+            value.as_u64().filter(|value| *value <= 10_000)
+                .map(|value| value as u32).ok_or("模板输出尺寸无效")
+        })
+    };
+    let (w, h) = (dimension("outputWidth")?, dimension("outputHeight")?);
+    if (w, h) == (0, 0) {
+        return Ok(None);
+    }
+    media::check_image_size(w, h)?;
+    Ok(Some((w, h)))
+}
+
+fn render_template_preview(root: &Path, input: &Value, source: &[u8]) -> Result<fs::File, String> {
+    let surface = template_surface(input)?;
+    let fit = input.get("fit").map_or(Ok(Fit::Contain), |value| {
+        value.as_str().ok_or("图片适配方式无效").and_then(Fit::parse)
+    })?;
+    let output_size = template_output(input)?;
+    let background = decode(&template_background_bytes(root, input)?)?;
+    let points = template_points(input, background.dimensions())?;
+    let image = media::compose(decode(source)?, background, points, fit, 0, output_size, 0, surface)?;
+    let mut file = tempfile::tempfile().map_err(|_| "无法暂存合成预览")?;
+    image::DynamicImage::ImageRgb8(image)
+        .write_to(&mut file, ImageFormat::Png)
+        .map_err(|_| "无法生成预览 PNG")?;
+    Ok(file)
+}
+
+fn template_preview_response(bytes: Vec<u8>, range: Option<&str>) -> Response<Body> {
+    let bytes = Bytes::from(bytes);
+    let size = bytes.len();
+    let (status, body, content_range) = match range {
+        None => (StatusCode::OK, bytes, None),
+        Some(value) => match super::videos::byte_range(value, size as u64) {
+            Ok((start, end)) => (
+                StatusCode::PARTIAL_CONTENT,
+                bytes.slice(start as usize..=end as usize),
+                Some(format!("bytes {start}-{end}/{size}")),
+            ),
+            Err(()) => (StatusCode::RANGE_NOT_SATISFIABLE, Bytes::new(), Some(format!("bytes */{size}"))),
+        },
+    };
+    let mut result = response(status, "image/png", body);
+    result.headers_mut().insert(header::ACCEPT_RANGES, header::HeaderValue::from_static("bytes"));
+    if let Some(range) = content_range {
+        result.headers_mut().insert(header::CONTENT_RANGE, range.parse().expect("numeric range"));
+    }
+    result
+}
+
+#[cfg(test)]
+#[test]
+fn rongjing_template_preview_returns_the_current_render_without_saving() {
+    let root = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(root.path()).unwrap();
+    let backgrounds = root.join("backgrounds");
+    fs::create_dir(&backgrounds).unwrap();
+    let id = format!("{}.png", Uuid::new_v4());
+    let path = backgrounds.join(&id);
+    let background = image::Rgb([24, 42, 68]);
+    image::RgbImage::from_pixel(256, 192, background).save(&path).unwrap();
+    let background_before = fs::read(&path).unwrap();
+    let sample = image::Rgb([196, 109, 56]);
+    let mut raw = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(98, 68, sample))
+        .write_to(&mut raw, ImageFormat::Png).unwrap();
+    let bytes = raw.into_inner();
+    let mut sample_file = tempfile::tempfile().unwrap();
+    sample_file.write_all(&bytes).unwrap();
+    let mut store = PreviewFiles::default();
+    let sample_id = keep_preview(&mut store.samples, sample_file, MAX_INPUT).unwrap();
+    let mut request = json!({
+        "backgroundId":id, "sourceBackgroundId":sample_id, "templateType":"screen", "fit":"stretch",
+        "points":[[32,36],[222,29],[215,155],[36,163]],"outputWidth":320,"outputHeight":240,
+    });
+    let sample_bytes = preview_bytes(&mut store.samples, &sample_id).unwrap().unwrap();
+    let file = render_template_preview(&root, &request, &sample_bytes).unwrap();
+    let preview_id = keep_preview(&mut store.results, file, MAX_PREVIEW).unwrap();
+    let bytes = preview_bytes(&mut store.results, &preview_id).unwrap().unwrap();
+    let picture = decode(&bytes).unwrap();
+    assert_eq!(picture.dimensions(), (320, 240));
+    assert_eq!(*picture.get_pixel(3, 3), background);
+    assert_eq!(*picture.get_pixel(160, 120), sample);
+    assert_eq!(preview_bytes(&mut store.results, &preview_id).unwrap().unwrap(), bytes);
+    let ranged = template_preview_response(bytes.clone(), Some("bytes=0-7"));
+    assert_eq!(ranged.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        ranged.headers()[header::CONTENT_RANGE].to_str().unwrap(),
+        format!("bytes 0-7/{}", bytes.len())
+    );
+    assert_eq!(fs::read(&path).unwrap(), background_before);
+    assert!(!root.join("templates").exists());
+    request["points"][0][0] = json!(-1);
+    assert!(render_template_preview(&root, &request, &sample_bytes).is_err());
 }
 
 #[cfg(test)]
@@ -581,28 +823,8 @@ fn save_template(
             }
         };
     let digest = format!("{digest:x}");
-    let points: Quad =
-        serde_json::from_value(input["points"].clone()).map_err(|_| "请标记四个角")?;
-    let points = media::order_points(points)?;
-    if points
-        .iter()
-        .any(|[x, y]| *x < 0.0 || *y < 0.0 || *x >= f64::from(width) || *y >= f64::from(height))
-    {
-        return Err("模板四角越过背景".into());
-    }
-    let dimension = |field| {
-        input.get(field).map_or(Ok(0), |value| {
-            value
-                .as_u64()
-                .filter(|value| *value <= 10_000)
-                .map(|value| value as u32)
-                .ok_or("模板输出尺寸无效")
-        })
-    };
-    let (w, h) = (dimension("outputWidth")?, dimension("outputHeight")?);
-    if (w, h) != (0, 0) {
-        media::check_image_size(w, h)?;
-    }
+    let points = template_points(input, (width, height))?;
+    let (w, h) = template_output(input)?.unwrap_or((0, 0));
     let key = match (edit, input.get("submissionId")) {
         (Some(key), _) => key.to_owned(),
         (None, None) => Uuid::new_v4().to_string(),

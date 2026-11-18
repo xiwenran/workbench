@@ -159,10 +159,19 @@
         <label>分组<input name="category" maxlength="80"></label>
         <label>类型<select name="templateType"><option value="screen">屏幕</option><option value="document_paper">纸张</option></select></label>
         <label>背景图<input name="background" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" required></label>
+        <label>试样图<input name="previewSource" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff"></label>
+      </div>
+      <div class="rongjing-options" id="rongjing-template-views">
+        <button id="rongjing-view-corners" type="button" aria-pressed="true">标记四角</button>
+        <button id="rongjing-view-preview" type="button" aria-pressed="false" disabled>合成预览</button>
       </div>
       <div id="rongjing-template-picture" hidden>
         <img id="rongjing-template-image" alt="点击背景图片标记四角">
         <div id="rongjing-template-markers" aria-hidden="true"></div>
+      </div>
+      <div id="rongjing-template-preview" hidden>
+        <p class="directory-notice" id="rongjing-preview-notice" role="status"></p>
+        <img id="rongjing-preview-image" alt="使用当前四角生成的试样合成图" hidden>
       </div>
       <fieldset id="rongjing-template-points" disabled>
         <legend>点击标记四角，或输入像素坐标</legend>

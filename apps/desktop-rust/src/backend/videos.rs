@@ -432,7 +432,7 @@ impl Media {
     }
 }
 
-fn byte_range(value: &str, size: u64) -> Result<(u64, u64), ()> {
+pub(super) fn byte_range(value: &str, size: u64) -> Result<(u64, u64), ()> {
     let (first, last) = value
         .strip_prefix("bytes=")
         .and_then(|value| value.split_once('-'))
