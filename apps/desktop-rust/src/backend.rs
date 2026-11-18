@@ -25,6 +25,7 @@ mod knowledge;
 pub(crate) mod document_export;
 mod publishing;
 pub(crate) use publishing::{FeishuSettingsAction, YixiaoerSettingsAction};
+pub(crate) use publishing::conversation_tool_spec;
 mod rongjing;
 mod videos;
 
@@ -883,6 +884,7 @@ async fn sending_request(
                 let mut response = if input.get("legacyPolicy").is_some() {
                     crate::conversations::sending::legacy_turn(&backend.engine, &backend.workspace, &thread, &input, &backend.closing)?
                 } else {
+                    publishing::bind_conversation_tool(&backend, &thread)?;
                     crate::conversations::sending::turn(&backend.engine, &thread, &input, false)?
                 };
                 if input["submissionId"].as_str().is_some_and(|id| backend.queues.confirm_submission(&thread, id).is_err()) {

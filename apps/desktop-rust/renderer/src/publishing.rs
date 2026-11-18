@@ -10,6 +10,7 @@ const REMOTE_STATUSES: [&str; 4] = ["", "待发布", "发布失败", "已发布"
 #[derive(Default)]
 struct Page {
     project: Option<String>,
+    project_path: Option<String>,
     opened: bool,
     pending: Option<u32>,
     data: Option<Value>,
@@ -74,12 +75,14 @@ pub(super) fn workspace(value: &Value) {
     let id = project["id"]
         .as_str()
         .filter(|id| thread_id(id) && project["status"] != "missing");
+    let path = id.and_then(|_| project["path"].as_str());
     let refresh = STATE.with(|state| {
         let mut page = state.borrow_mut();
-        if page.project.as_deref() == id {
+        if page.project.as_deref() == id && page.project_path.as_deref() == path {
             return false;
         }
         page.project = id.map(str::to_owned);
+        page.project_path = path.map(str::to_owned);
         page.pending = None;
         page.data = None;
         page.error.clear();
@@ -697,6 +700,9 @@ impl Page {
                 1 => render_current(&mut html, data),
                 2 => {
                     if !self.activity {
+                        if let Some((project, cwd)) = self.project.as_deref().zip(self.project_path.as_deref()) {
+                            write!(html, "<button type=\"button\" data-open-publishing-conversation=\"{}\" data-cwd=\"{}\">在 AI 对话中查询</button>", escape(project), escape(cwd)).unwrap();
+                        }
                         render_schedule_scan(&mut html, &self.scan, &self.preparations);
                         render_preparations(&mut html, &self.preparations);
                     }

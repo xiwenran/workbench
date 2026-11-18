@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
 mod approval;
+mod host_tools;
+pub(crate) use host_tools::PUBLISHING as PUBLISHING_TOOL;
 #[cfg(test)]
 mod contract_tests;
 
@@ -157,6 +159,7 @@ struct ConnectionState {
     owned_turns: HashMap<String, OwnedTurn>,
     pending_compactions: HashSet<String>,
     login_results: VecDeque<(String, bool)>,
+    host_tools: host_tools::Registry,
 }
 
 #[derive(Clone)]
@@ -175,7 +178,7 @@ struct Approval {
 
 pub struct AppServer {
     child: Child,
-    input: Option<Mutex<ChildStdin>>,
+    input: Option<Arc<Mutex<ChildStdin>>>,
     state: Arc<Mutex<ConnectionState>>,
     events: broadcast::Sender<Value>,
     connection_nonce: String,
@@ -214,19 +217,22 @@ impl AppServer {
                 owned_turns: HashMap::new(),
                 pending_compactions: HashSet::new(),
                 login_results: VecDeque::new(),
+                host_tools: Default::default(),
             })),
             events,
             connection_nonce,
             next_id: AtomicU64::new(1),
         };
-        server.input = Some(Mutex::new(
+        server.input = Some(Arc::new(Mutex::new(
             server.child.stdin.take().ok_or("内置引擎输入不可用")?,
-        ));
+        )));
         let output = server.child.stdout.take().ok_or("内置引擎输出不可用")?;
         let state = server.state.clone();
         let nonce = server.connection_nonce.clone();
         let events = server.events.clone();
-        thread::spawn(move || receive(output, state, events, nonce));
+        let writer = Arc::downgrade(server.input.as_ref().ok_or("内置引擎输入不可用")?);
+        let dispatch = host_tools::Dispatch::start(Arc::clone(&state), writer)?;
+        thread::spawn(move || receive(output, state, events, nonce, dispatch));
         server.send_request(
             "initialize",
             json!({
@@ -245,6 +251,15 @@ impl AppServer {
 
     pub fn connected(&self) -> bool {
         self.state.lock().is_ok_and(|state| !state.closed)
+    }
+
+    pub(crate) fn bind_publishing_tool(&self, thread: &str, handler: host_tools::Handler) -> Result<(), String> {
+        let mut state = self.state.lock().map_err(|_| "内置引擎连接状态无效")?;
+        if state.closed || !crate::conversations::is_thread_id(thread) {
+            return Err("无法绑定发布会话工具".into());
+        }
+        state.host_tools.bind(thread, handler);
+        Ok(())
     }
 
     pub fn track_turn(&self, thread: &str, turn: &str, can_steer: bool) {
@@ -425,6 +440,7 @@ fn receive(
     state: Arc<Mutex<ConnectionState>>,
     events: broadcast::Sender<Value>,
     nonce: String,
+    dispatch: host_tools::Dispatch,
 ) {
     for line in BufReader::new(output).lines() {
         let Ok(line) = line else { break };
@@ -434,6 +450,10 @@ fn receive(
         let Ok(mut state) = state.lock() else { break };
         if let Some(method) = message["method"].as_str().map(str::to_owned) {
             let mut params = message.get_mut("params").map(Value::take).unwrap_or_else(|| json!({}));
+            if method == "item/tool/call" && params["tool"] == PUBLISHING_TOOL {
+                dispatch.deliver(&state, message["id"].clone(), params);
+                continue;
+            }
             trim_media_events(&mut params);
             if method == "account/login/completed" {
                 if let Some(id) = params["loginId"].as_str().filter(|id| crate::conversations::is_thread_id(id)) {
@@ -447,6 +467,7 @@ fn receive(
             }
             if method == "turn/started" {
                 if let (Some(thread), Some(turn)) = (params["threadId"].as_str(), params["turn"]["id"].as_str()) {
+                    state.host_tools.started(thread, turn);
                     if state.pending_compactions.remove(thread) {
                         state.owned_turns.insert(thread.into(), OwnedTurn { id:turn.into(), can_steer:false, compaction:true });
                     }
@@ -454,6 +475,9 @@ fn receive(
             }
             if method == "turn/completed" {
                 if let Some(thread) = params["threadId"].as_str() {
+                    if let Some(turn) = params["turn"]["id"].as_str() {
+                        state.host_tools.completed(thread, turn);
+                    }
                     if state.owned_turns.get(thread).is_some_and(|turn| {
                         params["turn"]["id"] == turn.id
                     }) {
@@ -574,6 +598,42 @@ impl Drop for AppServer {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosted_publication_tool_accepts_only_the_bound_active_turn() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", r#"
+            IFS= read -r line || exit 1
+            printf '%s\n' '{"id":1,"result":{}}'
+            IFS= read -r line || exit 1
+            IFS= read -r line || exit 1
+            printf '%s\n' \
+                '{"id":"inactive","method":"item/tool/call","params":{"tool":"workbench_publishing","threadId":"00000000-0000-4000-8000-000000000591","turnId":"00000000-0000-4000-8000-000000000592","arguments":{"action":"jobs"}}}' \
+                '{"method":"turn/started","params":{"threadId":"00000000-0000-4000-8000-000000000591","turn":{"id":"00000000-0000-4000-8000-000000000592"}}}' \
+                '{"id":909,"method":"item/tool/call","params":{"tool":"workbench_publishing","threadId":"00000000-0000-4000-8000-000000000591","turnId":"00000000-0000-4000-8000-000000000592","arguments":{"action":"jobs"}}}' \
+                '{"id":"other","method":"item/tool/call","params":{"tool":"workbench_publishing","threadId":"00000000-0000-4000-8000-000000000593","turnId":"00000000-0000-4000-8000-000000000592","arguments":{"action":"jobs"}}}'
+            checks=0
+            for attempt in 1 2 3; do
+                IFS= read -r line || exit 1
+                case "$line" in
+                    *'"id":909'*'fixture-row'*'"success":true'*) checks=$((checks + 1));;
+                    *'"id":"inactive"'*'"success":false'*) checks=$((checks + 1));;
+                    *'"id":"other"'*'"success":false'*) checks=$((checks + 1));;
+                esac
+            done
+            printf '{"id":2,"result":{"checks":%s}}\n' "$checks"
+        "#]);
+        let server = AppServer::start(command).unwrap();
+        let calls = Arc::new(AtomicU64::new(0));
+        let seen = calls.clone();
+        server.bind_publishing_tool("00000000-0000-4000-8000-000000000591", Arc::new(move |input| {
+            assert_eq!(input["action"], "jobs");
+            seen.fetch_add(1, Ordering::Relaxed);
+            Ok(json!({"record":"fixture-row"}))
+        })).unwrap();
+        assert_eq!(server.request("fixture/read", json!({})).unwrap()["checks"], 3);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
 
     #[test]
     fn approval_uses_current_thread_connection_and_original_rpc_id() {

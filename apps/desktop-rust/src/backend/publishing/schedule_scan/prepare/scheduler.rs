@@ -185,6 +185,10 @@ fn enqueue(backend: &Backend, approval: Submit) -> Result<Value, String> {
     })
 }
 
+pub(in crate::backend::publishing) fn list_scheduled_jobs(backend: &Backend, project: &str) -> Result<Value, String> {
+    query(backend, Filter { project_id: project.into(), id: None }, ScheduleAction::List)
+}
+
 fn query(backend: &Backend, input: Filter, action: ScheduleAction) -> Result<Value, String> {
     if !super::is_thread_id(&input.project_id) {
         return Err("发布项目编号无效".into());

@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::ErrorKind,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -36,13 +36,17 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value) -> Result<V
             .as_ref()
             == Some(&cwd)
     };
+    let publishing = input["projectId"].as_str().is_some_and(|project| {
+        workspace.registered_business("publishing", project).ok().flatten()
+            .is_some_and(|item| path_matches(&item, "path"))
+    });
     if let Some(project) = input.get("projectId") {
         if !project.is_string()
-            || !workspace
+            || (!publishing && !workspace
                 .projects()
                 .map_err(|error| error.to_string())?
                 .iter()
-                .any(|item| &item["id"] == project && path_matches(item, "path"))
+                .any(|item| &item["id"] == project && path_matches(item, "path")))
         {
             return Err("项目和工作目录不匹配".into());
         }
@@ -57,7 +61,7 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value) -> Result<V
             return Err("请先登记工作目录".into());
         }
     }
-    create_resolved(engine, &cwd, input.get("projectId").and_then(Value::as_str), None)
+    create_resolved(engine, &cwd, input.get("projectId").and_then(Value::as_str), None, publishing)
 }
 
 pub(crate) fn continue_from_history(
@@ -98,7 +102,7 @@ pub(crate) fn open_project_draft(
         let server = engine.server()?;
         json!({"thread":read_linked_thread(&server, thread, &link)?,"link":link})
     } else {
-        create_resolved(engine, cwd, Some(project), Some(origin))?
+        create_resolved(engine, cwd, Some(project), Some(origin), false)?
     };
     let thread = reply["thread"]["id"].as_str().filter(|id| is_thread_id(id)).ok_or("编辑会话编号无效")?;
     let stored = workspace.drafts().map_err(|error| error.to_string())?;
@@ -116,16 +120,17 @@ pub(crate) fn open_project_draft(
     Ok(reply)
 }
 
-fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>) -> Result<Value, String> {
+fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>, publishing: bool) -> Result<Value, String> {
     let mut records = index::records(engine)?;
     let server = engine.server()?;
     // Native goal continuations can start a turn outside the workbench's mutation lock.
     // Keep them disabled until interrupt can target a turn atomically across that boundary.
-    let response = server.request(
-        "thread/start",
-        json!({"cwd":cwd,"approvalPolicy":"never","approvalsReviewer":"user",
-        "sandbox":"read-only","historyMode":"legacy","config":{"features.goals":false}}),
-    )?;
+    let mut input = json!({"cwd":cwd,"approvalPolicy":"never","approvalsReviewer":"user",
+        "sandbox":"read-only","historyMode":"legacy","config":{"features.goals":false}});
+    if publishing {
+        input["dynamicTools"] = json!([crate::backend::conversation_tool_spec()]);
+    }
+    let response = server.request("thread/start", input)?;
     verify_policy(&response)?;
     let thread = &response["thread"];
     let id = thread["id"]
@@ -144,6 +149,9 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
         "rustConnection":server.connection_nonce()});
     if let Some(project) = project {
         link["projectId"] = project.into();
+    }
+    if publishing {
+        link["rustPublishingTool"] = Value::Bool(true);
     }
     if let Some(source) = history_source {
         link["historySource"] = source;
@@ -521,6 +529,16 @@ fn plain_read_only(link: &Value) -> bool {
         ]
         .iter()
         .all(|field| link[*field].is_null())
+}
+
+pub(crate) fn publishing_tool_project(engine: &Engine, thread: &str) -> Result<Option<(String, PathBuf)>, String> {
+    let links = index::links(engine)?;
+    let Some(link) = links.get(thread).filter(|link| plain_read_only(link) && link["rustPublishingTool"] == true) else {
+        return Ok(None);
+    };
+    let project = link["projectId"].as_str().filter(|id| is_thread_id(id)).ok_or("发布会话的项目编号无效")?;
+    let cwd = link["cwd"].as_str().map(PathBuf::from).filter(|path| path.is_absolute()).ok_or("发布会话的目录无效")?;
+    Ok(Some((project.into(), cwd)))
 }
 
 fn prepare_read_only(server: &AppServer, id: &str, link: &Value) -> Result<(), String> {

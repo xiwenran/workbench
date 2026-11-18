@@ -1642,6 +1642,13 @@ try {
       wasm.load_feishu_publishing(platform, status, remote.hasAttribute('data-feishu-more'));
       return;
     }
+    const conversation = event.target.closest('[data-open-publishing-conversation]');
+    if (conversation) {
+      activateModule('conversation');
+      transfer(JSON.stringify({projectId: conversation.dataset.openPublishingConversation, cwd: conversation.dataset.cwd}),
+        (ptr, len) => wasm.create_publishing_conversation(ptr, len));
+      return;
+    }
     const panel = event.target.closest('[data-publishing-panel]');
     if (!panel) return;
     const id = Number(panel.dataset.publishingPanel);

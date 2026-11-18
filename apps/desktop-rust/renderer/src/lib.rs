@@ -634,6 +634,19 @@ pub unsafe extern "C" fn create_conversation(ptr: *mut u8, len: usize) {
     if cwd.is_empty() {
         return;
     }
+    request_conversation(serde_json::json!({"cwd":cwd}));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn create_publishing_conversation(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else { return };
+    if input["projectId"].as_str().is_some_and(thread_id) && input["cwd"].as_str().is_some() {
+        request_conversation(input);
+    }
+}
+
+fn request_conversation(input: Value) {
     let request = next_request();
     let accepted = COMPOSER.with(|composer| {
         let mut composer = composer.borrow_mut();
@@ -649,7 +662,7 @@ pub unsafe extern "C" fn create_conversation(ptr: *mut u8, len: usize) {
     show_directory_notice("正在新建会话…");
     send_approval(
         "/api/conversations",
-        &serde_json::json!({"cwd":cwd}).to_string(),
+        &input.to_string(),
         request,
     );
 }

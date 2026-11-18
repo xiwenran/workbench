@@ -31,6 +31,7 @@ mod submission;
 pub(in crate::backend) use materials::handle as download_materials;
 pub(in crate::backend) use receipts::{handle as check_receipt, ReceiptAction};
 pub(in crate::backend) use scheduler::{handle as manage_schedule, start as start_schedule, ScheduleAction};
+pub(in crate::backend::publishing) use scheduler::list_scheduled_jobs;
 pub(in crate::backend) use submission::handle as submit_preparation;
 use materials::Manifest;
 
@@ -124,11 +125,14 @@ pub(in crate::backend) fn route(path: &str) -> Option<&str> {
 
 pub(in crate::backend) async fn list(backend: Arc<Backend>, project: &str) -> Response<Body> {
     let project = project.to_owned();
-    respond("准备清单无法读取", move || {
-        let scope = ProjectAnchor::open(&backend, &project).map_err(|(_, error)| error)?;
+    respond("准备清单无法读取", move || list_preparation_views(&backend, &project)).await
+}
+
+pub(in crate::backend::publishing) fn list_preparation_views(backend: &Backend, project: &str) -> Result<Value, String> {
+        let scope = ProjectAnchor::open(backend, project).map_err(|(_, error)| error)?;
         let source = scope.open_directory()?;
-        let mut plans = read_all(&source, &project)?;
-        if !scope.current(&backend, &project) {
+        let mut plans = read_all(&source, project)?;
+        if !scope.current(backend, project) {
             return Err("发布工作区已变化，请刷新".into());
         }
         plans.sort_by(|a, b| b.created_at.cmp(&a.created_at));
@@ -150,8 +154,6 @@ pub(in crate::backend) async fn list(backend: Arc<Backend>, project: &str) -> Re
             })
             .collect::<Vec<_>>();
         Ok(json!({"projectId":project,"preparations":view }))
-    })
-    .await
 }
 
 pub(in crate::backend) async fn create(backend: Arc<Backend>, body: Incoming) -> Response<Body> {
