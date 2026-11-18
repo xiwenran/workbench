@@ -331,7 +331,7 @@ fn send_turn(
         );
         native_input.push(json!({"type":"text","text":material,"text_elements":[]}));
     }
-    native_input.extend(items);
+    native_input.extend(items.iter().filter(|item| item["type"] != "knowledgeReference").cloned());
     let mut legacy_turn_params = None;
     let server = if let Some(expected) = expected {
         let (server, owned) = current_turn(engine, id, expected, link)?;
@@ -389,6 +389,10 @@ fn send_turn(
         .or_else(|| legacy.map(|(_, closing)| closing));
     if closing.is_some_and(|closing| closing.load(Ordering::Acquire)) {
         return Err("工作台正在关闭，未发送消息".into());
+    }
+    for item in items.iter().filter(|item| item["type"] == "knowledgeReference") {
+        let text = crate::workspace::knowledge::reference_text(&engine.app_data,item)?;
+        native_input.push(json!({"type":"text","text":text,"text_elements":[]}));
     }
     if let Some(path) = &receipt {
         write_json(path, &json!({"digest":digest})).map_err(|error| error.to_string())?;

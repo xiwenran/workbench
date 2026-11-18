@@ -15,6 +15,9 @@ pub fn request_items(input: &[Value]) -> Result<Vec<Value>, String> {
             if attachment["type"] == "skill" {
                 return super::skills::skill_item(attachment);
             }
+            if attachment["type"] == "knowledgeReference" {
+                return crate::workspace::knowledge::reference_item(attachment);
+            }
             let kind = attachment["type"]
                 .as_str()
                 .filter(|kind| matches!(*kind, "localImage" | "mention"))

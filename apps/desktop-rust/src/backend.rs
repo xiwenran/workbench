@@ -316,12 +316,13 @@ async fn route(
         rongjing::handle(backend.clone(), action, request).await
     } else if let Some(action) = videos::route(method, path) {
         videos::handle(backend.clone(), action, request).await
-    } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/resolve" | "/api/knowledge/asset") {
+    } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/search" | "/api/knowledge/resolve" | "/api/knowledge/asset") {
         knowledge::handle(backend.clone(), request.uri()).await
-    } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference") {
+    } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference") {
         let operation = match path {
             "/api/knowledge/libraries/activate" => knowledge::Update::Activate,
             "/api/knowledge/libraries/remove" => knowledge::Update::Revoke,
+            "/api/knowledge/reference" => knowledge::Update::Reference,
             _ => knowledge::Update::Sort,
         };
         if request.uri().query().is_some() {
@@ -715,6 +716,9 @@ async fn patch_draft_request(backend: Arc<Backend>, body: Incoming) -> Response<
             };
             if next.len() > crate::conversations::attachments::LIMIT
                 || !next.iter().all(|item| {
+                    if item["type"] == "knowledgeReference" {
+                        return crate::workspace::knowledge::reference_item(item).is_ok();
+                    }
                     item["path"].as_str().is_some_and(|path| {
                         std::path::Path::new(path).is_absolute() && !path.contains('\0')
                     }) && item["name"]

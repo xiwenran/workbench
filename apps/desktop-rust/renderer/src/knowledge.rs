@@ -1,4 +1,4 @@
-use super::{get, knowledge_markdown, next_request, post, set_markup, set_text, transcript::{escape, url_value}};
+use super::{get, history, knowledge_markdown, next_request, post, set_markup, set_text, transcript::{escape, url_value}};
 use serde_json::{json, Value};
 use std::{cell::RefCell, fmt::Write};
 
@@ -13,6 +13,8 @@ const ORDER: u32 = 40;
 const CONNECTIONS: u32 = 41;
 const CONNECTION_UPDATED: u32 = 42;
 const SORT_UPDATED: u32 = 43;
+const SEARCH_RESULTS: u32 = 44;
+const QUOTE_DRAFT: u32 = 45;
 
 struct Reader {
     books: Vec<Value>,
@@ -28,6 +30,10 @@ struct Reader {
     page: Option<(u32, String)>,
     resolve: Option<u32>,
     document: String,
+    document_digest: String,
+    search: Option<u32>,
+    quote: Option<u32>,
+    ready: Option<Value>,
     settings: Option<(u32, u32)>,
     connection_error: String,
 }
@@ -35,7 +41,8 @@ struct Reader {
 impl Default for Reader {
     fn default() -> Self {
         Self { books:Vec::new(), current:None, root:String::new(), path:String::new(), order:"name".into(), sort_error:String::new(),
-            items:Vec::new(), cursor:None, libraries:None, list:None, page:None, resolve:None, document:String::new(), settings:None, connection_error:String::new() }
+            items:Vec::new(), cursor:None, libraries:None, list:None, page:None, resolve:None, document:String::new(),
+            document_digest:String::new(),search:None,quote:None,ready:None,settings:None,connection_error:String::new() }
     }
 }
 
@@ -61,6 +68,8 @@ pub extern "C" fn open_knowledge() {
         reader.list = None;
         reader.page = None;
         reader.resolve = None;
+        reader.search = None;
+        reader.quote = None;
         reader.document.clear();
         reader.cursor = None;
         reader.current = None;
@@ -91,6 +100,8 @@ pub unsafe extern "C" fn knowledge_action(ptr: *mut u8, len: usize) {
                 reader.root = value.to_owned();
                 reader.page = None;
                 reader.resolve = None;
+                reader.search = None;
+                reader.quote = None;
                 reader.document.clear();
                 true
             });
@@ -106,8 +117,52 @@ pub unsafe extern "C" fn knowledge_action(ptr: *mut u8, len: usize) {
         }
         Some("file") => read_page(value),
         Some("wiki") => resolve(value),
+        Some("search") => search(value),
+        Some("directory-view") => {
+            let path = READER.with(|reader| reader.borrow().path.clone());
+            if !path.is_empty() { list(&path,false); }
+        }
+        Some("quote") => open_quote(value, action["requestId"].as_str().unwrap_or_default()),
         _ => (),
     }
+}
+
+fn search(value: &str) {
+    let query = value.trim();
+    if query.is_empty() { return; }
+    let request = next_request();
+    let path = READER.with(|reader| {
+        let mut reader = reader.borrow_mut();
+        let scope = reader.query()?;
+        reader.list = None;
+        reader.search = Some(request);
+        Some(format!("/api/knowledge/search?{scope}&q={}",url_value(query)))
+    });
+    if let Some(path) = path { status("正在搜索知识库…"); get_path(&path,request); }
+}
+
+fn open_quote(text: &str, request_id: &str) {
+    if !super::thread_id(request_id) || text.trim().is_empty() { return; }
+    let request = next_request();
+    let data = READER.with(|reader| {
+        let mut reader = reader.borrow_mut();
+        if reader.quote.is_some() || reader.document.is_empty() || reader.document_digest.is_empty() { return None; }
+        let book = reader.book()?;
+        let data = json!({"libraryId":book["id"],"scope":book["scope"],"path":reader.document,
+            "sourceSha256":reader.document_digest,"quote":text,"requestId":request_id});
+        reader.quote = Some(request);
+        Some(data.to_string())
+    });
+    if let Some(data) = data {
+        status("正在准备知识引用草稿…");
+        let path = "/api/knowledge/reference";
+        unsafe { post(path.as_ptr(),path.len(),data.as_ptr(),data.len(),request) };
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn open_knowledge_conversation() -> bool {
+    READER.with(|reader| reader.borrow_mut().ready.take()).is_some_and(history::open_project_conversation)
 }
 
 fn change_connection(index: usize, revoke: bool) {
@@ -134,6 +189,9 @@ fn save_settings(path: &str, body: &Value, target: u32) {
             reader.list = None;
             reader.resolve = None;
             reader.page = None;
+            reader.search = None;
+            reader.quote = None;
+            reader.ready = None;
             reader.document.clear();
             reader.items.clear();
             reader.current = None;
@@ -159,6 +217,8 @@ fn choose_book(index: usize) {
         reader.list = None;
         reader.page = None;
         reader.resolve = None;
+        reader.search = None;
+        reader.quote = None;
         reader.document.clear();
         Some(root)
     });
@@ -171,6 +231,7 @@ fn list(path: &str, append: bool) {
         let mut state = state.borrow_mut();
         if state.settings.is_some_and(|(_, target)| target == CONNECTION_UPDATED) { return None; }
         let query = state.query()?;
+        state.search = None;
         let mut url = format!("/api/knowledge/directory?{query}&path={}&order={}",url_value(path),state.order);
         if append {
             if state.list.is_some() { return None; }
@@ -195,6 +256,7 @@ fn read_page(path: &str) {
         let query = reader.query()?;
         reader.page = Some((request, path.to_owned()));
         reader.resolve = None;
+        reader.quote = None;
         reader.document.clear();
         Some(format!("/api/knowledge/read?{query}&path={}",url_value(path)))
     });
@@ -224,6 +286,8 @@ pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) ->
         if reader.libraries == Some(request) { reader.libraries = None; return Some((LIBRARIES,None)); }
         if reader.list == Some(request) { reader.list = None; return Some((DIRECTORY,None)); }
         if reader.resolve == Some(request) { reader.resolve = None; return Some((RESOLVE,None)); }
+        if reader.search == Some(request) { reader.search = None; return Some((SEARCH_RESULTS,None)); }
+        if reader.quote == Some(request) { reader.quote = None; return Some((QUOTE_DRAFT,None)); }
         if reader.page.as_ref().is_some_and(|(pending,_)| *pending == request) {
             return Some((PAGE, reader.page.take().map(|(_, path)| path)));
         }
@@ -239,7 +303,14 @@ pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) ->
         } else { status(message); if target == SORT_UPDATED { render_controls(); } }
         return true;
     };
-    if target == SORT_UPDATED {
+    if target == SEARCH_RESULTS {
+        render_search(data);
+    } else if target == QUOTE_DRAFT {
+        if data["link"]["rustReadOnly"] == true && data["draftState"]["draft"].is_string() {
+            READER.with(|reader| reader.borrow_mut().ready = Some(data.clone()));
+            status("");
+        } else { status("知识引用草稿未确认。"); }
+    } else if target == SORT_UPDATED {
         if let Some(order) = data["order"].as_str().filter(|order| matches!(*order,"name" | "modified")) {
             let path = READER.with(|reader| {
                 let mut reader = reader.borrow_mut();
@@ -292,13 +363,37 @@ pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) ->
         let query = READER.with(|reader| reader.borrow().query()).unwrap_or_default();
         let title = path.rsplit('/').next().unwrap_or_default();
         if let Some(text) = data["content"].as_str() {
-            READER.with(|reader| reader.borrow_mut().document = path.clone());
+            READER.with(|reader| {
+                let mut reader = reader.borrow_mut();
+                reader.document = path.clone();
+                reader.document_digest = data["sha256"].as_str().unwrap_or_default().to_owned();
+            });
             let (body, headings) = knowledge_markdown::render(text, &path, &query);
-            markup(PAGE,&format!("<header class=\"knowledge-title\"><h2>{}</h2></header>{body}",escape(title)));
+            markup(PAGE,&format!("<header class=\"knowledge-title\"><h2>{}</h2><button type=\"button\" data-quote-knowledge disabled>引用选文</button></header><div class=\"knowledge-text\">{body}</div>",escape(title)));
             markup(CONTENTS, &headings);
         }
     }
     true
+}
+
+fn render_search(data: &Value) {
+    let mut html = "<button type=\"button\" data-knowledge-directory-view>返回目录</button>".to_owned();
+    let results = data["results"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if results.is_empty() { html.push_str("<p>没有匹配的知识页。</p>"); }
+    else {
+        html.push_str("<ul>");
+        for result in results {
+            let path = escape(result["path"].as_str().unwrap_or_default());
+            let title = escape(result["name"].as_str().unwrap_or_default());
+            let snippet = escape(result["snippet"].as_str().unwrap_or_default());
+            write!(html,"<li><button type=\"button\" data-knowledge-page=\"{path}\"><strong>{title}</strong><small>{snippet}</small></button></li>").unwrap();
+        }
+        html.push_str("</ul>");
+    }
+    markup(DIRECTORY,&html);
+    if data["truncated"] == true {
+        status("搜索已达到范围上限，可以缩小查询。");
+    } else { status(""); }
 }
 
 fn render_controls() {

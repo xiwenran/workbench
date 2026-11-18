@@ -45,6 +45,7 @@ const knowledgeDocument = document.getElementById('knowledge-document');
 const knowledgeContents = document.getElementById('knowledge-contents');
 const knowledgeConnections = document.getElementById('knowledge-connections');
 let pendingKnowledgeSection = '';
+let selectedKnowledgeText = '';
 const historyPage = document.getElementById('history-page');
 const historyNav = document.getElementById('history-nav');
 const historyList = document.getElementById('history-list');
@@ -94,7 +95,8 @@ function deliver(request, status, buffer) {
   const ptr = wasm.allocate(buffer.byteLength);
   new Uint8Array(wasm.memory.buffer, ptr, buffer.byteLength).set(new Uint8Array(buffer));
   wasm.receive(request, status, ptr, buffer.byteLength);
-  if ((!historyPage.hidden && wasm.open_history_conversation()) || (!visualPage.hidden && wasm.open_visual_conversation())) {
+  if ((!historyPage.hidden && wasm.open_history_conversation()) || (!visualPage.hidden && wasm.open_visual_conversation())
+    || (!knowledgePage.hidden && wasm.open_knowledge_conversation())) {
     activateModule('conversation');
   }
 }
@@ -207,6 +209,7 @@ const dom = {
     target.innerHTML = markup;
     if (target === knowledgeDocument) {
       target.scrollTop = 0;
+      selectedKnowledgeText = '';
       if (target.querySelector('.knowledge-title') && pendingKnowledgeSection) {
         focusKnowledgeHeading(pendingKnowledgeSection);
         pendingKnowledgeSection = '';
@@ -605,7 +608,7 @@ function renderAttachments(files, disabled) {
       row.append(image);
     }
     const label = document.createElement('span');
-    label.textContent = file.skill ? `技能 · ${file.name}` : file.name;
+    label.textContent = file.skill ? `技能 · ${file.name}` : file.knowledgeReference ? `知识引用 · ${file.name}` : file.name;
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.textContent = '移除';
@@ -747,7 +750,10 @@ try {
     if (wasm.open_visual_conversation()) activateModule('conversation');
     else activateModule('visual');
   });
-  knowledgeNav.addEventListener('click', () => activateModule('knowledge'));
+  knowledgeNav.addEventListener('click', () => {
+    if (wasm.open_knowledge_conversation()) activateModule('conversation');
+    else activateModule('knowledge');
+  });
   document.getElementById('knowledge-register').addEventListener('click', async event => {
     const button = event.currentTarget;
     if (button.disabled) return;
@@ -772,14 +778,24 @@ try {
     const action = event.target.closest('[data-knowledge-revoke]');
     if (action) { pendingKnowledgeSection = ''; knowledgeAction('revoke', action.dataset.knowledgeRevoke); }
   });
+  document.getElementById('knowledge-search').addEventListener('submit', event => {
+    event.preventDefault();
+    knowledgeAction('search', new FormData(event.currentTarget).get('query') ?? '');
+  });
   knowledgeDirectory.addEventListener('click', event => {
     const folder = event.target.closest('[data-knowledge-folder]');
     const page = event.target.closest('[data-knowledge-page]');
     if (folder) knowledgeAction('directory', folder.dataset.knowledgeFolder);
     else if (page) { pendingKnowledgeSection = ''; knowledgeAction('file', page.dataset.knowledgePage); }
+    else if (event.target.closest('[data-knowledge-directory-view]')) knowledgeAction('directory-view');
     else if (event.target.closest('[data-knowledge-more]')) knowledgeAction('more');
   });
   knowledgeDocument.addEventListener('click', event => {
+    if (event.target.closest('[data-quote-knowledge]') && selectedKnowledgeText) {
+      const request = { kind: 'quote', value: selectedKnowledgeText, requestId: crypto.randomUUID() };
+      transfer(JSON.stringify(request), (ptr, len) => wasm.knowledge_action(ptr, len));
+      return;
+    }
     const page = event.target.closest('[data-knowledge-page]');
     const wiki = event.target.closest('[data-knowledge-wiki]');
     const heading = event.target.closest('[data-knowledge-section]');
@@ -795,6 +811,21 @@ try {
       event.preventDefault();
       focusKnowledgeHeading(heading.dataset.knowledgeSection);
     }
+  });
+  knowledgeDocument.addEventListener('mousedown', event => {
+    if (event.target.closest('[data-quote-knowledge]') && selectedKnowledgeText) event.preventDefault();
+  });
+  document.addEventListener('selectionchange', () => {
+    if (knowledgePage.hidden) return;
+    const control = knowledgeDocument.querySelector('[data-quote-knowledge]');
+    const article = knowledgeDocument.querySelector('.knowledge-text');
+    const selection = document.getSelection();
+    let value = '';
+    if (article && selection && article.contains(selection.anchorNode) && article.contains(selection.focusNode)) {
+      value = selection.toString();
+    }
+    selectedKnowledgeText = value.trim() && value.length <= 20_000 ? value : '';
+    if (control) control.disabled = !selectedKnowledgeText;
   });
   knowledgeContents.addEventListener('click', event => {
     const heading = event.target.closest('[data-knowledge-heading]');

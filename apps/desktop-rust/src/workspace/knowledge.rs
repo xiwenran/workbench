@@ -3,15 +3,19 @@ use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{cmp::Ordering, collections::HashSet, fs, io::{self, Read}, path::{Component, Path, PathBuf}, time::UNIX_EPOCH};
+use std::{cmp::Ordering, collections::{HashSet, VecDeque}, fs, io::{self, Read}, path::{Component, Path, PathBuf}, time::UNIX_EPOCH};
 
 #[path = "knowledge_registration.rs"]
 mod registration;
 pub(crate) use registration::{change_connection, register, save_sort_order, ConnectionChange, SelectedRoot};
+#[path = "knowledge_reference.rs"]
+mod reference;
+pub(crate) use reference::{create_draft, reference_item, reference_text};
 
 const MAX_TEXT: u64 = 1 << 20;
 const MAX_IMAGE: u64 = 10 << 20;
 const PAGE_SIZE: usize = 100;
+const MAX_SEARCH_ENTRIES: usize = 2000;
 const PINNED_REVISION_PREFIX: &str = "rust-dir-";
 
 struct Library {
@@ -20,6 +24,7 @@ struct Library {
     allowed: Vec<String>,
     enabled: bool,
     scope: String,
+    reference_scope: String,
     identity: Option<(u64, u64)>,
     revision: String,
 }
@@ -133,7 +138,8 @@ impl Library {
             None => return Err("缺少知识库目录身份，请重新登记".into()),
         };
         let scope = format!("{:x}", Sha256::digest(json!([id,nonce,value]).to_string().as_bytes()));
-        Ok(Self { id:id.to_owned(), root, allowed, enabled, scope, identity, revision:revision.to_owned() })
+        let reference_scope = format!("{:x}", Sha256::digest(json!([id,root,allowed,enabled,revision,identity]).to_string().as_bytes()));
+        Ok(Self { id:id.to_owned(), root, allowed, enabled, scope, reference_scope, identity, revision:revision.to_owned() })
     }
 
     fn allows(&self, path: &str) -> bool {
@@ -379,8 +385,57 @@ fn natural(left: &str, right: &str) -> Ordering {
 pub(crate) fn read(app_data: &Path, library: &str, scope: &str, path: &str) -> Result<Value, String> {
     if !path.to_ascii_lowercase().ends_with(".md") { return Err("只能打开 Markdown 知识页".into()); }
     let bytes = content(app_data, library, scope, path, MAX_TEXT)?;
+    let digest = format!("{:x}", Sha256::digest(&bytes));
     let text = String::from_utf8(bytes).map_err(|_| "知识页不是有效 UTF-8 文本")?;
-    Ok(json!({"path":path,"content":text}))
+    Ok(json!({"path":path,"content":text,"sha256":digest}))
+}
+
+pub(crate) fn search(app_data: &Path, library: &str, scope: &str, query: &str) -> Result<Value, String> {
+    let query = query.trim();
+    if query.is_empty() || query.encode_utf16().count() > 200 { return Err("搜索词需为 1 至 200 个字符".into()); }
+    let needle = query.to_lowercase();
+    let reader = Reader::open(app_data, library, scope)?;
+    let mut results = Vec::new();
+    let (scanned, truncated) = walk(&reader, |path, name, kind| {
+        if kind.is_symlink() { return Err("搜索遇到符号链接，请核对许可目录".into()); }
+        if !kind.is_file() || !name.to_ascii_lowercase().ends_with(".md") { return Ok(true); }
+        let body = String::from_utf8(read_content(&reader, path, MAX_TEXT)?).map_err(|_| "知识页不是有效 UTF-8 文本")?;
+        let line = body.lines().find(|line| line.to_lowercase().contains(&needle));
+        if line.is_none() && !name.to_lowercase().contains(&needle) { return Ok(true); }
+        let excerpt = line.unwrap_or(&body);
+        let normalized = excerpt.to_lowercase();
+        let start = normalized.find(&needle).map_or(0, |position| normalized[..position].chars().count().saturating_sub(60));
+        let snippet: String = excerpt.chars().skip(start).take(240).collect();
+        results.push(json!({"path":path,"name":name,"snippet":snippet}));
+        Ok(results.len() < PAGE_SIZE)
+    })?;
+    reader.unchanged(app_data)?;
+    Ok(json!({"results":results,"scanned":scanned,"truncated":truncated}))
+}
+
+fn walk(reader: &Reader, mut visitor: impl FnMut(&str, &str, cap_std::fs::FileType) -> Result<bool, String>) -> Result<(usize,bool), String> {
+    let mut dirs: VecDeque<_> = reader.library.allowed.iter().filter(|dir| {
+        !reader.library.allowed.iter().any(|other| *dir != other && (other == "."
+            || dir.strip_prefix(other).is_some_and(|suffix| suffix.starts_with('/'))))
+    }).cloned().collect();
+    let mut seen = HashSet::new();
+    let mut scanned = 0;
+    while let Some(path) = dirs.pop_front() {
+        if !seen.insert(path.clone()) { continue; }
+        let dir = reader.directory(&path).map_err(|_| "知识库许可目录不可读")?;
+        for entry in dir.entries().map_err(|_| "知识库许可目录不可读")? {
+            if scanned == MAX_SEARCH_ENTRIES { return Ok((scanned,true)); }
+            scanned += 1;
+            let entry = entry.map_err(|_| "知识库目录条目不可读")?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str().filter(|part| safe_part(part)) else { continue; };
+            let relative = if path == "." { name.to_owned() } else { format!("{path}/{name}") };
+            let kind = entry.file_type().map_err(|_| "知识库目录条目不可读")?;
+            if !visitor(&relative,name,kind)? { return Ok((scanned,true)); }
+            if kind.is_dir() { dirs.push_back(relative); }
+        }
+    }
+    Ok((scanned,false))
 }
 
 pub(crate) fn resolve_wiki(app_data: &Path, library: &str, scope: &str, document: &str, target: &str, image: bool) -> Result<String, String> {
@@ -402,25 +457,12 @@ pub(crate) fn resolve_wiki(app_data: &Path, library: &str, scope: &str, document
         if candidate(&local) { matches.insert(local); }
     }
     if matches.is_empty() && !name.contains('/') {
-        let mut directories = reader.library.allowed.clone();
-        let mut seen = HashSet::new();
-        let mut scanned = 0;
-        while let Some(path) = directories.pop().filter(|path| reader.library.allows(path)) {
-            if !seen.insert(path.clone()) { continue; }
-            let dir = reader.directory(&path).map_err(|_| "目录不可读，无法唯一定位引用")?;
-            for entry in dir.entries().map_err(|_| "目录不可读，无法唯一定位引用")? {
-                scanned += 1;
-                if scanned > 2000 { return Err("库内文件较多，请使用完整的库内引用路径".into()); }
-                let entry = entry.map_err(|_| "目录条目不可读，无法唯一定位引用")?;
-                let piece = entry.file_name();
-                let Some(piece) = piece.to_str().filter(|part| safe_part(part)) else { continue; };
-                let item = if path == "." { piece.to_owned() } else { format!("{path}/{piece}") };
-                let kind = entry.file_type().map_err(|_| "目录条目不可读，无法唯一定位引用")?;
-                if kind.is_dir() { directories.push(item); }
-                else if kind.is_file() && piece == name && candidate(&item) { matches.insert(item); }
-                if matches.len() > 1 { return Err("引用有多个同名文件，请使用完整路径".into()); }
-            }
-        }
+        let (_, truncated) = walk(&reader, |path, piece, kind| {
+            if kind.is_file() && piece == name && candidate(path) { matches.insert(path.to_owned()); }
+            if matches.len() > 1 { return Err("引用有多个同名文件，请使用完整路径".into()); }
+            Ok(true)
+        })?;
+        if truncated { return Err("库内文件较多，请使用完整的库内引用路径".into()); }
     }
     reader.unchanged(app_data)?;
     if matches.len() != 1 { return Err("引用未能唯一定位，请从已登记的目录选择".into()); }
@@ -440,13 +482,18 @@ pub(crate) fn asset(app_data: &Path, library: &str, scope: &str, path: &str) -> 
 
 fn content(app_data: &Path, library: &str, scope: &str, path: &str, limit: u64) -> Result<Vec<u8>, String> {
     let reader = Reader::open(app_data, library, scope)?;
+    let bytes = read_content(&reader,path,limit)?;
+    reader.unchanged(app_data)?;
+    Ok(bytes)
+}
+
+fn read_content(reader: &Reader, path: &str, limit: u64) -> Result<Vec<u8>, String> {
     let path = reader.check_path(path)?;
     let opened = reader.file(path).map_err(|_| "知识库文件无法安全打开")?;
     let identity = identify(&opened).map_err(|_| "知识库文件身份无法读取")?;
     let bytes = read_bounded(opened, limit).map_err(|error| error.to_string())?;
     let current = reader.file(path).and_then(|file| identify(&file)).map_err(|_| "知识库文件在读取期间已移动")?;
     if current != identity { return Err("知识库文件身份发生变化".into()); }
-    reader.unchanged(app_data)?;
     Ok(bytes)
 }
 
@@ -485,6 +532,22 @@ mod tests {
         assert_eq!(listed["entries"][1]["name"], "课2.md");
         assert_eq!(read(&app_data,"classroom",scope,"课堂/课10.md").unwrap()["content"], "# 课堂正文");
         assert_eq!(asset(&app_data,"classroom",scope,"课堂/示意.png").unwrap().0, "image/png");
+        let results = search(&app_data, "classroom", scope, "课堂正文").unwrap();
+        assert_eq!(results["results"][0]["path"], "课堂/课10.md");
+        assert!(search(&app_data, "classroom", scope, "仅供越界检查").unwrap()["results"].as_array().unwrap().is_empty());
+        let page = read(&app_data,"classroom",scope,"课堂/课10.md").unwrap();
+        let actual = registry(&app_data).unwrap();
+        let quote = json!({"type":"knowledgeReference", "libraryId":"classroom", "path":"课堂/课10.md",
+            "permission":actual.libraries[0].reference_scope,"sourceSha256":page["sha256"],"quote":"课堂正文"});
+        assert!(reference_text(&app_data,&quote).unwrap().contains("> 课堂正文"));
+        fs::write(vault.join("课堂/课10.md"), "# 当前正文变化").unwrap();
+        assert!(reference_text(&app_data,&quote).is_err());
+        fs::write(vault.join("课堂/课10.md"), "# 课堂正文").unwrap();
+        config["activationNonce"] = "another-vault".into();
+        fs::write(&path,config.to_string()).unwrap();
+        assert!(reference_text(&app_data,&quote).is_ok());
+        config["activationNonce"] = "initial".into();
+        fs::write(&path,config.to_string()).unwrap();
         assert_eq!(resolve_wiki(&app_data,"classroom",scope,"课堂/课10.md","课2",false).unwrap(), "课堂/课2.md");
         assert_eq!(resolve_wiki(&app_data,"classroom",scope,"课堂/分组/页.md","课堂/示意.png",true).unwrap(), "课堂/示意.png");
         assert!(resolve_wiki(&app_data,"classroom",scope,"课堂/课10.md","课堂外/独立",false).is_err());
@@ -504,5 +567,6 @@ mod tests {
         config["libraries"][0]["enabled"] = false.into();
         fs::write(&path,config.to_string()).unwrap();
         assert!(asset(&app_data,"classroom",scope,"课堂/示意.png").is_err());
+        assert!(reference_text(&app_data,&quote).is_err());
     }
 }

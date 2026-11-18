@@ -461,7 +461,8 @@ fn render_composer() {
             let preview = if item["type"] == "localImage" {
                 current.as_ref().map(|id| transcript::image_url(id,path,Some(&draft.preview_tokens)))
             } else { None };
-            serde_json::json!({"name":item["name"],"preview":preview,"skill":item["type"] == "skill"})
+            serde_json::json!({"name":item["name"],"preview":preview,"skill":item["type"] == "skill",
+                "knowledgeReference":item["type"] == "knowledgeReference"})
         })).collect();
         serde_json::json!({"enabled":draft.is_some_and(|draft| draft.enabled),"selection":composer.selection,"thread":current,"attachments":files,"storedDraftReady":composer.loaded,
             "execution":draft.and_then(|draft| composer.execution_state(draft)),
