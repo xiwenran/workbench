@@ -23,6 +23,8 @@ mod local;
 pub(super) use local::{handle as local_handle, route as local_route};
 mod feishu;
 pub(super) use feishu::handle as feishu_records;
+pub(super) use feishu::{apply_settings as update_feishu_settings, ConnectionState as FeishuConnection};
+pub(crate) use feishu::SettingsAction as FeishuSettingsAction;
 
 pub(super) fn route(method: &Method, path: &str) -> Option<String> {
     let id = path

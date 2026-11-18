@@ -5,6 +5,23 @@ use tauri::{State, Url, WebviewWindow};
 pub struct TrustedOrigin(pub Url);
 
 #[tauri::command]
+pub async fn workbench_feishu_settings(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    project: String,
+    action: crate::backend::FeishuSettingsAction,
+) -> Result<Value, String> {
+    verify_origin(&window, &origin)?;
+    if !crate::conversations::is_thread_id(&project) {
+        return Err("发布工作区编号无效".into());
+    }
+    let run = host.lock().map_err(|_| "工作台服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?.feishu_settings_action(project, action);
+    tauri::async_runtime::spawn_blocking(run).await.map_err(|_| "飞书连接操作未完成")?
+}
+
+#[tauri::command]
 pub async fn workbench_codex_login(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,

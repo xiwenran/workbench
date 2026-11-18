@@ -107,6 +107,29 @@ impl Workspace {
             && input["visible"].is_boolean()
     }
 
+    pub(crate) fn save_publishing_feishu_fields(&self, fields: &Value) -> Result<(), Box<dyn Error>> {
+        let _guard = self.settings_guard.lock().map_err(|_| "工作台设置暂不可写")?;
+        let mut settings = self.load_settings()?;
+        let mut section = &mut settings;
+        for key in ["integrations", "zhifa", "feishu"] {
+            let map = section.as_object_mut().ok_or("工作台设置格式无效")?;
+            section = map.entry(key).or_insert_with(|| json!({}));
+        }
+        let feishu = section.as_object_mut().ok_or("飞书设置格式无效")?;
+        for key in ["appId", "tableId", "wikiUrl"] {
+            feishu.insert(key.into(), fields[key].clone());
+        }
+        let tables = feishu.entry("tables").or_insert_with(|| json!({}))
+            .as_object_mut().ok_or("飞书分表设置格式无效")?;
+        for platform in ["xiaohongshu", "douyin"] {
+            let table = tables.entry(platform).or_insert_with(|| json!({}))
+                .as_object_mut().ok_or("飞书分表设置格式无效")?;
+            table.insert("tableId".into(), fields["tables"][platform]["tableId"].clone());
+        }
+        let state = crate::profile::safe_subdir(&self.app_data, "state")?;
+        write_json(&state.join(PERSISTENCE_FILE), &settings)
+    }
+
     fn load_settings(&self) -> Result<Value, Box<dyn Error>> {
         let path = self.app_data.join("state").join(PERSISTENCE_FILE);
         if exists_as_scoped_file(&path)? {

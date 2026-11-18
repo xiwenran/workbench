@@ -155,6 +155,27 @@
       <div class="dialog-actions"><button value="cancel" formnovalidate>取消</button><button value="confirm">确认</button></div>
     </form>
   </dialog>
+  <dialog id="feishu-settings-dialog" aria-labelledby="feishu-settings-title">
+    <h2 id="feishu-settings-title">飞书发布表格</h2>
+    <p id="feishu-settings-notice" class="directory-notice" role="status"></p>
+    <form id="feishu-settings-metadata">
+      <fieldset>
+        <label>应用 App ID<input name="appId" maxlength="160" autocomplete="off"></label>
+        <label>默认 Table ID<input name="tableId" maxlength="160" autocomplete="off"></label>
+        <label>飞书文档链接<input type="url" name="wikiUrl" maxlength="2048"></label>
+        <label>小红书 Table ID<input name="xiaohongshuTableId" maxlength="160" autocomplete="off"></label>
+        <label>抖音 Table ID<input name="douyinTableId" maxlength="160" autocomplete="off"></label>
+        <button type="submit">保存编号和链接</button>
+      </fieldset>
+    </form>
+    <fieldset id="feishu-settings-entries"><legend>连接凭据</legend></fieldset>
+    <div class="dialog-actions">
+      <label>检查平台<select id="feishu-check-platform"><option value="xiaohongshu">小红书</option><option value="douyin">抖音</option></select></label>
+      <button type="button" id="feishu-check-connection">检查连接</button>
+      <button type="button" id="feishu-settings-retry" hidden>重试读取</button>
+      <button type="button" id="feishu-settings-close">关闭</button>
+    </div>
+  </dialog>
   <dialog id="publishing-local-dialog" aria-labelledby="publishing-local-title">
     <h2 id="publishing-local-title">整理本地草稿</h2>
     <p id="publishing-local-notice" class="directory-notice" role="status"></p>

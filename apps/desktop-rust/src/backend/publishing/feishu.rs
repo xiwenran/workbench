@@ -20,7 +20,10 @@ use std::{
 };
 use tauri::Url;
 
+mod connection;
 mod transport;
+pub(crate) use connection::SettingsAction;
+pub(in crate::backend) use connection::{apply_settings, ConnectionState};
 
 const FEISHU: &str = "https://open.feishu.cn";
 const ACCOUNT_RECORD_LIMIT: u64 = 65_536;
@@ -31,33 +34,58 @@ pub(in crate::backend) async fn handle(backend: Arc<Backend>, uri: &Uri) -> Resp
         Err(message) => return error(StatusCode::BAD_REQUEST, message),
     };
     let result = tokio::task::spawn_blocking(move || {
-        use super::super::rongjing::export_directory_is_current;
         let root_error = || {
             (
                 StatusCode::CONFLICT,
                 "发布工作区已变化，请刷新后查询".into(),
             )
         };
-        let project_root = publishing_root(&backend, &input.project)?;
-        let directory = Dir::open_ambient_dir(&project_root, ambient_authority())
-            .map_err(|_| root_error())?
-            .into_std_file();
-        let identity = identify(&directory).map_err(|_| root_error())?;
-        let profile = read_profile(&backend.engine.app_data, input.platform)
+        let project = ProjectAnchor::open(&backend, &input.project)?;
+        let (profile, generation) = connection::resolve(&backend, input.platform)
             .map_err(|message| (StatusCode::SERVICE_UNAVAILABLE, message))?;
-        if publishing_root(&backend, &input.project)? != project_root
-            || !export_directory_is_current(&project_root, &identity)
-        {
+        if !project.current(&backend, &input.project) {
             return Err(root_error());
         }
-        fetch_records(&profile, &input, transport::post)
-            .map_err(|message| (StatusCode::BAD_GATEWAY, message))
+        let results = fetch_records(&profile, &input, transport::post)
+            .map_err(|message| (StatusCode::BAD_GATEWAY, message))?;
+        if !project.current(&backend, &input.project) {
+            return Err(root_error());
+        }
+        if !connection::unchanged(&backend, generation) {
+            return Err((
+                StatusCode::CONFLICT,
+                "飞书连接已更新，请重新读取记录".into(),
+            ));
+        }
+        Ok(results)
     })
     .await;
     match result {
         Ok(Ok(data)) => json_response(StatusCode::OK, data),
         Ok(Err((status, message))) => error(status, &message),
         Err(_) => error(StatusCode::BAD_GATEWAY, "飞书记录查询未完成"),
+    }
+}
+
+struct ProjectAnchor {
+    path: std::path::PathBuf,
+    directory: std::fs::File,
+}
+
+impl ProjectAnchor {
+    fn open(backend: &Backend, project: &str) -> Result<Self, (StatusCode, String)> {
+        let path = publishing_root(backend, project)?;
+        let directory = Dir::open_ambient_dir(&path, ambient_authority())
+            .map_err(|_| (StatusCode::CONFLICT, "发布工作区目录不可读取".into()))?
+            .into_std_file();
+        Ok(Self { path, directory })
+    }
+
+    fn current(&self, backend: &Backend, project: &str) -> bool {
+        publishing_root(backend, project).is_ok_and(|path| path == self.path)
+            && identify(&self.directory).is_ok_and(|identity| {
+                super::super::rongjing::export_directory_is_current(&self.path, &identity)
+            })
     }
 }
 
@@ -157,7 +185,11 @@ struct Profile {
     table_id: String,
 }
 
-fn read_profile(app_data: &Path, platform: Platform) -> Result<Profile, String> {
+fn read_profile(
+    app_data: &Path,
+    platform: Platform,
+    connection: &ConnectionState,
+) -> Result<Profile, String> {
     let root = Dir::open_ambient_dir(app_data, ambient_authority())
         .map_err(|_| "工作台配置目录无法打开")?;
     let file = root
@@ -171,29 +203,21 @@ fn read_profile(app_data: &Path, platform: Platform) -> Result<Profile, String> 
     let state = child(&root, "state")?;
     let settings =
         optional_json(state.as_ref(), "settings.json")?.ok_or("当前工作台配置缺少飞书连接")?;
-    let vault =
-        child(&root, "local-credentials-v3")?.ok_or("当前工作台配置缺少已保存的飞书连接凭据")?;
-    private(
-        &vault
-            .try_clone()
-            .map_err(|_| "连接目录无法核对")?
-            .into_std_file(),
-        true,
-    )?;
+    let vault = connection::open_vault(&root);
     let feishu = &settings["integrations"]["zhifa"]["feishu"];
     let app_id = id_field(&feishu["appId"]).ok_or("飞书应用编号未配置或无效")?;
-    let app_secret =
-        account_slot(&vault, "feishuAppSecret")?.ok_or("当前工作台配置缺少飞书应用凭据")?;
+    let key = |slot| connection.read_slot(vault.as_ref().map(Option::as_ref), slot);
+    let app_secret = key("feishuAppSecret")?.ok_or("当前工作台配置缺少飞书应用凭据")?;
     let selected = &feishu["tables"][platform.key()]["tableId"];
     let table = match id_field(selected) {
-        Some(table) => account_slot(&vault, platform.app_slot())?.map(|key| (key, table)),
+        Some(table) => key(platform.app_slot())?.map(|key| (key, table)),
         None => None,
     };
     let (app_token, table_id) = if let Some(pair) = table {
         pair
     } else {
         (
-            account_slot(&vault, "feishuAppToken")?.ok_or("当前平台缺少飞书多维表连接")?,
+            key("feishuAppToken")?.ok_or("当前平台缺少飞书多维表连接")?,
             id_field(&feishu["tableId"]).ok_or("当前平台缺少飞书数据表编号")?,
         )
     };
@@ -284,6 +308,8 @@ fn private(file: &std::fs::File, directory: bool) -> Result<std::fs::Metadata, S
             return Err("保存的飞书连接目录或文件权限不符".into());
         }
     }
+    #[cfg(windows)]
+    connection::verify_windows_private(file)?;
     Ok(metadata)
 }
 

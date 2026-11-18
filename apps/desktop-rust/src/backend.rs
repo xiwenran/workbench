@@ -24,6 +24,7 @@ mod history;
 mod knowledge;
 pub(crate) mod document_export;
 mod publishing;
+pub(crate) use publishing::FeishuSettingsAction;
 mod rongjing;
 mod videos;
 
@@ -131,6 +132,7 @@ struct Backend {
     queues: turn_queue::Queues,
     visual_pending: Mutex<std::collections::HashSet<(String, String)>>,
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
+    publishing_feishu: Mutex<publishing::FeishuConnection>,
     rongjing: rongjing::State,
     login: crate::account::LoginState,
     closing: Arc<AtomicBool>,
@@ -180,6 +182,7 @@ impl Server {
             queues,
             visual_pending: Mutex::new(Default::default()),
             knowledge_editor: Mutex::new(Default::default()),
+            publishing_feishu: Mutex::new(Default::default()),
             rongjing: Default::default(),
             login: Default::default(),
             closing: Arc::clone(&closing),
@@ -270,6 +273,13 @@ impl Server {
             }
             crate::workspace::knowledge::register(&backend.engine.app_data, &root, &folders).map(|_| ())
         }
+    }
+
+    pub(crate) fn feishu_settings_action(
+        &self, project: String, action: publishing::FeishuSettingsAction,
+    ) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || publishing::update_feishu_settings(&backend, &project, action)
     }
 }
 

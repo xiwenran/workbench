@@ -131,6 +131,20 @@ pub extern "C" fn load_feishu_publishing(platform: usize, status: usize, append:
     }
 }
 
+#[no_mangle]
+pub extern "C" fn invalidate_feishu_publishing() {
+    STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        let (platform, status) = (page.feishu.platform, page.feishu.status);
+        page.feishu = RemoteRecords {
+            platform,
+            status,
+            ..RemoteRecords::default()
+        };
+        page.render();
+    });
+}
+
 pub(super) fn receive(request: u32, status: u32, value: Option<&Value>) -> bool {
     STATE.with(|state| {
         let mut page = state.borrow_mut();
@@ -215,7 +229,7 @@ impl Page {
             self.panel == 6).unwrap();
         html.push_str("</aside><section class=\"publishing-detail\" aria-label=\"发布记录\" aria-live=\"polite\">");
         if self.panel == 6 {
-            render_feishu(&mut html, &self.feishu, self.project.is_some());
+            render_feishu(&mut html, &self.feishu, self.project.as_deref());
             html.push_str("</section>");
             return html;
         }
@@ -248,7 +262,8 @@ impl Page {
     }
 }
 
-fn render_feishu(html: &mut String, data: &RemoteRecords, project_available: bool) {
+fn render_feishu(html: &mut String, data: &RemoteRecords, project: Option<&str>) {
+    let project_available = project.is_some();
     let disabled = if data.pending.is_some() || !project_available {
         " disabled"
     } else {
@@ -281,7 +296,20 @@ fn render_feishu(html: &mut String, data: &RemoteRecords, project_available: boo
         };
         write!(html, "<option value=\"{index}\"{selected}>{label}</option>").unwrap();
     }
-    write!(html, "</select></label><button type=\"button\" data-feishu-read{disabled}>读取记录</button></div>").unwrap();
+    write!(
+        html,
+        "</select></label><button type=\"button\" data-feishu-read{disabled}>读取记录</button>"
+    )
+    .unwrap();
+    if let Some(project) = project {
+        write!(
+            html,
+            "<button type=\"button\" data-feishu-settings=\"{}\">连接设置</button>",
+            escape(project)
+        )
+        .unwrap();
+    }
+    html.push_str("</div>");
     if data.pending.is_some() {
         html.push_str("<p role=\"status\">正在读取飞书记录…</p>");
     }

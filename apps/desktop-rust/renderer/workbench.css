@@ -80,6 +80,15 @@ body { margin: 0; }
 .publishing-rows li, .publishing-draft { padding: 8px 0; border-bottom: 1px solid rgb(0 0 0 / 8%); overflow-wrap: anywhere; }
 .publishing-rows li { display: grid; gap: 4px; }
 .publishing-draft p, .publishing-remote-detail p { white-space: pre-wrap; margin: 6px 0; }
+#feishu-settings-dialog { width: min(680px, calc(100vw - 32px)); max-height: 90vh; border: 1px solid #ddd; border-radius: 10px; padding: 16px; }
+#feishu-settings-dialog::backdrop { background: rgb(0 0 0 / 24%); }
+#feishu-settings-dialog h2 { margin: 0; font-size: 16px; }
+#feishu-settings-metadata fieldset, #feishu-settings-entries { display: grid; gap: 8px; padding: 8px 0; border: 0; margin: 0; }
+#feishu-settings-metadata label { display: grid; grid-template-columns: 128px minmax(0, 1fr); align-items: center; gap: 8px; }
+.feishu-setting-entry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.feishu-setting-entry label:first-child { display: grid; grid-template-columns: 128px minmax(0, 1fr); align-items: center; gap: 8px; flex: 1 1 310px; }
+.feishu-setting-entry input, #feishu-settings-metadata input { min-width: 0; font: inherit; }
+#feishu-settings-dialog .dialog-actions { align-items: center; }
 #publishing-local-dialog { width: min(630px, calc(100vw - 32px)); max-height: 90vh; border: 1px solid #ddd; border-radius: 10px; padding: 16px; }
 #publishing-local-dialog::backdrop { background: rgb(0 0 0 / 24%); }
 #publishing-local-dialog h2 { margin: 0; font-size: 16px; }

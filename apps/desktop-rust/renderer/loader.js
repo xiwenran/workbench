@@ -431,6 +431,138 @@ async function importRongjing(input) {
   transfer(JSON.stringify({project, group, files: imported, error}), (ptr, len) => wasm.finish_rongjing_import(ptr, len));
 }
 
+function bindFeishuSettings() {
+  const dialog = document.getElementById('feishu-settings-dialog');
+  const metadata = document.getElementById('feishu-settings-metadata');
+  const entries = document.getElementById('feishu-settings-entries');
+  const platform = document.getElementById('feishu-check-platform');
+  const check = document.getElementById('feishu-check-connection');
+  const retry = document.getElementById('feishu-settings-retry');
+  const close = document.getElementById('feishu-settings-close');
+  const notice = document.getElementById('feishu-settings-notice');
+  let project;
+  let busy = false;
+  let loaded = false;
+  const slots = [
+    ['feishuAppSecret', '应用 App Secret', 8192],
+    ['feishuAppToken', '默认 App Token', 160],
+    ['xiaohongshuAppToken', '小红书 App Token', 160],
+    ['douyinAppToken', '抖音 App Token', 160],
+  ];
+  const fieldNames = ['appId', 'tableId', 'wikiUrl', 'xiaohongshuTableId', 'douyinTableId'];
+  const controls = new Map();
+
+  const button = (label, action) => {
+    const control = document.createElement('button');
+    control.type = 'button';
+    control.textContent = label;
+    control.addEventListener('click', action);
+    return control;
+  };
+  const show = (value, includeMetadata) => {
+    if (includeMetadata) {
+      for (const name of fieldNames) metadata.querySelector(`[name="${name}"]`).value = value[name] ?? '';
+    }
+    const labels = { saved: '已保存', session: '仅本次使用', absent: '尚未配置', unreadable: '无法读取' };
+    for (const [slot, { state, restore }] of controls) {
+      const status = value.entries?.[slot];
+      state.textContent = labels[status] ?? '尚未取得状态';
+      restore.hidden = status !== 'session';
+    }
+  };
+  const run = async (action, success, includeMetadata = false) => {
+    if (busy || (!loaded && action.type !== 'read')) return false;
+    const native = window.__TAURI_INTERNALS__;
+    if (!native?.invoke) {
+      notice.textContent = '请在桌面工作台中配置飞书连接。';
+      return false;
+    }
+    busy = true;
+    close.disabled = check.disabled = platform.disabled = entries.disabled = true;
+    metadata.querySelector('fieldset').disabled = true;
+    notice.textContent = action.type === 'check' ? '正在检查飞书连接…' : '';
+    try {
+      const result = await native.invoke('workbench_feishu_settings', { project, action });
+      if (action.type !== 'check') show(result, includeMetadata);
+      if (action.type === 'read') loaded = true;
+      notice.textContent = success;
+      return true;
+    } catch (error) {
+      notice.textContent = typeof error === 'string' ? error : '飞书连接操作未完成';
+      return false;
+    } finally {
+      busy = false;
+      close.disabled = false;
+      check.disabled = platform.disabled = entries.disabled = !loaded;
+      metadata.querySelector('fieldset').disabled = !loaded;
+      retry.hidden = loaded;
+    }
+  };
+  for (const [slot, caption, limit] of slots) {
+    const row = document.createElement('div');
+    row.className = 'feishu-setting-entry';
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'password';
+    input.autocomplete = 'off';
+    input.maxLength = limit;
+    label.append(caption, input);
+    const rememberLabel = document.createElement('label');
+    const remember = document.createElement('input');
+    remember.type = 'checkbox';
+    remember.checked = true;
+    rememberLabel.append(remember, '记住');
+    const state = document.createElement('small');
+    const restore = button('恢复已保存', async () => {
+      if (await run({ type: 'restoreSaved', slot }, '已恢复保存的连接状态。')) {
+        input.value = '';
+        wasm.invalidate_feishu_publishing();
+      }
+    });
+    restore.hidden = true;
+    const save = button('保存', async () => {
+      const inputText = input.value;
+      if (!inputText.trim()) {
+        notice.textContent = `请填写 ${caption}。`;
+        return;
+      }
+      if (await run({ type: 'setEntry', slot, input: inputText, remember: remember.checked },
+        remember.checked ? '连接已保存。' : '连接已应用于本次运行。')) {
+        input.value = '';
+        wasm.invalidate_feishu_publishing();
+      }
+    });
+    row.append(label, rememberLabel, save, state, restore);
+    entries.append(row);
+    controls.set(slot, { input, state, restore });
+  }
+  publishingPage.addEventListener('click', event => {
+    const button = event.target.closest('[data-feishu-settings]');
+    if (!button || dialog.open) return;
+    project = button.dataset.feishuSettings;
+    loaded = false;
+    metadata.reset();
+    check.disabled = platform.disabled = entries.disabled = metadata.querySelector('fieldset').disabled = true;
+    retry.hidden = true;
+    show({ entries: {} }, false);
+    platform.value = publishingPage.querySelector('[data-feishu-platform]')?.value === '1' ? 'douyin' : 'xiaohongshu';
+    dialog.showModal();
+    void run({ type: 'read' }, '', true);
+  });
+  metadata.addEventListener('submit', async event => {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(metadata));
+    if (await run({ type: 'saveFields', fields }, '编号和链接已保存。', true)) wasm.invalidate_feishu_publishing();
+  });
+  check.addEventListener('click', () => void run({ type: 'check', platform: platform.value }, '飞书表格连接已通过检查。'));
+  retry.addEventListener('click', () => void run({ type: 'read' }, '', true));
+  close.addEventListener('click', () => { if (!busy) dialog.close(); });
+  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+  dialog.addEventListener('close', () => {
+    for (const { input } of controls.values()) input.value = '';
+  });
+}
+
 function bindLocalPublishing() {
   const dialog = document.getElementById('publishing-local-dialog');
   const draftForm = document.getElementById('publishing-local-draft');
@@ -1145,6 +1277,7 @@ try {
   rongjingNav.addEventListener('click', () => activateModule('rongjing'));
   bindRongjingTemplateEditor();
   bindLocalPublishing();
+  bindFeishuSettings();
   conversationNav.addEventListener('click', () => activateModule('conversation'));
   videoNav.addEventListener('click', () => activateModule('video'));
   visualNav.addEventListener('click', () => {
