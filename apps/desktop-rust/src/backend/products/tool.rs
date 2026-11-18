@@ -8,14 +8,17 @@ use std::{
 
 pub(crate) fn spec() -> Value {
     json!({"type":"function","name":crate::codex::PRODUCT_TOOL,
-        "description":"查询商品工作区、核对本人百度网盘账号，或读取指定网盘目录的一页资料。",
+        "description":"查询商品工作区、核对本人百度网盘账号、读取容量与目录、搜索文件名并核对对象详情。",
         "inputSchema":{"type":"object","additionalProperties":false,
           "properties":{"operation":{"type":"string","enum":["workspace","mcp_call","check_connection"]},
             "arguments":{"type":"object","additionalProperties":false,"properties":{
-              "tool":{"type":"string","enum":["user_info","file_list"]},
+              "tool":{"type":"string","enum":netdisk::TOOLS},
               "target":{"type":"string","enum":["mcp"]},
               "arguments":{"type":"object","additionalProperties":false,"properties":{
-                "dir":{"type":"string"},"page":{"type":"integer"},"expectedAccountId":{"type":"string","description":"读取第 2 页及以后时，必须填写第 1 页返回的 accountId。"}
+                "dir":{"type":"string"},"page":{"type":"integer"},"num":{"type":"integer"},
+                "key":{"type":"string","description":"文件名搜索关键词。"},
+                "fsids":{"type":"array","minItems":1,"maxItems":10,"items":{"type":"string"},"description":"从查询结果取得的原对象编号。"},
+                "expectedAccountId":{"type":"string","description":"查询对象详情及第 2 页以后时，必须填写原查询返回的账号编号。"}
               }}
             }}},
           "required":["operation","arguments"]}})

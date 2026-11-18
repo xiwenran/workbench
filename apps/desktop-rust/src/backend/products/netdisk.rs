@@ -1,9 +1,11 @@
 use super::{settings, Backend};
-use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
+mod read;
 mod wire;
+use read::Query;
+pub(super) use read::TOOLS;
 
 const ORIGIN: &str = "https://mcp-pan.baidu.com";
 const FAILURE: &str = "百度网盘连接或响应未通过核验，请检查已保存的设置与授权";
@@ -66,26 +68,17 @@ pub(super) fn query(
         }
         Ok(())
     };
-    if tool == ACCOUNT {
-        empty(args)?;
-    } else if tool == FILES {
-        directory_input(args)?;
-    } else {
-        return Err("此商品会话仅支持网盘账号和目录查询".into());
-    }
+    let query = Query::parse(tool, args)?;
     let token = profile.token()?;
     let mut session = wire::Session::connect(token, &guard)?;
-    let result = query_with(tool, args, |method, params| {
-        session.rpc(method, params, &guard)
-    })?;
+    let result = query_with(&query, |method, params| session.rpc(method, params, &guard))?;
     profile.hide_private(&result)?;
     guard()?;
     Ok(result)
 }
 
 fn query_with(
-    tool: &str,
-    args: &Value,
+    query: &Query,
     mut rpc: impl FnMut(&str, Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
     let start = rpc(
@@ -100,34 +93,29 @@ fn query_with(
         return Err(FAILURE.into());
     }
     rpc("notifications/initialized", json!({}))?;
-    let (account_schema, list_schema) = schemas(&mut rpc, tool == FILES)?;
+    let tool = query.tool();
+    let (account_schema, requested_schema) = schemas(&mut rpc, tool)?;
     validate_arguments(&account_schema, &json!({}), 0)?;
     let user = payload(rpc("tools/call", json!({"name":ACCOUNT,"arguments":{}}))?)?;
     let (account, display_name) = account(&user)?;
+    query.verify_account(&account)?;
     if tool == ACCOUNT {
         return Ok(json!({"errno":0,"data":{"uk":account,"netdisk_name":display_name}}));
     }
-    let (path, page, expected) = directory_input(args)?;
-    if expected.is_some_and(|previous| previous != account) {
-        return Err("当前网盘账号与原目录查询不一致".into());
-    }
-    let params =
-        json!({"dir":utf8_percent_encode(&path, NON_ALPHANUMERIC).to_string(),"page":page});
-    validate_arguments(&list_schema.ok_or(FAILURE)?, &params, 0)?;
-    let list = payload(rpc("tools/call", json!({"name":FILES,"arguments":params}))?)?;
-    let list = directory_page(&list, &path, page, &account)?;
-    Ok(json!({"errno":0,"data":list}))
+    let params = query.arguments(&requested_schema.ok_or(FAILURE)?)?;
+    let raw = payload(rpc("tools/call", json!({"name":tool,"arguments":params}))?)?;
+    Ok(json!({"errno":0,"data":query.response(&raw,&account)?}))
 }
 
 fn schemas(
     rpc: &mut impl FnMut(&str, Value) -> Result<Value, String>,
-    for_list: bool,
+    tool: &str,
 ) -> Result<(Value, Option<Value>), String> {
     let mut names = HashSet::new();
     let mut cursors = HashSet::new();
     let mut cursor = Value::Null;
     let mut user = None;
-    let mut list = None;
+    let mut requested = None;
     for _ in 0..20 {
         let params = if cursor.is_null() {
             json!({})
@@ -143,10 +131,10 @@ fn schemas(
             if !names.insert(name.to_owned()) {
                 return Err(FAILURE.into());
             }
-            match name {
-                ACCOUNT => user = Some(row["inputSchema"].clone()),
-                FILES => list = Some(row["inputSchema"].clone()),
-                _ => (),
+            if name == ACCOUNT {
+                user = Some(row["inputSchema"].clone());
+            } else if name == tool {
+                requested = Some(row["inputSchema"].clone());
             }
         }
         match &page["nextCursor"] {
@@ -154,13 +142,14 @@ fn schemas(
                 return Ok((
                     user.filter(Value::is_object)
                         .ok_or("网盘未提供账号查询能力")?,
-                    if for_list {
-                        Some(
-                            list.filter(Value::is_object)
-                                .ok_or("网盘未提供目录查询能力")?,
-                        )
-                    } else {
+                    if tool == ACCOUNT {
                         None
+                    } else {
+                        Some(
+                            requested
+                                .filter(Value::is_object)
+                                .ok_or("网盘未提供所请求的读取能力")?,
+                        )
                     },
                 ))
             }
@@ -188,6 +177,9 @@ fn validate_arguments(schema: &Value, value: &Value, depth: u8) -> Result<(), St
         "const",
         "minLength",
         "maxLength",
+        "items",
+        "minItems",
+        "maxItems",
         "minimum",
         "maximum",
         "anyOf",
@@ -239,6 +231,21 @@ fn validate_arguments(schema: &Value, value: &Value, depth: u8) -> Result<(), St
             for (key, item) in actual {
                 let rule = schema["properties"].get(key).ok_or(FAILURE)?;
                 validate_arguments(rule, item, depth + 1)?;
+            }
+        }
+        Some("array") => {
+            let items = value.as_array().ok_or(FAILURE)?;
+            let len = items.len() as u64;
+            if len > 1000
+                || schema["minItems"].as_u64().is_some_and(|min| len < min)
+                || schema["maxItems"].as_u64().is_some_and(|max| len > max)
+            {
+                return Err(FAILURE.into());
+            }
+            if let Some(rule) = schema.get("items") {
+                for item in items {
+                    validate_arguments(rule, item, depth + 1)?;
+                }
             }
         }
         Some("string") => {
@@ -305,13 +312,6 @@ fn payload(result: Value) -> Result<Value, String> {
     }
 }
 
-fn empty(args: &Value) -> Result<(), String> {
-    if !args.as_object().is_some_and(serde_json::Map::is_empty) {
-        return Err("网盘账号查询无需参数".into());
-    }
-    Ok(())
-}
-
 fn account(data: &Value) -> Result<(String, Option<String>), String> {
     let uk = numeric_id(&data["uk"]).ok_or("百度网盘未返回可确认的账号编号")?;
     let name = ["netdisk_name", "baidu_name"]
@@ -340,129 +340,19 @@ fn numeric_id(value: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn directory_input(args: &Value) -> Result<(String, u64, Option<&str>), String> {
-    let fields = args.as_object().ok_or("网盘目录参数无效")?;
-    if fields
-        .keys()
-        .any(|key| !matches!(key.as_str(), "dir" | "page" | "expectedAccountId"))
-    {
-        return Err("网盘目录查询仅接受目录、页码和原账号编号".into());
-    }
-    let raw = args["dir"]
-        .as_str()
-        .filter(|value| value.len() <= 8192)
-        .ok_or("网盘目录无效")?;
-    let path = if raw.starts_with('/') {
-        raw.to_owned()
-    } else {
-        percent_decode_str(raw)
-            .decode_utf8()
-            .map_err(|_| "网盘目录编码无效")?
-            .into_owned()
-    };
-    if !valid_path(&path) {
-        return Err("网盘目录须为完整路径".into());
-    }
-    let page = match args.get("page") {
-        None => 1,
-        Some(page) => page
-            .as_u64()
-            .filter(|number| (1..=10000).contains(number))
-            .ok_or("网盘目录页码无效")?,
-    };
-    let account = match args.get("expectedAccountId") {
-        None if page == 1 => None,
-        None => return Err("读取下一页须提供第一页返回的原网盘账号编号".into()),
-        Some(id) if id.is_string() && numeric_id(id).is_some() => id.as_str(),
-        _ => return Err("网盘原账号编号无效".into()),
-    };
-    Ok((path, page, account))
-}
-
-fn valid_path(path: &str) -> bool {
-    path == "/"
-        || (safe_label(path, 4096)
-            && path.strip_prefix('/').is_some_and(|rest| {
-                rest.split('/').all(|part| {
-                    !part.is_empty() && part != "." && part != ".." && !part.contains('\\')
-                })
-            }))
-}
-
-fn directory_page(result: &Value, parent: &str, page: u64, account: &str) -> Result<Value, String> {
-    let rows = result["list"]
-        .as_array()
-        .filter(|items| items.len() <= 1000)
-        .ok_or("网盘目录列表无法核对")?;
-    let mut ids = HashSet::new();
-    let mut paths = HashSet::new();
-    let mut list = Vec::with_capacity(rows.len());
-    for row in rows {
-        let id = numeric_id(&row["fs_id"])
-            .or_else(|| numeric_id(&row["fsid"]))
-            .ok_or("网盘对象编号无法核对")?;
-        if ["fs_id", "fsid"].into_iter().any(|key| {
-            row.get(key)
-                .is_some_and(|value| numeric_id(value).as_deref() != Some(id.as_str()))
-        }) {
-            return Err("网盘对象编号不一致".into());
-        }
-        let path = row["path"].as_str().ok_or("网盘对象路径缺失")?;
-        let path_in_scope = |candidate: &str| {
-            valid_path(candidate)
-                && candidate.rsplit_once('/').is_some_and(|(base, name)| {
-                    !name.is_empty()
-                        && if parent == "/" {
-                            base.is_empty()
-                        } else {
-                            base == parent
-                        }
-                })
-        };
-        let path = if path_in_scope(path) {
-            path.to_owned()
-        } else {
-            percent_decode_str(path)
-                .decode_utf8()
-                .ok()
-                .filter(|path| path_in_scope(path))
-                .ok_or("网盘返回了其他目录的对象")?
-                .into_owned()
-        };
-        let label = path.rsplit('/').next().ok_or("网盘对象名称缺失")?;
-        if !ids.insert(id.clone()) || !paths.insert(path.clone()) {
-            return Err("网盘目录返回重复对象".into());
-        }
-        let isdir = row["isdir"].as_u64().filter(|flag| *flag <= 1);
-        let size = row["size"].as_u64().or_else(|| {
-            row["size"]
-                .as_str()
-                .and_then(|size| size.parse::<u64>().ok())
-        });
-        list.push(
-            json!({"fs_id":id,"path":path,"server_filename":label,"size":size,"isdir":isdir}),
-        );
-    }
-    let has_more = match result.get("has_more") {
-        Some(value) => value.as_bool().or_else(|| {
-            value
-                .as_u64()
-                .filter(|value| *value <= 1)
-                .map(|value| value == 1)
-        }),
-        None => list.is_empty().then_some(false),
-    };
-    Ok(json!({"accountId":account,"dir":parent,"page":page,"list":list,"hasMore":has_more}))
-}
-
 #[cfg(test)]
 #[test]
 fn netdisk_directory_uses_discovered_tools_and_the_same_account() {
-    assert!(directory_input(&json!({"dir":"/原目录","page":2})).is_err());
+    assert!(Query::parse(FILES, &json!({"dir":"/原目录","page":2})).is_err());
     let id = "1234567890123456789";
     let mut seen = Vec::new();
     let page = |tools| json!({"tools":tools});
-    let output=query_with(FILES,&json!({"dir":"%2F原目录","page":2,"expectedAccountId":id}),
+    let query = Query::parse(
+        FILES,
+        &json!({"dir":"%2F原目录","page":2,"expectedAccountId":id}),
+    )
+    .unwrap();
+    let output=query_with(&query,
         |method,params|{
             seen.push(method.to_owned());
             Ok(match method {
@@ -494,11 +384,7 @@ fn netdisk_directory_uses_discovered_tools_and_the_same_account() {
     assert_eq!(output["data"]["accountId"], id);
     assert_eq!(output["data"]["list"][0]["isdir"], Value::Null);
     assert_eq!(output["data"]["hasMore"], true);
-    assert!(directory_page(
-        &json!({"list":[{"fsid":1,"path":"/其他/文件"}]}),
-        "/原目录",
-        1,
-        id
-    )
-    .is_err());
+    assert!(query
+        .response(&json!({"list":[{"fsid":1,"path":"/其他/文件"}]}), id)
+        .is_err());
 }
