@@ -2,6 +2,8 @@ use super::{product_scope, project_directory, settings, Backend};
 use serde::Deserialize;
 use serde_json::Value;
 use std::sync::atomic::Ordering;
+mod price;
+pub(super) use price::{handle as price_action, Action as PriceAction};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

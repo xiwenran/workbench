@@ -55,6 +55,7 @@ pub(super) enum Action {
     ConfirmUpload,
     Share,
     ProductSnapshot,
+    ProductPrice,
 }
 
 pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
@@ -75,6 +76,7 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::POST, "drive/upload/approve") => Some(Action::ConfirmUpload),
         (&Method::POST, "drive/share") => Some(Action::Share),
         (&Method::POST, "qianfan/snapshot") => Some(Action::ProductSnapshot),
+        (&Method::POST, "qianfan/price") => Some(Action::ProductPrice),
         (
             &Method::GET,
             "drive/upload/account" | "drive/upload/drafts" | "drive/upload/directory-account",
@@ -140,6 +142,7 @@ pub(super) async fn handle(
             | Action::ConfirmUpload
             | Action::Share
             | Action::ProductSnapshot
+            | Action::ProductPrice
     ) {
         match Limited::new(request.into_body(), 32768).collect().await {
             Ok(body) => body.to_bytes(),
@@ -152,6 +155,13 @@ pub(super) async fn handle(
         let app = &backend.engine.app_data;
         let resources = backend.engine.runtime.resources();
         match action {
+            Action::ProductPrice => {
+                let input = serde_json::from_slice(&body).map_err(|_| "千帆价格请求无效")?;
+                Ok(json_response(
+                    StatusCode::OK,
+                    qianfan::price_action(&backend, input, &|| Ok(()))?,
+                ))
+            }
             Action::ProductSnapshot => {
                 let input = serde_json::from_slice(&body).map_err(|_| "千帆商品读取参数无效")?;
                 Ok(json_response(

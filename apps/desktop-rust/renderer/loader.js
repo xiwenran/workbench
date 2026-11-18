@@ -1484,9 +1484,20 @@ function bindProductQianfan() {
   const form = document.getElementById('product-qianfan-form');
   const notice = document.getElementById('product-qianfan-notice');
   const rows = document.getElementById('product-qianfan-result');
+  const pricePanel = document.getElementById('product-qianfan-price');
+  const priceForm = document.getElementById('product-qianfan-price-form');
+  const priceSku = document.getElementById('product-qianfan-price-sku');
+  const priceValue = document.getElementById('product-qianfan-price-value');
+  const priceSummary = document.getElementById('product-qianfan-price-summary');
+  const priceConfirmForm = document.getElementById('product-qianfan-price-confirm');
+  const priceConfirm = document.getElementById('product-qianfan-confirm-price');
+  const priceRecover = document.getElementById('product-qianfan-price-recover');
   const submit = form.querySelector('[type="submit"]');
   let project = null;
   let nonce = 0;
+  let snapshot = null;
+  let pricePlan = null;
+  let priceBusy = false;
   const displayed = () => content.querySelector('[data-product-qianfan]')?.dataset.productQianfan;
   const money = value => Number.isSafeInteger(value) && value >= 0
     ? Math.trunc(value / 100) + '.' + String(value % 100).padStart(2,'0') + ' 元' : '待核对';
@@ -1498,10 +1509,41 @@ function bindProductQianfan() {
     form.reset();
     notice.textContent = '';
     rows.replaceChildren();
+    resetPrice();
     submit.disabled = false;
   }
 
+  function resetPrice() {
+    snapshot = pricePlan = null;
+    priceBusy = false;
+    pricePanel.hidden = true;
+    priceSummary.textContent = '';
+    priceConfirm.checked = false;
+    priceConfirmForm.hidden = priceRecover.hidden = true;
+  }
+
+  function setPricePlan(data) {
+    pricePlan = data;
+    priceConfirm.checked = false;
+    priceConfirmForm.hidden = data.status !== 'planned';
+    priceRecover.hidden = data.status !== 'unknown';
+    const state = {planned:'待确认',unknown:'保存结果待回查',verified:'已回读确认'};
+    priceSummary.textContent = [state[data.status],data.shopName,data.productId,data.skuName,
+      money(data.beforePriceFen) + ' → ' + money(data.afterPriceFen)].join(' · ');
+  }
+
   function render(data) {
+    snapshot = data;
+    priceSku.replaceChildren();
+    for (const sku of data.skus) {
+      if (!Number.isSafeInteger(sku.priceFen)) continue;
+      const option = document.createElement('option');
+      option.value = sku.skuId;
+      option.textContent = sku.name + ' · ' + money(sku.priceFen);
+      priceSku.append(option);
+    }
+    priceValue.value = '';
+    pricePanel.hidden = !priceSku.children.length;
     const p = document.createElement('p');
     p.textContent = [data.shopName,data.draft?'草稿':'正式商品',data.title || data.productId,
       '卖家 ' + data.sellerId].join(' · ');
@@ -1537,7 +1579,7 @@ function bindProductQianfan() {
   });
   form.addEventListener('submit',async event=>{
     event.preventDefault();
-    if (!project || displayed() !== project || submit.disabled) return;
+    if (!project || displayed() !== project || submit.disabled || priceBusy) return;
     const version = ++nonce;
     const current = () => version === nonce && displayed() === project;
     const productId = form.querySelector('[name="productId"]').value.trim();
@@ -1546,6 +1588,7 @@ function bindProductQianfan() {
     submit.disabled = true;
     notice.textContent = '正在从指定比特窗口读取千帆商品…';
     rows.replaceChildren();
+    resetPrice();
     try {
       const response = await fetch('/api/xiaohongshu-products/qianfan/snapshot',{
         method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},
@@ -1563,6 +1606,54 @@ function bindProductQianfan() {
     } finally {
       if (current()) submit.disabled = false;
     }
+  });
+  async function requestPrice(action,fields) {
+    if (!snapshot || priceBusy || !project || displayed() !== project || submit.disabled) return;
+    const version = nonce;
+    const current = () => version === nonce && displayed() === project;
+    priceBusy = true;
+    priceSummary.textContent = action === 'approve' ? '正在核对原表单并保存价格…' : '正在读取价格计划或回执…';
+    try {
+      const response = await fetch('/api/xiaohongshu-products/qianfan/price',{
+        method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action,projectId:project,...fields}),
+      });
+      const data = await response.json();
+      if (!current()) return;
+      if (!response.ok) throw new Error(data.error ?? '千帆价格操作暂不可用。');
+      if (data.sellerId !== snapshot.sellerId || data.productId !== snapshot.productId || data.draft !== snapshot.draft) {
+        throw new Error('价格计划或回执与原商品归属不符。');
+      }
+      setPricePlan(data);
+    } catch (error) {
+      if (current()) priceSummary.textContent = error.message;
+    } finally {
+      if (current()) priceBusy = false;
+    }
+  }
+  priceForm.addEventListener('submit',event=>{
+    event.preventDefault();
+    if (!snapshot) return;
+    const match = /^([0-9]+)(?:\.([0-9]{1,2}))?$/.exec(priceValue.value.trim());
+    const cents = match ? Number(match[1])*100 + Number((match[2] || '').padEnd(2,'0')) : 0;
+    if (!Number.isSafeInteger(cents) || cents <= 0 || !priceSku.value) {
+      priceSummary.textContent = '请输入有效价格，最多两位小数。';
+      return;
+    }
+    void requestPrice('plan',{productId:snapshot.productId,draft:snapshot.draft,
+      expectedSellerId:snapshot.sellerId,skuId:priceSku.value,priceFen:cents});
+  });
+  document.getElementById('product-qianfan-price-read').addEventListener('click',()=>{
+    if (snapshot) void requestPrice('readProduct',{productId:snapshot.productId,draft:snapshot.draft});
+  });
+  priceConfirmForm.addEventListener('submit',event=>{
+    event.preventDefault();
+    if (priceConfirm.checked && pricePlan?.status === 'planned') {
+      void requestPrice('approve',{editId:pricePlan.editId,revision:pricePlan.revision,confirmed:true});
+    }
+  });
+  priceRecover.addEventListener('click',()=>{
+    if (pricePlan?.status === 'unknown') void requestPrice('reconcile',{editId:pricePlan.editId,revision:pricePlan.revision});
   });
 }
 

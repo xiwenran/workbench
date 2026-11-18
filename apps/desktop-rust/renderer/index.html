@@ -179,6 +179,21 @@
           </form>
           <p id="product-qianfan-notice" role="status"></p>
           <div id="product-qianfan-result" aria-live="polite"></div>
+          <section id="product-qianfan-price" hidden>
+            <h3>规格价格</h3>
+            <form id="product-qianfan-price-form">
+              <label>规格<select id="product-qianfan-price-sku" required></select></label>
+              <label>新价格（元）<input id="product-qianfan-price-value" inputmode="decimal" required></label>
+              <button type="submit">预览价格变更</button>
+              <button type="button" id="product-qianfan-price-read">读取原价格计划</button>
+            </form>
+            <p id="product-qianfan-price-summary" role="status"></p>
+            <form id="product-qianfan-price-confirm" hidden>
+              <label><input id="product-qianfan-confirm-price" type="checkbox" required>确认原规格和前后价格</label>
+              <button type="submit">保存规格价格</button>
+            </form>
+            <button type="button" id="product-qianfan-price-recover" hidden>只读回查保存结果</button>
+          </section>
         </section>
       </section>
       <dialog id="product-preview" aria-label="商品模板预览">

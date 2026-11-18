@@ -1,11 +1,14 @@
 use super::{allocate_owned_page, close_owned_page, field, verify_allocated_page, Browser};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 use tauri::Url;
+mod price;
+pub(in crate::backend::publishing::bitbrowser) use price::apply_price;
 
 const ORIGIN: &str = "https://ark.xiaohongshu.com";
 const PAGE: &str = "/app-item/good/edit/";
@@ -27,7 +30,8 @@ pub(in crate::backend::publishing::bitbrowser) fn snapshot(
     let mut browser = Browser::connect_bounded(endpoint, 2 * RESPONSE_LIMIT)?;
     let target = allocate_owned_page(&mut browser, guard, true)?;
     let result = verify_allocated_page(&mut browser, &target)
-        .and_then(|_| read(&mut browser, &target, shop, product, draft, seller, guard));
+        .and_then(|_| read(&mut browser, &target, shop, product, draft, seller, guard))
+        .map(|page| page.snapshot);
     // This exact target was allocated by our RPC on this socket. A changed
     // product scope cancels the read, and still permits closing this owned tab.
     let closed = close_owned_page(&mut browser, &target, &|| Ok(()));
@@ -39,6 +43,15 @@ pub(in crate::backend::publishing::bitbrowser) fn snapshot(
     }
 }
 
+struct ProductPage {
+    snapshot: Value,
+    session: String,
+    frame: String,
+    loader: String,
+    path: String,
+    draft: bool,
+}
+
 fn read(
     browser: &mut Browser,
     target: &str,
@@ -47,7 +60,7 @@ fn read(
     draft: bool,
     seller: Option<&str>,
     guard: &impl Fn() -> Result<(), String>,
-) -> Result<Value, String> {
+) -> Result<ProductPage, String> {
     guard()?;
     let attached = browser.command(
         "Target.attachToTarget",
@@ -154,7 +167,14 @@ fn read(
         return Err("原千帆商品读取结果已变化".into());
     }
     guard()?;
-    Ok(result)
+    Ok(ProductPage {
+        snapshot: result,
+        session: session.into(),
+        frame: frame.into(),
+        loader: loader.into(),
+        path,
+        draft,
+    })
 }
 
 #[derive(Default)]
@@ -380,6 +400,21 @@ fn product_snapshot(
         _ => return Err("千帆商品只读结构无法核对".into()),
     };
     let detail = &data["product"]["productDetail"];
+    let mut non_price = data["product"].clone();
+    if let Some(skus) = non_price
+        .get_mut("productDetail")
+        .and_then(|detail| detail.get_mut("skuList"))
+        .and_then(Value::as_array_mut)
+    {
+        for sku in skus {
+            if let Some(price) = sku.get_mut("basePriceInfo").and_then(Value::as_object_mut) {
+                price.remove("price");
+            }
+        }
+    }
+    non_price.sort_all_objects();
+    let encoded = serde_json::to_vec(&non_price).map_err(|_| "千帆商品完整内容无法核对")?;
+    let non_price_fingerprint = format!("{:x}", Sha256::digest(encoded));
     let item = &detail["item"];
     let owner = item["sellerId"]
         .as_str()
@@ -457,6 +492,7 @@ fn product_snapshot(
         .transpose()?;
     Ok(
         json!({"productId":product,"sellerId":owner,"shopName":shop,"draft":draft,"title":title,
+        "nonPriceFingerprint":non_price_fingerprint,
         "mainImages":images,"freeReturn":item["freeReturn"].as_bool(),
         "expectedPurchaseTime":count(&item["expectedPurchaseTime"]),"skus":rows}),
     )
@@ -487,6 +523,16 @@ fn qianfan_product_snapshot_rejects_wrong_ownership_and_accepts_empty_sku_images
     assert_eq!(value["skus"][0]["imagePath"], "");
     assert_eq!(value["skus"][0]["priceFen"], 199);
     assert_eq!(value["skus"][0]["stock"], 5);
+    let mut next = base.clone();
+    next["data"]["product"]["productDetail"]["skuList"][0]["basePriceInfo"]["price"] = 239.into();
+    let price = product_snapshot(next.clone(), "备案店", "one", false, Some("seller")).unwrap();
+    assert_eq!(price["nonPriceFingerprint"], value["nonPriceFingerprint"]);
+    next["data"]["product"]["productDetail"]["item"]["description"] = "修改过的详情".into();
+    let description = product_snapshot(next, "备案店", "one", false, Some("seller")).unwrap();
+    assert_ne!(
+        description["nonPriceFingerprint"],
+        value["nonPriceFingerprint"]
+    );
     assert!(product_snapshot(base.clone(), "其他店", "one", false, None).is_err());
     assert!(product_snapshot(base.clone(), "备案店", "one", false, Some("other")).is_err());
     let mut changed = base;

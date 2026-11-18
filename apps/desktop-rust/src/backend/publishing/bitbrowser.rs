@@ -24,12 +24,26 @@ pub(in crate::backend) fn read_qianfan_product(
     backend:&Backend,address:&str,window:&str,shop:&str,product:&str,draft:bool,seller:Option<&str>,
     guard:&impl Fn()->Result<(),String>,
 )->Result<Value,String>{
+    with_product_window(backend,address,window,guard,|endpoint|cdp::qianfan_snapshot(endpoint,shop,product,draft,seller,guard))
+}
+
+pub(in crate::backend) fn apply_qianfan_price(
+    backend:&Backend,address:&str,window:&str,baseline:&Value,sku:&str,before:u64,after:u64,
+    guard:&impl Fn()->Result<(),String>,mark:impl FnOnce()->Result<(),String>,
+)->Result<(),String>{
+    with_product_window(backend,address,window,guard,|endpoint|cdp::qianfan_price(endpoint,baseline,sku,before,after,guard,mark))
+}
+
+fn with_product_window<T>(
+    backend:&Backend,address:&str,window:&str,guard:&impl Fn()->Result<(),String>,
+    operation:impl FnOnce(&tauri::Url)->Result<T,String>,
+)->Result<T,String>{
     guard()?;
     let connection=product_browser(address)?;
     let _lease=backend.publishing_bitbrowser.windows.take(&backend.engine.app_data,window)?;
     let local=runtime()?;
     let original=local.block_on(connection.opened_window(window,guard))?.ok_or("指定比特店铺窗口尚未打开")?;
-    let snapshot=cdp::qianfan_snapshot(&original,shop,product,draft,seller,guard)?;
+    let snapshot=operation(&original)?;
     if local.block_on(connection.opened_window(window,guard))?.as_ref()!=Some(&original){
         return Err("原比特店铺窗口在读取期间发生变化".into());
     }
