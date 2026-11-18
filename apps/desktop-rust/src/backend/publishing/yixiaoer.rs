@@ -1,18 +1,16 @@
-use super::{
-    child,
-    feishu::{get_yixiaoer, integration_state, read_settings_root, ProjectAnchor, Reply},
-    optional_json,
-};
+use super::feishu::{get_yixiaoer, integration_state, read_settings_root, ProjectAnchor, Reply};
 use crate::{
     backend::{error, json_response, Backend, Body},
     conversations::is_thread_id,
 };
-use cap_std::fs::Dir;
 use hyper::{Response, StatusCode, Uri};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::HashSet, sync::Arc};
 use tauri::Url;
+
+mod authorization;
+pub(in crate::backend) use authorization::update as authorize;
 
 const UPLINK: &str = "https://www.yixiaoer.cn";
 const PAGE_SIZE: usize = 200;
@@ -77,8 +75,8 @@ fn accounts(backend: &Backend, project: &str) -> Result<Value, (StatusCode, Stri
     let directory = scope
         .open_directory()
         .map_err(|message| (StatusCode::CONFLICT, message))?;
-    let authorization =
-        saved_authorization(&directory).map_err(|message| (StatusCode::CONFLICT, message))?;
+    let (authorization, revision, bindings) =
+        authorization::snapshot(&directory).map_err(|message| (StatusCode::CONFLICT, message))?;
     scoped()?;
     if integration_state(backend)
         .ok()
@@ -89,7 +87,8 @@ fn accounts(backend: &Backend, project: &str) -> Result<Value, (StatusCode, Stri
             "发布连接已更新，请重新读取账号".into(),
         ));
     }
-    Ok(json!({"accounts": remote, "authorization": authorization}))
+    Ok(json!({"accounts": remote, "authorization": authorization,
+        "authorizationRevision":revision,"authorizationBindings":bindings}))
 }
 
 fn connection(backend: &Backend) -> Result<Connection, String> {
@@ -365,31 +364,6 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
-fn saved_authorization(project: &Dir) -> Result<Value, String> {
-    let runtime = match child(project, ".zhifa")? {
-        Some(dir) => child(&dir, "runtime")?,
-        None => None,
-    };
-    let settings = optional_json(runtime.as_ref(), "authorization.json")?.unwrap_or_default();
-    let names = |key| -> Result<Vec<&str>, String> {
-        if settings[key].is_null() {
-            return Ok(Vec::new());
-        }
-        settings[key]
-            .as_array()
-            .ok_or("旧发布账号授权格式无效")?
-            .iter()
-            .map(|value| {
-                value
-                    .as_str()
-                    .filter(|text| !text.trim().is_empty())
-                    .ok_or_else(|| "旧发布账号授权名称无效".into())
-            })
-            .collect()
-    };
-    Ok(json!({"xiaohongshu":names("xiaohongshu")?,"douyin":names("douyin")?}))
-}
-
 #[cfg(test)]
 #[test]
 fn yixiaoer_account_read_checks_team_pages_and_preserves_legacy_authorization() {
@@ -447,8 +421,9 @@ fn yixiaoer_account_read_checks_team_pages_and_preserves_legacy_authorization() 
     std::fs::create_dir_all(&runtime).unwrap();
     let legacy = json!({"xiaohongshu":["旧别名"],"douyin":[]});
     std::fs::write(runtime.join("authorization.json"), legacy.to_string()).unwrap();
-    let directory = Dir::open_ambient_dir(root.path(), cap_std::ambient_authority()).unwrap();
-    assert_eq!(saved_authorization(&directory).unwrap(), legacy);
+    let directory =
+        cap_std::fs::Dir::open_ambient_dir(root.path(), cap_std::ambient_authority()).unwrap();
+    assert_eq!(authorization::snapshot(&directory).unwrap().0, legacy);
     for (teams, expected) in [
         (json!([{"id":"team-ok"}]), true),
         (json!([{"id":"team-ok"},{"id":"team-other"}]), false),

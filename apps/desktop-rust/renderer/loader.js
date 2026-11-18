@@ -1548,6 +1548,16 @@ try {
     wasm.select_publishing_panel(id);
     publishingPage.querySelector(`[data-publishing-panel="${id}"]`)?.focus({ preventScroll: true });
   });
+  publishingPage.addEventListener('submit', event => {
+    const form = event.target.closest('[data-yixiaoer-authorization]');
+    if (!form) return;
+    event.preventDefault();
+    const choices = [...form.querySelectorAll('input[data-account-id]:checked')].map(input => ({
+      name: input.value, id: input.dataset.accountId,
+    }));
+    transfer(JSON.stringify({ platform: form.dataset.yixiaoerAuthorization, choices }),
+      (ptr, len) => wasm.authorize_yixiaoer_accounts(ptr, len));
+  });
   document.getElementById('pick-skill').addEventListener('click', () => {
     if (skillPicker.open) return;
     skillPicker.showModal();

@@ -345,6 +345,8 @@ async fn route(
         publishing::feishu_records(backend.clone(), request.uri()).await
     } else if method == Method::GET && path == "/api/zhifa/accounts" {
         publishing::yixiaoer_accounts(backend.clone(), request.uri()).await
+    } else if method == Method::POST && path == "/api/zhifa/accounts/authorize" {
+        publishing::authorize_yixiaoer_accounts(backend.clone(), request.into_body()).await
     } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/search" | "/api/knowledge/resolve" | "/api/knowledge/asset") {
         knowledge::handle(backend.clone(), request.uri()).await
     } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference" | "/api/knowledge/editor/preview" | "/api/knowledge/editor/confirm") {

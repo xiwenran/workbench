@@ -1,6 +1,6 @@
-use super::{get, next_request, set_markup, thread_id, transcript::escape};
+use super::{get, next_request, post, set_markup, thread_id, transcript::escape};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 use std::{cell::RefCell, fmt::Write};
 
 const PAGE: u32 = 49;
@@ -25,6 +25,14 @@ struct Accounts {
     pending: Option<u32>,
     page: Option<Value>,
     error: String,
+    notice: String,
+    authorization: Option<AuthorizationEdit>,
+}
+
+struct AuthorizationEdit {
+    request: Option<u32>,
+    platform: String,
+    choices: Vec<Value>,
 }
 
 #[derive(Default)]
@@ -158,7 +166,7 @@ pub extern "C" fn invalidate_feishu_publishing() {
 pub extern "C" fn load_yixiaoer_accounts() {
     let request = STATE.with(|state| {
         let mut page = state.borrow_mut();
-        if page.panel != 7 || page.yixiaoer.pending.is_some() {
+        if page.panel != 7 || page.yixiaoer.pending.is_some() || page.yixiaoer.saving() {
             return None;
         }
         let path = format!("/api/zhifa/accounts?projectId={}", page.project.as_ref()?);
@@ -166,6 +174,7 @@ pub extern "C" fn load_yixiaoer_accounts() {
         page.yixiaoer.pending = Some(request);
         page.yixiaoer.page = None;
         page.yixiaoer.error.clear();
+        page.yixiaoer.notice.clear();
         page.render();
         Some((path, request))
     });
@@ -183,9 +192,132 @@ pub extern "C" fn invalidate_yixiaoer_accounts() {
     });
 }
 
+impl Accounts {
+    fn saving(&self) -> bool {
+        self.authorization
+            .as_ref()
+            .is_some_and(|edit| edit.request.is_some())
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn authorize_yixiaoer_accounts(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
+        return;
+    };
+    let Some(platform) = input["platform"]
+        .as_str()
+        .filter(|platform| REMOTE_PLATFORMS.iter().any(|(key, _)| key == platform))
+    else {
+        return;
+    };
+    let Some(choices) = input["choices"].as_array() else {
+        return;
+    };
+    let outgoing = STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        if page.panel != 7 || page.yixiaoer.saving() || page.yixiaoer.pending.is_some() {
+            return None;
+        }
+        let project = page.project.clone()?;
+        let revision = page
+            .yixiaoer
+            .page
+            .as_ref()
+            .and_then(|data| data["authorizationRevision"].as_str())
+            .map(str::to_owned);
+        let mut expected = Map::new();
+        let mut names = Vec::new();
+        let mut valid = true;
+        for choice in choices {
+            let Some(name) = choice["name"].as_str() else {
+                valid = false;
+                break;
+            };
+            let Some(account) = choice["id"].as_str().filter(|id| !id.is_empty()) else {
+                valid = false;
+                break;
+            };
+            expected.insert(name.to_owned(), json!(account));
+            names.push(name);
+        }
+        page.yixiaoer.authorization = Some(AuthorizationEdit {
+            request: None,
+            platform: platform.into(),
+            choices: choices.to_vec(),
+        });
+        page.yixiaoer.notice.clear();
+        page.yixiaoer.error.clear();
+        let outgoing = if let Some(revision) = revision.filter(|_| valid) {
+            let request = next_request();
+            if let Some(edit) = page.yixiaoer.authorization.as_mut() {
+                edit.request = Some(request);
+            }
+            Some((
+                request,
+                json!({"projectId":project,"platform":platform,"accountNames":names,
+                "expectedRevision":revision,"expectedAccounts":expected})
+                .to_string(),
+            ))
+        } else {
+            page.yixiaoer.error = if valid {
+                "请先刷新账号清单后保存。".into()
+            } else {
+                "有账号暂时无法核对。请刷新账号清单，或取消勾选需要移除的授权。".into()
+            };
+            None
+        };
+        page.render();
+        outgoing
+    });
+    if let Some((request, body)) = outgoing {
+        let route = "/api/zhifa/accounts/authorize";
+        post(
+            route.as_ptr(),
+            route.len(),
+            body.as_ptr(),
+            body.len(),
+            request,
+        );
+    }
+}
+
 pub(super) fn receive(request: u32, status: u32, value: Option<&Value>) -> bool {
     STATE.with(|state| {
         let mut page = state.borrow_mut();
+        if page
+            .yixiaoer
+            .authorization
+            .as_ref()
+            .is_some_and(|edit| edit.request == Some(request))
+        {
+            if let Some(reply) = value.filter(|reply| {
+                status == 200
+                    && reply["authorizationRevision"].is_string()
+                    && reply["xiaohongshu"].is_array()
+                    && reply["douyin"].is_array()
+            }) {
+                if let Some(data) = page.yixiaoer.page.as_mut() {
+                    data["authorization"] =
+                        json!({"xiaohongshu":reply["xiaohongshu"],"douyin":reply["douyin"]});
+                    data["authorizationRevision"] = reply["authorizationRevision"].clone();
+                    data["authorizationBindings"] = reply["authorizationBindings"].clone();
+                }
+                page.yixiaoer.authorization = None;
+                page.yixiaoer.notice = "账号授权已保存。".into();
+            } else {
+                if let Some(edit) = page.yixiaoer.authorization.as_mut() {
+                    edit.request = None;
+                }
+                page.yixiaoer.error = value
+                    .and_then(|reply| reply["error"].as_str())
+                    .unwrap_or("账号授权保存未确认，请重新读取。")
+                    .into();
+            }
+            page.render();
+            return true;
+        }
         if page.yixiaoer.pending == Some(request) {
             page.yixiaoer.pending = None;
             if let Some(data) = value.filter(|data| status == 200 && data["accounts"].is_array()) {
@@ -326,12 +458,12 @@ fn render_yixiaoer(html: &mut String, state: &Accounts, project: Option<&str>) {
         html.push_str("<p>发布工作区尚未登记，或原目录不可用。</p>");
         return;
     };
-    let disabled = if state.pending.is_some() {
+    let disabled = if state.pending.is_some() || state.saving() {
         " disabled"
     } else {
         ""
     };
-    write!(html, "<div class=\"publishing-tabs\"><button type=\"button\" data-yixiaoer-read{disabled}>读取账号</button><button type=\"button\" data-yixiaoer-settings=\"{}\">连接设置</button></div>",
+    write!(html, "<div class=\"publishing-tabs\"><button type=\"button\" data-yixiaoer-read{disabled}>读取账号</button><button type=\"button\" data-yixiaoer-settings=\"{}\"{disabled}>连接设置</button></div>",
         escape(project)).unwrap();
     if state.pending.is_some() {
         html.push_str("<p role=\"status\">正在读取蚁小二账号…</p>");
@@ -339,10 +471,14 @@ fn render_yixiaoer(html: &mut String, state: &Accounts, project: Option<&str>) {
     if !state.error.is_empty() {
         write!(html, "<p role=\"alert\">{}</p>", escape(&state.error)).unwrap();
     }
+    if !state.notice.is_empty() {
+        write!(html, "<p role=\"status\">{}</p>", escape(&state.notice)).unwrap();
+    }
     let Some(data) = &state.page else { return };
     let accounts = rows(&data["accounts"]);
     if accounts.is_empty() {
         html.push_str("<p>蚁小二未返回账号。</p>");
+        render_authorization(html, state, data);
         return;
     }
     html.push_str("<ul class=\"publishing-rows\">");
@@ -368,19 +504,125 @@ fn render_yixiaoer(html: &mut String, state: &Accounts, project: Option<&str>) {
         } else {
             "登录状态未知".into()
         };
-        let permission = authorization(account, accounts, &data["authorization"]);
+        let permission = authorization(
+            account,
+            accounts,
+            &data["authorization"],
+            &data["authorizationBindings"],
+        );
         write!(html, "<li><strong>{name}</strong><span>{platform} · {status}</span><small>{permission}</small></li>").unwrap();
     }
     html.push_str("</ul>");
+    render_authorization(html, state, data);
 }
 
-fn authorization(account: &Value, accounts: &[Value], authorization: &Value) -> &'static str {
-    let platform = |row: &Value| match row["platformName"].as_str() {
+fn account_platform(row: &Value) -> &'static str {
+    match row["platformName"].as_str() {
         Some("小红书" | "xiaohongshu") => "xiaohongshu",
         Some("抖音" | "douyin") => "douyin",
         _ => "",
+    }
+}
+
+fn render_authorization(html: &mut String, state: &Accounts, data: &Value) {
+    let disabled = if state.saving() || !data["authorizationRevision"].is_string() {
+        " disabled"
+    } else {
+        ""
     };
-    let key = platform(account);
+    for (platform, label) in REMOTE_PLATFORMS {
+        let accounts = rows(&data["accounts"])
+            .iter()
+            .filter(|row| account_platform(row) == platform)
+            .collect::<Vec<_>>();
+        let known = rows(&data["authorization"][platform]);
+        let edit = state
+            .authorization
+            .as_ref()
+            .filter(|edit| edit.platform == platform);
+        if accounts.is_empty() && known.is_empty() && edit.is_none() {
+            continue;
+        }
+        let open = if edit.is_some() { " open" } else { "" };
+        write!(html, "<details class=\"publishing-authorization\"{open}><summary>{label}授权</summary><form data-yixiaoer-authorization=\"{platform}\"><fieldset{disabled}><legend>允许发布的账号</legend>").unwrap();
+
+        let unique_id = |name: &Value| -> Option<&str> {
+            let mut matches = accounts
+                .iter()
+                .filter(|row| rows(&row["aliases"]).contains(name));
+            let id = matches.next()?.get("id").and_then(Value::as_str)?;
+            matches.next().is_none().then_some(id)
+        };
+        let mut options: Vec<(Value, Option<&str>)> = known
+            .iter()
+            .map(|name| {
+                let identity = unique_id(name).filter(|identity| {
+                    name.as_str()
+                        .and_then(|name| data["authorizationBindings"][platform][name].as_str())
+                        == Some(*identity)
+                });
+                (name.clone(), identity)
+            })
+            .collect();
+        for row in &accounts {
+            let aliases = rows(&row["aliases"]);
+            if known
+                .iter()
+                .any(|name| aliases.contains(name) && unique_id(name) == row["id"].as_str())
+            {
+                continue;
+            }
+            if let Some(name) = aliases.iter().find(|name| {
+                unique_id(name) == row["id"].as_str()
+                    && !options.iter().any(|(saved, _)| saved == *name)
+            }) {
+                options.push((name.clone(), unique_id(name)));
+            }
+        }
+        if options.is_empty() {
+            html.push_str("<p>当前账号名称均有歧义。</p>");
+        }
+        for (name, identity) in options {
+            let Some(name) = name.as_str() else {
+                continue;
+            };
+            let checked = if edit.map_or_else(
+                || known.iter().any(|item| item == name),
+                |edit| edit.choices.iter().any(|choice| choice["name"] == name),
+            ) {
+                " checked"
+            } else {
+                ""
+            };
+            let hint = if identity.is_some() {
+                ""
+            } else {
+                " · 当前无法核对"
+            };
+            let name = escape(name);
+            let identity = escape(identity.unwrap_or_default());
+            write!(html, "<label><input type=\"checkbox\" data-account-id=\"{identity}\" value=\"{name}\"{checked}> {name}{hint}</label>").unwrap();
+        }
+        let caption = if state.saving() {
+            "正在保存授权…"
+        } else {
+            "保存授权"
+        };
+        write!(
+            html,
+            "<button type=\"submit\">{caption}</button></fieldset></form></details>"
+        )
+        .unwrap();
+    }
+}
+
+fn authorization(
+    account: &Value,
+    accounts: &[Value],
+    authorization: &Value,
+    bindings: &Value,
+) -> &'static str {
+    let key = account_platform(account);
     if key.is_empty() {
         return "无本地授权记录";
     }
@@ -393,10 +635,14 @@ fn authorization(account: &Value, accounts: &[Value], authorization: &Value) -> 
         matched = true;
         let count = accounts
             .iter()
-            .filter(|row| platform(row) == key && rows(&row["aliases"]).contains(name))
+            .filter(|row| account_platform(row) == key && rows(&row["aliases"]).contains(name))
             .count();
         if count > 1 {
             return "授权名称待核对";
+        }
+        let saved = name.as_str().and_then(|name| bindings[key][name].as_str());
+        if saved.is_none() || saved != account["id"].as_str() {
+            return "授权对应关系待核对";
         }
     }
     if matched {
