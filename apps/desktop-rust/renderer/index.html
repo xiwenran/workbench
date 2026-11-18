@@ -181,6 +181,31 @@
       <button type="button" id="yixiaoer-settings-close">关闭</button>
     </div>
   </dialog>
+  <dialog id="bitbrowser-settings-dialog" aria-labelledby="bitbrowser-settings-title">
+    <h2 id="bitbrowser-settings-title">比特浏览器</h2>
+    <p id="bitbrowser-settings-notice" class="directory-notice" role="status"></p>
+    <form id="bitbrowser-settings-form">
+      <fieldset disabled>
+        <label>本地接口地址<input name="address" maxlength="200" autocomplete="off" required></label>
+        <label>API Key<input name="apiKey" type="password" maxlength="2000" autocomplete="off"></label>
+        <div class="feishu-setting-entry">
+          <button type="submit">应用于本次运行</button>
+          <button id="bitbrowser-settings-clear" type="button">清除密钥</button>
+          <span id="bitbrowser-key-status" role="status"></span>
+        </div>
+      </fieldset>
+    </form>
+    <div class="feishu-setting-entry">
+      <label>原发布绑定<select id="bitbrowser-selected-binding" aria-label="原发布绑定"></select></label>
+      <button type="button" id="bitbrowser-check-window">检查绑定窗口</button>
+    </div>
+    <details id="bitbrowser-window-list" hidden><summary id="bitbrowser-window-count">窗口列表</summary><ul class="publishing-rows"></ul></details>
+    <div class="dialog-actions">
+      <button type="button" id="bitbrowser-list-windows">读取窗口</button>
+      <button type="button" id="bitbrowser-settings-reload">重新读取设置</button>
+      <button type="button" id="bitbrowser-settings-close">关闭</button>
+    </div>
+  </dialog>
   <dialog id="publishing-schedule-dialog" aria-labelledby="publishing-schedule-title">
     <h2 id="publishing-schedule-title">发布设置</h2>
     <p id="publishing-schedule-notice" class="directory-notice" role="status"></p>

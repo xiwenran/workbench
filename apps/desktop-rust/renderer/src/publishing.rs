@@ -898,7 +898,7 @@ fn render_yixiaoer(html: &mut String, state: &Accounts, project: Option<&str>) {
         ""
     };
     let project_id = escape(project);
-    write!(html, "<div class=\"publishing-tabs\"><button type=\"button\" data-yixiaoer-read{disabled}>读取账号</button><button type=\"button\" data-yixiaoer-settings=\"{project_id}\"{disabled}>连接设置</button><button type=\"button\" data-publishing-schedule-settings=\"{project_id}\">发布设置</button></div>").unwrap();
+    write!(html, "<div class=\"publishing-tabs\"><button type=\"button\" data-yixiaoer-read{disabled}>读取账号</button><button type=\"button\" data-yixiaoer-settings=\"{project_id}\"{disabled}>连接设置</button><button type=\"button\" data-bitbrowser-settings=\"{project_id}\">比特浏览器</button><button type=\"button\" data-publishing-schedule-settings=\"{project_id}\">发布设置</button></div>").unwrap();
     if state.pending.is_some() {
         html.push_str("<p role=\"status\">正在读取蚁小二账号…</p>");
     }

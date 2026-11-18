@@ -52,6 +52,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
             crate::native_commands::workbench_codex_login,
             crate::native_commands::workbench_feishu_settings,
             crate::native_commands::workbench_yixiaoer_settings,
+            crate::native_commands::workbench_bitbrowser_settings,
             crate::native_commands::workbench_register_knowledge
         ])
         .setup(move |app| {
@@ -65,6 +66,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
                 .permission("allow-workbench-codex-login")
                 .permission("allow-workbench-feishu-settings")
                 .permission("allow-workbench-yixiaoer-settings")
+                .permission("allow-workbench-bitbrowser-settings")
                 .permission("allow-workbench-register-knowledge");
             app.add_capability(capability)?;
             WebviewWindowBuilder::new(app, "workbench", WebviewUrl::External(launch))

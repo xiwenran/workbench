@@ -610,6 +610,102 @@ function bindYixiaoerSettings() {
   dialog.addEventListener('close', () => { key.value = ''; });
 }
 
+function bindBitBrowserSettings() {
+  const dialog = document.getElementById('bitbrowser-settings-dialog');
+  const form = document.getElementById('bitbrowser-settings-form');
+  const notice = document.getElementById('bitbrowser-settings-notice');
+  const keyStatus = document.getElementById('bitbrowser-key-status');
+  const binding = document.getElementById('bitbrowser-selected-binding');
+  const check = document.getElementById('bitbrowser-check-window');
+  const list = document.getElementById('bitbrowser-list-windows');
+  const details = document.getElementById('bitbrowser-window-list');
+  const reload = document.getElementById('bitbrowser-settings-reload');
+  const clear = document.getElementById('bitbrowser-settings-clear');
+  const close = document.getElementById('bitbrowser-settings-close');
+  const address = form.querySelector('[name="address"]');
+  const key = form.querySelector('[name="apiKey"]');
+  let project, revision, configured = false, busy = false;
+  const controls = () => {
+    const locked = busy || revision === undefined;
+    form.querySelector('fieldset').disabled = binding.disabled = list.disabled = locked;
+    check.disabled = locked || !binding.value;
+    clear.disabled = locked || !configured;
+    close.disabled = reload.disabled = busy;
+  };
+  async function run(action) {
+    if (busy) return;
+    busy = true;
+    controls();
+    notice.textContent = '';
+    try {
+      const native = window.__TAURI_INTERNALS__;
+      if (!native?.invoke) throw '请从桌面工作台配置比特浏览器。';
+      const result = await native.invoke('workbench_bitbrowser_settings', {project, action});
+      if (action.type === 'read' || action.type === 'save') {
+        revision = result.revision;
+        address.value = result.address;
+        configured = result.apiKeyConfigured === true;
+        key.value = '';
+        keyStatus.textContent = configured ? '本次运行已配置' : '未配置密钥';
+        details.hidden = true;
+        binding.replaceChildren();
+        for (const item of (result.bindings ?? []).filter(item => item.enabled)) {
+          const option = document.createElement('option');
+          option.value = item.id;
+          option.textContent = item.name + ' · ' + item.profileId;
+          binding.append(option);
+        }
+        notice.textContent = result.bindingsError ?? (action.type === 'save' ? '连接已应用于本次运行。' : '');
+      } else if (action.type === 'listWindows') {
+        const rows = details.querySelector('ul');
+        rows.replaceChildren();
+        for (const item of result.windows.slice(0,100)) {
+          const row = document.createElement('li');
+          row.textContent = '#' + item.seq + ' · ' + item.name + ' · ' + item.id;
+          rows.append(row);
+        }
+        document.getElementById('bitbrowser-window-count').textContent = '已读取 ' + result.windows.length + ' 个窗口'
+          + (result.windows.length > 100 ? '，下方显示前 100 个' : '');
+        details.hidden = false;
+        details.open = true;
+      } else if (action.type === 'checkWindow') {
+        notice.textContent = result.state === 'ready' ? '原窗口可连接，登录账号身份待核对。' : '本地接口未显示该窗口已打开。';
+      }
+    } catch (error) {
+      notice.textContent = typeof error === 'string' ? error : '比特浏览器操作未完成。';
+    } finally {
+      busy = false;
+      controls();
+    }
+  }
+  publishingPage.addEventListener('click', event => {
+    const button = event.target.closest('[data-bitbrowser-settings]');
+    if (!button || dialog.open) return;
+    project = button.dataset.bitbrowserSettings;
+    revision = undefined;
+    configured = false;
+    form.reset();
+    keyStatus.textContent = '';
+    binding.replaceChildren();
+    details.hidden = true;
+    dialog.showModal();
+    void run({type:'read'});
+  });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (revision === undefined) return;
+    void run({type:'save', address:address.value, apiKey:key.value.trim() || null, clearKey:false, revision});
+  });
+  clear.addEventListener('click', () => void run({type:'save', address:address.value, apiKey:null, clearKey:true, revision}));
+  reload.addEventListener('click', () => void run({type:'read'}));
+  list.addEventListener('click', () => void run({type:'listWindows'}));
+  binding.addEventListener('change', controls);
+  check.addEventListener('click', () => void run({type:'checkWindow', bindingId:binding.value}));
+  close.addEventListener('click', () => { if (!busy) dialog.close(); });
+  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+  dialog.addEventListener('close', () => { key.value = ''; });
+}
+
 function bindPublishingScheduleSettings() {
   const dialog = document.getElementById('publishing-schedule-dialog');
   const form = document.getElementById('publishing-schedule-form');
@@ -1545,6 +1641,7 @@ try {
   bindLocalPublishing();
   bindFeishuSettings();
   bindYixiaoerSettings();
+  bindBitBrowserSettings();
   bindPublishingScheduleSettings();
   conversationNav.addEventListener('click', () => activateModule('conversation'));
   videoNav.addEventListener('click', () => activateModule('video'));

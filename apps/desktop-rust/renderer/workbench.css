@@ -83,17 +83,17 @@ body { margin: 0; }
 .publishing-authorization { margin: 10px 0; }
 .publishing-authorization fieldset, .publishing-prepare fieldset { display: grid; gap: 6px; min-width: 0; border: 0; padding: 8px 0; }
 .publishing-authorization fieldset button, .publishing-prepare fieldset button { justify-self: start; }
-#feishu-settings-dialog, #yixiaoer-settings-dialog, #publishing-schedule-dialog { width: min(680px, calc(100vw - 32px)); max-height: 90vh; border: 1px solid #ddd; border-radius: 10px; padding: 16px; }
-#feishu-settings-dialog::backdrop, #yixiaoer-settings-dialog::backdrop, #publishing-schedule-dialog::backdrop { background: rgb(0 0 0 / 24%); }
-#feishu-settings-dialog h2, #yixiaoer-settings-dialog h2, #publishing-schedule-dialog h2 { margin: 0; font-size: 16px; }
+#feishu-settings-dialog, #yixiaoer-settings-dialog, #publishing-schedule-dialog, #bitbrowser-settings-dialog { width: min(680px, calc(100vw - 32px)); max-height: 90vh; border: 1px solid #ddd; border-radius: 10px; padding: 16px; }
+#feishu-settings-dialog::backdrop, #yixiaoer-settings-dialog::backdrop, #publishing-schedule-dialog::backdrop, #bitbrowser-settings-dialog::backdrop { background: rgb(0 0 0 / 24%); }
+#feishu-settings-dialog h2, #yixiaoer-settings-dialog h2, #publishing-schedule-dialog h2, #bitbrowser-settings-dialog h2 { margin: 0; font-size: 16px; }
 #publishing-schedule-form fieldset { display: grid; gap: 8px; padding: 8px 0; min-width: 0; border: 0; margin: 0; }
 #publishing-schedule-form p { margin: 0; }
 .publishing-schedule-period { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 6px 0; }
 .publishing-schedule-period label { display: grid; gap: 4px; }
 .publishing-schedule-period input { font: inherit; }
 .publishing-schedule-period input[type="number"] { width: 100%; max-width: 120px; }
-#feishu-settings-metadata fieldset, #feishu-settings-entries, #yixiaoer-settings-dialog fieldset { display: grid; gap: 8px; padding: 8px 0; border: 0; margin: 0; }
-#feishu-settings-metadata label, #yixiaoer-settings-dialog fieldset > label { display: grid; grid-template-columns: 128px minmax(0, 1fr); align-items: center; gap: 8px; }
+#feishu-settings-metadata fieldset, #feishu-settings-entries, #yixiaoer-settings-dialog fieldset, #bitbrowser-settings-dialog fieldset { display: grid; gap: 8px; padding: 8px 0; border: 0; margin: 0; }
+#feishu-settings-metadata label, #yixiaoer-settings-dialog fieldset > label, #bitbrowser-settings-dialog fieldset > label { display: grid; grid-template-columns: 128px minmax(0, 1fr); align-items: center; gap: 8px; }
 .feishu-setting-entry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .feishu-setting-entry label:first-child { display: grid; grid-template-columns: 128px minmax(0, 1fr); align-items: center; gap: 8px; flex: 1 1 310px; }
 .feishu-setting-entry input, #feishu-settings-metadata input, #yixiaoer-settings-dialog input { min-width: 0; font: inherit; }

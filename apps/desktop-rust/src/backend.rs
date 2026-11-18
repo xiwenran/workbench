@@ -24,7 +24,7 @@ mod history;
 mod knowledge;
 pub(crate) mod document_export;
 mod publishing;
-pub(crate) use publishing::{FeishuSettingsAction, YixiaoerSettingsAction};
+pub(crate) use publishing::{BitBrowserSettingsAction, FeishuSettingsAction, YixiaoerSettingsAction};
 pub(crate) use publishing::conversation_tool_spec;
 mod rongjing;
 mod videos;
@@ -134,6 +134,7 @@ struct Backend {
     visual_pending: Mutex<std::collections::HashSet<(String, String)>>,
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
     publishing_feishu: Mutex<publishing::FeishuConnection>,
+    publishing_bitbrowser: publishing::BitBrowserSettings,
     publishing_scan: publishing::ScheduleScanState,
     publishing_approvals: publishing::PublishingApprovals,
     rongjing: rongjing::State,
@@ -186,6 +187,7 @@ impl Server {
             visual_pending: Mutex::new(Default::default()),
             knowledge_editor: Mutex::new(Default::default()),
             publishing_feishu: Mutex::new(Default::default()),
+            publishing_bitbrowser: Default::default(),
             publishing_scan: Default::default(),
             publishing_approvals: Default::default(),
             rongjing: Default::default(),
@@ -293,6 +295,13 @@ impl Server {
     ) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
         let backend = Arc::clone(&self.backend);
         move || publishing::update_yixiaoer_settings(&backend, &project, action)
+    }
+
+    pub(crate) fn bitbrowser_settings_action(
+        &self, project: String, action: BitBrowserSettingsAction,
+    ) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || publishing::update_bitbrowser_settings(&backend, &project, action)
     }
 }
 

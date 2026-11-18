@@ -12,7 +12,7 @@ dunce = "1.0"
 futures-util = { version = "0.3", default-features = false }
 getrandom = "0.3"
 http-body-util = "0.1"
-hyper = { version = "1.9", features = ["http1", "server"] }
+hyper = { version = "1.9", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "jpeg", "png", "tiff", "webp"] }
 multer = { version = "=3.1.0", default-features = false }
