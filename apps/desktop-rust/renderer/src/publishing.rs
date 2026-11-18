@@ -17,6 +17,14 @@ struct Page {
     panel: u8,
     activity: bool,
     feishu: RemoteRecords,
+    yixiaoer: Accounts,
+}
+
+#[derive(Default)]
+struct Accounts {
+    pending: Option<u32>,
+    page: Option<Value>,
+    error: String,
 }
 
 #[derive(Default)]
@@ -49,6 +57,7 @@ pub(super) fn workspace(value: &Value) {
         page.data = None;
         page.error.clear();
         page.feishu = RemoteRecords::default();
+        page.yixiaoer = Accounts::default();
         page.opened
     });
     if refresh {
@@ -90,7 +99,7 @@ pub extern "C" fn select_publishing_panel(panel: u32) {
     STATE.with(|state| {
         let mut page = state.borrow_mut();
         match panel {
-            0..=3 | 6 => page.panel = panel as u8,
+            0..=3 | 6 | 7 => page.panel = panel as u8,
             4 | 5 => {
                 page.panel = 2;
                 page.activity = panel == 5;
@@ -145,9 +154,51 @@ pub extern "C" fn invalidate_feishu_publishing() {
     });
 }
 
+#[no_mangle]
+pub extern "C" fn load_yixiaoer_accounts() {
+    let request = STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        if page.panel != 7 || page.yixiaoer.pending.is_some() {
+            return None;
+        }
+        let path = format!("/api/zhifa/accounts?projectId={}", page.project.as_ref()?);
+        let request = next_request();
+        page.yixiaoer.pending = Some(request);
+        page.yixiaoer.page = None;
+        page.yixiaoer.error.clear();
+        page.render();
+        Some((path, request))
+    });
+    if let Some((path, request)) = request {
+        unsafe { get(path.as_ptr(), path.len(), request) };
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn invalidate_yixiaoer_accounts() {
+    STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        page.yixiaoer = Accounts::default();
+        page.render();
+    });
+}
+
 pub(super) fn receive(request: u32, status: u32, value: Option<&Value>) -> bool {
     STATE.with(|state| {
         let mut page = state.borrow_mut();
+        if page.yixiaoer.pending == Some(request) {
+            page.yixiaoer.pending = None;
+            if let Some(data) = value.filter(|data| status == 200 && data["accounts"].is_array()) {
+                page.yixiaoer.page = Some(data.clone());
+            } else {
+                page.yixiaoer.error = value
+                    .and_then(|reply| reply["error"].as_str())
+                    .unwrap_or("蚁小二账号查询未完成。")
+                    .into();
+            }
+            page.render();
+            return true;
+        }
         if page
             .feishu
             .pending
@@ -227,9 +278,16 @@ impl Page {
         }
         write!(html, "<button type=\"button\" data-publishing-panel=\"6\" aria-pressed=\"{}\">飞书记录</button>",
             self.panel == 6).unwrap();
+        write!(html, "<button type=\"button\" data-publishing-panel=\"7\" aria-pressed=\"{}\">发布账号</button>",
+            self.panel == 7).unwrap();
         html.push_str("</aside><section class=\"publishing-detail\" aria-label=\"发布记录\" aria-live=\"polite\">");
         if self.panel == 6 {
             render_feishu(&mut html, &self.feishu, self.project.as_deref());
+            html.push_str("</section>");
+            return html;
+        }
+        if self.panel == 7 {
+            render_yixiaoer(&mut html, &self.yixiaoer, self.project.as_deref());
             html.push_str("</section>");
             return html;
         }
@@ -259,6 +317,92 @@ impl Page {
         }
         html.push_str("</section>");
         html
+    }
+}
+
+fn render_yixiaoer(html: &mut String, state: &Accounts, project: Option<&str>) {
+    html.push_str("<h2>蚁小二账号</h2>");
+    let Some(project) = project else {
+        html.push_str("<p>发布工作区尚未登记，或原目录不可用。</p>");
+        return;
+    };
+    let disabled = if state.pending.is_some() {
+        " disabled"
+    } else {
+        ""
+    };
+    write!(html, "<div class=\"publishing-tabs\"><button type=\"button\" data-yixiaoer-read{disabled}>读取账号</button><button type=\"button\" data-yixiaoer-settings=\"{}\">连接设置</button></div>",
+        escape(project)).unwrap();
+    if state.pending.is_some() {
+        html.push_str("<p role=\"status\">正在读取蚁小二账号…</p>");
+    }
+    if !state.error.is_empty() {
+        write!(html, "<p role=\"alert\">{}</p>", escape(&state.error)).unwrap();
+    }
+    let Some(data) = &state.page else { return };
+    let accounts = rows(&data["accounts"]);
+    if accounts.is_empty() {
+        html.push_str("<p>蚁小二未返回账号。</p>");
+        return;
+    }
+    html.push_str("<ul class=\"publishing-rows\">");
+    for account in accounts {
+        let name = text(account, "platformAccountName", "账号名称未填写");
+        let platform = text(account, "platformName", "平台未填写");
+        let status = if account["frozen"] == true {
+            "已冻结".into()
+        } else if account["operable"] == false {
+            "不可操作".into()
+        } else if account["authenticated"] == true {
+            "已登录".into()
+        } else if account["authenticated"] == false {
+            "登录需核对".into()
+        } else if let Some(status) = account["loginStatus"].as_str() {
+            if status.is_empty() {
+                "登录状态未知".into()
+            } else {
+                escape(status)
+            }
+        } else if let Some(status) = account["loginStatus"].as_i64() {
+            format!("登录状态 {status}")
+        } else {
+            "登录状态未知".into()
+        };
+        let permission = authorization(account, accounts, &data["authorization"]);
+        write!(html, "<li><strong>{name}</strong><span>{platform} · {status}</span><small>{permission}</small></li>").unwrap();
+    }
+    html.push_str("</ul>");
+}
+
+fn authorization(account: &Value, accounts: &[Value], authorization: &Value) -> &'static str {
+    let platform = |row: &Value| match row["platformName"].as_str() {
+        Some("小红书" | "xiaohongshu") => "xiaohongshu",
+        Some("抖音" | "douyin") => "douyin",
+        _ => "",
+    };
+    let key = platform(account);
+    if key.is_empty() {
+        return "无本地授权记录";
+    }
+    let aliases = rows(&account["aliases"]);
+    let mut matched = false;
+    for name in rows(&authorization[key])
+        .iter()
+        .filter(|name| aliases.contains(name))
+    {
+        matched = true;
+        let count = accounts
+            .iter()
+            .filter(|row| platform(row) == key && rows(&row["aliases"]).contains(name))
+            .count();
+        if count > 1 {
+            return "授权名称待核对";
+        }
+    }
+    if matched {
+        "已在本地授权清单"
+    } else {
+        "未在本地授权清单"
     }
 }
 

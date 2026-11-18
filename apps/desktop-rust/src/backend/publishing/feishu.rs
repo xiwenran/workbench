@@ -24,6 +24,8 @@ mod connection;
 mod transport;
 pub(crate) use connection::SettingsAction;
 pub(in crate::backend) use connection::{apply_settings, ConnectionState};
+pub(super) use connection::{integration_state, read_settings_root};
+pub(super) use transport::get_yixiaoer;
 
 const FEISHU: &str = "https://open.feishu.cn";
 const ACCOUNT_RECORD_LIMIT: u64 = 65_536;
@@ -67,13 +69,13 @@ pub(in crate::backend) async fn handle(backend: Arc<Backend>, uri: &Uri) -> Resp
     }
 }
 
-struct ProjectAnchor {
+pub(super) struct ProjectAnchor {
     path: std::path::PathBuf,
     directory: std::fs::File,
 }
 
 impl ProjectAnchor {
-    fn open(backend: &Backend, project: &str) -> Result<Self, (StatusCode, String)> {
+    pub(super) fn open(backend: &Backend, project: &str) -> Result<Self, (StatusCode, String)> {
         let path = publishing_root(backend, project)?;
         let directory = Dir::open_ambient_dir(&path, ambient_authority())
             .map_err(|_| (StatusCode::CONFLICT, "发布工作区目录不可读取".into()))?
@@ -81,11 +83,18 @@ impl ProjectAnchor {
         Ok(Self { path, directory })
     }
 
-    fn current(&self, backend: &Backend, project: &str) -> bool {
+    pub(super) fn current(&self, backend: &Backend, project: &str) -> bool {
         publishing_root(backend, project).is_ok_and(|path| path == self.path)
             && identify(&self.directory).is_ok_and(|identity| {
                 super::super::rongjing::export_directory_is_current(&self.path, &identity)
             })
+    }
+
+    pub(super) fn open_directory(&self) -> Result<Dir, String> {
+        self.directory
+            .try_clone()
+            .map(Dir::from_std_file)
+            .map_err(|_| "发布工作区目录不可读取".into())
     }
 }
 
@@ -332,9 +341,9 @@ fn valid_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-struct Reply {
-    status: u16,
-    data: Value,
+pub(super) struct Reply {
+    pub(super) status: u16,
+    pub(super) data: Value,
 }
 
 fn fetch_records(

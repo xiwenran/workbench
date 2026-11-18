@@ -431,6 +431,83 @@ async function importRongjing(input) {
   transfer(JSON.stringify({project, group, files: imported, error}), (ptr, len) => wasm.finish_rongjing_import(ptr, len));
 }
 
+function bindYixiaoerSettings() {
+  const dialog = document.getElementById('yixiaoer-settings-dialog');
+  const fields = document.getElementById('yixiaoer-settings-fields');
+  const entry = document.getElementById('yixiaoer-settings-entry');
+  const check = document.getElementById('yixiaoer-check-connection');
+  const close = document.getElementById('yixiaoer-settings-close');
+  const retry = document.getElementById('yixiaoer-settings-retry');
+  const restore = document.getElementById('yixiaoer-settings-restore');
+  const feedback = document.getElementById('yixiaoer-settings-notice');
+  const keyStatus = document.getElementById('yixiaoer-key-status');
+  const key = entry.querySelector('[name="input"]');
+  const team = fields.querySelector('[name="teamId"]');
+  const client = fields.querySelector('[name="clientId"]');
+  let project, busy = false, loaded = false;
+  const controls = () => {
+    close.disabled = busy;
+    retry.disabled = busy;
+    check.disabled = fields.querySelector('fieldset').disabled =
+      entry.querySelector('fieldset').disabled = busy || !loaded;
+    retry.hidden = busy || loaded;
+  };
+  async function run(action, success) {
+    if (busy || (!loaded && action.type !== 'read')) return false;
+    busy = true;
+    controls();
+    try {
+      const native = window.__TAURI_INTERNALS__;
+      if (!native?.invoke) throw '请从桌面工作台配置蚁小二连接。';
+      feedback.textContent = action.type === 'check' ? '正在检查团队连接…' : '';
+      const data = await native.invoke('workbench_yixiaoer_settings', {project, action});
+      if (action.type === 'read' || action.type === 'saveFields') {
+        team.value = data.teamId ?? '';
+        client.value = data.clientId ?? '';
+      }
+      if (action.type !== 'check') {
+        keyStatus.textContent = ({ saved: '已保存', session: '仅本次使用', absent: '尚未配置', unreadable: '无法读取' })[data.entry] ?? '尚未取得状态';
+        restore.hidden = data.entry !== 'session';
+      }
+      if (action.type === 'read') loaded = true;
+      else if (action.type !== 'check') wasm.invalidate_yixiaoer_accounts();
+      feedback.textContent = success;
+      return true;
+    } catch (error) {
+      feedback.textContent = typeof error === 'string' ? error : '蚁小二连接操作未完成';
+      return false;
+    } finally {
+      busy = false;
+      controls();
+    }
+  }
+  publishingPage.addEventListener('click', event => {
+    const button = event.target.closest('[data-yixiaoer-settings]');
+    if (!button || dialog.open) return;
+    project = button.dataset.yixiaoerSettings;
+    loaded = false; fields.reset(); entry.reset(); restore.hidden = true; keyStatus.textContent = '';
+    dialog.showModal();
+    void run({ type: 'read' }, '');
+  });
+  fields.addEventListener('submit', event => {
+    event.preventDefault();
+    void run({ type: 'saveFields', teamId: team.value, clientId: client.value }, '编号已保存。');
+  });
+  entry.addEventListener('submit', async event => {
+    event.preventDefault();
+    const input = key.value;
+    const remember = entry.querySelector('[name="remember"]').checked;
+    if (!input.trim()) { feedback.textContent = '请填写蚁小二 API Key。'; return; }
+    if (await run({ type: 'setKey', input, remember }, remember ? '连接已保存。' : '连接已应用于本次运行。')) key.value = '';
+  });
+  restore.addEventListener('click', async () => { if (await run({ type: 'restoreSaved' }, '已恢复保存的连接状态。')) key.value = ''; });
+  check.addEventListener('click', () => void run({ type: 'check' }, '团队连接已通过检查。'));
+  retry.addEventListener('click', () => void run({ type: 'read' }, ''));
+  close.addEventListener('click', () => { if (!busy) dialog.close(); });
+  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+  dialog.addEventListener('close', () => { key.value = ''; });
+}
+
 function bindFeishuSettings() {
   const dialog = document.getElementById('feishu-settings-dialog');
   const metadata = document.getElementById('feishu-settings-metadata');
@@ -1278,6 +1355,7 @@ try {
   bindRongjingTemplateEditor();
   bindLocalPublishing();
   bindFeishuSettings();
+  bindYixiaoerSettings();
   conversationNav.addEventListener('click', () => activateModule('conversation'));
   videoNav.addEventListener('click', () => activateModule('video'));
   visualNav.addEventListener('click', () => {
@@ -1448,11 +1526,15 @@ try {
   skillsNav.addEventListener('click', () => activateModule('skills'));
   publishingNav.addEventListener('click', () => activateModule('publishing'));
   document.getElementById('publishing-refresh').addEventListener('click', () => {
-    const remote = publishingPage.querySelector('[data-feishu-read]');
+    const remote = publishingPage.querySelector('[data-feishu-read], [data-yixiaoer-read]');
     if (remote) remote.click();
     else wasm.reload_publishing();
   });
   publishingPage.addEventListener('click', event => {
+    if (event.target.closest('[data-yixiaoer-read]')) {
+      wasm.load_yixiaoer_accounts();
+      return;
+    }
     const remote = event.target.closest('[data-feishu-read], [data-feishu-more]');
     if (remote) {
       const platform = Number(publishingPage.querySelector('[data-feishu-platform]').value);

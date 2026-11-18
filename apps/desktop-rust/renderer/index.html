@@ -155,6 +155,32 @@
       <div class="dialog-actions"><button value="cancel" formnovalidate>取消</button><button value="confirm">确认</button></div>
     </form>
   </dialog>
+  <dialog id="yixiaoer-settings-dialog" aria-labelledby="yixiaoer-settings-title">
+    <h2 id="yixiaoer-settings-title">蚁小二连接</h2>
+    <p id="yixiaoer-settings-notice" class="directory-notice" role="status"></p>
+    <form id="yixiaoer-settings-fields">
+      <fieldset>
+        <label>团队编号<input name="teamId" maxlength="160" autocomplete="off"></label>
+        <label>客户端编号<input name="clientId" maxlength="160" autocomplete="off"></label>
+        <button type="submit">保存编号</button>
+      </fieldset>
+    </form>
+    <form id="yixiaoer-settings-entry">
+      <fieldset>
+        <label>API Key<input type="password" name="input" maxlength="8192" autocomplete="off"></label>
+        <div class="feishu-setting-entry">
+          <label><input type="checkbox" name="remember" checked>记住</label>
+          <button type="submit">保存连接凭据</button><span id="yixiaoer-key-status" role="status"></span>
+          <button type="button" id="yixiaoer-settings-restore" hidden>恢复已保存</button>
+        </div>
+      </fieldset>
+    </form>
+    <div class="dialog-actions">
+      <button type="button" id="yixiaoer-check-connection">检查连接</button>
+      <button type="button" id="yixiaoer-settings-retry" hidden>重试读取</button>
+      <button type="button" id="yixiaoer-settings-close">关闭</button>
+    </div>
+  </dialog>
   <dialog id="feishu-settings-dialog" aria-labelledby="feishu-settings-title">
     <h2 id="feishu-settings-title">飞书发布表格</h2>
     <p id="feishu-settings-notice" class="directory-notice" role="status"></p>

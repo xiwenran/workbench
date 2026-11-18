@@ -130,6 +130,21 @@ impl Workspace {
         write_json(&state.join(PERSISTENCE_FILE), &settings)
     }
 
+    pub(crate) fn save_publishing_yixiaoer_fields(&self, team: &str, client: &str) -> Result<(), Box<dyn Error>> {
+        let _guard = self.settings_guard.lock().map_err(|_| "工作台设置暂不可写")?;
+        let mut settings = self.load_settings()?;
+        let mut section = &mut settings;
+        for key in ["integrations", "zhifa", "yixiaoer"] {
+            let map = section.as_object_mut().ok_or("工作台设置格式无效")?;
+            section = map.entry(key).or_insert_with(|| json!({}));
+        }
+        let fields = section.as_object_mut().ok_or("蚁小二设置格式无效")?;
+        fields.insert("teamId".into(), team.into());
+        fields.insert("clientId".into(), client.into());
+        let state = crate::profile::safe_subdir(&self.app_data, "state")?;
+        write_json(&state.join(PERSISTENCE_FILE), &settings)
+    }
+
     fn load_settings(&self) -> Result<Value, Box<dyn Error>> {
         let path = self.app_data.join("state").join(PERSISTENCE_FILE);
         if exists_as_scoped_file(&path)? {

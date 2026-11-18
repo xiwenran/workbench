@@ -11,6 +11,34 @@ const MAX_RESPONSE: u64 = 16 * 1024 * 1024;
 
 pub(super) fn post(url: &Url, token: Option<&str>, body: &Value) -> Result<Reply, String> {
     let config = request_config(url, token, body)?;
+    send("POST", &config)
+}
+
+pub(in crate::backend::publishing) fn get_yixiaoer(
+    url: &Url,
+    api_key: &str,
+) -> Result<Reply, String> {
+    let origin = Url::parse("https://www.yixiaoer.cn").map_err(|_| "蚁小二连接地址无效")?;
+    if url.origin() != origin.origin()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || !matches!(
+            url.path(),
+            "/api/teams" | "/api/v2/platform/accounts" | "/api/platform-accounts"
+        )
+        || api_key.trim().is_empty()
+        || !super::valid_text(api_key, 8192)
+    {
+        return Err("蚁小二账号查询参数无效".into());
+    }
+    let auth = serde_json::to_string(&format!("Authorization: {api_key}"))
+        .map_err(|_| "无法准备蚁小二查询")?;
+    let address = serde_json::to_string(url.as_str()).map_err(|_| "无法准备蚁小二查询")?;
+    let config = format!("url = {address}\nheader = {auth}\nheader = \"x-client: openclaw\"\nheader = \"Content-Type: application/json\"\n");
+    send("GET", &config)
+}
+
+fn send(method: &str, config: &str) -> Result<Reply, String> {
     let executable = system_curl()?;
     let system_directory = executable.parent().ok_or("系统 HTTPS 客户端路径无效")?;
     let mut command = Command::new(&executable);
@@ -25,7 +53,7 @@ pub(super) fn post(url: &Url, token: Option<&str>, body: &Value) -> Result<Reply
         "--noproxy",
         "*",
         "--request",
-        "POST",
+        method,
         "--connect-timeout",
         "8",
         "--max-time",
@@ -53,29 +81,29 @@ pub(super) fn post(url: &Url, token: Option<&str>, body: &Value) -> Result<Reply
         child
             .stdin
             .take()
-            .ok_or("无法准备飞书请求")?
+            .ok_or("无法准备连接请求")?
             .write_all(config.as_bytes())
-            .map_err(|_| "无法准备飞书请求")?;
+            .map_err(|_| "无法准备连接请求")?;
         let mut bytes = Vec::new();
         child
             .stdout
             .take()
-            .ok_or("飞书连接响应无法读取")?
+            .ok_or("连接响应无法读取")?
             .take(MAX_RESPONSE + 1)
             .read_to_end(&mut bytes)
-            .map_err(|_| "飞书连接响应无法读取")?;
+            .map_err(|_| "连接响应无法读取")?;
         if bytes.len() as u64 > MAX_RESPONSE {
-            return Err("飞书响应超出单页读取范围".into());
+            return Err("响应超出单页读取范围".into());
         }
         Ok(bytes)
     })();
     if output.is_err() {
         let _ = child.kill();
     }
-    let status = child.wait().map_err(|_| "飞书连接进程未完成")?;
+    let status = child.wait().map_err(|_| "HTTPS 连接进程未完成")?;
     let bytes = output?;
     if !status.success() {
-        return Err("无法通过 HTTPS 连接飞书，请检查网络".into());
+        return Err("无法建立 HTTPS 连接，请检查网络".into());
     }
     parse_output(&bytes)
 }
@@ -109,16 +137,16 @@ fn parse_output(bytes: &[u8]) -> Result<Reply, String> {
     let end = bytes
         .iter()
         .rposition(|byte| *byte == b'\n')
-        .ok_or("飞书连接未返回状态")?;
+        .ok_or("HTTPS 连接未返回状态")?;
     let status = std::str::from_utf8(&bytes[end + 1..])
         .ok()
         .and_then(|text| text.trim().parse::<u16>().ok())
         .filter(|status| (100..600).contains(status))
-        .ok_or("飞书连接状态无效")?;
+        .ok_or("HTTPS 连接状态无效")?;
     let data = match serde_json::from_slice(&bytes[..end]) {
         Ok(value) => value,
         Err(_) if !(200..300).contains(&status) => Value::Null,
-        Err(_) => return Err("飞书返回了无法读取的响应".into()),
+        Err(_) => return Err("服务返回了无法读取的响应".into()),
     };
     Ok(Reply { status, data })
 }

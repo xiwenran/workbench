@@ -99,7 +99,7 @@ impl PublicFields {
 }
 
 impl ConnectionState {
-    pub(super) fn read_slot(
+    pub(in crate::backend::publishing) fn read_slot(
         &self,
         vault: Result<Option<&Dir>, &String>,
         slot: &'static str,
@@ -111,6 +111,65 @@ impl ConnectionState {
             .map_err(Clone::clone)?
             .map_or(Ok(None), |vault| account_slot(vault, slot))
     }
+
+    pub(in crate::backend::publishing) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub(in crate::backend::publishing) fn change_generation(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    pub(in crate::backend::publishing) fn set_yixiaoer_key(
+        &mut self,
+        app_data: &Path,
+        value: &str,
+        remember: bool,
+    ) -> Result<(), String> {
+        let value = value.trim();
+        if value.is_empty() || !valid_text(value, 8192) {
+            return Err("蚁小二 API Key 格式无效".into());
+        }
+        if remember {
+            persist_slot(app_data, "yixiaoerApiKey", value)?;
+            self.temporary.remove("yixiaoerApiKey");
+        } else {
+            self.temporary.insert("yixiaoerApiKey", value.into());
+        }
+        self.change_generation();
+        Ok(())
+    }
+
+    pub(in crate::backend::publishing) fn is_yixiaoer_session(&self) -> bool {
+        self.temporary.contains_key("yixiaoerApiKey")
+    }
+
+    pub(in crate::backend::publishing) fn restore_yixiaoer_key(&mut self) {
+        self.temporary.remove("yixiaoerApiKey");
+        self.change_generation();
+    }
+}
+
+pub(in crate::backend::publishing) fn integration_state(
+    backend: &Backend,
+) -> Result<std::sync::MutexGuard<'_, ConnectionState>, String> {
+    backend
+        .publishing_feishu
+        .lock()
+        .map_err(|_| "发布连接暂不可用".into())
+}
+
+pub(in crate::backend::publishing) fn read_settings_root(
+    app_data: &Path,
+) -> Result<(Value, Result<Option<Dir>, String>), String> {
+    let (root, identity) = open_root(app_data)?;
+    let metadata = child(&root, "state")?;
+    let settings = optional_json(metadata.as_ref(), "settings.json")?.unwrap_or_default();
+    let vault = open_vault(&root);
+    if !export_directory_is_current(app_data, &identity) {
+        return Err("工作台配置目录已变化".into());
+    }
+    Ok((settings, vault))
 }
 
 pub(super) fn resolve(backend: &Backend, platform: Platform) -> Result<(Profile, u64), String> {

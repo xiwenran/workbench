@@ -22,7 +22,10 @@ use time::{
 mod local;
 pub(super) use local::{handle as local_handle, route as local_route};
 mod feishu;
+mod yixiaoer;
 pub(super) use feishu::handle as feishu_records;
+pub(super) use yixiaoer::{apply_settings as update_yixiaoer_settings, handle as yixiaoer_accounts};
+pub(crate) use yixiaoer::SettingsAction as YixiaoerSettingsAction;
 pub(super) use feishu::{apply_settings as update_feishu_settings, ConnectionState as FeishuConnection};
 pub(crate) use feishu::SettingsAction as FeishuSettingsAction;
 

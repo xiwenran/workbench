@@ -6,6 +6,7 @@ fn main() {
         "workbench_export_document_pages",
         "workbench_codex_login",
         "workbench_feishu_settings",
+        "workbench_yixiaoer_settings",
         "workbench_register_knowledge",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(native))
