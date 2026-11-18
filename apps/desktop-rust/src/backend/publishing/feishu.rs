@@ -109,7 +109,7 @@ impl ProjectAnchor {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Platform {
     Xiaohongshu,
     Douyin,

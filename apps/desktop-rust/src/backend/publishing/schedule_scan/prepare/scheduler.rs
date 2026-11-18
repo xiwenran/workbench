@@ -78,6 +78,13 @@ struct Job {
 }
 
 impl Job {
+    fn matches_original(&self, approval: &Submit) -> bool {
+        self.approval.project_id == approval.project_id
+            && self.approval.id == approval.id
+            && self.approval.record_id == approval.record_id
+            && self.approval.platform == approval.platform
+    }
+
     fn view(&self) -> Value {
         json!({"id":self.id,"preparationId":self.approval.id,"recordId":self.approval.record_id,
             "projectId":self.approval.project_id,"account":self.account,"title":self.title,
@@ -138,6 +145,9 @@ fn enqueue(
     if approval.confirmed != Some(true) {
         return Err("请明确确认此任务的自动发布排期".into());
     }
+    if approval.platform == "douyin" && approval.approved_music.is_none() {
+        return Err("请先核对抖音图文的配乐预览".into());
+    }
     let mut preview = approval.clone();
     preview.confirmed = None;
     preview.dispatch_fingerprint = None;
@@ -160,12 +170,11 @@ fn enqueue(
     edit_queue(app_data, |queue| {
         guard()?;
         policy::enabled(backend)?;
-        if let Some(existing) = queue.jobs.values().find(|job| {
-            job.approval.project_id == approval.project_id
-                && job.approval.id == approval.id
-                && job.approval.record_id == approval.record_id
-                && job.phase != Phase::Cancelled
-        }) {
+        if let Some(existing) = queue
+            .jobs
+            .values()
+            .find(|job| job.matches_original(&approval) && job.phase != Phase::Cancelled)
+        {
             if existing.approval.dispatch_fingerprint != approval.dispatch_fingerprint {
                 return Err("该原任务已有排期，请检查现有记录".into());
             }
@@ -297,14 +306,20 @@ fn tick(backend: &Backend) -> Result<(), String> {
     if job.phase != Phase::Queued {
         return follow(backend, job);
     }
-    let reservation = match cadence::reserve(app_data, &dir, &job.account, now)? {
-        cadence::Decision::Wait(until) => {
-            return transition(app_data, job, Phase::Queued, until, "等待账号发布间隔");
+    let reservation = if job.approval.platform == "xiaohongshu" {
+        match cadence::reserve(app_data, &dir, &job.account, now)? {
+            cadence::Decision::Wait(until) => {
+                return transition(app_data, job, Phase::Queued, until, "等待账号发布间隔");
+            }
+            cadence::Decision::Reserved(reservation) => Some(reservation),
         }
-        cadence::Decision::Reserved(reservation) => reservation,
+    } else {
+        None
     };
     if let Err(error) = transition(app_data, job, Phase::Running, now, "正在执行原排期") {
-        reservation.finish(app_data, &dir, false, now_ms())?;
+        if let Some(reservation) = reservation {
+            reservation.finish(app_data, &dir, false, now_ms())?;
+        }
         return Err(error);
     }
     let mut running = job.clone();
@@ -312,7 +327,9 @@ fn tick(backend: &Backend) -> Result<(), String> {
     let current =
         || {
             policy::open_now(backend)?;
-            reservation.current(&dir)?;
+            if let Some(reservation) = &reservation {
+                reservation.current(&dir)?;
+            }
             let (_, latest) = read_queue(app_data)?;
             if !latest.jobs.get(&running.id).is_some_and(|live| {
                 live.phase == Phase::Running && live.approval == running.approval
@@ -326,7 +343,9 @@ fn tick(backend: &Backend) -> Result<(), String> {
         Ok(response) => response["receipt"]["state"] != "failed_confirmed",
         Err(_) => true,
     };
-    reservation.finish(app_data, &dir, may_have_sent, now_ms())?;
+    if let Some(reservation) = reservation {
+        reservation.finish(app_data, &dir, may_have_sent, now_ms())?;
+    }
     match result {
         Ok(response) if response["receipt"]["state"] == "accepted" => transition(
             app_data,
@@ -368,6 +387,7 @@ fn follow(backend: &Backend, job: &Job) -> Result<(), String> {
             &job.approval.project_id,
             &job.approval.id,
             &job.approval.record_id,
+            &job.approval.platform,
             action,
             &|| policy::enabled(backend),
         )
@@ -562,6 +582,7 @@ fn scheduled_queue_reopens_without_resubmitting_a_running_job() {
         platform: "xiaohongshu".into(),
         dispatch_fingerprint: Some("a".repeat(64)),
         confirmed: Some(true),
+        approved_music: None,
     };
     let job = Job {
         id: Uuid::new_v4().to_string(),
@@ -574,6 +595,10 @@ fn scheduled_queue_reopens_without_resubmitting_a_running_job() {
         message: String::new(),
         followup_failures: 0,
     };
+    let mut douyin = job.approval.clone();
+    douyin.platform = "douyin".into();
+    assert!(job.matches_original(&job.approval));
+    assert!(!job.matches_original(&douyin));
     edit_queue(&path, |queue| {
         queue.jobs.insert(job.id.clone(), job.clone());
         Ok(((), true))

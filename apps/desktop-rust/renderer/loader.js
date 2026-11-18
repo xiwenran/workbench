@@ -31,8 +31,10 @@ function renderPublishingConfirmation(thread, ticket, message = '') {
   const scheduled = Number.isFinite(date.getTime())
     ? new Intl.DateTimeFormat('zh-CN', {dateStyle:'medium',timeStyle:'short'}).format(date)
     : preview.publishTime ?? '';
-  line('p', [preview.account, scheduled, Number.isInteger(preview.imageCount) ? preview.imageCount + ' 张图片' : null]
+  const platform = ({xiaohongshu:'小红书', douyin:'抖音'})[preview.platform];
+  line('p', [platform, preview.account, scheduled, Number.isInteger(preview.imageCount) ? preview.imageCount + ' 张图片' : null]
     .filter(Boolean).join(' · '));
+  if (preview.platform === 'douyin') line('p', preview.musicName ? '配乐 ' + preview.musicName : '无配乐');
   if (preview.description) {
     const description = line('p', preview.description);
     description.style.whiteSpace = 'pre-wrap';

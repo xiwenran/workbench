@@ -38,6 +38,7 @@ pub(super) fn scheduled_receipt(
     project: &str,
     preparation: &str,
     record: &str,
+    platform: &str,
     action: ReceiptAction,
     schedule_is_current: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
@@ -47,7 +48,7 @@ pub(super) fn scheduled_receipt(
             project_id: project.to_owned(),
             id: preparation.to_owned(),
             record_id: record.to_owned(),
-            platform: "xiaohongshu".into(),
+            platform: platform.into(),
             confirmed: Some(true),
         },
         action,

@@ -3,7 +3,7 @@ use super::{
     Backend, Connection, Reply,
 };
 use crate::backend::publishing::feishu::{
-    submit_yixiaoer, upload_yixiaoer_asset, valid_yixiaoer_upload,
+    submit_yixiaoer, upload_yixiaoer_asset, valid_yixiaoer_upload, Platform,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -11,11 +11,15 @@ use std::path::Path;
 use tauri::Url;
 use uuid::Uuid;
 
+mod music;
+pub(in crate::backend::publishing) use music::Choice as MusicChoice;
+
 pub(in crate::backend::publishing) struct Sender {
     profile: Connection,
     client: Option<String>,
     account_id: String,
     author_id: String,
+    platform: Platform,
 }
 
 #[derive(Serialize)]
@@ -30,6 +34,7 @@ pub(in crate::backend::publishing) struct Media {
 impl Sender {
     pub(in crate::backend::publishing) fn authorize(
         backend: &Backend,
+        platform: Platform,
         account_id: &str,
         alias: &str,
         guard: &impl Fn() -> Result<(), String>,
@@ -42,6 +47,7 @@ impl Sender {
             client: master_client(&backend.engine.app_data)?,
             account_id: account_id.to_owned(),
             author_id: String::new(),
+            platform,
         };
         sender.author_id = sender.read_author(backend, alias, guard)?;
         Ok(sender)
@@ -67,7 +73,7 @@ impl Sender {
         guard: &impl Fn() -> Result<(), String>,
     ) -> Result<(), String> {
         if self.read_author(backend, alias, guard)? != self.author_id {
-            return Err("原小红书账号身份已变化，请重新核对".into());
+            return Err("原平台账号身份已变化，请重新核对".into());
         }
         Ok(())
     }
@@ -83,7 +89,7 @@ impl Sender {
             self.current(backend)?;
             get_yixiaoer(url, key)
         })?;
-        let author = validate_account(&rows, &self.account_id, alias)?;
+        let author = validate_account(&rows, self.platform, &self.account_id, alias)?;
         guard()?;
         self.current(backend)?;
         Ok(author.to_owned())
@@ -138,14 +144,17 @@ impl Sender {
         description: &str,
         tags: &[&str],
         media: &[Media],
+        music: Option<&music::Track>,
     ) -> Result<Value, String> {
         build_payload(
+            self.platform,
             &self.account_id,
             self.client.as_deref(),
             title,
             description,
             tags,
             media,
+            music,
         )
     }
 }
@@ -166,6 +175,7 @@ fn master_client(app_data: &Path) -> Result<Option<String>, String> {
 
 fn validate_account<'a>(
     rows: &'a [Value],
+    platform: Platform,
     account_id: &str,
     alias: &str,
 ) -> Result<&'a str, String> {
@@ -174,7 +184,9 @@ fn validate_account<'a>(
         .find(|row| row["id"] == account_id)
         .ok_or("当前蚁小二团队未包含原发布账号")?;
     let projected = account(original, account_id);
-    if projected["platformName"] != "小红书" && projected["platformName"] != "xiaohongshu"
+    if !projected["platformName"]
+        .as_str()
+        .is_some_and(|name| name == platform.name() || name.eq_ignore_ascii_case(platform.key()))
         || !projected["aliases"]
             .as_array()
             .is_some_and(|names| names.iter().any(|name| name == alias))
@@ -195,7 +207,7 @@ fn validate_account<'a>(
     original["platformAuthorId"]
         .as_str()
         .filter(|author| id(author))
-        .ok_or_else(|| "蚁小二缺少原小红书账号身份".into())
+        .ok_or_else(|| "蚁小二缺少原平台账号身份".into())
 }
 
 fn response(reply: Reply) -> Result<Value, String> {
@@ -246,26 +258,11 @@ fn remote_task_id(reply: Reply) -> Option<String> {
     })
 }
 
-fn build_payload(
-    account_id: &str,
-    client: Option<&str>,
+pub(in crate::backend::publishing) fn selected_tags<'a>(
+    platform: Platform,
     title: &str,
-    description: &str,
-    tags: &[&str],
-    media: &[Media],
-) -> Result<Value, String> {
-    let cover = media.first().ok_or("缺少已上传的小红书图片")?;
-    let escape = |text: &str| {
-        text.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-    };
-    let mut description = description
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(|line| format!("<p>{}</p>", escape(line)))
-        .collect::<String>();
+    tags: &[&'a str],
+) -> Vec<&'a str> {
     let mut seen = std::collections::HashSet::new();
     let mut tags = tags
         .iter()
@@ -298,9 +295,36 @@ fn build_payload(
             ) * 5
     };
     tags.sort_by_key(|tag| std::cmp::Reverse(priority(tag)));
+    let max = if platform == Platform::Douyin { 5 } else { 10 };
+    tags.truncate(max);
+    tags
+}
+
+fn build_payload(
+    platform: Platform,
+    account_id: &str,
+    client: Option<&str>,
+    title: &str,
+    description: &str,
+    tags: &[&str],
+    media: &[Media],
+    music: Option<&music::Track>,
+) -> Result<Value, String> {
+    let cover = media.first().ok_or("缺少已上传的发布图片")?;
+    let escape = |text: &str| {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    let mut description = description
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| format!("<p>{}</p>", escape(line)))
+        .collect::<String>();
     if !tags.is_empty() {
         description.push_str("<p>");
-        for tag in tags.into_iter().take(10) {
+        for tag in tags {
             let text = escape(tag);
             let attribute = text.replace('"', "&quot;").replace('\'', "&#39;");
             description.push_str(&format!("<topic text=\"{attribute}\">#{text}</topic>"));
@@ -310,14 +334,19 @@ fn build_payload(
     if description.is_empty() {
         description.push_str("<p></p>");
     }
+    let name = platform.name();
+    let mut form = json!({"formType":"task","declaration":0,"title":title,"description":description,
+        "images":media,"visibleType":0});
+    if let Some(music) = music {
+        form["music"] = serde_json::to_value(music).map_err(|_| "抖音配乐无法写入发布预览")?;
+    }
     Ok(json!({
-        "platforms":["小红书"],"publishType":"imageText","publishChannel":if client.is_some() {"local"} else {"cloud"},
+        "platforms":[name],"publishType":"imageText","publishChannel":if client.is_some() {"local"} else {"cloud"},
         "clientId":client,"coverKey":cover.key,
         "publishArgs":{
             "accountForms":[{"platformAccountId":account_id,"coverKey":cover.key,"cover":cover,"images":media,
-                "mediaId":"","contentPublishForm":{"formType":"task","declaration":0,"title":title,"description":description,
-                    "images":media,"visibleType":0}}],
-            "platformForms":{"小红书":{"formType":"task"}},"content":description
+                "mediaId":"","contentPublishForm":form}],
+            "platformForms":{(name):{"formType":"task"}},"content":description
         }
     }))
 }
@@ -342,12 +371,18 @@ fn picture_submission_keeps_account_cover_topics_and_exact_provider_receipt() {
         },
     ];
     let payload = build_payload(
+        Platform::Xiaohongshu,
         "exact-account",
         Some("local-machine"),
         "课堂课件",
         "第一段<&\n第二段",
-        &["课件", "#课堂", "#课件", "\"引号\""],
+        &selected_tags(
+            Platform::Xiaohongshu,
+            "课堂课件",
+            &["课件", "#课堂", "#课件", "\"引号\""],
+        ),
         &media,
+        None,
     )
     .unwrap();
     assert_eq!(payload["clientId"], "local-machine");
@@ -382,10 +417,26 @@ fn picture_submission_keeps_account_cover_topics_and_exact_provider_receipt() {
         "platformAccountName":"原发布账号","platformAuthorId":"author-1"});
     assert!(validate_account(
         std::slice::from_ref(&profile),
+        Platform::Xiaohongshu,
+        "exact-account",
+        "原发布账号"
+    )
+    .is_ok());
+    assert!(validate_account(
+        std::slice::from_ref(&profile),
+        Platform::Douyin,
+        "exact-account",
+        "原发布账号"
+    )
+    .is_err());
+    profile["platformName"] = json!("抖音");
+    assert!(validate_account(
+        std::slice::from_ref(&profile),
+        Platform::Douyin,
         "exact-account",
         "原发布账号"
     )
     .is_ok());
     profile["isFreeze"] = Value::Bool(true);
-    assert!(validate_account(&[profile], "exact-account", "原发布账号").is_err());
+    assert!(validate_account(&[profile], Platform::Douyin, "exact-account", "原发布账号").is_err());
 }

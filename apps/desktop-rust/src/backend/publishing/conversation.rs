@@ -38,7 +38,7 @@ pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(
 
 pub(crate) fn spec() -> Value {
     json!({"type":"function","name":crate::codex::PUBLISHING_TOOL,
-        "description":"在当前发布项目查询排期、准备所选记录及资料、生成小红书图文排期确认卡。准备资料请使用选中的原记录编号。排期由用户在工作台确认卡中确认。",
+        "description":"在当前发布项目查询排期、准备所选资料、生成小红书或抖音图文排期确认卡。预览请指定原记录和平台。排期由用户在工作台确认卡中确认。",
         "inputSchema":{"type":"object","additionalProperties":false,
             "properties":{"action":{"type":"string","enum":["scan","preparations","jobs","prepare","download","previewSchedule"]},
             "platform":{"type":"string","enum":["xiaohongshu","douyin","all"]},
@@ -70,6 +70,7 @@ enum Action {
     PreviewSchedule {
         preparation_id: String,
         record_id: String,
+        platform: Option<String>,
     },
 }
 
@@ -125,6 +126,7 @@ fn run(
         Action::PreviewSchedule {
             preparation_id,
             record_id,
+            platform,
         } => {
             let scope = ProjectAnchor::open(backend, project).map_err(|(_, message)| message)?;
             let (preview, approval) = schedule_scan::conversation_preview(
@@ -132,6 +134,7 @@ fn run(
                 project,
                 &preparation_id,
                 &record_id,
+                platform.as_deref().unwrap_or("xiaohongshu"),
                 alive,
             )?;
             alive()?;

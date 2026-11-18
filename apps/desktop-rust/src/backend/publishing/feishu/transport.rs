@@ -73,6 +73,16 @@ fn yixiaoer(method: &str, url: &Url, api_key: &str, body: Option<&Value>) -> Res
             | "/api/taskSets",
             None,
         ) => true,
+        ("GET", _, None) => {
+            let parts = url.path_segments().map(|items| items.collect::<Vec<_>>());
+            let mut query = url.query_pairs();
+            matches!(parts.as_deref(), Some(["api", "platform-accounts", account, "music"])
+                if super::valid_id(account))
+                && query
+                    .next()
+                    .is_some_and(|(key, value)| key == "keyWord" && super::valid_text(&value, 2000))
+                && query.next().is_none()
+        }
         _ => false,
     };
     if url.origin() != origin.origin()

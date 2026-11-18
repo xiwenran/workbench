@@ -5,7 +5,7 @@ use super::{
 use crate::backend::{
     publishing::{
         schedule_scan::attempt::{submit_once, Snapshot},
-        yixiaoer::submission::Sender,
+        yixiaoer::submission::{selected_tags, MusicChoice, Sender},
     },
     Backend, Body,
 };
@@ -25,6 +25,8 @@ pub(in crate::backend::publishing) struct Submit {
     pub(super) platform: String,
     pub(super) dispatch_fingerprint: Option<String>,
     pub(super) confirmed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) approved_music: Option<MusicChoice>,
 }
 
 pub(in crate::backend::publishing) fn conversation_preview(
@@ -32,15 +34,17 @@ pub(in crate::backend::publishing) fn conversation_preview(
     project: &str,
     preparation: &str,
     record: &str,
+    platform: &str,
     alive: &impl Fn() -> Result<(), String>,
 ) -> Result<(Value, Submit), String> {
     let mut input = Submit {
         project_id: project.into(),
         id: preparation.into(),
         record_id: record.into(),
-        platform: "xiaohongshu".into(),
+        platform: platform.into(),
         dispatch_fingerprint: None,
         confirmed: None,
+        approved_music: None,
     };
     let mut view = submit(backend, input.clone(), false, alive)?;
     let time = view["publishTime"]
@@ -55,6 +59,14 @@ pub(in crate::backend::publishing) fn conversation_preview(
         .and_then(|fields| fields.remove("dispatchFingerprint"))
         .and_then(|value| value.as_str().map(str::to_owned))
         .ok_or("发布确认摘要无法读取")?;
+    if let Some(music) = view
+        .as_object_mut()
+        .and_then(|fields| fields.remove("approvedMusic"))
+        .filter(|value| !value.is_null())
+    {
+        input.approved_music =
+            Some(serde_json::from_value(music).map_err(|_| "发布预览的配乐选择无效")?);
+    }
     input.dispatch_fingerprint = Some(digest);
     input.confirmed = Some(true);
     Ok((view, input))
@@ -79,8 +91,14 @@ fn fingerprint(
     plan: &Plan,
     row: &PlanRow,
     owner: (&str, &str, Option<&str>),
+    music: Option<&MusicChoice>,
 ) -> Result<String, String> {
-    let bytes = serde_json::to_vec(&(plan, &row.key, owner)).map_err(|_| "发布确认摘要无法生成")?;
+    let bytes = if let Some(music) = music {
+        serde_json::to_vec(&(plan, &row.key, owner, music))
+    } else {
+        serde_json::to_vec(&(plan, &row.key, owner))
+    }
+    .map_err(|_| "发布确认摘要无法生成")?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
@@ -97,12 +115,15 @@ pub(super) fn submit(
         request.confirmed.is_none() && approved.is_none()
     };
     if !confirmed
-        || request.platform != "xiaohongshu"
         || !super::is_thread_id(&request.project_id)
         || !super::is_thread_id(&request.id)
         || !super::valid_record_id(&request.record_id)
     {
-        return Err("必须确认准备清单中所选的小红书任务".into());
+        return Err("必须确认准备清单中所选的原图文任务".into());
+    }
+    let platform = super::platform(&request.platform)?;
+    if send && platform == Platform::Douyin && request.approved_music.is_none() {
+        return Err("请先核对抖音图文的配乐预览".into());
     }
     let anchor = ProjectAnchor::open(backend, &request.project_id).map_err(|(_, error)| error)?;
     let project = anchor.open_directory()?;
@@ -124,6 +145,7 @@ pub(super) fn submit(
         return Err("所选记录仍需准备素材或渠道不适用".into());
     }
     let images = plan.materials.as_ref().ok_or("准备清单缺少图片回执")?;
+    let image_count = images.picture_count(platform, &key.record_id)?;
     let original_plan = serde_json::to_value(&plan).map_err(|_| "准备清单无法核对")?;
     let (authorization, revision, mappings) = saved_authorization(&project)?;
     if !authorization[&key.platform]
@@ -133,7 +155,6 @@ pub(super) fn submit(
     {
         return Err("原发布账号已撤销授权或换绑".into());
     }
-    let platform = Platform::Xiaohongshu;
     let (source_hash, generation) = feishu::current_scope_hash(backend, platform, &key.record_id)?;
     if source_hash != row.scope_hash {
         return Err("飞书原数据表已变化".into());
@@ -165,10 +186,12 @@ pub(super) fn submit(
     if facts()?.record(&batch.source, &key.record_id)?.is_some() {
         return Err("已有发布尝试或其他发布事实，请查询原回执".into());
     }
-    let title = original["title"]
+    let source_title = original["title"]
         .as_str()
         .filter(|title| !title.trim().is_empty())
         .ok_or("发布标题为空")?;
+    let title_limit = (platform == Platform::Douyin).then(|| douyin_title(source_title));
+    let title = title_limit.as_deref().unwrap_or(source_title);
     let description = original["description"].as_str().ok_or("发布正文无效")?;
     let tags = original["tags"]
         .as_array()
@@ -176,12 +199,24 @@ pub(super) fn submit(
         .iter()
         .map(|value| value.as_str().ok_or("发布话题无效"))
         .collect::<Result<Vec<_>, _>>()?;
+    let tags = selected_tags(platform, source_title, &tags);
     let time = OffsetDateTime::parse(&row.publish_time, &Rfc3339).map_err(|_| "原发布时间无效")?;
     if send && time > OffsetDateTime::now_utc() {
         return Err("所选任务尚未到发布时间".into());
     }
-    let sender = Sender::authorize(backend, &row.account_id, &row.account, &current)?;
-    let approval = fingerprint(&plan, row, sender.approval_identity())?;
+    let sender = Sender::authorize(backend, platform, &row.account_id, &row.account, &current)?;
+    let music = sender.music(backend, request.approved_music.as_ref(), &current)?;
+    let music_choice = (platform == Platform::Douyin).then(|| {
+        music
+            .as_ref()
+            .map_or(MusicChoice::Silent, |track| track.choice())
+    });
+    let approval = fingerprint(
+        &plan,
+        row,
+        sender.approval_identity(),
+        music_choice.as_ref(),
+    )?;
     if !send {
         images.check_files(&store, &plan, false)?;
         current()?;
@@ -189,17 +224,19 @@ pub(super) fn submit(
             json!({"projectId":request.project_id,"id":request.id,"recordId":key.record_id,
             "platform":key.platform,"account":row.account,"title":title,"publishTime":row.publish_time,
             "dispatchFingerprint":approval,"description":description,"tags":tags,
-            "imageCount":original["attachments"].as_array().map_or(0, Vec::len)}),
+            "musicName":music.as_ref().map(|track| &track.text),"approvedMusic":music_choice,
+            "imageCount":image_count}),
         );
     }
     if approved != Some(approval.as_str()) {
-        return Err("发布账号身份或准备清单已变化，请重新确认".into());
+        return Err("发布账号、配乐或准备清单已变化，请重新确认".into());
     }
-    let digest = batch.legacy_content_hash(&key.record_id, title, description)?;
-    let uploaded = images.visit_images(&store, &plan, &key.record_id, |mime, bytes| {
-        sender.upload(backend, mime, bytes, &current)
-    })?;
-    let payload = sender.payload(title, description, &tags, &uploaded)?;
+    let digest = batch.legacy_content_hash(&key.record_id, source_title, description)?;
+    let uploaded =
+        images.visit_images(&store, &plan, platform, &key.record_id, |mime, bytes| {
+            sender.upload(backend, mime, bytes, &current)
+        })?;
+    let payload = sender.payload(title, description, &tags, &uploaded, music.as_ref())?;
 
     let through_commit = || {
         current()?;
@@ -242,17 +279,34 @@ fn ready_record<'a>(
 ) -> Result<&'a Value, String> {
     let id = &prepared.key.record_id;
     let remote = batch.source.records.first().ok_or("飞书原记录已不存在")?;
+    let status = match batch.source.platform {
+        Platform::Xiaohongshu => "xiaohongshuStatus",
+        Platform::Douyin => "douyinStatus",
+    };
     if remote["recordId"] != *id
         || batch.source.scope_hash(id)? != prepared.scope_hash
         || remote["recordFingerprint"] != prepared.fingerprint
-        || remote["xiaohongshuStatus"] != "待发布"
+        || remote[status] != "待发布"
         || remote["published"] == true
-        || remote["xiaohongshuPublishChannel"] != "蚁小二"
+        || (batch.source.platform == Platform::Xiaohongshu
+            && remote["xiaohongshuPublishChannel"] != "蚁小二")
         || remote["contentType"] != "图文"
     {
         return Err("飞书原图文、渠道或发布状态已变化，请重新核对".into());
     }
     Ok(remote)
+}
+
+fn douyin_title(source: &str) -> String {
+    let mut units = 0;
+    source
+        .trim()
+        .chars()
+        .take_while(|ch| {
+            units += ch.len_utf16();
+            units <= 20
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -283,13 +337,13 @@ fn preview_confirmation_is_bound_to_the_original_platform_account() {
         rows: vec![row],
     };
     let row = &plan.rows[0];
-    let original = fingerprint(&plan, row, ("author-a", "team-a", Some("client-a"))).unwrap();
+    let original = fingerprint(&plan, row, ("author-a", "team-a", Some("client-a")), None).unwrap();
     assert_ne!(
         original,
-        fingerprint(&plan, row, ("author-b", "team-a", Some("client-a"))).unwrap()
+        fingerprint(&plan, row, ("author-b", "team-a", Some("client-a")), None).unwrap()
     );
     assert_ne!(
         original,
-        fingerprint(&plan, row, ("author-a", "team-a", None)).unwrap()
+        fingerprint(&plan, row, ("author-a", "team-a", None), None).unwrap()
     );
 }

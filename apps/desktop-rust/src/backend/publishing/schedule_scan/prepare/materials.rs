@@ -4,7 +4,7 @@ use super::{
 use crate::{
     backend::{
         publishing::{
-            feishu::{integration_state, MediaBatch, ProjectAnchor},
+            feishu::{integration_state, MediaBatch, Platform, ProjectAnchor},
             schedule_scan::{project_row, Facts},
             yixiaoer::saved_authorization,
         },
@@ -59,20 +59,12 @@ impl Manifest {
         self.rows.iter().map(|row| row.files.len()).sum()
     }
 
-    pub(super) fn visit_images<T>(
-        &self,
-        store: &Store<'_>,
-        plan: &Plan,
-        record_id: &str,
-        mut visit: impl FnMut(&str, &[u8]) -> Result<T, String>,
-    ) -> Result<Vec<T>, String> {
-        use sha2::{Digest, Sha256};
-        self.check_files(store, plan, false)?;
+    fn picture_row(&self, platform: Platform, record_id: &str) -> Result<&MaterialRow, String> {
         let row = self
             .rows
             .iter()
-            .find(|row| row.platform == "xiaohongshu" && row.record_id == record_id)
-            .ok_or("准备清单缺少所选小红书图文素材")?;
+            .find(|row| row.platform == platform.key() && row.record_id == record_id)
+            .ok_or("准备清单缺少所选平台的图文素材")?;
         if !(1..=18).contains(&row.files.len())
             || row.files.iter().any(|image| {
                 image.cover
@@ -83,8 +75,30 @@ impl Manifest {
                     || image.bytes > 20 * 1024 * 1024
             })
         {
-            return Err("小红书图文需使用 1–18 张不超过 20 MiB 的 PNG、JPEG 或 WebP 图片".into());
+            return Err("图文发布需使用 1–18 张不超过 20 MiB 的 PNG、JPEG 或 WebP 图片".into());
         }
+        Ok(row)
+    }
+
+    pub(super) fn picture_count(
+        &self,
+        platform: Platform,
+        record_id: &str,
+    ) -> Result<usize, String> {
+        Ok(self.picture_row(platform, record_id)?.files.len())
+    }
+
+    pub(super) fn visit_images<T>(
+        &self,
+        store: &Store<'_>,
+        plan: &Plan,
+        platform: Platform,
+        record_id: &str,
+        mut visit: impl FnMut(&str, &[u8]) -> Result<T, String>,
+    ) -> Result<Vec<T>, String> {
+        use sha2::{Digest, Sha256};
+        self.check_files(store, plan, false)?;
+        let row = self.picture_row(platform, record_id)?;
         let dir = store
             .dir
             .open_dir_nofollow(&self.set)
