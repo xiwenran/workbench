@@ -144,7 +144,25 @@ pub(super) struct ScanSource {
     table: String,
 }
 
+#[derive(serde::Deserialize, serde::Serialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct PublicationScope {
+    base_token: String,
+    table_id: String,
+    record_id: String,
+    pub(super) platform: String,
+}
+
 impl ScanSource {
+    pub(super) fn publication_scope(&self, id: &str) -> PublicationScope {
+        PublicationScope {
+            base_token: self.base.clone(),
+            table_id: self.table.clone(),
+            record_id: id.into(),
+            platform: self.platform.key().into(),
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn fixture() -> Self {
         Self {
@@ -156,23 +174,7 @@ impl ScanSource {
     }
 
     pub(super) fn scope_hash(&self, record: &str) -> Result<String, String> {
-        use sha2::{Digest, Sha256};
-        #[derive(serde::Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Scope<'a> {
-            base_token: &'a str,
-            table_id: &'a str,
-            record_id: &'a str,
-            platform: &'a str,
-        }
-        let bytes = serde_json::to_vec(&Scope {
-            base_token: &self.base,
-            table_id: &self.table,
-            record_id: record,
-            platform: self.platform.key(),
-        })
-        .map_err(|_| "发布事实归属无效")?;
-        Ok(format!("{:x}", Sha256::digest(bytes)))
+        self.publication_scope(record).digest()
     }
 
     pub(super) fn matches_scope(&self, scope: &Value, record: &str) -> bool {
@@ -180,6 +182,14 @@ impl ScanSource {
             && scope["tableId"] == self.table
             && scope["recordId"] == record
             && scope["platform"] == self.platform.key()
+    }
+}
+
+impl PublicationScope {
+    pub(super) fn digest(&self) -> Result<String, String> {
+        use sha2::{Digest, Sha256};
+        let bytes = serde_json::to_vec(self).map_err(|_| "发布事实归属无效")?;
+        Ok(format!("{:x}", Sha256::digest(bytes)))
     }
 }
 

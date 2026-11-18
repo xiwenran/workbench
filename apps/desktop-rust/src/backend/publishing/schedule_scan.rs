@@ -22,6 +22,7 @@ use std::{
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 mod prepare;
+mod attempt;
 pub(in crate::backend) use prepare::{
     cancel as cancel_preparation, create as create_preparation, download_materials,
     list as list_preparations, route as preparation_route,
@@ -269,6 +270,13 @@ impl Facts {
                 return Ok(Some(Gate::Busy));
             }
         }
+        self.prior_record(source, id)
+    }
+
+    fn prior_record(&self, source: &ScanSource, id: &str) -> Result<Option<Gate>, String> {
+        if self.legacy {
+            return Ok(Some(Gate::OldProjectFacts));
+        }
         if source.platform.key() == "xiaohongshu" {
             if let Some(gate) = self.tasks.get(id) {
                 return Ok(Some(*gate));
@@ -295,26 +303,8 @@ fn attempt_gate(source: &ScanSource, id: &str, state: &Value) -> Result<Option<G
     if state["schema"] != 1 || !source.matches_scope(&state["scope"], id) {
         return Err("发布尝试归属不符".into());
     }
-    let permits = state["permits"].as_object().ok_or("发布许可记录无效")?;
-    let attempts = state["attempts"].as_object().ok_or("发布尝试记录无效")?;
-    if !state["currentPermitId"].is_null()
-        && state["currentPermitId"]
-            .as_str()
-            .is_none_or(|key| !permits.contains_key(key))
-    {
-        return Err("当前发布许可不可核对".into());
-    }
     let mut result = None;
-    for (id, attempt) in attempts {
-        if attempt["attemptId"] != *id
-            || attempt["permitId"].as_str().is_none_or(|key| {
-                permits
-                    .get(key)
-                    .is_none_or(|permit| permit["permitId"] != key)
-            })
-        {
-            return Err("发布尝试记录归属不符".into());
-        }
+    for attempt in attempt::validated_attempts(state)?.values() {
         match attempt["state"].as_str() {
             Some("published") => result = Some(Gate::Released),
             Some("failed_confirmed") if result.is_none() => result = Some(Gate::ConfirmedFailure),
