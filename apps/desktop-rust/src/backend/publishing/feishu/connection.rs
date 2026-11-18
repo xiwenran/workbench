@@ -159,7 +159,7 @@ pub(in crate::backend::publishing) fn integration_state(
         .map_err(|_| "发布连接暂不可用".into())
 }
 
-pub(in crate::backend::publishing) fn read_settings_root(
+pub(in crate::backend) fn read_settings_root(
     app_data: &Path,
 ) -> Result<(Value, Result<Option<Dir>, String>), String> {
     let (root, identity) = open_root(app_data)?;
@@ -343,6 +343,10 @@ pub(super) fn open_vault(root: &Dir) -> Result<Option<Dir>, String> {
 }
 
 fn persist_slot(app_data: &Path, slot: &'static str, input: &str) -> Result<(), String> {
+    persist_account_slot(app_data, slot, Some(input))
+}
+
+pub(in crate::backend) fn persist_account_slot(app_data: &Path, slot: &'static str, input: Option<&str>) -> Result<(), String> {
     let (root, root_id) = open_root(app_data)?;
     let path = app_data.join(VAULT);
     let mut builder = DirBuilder::new();

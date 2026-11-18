@@ -1004,6 +1004,120 @@ function bindFeishuSettings() {
   });
 }
 
+function bindProductSettings() {
+  const dialog = document.getElementById('product-settings-dialog');
+  if (!dialog || !productsPage) return;
+  const form = document.getElementById('product-settings-form');
+  const fields = document.getElementById('product-settings-fields');
+  const notice = document.getElementById('product-settings-notice');
+  const retry = document.getElementById('product-settings-retry');
+  const close = document.getElementById('product-settings-close');
+  const save = document.getElementById('product-settings-save');
+  const check = document.getElementById('product-settings-check-browser');
+  const publicFields = Array.from(fields.querySelectorAll('[name]'));
+  const slots = Array.from(fields.querySelectorAll('[data-product-slot]'));
+  const labels = {saved:'已保存', absent:'尚未配置', unreadable:'无法读取'};
+  let project = null;
+  let revision = null;
+  let credentialStorage = false;
+  let busy = false;
+
+  function render(result, replaceValues) {
+    if (replaceValues) {
+      revision = result.revision;
+      for (const input of publicFields) {
+        const [group, field] = input.name.split('.');
+        input.value = result[group]?.[field] ?? '';
+      }
+    }
+    credentialStorage = result.capabilities?.secretStorage === true;
+    for (const row of slots) {
+      const status = result.entries?.[row.dataset.productSlot];
+      row.querySelector('[data-slot-state]').textContent = labels[status] ?? '';
+      row.querySelector('[data-slot-clear]').hidden = !status || status === 'absent';
+      for (const control of row.querySelectorAll('input, button')) control.disabled = !credentialStorage;
+    }
+  }
+
+  async function run(action, message, replaceValues = false) {
+    if (busy || !project || (!revision && action.type !== 'read')) return false;
+    const native = window.__TAURI_INTERNALS__;
+    if (!native?.invoke) {
+      notice.textContent = '请在桌面工作台内打开商品设置。';
+      retry.hidden = false;
+      return false;
+    }
+    busy = true;
+    fields.disabled = close.disabled = save.disabled = retry.disabled = true;
+    notice.textContent = action.type === 'checkBrowser' ? '正在检查本机比特接口…' : '';
+    try {
+      const result = await native.invoke('workbench_product_settings', {project, action});
+      if (action.type === 'checkBrowser') {
+        notice.textContent = result.message;
+      } else {
+        if (typeof result.revision !== 'string' || !/^[0-9a-f]{64}$/.test(result.revision)) {
+          throw new Error('商品设置没有返回有效回执。');
+        }
+        render(result, replaceValues);
+        notice.textContent = message || (!credentialStorage ? '无法核对本机凭据存储。' : '');
+      }
+      retry.hidden = true;
+      return true;
+    } catch (error) {
+      notice.textContent = String(error?.message ?? error ?? '商品设置操作未完成。');
+      retry.hidden = false;
+      return false;
+    } finally {
+      busy = false;
+      retry.disabled = close.disabled = false;
+      fields.disabled = save.disabled = !revision;
+    }
+  }
+
+  productsPage.addEventListener('click', event => {
+    const target = event.target.closest('[data-product-settings]');
+    if (!target || dialog.open) return;
+    project = target.dataset.productSettings;
+    revision = null;
+    credentialStorage = false;
+    fields.disabled = save.disabled = true;
+    retry.hidden = true;
+    form.reset();
+    render({}, false);
+    dialog.showModal();
+    void run({type:'read'}, '', true);
+  });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const patch = {};
+    for (const control of publicFields) {
+      const [group, field] = control.name.split('.');
+      (patch[group] ??= {})[field] = control.value;
+    }
+    void run({type:'save',patch,revision}, '设置已保存。', true);
+  });
+  for (const row of slots) {
+    const input = row.querySelector('input');
+    const slot = row.dataset.productSlot;
+    row.querySelector('[data-slot-save]').addEventListener('click', async () => {
+      if (credentialStorage && input.value && await run({type:'setSecret',slot,value:input.value}, '凭据已保存。')) {
+        input.value = '';
+      }
+    });
+    row.querySelector('[data-slot-clear]').addEventListener('click', async () => {
+      if (credentialStorage && await run({type:'setSecret',slot,value:null}, '凭据已清除。')) {
+        input.value = '';
+      }
+    });
+  }
+  check.addEventListener('click', () => void run({type:'checkBrowser',revision}, ''));
+  retry.addEventListener('click', () => void run({type:'read'}, '', true));
+  close.addEventListener('click', () => { if (!busy) dialog.close(); });
+  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+  dialog.addEventListener('close', () => { project = null; revision = null; form.reset(); });
+}
+
+
 function bindLocalPublishing() {
   const dialog = document.getElementById('publishing-local-dialog');
   const draftForm = document.getElementById('publishing-local-draft');
@@ -1719,6 +1833,7 @@ try {
   bindRongjingTemplateEditor();
   bindLocalPublishing();
   bindFeishuSettings();
+  bindProductSettings();
   bindYixiaoerSettings();
   bindBitBrowserSettings();
   bindPublishingScheduleSettings();

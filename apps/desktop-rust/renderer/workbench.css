@@ -284,3 +284,9 @@ body { margin: 0; }
 .product-preview-images img { display: block; max-width: min(72vw, 780px); max-height: 64vh; object-fit: contain; }
 .product-conversations { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 10px; }
 .product-template-choice { display: flex; align-items: center; gap: 4px; margin-block: 5px; }
+#product-settings-dialog { width: min(680px, 85vw); max-height: 82vh; }
+#product-settings-fields { display: grid; gap: 10px; border: 0; padding: 0; }
+#product-settings-fields fieldset { display: grid; gap: 8px; border: 1px solid rgb(0 0 0 / 12%); border-radius: 7px; padding: 10px 12px; }
+#product-settings-fields label { display: grid; gap: 3px; }
+#product-settings-fields input { font: inherit; padding: 5px 8px; }
+.product-credential { display: flex; align-items: end; flex-wrap: wrap; gap: 6px; }

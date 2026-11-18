@@ -121,6 +121,50 @@
           <button value="confirm" type="submit">移入回收区</button>
         </form>
       </dialog>
+      <dialog id="product-settings-dialog" aria-labelledby="product-settings-title">
+        <h2 id="product-settings-title">商品设置</h2>
+        <p id="product-settings-notice" role="status"></p>
+        <form id="product-settings-form">
+          <fieldset id="product-settings-fields" disabled>
+            <fieldset>
+              <legend>百度网盘</legend>
+              <label>资料连接地址<input type="url" name="mcp.url" maxlength="2048"></label>
+              <label>上传应用 ID<input name="upload.clientId" maxlength="256"></label>
+              <div class="product-credential" data-product-slot="mcpToken">
+                <label>资料连接凭据<input type="password" autocomplete="new-password" maxlength="8192"></label>
+                <span data-slot-state></span><button type="button" data-slot-save>保存凭据</button><button type="button" data-slot-clear>清除凭据</button>
+              </div>
+              <div class="product-credential" data-product-slot="baiduAccessToken">
+                <label>上传凭据<input type="password" autocomplete="new-password" maxlength="8192"></label>
+                <span data-slot-state></span><button type="button" data-slot-save>保存凭据</button><button type="button" data-slot-clear>清除凭据</button>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>商品上传店铺</legend>
+              <label>店铺名称<input name="qianfan.shopName" maxlength="256"></label>
+              <label>比特窗口 ID<input name="qianfan.windowId" maxlength="256"></label>
+              <label>比特接口地址<input type="url" name="qianfan.bitBrowserUrl" maxlength="2048"></label>
+              <button type="button" id="product-settings-check-browser">检查本机比特接口</button>
+            </fieldset>
+            <fieldset>
+              <legend>飞书商品资料</legend>
+              <label>应用 ID<input name="feishu.appId" maxlength="256"></label>
+              <label>多维表格 ID<input name="feishu.appToken" maxlength="256"></label>
+              <label>商品表 ID<input name="feishu.productTableId" maxlength="256"></label>
+              <label>规格表 ID<input name="feishu.skuTableId" maxlength="256"></label>
+              <div class="product-credential" data-product-slot="feishuAppSecret">
+                <label>应用凭据<input type="password" autocomplete="new-password" maxlength="8192"></label>
+                <span data-slot-state></span><button type="button" data-slot-save>保存凭据</button><button type="button" data-slot-clear>清除凭据</button>
+              </div>
+            </fieldset>
+          </fieldset>
+          <div class="dialog-actions">
+            <button type="button" id="product-settings-retry" hidden>重新读取设置</button>
+            <button type="button" id="product-settings-close">关闭</button>
+            <button type="submit" id="product-settings-save" disabled>保存设置</button>
+          </div>
+        </form>
+      </dialog>
     </main>
     <main id="publishing-page" class="rongjing-page" hidden>
       <header class="rongjing-header"><h1>发布排期</h1><button id="publishing-refresh" type="button">刷新</button></header>

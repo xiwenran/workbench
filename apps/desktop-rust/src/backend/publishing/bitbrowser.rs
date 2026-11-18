@@ -9,6 +9,12 @@ use std::{
 
 mod cdp;
 mod client;
+pub(in crate::backend) fn verify_local_product_browser(address: &str) -> Result<(), String> {
+    let mut url = tauri::Url::parse(address).map_err(|_| "商品浏览器地址无效")?;
+    url.set_path("/");
+    let connection = client::Connection::new(url.as_str(), None, 0)?;
+    runtime()?.block_on(connection.health())
+}
 mod process;
 mod window;
 pub(in crate::backend::publishing) use cdp::{

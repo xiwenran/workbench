@@ -25,7 +25,8 @@ mod media;
 mod transport;
 pub(crate) use connection::SettingsAction;
 pub(in crate::backend) use connection::{apply_settings, ConnectionState};
-pub(super) use connection::{integration_state, read_settings_root};
+pub(super) use connection::integration_state;
+pub(in crate::backend) use connection::{persist_account_slot, read_settings_root};
 pub(super) use media::MediaBatch;
 pub(super) use transport::{get_yixiaoer, submit_yixiaoer, upload_yixiaoer_asset, valid_yixiaoer_upload};
 
@@ -382,7 +383,7 @@ fn read_profile(
     })
 }
 
-fn account_slot(directory: &Dir, slot: &'static str) -> Result<Option<String>, String> {
+pub(in crate::backend) fn account_slot(directory: &Dir, slot: &'static str) -> Result<Option<String>, String> {
     let name = format!("{slot}.json");
     let mut options = OpenOptions::new();
     options.read(true).follow(FollowSymlinks::No);

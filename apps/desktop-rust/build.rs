@@ -8,6 +8,7 @@ fn main() {
         "workbench_feishu_settings",
         "workbench_yixiaoer_settings",
         "workbench_bitbrowser_settings",
+        "workbench_product_settings",
         "workbench_register_knowledge",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(native))

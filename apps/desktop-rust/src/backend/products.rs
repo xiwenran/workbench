@@ -17,6 +17,7 @@ use std::{
 use time::{macros::format_description, OffsetDateTime};
 use uuid::Uuid;
 mod conversation;
+pub(super) mod settings;
 
 const PREFIX: &str = "/api/xiaohongshu-products/";
 const TEMPLATES: &[(&str, &str)] = &[

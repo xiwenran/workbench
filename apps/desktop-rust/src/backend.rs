@@ -23,6 +23,7 @@ mod turn_queue;
 mod history;
 mod knowledge;
 mod products;
+pub(crate) use products::settings::Action as ProductSettingsAction;
 pub(crate) mod document_export;
 mod publishing;
 pub(crate) use publishing::{BitBrowserSettingsAction, FeishuSettingsAction, YixiaoerSettingsAction};
@@ -130,6 +131,7 @@ struct Backend {
     workspace: Workspace,
     confirmed_requests: Arc<AtomicU8>,
     native_mutation: Mutex<()>,
+    product_settings: Mutex<()>,
     selected_images: crate::conversations::preview::SelectedImages,
     queues: turn_queue::Queues,
     visual_pending: Mutex<std::collections::HashSet<(String, String)>>,
@@ -183,6 +185,7 @@ impl Server {
             ),
             confirmed_requests: Arc::clone(&confirmed_requests),
             native_mutation: Mutex::new(()),
+            product_settings: Mutex::new(()),
             selected_images: selected_images.clone(),
             queues,
             visual_pending: Mutex::new(Default::default()),
@@ -303,6 +306,13 @@ impl Server {
     ) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
         let backend = Arc::clone(&self.backend);
         move || publishing::update_bitbrowser_settings(&backend, &project, action)
+    }
+
+    pub(crate) fn product_settings_action(
+        &self, project: String, action: ProductSettingsAction,
+    ) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || products::settings::apply(&backend, &project, action)
     }
 }
 

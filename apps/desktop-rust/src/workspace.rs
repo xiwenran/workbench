@@ -147,6 +147,21 @@ impl Workspace {
         write_json(&state.join(PERSISTENCE_FILE), &settings)
     }
 
+    pub(crate) fn update_product_fields(
+        &self,
+        update: impl FnOnce(&Value) -> Result<Value, String>,
+    ) -> Result<(), Box<dyn Error>> {
+        let _guard = self.settings_guard.lock().map_err(|_| "工作台设置暂不可写")?;
+        let mut settings = self.load_settings()?;
+        let map = settings.as_object_mut().ok_or("工作台设置格式无效")?;
+        let integrations = map.entry("integrations").or_insert_with(|| json!({}))
+            .as_object_mut().ok_or("工作台连接设置格式无效")?;
+        let current = integrations.get("products").cloned().unwrap_or_else(|| json!({}));
+        integrations.insert("products".into(), update(&current)?);
+        let state = crate::profile::safe_subdir(&self.app_data, "state")?;
+        write_json(&state.join(PERSISTENCE_FILE), &settings)
+    }
+
     fn load_settings(&self) -> Result<Value, Box<dyn Error>> {
         let path = self.app_data.join("state").join(PERSISTENCE_FILE);
         if exists_as_scoped_file(&path)? {
