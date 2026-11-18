@@ -402,7 +402,7 @@ pub(in crate::backend) fn persist_account_slot(app_data: &Path, slot: &'static s
 }
 
 #[cfg(unix)]
-pub(super) fn private_new_file(path: &Path) -> io::Result<File> {
+pub(in crate::backend) fn private_new_file(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
         .read(true)
@@ -469,7 +469,7 @@ fn feishu_settings_round_trip_legacy_format_and_keep_entry_values_host_only() {
 }
 
 #[cfg(windows)]
-pub(super) fn private_new_file(path: &Path) -> io::Result<File> {
+pub(in crate::backend) fn private_new_file(path: &Path) -> io::Result<File> {
     use std::{
         os::windows::{ffi::OsStrExt, io::FromRawHandle},
         ptr,

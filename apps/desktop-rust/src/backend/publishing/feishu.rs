@@ -27,7 +27,7 @@ pub(in crate::backend) use transport::system_command;
 pub(crate) use connection::SettingsAction;
 pub(in crate::backend) use connection::{apply_settings, ConnectionState};
 pub(super) use connection::integration_state;
-pub(in crate::backend) use connection::{persist_account_slot, read_settings_root};
+pub(in crate::backend) use connection::{persist_account_slot, private_new_file, read_settings_root};
 pub(super) use media::MediaBatch;
 pub(super) use transport::{get_yixiaoer, submit_yixiaoer, upload_yixiaoer_asset, valid_yixiaoer_upload};
 

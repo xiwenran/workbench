@@ -19,6 +19,7 @@ use uuid::Uuid;
 mod conversation;
 mod netdisk;
 mod tool;
+mod upload;
 pub(super) use tool::bind as bind_conversation_tool;
 pub(crate) use tool::spec as conversation_tool_spec;
 pub(super) mod settings;
@@ -44,6 +45,8 @@ pub(super) enum Action {
     Batch,
     ListConversations(String, Option<String>),
     StartConversation,
+    UploadAccount(String),
+    UploadFile,
 }
 
 pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
@@ -60,6 +63,12 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         }
         (&Method::POST, "templates") => Some(Action::Add),
         (&Method::POST, "batches") => Some(Action::Batch),
+        (&Method::POST, "drive/upload") => Some(Action::UploadFile),
+        (&Method::GET, "drive/upload/account") => {
+            let url = tauri::Url::parse(&format!("http://localhost{uri}")).ok()?;
+            let (_, project) = url.query_pairs().find(|(key, _)| key == "projectId")?;
+            Some(Action::UploadAccount(project.into_owned()))
+        }
         (&Method::POST, "conversations") => Some(Action::StartConversation),
         (&Method::GET, "conversations") => {
             let url = tauri::Url::parse(&format!("http://localhost{uri}")).ok()?;
@@ -104,7 +113,7 @@ pub(super) async fn handle(
 ) -> Response<Body> {
     let body = if matches!(
         action,
-        Action::Add | Action::Batch | Action::StartConversation
+        Action::Add | Action::Batch | Action::StartConversation | Action::UploadFile
     ) {
         match Limited::new(request.into_body(), 32768).collect().await {
             Ok(body) => body.to_bytes(),
@@ -117,6 +126,17 @@ pub(super) async fn handle(
         let app = &backend.engine.app_data;
         let resources = backend.engine.runtime.resources();
         match action {
+            Action::UploadAccount(project) => Ok(json_response(
+                StatusCode::OK,
+                upload::account(&backend, &project)?,
+            )),
+            Action::UploadFile => {
+                let input = serde_json::from_slice(&body).map_err(|_| "商品上传请求格式无效")?;
+                Ok(json_response(
+                    StatusCode::OK,
+                    upload::upload(&backend, input)?,
+                ))
+            }
             Action::StartConversation => {
                 let input = serde_json::from_slice(&body).map_err(|_| "商品会话请求格式无效")?;
                 Ok(json_response(
@@ -484,12 +504,12 @@ fn preview(resources: &Path, app: &Path, id: &str) -> Result<Image, String> {
     Ok(Image { bytes, kind })
 }
 
-fn source_image(path: &Path, root: &Dir, source: &str) -> Result<Image, String> {
+fn source_parent(path: &Path, root: &Dir, source: &str) -> Result<(Dir, String, PathBuf), String> {
     let source = Path::new(source);
     let relative = if source.is_absolute() {
         source
             .strip_prefix(path)
-            .map_err(|_| "参考图须在当前商品工作区内")?
+            .map_err(|_| "源文件须在当前商品工作区内")?
     } else {
         source
     };
@@ -500,13 +520,18 @@ fn source_image(path: &Path, root: &Dir, source: &str) -> Result<Image, String> 
             _ => None,
         })
         .collect::<Option<Vec<_>>>()
-        .ok_or("参考图须在当前商品工作区内")?;
-    let (name, parents) = parts.split_last().ok_or("参考图路径无效")?;
+        .ok_or("源文件须在当前商品工作区内")?;
+    let (name, parents) = parts.split_last().ok_or("源文件路径无效")?;
     let mut folder = root.try_clone().map_err(|_| "商品工作区无法读取")?;
     for parent in parents {
-        folder = child(&folder, parent)?.ok_or("找不到原参考图目录")?;
+        folder = child(&folder, parent)?.ok_or("找不到源文件目录")?;
     }
-    let bytes = read_limited(&folder, name, MAX_IMAGE)?;
+    Ok((folder, (*name).into(), path.join(relative)))
+}
+
+fn source_image(path: &Path, root: &Dir, source: &str) -> Result<Image, String> {
+    let (folder, name, _) = source_parent(path, root, source)?;
+    let bytes = read_limited(&folder, &name, MAX_IMAGE)?;
     Ok(Image {
         kind: ImageKind::from_bytes(&bytes)?,
         bytes,

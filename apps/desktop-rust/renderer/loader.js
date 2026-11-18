@@ -1004,6 +1004,93 @@ function bindFeishuSettings() {
   });
 }
 
+function bindProductUpload() {
+  const form = document.getElementById('product-upload-form');
+  if (!form || !productsPage) return;
+  const fields = document.getElementById('product-upload-fields');
+  const accountLabel = document.getElementById('product-upload-account');
+  const notice = document.getElementById('product-upload-notice');
+  const retry = document.getElementById('product-upload-retry');
+  const confirmation = document.getElementById('product-upload-confirmed');
+  let project = null;
+  let account = null;
+  let busy = false;
+  const base = '/api/xiaohongshu-products/drive/upload';
+
+  function status(message) { notice.textContent = message; }
+  function buttons() {
+    fields.disabled = busy || !account;
+    retry.disabled = busy;
+  }
+  async function load() {
+    if (!project || busy) return;
+    account = null;
+    confirmation.checked = false;
+    busy = true;
+    buttons();
+    accountLabel.textContent = '';
+    status('正在核对上传账号…');
+    try {
+      const response = await fetch(base + '/account?projectId=' + encodeURIComponent(project), {
+        credentials:'same-origin',redirect:'error'
+      });
+      const data = await response.json();
+      if (!response.ok || data.projectId !== project || !/^[0-9]{1,25}$/.test(data.accountId ?? '')) {
+        throw new Error(data.error ?? '未取得可核对的上传账号。');
+      }
+      account = data.accountId;
+      accountLabel.textContent = '上传账号 ' + account;
+      status('');
+    } catch (error) {
+      status(error.message ?? '上传账号暂不可核对。');
+    } finally {
+      busy = false;
+      buttons();
+    }
+  }
+
+  productsPage.addEventListener('click', event => {
+    const opener = event.target.closest('[data-product-file-upload]');
+    if (!opener) return;
+    form.hidden = false;
+    if (!busy && project !== opener.dataset.productFileUpload) {
+      project = opener.dataset.productFileUpload;
+      form.reset();
+      void load();
+    }
+  });
+  retry.addEventListener('click', () => void load());
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (busy || !account || !confirmation.checked) return;
+    const sourcePath = fields.querySelector('[name="sourcePath"]').value;
+    const remoteDirectory = fields.querySelector('[name="remoteDirectory"]').value;
+    const input = {projectId:project,expectedAccountId:account,sourcePath,remoteDirectory,confirmed:true};
+    busy = true;
+    buttons();
+    status('正在传输并核对网盘结果…');
+    try {
+      const response = await fetch(base, {
+        method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(input)
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error ?? '商品文件上传未完成。');
+      if (data.accountId !== account) throw new Error('上传回执与原确认账号不一致，请核对。');
+      if (data.status === 'uploaded') status('网盘已确认文件 ' + data.remotePath);
+      else if (data.status === 'unknown') status('原提交结果待核对。重新确认同一文件与目标可回查原结果。');
+      else status('尚未取得确认的网盘回执，请核对原记录。');
+    } catch (error) {
+      status(error.message ?? '上传回执暂未确认。');
+    } finally {
+      busy = false;
+      confirmation.checked = false;
+      buttons();
+    }
+  });
+}
+
+
 function bindProductSettings() {
   const dialog = document.getElementById('product-settings-dialog');
   if (!dialog || !productsPage) return;
@@ -1837,6 +1924,7 @@ try {
   bindLocalPublishing();
   bindFeishuSettings();
   bindProductSettings();
+  bindProductUpload();
   bindYixiaoerSettings();
   bindBitBrowserSettings();
   bindPublishingScheduleSettings();

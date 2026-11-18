@@ -108,6 +108,18 @@
           </details>
         </div>
         <div id="products-content" aria-live="polite"></div>
+        <form id="product-upload-form" class="product-upload" hidden>
+          <h2>上传单个文件</h2>
+          <p id="product-upload-account"></p>
+          <p id="product-upload-notice" role="status"></p>
+          <button type="button" id="product-upload-retry">重新核对账号</button>
+          <fieldset id="product-upload-fields" disabled>
+            <label>商品工作区中的文件路径<input name="sourcePath" required></label>
+            <label>网盘目标目录<input name="remoteDirectory" placeholder="/apps/应用名/目标目录" required></label>
+            <label><input type="checkbox" id="product-upload-confirmed" required>确认本次账号、文件和网盘目标目录</label>
+            <button type="submit">确认上传</button>
+          </fieldset>
+        </form>
       </section>
       <dialog id="product-preview" aria-label="商品模板预览">
         <form method="dialog" class="dialog-actions"><button autofocus type="submit">关闭预览</button></form>

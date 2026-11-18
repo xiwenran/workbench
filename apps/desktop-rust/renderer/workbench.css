@@ -290,3 +290,8 @@ body { margin: 0; }
 #product-settings-fields label { display: grid; gap: 3px; }
 #product-settings-fields input { font: inherit; padding: 5px 8px; }
 .product-credential { display: flex; align-items: end; flex-wrap: wrap; gap: 6px; }
+.product-upload { margin-block: 15px; }
+.product-upload fieldset { display: grid; gap: 8px; border: 0; padding: 8px 0; }
+.product-upload label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.product-upload input:not([type="checkbox"]) { min-width: min(280px, 70vw); font: inherit; padding: 5px 8px; }
+.product-upload fieldset button { justify-self: start; }
