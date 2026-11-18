@@ -482,6 +482,12 @@ function bindYixiaoerSettings() {
     }
   }
   publishingPage.addEventListener('click', event => {
+    const cancel = event.target.closest('[data-cancel-preparation]');
+    if (cancel) {
+      transfer(JSON.stringify({action:'cancel',id:cancel.dataset.cancelPreparation}),
+        (ptr,len) => wasm.update_publishing_preparations(ptr,len));
+      return;
+    }
     const button = event.target.closest('[data-yixiaoer-settings]');
     if (!button || dialog.open) return;
     project = button.dataset.yixiaoerSettings;
@@ -1554,6 +1560,16 @@ try {
     publishingPage.querySelector(`[data-publishing-panel="${id}"]`)?.focus({ preventScroll: true });
   });
   publishingPage.addEventListener('submit', event => {
+    const preparation = event.target.closest('[data-schedule-prepare]');
+    if (preparation) {
+      event.preventDefault();
+      const records = [...preparation.querySelectorAll('input[data-prepare-record]:checked')].map(input => ({
+        recordId: input.dataset.prepareRecord, platform: input.dataset.platform,
+      }));
+      transfer(JSON.stringify({action:'create',scanId:preparation.dataset.schedulePrepare,requestId:crypto.randomUUID(),records}),
+        (ptr,len) => wasm.update_publishing_preparations(ptr,len));
+      return;
+    }
     const form = event.target.closest('[data-yixiaoer-authorization]');
     if (!form) return;
     event.preventDefault();

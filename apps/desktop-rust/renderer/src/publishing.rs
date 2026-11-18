@@ -19,6 +19,16 @@ struct Page {
     feishu: RemoteRecords,
     yixiaoer: Accounts,
     scan: ScheduleScan,
+    preparations: Preparations,
+}
+
+#[derive(Default)]
+struct Preparations {
+    pending: Option<(u32, bool)>,
+    rows: Vec<Value>,
+    error: String,
+    notice: String,
+    retry: Option<(String, String)>,
 }
 
 #[derive(Default)]
@@ -76,11 +86,13 @@ pub(super) fn workspace(value: &Value) {
         page.feishu = RemoteRecords::default();
         page.yixiaoer = Accounts::default();
         page.scan = ScheduleScan::default();
+        page.preparations = Preparations::default();
         page.opened
     });
     if refresh {
         reload_publishing();
         load_schedule_scan();
+        load_preparations();
     }
 }
 
@@ -89,6 +101,100 @@ pub extern "C" fn open_publishing() {
     STATE.with(|state| state.borrow_mut().opened = true);
     reload_publishing();
     load_schedule_scan();
+    load_preparations();
+}
+
+fn load_preparations() {
+    let outgoing = STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        if page.preparations.pending.is_some() {
+            return None;
+        }
+        let path = format!(
+            "/api/publishing/projects/{}/preparations",
+            page.project.as_ref()?
+        );
+        let request = next_request();
+        page.preparations.pending = Some((request, false));
+        Some((path, request))
+    });
+    if let Some((path, request)) = outgoing {
+        unsafe { get(path.as_ptr(), path.len(), request) };
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn update_publishing_preparations(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
+        return;
+    };
+    let outgoing = STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        if page.panel != 2 || page.activity || page.preparations.pending.is_some() {
+            return None;
+        }
+        let project = page.project.clone()?;
+        let (url, body) = match input["action"].as_str()? {
+            "cancel" => {
+                let id = input["id"].as_str()?;
+                if !page
+                    .preparations
+                    .rows
+                    .iter()
+                    .any(|plan| plan["id"] == id && plan["phase"] == "awaiting_materials")
+                {
+                    return None;
+                }
+                (
+                    "/api/publishing/preparations/cancel",
+                    json!({"projectId":project,"id":id}),
+                )
+            }
+            "create" => {
+                let current = page.scan.result.as_ref()?;
+                let scan_id = input["scanId"].as_str()?;
+                if current["scanId"] != scan_id {
+                    return None;
+                }
+                let rows = input["records"].as_array()?;
+                if rows.is_empty() {
+                    page.preparations.error = "请先选择需要准备的排期记录。".into();
+                    page.render();
+                    return None;
+                }
+                let key = json!([scan_id, rows]).to_string();
+                let previous = page
+                    .preparations
+                    .retry
+                    .as_ref()
+                    .filter(|(signature, _)| signature == &key)
+                    .map(|(_, id)| id.clone());
+                let request_id = previous.or_else(|| {
+                    input["requestId"]
+                        .as_str()
+                        .filter(|id| thread_id(id))
+                        .map(str::to_owned)
+                })?;
+                page.preparations.retry = Some((key, request_id.clone()));
+                (
+                    "/api/publishing/preparations",
+                    json!({"projectId":project,
+                    "scanId":scan_id,"requestId":request_id,"records":rows}),
+                )
+            }
+            _ => return None,
+        };
+        let request = next_request();
+        page.preparations.pending = Some((request, true));
+        page.preparations.error.clear();
+        page.preparations.notice.clear();
+        page.render();
+        Some((url, body.to_string(), request))
+    });
+    if let Some((url, body, request)) = outgoing {
+        post(url.as_ptr(), url.len(), body.as_ptr(), body.len(), request);
+    }
 }
 
 fn load_schedule_scan() {
@@ -354,6 +460,50 @@ pub(super) fn receive(request: u32, status: u32, value: Option<&Value>) -> bool 
     STATE.with(|state| {
         let mut page = state.borrow_mut();
         if page
+            .preparations
+            .pending
+            .is_some_and(|(expected, _)| expected == request)
+        {
+            let mutation = page
+                .preparations
+                .pending
+                .take()
+                .is_some_and(|(_, mutation)| mutation);
+            if let Some(data) = value.filter(|_| status == 200) {
+                if mutation {
+                    if let Some(id) = data["id"].as_str().filter(|id| thread_id(id)) {
+                        if let Some(index) = page
+                            .preparations
+                            .rows
+                            .iter()
+                            .position(|plan| plan["id"] == id)
+                        {
+                            page.preparations.rows[index] = data.clone();
+                        } else {
+                            page.preparations.rows.insert(0, data.clone());
+                        }
+                        page.preparations.retry = None;
+                        page.preparations.notice = if data["phase"] == "cancelled" {
+                            "准备任务已取消。".into()
+                        } else {
+                            "已加入准备清单。".into()
+                        };
+                    } else {
+                        page.preparations.error = "准备清单未收到有效回执，请刷新核对。".into();
+                    }
+                } else if data["projectId"].as_str() == page.project.as_deref() {
+                    page.preparations.rows = rows(&data["preparations"]).to_vec();
+                }
+            } else {
+                page.preparations.error = value
+                    .and_then(|data| data["error"].as_str())
+                    .unwrap_or("准备清单操作未完成，请刷新核对。")
+                    .into();
+            }
+            page.render();
+            return true;
+        }
+        if page
             .scan
             .request
             .is_some_and(|(expected, _)| expected == request)
@@ -537,7 +687,8 @@ impl Page {
                 1 => render_current(&mut html, data),
                 2 => {
                     if !self.activity {
-                        render_schedule_scan(&mut html, &self.scan);
+                        render_schedule_scan(&mut html, &self.scan, &self.preparations);
+                        render_preparations(&mut html, &self.preparations);
                     }
                     render_schedule(&mut html, data, self.activity);
                 }
@@ -551,7 +702,7 @@ impl Page {
     }
 }
 
-fn render_schedule_scan(html: &mut String, scan: &ScheduleScan) {
+fn render_schedule_scan(html: &mut String, scan: &ScheduleScan, prepared: &Preparations) {
     let disabled = if scan.request.is_some() {
         " disabled"
     } else {
@@ -587,23 +738,119 @@ fn render_schedule_scan(html: &mut String, scan: &ScheduleScan) {
         if entries.is_empty() {
             html.push_str("<p>当前平台暂无待发布记录。</p>");
         } else {
-            html.push_str("<ul class=\"publishing-rows\">");
+            let scan_id = text(result, "scanId", "");
+            let selection = prepared
+                .retry
+                .as_ref()
+                .and_then(|(key, _)| serde_json::from_str::<Value>(key).ok())
+                .filter(|value| value[0] == result["scanId"]);
+            write!(html,"<form class=\"publishing-prepare\" data-schedule-prepare=\"{scan_id}\"><fieldset{}><legend>选择要准备的记录</legend><ul class=\"publishing-rows\">",
+                if prepared.pending.is_some() { " disabled" } else { "" }).unwrap();
+            let mut available = false;
             for row in entries {
+                let already = prepared
+                    .rows
+                    .iter()
+                    .filter(|plan| plan["phase"] == "awaiting_materials")
+                    .any(|plan| {
+                        rows(&plan["rows"]).iter().any(|selected| {
+                            selected["platform"] == row["platform"]
+                                && selected["recordId"] == row["recordId"]
+                        })
+                    });
+                let selectable =
+                    !already && matches!(row["status"].as_str(), Some("waiting" | "due"));
+                available |= selectable;
+                html.push_str("<li>");
+                if selectable {
+                    let checked = if selection.as_ref().is_some_and(|selection| {
+                        rows(&selection[1]).iter().any(|selected| {
+                            selected["platform"] == row["platform"]
+                                && selected["recordId"] == row["recordId"]
+                        })
+                    }) {
+                        " checked"
+                    } else {
+                        ""
+                    };
+                    write!(html,"<label><input type=\"checkbox\" data-prepare-record=\"{}\" data-platform=\"{}\"{checked}> {}</label>",
+                        text(row,"recordId",""),text(row,"platform",""),text(row,"title","未命名记录")).unwrap();
+                } else {
+                    write!(
+                        html,
+                        "<strong>{}</strong>",
+                        text(row, "title", "未命名记录")
+                    )
+                    .unwrap();
+                }
                 write!(
                     html,
-                    "<li><strong>{}</strong><span>{} · {} · {}</span><small>{}</small></li>",
-                    text(row, "title", "未命名记录"),
+                    "<span>{} · {} · {}</span><small>{}</small></li>",
                     platform(row),
                     text(row, "account", "账号未填写"),
                     text(row, "publishTimeDisplay", "时间未填写"),
-                    text(row, "reason", "需核对")
+                    if already {
+                        "已加入准备清单".into()
+                    } else {
+                        text(row, "reason", "需核对")
+                    }
                 )
                 .unwrap();
             }
             html.push_str("</ul>");
+            if available {
+                html.push_str("<button type=\"submit\">加入准备清单</button>");
+            }
+            html.push_str("</fieldset></form>");
         }
     }
     html.push_str("</section>");
+}
+
+fn render_preparations(html: &mut String, data: &Preparations) {
+    if !data.error.is_empty() {
+        write!(html, "<p role=\"alert\">{}</p>", escape(&data.error)).unwrap();
+    }
+    if !data.notice.is_empty() {
+        write!(html, "<p role=\"status\">{}</p>", escape(&data.notice)).unwrap();
+    }
+    if data.pending.is_some_and(|(_, mutation)| mutation) {
+        html.push_str("<p role=\"status\">正在核对准备清单…</p>");
+    }
+    if data.rows.is_empty() {
+        return;
+    }
+    html.push_str("<h3>发布准备清单</h3><ul class=\"publishing-rows\">");
+    for batch in &data.rows {
+        let phase = if batch["phase"] == "cancelled" {
+            "已取消"
+        } else {
+            "待准备素材"
+        };
+        let time = text(batch, "createdTime", "时间未知");
+        write!(html, "<li><strong>{phase}</strong><span>{time}</span><ul>").unwrap();
+        for row in rows(&batch["rows"]) {
+            write!(
+                html,
+                "<li>{} · {} · {}</li>",
+                text(row, "title", "未命名记录"),
+                text(row, "account", "账号未填写"),
+                text(row, "publishTimeDisplay", "时间未填写")
+            )
+            .unwrap();
+        }
+        html.push_str("</ul>");
+        if batch["phase"] == "awaiting_materials" && data.pending.is_none() {
+            write!(
+                html,
+                "<button type=\"button\" data-cancel-preparation=\"{}\">取消准备</button>",
+                text(batch, "id", "")
+            )
+            .unwrap();
+        }
+        html.push_str("</li>");
+    }
+    html.push_str("</ul>");
 }
 
 fn render_yixiaoer(html: &mut String, state: &Accounts, project: Option<&str>) {

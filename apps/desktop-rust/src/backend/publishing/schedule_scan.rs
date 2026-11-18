@@ -21,6 +21,12 @@ use std::{
 };
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
+mod prepare;
+pub(in crate::backend) use prepare::{
+    cancel as cancel_preparation, create as create_preparation, list as list_preparations,
+    route as preparation_route,
+};
+
 #[derive(Default)]
 pub(in crate::backend) struct State {
     gate: Mutex<()>,
@@ -142,14 +148,9 @@ fn scan(backend: &Backend, input: Input) -> Result<Value, String> {
         for item in &source.records {
             let id = item["recordId"].as_str().ok_or("飞书记录缺少编号")?;
             let fact = facts.record(source, id);
-            rows.push(project_row(
-                source.platform,
-                item,
-                &authorization,
-                &mappings,
-                fact,
-                now,
-            ));
+            let mut row = project_row(source.platform, item, &authorization, &mappings, fact, now);
+            row["scopeHash"] = json!(source.scope_hash(id)?);
+            rows.push(row);
         }
     }
     rows.sort_by(|a, b| a["publishTime"].as_str().cmp(&b["publishTime"].as_str()));
@@ -161,6 +162,7 @@ fn scan(backend: &Backend, input: Input) -> Result<Value, String> {
     let waiting_count = rows.iter().filter(|row| row["status"] == "waiting").count();
     let scanned_at = now.format(&Rfc3339).map_err(|_| "本机时间无效")?;
     let snapshot = json!({"projectId":input.project_id,"platforms":input.platforms,
+        "scanId":uuid::Uuid::new_v4().to_string(),
         "scannedAt":scanned_at,"scannedTime":super::display_time(&scanned_at),
         "rows":rows,"dueCount":due_count,"waitingCount":waiting_count,
         "reviewCount":rows.len()-due_count-waiting_count});
@@ -370,7 +372,7 @@ fn project_row(
     };
     json!({"recordId":row["recordId"],"title":row["title"],"platform":key,
         "account":account,"publishTime":row["publishTime"],"publishTimeDisplay":row["publishTimeDisplay"],
-        "status":classification,"reason":reason})
+        "recordFingerprint":row["recordFingerprint"],"status":classification,"reason":reason})
 }
 
 fn project_tasks(
