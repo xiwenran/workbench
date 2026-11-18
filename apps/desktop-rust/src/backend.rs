@@ -133,6 +133,7 @@ struct Backend {
     visual_pending: Mutex<std::collections::HashSet<(String, String)>>,
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
     publishing_feishu: Mutex<publishing::FeishuConnection>,
+    publishing_scan: publishing::ScheduleScanState,
     rongjing: rongjing::State,
     login: crate::account::LoginState,
     closing: Arc<AtomicBool>,
@@ -183,6 +184,7 @@ impl Server {
             visual_pending: Mutex::new(Default::default()),
             knowledge_editor: Mutex::new(Default::default()),
             publishing_feishu: Mutex::new(Default::default()),
+            publishing_scan: Default::default(),
             rongjing: Default::default(),
             login: Default::default(),
             closing: Arc::clone(&closing),
@@ -347,6 +349,10 @@ async fn route(
         publishing::yixiaoer_accounts(backend.clone(), request.uri()).await
     } else if method == Method::POST && path == "/api/zhifa/accounts/authorize" {
         publishing::authorize_yixiaoer_accounts(backend.clone(), request.into_body()).await
+    } else if method == Method::POST && path == "/api/publishing/schedule/scan" {
+        publishing::scan_schedule(backend.clone(), request.into_body()).await
+    } else if let Some(project) = (method == Method::GET).then(|| publishing::schedule_scan_route(path)).flatten() {
+        publishing::schedule_scan_latest(backend.clone(), project).await
     } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/search" | "/api/knowledge/resolve" | "/api/knowledge/asset") {
         knowledge::handle(backend.clone(), request.uri()).await
     } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference" | "/api/knowledge/editor/preview" | "/api/knowledge/editor/confirm") {

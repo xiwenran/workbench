@@ -11,6 +11,7 @@ use tauri::Url;
 
 mod authorization;
 pub(in crate::backend) use authorization::update as authorize;
+pub(super) use authorization::snapshot as saved_authorization;
 
 const UPLINK: &str = "https://www.yixiaoer.cn";
 const PAGE_SIZE: usize = 200;

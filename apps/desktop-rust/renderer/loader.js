@@ -1528,9 +1528,14 @@ try {
   document.getElementById('publishing-refresh').addEventListener('click', () => {
     const remote = publishingPage.querySelector('[data-feishu-read], [data-yixiaoer-read]');
     if (remote) remote.click();
-    else wasm.reload_publishing();
+    else wasm.open_publishing();
   });
   publishingPage.addEventListener('click', event => {
+    if (event.target.closest('[data-schedule-scan]')) {
+      const platform = Number(publishingPage.querySelector('[data-schedule-scan-platform]').value);
+      wasm.scan_publishing_schedule(platform);
+      return;
+    }
     if (event.target.closest('[data-yixiaoer-read]')) {
       wasm.load_yixiaoer_accounts();
       return;

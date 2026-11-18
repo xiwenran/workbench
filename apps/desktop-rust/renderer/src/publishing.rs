@@ -18,6 +18,15 @@ struct Page {
     activity: bool,
     feishu: RemoteRecords,
     yixiaoer: Accounts,
+    scan: ScheduleScan,
+}
+
+#[derive(Default)]
+struct ScheduleScan {
+    request: Option<(u32, bool)>,
+    platform: u32,
+    result: Option<Value>,
+    error: String,
 }
 
 #[derive(Default)]
@@ -66,10 +75,12 @@ pub(super) fn workspace(value: &Value) {
         page.error.clear();
         page.feishu = RemoteRecords::default();
         page.yixiaoer = Accounts::default();
+        page.scan = ScheduleScan::default();
         page.opened
     });
     if refresh {
         reload_publishing();
+        load_schedule_scan();
     }
 }
 
@@ -77,6 +88,54 @@ pub(super) fn workspace(value: &Value) {
 pub extern "C" fn open_publishing() {
     STATE.with(|state| state.borrow_mut().opened = true);
     reload_publishing();
+    load_schedule_scan();
+}
+
+fn load_schedule_scan() {
+    let outgoing = STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        if page.scan.request.is_some() {
+            return None;
+        }
+        let path = format!(
+            "/api/publishing/projects/{}/schedule-scan",
+            page.project.as_ref()?
+        );
+        let request = next_request();
+        page.scan.request = Some((request, false));
+        Some((path, request))
+    });
+    if let Some((path, request)) = outgoing {
+        unsafe { get(path.as_ptr(), path.len(), request) };
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn scan_publishing_schedule(platform: u32) {
+    let platforms = match platform {
+        0 => json!(["xiaohongshu"]),
+        1 => json!(["douyin"]),
+        2 => json!(["xiaohongshu", "douyin"]),
+        _ => return,
+    };
+    let outgoing = STATE.with(|state| {
+        let mut page = state.borrow_mut();
+        if page.panel != 2 || page.activity || page.scan.request.is_some() {
+            return None;
+        }
+        let body = json!({"projectId":page.project.as_ref()?,"platforms":platforms}).to_string();
+        let request = next_request();
+        page.scan.request = Some((request, true));
+        page.scan.platform = platform;
+        page.scan.result = None;
+        page.scan.error.clear();
+        page.render();
+        Some((body, request))
+    });
+    if let Some((body, request)) = outgoing {
+        let url = "/api/publishing/schedule/scan";
+        unsafe { post(url.as_ptr(), url.len(), body.as_ptr(), body.len(), request) };
+    }
 }
 
 #[no_mangle]
@@ -158,6 +217,10 @@ pub extern "C" fn invalidate_feishu_publishing() {
             status,
             ..RemoteRecords::default()
         };
+        page.scan = ScheduleScan {
+            platform: page.scan.platform,
+            ..ScheduleScan::default()
+        };
         page.render();
     });
 }
@@ -188,6 +251,10 @@ pub extern "C" fn invalidate_yixiaoer_accounts() {
     STATE.with(|state| {
         let mut page = state.borrow_mut();
         page.yixiaoer = Accounts::default();
+        page.scan = ScheduleScan {
+            platform: page.scan.platform,
+            ..ScheduleScan::default()
+        };
         page.render();
     });
 }
@@ -287,6 +354,29 @@ pub(super) fn receive(request: u32, status: u32, value: Option<&Value>) -> bool 
     STATE.with(|state| {
         let mut page = state.borrow_mut();
         if page
+            .scan
+            .request
+            .is_some_and(|(expected, _)| expected == request)
+        {
+            let scanning = page.scan.request.take().is_some_and(|(_, scan)| scan);
+            if let Some(data) = value.filter(|data| {
+                status == 200
+                    && data["projectId"].as_str() == page.project.as_deref()
+                    && data["rows"].is_array()
+            }) {
+                page.scan.result = Some(data.clone());
+            } else if status == 200 && !scanning && value.is_some_and(Value::is_null) {
+                page.scan.result = None;
+            } else if scanning {
+                page.scan.error = value
+                    .and_then(|reply| reply["error"].as_str())
+                    .unwrap_or("排期扫描未完成")
+                    .into();
+            }
+            page.render();
+            return true;
+        }
+        if page
             .yixiaoer
             .authorization
             .as_ref()
@@ -306,6 +396,10 @@ pub(super) fn receive(request: u32, status: u32, value: Option<&Value>) -> bool 
                 }
                 page.yixiaoer.authorization = None;
                 page.yixiaoer.notice = "账号授权已保存。".into();
+                page.scan = ScheduleScan {
+                    platform: page.scan.platform,
+                    ..ScheduleScan::default()
+                };
             } else {
                 if let Some(edit) = page.yixiaoer.authorization.as_mut() {
                     edit.request = None;
@@ -441,7 +535,12 @@ impl Page {
             match self.panel {
                 0 => render_status(&mut html, data),
                 1 => render_current(&mut html, data),
-                2 => render_schedule(&mut html, data, self.activity),
+                2 => {
+                    if !self.activity {
+                        render_schedule_scan(&mut html, &self.scan);
+                    }
+                    render_schedule(&mut html, data, self.activity);
+                }
                 _ => render_windows(&mut html, data),
             }
         } else if self.project.is_none() {
@@ -450,6 +549,61 @@ impl Page {
         html.push_str("</section>");
         html
     }
+}
+
+fn render_schedule_scan(html: &mut String, scan: &ScheduleScan) {
+    let disabled = if scan.request.is_some() {
+        " disabled"
+    } else {
+        ""
+    };
+    write!(html,"<section aria-label=\"飞书排期扫描\"><div class=\"publishing-tabs\"><label>扫描平台 <select data-schedule-scan-platform{disabled}>").unwrap();
+    for (index, name) in ["小红书", "抖音", "小红书和抖音"].into_iter().enumerate() {
+        let selected = if scan.platform as usize == index {
+            " selected"
+        } else {
+            ""
+        };
+        write!(html, "<option value=\"{index}\"{selected}>{name}</option>").unwrap();
+    }
+    write!(html,"</select></label><button type=\"button\" data-schedule-scan{disabled}>扫描飞书排期</button></div>").unwrap();
+    if scan.request.is_some_and(|(_, active)| active) {
+        html.push_str("<p role=\"status\">正在扫描飞书排期…</p>");
+    }
+    if !scan.error.is_empty() {
+        write!(html, "<p role=\"alert\">{}</p>", escape(&scan.error)).unwrap();
+    }
+    if let Some(result) = &scan.result {
+        let time = text(result, "scannedTime", "时间未知");
+        write!(
+            html,
+            "<h3>飞书排期</h3><p>扫描时间 {time} · 已到排期 {} 条 · 等待 {} 条 · 待核对 {} 条</p>",
+            result["dueCount"].as_u64().unwrap_or(0),
+            result["waitingCount"].as_u64().unwrap_or(0),
+            result["reviewCount"].as_u64().unwrap_or(0)
+        )
+        .unwrap();
+        let entries = rows(&result["rows"]);
+        if entries.is_empty() {
+            html.push_str("<p>当前平台暂无待发布记录。</p>");
+        } else {
+            html.push_str("<ul class=\"publishing-rows\">");
+            for row in entries {
+                write!(
+                    html,
+                    "<li><strong>{}</strong><span>{} · {} · {}</span><small>{}</small></li>",
+                    text(row, "title", "未命名记录"),
+                    platform(row),
+                    text(row, "account", "账号未填写"),
+                    text(row, "publishTimeDisplay", "时间未填写"),
+                    text(row, "reason", "需核对")
+                )
+                .unwrap();
+            }
+            html.push_str("</ul>");
+        }
+    }
+    html.push_str("</section>");
 }
 
 fn render_yixiaoer(html: &mut String, state: &Accounts, project: Option<&str>) {

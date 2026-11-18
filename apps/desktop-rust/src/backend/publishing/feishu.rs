@@ -99,13 +99,13 @@ impl ProjectAnchor {
 }
 
 #[derive(Clone, Copy)]
-enum Platform {
+pub(super) enum Platform {
     Xiaohongshu,
     Douyin,
 }
 
 impl Platform {
-    fn key(self) -> &'static str {
+    pub(super) fn key(self) -> &'static str {
         match self {
             Self::Xiaohongshu => "xiaohongshu",
             Self::Douyin => "douyin",
@@ -117,7 +117,7 @@ impl Platform {
             Self::Douyin => "抖音发布状态",
         }
     }
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Xiaohongshu => "小红书",
             Self::Douyin => "抖音",
@@ -129,6 +129,108 @@ impl Platform {
             Self::Douyin => "douyinAppToken",
         }
     }
+}
+
+pub(super) struct ScanSource {
+    pub(super) platform: Platform,
+    pub(super) records: Vec<Value>,
+    base: String,
+    table: String,
+}
+
+impl ScanSource {
+    #[cfg(test)]
+    pub(super) fn fixture() -> Self {
+        Self {
+            platform: Platform::Xiaohongshu,
+            records: Vec::new(),
+            base: "fixture-base".into(),
+            table: "fixture-table".into(),
+        }
+    }
+
+    pub(super) fn scope_hash(&self, record: &str) -> Result<String, String> {
+        use sha2::{Digest, Sha256};
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Scope<'a> {
+            base_token: &'a str,
+            table_id: &'a str,
+            record_id: &'a str,
+            platform: &'a str,
+        }
+        let bytes = serde_json::to_vec(&Scope {
+            base_token: &self.base,
+            table_id: &self.table,
+            record_id: record,
+            platform: self.platform.key(),
+        })
+        .map_err(|_| "发布事实归属无效")?;
+        Ok(format!("{:x}", Sha256::digest(bytes)))
+    }
+
+    pub(super) fn matches_scope(&self, scope: &Value, record: &str) -> bool {
+        scope["baseToken"] == self.base
+            && scope["tableId"] == self.table
+            && scope["recordId"] == record
+            && scope["platform"] == self.platform.key()
+    }
+}
+
+pub(super) fn scan_pending(
+    backend: &Backend,
+    project: &str,
+    platform: Platform,
+    guard: impl Fn() -> Result<(), String>,
+) -> Result<ScanSource, String> {
+    let (profile, generation) = connection::resolve(backend, platform)?;
+    let mut cursor = String::new();
+    let mut token = None;
+    let mut seen = std::collections::HashSet::new();
+    let mut ids = std::collections::HashSet::new();
+    let mut records = Vec::new();
+    loop {
+        guard()?;
+        if !connection::unchanged(backend, generation) {
+            return Err("飞书连接已变化，请重新扫描".into());
+        }
+        let page = fetch_page(
+            &profile,
+            &RecordQuery {
+                project: project.into(),
+                platform,
+                cursor: cursor.clone(),
+                limit: 80,
+                status: "待发布".into(),
+            },
+            &transport::post,
+            &mut token,
+        )?;
+        for record in page["records"].as_array().ok_or("飞书排期返回格式无效")? {
+            let key = record["recordId"].as_str().ok_or("飞书记录缺少编号")?;
+            if !ids.insert(key.to_owned()) {
+                return Err("飞书排期分页出现重复记录，请重试".into());
+            }
+            records.push(record.clone());
+        }
+        let Some(next) = page["nextCursor"].as_str() else {
+            break;
+        };
+        if !seen.insert(next.to_owned()) {
+            return Err("飞书排期分页出现循环，请重试".into());
+        }
+        cursor = next.into();
+    }
+    guard()?;
+    if !connection::unchanged(backend, generation) {
+        return Err("飞书连接已变化，请重新扫描".into());
+    }
+    Ok(ScanSource {
+        platform,
+        records,
+        base: profile.app_token,
+        table: profile.table_id,
+    })
 }
 
 struct RecordQuery {
@@ -351,6 +453,15 @@ fn fetch_records(
     input: &RecordQuery,
     transport: impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
 ) -> Result<Value, String> {
+    fetch_page(profile, input, &transport, &mut None)
+}
+
+fn fetch_page(
+    profile: &Profile,
+    input: &RecordQuery,
+    transport: &impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
+    access: &mut Option<String>,
+) -> Result<Value, String> {
     let auth_url = Url::parse(&format!(
         "{FEISHU}/open-apis/auth/v3/tenant_access_token/internal"
     ))
@@ -380,15 +491,17 @@ fn fetch_records(
             {"field_name":input.platform.status_field(),"operator":"is","value":[input.status]}
         ]});
     }
-    let mut access = token()?;
-    let response = match transport(&records_url, Some(&access), &body) {
+    if access.is_none() {
+        *access = Some(token()?);
+    }
+    let response = match transport(&records_url, access.as_deref(), &body) {
         Ok(reply) if reply.status == 401 => {
-            access = token()?;
-            transport(&records_url, Some(&access), &body)?
+            *access = Some(token()?);
+            transport(&records_url, access.as_deref(), &body)?
         }
         Ok(reply) if matches!(reply.status, 408 | 429 | 502 | 503 | 504) => {
             std::thread::sleep(Duration::from_secs(2));
-            transport(&records_url, Some(&access), &body)?
+            transport(&records_url, access.as_deref(), &body)?
         }
         other => other?,
     };

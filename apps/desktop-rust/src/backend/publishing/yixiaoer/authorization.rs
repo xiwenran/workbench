@@ -173,7 +173,7 @@ fn map_accounts(
     Ok(result)
 }
 
-pub(super) fn snapshot(project: &Dir) -> Result<(Value, String, Value), String> {
+pub(in crate::backend::publishing) fn snapshot(project: &Dir) -> Result<(Value, String, Value), String> {
     let runtime = runtime_directory(project, false)?;
     let files = Files::read(runtime.as_ref())?;
     Ok((files.view(), files.revision(), files.bindings()))

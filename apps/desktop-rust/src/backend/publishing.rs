@@ -22,6 +22,7 @@ use time::{
 mod local;
 pub(super) use local::{handle as local_handle, route as local_route};
 mod feishu;
+mod schedule_scan;
 mod yixiaoer;
 pub(super) use feishu::handle as feishu_records;
 pub(super) use yixiaoer::{apply_settings as update_yixiaoer_settings, handle as yixiaoer_accounts};
@@ -29,6 +30,8 @@ pub(super) use yixiaoer::authorize as authorize_yixiaoer_accounts;
 pub(crate) use yixiaoer::SettingsAction as YixiaoerSettingsAction;
 pub(super) use feishu::{apply_settings as update_feishu_settings, ConnectionState as FeishuConnection};
 pub(crate) use feishu::SettingsAction as FeishuSettingsAction;
+pub(super) use schedule_scan::{handle as scan_schedule,latest as schedule_scan_latest,
+    route as schedule_scan_route,State as ScheduleScanState};
 
 pub(super) fn route(method: &Method, path: &str) -> Option<String> {
     let id = path
