@@ -129,6 +129,18 @@ fn yixiaoer(method: &str, url: &Url, api_key: &str, body: Option<&Value>) -> Res
                 && page == "page" && index.parse::<usize>().is_ok_and(|index|(1..=10).contains(&index))
                 && size == "size" && limit == "100")
         }
+        ("GET", "/api/overview/incremental", None) => {
+            let pairs: Vec<_> = url.query_pairs().collect();
+            match pairs.as_slice() {
+                [(platform,name),(start,from),(end,to),other @ ..]
+                  if platform == "platform" && matches!(name.as_ref(),"小红书"|"抖音")
+                    && start == "startTime" && end == "endTime"
+                    && from.parse::<i64>().ok().zip(to.parse::<i64>().ok())
+                        .is_some_and(|(from,to)|to.checked_sub(from).is_some_and(|span|(0..91*86_400_000).contains(&span))) =>
+                    other.is_empty() || matches!(other,[(key,name)] if key == "name" && super::valid_text(name,80)),
+                _=>false,
+            }
+        }
         ("GET", _, None) => {
             let parts = url.path_segments().map(|items| items.collect::<Vec<_>>());
             let mut query = url.query_pairs();
@@ -154,12 +166,17 @@ fn yixiaoer(method: &str, url: &Url, api_key: &str, body: Option<&Value>) -> Res
     let auth = serde_json::to_string(&format!("Authorization: {api_key}"))
         .map_err(|_| "无法准备蚁小二查询")?;
     let address = serde_json::to_string(url.as_str()).map_err(|_| "无法准备蚁小二查询")?;
-    let mut config = format!("url = {address}\nheader = {auth}\nheader = \"x-client: openclaw\"\nheader = \"Content-Type: application/json\"\n");
+    let client = if url.path() == "/api/overview/incremental" {
+        "header = \"x-client: web\"\nheader = \"x-platform: windows\"\nheader = \"x-version: 2.7.3\"\n"
+    } else {
+        "header = \"x-client: openclaw\"\nheader = \"Content-Type: application/json\"\n"
+    };
+    let mut config = format!("url = {address}\nheader = {auth}\n{client}");
     if let Some(body) = body {
         let payload = serde_json::to_string(&body.to_string()).map_err(|_| "无法准备蚁小二请求")?;
         config.push_str(&format!("data-binary = {payload}\n"));
     }
-    if url.path() == "/api/contents/overviews" {
+    if matches!(url.path(),"/api/contents/overviews"|"/api/overview/incremental") {
         send_bounded(method, &config, 2_000_000)
     } else {
         send(method, &config)

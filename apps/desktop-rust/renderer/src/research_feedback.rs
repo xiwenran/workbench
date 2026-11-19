@@ -7,6 +7,8 @@ const OUTPUT: u32 = 67;
 mod analytics;
 #[path = "research_feedback_import.rs"]
 mod import;
+#[path = "research_feedback_trend.rs"]
+mod trend;
 
 #[derive(Default)]
 struct Feedback {
@@ -35,6 +37,7 @@ pub(super) fn workspace(data: Option<&Value>) {
             .filter(|id| thread_id(id))
             .map(str::to_owned);
         import::scope(state.project.as_deref());
+        trend::scope(state.project.as_deref());
         state.opened
     });
     if open {
@@ -88,6 +91,9 @@ pub unsafe extern "C" fn filter_research_feedback(ptr: *mut u8, len: usize) {
 }
 
 pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
+    if trend::receive(request, status, data) {
+        return true;
+    }
     if import::receive(request, status, data) {
         return true;
     }
@@ -102,6 +108,7 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
         }) {
             state.view = view.clone();
             import::accounts(&state.view);
+            trend::accounts(&state.view);
             if !state.view["accounts"].as_array().is_some_and(|accounts| {
                 accounts
                     .iter()

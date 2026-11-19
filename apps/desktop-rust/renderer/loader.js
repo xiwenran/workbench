@@ -225,6 +225,8 @@ const researchTopicComments = document.getElementById('research-topic-comments')
 const researchFeedbackContent = document.getElementById('research-feedback-content');
 const feedbackImportTarget = document.getElementById('feedback-import-target');
 const feedbackRemoteTarget = document.getElementById('feedback-remote-target');
+const feedbackTrendAccount = document.getElementById('feedback-trend-account');
+const feedbackTrendOutput = document.getElementById('feedback-trend-output');
 let feedbackImportFile = null;
 const researchTopicTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
 const historyList = document.getElementById('history-list');
@@ -279,6 +281,7 @@ const elements = new Map([
   [70, document.getElementById('feedback-import-preview')], [71, document.getElementById('feedback-import-notice')],
   [73, feedbackRemoteTarget], [74, document.getElementById('feedback-remote-mapping')],
   [75, document.getElementById('feedback-remote-preview')],
+  [76, feedbackTrendAccount], [77, feedbackTrendOutput],
 ]);
 let wasm;
 let eventSource;
@@ -440,7 +443,7 @@ const dom = {
     const markup = read(ptr, len);
     if (element >= 14 && mediaMarkup.get(element) === markup) return;
     if (element >= 14) mediaMarkup.set(element, markup);
-    const feedbackSelector = target === feedbackImportTarget || target === feedbackRemoteTarget;
+    const feedbackSelector = target === feedbackImportTarget || target === feedbackRemoteTarget || target === feedbackTrendAccount;
     const retainedTarget = feedbackSelector ? target.value : '';
     target.innerHTML = markup;
     if (target === knowledgeDocument) {
@@ -458,7 +461,8 @@ const dom = {
       }
     }
     if (feedbackSelector && retainedTarget) target.value = retainedTarget;
-    if (target === researchFeedbackContent) {
+    if (target === feedbackTrendAccount) filterTrendAccounts();
+    if (target === researchFeedbackContent || target === feedbackTrendOutput) {
       for (const item of target.querySelectorAll('time[data-feedback-time]')) {
         const date = new Date(item.dateTime);
         if (Number.isFinite(date.valueOf())) item.textContent = researchTopicTime.format(date);
@@ -533,6 +537,16 @@ const dom = {
 
 function changeAttachments(selection, update) {
   transfer(JSON.stringify(update), (ptr, len) => wasm.change_attachments(selection, ptr, len));
+}
+
+function filterTrendAccounts() {
+  if (!feedbackTrendAccount) return;
+  const platform = document.getElementById('feedback-trend-platform').value;
+  for (const option of feedbackTrendAccount.options) {
+    option.hidden = !!option.dataset.trendPlatform && option.dataset.trendPlatform !== platform;
+    option.disabled = option.hidden;
+  }
+  if (feedbackTrendAccount.selectedOptions[0]?.disabled) feedbackTrendAccount.value = '';
 }
 
 function filterHistory() {
@@ -4865,6 +4879,30 @@ try {
   const feedbackImportForm = document.getElementById('feedback-import-form');
   const feedbackImportPicker = document.getElementById('feedback-import-file');
   const feedbackRemoteForm = document.getElementById('feedback-remote-form');
+  const feedbackTrendForm = document.getElementById('feedback-trend-form');
+  if (feedbackTrendForm) {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+      timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit',
+    }).formatToParts(new Date()).map(part => [part.type,part.value]));
+    const today = `${parts.year}-${parts.month}-${parts.day}`;
+    feedbackTrendForm.elements.namedItem('endDate').value = today;
+    feedbackTrendForm.elements.namedItem('startDate').value = new Date(Date.parse(today + 'T00:00:00Z') - 29*86400000).toISOString().slice(0,10);
+    feedbackTrendForm.addEventListener('input', event => {
+      if (event.target.id === 'feedback-trend-platform') {
+        feedbackTrendAccount.value = '';
+        filterTrendAccounts();
+      }
+      wasm.clear_feedback_trend();
+    });
+    feedbackTrendForm.addEventListener('submit', event => {
+      event.preventDefault();
+      const body = JSON.stringify(Object.fromEntries(new FormData(feedbackTrendForm)));
+      transfer(body, (ptr,len) => wasm.query_feedback_trend(ptr,len));
+    });
+  }
+  document.getElementById('feedback-trend-metric')?.addEventListener('change', event => {
+    wasm.choose_feedback_trend_metric(Number(event.currentTarget.value));
+  });
   researchFeedbackContent?.addEventListener('submit', event => {
     const form = event.target;
     if (form.id !== 'feedback-work-metadata') return;

@@ -24,6 +24,7 @@ pub(super) enum Action {
     Metadata(String),
     YixiaoerFetch,
     YixiaoerPreview,
+    PlatformTrend,
 }
 
 pub(super) fn route(path: &str) -> Option<(&str, Action)> {
@@ -54,6 +55,7 @@ pub(super) fn route(path: &str) -> Option<(&str, Action)> {
             "inspect" => Action::Inspect,
             "preview" => Action::Preview,
             "confirm" => Action::Confirm,
+            "platform-trend" => Action::PlatformTrend,
             _ => return None,
         },
     ))
@@ -96,6 +98,7 @@ pub(super) async fn handle(
         Action::Metadata(_) => &["topic", "publishedAt"],
         Action::YixiaoerFetch => &["accountId"],
         Action::YixiaoerPreview => &["token", "mapping", "basis", "confirmedCumulative"],
+        Action::PlatformTrend => &["platform", "accountId", "startDate", "endDate"],
     };
     if !input
         .as_object()
@@ -118,6 +121,7 @@ pub(super) async fn handle(
 fn run(backend: &Backend, project: &str, action: Action, input: &Value) -> Result<Value, String> {
     let workspace = &backend.workspace;
     match action {
+        Action::PlatformTrend => platform_trend(backend, project, input),
         Action::YixiaoerFetch => online::fetch(backend, project, input),
         Action::YixiaoerPreview => online::preview(backend, project, input),
         Action::Metadata(id) => feedback::edit_metadata(workspace, project, &id, input)
@@ -170,6 +174,35 @@ fn run(backend: &Backend, project: &str, action: Action, input: &Value) -> Resul
             Ok(result)
         }
     }
+}
+
+fn platform_trend(backend: &Backend, project: &str, input: &Value) -> Result<Value, String> {
+    let platform = input["platform"]
+        .as_str()
+        .filter(|platform| matches!(*platform, "xhs" | "douyin"))
+        .ok_or("请选择小红书或抖音")?;
+    let id = match input.get("accountId") {
+        Some(value) => Some(
+            value
+                .as_str()
+                .filter(|id| id.encode_utf16().count() <= 150)
+                .ok_or("账号筛选无效")?,
+        ),
+        None => None,
+    }
+    .filter(|id| !id.is_empty());
+    let from = input["startDate"].as_str().ok_or("请选择趋势起始日期")?;
+    let to = input["endDate"].as_str().ok_or("请选择趋势结束日期")?;
+    let accounts = feedback::trend_accounts(&backend.workspace, project, platform, id)
+        .map_err(|error| error.to_string())?;
+    let result = super::publishing::feedback_trend(backend, platform, from, to, &accounts)?;
+    if feedback::trend_accounts(&backend.workspace, project, platform, id)
+        .map_err(|error| error.to_string())?
+        != accounts
+    {
+        return Err("运营反馈账号范围已变化，请重新读取趋势".into());
+    }
+    Ok(result)
 }
 
 fn reserve_preview(

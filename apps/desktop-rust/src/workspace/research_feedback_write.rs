@@ -321,6 +321,26 @@ pub(crate) fn source_account(
     project: &str,
     id: &str,
 ) -> Result<SourceAccount, Box<dyn Error>> {
+    selected_accounts(workspace, project, None, Some(id))?
+        .pop()
+        .ok_or_else(|| "账号不属于当前项目".into())
+}
+
+pub(crate) fn trend_accounts(
+    workspace: &Workspace,
+    project: &str,
+    platform: &str,
+    id: Option<&str>,
+) -> Result<Vec<SourceAccount>, Box<dyn Error>> {
+    selected_accounts(workspace, project, Some(platform), id)
+}
+
+fn selected_accounts(
+    workspace: &Workspace,
+    project: &str,
+    platform: Option<&str>,
+    id: Option<&str>,
+) -> Result<Vec<SourceAccount>, Box<dyn Error>> {
     let _guard = workspace
         .settings_guard
         .lock()
@@ -328,11 +348,17 @@ pub(crate) fn source_account(
     let store = Store::open(workspace, project, false)?;
     let state = read(&store.dir)?.ok_or("请先登记运营反馈账号")?;
     validate(&state)?;
-    let owner = accounts(&state)?
+    let result = accounts(&state)?
         .iter()
-        .find(|owner| owner["id"] == id)
-        .ok_or("账号不属于当前项目")?;
-    let result = SourceAccount::from_owner(owner, &store)?;
+        .filter(|owner| {
+            platform.is_none_or(|platform| owner["platform"] == platform)
+                && id.is_none_or(|id| owner["id"] == id)
+        })
+        .map(|owner| SourceAccount::from_owner(owner, &store))
+        .collect::<Result<Vec<_>, _>>()?;
+    if result.is_empty() {
+        return Err("所选平台或账号不属于当前反馈项目".into());
+    }
     store.check(workspace, project)?;
     Ok(result)
 }

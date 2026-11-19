@@ -128,10 +128,17 @@ body { margin: 0; }
 #feedback-work-metadata { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 12px 0; }
 #feedback-work-metadata label { display: grid; gap: 4px; }
 #feedback-date-fields { margin: 0; }
+#feedback-trend-form { margin-top: 8px; }
+#feedback-trend-output table { width: 100%; border-collapse: collapse; }
+#feedback-trend-output th, #feedback-trend-output td { text-align: left; padding: 7px; border-bottom: 1px solid #eee; }
 .feedback-trend { display: flex; height: 95px; gap: 5px; align-items: stretch; border-bottom: 1px solid #e2e5ec; margin: 12px 0; }
 .feedback-trend__point { display: flex; flex: 1 1 0; align-items: end; min-width: 1px; }
 .feedback-trend__point span { width: 100%; height: max(2px,var(--feedback-height)); border-radius: 3px 3px 0 0; background: #6e8cff; }
 .feedback-trend__approx span { background: #aebcf0; }
+.feedback-trend__signed { background: linear-gradient(transparent 49%,#e2e5ec 50%,transparent 51%); }
+.feedback-trend__signed .feedback-trend__point { position: relative; }
+.feedback-trend__signed .feedback-trend__point span { position: absolute; bottom: 50%; }
+.feedback-trend__signed .feedback-trend__down span { top: 50%; bottom: auto; background: #aebcf0; }
 #research-feedback-pane > details { margin: 10px 0; }
 #feedback-import-form, #feedback-account-form { margin-top: 8px; }
 #feedback-import-period { margin-left: 0; border: 0; padding: 0; }

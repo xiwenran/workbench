@@ -175,6 +175,18 @@
           </form>
           <div id="feedback-remote-preview"></div>
         </details>
+        <details>
+          <summary>平台历史趋势</summary>
+          <form id="feedback-trend-form" class="research-feedback-tools">
+            <label>平台<select name="platform" id="feedback-trend-platform"><option value="xhs">小红书</option><option value="douyin">抖音</option></select></label>
+            <label>账号<select id="feedback-trend-account" name="accountId"></select></label>
+            <label>起始日期<input name="startDate" type="date" required></label>
+            <label>结束日期<input name="endDate" type="date" required></label>
+            <button type="submit">读取趋势</button>
+          </form>
+          <label>趋势指标<select id="feedback-trend-metric"><option value="0">浏览／播放量</option><option value="1">点赞</option><option value="2">收藏</option><option value="3">评论</option><option value="4">涨粉</option><option value="5">发布量</option></select></label>
+          <section id="feedback-trend-output" aria-label="平台日趋势" aria-live="polite"></section>
+        </details>
         <section id="research-feedback-content" aria-label="运营反馈"></section>
       </div>
       <div id="research-copy-content" hidden></div>

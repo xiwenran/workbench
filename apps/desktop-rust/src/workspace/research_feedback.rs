@@ -35,6 +35,7 @@ pub(crate) fn route(path: &str) -> Option<&str> {
 pub(crate) mod import;
 #[path = "research_feedback_write.rs"]
 mod writes;
+pub(crate) use writes::trend_accounts;
 pub(crate) use writes::{
     add_account, confirm, edit_metadata, preview, source_account, Prepared, RemoteEvidence,
     SourceAccount,
