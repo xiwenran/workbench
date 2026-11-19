@@ -397,7 +397,14 @@
           <details id="rongjing-collage-settings">
             <summary>拼图设置</summary>
             <div class="rongjing-options">
-              <label>布局<select name="collageLayout"><option value="grid">网格</option><option value="hero">主图加小图</option></select></label>
+              <label>模板<select id="rongjing-collage-template"><option value="">当前设置</option></select></label>
+              <label>模板名称<input name="collageName" maxlength="100"></label>
+              <button type="button" id="rongjing-collage-template-save">保存模板</button>
+              <button type="button" id="rongjing-collage-template-trash" disabled>移入回收区</button>
+            </div>
+            <div id="rongjing-collage-template-notice" role="status"></div>
+            <div class="rongjing-options">
+              <label>布局<select name="collageLayout"><option value="grid">网格</option><option value="hero">主图加小图</option><option value="horizontal">横排</option><option value="vertical">纵排</option></select></label>
               <label>行数<input name="collageRows" type="number" value="2" min="1" max="4" step="1" required></label>
               <label>列数<input name="collageCols" type="number" value="2" min="1" max="6" step="1" required></label>
             </div>
@@ -406,6 +413,13 @@
               <label>边距<input name="collagePadding" type="number" value="8" min="0" max="40" step="1" required></label>
               <label>底色<input name="collageColor" type="color" value="#ffffff"></label>
             </div>
+            <div class="rongjing-options">
+              <label>宽度<input name="collageWidth" type="number" value="1200" min="100" max="8000" required></label>
+              <label>高度<input name="collageHeight" type="number" value="1600" min="0" max="8000" required></label>
+              <label>单格比例<input name="collageRatio" type="number" value="0" min="0" max="10" step="any" required></label>
+              <label>拆分张数<input name="collageCount" type="number" value="0" min="0" max="100" required></label>
+            </div>
+            <p class="rongjing-collage-hint">高度、单格比例和拆分张数填 0 时自动计算。</p>
             <div class="rongjing-options">
               <label>背景<select name="collageBackground"><option value="auto">自动模糊</option><option value="color">纯色</option><option value="image">自选图片</option></select></label>
               <label id="rongjing-collage-blur">模糊<input type="range" name="collageBlur" min="0" max="50" value="32" aria-label="拼图背景模糊强度"></label>
@@ -438,6 +452,13 @@
       </main>
     </section>
   </div>
+  <dialog id="rongjing-collage-template-dialog" aria-labelledby="rongjing-collage-template-dialog-title">
+    <form method="dialog">
+      <h2 id="rongjing-collage-template-dialog-title">移入模板回收区</h2>
+      <p id="rongjing-collage-template-dialog-message"></p>
+      <div class="dialog-actions"><button value="cancel">取消</button><button value="confirm">确认移入</button></div>
+    </form>
+  </dialog>
   <dialog id="thread-action-dialog">
     <form method="dialog">
       <h2 id="thread-action-title"></h2>

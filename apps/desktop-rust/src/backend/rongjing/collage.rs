@@ -6,13 +6,16 @@ use super::{
 use image::{imageops, ImageFormat, Rgb, RgbImage};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{io::Cursor, path::Path};
+use std::{io::Cursor, ops::Range, path::Path};
 use uuid::Uuid;
+
+pub(super) mod library;
 
 pub(super) struct Job {
     layout: Layout,
     name: String,
     sources: Vec<Source>,
+    pages: Vec<Range<usize>>,
     background: Option<Source>,
     blur: u32,
     format: ImageFormat,
@@ -49,18 +52,6 @@ impl Job {
             return Err("当前拼图支持标准输出，差异化效果尚待迁移".into());
         }
         let layout = Layout::load(&input["template"])?;
-        let sources = input["sources"]
-            .as_array()
-            .filter(|rows| (1..=200).contains(&rows.len()))
-            .ok_or("请选择 1 到 200 张拼图来源")?
-            .iter()
-            .take(if first_page { layout.capacity() } else { 200 })
-            .map(|source| {
-                let id = source["sourceId"].as_str().ok_or("请先导入拼图来源")?;
-                let (file, root) = source_path(backend, project_id, project, id)?;
-                capture(file, root)
-            })
-            .collect::<Result<Vec<_>, String>>()?;
         let appearance = match input.get("appearance") {
             None => Appearance::Legacy,
             Some(settings) => match settings["background"].as_str() {
@@ -70,6 +61,28 @@ impl Job {
                 _ => return Err("请选择拼图背景方式".into()),
             },
         };
+        let selected = input["sources"]
+            .as_array()
+            .filter(|rows| (1..=200).contains(&rows.len()))
+            .ok_or("请选择 1 到 200 张拼图来源")?;
+        let requested = if appearance == Appearance::Legacy {
+            0
+        } else {
+            layout.output_count
+        };
+        let mut pages = split(selected.len(), layout.capacity(), requested);
+        if first_page {
+            pages.truncate(1);
+        }
+        let end = pages.last().ok_or("没有可拼图的图片")?.end;
+        let sources = selected[..end]
+            .iter()
+            .map(|source| {
+                let id = source["sourceId"].as_str().ok_or("请先导入拼图来源")?;
+                let (file, root) = source_path(backend, project_id, project, id)?;
+                capture(file, root)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let background = if input["backgroundId"].is_null() {
             if appearance == Appearance::Image {
                 return Err("请先上传拼图背景图".into());
@@ -106,6 +119,7 @@ impl Job {
             layout,
             name,
             sources,
+            pages,
             background,
             blur,
             format,
@@ -114,7 +128,7 @@ impl Job {
     }
 
     pub(super) fn total(&self) -> usize {
-        self.sources.len().div_ceil(self.layout.capacity())
+        self.pages.len()
     }
 
     pub(super) fn preview(&self) -> Result<std::fs::File, String> {
@@ -220,9 +234,11 @@ impl Job {
         let mut backdrop = self.backdrop()?;
         let ext = extension(self.format)?;
         let mut output = None;
-        for (index, sources) in self.sources.chunks(self.layout.capacity()).enumerate() {
+        for (index, page) in self.pages.iter().enumerate() {
             check_running(backend, job)?;
-            let picture = self.render(sources, &mut backdrop, || check_running(backend, job))?;
+            let picture = self.render(&self.sources[page.clone()], &mut backdrop, || {
+                check_running(backend, job)
+            })?;
             let mut encoded = Cursor::new(Vec::new());
             if self.format == ImageFormat::Jpeg {
                 image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 95)
@@ -257,6 +273,25 @@ impl Job {
         }
         Ok(())
     }
+}
+
+fn split(count: usize, capacity: usize, requested: usize) -> Vec<Range<usize>> {
+    let minimum = count.div_ceil(capacity);
+    if requested <= minimum {
+        return (0..count)
+            .step_by(capacity)
+            .map(|start| start..count.min(start + capacity))
+            .collect();
+    }
+    let mut cursor = 0;
+    let total = requested.min(count);
+    (0..total)
+        .map(|index| {
+            let start = cursor;
+            cursor += (count - cursor).div_ceil(total - index);
+            start..cursor
+        })
+        .collect()
 }
 
 fn capture(file: std::path::PathBuf, root: std::path::PathBuf) -> Result<Source, String> {
@@ -301,6 +336,7 @@ struct Layout {
     padding: u32,
     width: u32,
     height: u32,
+    output_count: usize,
     ratio: f64,
     color: Rgb<u8>,
 }
@@ -326,7 +362,7 @@ impl Layout {
         let padding = number(spec, "padding", 0, 40, None)?;
         let width = number(spec, "outputWidth", 100, 8000, None)?;
         let height = number(spec, "outputHeight", 0, 8000, None)?;
-        number(spec, "outputCount", 0, 100, Some(0))?;
+        let output_count = number(spec, "outputCount", 0, 100, Some(0))? as usize;
         let ratio = spec["cellAspectRatio"]
             .as_f64()
             .filter(|ratio| (0.0..=10.0).contains(ratio))
@@ -363,6 +399,7 @@ impl Layout {
             padding,
             width,
             height,
+            output_count,
             ratio,
             color: Rgb([hex(0)?, hex(2)?, hex(4)?]),
         })
@@ -560,6 +597,7 @@ fn rongjing_collage_keeps_hero_order_spacing_and_output_size() {
     let mut job = Job {
         layout,
         sources,
+        pages: vec![0..3],
         background: None,
         blur: 0,
         format: ImageFormat::Png,
@@ -585,4 +623,6 @@ fn rongjing_collage_keeps_hero_order_spacing_and_output_size() {
     assert_eq!(first.dimensions(), (100, 132));
     assert_eq!(first.get_pixel(50, 2), next.get_pixel(50, 2));
     assert_ne!(first, next);
+    assert_eq!(split(10, 4, 0), vec![0..4, 4..8, 8..10]);
+    assert_eq!(split(10, 4, 4), vec![0..3, 3..6, 6..8, 8..10]);
 }

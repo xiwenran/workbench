@@ -136,6 +136,9 @@ pub(super) enum Action {
     UploadPreviewSample,
     CreatePreview,
     CollagePreview(String),
+    CollageTemplates,
+    SaveCollageTemplate(String),
+    TrashCollageTemplate(String),
     ReadPreview(String),
     CreateTemplate,
     ReadTemplate(String),
@@ -164,6 +167,13 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
         (&Method::POST, ["rongjing", "detect"]) => Some(Action::DetectTemplate),
         (&Method::POST, ["rongjing", "preview-sources"]) => Some(Action::UploadPreviewSample),
         (&Method::POST, ["rongjing", "previews"]) => Some(Action::CreatePreview),
+        (&Method::GET, ["rongjing", "collage-templates"]) => Some(Action::CollageTemplates),
+        (&Method::PUT, ["rongjing", "collage-templates", name]) => Some(Action::SaveCollageTemplate(
+            percent_decode_str(name).decode_utf8().ok()?.into_owned(),
+        )),
+        (&Method::POST, ["rongjing", "collage-templates", name, "trash"]) => Some(Action::TrashCollageTemplate(
+            percent_decode_str(name).decode_utf8().ok()?.into_owned(),
+        )),
         (&Method::GET, ["rongjing", "previews", id]) if is_thread_id(id) => {
             Some(Action::ReadPreview((*id).into()))
         }
@@ -233,7 +243,8 @@ pub(super) async fn handle(
     if let Some(limit) = match action {
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample if is_binary => Some(MAX_INPUT),
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample => Some(28_000_256),
-        Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate | Action::CreatePreview | Action::CollagePreview(_) => Some(16 * 1024),
+        Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate | Action::CreatePreview | Action::CollagePreview(_)
+            | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) => Some(16 * 1024),
         Action::Start(_) => Some(2 * 1024 * 1024),
         _ => None,
     } {
@@ -262,7 +273,7 @@ fn execute(
     let result = match action {
         Action::Templates => {
             let (templates, unreadable) = templates(&root)?;
-            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"resolution":true,"templateOutputSize":true,"realism":true},
+            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"resolution":true,"templateOutputSize":true,"realism":true},
                 "templates":templates.iter().map(Template::dto).collect::<Vec<_>>(),"unreadableKeys":unreadable})
         }
         Action::Background(key) => {
@@ -353,6 +364,22 @@ fn execute(
             let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
             let id = keep_preview(&mut previews.results, file, MAX_PREVIEW)?;
             json!({"previewId": id, "projectId": project})
+        }
+        Action::CollageTemplates => {
+            let _guard = backend.rongjing.registration.lock().map_err(|_| "拼图模板当前不可用")?;
+            let root = ensure_directory(&backend.engine.app_data, "rongjing")?;
+            json!({"templates":collage::library::list(&root)?})
+        }
+        Action::SaveCollageTemplate(ref name) | Action::TrashCollageTemplate(ref name) => {
+            let input: Value = serde_json::from_slice(&body).map_err(|_| "拼图模板参数无效")?;
+            let _guard = backend.rongjing.registration.lock().map_err(|_| "拼图模板当前不可用")?;
+            let root = ensure_directory(&backend.engine.app_data, "rongjing")?;
+            if matches!(action, Action::SaveCollageTemplate(_)) {
+                collage::library::save(&root, name, &input["template"])?;
+            } else {
+                collage::library::trash(&root, name, &input)?;
+            }
+            json!({"ok":true})
         }
         Action::ReadTemplate(key) => json!({"template":template(&root, &key)?.dto()}),
         Action::CreateTemplate | Action::UpdateTemplate(_) => {

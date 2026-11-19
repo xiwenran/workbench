@@ -226,6 +226,9 @@ body { margin: 0; }
 #rongjing-collage-settings { margin-top: 12px; }
 #rongjing-collage-settings .rongjing-options { margin-top: 8px; }
 #rongjing-collage-settings input[type=number] { width: 6ch; }
+#rongjing-collage-settings [name=collageName] { width: 13ch; }
+#rongjing-collage-template { max-width: 18ch; }
+.rongjing-collage-hint, #rongjing-collage-template-notice { font-size: 12px; overflow-wrap: anywhere; }
 #rongjing-collage-settings [hidden] { display: none; }
 #rongjing-collage-background-notice { overflow-wrap: anywhere; font-size: 12px; }
 #rongjing-collage-preview { margin-bottom: 12px; }

@@ -424,10 +424,7 @@ impl Page {
         if self.sources.is_empty() {
             return Err("请先选择拼图图片。");
         }
-        let number = |key:&str| value[key].as_str().and_then(|text| text.parse::<u32>().ok());
-        let (Some(rows),Some(cols),Some(gap),Some(padding)) = (
-            number("collageRows"),number("collageCols"),number("collageGap"),number("collagePadding"),
-        ) else { return Err("请填写拼图的行列、间距和边距。"); };
+        let template = value["collageTemplate"].as_object().ok_or("请填写拼图布局。")?;
         let background = value["collageBackground"].as_str().unwrap_or("auto");
         let background_id = if background == "image" {
             Some(value["collageBackgroundId"].as_str().filter(|id| !id.is_empty())
@@ -435,10 +432,8 @@ impl Page {
         } else { None };
         let sources: Vec<_> = self.sources.iter().map(|(id,_)| json!({"sourceId":id})).collect();
         Ok(json!({"kind":"collage","format":value["format"],"sources":sources,"appearance":{"background":background},
-            "backgroundId":background_id,"backgroundBlur":number("collageBlur").unwrap_or(32),
-            "sourceName":format!("{}-拼图",self.group),"template":{"layout":value["collageLayout"],
-                "rows":rows,"cols":cols,"gap":gap,"padding":padding,"backgroundColor":value["collageColor"],
-                "cellAspectRatio":0,"outputWidth":1200,"outputHeight":1600}}))
+            "backgroundId":background_id,"backgroundBlur":value["collageBlur"].as_str().and_then(|text| text.parse::<u32>().ok()).unwrap_or(32),
+            "sourceName":format!("{}-拼图",self.group),"template":template}))
     }
 
     fn request_collage_preview(&mut self) {

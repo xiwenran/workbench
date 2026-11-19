@@ -828,6 +828,19 @@ async function importRongjing(input) {
   refreshCollagePreview();
 }
 
+const collageTemplateFields = {
+  name:'collageName', layout:'collageLayout', rows:'collageRows', cols:'collageCols', gap:'collageGap',
+  padding:'collagePadding', backgroundColor:'collageColor', cellAspectRatio:'collageRatio',
+  outputWidth:'collageWidth', outputHeight:'collageHeight', outputCount:'collageCount',
+};
+
+function collageFormTemplate(fields) {
+  return Object.fromEntries(Object.entries(collageTemplateFields).map(([key, field]) => {
+    const value = String(fields.get(field) ?? '').trim();
+    return [key, ['name','layout','backgroundColor'].includes(key) ? value : value ? Number(value) : null];
+  }));
+}
+
 function refreshCollagePreview() {
   const open = document.getElementById('rongjing-collage-settings').open;
   const fields = new FormData(rongjingForm);
@@ -836,8 +849,84 @@ function refreshCollagePreview() {
   document.getElementById('rongjing-collage-blur').hidden = background === 'color';
   document.getElementById('rongjing-collage-background-notice').hidden = background !== 'image';
   document.getElementById('rongjing-collage-preview').hidden = !open;
-  const data = open ? Object.fromEntries(fields) : null;
+  const data = open ? {...Object.fromEntries(fields), collageTemplate:collageFormTemplate(fields)} : null;
   transfer(JSON.stringify(data), (ptr, len) => wasm.preview_rongjing_collage(ptr, len));
+}
+
+function bindCollageTemplates(details) {
+  const select = document.getElementById('rongjing-collage-template');
+  const save = document.getElementById('rongjing-collage-template-save');
+  const trash = document.getElementById('rongjing-collage-template-trash');
+  const dialog = document.getElementById('rongjing-collage-template-dialog');
+  const notice = document.getElementById('rongjing-collage-template-notice');
+  const builtin = {name:'教师课件双页封面', layout:'grid', rows:2, cols:1, gap:4, padding:0,
+    backgroundColor:'#ffffff', cellAspectRatio:0, outputWidth:1920, outputHeight:2560, outputCount:1};
+  let templates = new Map(), loading = false, loaded = false;
+  const buttons = () => {
+    select.disabled = save.disabled = loading;
+    trash.disabled = loading || !templates.has(select.value);
+  };
+  async function api(suffix = '', method = 'GET', input) {
+    const result = await fetch('/api/rongjing/collage-templates' + suffix,
+      {method, credentials:'same-origin', redirect:'error', headers:{'Content-Type':'application/json'},
+        body:input === undefined ? undefined : JSON.stringify(input)});
+    const data = await result.json();
+    if (!result.ok) throw new Error(data.error || '拼图模板操作失败');
+    return data;
+  }
+  async function reload(keep = select.value) {
+    const {templates: records} = await api();
+    if (!Array.isArray(records)) throw new Error('未读到拼图模板');
+    templates = new Map(records.map(template => [template.name, template]));
+    select.replaceChildren(new Option('当前设置',''), new Option(builtin.name,builtin.name));
+    for (const name of templates.keys()) {
+      if (name !== builtin.name) select.add(new Option(name,name));
+    }
+    select.value = (templates.has(keep) || keep === builtin.name) ? keep : '';
+    loaded = true;
+  }
+  async function perform(action) {
+    if (loading) return;
+    loading = true;
+    buttons();
+    try { await action(); }
+    catch (error) { notice.textContent = error instanceof Error ? error.message : '拼图模板操作失败'; }
+    finally { loading = false; buttons(); }
+  }
+  details.addEventListener('toggle', () => {
+    if (details.open && !loaded) void perform(async () => { await reload(); notice.textContent = ''; });
+  });
+  select.addEventListener('change', () => {
+    const template = templates.get(select.value) ?? (select.value === builtin.name ? builtin : null);
+    if (template) for (const [key, field] of Object.entries(collageTemplateFields)) {
+      rongjingForm.elements.namedItem(field).value = template[key] ?? 0;
+    }
+    buttons();
+  });
+  save.addEventListener('click', () => void perform(async () => {
+    const template = collageFormTemplate(new FormData(rongjingForm));
+    if (!template.name) throw new Error('请填写模板名称');
+    await api('/' + encodeURIComponent(template.name), 'PUT', {template});
+    await reload(template.name);
+    notice.textContent = '模板已保存';
+  }));
+  trash.addEventListener('click', () => {
+    if (!templates.has(select.value) || dialog.open) return;
+    dialog.dataset.template = select.value;
+    dialog.returnValue = '';
+    document.getElementById('rongjing-collage-template-dialog-message').textContent = '将「' + select.value + '」移入回收区。';
+    dialog.showModal();
+  });
+  dialog.addEventListener('close', () => {
+    const name = dialog.dataset.template;
+    delete dialog.dataset.template;
+    if (!name || dialog.returnValue !== 'confirm') return;
+    void perform(async () => {
+      await api('/' + encodeURIComponent(name) + '/trash', 'POST', {confirm:true, expectedKey:name});
+      await reload('');
+      notice.textContent = '模板已移入回收区';
+    });
+  });
 }
 
 function bindYixiaoerSettings() {
@@ -3794,6 +3883,7 @@ try {
     }
   });
   const collageSettings = document.getElementById('rongjing-collage-settings');
+  bindCollageTemplates(collageSettings);
   collageSettings.addEventListener('toggle', refreshCollagePreview);
   const backgroundFile = document.getElementById('rongjing-collage-background-file');
   collageSettings.addEventListener('change', event => {
@@ -3830,6 +3920,7 @@ try {
     const input = Object.fromEntries(form);
     input.templateKeys = form.getAll('templateKeys');
     input.mode = event.submitter?.value || 'batch';
+    if (input.mode === 'collage') input.collageTemplate = collageFormTemplate(form);
     input.submissionId = crypto.randomUUID();
     transfer(JSON.stringify(input), (ptr, len) => wasm.submit_rongjing(ptr, len));
   });
