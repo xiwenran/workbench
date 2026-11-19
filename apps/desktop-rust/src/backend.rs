@@ -558,7 +558,7 @@ async fn route(
         mobile_douyin::handle(backend.clone(),action,request).await
     } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/search" | "/api/knowledge/resolve" | "/api/knowledge/asset" | "/api/knowledge/editor/draft") {
         knowledge::handle(backend.clone(), request.uri()).await
-    } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference" | "/api/knowledge/editor/preview" | "/api/knowledge/editor/confirm" | "/api/knowledge/editor/draft" | "/api/knowledge/annotations") {
+    } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference" | "/api/knowledge/editor/preview" | "/api/knowledge/editor/confirm" | "/api/knowledge/editor/draft" | "/api/knowledge/annotations" | "/api/knowledge/reading-state") {
         let operation = match path {
             "/api/knowledge/libraries/activate" => knowledge::Update::Activate,
             "/api/knowledge/libraries/remove" => knowledge::Update::Revoke,
@@ -567,6 +567,7 @@ async fn route(
             "/api/knowledge/editor/confirm" => knowledge::Update::EditConfirm,
             "/api/knowledge/editor/draft" => knowledge::Update::SaveDraft,
             "/api/knowledge/annotations" => knowledge::Update::Annotate,
+            "/api/knowledge/reading-state" => knowledge::Update::Reading,
             _ => knowledge::Update::Sort,
         };
         if request.uri().query().is_some() {

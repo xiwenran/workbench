@@ -338,7 +338,7 @@ fn knowledge_draft_restores_legacy_and_persists_edits_without_writing_the_page()
     let annotation = json!({"id":uuid::Uuid::new_v4(),"text":"课堂","note":"第 1 讲","start":0,"end":2,
         "color":"yellow","prefix":"","suffix":"内容","sourceSha256":digest(original.as_bytes())});
     let old_bytes = json!({"documentId":old_page,"libraryId":old_library,"path":path,
-        "revision":1,"archived":false,"annotations":[annotation],
+        "revision":1,"archived":true,"readingOffset":321,"annotations":[annotation],
         "draft":{"content":"# 旧版草稿\n","baseSha256":digest(original.as_bytes())}})
     .to_string();
     fs::write(&old_record, &old_bytes).unwrap();
@@ -349,6 +349,24 @@ fn knowledge_draft_restores_legacy_and_persists_edits_without_writing_the_page()
         crate::workspace::knowledge::read_with_annotations(&app, library, scope, path).unwrap();
     assert_eq!(reading["annotations"], json!([annotation]));
     assert_eq!(reading["content"], original);
+    assert_eq!(reading["reading"]["offset"], 321);
+    assert_eq!(reading["reading"]["archived"], true);
+    let mut reading_input = json!({"libraryId":library,"scope":scope,"path":path,
+        "expectedVersion":reading["reading"]["version"],"change":{"readingOffset":640}});
+    let position = crate::workspace::knowledge::reading::update(&app, &reading_input).unwrap();
+    assert_eq!(position["offset"], 640);
+    assert_eq!(position["archived"], true);
+    assert!(crate::workspace::knowledge::reading::update(&app, &reading_input).is_err());
+    reading_input["expectedVersion"] = position["version"].clone();
+    reading_input["change"] = json!({"archived":false});
+    let reading_saved = crate::workspace::knowledge::reading::update(&app, &reading_input).unwrap();
+    assert_eq!(reading_saved["offset"], 640);
+    assert_eq!(reading_saved["archived"], false);
+    assert_eq!(
+        crate::workspace::knowledge::read_with_annotations(&app, library, scope, path).unwrap()
+            ["reading"],
+        reading_saved
+    );
     let mut annotation_input = json!({"libraryId":library,"scope":scope,"path":path,
         "expectedSourceSha256":reading["sha256"],"expectedAnnotationsVersion":reading["annotationsVersion"],
         "change":{"action":"add","color":"blue","note":"新批注",
@@ -411,6 +429,7 @@ fn knowledge_draft_restores_legacy_and_persists_edits_without_writing_the_page()
     change_connection(&app, library, scope, ConnectionChange::Revoke).unwrap();
     assert!(load(&app, library, scope, path).is_err());
     assert!(crate::workspace::knowledge::notes::update(&app, &annotation_input).is_err());
+    assert!(crate::workspace::knowledge::reading::update(&app, &reading_input).is_err());
     assert!(
         crate::workspace::knowledge::read_with_annotations(&app, library, scope, path).is_err()
     );

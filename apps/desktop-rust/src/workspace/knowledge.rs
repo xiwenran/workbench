@@ -16,6 +16,8 @@ mod edit;
 pub(crate) use edit::{drafts, Editor};
 #[path = "knowledge_notes.rs"]
 pub(crate) mod notes;
+#[path = "knowledge_reading.rs"]
+pub(crate) mod reading;
 
 const MAX_TEXT: u64 = 1 << 20;
 const MAX_IMAGE: u64 = 10 << 20;
@@ -409,6 +411,10 @@ pub(crate) fn read_with_annotations(app_data: &Path, library: &str, scope: &str,
             result["annotations"] = json!(annotations);
         }
         Err(_) => result["annotationError"] = "旧版批注暂不可读取，原记录已保留。".into(),
+    }
+    match reading::load(app_data, &reader, path) {
+        Ok(saved) => result["reading"] = saved,
+        Err(_) => result["readingError"] = "阅读记录暂不可读取，原记录已保留。".into(),
     }
     reader.unchanged(app_data)?;
     Ok(result)

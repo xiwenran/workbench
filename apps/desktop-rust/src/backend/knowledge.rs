@@ -5,7 +5,7 @@ use hyper::{body::Incoming, header::{self, HeaderValue}, Response, StatusCode, U
 use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
 
-pub(super) enum Update { Activate, Revoke, Sort, Reference, EditPreview, EditConfirm, SaveDraft, Annotate }
+pub(super) enum Update { Activate, Revoke, Sort, Reference, EditPreview, EditConfirm, SaveDraft, Annotate, Reading }
 
 pub(super) async fn update(backend: Arc<Backend>, operation: Update, body: Incoming) -> Response<Body> {
     let limit = match &operation {
@@ -28,6 +28,7 @@ pub(super) async fn update(backend: Arc<Backend>, operation: Update, body: Incom
         match operation {
             Update::SaveDraft => knowledge::drafts::save(app_data, &value),
             Update::Annotate => knowledge::notes::update(app_data, &value),
+            Update::Reading => knowledge::reading::update(app_data, &value),
             Update::EditPreview | Update::EditConfirm => {
                 let mut editor = backend.knowledge_editor.lock().map_err(|_| "知识库编辑暂不可用")?;
                 if matches!(operation, Update::EditPreview) { editor.preview(app_data,&value) }

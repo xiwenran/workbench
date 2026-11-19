@@ -217,6 +217,10 @@ let pendingKnowledgeSection = '';
 let selectedKnowledgeText = '';
 let selectedKnowledgeRange;
 let knowledgeAnnotationChange;
+let knowledgeReadingTimer;
+let pendingReadingOffset;
+let displayedReadingOffset = 0;
+let knowledgeAfterReading;
 let knowledgeDraftTimer;
 let knowledgeAfterDraft;
 let knowledgeDraftComposing = false;
@@ -302,6 +306,11 @@ function deliver(request, status, buffer) {
   const ptr = wasm.allocate(buffer.byteLength);
   new Uint8Array(wasm.memory.buffer, ptr, buffer.byteLength).set(new Uint8Array(buffer));
   wasm.receive(request, status, ptr, buffer.byteLength);
+  if (wasm.take_knowledge_reading_ack() && !wasm.knowledge_reading_busy() && knowledgeAfterReading) {
+    const next = knowledgeAfterReading;
+    knowledgeAfterReading = undefined;
+    next();
+  }
   const draftAck = wasm.take_knowledge_draft_ack();
   if (draftAck === 1 && knowledgeEditorDialog.open) {
     if (knowledgeAfterDraft) finishKnowledgeEdit(knowledgeAfterDraft);
@@ -422,6 +431,23 @@ const dom = {
       }
       return;
     }
+    if (element === 85) {
+      const button = knowledgeDocument.querySelector('[data-archive-knowledge]');
+      if (button) {
+        const archived = read(ptr, len) === 'true';
+        button.setAttribute('aria-pressed', String(archived));
+        button.textContent = archived ? '取消归档' : '归档';
+      }
+      return;
+    }
+    if (element === 86) {
+      const target = knowledgeDocument.querySelector('[data-knowledge-reading-status]');
+      if (target) {
+        target.textContent = read(ptr, len);
+        target.hidden = !target.textContent;
+      }
+      return;
+    }
     if (element === 60 && researchNav) {
       researchNav.hidden = read(ptr, len) === 'hidden';
       return;
@@ -490,7 +516,11 @@ const dom = {
     const retainedTarget = feedbackSelector ? target.value : '';
     target.innerHTML = markup;
     if (target === knowledgeDocument) {
-      target.scrollTop = 0;
+      clearTimeout(knowledgeReadingTimer);
+      pendingReadingOffset = undefined;
+      const reading = target.querySelector('[data-knowledge-reading-offset]');
+      target.scrollTop = Number(reading?.dataset.knowledgeReadingOffset ?? 0);
+      displayedReadingOffset = Math.round(target.scrollTop);
       selectedKnowledgeText = '';
       selectedKnowledgeRange = undefined;
       scheduleKnowledgeAnnotations();
@@ -611,7 +641,23 @@ function visualSettings(form) {
 }
 
 function knowledgeAction(kind, value = '') {
-  transfer(JSON.stringify({ kind, value }), (ptr, len) => wasm.knowledge_action(ptr, len));
+  const send = () => transfer(JSON.stringify({ kind, value }), (ptr, len) => wasm.knowledge_action(ptr, len));
+  if (['file', 'wiki', 'book', 'root', 'revoke'].includes(kind)) afterKnowledgeReading(send);
+  else send();
+}
+
+function flushKnowledgeReading() {
+  clearTimeout(knowledgeReadingTimer);
+  if (pendingReadingOffset === undefined) return;
+  const offset = pendingReadingOffset;
+  pendingReadingOffset = undefined;
+  knowledgeAction('reading-position', String(offset));
+}
+
+function afterKnowledgeReading(next) {
+  flushKnowledgeReading();
+  if (wasm.knowledge_reading_busy()) knowledgeAfterReading = next;
+  else next();
 }
 
 function annotateKnowledge(change) {
@@ -724,6 +770,7 @@ function changePreviewPage(direction) {
 }
 
 function activateModule(module) {
+  if (!knowledgePage.hidden && module !== 'knowledge') flushKnowledgeReading();
   rongjingPage.hidden = module !== 'rongjing';
   videoPage.hidden = module !== 'video';
   visualPage.hidden = module !== 'visual';
@@ -748,7 +795,7 @@ function activateModule(module) {
     else wasm.load_plugins(false);
   }
   if (module === 'visual') wasm.open_visual();
-  if (module === 'knowledge') wasm.open_knowledge();
+  if (module === 'knowledge') afterKnowledgeReading(() => wasm.open_knowledge());
   if (module === 'history') wasm.open_history();
   if (module === 'research') {
     if (researchPage?.dataset.researchSection === 'topics') wasm.open_research_topics(0);
@@ -5225,7 +5272,7 @@ try {
       button.disabled = false;
     }
   });
-  document.getElementById('knowledge-refresh').addEventListener('click', () => wasm.open_knowledge());
+  document.getElementById('knowledge-refresh').addEventListener('click', () => afterKnowledgeReading(() => wasm.open_knowledge()));
   knowledgeLibraries.addEventListener('change', () => { pendingKnowledgeSection = ''; knowledgeAction('book', knowledgeLibraries.value); });
   knowledgeRoots.addEventListener('change', () => { pendingKnowledgeSection = ''; knowledgeAction('root', knowledgeRoots.value); });
   knowledgeOrder.addEventListener('change', () => knowledgeAction('order', knowledgeOrder.value));
@@ -5246,6 +5293,11 @@ try {
     else if (event.target.closest('[data-knowledge-more]')) knowledgeAction('more');
   });
   knowledgeDocument.addEventListener('click', event => {
+    if (event.target.closest('[data-archive-knowledge]')) {
+      flushKnowledgeReading();
+      knowledgeAction('reading-archive');
+      return;
+    }
     const annotation = event.target.closest('[data-find-annotation]');
     if (annotation) {
       const id = CSS.escape(annotation.dataset.findAnnotation);
@@ -5300,6 +5352,15 @@ try {
   knowledgeDocument.addEventListener('mousedown', event => {
     if (event.target.closest('[data-quote-knowledge], [data-highlight-knowledge], [data-note-knowledge]')
       && selectedKnowledgeText) event.preventDefault();
+  });
+  knowledgeDocument.addEventListener('scroll', () => {
+    if (knowledgePage.hidden || !knowledgeDocument.querySelector('[data-knowledge-reading-offset]')) return;
+    const offset = Math.min(10_000_000, Math.max(0, Math.round(knowledgeDocument.scrollTop)));
+    if (offset === displayedReadingOffset) return;
+    displayedReadingOffset = offset;
+    pendingReadingOffset = offset;
+    clearTimeout(knowledgeReadingTimer);
+    knowledgeReadingTimer = setTimeout(flushKnowledgeReading, 800);
   });
   knowledgeAnnotationDialog.addEventListener('submit', event => {
     event.preventDefault();
