@@ -127,6 +127,14 @@
         <div class="research-feedback-tools">
           <label>平台<select id="feedback-platform"><option value="">全部平台</option><option value="xhs">小红书</option><option value="douyin">抖音</option><option value="x">X</option></select></label>
           <label>作品或选题<input id="feedback-keyword" type="search" maxlength="200"></label>
+          <label>比较指标<select id="feedback-metric"><option value="views">浏览／播放量</option><option value="likes">点赞</option><option value="saves">收藏</option><option value="comments">评论</option><option value="shares">分享</option><option value="followersGained">涨粉</option></select></label>
+          <label>分组<select id="feedback-group"><option value="account">按账号</option><option value="topic">按选题</option><option value="date">按发布日期</option><option value="hour">按发布时段</option><option value="platform">按平台</option></select></label>
+          <label>排序<select id="feedback-order"><option value="desc">从高到低</option><option value="asc">从低到高</option></select></label>
+          <label>发布日期<select id="feedback-range"><option value="all">全部时间</option><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="month">本月</option><option value="custom">自定义</option></select></label>
+          <div id="feedback-date-fields" class="research-feedback-tools" hidden>
+            <label>发布起始日<input id="feedback-from" type="date"></label>
+            <label>发布结束日<input id="feedback-to" type="date"></label>
+          </div>
           <button type="button" id="feedback-refresh">刷新记录</button>
         </div>
         <details>

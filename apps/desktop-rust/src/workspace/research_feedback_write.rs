@@ -230,6 +230,57 @@ pub(crate) fn add_account(
     })
 }
 
+pub(crate) fn edit_metadata(
+    workspace: &Workspace,
+    project: &str,
+    id: &str,
+    input: &Value,
+) -> Result<Value, Box<dyn Error>> {
+    let topic = input
+        .get("topic")
+        .map(|value| {
+            if value.as_str().is_some_and(|value| value.trim().is_empty()) {
+                Ok("")
+            } else {
+                import::bounded(value, "作品选题", 100)
+            }
+        })
+        .transpose()?;
+    let published = input
+        .get("publishedAt")
+        .map(|value| {
+            if value.is_null() {
+                Ok(Value::Null)
+            } else {
+                import::time(import::bounded(value, "发布时间", 80)?, "发布时间").map(Value::from)
+            }
+        })
+        .transpose()?;
+    if topic.is_none() && published.is_none() {
+        return Err("请填写需要更新的作品信息".into());
+    }
+    change(workspace, project, false, |state| {
+        let item = state["publications"]
+            .as_array_mut()
+            .and_then(|rows| rows.iter_mut().find(|row| row["id"] == id))
+            .ok_or("作品不属于当前反馈项目")?;
+        let mut changed = false;
+        if let Some(topic) = topic {
+            if item["topic"] != topic {
+                item["topic"] = json!(topic);
+                changed = true;
+            }
+        }
+        if let Some(published) = published {
+            if item["publishedAt"] != published {
+                item["publishedAt"] = published;
+                changed = true;
+            }
+        }
+        Ok((item.clone(), changed))
+    })
+}
+
 pub(crate) struct Prepared {
     pub(crate) owner: String,
     account: String,
@@ -435,4 +486,17 @@ fn research_feedback_import_matches_legacy_digest_and_checks_owner() {
         result["publications"][0]["latest"]["metrics"]["views"]["value"],
         20_000
     );
+    let publication = result["publications"][0]["id"].as_str().unwrap();
+    assert!(edit_metadata(&workspace, unrelated, publication, &json!({"topic":"测试"})).is_err());
+    edit_metadata(
+        &workspace,
+        project,
+        publication,
+        &json!({"topic":"课程","publishedAt":"2026-11-19T18:30:00+08:00"}),
+    )
+    .unwrap();
+    let updated = super::view(&workspace, project).unwrap();
+    assert_eq!(updated["publications"][0]["topic"], "课程");
+    assert_eq!(updated["publications"][0]["analysis"]["publishHour"], "18");
+    assert_eq!(updated["snapshotCount"], 1);
 }

@@ -1,0 +1,396 @@
+use super::{escape, label, platform, rows};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fmt::Write,
+};
+
+pub(super) const METRICS: &[(&str, &str)] = &[
+    ("views", "浏览／播放量"),
+    ("likes", "点赞"),
+    ("saves", "收藏"),
+    ("comments", "评论"),
+    ("shares", "分享"),
+    ("followersGained", "涨粉"),
+];
+pub(super) const GROUPS: &[&str] = &["account", "topic", "date", "hour", "platform"];
+pub(super) const PAGE_SIZE: usize = 30;
+
+pub(super) struct Filter {
+    pub metric: String,
+    pub group: String,
+    pub order: String,
+    pub topic: String,
+    pub from: String,
+    pub to: String,
+    pub page: usize,
+}
+
+impl Default for Filter {
+    fn default() -> Self {
+        Self {
+            metric: "views".into(),
+            group: "account".into(),
+            order: "desc".into(),
+            topic: String::new(),
+            from: String::new(),
+            to: String::new(),
+            page: 1,
+        }
+    }
+}
+
+impl Filter {
+    pub(super) fn update(&mut self, input: &Value) {
+        let key = |name: &str| input[name].as_str().unwrap_or_default();
+        self.metric = METRICS
+            .iter()
+            .find(|(metric, _)| *metric == key("metric"))
+            .map(|(metric, _)| *metric)
+            .unwrap_or("views")
+            .into();
+        self.group = GROUPS
+            .iter()
+            .find(|group| **group == key("group"))
+            .copied()
+            .unwrap_or("account")
+            .into();
+        self.order = if key("order") == "asc" { "asc" } else { "desc" }.into();
+        self.topic = key("topic").to_owned();
+        let date = |value: &str| {
+            let valid = value.len() == 10
+                && value.bytes().enumerate().all(|(i, c)| {
+                    if matches!(i, 4 | 7) {
+                        c == b'-'
+                    } else {
+                        c.is_ascii_digit()
+                    }
+                });
+            if valid {
+                value.to_owned()
+            } else {
+                String::new()
+            }
+        };
+        self.from = date(key("from"));
+        self.to = date(key("to"));
+        self.page = input["page"]
+            .as_u64()
+            .filter(|page| *page > 0)
+            .and_then(|page| usize::try_from(page).ok())
+            .unwrap_or(1);
+    }
+    pub(super) fn metric_label(&self, platform: &str) -> &str {
+        if self.metric == "views" {
+            return match platform {
+                "douyin" => "播放量",
+                "xhs" => "浏览量",
+                _ => "浏览／播放量",
+            };
+        }
+        METRICS
+            .iter()
+            .find(|(key, _)| *key == self.metric)
+            .map(|(_, name)| *name)
+            .unwrap_or("浏览／播放量")
+    }
+}
+
+pub(super) struct Row<'a> {
+    pub publication: &'a Value,
+    pub account: &'a Value,
+}
+
+fn topic(publication: &Value) -> &str {
+    publication["topic"]
+        .as_str()
+        .map(str::trim)
+        .unwrap_or_default()
+}
+
+pub(super) fn selected_rows<'a>(
+    publications: &'a [Value],
+    by_id: &HashMap<&str, &'a Value>,
+    includes: impl Fn(&Value) -> bool,
+    keyword: &str,
+    filter: &Filter,
+) -> (Vec<Row<'a>>, usize) {
+    let mut unknown = 0;
+    let search = keyword.trim().to_lowercase();
+    let bounded = !filter.from.is_empty() || !filter.to.is_empty();
+    let mut output = Vec::new();
+    for publication in publications {
+        let Some(account) = publication["accountId"]
+            .as_str()
+            .and_then(|id| by_id.get(id))
+            .copied()
+        else {
+            continue;
+        };
+        let work_topic = topic(publication);
+        if !includes(account)
+            || !filter.topic.is_empty()
+                && (if filter.topic == "__untagged__" {
+                    !work_topic.is_empty()
+                } else {
+                    work_topic != filter.topic
+                })
+            || !search.is_empty()
+                && !["title", "topic", "platformPostId"]
+                    .into_iter()
+                    .any(|field| {
+                        publication[field]
+                            .as_str()
+                            .is_some_and(|value| value.to_lowercase().contains(&search))
+                    })
+        {
+            continue;
+        }
+        if bounded {
+            let Some(day) = publication["analysis"]["publishDate"].as_str() else {
+                unknown += 1;
+                continue;
+            };
+            if !filter.from.is_empty() && day < filter.from.as_str()
+                || !filter.to.is_empty() && day > filter.to.as_str()
+            {
+                continue;
+            }
+        }
+        output.push(Row {
+            publication,
+            account,
+        });
+    }
+    output.sort_by(|left, right| {
+        use std::cmp::Ordering;
+        let value = |row: &Row| {
+            available(&row.publication["latest"]["metrics"][&filter.metric]).map(|(v, _)| v)
+        };
+        let order = match (value(left), value(right)) {
+            (Some(a), Some(b)) => {
+                if filter.order == "asc" {
+                    a.total_cmp(&b)
+                } else {
+                    b.total_cmp(&a)
+                }
+            }
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        };
+        order
+            .then_with(|| platform_rank(left.account).cmp(&platform_rank(right.account)))
+            .then_with(|| {
+                left.account["id"]
+                    .as_str()
+                    .cmp(&right.account["id"].as_str())
+            })
+            .then_with(|| {
+                left.publication["id"]
+                    .as_str()
+                    .cmp(&right.publication["id"].as_str())
+            })
+    });
+    (output, unknown)
+}
+
+pub(super) fn topics_options(
+    publications: &[Value],
+    includes: impl Fn(&Value) -> bool,
+    by_id: &HashMap<&str, &Value>,
+    selected: &str,
+) -> String {
+    let values: BTreeSet<_> = publications
+        .iter()
+        .filter(|work| {
+            work["accountId"]
+                .as_str()
+                .and_then(|id| by_id.get(id))
+                .is_some_and(|account| includes(account))
+        })
+        .map(topic)
+        .collect();
+    let mut html =
+        String::from("<label>选题<select name=\"topic\"><option value=\"\">全部选题</option>");
+    for value in values {
+        let key = if value.is_empty() {
+            "__untagged__"
+        } else {
+            value
+        };
+        let label = if value.is_empty() {
+            "未标记选题"
+        } else {
+            value
+        };
+        let active = if key == selected { " selected" } else { "" };
+        write!(
+            html,
+            "<option value=\"{}\"{active}>{}</option>",
+            escape(key),
+            escape(label)
+        )
+        .unwrap();
+    }
+    html.push_str("</select></label>");
+    html
+}
+
+pub(super) fn available(value: &Value) -> Option<(f64, bool)> {
+    if value["status"] != "available" {
+        return None;
+    }
+    let number = value["value"]
+        .as_f64()
+        .filter(|value| value.is_finite() && *value >= 0.0)?;
+    Some((number, value["exact"] == true))
+}
+
+pub(super) fn growth(publication: &Value, metric: &str) -> String {
+    let growth = &publication["analysis"]["growth"][metric];
+    if let Some(value) = growth["value"].as_f64() {
+        return format!("+{}", number(value));
+    }
+    label(&growth["reason"], "暂无可比数据")
+}
+
+fn platform_rank(account: &Value) -> usize {
+    match account["platform"].as_str() {
+        Some("xhs") => 0,
+        Some("douyin") => 1,
+        Some("x") => 2,
+        _ => 3,
+    }
+}
+
+fn number(value: f64) -> String {
+    if value.fract() == 0.0 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.2}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .into()
+    }
+}
+
+fn stats<'a>(data: impl Iterator<Item = &'a Row<'a>>, metric: &str) -> String {
+    let mut total = 0;
+    let mut exact = true;
+    let mut values = Vec::new();
+    for row in data {
+        total += 1;
+        if let Some((value, is_exact)) = available(&row.publication["latest"]["metrics"][metric]) {
+            values.push(value);
+            exact &= is_exact;
+        }
+    }
+    if values.is_empty() {
+        return format!("<td>—</td><td>0／{total}</td><td>—</td><td>—</td>");
+    }
+    values.sort_by(f64::total_cmp);
+    let count = values.len();
+    let sum = values.iter().sum::<f64>();
+    let mid = count / 2;
+    let median = if count % 2 == 1 {
+        values[mid]
+    } else {
+        values[mid - 1] / 2.0 + values[mid] / 2.0
+    };
+    let approx = if exact { "" } else { "约 " };
+    format!(
+        "<td>{approx}{}</td><td>{count}／{total}</td><td>{approx}{}</td><td>{approx}{}</td>",
+        number(sum),
+        number(sum / count as f64),
+        number(median)
+    )
+}
+
+pub(super) fn render_groups(html: &mut String, items: &[Row<'_>], filter: &Filter) {
+    if items.is_empty() {
+        return;
+    }
+    let metric = escape(filter.metric_label(""));
+    write!(html,"<details open><summary>分组比较 · {metric}</summary><table><thead><tr><th>分组</th><th>平台</th><th>已知合计</th><th>已知／样本</th><th>平均值</th><th>中位数</th></tr></thead><tbody>").unwrap();
+    let mut groups: BTreeMap<(usize, String), (String, Vec<&Row<'_>>)> = BTreeMap::new();
+    for row in items {
+        let title = match filter.group.as_str() {
+            "topic" => label(&row.publication["topic"], "未标记选题"),
+            "date" => label(&row.publication["analysis"]["publishDate"], "未知发布时间"),
+            "hour" => row.publication["analysis"]["publishHour"]
+                .as_str()
+                .map(|hour| {
+                    let hour = escape(hour);
+                    format!("{hour}:00–{hour}:59")
+                })
+                .unwrap_or_else(|| "未知发布时间".into()),
+            "platform" => platform(&row.account["platform"]).into(),
+            _ => label(&row.account["name"], "账号"),
+        };
+        let key = if filter.group == "account" {
+            row.account["id"].as_str().unwrap_or("").to_owned()
+        } else {
+            title.clone()
+        };
+        groups
+            .entry((platform_rank(row.account), key))
+            .or_insert_with(|| (title, Vec::new()))
+            .1
+            .push(row);
+    }
+    for (_, (name, rows)) in groups {
+        let site = platform(&rows[0].account["platform"]);
+        write!(
+            html,
+            "<tr><td>{name}</td><td>{site}</td>{}</tr>",
+            stats(rows.into_iter(), &filter.metric)
+        )
+        .unwrap();
+    }
+    html.push_str("</tbody></table></details><details><summary>各指标覆盖</summary><table><thead><tr><th>平台</th><th>指标</th><th>已知合计</th><th>已知／样本</th><th>平均值</th><th>中位数</th></tr></thead><tbody>");
+    for rank in 0..3 {
+        let matching = || {
+            items
+                .iter()
+                .filter(|row| platform_rank(row.account) == rank)
+        };
+        let Some(first) = matching().next() else {
+            continue;
+        };
+        let site = platform(&first.account["platform"]);
+        for (key, name) in METRICS {
+            let name = match (*key, rank) {
+                ("views", 0) => "浏览量",
+                ("views", 1) => "播放量",
+                _ => name,
+            };
+            write!(
+                html,
+                "<tr><td>{site}</td><td>{name}</td>{}</tr>",
+                stats(matching(), key)
+            )
+            .unwrap();
+        }
+    }
+    html.push_str("</tbody></table></details>");
+}
+
+pub(super) fn history<'a>(publication: &'a Value, basis: &str) -> Vec<&'a Value> {
+    let mut points = Vec::new();
+    let mut times = BTreeSet::new();
+    for point in rows(publication, "history")
+        .iter()
+        .rev()
+        .filter(|point| point["basis"] == basis)
+    {
+        if basis == "period"
+            || point["observedMillis"]
+                .as_i64()
+                .is_none_or(|moment| times.insert(moment))
+        {
+            points.push(point);
+        }
+    }
+    points
+}

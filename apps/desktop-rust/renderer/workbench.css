@@ -124,6 +124,14 @@ body { margin: 0; }
 #research-feedback-content h2 { font-size: 17px; }
 #research-feedback-content table { width: 100%; border-collapse: collapse; }
 #research-feedback-content th, #research-feedback-content td { text-align: left; border-bottom: 1px solid #eee; padding: 8px; overflow-wrap: anywhere; }
+#research-feedback-content > details { margin-top: 12px; }
+#feedback-work-metadata { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 12px 0; }
+#feedback-work-metadata label { display: grid; gap: 4px; }
+#feedback-date-fields { margin: 0; }
+.feedback-trend { display: flex; height: 95px; gap: 5px; align-items: stretch; border-bottom: 1px solid #e2e5ec; margin: 12px 0; }
+.feedback-trend__point { display: flex; flex: 1 1 0; align-items: end; min-width: 1px; }
+.feedback-trend__point span { width: 100%; height: max(2px,var(--feedback-height)); border-radius: 3px 3px 0 0; background: #6e8cff; }
+.feedback-trend__approx span { background: #aebcf0; }
 #research-feedback-pane > details { margin: 10px 0; }
 #feedback-import-form, #feedback-account-form { margin-top: 8px; }
 #feedback-import-period { margin-left: 0; border: 0; padding: 0; }

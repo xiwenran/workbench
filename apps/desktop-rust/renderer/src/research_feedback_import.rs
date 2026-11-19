@@ -1,5 +1,5 @@
 use super::{escape, markup, next_request, open_research_feedback};
-use crate::{post, set_text, thread_id};
+use crate::{post, set_text, thread_id, transcript::url_value};
 use serde_json::{json, Value};
 use std::{cell::RefCell, fmt::Write};
 
@@ -85,7 +85,8 @@ pub extern "C" fn invalidate_research_feedback_import(mapping: u32) {
 #[no_mangle]
 pub unsafe extern "C" fn send_research_feedback_import(action: usize, ptr: *mut u8, len: usize) {
     let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
-    let Some(operation) = ["accounts", "inspect", "preview", "confirm"].get(action) else {
+    let Some(operation) = ["accounts", "inspect", "preview", "confirm", "metadata"].get(action)
+    else {
         return;
     };
     STATE.with(|state| {
@@ -105,7 +106,7 @@ pub unsafe extern "C" fn send_research_feedback_import(action: usize, ptr: *mut 
             notice("运营反馈保存位置暂不可用。");
             return;
         };
-        let path = format!("/api/operations-feedback/projects/{project}/{operation}");
+        let mut path = format!("/api/operations-feedback/projects/{project}/{operation}");
         let content = if action == 3 {
             let Some(token) = &state.token else {
                 notice("请先预览本次导入。");
@@ -114,6 +115,21 @@ pub unsafe extern "C" fn send_research_feedback_import(action: usize, ptr: *mut 
             json!({"token":token,"confirmed":true})
                 .to_string()
                 .into_bytes()
+        } else if action == 4 {
+            let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
+                return;
+            };
+            let Some(id) = input["id"].as_str().filter(|id| !id.is_empty()) else {
+                return;
+            };
+            path = format!(
+                "/api/operations-feedback/projects/{project}/publications/{}/metadata",
+                url_value(id)
+            );
+            let Ok(content) = serde_json::to_vec(&input["changes"]) else {
+                return;
+            };
+            content
         } else {
             bytes.into_vec()
         };
@@ -131,7 +147,8 @@ pub unsafe extern "C" fn send_research_feedback_import(action: usize, ptr: *mut 
             0 => "正在登记账号…",
             1 => "正在读取表头…",
             2 => "正在生成预览…",
-            _ => "正在保存反馈…",
+            3 => "正在保存反馈…",
+            _ => "正在保存作品信息…",
         });
         post(
             path.as_ptr(),
@@ -215,6 +232,10 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
             } else {
                 notice(&format!("已导入 {count} 篇作品的数据。"));
             }
+            open_research_feedback();
+        }
+        4 => {
+            notice("作品信息已保存。");
             open_research_feedback();
         }
         _ => (),

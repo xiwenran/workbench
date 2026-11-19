@@ -4812,15 +4812,47 @@ try {
   });
   const feedbackPlatform = document.getElementById('feedback-platform');
   const feedbackKeyword = document.getElementById('feedback-keyword');
-  function filterResearchFeedback(selected = '', resetAccount = false) {
+  const feedbackMetric = document.getElementById('feedback-metric');
+  const feedbackGroup = document.getElementById('feedback-group');
+  const feedbackOrder = document.getElementById('feedback-order');
+  const feedbackRange = document.getElementById('feedback-range');
+  const feedbackFrom = document.getElementById('feedback-from');
+  const feedbackTo = document.getElementById('feedback-to');
+  let feedbackPage = 1;
+  function filterResearchFeedback({ selected = '', page = 1, resetAccount = false, resetTopic = false } = {}) {
     const account = resetAccount ? '' : researchFeedbackContent?.querySelector('select[name="account"]')?.value ?? '';
-    const inputs = JSON.stringify({ platform: feedbackPlatform.value, keyword: feedbackKeyword.value, account, selected });
+    const topic = resetTopic ? '' : researchFeedbackContent?.querySelector('select[name="topic"]')?.value ?? '';
+    feedbackPage = page;
+    const inputs = JSON.stringify({ platform: feedbackPlatform.value, keyword: feedbackKeyword.value, account, selected,
+      topic, metric: feedbackMetric.value, group: feedbackGroup.value, order: feedbackOrder.value,
+      from: feedbackFrom.value, to: feedbackTo.value, page });
     transfer(inputs, (ptr, len) => wasm.filter_research_feedback(ptr, len));
   }
-  feedbackPlatform?.addEventListener('change', () => filterResearchFeedback('', true));
+  feedbackPlatform?.addEventListener('change', () => filterResearchFeedback({ resetAccount:true, resetTopic:true }));
   feedbackKeyword?.addEventListener('input', () => filterResearchFeedback());
+  for (const control of [feedbackMetric, feedbackGroup, feedbackOrder, feedbackFrom, feedbackTo]) {
+    control?.addEventListener('change', () => filterResearchFeedback());
+  }
+  feedbackRange?.addEventListener('change', () => {
+    const range = feedbackRange.value;
+    document.getElementById('feedback-date-fields').hidden = range !== 'custom';
+    if (range === 'all') {
+      feedbackFrom.value = '';
+      feedbackTo.value = '';
+    } else if (range !== 'custom') {
+      const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+        timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit',
+      }).formatToParts(new Date()).map(part => [part.type, part.value]));
+      const today = `${parts.year}-${parts.month}-${parts.day}`;
+      feedbackTo.value = today;
+      feedbackFrom.value = range === 'month' ? today.slice(0,7) + '-01'
+        : new Date(Date.parse(today + 'T00:00:00Z') - (Number(range)-1)*86400000).toISOString().slice(0,10);
+    }
+    filterResearchFeedback();
+  });
   researchFeedbackContent?.addEventListener('change', event => {
-    if (event.target.matches('select[name="account"]')) filterResearchFeedback();
+    if (event.target.matches('select[name="account"]')) filterResearchFeedback({ resetTopic:true });
+    else if (event.target.matches('select[name="topic"]')) filterResearchFeedback();
   });
   function submitFeedback(action, value) {
     transfer(JSON.stringify(value), (ptr, len) => wasm.send_research_feedback_import(action, ptr, len));
@@ -4828,6 +4860,28 @@ try {
   const feedbackImportNotice = document.getElementById('feedback-import-notice');
   const feedbackImportForm = document.getElementById('feedback-import-form');
   const feedbackImportPicker = document.getElementById('feedback-import-file');
+  researchFeedbackContent?.addEventListener('submit', event => {
+    const form = event.target;
+    if (form.id !== 'feedback-work-metadata') return;
+    event.preventDefault();
+    const fields = new FormData(form);
+    const topic = String(fields.get('topic') ?? '');
+    const published = String(fields.get('publishedAt') ?? '');
+    const changes = {};
+    if (topic !== form.dataset.topic) changes.topic = topic;
+    if (published !== form.dataset.published) {
+      if (!published) changes.publishedAt = null;
+      else {
+        const time = new Date(published + (published.length === 16 ? ':00' : '') + '+08:00');
+        if (!Number.isFinite(time.valueOf())) {
+          feedbackImportNotice.textContent = '请填写有效的北京时间。';
+          return;
+        }
+        changes.publishedAt = time.toISOString();
+      }
+    }
+    if (Object.keys(changes).length) submitFeedback(4, { id:form.dataset.publication, changes });
+  });
   document.getElementById('feedback-account-form')?.addEventListener('submit', event => {
     event.preventDefault();
     submitFeedback(0, Object.fromEntries(new FormData(event.currentTarget)));
@@ -4899,8 +4953,10 @@ try {
       submitFeedback(3, {});
     } else if (button.id === 'feedback-refresh') {
       wasm.open_research_feedback();
+    } else if (button.dataset.feedbackPage) {
+      filterResearchFeedback({ page:Number(button.dataset.feedbackPage) });
     } else if (button.dataset.feedbackPublication) {
-      filterResearchFeedback(button.dataset.feedbackPublication);
+      filterResearchFeedback({ selected:button.dataset.feedbackPublication, page:feedbackPage });
       document.getElementById('feedback-selected-history')?.scrollIntoView({ block:'start' });
     } else if (button.id === 'research-topic-update') {
       wasm.open_research_topics(1);

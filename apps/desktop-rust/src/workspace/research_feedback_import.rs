@@ -113,7 +113,7 @@ pub(super) fn bounded<'a>(value: &'a Value, label: &str, max: usize) -> Result<&
         .ok_or_else(|| format!("{label}无效"))
 }
 
-fn time(value: &str, label: &str) -> Result<String, String> {
+pub(super) fn time(value: &str, label: &str) -> Result<String, String> {
     use time::format_description::well_known::Rfc3339;
     let parsed = OffsetDateTime::parse(value.trim(), &Rfc3339)
         .map_err(|_| format!("{label}需要带时区的有效时间"))?;

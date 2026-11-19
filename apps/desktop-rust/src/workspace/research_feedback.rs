@@ -9,7 +9,9 @@ use std::{
     io::{BufReader, Read},
     path::Path,
 };
-use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use time::{
+    format_description::well_known::Rfc3339, macros::format_description, OffsetDateTime, UtcOffset,
+};
 
 const DIRECTORY: &str = "operations-feedback";
 const METRICS: &[&str] = &[
@@ -33,7 +35,7 @@ pub(crate) fn route(path: &str) -> Option<&str> {
 pub(crate) mod import;
 #[path = "research_feedback_write.rs"]
 mod writes;
-pub(crate) use writes::{add_account, confirm, preview, Prepared};
+pub(crate) use writes::{add_account, confirm, edit_metadata, preview, Prepared};
 
 pub(crate) fn view(workspace: &Workspace, project: &str) -> Result<Value, Box<dyn Error>> {
     let _guard = workspace
@@ -141,7 +143,7 @@ fn projection(mut state: Value) -> Result<Value, Box<dyn Error>> {
     }
     let mut joined = HashMap::<String, Vec<(OffsetDateTime, OffsetDateTime, Value)>>::new();
     let snapshot_count = snapshots.len();
-    for item in snapshots {
+    for mut item in snapshots {
         let publication = key(&item["publicationId"])
             .ok_or("运营反馈快照缺少作品编号")?
             .to_owned();
@@ -152,6 +154,7 @@ fn projection(mut state: Value) -> Result<Value, Box<dyn Error>> {
         }
         let observed = timestamp(&item["observedAt"]).ok_or("运营反馈快照采集时间无效")?;
         let imported = timestamp(&item["importedAt"]).ok_or("运营反馈快照导入时间无效")?;
+        item["observedMillis"] = json!(timestamp_millis(observed));
         joined
             .entry(publication)
             .or_default()
@@ -168,16 +171,48 @@ fn projection(mut state: Value) -> Result<Value, Box<dyn Error>> {
         }
         let mut history = joined.remove(id).unwrap_or_default();
         history.sort_by(|(a, b, l), (c, d, r)| {
-            a.cmp(c)
-                .then_with(|| b.cmp(d))
+            timestamp_millis(*a)
+                .cmp(&timestamp_millis(*c))
+                .then_with(|| timestamp_millis(*b).cmp(&timestamp_millis(*d)))
                 .then_with(|| l["id"].as_str().cmp(&r["id"].as_str()))
         });
-        publication["latest"] = history
+        let cumulative: Vec<_> = history
             .iter()
             .rev()
-            .map(|(_, _, item)| item)
-            .find(|item| item["basis"] == "lifetime")
-            .cloned()
+            .filter(|(_, _, item)| item["basis"] == "lifetime")
+            .collect();
+        let current = cumulative.first().copied();
+        let previous = current.and_then(|(observed, _, _)| {
+            cumulative
+                .iter()
+                .copied()
+                .find(|(earlier, _, _)| timestamp_millis(*earlier) < timestamp_millis(*observed))
+        });
+        let comparisons = METRICS
+            .iter()
+            .map(|metric| {
+                let latest = current.map(|(_, _, row)| &row["metrics"][*metric]);
+                let earlier = previous.map(|(_, _, row)| &row["metrics"][*metric]);
+                (
+                    (*metric).to_owned(),
+                    comparable(latest, earlier, cumulative.len()),
+                )
+            })
+            .collect::<Map<_, _>>();
+        let beijing = UtcOffset::from_hms(8, 0, 0)?;
+        let published = timestamp(&publication["publishedAt"]).map(|time| time.to_offset(beijing));
+        let date = published.and_then(|time| {
+            time.format(format_description!("[year]-[month]-[day]"))
+                .ok()
+        });
+        let hour = published.map(|time| format!("{:02}", time.hour()));
+        let local = published.and_then(|time| {
+            time.format(format_description!("[year]-[month]-[day]T[hour]:[minute]"))
+                .ok()
+        });
+        publication["analysis"] = json!({"publishDate":date,"publishHour":hour,"publishLocal":local,"growth":comparisons});
+        publication["latest"] = current
+            .map(|(_, _, item)| item.clone())
             .unwrap_or(Value::Null);
         publication["history"] =
             Value::Array(history.into_iter().map(|(_, _, item)| item).collect());
@@ -220,6 +255,37 @@ fn number(value: &Value) -> Option<(f64, bool)> {
     Some((number, value["exact"] == true))
 }
 
+fn comparable(current: Option<&Value>, previous: Option<&Value>, snapshots: usize) -> Value {
+    let unavailable = |reason| json!({"value":null,"reason":reason});
+    let Some(current) = current else {
+        return unavailable("尚无累计数据");
+    };
+    let Some((after, after_exact)) = number(current) else {
+        return unavailable("本次指标未取得");
+    };
+    let Some(previous) = previous else {
+        return unavailable(if snapshots > 1 {
+            "同一采集时刻没有更早的累计记录"
+        } else {
+            "尚无更早的累计记录"
+        });
+    };
+    let Some((before, before_exact)) = number(previous) else {
+        return unavailable("上次指标未取得");
+    };
+    if !after_exact || !before_exact {
+        return unavailable("包含近似数值，无法精确比较");
+    }
+    if after < before {
+        return unavailable("累计值下降，无法按增长比较");
+    }
+    json!({"value":after-before,"reason":null})
+}
+
+fn timestamp_millis(time: OffsetDateTime) -> i64 {
+    time.unix_timestamp_nanos().div_euclid(1_000_000) as i64
+}
+
 #[cfg(test)]
 #[test]
 fn research_feedback_keeps_legacy_owners_and_lifetime_metrics() {
@@ -239,7 +305,7 @@ fn research_feedback_keeps_legacy_owners_and_lifetime_metrics() {
         "publicationId":"old-work","metrics":{"views":{"value":metric,"status":"available","exact":true}}})
     };
     let state = json!({"version":1,"accounts":[{"id":"old-account","platform":"xhs","name":"旧账号"}],
-        "publications":[{"id":"old-work","accountId":"old-account","title":"旧作品"}],"imports":[],
+        "publications":[{"id":"old-work","accountId":"old-account","title":"旧作品","publishedAt":"2026-11-18T17:00:00Z"}],"imports":[],
         "snapshots":[snapshot("new","lifetime","2026-11-19T11:00:00Z",30), snapshot("period","period","2026-11-19T11:30:00Z",999),
             snapshot("old","lifetime","2026-11-19T09:00:00Z",0)]});
     let file = directory.join("state.json");
@@ -255,6 +321,18 @@ fn research_feedback_keeps_legacy_owners_and_lifetime_metrics() {
     .is_err());
     let result = view(&workspace, project).unwrap();
     assert_eq!(result["publications"][0]["latest"]["id"], "new");
+    assert_eq!(
+        result["publications"][0]["analysis"]["growth"]["views"]["value"],
+        30.0
+    );
+    assert_eq!(
+        result["publications"][0]["analysis"]["publishDate"],
+        "2026-11-19"
+    );
+    assert_eq!(result["publications"][0]["analysis"]["publishHour"], "01");
+    let approx = json!({"status":"available","value":30,"exact":false});
+    let exact = json!({"status":"available","value":20,"exact":true});
+    assert!(comparable(Some(&approx), Some(&exact), 2)["value"].is_null());
     assert_eq!(result["publications"][0]["history"][0]["id"], "old");
     assert_eq!(result["snapshotCount"], 3);
     assert_eq!(result["summaries"][0]["metrics"]["views"]["value"], 30.0);

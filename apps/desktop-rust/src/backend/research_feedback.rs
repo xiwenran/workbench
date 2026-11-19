@@ -18,9 +18,22 @@ pub(super) enum Action {
     Inspect,
     Preview,
     Confirm,
+    Metadata(String),
 }
 
 pub(super) fn route(path: &str) -> Option<(&str, Action)> {
+    if let Some((base, encoded)) = path
+        .strip_suffix("/metadata")
+        .and_then(|path| path.rsplit_once("/publications/"))
+    {
+        let id = percent_encoding::percent_decode_str(encoded)
+            .decode_utf8()
+            .ok()?;
+        if !id.is_empty() && id.encode_utf16().count() <= 128 && !id.contains('\0') {
+            return Some((feedback::route(base)?, Action::Metadata(id.into_owned())));
+        }
+        return None;
+    }
     let (base, action) = path.rsplit_once('/')?;
     let project = feedback::route(base)?;
     Some((
@@ -69,6 +82,7 @@ pub(super) async fn handle(
             "periodEnd",
         ],
         Action::Confirm => &["token", "confirmed"],
+        Action::Metadata(_) => &["topic", "publishedAt"],
     };
     if !input
         .as_object()
@@ -91,6 +105,8 @@ pub(super) async fn handle(
 fn run(backend: &Backend, project: &str, action: Action, input: &Value) -> Result<Value, String> {
     let workspace = &backend.workspace;
     match action {
+        Action::Metadata(id) => feedback::edit_metadata(workspace, project, &id, input)
+            .map_err(|error| error.to_string()),
         Action::Account => {
             feedback::add_account(workspace, project, input).map_err(|error| error.to_string())
         }
