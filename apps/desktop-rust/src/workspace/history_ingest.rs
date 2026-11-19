@@ -545,12 +545,12 @@ pub(super) fn create(dir: &Dir, name: &str, data: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn move_record(from: &Dir, to: &Dir, name: &str) -> io::Result<()> {
+pub(in crate::workspace) fn move_record(from: &Dir, to: &Dir, name: &str) -> io::Result<()> {
     crate::file_identity::rename_relative_noclobber(from, to, std::ffi::OsStr::new(name))
 }
 
 #[cfg(windows)]
-pub(super) fn move_record(from: &Dir, to: &Dir, name: &str) -> io::Result<()> {
+pub(in crate::workspace) fn move_record(from: &Dir, to: &Dir, name: &str) -> io::Result<()> {
     use cap_std::fs::OpenOptionsExt;
     let mut options = OpenOptions::new();
     options

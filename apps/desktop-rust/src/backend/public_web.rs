@@ -50,6 +50,10 @@ pub(super) fn load(input: &Value) -> Result<Value, String> {
     Ok(json!({"content":text,"sourceUrl":url.as_str()}))
 }
 
+pub(super) fn account_redirect(start: &Url, allowed_hosts: &[&str]) -> Result<Url, String> {
+    Fetch::new().get(start, allowed_hosts, None).map(|page| page.url)
+}
+
 fn parse(text: &str) -> Result<Url, String> {
     let text = text.trim();
     if text.len() > MAX_LINK {

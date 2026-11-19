@@ -265,6 +265,7 @@ const elements = new Map([
   [55, document.getElementById('rongjing-page-video-preview')],
   [56, document.getElementById('rongjing-embed-video-sources')],
   [57, researchList], [58, researchDetail], [59, document.getElementById('research-copy-content')],
+  [61, document.getElementById('research-notice')],
 ]);
 let wasm;
 let eventSource;
@@ -373,6 +374,14 @@ const dom = {
   set_text(element, ptr, len) {
     if (element === 60 && researchNav) {
       researchNav.hidden = read(ptr, len) === 'hidden';
+      return;
+    }
+    if (element === 62 && researchPage) {
+      const state = read(ptr, len);
+      const form = document.getElementById('research-account-form');
+      document.getElementById('research-account-fields').disabled = state === 'pending';
+      form.setAttribute('aria-busy', String(state === 'pending'));
+      if (state === 'saved') form.reset();
       return;
     }
     const target = element === 13 ? document.getElementById('recovery-error') : elements.get(element);
@@ -4720,6 +4729,11 @@ try {
   bindPublishingScheduleSettings();
   conversationNav.addEventListener('click', () => activateModule('conversation'));
   researchNav?.addEventListener('click', () => activateModule('research'));
+  document.getElementById('research-account-form')?.addEventListener('submit', event => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.currentTarget));
+    transfer(JSON.stringify(data), (ptr, len) => wasm.submit_research_account(ptr, len));
+  });
   researchPage?.addEventListener('click', async event => {
     const button = event.target.closest('button');
     if (!button) return;

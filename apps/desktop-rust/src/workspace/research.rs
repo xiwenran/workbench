@@ -2,14 +2,25 @@ use super::{
     history::{directory, open_file, read_limited, trash::current_directory},
     Workspace,
 };
-use crate::{conversations::is_thread_id, file_identity::identify};
+use crate::{
+    conversations::is_thread_id,
+    file_identity::{identify, Identity},
+};
 use cap_std::{ambient_authority, fs::Dir};
 use serde_json::{json, Value};
-use std::{error::Error, io::ErrorKind, path::Path};
+use std::{
+    error::Error,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 const COLLECTIONS: &str = "research/collections";
 const RECORD_LIMIT: u64 = 8 * 1024 * 1024;
+
+#[path = "research_accounts.rs"]
+mod account_book;
+pub(crate) use account_book::add_account;
 
 pub(crate) enum Read<'a> {
     Accounts,
@@ -37,34 +48,64 @@ pub(crate) fn read(
     project: &str,
     action: Read<'_>,
 ) -> Result<Value, Box<dyn Error>> {
-    let registration = workspace
-        .registered_business_with_identity("research", project)?
-        .ok_or("内容雷达保存位置未登记")?;
-    let path = Path::new(
-        registration.0["path"]
-            .as_str()
-            .ok_or("内容雷达保存位置无效")?,
-    );
-    let root = Dir::open_ambient_dir(path, ambient_authority())?;
-    let identity = identify(&root.try_clone()?.into_std_file())?;
-    if (identity.device, identity.inode) != registration.1 {
-        return Err("内容雷达保存位置已变化，请刷新后重试".into());
-    }
+    let root = Anchor::open(workspace, project)?;
     let value = match action {
-        Read::Accounts => accounts(&root, project)?,
-        Read::Jobs => jobs(&root, project)?,
-        Read::Job(id) => job(&directory(&root, Path::new(COLLECTIONS))?, project, id)?
+        Read::Accounts => {
+            let _guard = workspace
+                .settings_guard
+                .lock()
+                .map_err(|_| "账号库暂不可读")?;
+            account_book::accounts(&root.dir, project)?
+        }
+        Read::Jobs => jobs(&root.dir, project)?,
+        Read::Job(id) => job(&directory(&root.dir, Path::new(COLLECTIONS))?, project, id)?
             .ok_or("没有找到该采集记录")?,
     };
-    if workspace
-        .registered_business_with_identity("research", project)?
-        .as_ref()
-        != Some(&registration)
-        || !current_directory(path, &identity)
-    {
-        return Err("内容雷达保存位置已变化，请刷新后重试".into());
-    }
+    root.check(workspace, project)?;
     Ok(value)
+}
+
+struct Anchor {
+    registration: (Value, (u64, u64)),
+    dir: Dir,
+    path: PathBuf,
+    identity: Identity,
+}
+
+impl Anchor {
+    fn open(workspace: &Workspace, project: &str) -> Result<Self, Box<dyn Error>> {
+        let registration = workspace
+            .registered_business_with_identity("research", project)?
+            .ok_or("内容雷达保存位置未登记")?;
+        let path = PathBuf::from(
+            registration.0["path"]
+                .as_str()
+                .ok_or("内容雷达保存位置无效")?,
+        );
+        let dir = Dir::open_ambient_dir(&path, ambient_authority())?;
+        let identity = identify(&dir.try_clone()?.into_std_file())?;
+        if (identity.device, identity.inode) != registration.1 {
+            return Err("内容雷达保存位置已变化，请刷新后重试".into());
+        }
+        Ok(Self {
+            registration,
+            dir,
+            path,
+            identity,
+        })
+    }
+
+    fn check(&self, workspace: &Workspace, project: &str) -> Result<(), Box<dyn Error>> {
+        if workspace
+            .registered_business_with_identity("research", project)?
+            .as_ref()
+            != Some(&self.registration)
+            || !current_directory(&self.path, &self.identity)
+        {
+            return Err("内容雷达保存位置已变化，请刷新后重试".into());
+        }
+        Ok(())
+    }
 }
 
 fn json_file(root: &Dir, path: &Path, limit: u64) -> Result<Option<Value>, Box<dyn Error>> {
@@ -103,28 +144,6 @@ fn web_url(value: &Value) -> Option<String> {
         url.query_pairs_mut().append_pair("v", &id);
     }
     Some(url.into())
-}
-
-fn accounts(root: &Dir, project: &str) -> Result<Value, Box<dyn Error>> {
-    let Some(data) = json_file(root, Path::new("research/accounts.json"), 512_000)? else {
-        return Ok(json!([]));
-    };
-    let mut public = Vec::new();
-    for item in data.as_array().ok_or("账号库格式无效")? {
-        let url = web_url(&item["url"]).ok_or("账号主页无法读取")?;
-        if item["projectId"] != project
-            || !item["id"].as_str().is_some_and(is_thread_id)
-            || !matches!(item["platform"].as_str(), Some("xhs" | "douyin"))
-            || !item["name"].is_string()
-        {
-            return Err("账号库格式或归属无效".into());
-        }
-        public.push(
-            json!({"id":item["id"],"projectId":project,"name":item["name"],
-            "platform":item["platform"],"url":url,"createdAt":item["createdAt"]}),
-        );
-    }
-    Ok(json!(public))
 }
 
 fn job(root: &Dir, project: &str, id: &str) -> Result<Option<Value>, Box<dyn Error>> {

@@ -16,7 +16,7 @@ use std::{
 };
 
 #[path = "history_write.rs"]
-mod writes;
+pub(super) mod writes;
 pub(crate) use writes::{confirm, save_reply};
 #[path = "history_trash.rs"]
 pub(super) mod trash;

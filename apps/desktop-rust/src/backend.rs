@@ -412,6 +412,8 @@ async fn route(
         rongjing::handle(backend.clone(), action, request).await
     } else if let Some(action) = videos::route(method, path) {
         videos::handle(backend.clone(), action, request).await
+    } else if let (&Method::POST, Some((project, crate::workspace::research::Read::Accounts))) = (method, crate::workspace::research::route(path)) {
+        add_research_account(backend.clone(), project.to_owned(), request.into_body()).await
     } else if method == Method::GET && crate::workspace::research::route(path).is_some() {
         let path = path.to_owned();
         state_json(backend.clone(), move |backend| {
@@ -1302,6 +1304,25 @@ async fn project_request(
         ),
         Ok(Err((code, message))) => error(code, &message),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "工作台项目操作失败"),
+    }
+}
+
+async fn add_research_account(backend: Arc<Backend>, project: String, body: Incoming) -> Response<Body> {
+    let bytes = match Limited::new(body, 64 * 1024).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "账号信息超过大小限制"),
+    };
+    let input: Value = match serde_json::from_slice(&bytes) {
+        Ok(input) => input,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "账号信息格式无效"),
+    };
+    match tokio::task::spawn_blocking(move || {
+        crate::workspace::research::add_account(&backend.workspace, &project, &input, public_web::account_redirect)
+            .map_err(|error| error.to_string())
+    }).await {
+        Ok(Ok(value)) => json_response(StatusCode::CREATED, value),
+        Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "账号登记结果未确认"),
     }
 }
 

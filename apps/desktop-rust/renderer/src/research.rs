@@ -1,4 +1,4 @@
-use super::{get, next_request, set_markup, set_text, thread_id, transcript::escape};
+use super::{get, next_request, post, set_markup, set_text, thread_id, transcript::escape};
 use serde_json::{json, Value};
 use std::{cell::RefCell, fmt::Write};
 
@@ -6,6 +6,8 @@ const LIST: u32 = 57;
 const DETAIL: u32 = 58;
 const CLIPBOARD: u32 = 59;
 const NAV_VISIBILITY: u32 = 60;
+const NOTICE: u32 = 61;
+const ACCOUNT_FORM_STATE: u32 = 62;
 
 #[derive(Default)]
 struct Research {
@@ -14,6 +16,7 @@ struct Research {
     opened: bool,
     jobs: bool,
     pending: Option<(u32, bool)>,
+    adding: Option<(u32, String)>,
     records: Vec<Value>,
     selected: Option<String>,
     detail: Option<Value>,
@@ -107,7 +110,69 @@ pub extern "C" fn select_research_job(index: usize) {
     });
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn submit_research_account(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.adding.is_some() || state.jobs {
+            return;
+        }
+        let Some(project) = state.project.clone() else {
+            set(NOTICE, "内容雷达保存位置暂不可用。");
+            return;
+        };
+        let request = next_request();
+        let path = format!("/api/research/projects/{project}/accounts");
+        state.adding = Some((request, project));
+        set(ACCOUNT_FORM_STATE, "pending");
+        set(NOTICE, "正在登记账号…");
+        post(
+            path.as_ptr(),
+            path.len(),
+            bytes.as_ptr(),
+            bytes.len(),
+            request,
+        );
+    });
+}
+
 pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
+    let add = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state
+            .adding
+            .as_ref()
+            .is_some_and(|(pending, _)| *pending == request)
+        {
+            state.adding.take().map(|(_, project)| project)
+        } else {
+            None
+        }
+    });
+    if let Some(project) = add {
+        if status == 201
+            && data.is_some_and(|account| {
+                account["projectId"] == project && account["id"].as_str().is_some_and(thread_id)
+            })
+        {
+            set(ACCOUNT_FORM_STATE, "saved");
+            set(NOTICE, "账号已登记。");
+            if STATE.with(|state| {
+                let state = state.borrow();
+                !state.jobs && state.project.as_deref() == Some(project.as_str())
+            }) {
+                open_research();
+            }
+        } else {
+            set(ACCOUNT_FORM_STATE, "failed");
+            let message = data
+                .and_then(|data| data["error"].as_str())
+                .unwrap_or("登记结果未确认，请刷新账号库后重试。");
+            set(NOTICE, message);
+        }
+        return true;
+    }
     let Some(detail) = STATE.with(|state| {
         let mut state = state.borrow_mut();
         state
@@ -301,6 +366,10 @@ fn metric(item: &Value, name: &str) -> String {
 
 fn markup(target: u32, html: &str) {
     unsafe { set_markup(target, html.as_ptr(), html.len()) }
+}
+
+fn set(target: u32, text: &str) {
+    unsafe { set_text(target, text.as_ptr(), text.len()) }
 }
 
 #[no_mangle]
