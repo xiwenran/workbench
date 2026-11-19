@@ -15,20 +15,14 @@ use std::{
 };
 use uuid::Uuid;
 
+#[cfg(target_os = "macos")]
+mod approval;
+
 #[derive(Clone, Copy)]
 pub(in crate::backend) enum Command {
     Start,
     Resume,
     Approve,
-}
-impl Command {
-    fn word(self) -> &'static str {
-        match self {
-            Self::Start => "resume",
-            Self::Resume => "resume",
-            Self::Approve => "approve",
-        }
-    }
 }
 
 #[derive(Deserialize)]
@@ -81,7 +75,7 @@ pub(super) fn execute(
     }
     let verified = matches!(command, Command::Approve)
         && receipt(host, note_run(note)?)?["status"] == "verified";
-    let runner = if verified {
+    let runner = if matches!(command, Command::Approve) {
         None
     } else {
         Some(Runner::discover(
@@ -163,7 +157,11 @@ pub(super) fn execute(
         }
         Command::Approve => {
             let run = note_run(note)?.to_owned();
-            if verified && !trash {
+            if verified
+                && !trash
+                && input.visual_confirmed.is_none()
+                && input.screenshot_sha256.is_none()
+            {
                 let mut known = note.clone();
                 known["status"] = json!("verified");
                 return Ok(known);
@@ -196,23 +194,27 @@ pub(super) fn execute(
     let original = project.id;
     let note_id = input.note_id;
     let active_run = run.clone();
-    let cleanup_screenshot = if trash {
-        payload["screenshot_sha256"].as_str().map(str::to_owned)
-    } else {
-        None
-    };
+    let approval_hash = payload["screenshot_sha256"].as_str().map(str::to_owned);
     if std::thread::Builder::new()
         .name("mobile-douyin-worker".into())
         .spawn(move || {
-            let result = runner.map_or(Ok(()), |runner| runner.launch(command, payload));
+            let result = match runner {
+                Some(runner) => runner.launch(payload),
+                #[cfg(target_os = "macos")]
+                None => approval_hash
+                    .as_deref()
+                    .ok_or_else(|| "原验收截图摘要缺失".into())
+                    .and_then(|hash| approval::approve(&owner, &original, &note_id, &run, hash)),
+                #[cfg(not(target_os = "macos"))]
+                None => Err("此平台不支持抖音草稿验收".into()),
+            };
             if let Err(error) = save_outcome(
                 &owner,
                 &original,
                 &note_id,
                 &run,
-                command,
                 result,
-                cleanup_screenshot.as_deref(),
+                approval_hash.as_deref().map(|hash| (hash, trash)),
             ) {
                 eprintln!("手机任务结果记录待核对：{error}");
             }
@@ -237,9 +239,8 @@ fn save_outcome(
     project: &str,
     id: &str,
     run: &str,
-    command: Command,
     result: Result<(), String>,
-    cleanup_screenshot: Option<&str>,
+    approved: Option<(&str, bool)>,
 ) -> Result<(), String> {
     let _write = backend
         .mobile_notes
@@ -255,14 +256,14 @@ fn save_outcome(
     let result = result.and_then(|_| {
         let actual = receipt(&host, run)?;
         let phase = actual["status"].as_str().ok_or("手机未返回任务状态")?;
-        if matches!(command, Command::Approve)
+        if approved.is_some()
             && (phase != "verified"
                 || actual["verification"]["cover"] != true
                 || actual["verification"]["music_retained"] != true)
         {
             return Err("手机封面或音乐验收仍待核对".into());
         }
-        if cleanup_screenshot.is_some_and(|hash| {
+        if approved.is_some_and(|(hash, _)| {
             actual["verification"]["visual_review"]["screenshot_sha256"] != hash
                 || actual["verification"]["editor_sha256"] != hash
         }) {
@@ -292,7 +293,7 @@ fn save_outcome(
         &state,
     )?;
     #[cfg(target_os = "macos")]
-    if let Some(hash) = cleanup_screenshot.filter(|_| verified) {
+    if let Some((hash, true)) = approved.filter(|_| verified) {
         return super::cleanup::verified(backend, &host, &project, &mut state, id, hash);
     }
     Ok(())
@@ -423,7 +424,36 @@ pub(super) fn review_proof(
 ) -> Result<(super::Image, Value), String> {
     let run = note_run(note)?;
     let state = receipt(host, run)?;
+    proof_from_receipt(host, note, &state, keep, accept_verified)
+}
+
+fn proof_from_receipt(
+    host: &Host,
+    note: &Value,
+    state: &Value,
+    keep: bool,
+    accept_verified: bool,
+) -> Result<(super::Image, Value), String> {
     let images = images(note)?;
+    let run = note_run(note)?;
+    let source = host.path.join("source").join(run);
+    let original_title = state["title_requested"]
+        .as_str()
+        .or_else(|| state["title"].as_str());
+    if state["run_id"] != run
+        || state["source"].as_str().map(Path::new) != Some(source.as_path())
+        || !note["title"]
+            .as_str()
+            .is_some_and(|title| Some(title) == original_title)
+        || !note["tags"].as_array().is_some_and(|tags| tags.len() == 5)
+        || state["tags"] != note["tags"]
+        || !note["coverText"].is_string()
+        || state["cover_text"] != note["coverText"]
+        || !note["music"]["name"].is_string()
+        || state["music"] != note["music"]["name"]
+    {
+        return Err("手机回执与本次笔记的原任务资料不符".into());
+    }
     let check = &state["verification"];
     let verified = accept_verified
         && state["status"] == "verified"
@@ -434,12 +464,20 @@ pub(super) fn review_proof(
         || check["image_count"] != images.len()
         || check["title"] != true
         || check["tags"] != true
+        || check["published"] != false
         || state["images"].as_array().is_none_or(|saved| {
             saved.len() != images.len()
                 || saved
                     .iter()
                     .zip(images)
-                    .any(|(old, new)| old["sha256"] != new["sha256"])
+                    .enumerate()
+                    .any(|(index, (old, new))| {
+                        old["sha256"] != new["sha256"]
+                            || !name(index, new).is_ok_and(|name| {
+                                old["source"].as_str().map(Path::new)
+                                    == Some(source.join(name).as_path())
+                            })
+                    })
         })
     {
         return Err("手机尚未完成本次标题、话题和实际图数核对".into());
@@ -449,6 +487,16 @@ pub(super) fn review_proof(
             .as_str()
             .ok_or("验收截图路径缺失")?,
     );
+    if path.parent()
+        != Some(
+            host.path
+                .join("states")
+                .join(format!("{run}.evidence"))
+                .as_path(),
+        )
+    {
+        return Err("本次验收截图不属于原手机任务".into());
+    }
     let proof = image_at(&host.path, &host.dir, &path, keep)?;
     if proof.meta["sha256"] != check["editor_sha256"] {
         return Err("本次验收截图已变化".into());
@@ -554,10 +602,10 @@ impl Runner {
             path,
         })
     }
-    fn launch(self, command: Command, payload: Value) -> Result<(), String> {
+    fn launch(self, payload: Value) -> Result<(), String> {
         let mut process=std::process::Command::new(&self.python).args(["-I","-B"])
             .arg("-c").arg("import runpy,sys,pathlib; script=sys.argv.pop(1); sys.argv[0]=script; sys.path.insert(0,str(pathlib.Path(script).parent)); runpy.run_path(script,run_name='__main__')")
-            .arg(&self.script).arg("--data-root").arg(&self.root).arg(command.word())
+            .arg(&self.script).arg("--data-root").arg(&self.root).arg("resume")
             .current_dir(&self.root).env_clear().env("PATH",&self.path)
             .envs(std::env::var_os("HOME").map(|value|("HOME",value)))
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
@@ -609,7 +657,9 @@ fn mobile_douyin_task_stages_exact_images_and_checks_visual_proof() {
     let cover = app.join("0.png");
     image::DynamicImage::new_rgb8(2, 3).save(&cover).unwrap();
     let source = image(&cover, false).unwrap();
-    let mut note = json!({"images":[source.meta],"runId":"abcdef12"});
+    let tags = ["一", "二", "三", "四", "五"];
+    let mut note = json!({"images":[source.meta],"runId":"abcdef12","title":"短标题！",
+        "tags":tags,"coverText":"封面","music":{"name":"音乐"}});
     stage(&host, &note, "abcdef12", || Ok(())).unwrap();
     register_preflight(&host, "abcdef12").unwrap();
     verify_staged(&host, &note, "abcdef12").unwrap();
@@ -619,7 +669,9 @@ fn mobile_douyin_task_stages_exact_images_and_checks_visual_proof() {
         "preflight"
     );
     assert!(register_preflight(&host, "abcdef12").is_err());
-    let screenshot = host.path.join("editor.png");
+    let evidence = host.path.join("states/abcdef12.evidence");
+    ensure_dir(&states, "abcdef12.evidence").unwrap();
+    let screenshot = evidence.join("editor.png");
     image::DynamicImage::new_rgb8(5, 3)
         .save(&screenshot)
         .unwrap();
@@ -628,8 +680,10 @@ fn mobile_douyin_task_stages_exact_images_and_checks_visual_proof() {
         &states,
         &host.path.join("states"),
         "abcdef12.json",
-        &json!({"status":"content_verified",
-        "images":note["images"],"verification":{"image_count":1,"title":true,"tags":true,
+        &json!({"status":"content_verified","run_id":"abcdef12","source":host.path.join("source/abcdef12"),
+        "title":"短标题","title_requested":"短标题！","tags":tags,"cover_text":"封面","music":"音乐",
+        "images":[{"source":host.path.join("source/abcdef12/0.png"),"sha256":note["images"][0]["sha256"]}],
+        "verification":{"image_count":1,"title":true,"tags":true,"published":false,
             "editor_screenshot":screenshot,"editor_sha256":proof.meta["sha256"]}}),
     )
     .unwrap();
