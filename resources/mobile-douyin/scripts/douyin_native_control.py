@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import re
+import select
 import shutil
 import socket
 import struct
@@ -68,6 +69,10 @@ class NativeControl:
         self.serial, self.root, self.interval = serial, evidence, interval
         self.adb_prefix = ['adb', '-P', str(adb_port or int(os.environ.get('ANDROID_ADB_SERVER_PORT', '5038'))), '-s', serial]
         self.sock = self.server = self.lock = self.log = None
+        self.native = None
+        self.native_executable = os.environ.get('WORKBENCH_MOBILE_UI_EXE')
+        self.native_request = 0
+        self.native_failed = False
         self.sequence = 0
         self.started = time.monotonic()
         self.instance = uuid.uuid4().hex[:8]
@@ -126,10 +131,13 @@ class NativeControl:
                 time.sleep(.1)
             if not self.sock:
                 raise RuntimeError('原生控制连接超时；停止，不重试旧桌面窗口或 ADB 点击路线')
-            self.sock.settimeout(3)
-            threading.Thread(target=self._drain, daemon=True).start()
-            self._create(21, b'Draft Touch', TOUCH)
-            self._create(22, b'Draft Keyboard', KEYBOARD)
+            if self.native_executable:
+                self._open_native()
+            else:
+                self.sock.settimeout(3)
+                threading.Thread(target=self._drain, daemon=True).start()
+                self._create(21, b'Draft Touch', TOUCH)
+                self._create(22, b'Draft Keyboard', KEYBOARD)
             time.sleep(.5)
             devices = self.adb('shell', 'dumpsys', 'input').decode(errors='replace')
             if not all(name in devices for name in ('Draft Touch', 'Draft Keyboard')):
@@ -146,6 +154,75 @@ class NativeControl:
         try:
             while sock.recv(4096):
                 pass
+        except OSError:
+            pass
+
+    def _open_native(self):
+        if not Path(self.native_executable).is_absolute():
+            raise RuntimeError('工作台手机控制组件路径无效')
+        self.sock.setblocking(True)
+        fd = self.sock.fileno()
+        self.native = subprocess.Popen([self.native_executable, '--mobile-control', str(fd)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, pass_fds=(fd,))
+        if self._native_reply(4).get('ready') is not True:
+            raise RuntimeError('工作台手机控制组件未完成握手')
+
+    def _native_reply(self, timeout):
+        deadline = time.monotonic()+timeout
+        line = bytearray()
+        while b'\n' not in line:
+            left = deadline-time.monotonic()
+            if left <= 0 or not select.select([self.native.stdout], [], [], left)[0]:
+                raise RuntimeError('手机控制结果待核对，停止后续输入')
+            chunk = os.read(self.native.stdout.fileno(), 1025-len(line))
+            if not chunk or len(line)+len(chunk) > 1024:
+                raise RuntimeError('工作台手机控制回执不完整')
+            line.extend(chunk)
+        try:
+            result = json.loads(line)
+        except (ValueError, UnicodeError) as error:
+            raise RuntimeError('工作台手机控制回执格式无效') from error
+        if not isinstance(result, dict):
+            raise RuntimeError('工作台手机控制回执格式无效')
+        return result
+
+    def _native_action(self, kind, **arguments):
+        if self.native is None or self.native_failed:
+            raise RuntimeError('原手机控制连接已关闭')
+        now = time.monotonic_ns()
+        expires = now + 8_000_000_000
+        if self.deadline is not None:
+            expires = min(expires, int(self.deadline*1_000_000_000))
+        if expires <= now:
+            raise RuntimeError('本次验收已到60秒上限，保留已保存草稿')
+        self.native_failed = True
+        self.native_request += 1
+        packet = dict(id=self.native_request, expires_at_ns=expires, action=dict(kind=kind, **arguments))
+        try:
+            self.native.stdin.write(json.dumps(packet, ensure_ascii=False).encode('utf-8')+b'\n')
+            self.native.stdin.flush()
+            remaining = (expires-time.monotonic_ns())/1_000_000_000
+            if remaining <= 0:
+                raise RuntimeError('手机控制结果待核对，停止后续输入')
+            result = self._native_reply(remaining)
+            if result.get('id') != self.native_request:
+                raise RuntimeError('手机控制回执与本次操作不符')
+            if time.monotonic_ns() >= expires or result.get('ok') is not True:
+                raise RuntimeError(result.get('error') or '手机控制结果待核对，停止后续输入')
+        except (OSError, RuntimeError) as error:
+            self._interrupt_native()
+            if isinstance(error, RuntimeError):
+                raise
+            raise RuntimeError('手机控制结果待核对，停止后续输入') from error
+        self.native_failed = False
+
+    def _interrupt_native(self):
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            self.native.kill()
         except OSError:
             pass
 
@@ -183,32 +260,44 @@ class NativeControl:
 
     def tap(self, x: int, y: int):
         self.foreground()
-        self.touch(x, y, True)
-        time.sleep(.06)
-        self.touch(x, y, False)
+        if self.native_executable:
+            self._native_action('tap', x=x, y=y)
+        else:
+            self.touch(x, y, True)
+            time.sleep(.06)
+            self.touch(x, y, False)
         time.sleep(self.interval)
         self.record('tap', x=x, y=y)
 
     def swipe(self, x1: int, y1: int, x2: int, y2: int, duration: int = 550):
         self.foreground()
-        for i in range(26):
-            self.touch(round(x1 + (x2 - x1) * i / 25), round(y1 + (y2 - y1) * i / 25), True)
-            time.sleep(duration / 26000)
-        self.touch(x2, y2, False)
+        if self.native_executable:
+            self._native_action('swipe', x1=x1, y1=y1, x2=x2, y2=y2, duration_ms=duration)
+        else:
+            for i in range(26):
+                self.touch(round(x1 + (x2 - x1) * i / 25), round(y1 + (y2 - y1) * i / 25), True)
+                time.sleep(duration / 26000)
+            self.touch(x2, y2, False)
         time.sleep(self.interval)
         self.record('swipe')
 
     def key(self, key: int, mod: int = 0):
         self.foreground()
-        self.report(22, bytes([mod, 0, key, 0, 0, 0, 0, 0]))
-        time.sleep(.06)
-        self.report(22, b'\0' * 8)
+        if self.native_executable:
+            self._native_action('key', key=key, modifiers=mod)
+        else:
+            self.report(22, bytes([mod, 0, key, 0, 0, 0, 0, 0]))
+            time.sleep(.06)
+            self.report(22, b'\0' * 8)
         time.sleep(.2)
 
     def paste(self, text: str):
         self.foreground()
-        value = text.encode()
-        self.sock.sendall(struct.pack('>BQBI', 9, 1, False, len(value)) + value)
+        if self.native_executable:
+            self._native_action('clipboard', text=text)
+        else:
+            value = text.encode()
+            self.sock.sendall(struct.pack('>BQBI', 9, 1, False, len(value)) + value)
         time.sleep(.2)
         self.key(25, 1)  # Ctrl+V through the physical keyboard channel.
         self.record('paste', characters=len(text))
@@ -229,10 +318,24 @@ class NativeControl:
             stream.write(json.dumps(dict(action=action, elapsed=round(time.monotonic() - self.started, 3), **values), ensure_ascii=False) + '\n')
 
     def close(self):
+        if self.native:
+            native, self.native = self.native, None
+            try:
+                native.stdin.close()
+                native.wait(timeout=3)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    native.kill()
+                    native.wait(timeout=3)
+                except (OSError, subprocess.TimeoutExpired) as error:
+                    self.record('cleanup_warning', operation='stop_native_control', error=str(error))
+            finally:
+                native.stdout.close()
         if self.sock:
             try:
-                for ident in (21, 22):
-                    self.sock.sendall(struct.pack('>BH', 14, ident))
+                if not self.native_executable:
+                    for ident in (21, 22):
+                        self.sock.sendall(struct.pack('>BH', 14, ident))
                 self.sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
