@@ -3,6 +3,7 @@ use crate::workspace::knowledge::{self, ConnectionChange};
 use http_body_util::{BodyExt, Limited};
 use hyper::{body::Incoming, header::{self, HeaderValue}, Response, StatusCode, Uri};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{collections::HashMap, sync::Arc};
 
 pub(super) enum Update { Activate, Revoke, Sort, Reference, EditPreview, EditConfirm, SaveDraft, Annotate, Reading }
@@ -83,6 +84,24 @@ pub(super) async fn handle(backend: Arc<Backend>, uri: &Uri) -> Response<Body> {
             "/api/knowledge/read" => knowledge::read_with_annotations(app_data, id, scope, read("path")?).map(|page| json_response(StatusCode::OK, page)),
             "/api/knowledge/editor/draft" if fields.len() == 3 => knowledge::drafts::load(app_data, id, scope, read("path")?)
                 .map(|draft| json_response(StatusCode::OK, draft)),
+            "/api/knowledge/attachments/download" if fields.len() == 3 => {
+                let file = read("path")?;
+                let (mime, bytes) = knowledge::attachment(app_data, id, scope, file)?;
+                let name = file.rsplit('/').next().unwrap_or(file);
+                let name = percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC);
+                let filename = HeaderValue::from_str(&format!("attachment; filename*=UTF-8''{name}"))
+                    .map_err(|_| "附件文件名无效")?;
+                let digest = format!("\"{:x}\"", Sha256::digest(&bytes));
+                let etag = HeaderValue::from_str(&digest).map_err(|_| "附件摘要无效")?;
+                let mut result = response(StatusCode::OK, mime, bytes);
+                let headers = result.headers_mut();
+                headers.insert(header::CONTENT_DISPOSITION, filename);
+                headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; sandbox"));
+                headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+                headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                headers.insert(header::ETAG, etag);
+                Ok(result)
+            }
             "/api/knowledge/search" => knowledge::search(app_data,id,scope,read("q")?).map(|rows| json_response(StatusCode::OK, rows)),
             "/api/knowledge/resolve" => knowledge::resolve_wiki(app_data, id, scope, read("document")?, read("wiki")?, false)
                 .map(|path| json_response(StatusCode::OK, serde_json::json!({"path":path}))),

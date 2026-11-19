@@ -213,7 +213,6 @@ const knowledgeContents = document.getElementById('knowledge-contents');
 const knowledgeConnections = document.getElementById('knowledge-connections');
 const knowledgeEditorDialog = document.getElementById('knowledge-editor-dialog');
 const knowledgeAnnotationDialog = document.getElementById('knowledge-annotation-dialog');
-let pendingKnowledgeSection = '';
 let selectedKnowledgeText = '';
 let selectedKnowledgeRange;
 let knowledgeAnnotationChange;
@@ -524,10 +523,8 @@ const dom = {
       selectedKnowledgeText = '';
       selectedKnowledgeRange = undefined;
       scheduleKnowledgeAnnotations();
-      if (target.querySelector('.knowledge-title') && pendingKnowledgeSection) {
-        focusKnowledgeHeading(pendingKnowledgeSection);
-        pendingKnowledgeSection = '';
-      }
+      const section = target.querySelector('[data-knowledge-section-target]')?.dataset.knowledgeSectionTarget;
+      if (section) focusKnowledgeHeading(section);
     }
     if (target === researchTopicBoard) {
       for (const item of target.querySelectorAll('time[data-hot-time]')) {
@@ -640,8 +637,8 @@ function visualSettings(form) {
   return settings;
 }
 
-function knowledgeAction(kind, value = '') {
-  const send = () => transfer(JSON.stringify({ kind, value }), (ptr, len) => wasm.knowledge_action(ptr, len));
+function knowledgeAction(kind, value = '', fragment = '') {
+  const send = () => transfer(JSON.stringify({ kind, value, fragment }), (ptr, len) => wasm.knowledge_action(ptr, len));
   if (['file', 'wiki', 'book', 'root', 'revoke'].includes(kind)) afterKnowledgeReading(send);
   else send();
 }
@@ -757,9 +754,16 @@ function finishKnowledgeEdit(action) {
 function focusKnowledgeHeading(section) {
   const normalize = value => value.toLowerCase().trim().replace(/[^\p{L}\p{N}\p{M}_\s-]/gu, '').replace(/\s+/g, '-');
   const headings = [...knowledgeDocument.querySelectorAll('[id^="knowledge-heading-"]')];
-  const exact = headings.find(heading => heading.id === section || heading.textContent === section);
-  const sameSlug = headings.filter(heading => normalize(heading.textContent) === normalize(section));
-  (exact ?? (sameSlug.length === 1 ? sameSlug[0] : null))?.scrollIntoView({ block: 'start' });
+  const exact = headings.filter(heading => heading.textContent === section);
+  const slug = normalize(section);
+  const matches = exact.length || !slug ? exact : headings.filter(heading => normalize(heading.textContent) === slug);
+  const heading = headings.find(heading => heading.id === section) ?? (matches.length === 1 ? matches[0] : null);
+  const status = knowledgeDocument.querySelector('[data-knowledge-section-status]');
+  if (status) {
+    status.textContent = heading ? '' : '链接中的标题未能唯一定位，请从本页目录选择。';
+    status.hidden = !!heading;
+  }
+  heading?.scrollIntoView({ block: 'start' });
 }
 
 function changePreviewPage(direction) {
@@ -5273,12 +5277,12 @@ try {
     }
   });
   document.getElementById('knowledge-refresh').addEventListener('click', () => afterKnowledgeReading(() => wasm.open_knowledge()));
-  knowledgeLibraries.addEventListener('change', () => { pendingKnowledgeSection = ''; knowledgeAction('book', knowledgeLibraries.value); });
-  knowledgeRoots.addEventListener('change', () => { pendingKnowledgeSection = ''; knowledgeAction('root', knowledgeRoots.value); });
+  knowledgeLibraries.addEventListener('change', () => knowledgeAction('book', knowledgeLibraries.value));
+  knowledgeRoots.addEventListener('change', () => knowledgeAction('root', knowledgeRoots.value));
   knowledgeOrder.addEventListener('change', () => knowledgeAction('order', knowledgeOrder.value));
   knowledgeConnections.addEventListener('click', event => {
     const action = event.target.closest('[data-knowledge-revoke]');
-    if (action) { pendingKnowledgeSection = ''; knowledgeAction('revoke', action.dataset.knowledgeRevoke); }
+    if (action) knowledgeAction('revoke', action.dataset.knowledgeRevoke);
   });
   document.getElementById('knowledge-search').addEventListener('submit', event => {
     event.preventDefault();
@@ -5288,7 +5292,7 @@ try {
     const folder = event.target.closest('[data-knowledge-folder]');
     const page = event.target.closest('[data-knowledge-page]');
     if (folder) knowledgeAction('directory', folder.dataset.knowledgeFolder);
-    else if (page) { pendingKnowledgeSection = ''; knowledgeAction('file', page.dataset.knowledgePage); }
+    else if (page) knowledgeAction('file', page.dataset.knowledgePage);
     else if (event.target.closest('[data-knowledge-directory-view]')) knowledgeAction('directory-view');
     else if (event.target.closest('[data-knowledge-more]')) knowledgeAction('more');
   });
@@ -5338,12 +5342,10 @@ try {
     const heading = event.target.closest('[data-knowledge-section]');
     if (page) {
       event.preventDefault();
-      pendingKnowledgeSection = page.dataset.knowledgeFragment ?? '';
-      knowledgeAction('file', page.dataset.knowledgePage);
+      knowledgeAction('file', page.dataset.knowledgePage, page.dataset.knowledgeFragment);
     } else if (wiki) {
       event.preventDefault();
-      pendingKnowledgeSection = wiki.dataset.knowledgeFragment ?? '';
-      knowledgeAction('wiki', wiki.dataset.knowledgeWiki);
+      knowledgeAction('wiki', wiki.dataset.knowledgeWiki, wiki.dataset.knowledgeFragment);
     } else if (heading) {
       event.preventDefault();
       focusKnowledgeHeading(heading.dataset.knowledgeSection);

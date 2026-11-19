@@ -531,6 +531,75 @@ pub(crate) fn asset(app_data: &Path, library: &str, scope: &str, path: &str) -> 
     Ok((mime, data))
 }
 
+pub(crate) fn attachment(app_data: &Path, library: &str, scope: &str, path: &str) -> Result<(&'static str, Vec<u8>), String> {
+    let extension = path.rsplit_once('.').map(|(_, suffix)| suffix.to_ascii_lowercase()).unwrap_or_default();
+    let mime = match extension.as_str() {
+        "pdf" => "application/pdf",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "txt" => "text/plain; charset=utf-8",
+        _ => return Err("仅可下载 PDF、Office 文档和 TXT 资料".into()),
+    };
+    let active = || -> Result<(), String> {
+        if registry(app_data)?.active.as_deref() == Some(library) { Ok(()) }
+        else { Err("附件所属知识库已切换，请返回原页刷新".into()) }
+    };
+    active()?;
+    let reader = Reader::open(app_data, library, scope)?;
+    let path = reader.check_path(path)?;
+    let (parent, name) = path.rsplit_once('/').unwrap_or((".", path));
+    let open_parent = || reader.directory(parent)
+        .map_err(|_| "附件所属目录不可读取");
+    let directory = open_parent()?;
+    let parent_id = directory_identity(&directory).map_err(|_| "附件所属目录身份不可读取")?;
+    let opened = file(&directory, name).map_err(|_| "无法安全打开知识库附件")?;
+    let metadata = opened.metadata().map_err(|_| "附件信息不可读取")?;
+    let modified = metadata.modified().map_err(|_| "附件修改时间不可读取")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o111 != 0 {
+            return Err("附件需要是普通文档".into());
+        }
+    }
+    if metadata.len() > 32 * 1024 * 1024 {
+        return Err("附件超过 32 MiB 读取上限".into());
+    }
+    let identity = identify(&opened).map_err(|_| "附件身份不可读取")?;
+    let bytes = read_bounded(opened, 32 * 1024 * 1024).map_err(|error| error.to_string())?;
+    let current_parent = open_parent()?;
+    let observed_parent = directory_identity(&current_parent).map_err(|_| "附件所属目录身份不可读取")?;
+    let current = file(&current_parent, name).map_err(|_| "读取期间附件已移动")?;
+    let unchanged = identify(&current).is_ok_and(|current| current == identity)
+        && current.metadata().is_ok_and(|current| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if (metadata.ctime(), metadata.ctime_nsec()) != (current.ctime(), current.ctime_nsec()) {
+                    return false;
+                }
+            }
+            metadata.len() == current.len() && current.modified().ok() == Some(modified)
+        })
+        && (parent_id.device, parent_id.inode) == (observed_parent.device, observed_parent.inode);
+    if !unchanged {
+        return Err("读取期间附件或目录已变化，请刷新原页".into());
+    }
+    let valid = match extension.as_str() {
+        "pdf" => bytes.starts_with(b"%PDF-"),
+        "txt" => std::str::from_utf8(&bytes).is_ok() && !bytes.contains(&0)
+            && ![b"#!".as_slice(), b"MZ", b"\x7fELF"].iter().any(|prefix| bytes.starts_with(prefix)),
+        _ => bytes.starts_with(b"PK\x03\x04"),
+    };
+    if !valid {
+        return Err("附件内容与文档类型不匹配".into());
+    }
+    reader.unchanged(app_data)?;
+    active()?;
+    Ok((mime, bytes))
+}
+
 fn content(app_data: &Path, library: &str, scope: &str, path: &str, limit: u64) -> Result<Vec<u8>, String> {
     let reader = Reader::open(app_data, library, scope)?;
     let bytes = read_content(&reader,path,limit)?;
@@ -615,6 +684,22 @@ mod tests {
         }
         fs::hard_link(vault.join("课堂外/独立.md"),vault.join("课堂/硬链接.md")).unwrap();
         assert!(read(&app_data,"classroom",scope,"课堂/硬链接.md").is_err());
+        let data = b"%PDF-1.7\nlocal attachment";
+        fs::write(vault.join("课堂/课件资料.pdf"), data).unwrap();
+        fs::write(vault.join("课堂外/保留.pdf"), data).unwrap();
+        fs::write(vault.join("课堂/伪装.pdf"), b"plain text").unwrap();
+        fs::write(vault.join("课堂/脚本.txt"), b"#!/bin/sh").unwrap();
+        fs::hard_link(vault.join("课堂外/保留.pdf"), vault.join("课堂/硬链接.pdf")).unwrap();
+        let exported = attachment(&app_data, "classroom", scope, "课堂/课件资料.pdf").unwrap();
+        assert_eq!(exported, ("application/pdf", data.to_vec()));
+        for path in ["课堂外/保留.pdf", "课堂/伪装.pdf", "课堂/脚本.txt", "课堂/硬链接.pdf"] {
+            assert!(attachment(&app_data, "classroom", scope, path).is_err());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(vault.join("课堂外/保留.pdf"), vault.join("课堂/链接.pdf")).unwrap();
+            assert!(attachment(&app_data, "classroom", scope, "课堂/链接.pdf").is_err());
+        }
         config["libraries"][0]["enabled"] = false.into();
         fs::write(&path,config.to_string()).unwrap();
         assert!(asset(&app_data,"classroom",scope,"课堂/示意.png").is_err());

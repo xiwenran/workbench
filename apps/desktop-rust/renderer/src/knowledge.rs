@@ -75,8 +75,8 @@ struct Reader {
     cursor: Option<String>,
     libraries: Option<u32>,
     list: Option<u32>,
-    page: Option<(u32, String)>,
-    resolve: Option<u32>,
+    page: Option<(u32, String, String)>,
+    resolve: Option<(u32, String)>,
     document: String,
     document_digest: String,
     document_text: String,
@@ -176,8 +176,8 @@ pub unsafe extern "C" fn knowledge_action(ptr: *mut u8, len: usize) {
             let path = READER.with(|reader| reader.borrow().path.clone());
             list(&path, true);
         }
-        Some("file") => read_page(value),
-        Some("wiki") => resolve(value),
+        Some("file") => read_page(value, action["fragment"].as_str().unwrap_or_default()),
+        Some("wiki") => resolve(value, action["fragment"].as_str().unwrap_or_default()),
         Some("annotations") => {
             let ranges = READER.with(|reader| {
                 let reader = reader.borrow();
@@ -557,14 +557,14 @@ fn list(path: &str, append: bool) {
     if let Some(url) = url { status("正在读取目录…"); render_directory(); get_path(&url, request); }
 }
 
-fn read_page(path: &str) {
+fn read_page(path: &str, fragment: &str) {
     if path.is_empty() { return; }
     let request = next_request();
     let url = READER.with(|reader| {
         let mut reader = reader.borrow_mut();
         if reader.settings.is_some_and(|(_, target)| target == CONNECTION_UPDATED) { return None; }
         let query = reader.query()?;
-        reader.page = Some((request, path.to_owned()));
+        reader.page = Some((request, path.to_owned(), fragment.to_owned()));
         reader.resolve = None;
         reader.quote = None;
         reader.document.clear();
@@ -574,7 +574,7 @@ fn read_page(path: &str) {
     if let Some(url) = url { clear_page(); markup(PAGE, "<p role=\"status\">正在读取正文…</p>"); get_path(&url, request); }
 }
 
-fn resolve(target: &str) {
+fn resolve(target: &str, fragment: &str) {
     let request = next_request();
     let url = READER.with(|reader| {
         let mut reader = reader.borrow_mut();
@@ -582,7 +582,7 @@ fn resolve(target: &str) {
         let query = reader.query()?;
         if reader.document.is_empty() { return None; }
         let url = format!("/api/knowledge/resolve?{query}&document={}&wiki={}",url_value(&reader.document),url_value(target));
-        reader.resolve = Some(request);
+        reader.resolve = Some((request, fragment.to_owned()));
         Some(url)
     });
     if let Some(url) = url { status("正在定位知识页…"); get_path(&url, request); }
@@ -591,32 +591,35 @@ fn resolve(target: &str) {
 pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) -> bool {
     let target = READER.with(|reader| {
         let mut reader = reader.borrow_mut();
+        let simple = |target| (target, None, None);
         if reader.settings.is_some_and(|(pending, _)| pending == request) {
-            return reader.settings.take().map(|(_, target)| (target, None));
+            return reader.settings.take().map(|(_, target)| simple(target));
         }
         if let Some(edit) = reader.edit.as_mut() {
             if edit.pending.is_some_and(|(pending,_)| pending == request) {
-                return edit.pending.take().map(|(_,target)| (target,None));
+                return edit.pending.take().map(|(_,target)| simple(target));
             }
         }
-        if reader.libraries == Some(request) { reader.libraries = None; return Some((LIBRARIES,None)); }
-        if reader.list == Some(request) { reader.list = None; return Some((DIRECTORY,None)); }
-        if reader.resolve == Some(request) { reader.resolve = None; return Some((RESOLVE,None)); }
-        if reader.search == Some(request) { reader.search = None; return Some((SEARCH_RESULTS,None)); }
+        if reader.libraries == Some(request) { reader.libraries = None; return Some(simple(LIBRARIES)); }
+        if reader.list == Some(request) { reader.list = None; return Some(simple(DIRECTORY)); }
+        if reader.resolve.as_ref().is_some_and(|(pending, _)| *pending == request) {
+            return reader.resolve.take().map(|(_, fragment)| (RESOLVE, None, Some(fragment)));
+        }
+        if reader.search == Some(request) { reader.search = None; return Some(simple(SEARCH_RESULTS)); }
         if reader.annotation_request == Some(request) {
             reader.annotation_request = None;
-            return Some((ANNOTATION_UPDATE, None));
+            return Some(simple(ANNOTATION_UPDATE));
         }
         if reader.reading.as_ref().and_then(|reading| reading.pending) == Some(request) {
-            return Some((READING_UPDATE, None));
+            return Some(simple(READING_UPDATE));
         }
-        if reader.quote == Some(request) { reader.quote = None; return Some((QUOTE_DRAFT,None)); }
-        if reader.page.as_ref().is_some_and(|(pending,_)| *pending == request) {
-            return Some((PAGE, reader.page.take().map(|(_, path)| path)));
+        if reader.quote == Some(request) { reader.quote = None; return Some(simple(QUOTE_DRAFT)); }
+        if reader.page.as_ref().is_some_and(|(pending,_,_)| *pending == request) {
+            return reader.page.take().map(|(_, path, fragment)| (PAGE, Some(path), Some(fragment)));
         }
         None
     });
-    let Some((target,path)) = target else { return false; };
+    let Some((target,path,fragment)) = target else { return false; };
     if target == READING_UPDATE {
         let updated = result.filter(|_| status_code == 200).and_then(Reading::from_value);
         let archive = READER.with(|reader| {
@@ -750,7 +753,7 @@ pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) ->
                 reader.document.clone()
             });
             status(data["warning"].as_str().unwrap_or("正文已保存。"));
-            read_page(&path);
+            read_page(&path, "");
         } else {
             READER.with(|reader| { if let Some(edit) = reader.borrow_mut().edit.as_mut() { edit.error = "保存结果未确认，请核对原文后再试。".into(); edit.preview = None; } });
             render_editor();
@@ -774,7 +777,7 @@ pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) ->
             if path.is_empty() { status("排序已保存。"); } else { list(&path,false); }
         } else { status("排序保存状态未确认。"); }
     } else if target == RESOLVE {
-        if let Some(path) = data["path"].as_str() { status(""); read_page(path); }
+        if let Some(path) = data["path"].as_str() { status(""); read_page(path, fragment.as_deref().unwrap_or_default()); }
         else { status("引用未能唯一定位。"); }
     } else if matches!(target, LIBRARIES | CONNECTION_UPDATED) {
         let selected = READER.with(|reader| {
@@ -837,7 +840,8 @@ pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) ->
             });
             let reading_error = data["readingError"].as_str().map(escape).unwrap_or_default();
             let reading_hidden = if reading_error.is_empty() { " hidden" } else { "" };
-            markup(PAGE,&format!("<header class=\"knowledge-title\"{reading_attr}><h2>{}</h2><div><button type=\"button\" data-edit-knowledge>编辑</button> <button type=\"button\" data-quote-knowledge disabled>引用选文</button>{annotation_buttons}{archive_button}</div></header><p data-knowledge-reading-status role=\"status\"{reading_hidden}>{reading_error}</p><p data-knowledge-annotation-status role=\"status\" hidden></p><div data-knowledge-annotation-list>{notes}</div><div class=\"knowledge-text\">{body}</div>",escape(title)));
+            let fragment = escape(fragment.as_deref().unwrap_or_default());
+            markup(PAGE,&format!("<header class=\"knowledge-title\"{reading_attr} data-knowledge-section-target=\"{fragment}\"><h2>{}</h2><div><button type=\"button\" data-edit-knowledge>编辑</button> <button type=\"button\" data-quote-knowledge disabled>引用选文</button>{annotation_buttons}{archive_button}</div></header><p data-knowledge-section-status role=\"status\" hidden></p><p data-knowledge-reading-status role=\"status\"{reading_hidden}>{reading_error}</p><p data-knowledge-annotation-status role=\"status\" hidden></p><div data-knowledge-annotation-list>{notes}</div><div class=\"knowledge-text\">{body}</div>",escape(title)));
             markup(CONTENTS, &headings);
         }
     }

@@ -26,7 +26,7 @@ pub(super) fn render(text: &str, path: &str, query: &str) -> (String, String) {
             Event::Html(format!("</{level}>").into())
         }
         Event::Start(Tag::Link { dest_url, .. }) => {
-            let link = link_start(path, dest_url.as_ref());
+            let link = link_start(path, dest_url.as_ref(), query);
             link_open = Some(link.is_some());
             Event::InlineHtml(link.unwrap_or_else(|| "<span>".into()).into())
         }
@@ -92,7 +92,7 @@ fn local_reference(document: &str, link: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-fn link_start(document: &str, url: &str) -> Option<String> {
+fn link_start(document: &str, url: &str, query: &str) -> Option<String> {
     if let Some(section) = url.strip_prefix('#') {
         let label = percent_decode_str(section).decode_utf8().ok()?;
         return Some(format!("<a href=\"#\" data-knowledge-section=\"{}\">",escape(&label)));
@@ -101,7 +101,12 @@ fn link_start(document: &str, url: &str) -> Option<String> {
         return Some(format!("<a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">",escape(url)));
     }
     let path = local_reference(document, url)?;
-    if !path.to_ascii_lowercase().ends_with(".md") { return None; }
+    let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
+    if matches!(extension.as_str(), "pdf" | "docx" | "pptx" | "xlsx" | "txt") {
+        let download = format!("/api/knowledge/attachments/download?{query}&path={}", url_value(&path));
+        return Some(format!("<a href=\"{}\" download>", escape(&download)));
+    }
+    if extension != "md" { return None; }
     let heading = url.split_once('#').and_then(|(_, part)| percent_decode_str(part).decode_utf8().ok()).unwrap_or_default();
     Some(format!("<a href=\"#\" data-knowledge-page=\"{}\" data-knowledge-fragment=\"{}\">",escape(&path),escape(&heading)))
 }
@@ -124,14 +129,25 @@ fn wiki_text(mut value: &str, document: &str, query: &str) -> String {
             }
         } else {
             let (file, fragment) = target.split_once('#').unwrap_or((target, ""));
+            let fragment = percent_decode_str(fragment).decode_utf8_lossy();
             if file.is_empty() {
-                write!(html,"<a href=\"#\" data-knowledge-section=\"{}\">{}</a>",escape(fragment),escape(label)).unwrap();
+                write!(html,"<a href=\"#\" data-knowledge-section=\"{}\">{}</a>",escape(&fragment),escape(label)).unwrap();
             } else {
-                write!(html,"<a href=\"#\" data-knowledge-wiki=\"{}\" data-knowledge-fragment=\"{}\">{}</a>",escape(file),escape(fragment),escape(label)).unwrap();
+                write!(html,"<a href=\"#\" data-knowledge-wiki=\"{}\" data-knowledge-fragment=\"{}\">{}</a>",escape(file),escape(&fragment),escape(label)).unwrap();
             }
         }
         value = &value[end + 2..];
     }
     html.push_str(&escape(value));
     html
+}
+
+#[test]
+fn knowledge_links_render_downloads_and_preserve_one_decoded_section() {
+    let (html, _) = render("[资料](../课件.pdf) [标题](下一篇.md#%E6%A0%87%E9%A2%98) [[另一篇#%E5%B1%82%25|打开]]",
+        "Notes/组/当前.md", "libraryId=book&scope=known");
+    assert!(html.contains("/api/knowledge/attachments/download?libraryId=book&amp;scope=known&amp;path=Notes%2F"));
+    assert!(html.contains(" download>资料"));
+    assert!(html.contains("data-knowledge-fragment=\"标题\""));
+    assert!(html.contains("data-knowledge-fragment=\"层%\""));
 }
