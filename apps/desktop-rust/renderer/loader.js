@@ -3804,6 +3804,99 @@ function bindRongjingBackup() {
   });
 }
 
+function bindRongjingRestorePreview() {
+  const button = document.getElementById('rongjing-restore-start');
+  const dialog = document.getElementById('rongjing-restore-dialog');
+  const file = document.getElementById('rongjing-restore-file');
+  const mode = document.getElementById('rongjing-restore-mode');
+  const notice = document.getElementById('rongjing-restore-notice');
+  const changes = document.getElementById('rongjing-restore-changes');
+  let uploaded;
+  let generation = 0;
+  const busy = active => { file.disabled = mode.disabled = active; };
+  async function send(path, type, body) {
+    const response = await fetch(path,{method:'POST',credentials:'same-origin',redirect:'error',
+      headers:{'Content-Type':type},body});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || '无法读取恢复预览');
+    return data;
+  }
+  async function preview(expected) {
+    if (!uploaded) return;
+    const selected = mode.value;
+    notice.textContent = '正在核对备份与本机模板…';
+    changes.replaceChildren();
+    const plan = await send('/api/rongjing/restores/preview','application/json',
+      JSON.stringify({archiveId:uploaded.archiveId,mode:selected}));
+    if (generation !== expected || !dialog.open) return;
+    if (plan.archiveSha256 !== uploaded.sha256 || plan.mode !== selected) throw new Error('恢复预览与上传备份不一致');
+    for (const [key,label] of Object.entries({added:'新增',skipped:'跳过',replaced:'替换',removed:'移出'})) {
+      const items = plan.changes[key];
+      const section = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = label + ' ' + items.length + ' 项';
+      const list = document.createElement('ul');
+      for (const item of items) {
+        const row = document.createElement('li');
+        row.textContent = item.replace(/^templates\//,'模板 / ').replace(/^collages\//,'拼图模板 / ');
+        list.append(row);
+      }
+      section.append(summary,list);
+      changes.append(section);
+    }
+    const prefs = document.createElement('p');
+    const {before,after}=plan.preferences;
+    const cleanup = value => value ? '开启' : '关闭';
+    prefs.textContent = '缓存保留 ' + before.cache.retentionDays + ' → ' + after.cache.retentionDays
+      + ' 天，自动清理 ' + cleanup(before.cache.autoCleanup) + ' → ' + cleanup(after.cache.autoCleanup)
+      + '，背景模型 ' + before.ai.model + ' → ' + after.ai.model;
+    changes.append(prefs);
+    notice.textContent = '预览已生成。';
+  }
+  button.addEventListener('click',()=>{
+    if (dialog.open) return;
+    generation++;
+    uploaded = undefined;
+    mode.value = 'merge';
+    file.value = '';
+    changes.replaceChildren();
+    notice.textContent = '';
+    busy(false);
+    dialog.showModal();
+  });
+  dialog.addEventListener('close',()=>{generation++;});
+  file.addEventListener('change',async()=>{
+    const chosen=file.files[0];
+    file.value='';
+    if(!chosen) return;
+    const expected=++generation;
+    uploaded=undefined;
+    changes.replaceChildren();
+    if(chosen.size>512*1024*1024){notice.textContent='备份 ZIP 最多 512 MiB。';return;}
+    busy(true);
+    notice.textContent='正在读取备份…';
+    try {
+      const result=await send('/api/rongjing/restore-uploads','application/zip',chosen);
+      if (generation!==expected || !dialog.open) return;
+      if (!/^[a-f0-9-]{36}$/.test(result.archiveId)||!/^[a-f0-9]{64}$/.test(result.sha256)) throw new Error('备份上传回执无效');
+      uploaded=result;
+      await preview(expected);
+    } catch(error) {
+      if (generation===expected) notice.textContent=error instanceof Error?error.message:'无法读取恢复预览';
+    } finally {
+      if (generation===expected) busy(false);
+    }
+  });
+  mode.addEventListener('change',async()=>{
+    if(!uploaded) return;
+    const expected=++generation;
+    busy(true);
+    try { await preview(expected); }
+    catch(error) { if(generation===expected)notice.textContent=error instanceof Error?error.message:'无法读取恢复预览'; }
+    finally { if(generation===expected)busy(false); }
+  });
+}
+
 function renderAttachments(files, disabled) {
   attachmentList.replaceChildren(...files.map((file, index) => {
     const row = document.createElement('div');
@@ -3952,6 +4045,7 @@ try {
   rongjingNav.addEventListener('click', () => activateModule('rongjing'));
   bindRongjingTemplateEditor();
   bindRongjingBackup();
+  bindRongjingRestorePreview();
   bindLocalPublishing();
   bindFeishuSettings();
   bindProductSettings();

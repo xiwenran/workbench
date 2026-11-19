@@ -39,6 +39,7 @@ mod page_video;
 mod music;
 mod video_embed;
 mod backup;
+mod restore;
 
 const MAX_INPUT: usize = 20 * 1024 * 1024;
 const MAX_PREVIEW: usize = 160 * 1024 * 1024;
@@ -203,6 +204,8 @@ pub(super) enum Action {
     UploadVideo(String),
     ExportBackup,
     BackupContent(String),
+    UploadRestoreArchive,
+    PreviewRestore,
     CollageTemplates,
     SaveCollageTemplate(String),
     TrashCollageTemplate(String),
@@ -243,6 +246,8 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
         (&Method::GET, ["rongjing", "music", id, "content"]) => Some(Action::MusicTrack((*id).into())),
         (&Method::POST, ["rongjing", "backups"]) => Some(Action::ExportBackup),
         (&Method::GET, ["rongjing", "backups", id, "content"]) if is_thread_id(id) => Some(Action::BackupContent((*id).into())),
+        (&Method::POST, ["rongjing", "restore-uploads"]) => Some(Action::UploadRestoreArchive),
+        (&Method::POST, ["rongjing", "restores", "preview"]) => Some(Action::PreviewRestore),
         (&Method::PUT, ["rongjing", "common-texts"]) => Some(Action::SaveCollageTexts),
         (&Method::PUT, ["rongjing", "collage-templates", name]) => Some(Action::SaveCollageTemplate(
             percent_decode_str(name).decode_utf8().ok()?.into_owned(),
@@ -303,6 +308,9 @@ pub(super) async fn handle(
     if let Action::UploadVideo(project)=action {
         return upload_video(backend,project,request).await;
     }
+    if matches!(&action,Action::UploadRestoreArchive) {
+        return upload_restore_archive(backend,request).await;
+    }
     let mut original = false;
     let preview_range = if matches!(&action, Action::ReadPreview(_) | Action::Result(_,_,_) | Action::MusicTrack(_) | Action::BackupContent(_)) {
         if let Some(query) = request.uri().query() {
@@ -334,7 +342,7 @@ pub(super) async fn handle(
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample if is_binary => Some(MAX_INPUT),
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample => Some(28_000_256),
         Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate | Action::CreatePreview
-            | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) | Action::StartMediaPreview(_) => Some(16 * 1024),
+            | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) | Action::StartMediaPreview(_) | Action::PreviewRestore => Some(16 * 1024),
         Action::SaveCollageTexts => Some(32 * 1024),
         Action::Start(_) | Action::CollagePreview(_) => Some(2 * 1024 * 1024),
         _ => None,
@@ -363,7 +371,7 @@ async fn upload_music(backend:Arc<Backend>,project:String,request:Request<Incomi
     };
     let selected=match project_root(&backend,&project){Ok(path)=>path,Err(message)=>return error(StatusCode::BAD_REQUEST,&message)};
     let temp=match tempfile::NamedTempFile::new(){Ok(file)=>file,Err(_)=>return error(StatusCode::INTERNAL_SERVER_ERROR,"音乐暂存失败")};
-    if let Err((status,message))=read_media_upload(request.into_body(),&temp).await{return error(status,message);}
+    if let Err((status,message))=read_media_upload(request.into_body(),&temp,music::MAX_UPLOAD as usize).await{return error(status,message);}
     match tokio::task::spawn_blocking(move || {
         music::import(&backend,&backend.engine.app_data,&project,&selected,&name,temp.path())
     }).await {
@@ -383,7 +391,7 @@ async fn upload_video(backend:Arc<Backend>,project:String,request:Request<Incomi
     let selected=match project_root(&backend,&project){Ok(path)=>path,Err(message)=>return error(StatusCode::BAD_REQUEST,&message)};
     let dir=match source_directory(&backend,&project){Ok(path)=>path,Err(message)=>return error(StatusCode::BAD_REQUEST,&message)};
     let temp=match tempfile::NamedTempFile::new_in(&dir){Ok(file)=>file,Err(_)=>return error(StatusCode::INTERNAL_SERVER_ERROR,"视频暂存失败")};
-    let bytes=match read_media_upload(request.into_body(),&temp).await {
+    let bytes=match read_media_upload(request.into_body(),&temp,music::MAX_UPLOAD as usize).await {
         Ok(bytes)=>bytes,Err((status,message))=>return error(status,message),
     };
     match tokio::task::spawn_blocking(move || video_embed::upload(&backend,&project,&selected,&dir,&name,temp,bytes)).await {
@@ -393,15 +401,38 @@ async fn upload_video(backend:Arc<Backend>,project:String,request:Request<Incomi
     }
 }
 
-async fn read_media_upload(body:Incoming,temp:&tempfile::NamedTempFile)->Result<u64,(StatusCode,&'static str)>{
+async fn upload_restore_archive(backend:Arc<Backend>,request:Request<Incoming>)->Response<Body>{
+    let recognized=request.headers().get(header::CONTENT_TYPE).and_then(|value|value.to_str().ok())
+        .is_some_and(|value|matches!(value,"application/zip"|"application/octet-stream"));
+    if !recognized{return error(StatusCode::BAD_REQUEST,"请选择备份 ZIP");}
+    let root=match ensure_directory(&backend.engine.app_data,"rongjing"){
+        Ok(root)=>root,Err(message)=>return error(StatusCode::BAD_REQUEST,&message),
+    };
+    let folder=match ensure_directory(&root,"restore-uploads"){
+        Ok(root)=>root,Err(message)=>return error(StatusCode::BAD_REQUEST,&message),
+    };
+    let temporary=match tempfile::NamedTempFile::new_in(folder){
+        Ok(file)=>file,Err(_)=>return error(StatusCode::INTERNAL_SERVER_ERROR,"备份暂存失败"),
+    };
+    if let Err((status,message))=read_media_upload(request.into_body(),&temporary,backup::MAX_ZIP as usize).await{
+        return error(status,message);
+    }
+    match tokio::task::spawn_blocking(move || restore::register(&root,temporary)).await {
+        Ok(Ok(upload))=>json_response(StatusCode::CREATED,upload),
+        Ok(Err(message))=>error(StatusCode::BAD_REQUEST,&message),
+        Err(_)=>error(StatusCode::INTERNAL_SERVER_ERROR,"备份上传失败"),
+    }
+}
+
+async fn read_media_upload(body:Incoming,temp:&tempfile::NamedTempFile,limit:usize)->Result<u64,(StatusCode,&'static str)>{
     use tokio::io::AsyncWriteExt as _;
     let unavailable=(StatusCode::INTERNAL_SERVER_ERROR,"媒体暂存失败");
     let file=temp.reopen().map_err(|_|unavailable)?;
     let mut file=tokio::fs::File::from_std(file);
-    let mut body=Limited::new(body,music::MAX_UPLOAD as usize);
+    let mut body=Limited::new(body,limit);
     let mut bytes=0u64;
     while let Some(frame)=body.frame().await {
-        let frame=frame.map_err(|_|(StatusCode::PAYLOAD_TOO_LARGE,"媒体来源超过 1 GiB 或上传中断"))?;
+        let frame=frame.map_err(|_|(StatusCode::PAYLOAD_TOO_LARGE,"文件超过大小限制或上传中断"))?;
         if let Ok(data)=frame.into_data(){
             file.write_all(&data).await.map_err(|_|unavailable)?;
             bytes+=data.len() as u64;
@@ -454,6 +485,13 @@ fn execute(
             content.headers_mut().insert(header::CONTENT_DISPOSITION,disposition);
             return Ok(content);
         }
+        Action::PreviewRestore => {
+            let input:Value=serde_json::from_slice(&body).map_err(|_|"恢复预览参数无效")?;
+            let _guard=backend.rongjing.registration.lock().map_err(|_|"融景模板当前不可用")?;
+            let before=backend.workspace.rongjing_backup_preferences().map_err(|error|error.to_string())?;
+            restore::preview(&root,&before,&input)?
+        }
+        Action::UploadRestoreArchive => return Err("请选择备份 ZIP".into()),
         Action::UploadMusic(_) => return Err("请选择要导入的音乐文件".into()),
         Action::UploadVideo(_) => return Err("请选择要处理的原视频".into()),
         Action::UploadBackground => {

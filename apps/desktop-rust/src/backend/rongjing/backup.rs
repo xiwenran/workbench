@@ -16,10 +16,10 @@ use std::{
 use uuid::Uuid;
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
-const FORMAT: &str = "tuyan-rongjing-backup";
-const MAX_ZIP: u64 = 512 * 1024 * 1024;
-const MAX_EXPANDED: usize = 1024 * 1024 * 1024;
-const COLLAGE: &[&str] = &[
+pub(super) const FORMAT: &str = "tuyan-rongjing-backup";
+pub(super) const MAX_ZIP: u64 = 512 * 1024 * 1024;
+pub(super) const MAX_EXPANDED: usize = 1024 * 1024 * 1024;
+pub(super) const COLLAGE: &[&str] = &[
     "name",
     "layout",
     "rows",
@@ -128,7 +128,7 @@ pub(super) fn open_download(root: &Path, id: &str) -> Result<File, String> {
     Ok(file)
 }
 
-fn archive_lock(root: &Dir) -> Result<File, String> {
+pub(super) fn archive_lock(root: &Dir) -> Result<File, String> {
     let file = root
         .open_with(
             ".tuyan-data.lock",
@@ -150,7 +150,7 @@ fn archive_lock(root: &Dir) -> Result<File, String> {
     Ok(file)
 }
 
-fn ensure_ready(root: &Dir) -> Result<(), String> {
+pub(super) fn ensure_ready(root: &Dir) -> Result<(), String> {
     let Some(journals) = child(root, "restore-transactions")? else {
         return Ok(());
     };
@@ -274,6 +274,7 @@ fn write_archive(
         let model = json!({"name":name,"category":category,"screen_points":points,
             "output_width":width,"output_height":height,"template_type":item.info["template_type"],
             "render_preset":preset,"background_ref":reference});
+        validate_v1_template(&model, item.size)?;
         let bytes = serde_json::to_vec(&model).map_err(|_| "模板无法归档")?;
         index.append(&mut writer, format!("templates/{}.json", item.key), &bytes)?;
     }
@@ -312,6 +313,82 @@ fn write_archive(
     archive_entry(&mut writer, "manifest.json", &manifest)?;
     writer.finish().map_err(|_| "融景备份无法完成")?;
     Ok((index, counts))
+}
+
+pub(super) fn validate_v1_template(input: &Value, (w, h): (u32, u32)) -> Result<(), String> {
+    let fields = [
+        "name",
+        "category",
+        "screen_points",
+        "output_width",
+        "output_height",
+        "template_type",
+        "render_preset",
+        "background_ref",
+    ];
+    if !input.as_object().is_some_and(|record| {
+        record.len() == fields.len() && fields.iter().all(|key| record.contains_key(*key))
+    }) {
+        return Err("备份模板含未知或缺失字段".into());
+    }
+    for key in ["name", "category"] {
+        library::valid_name(input[key].as_str().ok_or("备份模板名称或分类无效")?)?;
+    }
+    if !matches!(
+        input["template_type"].as_str(),
+        Some("screen" | "document_paper")
+    ) || !matches!(
+        input["render_preset"].as_str(),
+        Some("clear" | "paper" | "photo")
+    ) {
+        return Err("备份模板类型或渲染方式无效".into());
+    }
+    let width = input["output_width"]
+        .as_u64()
+        .ok_or("备份模板输出尺寸无效")?;
+    let height = input["output_height"]
+        .as_u64()
+        .ok_or("备份模板输出尺寸无效")?;
+    if (width, height) != (0, 0)
+        && (!(1..=10000).contains(&width)
+            || !(1..=10000).contains(&height)
+            || width * height > 40_000_000)
+    {
+        return Err("备份模板输出尺寸超出范围".into());
+    }
+    let points: crate::media::Quad =
+        serde_json::from_value(input["screen_points"].clone()).map_err(|_| "备份模板四角无效")?;
+    if points.iter().any(|[x, y]| {
+        !x.is_finite()
+            || !y.is_finite()
+            || *x < 0.0
+            || *x >= f64::from(w)
+            || *y < 0.0
+            || *y >= f64::from(h)
+    }) {
+        return Err("备份模板四角超出背景".into());
+    }
+    let [[lx, ly], [rx, ry], [bx, by], [dx, dy]] = points;
+    if !(lx < rx && dx < bx && ly < dy && ry < by) {
+        return Err("备份模板四角须按左上、右上、右下、左下排列".into());
+    }
+    let mut twice_area = 0.0;
+    for index in 0..4 {
+        let (a, b, c) = (
+            points[index],
+            points[(index + 1) % 4],
+            points[(index + 2) % 4],
+        );
+        let cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+        if cross <= 1e-6 || (b[0] - a[0]).hypot(b[1] - a[1]) < 1.0 {
+            return Err("备份模板四角须形成有效的顺时针区域".into());
+        }
+        twice_area += a[0] * b[1] - a[1] * b[0];
+    }
+    if twice_area < 2.0 {
+        return Err("备份模板的承载区域过小".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

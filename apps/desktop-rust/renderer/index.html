@@ -366,7 +366,7 @@
       <section class="skills-list" id="skills-list" aria-label="技能清单" aria-live="polite"></section>
     </main>
     <main id="rongjing-page" class="rongjing-page" hidden>
-      <header class="rongjing-header"><h1>融景</h1><div class="rongjing-source-controls"><button id="rongjing-new-template" type="button">新建模板</button><button id="rongjing-backup-start" type="button">导出模板备份</button></div></header>
+      <header class="rongjing-header"><h1>融景</h1><div class="rongjing-source-controls"><button id="rongjing-new-template" type="button">新建模板</button><button id="rongjing-backup-start" type="button">导出模板备份</button><button id="rongjing-restore-start" type="button">预览恢复</button></div></header>
       <div id="rongjing-backup-result" class="rongjing-source-controls" hidden><span id="rongjing-backup-notice" role="status"></span><a id="rongjing-backup-download" download hidden>下载 ZIP</a></div>
       <details class="rongjing-controls" id="rongjing-document-export">
         <summary>资料导出</summary>
@@ -531,6 +531,16 @@
       </main>
     </section>
   </div>
+  <dialog id="rongjing-restore-dialog" aria-labelledby="rongjing-restore-title">
+    <h2 id="rongjing-restore-title">预览恢复融景备份</h2>
+    <div class="rongjing-source-controls">
+      <label class="rongjing-file-choice">选择备份 ZIP<input id="rongjing-restore-file" type="file" accept=".zip,application/zip"></label>
+      <label>恢复方式<select id="rongjing-restore-mode"><option value="merge">合并</option><option value="replace">替换</option></select></label>
+    </div>
+    <p id="rongjing-restore-notice" role="status"></p>
+    <div id="rongjing-restore-changes"></div>
+    <form method="dialog" class="dialog-actions"><button type="submit">关闭</button></form>
+  </dialog>
   <dialog id="rongjing-collage-template-dialog" aria-labelledby="rongjing-collage-template-dialog-title">
     <form method="dialog">
       <h2 id="rongjing-collage-template-dialog-title">移入模板回收区</h2>

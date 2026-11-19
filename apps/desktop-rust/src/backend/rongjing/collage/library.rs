@@ -116,6 +116,10 @@ pub(in crate::backend::rongjing) fn valid_name(name: &str) -> Result<(), String>
     Ok(())
 }
 
+pub(in crate::backend::rongjing) fn validate_layout(template:&Value)->Result<(),String>{
+    Layout::load(template).map(|_|())
+}
+
 fn read(dir: &Dir, name: &str) -> Result<Value, String> {
     valid_name(name)?;
     let bytes = read_limited(dir, &format!("{name}.json"), LIMIT)?;
