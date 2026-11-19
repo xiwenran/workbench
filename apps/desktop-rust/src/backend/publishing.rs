@@ -23,6 +23,9 @@ mod account_safety;
 mod local;
 mod sources;
 pub(super) use sources::{handle as handle_sources, media as source_media, Action as SourceAction, Scans as SourceScans};
+pub(super) use sources::handle_file as handle_source_upload;
+#[cfg(target_os = "macos")]
+pub(super) use sources::{receive_file as receive_source_file, MAX_FILE_BYTES as SOURCE_UPLOAD_LIMIT};
 #[cfg(target_os = "macos")]
 pub(super) use sources::execute as execute_source_command;
 pub(super) use local::{handle as local_handle, route as local_route};

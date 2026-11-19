@@ -29,6 +29,24 @@ impl ScanMedia {
         Some(self.mime)
     }
 
+    pub(super) fn declared_upload(
+        &self,
+        files: &std::collections::HashMap<PathBuf, (usize, &str)>,
+    ) -> bool {
+        files.get(&self.relative).is_some_and(|(size, digest)| {
+            let hex = b"0123456789abcdef";
+            *size as u64 == self.size
+                && digest.len() == 64
+                && digest
+                    .as_bytes()
+                    .chunks_exact(2)
+                    .zip(self.digest)
+                    .all(|(text, byte)| {
+                        text == [hex[(byte >> 4) as usize], hex[(byte & 15) as usize]]
+                    })
+        })
+    }
+
     fn image(&self) -> bool {
         self.mime.starts_with("image/")
     }
@@ -236,7 +254,7 @@ impl Group {
     }
 }
 
-fn media_type(name: &str) -> Option<&'static str> {
+pub(super) fn media_type(name: &str) -> Option<&'static str> {
     Some(
         match Path::new(name)
             .extension()?
@@ -281,7 +299,7 @@ fn read_directory(
         }
         let kind = entry.file_type().map_err(|_| "素材目录在扫描期间变化")?;
         let path = location.join(&name);
-        if kind.is_dir() && depth > 0 {
+        if kind.is_dir() && depth > 0 && name != super::upload::IMPORTS {
             let open = dir
                 .open_dir_nofollow(&name)
                 .map_err(|_| "素材子目录已变化，请重新扫描")?;

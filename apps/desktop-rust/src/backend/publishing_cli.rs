@@ -1,4 +1,5 @@
 use super::{publishing, Backend, Body};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cap_std::{ambient_authority, fs::Dir};
 use http_body_util::{BodyExt, Limited};
 use hyper::{Response, Uri};
@@ -19,7 +20,8 @@ use tokio::{
     time::timeout,
 };
 
-const REQUEST_LIMIT: u64 = 64 * 1024;
+const REQUEST_LIMIT: u64 = 28 * 1024 * 1024;
+const JSON_LIMIT: usize = 64 * 1024;
 const RESPONSE_LIMIT: usize = 20 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -235,15 +237,23 @@ where
     ) {
         return;
     }
-    let result = if bytes.len() as u64 > REQUEST_LIMIT {
+    let request = if bytes.len() as u64 > REQUEST_LIMIT {
         Err("工作台命令参数过大".into())
     } else {
         match serde_json::from_slice::<Command>(&bytes) {
-            Ok(command) => timeout(Duration::from_secs(300), operation(command))
-                .await
-                .unwrap_or_else(|_| Err("工作台查询超时，请重新核对连接".into())),
+            Ok(command) if command.command == "upload-file" || bytes.len() <= JSON_LIMIT => {
+                Ok(command)
+            }
+            Ok(_) => Err("工作台命令参数过大".into()),
             Err(_) => Err("工作台命令参数无效".into()),
         }
+    };
+    drop(bytes);
+    let result = match request {
+        Ok(command) => timeout(Duration::from_secs(300), operation(command))
+            .await
+            .unwrap_or_else(|_| Err("工作台命令结果未确认，请沿用原编号核对".into())),
+        Err(error) => Err(error),
     };
     let response = match result {
         Ok(value) => json!({"backend":"workbench","protocolVersion":1,"ok":true,"value":value}),
@@ -299,6 +309,9 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
         "records" => &["platform", "cursor", "limit", "status"],
         "register-source" => &["relativePath"],
         "scan" => &["sourceIds"],
+        "upload-start" => &["label"],
+        "upload-complete" => &["uploadId"],
+        "upload-file" => &["uploadId", "relativePath", "base64"],
         _ => return Err("当前工作台命令入口尚未支持该操作".into()),
     };
     if request.confirmed == Some(true) || payload.keys().any(|key| !allowed.contains(&key.as_str()))
@@ -319,12 +332,13 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
     .map_err(|_| "工作台业务目录读取失败")??;
     let actual = owner["id"].as_str().ok_or("工作台业务目录不可读取")?;
     match command {
-        "register-source" | "scan" => {
+        "register-source" | "scan" | "upload-start" | "upload-complete" => {
             let project = actual.to_owned();
-            let action = if command == "register-source" {
-                publishing::SourceAction::Register
-            } else {
-                publishing::SourceAction::Scan
+            let action = match command {
+                "register-source" => publishing::SourceAction::Register,
+                "upload-start" => publishing::SourceAction::BeginUpload,
+                "upload-complete" => publishing::SourceAction::CompleteUpload,
+                _ => publishing::SourceAction::Scan,
             };
             tokio::task::spawn_blocking(move || {
                 publishing::execute_source_command(&backend, &project, action, payload)
@@ -332,6 +346,35 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
             })
             .await
             .map_err(|_| "发布素材操作未完成")?
+        }
+        "upload-file" => {
+            let project = actual.to_owned();
+            let _slot = backend
+                .source_uploads
+                .try_acquire()
+                .map_err(|_| "已有素材正在上传，请稍后重试")?;
+            let state = Arc::clone(&backend);
+            tokio::task::spawn_blocking(move || {
+                let id = payload
+                    .get("uploadId")
+                    .and_then(Value::as_str)
+                    .filter(|id| crate::conversations::is_thread_id(id))
+                    .ok_or("上传会话编号无效")?;
+                let path = payload
+                    .get("relativePath")
+                    .and_then(Value::as_str)
+                    .ok_or("素材相对路径无效")?;
+                let encoded = payload
+                    .get("base64")
+                    .and_then(Value::as_str)
+                    .filter(|data| data.len() <= publishing::SOURCE_UPLOAD_LIMIT.div_ceil(3) * 4)
+                    .ok_or("素材内容编码无效或超过 20 MiB")?;
+                let bytes = STANDARD.decode(encoded).map_err(|_| "素材内容编码无效")?;
+                publishing::receive_source_file(&state, &project, id, path, &bytes)
+                    .map_err(|(_, message)| message)
+            })
+            .await
+            .map_err(|_| "素材上传结果未确认，请沿用同一会话核对")?
         }
         "context" | "notes:context" => {
             Ok(json!({"backend":"workbench","workspace":key,"project":owner,"protocolVersion":1}))

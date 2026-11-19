@@ -1,0 +1,902 @@
+use super::{
+    dir_identity, invalid, open_child, read_registry, read_scoped_bytes, registry,
+    save_native_source, write_record_checked, Backend, Body, Identity, ProjectAnchor, Source,
+    SourceRoot, RECORD_LIMIT,
+};
+use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, OpenOptions};
+use http_body_util::{BodyExt, Limited};
+use hyper::{body::Incoming, Request, Response, StatusCode};
+use icu_normalizer::ComposingNormalizer;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{HashMap, HashSet},
+    io::{self, ErrorKind, Read, Write},
+    path::{Path, PathBuf},
+    sync::{atomic::Ordering, Arc},
+};
+use uuid::Uuid;
+
+pub(in crate::backend) const MAX_FILE_BYTES: usize = 20 * 1024 * 1024;
+pub(super) const IMPORTS: &str = "zhifa-imports";
+const MAX_FILES: usize = 10_000;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Receipt {
+    path: String,
+    bytes: usize,
+    sha256: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Upload {
+    project_id: String,
+    upload_id: String,
+    source_id: String,
+    label: String,
+    directory: Identity,
+    files: Vec<Receipt>,
+}
+
+struct OpenUpload {
+    runtime: Dir,
+    runtime_id: Identity,
+    root: SourceRoot,
+    sealed: bool,
+    state: Upload,
+    before: Vec<u8>,
+}
+
+fn record_name(upload: &str) -> String {
+    format!("upload-native-{upload}.json")
+}
+
+fn location(upload: &str) -> PathBuf {
+    Path::new(IMPORTS).join(upload)
+}
+
+fn pending_name(upload: &str) -> String {
+    format!(".uploading-{upload}")
+}
+
+fn valid_label(label: &str) -> bool {
+    !label.trim().is_empty()
+        && label.encode_utf16().count() <= 200
+        && !label.chars().any(char::is_control)
+}
+
+fn path_key(path: &str) -> String {
+    ComposingNormalizer::new_nfkc()
+        .normalize(path)
+        .to_lowercase()
+}
+
+fn valid_path(path: &str) -> bool {
+    path.encode_utf16().count() <= 1500
+        && path.split('/').count() <= 128
+        && super::tree::media_type(path).is_some()
+        && path.split('/').all(|part| {
+            let base = part.split('.').next().unwrap_or("").to_ascii_uppercase();
+            !part.is_empty()
+                && part.encode_utf16().count() <= 255
+                && !part.starts_with('.')
+                && !part.ends_with(['.', ' '])
+                && !part.contains(['\\', '<', '>', ':', '"', '|', '?', '*'])
+                && !part.chars().any(char::is_control)
+                && !matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+                && !base
+                    .strip_prefix("COM")
+                    .or_else(|| base.strip_prefix("LPT"))
+                    .is_some_and(|number| {
+                        matches!(
+                            number,
+                            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                        )
+                    })
+        })
+}
+
+fn check_runtime(owner: &ProjectAnchor, identity: &Identity) -> Result<(), String> {
+    if crate::backend::rongjing::export_directory_is_current(
+        &owner.path().join(".zhifa/runtime"),
+        identity,
+    ) {
+        Ok(())
+    } else {
+        Err("素材上传记录目录已变化".into())
+    }
+}
+
+pub(super) fn begin(
+    owner: &ProjectAnchor,
+    project: &str,
+    label: &str,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    if !valid_label(label) {
+        return Err("素材名称须为 1 至 200 字符".into());
+    }
+    guard()?;
+    let runtime = registry(owner, true)?.ok_or("上传记录目录不可建立")?;
+    let runtime_id = dir_identity(&runtime)?;
+    let project_dir = owner.open_directory()?;
+    let imports = open_child(&project_dir, IMPORTS, true)?.ok_or("素材上传根目录不可建立")?;
+    let id = Uuid::new_v4().to_string();
+    let pending = pending_name(&id);
+    imports
+        .create_dir(&pending)
+        .map_err(|_| "无法建立独立素材上传会话")?;
+    let upload_dir = open_child(&imports, &pending, false)?.ok_or("素材上传目录已变化")?;
+    let root = SourceRoot::open(owner.path().join(location(&pending)))?;
+    if dir_identity(&upload_dir)? != root.identity {
+        return Err("素材上传目录归属无法核对".into());
+    }
+    let state = Upload {
+        project_id: project.into(),
+        upload_id: id,
+        source_id: Uuid::new_v4().to_string(),
+        label: label.into(),
+        directory: root.identity.clone(),
+        files: Vec::new(),
+    };
+    save(&runtime, &state, None, || {
+        guard()?;
+        root.current()?;
+        check_runtime(owner, &runtime_id)
+    })?;
+    guard()?;
+    Ok(json!({"uploadId":state.upload_id,"sourceId":state.source_id}))
+}
+
+fn save(
+    dir: &Dir,
+    state: &Upload,
+    before: Option<&[u8]>,
+    guard: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(state).map_err(|_| "素材上传记录无法编码")?;
+    if bytes.len() as u64 > RECORD_LIMIT {
+        return Err("素材上传记录超过上限，请拆分批次".into());
+    }
+    write_record_checked(dir, &record_name(&state.upload_id), &bytes, before, || {
+        guard().map_err(io::Error::other)
+    })
+    .map_err(|err| format!("素材上传记录未确认保存：{err}"))
+}
+
+impl OpenUpload {
+    fn load(owner: &ProjectAnchor, project: &str, id: &str) -> Result<Self, String> {
+        if !crate::conversations::is_thread_id(id) {
+            return Err("上传会话编号无效".into());
+        }
+        let runtime = registry(owner, false)?.ok_or("素材上传会话不存在")?;
+        let runtime_id = dir_identity(&runtime)?;
+        let before = read_scoped_bytes(&runtime, &record_name(id), RECORD_LIMIT)
+            .map_err(|_| "上传会话记录无法读取")?
+            .ok_or("素材上传会话不存在")?;
+        let state: Upload = serde_json::from_slice(&before).map_err(|_| "素材上传会话格式无效")?;
+        let mut names = HashSet::new();
+        if state.project_id != project
+            || state.upload_id != id
+            || !crate::conversations::is_thread_id(&state.source_id)
+            || !valid_label(&state.label)
+            || state.files.len() > MAX_FILES
+            || state.files.iter().any(|file| {
+                !valid_path(&file.path)
+                    || !names.insert(path_key(&file.path))
+                    || !(1..=MAX_FILE_BYTES).contains(&file.bytes)
+                    || file.sha256.len() != 64
+                    || !file.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+        {
+            return Err("素材上传会话归属或记录不符".into());
+        }
+        let owner_dir = owner.open_directory()?;
+        let imports = open_child(&owner_dir, IMPORTS, false)?.ok_or("素材上传目录不可读取")?;
+        let pending = pending_name(id);
+        let pending_dir = open_child(&imports, &pending, false)?;
+        let final_dir = open_child(&imports, id, false)?;
+        let (name, directory, sealed) = match (pending_dir, final_dir) {
+            (Some(directory), None) => (pending.as_str(), directory, false),
+            (None, Some(directory)) => (id, directory, true),
+            _ => return Err("素材上传目录归属无法核对".into()),
+        };
+        let root = SourceRoot::open(owner.path().join(location(name)))?;
+        if dir_identity(&directory)? != root.identity {
+            return Err("素材上传目录已变化".into());
+        }
+        let opened = Self {
+            runtime,
+            runtime_id,
+            root,
+            sealed,
+            state,
+            before,
+        };
+        opened.current(owner)?;
+        Ok(opened)
+    }
+
+    fn current(&self, owner: &ProjectAnchor) -> Result<(), String> {
+        if self.state.directory.device != self.root.identity.device
+            || self.state.directory.inode != self.root.identity.inode
+        {
+            return Err("素材上传目录已变化".into());
+        }
+        self.root.current()?;
+        check_runtime(owner, &self.runtime_id)
+    }
+
+    fn source(&self) -> Source {
+        Source {
+            source_id: self.state.source_id.clone(),
+            label: self.state.label.clone(),
+            relative_path: location(&self.state.upload_id)
+                .to_string_lossy()
+                .into_owned(),
+            absolute_path: None,
+        }
+    }
+
+    fn seal(
+        &mut self,
+        owner: &ProjectAnchor,
+        guard: &impl Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.sealed {
+            return Ok(());
+        }
+        guard()?;
+        self.current(owner)?;
+        let root = owner.open_directory()?;
+        let imports = open_child(&root, IMPORTS, false)?.ok_or("素材上传目录不可读取")?;
+        let expected = dir_identity(&imports)?;
+        ensure_directory(&owner.path().join(IMPORTS), &expected)?;
+        move_checked(
+            &imports,
+            &imports,
+            &pending_name(&self.state.upload_id),
+            &self.state.upload_id,
+            &self.root.identity,
+        )?;
+        self.root = SourceRoot::open(owner.path().join(location(&self.state.upload_id)))?;
+        self.sealed = true;
+        guard()?;
+        self.current(owner)
+    }
+}
+
+fn ensure_directory(path: &Path, identity: &Identity) -> Result<(), String> {
+    if crate::backend::rongjing::export_directory_is_current(path, identity) {
+        Ok(())
+    } else {
+        Err("素材目标子目录已移位，操作已停止".into())
+    }
+}
+
+fn target(
+    root: &Dir,
+    relative: &str,
+    create_at: Option<&Path>,
+) -> Result<Option<(Dir, String)>, String> {
+    let (parents, leaf) = relative.rsplit_once('/').unwrap_or(("", relative));
+    let mut directory = root.try_clone().map_err(|_| "素材上传目录不可读取")?;
+    let mut anchored = create_at.map(Path::to_path_buf);
+    for name in parents.split('/').filter(|name| !name.is_empty()) {
+        if let Some(path) = &mut anchored {
+            ensure_directory(path, &dir_identity(&directory)?)?;
+            path.push(name);
+        }
+        let Some(branch) = open_child(&directory, name, create_at.is_some())? else {
+            return Ok(None);
+        };
+        directory = branch;
+    }
+    Ok(Some((directory, leaf.into())))
+}
+
+fn verified(root: &Dir, receipt: &Receipt) -> Result<bool, String> {
+    let Some((directory, leaf)) = target(root, &receipt.path, None)? else {
+        return Ok(false);
+    };
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = match directory.open_with(&leaf, &options) {
+        Ok(file) => file.into_std(),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err("同名素材不可安全读取".into()),
+    };
+    let metadata = file.metadata().map_err(|_| "同名素材不可读取")?;
+    let identity = crate::file_identity::identify(&file).map_err(|_| "同名素材不可核对")?;
+    if !metadata.is_file() || metadata.len() != receipt.bytes as u64 || identity.links != 1 {
+        return Err("同名素材与本次上传不一致".into());
+    }
+    let mut hash = Sha256::new();
+    let actual = io::copy(&mut (&file).take(receipt.bytes as u64 + 1), &mut hash)
+        .map_err(|_| "素材内容无法核对")?;
+    if actual != receipt.bytes as u64 || format!("{:x}", hash.finalize()) != receipt.sha256 {
+        return Err("同名素材与本次上传不一致".into());
+    }
+    Ok(true)
+}
+
+fn open_name(dir: &Dir, name: &str) -> io::Result<std::fs::File> {
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options
+            .custom_flags(0x0200_0000)
+            .access_mode(0x8000_0000 | 0x0001_0000);
+    }
+    dir.open_with(name, &options).map(|file| file.into_std())
+}
+
+fn move_checked(
+    from: &Dir,
+    to: &Dir,
+    old: &str,
+    new: &str,
+    expected: &Identity,
+) -> Result<(), String> {
+    let open = open_name(from, old).map_err(|_| "素材文件归属无法核对")?;
+    if crate::file_identity::identify(&open).ok().as_ref() != Some(expected) {
+        return Err("素材文件已被替换，原路径已保留".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use crate::file_identity::rename_relative_noclobber_to;
+        rename_relative_noclobber_to(from, to, old.as_ref(), new.as_ref())
+            .map_err(|_| "素材无法无覆盖提交")?;
+        if open_name(to, new)
+            .and_then(|file| crate::file_identity::identify(&file))
+            .ok()
+            .as_ref()
+            != Some(expected)
+        {
+            rename_relative_noclobber_to(to, from, new.as_ref(), old.as_ref())
+                .map_err(|_| "素材身份变化，保留本地现场待核对")?;
+            return Err("素材文件移位时已变化".into());
+        }
+    }
+    #[cfg(windows)]
+    crate::file_identity::rename_open_noclobber(&open, to, new.as_ref())
+        .map_err(|_| "素材无法无覆盖提交")?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn retire_file(dir: &Dir, staging: &Dir, name: &str, expected: &Identity) -> Result<(), String> {
+    use cap_fs_ext::DirExt;
+    use cap_std::fs::{DirBuilder, DirBuilderExt};
+    let retired = format!(".upload-reclaim-{}", Uuid::new_v4().simple());
+    staging
+        .create_dir_with(&retired, DirBuilder::new().mode(0o700))
+        .map_err(|_| "素材暂存回收目录不可建立")?;
+    let private = staging
+        .open_dir_nofollow(&retired)
+        .map_err(|_| "素材暂存回收目录不可读取")?;
+    move_checked(dir, &private, name, "file", expected)?;
+    if open_name(&private, "file")
+        .and_then(|file| crate::file_identity::identify(&file))
+        .ok()
+        .as_ref()
+        != Some(expected)
+    {
+        return Err("素材暂存身份无法核对，已保留现场".into());
+    }
+    private
+        .remove_file("file")
+        .and_then(|_| private.remove_open_dir())
+        .map_err(|_| "素材暂存清理未确认".into())
+}
+
+#[cfg(windows)]
+fn retire_file(dir: &Dir, _: &Dir, name: &str, expected: &Identity) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileDispositionInfo, SetFileInformationByHandle, FILE_DISPOSITION_INFO,
+    };
+    let file = open_name(dir, name).map_err(|_| "素材暂存归属无法核对")?;
+    if crate::file_identity::identify(&file).ok().as_ref() != Some(expected) {
+        return Err("素材暂存已被替换，原文件已保留".into());
+    }
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let removed = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            (&disposition as *const FILE_DISPOSITION_INFO).cast(),
+            std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    };
+    if removed == 0 {
+        return Err("素材暂存清理未确认".into());
+    }
+    Ok(())
+}
+
+fn copy_file(
+    root: &SourceRoot,
+    staging: &Dir,
+    receipt: &Receipt,
+    bytes: &[u8],
+    guard: impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    guard()?;
+    let (directory, leaf) =
+        target(&root.dir, &receipt.path, Some(&root.path))?.ok_or("素材上传子目录不可读取")?;
+    let parent = root
+        .path
+        .join(Path::new(&receipt.path).parent().ok_or("素材路径无效")?);
+    let parent_id = dir_identity(&directory)?;
+    let current = || {
+        guard()?;
+        ensure_directory(&parent, &parent_id)
+    };
+    current()?;
+    let temp = format!(".upload-part-{}", Uuid::new_v4().simple());
+    let mut options = OpenOptions::new();
+    options
+        .write(true)
+        .create_new(true)
+        .follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = directory
+        .open_with(&temp, &options)
+        .map_err(|_| "素材暂存不可建立")?
+        .into_std();
+    let identity = crate::file_identity::identify(&file).map_err(|_| "素材暂存身份无法核对")?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let mut committed = false;
+    let result = (|| {
+        written.map_err(|_| "素材暂存未保存")?;
+        current()?;
+        move_checked(&directory, &directory, &temp, &leaf, &identity)?;
+        committed = true;
+        current()
+    })();
+    if let Err(error) = result {
+        let name = if committed { &leaf } else { &temp };
+        retire_file(&directory, staging, name, &identity)
+            .map_err(|cleanup| format!("{error}。{cleanup}"))?;
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn upload_file(
+    owner: &ProjectAnchor,
+    project: &str,
+    id: &str,
+    relative: &str,
+    bytes: &[u8],
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    if !valid_path(relative) || !(1..=MAX_FILE_BYTES).contains(&bytes.len()) {
+        return Err("素材路径无效，单文件须为 1 字节至 20 MiB 的图片或视频".into());
+    }
+    let mut upload = OpenUpload::load(owner, project, id)?;
+    if upload.sealed {
+        return Err("素材已进入完成登记，请使用原会话编号核对".into());
+    }
+    let source = upload.source();
+    if read_registry(Some(&upload.runtime))?.all().any(|entry| {
+        entry.source_id == source.source_id || entry.relative_path == source.relative_path
+    }) {
+        return Err("素材已完成登记，请使用原来源编号".into());
+    }
+    let receipt = Receipt {
+        path: relative.into(),
+        bytes: bytes.len(),
+        sha256: format!("{:x}", Sha256::digest(bytes)),
+    };
+    let key = path_key(relative);
+    let position = upload
+        .state
+        .files
+        .iter()
+        .position(|file| path_key(&file.path) == key);
+    let already = if let Some(index) = position {
+        let previous = &upload.state.files[index];
+        if previous.path != receipt.path
+            || previous.bytes != receipt.bytes
+            || previous.sha256 != receipt.sha256
+        {
+            return Err("同名素材与原上传不同，请另开会话".into());
+        }
+        verified(&upload.root.dir, previous)?
+    } else {
+        if upload.state.files.len() >= MAX_FILES {
+            return Err("素材文件超过本次上传上限".into());
+        }
+        if let Some(last) = upload.state.files.last() {
+            if !verified(&upload.root.dir, last)? {
+                return Err("上次素材未完整保存，请用原路径和原文件重试".into());
+            }
+        }
+        if verified(&upload.root.dir, &receipt)? {
+            return Err("同名素材已有文件但缺少上传凭据".into());
+        }
+        upload.state.files.push(receipt.clone());
+        save(&upload.runtime, &upload.state, Some(&upload.before), || {
+            guard()?;
+            upload.current(owner)
+        })?;
+        false
+    };
+    if !already {
+        copy_file(&upload.root, &upload.runtime, &receipt, bytes, || {
+            guard()?;
+            upload.current(owner)
+        })?;
+        if !verified(&upload.root.dir, &receipt)? {
+            return Err("素材提交结果未确认，请用同一个会话核对".into());
+        }
+    }
+    guard()?;
+    upload.current(owner)?;
+    let total: u64 = upload
+        .state
+        .files
+        .iter()
+        .map(|file| file.bytes as u64)
+        .sum();
+    Ok(json!({"uploaded":true,"bytes":receipt.bytes,"totalBytes":total}))
+}
+
+fn list_files(
+    dir: &Dir,
+    prefix: &str,
+    depth: usize,
+    found: &mut HashSet<String>,
+) -> Result<(), String> {
+    if depth > 128 {
+        return Err("素材子目录嵌套过深".into());
+    }
+    for entry in dir.entries().map_err(|_| "素材上传目录无法核对")? {
+        let entry = entry.map_err(|_| "素材上传目录无法核对")?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| "素材上传文件名无效")?;
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let kind = entry.file_type().map_err(|_| "素材上传文件无法核对")?;
+        if kind.is_dir() {
+            let child = open_child(dir, &name, false)?.ok_or("素材上传子目录已变化")?;
+            list_files(&child, &path, depth + 1, found)?;
+        } else if !kind.is_file()
+            || !valid_path(&path)
+            || found.len() >= MAX_FILES
+            || !found.insert(path)
+        {
+            return Err("上传目录包含未核对的文件".into());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn complete(
+    owner: &ProjectAnchor,
+    project: &str,
+    id: &str,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    let mut upload = OpenUpload::load(owner, project, id)?;
+    let source = upload.source();
+    let mut records = read_registry(Some(&upload.runtime))?;
+    if let Some(existing) = records.all().find(|entry| {
+        entry.source_id == source.source_id || entry.relative_path == source.relative_path
+    }) {
+        if existing != &source {
+            return Err("已有来源编号与原上传会话不符".into());
+        }
+        guard()?;
+        verify_batch(&upload, guard)?;
+        return serde_json::to_value(existing).map_err(|_| "素材来源无法返回".into());
+    }
+    if upload.state.files.is_empty() {
+        return Err("请先上传素材文件".into());
+    }
+    validate_files(&upload)?;
+    upload.seal(owner, guard)?;
+    save_native_source(&upload.runtime, &mut records, &source, || {
+        guard()?;
+        upload.current(owner)?;
+        verify_batch(&upload, guard)?;
+        if read_scoped_bytes(&upload.runtime, &record_name(id), RECORD_LIMIT)
+            .map_err(|_| "上传记录无法核对")?
+            .as_deref()
+            != Some(upload.before.as_slice())
+        {
+            return Err("上传记录已变化，请重新确认".into());
+        }
+        Ok(())
+    })?;
+    guard()?;
+    serde_json::to_value(source).map_err(|_| "素材来源无法返回".into())
+}
+
+fn validate_files(upload: &OpenUpload) -> Result<(), String> {
+    let mut present = HashSet::new();
+    list_files(&upload.root.dir, "", 0, &mut present)?;
+    if present.len() != upload.state.files.len()
+        || upload
+            .state
+            .files
+            .iter()
+            .any(|file| !present.contains(&file.path))
+    {
+        return Err("上传目录与本批回执不符".into());
+    }
+    Ok(())
+}
+
+fn verify_batch(
+    upload: &OpenUpload,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    validate_files(upload)?;
+    for file in &upload.state.files {
+        guard()?;
+        if !verified(&upload.root.dir, file)? {
+            return Err("本批素材未完整保存，请核对原上传会话".into());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn check_scan(
+    owner: &ProjectAnchor,
+    project: &str,
+    source: &Source,
+    root: &SourceRoot,
+    groups: &[super::Group],
+) -> Result<(), String> {
+    let relative = Path::new(&source.relative_path);
+    let Ok(tail) = relative.strip_prefix(IMPORTS) else {
+        return Ok(());
+    };
+    let id = tail
+        .to_str()
+        .filter(|id| crate::conversations::is_thread_id(id))
+        .ok_or("素材来源并非已完成上传")?;
+    let upload = OpenUpload::load(owner, project, id)?;
+    if !upload.sealed || upload.source() != *source || upload.root.identity != root.identity {
+        return Err("素材来源与完成的上传会话不符".into());
+    }
+    validate_files(&upload)?;
+    let proofs = upload
+        .state
+        .files
+        .iter()
+        .map(|file| {
+            (
+                PathBuf::from(&file.path),
+                (file.bytes, file.sha256.as_str()),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    if groups
+        .iter()
+        .flat_map(|group| &group.notes)
+        .flat_map(|note| note.images.iter().chain(&note.videos))
+        .any(|file| !file.declared_upload(&proofs))
+    {
+        return Err("扫描素材与原上传回执不一致".into());
+    }
+    upload.current(owner)
+}
+
+pub(in crate::backend) fn receive_file(
+    backend: &Backend,
+    project: &str,
+    id: &str,
+    relative: &str,
+    bytes: &[u8],
+) -> Result<Value, (StatusCode, String)> {
+    let owner = ProjectAnchor::open(backend, project)?;
+    let guard = || {
+        if !backend.closing.load(Ordering::Acquire) && owner.current(backend, project) {
+            Ok(())
+        } else {
+            Err("发布工作区已变化或正在关闭".to_owned())
+        }
+    };
+    let _writer = backend
+        .native_mutation
+        .lock()
+        .map_err(|_| invalid("素材上传暂不可保存"))?;
+    guard().map_err(invalid)?;
+    upload_file(&owner, project, id, relative, bytes, &guard).map_err(invalid)
+}
+
+pub(in crate::backend) async fn handle_file(
+    backend: Arc<Backend>,
+    request: Request<Incoming>,
+) -> Response<Body> {
+    let raw = request.uri().query().unwrap_or_default();
+    if raw.len() > 8192 {
+        return super::error(StatusCode::BAD_REQUEST, "素材上传参数过大");
+    }
+    let Ok(uri) = tauri::Url::parse(&format!("http://127.0.0.1/?{raw}")) else {
+        return super::error(StatusCode::BAD_REQUEST, "素材上传参数无效");
+    };
+    let mut query = HashMap::new();
+    for (key, value) in uri.query_pairs() {
+        if !matches!(key.as_ref(), "projectId" | "uploadId" | "relativePath")
+            || query.insert(key.into_owned(), value.into_owned()).is_some()
+        {
+            return super::error(StatusCode::BAD_REQUEST, "素材上传参数无效");
+        }
+    }
+    let (Some(project), Some(id), Some(relative)) = (
+        query
+            .remove("projectId")
+            .filter(|id| crate::conversations::is_thread_id(id)),
+        query
+            .remove("uploadId")
+            .filter(|id| crate::conversations::is_thread_id(id)),
+        query.remove("relativePath").filter(|path| valid_path(path)),
+    ) else {
+        return super::error(StatusCode::BAD_REQUEST, "素材上传路径或会话无效");
+    };
+    let Ok(_slot) = backend.source_uploads.try_acquire() else {
+        return super::error(StatusCode::CONFLICT, "已有素材正在上传，请稍后重试");
+    };
+    let Ok(body) = Limited::new(request.into_body(), MAX_FILE_BYTES)
+        .collect()
+        .await
+    else {
+        return super::error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "素材超过 20 MiB 或未完整收到",
+        );
+    };
+    let state = Arc::clone(&backend);
+    match tokio::task::spawn_blocking(move || {
+        receive_file(&state, &project, &id, &relative, &body.to_bytes())
+    })
+    .await
+    {
+        Ok(Ok(value)) => super::json_response(StatusCode::OK, value),
+        Ok(Err((status, message))) => super::error(status, &message),
+        Err(_) => super::error(StatusCode::INTERNAL_SERVER_ERROR, "素材上传结果未确认"),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn publishing_source_upload_reuses_receipts_and_only_registers_verified_files() {
+    use std::fs;
+    let fixture = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(fixture.path()).unwrap();
+    let owner = ProjectAnchor::fixture(&root);
+    let project = Uuid::new_v4().to_string();
+    let ok = || Ok(());
+    let start = begin(&owner, &project, "隔离素材", &ok).unwrap();
+    let id = start["uploadId"].as_str().unwrap();
+    let path = "主题/1/0.png";
+    let bytes = b"fixture-image";
+    assert!(complete(&owner, &project, id, &ok).is_err());
+    assert!(upload_file(&owner, &project, id, "../0.png", bytes, &ok).is_err());
+    assert!(upload_file(&owner, "wrong-project", id, path, bytes, &ok).is_err());
+    let reply = upload_file(&owner, &project, id, path, bytes, &ok).unwrap();
+    assert_eq!(
+        reply,
+        json!({"uploaded":true,"bytes":bytes.len(),"totalBytes":bytes.len()})
+    );
+    assert_eq!(
+        upload_file(&owner, &project, id, path, bytes, &ok).unwrap(),
+        reply
+    );
+    assert!(upload_file(&owner, &project, id, path, b"changed", &ok).is_err());
+    let ancestor = owner.open_directory().unwrap();
+    assert!(super::tree::scan(&ancestor, "发布工作区", &mut 100)
+        .unwrap()
+        .is_empty());
+    let copy = root.join(location(&pending_name(id))).join(path);
+    fs::remove_file(&copy).unwrap();
+    assert!(complete(&owner, &project, id, &ok).is_err());
+    assert_eq!(
+        upload_file(&owner, &project, id, path, bytes, &ok).unwrap(),
+        reply
+    );
+    let other = root
+        .join(location(&pending_name(id)))
+        .join("unexpected.png");
+    fs::write(&other, b"outside receipt").unwrap();
+    assert!(complete(&owner, &project, id, &ok).is_err());
+    fs::remove_file(&other).unwrap();
+    let mut interrupted = OpenUpload::load(&owner, &project, id).unwrap();
+    interrupted.seal(&owner, &ok).unwrap();
+    assert!(upload_file(&owner, &project, id, path, bytes, &ok).is_err());
+    let committed = root.join(location(id)).join(path);
+    let steps = std::cell::Cell::new(0);
+    assert!(complete(&owner, &project, id, &|| {
+        steps.set(steps.get() + 1);
+        if steps.get() == 2 {
+            fs::write(&committed, b"changed during registration").unwrap();
+        }
+        Ok(())
+    })
+    .is_err());
+    assert!(read_registry(Some(&interrupted.runtime))
+        .unwrap()
+        .native
+        .is_empty());
+    fs::write(&committed, bytes).unwrap();
+    let source = complete(&owner, &project, id, &ok).unwrap();
+    assert_eq!(source["sourceId"], start["sourceId"]);
+    assert_eq!(complete(&owner, &project, id, &ok).unwrap(), source);
+    assert!(upload_file(&owner, &project, id, "主题/1/2.png", bytes, &ok).is_err());
+    assert!(!copy.exists());
+    assert_eq!(fs::read(&committed).unwrap(), bytes);
+    let runtime = registry(&owner, false).unwrap().unwrap();
+    let sources = read_registry(Some(&runtime)).unwrap();
+    assert_eq!(sources.native.len(), 1);
+    let held = super::open_source(&owner, &sources.native[0]).unwrap();
+    let groups = super::tree::scan(&held.dir, "隔离素材", &mut 100).unwrap();
+    check_scan(&owner, &project, &sources.native[0], &held, &groups).unwrap();
+    assert_eq!(groups[0].notes[0].images[0].name, "0.png");
+    fs::write(committed, b"changed").unwrap();
+    let groups = super::tree::scan(&held.dir, "隔离素材", &mut 100).unwrap();
+    assert!(check_scan(&owner, &project, &sources.native[0], &held, &groups).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn publishing_source_upload_reuses_scope_for_nested_file_commit() {
+    use std::{cell::Cell, fs};
+    let fixture = tempfile::tempdir().unwrap();
+    let path = dunce::canonicalize(fixture.path()).unwrap();
+    let root = path.join("upload");
+    fs::create_dir(&root).unwrap();
+    let root = SourceRoot::open(root).unwrap();
+    let bytes = b"fixture";
+    let receipt = Receipt {
+        path: "主题/0.png".into(),
+        bytes: bytes.len(),
+        sha256: format!("{:x}", Sha256::digest(bytes)),
+    };
+    let attempted = Cell::new(0);
+    let relocated = path.join("relocated");
+    let staging = ProjectAnchor::fixture(&path).open_directory().unwrap();
+    let result = copy_file(&root, &staging, &receipt, bytes, || {
+        attempted.set(attempted.get() + 1);
+        if attempted.get() == 3 {
+            fs::rename(root.path.join("主题"), &relocated).unwrap();
+        }
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert!(relocated.is_dir());
+    assert!(fs::read_dir(relocated).unwrap().next().is_none());
+}

@@ -170,6 +170,7 @@ struct Backend {
     publishing_scan: publishing::ScheduleScanState,
     publishing_approvals: publishing::PublishingApprovals,
     publishing_source_scans: publishing::SourceScans,
+    source_uploads: tokio::sync::Semaphore,
     rongjing: rongjing::State,
     login: crate::account::LoginState,
     closing: Arc<AtomicBool>,
@@ -256,6 +257,7 @@ impl Server {
             publishing_scan: Default::default(),
             publishing_approvals: Default::default(),
             publishing_source_scans: Default::default(),
+            source_uploads: tokio::sync::Semaphore::new(2),
             rongjing: Default::default(),
             login: Default::default(),
             closing: Arc::clone(&closing),
@@ -491,8 +493,15 @@ async fn route(
         publishing::feishu_records(backend.clone(), request.uri()).await
     } else if method == Method::GET && path == "/api/zhifa/media" {
         publishing::source_media(backend.clone(), request.uri()).await
-    } else if method == Method::POST && matches!(path, "/api/zhifa/sources" | "/api/zhifa/scan") {
-        let action = if path == "/api/zhifa/sources" { publishing::SourceAction::Register } else { publishing::SourceAction::Scan };
+    } else if method == Method::PUT && path == "/api/zhifa/sources/upload" {
+        publishing::handle_source_upload(backend.clone(), request).await
+    } else if method == Method::POST && matches!(path, "/api/zhifa/sources" | "/api/zhifa/scan" | "/api/zhifa/sources/upload-session" | "/api/zhifa/sources/upload/complete") {
+        let action = match path {
+            "/api/zhifa/sources" => publishing::SourceAction::Register,
+            "/api/zhifa/sources/upload-session" => publishing::SourceAction::BeginUpload,
+            "/api/zhifa/sources/upload/complete" => publishing::SourceAction::CompleteUpload,
+            _ => publishing::SourceAction::Scan,
+        };
         publishing::handle_sources(backend.clone(), action, request.into_body()).await
     } else if method == Method::GET && path == "/api/zhifa/accounts" {
         publishing::yixiaoer_accounts(backend.clone(), request.uri()).await

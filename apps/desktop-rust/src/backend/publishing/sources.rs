@@ -25,7 +25,10 @@ use std::{
 
 #[path = "source_tree.rs"]
 mod tree;
+#[path = "source_upload.rs"]
+mod upload;
 use tree::{Group, ScanMedia};
+pub(in crate::backend) use upload::{handle_file, receive_file, MAX_FILE_BYTES};
 
 const REGISTRY: &str = "sources.json";
 const NATIVE_REGISTRY: &str = "sources-native.json";
@@ -35,6 +38,8 @@ const RECORD_LIMIT: u64 = 4 * 1024 * 1024;
 pub(in crate::backend) enum Action {
     Register,
     Scan,
+    BeginUpload,
+    CompleteUpload,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +121,28 @@ pub(in crate::backend) fn execute(
     };
     guard().map_err(invalid)?;
     match action {
+        Action::BeginUpload | Action::CompleteUpload => {
+            let (key, description) = if matches!(action, Action::BeginUpload) {
+                ("label", "素材名称无效")
+            } else {
+                ("uploadId", "上传会话编号无效")
+            };
+            let value = input
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|_| input.len() == 1)
+                .ok_or_else(|| invalid(description))?;
+            let _writer = backend
+                .native_mutation
+                .lock()
+                .map_err(|_| invalid("素材上传暂不可保存"))?;
+            let result = if matches!(action, Action::BeginUpload) {
+                upload::begin(&owner, project, value, &guard)
+            } else {
+                upload::complete(&owner, project, value, &guard)
+            };
+            result.map_err(invalid)
+        }
         Action::Register => {
             let location = input
                 .get("relativePath")
@@ -147,11 +174,8 @@ pub(in crate::backend) fn execute(
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let registry = registry(&owner, false).map_err(invalid)?;
-            let sources = read_registry(registry.as_ref())
-                .map_err(invalid)?
-                .all()
-                .cloned()
-                .collect::<Vec<_>>();
+            let records = read_registry(registry.as_ref()).map_err(invalid)?;
+            let sources = records.all().cloned().collect::<Vec<_>>();
             let mut topics = Vec::new();
             let mut scanned = HashMap::new();
             let mut seen = HashSet::new();
@@ -170,6 +194,9 @@ pub(in crate::backend) fn execute(
                     .and_then(|name| name.to_str())
                     .ok_or_else(|| invalid("素材目录名称无法读取"))?;
                 let groups = tree::scan(&root.dir, label, &mut remaining).map_err(invalid)?;
+                if records.native.contains(source) {
+                    upload::check_scan(&owner, project, source, &root, &groups).map_err(invalid)?;
+                }
                 root.current().map_err(invalid)?;
                 for group in &groups {
                     topics.push(group.response(project, id, &batch_id).map_err(invalid)?);
@@ -326,6 +353,9 @@ fn register(
     guard: &impl Fn() -> Result<(), String>,
 ) -> Result<Source, String> {
     let (path, external) = source_path(owner, location)?;
+    if path.starts_with(owner.path().join(upload::IMPORTS)) {
+        return Err("请在素材上传完成后使用会话返回的来源编号".into());
+    }
     let held = SourceRoot::open(path)?;
     let label = held
         .path
@@ -374,30 +404,37 @@ fn register(
         relative_path,
         absolute_path,
     };
+    save_native_source(&runtime, &mut records, &source, || {
+        guard().and_then(|()| held.current())?;
+        if !export_directory_is_current(&owner.path().join(".zhifa/runtime"), &identity) {
+            return Err("素材登记目录已变化".into());
+        }
+        Ok(())
+    })?;
+    guard()?;
+    Ok(source)
+}
+
+fn save_native_source(
+    runtime: &Dir,
+    records: &mut Registry,
+    source: &Source,
+    current: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     records.native.push(source.clone());
     let encoded = serde_json::to_vec_pretty(&records.native).map_err(|_| "素材登记无法生成")?;
     if encoded.len() as u64 > RECORD_LIMIT {
         return Err("素材登记超过上限".into());
     }
-    let path = owner.path().join(".zhifa/runtime");
     write_record_checked(
-        &runtime,
+        runtime,
         NATIVE_REGISTRY,
         &encoded,
         records.native_before.as_deref(),
-        || {
-            guard()
-                .and_then(|()| held.current())
-                .map_err(io::Error::other)?;
-            if !export_directory_is_current(&path, &identity) {
-                return Err(io::Error::other("素材登记目录已变化"));
-            }
-            Ok(())
-        },
+        || current().map_err(io::Error::other),
     )
     .map_err(|error| format!("素材登记未保存：{error}"))?;
-    guard()?;
-    Ok(source)
+    Ok(())
 }
 
 impl SourceRoot {
@@ -428,6 +465,17 @@ fn open_source(owner: &ProjectAnchor, source: &Source) -> Result<SourceRoot, Str
         .as_deref()
         .unwrap_or(&source.relative_path);
     let (path, _) = source_path(owner, location)?;
+    let imports = owner.path().join(upload::IMPORTS);
+    if path.starts_with(&imports)
+        && (source.absolute_path.is_some()
+            || path.parent() != Some(imports.as_path())
+            || !path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(is_thread_id))
+    {
+        return Err("请使用完成登记的素材上传来源".into());
+    }
     let expected = source
         .absolute_path
         .as_deref()
