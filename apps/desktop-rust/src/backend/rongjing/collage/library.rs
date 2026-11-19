@@ -59,7 +59,10 @@ pub(in super::super) fn save_texts(root: &Path, value: &Value) -> Result<Vec<Str
     let bytes = serde_json::to_vec(&values).map_err(|_| "常用文字格式无效")?;
     match dir.symlink_metadata(TEXT_FILE) {
         Ok(_) => {
-            read_limited(&dir, TEXT_FILE, 32 * 1024)?;
+            let bytes = read_limited(&dir, TEXT_FILE, 32 * 1024)?;
+            normalize_texts(
+                &serde_json::from_slice(&bytes).map_err(|_| "原常用文字格式无效，已保留原文件")?,
+            )?;
         }
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(_) => return Err("常用文字无法读取".into()),

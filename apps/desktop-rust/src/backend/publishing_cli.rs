@@ -338,10 +338,17 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
         "upload-file" => &["uploadId", "relativePath", "base64"],
         _ => notes::allowed_fields(command, &payload).ok_or("当前工作台命令入口尚未支持该操作")?,
     };
-    if (command == "confirm") != (request.confirmed == Some(true))
-        || payload.keys().any(|key| !allowed.contains(&key.as_str()))
-    {
-        return Err("建档须显式确认，命令只接受已登记的参数".into());
+    let shared_write = notes::requires_confirmation(command);
+    if (command == "confirm" || shared_write) != (request.confirmed == Some(true)) {
+        return Err(if shared_write {
+            "保存共享制作设置须显式 --confirm"
+        } else {
+            "建档须显式确认，其他命令不接受确认参数"
+        }
+        .into());
+    }
+    if payload.keys().any(|key| !allowed.contains(&key.as_str())) {
+        return Err("命令只接受已登记的参数".into());
     }
     let key = if command.starts_with("notes:") {
         "rongjing"

@@ -7,9 +7,20 @@ use crate::{
 use base64::Engine as _;
 use hyper::body::Bytes;
 use serde_json::{json, Map, Value};
-use std::{io::Read, path::Path, sync::Arc};
+use std::{
+    io::Read,
+    path::Path,
+    sync::{atomic::Ordering, Arc},
+};
 
 const MAX_IMAGE: u64 = 20 * 1024 * 1024;
+
+pub(super) fn requires_confirmation(command: &str) -> bool {
+    matches!(
+        command,
+        "notes:template-save" | "notes:collage-save" | "notes:common-text-save"
+    )
+}
 
 pub(super) fn allowed_fields(
     command: &str,
@@ -24,6 +35,9 @@ pub(super) fn allowed_fields(
         | "notes:history" => &[],
         "notes:source" | "notes:background" => &["file"],
         "notes:template-detect" => &["backgroundId", "templateKey", "templateType"],
+        "notes:template-save" => &["key", "template"],
+        "notes:collage-save" => &["name", "template"],
+        "notes:common-text-save" => &["texts"],
         "notes:template-preview" => &[
             "backgroundId",
             "templateKey",
@@ -77,6 +91,10 @@ pub(super) async fn run(
     command: &str,
     input: Map<String, Value>,
 ) -> Result<Value, String> {
+    if requires_confirmation(command) {
+        let (action, body) = shared_settings(command, input)?;
+        return call(backend, action, body, false).await;
+    }
     if command == "notes:asset" {
         if input.get("kind").and_then(Value::as_str) != Some("office") {
             return Err("当前制作命令接受 office 资料".into());
@@ -180,11 +198,58 @@ async fn call(
     binary: bool,
 ) -> Result<Value, String> {
     let response = tokio::task::spawn_blocking(move || {
+        if backend.closing.load(Ordering::Acquire) {
+            return Err("工作台正在关闭".into());
+        }
         rongjing::execute(&backend, action, body, binary, None, false)
     })
     .await
     .map_err(|_| "制作命令结果未确认，请查询原任务")??;
     decode(response).await
+}
+
+fn shared_settings(command: &str, input: Map<String, Value>) -> Result<(Action, Bytes), String> {
+    let label = |key| {
+        input
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|name| {
+                name.encode_utf16().count() <= 1500
+                    && !name.trim().is_empty()
+                    && !name.chars().any(char::is_control)
+            })
+            .map(str::to_owned)
+            .ok_or("制作模板名称或编号无效")
+    };
+    let template = || {
+        input
+            .get("template")
+            .filter(|value| value.is_object())
+            .cloned()
+            .ok_or("制作模板参数无效")
+    };
+    let (action, value, limit) = match command {
+        "notes:template-save" => {
+            let action = if input.contains_key("key") {
+                Action::UpdateTemplate(label("key")?)
+            } else {
+                Action::CreateTemplate
+            };
+            (action, template()?, 16 * 1024)
+        }
+        "notes:collage-save" => (
+            Action::SaveCollageTemplate(label("name")?),
+            json!({"template":template()?}),
+            16 * 1024,
+        ),
+        "notes:common-text-save" => (Action::SaveCollageTexts, Value::Object(input), 32 * 1024),
+        _ => return Err("工作台制作命令不支持此操作".into()),
+    };
+    let data = serde_json::to_vec(&value).map_err(|_| "制作设置无法编码")?;
+    if data.len() > limit {
+        return Err("制作设置超过保存大小限制".into());
+    }
+    Ok((action, Bytes::from(data)))
 }
 
 fn selected_path<'a>(input: &'a Map<String, Value>, key: &str) -> Result<&'a Path, String> {
@@ -253,6 +318,7 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
     let root = dunce::canonicalize(fixture.path()).unwrap();
     let create = |name| crate::profile::safe_subdir(&root, name).unwrap();
     let app_data = create("appData");
+    let texts_file = app_data.join("rongjing/preferences/collage-texts.json");
     let selected_project_root = create("registered-projects");
     let renderer = create("renderer");
     fs::write(renderer.join("index.html"), "<!doctype html>").unwrap();
@@ -297,17 +363,19 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
     })
     .save(&template_background)
     .unwrap();
-    let call = |command: &str, input: Value, project_id: Option<String>| {
+    let request = |command: &str, input: Value, project_id: Option<String>, confirmed| {
         dispatch(
             Arc::clone(&server.backend),
             Command {
                 command: command.to_owned(),
                 project_id,
                 input: Some(input.as_object().unwrap().clone()),
-                confirmed: None,
+                confirmed,
             },
         )
     };
+    let call = |command: &str, input: Value, project_id| request(command, input, project_id, None);
+    let save = |command: &str, input: Value| request(command, input, None, Some(true));
     let task = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -321,6 +389,26 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         let sample = call("notes:background", json!({"file":source_path}), None).await.unwrap();
         let detected = call("notes:template-detect", json!({"backgroundId":background["backgroundId"],"templateType":"screen"}), None).await.unwrap();
         assert_eq!(detected["points"].as_array().unwrap().len(), 4);
+        let template = json!({"name":"模板样例","category":"隔离检查","templateType":"screen",
+            "backgroundId":background["backgroundId"],"points":detected["points"]});
+        assert!(call("notes:template-save", json!({"template":template}), None).await.unwrap_err().contains("--confirm"));
+        let created = save("notes:template-save", json!({"template":template})).await.unwrap();
+        let key = &created["template"]["key"];
+        let mut changed = template;
+        changed["name"] = json!("改名样例");
+        changed["expectedRevision"] = json!("stale");
+        assert!(save("notes:template-save", json!({"key":key,"template":changed})).await.unwrap_err().contains("已更新"));
+        changed["expectedRevision"] = created["template"]["revision"].clone();
+        let revised = save("notes:template-save", json!({"key":key,"template":changed})).await.unwrap();
+        assert_eq!(revised["template"]["name"], "改名样例");
+        let texts = json!({"texts":[" 标题 ","标题","说明"]});
+        assert!(call("notes:common-text-save", texts.clone(), None).await.is_err());
+        let saved = save("notes:common-text-save", texts.clone()).await.unwrap();
+        assert_eq!(saved["texts"], json!(["标题","说明"]));
+        assert_eq!(call("notes:common-texts", json!({}), None).await.unwrap(), saved);
+        fs::write(&texts_file, b"damaged setting fixture").unwrap();
+        assert!(save("notes:common-text-save", texts).await.is_err());
+        assert_eq!(fs::read(&texts_file).unwrap(), b"damaged setting fixture");
         let preview = call("notes:template-preview", json!({"backgroundId":background["backgroundId"],"sourceBackgroundId":sample["backgroundId"],
             "templateType":"screen","points":detected["points"],"fit":"stretch"}), None).await.unwrap();
         assert!(preview["previewId"].as_str().is_some_and(is_thread_id));
@@ -341,6 +429,13 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         assert_eq!(media["width"], 16);
         let options = json!({"kind":"collage","sources":[{"sourceId":media["sourceId"]}],"format":"PNG",
             "template":{"layout":"hero","rows":1,"cols":2,"gap":4,"padding":6,"outputWidth":100,"outputHeight":132,"cellAspectRatio":0,"backgroundColor":"#fff"}});
+        let mut collage = options["template"].clone();
+        collage["name"] = json!("拼图预设");
+        let collage_save = json!({"name":"拼图预设","template":collage});
+        assert!(call("notes:collage-save", collage_save.clone(), None).await.is_err());
+        assert_eq!(save("notes:collage-save", collage_save).await.unwrap()["ok"], true);
+        let library = call("notes:collage-templates", json!({}), None).await.unwrap();
+        assert!(library["templates"].as_array().unwrap().iter().any(|preset| preset["name"] == "拼图预设"));
         let wait = |job: Value| tokio::time::timeout(Duration::from_secs(10), async move {
             loop {
                 let status = call("notes:job", job.clone(), None).await.unwrap();
