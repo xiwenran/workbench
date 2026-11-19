@@ -540,7 +540,13 @@
     </div>
     <p id="rongjing-cache-notice" role="status"></p>
     <div id="rongjing-cache-result"></div>
-    <form method="dialog" class="dialog-actions"><button type="submit">关闭</button></form>
+    <div id="rongjing-cache-confirmation" hidden>
+      <label><input id="rongjing-cache-confirm" type="checkbox">确认清理清单中的过期预览</label>
+    </div>
+    <form method="dialog" class="dialog-actions">
+      <button id="rongjing-cache-apply" type="button" hidden disabled>确认清理</button>
+      <button id="rongjing-cache-close" type="submit">关闭</button>
+    </form>
   </dialog>
   <dialog id="rongjing-restore-dialog" aria-labelledby="rongjing-restore-title">
     <h2 id="rongjing-restore-title">预览恢复融景备份</h2>

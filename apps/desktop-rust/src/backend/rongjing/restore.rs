@@ -19,6 +19,7 @@ use zip::ZipArchive;
 
 mod transaction;
 pub(super) use transaction::{commit,pending,recover};
+pub(super) use transaction::move_noclobber;
 
 const MAX_METADATA: usize = 1024 * 1024;
 

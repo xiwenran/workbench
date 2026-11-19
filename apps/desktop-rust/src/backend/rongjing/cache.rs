@@ -1,15 +1,16 @@
-use super::{backup, ensure_directory, music};
+use super::{backup, ensure_directory, music, restore::move_noclobber};
 use crate::{
     backend::products::{ambient, child, directory_current, metadata, read_limited},
     file_identity::{identify, Identity},
 };
-use cap_std::fs::Dir;
+use cap_std::fs::{Dir, DirBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::Digest as _;
 use std::{
     collections::{BTreeMap, HashSet},
-    io::{self, ErrorKind},
+    fs::File,
+    io::{self, ErrorKind, Read},
     path::Path,
     time::UNIX_EPOCH,
 };
@@ -17,6 +18,8 @@ use uuid::{Uuid, Version};
 
 const DAY: u64 = 86_400_000;
 const ENTRY_CAP: u64 = 512 * 1024 * 1024;
+const PLAN_CAP: u64 = 16 * 1024 * 1024;
+const PLAN_DIR: &str = "cache-plans-rust";
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,13 +70,258 @@ pub(super) fn preview(root: &Path, days: u64, live: (usize, u64)) -> Result<Valu
     let id = Uuid::new_v4().to_string();
     let public = json!({"planId":id,"days":days,"expiresAt":now()+300_000,"stats":stats,
         "entries":entries.iter().map(|entry|json!({"id":entry.id,"bytes":entry.bytes})).collect::<Vec<_>>()});
-    let directory = ensure_directory(root, "cache-plans-rust")?;
+    let directory = ensure_directory(root, PLAN_DIR)?;
     let record = json!({"engine":"rust-v1","public":public,"entries":entries,"consumed":false});
-    super::write_new(
-        &directory.join(format!("{id}.json")),
-        record.to_string().as_bytes(),
-    )?;
+    let bytes = record.to_string();
+    if bytes.len() as u64 > PLAN_CAP {
+        return Err("清理预览条目过多，请增加保留天数后重试".into());
+    }
+    super::write_new(&directory.join(format!("{id}.json")), bytes.as_bytes())?;
     Ok(public)
+}
+
+pub(super) fn commit(root: &Path, input: &Value) -> Result<Value, String> {
+    if input["confirm"] != true {
+        return Err("请确认清理预览中的缓存".into());
+    }
+    let id = input["planId"]
+        .as_str()
+        .filter(|id| valid_id(id))
+        .ok_or("清理预览编号无效")?;
+    let anchor = ambient(root)?;
+    directory_current(root, &anchor)?;
+    let _lock = backup::archive_lock(&anchor)?;
+    backup::ensure_ready(&anchor)?;
+    let plans = child(&anchor, PLAN_DIR)?.ok_or("请重新生成清理预览")?;
+    let plan_path = root.join(PLAN_DIR);
+    directory_current(&plan_path, &plans)?;
+    let mut record: Value =
+        serde_json::from_slice(&read_limited(&plans, &format!("{id}.json"), PLAN_CAP)?)
+            .map_err(|_| "清理计划无法读取")?;
+    let public = &record["public"];
+    let checked_at = now();
+    if record["engine"] != "rust-v1"
+        || record["consumed"] != false
+        || public["planId"] != id
+        || public["expiresAt"]
+            .as_u64()
+            .is_none_or(|expires| expires <= checked_at)
+    {
+        return Err("清理计划无效或已过期，请重新预览".into());
+    }
+    let cutoff = checked_at.saturating_sub(days(&public["days"])? * DAY);
+    let total = public["stats"]["totalCount"]
+        .as_u64()
+        .ok_or("清理统计无效")?;
+    let rejected = public["stats"]["rejectedCount"]
+        .as_u64()
+        .ok_or("清理统计无效")?;
+    let displayed = public["entries"].clone();
+    let entries: Vec<Entry> =
+        serde_json::from_value(record["entries"].take()).map_err(|_| "清理计划条目无效")?;
+    let mut ids = HashSet::new();
+    if entries.is_empty()
+        || entries.iter().any(|entry| {
+            !valid_id(&entry.id) || entry.created_at >= cutoff || !ids.insert(&entry.id)
+        })
+        || displayed
+            != json!(entries
+                .iter()
+                .map(|e| json!({"id":e.id,"bytes":e.bytes}))
+                .collect::<Vec<_>>())
+    {
+        return Err("清理计划条目无效，请重新预览".into());
+    }
+    let caches = child(&anchor, "derived-previews")?.ok_or("预览缓存目录已变化，请重新预览")?;
+    let cache_path = root.join("derived-previews");
+    directory_current(&cache_path, &caches)?;
+    active_records(root, &anchor, checked_at)?;
+
+    // A private destination also records single use before the first move.
+    create_private(&plans, id).map_err(|error| match error.kind() {
+        ErrorKind::AlreadyExists => "清理计划已使用，请重新预览",
+        _ => "无法登记缓存清理，请重试",
+    })?;
+    let staging = child(&plans, id)?.ok_or("清理暂存目录已变化")?;
+    let staging_path = plan_path.join(id);
+    let mut removed_count = 0u64;
+    let mut removed_bytes = 0u64;
+    let mut errors = Vec::new();
+    for expected in entries {
+        let result = (|| -> Result<(), String> {
+            if entry(&cache_path, &caches, &expected.id, now())
+                .ok()
+                .as_ref()
+                != Some(&expected)
+                || active_records(root, &anchor, now())?.contains(&expected.id)
+            {
+                return Err("已变化或正在使用，已保留".into());
+            }
+            let source = child(&caches, &expected.id)?.ok_or("预览目录已变化")?;
+            directory_current(&cache_path.join(&expected.id), &source)?;
+            directory_current(&staging_path, &staging)?;
+            apply_entry(
+                source,
+                &staging,
+                &staging_path,
+                &expected,
+                &mut removed_bytes,
+            )
+        })();
+        match result {
+            Ok(()) => removed_count += 1,
+            Err(error) => errors.push(format!("{} 清理未完成。{error}", expected.id)),
+        }
+    }
+    Ok(
+        json!({"removedCount":removed_count,"removedBytes":removed_bytes,
+        "retainedCount":total.saturating_add(rejected).saturating_sub(removed_count),"errors":errors}),
+    )
+}
+
+fn create_private(parent: &Dir, name: &str) -> io::Result<()> {
+    let builder = DirBuilder::new();
+    #[cfg(unix)]
+    let builder = {
+        use cap_std::fs::DirBuilderExt;
+        let mut builder = builder;
+        builder.mode(0o700);
+        builder
+    };
+    parent.create_dir_with(name, &builder)
+}
+
+fn apply_entry(
+    source: Dir,
+    staging: &Dir,
+    path: &Path,
+    expected: &Entry,
+    removed_bytes: &mut u64,
+) -> Result<(), String> {
+    let identity = identify(
+        &source
+            .try_clone()
+            .map_err(|_| "预览身份无法读取")?
+            .into_std_file(),
+    )
+    .map_err(|_| "预览身份无法读取")?;
+    if identity != expected.directory {
+        return Err("原预览目录身份已变化".into());
+    }
+    let slot = format!("{}-{}", expected.id, Uuid::new_v4().simple());
+    create_private(staging, &slot).map_err(|_| "预览暂存无法建立")?;
+    let target = child(staging, &slot)?.ok_or("预览暂存已变化")?;
+    let mut claimed = Vec::new();
+    let result = (|| -> Result<(), String> {
+        let mut verified = Vec::new();
+        let names = expected
+            .files
+            .keys()
+            .map(String::as_str)
+            .filter(|name| *name != "manifest.json")
+            .chain(std::iter::once("manifest.json"));
+        for name in names {
+            move_noclobber(&source, &target, name).map_err(|_| "预览文件暂存失败")?;
+            claimed.push(name);
+            let record = &expected.files[name];
+            let file = open_claimed(&target, name)?;
+            if capture_open(&file, ENTRY_CAP)? != *record {
+                return Err("暂存的预览与清单不符".into());
+            }
+            verified.push((name, file, record));
+        }
+        if source
+            .entries()
+            .map_err(|_| "预览目录无法复核")?
+            .next()
+            .is_some()
+        {
+            return Err("出现清单外的文件，已保留".into());
+        }
+        directory_current(&path.join(&slot), &target)?;
+        for (name, file, record) in verified {
+            remove_claimed(&target, name, file, record)?;
+            claimed.retain(|pending| *pending != name);
+            *removed_bytes = removed_bytes.saturating_add(record.bytes);
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let mut recovered = true;
+        for name in claimed {
+            if move_noclobber(&target, &source, name).is_err() {
+                recovered = false;
+            }
+        }
+        if !recovered {
+            let plan = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            return Err(format!("{error}。剩余文件保留于 {PLAN_DIR}/{plan}/{slot}"));
+        }
+        let _ = target.remove_open_dir();
+        return Err(error);
+    }
+    let _ = target.remove_open_dir();
+    source
+        .remove_open_dir()
+        .map_err(|_| "预览文件已清理，原目录仍保留".into())
+}
+
+#[cfg(not(windows))]
+fn open_claimed(dir: &Dir, name: &str) -> Result<File, String> {
+    metadata(dir, name, ENTRY_CAP)
+}
+
+#[cfg(windows)]
+fn open_claimed(dir: &Dir, name: &str) -> Result<File, String> {
+    use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+    use cap_std::fs::{OpenOptions, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+    const DELETE_ACCESS: u32 = 0x0001_0000;
+    const GENERIC_READ_ACCESS: u32 = 0x8000_0000;
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .follow(FollowSymlinks::No)
+        .access_mode(GENERIC_READ_ACCESS | DELETE_ACCESS)
+        .share_mode(FILE_SHARE_READ);
+    dir.open_with(name, &options)
+        .map(|file| file.into_std())
+        .map_err(|_| "暂存预览无法独占写入与移动权限".into())
+}
+
+#[cfg(not(windows))]
+fn remove_claimed(dir: &Dir, name: &str, file: File, record: &Record) -> Result<(), String> {
+    let current = metadata(dir, name, ENTRY_CAP)?;
+    if stamp(&current)? != (record.identity.clone(), record.bytes, record.modified_ns)
+        || identify(&file).map_err(|_| "预览身份无法读取")? != record.identity
+    {
+        return Err("暂存的预览身份已变化".into());
+    }
+    dir.remove_file(name).map_err(|_| "预览文件未能清理".into())
+}
+
+#[cfg(windows)]
+fn remove_claimed(_: &Dir, _: &str, file: File, _: &Record) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileDispositionInfo, SetFileInformationByHandle, FILE_DISPOSITION_INFO,
+    };
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let result = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            (&disposition as *const FILE_DISPOSITION_INFO).cast(),
+            std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    };
+    if result == 0 {
+        return Err("预览文件未能清理".into());
+    }
+    Ok(())
 }
 
 fn scan(
@@ -275,29 +523,46 @@ fn manifest_files(manifest: &Value) -> Result<Vec<(&str, &str, Option<u64>)>, St
 
 fn capture(dir: &Dir, name: &str, limit: u64) -> Result<Record, String> {
     let file = metadata(dir, name, limit)?;
-    let identity = identify(&file).map_err(|_| "预览身份无法读回")?;
-    let first = file.metadata().map_err(|_| "预览头无法读取")?;
-    let sha256 = music::hash_copy(&file, io::sink()).map_err(|_| "预览摘要无法读取")?;
+    let record = capture_open(&file, limit)?;
     let current = metadata(dir, name, limit)?;
-    let next = current.metadata().map_err(|_| "预览大小无法核对")?;
-    let modified = first.modified().map_err(|_| "预览修改时间无效")?;
-    if identify(&current).ok().as_ref() != Some(&identity)
-        || first.len() != next.len()
-        || Some(modified) != next.modified().ok()
-    {
+    if stamp(&current)? != (record.identity.clone(), record.bytes, record.modified_ns) {
         return Err("预览在读取时发生变化".into());
     }
-    let modified_ns = modified
+    Ok(record)
+}
+
+fn capture_open(file: &File, limit: u64) -> Result<Record, String> {
+    let (identity, bytes, modified_ns) = stamp(file)?;
+    if !(1..=limit).contains(&bytes) {
+        return Err("预览大小超出范围".into());
+    }
+    let sha256 =
+        music::hash_copy(file.take(limit + 1), io::sink()).map_err(|_| "预览摘要无法读取")?;
+    if stamp(file)? != (identity.clone(), bytes, modified_ns) {
+        return Err("预览在读取时发生变化".into());
+    }
+    Ok(Record {
+        identity,
+        bytes,
+        modified_ns,
+        sha256,
+    })
+}
+
+fn stamp(file: &File) -> Result<(Identity, u64, u64), String> {
+    let identity = identify(file).map_err(|_| "预览身份无法读回")?;
+    let metadata = file.metadata().map_err(|_| "预览头无法读取")?;
+    if !metadata.is_file() || identity.links != 1 {
+        return Err("预览文件身份无效".into());
+    }
+    let modified_ns = metadata
+        .modified()
+        .map_err(|_| "预览修改时间无效")?
         .duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|time| u64::try_from(time.as_nanos()).ok())
         .ok_or("预览修改时间无效")?;
-    Ok(Record {
-        identity,
-        bytes: first.len(),
-        modified_ns,
-        sha256,
-    })
+    Ok((identity, metadata.len(), modified_ns))
 }
 
 fn exact(value: &Value, keys: &[&str]) -> bool {
@@ -324,7 +589,7 @@ fn now() -> u64 {
 
 #[cfg(test)]
 #[test]
-fn rongjing_cache_preview_only_plans_expired_owned_entries_without_active_leases() {
+fn rongjing_cache_preview_and_commit_only_clean_confirmed_unchanged_previews() {
     let store = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(store.path()).unwrap();
     let cache = ensure_directory(&root, "derived-previews").unwrap();
@@ -358,6 +623,59 @@ fn rongjing_cache_preview_only_plans_expired_owned_entries_without_active_leases
     assert_eq!(confirmed["stats"]["rejectedCount"], 1);
     assert_eq!(confirmed["entries"][0]["id"], expired);
     assert!(
-        cache.join(expired).is_dir() && cache.join(active).is_dir() && cache.join(unknown).is_dir()
+        cache.join(&expired).is_dir()
+            && cache.join(&active).is_dir()
+            && cache.join(&unknown).is_dir()
     );
+    let changed = add(false);
+    let late_playback = add(false);
+    let planned = preview(&root, 30, (2, 500)).unwrap();
+    assert_eq!(planned["stats"]["expiredCount"], 3);
+    let late_cache = add(false);
+    let changed_file = cache.join(&changed).join("preview.png");
+    let caches = ambient(&cache).unwrap();
+    let frozen = entry(&cache, &caches, &changed, now()).unwrap();
+    std::fs::write(&changed_file, b"changed after preview").unwrap();
+    let staging = ensure_directory(&root, "fixture-staging").unwrap();
+    let mut removed = 0;
+    assert!(apply_entry(
+        child(&caches, &changed).unwrap().unwrap(),
+        &ambient(&staging).unwrap(),
+        &staging,
+        &frozen,
+        &mut removed,
+    )
+    .is_err());
+    assert_eq!(removed, 0);
+    assert_eq!(
+        std::fs::read(&changed_file).unwrap(),
+        b"changed after preview"
+    );
+    assert_eq!(std::fs::read_dir(staging).unwrap().count(), 0);
+    std::fs::write(
+        activities.join(format!("{late_playback}.json")),
+        json!({
+            "id":late_playback,"pid":std::process::id(),"kind":"preview-playback",
+            "state":"active","expiresAt":now()+20_000
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut input = json!({"planId":planned["planId"],"confirm":false});
+    assert!(commit(&root, &input).is_err());
+    assert!(cache.join(&expired).is_dir());
+    input["confirm"] = true.into();
+    let receipt = commit(&root, &input).unwrap();
+    assert_eq!(receipt["removedCount"], 1);
+    assert_eq!(receipt["removedBytes"], confirmed["stats"]["expiredBytes"]);
+    assert_eq!(receipt["errors"].as_array().unwrap().len(), 2);
+    assert!(!cache.join(expired).exists());
+    assert_eq!(
+        std::fs::read(changed_file).unwrap(),
+        b"changed after preview"
+    );
+    for id in [active, unknown, late_playback, late_cache] {
+        assert!(cache.join(id).is_dir());
+    }
+    assert!(commit(&root, &input).unwrap_err().contains("已使用"));
 }

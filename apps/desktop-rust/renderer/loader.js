@@ -3818,15 +3818,28 @@ function bindRongjingCache() {
   const previewButton = document.getElementById('rongjing-cache-preview');
   const notice = document.getElementById('rongjing-cache-notice');
   const output = document.getElementById('rongjing-cache-result');
+  const confirmation = document.getElementById('rongjing-cache-confirmation');
+  const confirm = document.getElementById('rongjing-cache-confirm');
+  const apply = document.getElementById('rongjing-cache-apply');
+  const close = document.getElementById('rongjing-cache-close');
   let generation=0;
+  let planId = '';
+  let committing = false;
   const number=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1});
   const size=bytes=>bytes>=1048576?number.format(bytes/1048576)+' MiB':number.format(bytes/1024)+' KiB';
   function busy(active) { days.disabled=statsButton.disabled=previewButton.disabled=active; }
+  function setPlan(id = '') {
+    planId = id;
+    confirm.checked = false;
+    confirmation.hidden = apply.hidden = !id;
+    apply.disabled = true;
+  }
   async function inspect(preview) {
     const retention=Number(days.value);
     if(!Number.isInteger(retention)||retention<1||retention>365){notice.textContent='请输入 1 到 365 天。';return;}
     const expected=++generation;
     busy(true);
+    setPlan();
     output.replaceChildren();
     notice.textContent=preview?'正在核对可清理的过期预览…':'正在统计预览缓存…';
     try {
@@ -3854,6 +3867,7 @@ function bindRongjingCache() {
         }
         detail.append(summary,list);
         output.append(detail);
+        setPlan(result.planId);
       }
       notice.textContent=preview?'清理预览已生成。':'';
     } catch(error) {
@@ -3862,16 +3876,56 @@ function bindRongjingCache() {
       if(generation===expected)busy(false);
     }
   }
+  apply.addEventListener('click', async () => {
+    if (!planId || !confirm.checked || committing) return;
+    const id = planId;
+    setPlan();
+    committing = true;
+    close.disabled = true;
+    busy(true);
+    notice.textContent = '正在清理本次确认的过期预览…';
+    try {
+      const response = await fetch('/api/rongjing/cache/commit', {
+        method:'POST', credentials:'same-origin', redirect:'error',
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify({planId:id,confirm:true})
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || '请重新统计并核对清理结果');
+      output.replaceChildren();
+      notice.textContent = '已清理 ' + result.removedCount + ' 项预览（' + size(result.removedBytes)
+        + '）。预览统计中的其余 ' + result.retainedCount + ' 项已保留。';
+      if (result.errors.length) {
+        const summary = document.createElement('p');
+        summary.textContent = result.errors.length + ' 项需要核对。清理编号 ' + id + '。';
+        const errors = document.createElement('ul');
+        for (const error of result.errors) {
+          const item = document.createElement('li');
+          item.textContent = error;
+          errors.append(item);
+        }
+        output.append(summary, errors);
+      }
+    } catch (error) {
+      notice.textContent = error instanceof Error ? error.message : '请重新统计并核对清理结果';
+    } finally {
+      committing = false;
+      close.disabled = false;
+      busy(false);
+    }
+  });
   opener.addEventListener('click',()=>{
     if (dialog.open) return;
     generation++;
     output.replaceChildren();
     notice.textContent='';
+    setPlan();
     busy(false);
     dialog.showModal();
   });
   dialog.addEventListener('close',()=>{generation++;});
-  days.addEventListener('change',()=>{output.replaceChildren();notice.textContent='';});
+  dialog.addEventListener('cancel',event=>{if(committing)event.preventDefault();});
+  confirm.addEventListener('change',()=>{apply.disabled=!planId||!confirm.checked;});
+  days.addEventListener('change',()=>{setPlan();output.replaceChildren();notice.textContent='';});
   statsButton.addEventListener('click',()=>void inspect(false));
   previewButton.addEventListener('click',()=>void inspect(true));
 }

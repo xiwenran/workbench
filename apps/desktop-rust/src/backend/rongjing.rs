@@ -212,6 +212,7 @@ pub(super) enum Action {
     RollbackRestore,
     CacheStats(u64),
     CachePreview,
+    CommitCacheCleanup,
     CollageTemplates,
     SaveCollageTemplate(String),
     TrashCollageTemplate(String),
@@ -259,6 +260,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
         (&Method::POST, ["rongjing", "restores", "rollback"]) => Some(Action::RollbackRestore),
         (&Method::GET, ["rongjing", "cache"]) => Some(Action::CacheStats(30)),
         (&Method::POST, ["rongjing", "cache", "preview"]) => Some(Action::CachePreview),
+        (&Method::POST, ["rongjing", "cache", "commit"]) => Some(Action::CommitCacheCleanup),
         (&Method::PUT, ["rongjing", "common-texts"]) => Some(Action::SaveCollageTexts),
         (&Method::PUT, ["rongjing", "collage-templates", name]) => Some(Action::SaveCollageTemplate(
             percent_decode_str(name).decode_utf8().ok()?.into_owned(),
@@ -362,7 +364,7 @@ pub(super) async fn handle(
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample if is_binary => Some(MAX_INPUT),
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample => Some(28_000_256),
         Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate | Action::CreatePreview
-            | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) | Action::StartMediaPreview(_) | Action::PreviewRestore | Action::CommitRestore | Action::RollbackRestore | Action::CachePreview => Some(16 * 1024),
+            | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) | Action::StartMediaPreview(_) | Action::PreviewRestore | Action::CommitRestore | Action::RollbackRestore | Action::CachePreview | Action::CommitCacheCleanup => Some(16 * 1024),
         Action::SaveCollageTexts => Some(32 * 1024),
         Action::Start(_) | Action::CollagePreview(_) => Some(2 * 1024 * 1024),
         _ => None,
@@ -519,6 +521,11 @@ fn execute(
             let _guard=backend.rongjing.registration.lock().map_err(|_|"融景数据当前不可用")?;
             let root=ensure_directory(&backend.engine.app_data,"rongjing")?;
             cache::preview(&root,days,live_preview_sizes(backend)?)?
+        }
+        Action::CommitCacheCleanup => {
+            let input:Value=serde_json::from_slice(&body).map_err(|_|"缓存清理参数无效")?;
+            let _guard=backend.rongjing.registration.lock().map_err(|_|"融景数据当前不可用")?;
+            cache::commit(&root,&input)?
         }
         Action::CommitRestore | Action::RollbackRestore => {
             let input:Value=serde_json::from_slice(&body).map_err(|_|"恢复确认参数无效")?;

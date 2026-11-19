@@ -588,7 +588,11 @@ fn relocate(from: &Path, to: &Path, item: &Record) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-fn move_noclobber(source: &Dir, target: &Dir, leaf: &str) -> io::Result<()> {
+pub(in crate::backend::rongjing) fn move_noclobber(
+    source: &Dir,
+    target: &Dir,
+    leaf: &str,
+) -> io::Result<()> {
     use std::{ffi::CString, os::fd::AsRawFd};
     let name = CString::new(leaf)?;
     // RENAME_EXCL guarantees a coincident destination is preserved.
@@ -609,7 +613,11 @@ fn move_noclobber(source: &Dir, target: &Dir, leaf: &str) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-fn move_noclobber(source: &Dir, target: &Dir, leaf: &str) -> io::Result<()> {
+pub(in crate::backend::rongjing) fn move_noclobber(
+    source: &Dir,
+    target: &Dir,
+    leaf: &str,
+) -> io::Result<()> {
     use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
     use cap_std::fs::{OpenOptions, OpenOptionsExt};
     use std::{ffi::c_void, os::windows::io::AsRawHandle};
@@ -659,7 +667,7 @@ fn move_noclobber(source: &Dir, target: &Dir, leaf: &str) -> io::Result<()> {
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-fn move_noclobber(_: &Dir, _: &Dir, _: &str) -> io::Result<()> {
+pub(in crate::backend::rongjing) fn move_noclobber(_: &Dir, _: &Dir, _: &str) -> io::Result<()> {
     Err(io::Error::new(
         ErrorKind::Unsupported,
         "当前平台不支持恢复文件原子移动",
