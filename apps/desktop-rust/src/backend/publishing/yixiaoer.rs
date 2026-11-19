@@ -15,6 +15,8 @@ mod authorization;
 mod feedback;
 #[path = "yixiaoer/trend.rs"]
 mod trend;
+mod products;
+pub(in crate::backend) use products::handle as product_cards;
 pub(in crate::backend) use trend::trend as feedback_trend;
 pub(in crate::backend) use feedback::{contents as feedback_contents, current_binding as feedback_connection_binding, FeedbackBatch};
 pub(in crate::backend) use feedback::contents_checked as feedback_contents_checked;

@@ -509,6 +509,8 @@ async fn route(
         publishing::handle_sources(backend.clone(), action, request.into_body()).await
     } else if method == Method::GET && path == "/api/zhifa/accounts" {
         publishing::yixiaoer_accounts(backend.clone(), request.uri()).await
+    } else if method == Method::GET && path == "/api/zhifa/yixiaoer/product-cards" {
+        publishing::yixiaoer_product_cards(backend.clone(), request.uri()).await
     } else if method == Method::POST && path == "/api/zhifa/accounts/authorize" {
         publishing::authorize_yixiaoer_accounts(backend.clone(), request.into_body()).await
     } else if method == Method::POST && path == "/api/zhifa/schedule/validate" {

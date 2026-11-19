@@ -312,6 +312,7 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
     let allowed: &[&str] = match command {
         "context" | "notes:context" | "status" | "workspace" | "accounts" => &[],
         "records" => &["platform", "cursor", "limit", "status"],
+        "product-cards" => &["accountName", "keyword", "cursor", "productId"],
         "preview" => &["records"],
         "confirm" => &["previewId", "approvalFingerprint"],
         "job" => &["jobId"],
@@ -449,12 +450,12 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
             .await
             .map_err(|_| "工作台发布状态读取失败")?
         }
-        "accounts" | "records" => {
+        "accounts" | "records" | "product-cards" => {
             let uri = query(command, actual, payload)?;
-            let reply = if command == "accounts" {
-                publishing::yixiaoer_accounts(backend, &uri).await
-            } else {
-                publishing::feishu_records(backend, &uri).await
+            let reply = match command {
+                "accounts" => publishing::yixiaoer_accounts(backend, &uri).await,
+                "product-cards" => publishing::yixiaoer_product_cards(backend, &uri).await,
+                _ => publishing::feishu_records(backend, &uri).await,
             };
             decode(reply).await
         }
@@ -467,7 +468,12 @@ fn query(
     project: &str,
     fields: serde_json::Map<String, Value>,
 ) -> Result<Uri, String> {
-    let mut address = tauri::Url::parse(&format!("http://127.0.0.1/api/zhifa/{command}"))
+    let path = if command == "product-cards" {
+        "yixiaoer/product-cards"
+    } else {
+        command
+    };
+    let mut address = tauri::Url::parse(&format!("http://127.0.0.1/api/zhifa/{path}"))
         .map_err(|_| "工作台查询路径无效")?;
     let mut parameters = address.query_pairs_mut();
     parameters.append_pair("projectId", project);
@@ -489,7 +495,14 @@ fn query(
         } else {
             let text = value
                 .as_str()
-                .filter(|text| text.len() <= 2000 && !text.chars().any(char::is_control))
+                .filter(|text| {
+                    let length = if command == "product-cards" {
+                        text.encode_utf16().count()
+                    } else {
+                        text.len()
+                    };
+                    length <= 2000 && !text.chars().any(char::is_control)
+                })
                 .ok_or("工作台查询字段格式无效")?;
             parameters.append_pair(&key, text);
         }

@@ -109,6 +109,7 @@ pub(in crate::backend::publishing) fn submit_yixiaoer(
 
 fn yixiaoer(method: &str, url: &Url, api_key: &str, body: Option<&Value>) -> Result<Reply, String> {
     let origin = Url::parse("https://www.yixiaoer.cn").map_err(|_| "蚁小二连接地址无效")?;
+    let product_read = method == "GET" && body.is_none() && yixiaoer_product_read(url);
     let allowed = match (method, url.path(), body) {
         ("POST", "/api/taskSets/v2", Some(body)) => body.is_object() && url.query().is_none(),
         (
@@ -144,12 +145,12 @@ fn yixiaoer(method: &str, url: &Url, api_key: &str, body: Option<&Value>) -> Res
         ("GET", _, None) => {
             let parts = url.path_segments().map(|items| items.collect::<Vec<_>>());
             let mut query = url.query_pairs();
-            matches!(parts.as_deref(), Some(["api", "platform-accounts", account, "music"])
+            product_read || (matches!(parts.as_deref(), Some(["api", "platform-accounts", account, "music"])
                 if super::valid_id(account))
                 && query
                     .next()
                     .is_some_and(|(key, value)| key == "keyWord" && super::valid_text(&value, 2000))
-                && query.next().is_none()
+                && query.next().is_none())
         }
         _ => false,
     };
@@ -176,10 +177,37 @@ fn yixiaoer(method: &str, url: &Url, api_key: &str, body: Option<&Value>) -> Res
         let payload = serde_json::to_string(&body.to_string()).map_err(|_| "无法准备蚁小二请求")?;
         config.push_str(&format!("data-binary = {payload}\n"));
     }
-    if matches!(url.path(),"/api/contents/overviews"|"/api/overview/incremental") {
+    if product_read || matches!(url.path(),"/api/contents/overviews"|"/api/overview/incremental") {
         send_bounded(method, &config, 2_000_000)
     } else {
         send(method, &config)
+    }
+}
+
+fn yixiaoer_product_read(url: &Url) -> bool {
+    let Some(parts) = url.path_segments().map(|items| items.collect::<Vec<_>>()) else {
+        return false;
+    };
+    let ["api", "platform-accounts", account, action] = parts.as_slice() else {
+        return false;
+    };
+    if !super::valid_id(account) || account.len() > 128 {
+        return false;
+    }
+    match *action {
+        "entitlements" => url.query().is_none(),
+        "goods" => {
+            let mut seen = std::collections::HashSet::new();
+            url.query_pairs().all(|(field, value)| {
+                let limit = match field.as_ref() {
+                    "keyWord" => 200,
+                    "nextPage" => 2000,
+                    _ => return false,
+                };
+                super::valid_text(&value, limit) && seen.insert(field)
+            })
+        }
+        _ => false,
     }
 }
 
