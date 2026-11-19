@@ -469,6 +469,10 @@ async fn route(
         } else {
             knowledge::update(backend.clone(), operation, request.into_body()).await
         }
+    } else if method == Method::GET && path == "/api/ingest/projects" {
+        state_json(backend.clone(), |backend| crate::workspace::history::ingest::choices(&backend.workspace)).await
+    } else if let Some((project, action)) = (method == Method::POST).then(|| history::ingest_route(path)).flatten() {
+        history::ingest(backend.clone(), project.to_owned(), action, request.into_body()).await
     } else if method == Method::GET && matches!(path, "/api/history" | "/api/history/detail" | "/api/history/file" | "/api/visual/history") {
         history::handle(backend.clone(), request.uri()).await
     } else if method == Method::POST && matches!(path, "/api/history/save-reply" | "/api/history/confirm" | "/api/history/continue" | "/api/history/trash/preview" | "/api/history/trash" | "/api/visual/start") {
@@ -1238,7 +1242,12 @@ async fn project_request(
         };
         let result = match action {
             CreateProject => workspace.create_project(&data),
-            RemoveProject(id) => return rongjing::remove_project(&backend, &id),
+            RemoveProject(id) => {
+                let _guard = backend.native_mutation.lock().map_err(|_| {
+                    (StatusCode::CONFLICT, "项目当前不可移除".into())
+                })?;
+                return rongjing::remove_project(&backend, &id);
+            }
             CreateGroup => workspace.create_group(name()?),
             RenameGroup(id) => workspace.rename_group(&id, name()?),
             DeleteGroup(id) => workspace.delete_group(&id),

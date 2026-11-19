@@ -21,6 +21,8 @@ pub(crate) use writes::{confirm, save_reply};
 #[path = "history_trash.rs"]
 mod trash;
 pub(crate) use trash::{trash_item, trash_preview};
+#[path = "history_ingest.rs"]
+pub(crate) mod ingest;
 #[path = "visual_history_write.rs"]
 mod visual_writes;
 pub(crate) use visual_writes::save_generated;
@@ -256,6 +258,7 @@ pub(crate) fn visual_work_directory(
 
 pub(crate) fn visual_text(cwd: &Path) -> Result<String, Box<dyn Error>> {
     let root = Dir::open_ambient_dir(cwd, ambient_authority())?;
+    ingest::check_committed(&root)?;
     let file = open_file(&root, Path::new("content/normalized.md"))
         .map_err(|_| "项目没有可读的当前正文，请粘贴参考正文")?;
     Ok(String::from_utf8(read_limited(file, MAX_TEXT_PREVIEW)?)?)

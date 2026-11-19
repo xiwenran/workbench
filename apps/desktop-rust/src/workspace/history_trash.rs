@@ -146,7 +146,7 @@ impl Plan {
     }
 }
 
-fn current_directory(path: &Path, identity: &Identity) -> bool {
+pub(super) fn current_directory(path: &Path, identity: &Identity) -> bool {
     dunce::canonicalize(path).ok().as_deref() == Some(path)
         && open_read_only(path)
             .and_then(|file| identify(&file))

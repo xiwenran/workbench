@@ -185,7 +185,7 @@ pub(crate) fn now() -> Result<String, time::error::Format> {
     ))
 }
 
-fn slug(source: &str) -> String {
+pub(super) fn slug(source: &str) -> String {
     let mut slug = String::new();
     for character in source.to_lowercase().chars() {
         if character.is_ascii_alphanumeric() || ('\u{4e00}'..='\u{9fa5}').contains(&character) {

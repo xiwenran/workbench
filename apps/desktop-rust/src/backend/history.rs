@@ -104,6 +104,51 @@ pub(super) enum Change {
     VisualStart,
 }
 
+pub(super) enum IngestAction { Preview, Apply, Recover }
+
+pub(super) fn ingest_route(path: &str) -> Option<(&str, IngestAction)> {
+    let (project, action) = path.strip_prefix("/api/projects/")?.split_once('/')?;
+    if !crate::conversations::is_thread_id(project) {
+        return None;
+    }
+    match action {
+        "ingest/preview" => Some((project, IngestAction::Preview)),
+        "ingest/recover" => Some((project, IngestAction::Recover)),
+        "ingest" => Some((project, IngestAction::Apply)),
+        _ => None,
+    }
+}
+
+pub(super) async fn ingest(
+    backend: Arc<Backend>,
+    project: String,
+    action: IngestAction,
+    body: Incoming,
+) -> Response<Body> {
+    let body = match Limited::new(body, history::ingest::REQUEST_LIMIT).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "正文请求过大"),
+    };
+    let input = match serde_json::from_slice::<Value>(&body) {
+        Ok(input) => input,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "正文请求格式无效"),
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        let _guard = backend.native_mutation.lock().map_err(|_| "项目正文暂不可写".to_owned())?;
+        let result = match action {
+            IngestAction::Preview => history::ingest::preview(&backend.workspace, &project, &input),
+            IngestAction::Apply => history::ingest::apply(&backend.workspace, &project, &input),
+            IngestAction::Recover => history::ingest::recover(&backend.workspace, &project),
+        };
+        result.map_err(|error| error.to_string())
+    }).await;
+    match result {
+        Ok(Ok(value)) => json_response(StatusCode::OK, value),
+        Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "正文导入未完成"),
+    }
+}
+
 pub(super) async fn change(
     backend: Arc<Backend>,
     action: Change,

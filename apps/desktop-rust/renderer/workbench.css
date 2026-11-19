@@ -167,6 +167,9 @@ body { margin: 0; }
 .history-filters { display: flex; flex-wrap: wrap; gap: 8px; }
 .history-filters select { max-width: 175px; padding: 5px 8px; border: 1px solid #ddd; border-radius: 6px; background: #fff; color: inherit; font: inherit; }
 #history-list, #history-preview { overflow: auto; min-width: 0; padding: 14px 18px; }
+#visual-ingest-dialog { width: min(650px, calc(100vw - 32px)); max-height: 88vh; overflow: auto; }
+#visual-ingest-dialog textarea { width: 100%; box-sizing: border-box; }
+#visual-ingest-preview-body { max-height: 28vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 #history-list { border-right: 1px solid rgb(0 0 0 / 8%); padding: 8px; }
 #history-list ul { display: grid; gap: 4px; padding: 0; margin: 0; list-style: none; }
 #history-list button[data-history-index] { display: grid; gap: 4px; width: 100%; padding: 10px; text-align: left; border: 1px solid transparent; border-radius: 7px; background: #fff; color: inherit; overflow-wrap: anywhere; }

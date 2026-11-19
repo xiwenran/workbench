@@ -3457,6 +3457,141 @@ function bindLocalPublishing() {
   });
 }
 
+function bindVisualIngest() {
+  const dialog = document.getElementById('visual-ingest-dialog');
+  const form = document.getElementById('visual-ingest-form');
+  const fields = document.getElementById('visual-ingest-fields');
+  const project = form.elements.namedItem('project');
+  const localFile = form.elements.namedItem('localFile');
+  const body = form.elements.namedItem('content');
+  const close = document.getElementById('visual-ingest-close');
+  const prepare = document.getElementById('visual-ingest-prepare');
+  const confirm = document.getElementById('visual-ingest-confirm');
+  const preview = document.getElementById('visual-ingest-preview');
+  const previewBody = document.getElementById('visual-ingest-preview-body');
+  const notice = document.getElementById('visual-ingest-notice');
+  const receipt = document.getElementById('visual-ingest-result');
+  let plan;
+  let sourceType = 'text';
+  let busy = false;
+  function pending(value) {
+    busy = fields.disabled = prepare.disabled = confirm.disabled = close.disabled = value;
+    confirm.disabled = value || !plan;
+  }
+  function clearPlan() {
+    plan = undefined;
+    preview.hidden = confirm.hidden = confirm.disabled = true;
+    previewBody.textContent = '';
+    notice.textContent = '';
+  }
+  async function api(path, data) {
+    const response = await fetch(path, {
+      credentials: 'same-origin', redirect: 'error',
+      ...(data ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) } : {}),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || '正文导入未完成');
+    return result;
+  }
+  function route() {
+    return '/api/projects/' + encodeURIComponent(project.value) + '/ingest';
+  }
+  async function recover() {
+    if (!project.value) return;
+    const result = await api(route() + '/recover', {});
+    if (result.recovered) notice.textContent = '已恢复上次导入前的项目正文。';
+  }
+  document.getElementById('visual-ingest-open').addEventListener('click', async () => {
+    if (dialog.open) return;
+    dialog.showModal();
+    clearPlan();
+    pending(true);
+    notice.textContent = '正在读取项目…';
+    try {
+      const { projects } = await api('/api/ingest/projects');
+      const selected = project.value;
+      project.replaceChildren(...projects.map(item => new Option(item.name, item.id)));
+      if (projects.some(item => item.id === selected)) project.value = selected;
+      notice.textContent = projects.length ? '' : '没有可导入的项目。';
+      await recover();
+    } catch (error) {
+      notice.textContent = error.message || '项目读取失败';
+    } finally {
+      pending(false);
+    }
+  });
+  project.addEventListener('change', async () => {
+    clearPlan();
+    pending(true);
+    try { await recover(); }
+    catch (error) { notice.textContent = error.message || '上次导入需要核对。'; }
+    finally { pending(false); }
+  });
+  body.addEventListener('input', clearPlan);
+  localFile.addEventListener('change', async () => {
+    const file = localFile.files[0];
+    if (!file) return;
+    clearPlan();
+    pending(true);
+    try {
+      if (file.size > 2 * 1024 * 1024 || !/\.(md|markdown|txt)$/i.test(file.name)) {
+        throw new Error('请选择 2 MiB 以内的 Markdown 或 TXT 文件。');
+      }
+      body.value = new TextDecoder('utf-8', {fatal:true}).decode(await file.arrayBuffer());
+      sourceType = 'markdown';
+      notice.textContent = '已读取 ' + file.name + '。';
+    } catch (error) {
+      localFile.value = '';
+      notice.textContent = error instanceof TypeError ? '文件无法按 UTF-8 读取。' : error.message;
+    } finally {
+      pending(false);
+    }
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (busy || !project.value || !body.value.trim()) return;
+    clearPlan();
+    const target = route();
+    const input = {type: sourceType, content: body.value};
+    pending(true);
+    try {
+      const result = await api(target + '/preview', input);
+      plan = { route: target, input, revision: result.revision, name: result.projectName };
+      previewBody.textContent = result.body;
+      preview.hidden = confirm.hidden = false;
+      preview.open = true;
+      notice.textContent = result.replacing
+        ? `确认后替换「${plan.name}」的当前正文，上一版会保留。`
+        : `确认后写入「${plan.name}」的项目正文。`;
+    } catch (error) {
+      notice.textContent = error.message || '正文预览失败';
+    } finally {
+      pending(false);
+    }
+  });
+  confirm.addEventListener('click', async () => {
+    if (!plan || busy) return;
+    const current = plan;
+    pending(true);
+    try {
+      const saved = await api(current.route, {...current.input, revision: current.revision, confirm: true});
+      receipt.textContent = `已导入「${current.name}」的项目正文。`
+        + (saved.backupDirectory ? `上一版保存在 ${saved.backupDirectory}。` : '');
+      body.value = localFile.value = '';
+      sourceType = 'text';
+      clearPlan();
+      dialog.close();
+    } catch (error) {
+      clearPlan();
+      notice.textContent = error.message || '导入结果待核对，请重新预览。';
+    } finally {
+      pending(false);
+    }
+  });
+  close.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+}
+
 function bindHistoryTrash() {
   const dialog = document.getElementById('history-trash-dialog');
   const description = document.getElementById('history-trash-description');
@@ -4668,6 +4803,7 @@ try {
   historyRange.addEventListener('change', filterHistory);
   historyTools.addEventListener('change', filterHistory);
   bindHistoryTrash();
+  bindVisualIngest();
   historyList.addEventListener('click', event => {
     if (event.target.closest('[data-reload-history]')) wasm.open_history();
     const button = event.target.closest('[data-history-index]');

@@ -54,7 +54,8 @@
       </main>
     </div>
     <main id="visual-page" class="rongjing-page" hidden>
-      <header class="rongjing-header"><h1>图片创作</h1><button type="button" id="visual-reset">新建</button></header>
+      <header class="rongjing-header"><h1>图片创作</h1><div class="rongjing-source-controls"><button type="button" id="visual-ingest-open">导入正文</button><button type="button" id="visual-reset">新建</button></div></header>
+      <p id="visual-ingest-result" class="directory-notice" role="status"></p>
       <p id="visual-notice" class="directory-notice" role="status"></p>
       <div id="visual-form" class="visual-form"></div>
     </main>
@@ -583,6 +584,21 @@
       <h2 id="rongjing-template-trash-title">移入模板回收区</h2>
       <p id="rongjing-template-trash-message"></p>
       <div class="dialog-actions"><button value="cancel" autofocus>取消</button><button value="confirm">确认移入</button></div>
+    </form>
+  </dialog>
+  <dialog id="visual-ingest-dialog" aria-labelledby="visual-ingest-title">
+    <form id="visual-ingest-form">
+      <h2 id="visual-ingest-title">导入项目正文</h2>
+      <fieldset id="visual-ingest-fields">
+        <div class="rongjing-source-controls">
+          <label>目标项目<select name="project" required></select></label>
+          <label>本地文件<input name="localFile" type="file" accept=".md,.markdown,.txt"></label>
+        </div>
+        <label>正文<textarea name="content" rows="8" required></textarea></label>
+      </fieldset>
+      <details id="visual-ingest-preview" hidden><summary>整理后的正文</summary><pre id="visual-ingest-preview-body"></pre></details>
+      <p id="visual-ingest-notice" role="status"></p>
+      <div class="dialog-actions"><button id="visual-ingest-close" type="button">关闭</button><button id="visual-ingest-prepare" type="submit">预览</button><button id="visual-ingest-confirm" type="button" hidden disabled>确认导入</button></div>
     </form>
   </dialog>
   <dialog id="history-trash-dialog" aria-labelledby="history-trash-title">
