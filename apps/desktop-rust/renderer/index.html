@@ -393,6 +393,7 @@
           <div class="rongjing-options">
             <label><span><input type="checkbox" name="realismEnabled" value="on" checked> 实拍增强</span></label>
             <label>强度<input type="range" name="realismStrength" min="0" max="100" value="70" aria-label="实拍增强强度"></label>
+            <label>批次差异化<select name="batchDiversify"><option value="none">关闭</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label>
           </div>
           <details id="rongjing-collage-settings">
             <summary>拼图设置</summary>
@@ -418,6 +419,7 @@
               <label>高度<input name="collageHeight" type="number" value="1600" min="0" max="8000" required></label>
               <label>单格比例<input name="collageRatio" type="number" value="0" min="0" max="10" step="any" required></label>
               <label>拆分张数<input name="collageCount" type="number" value="0" min="0" max="100" required></label>
+              <label>差异化<select name="collageDiversify"><option value="none">关闭</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label>
             </div>
             <p class="rongjing-collage-hint">高度、单格比例和拆分张数填 0 时自动计算。</p>
             <div class="rongjing-options">

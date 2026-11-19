@@ -824,6 +824,7 @@ async function importRongjing(input) {
   }
   const error = eligible.length === 0 ? '没有找到可导入的图片。' : failures ? `${failures} 张图片未能导入，请检查格式和大小。` : '';
   const group = input.hasAttribute('webkitdirectory') ? eligible[0]?.webkitRelativePath?.split('/')[0] : imported[0]?.name;
+  if (imported.length) collageVariationKey = undefined;
   transfer(JSON.stringify({project, group, files: imported, error}), (ptr, len) => wasm.finish_rongjing_import(ptr, len));
   refreshCollagePreview();
 }
@@ -843,6 +844,7 @@ function collageFormTemplate(fields) {
 
 const teacherCollage = '教师课件双页封面';
 let lastCollageTextLayer;
+let collageVariationKey;
 
 function collageTextLayer(fields, template) {
   const text = String(fields.get('collageText') ?? '').trim();
@@ -923,7 +925,7 @@ function collageTextLayer(fields, template) {
 
 function collageFormInput(fields) {
   const template = collageFormTemplate(fields);
-  const input = {...Object.fromEntries(fields), collageTemplate:template};
+  const input = {...Object.fromEntries(fields), collageTemplate:template, variationKey:collageVariationKey ??= crypto.randomUUID()};
   try { input.collageTextLayer = collageTextLayer(fields, template); }
   catch (error) { input.collageTextError = error instanceof Error ? error.message : '拼图文字绘制失败'; }
   return input;

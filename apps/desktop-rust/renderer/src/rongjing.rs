@@ -295,6 +295,7 @@ pub unsafe extern "C" fn submit_rongjing(ptr: *mut u8, len: usize) {
             }
             json!({"submissionId":id,"groups":[{"id":"rongjing","name":page.group,"sources":sources,"templateKeys":keys}],
                 "fit":value["fit"],"format":value["format"],"maxWidth":value["maxWidth"].as_str().and_then(|width| width.parse::<u32>().ok()).unwrap_or(0),
+                "diversify":value["batchDiversify"],
                 "realismEnabled":value["realismEnabled"] == "on",
                 "realismStrength":value["realismStrength"].as_str().and_then(|strength| strength.parse::<u8>().ok()).filter(|strength|*strength<=100).unwrap_or(0)})
         };
@@ -435,6 +436,7 @@ impl Page {
         } else { None };
         let sources: Vec<_> = self.sources.iter().map(|(id,_)| json!({"sourceId":id})).collect();
         Ok(json!({"kind":"collage","format":value["format"],"sources":sources,"appearance":{"background":background,"textLayer":value["collageTextLayer"]},
+            "diversify":value["collageDiversify"],"variationKey":value["variationKey"],
             "backgroundId":background_id,"backgroundBlur":value["collageBlur"].as_str().and_then(|text| text.parse::<u32>().ok()).unwrap_or(32),
             "sourceName":format!("{}-拼图",self.group),"template":template}))
     }

@@ -4,6 +4,7 @@ use super::{
     Source, MAX_INPUT,
 };
 use image::{imageops, ImageFormat, Rgb, RgbImage};
+use media::variation::{self, Level};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{io::Cursor, ops::Range, path::Path};
@@ -23,6 +24,8 @@ pub(super) struct Job {
     appearance: Appearance,
     teacher_cover: bool,
     lettering: Option<lettering::Layer>,
+    variation: Level,
+    variation_key: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,9 +54,17 @@ impl Job {
         if input.get("outputDirectory").is_some() {
             return Err("先在项目内生成，再用「保存成品」选择目标目录".into());
         }
-        if !input.get("diversify").is_none_or(|value| value == "none") {
-            return Err("当前拼图支持标准输出，差异化效果尚待迁移".into());
-        }
+        let variation = Level::parse(&input["diversify"])?;
+        let variation_key = match input.get("variationKey") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .filter(|value| super::is_thread_id(value))
+                    .ok_or("拼图差异化编号无效")?
+                    .to_owned(),
+            ),
+        };
         let layout = Layout::load(&input["template"])?;
         let teacher_cover = input["template"]["name"] == "教师课件双页封面";
         let lettering = lettering::Layer::load(&input["appearance"]["textLayer"], layout.width)?;
@@ -131,6 +142,8 @@ impl Job {
             appearance,
             teacher_cover,
             lettering,
+            variation,
+            variation_key,
         })
     }
 
@@ -141,11 +154,20 @@ impl Job {
     pub(super) fn preview(&self) -> Result<std::fs::File, String> {
         let mut backdrop = self.backdrop()?;
         let picture = self.render(&self.sources, &mut backdrop, || Ok(()))?;
+        let picture = self.variant(picture, "collage-preview", 0);
         let mut file = tempfile::tempfile().map_err(|_| "无法暂存拼图预览")?;
         picture
             .write_to(&mut file, ImageFormat::Png)
             .map_err(|_| "无法生成拼图预览")?;
         Ok(file)
+    }
+
+    fn variant(&self, picture: RgbImage, fallback_key: &str, index: usize) -> RgbImage {
+        if !self.variation.enabled() {
+            return picture;
+        }
+        let key = self.variation_key.as_deref().unwrap_or(fallback_key);
+        self.variation.render(picture, variation::seed(key, index))
     }
 
     fn backdrop(&self) -> Result<Backdrop, String> {
@@ -250,6 +272,7 @@ impl Job {
             let picture = self.render(&self.sources[page.clone()], &mut backdrop, || {
                 check_running(backend, job)
             })?;
+            let picture = self.variant(picture, id, index);
             let mut encoded = Cursor::new(Vec::new());
             if self.format == ImageFormat::Jpeg {
                 image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 95)
@@ -616,6 +639,8 @@ fn rongjing_collage_keeps_hero_order_spacing_and_output_size() {
         appearance: Appearance::Legacy,
         teacher_cover: false,
         lettering: None,
+        variation: Level::None,
+        variation_key: None,
     };
     let mut file = job.preview().unwrap();
     use std::io::{Read, Seek};
@@ -636,6 +661,12 @@ fn rongjing_collage_keeps_hero_order_spacing_and_output_size() {
     assert_eq!(first.dimensions(), (100, 132));
     assert_eq!(first.get_pixel(50, 2), next.get_pixel(50, 2));
     assert_ne!(first, next);
+    job.variation = Level::Medium;
+    job.variation_key = Some("draft".into());
+    assert_eq!(
+        job.variant(first.clone(), "preview", 0),
+        job.variant(first, "export", 0)
+    );
     assert_eq!(split(10, 4, 0), vec![0..4, 4..8, 8..10]);
     assert_eq!(split(10, 4, 4), vec![0..3, 3..6, 6..8, 8..10]);
 }

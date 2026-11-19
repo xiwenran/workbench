@@ -8,6 +8,7 @@ use std::path::PathBuf;
 pub(crate) mod detection;
 mod paper;
 mod realism;
+pub(crate) mod variation;
 pub mod video;
 
 type Point = [f64; 2];

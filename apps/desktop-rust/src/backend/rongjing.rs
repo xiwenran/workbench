@@ -278,7 +278,7 @@ fn execute(
     let result = match action {
         Action::Templates => {
             let (templates, unreadable) = templates(&root)?;
-            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"resolution":true,"templateOutputSize":true,"realism":true},
+            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"diversify":true,"resolution":true,"templateOutputSize":true,"realism":true},
                 "templates":templates.iter().map(Template::dto).collect::<Vec<_>>(),"unreadableKeys":unreadable})
         }
         Action::Background(key) => {
@@ -961,6 +961,7 @@ struct Batch {
     fit: Fit,
     width: u32,
     strength: u8,
+    variation: media::variation::Level,
 }
 
 enum ImageJob {
@@ -1071,10 +1072,8 @@ fn load_batch(
         .filter(|value| *value <= 100)
         .ok_or("实拍强度无效")?;
     let realism = input["realismEnabled"].as_bool().ok_or("实拍选项无效")?;
-    if !input.get("diversify").is_none_or(|value| value == "none")
-        || input.get("outputDirectory").is_some()
-    {
-        return Err("当前输出保存在项目成品目录，暂不支持批次差异化".into());
+    if input.get("outputDirectory").is_some() {
+        return Err("先在项目内生成，再用「保存成品」选择目标目录".into());
     }
     let groups = input["groups"]
         .as_array()
@@ -1087,6 +1086,7 @@ fn load_batch(
         fit,
         width,
         strength: if realism { strength as u8 } else { 0 },
+        variation: media::variation::Level::parse(&input["diversify"])?,
     };
     let mut total = 0usize;
     for group in groups {
@@ -1212,6 +1212,7 @@ fn run(
             labels.insert(key, candidate);
         }
         let extension = extension(batch.format)?;
+        let mut image_index = 0;
         for group in batch.groups {
             check_running(backend, job)?;
             let output = unique_directory(&visuals, &group.name)?;
@@ -1244,9 +1245,12 @@ fn run(
                         batch.strength,
                         surface,
                     )?;
+                    let seed = if batch.variation.enabled() { media::variation::seed(id, image_index) } else { 0 };
+                    image_index += 1;
+                    let result = batch.variation.render(result, seed);
                     let mut encoded = Cursor::new(Vec::new());
                     if batch.format == ImageFormat::Jpeg {
-                        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 95)
+                        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, batch.variation.jpeg_quality(seed))
                             .encode_image(&result)
                             .map_err(|error| error.to_string())?;
                     } else {
