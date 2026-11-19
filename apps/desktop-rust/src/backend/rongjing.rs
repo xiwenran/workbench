@@ -1212,14 +1212,40 @@ fn register_template_preview(backend: &Backend, file: fs::File) -> Result<String
 pub(super) fn template_preview_for_cli(backend: &Backend, input: &Value, limit: usize) -> Result<(String, Vec<u8>), String> {
     if backend.closing.load(Ordering::Acquire) { return Err("工作台正在关闭".into()); }
     let mut output = render_selected_template_preview(backend, &backend.engine.app_data.join("rongjing"), input)?;
-    let length = output.metadata().map_err(|_| "预览文件不可读取")?.len();
-    if length == 0 || length > limit as u64 { return Err("预览图片超过命令行返回上限，请使用较小的背景图片".into()); }
-    output.rewind().map_err(|_| "预览文件不可读取")?;
-    let mut bytes = Vec::with_capacity(length as usize);
-    (&mut output).take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|_| "预览文件不可读取")?;
-    if bytes.len() as u64 != length { return Err("本次预览文件长度不符".into()); }
+    let bytes = read_preview_bytes(&mut output, limit)?;
     let id = register_template_preview(backend, output)?;
     Ok((id, bytes))
+}
+
+#[cfg(target_os = "macos")]
+fn read_preview_bytes(output: &mut fs::File, limit: usize) -> Result<Vec<u8>, String> {
+    let length = output.metadata().map_err(|_| "预览文件不可读取")?.len();
+    if length == 0 || length > limit as u64 { return Err("图片超过命令行返回上限，请使用较小的输入图片".into()); }
+    output.rewind().map_err(|_| "预览文件不可读取")?;
+    let mut bytes = Vec::with_capacity(length as usize);
+    output.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|_| "预览文件不可读取")?;
+    if bytes.len() as u64 != length { return Err("本次预览文件长度不符".into()); }
+    Ok(bytes)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn notes_cover(
+    backend: &Arc<Backend>, project: &str, sources: &[Value], title: &str, subtitle: &str, limit: usize,
+) -> Result<(Bytes, Response<Body>, &'static str), String> {
+    if backend.closing.load(Ordering::Acquire) { return Err("工作台正在关闭".into()); }
+    let bound = project_root(backend, project)?;
+    let identity = writable_project(backend, project, &bound)?;
+    let root = backend.engine.app_data.join("rongjing");
+    let mut output = {
+        let _rendering = backend.rongjing.renderer.lock().map_err(|_| "工作台暂不能生成封面")?;
+        collage::cover_preview(backend, &root, project, &bound, sources, title, subtitle)?
+    };
+    let bytes = Bytes::from(read_preview_bytes(&mut output, limit)?);
+    if backend.closing.load(Ordering::Acquire) || self_project_changed(backend, project, &bound, identity)? {
+        return Err("生成期间原融景工作区已变化".into());
+    }
+    let source = execute(backend, Action::Upload(project.to_owned()), bytes.clone(), true, None, false)?;
+    Ok((bytes, source, collage::TEACHER_COVER))
 }
 
 fn media_preview_response(bytes: Vec<u8>, mime:&'static str, range: Option<&str>) -> Response<Body> {

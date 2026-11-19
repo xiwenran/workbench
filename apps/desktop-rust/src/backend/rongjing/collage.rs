@@ -11,6 +11,8 @@ use std::{io::Cursor, ops::Range, path::Path};
 use uuid::Uuid;
 
 mod lettering;
+#[cfg(target_os = "macos")]
+mod macos_cover;
 pub(super) mod library;
 
 pub(super) const MAX_SOURCES: usize = 200;
@@ -42,6 +44,22 @@ enum Appearance {
 struct Backdrop {
     source: Option<RgbImage>,
     cached: Option<RgbImage>,
+}
+
+#[cfg(target_os = "macos")]
+pub(super) const TEACHER_COVER: &str = "教师课件双页封面";
+
+#[cfg(target_os = "macos")]
+pub(super) fn cover_preview(
+    backend: &Backend, root: &Path, project: &str, project_root: &Path,
+    sources: &[Value], title: &str, subtitle: &str,
+) -> Result<std::fs::File, String> {
+    let input = json!({"sources":sources,"backgroundBlur":32,"appearance":{"background":"auto"},
+        "template":{"name":TEACHER_COVER,"layout":"grid","rows":2,"cols":1,"gap":4,"padding":0,
+        "backgroundColor":"#FFFFFF","cellAspectRatio":0,"outputWidth":1920,"outputHeight":2560,"outputCount":1}});
+    let mut job = Job::load(backend, root, project, project_root, &input, ImageFormat::Png, Some(0))?;
+    job.lettering = Some(lettering::Layer::teacher(macos_cover::title_layer(title, subtitle)?));
+    job.preview().map(|(image, _, _)| image)
 }
 
 impl Job {

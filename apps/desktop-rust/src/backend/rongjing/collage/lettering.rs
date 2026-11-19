@@ -6,6 +6,9 @@ use std::io::Cursor;
 pub(super) struct Layer(RgbaImage);
 
 impl Layer {
+    #[cfg(target_os = "macos")]
+    pub(super) fn teacher(layer: RgbaImage) -> Self { Self(layer) }
+
     pub(super) fn load(value: &Value, width: u32) -> Result<Option<Self>, String> {
         if value.is_null() {
             return Ok(None);

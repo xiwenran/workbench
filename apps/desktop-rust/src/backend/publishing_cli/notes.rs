@@ -34,6 +34,7 @@ pub(super) fn allowed_fields(
         | "notes:music"
         | "notes:history" => &[],
         "notes:source" | "notes:background" => &["file"],
+        "notes:cover" => &["sources", "title", "subtitle"],
         "notes:template-detect" => &["backgroundId", "templateKey", "templateType"],
         "notes:template-save" => &["key", "template"],
         "notes:collage-save" => &["name", "template"],
@@ -158,6 +159,50 @@ pub(super) async fn run(
         return Ok(
             json!({"previewId":id,"previewUrl":format!("/api/rongjing/previews/{id}"),
             "contentType":"image/png","base64":STANDARD.encode(image)}),
+        );
+    }
+    if command == "notes:cover" {
+        let line = |field| {
+            input
+                .get(field)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| {
+                    !text.is_empty()
+                        && text.encode_utf16().count() <= 100
+                        && !text.chars().any(char::is_control)
+                })
+                .map(str::to_owned)
+                .ok_or("双页封面需提供课名和配套说明，每行最多 100 字")
+        };
+        let title = line("title")?;
+        let subtitle = line("subtitle")?;
+        let sources = input
+            .get("sources")
+            .and_then(Value::as_array)
+            .filter(|sources| {
+                sources.len() == 2
+                    && sources.iter().all(|source| {
+                        source.as_object().is_some_and(|fields| fields.len() == 1)
+                            && source["sourceId"].as_str().is_some_and(|id| !id.is_empty())
+                    })
+            })
+            .cloned()
+            .ok_or("双页封面需提供两个已登记的图片来源编号")?;
+        let project = project.to_owned();
+        let limit = (RESPONSE_LIMIT - 4096) / 4 * 3;
+        let (image, source, template) = tokio::task::spawn_blocking(move || {
+            rongjing::notes_cover(&backend, &project, &sources, &title, &subtitle, limit)
+        })
+        .await
+        .map_err(|_| "双页封面生成未完成")??;
+        let saved = decode(source).await?;
+        if saved["width"] != 1920 || saved["height"] != 2560 || !saved["sourceId"].is_string() {
+            return Err("双页封面的输出尺寸或来源编号无效".into());
+        }
+        return Ok(
+            json!({"sourceId":saved["sourceId"],"width":saved["width"],"height":saved["height"],
+            "template":template,"contentType":"image/png","base64":STANDARD.encode(image)}),
         );
     }
     let action = match command {
@@ -339,6 +384,10 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
     image::RgbImage::from_pixel(16, 12, image::Rgb([40, 80, 120]))
         .save(&source_path)
         .unwrap();
+    let second_page = root.join("second.png");
+    image::RgbImage::from_pixel(16, 12, image::Rgb([198, 101, 47]))
+        .save(&second_page)
+        .unwrap();
     let output = create("export");
     let document = root.join("资料.pptx");
     fs::write(&document, b"isolated office registration fixture").unwrap();
@@ -427,6 +476,30 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
             "documentType":"ppt","maxPages":20,"backend":"auto"}), None).await.unwrap_err().contains("未在当前"));
         let media = call("notes:source", json!({"file":source_path}), None).await.unwrap();
         assert_eq!(media["width"], 16);
+        let second = call("notes:source", json!({"file":second_page}), None).await.unwrap();
+        let cover = call("notes:cover", json!({"sources":[{"sourceId":media["sourceId"]},{"sourceId":second["sourceId"]}],
+            "title":"古诗词课件","subtitle":"教学设计＋逐字稿"}), None).await.unwrap();
+        assert_eq!(cover["template"], "教师课件双页封面");
+        assert!(cover["sourceId"].is_string());
+        let bytes = STANDARD.decode(cover["base64"].as_str().unwrap()).unwrap();
+        let picture = image::load_from_memory(&bytes).unwrap().into_rgb8();
+        assert_eq!(picture.dimensions(), (1920, 2560));
+        assert_eq!(picture.get_pixel(960, 500).0, [40, 80, 120]);
+        assert_eq!(picture.get_pixel(960, 2050).0, [198, 101, 47]);
+        for band in [1080..1275, 1275..1470] {
+            let mut yellow = 0;
+            let mut ink = 0;
+            for y in band {
+                for x in 500..1420 {
+                    match picture.get_pixel(x, y).0 {
+                        [255, 255, 0] => yellow += 1,
+                        [8, 8, 8] => ink += 1,
+                        _ => (),
+                    }
+                }
+            }
+            assert!(yellow > 1000 && ink > 100, "yellow={yellow}, ink={ink}");
+        }
         let options = json!({"kind":"collage","sources":[{"sourceId":media["sourceId"]}],"format":"PNG",
             "template":{"layout":"hero","rows":1,"cols":2,"gap":4,"padding":6,"outputWidth":100,"outputHeight":132,"cellAspectRatio":0,"backgroundColor":"#fff"}});
         let mut collage = options["template"].clone();
