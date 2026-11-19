@@ -134,6 +134,9 @@ fn prepare(
     operation: Operation<'_>,
     guard: &impl Fn() -> Result<(), String>,
 ) -> Result<(Value, String), String> {
+    if backend.production {
+        return Err("比特浏览器发布已停用".into());
+    }
     guard()?;
     if !super::is_thread_id(project_id) || !super::is_thread_id(plan_id) || !valid_record_id(record)
     {

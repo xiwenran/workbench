@@ -11,12 +11,20 @@ const manifests = await Promise.all([
   readFile(path.join(desktop, 'codex-manifest.json'), 'utf8').then(JSON.parse),
   readFile(path.join(root, 'vendor/codex/manifest.json'), 'utf8').then(JSON.parse),
 ]);
-const [target, executable, wasm, source, output, media, ...extra] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const production = args.at(-1) === '--production';
+if (production) args.pop();
+const [target, executable, wasm, source, output, media, ...extra] = args;
 if (!['darwin-arm64', 'win32-x64'].includes(target) || !executable || !wasm || !source || !output || extra.length) {
   throw new Error('用法：node apps/desktop-rust/stage-candidate.mjs <darwin-arm64|win32-x64> <Rust 可执行文件> <WASM> <引擎资源目录> <新候选目录> [媒体资源目录]');
 }
 
 const mac = target === 'darwin-arm64';
+if (production && (!mac || path.basename(output) !== '工作台.app')) {
+  throw new Error('macOS 正式更新包的输出必须是「工作台.app」');
+}
+const bundleName = production ? '工作台' : config.productName;
+const bundleIdentifier = production ? 'com.xili.contentworkbench' : config.identifier;
 const sourceRoot = await realpath(source);
 const mediaRoot = media ? await realpath(media) : sourceRoot;
 const destination = path.resolve(output);
@@ -30,6 +38,9 @@ const sourceModified = execFileSync('git', ['status', '--porcelain', '--untracke
   'resources/mobile-douyin'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
 const version = `v${config.version} (${sourceCommit})`;
 const engine = JSON.parse(await readFile(await bundledFile(`vendor/codex/${target}/codex-package.json`), 'utf8'));
+if (production && (sourceModified || engine.version !== manifests[0].version)) {
+  throw new Error('正式更新包需要已提交的源码和轻量版固定 Codex');
+}
 const codex = manifests.find(manifest => manifest.version === engine.version);
 if (!codex) throw new Error('候选引擎版本不在固定清单内');
 const files = codex.targets[target].files;
@@ -156,14 +167,14 @@ try {
     const marker = JSON.stringify({ ...video, files: included }, null, 2);
     await writeFile(path.join(resources, 'video/runtime-manifest.json'), marker, { flag: 'wx' });
   }
-  const info = JSON.stringify(candidate, null, 2);
+  const info = JSON.stringify({ ...candidate, channel: production ? 'production' : 'candidate' }, null, 2);
   await writeFile(path.join(resources, 'candidate.json'), info, { flag: 'wx' });
   if (mac) {
     const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>${config.productName}</string>
-<key>CFBundleIdentifier</key><string>${config.identifier}</string>
+<key>CFBundleName</key><string>${bundleName}</string>
+<key>CFBundleIdentifier</key><string>${bundleIdentifier}</string>
 <key>CFBundleShortVersionString</key><string>${config.version}</string>
 <key>CFBundleVersion</key><string>${config.version}</string>
 <key>CFBundlePackageType</key><string>APPL</string>

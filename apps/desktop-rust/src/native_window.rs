@@ -3,6 +3,7 @@ use crate::native_commands::TrustedOrigin;
 use crate::{codex, profile};
 use std::error::Error;
 use std::ffi::OsString;
+use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -32,6 +33,24 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
         connection: Mutex::new(None),
     };
     let server = Server::start(PathBuf::from(renderer).canonicalize()?, engine)?;
+    run_window(server, profile.join("webview"), profile_lock, check, with_attachment)
+}
+
+pub(crate) fn run_production(resources: PathBuf, renderer: PathBuf) -> Result<(), Box<dyn Error>> {
+    let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("工作台用户目录不可用")?;
+    let profile = profile::production_profile(home)?;
+    let engine = Engine {
+        runtime: codex::Runtime::load(&resources)?,
+        codex_home: profile.codex_home,
+        app_data: profile.app_data,
+        home: profile.home,
+        connection: Mutex::new(None),
+    };
+    let server = Server::start_production(renderer.canonicalize()?, engine, profile.projects)?;
+    run_window(server, profile.webview, profile.lock, false, false)
+}
+
+fn run_window(server: Server, webview: PathBuf, profile_lock: File, check: bool, with_attachment: bool) -> Result<(), Box<dyn Error>> {
     let verified_requests = server.window_check(with_attachment);
     let selected_images = server.selected_images.clone();
     let mut launch = Url::parse(&server.origin())?;
@@ -78,7 +97,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
                 .inner_size(1360.0, 900.0)
                 .min_inner_size(1000.0, 680.0)
                 .incognito(true)
-                .data_directory(profile.join("webview"))
+                .data_directory(webview)
                 .on_navigation(move |url| url.origin() == origin)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_page_load(move |_window, page| {

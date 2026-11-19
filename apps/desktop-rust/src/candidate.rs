@@ -13,6 +13,9 @@ pub(crate) fn launch(check_profile: Option<PathBuf>) -> Result<(), Box<dyn Error
             return Err("候选应用的界面文件不完整".into());
         }
     }
+    if cfg!(target_os = "macos") && check_profile.is_none() && production_bundle(&resources)? {
+        return crate::native_window::run_production(resources, renderer);
+    }
     let check = check_profile.is_some();
     let profile = match check_profile {
         Some(profile) => profile,
@@ -22,6 +25,17 @@ pub(crate) fn launch(check_profile: Option<PathBuf>) -> Result<(), Box<dyn Error
         .map(OsString::from)
         .into_iter();
     crate::native_window::run(args, check)
+}
+
+fn production_bundle(resources: &Path) -> Result<bool, Box<dyn Error>> {
+    let info: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(resources.join("candidate.json"))?)?;
+    match info.get("channel") {
+        None => Ok(false),
+        Some(channel) if channel == "candidate" => Ok(false),
+        Some(channel) if channel == "production" => Ok(true),
+        _ => Err("工作台安装通道无效".into()),
+    }
 }
 
 fn bundled_resources(exe: &Path, macos: bool) -> Result<PathBuf, Box<dyn Error>> {
@@ -70,5 +84,19 @@ mod tests {
             Path::new("工作台候选/resources")
         );
         assert!(bundled_resources(Path::new("target/release/workbench-desktop"), true).is_err());
+    }
+
+    #[test]
+    fn only_the_explicit_production_channel_opens_the_old_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("candidate.json");
+        for contents in [r#"{}"#, r#"{"channel":"candidate"}"#] {
+            std::fs::write(&manifest, contents).unwrap();
+            assert!(!production_bundle(dir.path()).unwrap());
+        }
+        std::fs::write(&manifest, r#"{"channel":"production"}"#).unwrap();
+        assert!(production_bundle(dir.path()).unwrap());
+        std::fs::write(&manifest, r#"{"channel":"invalid"}"#).unwrap();
+        assert!(production_bundle(dir.path()).is_err());
     }
 }

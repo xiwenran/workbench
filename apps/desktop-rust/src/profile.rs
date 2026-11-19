@@ -5,6 +5,50 @@ use std::path::{Path, PathBuf};
 
 const PROFILE_ID: &str = "workbench-tauri-candidate-v1\n";
 
+pub(crate) struct ProductionProfile {
+    pub home: PathBuf,
+    pub app_data: PathBuf,
+    pub codex_home: PathBuf,
+    pub projects: PathBuf,
+    pub webview: PathBuf,
+    pub lock: File,
+}
+
+pub(crate) fn production_profile(home: PathBuf) -> Result<ProductionProfile, Box<dyn Error>> {
+    let home = existing_directory(home)?;
+    let app_data = existing_directory(home.join(".config/content-workbench"))?;
+    let codex_home = existing_directory(app_data.join("codex"))?;
+    existing_directory(app_data.join("state"))?;
+    let user_data = existing_directory(home.join("Library/Application Support/工作台"))?;
+    let lock = private_file()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(user_data.join(".native-workbench.lock"))?;
+    if !lock.metadata()?.is_file() {
+        return Err("工作台正式版配置锁无效".into());
+    }
+    lock.try_lock().map_err(|_| "工作台正式版已在运行")?;
+    let webview = safe_subdir(&user_data, "native-webview")?;
+    let projects = home.join("Documents/内容工作台");
+    Ok(ProductionProfile { home, app_data, codex_home, projects, webview, lock })
+}
+
+fn existing_directory(path: PathBuf) -> Result<PathBuf, Box<dyn Error>> {
+    let metadata = fs::symlink_metadata(&path)?;
+    if !metadata.is_dir() || dunce::canonicalize(&path)? != path {
+        return Err(format!("工作台原目录无效：{}", path.display()).into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.uid() != unsafe { libc::geteuid() } {
+            return Err("工作台原目录的归属不匹配".into());
+        }
+    }
+    Ok(path)
+}
+
 pub fn isolated_profile(profile: PathBuf) -> Result<(PathBuf, File), Box<dyn Error>> {
     let parent = profile
         .parent()
@@ -83,4 +127,28 @@ pub fn safe_subdir(profile: &Path, name: &str) -> Result<PathBuf, Box<dyn Error>
         return Err("候选数据目录不能指向其他位置".into());
     }
     Ok(folder)
+}
+
+#[cfg(test)]
+#[test]
+fn production_profile_reuses_the_old_workbench_and_locks_one_process() {
+    let fixture = tempfile::tempdir().unwrap();
+    let home = dunce::canonicalize(fixture.path()).unwrap();
+    let data = home.join(".config/content-workbench");
+    let old_user_data = home.join("Library/Application Support/工作台");
+    fs::create_dir_all(data.join("codex/sessions")).unwrap();
+    fs::create_dir_all(data.join("state")).unwrap();
+    fs::create_dir_all(&old_user_data).unwrap();
+    fs::write(data.join("state/settings.json"), b"{}").unwrap();
+    assert!(production_profile(home.join("missing")).is_err());
+
+    let profile = production_profile(home.clone()).unwrap();
+    assert_eq!(profile.app_data, data);
+    assert_eq!(profile.codex_home, data.join("codex"));
+    assert_eq!(profile.projects, home.join("Documents/内容工作台"));
+    assert_eq!(profile.webview, old_user_data.join("native-webview"));
+    assert_eq!(fs::read(data.join("state/settings.json")).unwrap(), b"{}");
+    assert!(production_profile(home.clone()).is_err());
+    drop(profile);
+    assert!(production_profile(home).is_ok());
 }

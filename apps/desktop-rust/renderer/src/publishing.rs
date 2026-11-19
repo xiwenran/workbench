@@ -11,6 +11,7 @@ const REMOTE_STATUSES: [&str; 4] = ["", "待发布", "发布失败", "已发布"
 struct Page {
     project: Option<String>,
     project_path: Option<String>,
+    bitbrowser_publishing: bool,
     opened: bool,
     pending: Option<u32>,
     data: Option<Value>,
@@ -80,6 +81,7 @@ pub(super) fn workspace(value: &Value) {
     let path = id.and_then(|_| project["path"].as_str());
     let refresh = STATE.with(|state| {
         let mut page = state.borrow_mut();
+        page.bitbrowser_publishing = value["bitbrowserPublishing"].as_bool().unwrap_or(true);
         if page.project.as_deref() == id && page.project_path.as_deref() == path {
             return false;
         }
@@ -755,7 +757,7 @@ impl Page {
             return html;
         }
         if self.panel == 7 {
-            render_yixiaoer(&mut html, &self.yixiaoer, self.project.as_deref());
+            render_yixiaoer(&mut html, &self.yixiaoer, self.project.as_deref(), self.bitbrowser_publishing);
             html.push_str("</section>");
             return html;
         }
@@ -999,7 +1001,7 @@ fn render_preparations(html: &mut String, data: &Preparations) {
     html.push_str("</ul>");
 }
 
-fn render_yixiaoer(html: &mut String, state: &Accounts, project: Option<&str>) {
+fn render_yixiaoer(html: &mut String, state: &Accounts, project: Option<&str>, bitbrowser_publishing: bool) {
     html.push_str("<h2>蚁小二账号</h2>");
     let Some(project) = project else {
         html.push_str("<p>发布工作区尚未登记，或原目录不可用。</p>");
@@ -1011,7 +1013,11 @@ fn render_yixiaoer(html: &mut String, state: &Accounts, project: Option<&str>) {
         ""
     };
     let project_id = escape(project);
-    write!(html, "<div class=\"publishing-tabs\"><button type=\"button\" data-yixiaoer-read{disabled}>读取账号</button><button type=\"button\" data-yixiaoer-settings=\"{project_id}\"{disabled}>连接设置</button><button type=\"button\" data-bitbrowser-settings=\"{project_id}\">比特浏览器</button><button type=\"button\" data-publishing-schedule-settings=\"{project_id}\">发布设置</button></div>").unwrap();
+    write!(html, "<div class=\"publishing-tabs\"><button type=\"button\" data-yixiaoer-read{disabled}>读取账号</button><button type=\"button\" data-yixiaoer-settings=\"{project_id}\"{disabled}>连接设置</button>").unwrap();
+    if bitbrowser_publishing {
+        write!(html, "<button type=\"button\" data-bitbrowser-settings=\"{project_id}\">比特浏览器</button>").unwrap();
+    }
+    write!(html, "<button type=\"button\" data-publishing-schedule-settings=\"{project_id}\">发布设置</button></div>").unwrap();
     if state.pending.is_some() {
         html.push_str("<p role=\"status\">正在读取蚁小二账号…</p>");
     }

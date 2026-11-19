@@ -135,6 +135,7 @@ struct Backend {
     renderer: PathBuf,
     engine: Engine,
     workspace: Workspace,
+    production: bool,
     confirmed_requests: Arc<AtomicU8>,
     native_mutation: Mutex<()>,
     product_settings: Mutex<()>,
@@ -170,6 +171,18 @@ pub struct Server {
 
 impl Server {
     pub fn start(renderer: PathBuf, engine: Engine) -> Result<Self, Box<dyn Error>> {
+        let projects = crate::profile::safe_subdir(
+            engine.app_data.parent().ok_or("工作台隔离目录缺失")?,
+            "projects",
+        )?;
+        Self::start_at(renderer, engine, projects, false)
+    }
+
+    pub(crate) fn start_production(renderer: PathBuf, engine: Engine, projects: PathBuf) -> Result<Self, Box<dyn Error>> {
+        Self::start_at(renderer, engine, projects, true)
+    }
+
+    fn start_at(renderer: PathBuf, engine: Engine, projects: PathBuf, production: bool) -> Result<Self, Box<dyn Error>> {
         if !renderer.join("index.html").is_file() || !renderer.join("workbench.wasm").is_file() {
             return Err("缺少 Rust 界面构建产物".into());
         }
@@ -188,13 +201,8 @@ impl Server {
                 session: random_token()?,
             },
             renderer,
-            workspace: Workspace::new(
-                engine.app_data.clone(),
-                crate::profile::safe_subdir(
-                    engine.app_data.parent().ok_or("工作台隔离目录缺失")?,
-                    "projects",
-                )?,
-            ),
+            workspace: Workspace::new(engine.app_data.clone(), projects),
+            production,
             confirmed_requests: Arc::clone(&confirmed_requests),
             native_mutation: Mutex::new(()),
             product_settings: Mutex::new(()),
@@ -323,7 +331,12 @@ impl Server {
         &self, project: String, action: BitBrowserSettingsAction,
     ) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
         let backend = Arc::clone(&self.backend);
-        move || publishing::update_bitbrowser_settings(&backend, &project, action)
+        move || {
+            if backend.production {
+                return Err("比特浏览器发布已停用".into());
+            }
+            publishing::update_bitbrowser_settings(&backend, &project, action)
+        }
     }
 
     pub(crate) fn product_settings_action(
@@ -518,7 +531,11 @@ async fn route(
                 }
             }
             (&Method::GET, "/api/bootstrap") => {
-                state_json(backend.clone(), |state| state.workspace.bootstrap()).await
+                state_json(backend.clone(), |state| {
+                    let mut data = state.workspace.bootstrap()?;
+                    data["bitbrowserPublishing"] = (!state.production).into();
+                    Ok(data)
+                }).await
             }
             (&Method::GET, "/api/groups") => {
                 state_json(backend.clone(), |state| {
