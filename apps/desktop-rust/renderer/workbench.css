@@ -213,6 +213,9 @@ body { margin: 0; }
 .knowledge-contents { border-left: 1px solid rgb(0 0 0 / 8%); }
 #knowledge-editor-dialog { box-sizing: border-box; width: min(1000px, 90vw); padding: 16px; border: 1px solid #ddd; border-radius: 10px; }
 #knowledge-editor-body h2, #knowledge-editor-body h3 { margin: 0 0 10px; font-size: 15px; }
+#knowledge-annotation-dialog { width: min(420px, 90vw); }
+#knowledge-annotation-dialog h2 { margin: 0 0 8px; font-size: 15px; }
+#knowledge-annotation-dialog form, #knowledge-annotation-dialog label { display: grid; gap: 8px; }
 #knowledge-edit-form { display: grid; gap: 9px; margin-bottom: 8px; }
 #knowledge-edit-form label { display: grid; gap: 6px; }
 #knowledge-edit-form textarea { width: 100%; min-height: 230px; box-sizing: border-box; border: 1px solid #ddd; border-radius: 6px; padding: 9px; font: inherit; resize: vertical; }

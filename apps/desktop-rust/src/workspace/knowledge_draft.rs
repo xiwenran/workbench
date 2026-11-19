@@ -70,19 +70,40 @@ pub(crate) fn save(app_data: &Path, input: &Value) -> Result<Value, String> {
     if previous == value {
         return Ok(reply(&value, &original.text));
     }
+    write_revision(
+        app_data,
+        &app,
+        &document_folder(&reader, path),
+        revision,
+        &value,
+        verify_source,
+    )?;
+    Ok(reply(&value, &original.text))
+}
+
+pub(in crate::workspace::knowledge) fn write_revision(
+    app_data: &Path,
+    app: &Dir,
+    folder_name: &str,
+    revision: u64,
+    value: &Value,
+    verify_source: impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
     let parent_path = super::recovery_directory(app_data)?;
     let parent = app
         .open_dir_nofollow("knowledge-edits")
         .map_err(|_| "草稿目录不可读取")?;
-    let folder_name = document_folder(&reader, path);
-    let folder = crate::workspace::history::writes::ensure_dir(&parent, &folder_name)
-        .map_err(|_| "无法建立本页草稿目录")?;
-    let folder_path = parent_path.join(&folder_name);
+    let folder = crate::workspace::history::writes::ensure_dir(&parent, folder_name)
+        .map_err(|_| "无法建立本页记录目录")?;
+    let folder_path = parent_path.join(folder_name);
     let directory_identity =
         super::directory_identity(&folder).map_err(|_| "草稿目录身份不可读")?;
     let next = revision.checked_add(1).ok_or("草稿版本无效")?;
     let name = format!("{next:020}.json");
-    let bytes = serde_json::to_vec(&value).map_err(|_| "草稿无法保存")?;
+    let bytes = serde_json::to_vec(value).map_err(|_| "本页记录无法保存")?;
+    if bytes.len() as u64 > MAX_READER_STATE {
+        return Err("本页记录过大".into());
+    }
     crate::workspace::history::tools::write_scoped_new(
         &folder,
         &folder_path,
@@ -93,7 +114,7 @@ pub(crate) fn save(app_data: &Path, input: &Value) -> Result<Value, String> {
             let current = open_app(app_data)
                 .map_err(io::Error::other)?
                 .open_dir_nofollow("knowledge-edits")?
-                .open_dir_nofollow(&folder_name)?;
+                .open_dir_nofollow(folder_name)?;
             if !super::same_parent(&directory_identity, &super::directory_identity(&current)?) {
                 return Err(io::Error::other("草稿目录已变化"));
             }
@@ -101,11 +122,10 @@ pub(crate) fn save(app_data: &Path, input: &Value) -> Result<Value, String> {
         },
         || Ok(()),
     )
-    .map_err(|error| format!("草稿未能保存：{error}"))?;
-    Ok(reply(&value, &original.text))
+    .map_err(|error| format!("本页记录未能保存：{error}"))
 }
 
-fn open_app(path: &Path) -> Result<Dir, String> {
+pub(in crate::workspace::knowledge) fn open_app(path: &Path) -> Result<Dir, String> {
     if dunce::canonicalize(path).ok().as_deref() != Some(path) {
         return Err("工作台数据目录已变化".into());
     }
@@ -113,8 +133,18 @@ fn open_app(path: &Path) -> Result<Dir, String> {
 }
 
 fn current(app: &Dir, reader: &Reader, path: &str) -> Result<(u64, Value), String> {
+    if let Some((revision, value)) = read_revision(app, &document_folder(reader, path))? {
+        return Ok((revision, draft(&value)?));
+    }
+    Ok((0, draft(&legacy_state(app, reader, path)?["draft"])?))
+}
+
+pub(in crate::workspace::knowledge) fn read_revision(
+    app: &Dir,
+    name: &str,
+) -> Result<Option<(u64, Value)>, String> {
     if let Some(parent) = optional_folder(app, "knowledge-edits")? {
-        if let Some(folder) = optional_folder(&parent, &document_folder(reader, path))? {
+        if let Some(folder) = optional_folder(&parent, name)? {
             let mut latest = 0;
             for entry in folder.entries().map_err(|_| "草稿目录不可读")? {
                 let entry = entry.map_err(|_| "草稿目录不可读")?;
@@ -133,21 +163,25 @@ fn current(app: &Dir, reader: &Reader, path: &str) -> Result<(u64, Value), Strin
                     .ok_or("草稿已变化，请重新打开编辑")?;
                 let data =
                     serde_json::from_slice(&bytes).map_err(|_| "草稿记录损坏，原文件已保留")?;
-                return Ok((latest, draft(&data)?));
+                return Ok(Some((latest, data)));
             }
         }
     }
-    Ok((0, draft(&legacy_state(app, reader, path)?["draft"])?))
+    Ok(None)
 }
 
 fn document_folder(reader: &Reader, path: &str) -> String {
+    format!("draft-{}", document_key(reader, path))
+}
+
+pub(in crate::workspace::knowledge) fn document_key(reader: &Reader, path: &str) -> String {
     let binding = json!([
         reader.library.id,
         reader.identity.device,
         reader.identity.inode,
         path
     ]);
-    format!("draft-{}", digest(binding.to_string().as_bytes()))
+    digest(binding.to_string().as_bytes())
 }
 
 fn optional_folder(parent: &Dir, name: &str) -> Result<Option<Dir>, String> {
@@ -163,15 +197,11 @@ fn read_bytes(dir: &Dir, name: &str, limit: u64) -> Result<Option<Vec<u8>>, Stri
         .map_err(|_| "草稿记录不可读，原文件已保留".into())
 }
 
-pub(in crate::workspace::knowledge) fn legacy_reader_state(
-    app_data: &Path,
+pub(in crate::workspace::knowledge) fn legacy_state(
+    app: &Dir,
     reader: &Reader,
     path: &str,
 ) -> Result<Value, String> {
-    legacy_state(&open_app(app_data)?, reader, path)
-}
-
-fn legacy_state(app: &Dir, reader: &Reader, path: &str) -> Result<Value, String> {
     let Some(dir) = optional_folder(app, "knowledge-reader")? else {
         return Ok(Value::Null);
     };
@@ -319,6 +349,29 @@ fn knowledge_draft_restores_legacy_and_persists_edits_without_writing_the_page()
         crate::workspace::knowledge::read_with_annotations(&app, library, scope, path).unwrap();
     assert_eq!(reading["annotations"], json!([annotation]));
     assert_eq!(reading["content"], original);
+    let mut annotation_input = json!({"libraryId":library,"scope":scope,"path":path,
+        "expectedSourceSha256":reading["sha256"],"expectedAnnotationsVersion":reading["annotationsVersion"],
+        "change":{"action":"add","color":"blue","note":"新批注",
+          "selection":{"text":"内容","start":2,"end":4,"prefix":"课堂","suffix":""}}});
+    let updated = crate::workspace::knowledge::notes::update(&app, &annotation_input).unwrap();
+    assert_eq!(updated["annotations"][1]["note"], "新批注");
+    assert!(
+        crate::workspace::knowledge::notes::update(&app, &annotation_input)
+            .unwrap_err()
+            .contains("批注已更新")
+    );
+    annotation_input["expectedAnnotationsVersion"] = updated["annotationsVersion"].clone();
+    annotation_input["change"] = json!({"action":"edit","id":updated["annotations"][1]["id"],"color":"green","note":"改后的批注"});
+    let edited = crate::workspace::knowledge::notes::update(&app, &annotation_input).unwrap();
+    assert_eq!(edited["annotations"][1]["text"], "内容");
+    assert_eq!(edited["annotations"][1]["color"], "green");
+    annotation_input["expectedAnnotationsVersion"] = edited["annotationsVersion"].clone();
+    annotation_input["change"] = json!({"action":"remove","id":annotation["id"]});
+    let removed = crate::workspace::knowledge::notes::update(&app, &annotation_input).unwrap();
+    assert_eq!(removed["annotations"], json!([edited["annotations"][1]]));
+    let reopened =
+        crate::workspace::knowledge::read_with_annotations(&app, library, scope, path).unwrap();
+    assert_eq!(reopened["annotations"], removed["annotations"]);
     let concurrent = "# 外部更新\n";
     let page_path = library_root.join(path);
     fs::write(&page_path, concurrent).unwrap();
@@ -357,6 +410,7 @@ fn knowledge_draft_restores_legacy_and_persists_edits_without_writing_the_page()
     assert_eq!(fs::read_to_string(old_record).unwrap(), old_bytes);
     change_connection(&app, library, scope, ConnectionChange::Revoke).unwrap();
     assert!(load(&app, library, scope, path).is_err());
+    assert!(crate::workspace::knowledge::notes::update(&app, &annotation_input).is_err());
     assert!(
         crate::workspace::knowledge::read_with_annotations(&app, library, scope, path).is_err()
     );

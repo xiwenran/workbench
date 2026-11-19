@@ -25,6 +25,9 @@ const EDIT_DRAFT_LOAD: u32 = 49;
 const EDIT_DRAFT_SAVE: u32 = 50;
 const DRAFT_STATUS: u32 = 80;
 const ANNOTATION_RANGES: u32 = 81;
+const ANNOTATION_LIST: u32 = 82;
+const ANNOTATION_STATUS: u32 = 83;
+const ANNOTATION_UPDATE: u32 = 84;
 
 struct Edit {
     source: Value,
@@ -57,6 +60,9 @@ struct Reader {
     document_digest: String,
     document_text: String,
     annotations: Vec<Value>,
+    annotation_version: Option<String>,
+    annotation_request: Option<u32>,
+    annotation_ack: bool,
     edit: Option<Edit>,
     saved: bool,
     draft_ack: u32,
@@ -71,7 +77,8 @@ impl Default for Reader {
     fn default() -> Self {
         Self { books:Vec::new(), current:None, root:String::new(), path:String::new(), order:"name".into(), sort_error:String::new(),
             items:Vec::new(), cursor:None, libraries:None, list:None, page:None, resolve:None, document:String::new(),
-            document_digest:String::new(),document_text:String::new(),annotations:Vec::new(),edit:None,saved:false,draft_ack:0,search:None,quote:None,ready:None,settings:None,connection_error:String::new() }
+            document_digest:String::new(),document_text:String::new(),annotations:Vec::new(),annotation_version:None,
+            annotation_request:None,annotation_ack:false,edit:None,saved:false,draft_ack:0,search:None,quote:None,ready:None,settings:None,connection_error:String::new() }
     }
 }
 
@@ -155,6 +162,7 @@ pub unsafe extern "C" fn knowledge_action(ptr: *mut u8, len: usize) {
             });
             unsafe { set_text(ANNOTATION_RANGES, ranges.as_ptr(), ranges.len()) };
         }
+        Some("annotate") => submit_annotation(&action["change"]),
         Some("search") => search(value),
         Some("directory-view") => {
             let path = READER.with(|reader| reader.borrow().path.clone());
@@ -181,6 +189,39 @@ pub unsafe extern "C" fn knowledge_action(ptr: *mut u8, len: usize) {
         }
         _ => (),
     }
+}
+
+#[no_mangle]
+pub extern "C" fn knowledge_annotation_busy() -> bool {
+    READER.with(|reader| reader.borrow().annotation_request.is_some())
+}
+
+#[no_mangle]
+pub extern "C" fn take_knowledge_annotation_ack() -> bool {
+    READER.with(|reader| std::mem::take(&mut reader.borrow_mut().annotation_ack))
+}
+
+fn submit_annotation(change: &Value) {
+    let request = next_request();
+    let body = READER.with(|reader| {
+        let mut reader = reader.borrow_mut();
+        if reader.annotation_request.is_some() || reader.page.is_some() || reader.edit.is_some() { return None; }
+        let book = reader.book()?;
+        let version = reader.annotation_version.as_deref()?;
+        let data = json!({"libraryId":book["id"],"scope":book["scope"],"path":reader.document,
+            "expectedSourceSha256":reader.document_digest,"expectedAnnotationsVersion":version,"change":change});
+        reader.annotation_request = Some(request);
+        Some(data.to_string())
+    });
+    if let Some(body) = body {
+        annotation_status("正在保存批注…");
+        let path = "/api/knowledge/annotations";
+        unsafe { post(path.as_ptr(), path.len(), body.as_ptr(), body.len(), request) };
+    }
+}
+
+fn annotation_status(message: &str) {
+    unsafe { set_text(ANNOTATION_STATUS, message.as_ptr(), message.len()) };
 }
 
 #[no_mangle]
@@ -486,6 +527,10 @@ pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) ->
         if reader.list == Some(request) { reader.list = None; return Some((DIRECTORY,None)); }
         if reader.resolve == Some(request) { reader.resolve = None; return Some((RESOLVE,None)); }
         if reader.search == Some(request) { reader.search = None; return Some((SEARCH_RESULTS,None)); }
+        if reader.annotation_request == Some(request) {
+            reader.annotation_request = None;
+            return Some((ANNOTATION_UPDATE, None));
+        }
         if reader.quote == Some(request) { reader.quote = None; return Some((QUOTE_DRAFT,None)); }
         if reader.page.as_ref().is_some_and(|(pending,_)| *pending == request) {
             return Some((PAGE, reader.page.take().map(|(_, path)| path)));
@@ -493,6 +538,23 @@ pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) ->
         None
     });
     let Some((target,path)) = target else { return false; };
+    if target == ANNOTATION_UPDATE {
+        if let Some((version, items)) = result.filter(|_| status_code == 200).and_then(|data| {
+            data["annotationsVersion"].as_str().zip(data["annotations"].as_array())
+        }) {
+            READER.with(|reader| {
+                let mut reader = reader.borrow_mut();
+                reader.annotation_version = Some(version.into());
+                reader.annotations = items.clone();
+                reader.annotation_ack = true;
+            });
+            markup(ANNOTATION_LIST, &annotations::list(items, None));
+            annotation_status("");
+        } else {
+            annotation_status(result.and_then(|data| data["error"].as_str()).unwrap_or("批注保存未确认。"));
+        }
+        return true;
+    }
     if target == EDIT_DRAFT_SAVE {
         let notice = READER.with(|reader| {
             let mut reader = reader.borrow_mut();
@@ -651,10 +713,14 @@ pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) ->
                 reader.document_digest = data["sha256"].as_str().unwrap_or_default().to_owned();
                 reader.document_text = text.to_owned();
                 reader.annotations = data["annotations"].as_array().cloned().unwrap_or_default();
+                reader.annotation_version = data["annotationsVersion"].as_str().map(str::to_owned);
             });
             let (body, headings) = knowledge_markdown::render(text, &path, &query);
             let notes = READER.with(|reader| annotations::list(&reader.borrow().annotations, data["annotationError"].as_str()));
-            markup(PAGE,&format!("<header class=\"knowledge-title\"><h2>{}</h2><div><button type=\"button\" data-edit-knowledge>编辑</button> <button type=\"button\" data-quote-knowledge disabled>引用选文</button></div></header>{notes}<div class=\"knowledge-text\">{body}</div>",escape(title)));
+            let annotation_buttons = if data["annotationsVersion"].is_string() {
+                " <button type=\"button\" data-highlight-knowledge disabled>荧光笔</button> <button type=\"button\" data-note-knowledge disabled>批注</button>"
+            } else { "" };
+            markup(PAGE,&format!("<header class=\"knowledge-title\"><h2>{}</h2><div><button type=\"button\" data-edit-knowledge>编辑</button> <button type=\"button\" data-quote-knowledge disabled>引用选文</button>{annotation_buttons}</div></header><p data-knowledge-annotation-status role=\"status\" hidden></p><div data-knowledge-annotation-list>{notes}</div><div class=\"knowledge-text\">{body}</div>",escape(title)));
             markup(CONTENTS, &headings);
         }
     }
@@ -735,7 +801,16 @@ fn render_directory() {
     markup(DIRECTORY,&html);
 }
 
-fn clear_page() { markup(PAGE,""); markup(CONTENTS,""); }
+fn clear_page() {
+    READER.with(|reader| {
+        let mut reader = reader.borrow_mut();
+        reader.annotation_request = None;
+        reader.annotation_version = None;
+        reader.annotation_ack = false;
+    });
+    markup(PAGE,"");
+    markup(CONTENTS,"");
+}
 fn get_path(path: &str, id: u32) { unsafe { get(path.as_ptr(),path.len(),id) } }
 fn markup(element: u32, value: &str) { unsafe { set_markup(element,value.as_ptr(),value.len()) } }
 fn status(value: &str) { unsafe { set_text(STATUS,value.as_ptr(),value.len()) } }

@@ -17,10 +17,9 @@ pub(super) fn list(items: &[Value], error: Option<&str>) -> String {
         let id = escape(item["id"].as_str().unwrap_or_default());
         let text = escape(item["text"].as_str().unwrap_or_default());
         let note = escape(item["note"].as_str().unwrap_or_default());
-        write!(html, "<li data-annotation-entry=\"{id}\"><button type=\"button\" data-find-annotation=\"{id}\">{text}</button>").unwrap();
-        if !note.is_empty() {
-            write!(html, "<p>{note}</p>").unwrap();
-        }
+        let color = escape(item["color"].as_str().unwrap_or_default());
+        let hidden = if note.is_empty() { " hidden" } else { "" };
+        write!(html, "<li data-annotation-entry=\"{id}\" data-annotation-color=\"{color}\"><button type=\"button\" data-find-annotation=\"{id}\">{text}</button><p data-annotation-note{hidden}>{note}</p><button type=\"button\" data-edit-annotation=\"{id}\">编辑批注</button> <button type=\"button\" data-remove-annotation=\"{id}\">移除批注</button>").unwrap();
         html.push_str(
             "<small data-annotation-missing hidden>原文已变，未能定位引用。</small></li>",
         );

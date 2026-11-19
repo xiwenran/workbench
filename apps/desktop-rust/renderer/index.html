@@ -914,6 +914,15 @@
     <div id="knowledge-editor-body"></div>
     <p id="knowledge-draft-status" role="status"></p>
   </dialog>
+  <dialog id="knowledge-annotation-dialog" aria-labelledby="knowledge-annotation-title">
+    <form>
+      <h2 id="knowledge-annotation-title">批注</h2>
+      <label>颜色 <select name="color"><option value="yellow">黄色</option><option value="green">绿色</option><option value="blue">蓝色</option></select></label>
+      <label>批注正文 <textarea name="note" rows="5" maxlength="20000"></textarea></label>
+      <p data-knowledge-annotation-status role="status" hidden></p>
+      <div class="dialog-actions"><button type="button" data-close-knowledge-annotation>取消</button><button type="submit">保存批注</button></div>
+    </form>
+  </dialog>
   <dialog id="visual-preview-dialog" aria-label="模板参考图">
     <div id="visual-preview-content"></div>
     <form method="dialog" class="dialog-actions"><button type="submit">关闭</button></form>

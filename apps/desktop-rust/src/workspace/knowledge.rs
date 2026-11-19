@@ -14,6 +14,8 @@ pub(crate) use reference::{create_draft, reference_item, reference_text};
 #[path = "knowledge_edit.rs"]
 mod edit;
 pub(crate) use edit::{drafts, Editor};
+#[path = "knowledge_notes.rs"]
+pub(crate) mod notes;
 
 const MAX_TEXT: u64 = 1 << 20;
 const MAX_IMAGE: u64 = 10 << 20;
@@ -401,17 +403,19 @@ pub(crate) fn read_with_annotations(app_data: &Path, library: &str, scope: &str,
     if !path.to_ascii_lowercase().ends_with(".md") { return Err("只能打开 Markdown 知识页".into()); }
     let reader = Reader::open(app_data, library, scope)?;
     let mut result = page_response(path, read_content(&reader, path, MAX_TEXT)?)?;
-    match drafts::legacy_reader_state(app_data, &reader, path).and_then(|state| legacy_annotations(&state)) {
-        Ok(annotations) => result["annotations"] = json!(annotations),
+    match notes::load(app_data, &reader, path) {
+        Ok((version, annotations)) => {
+            result["annotationsVersion"] = version.into();
+            result["annotations"] = json!(annotations);
+        }
         Err(_) => result["annotationError"] = "旧版批注暂不可读取，原记录已保留。".into(),
     }
     reader.unchanged(app_data)?;
     Ok(result)
 }
 
-fn legacy_annotations(state: &Value) -> Result<Vec<Value>, String> {
-    if state.is_null() { return Ok(Vec::new()); }
-    let entries = state["annotations"].as_array().ok_or("旧版批注记录无效")?;
+fn checked_annotations(input: &Value) -> Result<Vec<Value>, String> {
+    let entries = input.as_array().filter(|entries| entries.len() <= 2_000).ok_or("批注记录无效或已达上限")?;
     let mut ids = HashSet::new();
     entries.iter().map(|item| {
         let id = item["id"].as_str().filter(|id| crate::conversations::is_thread_id(id) && ids.insert(*id))
