@@ -18,6 +18,10 @@ enum RecoveryMode {
     Continue,
 }
 
+pub(super) fn supports_runtime(engine: &Engine) -> bool {
+    matches!(engine.runtime.version(), "0.163.0" | "0.169.1")
+}
+
 pub fn resume(
     engine: &Engine,
     id: &str,
@@ -27,7 +31,7 @@ pub fn resume(
     if closing.load(Ordering::Acquire) {
         return Err("工作台正在关闭，未发送恢复请求".into());
     }
-    if engine.runtime.version() != "0.163.0" {
+    if !supports_runtime(engine) {
         return Err("当前内置引擎的会话恢复权限尚未验证".into());
     }
     let path = engine.app_data.join("conversation-recovery.json");
@@ -100,7 +104,10 @@ pub fn resume(
     let mut params = json!({"threadId":thread_id,
         "modelProvider":link["provider"].as_str().unwrap_or("openai"),
         "excludeTurns":true,"sandbox":"read-only","approvalPolicy":approval,"approvalsReviewer":"user",
-        "deferGoalContinuation":true,"config":config});
+        "config":config});
+    if engine.runtime.version() == "0.163.0" {
+        params["deferGoalContinuation"] = true.into();
+    }
     if let Some(instructions) = &instructions {
         params["developerInstructions"] = instructions.as_str().into();
     }

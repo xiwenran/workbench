@@ -87,7 +87,7 @@ pub(crate) fn offer(
     thread: &Value,
     link: &Value,
 ) -> Result<Policy, String> {
-    if engine.runtime.version() != "0.163.0" || !recovery::matches_thread(thread, link) {
+    if !recovery::supports_runtime(engine) || !recovery::matches_thread(thread, link) {
         return Err("旧会话与原生引擎的归属无法确认".into());
     }
     let policy = policy(workspace, link)?;
@@ -113,7 +113,7 @@ impl Policy {
         thread: &Value,
         link: &Value,
     ) -> Result<Value, String> {
-        if engine.runtime.version() != "0.163.0" || !recovery::matches_thread(thread, link) {
+        if !recovery::supports_runtime(engine) || !recovery::matches_thread(thread, link) {
             return Err("旧会话与原生引擎的归属无法确认".into());
         }
         let id = thread["id"].as_str().ok_or("原会话编号无效")?;
@@ -147,7 +147,10 @@ impl Policy {
         }
         let mut params = json!({"threadId":id,"modelProvider":link["provider"].as_str().unwrap_or("openai"),
             "excludeTurns":true,"sandbox":"read-only","approvalPolicy":"on-request","approvalsReviewer":"user",
-            "deferGoalContinuation":true,"config":config});
+            "config":config});
+        if engine.runtime.version() == "0.163.0" {
+            params["deferGoalContinuation"] = true.into();
+        }
         if let Some(instructions) = &instructions {
             params["developerInstructions"] = instructions.as_str().into();
         }

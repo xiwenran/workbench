@@ -594,11 +594,9 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
     let controls = drafts[recovery_thread]["controls"].as_object_mut().unwrap();
     controls.remove("model");
     controls.remove("effort");
-    let catalogue = server.request("model/list", json!({"limit":50,"includeHidden":false})).unwrap();
-    let default = catalogue["data"].as_array().unwrap().iter().find(|model| model["isDefault"] == true).unwrap();
-    let effort = if default["supportedReasoningEfforts"].as_array().unwrap().iter().any(|value| value["reasoningEffort"] == "high") {
-        "high"
-    } else { default["defaultReasoningEffort"].as_str().unwrap() };
+    let catalogue = crate::account::models_from_server(&server).unwrap();
+    let default = catalogue.as_array().unwrap().iter().find(|model| model["isDefault"] == true).unwrap();
+    let effort = default["defaultReasoningEffort"].as_str().unwrap();
     if let Some(tier) = default["serviceTiers"].as_array().and_then(|tiers| tiers.first()).and_then(|tier| tier["id"].as_str()) {
         controls.insert("serviceTier".into(), tier.into());
     }
@@ -619,7 +617,7 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
     assert_eq!(context["payload"]["effort"], effort);
     let controls = drafts[recovery_thread]["controls"].as_object_mut().unwrap();
     controls.remove("serviceTier");
-    let sol = catalogue["data"].as_array().unwrap().iter().find(|model| model["model"] == "gpt-6-sol").unwrap();
+    let sol = catalogue.as_array().unwrap().iter().find(|model| model["model"] == "gpt-6-sol").unwrap();
     if let Some(tier) = sol["serviceTiers"].as_array().and_then(|tiers| tiers.first()).and_then(|tier| tier["id"].as_str()) {
         controls.insert("serviceTier".into(), tier.into());
     }
