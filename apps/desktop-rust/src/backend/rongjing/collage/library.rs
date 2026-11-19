@@ -116,22 +116,34 @@ pub(in crate::backend::rongjing) fn valid_name(name: &str) -> Result<(), String>
     Ok(())
 }
 
-pub(in crate::backend::rongjing) fn validate_layout(template:&Value)->Result<(),String>{
-    Layout::load(template).map(|_|())
+pub(in crate::backend::rongjing) fn validate_layout(template: &Value) -> Result<(), String> {
+    Layout::load(template).map(|_| ())
 }
 
 fn read(dir: &Dir, name: &str) -> Result<Value, String> {
     valid_name(name)?;
     let bytes = read_limited(dir, &format!("{name}.json"), LIMIT)?;
     let template: Value = serde_json::from_slice(&bytes).map_err(|_| "拼图模板格式无效")?;
-    if template["name"] != name {
-        return Err("拼图模板名称与登记不符".into());
-    }
+    valid_name(template["name"].as_str().ok_or("拼图模板名称无效")?)?;
     Layout::load(&template)?;
     Ok(template)
 }
 
 pub(in super::super) fn list(root: &Path) -> Result<Vec<Value>, String> {
+    Ok(list_records(root)?
+        .into_iter()
+        .map(|(key, mut template)| {
+            if template["name"] != key {
+                template["key"] = serde_json::json!(key);
+            } else if let Some(fields) = template.as_object_mut() {
+                fields.remove("key");
+            }
+            template
+        })
+        .collect())
+}
+
+pub(in super::super) fn list_records(root: &Path) -> Result<Vec<(String, Value)>, String> {
     let base = ambient(root)?;
     let Some(dir) = child(&base, "collages")? else {
         return Ok(Vec::new());
@@ -146,14 +158,18 @@ pub(in super::super) fn list(root: &Path) -> Result<Vec<Value>, String> {
         }
     }
     names.sort();
-    names.into_iter().map(|name| read(&dir, &name)).collect()
+    names
+        .into_iter()
+        .map(|name| {
+            let template = read(&dir, &name)?;
+            Ok((name, template))
+        })
+        .collect()
 }
 
 pub(in super::super) fn save(root: &Path, name: &str, template: &Value) -> Result<(), String> {
     valid_name(name)?;
-    if template["name"] != name {
-        return Err("拼图模板名称与登记不符".into());
-    }
+    valid_name(template["name"].as_str().ok_or("拼图模板名称无效")?)?;
     Layout::load(template)?;
     let bytes = serde_json::to_vec_pretty(template).map_err(|_| "拼图模板格式无效")?;
     if bytes.len() as u64 > LIMIT {
@@ -166,9 +182,12 @@ pub(in super::super) fn save(root: &Path, name: &str, template: &Value) -> Resul
     let file = format!("{name}.json");
     match dir.symlink_metadata(&file) {
         Ok(_) => {
-            read(&dir, name)?;
+            let saved = read(&dir, name)?;
+            if template["name"] != name && template["name"] != saved["name"] {
+                return Err("拼图模板名称与登记不符".into());
+            }
         }
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) if error.kind() == ErrorKind::NotFound && template["name"] == name => {}
         Err(_) => return Err("原拼图模板无法核对".into()),
     }
     write_record(&dir, &path, &file, &bytes)

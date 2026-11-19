@@ -1284,10 +1284,10 @@ function bindCollageTemplates(details) {
   async function reload(keep = select.value) {
     const {templates: records} = await api();
     if (!Array.isArray(records)) throw new Error('未读到拼图模板');
-    templates = new Map(records.map(template => [template.name, template]));
+    templates = new Map(records.map(template => [template.key ?? template.name, template]));
     select.replaceChildren(new Option('当前设置',''), new Option(builtin.name,builtin.name));
-    for (const name of templates.keys()) {
-      if (name !== builtin.name) select.add(new Option(name,name));
+    for (const [key,template] of templates) {
+      if (key !== builtin.name) select.add(new Option(template.name,key));
     }
     select.value = (templates.has(keep) || keep === builtin.name) ? keep : '';
     loaded = true;
@@ -1303,6 +1303,10 @@ function bindCollageTemplates(details) {
   details.addEventListener('toggle', () => {
     if (details.open && !loaded) void perform(async () => { await reload(); notice.textContent = ''; });
   });
+  document.addEventListener('rongjing-restored',()=>{
+    loaded=false;
+    if(details.open)void perform(async()=>{await reload();notice.textContent='';});
+  });
   select.addEventListener('change', () => {
     const template = templates.get(select.value) ?? (select.value === builtin.name ? builtin : null);
     if (template) for (const [key, field] of Object.entries(collageTemplateFields)) {
@@ -1317,15 +1321,17 @@ function bindCollageTemplates(details) {
   save.addEventListener('click', () => void perform(async () => {
     const template = collageFormTemplate(new FormData(rongjingForm));
     if (!template.name) throw new Error('请填写模板名称');
-    await api('/' + encodeURIComponent(template.name), 'PUT', {template});
-    await reload(template.name);
+    const original=templates.get(select.value);
+    const key=original?.name===template.name ? select.value : template.name;
+    await api('/' + encodeURIComponent(key), 'PUT', {template});
+    await reload(key);
     notice.textContent = '模板已保存';
   }));
   trash.addEventListener('click', () => {
     if (!templates.has(select.value) || dialog.open) return;
     dialog.dataset.template = select.value;
     dialog.returnValue = '';
-    document.getElementById('rongjing-collage-template-dialog-message').textContent = '将「' + select.value + '」移入回收区。';
+    document.getElementById('rongjing-collage-template-dialog-message').textContent = '将「' + templates.get(select.value).name + '」移入回收区。';
     dialog.showModal();
   });
   dialog.addEventListener('close', () => {
@@ -3811,9 +3817,23 @@ function bindRongjingRestorePreview() {
   const mode = document.getElementById('rongjing-restore-mode');
   const notice = document.getElementById('rongjing-restore-notice');
   const changes = document.getElementById('rongjing-restore-changes');
-  let uploaded;
+  const confirmation=document.getElementById('rongjing-restore-confirmation');
+  const confirm=document.getElementById('rongjing-restore-confirm');
+  const closed=document.getElementById('rongjing-restore-closed');
+  const apply=document.getElementById('rongjing-restore-apply');
+  const close=document.getElementById('rongjing-restore-close');
+  let uploaded,ready;
+  let waiting=false,committing=false;
   let generation = 0;
-  const busy = active => { file.disabled = mode.disabled = active; };
+  function update() {
+    file.disabled=mode.disabled=waiting;
+    close.disabled=committing;
+    confirmation.hidden=apply.hidden=!ready;
+    confirm.disabled=closed.disabled=waiting;
+    apply.disabled=waiting||!ready||!confirm.checked||!closed.checked;
+  }
+  function busy(active) {waiting=active; update();}
+  function clearPlan() {ready=undefined;confirm.checked=closed.checked=false;update();}
   async function send(path, type, body) {
     const response = await fetch(path,{method:'POST',credentials:'same-origin',redirect:'error',
       headers:{'Content-Type':type},body});
@@ -3823,6 +3843,7 @@ function bindRongjingRestorePreview() {
   }
   async function preview(expected) {
     if (!uploaded) return;
+    clearPlan();
     const selected = mode.value;
     notice.textContent = '正在核对备份与本机模板…';
     changes.replaceChildren();
@@ -3851,12 +3872,16 @@ function bindRongjingRestorePreview() {
       + ' 天，自动清理 ' + cleanup(before.cache.autoCleanup) + ' → ' + cleanup(after.cache.autoCleanup)
       + '，背景模型 ' + before.ai.model + ' → ' + after.ai.model;
     changes.append(prefs);
+    if(!/^[a-f0-9-]{36}$/.test(plan.planId))throw new Error('恢复预览编号无效');
+    ready=plan.planId;
+    update();
     notice.textContent = '预览已生成。';
   }
   button.addEventListener('click',()=>{
     if (dialog.open) return;
     generation++;
     uploaded = undefined;
+    clearPlan();
     mode.value = 'merge';
     file.value = '';
     changes.replaceChildren();
@@ -3865,12 +3890,14 @@ function bindRongjingRestorePreview() {
     dialog.showModal();
   });
   dialog.addEventListener('close',()=>{generation++;});
+  dialog.addEventListener('cancel',event=>{if(committing)event.preventDefault();});
   file.addEventListener('change',async()=>{
     const chosen=file.files[0];
     file.value='';
     if(!chosen) return;
     const expected=++generation;
     uploaded=undefined;
+    clearPlan();
     changes.replaceChildren();
     if(chosen.size>512*1024*1024){notice.textContent='备份 ZIP 最多 512 MiB。';return;}
     busy(true);
@@ -3894,6 +3921,38 @@ function bindRongjingRestorePreview() {
     try { await preview(expected); }
     catch(error) { if(generation===expected)notice.textContent=error instanceof Error?error.message:'无法读取恢复预览'; }
     finally { if(generation===expected)busy(false); }
+  });
+  confirm.addEventListener('change',update);
+  closed.addEventListener('change',update);
+  apply.addEventListener('click',async()=>{
+    if (apply.disabled || !ready) return;
+    const planId=ready;
+    const expected=++generation;
+    committing=true;
+    busy(true);
+    notice.textContent='正在恢复融景模板…';
+    try {
+      const result=await send('/api/rongjing/restores/commit','application/json',
+        JSON.stringify({planId,confirm:confirm.checked,otherInstancesClosed:closed.checked}));
+      if (generation!==expected) return;
+      clearPlan();
+      if(result.status==='restored'){
+        notice.textContent='已恢复，原件副本保留在本机。';
+        wasm.refresh_rongjing_templates();
+        document.dispatchEvent(new Event('rongjing-restored'));
+      }else if(result.status==='rolled_back'){
+        notice.textContent='恢复失败，已还原原件。'+ (result.error || '');
+      }else{
+        notice.textContent=(result.error || '恢复状态需要核对') + (result.recoveryId ? '。恢复编号 ' + result.recoveryId : '');
+      }
+    } catch(error) {
+      if (generation===expected) {
+        clearPlan();
+        notice.textContent=error instanceof Error?error.message:'恢复结果待核对';
+      }
+    } finally {
+      if (generation===expected){committing=false;busy(false);}
+    }
   });
 }
 

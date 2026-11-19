@@ -17,6 +17,9 @@ use tempfile::NamedTempFile;
 use uuid::Uuid;
 use zip::ZipArchive;
 
+mod transaction;
+pub(super) use transaction::commit;
+
 const MAX_METADATA: usize = 1024 * 1024;
 
 pub(super) fn register(root: &Path, source: NamedTempFile) -> Result<Value, String> {
@@ -69,6 +72,7 @@ struct Models {
     templates: BTreeMap<String, Value>,
     collages: BTreeMap<String, Value>,
     preferences: Value,
+    manifest: Value,
 }
 
 fn fold(name: &str) -> String {
@@ -247,6 +251,7 @@ fn load_archive(file: &mut File, size: u64) -> Result<Models, String> {
         templates,
         collages,
         preferences,
+        manifest: manifest["files"].clone(),
     })
 }
 
@@ -299,6 +304,45 @@ pub(super) fn preview(root: &Path, before: &Value, input: &Value) -> Result<Valu
     directory_current(root, &anchor)?;
     let _lock = backup::archive_lock(&anchor)?;
     backup::ensure_ready(&anchor)?;
+    let prepared = prepare(root, &anchor, before, id, mode)?;
+    let plan = Uuid::new_v4().to_string();
+    let mut preview = prepared.summary;
+    preview["planId"] = json!(plan);
+    preview["expiresAt"] = json!(now_ms() + 600_000);
+    let dir = ensure_directory(root, "restore-plans")?;
+    let record = json!({"public":preview,"archiveId":id,"engine":"rust-v1","consumed":false});
+    super::write_new(
+        &dir.join(format!("{plan}.json")),
+        record.to_string().as_bytes(),
+    )?;
+    Ok(preview)
+}
+
+fn now_ms() -> u64 {
+    time::OffsetDateTime::now_utc().unix_timestamp().max(0) as u64 * 1000
+}
+
+struct Prepared {
+    archive: File,
+    incoming: Models,
+    summary: Value,
+    screens: Vec<String>,
+    collages: Vec<String>,
+    managed: HashSet<String>,
+}
+
+fn prepare(
+    root: &Path,
+    anchor: &cap_std::fs::Dir,
+    before: &Value,
+    id: &str,
+    mode: &str,
+) -> Result<Prepared, String> {
+    if !Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
+        || !matches!(mode, "merge" | "replace")
+    {
+        return Err("恢复预览身份无效".into());
+    }
     let uploads = child(&anchor, "restore-uploads")?.ok_or("未找到已上传的备份")?;
     directory_current(&root.join("restore-uploads"), &uploads)?;
     let mut file = metadata(&uploads, &format!("{id}.zip"), MAX_ZIP)?;
@@ -314,12 +358,8 @@ pub(super) fn preview(root: &Path, before: &Value, input: &Value) -> Result<Valu
     if !unreadable.is_empty() {
         return Err("有本机模板无法读取，恢复预览已停止".into());
     }
-    let local_collages = library::list(root)?
+    let local_collages = library::list_records(root)?
         .into_iter()
-        .map(|value| {
-            let key = value["name"].as_str().unwrap_or_default().to_owned();
-            (key, value)
-        })
         .collect::<BTreeMap<_, _>>();
     let screen_keys = screens
         .iter()
@@ -327,11 +367,26 @@ pub(super) fn preview(root: &Path, before: &Value, input: &Value) -> Result<Valu
         .collect::<BTreeMap<_, _>>();
     let mut changes = Changes::default();
     let wanted = changes.compare("templates", &screen_keys, &incoming.templates, mode);
-    changes.compare("collages", &local_collages, &incoming.collages, mode);
+    let wanted_collages = changes.compare("collages", &local_collages, &incoming.collages, mode);
+    let mut managed = HashSet::new();
+    for item in &screens {
+        managed.insert(format!("templates/{}.json", item.key));
+        let name = item
+            .background
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("本机背景名称无效")?;
+        managed.insert(format!("backgrounds/{name}"));
+    }
+    managed.extend(
+        local_collages
+            .keys()
+            .map(|key| format!("collages/{key}.json")),
+    );
     let mut target_backgrounds = BTreeMap::new();
     let backgrounds = child(&anchor, "backgrounds")?;
-    for key in wanted {
-        let reference = incoming.templates[&key]["background_ref"]
+    for key in &wanted {
+        let reference = incoming.templates[key]["background_ref"]
             .as_str()
             .ok_or("备份模板背景失效")?;
         let name = reference
@@ -363,22 +418,29 @@ pub(super) fn preview(root: &Path, before: &Value, input: &Value) -> Result<Valu
         }
         target_backgrounds.insert(name.to_owned(), state);
     }
+    let raw = managed
+        .iter()
+        .map(|name| {
+            let record =
+                transaction::fingerprint(root, name)?.ok_or("原融景文件已变化，请重新预览")?;
+            Ok((name, record))
+        })
+        .collect::<Result<BTreeMap<_, _>, String>>()?;
     let target = json!({"screens":screens.iter().map(|item|(&item.key,item.revision())).collect::<BTreeMap<_,_>>(),
-        "collages":local_collages,"backgroundTargets":target_backgrounds,"preferences":before});
+        "collages":local_collages,"backgroundTargets":target_backgrounds,"managedBytes":raw,"preferences":before});
     let target_sha = format!("{:x}", Sha256::digest(target.to_string()));
-    let plan = Uuid::new_v4().to_string();
-    let now = time::OffsetDateTime::now_utc().unix_timestamp().max(0) as u64 * 1000;
-    let preview = json!({"planId":plan,"archiveSha256":archive_sha,"targetSha256":target_sha,
-        "mode":mode,"expiresAt":now+600_000,"changes":changes.value(),
+    let summary = json!({"archiveSha256":archive_sha,"targetSha256":target_sha,
+        "mode":mode,"changes":changes.value(),
         "preferences":{"before":before,"after":incoming.preferences},
         "warnings":["恢复前请退出其他工作台版本。"]});
-    let dir = ensure_directory(root, "restore-plans")?;
-    let record = json!({"public":preview,"archiveId":id,"engine":"rust-v1","consumed":false});
-    super::write_new(
-        &dir.join(format!("{plan}.json")),
-        record.to_string().as_bytes(),
-    )?;
-    Ok(preview)
+    Ok(Prepared {
+        archive: file,
+        incoming,
+        summary,
+        screens: wanted,
+        collages: wanted_collages,
+        managed,
+    })
 }
 
 #[derive(Default)]

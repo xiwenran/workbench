@@ -206,6 +206,7 @@ pub(super) enum Action {
     BackupContent(String),
     UploadRestoreArchive,
     PreviewRestore,
+    CommitRestore,
     CollageTemplates,
     SaveCollageTemplate(String),
     TrashCollageTemplate(String),
@@ -248,6 +249,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
         (&Method::GET, ["rongjing", "backups", id, "content"]) if is_thread_id(id) => Some(Action::BackupContent((*id).into())),
         (&Method::POST, ["rongjing", "restore-uploads"]) => Some(Action::UploadRestoreArchive),
         (&Method::POST, ["rongjing", "restores", "preview"]) => Some(Action::PreviewRestore),
+        (&Method::POST, ["rongjing", "restores", "commit"]) => Some(Action::CommitRestore),
         (&Method::PUT, ["rongjing", "common-texts"]) => Some(Action::SaveCollageTexts),
         (&Method::PUT, ["rongjing", "collage-templates", name]) => Some(Action::SaveCollageTemplate(
             percent_decode_str(name).decode_utf8().ok()?.into_owned(),
@@ -342,7 +344,7 @@ pub(super) async fn handle(
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample if is_binary => Some(MAX_INPUT),
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample => Some(28_000_256),
         Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate | Action::CreatePreview
-            | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) | Action::StartMediaPreview(_) | Action::PreviewRestore => Some(16 * 1024),
+            | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) | Action::StartMediaPreview(_) | Action::PreviewRestore | Action::CommitRestore => Some(16 * 1024),
         Action::SaveCollageTexts => Some(32 * 1024),
         Action::Start(_) | Action::CollagePreview(_) => Some(2 * 1024 * 1024),
         _ => None,
@@ -490,6 +492,22 @@ fn execute(
             let _guard=backend.rongjing.registration.lock().map_err(|_|"融景模板当前不可用")?;
             let before=backend.workspace.rongjing_backup_preferences().map_err(|error|error.to_string())?;
             restore::preview(&root,&before,&input)?
+        }
+        Action::CommitRestore => {
+            let input:Value=serde_json::from_slice(&body).map_err(|_|"恢复确认参数无效")?;
+            let _guard=backend.rongjing.registration.lock().map_err(|_|"融景模板当前不可用")?;
+            let _renderer=backend.rongjing.renderer.try_lock().map_err(|_|"请先等待融景任务或预览结束")?;
+            {
+                let jobs=backend.rongjing.jobs.lock().map_err(|_|"融景任务状态不可读")?;
+                for job in jobs.values(){
+                    if job.row.lock().map_err(|_|"融景任务状态不可读")?["status"]=="running"{
+                        return Err("请先等待融景任务结束".into());
+                    }
+                }
+            }
+            if backend.closing.load(Ordering::Acquire){return Err("工作台正在关闭".into());}
+            let before=backend.workspace.rongjing_backup_preferences().map_err(|error|error.to_string())?;
+            restore::commit(&root,&before,&input,|before,after|backend.workspace.apply_rongjing_backup_preferences(before,after))?
         }
         Action::UploadRestoreArchive => return Err("请选择备份 ZIP".into()),
         Action::UploadMusic(_) => return Err("请选择要导入的音乐文件".into()),

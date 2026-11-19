@@ -167,6 +167,26 @@ impl Workspace {
         backup_preferences(&self.load_settings()?)
     }
 
+    pub(crate) fn apply_rongjing_backup_preferences(&self,before:&Value,after:&Value)->Result<(),String>{
+        let _guard=self.settings_guard.lock().map_err(|_|"融景备份设置暂不可写")?;
+        let mut settings=self.load_settings().map_err(|error|error.to_string())?;
+        if backup_preferences(&settings).map_err(|error|error.to_string())?!=*before{
+            return Err("融景偏好已变化，请重新预览恢复".into());
+        }
+        let allowed=backup_preferences(&json!({"integrations":{"rongjing":after}})).map_err(|error|error.to_string())?;
+        if allowed!=*after{return Err("恢复偏好字段无效".into());}
+        for (section,fields) in [("cache",&allowed["cache"]),("ai",&allowed["ai"])]{
+            let mut target=&mut settings;
+            for key in ["integrations","rongjing",section]{
+                target=target.as_object_mut().ok_or("融景偏好分组格式无效")?.entry(key).or_insert_with(||json!({}));
+            }
+            target.as_object_mut().ok_or("融景偏好分组格式无效")?
+                .extend(fields.as_object().ok_or("恢复偏好字段无效")?.clone());
+        }
+        let state=crate::profile::safe_subdir(&self.app_data,"state").map_err(|error|error.to_string())?;
+        write_json(&state.join(PERSISTENCE_FILE),&settings).map_err(|error|error.to_string())
+    }
+
     fn load_settings(&self) -> Result<Value, Box<dyn Error>> {
         let path = self.app_data.join("state").join(PERSISTENCE_FILE);
         if exists_as_scoped_file(&path)? {

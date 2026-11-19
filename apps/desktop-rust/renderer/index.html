@@ -539,7 +539,11 @@
     </div>
     <p id="rongjing-restore-notice" role="status"></p>
     <div id="rongjing-restore-changes"></div>
-    <form method="dialog" class="dialog-actions"><button type="submit">关闭</button></form>
+    <fieldset id="rongjing-restore-confirmation" hidden>
+      <label><input id="rongjing-restore-confirm" type="checkbox"> 已核对预览中的变更</label>
+      <label><input id="rongjing-restore-closed" type="checkbox"> 已退出其他工作台版本</label>
+    </fieldset>
+    <form method="dialog" class="dialog-actions"><button id="rongjing-restore-close" type="submit">关闭</button><button type="button" id="rongjing-restore-apply" hidden disabled>确认恢复</button></form>
   </dialog>
   <dialog id="rongjing-collage-template-dialog" aria-labelledby="rongjing-collage-template-dialog-title">
     <form method="dialog">

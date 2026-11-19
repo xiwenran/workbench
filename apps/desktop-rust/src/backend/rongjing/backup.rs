@@ -42,7 +42,7 @@ pub(super) fn export(root: &Path, preferences: &Value) -> Result<Value, String> 
     if !unreadable.is_empty() {
         return Err("有融景模板无法读取，备份已停止".into());
     }
-    let collages = library::list(root)?;
+    let collages = library::list_records(root)?;
     let backup_dir = ensure_directory(root, "backups")?;
     let destination = ambient(&backup_dir)?;
     let id = Uuid::new_v4().to_string();
@@ -169,7 +169,7 @@ pub(super) fn ensure_ready(root: &Dir) -> Result<(), String> {
             return Err("恢复状态无法读取".into());
         }
         let journal: Value =
-            serde_json::from_slice(&read_limited(&directory, "journal.json", 1024 * 1024)?)
+            serde_json::from_slice(&read_limited(&directory, "journal.json", 4 * 1024 * 1024)?)
                 .map_err(|_| "恢复记录损坏")?;
         if !matches!(journal["status"].as_str(), Some("restored" | "rolled_back")) {
             return Err("存在未结束的恢复事务，请先检查恢复状态".into());
@@ -233,7 +233,7 @@ fn write_archive(
     file: &mut File,
     root: &Path,
     screens: &[Template],
-    collages: &[Value],
+    collages: &[(String,Value)],
     preferences: &Value,
 ) -> Result<(Index, Value), String> {
     let mut index = Index::default();
@@ -278,9 +278,8 @@ fn write_archive(
         let bytes = serde_json::to_vec(&model).map_err(|_| "模板无法归档")?;
         index.append(&mut writer, format!("templates/{}.json", item.key), &bytes)?;
     }
-    for item in collages {
-        let name = item["name"].as_str().ok_or("拼图模板缺少名称")?;
-        library::valid_name(name)?;
+    for (key,item) in collages {
+        library::valid_name(key)?;
         let mut clean = serde_json::Map::new();
         for &key in COLLAGE {
             let value = item
@@ -292,7 +291,7 @@ fn write_archive(
         }
         index.append(
             &mut writer,
-            format!("collages/{name}.json"),
+            format!("collages/{key}.json"),
             &serde_json::to_vec(&clean).map_err(|_| "拼图模板无法归档")?,
         )?;
     }
