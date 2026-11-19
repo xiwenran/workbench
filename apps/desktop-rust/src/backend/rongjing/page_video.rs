@@ -209,7 +209,7 @@ impl Job {
                 } else {
                     None
                 };
-                self.render(
+                let effect = self.render(
                     &encoder,
                     &pending,
                     group,
@@ -244,7 +244,7 @@ impl Job {
                 let results = row["results"].as_array_mut().ok_or("翻页任务状态不可用")?;
                 let index = results.len();
                 results.push(json!({"id":Uuid::new_v4(),"groupId":group.id,"templateKey":key,"artifactId":format!("rongjing::{id}:{index}"),
-                    "imagePath":relative,"kind":"video","sourceKey":group.id,"sourceName":group.name,"publishRel":filename,
+                    "imagePath":relative,"kind":"video","sourceKey":group.id,"sourceName":group.name,"publishRel":filename,"pageTurnBackend":effect,
                     "previewUrl":format!("/api/projects/{}/rongjing/jobs/{id}/results/{index}",job.project)}));
                 if let Some(track) = selected {
                     results[index]["music"] =
@@ -265,7 +265,7 @@ impl Job {
         backgrounds: &Path,
         soundtrack: Option<Soundtrack<'_>>,
         active: impl Fn() -> Result<(), String>,
-    ) -> Result<(), String> {
+    ) -> Result<&'static str, String> {
         let background = decode(&unchanged(
             backgrounds,
             &template.background,
@@ -310,7 +310,7 @@ pub(super) fn preview(
     project: &str,
     project_root: &Path,
     input: &Value,
-) -> Result<(File, Option<String>), String> {
+) -> Result<(File, Option<String>, &'static str), String> {
     let keys = input["templateKeys"]
         .as_array()
         .filter(|keys| (1..=100).contains(&keys.len()))
@@ -346,7 +346,7 @@ pub(super) fn preview(
             volume: job.music.volume,
         });
     let end = Instant::now() + Duration::from_secs(45);
-    job.render(
+    let effect = job.render(
         &encoder,
         output.path(),
         group,
@@ -363,7 +363,11 @@ pub(super) fn preview(
             Ok(())
         },
     )?;
-    Ok((output.into_file(), selected.map(|track| track.name.clone())))
+    Ok((
+        output.into_file(),
+        selected.map(|track| track.name.clone()),
+        effect,
+    ))
 }
 
 fn preview_plan(input: &Value, screen: &str) -> Result<Value, String> {

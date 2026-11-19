@@ -72,7 +72,7 @@ struct PreviewJob {
 
 enum PreviewKind {
     Clean(u32,u32),
-    PageVideo(Option<String>),
+    PageVideo(Option<String>, &'static str),
 }
 
 fn keep_preview(
@@ -143,9 +143,10 @@ fn preview_record(id:&str,job:&PreviewJob)->Value {
             output["width"]=json!(width); output["height"]=json!(height);
             output["sourcePreviewUrl"]=json!(format!("/api/rongjing/previews/{id}?variant=original"));
         }
-        PreviewKind::PageVideo(music)=>{
+        PreviewKind::PageVideo(music, effect)=>{
             output["kind"]=json!("page-video");
             output["music"]=json!(music);
+            output["pageTurnBackend"]=json!(effect);
         }
     }
     output
@@ -476,7 +477,7 @@ fn execute(
         Action::ReadPreview(id) => {
             let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
             let movie=previews.results.iter().find(|entry|entry.id==id).and_then(|entry|entry.job.as_ref())
-                .is_some_and(|job|matches!(job.kind,PreviewKind::PageVideo(_)));
+                .is_some_and(|job|matches!(job.kind,PreviewKind::PageVideo(_, _)));
             let mime=if !original&&movie{"video/mp4"}else{"image/png"};
             return Ok(match preview_variant(&mut previews.results, &id, original)? {
                 Some(bytes) => media_preview_response(bytes, mime, preview_range),
@@ -493,8 +494,8 @@ fn execute(
                     (result,Some(original),PreviewKind::Clean(w,h))
                 }
                 Some("page-video")=>{
-                    let (result,music)=page_video::preview(backend,&root,&project,&project_root,&input)?;
-                    (result,None,PreviewKind::PageVideo(music))
+                    let (result,music,effect)=page_video::preview(backend,&root,&project,&project_root,&input)?;
+                    (result,None,PreviewKind::PageVideo(music,effect))
                 }
                 _=>return Err("请选择有效的预览类型".into())
             };

@@ -1,4 +1,6 @@
 use super::{select_local_format, Tools};
+#[cfg(target_os = "macos")]
+mod core_image;
 use crate::media::{check_image_size, perspective, sample_bilinear, transform_point};
 use image::{imageops, Rgb, RgbImage};
 use std::{
@@ -46,7 +48,7 @@ impl Encoder {
         music: Option<Soundtrack<'_>>,
         mut page: impl FnMut(usize) -> Result<RgbImage, String>,
         active: impl Fn() -> Result<(), String>,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<&'static str, Box<dyn Error>> {
         if count == 0 {
             return Err("请选择翻页图片".into());
         }
@@ -114,9 +116,18 @@ impl Encoder {
             .stdout(Stdio::null())
             .stderr(diagnostics.try_clone()?)
             .spawn()?;
-        let rendered = (|| -> Result<(), Box<dyn Error>> {
+        let rendered = (|| -> Result<&'static str, Box<dyn Error>> {
             let mut input = child.stdin.take().ok_or("翻页视频编码输入不可用")?;
             current = fit_page(current, (w, h));
+            let steps = turn.min(8);
+            #[cfg(target_os = "macos")]
+            let curl = if count > 1 && steps > 1 {
+                core_image::Curl::new()
+            } else {
+                None
+            };
+            let mut used_core = false;
+            let mut used_flat = false;
             for index in 0..count {
                 for _ in 0..hold {
                     active()?;
@@ -127,7 +138,10 @@ impl Encoder {
                 }
                 active()?;
                 let following = fit_page(page(index + 1)?, (w, h));
-                let steps = turn.min(8);
+                #[cfg(target_os = "macos")]
+                let mut pair = curl
+                    .as_ref()
+                    .and_then(|curl| curl.pair(&current, &following, timeline.mirror));
                 let mut previous = 0;
                 let mut frame = RgbImage::new(w, h);
                 for i in 1..=turn {
@@ -137,13 +151,28 @@ impl Encoder {
                         input.write_all(following.as_raw())?;
                     } else {
                         if step != previous {
-                            turn_frame(
-                                &current,
-                                &following,
-                                &mut frame,
-                                step as f64 / steps as f64,
-                                timeline.mirror,
-                            )?;
+                            let progress = step as f64 / steps as f64;
+                            #[cfg(target_os = "macos")]
+                            let rolled =
+                                pair.as_mut()
+                                    .zip(curl.as_ref())
+                                    .is_some_and(|(pair, curl)| {
+                                        pair.render(curl, &following, &mut frame, progress)
+                                    });
+                            #[cfg(not(target_os = "macos"))]
+                            let rolled = false;
+                            if rolled {
+                                used_core = true;
+                            } else {
+                                turn_frame(
+                                    &current,
+                                    &following,
+                                    &mut frame,
+                                    progress,
+                                    timeline.mirror,
+                                )?;
+                                used_flat = true;
+                            }
                             previous = step;
                         }
                         input.write_all(frame.as_raw())?;
@@ -151,13 +180,21 @@ impl Encoder {
                 }
                 current = following;
             }
-            Ok(())
+            Ok(match (used_core, used_flat) {
+                (true, false) => "core-image",
+                (false, true) => "planar",
+                (true, true) => "mixed",
+                (false, false) => "none",
+            })
         })();
-        if rendered.is_err() {
-            let _ = child.kill();
-            let _ = child.wait();
-            return rendered;
-        }
+        let effect = match rendered {
+            Ok(effect) => effect,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        };
         loop {
             if let Err(error) = active() {
                 let _ = child.kill();
@@ -188,7 +225,7 @@ impl Encoder {
         {
             return Err("翻页视频时长与计划不符".into());
         }
-        Ok(())
+        Ok(effect)
     }
 }
 
