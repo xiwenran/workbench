@@ -336,7 +336,7 @@ impl RemoteSource {
         }
     }
 
-    fn binding_key(&self) -> Option<&str> {
+    pub(crate) fn binding_key(&self) -> Option<&str> {
         match self {
             Self::Yixiaoer(_) => None,
             Self::BitBrowser(binding) => Some(&binding.key),
@@ -600,6 +600,90 @@ fn paused_plan(account: &str, data: &Value, source: &RemoteSource) -> Value {
         plan["bindingKey"] = json!(key);
     }
     plan
+}
+
+#[cfg(test)]
+#[test]
+fn research_feedback_bitbrowser_plan_keeps_binding_pause_and_history() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(fixture.path()).unwrap();
+    let workspace = Workspace::new(
+        crate::profile::safe_subdir(&root, "app").unwrap(),
+        crate::profile::safe_subdir(&root, "projects").unwrap(),
+    );
+    let boot = workspace.bootstrap().unwrap();
+    let project = boot["businessWorkspaces"]["feedback"]["id"]
+        .as_str()
+        .unwrap();
+    let account = add_account(
+        &workspace,
+        project,
+        &json!({"name":"隔离账号","platform":"xhs","platformAccountId":"a".repeat(24)}),
+    )
+    .unwrap();
+    let id = account["id"].as_str().unwrap();
+    let binding = BitFeedbackBinding {
+        key: "b".repeat(64),
+        scope: [1; 32],
+    };
+    let mut request = json!({"accountId":id,"fileName":"fixture.json","format":"json",
+        "text":json!([{"postId":"c".repeat(24),"title":"隔离作品","likes":0}]).to_string(),
+        "mapping":{"postId":"postId","title":"title","likes":"likes"},
+        "observedAt":"2026-11-20T10:00:00Z","basis":"lifetime"});
+    let evidence = |source| RemoteEvidence {
+        account: source_account(&workspace, project, id).unwrap(),
+        source,
+        coverage: "隔离回收".into(),
+        updates: HashMap::new(),
+    };
+    let mut first = preview(&workspace, project, &request).unwrap();
+    first.remote = Some(evidence(RemoteSource::BitBrowser(binding.clone())));
+    confirm(&workspace, project, &first).unwrap();
+    let now = super::timestamp(&json!("2026-11-20T11:00:00Z")).unwrap();
+    assert!(schedule::due(&workspace, project, now).unwrap().is_empty());
+    schedule::set(&workspace, project, id, true, 6, now).unwrap();
+    let due = now + time::Duration::hours(6);
+    assert_eq!(schedule::due(&workspace, project, due).unwrap(), vec![id]);
+    let claim = schedule::claim(&workspace, project, id, true, due).unwrap();
+    assert_eq!(claim.binding_key.as_deref(), Some(binding.key.as_str()));
+    request["observedAt"] = json!("2026-11-20T17:00:00Z");
+    let mut batch = preview(&workspace, project, &request).unwrap();
+    batch.remote = Some(evidence(RemoteSource::Yixiaoer([0; 32])));
+    assert!(schedule::finish(
+        &workspace,
+        project,
+        &claim,
+        Some(&batch),
+        "2026-11-20T17:00:00Z",
+        "隔离回收"
+    )
+    .is_err());
+    schedule::fail(&workspace, project, &claim, "账号绑定已变化", true).unwrap();
+    let state = super::view(&workspace, project).unwrap();
+    assert_eq!(state["collectionPlans"][0]["enabled"], false);
+    assert!(state["collectionPlans"][0]["nextRunAt"].is_null());
+    assert_eq!(state["snapshotCount"], 1);
+    assert_eq!(
+        state["publications"][0]["latest"]["source"]["kind"],
+        "bitbrowser"
+    );
+    let claim = schedule::claim(&workspace, project, id, false, due).unwrap();
+    batch.remote = Some(evidence(RemoteSource::BitBrowser(binding)));
+    assert_eq!(
+        schedule::finish(
+            &workspace,
+            project,
+            &claim,
+            Some(&batch),
+            "2026-11-20T17:00:00Z",
+            "隔离回收"
+        )
+        .unwrap()["imported"],
+        1
+    );
+    let saved = super::view(&workspace, project).unwrap();
+    assert_eq!(saved["snapshotCount"], 2);
+    assert_eq!(saved["collectionPlans"][0]["enabled"], false);
 }
 
 #[cfg(test)]

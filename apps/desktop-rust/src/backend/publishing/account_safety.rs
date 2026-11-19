@@ -80,6 +80,17 @@ impl AccountLease {
         }
         self.verify()
     }
+
+    pub(super) fn paused(&self) -> Result<bool, String> {
+        self.verify()?;
+        let mut paused = false;
+        if let Some(state) = read(&self.held.root, &self.file)? {
+            let (attempts, _) = validate(&state, &self.platform, &self.account)?;
+            paused = account_paused(&state["stop"], attempts);
+        }
+        self.verify()?;
+        Ok(paused)
+    }
 }
 
 impl LegacyLease {
@@ -412,23 +423,27 @@ fn validate<'a>(
     Ok((attempts, acknowledgements))
 }
 
+fn account_paused(stop: &Value, attempts: &[Value]) -> bool {
+    if stop.is_null() || stop["scope"] == "attempt" {
+        return false;
+    }
+    let old_receipt = stop.get("scope").is_none()
+        && stop["reason"] == LEGACY_RECEIPT
+        && instant(&stop["at"]).is_some_and(|paused| {
+            attempts.iter().any(|attempt| {
+                attempt["stage"] == "unknown"
+                    && instant(&attempt["updatedAt"]).is_some_and(|at| {
+                        paused >= at && (paused - at).whole_milliseconds() <= 1000
+                    })
+            })
+        });
+    !old_receipt
+}
+
 fn allowed(state: &Value, platform: &str, account: &str) -> Result<(), String> {
     let (attempts, acknowledgements) = validate(state, platform, account)?;
-    let stop = &state["stop"];
-    if !stop.is_null() && stop["scope"] != "attempt" {
-        let old_receipt = stop.get("scope").is_none()
-            && stop["reason"] == LEGACY_RECEIPT
-            && instant(&stop["at"]).is_some_and(|paused| {
-                attempts.iter().any(|attempt| {
-                    attempt["stage"] == "unknown"
-                        && instant(&attempt["updatedAt"]).is_some_and(|at| {
-                            paused >= at && (paused - at).whole_milliseconds() <= 1000
-                        })
-                })
-            });
-        if !old_receipt {
-            return Err("原发布账本标记该账号已暂停，请先核对账号状态".into());
-        }
+    if account_paused(&state["stop"], attempts) {
+        return Err("原发布账本标记该账号已暂停，请先核对账号状态".into());
     }
     let released: HashSet<_> = acknowledgements
         .iter()
@@ -485,6 +500,7 @@ fn publishing_account_safety_keeps_old_pause_and_exclusive_account_lock() {
         .write(&lease.file, state.to_string())
         .unwrap();
     assert!(lease.ensure_allowed().is_err());
+    assert!(lease.paused().unwrap());
     drop(lease);
     let fresh = AccountLease::take(&home, "xiaohongshu", account).unwrap();
     assert!(fresh.ensure_allowed().is_err());
@@ -495,6 +511,7 @@ fn publishing_account_safety_keeps_old_pause_and_exclusive_account_lock() {
         .write(&fresh.file, state.to_string())
         .unwrap();
     assert!(fresh.ensure_allowed().is_ok());
+    assert!(!fresh.paused().unwrap());
     state["attempts"] = json!([{"id":"prior","stage":"submitting","contentKey":"a".repeat(64),"stateFile":home.join("prior.json")}]);
     fresh
         .held

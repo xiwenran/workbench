@@ -8,7 +8,26 @@ use crate::{
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::sync::atomic::Ordering;
+use std::{cell::Cell, sync::atomic::Ordering};
+
+pub(in crate::backend) enum FeedbackSourceError {
+    Unavailable(String),
+    Paused(String),
+}
+
+impl From<String> for FeedbackSourceError {
+    fn from(message: String) -> Self {
+        Self::Unavailable(message)
+    }
+}
+
+impl FeedbackSourceError {
+    pub(in crate::backend) fn message(&self) -> &str {
+        match self {
+            Self::Unavailable(message) | Self::Paused(message) => message,
+        }
+    }
+}
 
 fn resolve(
     anchor: &ProjectAnchor,
@@ -60,53 +79,91 @@ fn publishing_project(backend: &Backend, account: &str) -> Result<(String, Proje
     Ok((project, anchor))
 }
 
+fn require_active(lease: &AccountLease) -> Result<(), FeedbackSourceError> {
+    if lease.paused()? {
+        return Err(FeedbackSourceError::Paused(
+            "原发布账本已暂停该账号，请核对账号状态后再回收".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(in crate::backend) fn with_feedback_binding<T>(
     backend: &Backend,
     account: &str,
     expected: &BitFeedbackBinding,
+    from_plan: bool,
     save: impl FnOnce() -> Result<T, String>,
-) -> Result<T, String> {
-    let (project, anchor) = publishing_project(backend, account)?;
+) -> Result<T, FeedbackSourceError> {
+    let (project, anchor) =
+        publishing_project(backend, account).map_err(FeedbackSourceError::Paused)?;
     let legacy = LegacyLease::for_workspace(&anchor)?;
     let connections = backend
         .publishing_bitbrowser
         .connections
         .lock()
-        .map_err(|_| "比特连接设置暂不可用")?;
+        .map_err(|_| "比特连接设置暂不可用".to_owned())?;
     let connection = connections.get(&project).cloned().unwrap_or_default();
-    if backend.closing.load(Ordering::Acquire)
-        || !anchor.current(backend, &project)
-        || &resolve(&anchor, &project, account, &connection)?.1 != expected
+    if backend.closing.load(Ordering::Acquire) {
+        return Err("工作台正在关闭，本次取数未保存".to_owned().into());
+    }
+    if !anchor.current(backend, &project)
+        || &resolve(&anchor, &project, account, &connection)
+            .map_err(FeedbackSourceError::Paused)?
+            .1
+            != expected
     {
-        return Err("比特账号绑定已变化，请重新取数".into());
+        return Err(FeedbackSourceError::Paused(
+            "比特账号绑定已变化，请重新取数".into(),
+        ));
     }
     legacy.verify()?;
-    save()
+    let _account = if from_plan {
+        let lease = AccountLease::for_backend(backend, "xiaohongshu", account)?;
+        require_active(&lease)?;
+        Some(lease)
+    } else {
+        None
+    };
+    save().map_err(Into::into)
 }
 
 pub(in crate::backend) fn feedback_contents(
     backend: &Backend,
     account: &str,
+    expected_key: Option<&str>,
     check: impl Fn() -> Result<(), String>,
-) -> Result<(FeedbackBatch, BitFeedbackBinding), String> {
-    let (project, anchor) = publishing_project(backend, account)?;
+) -> Result<(FeedbackBatch, BitFeedbackBinding), FeedbackSourceError> {
+    let (project, anchor) =
+        publishing_project(backend, account).map_err(FeedbackSourceError::Paused)?;
     let connection = local_connection(backend, &project)?;
-    let (binding, expected) = resolve(&anchor, &project, account, &connection)?;
-    let profile = binding["profileId"].as_str().ok_or("原比特窗口编号无效")?;
+    let (binding, expected) =
+        resolve(&anchor, &project, account, &connection).map_err(FeedbackSourceError::Paused)?;
+    if expected_key.is_some_and(|key| key != expected.key) {
+        return Err(FeedbackSourceError::Paused(
+            "比特账号绑定已变化，请重新取数核对".into(),
+        ));
+    }
+    let profile = binding["profileId"]
+        .as_str()
+        .ok_or_else(|| "原比特窗口编号无效".to_owned())?;
     let lease = AccountLease::for_backend(backend, "xiaohongshu", account)?;
+    if expected_key.is_some() {
+        require_active(&lease)?;
+    }
+    let changed = Cell::new(false);
     let guard = || {
         check()?;
         lease.verify()?;
-        if backend.closing.load(Ordering::Acquire)
-            || !anchor.current(backend, &project)
-            || resolve(
-                &anchor,
-                &project,
-                account,
-                &local_connection(backend, &project)?,
-            )?
-            .1 != expected
+        if backend.closing.load(Ordering::Acquire) {
+            return Err("工作台正在关闭，本次取数已停止".into());
+        }
+        let current = local_connection(backend, &project)?;
+        if !anchor.current(backend, &project)
+            || !resolve(&anchor, &project, account, &current)
+                .is_ok_and(|(_, current)| current == expected)
         {
+            changed.set(true);
             return Err("比特账号绑定或连接在取数期间变化".into());
         }
         Ok(())
@@ -116,20 +173,30 @@ pub(in crate::backend) fn feedback_contents(
         .windows
         .take(&backend.engine.app_data, profile)?;
     let runtime = runtime()?;
-    let window = runtime.block_on(operation.acquire(&connection, &guard))?;
+    let classified = |message| {
+        if changed.get() {
+            FeedbackSourceError::Paused(message)
+        } else {
+            FeedbackSourceError::Unavailable(message)
+        }
+    };
+    let window = runtime
+        .block_on(operation.acquire(&connection, &guard))
+        .map_err(classified)?;
     let result = match cdp::read_feedback(&window.endpoint, account, &guard) {
         Ok(batch) => Ok(batch),
-        Err(cdp::FeedbackError::Read(message)) => Err(message),
+        Err(cdp::FeedbackError::Read(message)) => Err(classified(message)),
         Err(cdp::FeedbackError::Stopped(reason)) => {
-            lease
-                .pause(reason)
-                .map_err(|error| format!("{reason}。{error}，请先核对账号"))?;
-            return Err(format!("{reason}。账号已暂停，已保留本次核验页"));
+            let message = match lease.pause(reason) {
+                Ok(()) => format!("{reason}。账号已暂停，已保留本次核验页"),
+                Err(error) => format!("{reason}。{error}，请先核对账号"),
+            };
+            return Err(FeedbackSourceError::Paused(message));
         }
     };
     let released = runtime.block_on(operation.release(&connection, window, &guard));
     let batch = result?;
-    released?;
-    guard()?;
+    released.map_err(classified)?;
+    guard().map_err(classified)?;
     Ok((batch, expected))
 }

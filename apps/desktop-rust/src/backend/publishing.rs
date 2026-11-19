@@ -28,7 +28,7 @@ mod yixiaoer;
 mod conversation;
 mod bitbrowser;
 pub(super) use bitbrowser::{feedback_contents as bit_feedback_contents,
-    with_feedback_binding as with_bit_feedback_binding};
+    with_feedback_binding as with_bit_feedback_binding, FeedbackSourceError};
 pub(super) use bitbrowser::verify_local_product_browser;
 pub(super) use bitbrowser::read_qianfan_product;
 pub(super) use bitbrowser::read_qianfan_promotion;

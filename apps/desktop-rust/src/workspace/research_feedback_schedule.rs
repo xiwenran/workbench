@@ -8,6 +8,7 @@ use time::{format_description::well_known::Rfc3339, Duration, OffsetDateTime};
 pub(crate) struct Claim {
     pub(crate) account: SourceAccount,
     pub(crate) mapping: Value,
+    pub(crate) binding_key: Option<String>,
     run_id: String,
     scheduled: bool,
 }
@@ -26,8 +27,16 @@ fn plan<'a>(state: &'a mut Value, account: &str) -> Result<&'a mut Value, Box<dy
         .ok_or_else(|| "请先取数并确认字段".into())
 }
 
-fn source(plan: &Value) -> bool {
-    plan.get("source").is_none() || plan["source"] == "yixiaoer"
+fn binding_key(plan: &Value) -> Result<Option<&str>, &'static str> {
+    match plan.get("source").map(Value::as_str) {
+        None | Some(Some("yixiaoer")) => Ok(None),
+        Some(Some("bitbrowser")) => plan["bindingKey"]
+            .as_str()
+            .filter(|key| !key.trim().is_empty())
+            .map(Some)
+            .ok_or("比特回收缺少已确认的账号绑定"),
+        _ => Err("回收来源无法识别"),
+    }
 }
 
 fn interval(plan: &Value) -> Result<i64, Box<dyn Error>> {
@@ -65,8 +74,8 @@ pub(crate) fn set(
     }
     change(workspace, project, false, |state, _| {
         let current = plan(state, id)?;
-        if enabled && !source(current) {
-            return Err("该计划的比特来源尚未接入，请先在当前版本关闭计划".into());
+        if enabled {
+            binding_key(current)?;
         }
         current["enabled"] = json!(enabled);
         current["intervalHours"] = json!(hours);
@@ -113,7 +122,7 @@ pub(crate) fn due(
 }
 
 fn ready(plan: &Value, now: OffsetDateTime) -> bool {
-    source(plan)
+    binding_key(plan).is_ok()
         && plan["enabled"] == true
         && super::super::timestamp(&plan["nextRunAt"]).is_some_and(|at| at <= now)
 }
@@ -136,8 +145,9 @@ pub(crate) fn claim(
             return Err("当前账号平台不支持自动回收".into());
         }
         let current = plan(state, id)?;
-        if !source(current) {
-            return Err("当前计划的比特来源尚未接入".into());
+        let binding_key = binding_key(current)?.map(str::to_owned);
+        if binding_key.is_some() && account.platform != "xhs" {
+            return Err("比特回收仅支持已绑定的小红书账号".into());
         }
         if scheduled && !ready(current, now) {
             return Err("回收计划尚未到期或已经关闭".into());
@@ -158,10 +168,15 @@ pub(crate) fn claim(
         current["state"] = json!("running");
         current["lastAttemptAt"] = json!(format(now)?);
         current["nextRunAt"] = next(now, interval(current)?, current["enabled"] == true)?;
-        current["message"] = json!("正在读取蚁小二作品数据。");
+        current["message"] = json!(if binding_key.is_some() {
+            "正在读取比特作品数据。"
+        } else {
+            "正在读取蚁小二作品数据。"
+        });
         claimed = Some(Claim {
             account,
             mapping,
+            binding_key,
             run_id,
             scheduled,
         });
@@ -173,7 +188,7 @@ pub(crate) fn claim(
 fn matches(current: &Value, claim: &Claim) -> bool {
     current["runId"] == claim.run_id
         && current["state"] == "running"
-        && source(current)
+        && binding_key(current) == Ok(claim.binding_key.as_deref())
         && current["mapping"] == claim.mapping
         && (!claim.scheduled || current["enabled"] == true)
 }
@@ -202,10 +217,10 @@ pub(crate) fn finish(
                 || prepared.account != claim.account.id
                 || prepared.data["mapping"] != claim.mapping
                 || prepared.data["basis"] != "lifetime"
-                || !prepared
-                    .remote
-                    .as_ref()
-                    .is_some_and(|remote| remote.account == claim.account)
+                || !prepared.remote.as_ref().is_some_and(|remote| {
+                    remote.account == claim.account
+                        && remote.source.binding_key() == claim.binding_key.as_deref()
+                })
             {
                 return Err("回收结果不属于本次任务".into());
             }
@@ -234,6 +249,7 @@ pub(crate) fn fail(
     project: &str,
     claim: &Claim,
     message: &str,
+    pause: bool,
 ) -> Result<(), Box<dyn Error>> {
     change(workspace, project, false, |state, _| {
         let current = plan(state, &claim.account.id)?;
@@ -242,6 +258,10 @@ pub(crate) fn fail(
         }
         current["state"] = json!("failed");
         current["message"] = json!(message.chars().take(240).collect::<String>());
+        if pause && claim.binding_key.is_some() {
+            current["enabled"] = json!(false);
+            current["nextRunAt"] = Value::Null;
+        }
         if let Some(object) = current.as_object_mut() {
             object.remove("runId");
         }

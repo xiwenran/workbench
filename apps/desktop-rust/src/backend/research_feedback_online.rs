@@ -1,7 +1,7 @@
 use super::{feedback, reserve_preview, Backend, LIFETIME};
 use crate::backend::publishing::{
     bit_feedback_contents, feedback_connection_binding, feedback_contents,
-    with_bit_feedback_binding, FeedbackBatch,
+    with_bit_feedback_binding, FeedbackBatch, FeedbackSourceError,
 };
 use feedback::RemoteSource;
 use serde_json::{json, Value};
@@ -112,7 +112,8 @@ pub(super) fn fetch(
             return Err("比特取数目前仅支持小红书账号".into());
         }
         let (batch, binding) =
-            bit_feedback_contents(backend, &account.external, || flight.ensure_running())?;
+            bit_feedback_contents(backend, &account.external, None, || flight.ensure_running())
+                .map_err(|error| error.message().to_owned())?;
         (batch, RemoteSource::BitBrowser(binding))
     } else {
         let (batch, connection) = feedback_contents(backend, &account.platform, &account.external)?;
@@ -193,7 +194,10 @@ pub(super) fn preview(
         };
         (request, evidence)
     };
-    with_current(backend, &evidence, || Ok(()))?;
+    with_current(backend, &evidence.account, &evidence.source, false, || {
+        Ok(())
+    })
+    .map_err(|error| error.message().to_owned())?;
     if feedback::source_account(&backend.workspace, project, &evidence.account.id)
         .map_err(|error| error.to_string())?
         != evidence.account
@@ -208,22 +212,24 @@ pub(super) fn preview(
 
 pub(super) fn with_current<T>(
     backend: &Backend,
-    evidence: &feedback::RemoteEvidence,
+    account: &feedback::SourceAccount,
+    source: &RemoteSource,
+    from_plan: bool,
     save: impl FnOnce() -> Result<T, String>,
-) -> Result<T, String> {
-    match &evidence.source {
+) -> Result<T, FeedbackSourceError> {
+    match source {
         RemoteSource::Yixiaoer(expected) => {
             let _gate = backend
                 .yixiaoer_connection_gate
                 .lock()
-                .map_err(|_| "蚁小二连接状态不可用")?;
+                .map_err(|_| "蚁小二连接状态不可用".to_owned())?;
             if feedback_connection_binding(backend)? != *expected {
-                return Err("蚁小二连接已变化，请重新取数".into());
+                return Err("蚁小二连接已变化，请重新取数".to_owned().into());
             }
-            save()
+            save().map_err(Into::into)
         }
         RemoteSource::BitBrowser(expected) => {
-            with_bit_feedback_binding(backend, &evidence.account.external, expected, save)
+            with_bit_feedback_binding(backend, &account.external, expected, from_plan, save)
         }
     }
 }

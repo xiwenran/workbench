@@ -175,7 +175,8 @@ fn run(backend: &Backend, project: &str, action: Action, input: &Value) -> Resul
                 feedback::confirm(workspace, project, prepared).map_err(|error| error.to_string())
             };
             let result = if let Some(remote) = &prepared.remote {
-                online::with_current(backend, remote, save)?
+                online::with_current(backend, &remote.account, &remote.source, false, save)
+                    .map_err(|error| error.message().to_owned())?
             } else {
                 save()?
             };

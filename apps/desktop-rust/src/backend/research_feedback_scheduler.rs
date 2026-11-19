@@ -1,9 +1,11 @@
 use super::{
     feedback,
-    online::{collection_control, Flight},
+    online::{collection_control, with_current, Flight},
     Backend,
 };
-use crate::backend::publishing::{feedback_connection_binding, feedback_contents_checked};
+use crate::backend::publishing::{
+    bit_feedback_contents, feedback_contents_checked, FeedbackSourceError,
+};
 use feedback::schedule;
 use serde_json::{json, Value};
 use std::{
@@ -69,12 +71,13 @@ fn collect(backend: &Backend, project: &str, id: &str, scheduled: bool) -> Resul
         (flight, claim)
     };
     let result = perform(backend, project, &flight, &claim);
-    if let Err(message) = &result {
-        if schedule::fail(&backend.workspace, project, &claim, message).is_err() {
+    if let Err(error) = &result {
+        let pause = matches!(error, FeedbackSourceError::Paused(_));
+        if schedule::fail(&backend.workspace, project, &claim, error.message(), pause).is_err() {
             return Err("回收未完成，状态写入待确认；请刷新原计划核对".into());
         }
     }
-    result
+    result.map_err(|error| error.message().to_owned())
 }
 
 fn perform(
@@ -82,12 +85,21 @@ fn perform(
     project: &str,
     flight: &Flight<'_>,
     claim: &schedule::Claim,
-) -> Result<Value, String> {
+) -> Result<Value, FeedbackSourceError> {
     let account = &claim.account;
-    let (batch, connection) =
-        feedback_contents_checked(backend, &account.platform, &account.external, || {
-            flight.ensure_running()
-        })?;
+    let (batch, source) = if let Some(key) = &claim.binding_key {
+        let (batch, binding) =
+            bit_feedback_contents(backend, &account.external, Some(key), || {
+                flight.ensure_running()
+            })?;
+        (batch, feedback::RemoteSource::BitBrowser(binding))
+    } else {
+        let (batch, connection) =
+            feedback_contents_checked(backend, &account.platform, &account.external, || {
+                flight.ensure_running()
+            })?;
+        (batch, feedback::RemoteSource::Yixiaoer(connection))
+    };
     let prepared = if batch.text == "[]" {
         None
     } else {
@@ -99,30 +111,25 @@ fn perform(
             account: account.clone(),
             coverage: batch.coverage.clone(),
             updates: batch.updates,
-            source: feedback::RemoteSource::Yixiaoer(connection),
+            source: source.clone(),
         });
         Some(prepared)
     };
-    let _guard = backend
-        .yixiaoer_connection_gate
-        .lock()
-        .map_err(|_| "蚁小二连接状态不可用")?;
-    flight.ensure_running()?;
-    if backend.closing.load(Ordering::Acquire) {
-        return Err("工作台正在关闭，本次回收未保存".into());
-    }
-    if feedback_connection_binding(backend)? != connection {
-        return Err("蚁小二连接已变化，本次回收未保存".into());
-    }
-    schedule::finish(
-        &backend.workspace,
-        project,
-        claim,
-        prepared.as_ref(),
-        &batch.observed_at,
-        &batch.coverage,
-    )
-    .map_err(|error| error.to_string())
+    with_current(backend, account, &source, true, || {
+        flight.ensure_running()?;
+        if backend.closing.load(Ordering::Acquire) {
+            return Err("工作台正在关闭，本次回收未保存".into());
+        }
+        schedule::finish(
+            &backend.workspace,
+            project,
+            claim,
+            prepared.as_ref(),
+            &batch.observed_at,
+            &batch.coverage,
+        )
+        .map_err(|error| error.to_string())
+    })
 }
 
 pub(in crate::backend) async fn run(backend: Arc<Backend>) {

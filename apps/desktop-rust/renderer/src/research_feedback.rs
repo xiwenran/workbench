@@ -277,9 +277,11 @@ fn render(state: &Feedback) {
             };
             let name = label(&owner["name"], "账号");
             let id = label(&owner["id"], "");
-            let source = label(&plan["source"], "yixiaoer");
-            let supported = source == "yixiaoer";
-            let source = if supported { "蚁小二" } else { "比特" };
+            let source = if plan["source"] == "bitbrowser" {
+                "比特"
+            } else {
+                "蚁小二"
+            };
             write!(html,"<tr><td>{name}<br>{source}</td><td><form class=\"feedback-schedule-form\" data-account=\"{id}\"><label>间隔<select name=\"intervalHours\">").unwrap();
             for hours in [6, 12, 24] {
                 let selected = if plan["intervalHours"] == hours {
@@ -299,14 +301,12 @@ fn render(state: &Feedback) {
                 ""
             };
             write!(html,"</select></label><label><input name=\"enabled\" type=\"checkbox\"{checked}>启用定时</label><button type=\"submit\">保存</button></form>").unwrap();
-            if supported {
-                let disabled = if plan["state"] == "running" {
-                    " disabled"
-                } else {
-                    ""
-                };
-                write!(html,"<button type=\"button\" data-feedback-collect=\"{id}\"{disabled}>立即回收</button>").unwrap();
-            }
+            let disabled = if plan["state"] == "running" {
+                " disabled"
+            } else {
+                ""
+            };
+            write!(html,"<button type=\"button\" data-feedback-collect=\"{id}\"{disabled}>立即回收</button>").unwrap();
             let status = match plan["state"].as_str() {
                 Some("running") => "回收中",
                 Some("success") => "成功",
