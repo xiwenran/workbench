@@ -846,6 +846,9 @@ def check_text(phone: Phone, state: dict, lines: list[dict]) -> None:
 
 
 def fill(phone: Phone, state: dict) -> None:
+    if phone.control.native_executable:
+        fill_native(phone, state)
+        return
     if state["status"] == "music_selected":
         checkpoint(state,phone.state_path,"filling")
         phone.tap(900,2500)
@@ -880,6 +883,51 @@ def fill(phone: Phone, state: dict) -> None:
     phone.control.record("filled_verified")
 
 
+def fill_native(phone: Phone, state: dict, *, verify_only=False) -> None:
+    valid_phases = ("filled_verified",) if verify_only else ("music_selected", "filling")
+    if state.get("status") not in valid_phases or not state.get("run_id"):
+        raise Halt("标题话题与原草稿状态不符")
+    song = (state.get("music_selection") or {}).get("name") or state.get("music", "")
+    control_labels = {"预览", "下一步", "发布", "文字", "贴纸", "裁剪", "编辑", "剪辑", "滤镜"}
+
+    def evidence(kind):
+        if kind == "reserve":
+            if verify_only or state["status"] != "music_selected":
+                raise Halt("填写界面回执与原草稿状态不符")
+            persist_draft_phase(state, phone.state_path, "music_selected", "filling")
+            return True
+        if kind not in ("screen", "form") or (kind == "form" and state["status"] != "filling"):
+            raise Halt("填写界面回执与原草稿不符")
+        started = time.monotonic_ns()
+        nodes = phone.wait_for("预览") if kind == "form" else phone.screen()
+        expires = min(started + 3_000_000_000, time.monotonic_ns() + 500_000_000)
+        controls = []
+        for node in nodes:
+            text = node["text"].strip()
+            bounds = node["bounds"]
+            editable = node.get("editable") is True
+            wanted_field = editable and bounds[0] <= 300 and bounds[2] >= 290 and bounds[1] <= 1290 and bounds[3] >= 1100
+            focused = node.get("focused") is True
+            if wanted_field or focused or text in control_labels or (song and song in text and bounds[1] < 400):
+                control = dict(text=text, bounds=bounds, editable=editable, focused=focused,
+                               actual_text=node.get("actual_text"))
+                if control not in controls:
+                    controls.append(control)
+        if len(controls) > 30:
+            raise Halt("填写界面回执不唯一")
+        return dict(controls=controls, expires_at_ns=expires)
+
+    original = state.get("title_requested") or ""
+    fill_settings = dict(title=state["title"], tags=state["tags"], song=song,
+                         truncated_title=original[:20] if state.get("replace_truncated_title") else None,
+                         enter_form=state["status"] == "music_selected", verify_only=verify_only,
+                         interval_ms=round(phone.control.interval*1000))
+    phone.control._native_action("fill_draft", fill=fill_settings, on_callback=evidence)
+    if not verify_only:
+        state.pop("replace_truncated_title", None)
+        phone.control.record("filled_verified")
+
+
 @measured("save", 1, 2)
 def save_draft(phone: Phone, state: dict, state_path: Path) -> list[dict]:
     if phone.control.native_executable:
@@ -906,7 +954,7 @@ def persist_draft_phase(state: dict, path: Path, current: str, target: str, **ch
             or not state.get("run_id") or any(stored.get(field) != state.get(field) for field in fields)):
         raise Halt("原草稿状态已变化，停止保存")
     changed = dict(state, status=target, **changes)
-    if target != current and target in ("save_requested", "album_open"):
+    if target != current and target in ("save_requested", "album_open", "filling"):
         changed["history"] = [*state.get("history", []), dict(status=target, time=datetime.now().isoformat())]
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, prefix=".draft-save-", delete=False) as tmp:
         temporary = Path(tmp.name)
@@ -1081,7 +1129,10 @@ def compose(args: argparse.Namespace) -> None:
             checkpoint(state,path,"filled_verified")
         if state["status"] == "filled_verified":
             if status == "filled_verified":
-                check_text(phone,state,phone.screen())
+                if phone.control.native_executable:
+                    fill_native(phone, state, verify_only=True)
+                else:
+                    check_text(phone,state,phone.screen())
             profile_lines = save_draft(phone,state,path)
         verify_draft(phone,state,path,start_lines=profile_lines)
 

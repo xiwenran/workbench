@@ -31,6 +31,7 @@ const MAX_TEXT: usize = 16 * 1024;
 const MAX_REQUEST: u64 = 100 * 1024;
 mod save;
 mod selection;
+mod text;
 
 pub(crate) fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     let mut next_fd = || {
@@ -108,6 +109,9 @@ enum Action {
     SelectImages {
         selection: selection::Input,
     },
+    FillDraft {
+        fill: text::Input,
+    },
 }
 
 fn serve(
@@ -141,7 +145,7 @@ fn serve(
             let base = Instant::now();
             let limit = if matches!(
                 &request.action,
-                Action::SaveDraft { .. } | Action::SelectImages { .. }
+                Action::SaveDraft { .. } | Action::SelectImages { .. } | Action::FillDraft { .. }
             ) {
                 75_000_000_000
             } else {
@@ -170,6 +174,14 @@ fn serve(
                     deadline,
                     selection,
                     evidence.as_ref().ok_or("缺少本次手机截图目录")?,
+                ),
+                Action::FillDraft { fill } => text::run(
+                    &mut controller,
+                    &mut requests,
+                    &mut replies,
+                    last,
+                    deadline,
+                    fill,
                 ),
                 action => controller.issue(action, deadline),
             }
@@ -314,7 +326,7 @@ impl Controller {
                 }
                 self.send(&clipboard(text.as_bytes()), deadline)?;
             }
-            Action::SaveDraft { .. } | Action::SelectImages { .. } => {
+            Action::SaveDraft { .. } | Action::SelectImages { .. } | Action::FillDraft { .. } => {
                 return Err("抖音草稿流程需要本次状态回执".into())
             }
         }

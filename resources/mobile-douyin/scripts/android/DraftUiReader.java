@@ -39,6 +39,8 @@ public final class DraftUiReader {
         attribute(out,"package",call(node,"getPackageName"));
         attribute(out,"resource-id",call(node,"getViewIdResourceName"));
         attribute(out,"clickable",call(node,"isClickable"));
+        attribute(out,"focused",call(node,"isFocused"));
+        attribute(out,"showing-hint",call(node,"isShowingHintText"));
         Object rect = Class.forName("android.graphics.Rect").getConstructor().newInstance();
         call(node,"getBoundsInScreen",rect);
         Class<?> rc = rect.getClass();

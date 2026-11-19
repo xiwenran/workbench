@@ -13,6 +13,26 @@ import worker
 
 
 class WorkerRecoveryTests(unittest.TestCase):
+    def test_native_filled_draft_replay_uses_read_only_field_values(self):
+        state = {'run_id': 'abc12345', 'status': 'filled_verified', 'title': '原题', 'tags': ['一', '二', '三', '四', '五']}
+        phone = Mock()
+        phone.control.interval = .3
+        phone.screen.return_value = [dict(text='添加标题', actual_text='添加标题', focused=True, editable=True, bounds=[200,1040,900,1170])]
+        saved = dict(state)
+
+        def readback(kind, *, fill, on_callback):
+            self.assertEqual(kind, 'fill_draft')
+            self.assertIs(fill['verify_only'], True)
+            self.assertEqual(on_callback('screen')['controls'][0]['actual_text'], '添加标题')
+            self.assertIs(on_callback('screen')['controls'][0]['focused'], True)
+            with self.assertRaisesRegex(worker.draft.Halt, '原草稿状态'):
+                on_callback('reserve')
+
+        phone.control._native_action.side_effect = readback
+        worker.draft.fill_native(phone, state, verify_only=True)
+        self.assertEqual(state, saved)
+        phone.control.record.assert_not_called()
+
     def test_native_selection_restarts_in_editor_readback_after_next_was_requested(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'task.json'
