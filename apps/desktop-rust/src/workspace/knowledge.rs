@@ -18,6 +18,8 @@ pub(crate) use edit::{drafts, Editor};
 pub(crate) mod notes;
 #[path = "knowledge_reading.rs"]
 pub(crate) mod reading;
+#[path = "knowledge_attachments.rs"]
+pub(crate) mod attachments;
 
 const MAX_TEXT: u64 = 1 << 20;
 const MAX_IMAGE: u64 = 10 << 20;
@@ -532,6 +534,7 @@ pub(crate) fn asset(app_data: &Path, library: &str, scope: &str, path: &str) -> 
 }
 
 pub(crate) fn attachment(app_data: &Path, library: &str, scope: &str, path: &str) -> Result<(&'static str, Vec<u8>), String> {
+    let path = attachments::relative(path, false)?;
     let extension = path.rsplit_once('.').map(|(_, suffix)| suffix.to_ascii_lowercase()).unwrap_or_default();
     let mime = match extension.as_str() {
         "pdf" => "application/pdf",
@@ -692,6 +695,8 @@ mod tests {
         fs::hard_link(vault.join("课堂外/保留.pdf"), vault.join("课堂/硬链接.pdf")).unwrap();
         let exported = attachment(&app_data, "classroom", scope, "课堂/课件资料.pdf").unwrap();
         assert_eq!(exported, ("application/pdf", data.to_vec()));
+        fs::write(vault.join("课堂/config-reference.txt"), b"synthetic fixture").unwrap();
+        assert!(attachment(&app_data, "classroom", scope, "课堂/config-reference.txt").is_err());
         for path in ["课堂外/保留.pdf", "课堂/伪装.pdf", "课堂/脚本.txt", "课堂/硬链接.pdf"] {
             assert!(attachment(&app_data, "classroom", scope, path).is_err());
         }
@@ -700,6 +705,34 @@ mod tests {
             std::os::unix::fs::symlink(vault.join("课堂外/保留.pdf"), vault.join("课堂/链接.pdf")).unwrap();
             assert!(attachment(&app_data, "classroom", scope, "课堂/链接.pdf").is_err());
         }
+        let projects = root.join("projects");
+        fs::create_dir(&projects).unwrap();
+        let workspace = crate::workspace::Workspace::new(app_data.clone(), projects);
+        let created = workspace.create_project(&json!({"name":"附件来源"})).unwrap();
+        let project = &created["project"];
+        let materials = Path::new(project["path"].as_str().unwrap()).join("素材");
+        fs::create_dir_all(materials.join("示例")).unwrap();
+        fs::write(materials.join("讲义.pdf"), data).unwrap();
+        fs::write(materials.join("config-reference.txt"), b"synthetic fixture").unwrap();
+        fs::write(materials.join("archive.tar"), b"unsupported").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(vault.join("课堂外/保留.pdf"), materials.join("链接.pdf")).unwrap();
+        let mut browse = json!({"projectId":project["id"],"sourceDirectory":"素材","directory":"课堂"});
+        let result = attachments::browse(&workspace, &app_data, &browse).unwrap();
+        let paths: Vec<_> = result["entries"].as_array().unwrap().iter()
+            .map(|entry| entry["path"].as_str().unwrap()).collect();
+        assert_eq!(paths, ["素材/示例", "素材/讲义.pdf"]);
+        assert!(result["directories"].as_array().unwrap().iter().any(|entry| entry["path"] == "课堂/分组"));
+        browse["directory"] = "课堂外".into();
+        assert!(attachments::browse(&workspace, &app_data, &browse).is_err());
+        browse["directory"] = "课堂".into();
+        browse["sourceDirectory"] = "素材/..".into();
+        assert!(attachments::browse(&workspace, &app_data, &browse).is_err());
+        let unsuitable = workspace.create_project(&json!({"name":"config-示例"})).unwrap();
+        browse["projectId"] = unsuitable["project"]["id"].clone();
+        browse["sourceDirectory"] = ".".into();
+        assert!(attachments::browse(&workspace, &app_data, &browse).is_err());
+        assert!(attachments::relative("课堂/archive.pem", true).is_err());
         config["libraries"][0]["enabled"] = false.into();
         fs::write(&path,config.to_string()).unwrap();
         assert!(asset(&app_data,"classroom",scope,"课堂/示意.png").is_err());

@@ -325,7 +325,7 @@ fn recover_pending(project: &str, root: &Dir, path: &Path) -> Result<bool, Box<d
     Ok(recovered)
 }
 
-pub(super) fn project_directory(
+pub(in crate::workspace) fn project_directory(
     workspace: &Workspace,
     id: &str,
 ) -> Result<(Value, PathBuf, Dir), Box<dyn Error>> {
