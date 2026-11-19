@@ -680,6 +680,7 @@ impl Runner {
             .arg(&self.script).arg("--data-root").arg(&self.root).arg(action)
             .current_dir(&self.root).env_clear().env("PATH",&self.path)
             .env("WORKBENCH_MOBILE_UI_EXE", executable)
+            .env("WORKBENCH_MOBILE_ADB_EXE", &self.adb)
             .envs(self.home.as_ref().map(|value|("HOME",value)))
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
             .map_err(|_|"手机任务辅助进程未启动")?;

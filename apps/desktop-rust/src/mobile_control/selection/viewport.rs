@@ -14,6 +14,9 @@ pub(in crate::mobile_control) struct Evidence {
 }
 
 impl Evidence {
+    pub(in crate::mobile_control) fn directory(&self) -> std::io::Result<Dir> {
+        self.dir.try_clone()
+    }
     pub(in crate::mobile_control) fn from_descriptor(
         fd: RawFd,
         instance: String,

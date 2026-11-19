@@ -2,6 +2,7 @@ import argparse
 import base64
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -13,6 +14,20 @@ import worker
 
 
 class WorkerRecoveryTests(unittest.TestCase):
+    def test_rust_session_cancellation_signals_cleanup_without_killing_the_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            control = worker.draft.NativeControl('sample', Path(directory))
+            receiver, control.native_cancel = os.pipe()
+            try:
+                control.native_session = True
+                control.native = Mock()
+                control._interrupt_native()
+                self.assertEqual(os.read(receiver,1), b'')
+                control.native.stdin.close.assert_called_once()
+                control.native.kill.assert_not_called()
+            finally:
+                os.close(receiver)
+
     def test_native_pending_music_only_reads_back_without_selecting_again(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'task.json'

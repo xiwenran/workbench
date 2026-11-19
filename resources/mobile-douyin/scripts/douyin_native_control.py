@@ -67,10 +67,13 @@ class NativeControl:
         if not re.fullmatch(r'[A-Za-z0-9._:-]+', serial):
             raise ValueError('无效设备序列号')
         self.serial, self.root, self.interval = serial, evidence, interval
-        self.adb_prefix = ['adb', '-P', str(adb_port or int(os.environ.get('ANDROID_ADB_SERVER_PORT', '5038'))), '-s', serial]
+        self.native_executable = os.environ.get('WORKBENCH_MOBILE_UI_EXE')
+        adb = os.environ.get('WORKBENCH_MOBILE_ADB_EXE', 'adb') if self.native_executable else 'adb'
+        self.adb_prefix = [adb, '-P', str(adb_port or int(os.environ.get('ANDROID_ADB_SERVER_PORT', '5038'))), '-s', serial]
         self.sock = self.server = self.lock = self.log = None
         self.native = None
-        self.native_executable = os.environ.get('WORKBENCH_MOBILE_UI_EXE')
+        self.native_session = False
+        self.native_cancel = None
         self.native_request = 0
         self.native_failed = False
         self.sequence = 0
@@ -92,6 +95,10 @@ class NativeControl:
 
     def __enter__(self):
         try:
+            if self.native_executable:
+                self._open_native()
+                self.record('connected', transport='scrcpy-uhid')
+                return self
             self.lock = (self.root.parent / ('device-' + self.serial + '.lock')).open('a')
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             executable = shutil.which('scrcpy')
@@ -131,13 +138,10 @@ class NativeControl:
                 time.sleep(.1)
             if not self.sock:
                 raise RuntimeError('原生控制连接超时；停止，不重试旧桌面窗口或 ADB 点击路线')
-            if self.native_executable:
-                self._open_native()
-            else:
-                self.sock.settimeout(3)
-                threading.Thread(target=self._drain, daemon=True).start()
-                self._create(21, b'Draft Touch', TOUCH)
-                self._create(22, b'Draft Keyboard', KEYBOARD)
+            self.sock.settimeout(3)
+            threading.Thread(target=self._drain, daemon=True).start()
+            self._create(21, b'Draft Touch', TOUCH)
+            self._create(22, b'Draft Keyboard', KEYBOARD)
             time.sleep(.5)
             devices = self.adb('shell', 'dumpsys', 'input').decode(errors='replace')
             if not all(name in devices for name in ('Draft Touch', 'Draft Keyboard')):
@@ -160,15 +164,23 @@ class NativeControl:
     def _open_native(self):
         if not Path(self.native_executable).is_absolute():
             raise RuntimeError('工作台手机控制组件路径无效')
-        self.sock.setblocking(True)
-        fd = self.sock.fileno()
-        evidence = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        evidence = parent = cancel_read = cancel_write = None
         try:
-            self.native = subprocess.Popen([self.native_executable, '--mobile-control', str(fd), str(evidence), self.instance],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, pass_fds=(fd, evidence,))
+            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            evidence = os.open(self.root, flags)
+            parent = os.open(self.root.parent, flags)
+            cancel_read, cancel_write = os.pipe()
+            self.log = (self.root / f'{self.instance}-control.log').open('xb')
+            self.native = subprocess.Popen([self.native_executable, '--mobile-control', str(evidence), str(parent),
+                str(cancel_read), self.serial, self.instance, self.root.name], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=self.log, pass_fds=(evidence, parent, cancel_read))
+            self.native_session = True
+            self.native_cancel, cancel_write = cancel_write, None
         finally:
-            os.close(evidence)
-        if self._native_reply(4).get('ready') is not True:
+            for fd in (evidence, parent, cancel_read, cancel_write):
+                if fd is not None:
+                    os.close(fd)
+        if self._native_reply(40).get('ready') is not True:
             raise RuntimeError('工作台手机控制组件未完成握手')
 
     def _native_reply(self, timeout):
@@ -237,6 +249,13 @@ class NativeControl:
         return result.get('value')
 
     def _interrupt_native(self):
+        if self.native_session:
+            self._signal_cancel()
+            try:
+                self.native.stdin.close()
+            except OSError:
+                pass
+            return
         try:
             self.sock.shutdown(socket.SHUT_RDWR)
         except OSError:
@@ -245,6 +264,11 @@ class NativeControl:
             self.native.kill()
         except OSError:
             pass
+
+    def _signal_cancel(self):
+        if self.native_cancel is not None:
+            fd, self.native_cancel = self.native_cancel, None
+            os.close(fd)
 
     def _create(self, ident: int, name: bytes, descriptor: bytes):
         self.sock.sendall(struct.pack('>BHHHB', 12, ident, 0, 0, len(name)) + name + struct.pack('>H', len(descriptor)) + descriptor)
@@ -342,14 +366,18 @@ class NativeControl:
             native, self.native = self.native, None
             try:
                 native.stdin.close()
-                native.wait(timeout=3)
+                native.wait(timeout=7 if self.native_session else 3)
             except (OSError, subprocess.TimeoutExpired):
                 try:
-                    native.kill()
+                    if self.native_session:
+                        self._signal_cancel()
+                    else:
+                        native.kill()
                     native.wait(timeout=3)
                 except (OSError, subprocess.TimeoutExpired) as error:
                     self.record('cleanup_warning', operation='stop_native_control', error=str(error))
             finally:
+                self._signal_cancel()
                 native.stdout.close()
         if self.sock:
             try:

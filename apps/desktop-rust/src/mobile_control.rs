@@ -5,7 +5,7 @@ use std::{
     ffi::OsString,
     io::{self, BufRead, Read, Write},
     net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream},
-    os::fd::{FromRawFd, RawFd},
+    os::fd::RawFd,
     thread,
     time::{Duration, Instant},
 };
@@ -32,6 +32,7 @@ const MAX_REQUEST: u64 = 100 * 1024;
 mod music;
 mod save;
 mod selection;
+mod session;
 mod text;
 mod verification;
 
@@ -43,36 +44,43 @@ pub(crate) fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Bo
             .filter(|fd| *fd >= 3)
             .ok_or("手机控制连接描述符无效")
     };
-    let (fd, evidence) = (next_fd()?, next_fd()?);
+    let (evidence_fd, parent_fd, cancel_fd) = (next_fd()?, next_fd()?, next_fd()?);
+    let serial = args
+        .next()
+        .and_then(|arg| arg.into_string().ok())
+        .ok_or("手机序列号无效")?;
     let instance = args
         .next()
         .and_then(|arg| arg.into_string().ok())
         .ok_or("手机截图会话编号无效")?;
-    if fd == evidence || args.next().is_some() {
+    let leaf = args
+        .next()
+        .and_then(|arg| arg.into_string().ok())
+        .ok_or("手机截图目录名无效")?;
+    if evidence_fd == parent_fd
+        || cancel_fd == evidence_fd
+        || cancel_fd == parent_fd
+        || args.next().is_some()
+    {
         return Err("手机控制连接参数无效".into());
     }
-    let mut kind = 0;
-    let mut size = std::mem::size_of_val(&kind) as libc::socklen_t;
-    let status = unsafe {
-        libc::getsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            libc::SO_TYPE,
-            (&mut kind as *mut libc::c_int).cast(),
-            &mut size,
-        )
-    };
-    if status != 0 || kind != libc::SOCK_STREAM {
-        return Err("手机控制需要已连接的本地控制套接字".into());
+    for fd in [evidence_fd, parent_fd, cancel_fd] {
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+            return Err("手机会话描述符无法封闭".into());
+        }
     }
-    // The isolated helper owns the inherited socket for this scrcpy session.
-    let socket = unsafe { TcpStream::from_raw_fd(fd) };
-    let evidence = selection::Evidence::from_descriptor(evidence, instance)?;
+    let evidence = selection::Evidence::from_descriptor(evidence_fd, instance.clone())?;
+    let directory = evidence.directory()?;
+    let parent = session::parent_directory(parent_fd, &directory, &leaf)?;
+    let cancel = session::Cancellation::monitor(cancel_fd)?;
+    let (session, socket) =
+        session::Session::open(&serial, &instance, &directory, &parent, cancel)?;
     serve(
         socket,
         Some(evidence),
         io::stdin().lock(),
         io::stdout().lock(),
+        || session.verify_input_devices(),
     )
 }
 
@@ -130,8 +138,10 @@ fn serve(
     evidence: Option<selection::Evidence>,
     mut requests: impl BufRead,
     mut replies: impl Write,
+    startup: impl FnOnce() -> Result<(), Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
     let mut controller = Controller::new(socket)?;
+    startup()?;
     write_reply(&mut replies, &json!({"ready":true}))?;
     let mut line = Vec::new();
     let mut last = 0;
@@ -479,7 +489,14 @@ fn mobile_control_emits_legacy_hid_frames_and_stops_before_an_invalid_tap() {
 "#
     );
     let mut replies = Vec::new();
-    serve(sender, None, Cursor::new(input.as_bytes()), &mut replies).unwrap();
+    serve(
+        sender,
+        None,
+        Cursor::new(input.as_bytes()),
+        &mut replies,
+        || Ok(()),
+    )
+    .unwrap();
     let mut wire = Vec::new();
     peer.read_to_end(&mut wire).unwrap();
     let touch_create = create(TOUCH_ID, b"Draft Touch", TOUCH);
@@ -510,7 +527,7 @@ fn mobile_control_emits_legacy_hid_frames_and_stops_before_an_invalid_tap() {
     let (mut peer, _) = listener.accept().unwrap();
     let request = b"{\"id\":1,\"expires_at_ns\":1,\"action\":{\"kind\":\"tap\",\"x\":0,\"y\":0}}\n";
     let mut replies = Vec::new();
-    serve(sender, None, Cursor::new(request), &mut replies).unwrap();
+    serve(sender, None, Cursor::new(request), &mut replies, || Ok(())).unwrap();
     let mut wire = Vec::new();
     peer.read_to_end(&mut wire).unwrap();
     assert_eq!(
