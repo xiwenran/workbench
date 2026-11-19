@@ -259,6 +259,7 @@ const elements = new Map([
   [53, document.getElementById('rongjing-collage-sources')],
   [54, document.getElementById('rongjing-clean-source')],
   [55, document.getElementById('rongjing-page-video-preview')],
+  [56, document.getElementById('rongjing-embed-video-sources')],
 ]);
 let wasm;
 let eventSource;
@@ -831,6 +832,38 @@ async function importRongjing(input) {
   transfer(JSON.stringify({project, group, files: imported, error}), (ptr, len) => wasm.finish_rongjing_import(ptr, len));
   refreshCollagePreview();
   refreshCleanPreview();
+}
+
+async function importRongjingVideos(input) {
+  const project = new FormData(rongjingForm).get('project');
+  const files = [...input.files].filter(file => /\.(mp4|mov|m4v|avi|mkv|webm)$/i.test(file.name)
+    && !(file.webkitRelativePath || file.name).split('/').some(part => part.startsWith('.') || part.startsWith('~$')));
+  input.value = '';
+  if (!project || !wasm.begin_rongjing_import()) return;
+  if (input.hasAttribute('webkitdirectory')) {
+    const order = new Intl.Collator('zh-CN', {numeric:true});
+    files.sort((a,b) => order.compare(a.webkitRelativePath,b.webkitRelativePath));
+  }
+  const output = document.getElementById('rongjing-embed-video-sources');
+  const imported = [], errors = [];
+  for (const file of files) {
+    if (new FormData(rongjingForm).get('project') !== project) break;
+    output.textContent = '正在导入 ' + file.name;
+    try {
+      const query = new URLSearchParams({kind:'video',name:file.name});
+      const reply = await fetch('/api/projects/' + encodeURIComponent(project) + '/rongjing/assets?' + query, {
+        method:'POST', credentials:'same-origin', redirect:'error',
+        headers:{'Content-Type':'application/octet-stream'}, body:file,
+      });
+      const asset = await reply.json();
+      if (!reply.ok || asset.kind !== 'video' || !asset.assetId) throw new Error(asset.error || '视频导入失败');
+      imported.push(asset);
+    } catch (error) {
+      errors.push(file.name + '：' + (error instanceof Error ? error.message : '视频导入失败'));
+    }
+  }
+  const error = files.length ? errors.join('。') : '没有找到可导入的视频文件。';
+  transfer(JSON.stringify({project,files:imported,error}), (ptr,len) => wasm.finish_rongjing_video_import(ptr,len));
 }
 
 let refreshCleanPreview = () => {};
@@ -4265,6 +4298,9 @@ try {
   });
   for (const id of ['rongjing-files', 'rongjing-folder']) {
     document.getElementById(id).addEventListener('change', event => void importRongjing(event.currentTarget));
+  }
+  for (const id of ['rongjing-embed-video-files','rongjing-embed-video-folder']) {
+    document.getElementById(id).addEventListener('change',event=>void importRongjingVideos(event.currentTarget));
   }
   const documentExport = document.querySelector('#rongjing-document-export form');
   documentExport.addEventListener('submit', async event => {

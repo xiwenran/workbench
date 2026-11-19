@@ -340,7 +340,7 @@ pub(super) fn import(
     Ok(dto(&index))
 }
 
-fn hash_copy(mut source: impl Read, mut output: impl Write) -> io::Result<String> {
+pub(super) fn hash_copy(mut source: impl Read, mut output: impl Write) -> io::Result<String> {
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     let mut total = 0u64;

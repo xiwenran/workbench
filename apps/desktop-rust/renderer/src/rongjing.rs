@@ -14,6 +14,7 @@ const COLLAGE_PREVIEW: u32 = 52;
 const COLLAGE_SOURCES: u32 = 53;
 const CLEAN_SOURCES: u32 = 54;
 const PAGE_VIDEO_PREVIEW:u32=55;
+const EMBED_VIDEO_SOURCES:u32=56;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Request {
@@ -35,6 +36,7 @@ struct Page {
     catalogue_loaded: bool,
     requests: HashMap<u32, Request>,
     sources: Vec<(String, String)>,
+    videos: Vec<(String,String)>,
     group: String,
     importing: bool,
     uncertain: bool,
@@ -64,6 +66,8 @@ pub(super) fn workspace(value: &Value) {
             if page.project.as_deref() != Some(id) {
                 page.project = Some(id.to_owned());
                 page.sources.clear();
+                page.videos.clear();
+                markup_for(EMBED_VIDEO_SOURCES,"");
                 page.collage_items.clear();
                 page.collage_current = None;
                 page.collage_page = 0;
@@ -321,7 +325,12 @@ pub unsafe extern "C" fn submit_rongjing(ptr: *mut u8, len: usize) {
     };
     PAGE.with(|page| {
         let mut page = page.borrow_mut();
-        if !page.can_submit() || (value["mode"] != "ai-background" && page.sources.is_empty()) { return; }
+        let available=match value["mode"].as_str(){
+            Some("ai-background")=>true,
+            Some("video")=>!page.videos.is_empty(),
+            _=>!page.sources.is_empty(),
+        };
+        if !page.can_submit() || !available { return; }
         let Some(id) = value["submissionId"].as_str().filter(|id| thread_id(id)) else { return; };
         let payload = if value["mode"] == "collage" {
             match page.collage_payload(&value) {
@@ -335,6 +344,19 @@ pub unsafe extern "C" fn submit_rongjing(ptr: *mut u8, len: usize) {
                     return;
                 }
             }
+        } else if value["mode"] == "video" {
+            let keys:Vec<_>=value["templateKeys"].as_array().into_iter().flatten().filter_map(Value::as_str)
+                .filter(|key|page.templates.iter().any(|template|template==key)).collect();
+            if keys.is_empty(){
+                page.notice="请先选择套用的屏幕模板。".into();
+                page.render_controls();
+                return;
+            }
+            json!({"kind":"video","submissionId":id,"templateKeys":keys,
+                "assetIds":page.videos.iter().map(|(id,_)|id).collect::<Vec<_>>(),
+                "maxWidth":value["maxWidth"].as_str().and_then(|text|text.parse::<u32>().ok()).unwrap_or(0),
+                "realismEnabled":value["realismEnabled"]=="on",
+                "realismStrength":value["realismStrength"].as_str().and_then(|text|text.parse::<u8>().ok()).unwrap_or(0)})
         } else if value["mode"] == "page-video" {
             let keys: Vec<_> = value["templateKeys"].as_array().into_iter().flatten().filter_map(Value::as_str)
                 .filter(|key| page.templates.iter().any(|template| template == key)).collect();
@@ -397,6 +419,32 @@ fn page_video_settings(value:&Value)->Value {
         "realismStrength":value["realismStrength"].as_str().and_then(|text|text.parse::<u8>().ok()).unwrap_or(0),
         "musicMode":value["pageMusicMode"],"musicIds":value["pageMusicIds"],
         "musicVolume":value["pageMusicVolume"].as_str().and_then(|text|text.parse::<u8>().ok()).unwrap_or(35)})
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn finish_rongjing_video_import(ptr:*mut u8,len:usize) {
+    let bytes=Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr,len));
+    let Ok(value)=serde_json::from_slice::<Value>(&bytes)else{return;};
+    PAGE.with(|page|{
+        let mut page=page.borrow_mut();
+        if !page.importing{return;}
+        page.importing=false;
+        if page.project.as_deref()==value["project"].as_str(){
+            let files=value["files"].as_array().into_iter().flatten().filter_map(|file|{
+                let id=file["assetId"].as_str()?;
+                let (uuid,ext)=id.rsplit_once('.')?;
+                if !thread_id(uuid) || !matches!(ext,"mp4"|"mov"|"m4v"|"avi"|"mkv"|"webm"){return None;}
+                Some((id.to_owned(),file["name"].as_str()?.to_owned()))
+            }).collect::<Vec<_>>();
+            if !files.is_empty(){page.videos=files;}
+            page.notice=value["error"].as_str().unwrap_or_default().to_owned();
+        }
+        let names=page.videos.iter().map(|(_,name)|escape(name)).collect::<Vec<_>>().join("、");
+        markup_for(EMBED_VIDEO_SOURCES,&if names.is_empty(){String::new()}else{
+            format!("<p title=\"{names}\">已导入 {} 段视频</p>",page.videos.len())
+        });
+        page.render_controls();
+    });
 }
 
 #[no_mangle]
@@ -754,7 +802,8 @@ impl Page {
         let batch = if self.can_start() && !self.templates.is_empty() { "" } else { " disabled" };
         let clean = if self.can_start() { "" } else { " disabled" };
         let background = if self.can_submit() { "" } else { " disabled" };
-        let mut output = format!("<div class=\"rongjing-actions\"><input type=\"hidden\" name=\"project\" value=\"{project}\"><button type=\"submit\" value=\"batch\" formnovalidate{batch}>合成图片</button><button type=\"submit\" value=\"collage\"{collage}>生成拼图</button><button type=\"submit\" value=\"dewatermark\" formnovalidate{clean}>去水印导出</button><button type=\"submit\" value=\"ai-background\" formnovalidate{background}>生成背景</button><button type=\"submit\" value=\"page-video\" formnovalidate{batch}>导出翻页视频</button>");
+        let embed=if self.can_submit()&&!self.videos.is_empty()&&!self.templates.is_empty(){""}else{" disabled"};
+        let mut output = format!("<div class=\"rongjing-actions\"><input type=\"hidden\" name=\"project\" value=\"{project}\"><button type=\"submit\" value=\"batch\" formnovalidate{batch}>合成图片</button><button type=\"submit\" value=\"collage\"{collage}>生成拼图</button><button type=\"submit\" value=\"dewatermark\" formnovalidate{clean}>去水印导出</button><button type=\"submit\" value=\"ai-background\" formnovalidate{background}>生成背景</button><button type=\"submit\" value=\"page-video\" formnovalidate{batch}>导出翻页视频</button><button type=\"submit\" value=\"video\" formnovalidate{embed}>导出套模板视频</button>");
         if self.running() {
             let dis = if self.pending(Request::Cancel) {
                 " disabled"
@@ -801,6 +850,7 @@ impl Page {
         let background = self.job["kind"] == "ai-background";
         let status = match self.job["status"].as_str() {
             Some("running") if self.job["kind"] == "page-video" => "正在生成翻页视频",
+            Some("running") if self.job["kind"] == "video" => "正在将视频套入屏幕模板",
             Some("running") if background => "正在生成背景",
             Some("running") => "正在合成",
             Some("completed") => "已完成",

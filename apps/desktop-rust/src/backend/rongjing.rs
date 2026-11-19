@@ -37,6 +37,7 @@ mod clean;
 mod background;
 mod page_video;
 mod music;
+mod video_embed;
 
 const MAX_INPUT: usize = 20 * 1024 * 1024;
 const MAX_PREVIEW: usize = 160 * 1024 * 1024;
@@ -198,6 +199,7 @@ pub(super) enum Action {
     Music,
     MusicTrack(String),
     UploadMusic(String),
+    UploadVideo(String),
     CollageTemplates,
     SaveCollageTemplate(String),
     TrashCollageTemplate(String),
@@ -257,6 +259,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
             match (method, rest) {
                 (&Method::POST, ["sources"]) => Some(Action::Upload(project)),
                 (&Method::POST, ["music"]) => Some(Action::UploadMusic(project)),
+                (&Method::POST, ["assets"]) => Some(Action::UploadVideo(project)),
                 (&Method::GET, ["sources", source]) => {
                     Some(Action::Source(project, (*source).into()))
                 }
@@ -291,6 +294,9 @@ pub(super) async fn handle(
 ) -> Response<Body> {
     if let Action::UploadMusic(project)=action {
         return upload_music(backend,project,request).await;
+    }
+    if let Action::UploadVideo(project)=action {
+        return upload_video(backend,project,request).await;
     }
     let mut original = false;
     let preview_range = if matches!(&action, Action::ReadPreview(_) | Action::Result(_,_,_) | Action::MusicTrack(_)) {
@@ -343,7 +349,6 @@ pub(super) async fn handle(
 }
 
 async fn upload_music(backend:Arc<Backend>,project:String,request:Request<Incoming>)->Response<Body>{
-    use tokio::io::AsyncWriteExt as _;
     let recognized=request.headers().get(header::CONTENT_TYPE).and_then(|value|value.to_str().ok())
         .is_some_and(|value|value=="application/octet-stream");
     let name=request.headers().get("x-rongjing-filename").and_then(|value|value.to_str().ok())
@@ -353,20 +358,7 @@ async fn upload_music(backend:Arc<Backend>,project:String,request:Request<Incomi
     };
     let selected=match project_root(&backend,&project){Ok(path)=>path,Err(message)=>return error(StatusCode::BAD_REQUEST,&message)};
     let temp=match tempfile::NamedTempFile::new(){Ok(file)=>file,Err(_)=>return error(StatusCode::INTERNAL_SERVER_ERROR,"音乐暂存失败")};
-    let file=match temp.reopen(){Ok(file)=>file,Err(_)=>return error(StatusCode::INTERNAL_SERVER_ERROR,"音乐暂存失败")};
-    let mut file=tokio::fs::File::from_std(file);
-    let mut body=Limited::new(request.into_body(),music::MAX_UPLOAD as usize);
-    let mut bytes=0u64;
-    while let Some(frame)=body.frame().await {
-        let Ok(frame)=frame else{return error(StatusCode::PAYLOAD_TOO_LARGE,"音乐来源超过 1 GiB 或上传中断");};
-        if let Ok(data)=frame.into_data(){
-            if file.write_all(&data).await.is_err(){return error(StatusCode::INTERNAL_SERVER_ERROR,"音乐暂存失败");}
-            bytes+=data.len() as u64;
-        }
-    }
-    if bytes==0 {return error(StatusCode::BAD_REQUEST,"音乐文件为空");}
-    if file.flush().await.is_err(){return error(StatusCode::INTERNAL_SERVER_ERROR,"音乐暂存失败");}
-    drop(file);
+    if let Err((status,message))=read_media_upload(request.into_body(),&temp).await{return error(status,message);}
     match tokio::task::spawn_blocking(move || {
         music::import(&backend,&backend.engine.app_data,&project,&selected,&name,temp.path())
     }).await {
@@ -374,6 +366,45 @@ async fn upload_music(backend:Arc<Backend>,project:String,request:Request<Incomi
         Ok(Err(message))=>error(StatusCode::BAD_REQUEST,&message),
         Err(_)=>error(StatusCode::INTERNAL_SERVER_ERROR,"音乐导入失败"),
     }
+}
+
+async fn upload_video(backend:Arc<Backend>,project:String,request:Request<Incoming>)->Response<Body>{
+    let name=request.uri().query().and_then(|query|tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
+        .and_then(|query| {
+            if !query.query_pairs().any(|(key,value)|key=="kind"&&value=="video"){return None;}
+            query.query_pairs().find(|(key,_)|key=="name").map(|(_,value)|value.into_owned())
+        });
+    let Some(name)=name else{return error(StatusCode::BAD_REQUEST,"请选择要处理的原视频");};
+    let selected=match project_root(&backend,&project){Ok(path)=>path,Err(message)=>return error(StatusCode::BAD_REQUEST,&message)};
+    let dir=match source_directory(&backend,&project){Ok(path)=>path,Err(message)=>return error(StatusCode::BAD_REQUEST,&message)};
+    let temp=match tempfile::NamedTempFile::new_in(&dir){Ok(file)=>file,Err(_)=>return error(StatusCode::INTERNAL_SERVER_ERROR,"视频暂存失败")};
+    let bytes=match read_media_upload(request.into_body(),&temp).await {
+        Ok(bytes)=>bytes,Err((status,message))=>return error(status,message),
+    };
+    match tokio::task::spawn_blocking(move || video_embed::upload(&backend,&project,&selected,&dir,&name,temp,bytes)).await {
+        Ok(Ok(asset))=>json_response(StatusCode::CREATED,asset),
+        Ok(Err(message))=>error(StatusCode::BAD_REQUEST,&message),
+        Err(_)=>error(StatusCode::INTERNAL_SERVER_ERROR,"视频导入失败"),
+    }
+}
+
+async fn read_media_upload(body:Incoming,temp:&tempfile::NamedTempFile)->Result<u64,(StatusCode,&'static str)>{
+    use tokio::io::AsyncWriteExt as _;
+    let unavailable=(StatusCode::INTERNAL_SERVER_ERROR,"媒体暂存失败");
+    let file=temp.reopen().map_err(|_|unavailable)?;
+    let mut file=tokio::fs::File::from_std(file);
+    let mut body=Limited::new(body,music::MAX_UPLOAD as usize);
+    let mut bytes=0u64;
+    while let Some(frame)=body.frame().await {
+        let frame=frame.map_err(|_|(StatusCode::PAYLOAD_TOO_LARGE,"媒体来源超过 1 GiB 或上传中断"))?;
+        if let Ok(data)=frame.into_data(){
+            file.write_all(&data).await.map_err(|_|unavailable)?;
+            bytes+=data.len() as u64;
+        }
+    }
+    if bytes==0 {return Err((StatusCode::BAD_REQUEST,"媒体文件为空"));}
+    file.flush().await.map_err(|_|unavailable)?;
+    Ok(bytes)
 }
 
 fn execute(
@@ -388,7 +419,7 @@ fn execute(
     let result = match action {
         Action::Templates => {
             let (templates, unreadable) = templates(&root)?;
-            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"dewatermark":true,"dewatermarkPreview":true,"aiBackground":true,"pageVideo":true,"pageVideoPreview":true,"bgm":true,"diversify":true,"resolution":true,"templateOutputSize":true,"realism":true},
+            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"dewatermark":true,"dewatermarkPreview":true,"aiBackground":true,"video":true,"pageVideo":true,"pageVideoPreview":true,"bgm":true,"diversify":true,"resolution":true,"templateOutputSize":true,"realism":true},
                 "templates":templates.iter().map(Template::dto).collect::<Vec<_>>(),"unreadableKeys":unreadable})
         }
         Action::Background(key) => {
@@ -405,6 +436,7 @@ fn execute(
             return super::videos::scoped_media(root,name,track.mime,preview_range);
         }
         Action::UploadMusic(_) => return Err("请选择要导入的音乐文件".into()),
+        Action::UploadVideo(_) => return Err("请选择要处理的原视频".into()),
         Action::UploadBackground => {
             let bytes = if binary {
                 body.to_vec()
@@ -1144,6 +1176,7 @@ enum ImageJob {
     Clean(clean::Job),
     Background(background::Job),
     PageVideo(page_video::Job),
+    VideoEmbed(video_embed::Job),
 }
 
 fn start(
@@ -1202,6 +1235,12 @@ fn start(
             let total=job.total();
             let keys=job.keys();
             (ImageJob::PageVideo(job),total,keys,Some("page-video"))
+        }
+        Some("video") => {
+            let job=video_embed::Job::load(backend,root,project,&project_root,input)?;
+            let total=job.total();
+            let keys=job.keys();
+            (ImageJob::VideoEmbed(job),total,keys,Some("video"))
         }
         None if input["kind"].is_null() => {
             let (batch, total) = load_batch(backend, root, project, &project_root, input, format()?)?;
@@ -1385,6 +1424,7 @@ fn run(
             }
             ImageJob::Background(_) => return Err("背景图应使用原生出图任务".into()),
             ImageJob::PageVideo(work) => return work.run(backend,job,project,&visuals,backgrounds,project_identity,id),
+            ImageJob::VideoEmbed(work) => return work.run(backend,job,project,&visuals,backgrounds,project_identity,id),
         };
         let mut labels = BTreeMap::new();
         for (key, template) in &batch.templates {

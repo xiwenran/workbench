@@ -486,6 +486,14 @@
             <div id="rongjing-music-notice" role="status"></div>
             <button type="button" id="rongjing-page-video-preview-start">预览翻页</button>
           </details>
+          <details id="rongjing-embed-video-settings">
+            <summary>视频文件套模板</summary>
+            <div class="rongjing-source-controls">
+              <label class="rongjing-file-choice">选择视频<input id="rongjing-embed-video-files" type="file" multiple accept=".mp4,.mov,.m4v,.avi,.mkv,.webm"></label>
+              <label class="rongjing-file-choice">选择视频文件夹<input id="rongjing-embed-video-folder" type="file" webkitdirectory multiple></label>
+            </div>
+            <div id="rongjing-embed-video-sources" aria-live="polite"></div>
+          </details>
           <div id="rongjing-actions"></div>
         </form>
         <section class="rongjing-results" aria-label="合成结果">
