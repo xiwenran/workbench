@@ -126,7 +126,7 @@ pub(in crate::workspace) fn ensure_dir(root: &Dir, name: &str) -> io::Result<Dir
     root.open_dir_nofollow(name)
 }
 
-pub(in crate::workspace) fn existing(dir: &Dir, name: &str, limit: u64) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn existing(dir: &Dir, name: &str, limit: u64) -> io::Result<Option<Vec<u8>>> {
     match open_file(dir, Path::new(name)) {
         Ok(file) => read_limited(file, limit).map(Some),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -139,6 +139,16 @@ pub(super) fn write_record(
     name: &str,
     bytes: &[u8],
     previous: Option<&[u8]>,
+) -> io::Result<()> {
+    write_record_checked(dir, name, bytes, previous, || Ok(()))
+}
+
+pub(crate) fn write_record_checked(
+    dir: &Dir,
+    name: &str,
+    bytes: &[u8],
+    previous: Option<&[u8]>,
+    current: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
     let temporary = format!(".history-{}.tmp", uuid::Uuid::new_v4());
     let mut options = OpenOptions::new();
@@ -159,6 +169,7 @@ pub(super) fn write_record(
         if existing(dir, name, MAX_TEXT_PREVIEW)?.as_deref() != previous {
             return Err(io::Error::other("创作记录已变化，请重新读取"));
         }
+        current()?;
         dir.rename(&temporary, dir, name)
     })();
     if result.is_err() {

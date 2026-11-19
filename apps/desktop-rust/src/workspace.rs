@@ -10,6 +10,7 @@ mod business;
 mod directories;
 mod drafts;
 pub(crate) mod history;
+pub(crate) use history::writes::{existing as read_scoped_bytes, write_record_checked};
 pub(crate) mod knowledge;
 mod preferences;
 mod projects;

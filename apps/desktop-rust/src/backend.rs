@@ -169,6 +169,7 @@ struct Backend {
     publishing_bitbrowser: publishing::BitBrowserSettings,
     publishing_scan: publishing::ScheduleScanState,
     publishing_approvals: publishing::PublishingApprovals,
+    publishing_source_scans: publishing::SourceScans,
     rongjing: rongjing::State,
     login: crate::account::LoginState,
     closing: Arc<AtomicBool>,
@@ -254,6 +255,7 @@ impl Server {
             publishing_bitbrowser: Default::default(),
             publishing_scan: Default::default(),
             publishing_approvals: Default::default(),
+            publishing_source_scans: Default::default(),
             rongjing: Default::default(),
             login: Default::default(),
             closing: Arc::clone(&closing),
@@ -487,6 +489,11 @@ async fn route(
         publishing::local_handle(backend.clone(), action, request.into_body()).await
     } else if method == Method::GET && path == "/api/zhifa/records" {
         publishing::feishu_records(backend.clone(), request.uri()).await
+    } else if method == Method::GET && path == "/api/zhifa/media" {
+        publishing::source_media(backend.clone(), request.uri()).await
+    } else if method == Method::POST && matches!(path, "/api/zhifa/sources" | "/api/zhifa/scan") {
+        let action = if path == "/api/zhifa/sources" { publishing::SourceAction::Register } else { publishing::SourceAction::Scan };
+        publishing::handle_sources(backend.clone(), action, request.into_body()).await
     } else if method == Method::GET && path == "/api/zhifa/accounts" {
         publishing::yixiaoer_accounts(backend.clone(), request.uri()).await
     } else if method == Method::POST && path == "/api/zhifa/accounts/authorize" {

@@ -21,6 +21,10 @@ use time::{
 
 mod account_safety;
 mod local;
+mod sources;
+pub(super) use sources::{handle as handle_sources, media as source_media, Action as SourceAction, Scans as SourceScans};
+#[cfg(target_os = "macos")]
+pub(super) use sources::execute as execute_source_command;
 pub(super) use local::{handle as local_handle, route as local_route};
 mod feishu;
 mod schedule_scan;
@@ -91,7 +95,7 @@ pub(super) fn cli_status(backend: &Backend, project: &str) -> Result<Value, Stri
     if !owner.current(backend, project) {
         return Err("发布工作区已变化，请重新读取".into());
     }
-    Ok(json!({"capabilities":{"sourceScan":false,"remoteAccounts":true,"remoteRecords":true,
+    Ok(json!({"capabilities":{"sourceScan":true,"remoteAccounts":true,"remoteRecords":true,
         "import":false,"publisherControl":false,"musicValidation":false,"schedulerPlatforms":[]},
         "configured":{"feishu":feishu,"yixiaoer":yixiaoer},
         "scheduler":{"state":"not_exposed_by_cli"}}))

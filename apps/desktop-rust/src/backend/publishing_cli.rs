@@ -297,6 +297,8 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
     let allowed: &[&str] = match command {
         "context" | "notes:context" | "status" | "workspace" | "accounts" => &[],
         "records" => &["platform", "cursor", "limit", "status"],
+        "register-source" => &["relativePath"],
+        "scan" => &["sourceIds"],
         _ => return Err("当前工作台命令入口尚未支持该操作".into()),
     };
     if request.confirmed == Some(true) || payload.keys().any(|key| !allowed.contains(&key.as_str()))
@@ -317,6 +319,20 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
     .map_err(|_| "工作台业务目录读取失败")??;
     let actual = owner["id"].as_str().ok_or("工作台业务目录不可读取")?;
     match command {
+        "register-source" | "scan" => {
+            let project = actual.to_owned();
+            let action = if command == "register-source" {
+                publishing::SourceAction::Register
+            } else {
+                publishing::SourceAction::Scan
+            };
+            tokio::task::spawn_blocking(move || {
+                publishing::execute_source_command(&backend, &project, action, payload)
+                    .map_err(|(_, message)| message)
+            })
+            .await
+            .map_err(|_| "发布素材操作未完成")?
+        }
         "context" | "notes:context" => {
             Ok(json!({"backend":"workbench","workspace":key,"project":owner,"protocolVersion":1}))
         }

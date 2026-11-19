@@ -451,7 +451,7 @@ fn copy_preview(plan: &mut Value, preview: &Value) {
     }
 }
 
-fn open_child(root: &Dir, name: &str, create: bool) -> Result<Option<Dir>, String> {
+pub(super) fn open_child(root: &Dir, name: &str, create: bool) -> Result<Option<Dir>, String> {
     if create {
         match root.create_dir(name) {
             Ok(()) => (),
@@ -462,7 +462,7 @@ fn open_child(root: &Dir, name: &str, create: bool) -> Result<Option<Dir>, Strin
     child(root, name)
 }
 
-fn dir_identity(dir: &Dir) -> Result<Identity, String> {
+pub(super) fn dir_identity(dir: &Dir) -> Result<Identity, String> {
     dir.try_clone()
         .and_then(|open| identify(&open.into_std_file()))
         .map_err(|_| "发布目录身份无法核对".into())
@@ -533,7 +533,7 @@ fn uniform_image_key(name: &str) -> Option<(String, u64)> {
     ))
 }
 
-fn numeric_image_key(name: &str) -> Option<(u64, i64)> {
+pub(super) fn numeric_image_key(name: &str) -> Option<(u64, i64)> {
     let stem = Path::new(name).file_stem()?.to_str()?;
     if let Some(number) = stem
         .strip_prefix('(')
