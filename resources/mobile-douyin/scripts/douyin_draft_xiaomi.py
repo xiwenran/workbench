@@ -871,14 +871,17 @@ def save_draft_native(phone: Phone, state: dict, state_path: Path) -> list[dict]
         if kind == "foreground":
             phone.control.foreground()
         elif kind in ("menu", "fresh_menu"):
+            started = time.monotonic_ns()
             lines = phone.wait_for("存草稿") if kind == "menu" else phone.screen()
-            expires = time.monotonic_ns() + 500_000_000
+            expires = min(started + 3_000_000_000, time.monotonic_ns() + 500_000_000)
             buttons = [{"x": item["x"], "y": item["y"]} for item in lines if item["text"] == "存草稿"]
             return buttons if kind == "menu" else dict(buttons=buttons, expires_at_ns=expires)
         elif kind == "reserve":
             persist_save_phase(state, state_path, "filled_verified", "save_requested")
         elif kind == "album":
-            phone.wait_for("相册", seconds=20)
+            album = phone.wait_for("相册", seconds=20)
+            if any(item["text"] == "存草稿" for item in album):
+                raise Halt("存草稿弹窗仍在，保存结果待核对")
         elif kind == "saved":
             persist_save_phase(state, state_path, "save_requested", "saved_unverified")
         elif kind == "profile":
