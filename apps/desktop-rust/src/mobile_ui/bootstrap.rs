@@ -1,3 +1,4 @@
+use super::device::Device;
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions, OpenOptionsExt};
 use serde::Deserialize;
@@ -5,8 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{
     error::Error,
     io::{Read, Seek, SeekFrom, Write},
-    path::PathBuf,
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::{Child, ChildStdin, ChildStdout, Stdio},
     thread,
     time::{Duration, Instant, SystemTime},
 };
@@ -119,38 +119,18 @@ fn verify_asset() -> Result<String> {
 pub(super) struct Reader(Child);
 
 impl Reader {
-    pub(super) fn start(
-        evidence: &Dir,
-        serial: &str,
-        instance: &str,
-    ) -> Result<(Reader, ChildStdin, ChildStdout)> {
-        if serial.is_empty()
-            || serial.len() > 128
-            || serial.starts_with('-')
-            || !serial
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        {
-            return Err("手机读取序列号无效".into());
-        }
-        let current = || crate::mobile_control::session::current_lease(evidence, serial, instance);
-        current()?;
+    pub(super) fn start(device: &Device<'_>) -> Result<(Reader, ChildStdin, ChildStdout)> {
+        let evidence = device.evidence;
+        let instance = device.instance;
+        device.current()?;
         let digest = verify_asset()?;
-        let adb = std::env::var_os("WORKBENCH_MOBILE_ADB_EXE")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute() && path.is_file())
-            .ok_or("缺少与控制会话绑定的 ADB 程序")?;
-        let device = || {
-            let mut process = Command::new(&adb);
-            process.args(["-P", "5038", "-s", serial]);
-            process
-        };
         let remote = format!("/data/local/tmp/draft-ui-{instance}.jar");
         let mut bytes = tempfile::tempfile()?;
         bytes.write_all(ASSET)?;
         bytes.rewind()?;
         let mut upload = Reader(
-            device()
+            device
+                .command()
                 .args([
                     "shell",
                     "-T",
@@ -165,7 +145,7 @@ impl Reader {
         );
         let deadline = Instant::now() + Duration::from_secs(12);
         loop {
-            current()?;
+            device.current()?;
             if let Some(status) = upload.0.try_wait()? {
                 if !status.success() {
                     return Err("手机只读组件未完成资源写入".into());
@@ -187,10 +167,11 @@ impl Reader {
                     .follow(FollowSymlinks::No),
             )?
             .into_std();
-        current()?;
+        device.current()?;
         let launch=format!("set -- $(sha256sum {remote}); [ \"$1\" = {digest} ] || exit 1; CLASSPATH={remote}:/data/local/tmp/scrcpy-draft-{instance}.jar exec app_process / DraftUiReader");
         let mut child = Reader(
-            device()
+            device
+                .command()
                 .args(["shell", "-T", "-e", "none", &launch])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())

@@ -14,6 +14,24 @@ import worker
 
 
 class WorkerRecoveryTests(unittest.TestCase):
+    def test_native_control_delegates_capture_and_focus_to_the_evidence_reader(self):
+        with tempfile.TemporaryDirectory() as directory:
+            control = worker.draft.NativeControl('sample', Path(directory))
+            control.native_executable = '/sample-workbench'
+            control.native_reader = Mock()
+            expected = f'{control.instance}-0001.png'
+            control.native_reader.request.side_effect = [{'ok': True}, {'activity':'Editor'}, {'shot':expected}, {'shot':'wrong.png'}]
+            with patch.object(control,'adb') as adb:
+                control.foreground()
+                self.assertEqual(control.activity(),'Editor')
+                self.assertEqual(control.capture(),Path(directory)/expected)
+                with self.assertRaisesRegex(RuntimeError,'截图回执与当前手机会话不符'):
+                    control.capture()
+            adb.assert_not_called()
+            self.assertEqual(control.sequence,1)
+            self.assertEqual([item.args[0] for item in control.native_reader.request.call_args_list],
+                             ['foreground','activity','capture','capture'])
+
     def test_native_ui_reader_delegates_device_startup_and_releases_its_host_pipes(self):
         with tempfile.TemporaryDirectory() as directory:
             control = Mock(native_executable='/sample-workbench', root=Path(directory), serial='original-usb', instance='1a2b3c4d')
@@ -204,7 +222,9 @@ class WorkerRecoveryTests(unittest.TestCase):
         current = dict(id='abc-0001', xml=base64.b64encode(xml).decode('ascii'), nodes=lines)
         with patch.object(reader, '_native_line', side_effect=[current, current]), patch.object(reader, 'dump') as legacy:
             self.assertEqual(reader.dump_with_nodes('abc-0001', timeout=1), (xml, lines))
-            self.assertEqual(json.loads(reader.native.stdin.getvalue()), {'id': 'abc-0001', 'timeout_ms': 1000})
+            packet = json.loads(reader.native.stdin.getvalue())
+            self.assertEqual((packet['id'],packet['kind']),('abc-0001','dump'))
+            self.assertIsInstance(packet['expires_at_ns'],int)
             with self.assertRaisesRegex(RuntimeError, '编号不符'):
                 reader.dump_with_nodes('abc-0002', timeout=1)
             legacy.assert_not_called()

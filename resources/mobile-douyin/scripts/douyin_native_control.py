@@ -74,6 +74,7 @@ class NativeControl:
         self.native = None
         self.native_session = False
         self.native_cancel = None
+        self.native_reader = None
         self.native_request = 0
         self.native_failed = False
         self.sequence = 0
@@ -277,6 +278,10 @@ class NativeControl:
         self.sock.sendall(struct.pack('>BHH', 13, ident, len(data)) + data)
 
     def foreground(self):
+        if self.native_executable:
+            if self._read_evidence('foreground',f'{self.instance}-window',8).get('ok') is not True:
+                raise RuntimeError('手机前台回执无效')
+            return
         deadline=time.monotonic()+1.5
         while True:
             owner = focused_package(self.adb('shell', 'dumpsys', 'window').decode(errors='replace'))
@@ -287,6 +292,11 @@ class NativeControl:
             time.sleep(.1)  # Window transitions may briefly have no owner; never send input then.
 
     def activity(self) -> str | None:
+        if self.native_executable:
+            current = self._read_evidence('activity',f'{self.instance}-activity',8).get('activity')
+            if current is not None and not isinstance(current,str):
+                raise RuntimeError('手机页面回执无效')
+            return current
         dump = self.adb('shell','dumpsys','window').decode(errors='replace')
         activities = set(re.findall(r'mCurrentFocus=Window\{[^}\n]*\s' + re.escape(PACKAGE) + r'/([^}\s]+)\s*\}',dump))
         if focused_package(dump) != PACKAGE:
@@ -347,6 +357,16 @@ class NativeControl:
         self.record('paste', characters=len(text))
 
     def capture(self) -> Path:
+        if self.native_executable:
+            sequence = self.sequence + 1
+            request_id = f'{self.instance}-{sequence:04d}'
+            expected = f'{request_id}.png'
+            if self._read_evidence('capture',request_id,20).get('shot') != expected:
+                raise RuntimeError('截图回执与当前手机会话不符')
+            self.sequence = sequence
+            path = self.root / expected
+            self.record('capture_complete', sequence=sequence, screenshot=str(path))
+            return path
         self.foreground()
         self.sequence += 1
         path = self.root / f'{self.instance}-{self.sequence:04d}.png'
@@ -356,6 +376,13 @@ class NativeControl:
         path.write_bytes(data)
         self.record('capture_complete', sequence=self.sequence, screenshot=str(path))
         return path
+
+    def _read_evidence(self,kind,request_id,timeout):
+        if self.native_reader is None:
+            raise RuntimeError('本次原手机证据读取会话不在运行')
+        if self.deadline is not None:
+            timeout = min(timeout,self.deadline-time.monotonic())
+        return self.native_reader.request(kind,request_id,timeout)
 
     def record(self, action: str, **values):
         with (self.root / f'{self.instance}-events.jsonl').open('a') as stream:

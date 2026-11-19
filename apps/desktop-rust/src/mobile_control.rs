@@ -258,7 +258,7 @@ fn serve(
 }
 
 // CPython monotonic_ns on this macOS entry uses the same Mach clock.
-fn monotonic_ns() -> io::Result<u64> {
+pub(crate) fn monotonic_ns() -> io::Result<u64> {
     let mut scale = std::mem::MaybeUninit::<libc::mach_timebase_info>::uninit();
     if unsafe { libc::mach_timebase_info(scale.as_mut_ptr()) } != 0 {
         return Err(io::Error::other("手机控制计时来源不可用"));

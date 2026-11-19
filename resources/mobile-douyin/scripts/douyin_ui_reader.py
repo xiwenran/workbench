@@ -19,6 +19,7 @@ class UiReader:
         self.control = control
         self.process = None
         self.native = None
+        self.native_failed = False
         self.log = None
         self.buffer = bytearray()
 
@@ -38,6 +39,7 @@ class UiReader:
                 status = self._native_line(time.monotonic()+25)
                 if status.get('ready') is not True:
                     raise RuntimeError(status.get('error') or '工作台界面读取组件未完成握手')
+                self.control.native_reader = self
                 self.control.record('ui_reader_ready', backend='persistent-all-windows-clear-cache')
                 return self
             except BaseException:
@@ -96,31 +98,42 @@ class UiReader:
             raise RuntimeError('工作台界面读取回执格式无效')
         return result
 
-    def dump_with_nodes(self, request_id, timeout=8):
-        if self.native is None:
-            return self.dump(request_id, timeout=timeout), None
-        if not request_id or len(request_id) > 64 or any(c not in '0123456789abcdefghijklmnopqrstuvwxyz-' for c in request_id):
-            raise ValueError('非法界面读取编号')
-        deadline = time.monotonic()+timeout
-        packet = {'id': request_id, 'timeout_ms': min(8000, max(1, int(timeout*1000)))}
+    def request(self, kind, request_id, timeout):
+        if self.native is None or self.native_failed:
+            raise RuntimeError('本次手机证据读取已关闭')
+        now = time.monotonic_ns()
+        expires = now + int(min(20 if kind == 'capture' else 8, timeout)*1_000_000_000)
+        if expires <= now:
+            raise RuntimeError('本次手机证据请求已到时限')
+        self.native_failed = True
+        packet = {'id': request_id, 'expires_at_ns': expires, 'kind': kind}
         try:
             self.native.stdin.write(json.dumps(packet).encode('utf-8')+b'\n')
             self.native.stdin.flush()
         except OSError as error:
             raise RuntimeError('工作台界面读取组件已退出') from error
-        data = self._native_line(deadline)
+        data = self._native_line(expires/1_000_000_000)
         if data.get('id') != request_id:
             raise RuntimeError('界面响应与本次截图编号不符')
         if isinstance(data.get('error'), str):
             raise RuntimeError(data['error'])
+        if time.monotonic_ns() >= expires:
+            raise RuntimeError('手机证据读取结果已过期')
+        self.native_failed = False
+        return data
+
+    def dump_with_nodes(self, request_id, timeout=8):
+        if self.native is None:
+            if self.control is not None and self.control.native_executable:
+                raise RuntimeError('本次手机证据读取已关闭')
+            return self.dump(request_id, timeout=timeout), None
+        data = self.request('dump', request_id, timeout)
         if not isinstance(data.get('xml'), str) or not isinstance(data.get('nodes'), list):
             raise RuntimeError('工作台界面读取回执缺少当次证据')
         try:
             raw = base64.b64decode(data['xml'], validate=True)
         except ValueError as error:
             raise RuntimeError('工作台界面读取证据格式无效') from error
-        if time.monotonic() >= deadline:
-            raise RuntimeError('只读界面组件超时，停止，不读取旧树')
         return raw, data['nodes']
 
     def dump(self, request_id: str, timeout: float = 8) -> bytes:
@@ -151,6 +164,8 @@ class UiReader:
     def _close_native(self):
         if self.native:
             native, self.native = self.native, None
+            if getattr(self.control, 'native_reader', None) is self:
+                self.control.native_reader = None
             try:
                 native.stdin.close()
             except OSError:

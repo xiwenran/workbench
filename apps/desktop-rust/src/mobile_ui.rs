@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod bootstrap;
+mod device;
 
 const ANDROID_LINE: usize = 4 * 1024 * 1024;
 const HOST_LINE: usize = 8 * 1024 * 1024;
@@ -45,7 +46,8 @@ pub(crate) fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Bo
         libc::S_IFDIR,
     )?);
     let mut stdout = io::stdout().lock();
-    let (_reader, input, output) = match bootstrap::Reader::start(&directory, &serial, &instance) {
+    let device = device::Device::bind(&directory, &serial, &instance)?;
+    let (_reader, input, output) = match bootstrap::Reader::start(&device) {
         Ok(reader) => reader,
         Err(error) => {
             reply(&mut stdout, &json!({"error":error.to_string()}))?;
@@ -58,8 +60,17 @@ pub(crate) fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Bo
         io::stdin().lock(),
         stdout,
         &instance,
-        || crate::mobile_control::session::current_lease(&directory, &serial, &instance),
+        || device.current(),
         |id, fresh| bootstrap::screenshot(&directory, &instance, id, fresh),
+        |request, deadline| match request.kind {
+            Kind::Capture => Ok(json!({"shot":device.capture(&request.id,deadline)?})),
+            Kind::Foreground => {
+                device.foreground(deadline)?;
+                Ok(json!({"ok":true}))
+            }
+            Kind::Activity => Ok(json!({"activity":device.activity(deadline)?})),
+            Kind::Dump => Err("手机界面请求用途无效".into()),
+        },
     )
 }
 
@@ -81,7 +92,19 @@ fn pipe(fd: RawFd, mode: libc::c_int) -> Result<(), Box<dyn Error>> {
 #[serde(deny_unknown_fields)]
 struct Request {
     id: String,
-    timeout_ms: u64,
+    expires_at_ns: u64,
+    #[serde(default)]
+    kind: Kind,
+}
+
+#[derive(Default, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    #[default]
+    Dump,
+    Capture,
+    Foreground,
+    Activity,
 }
 
 fn serve<S: PartialEq>(
@@ -92,6 +115,7 @@ fn serve<S: PartialEq>(
     instance: &str,
     current: impl Fn() -> Result<(), Box<dyn Error>>,
     snapshot: impl Fn(&str, bool) -> Result<S, Box<dyn Error>>,
+    action: impl Fn(&Request, Instant) -> Result<Value, Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
     let mut device = Lines {
         pipe: device_output,
@@ -117,12 +141,17 @@ fn serve<S: PartialEq>(
     }
     current()?;
     reply(&mut replies, &json!({"ready":true}))?;
-    let mut last_sequence = 0;
+    let (mut last_capture, mut last_dump) = (0, 0);
     loop {
         let Some(raw) = host.next(None, REQUEST_LINE, &current)? else {
             return Ok(());
         };
         let request: Request = serde_json::from_slice(&raw)?;
+        let limit = if request.kind == Kind::Capture {
+            20_000_000_000
+        } else {
+            8_000_000_000
+        };
         let sequence = request
             .id
             .split_once('-')
@@ -131,15 +160,46 @@ fn serve<S: PartialEq>(
                     && (4..=8).contains(&number.len())
                     && number.bytes().all(|byte| byte.is_ascii_digit())
             })
-            .and_then(|(_, number)| number.parse::<u32>().ok())
-            .ok_or("截图编号不属于本次手机控制会话")?;
-        if sequence <= last_sequence || !(1..=8_000).contains(&request.timeout_ms) {
-            return Err("手机界面读取请求编号或等待时间无效".into());
-        }
-        last_sequence = sequence;
-        let deadline = Instant::now() + Duration::from_millis(request.timeout_ms);
+            .and_then(|(_, number)| number.parse::<u32>().ok());
         let got = (|| -> Result<Value, Box<dyn Error>> {
+            let base = Instant::now();
+            let remaining = request
+                .expires_at_ns
+                .checked_sub(crate::mobile_control::monotonic_ns()?)
+                .filter(|time| (1..=limit).contains(time))
+                .ok_or("手机证据请求已过期或超出时限")?;
+            let deadline = base + Duration::from_nanos(remaining);
             current()?;
+            match request.kind {
+                Kind::Capture => {
+                    let sequence = sequence
+                        .filter(|value| *value > last_capture)
+                        .ok_or("截图编号不属于当前手机会话的新截图")?;
+                    let mut frame = action(&request, deadline)?;
+                    last_capture = sequence;
+                    frame["id"] = json!(request.id);
+                    return Ok(frame);
+                }
+                Kind::Foreground | Kind::Activity => {
+                    let marker = if request.kind == Kind::Foreground {
+                        "window"
+                    } else {
+                        "activity"
+                    };
+                    if request.id != format!("{instance}-{marker}") {
+                        return Err("前台回读与当前手机会话不符".into());
+                    }
+                    let mut frame = action(&request, deadline)?;
+                    frame["id"] = json!(request.id);
+                    return Ok(frame);
+                }
+                Kind::Dump => {
+                    let sequence = sequence
+                        .filter(|value| *value == last_capture && *value > last_dump)
+                        .ok_or("界面回读需要本次会话刚生成的截图")?;
+                    last_dump = sequence;
+                }
+            }
             let before = snapshot(&request.id, true)?;
             wait(device_input.as_raw_fd(), libc::POLLOUT, deadline)?;
             device_input.write_all(format!("DUMP {}\n", request.id).as_bytes())?;
@@ -492,11 +552,16 @@ fn mobile_ui_reader_correlates_live_device_evidence_and_rejects_a_stale_frame() 
         assert_eq!(line, "DUMP 1234abcd-0002\n");
         writeln!(device_output, "XML 1234abcd-0001 {}", STANDARD.encode(xml)).unwrap();
     });
-    let input = br#"{"id":"1234abcd-0001","timeout_ms":2000}
-{"id":"1234abcd-0002","timeout_ms":2000}
-"#;
+    let expiry = crate::mobile_control::monotonic_ns().unwrap() + 5_000_000_000;
+    let input = format!(
+        r#"{{"id":"1234abcd-0001","expires_at_ns":{expiry},"kind":"capture"}}
+{{"id":"1234abcd-0001","expires_at_ns":{expiry}}}
+{{"id":"1234abcd-0002","expires_at_ns":{expiry},"kind":"capture"}}
+{{"id":"1234abcd-0002","expires_at_ns":{expiry}}}
+"#
+    );
     let (host_input, mut host_messages) = io::pipe().unwrap();
-    host_messages.write_all(input).unwrap();
+    host_messages.write_all(input.as_bytes()).unwrap();
     drop(host_messages);
     let mut output = Vec::new();
     serve(
@@ -507,6 +572,7 @@ fn mobile_ui_reader_correlates_live_device_evidence_and_rejects_a_stale_frame() 
         "1234abcd",
         || Ok(()),
         |_, _| Ok(()),
+        |request, _| Ok(json!({"shot":format!("{}.png",request.id)})),
     )
     .unwrap();
     device.join().unwrap();
@@ -516,17 +582,18 @@ fn mobile_ui_reader_correlates_live_device_evidence_and_rejects_a_stale_frame() 
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(packets[0], json!({"ready":true}));
-    assert_eq!(packets[1]["xml"], STANDARD.encode(xml));
-    assert_eq!(packets[1]["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(packets[1]["shot"], "1234abcd-0001.png");
+    assert_eq!(packets[2]["xml"], STANDARD.encode(xml));
+    assert_eq!(packets[2]["nodes"].as_array().unwrap().len(), 2);
     assert_eq!(
-        packets[1]["nodes"][0],
+        packets[2]["nodes"][0],
         json!({"text":"A &B\nC","x":10,"y":15,
         "bounds":[0,0,20,30],"resource_id":"view","editable":true,"clickable":true})
     );
-    assert_eq!(packets[1]["nodes"][1]["text"], "Album");
-    assert_eq!(packets[2]["id"], "1234abcd-0002");
-    assert!(packets[2]["error"].as_str().unwrap().contains("编号不符"));
-    assert!(packets[2].get("nodes").is_none());
+    assert_eq!(packets[2]["nodes"][1]["text"], "Album");
+    assert_eq!(packets[4]["id"], "1234abcd-0002");
+    assert!(packets[4]["error"].as_str().unwrap().contains("编号不符"));
+    assert!(packets[4].get("nodes").is_none());
     assert!(parse_xml(b"<hierarchy><node></hierarchy>").is_err());
     let distinct = parse_xml("<hierarchy><node text=\"添加标题\" class=\"EditText\" bounds=\"[0,0][20,30]\" focused=\"true\" showing-hint=\"true\"/><node text=\"添加标题\" class=\"EditText\" bounds=\"[0,40][20,70]\" focused=\"false\" showing-hint=\"false\"/></hierarchy>".as_bytes()).unwrap();
     assert_eq!(distinct[0].actual_text.as_deref(), Some(""));

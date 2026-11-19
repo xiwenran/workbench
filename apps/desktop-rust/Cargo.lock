@@ -5416,6 +5416,7 @@ dependencies = [
  "base64 0.22.1",
  "cap-fs-ext",
  "cap-std",
+ "crc32fast",
  "dunce",
  "futures-util",
  "getrandom 0.3.4",
