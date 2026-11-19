@@ -841,6 +841,94 @@ function collageFormTemplate(fields) {
   }));
 }
 
+const teacherCollage = '教师课件双页封面';
+let lastCollageTextLayer;
+
+function collageTextLayer(fields, template) {
+  const text = String(fields.get('collageText') ?? '').trim();
+  if (!text) return null;
+  const width = template.outputWidth;
+  const size = Number(fields.get('collageTextSize'));
+  const color = String(fields.get('collageTextColor') ?? '#ffffff');
+  const teacher = template.name === teacherCollage;
+  if (!Number.isInteger(width) || width < 100 || width > 8000) throw new Error('请填写有效的拼图宽度');
+  if (!teacher && (!Number.isInteger(size) || size < 12 || size > 160)) throw new Error('拼图字号须在 12 到 160 之间');
+  const key = JSON.stringify([text,width,size,color,teacher]);
+  if (lastCollageTextLayer?.key === key) return lastCollageTextLayer.png;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('当前工作台无法绘制拼图文字');
+  const height = value => {
+    if (value > 8192 || value * width > 12000000) throw new Error('拼图文字过大，请减小字号或减少行数');
+    canvas.height = value;
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+  };
+  if (teacher) {
+    const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    if (lines.length > 2) throw new Error('教师双页封面最多两行文字');
+    height(Math.ceil(width * 0.14 + 320));
+    context.translate(width / 2, canvas.height / 2);
+    context.rotate(-8 * Math.PI / 180);
+    lines.forEach((line, index) => {
+      let fontSize = index === 0 ? 108 : 92;
+      const setFont = () => { context.font = `900 ${fontSize}px "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", SimSun, serif`; };
+      setFont();
+      const allowedWidth = width * 0.88;
+      if (context.measureText(line).width + 65 > allowedWidth) {
+        fontSize *= allowedWidth / (context.measureText(line).width + 65);
+        setFont();
+      }
+      const strip = context.measureText(line).width + 65;
+      const y = index === 0 ? -92 : 64;
+      context.fillStyle = '#ffff00';
+      context.fillRect(-strip / 2, y - fontSize * 0.58, strip, fontSize * 1.16);
+      context.fillStyle = '#080808';
+      context.fillText(line, 0, y);
+    });
+  } else {
+    const font = `600 ${size}px "PingFang SC", "Microsoft YaHei", sans-serif`;
+    context.font = font;
+    const lines = [];
+    for (const paragraph of text.split(/\r?\n/)) {
+      let line = '';
+      for (const character of paragraph) {
+        if (line && context.measureText(line + character).width > width * 0.88) {
+          lines.push(line);
+          line = '';
+        }
+        line += character;
+      }
+      lines.push(line);
+    }
+    const lineHeight = size * 1.4;
+    height(Math.ceil(lines.length * lineHeight));
+    context.font = font;
+    context.lineJoin = 'round';
+    context.lineWidth = Math.max(2, size * 0.08);
+    context.strokeStyle = 'rgba(0,0,0,.65)';
+    context.fillStyle = color;
+    lines.forEach((line,index) => {
+      const y = (index + 0.5) * lineHeight;
+      context.strokeText(line, width / 2, y);
+      context.fillText(line, width / 2, y);
+    });
+  }
+  const png = canvas.toDataURL('image/png').split(',')[1];
+  if (!png || png.length > 1500000) throw new Error('拼图文字图层过大，请减小字号或精简文字');
+  lastCollageTextLayer = {key,png};
+  return png;
+}
+
+function collageFormInput(fields) {
+  const template = collageFormTemplate(fields);
+  const input = {...Object.fromEntries(fields), collageTemplate:template};
+  try { input.collageTextLayer = collageTextLayer(fields, template); }
+  catch (error) { input.collageTextError = error instanceof Error ? error.message : '拼图文字绘制失败'; }
+  return input;
+}
+
 function refreshCollagePreview() {
   const open = document.getElementById('rongjing-collage-settings').open;
   const fields = new FormData(rongjingForm);
@@ -849,8 +937,54 @@ function refreshCollagePreview() {
   document.getElementById('rongjing-collage-blur').hidden = background === 'color';
   document.getElementById('rongjing-collage-background-notice').hidden = background !== 'image';
   document.getElementById('rongjing-collage-preview').hidden = !open;
-  const data = open ? {...Object.fromEntries(fields), collageTemplate:collageFormTemplate(fields)} : null;
+  const data = open ? collageFormInput(fields) : null;
   transfer(JSON.stringify(data), (ptr, len) => wasm.preview_rongjing_collage(ptr, len));
+}
+
+function bindCollageTexts(details) {
+  const select = document.getElementById('rongjing-collage-saved-text');
+  const save = document.getElementById('rongjing-collage-save-text');
+  const field = rongjingForm.elements.namedItem('collageText');
+  const notice = document.getElementById('rongjing-collage-text-notice');
+  let saved = [], loaded = false, busy = false, previewTimer;
+  async function requestTexts(texts) {
+    if (busy) return;
+    busy = true;
+    save.disabled = true;
+    try {
+      const result = await fetch('/api/rongjing/common-texts', {method:texts ? 'PUT' : 'GET', credentials:'same-origin',
+        redirect:'error', headers:{'Content-Type':'application/json'}, body:texts ? JSON.stringify({texts}) : undefined});
+      const data = await result.json();
+      if (!result.ok || !Array.isArray(data.texts)) throw new Error(data.error || '常用文字读取失败');
+      saved = data.texts;
+      select.replaceChildren(new Option('选择文字',''), ...saved.map(text => new Option(text,text)));
+      loaded = true;
+      notice.textContent = texts ? '已保存为常用文字' : '';
+    } catch (error) {
+      notice.textContent = error instanceof Error ? error.message : '常用文字操作失败';
+    } finally {
+      busy = false;
+      save.disabled = false;
+    }
+  }
+  details.addEventListener('toggle', () => { if (details.open && !loaded) void requestTexts(); });
+  select.addEventListener('change', () => {
+    if (select.value) field.value = select.value;
+  });
+  save.addEventListener('click', async () => {
+    const text = field.value.trim();
+    if (busy || !text) return;
+    if (!loaded) await requestTexts();
+    if (!loaded || busy) return;
+    const next = [text, ...saved.filter(value => value !== text)];
+    if (next.length > 20) { notice.textContent = '常用文字已保存二十条'; return; }
+    await requestTexts(next);
+  });
+  field.addEventListener('input', () => {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(refreshCollagePreview, 180);
+  });
+  field.addEventListener('change', () => clearTimeout(previewTimer));
 }
 
 function bindCollageTemplates(details) {
@@ -859,7 +993,7 @@ function bindCollageTemplates(details) {
   const trash = document.getElementById('rongjing-collage-template-trash');
   const dialog = document.getElementById('rongjing-collage-template-dialog');
   const notice = document.getElementById('rongjing-collage-template-notice');
-  const builtin = {name:'教师课件双页封面', layout:'grid', rows:2, cols:1, gap:4, padding:0,
+  const builtin = {name:teacherCollage, layout:'grid', rows:2, cols:1, gap:4, padding:0,
     backgroundColor:'#ffffff', cellAspectRatio:0, outputWidth:1920, outputHeight:2560, outputCount:1};
   let templates = new Map(), loading = false, loaded = false;
   const buttons = () => {
@@ -900,6 +1034,10 @@ function bindCollageTemplates(details) {
     const template = templates.get(select.value) ?? (select.value === builtin.name ? builtin : null);
     if (template) for (const [key, field] of Object.entries(collageTemplateFields)) {
       rongjingForm.elements.namedItem(field).value = template[key] ?? 0;
+    }
+    const letters = rongjingForm.elements.namedItem('collageText');
+    if (template?.name === teacherCollage && !letters.value.trim()) {
+      letters.value = '语文《课文名》\n课件PPT＋教学设计＋逐字稿';
     }
     buttons();
   });
@@ -3884,6 +4022,7 @@ try {
   });
   const collageSettings = document.getElementById('rongjing-collage-settings');
   bindCollageTemplates(collageSettings);
+  bindCollageTexts(collageSettings);
   collageSettings.addEventListener('toggle', refreshCollagePreview);
   const backgroundFile = document.getElementById('rongjing-collage-background-file');
   collageSettings.addEventListener('change', event => {
@@ -3917,10 +4056,9 @@ try {
   rongjingForm.addEventListener('submit', event => {
     event.preventDefault();
     const form = new FormData(rongjingForm);
-    const input = Object.fromEntries(form);
+    const input = event.submitter?.value === 'collage' ? collageFormInput(form) : Object.fromEntries(form);
     input.templateKeys = form.getAll('templateKeys');
     input.mode = event.submitter?.value || 'batch';
-    if (input.mode === 'collage') input.collageTemplate = collageFormTemplate(form);
     input.submissionId = crypto.randomUUID();
     transfer(JSON.stringify(input), (ptr, len) => wasm.submit_rongjing(ptr, len));
   });

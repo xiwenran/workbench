@@ -427,6 +427,16 @@
               <input type="hidden" name="collageBackgroundId">
             </div>
             <div id="rongjing-collage-background-notice" role="status"></div>
+            <div class="rongjing-options">
+              <label>常用文字<select id="rongjing-collage-saved-text"><option value="">选择文字</option></select></label>
+              <button type="button" id="rongjing-collage-save-text">保存为常用文字</button>
+            </div>
+            <label class="rongjing-collage-text-label">拼图文字<textarea name="collageText" rows="2" maxlength="200"></textarea></label>
+            <div class="rongjing-options">
+              <label>字号<input name="collageTextSize" type="number" min="12" max="160" value="72"></label>
+              <label>字色<input name="collageTextColor" type="color" value="#ffffff"></label>
+            </div>
+            <div id="rongjing-collage-text-notice" role="status"></div>
           </details>
           <div id="rongjing-actions"></div>
         </form>

@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{io::Cursor, ops::Range, path::Path};
 use uuid::Uuid;
 
+mod lettering;
 pub(super) mod library;
 
 pub(super) struct Job {
@@ -20,6 +21,8 @@ pub(super) struct Job {
     blur: u32,
     format: ImageFormat,
     appearance: Appearance,
+    teacher_cover: bool,
+    lettering: Option<lettering::Layer>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,6 +55,8 @@ impl Job {
             return Err("当前拼图支持标准输出，差异化效果尚待迁移".into());
         }
         let layout = Layout::load(&input["template"])?;
+        let teacher_cover = input["template"]["name"] == "教师课件双页封面";
+        let lettering = lettering::Layer::load(&input["appearance"]["textLayer"], layout.width)?;
         let appearance = match input.get("appearance") {
             None => Appearance::Legacy,
             Some(settings) => match settings["background"].as_str() {
@@ -124,6 +129,8 @@ impl Job {
             blur,
             format,
             appearance,
+            teacher_cover,
+            lettering,
         })
     }
 
@@ -206,7 +213,8 @@ impl Job {
             RgbImage::from_pixel(width, height, self.layout.color)
         };
         let inset = if use_backdrop {
-            ((f64::from(width) * 0.045).round() as u32).min((height - 1) / 2)
+            let ratio = if self.teacher_cover { 0.025 } else { 0.045 };
+            ((f64::from(width) * ratio).round() as u32).min((height - 1) / 2)
         } else {
             0
         };
@@ -218,6 +226,9 @@ impl Job {
             width - 2 * inset,
             height - 2 * inset,
         );
+        if let Some(lettering) = &self.lettering {
+            lettering.draw(&mut picture, self.teacher_cover);
+        }
         Ok(picture)
     }
 
@@ -603,6 +614,8 @@ fn rongjing_collage_keeps_hero_order_spacing_and_output_size() {
         format: ImageFormat::Png,
         name: "拼图".into(),
         appearance: Appearance::Legacy,
+        teacher_cover: false,
+        lettering: None,
     };
     let mut file = job.preview().unwrap();
     use std::io::{Read, Seek};

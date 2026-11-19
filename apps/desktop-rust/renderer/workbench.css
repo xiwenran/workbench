@@ -229,6 +229,10 @@ body { margin: 0; }
 #rongjing-collage-settings [name=collageName] { width: 13ch; }
 #rongjing-collage-template { max-width: 18ch; }
 .rongjing-collage-hint, #rongjing-collage-template-notice { font-size: 12px; overflow-wrap: anywhere; }
+#rongjing-collage-saved-text { max-width: 18ch; }
+.rongjing-collage-text-label { display: grid; gap: 4px; margin-top: 8px; font-size: 12px; }
+.rongjing-collage-text-label textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
+#rongjing-collage-text-notice { overflow-wrap: anywhere; font-size: 12px; }
 #rongjing-collage-settings [hidden] { display: none; }
 #rongjing-collage-background-notice { overflow-wrap: anywhere; font-size: 12px; }
 #rongjing-collage-preview { margin-bottom: 12px; }

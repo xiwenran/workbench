@@ -327,7 +327,7 @@ pub unsafe extern "C" fn preview_rongjing_collage(ptr: *mut u8, len: usize) {
                     markup_for(COLLAGE_PREVIEW, "<p>正在生成预览…</p>");
                     page.request_collage_preview();
                 }
-                Err(error) => markup_for(COLLAGE_PREVIEW, &format!("<p>{}</p>", escape(error))),
+                Err(error) => markup_for(COLLAGE_PREVIEW, &format!("<p>{}</p>", escape(&error))),
             }
         }
     });
@@ -420,9 +420,12 @@ impl Page {
             .map(|id| format!("/api/projects/{id}/rongjing/jobs"))
     }
 
-    fn collage_payload(&self, value: &Value) -> Result<Value, &'static str> {
+    fn collage_payload(&self, value: &Value) -> Result<Value, String> {
         if self.sources.is_empty() {
-            return Err("请先选择拼图图片。");
+            return Err("请先选择拼图图片。".into());
+        }
+        if let Some(error) = value["collageTextError"].as_str() {
+            return Err(error.to_owned());
         }
         let template = value["collageTemplate"].as_object().ok_or("请填写拼图布局。")?;
         let background = value["collageBackground"].as_str().unwrap_or("auto");
@@ -431,7 +434,7 @@ impl Page {
                 .ok_or("请先选择并上传背景图。")?)
         } else { None };
         let sources: Vec<_> = self.sources.iter().map(|(id,_)| json!({"sourceId":id})).collect();
-        Ok(json!({"kind":"collage","format":value["format"],"sources":sources,"appearance":{"background":background},
+        Ok(json!({"kind":"collage","format":value["format"],"sources":sources,"appearance":{"background":background,"textLayer":value["collageTextLayer"]},
             "backgroundId":background_id,"backgroundBlur":value["collageBlur"].as_str().and_then(|text| text.parse::<u32>().ok()).unwrap_or(32),
             "sourceName":format!("{}-拼图",self.group),"template":template}))
     }

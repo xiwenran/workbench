@@ -139,6 +139,8 @@ pub(super) enum Action {
     CollageTemplates,
     SaveCollageTemplate(String),
     TrashCollageTemplate(String),
+    CollageTexts,
+    SaveCollageTexts,
     ReadPreview(String),
     CreateTemplate,
     ReadTemplate(String),
@@ -168,6 +170,8 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
         (&Method::POST, ["rongjing", "preview-sources"]) => Some(Action::UploadPreviewSample),
         (&Method::POST, ["rongjing", "previews"]) => Some(Action::CreatePreview),
         (&Method::GET, ["rongjing", "collage-templates"]) => Some(Action::CollageTemplates),
+        (&Method::GET, ["rongjing", "common-texts"]) => Some(Action::CollageTexts),
+        (&Method::PUT, ["rongjing", "common-texts"]) => Some(Action::SaveCollageTexts),
         (&Method::PUT, ["rongjing", "collage-templates", name]) => Some(Action::SaveCollageTemplate(
             percent_decode_str(name).decode_utf8().ok()?.into_owned(),
         )),
@@ -243,9 +247,10 @@ pub(super) async fn handle(
     if let Some(limit) = match action {
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample if is_binary => Some(MAX_INPUT),
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample => Some(28_000_256),
-        Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate | Action::CreatePreview | Action::CollagePreview(_)
+        Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate | Action::CreatePreview
             | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) => Some(16 * 1024),
-        Action::Start(_) => Some(2 * 1024 * 1024),
+        Action::SaveCollageTexts => Some(32 * 1024),
+        Action::Start(_) | Action::CollagePreview(_) => Some(2 * 1024 * 1024),
         _ => None,
     } {
         let Ok(read) = Limited::new(request.into_body(), limit).collect().await else {
@@ -369,6 +374,17 @@ fn execute(
             let _guard = backend.rongjing.registration.lock().map_err(|_| "拼图模板当前不可用")?;
             let root = ensure_directory(&backend.engine.app_data, "rongjing")?;
             json!({"templates":collage::library::list(&root)?})
+        }
+        Action::CollageTexts | Action::SaveCollageTexts => {
+            let _guard = backend.rongjing.registration.lock().map_err(|_| "常用文字当前不可用")?;
+            let root = ensure_directory(&backend.engine.app_data, "rongjing")?;
+            let texts = if matches!(action, Action::SaveCollageTexts) {
+                let input: Value = serde_json::from_slice(&body).map_err(|_| "常用文字参数无效")?;
+                collage::library::save_texts(&root, &input["texts"])?
+            } else {
+                collage::library::texts(&root)?
+            };
+            json!({"texts":texts})
         }
         Action::SaveCollageTemplate(ref name) | Action::TrashCollageTemplate(ref name) => {
             let input: Value = serde_json::from_slice(&body).map_err(|_| "拼图模板参数无效")?;

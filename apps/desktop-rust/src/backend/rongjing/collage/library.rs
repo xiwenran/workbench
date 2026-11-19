@@ -14,6 +14,59 @@ use std::{
 use uuid::Uuid;
 
 const LIMIT: u64 = 16 * 1024;
+const TEXT_FILE: &str = "collage-texts.json";
+
+fn normalize_texts(value: &Value) -> Result<Vec<String>, String> {
+    let rows = value
+        .as_array()
+        .filter(|rows| rows.len() <= 20)
+        .ok_or("常用文字最多保存二十条，每条一至二百字")?;
+    let mut texts = Vec::new();
+    for row in rows {
+        let text = row
+            .as_str()
+            .filter(|text| !text.trim().is_empty() && text.encode_utf16().count() <= 200)
+            .ok_or("常用文字最多保存二十条，每条一至二百字")?
+            .trim()
+            .to_owned();
+        if !texts.contains(&text) {
+            texts.push(text);
+        }
+    }
+    Ok(texts)
+}
+
+pub(in super::super) fn texts(root: &Path) -> Result<Vec<String>, String> {
+    let Some(dir) = child(&ambient(root)?, "preferences")? else {
+        return Ok(Vec::new());
+    };
+    directory_current(&root.join("preferences"), &dir)?;
+    match dir.symlink_metadata(TEXT_FILE) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(_) => Err("常用文字无法读取".into()),
+        Ok(_) => {
+            let bytes = read_limited(&dir, TEXT_FILE, 32 * 1024)?;
+            normalize_texts(&serde_json::from_slice(&bytes).map_err(|_| "常用文字格式无效")?)
+        }
+    }
+}
+
+pub(in super::super) fn save_texts(root: &Path, value: &Value) -> Result<Vec<String>, String> {
+    let values = normalize_texts(value)?;
+    let dir = ensure_dir(&ambient(root)?, "preferences")?;
+    let path = root.join("preferences");
+    directory_current(&path, &dir)?;
+    let bytes = serde_json::to_vec(&values).map_err(|_| "常用文字格式无效")?;
+    match dir.symlink_metadata(TEXT_FILE) {
+        Ok(_) => {
+            read_limited(&dir, TEXT_FILE, 32 * 1024)?;
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err("常用文字无法读取".into()),
+    };
+    write_record(&dir, &path, TEXT_FILE, &bytes)?;
+    Ok(values)
+}
 
 fn lock(dir: &Dir) -> Result<File, String> {
     let file = dir
@@ -114,18 +167,22 @@ pub(in super::super) fn save(root: &Path, name: &str, template: &Value) -> Resul
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(_) => return Err("原拼图模板无法核对".into()),
     }
+    write_record(&dir, &path, &file, &bytes)
+}
+
+fn write_record(dir: &Dir, path: &Path, file: &str, bytes: &[u8]) -> Result<(), String> {
     let mut pending = tempfile::Builder::new()
         .prefix(".collage-")
-        .make_in(&path, private_new_file)
-        .map_err(|_| "拼图模板暂存失败")?;
+        .make_in(path, private_new_file)
+        .map_err(|_| "拼图记录暂存失败")?;
     pending
-        .write_all(&bytes)
+        .write_all(bytes)
         .and_then(|_| pending.as_file().sync_all())
-        .map_err(|_| "拼图模板保存失败")?;
-    directory_current(&path, &dir)?;
+        .map_err(|_| "拼图记录保存失败")?;
+    directory_current(path, dir)?;
     let pending = pending.into_temp_path();
-    dir.rename(pending.file_name().ok_or("拼图模板暂存失败")?, &dir, file)
-        .map_err(|_| "拼图模板保存失败".into())
+    dir.rename(pending.file_name().ok_or("拼图记录暂存失败")?, dir, file)
+        .map_err(|_| "拼图记录保存失败".into())
 }
 
 pub(in super::super) fn trash(root: &Path, name: &str, input: &Value) -> Result<(), String> {
@@ -185,4 +242,15 @@ fn rongjing_collage_templates_read_legacy_files_and_move_only_the_confirmed_name
         serde_json::from_slice::<Value>(&fs::read(recovered.join("旧模板.json")).unwrap()).unwrap(),
         template
     );
+
+    let preferences = root.join("preferences");
+    fs::create_dir(&preferences).unwrap();
+    fs::write(
+        preferences.join(TEXT_FILE),
+        json!(["原常用文字"]).to_string(),
+    )
+    .unwrap();
+    assert_eq!(texts(&root).unwrap(), vec!["原常用文字"]);
+    save_texts(&root, &json!([" 新文字 ", "原常用文字", "新文字"])).unwrap();
+    assert_eq!(texts(&root).unwrap(), vec!["新文字", "原常用文字"]);
 }
