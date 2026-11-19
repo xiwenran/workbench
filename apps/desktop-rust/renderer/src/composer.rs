@@ -112,7 +112,7 @@ impl Composer {
 
     pub fn update(&mut self, id: &str, history: &Value) {
         let draft = self.drafts.entry(id.into()).or_default();
-        draft.text_only = history["link"]["rustWechatAnalysis"] == true;
+        draft.text_only = history["link"]["rustWechatAnalysis"] == true || history["legacyWechatTextOnly"] == true;
         draft.legacy_policy = history["legacySendPolicy"].clone();
         draft.legacy_refreshing = false;
         draft.legacy_notice = history["legacySendUnavailable"]
@@ -120,7 +120,7 @@ impl Composer {
             .unwrap_or_default()
             .into();
         draft.enabled =
-            history["link"]["rustReadOnly"] == true || draft.legacy_policy["key"].is_string();
+            history["link"]["rustReadOnly"] == true || history["legacyWechatTextOnly"] == true || draft.legacy_policy["key"].is_string();
         draft.project_linked = history["link"]["projectId"].as_str().is_some_and(crate::thread_id);
         let status = &history["thread"]["status"];
         draft.compacting = history["compacting"] == true;

@@ -958,7 +958,17 @@ async fn route(
                 match tokio::task::spawn_blocking(move || {
                     let mut history = crate::conversations::read(&backend.engine, &backend.workspace, &id)?;
                     history["turnQueue"] = turn_queue::snapshot(&backend, &id)?;
-                    if history["link"].is_object() && history["link"]["rustReadOnly"] != true {
+                    if history["link"]["chatAnalysis"].is_object() && history["link"]["rustWechatAnalysis"].is_null() {
+                        let verified = crate::conversations::wechat::legacy_proof(&backend.engine.app_data, &history["link"], &id)
+                            .and_then(|proof| {
+                                if history["thread"]["cwd"] == history["link"]["cwd"] { Ok(proof) }
+                                else { Err("旧微信分析会话的原生目录不符".into()) }
+                            });
+                        match verified {
+                            Ok(_) => history["legacyWechatTextOnly"] = true.into(),
+                            Err(message) => history["legacySendUnavailable"] = message.into(),
+                        }
+                    } else if history["link"].is_object() && history["link"]["rustReadOnly"] != true {
                         match crate::conversations::legacy_send::offer(&backend.engine, &backend.workspace, &history["thread"], &history["link"]) {
                             Ok(policy) => history["legacySendPolicy"] = policy.summary(),
                             Err(message) => history["legacySendUnavailable"] = message.into(),

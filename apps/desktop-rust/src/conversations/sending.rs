@@ -296,8 +296,12 @@ fn send_turn(
         })
         .transpose()?;
     let links = index::links(engine)?;
-    let chat_analysis = !steer && attachments.is_empty() && after.is_none() && legacy.is_none()
-        && links.get(id).is_some_and(super::wechat::restricted);
+    let text_reply = !steer && attachments.is_empty() && after.is_none() && legacy.is_none();
+    let legacy_wechat = links.get(id)
+        .filter(|link| text_reply && link["chatAnalysis"].is_object() && !super::wechat::restricted(link))
+        .and_then(|link| super::wechat::legacy_proof(&engine.app_data, link, id).ok());
+    let chat_analysis = text_reply && (legacy_wechat.is_some()
+        || links.get(id).is_some_and(super::wechat::restricted));
     let link = links
         .get(id)
         .filter(|link| (legacy.is_some() && link["chatAnalysis"].is_null()) || plain_read_only(link) || chat_analysis)
@@ -425,7 +429,7 @@ fn send_turn(
             legacy_turn_params = Some(policy.prepare(engine, &server, &thread, link)?);
             verify_legacy_policy(engine, workspace, id, policy.key())?;
         } else if chat_analysis {
-            super::wechat::prepare_followup(&server, id, link, &thread)?;
+            super::wechat::prepare_followup(&server, id, link, &thread, legacy_wechat.as_ref())?;
         } else {
             prepare_read_only(&server, id, link)?;
         }
@@ -450,6 +454,11 @@ fn send_turn(
         let workspace = workspace.ok_or("当前任务无法引用项目正文")?;
         let text = crate::workspace::history::project_reference::text(workspace, link, item)?;
         native_input.push(json!({"type":"text","text":text,"text_elements":[]}));
+    }
+    if let Some(proof) = &legacy_wechat {
+        if super::wechat::legacy_proof(&engine.app_data, link, id).as_ref().ok() != Some(proof) {
+            return Err("旧微信分析会话的回执或目录已变化".into());
+        }
     }
     if let Some(path) = &receipt {
         write_json(path, &json!({"digest":digest})).map_err(|error| error.to_string())?;

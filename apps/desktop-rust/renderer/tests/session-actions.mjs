@@ -59,7 +59,8 @@ assert.equal(eventUrl, `/api/conversations/${thread}/events`);
 const receiveHistory = (id, turns, link = null, state = {}) => {
   const request = reads.findLast(([url]) => url === `/api/conversations/${id}`)[1];
   upload({thread:{id,status:state.status},turns,link,ownedTurn:state.ownedTurn,turnQueue:state.turnQueue,compacting:state.compacting,
-    legacySendPolicy:state.legacySendPolicy,legacySendUnavailable:state.legacySendUnavailable}, (ptr, len) => wasm.receive(request, 200, ptr, len));
+    legacySendPolicy:state.legacySendPolicy,legacySendUnavailable:state.legacySendUnavailable,
+    legacyWechatTextOnly:state.legacyWechatTextOnly}, (ptr, len) => wasm.receive(request, 200, ptr, len));
 };
 receiveHistory(thread, []);
 const emit = (generation, method, sequence, params) => upload({method, sequence, epoch:'test', params},
@@ -594,6 +595,13 @@ console.log('微信聊天旧回执状态与原会话入口通过');
 const analysisThread = '00000000-0000-4000-8000-000000000099';
 transferText(analysisThread,(p,l)=>wasm.open_thread(p,l));
 receiveHistory(analysisThread, [], {rustReadOnly:true,rustWechatAnalysis:true}, {status:{type:'idle'}});
+assert.equal(composer.textOnly,true);
+assert.equal(composer.disabled,false);
+assert.equal(composer.canCompact,false);
+const legacyAnalysisThread = '00000000-0000-4000-8000-000000000100';
+transferText(legacyAnalysisThread,(p,l)=>wasm.open_thread(p,l));
+receiveHistory(legacyAnalysisThread, [], {chatAnalysis:{batchId:analysisThread}},
+  {status:{type:'idle'},legacyWechatTextOnly:true});
 assert.equal(composer.textOnly,true);
 assert.equal(composer.disabled,false);
 assert.equal(composer.canCompact,false);
