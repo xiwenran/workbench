@@ -296,9 +296,11 @@ fn send_turn(
         })
         .transpose()?;
     let links = index::links(engine)?;
+    let chat_analysis = !steer && attachments.is_empty() && after.is_none() && legacy.is_none()
+        && links.get(id).is_some_and(super::wechat::restricted);
     let link = links
         .get(id)
-        .filter(|link| legacy.is_some() || plain_read_only(link))
+        .filter(|link| (legacy.is_some() && link["chatAnalysis"].is_null()) || plain_read_only(link) || chat_analysis)
         .ok_or("此会话的规则及权限尚未迁移，无法继续发送")?;
     let mut digest = if attachments.is_empty() {
         format!("{:x}", Sha256::digest(text.as_bytes()))
@@ -422,6 +424,8 @@ fn send_turn(
             }
             legacy_turn_params = Some(policy.prepare(engine, &server, &thread, link)?);
             verify_legacy_policy(engine, workspace, id, policy.key())?;
+        } else if chat_analysis {
+            super::wechat::prepare_followup(&server, id, link, &thread)?;
         } else {
             prepare_read_only(&server, id, link)?;
         }
@@ -504,7 +508,7 @@ fn send_turn(
             } else {
                 "原生引擎未返回有效回合编号"
             })?;
-        server.track_turn(id, turn, legacy.is_none());
+        server.track_turn(id, turn, legacy.is_none() && !chat_analysis);
         turn.to_owned()
     };
     if let Some(path) = &receipt {
@@ -772,7 +776,7 @@ fn require_fields(input: &Value, allowed: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-fn verify_policy(response: &Value) -> Result<(), String> {
+pub(super) fn verify_policy(response: &Value) -> Result<(), String> {
     if response["sandbox"]["type"] != "readOnly"
         || response["sandbox"]["networkAccess"] != false
         || response["approvalPolicy"] != "never"

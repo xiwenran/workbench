@@ -4,6 +4,8 @@ use serde_json::{json, Value};
 use std::sync::{atomic::Ordering, Arc};
 use std::{collections::HashSet, error::Error, path::Path};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+#[path = "wechat_chat_analysis.rs"]
+mod analysis;
 #[path = "wechat_chat_handoff.rs"]
 mod handoff;
 #[path = "wechat_chat_text.rs"]
@@ -30,6 +32,7 @@ pub(super) async fn receive_in_background(backend: Arc<super::Backend>) {
                 return;
             }
             let error = handoff::scan_if_enabled(&current.engine.app_data, &current.engine.home)
+                .and_then(|_| analysis::advance(&current))
                 .err()
                 .map(|error| error.to_string());
             if let Ok(mut saved) = current.wechat_scan_error.lock() {
@@ -89,6 +92,12 @@ fn view(saved: &Value) -> Result<Value, Box<dyn Error>> {
             .filter(|time| OffsetDateTime::parse(time, &Rfc3339).is_ok())
             .ok_or("微信接收时间格式有误")?;
         let state = match row["state"].as_str() {
+            Some("analysing")
+                if row["nativeAnalysis"] == true
+                    && row["turnId"].as_str().is_some_and(is_thread_id) =>
+            {
+                "analysing"
+            }
             Some("importing" | "submitting" | "analysing") => "uncertain",
             Some("received") if !row["digest"].as_str().is_some_and(text::valid_digest) => {
                 "uncertain"
@@ -100,6 +109,9 @@ fn view(saved: &Value) -> Result<Value, Box<dyn Error>> {
             _ => return Err("微信接收任务状态无效".into()),
         };
         let mut task = json!({"id":id,"receivedAt":received_at,"state":state});
+        if state == "replied" && row["nativeAnalysis"] == true {
+            task["analysisReply"] = true.into();
+        }
         if let Some(files) = row["files"].as_u64() {
             task["files"] = files.into();
         }

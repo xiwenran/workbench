@@ -431,7 +431,8 @@ const dom = {
     queueText.textContent = state.cancelledQueue ? `已取消：${preview}` : state.queueError || `待发送：${preview}`;
     if (draft.value !== state.text) draft.value = state.text;
     composerError.textContent = state.error;
-    attachmentTools.disabled = state.disabled || !state.storedDraftReady;
+    attachmentTools.hidden = state.textOnly;
+    attachmentTools.disabled = state.textOnly || state.disabled || !state.storedDraftReady;
     document.getElementById('quote-project-text').hidden = !state.projectLinked;
     renderAttachments(state.attachments, attachmentTools.disabled);
   },

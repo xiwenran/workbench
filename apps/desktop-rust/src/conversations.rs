@@ -16,6 +16,7 @@ pub mod preview;
 pub mod recovery;
 pub(crate) use recovery::recovery_id;
 pub mod sending;
+pub(crate) mod wechat;
 pub(crate) mod skills;
 pub use index::list;
 

@@ -106,7 +106,9 @@ pub(super) fn receive(request: u32, status: u32, reply: Option<&Value>) -> bool 
         content.push_str("<ul aria-label=\"微信接收记录\">");
         for task in tasks {
             let when = escape(task["receivedAt"].as_str().unwrap_or_default());
-            let state = if task["state"] == "received" && task["prepared"] == true {
+            let state = if task["analysisReply"] == true {
+                "已回复"
+            } else if task["state"] == "received" && task["prepared"] == true {
                 "已整理"
             } else {
                 label(task["state"].as_str().unwrap_or_default())
@@ -165,6 +167,7 @@ fn label(state: &str) -> &'static str {
         "received" => "已接收",
         "waiting" => "等待连接",
         "needs_answer" => "待回复身份",
+        "analysing" => "分析中",
         "replied" => "已分析",
         "failed" => "处理失败",
         "duplicate" => "重复记录",

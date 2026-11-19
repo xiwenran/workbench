@@ -474,7 +474,7 @@ fn render_composer() {
         .with(|composer| {
             let composer = composer.borrow();
             let draft = current.as_deref().and_then(|id| composer.get(id));
-        let files: Vec<_> = draft.into_iter().flat_map(|draft| draft.attachments.iter().map(|item| {
+        let files: Vec<_> = draft.into_iter().filter(|draft| !draft.text_only).flat_map(|draft| draft.attachments.iter().map(|item| {
             let path = item["path"].as_str().unwrap_or_default();
             let preview = if item["type"] == "localImage" {
                 current.as_ref().map(|id| transcript::image_url(id,path,Some(&draft.preview_tokens)))
@@ -482,7 +482,7 @@ fn render_composer() {
             serde_json::json!({"name":item["name"],"preview":preview,"skill":item["type"] == "skill",
                 "knowledgeReference":item["type"] == "knowledgeReference"})
         })).collect();
-        serde_json::json!({"enabled":draft.is_some_and(|draft| draft.enabled),"selection":composer.selection,"thread":current,"attachments":files,"storedDraftReady":composer.loaded,
+        serde_json::json!({"enabled":draft.is_some_and(|draft| draft.enabled),"textOnly":draft.is_some_and(|draft| draft.text_only),"selection":composer.selection,"thread":current,"attachments":files,"storedDraftReady":composer.loaded,
             "projectLinked":draft.is_some_and(|draft| draft.project_linked),
             "execution":draft.and_then(|draft| composer.execution_state(draft)),
             "legacyPermissions":draft.map(|draft| &draft.legacy_policy["permissions"]),"legacyNotice":draft.map(|draft| draft.legacy_notice.as_str()),

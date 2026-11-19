@@ -15,8 +15,8 @@ use std::{
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 const BUNDLE: &str = "com.xili.contentworkbench";
-const RECEIVER: &str = "workbench-receiver.json";
-const READY: &str = "workbench-ready.json";
+pub(super) const RECEIVER: &str = "workbench-receiver.json";
+pub(super) const READY: &str = "workbench-ready.json";
 const MAX_SHARED_FILE: u64 = 64 * 1024 * 1024;
 
 pub(super) fn receiver_status(
@@ -203,7 +203,7 @@ fn check_saved_directory(root: &Dir, state: &Value) -> io::Result<()> {
     Ok(())
 }
 
-fn matched(root: &Dir, state: &Value, descriptor: Option<&[u8]>) -> io::Result<bool> {
+pub(super) fn matched(root: &Dir, state: &Value, descriptor: Option<&[u8]>) -> io::Result<bool> {
     let Some(activation) = state["activation"].as_str().filter(|id| is_thread_id(id)) else {
         return Ok(false);
     };
@@ -425,14 +425,14 @@ fn scan_inbox(app: &Path, home: &Path, automatic: bool) -> Result<Option<Value>,
     )))
 }
 
-fn trusted_directory(path: &Path) -> io::Result<Dir> {
+pub(super) fn trusted_directory(path: &Path) -> io::Result<Dir> {
     if dunce::canonicalize(path).ok().as_deref() != Some(path) {
         return Err(io::Error::other("微信接收目录身份已变化"));
     }
     Dir::open_ambient_dir(path, ambient_authority())
 }
 
-fn inbox(home: &Path) -> io::Result<Dir> {
+pub(super) fn inbox(home: &Path) -> io::Result<Dir> {
     ["Downloads", "微信聊天分析", "工作台"]
         .iter()
         .try_fold(trusted_directory(home)?, |dir, leaf| {
@@ -440,7 +440,7 @@ fn inbox(home: &Path) -> io::Result<Dir> {
         })
 }
 
-fn directory_id(root: &Dir) -> io::Result<(u64, u64)> {
+pub(super) fn directory_id(root: &Dir) -> io::Result<(u64, u64)> {
     let identity = identify(&root.try_clone()?.into_std_file())?;
     Ok((identity.device, identity.inode))
 }

@@ -16,6 +16,7 @@ pub struct Composer {
 #[derive(Default)]
 pub struct Draft {
     pub enabled: bool,
+    pub text_only: bool,
     pub project_linked: bool,
     pub legacy_policy: Value,
     pub legacy_notice: String,
@@ -111,6 +112,7 @@ impl Composer {
 
     pub fn update(&mut self, id: &str, history: &Value) {
         let draft = self.drafts.entry(id.into()).or_default();
+        draft.text_only = history["link"]["rustWechatAnalysis"] == true;
         draft.legacy_policy = history["legacySendPolicy"].clone();
         draft.legacy_refreshing = false;
         draft.legacy_notice = history["legacySendUnavailable"]
@@ -140,7 +142,7 @@ impl Composer {
         if !self.loaded {
             return;
         }
-        let Some(draft) = self.drafts.get_mut(id).filter(|draft| draft.can_send()) else {
+        let Some(draft) = self.drafts.get_mut(id).filter(|draft| draft.can_send() && !draft.text_only) else {
             return;
         };
         if let Some(message) = action["error"].as_str() {
@@ -236,7 +238,7 @@ impl Composer {
         }
         let execution = self.drafts.get(id).and_then(|draft| self.execution(draft));
         let draft = self.drafts.get_mut(id).filter(|draft| draft.can_send())?;
-        if draft.text.trim().is_empty() && (queue || draft.attachments.is_empty()) {
+        if draft.text.trim().is_empty() && (queue || draft.text_only || draft.attachments.is_empty()) {
             return None;
         }
         let target = draft
@@ -263,7 +265,7 @@ impl Composer {
         if let Some(execution) = &submission.execution {
             input["execution"] = execution.clone();
         }
-        if !draft.attachments.is_empty() {
+        if !draft.text_only && !draft.attachments.is_empty() {
             input["attachments"] = serde_json::json!(draft.attachments);
         }
         if submission.queue {
@@ -651,6 +653,7 @@ impl Draft {
 
     pub fn can_compact(&self) -> bool {
         self.can_send()
+            && !self.text_only
             && !self.busy
             && self.has_turns
             && self.legacy_policy.is_null()

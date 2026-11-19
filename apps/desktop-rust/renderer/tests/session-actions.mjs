@@ -590,3 +590,10 @@ assert.match(markup.get(91),/关闭接收/);
 wasm.close_wechat_import_status();
 assert.equal(markup.get(91),'');
 console.log('微信聊天旧回执状态与原会话入口通过');
+
+const analysisThread = '00000000-0000-4000-8000-000000000099';
+transferText(analysisThread,(p,l)=>wasm.open_thread(p,l));
+receiveHistory(analysisThread, [], {rustReadOnly:true,rustWechatAnalysis:true}, {status:{type:'idle'}});
+assert.equal(composer.textOnly,true);
+assert.equal(composer.disabled,false);
+assert.equal(composer.canCompact,false);
