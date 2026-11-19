@@ -163,7 +163,7 @@ impl Encoder {
         if !measured.video
             || (measured.duration - wanted).abs() > 0.10 + 1.0 / f64::from(timeline.fps)
         {
-            return Err("翻页视频尺寸写入后未能核对预期时长".into());
+            return Err("翻页视频时长与计划不符".into());
         }
         Ok(())
     }

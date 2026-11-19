@@ -1,5 +1,5 @@
 use super::{
-    check_running, decode, ensure_directory, inspect, read_file, safe_name, source_path, template,
+    check_running, decode, inspect, read_file, safe_name, source_path, template,
     unchanged, unique_directory, verify_output_project, Backend, Group, RunningJob, Source,
     Template, MAX_INPUT, MAX_PREVIEW,
 };
