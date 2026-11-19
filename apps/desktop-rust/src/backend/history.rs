@@ -280,7 +280,7 @@ pub(super) async fn handle(backend: Arc<Backend>, uri: &Uri) -> Response<Body> {
     }
 }
 
-fn file_response(
+pub(super) fn file_response(
     file: std::fs::File,
     size: u64,
     name: &str,

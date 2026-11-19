@@ -29,6 +29,8 @@ pub(crate) use account_book::add_account;
 #[path = "research_links.rs"]
 mod links;
 pub(crate) use links::LinkRun;
+#[path = "research_downloads.rs"]
+pub(crate) mod downloads;
 #[path = "research_record_write.rs"]
 mod record_write;
 
@@ -172,7 +174,16 @@ fn job(
     let Some(dir) = record_write::directory(root, id)? else {
         return Ok(None);
     };
-    let Some(bytes) = JOB_RECORD.read(&dir)? else {
+    read_job(&dir, project, id, active)
+}
+
+fn read_job(
+    dir: &Dir,
+    project: &str,
+    id: &str,
+    active: Option<&str>,
+) -> Result<Option<Value>, Box<dyn Error>> {
+    let Some(bytes) = JOB_RECORD.read(dir)? else {
         return Ok(None);
     };
     let mut value: Value = serde_json::from_slice(&bytes)?;

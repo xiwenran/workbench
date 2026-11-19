@@ -418,6 +418,8 @@ async fn route(
         add_research_account(backend.clone(), project.to_owned(), request.into_body()).await
     } else if let (&Method::POST, Some((project, crate::workspace::research::Read::Jobs))) = (method, crate::workspace::research::route(path)) {
         start_research_link(backend.clone(), project.to_owned(), request.into_body()).await
+    } else if let (&Method::GET, Some((project, id, row, file))) = (method, crate::workspace::research::downloads::route(path)) {
+        research_file(backend.clone(), project.to_owned(), id.to_owned(), row, file).await
     } else if method == Method::GET && crate::workspace::research::route(path).is_some() {
         let path = path.to_owned();
         state_json(backend.clone(), move |backend| {
@@ -1329,6 +1331,22 @@ async fn add_research_account(backend: Arc<Backend>, project: String, body: Inco
         Ok(Ok(value)) => json_response(StatusCode::CREATED, value),
         Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "账号登记结果未确认"),
+    }
+}
+
+async fn research_file(backend: Arc<Backend>, project: String, id: String, row: usize, file: usize) -> Response<Body> {
+    match tokio::task::spawn_blocking(move || {
+        crate::workspace::research::downloads::open(&backend.workspace, &project, &id, row, file)
+            .map_err(|error| error.to_string())
+    }).await {
+        Ok(Ok(saved)) => {
+            let mut response = history::file_response(saved.file, saved.size, &saved.name, Some(saved.mime), true);
+            response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(saved.mime));
+            response.headers_mut().insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+            response
+        }
+        Ok(Err(message)) => error(StatusCode::NOT_FOUND, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "下载文件暂不可读取"),
     }
 }
 

@@ -392,11 +392,39 @@ fn render_detail(record: &Value) -> String {
         .as_array()
         .filter(|rows| !rows.is_empty())
     {
-        html.push_str("<h3>已保存素材</h3><ul>");
-        for row in downloads {
+        html.push_str("<h3>下载记录</h3><ul>");
+        let owner = record["projectId"]
+            .as_str()
+            .filter(|id| thread_id(id))
+            .zip(record["id"].as_str().filter(|id| thread_id(id)));
+        for (row_index, row) in downloads.iter().take(10).enumerate() {
             let title = field(row, "title", "作品");
-            let files = row["files"].as_array().map_or(0, Vec::len);
-            write!(html, "<li>{title} · {files} 个文件</li>").unwrap();
+            let files = row["files"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let status = match row["status"].as_str() {
+                Some("downloaded") => "已保存",
+                Some("partial") => "部分保存",
+                Some("duplicate") => "重复，已跳过",
+                Some("failed") => "未完成",
+                Some("pending" | "downloading") if record["status"] == "unknown" => "状态待确认",
+                Some("downloading") => "正在下载",
+                _ => "待处理",
+            };
+            write!(html, "<li><strong>{title}</strong> · {status}").unwrap();
+            if let Some(message) = row["error"].as_str().filter(|text| !text.is_empty()) {
+                write!(html, "<p>{}</p>", escape(message)).unwrap();
+            }
+            if let Some((project, id)) = owner.filter(|_| !files.is_empty()) {
+                html.push_str("<ul>");
+                for (file_index, file) in files.iter().take(50).enumerate() {
+                    let name = field(file, "name", "下载文件");
+                    write!(html, "<li><a href=\"/api/research/projects/{project}/jobs/{id}/downloads/{row_index}/files/{file_index}\" download>{name}</a></li>").unwrap();
+                }
+                html.push_str("</ul>");
+            }
+            html.push_str("</li>");
         }
         html.push_str("</ul>");
     }
