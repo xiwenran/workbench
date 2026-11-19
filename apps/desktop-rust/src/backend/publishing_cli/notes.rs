@@ -107,6 +107,14 @@ pub(super) async fn run(
         .await
         .map_err(|_| "成品导出结果未确认，请核对保存目录")?;
     }
+    if matches!(command, "notes:batch" | "notes:operation") {
+        let project = project.to_owned();
+        return tokio::task::spawn_blocking(move || {
+            rongjing::start_notes(&backend, &project, input)
+        })
+        .await
+        .map_err(|_| "制作任务提交结果未确认，请查询 history 中的原任务")?;
+    }
     let action = match command {
         "notes:templates" => Action::Templates,
         "notes:collage-templates" => Action::CollageTemplates,
@@ -116,12 +124,6 @@ pub(super) async fn run(
         "notes:history" => Action::History(project.into()),
         "notes:source" => Action::Upload(project.into()),
         "notes:background" => Action::UploadBackground,
-        "notes:batch" | "notes:operation" => {
-            if input.contains_key("outputDirectory") {
-                return Err("请先提交项目内制作，完成后使用 export 选择保存目录".into());
-            }
-            Action::Start(project.into())
-        }
         "notes:job" => Action::Job(project.into(), job_id()?),
         "notes:cancel" => Action::Cancel(project.into(), job_id()?),
         _ => return Err("工作台制作命令不支持此操作".into()),
@@ -274,26 +276,53 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         assert_eq!(media["width"], 16);
         let options = json!({"kind":"collage","sources":[{"sourceId":media["sourceId"]}],"format":"PNG",
             "template":{"layout":"hero","rows":1,"cols":2,"gap":4,"padding":6,"outputWidth":100,"outputHeight":132,"cellAspectRatio":0,"backgroundColor":"#fff"}});
-        let mut unsupported = options.clone();
-        unsupported["outputDirectory"] = json!(output);
-        assert!(call("notes:operation", unsupported, None).await.unwrap_err().contains("export"));
-        let started = call("notes:operation", options, None).await.unwrap();
-        let job = json!({"jobId":started["id"]});
-        let completed = tokio::time::timeout(Duration::from_secs(10), async {
+        let wait = |job: Value| tokio::time::timeout(Duration::from_secs(10), async move {
             loop {
                 let status = call("notes:job", job.clone(), None).await.unwrap();
                 if status["status"] != "running" { break status; }
                 tokio::time::sleep(Duration::from_millis(15)).await;
             }
-        }).await.unwrap();
+        });
+        let started = call("notes:operation", options.clone(), None).await.unwrap();
+        let completed = wait(json!({"jobId":started["id"]})).await.unwrap();
         assert_eq!(completed["status"], "completed", "{completed}");
         let saved = call("notes:export", json!({"jobId":started["id"],"directory":output}), None).await.unwrap();
         let file = PathBuf::from(saved["files"][0].as_str().unwrap());
         assert_eq!(saved["count"], 1);
-        assert!(file.starts_with(output));
+        assert!(file.starts_with(&output));
         assert!(file.is_file());
         assert!(Path::new(project["path"].as_str().unwrap()).starts_with(selected_project_root));
         let original = Path::new(project["path"].as_str().unwrap()).join(completed["results"][0]["imagePath"].as_str().unwrap());
-        assert_eq!(fs::read(file).unwrap(), fs::read(original).unwrap());
+        assert_eq!(fs::read(&file).unwrap(), fs::read(original).unwrap());
+
+        let unrelated = output.join("existing.txt");
+        fs::write(&unrelated, "already there").unwrap();
+        let mut direct = options;
+        direct["outputDirectory"] = json!(output);
+        let started = call("notes:operation", direct, None).await.unwrap();
+        assert_eq!(started["status"], "running");
+        let finished = wait(json!({"jobId":started["id"]})).await.unwrap();
+        assert_eq!(finished["status"], "completed", "{finished}");
+        assert_eq!(finished["outputDirectory"], started["plannedOutputDirectory"]);
+        let requested = json!({"jobId":started["id"],"directory":output});
+        let directories = fs::read_dir(&output).unwrap().count();
+        let listed = call("notes:export", requested.clone(), None).await.unwrap();
+        assert_eq!(fs::read_dir(&output).unwrap().count(), directories);
+        let exported = PathBuf::from(listed["files"][0].as_str().unwrap());
+        let actual = Path::new(finished["outputDirectory"].as_str().unwrap()).join(finished["results"][0]["imagePath"].as_str().unwrap());
+        assert_eq!(exported, actual);
+        assert_eq!(fs::read(&exported).unwrap(), fs::read(&file).unwrap());
+        assert_eq!(fs::read_to_string(unrelated).unwrap(), "already there");
+        let persisted = Path::new(project["path"].as_str().unwrap()).join(".rongjing/job-history")
+            .join(format!("{}.json", started["id"].as_str().unwrap()));
+        let history: Value = serde_json::from_slice(&fs::read(persisted).unwrap()).unwrap();
+        assert_eq!(history["outputIdentity"], finished["outputIdentity"]);
+        let modified = fs::metadata(&exported).unwrap().modified().unwrap();
+        let mut replaced = fs::read(&file).unwrap();
+        replaced[0] ^= 1;
+        fs::write(&exported, replaced).unwrap();
+        fs::File::options().write(true).open(&exported).unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified)).unwrap();
+        assert!(call("notes:export", requested, None).await.unwrap_err().contains("已变化"));
     });
 }

@@ -1,6 +1,6 @@
 use super::{
     check_running, extension, inspect, read_file, safe_name, source_path, unchanged,
-    unique_directory, verify_output_project, write_new, Backend, RunningJob, Source, MAX_INPUT,
+    unique_directory, verify_output_project, write_proven_image, Backend, RunningJob, Source, MAX_INPUT,
 };
 use image::{imageops, DynamicImage, GenericImageView, ImageFormat, ImageReader, Rgb, RgbImage};
 use serde_json::{json, Value};
@@ -129,7 +129,7 @@ impl Job {
                 .find(|name| filenames.insert(name.to_lowercase()))
                 .ok_or("成品名称无法分配")?;
             let file = output_root.join(&filename);
-            write_new(&file, output.get_ref())?;
+            let proof = write_proven_image(&file, output.get_ref())?;
             let relative = file
                 .strip_prefix(project)
                 .map_err(|_| "成品不属于当前项目")?
@@ -138,7 +138,7 @@ impl Job {
             let mut row = job.row.lock().map_err(|_| "任务状态不可用")?;
             row["results"].as_array_mut().ok_or("任务状态不可用")?.push(json!({
                 "id":Uuid::new_v4(),"groupId":"dewatermark","templateKey":"","artifactId":format!("rongjing::{id}:{index}"),
-                "imagePath":relative,"kind":"image","outputName":filename,"sourceName":"去水印","publishRel":filename,
+                "imagePath":relative,"kind":"image","outputName":filename,"sourceName":"去水印","sourceProof":proof,"publishRel":filename,
                 "previewUrl":format!("/api/projects/{}/rongjing/jobs/{id}/results/{index}",job.project)
             }));
             row["completed"] = json!(index + 1);

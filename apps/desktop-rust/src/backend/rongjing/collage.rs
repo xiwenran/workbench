@@ -1,6 +1,6 @@
 use super::{
     check_running, decode, extension, inspect, media, read_file, safe_name, source_path, unchanged,
-    unique_directory, uploaded_background, verify_output_project, write_new, Backend, RunningJob,
+    unique_directory, uploaded_background, verify_output_project, write_proven_image, Backend, RunningJob,
     Source, MAX_INPUT,
 };
 use image::{imageops, ImageFormat, Rgb, RgbImage};
@@ -313,7 +313,7 @@ impl Job {
             };
             let filename = format!("{}.{ext}", index + 1);
             let file = directory.join(&filename);
-            write_new(&file, encoded.get_ref())?;
+            let proof = write_proven_image(&file, encoded.get_ref())?;
             let relative = file
                 .strip_prefix(project)
                 .map_err(|_| "成品不属于当前项目")?
@@ -323,7 +323,7 @@ impl Job {
             let results = row["results"].as_array_mut().ok_or("任务状态不可用")?;
             results.push(json!({"id":Uuid::new_v4(),"groupId":"collage","templateKey":"collage",
                 "artifactId":format!("rongjing::{id}:{index}"),"imagePath":relative,"kind":"image",
-                "sourceKey":"collage","sourceName":self.name,"publishRel":filename,
+                "sourceKey":"collage","sourceName":self.name,"sourceProof":proof,"publishRel":filename,
                 "previewUrl":format!("/api/projects/{}/rongjing/jobs/{id}/results/{index}",job.project)}));
             row["completed"] = json!(index + 1);
         }

@@ -1,7 +1,7 @@
 use super::{
     check_running, copy_verified_export_image, export_dir_id, export_directory_is_current,
     export_file_stamp, export_parent, is_thread_id, open_read_only, verify_output_project, Backend,
-    RunningJob,
+    ExportImageProof, RunningJob,
 };
 use crate::backend::document_export::{
     self, Converter, DocumentSnapshot, Format, SelectedDocument,
@@ -298,9 +298,13 @@ impl Job {
                 .as_array_mut()
                 .ok_or("资料转换任务格式无效")?;
             let index = results.len();
+            let proof = ExportImageProof {
+                stamp: written,
+                digest: page.proof.digest,
+            };
             results.push(json!({"id":uuid::Uuid::new_v4(),"groupId":asset.id,"templateKey":"office","artifactId":format!("rongjing::{id}:{index}"),
                 "imagePath":relative.replace('\\', "/"),"kind":"image","sourceKey":asset.id,"sourceName":asset.name,
-                "publishRel":page.relative.to_string_lossy().replace('\\', "/"),
+                "publishRel":page.relative.to_string_lossy().replace('\\', "/"),"sourceProof":proof,
                 "previewUrl":format!("/api/projects/{}/rongjing/jobs/{id}/results/{index}",job.project)}));
             row["completed"] = json!(index + 1);
         }

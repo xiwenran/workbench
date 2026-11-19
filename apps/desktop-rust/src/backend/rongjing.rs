@@ -191,6 +191,7 @@ struct RunningJob {
     row: Mutex<Value>,
     cancelled: AtomicBool,
     document_stop: Option<Arc<super::document_export::StopToken>>,
+    delivery: Mutex<Option<ExportTarget>>,
     template_keys: Vec<String>,
 }
 
@@ -796,7 +797,7 @@ pub(super) fn execute(
             let input: Value = serde_json::from_slice(&body).map_err(|_| "任务参数无效")?;
             return Ok(json_response(
                 StatusCode::CREATED,
-                start(backend, &root, &project, &input)?,
+                start(backend, &root, &project, &input, None)?,
             ));
         }
         Action::History(project) => history(backend, &project_root(backend, &project)?, &project)?,
@@ -1075,6 +1076,7 @@ fn rongjing_template_trash_moves_one_confirmed_record_and_preserves_background()
         row: Mutex::new(json!({"status":"running"})),
         cancelled: AtomicBool::new(false),
         document_stop: None,
+        delivery: Mutex::new(None),
         template_keys: vec![key.into()],
     });
     state
@@ -1495,6 +1497,7 @@ fn start(
     root: &Path,
     project: &str,
     input: &Value,
+    delivery: Option<ExportTarget>,
 ) -> Result<Value, String> {
     let _registration = backend
         .rongjing
@@ -1569,6 +1572,10 @@ fn start(
     if let Some(kind) = kind {
         row["kind"] = json!(kind);
     }
+    if let Some(target) = &delivery {
+        row["requestedOutputDirectory"] = json!(target.display_path());
+        row["plannedOutputDirectory"] = json!(target.path.join(delivery_name(&id)));
+    }
     if let Some(sha) = submission {
         if self_project_changed(backend, project, &project_root, project_identity)? {
             return Err("任务所属项目已变化".into());
@@ -1586,6 +1593,7 @@ fn start(
         row: Mutex::new(row.clone()),
         cancelled: AtomicBool::new(false),
         document_stop: matches!(&work, ImageJob::Office(_)).then(|| Arc::new(Default::default())),
+        delivery: Mutex::new(delivery),
         template_keys: keys,
     });
     backend
@@ -1610,6 +1618,19 @@ fn start(
         }
     });
     Ok(row)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn start_notes(
+    backend: &Arc<Backend>, project: &str, mut input: serde_json::Map<String, Value>,
+) -> Result<Value, String> {
+    let delivery = input.remove("outputDirectory").map(|value| {
+        let path = value.as_str().filter(|path| path.encode_utf16().count() <= 1500 && !path.chars().any(char::is_control))
+            .ok_or("成品保存目录无效")?;
+        ExportTarget::open(Path::new(path))
+    }).transpose()?;
+    input.insert("submissionId".into(), json!(Uuid::new_v4()));
+    start(backend, &backend.engine.app_data.join("rongjing"), project, &Value::Object(input), delivery)
 }
 
 fn load_batch(
@@ -1830,7 +1851,7 @@ fn run(
                     let count = counts.entry(key).or_insert(0usize);
                     *count += 1;
                     let file = directory.join(format!("{count}.{extension}"));
-                    write_new(&file, &encoded.into_inner())?;
+                    let proof = write_proven_image(&file, encoded.get_ref())?;
                     let relative = file
                         .strip_prefix(project)
                         .map_err(|_| "成品不属于当前项目")?
@@ -1840,7 +1861,7 @@ fn run(
                     let results = row["results"].as_array_mut().ok_or("任务状态不可用")?;
                     let index = results.len();
                     results.push(json!({"id":Uuid::new_v4(),"groupId":group.id,"templateKey":key,"artifactId":format!("rongjing::{id}:{index}"),
-                        "imagePath":relative,"kind":"image","sourceKey":group.id,"sourceName":group.name,"publishRel":format!("{}/{count}.{extension}",labels[key]),
+                        "imagePath":relative,"kind":"image","sourceKey":group.id,"sourceName":group.name,"sourceProof":proof,"publishRel":format!("{}/{count}.{extension}",labels[key]),
                         "previewUrl":format!("/api/projects/{}/rongjing/jobs/{id}/results/{index}",job.project)}));
                     row["completed"] = (index + 1).into();
                 }
@@ -1854,6 +1875,23 @@ fn run(
 fn finish_job(
     backend:&Backend,job:&RunningJob,project:&Path,project_identity:(u64,u64),id:&str,result:Result<(),String>,
 ) {
+    let target = job.delivery.lock().map(|mut saved| saved.take()).map_err(|_| "成品保存目录不可核对");
+    let delivered = (|| -> Result<(), String> {
+        let Some(target) = target? else { return Ok(()); };
+        let record = snapshot(job)?;
+        let check = || check_running(backend, job);
+        if result.is_err() && record["results"].as_array().is_some_and(Vec::is_empty) {
+            return Ok(());
+        }
+        let delivery = copy_job_results(backend, &job.project, project, project_identity, &record, &target, &delivery_name(id), true, &check)?;
+        let mut row = job.row.lock().map_err(|_| "任务状态不可用")?;
+        apply_delivery(&mut row, &delivery)
+    })();
+    let result = match (result, delivered) {
+        (Ok(()), delivered) => delivered,
+        (Err(render), Ok(())) => Err(render),
+        (Err(render), Err(delivery)) => Err(format!("{render}。导出时：{delivery}")),
+    };
     let Ok(mut row) = job.row.lock() else {
         return;
     };
@@ -1886,6 +1924,25 @@ fn finish_job(
         row["status"] = "failed".into();
         row["error"] = "成品保留，任务历史未能保存".into();
     }
+}
+
+fn apply_delivery(row: &mut Value, delivery: &ExportReport) -> Result<(), String> {
+    let results = row["results"].as_array_mut().ok_or("成品结果无法保存")?;
+    if results.len() != delivery.files.len() { return Err("导出文件数与任务结果不符".into()); }
+    let names = delivery.files.iter().map(|file| {
+        let name = file.path.strip_prefix(&delivery.directory).ok().and_then(Path::to_str)
+            .map(|name| name.replace('\\', "/")).ok_or("导出相对路径无效")?;
+        let proof = serde_json::to_value(&file.proof).map_err(|_| "导出文件身份无法保存")?;
+        Ok::<_, &str>((name, proof))
+    }).collect::<Result<Vec<_>, _>>()?;
+    for (result, (path, proof)) in results.iter_mut().zip(names) {
+        result["imagePath"] = json!(path);
+        result["previewUrl"] = json!("");
+        result["outputProof"] = proof;
+    }
+    row["outputDirectory"] = json!(delivery.directory);
+    row["outputIdentity"] = json!(delivery.identity);
+    Ok(())
 }
 
 fn check_running(backend: &Backend, job: &RunningJob) -> Result<(), String> {
@@ -2282,6 +2339,48 @@ fn stored_job(root: &Path, project: &str, id: &str) -> Result<Value, String> {
     Ok(row)
 }
 
+struct ExportTarget {
+    supplied: PathBuf,
+    path: PathBuf,
+    directory: Dir,
+    identity: crate::file_identity::Identity,
+}
+
+impl ExportTarget {
+    fn open(supplied: &Path) -> Result<Self, String> {
+        if !supplied.is_absolute() { return Err("请选择成品保存目录的绝对路径".into()); }
+        let path = dunce::canonicalize(supplied).map_err(|_| "选择的目录不可用")?;
+        if path.to_str().is_none() { return Err("保存目录名称无法显示".into()); }
+        let observed = open_read_only(&path).and_then(|file| identify(&file)).map_err(|_| "选择的目录不可用")?;
+        let directory = Dir::open_ambient_dir(&path, ambient_authority()).map_err(|_| "选择的目录不可用")?;
+        let identity = export_dir_id(&directory)?;
+        let target = Self { supplied: supplied.into(), path, directory, identity };
+        if (observed.device, observed.inode) != (target.identity.device, target.identity.inode) || !target.current() {
+            return Err("保存目录已变化".into());
+        }
+        Ok(target)
+    }
+
+    fn current(&self) -> bool {
+        dunce::canonicalize(&self.supplied).ok().as_deref() == Some(self.path.as_path())
+            && export_directory_is_current(&self.path, &self.identity)
+    }
+
+    fn display_path(&self) -> &Path { &self.path }
+}
+
+fn delivery_name(id: &str) -> String { format!("融景成品-{id}") }
+
+struct ExportedFile { path: PathBuf, proof: ExportImageProof }
+struct ExportReport { directory: PathBuf, identity: crate::file_identity::Identity, files: Vec<ExportedFile> }
+
+impl ExportReport {
+    fn view(self) -> Value {
+        let files = self.files.into_iter().map(|file| file.path).collect::<Vec<_>>();
+        json!({"directory":self.directory,"count":files.len(),"files":files})
+    }
+}
+
 pub(super) fn export(
     backend: &Backend,
     project: &str,
@@ -2295,22 +2394,65 @@ pub(super) fn export(
         return Err("工作台即将关闭".into());
     }
     let root = project_root(backend, project)?;
+    let project_identity = open_read_only(&root).and_then(|file| identify(&file)).map_err(|_| "无法核对原项目目录")?;
+    let record = job(backend, &root, project, id)?;
+    if !matches!(record["status"].as_str(), Some("completed" | "cancelled" | "failed")) {
+        return Err("请等待合成任务结束".into());
+    }
+    let target = ExportTarget::open(directory)?;
+    if let Some(saved) = record["outputDirectory"].as_str() {
+        return existing_delivery(&record, Path::new(saved), &target).map(ExportReport::view);
+    }
+    let current = || {
+        if backend.closing.load(Ordering::Acquire) { Err("工作台即将关闭，导出已停止".into()) } else { Ok(()) }
+    };
+    let name = delivery_name(&Uuid::new_v4().simple().to_string());
+    copy_job_results(backend, project, &root, (project_identity.device, project_identity.inode), &record, &target, &name, false, &current)
+        .map(ExportReport::view)
+}
+
+fn existing_delivery(record: &Value, saved: &Path, target: &ExportTarget) -> Result<ExportReport, String> {
+    if target.path != saved && (record["requestedOutputDirectory"].as_str().map(Path::new) != Some(target.path.as_path())
+        || saved.parent() != Some(target.path.as_path()))
+    {
+        return Err("请从本批原保存目录使用成品".into());
+    }
+    let output = ExportTarget::open(saved)?;
+    if output.path != saved { return Err("本批原保存目录已移动或替换".into()); }
+    let expected = serde_json::from_value::<crate::file_identity::Identity>(record["outputIdentity"].clone())
+        .map_err(|_| "旧任务没有原交付凭据，请在历史保存目录查看成品")?;
+    if (output.identity.device, output.identity.inode) != (expected.device, expected.inode) {
+        return Err("本批原保存目录已移动或替换".into());
+    }
+    let mut files = Vec::new();
+    for result in record["results"].as_array().ok_or("任务结果损坏")? {
+        let path = relative_path(&output.path, result["imagePath"].as_str().ok_or("成品路径无效")?)?;
+        let relative = path.strip_prefix(&output.path).map_err(|_| "成品路径无效")?;
+        let folder = export_parent(&output.directory, relative, false)?;
+        let file = open_export_source(&folder, Path::new(relative.file_name().ok_or("成品路径无效")?))
+            .map_err(|_| "本批成品已移动或不可读取")?;
+        let proof = serde_json::from_value::<ExportImageProof>(result["outputProof"].clone())
+            .map_err(|_| "旧任务没有原成品凭据，请在历史保存目录查看成品")?;
+        verify_export_bytes(file, &proof, io::sink())?;
+        files.push(ExportedFile { path, proof });
+    }
+    if files.is_empty() || !target.current() || !output.current() { return Err("成品或保存目录已变化".into()); }
+    Ok(ExportReport { directory: output.path, identity: output.identity, files })
+}
+
+fn copy_job_results(
+    backend: &Backend, project: &str, root: &Path, origin: (u64, u64), record: &Value,
+    target: &ExportTarget, name: &str, automatic: bool, current: &impl Fn() -> Result<(), String>,
+) -> Result<ExportReport, String> {
+    current()?;
     let visuals = root.join("visuals");
     let project_directory = Dir::open_ambient_dir(&root, ambient_authority())
         .map_err(|_| "无法打开原项目目录")?;
     let project_identity = export_dir_id(&project_directory)?;
-    if project_root(backend, project)? != root || !export_directory_is_current(&root, &project_identity) {
+    if (project_identity.device, project_identity.inode) != origin
+        || project_root(backend, project)? != root || !export_directory_is_current(root, &project_identity)
+    {
         return Err("成品所属项目已变化".into());
-    }
-    let record = job(backend, &root, project, id)?;
-    if !matches!(
-        record["status"].as_str(),
-        Some("completed" | "cancelled" | "failed")
-    ) {
-        return Err("请等待合成任务结束".into());
-    }
-    if !record["outputDirectory"].is_null() {
-        return Err("请在历史保存目录查看成品".into());
     }
     let mut images = Vec::new();
     for result in record["results"].as_array().ok_or("任务结果损坏")? {
@@ -2321,66 +2463,64 @@ pub(super) fn export(
             continue;
         }
         let source = relative_path(&root, result["imagePath"].as_str().ok_or("成品路径无效")?)?;
-        images.push(
-            source
-                .strip_prefix(&visuals)
-                .map_err(|_| "成品不属于当前项目")?
-                .to_owned(),
-        );
+        let relative = source.strip_prefix(&visuals).map_err(|_| "成品不属于当前项目")?.to_owned();
+        let proof = result.get("sourceProof").map(|value| serde_json::from_value::<ExportImageProof>(value.clone()))
+            .transpose().map_err(|_| "成品来源凭据无效")?;
+        if automatic && proof.is_none() { return Err("本次制作品缺少来源凭据，已保留项目成品".into()); }
+        images.push((relative, proof));
     }
     if images.is_empty() {
         return Err("此任务没有可导出的图片".into());
     }
     let source = project_directory.open_dir_nofollow("visuals").map_err(|_| "无法打开项目成品目录")?;
     let source_identity = export_dir_id(&source)?;
-    let directory = dunce::canonicalize(directory).map_err(|_| "选择的目录不可用")?;
-    let observed = open_read_only(&directory)
-        .and_then(|file| identify(&file))
-        .map_err(|_| "选择的目录不可用")?;
-    let selected =
-        Dir::open_ambient_dir(&directory, ambient_authority()).map_err(|_| "选择的目录不可用")?;
-    let identity = selected
-        .try_clone()
-        .and_then(|dir| identify(&dir.into_std_file()))
-        .map_err(|_| "选择的目录不可用")?;
-    if observed.device != identity.device
-        || observed.inode != identity.inode
-        || !export_directory_is_current(&directory, &identity)
-    {
+    if !target.current() {
         return Err("保存目录已变化".into());
     }
-    let name = format!("融景成品-{}", Uuid::new_v4().simple());
-    selected
-        .create_dir(&name)
-        .map_err(|_| "无法在所选目录写入图片")?;
-    let destination = selected
-        .open_dir_nofollow(&name)
+    if !target.directory.symlink_metadata(name).is_err_and(|error| error.kind() == ErrorKind::NotFound) {
+        return Err("本次成品目录已存在或无法核对，请查原任务".into());
+    }
+    let staging = format!(".workbench-export-{}", Uuid::new_v4().simple());
+    let mut builder = cap_std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use cap_std::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    target.directory
+        .create_dir_with(&staging, &builder)
+        .map_err(|_| "无法在所选目录建立本次导出暂存")?;
+    let destination = target.directory
+        .open_dir_nofollow(&staging)
         .map_err(|_| "保存目录已变化")?;
     let staged_identity = destination
         .try_clone()
         .and_then(|dir| identify(&dir.into_std_file()))
         .map_err(|_| "保存目录已变化")?;
-    let path = directory.join(&name);
-    let output_directory = path.to_str().ok_or("保存目录名称无法显示")?;
+    let path = target.path.join(name);
+    let staged_path = target.path.join(&staging);
     let verify = || {
-        export_directory_is_current(&root, &project_identity)
+        export_directory_is_current(root, &project_identity)
             && export_directory_is_current(&visuals, &source_identity)
-            && export_directory_is_current(&directory, &identity)
-            && export_directory_is_current(&path, &staged_identity)
+            && target.current()
+            && export_directory_is_current(&staged_path, &staged_identity)
     };
-    let result = (|| -> Result<Vec<PathBuf>, String> {
+    let result = (|| -> Result<Vec<ExportedFile>, String> {
         let mut copies = Vec::with_capacity(images.len());
-        for relative in &images {
-            if backend.closing.load(Ordering::Acquire) {
-                return Err("工作台即将关闭，导出已停止".into());
-            }
+        for (relative, source_proof) in &images {
+            current()?;
             if !verify() {
                 return Err("项目或保存目录已变化".into());
             }
             let output = export_parent(&destination, relative, true)?;
             let parent = export_dir_id(&output)?;
             let name = relative.file_name().ok_or("成品保存路径无效")?;
-            let written = copy_export_image(&source, relative, &output, name)?.stamp;
+            let written = if let Some(expected) = source_proof {
+                let stamp = copy_verified_export_image(&source, relative, &output, name, expected)?;
+                ExportImageProof { stamp, digest: expected.digest }
+            } else {
+                copy_export_image(&source, relative, &output, name)?
+            };
             copies.push((relative, parent, written));
         }
         let mut read = OpenOptions::new();
@@ -2396,19 +2536,71 @@ pub(super) fn export(
             let file = parent.open_with(name, &read)
                 .map_err(|_| "本次导出的成品已变化")?.into_std();
             let actual = export_dir_id(&parent)?;
-            if (actual.device, actual.inode) != (original_parent.device, original_parent.inode)
-                || export_file_stamp(&file)? != *written
-            {
+            if (actual.device, actual.inode) != (original_parent.device, original_parent.inode) {
                 return Err("本次导出的成品已变化".into());
             }
+            verify_export_bytes(file, written, io::sink())?;
         }
+        current()?;
         if project_root(backend, project)? != root || !verify() {
             return Err("项目或保存目录已变化".into());
         }
-        Ok(copies.into_iter().map(|(relative, _, _)| path.join(relative)).collect())
+        Ok(copies.into_iter().map(|(relative, _, proof)| ExportedFile { path: path.join(relative), proof }).collect())
     })();
-    let files = result.map_err(|message| format!("{message}。请核对本次导出目录 {}", path.display()))?;
-    Ok(json!({"directory":output_directory,"count":files.len(),"files":files}))
+    let context = |message: String| format!("{message}。请核对本次导出位置 {} 或 {}", path.display(), staged_path.display());
+    let files = result.map_err(context)?;
+    current().map_err(context)?;
+    if !verify() { return Err(context("项目或保存目录已变化".into())); }
+    publish_export_stage(&target.directory, &staging, name, &staged_identity).map_err(context)?;
+    if !target.current() || !export_directory_is_current(&path, &staged_identity) {
+        return Err(context("本次导出目录移交结果未确认".into()));
+    }
+    Ok(ExportReport { directory: path, identity: staged_identity, files })
+}
+
+fn publish_export_stage(
+    parent: &Dir, staging: &str, final_name: &str, identity: &crate::file_identity::Identity,
+) -> Result<(), String> {
+    use std::ffi::OsStr;
+    let reopened = parent.open_dir_nofollow(staging).map_err(|_| "本次导出暂存目录已变化")?;
+    let observed = export_dir_id(&reopened)?;
+    if (observed.device, observed.inode) != (identity.device, identity.inode) {
+        return Err("本次导出暂存目录已变化".into());
+    }
+    #[cfg(target_os = "macos")]
+    let moved = crate::file_identity::rename_relative_noclobber_to(parent, parent, OsStr::new(staging), OsStr::new(final_name));
+    #[cfg(windows)]
+    let moved = {
+        use cap_std::fs::OpenOptionsExt;
+        let mut options = OpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No).custom_flags(0x0200_0000).access_mode(0x8000_0000 | 0x0001_0000);
+        let handle = parent.open_with(staging, &options).map_err(|_| "本次导出暂存目录已变化")?.into_std();
+        if identify(&handle).ok().is_none_or(|opened| (opened.device, opened.inode) != (identity.device, identity.inode)) {
+            return Err("本次导出暂存目录已变化".into());
+        }
+        crate::file_identity::rename_open_noclobber(&handle, parent, OsStr::new(final_name))
+    };
+    moved.map_err(|_| "无法无覆盖地交付到指定目录".into())
+}
+
+#[cfg(test)]
+#[test]
+fn rongjing_delivery_preserves_existing_destination_and_detects_replaced_parent() {
+    let fixture = tempfile::tempdir().unwrap();
+    let path = dunce::canonicalize(fixture.path()).unwrap();
+    let chosen = path.join("chosen");
+    fs::create_dir(&chosen).unwrap();
+    let target = ExportTarget::open(&chosen).unwrap();
+    target.directory.create_dir("stage").unwrap();
+    target.directory.create_dir("final").unwrap();
+    fs::write(chosen.join("final/untouched.txt"), "already present").unwrap();
+    let stage = target.directory.open_dir_nofollow("stage").unwrap();
+    let identity = export_dir_id(&stage).unwrap();
+    assert!(publish_export_stage(&target.directory, "stage", "final", &identity).is_err());
+    assert_eq!(fs::read_to_string(chosen.join("final/untouched.txt")).unwrap(), "already present");
+    fs::rename(&chosen, path.join("moved")).unwrap();
+    fs::create_dir(&chosen).unwrap();
+    assert!(!target.current());
 }
 
 fn export_dir_id(directory: &Dir) -> Result<crate::file_identity::Identity, String> {
@@ -2432,6 +2624,7 @@ fn export_parent(directory: &Dir, relative: &Path, create: bool) -> Result<Dir, 
 
 type ExportFileStamp = (crate::file_identity::Identity, u64, std::time::SystemTime);
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct ExportImageProof {
     stamp: ExportFileStamp,
     digest: [u8; 32],
@@ -2514,24 +2707,28 @@ pub(super) fn copy_verified_export_image(
     root: &Dir, input: &Path, output: &Dir, name: &std::ffi::OsStr, expected: &ExportImageProof,
 ) -> Result<ExportFileStamp, String> {
     let source = open_export_source(root, input).map_err(|_| "本次转换页图不可读取")?;
-    if export_file_stamp(&source)? != expected.stamp {
-        return Err("本次转换页图身份已变化".into());
-    }
     let mut snapshot = tempfile::tempfile().map_err(|_| "无法暂存已转换页图")?;
-    let (bytes, digest) = super::document_export::copy_with_digest(
-        source.take(expected.stamp.1 + 1), &mut snapshot,
-    ).map_err(|_| "无法核对本次转换页图")?;
-    if bytes != expected.stamp.1 || digest != expected.digest {
-        return Err("本次转换页图内容已变化".into());
-    }
+    verify_export_bytes(source, expected, &mut snapshot)?;
     snapshot.rewind().map_err(|_| "无法读取已转换页图")?;
     let mut file = output.open_with(name, OpenOptions::new().write(true).create_new(true))
         .map_err(|_| "本次转换页图无法写入项目")?;
     let copied = io::copy(&mut snapshot, &mut file).map_err(|_| "本次转换页图写入失败")?;
     file.sync_all().map_err(|_| "本次转换页图保存未确认")?;
     let stamp = export_file_stamp(&file.into_std())?;
-    if copied != bytes || stamp.1 != bytes { return Err("本次转换页图保存长度不符".into()); }
+    if copied != expected.stamp.1 || stamp.1 != copied { return Err("本次转换页图保存长度不符".into()); }
     Ok(stamp)
+}
+
+fn verify_export_bytes(mut source: fs::File, expected: &ExportImageProof, output: impl Write) -> Result<(), String> {
+    if expected.stamp.1 > MAX_PREVIEW as u64 || export_file_stamp(&source)? != expected.stamp {
+        return Err("本批成品文件身份已变化".into());
+    }
+    let (bytes, digest) = super::document_export::copy_with_digest((&mut source).take(expected.stamp.1 + 1), output)
+        .map_err(|_| "无法核对本批成品文件")?;
+    if bytes != expected.stamp.1 || digest != expected.digest || export_file_stamp(&source)? != expected.stamp {
+        return Err("本批成品文件内容已变化".into());
+    }
+    Ok(())
 }
 
 fn history(backend: &Backend, root: &Path, project: &str) -> Result<Value, String> {
@@ -2797,6 +2994,16 @@ fn safe_name(name: &str) -> String {
 }
 
 fn write_new(file: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_new_file(file, bytes).map(|_| ())
+}
+
+fn write_proven_image(file: &Path, bytes: &[u8]) -> Result<ExportImageProof, String> {
+    let stamp = export_file_stamp(&write_new_file(file, bytes)?)?;
+    if stamp.1 != bytes.len() as u64 { return Err("制作成品写入后长度已变化".into()); }
+    Ok(ExportImageProof { stamp, digest: Sha256::digest(bytes).into() })
+}
+
+fn write_new_file(file: &Path, bytes: &[u8]) -> Result<fs::File, String> {
     let directory = file.parent().ok_or("输出目录无效")?;
     if dunce::canonicalize(directory).ok().as_deref() != Some(directory) {
         return Err("输出目录指向其他位置".into());
@@ -2809,8 +3016,5 @@ fn write_new(file: &Path, bytes: &[u8]) -> Result<(), String> {
         .as_file()
         .sync_all()
         .map_err(|error| error.to_string())?;
-    temporary
-        .persist_noclobber(file)
-        .map_err(|error| error.to_string())?;
-    Ok(())
+    temporary.persist_noclobber(file).map_err(|error| error.to_string())
 }
