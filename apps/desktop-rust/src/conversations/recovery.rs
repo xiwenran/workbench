@@ -306,7 +306,7 @@ pub(super) fn supported_legacy_link(link: &Value) -> bool {
     link["rustReadOnly"] != true && link["hostTaskTools"].is_null()
 }
 
-pub(super) fn recovery_config(
+pub(crate) fn recovery_config(
     server: &AppServer,
     effective: &Value,
     review: bool,

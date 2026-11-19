@@ -10,8 +10,13 @@ use std::{io::Cursor, sync::Arc};
 const DOC_LIMIT: usize = 2 * 1024 * 1024;
 const IMAGE_LIMIT: u64 = 24 * 1024 * 1024;
 
+#[path = "text_tools_native.rs"]
+mod native;
+
 #[derive(Clone, Copy)]
 pub(super) enum Tool {
+    Translate,
+    Format,
     Html,
     Web,
     Youtube,
@@ -28,6 +33,8 @@ pub(super) fn route(path: &str) -> Option<(&str, Tool)> {
     Some((
         project,
         match tool {
+            "translate" => Tool::Translate,
+            "format" => Tool::Format,
             "markdown-to-html" => Tool::Html,
             "url-to-markdown" => Tool::Web,
             "youtube-transcript" => Tool::Youtube,
@@ -138,6 +145,18 @@ async fn image_input(request: Request<Incoming>) -> Result<Input, String> {
 fn run(backend: &Backend, project: &str, tool: Tool, input: Input) -> Result<Value, String> {
     let target = Target::open(&backend.workspace, project).map_err(|error| error.to_string())?;
     let (category, prefix, extension, bytes, fields) = match (tool, input) {
+        (Tool::Translate | Tool::Format, Input::Json(input)) => {
+            let task = native::Task::parse(tool, &input)?;
+            let category = task.category();
+            let written = native::run(backend, task)?;
+            (
+                category,
+                category.into(),
+                "md",
+                format!("{}\n", written.text).into_bytes(),
+                json!({"text":written.text,"nativeThreadId":written.thread,"nativeTurnId":written.turn}),
+            )
+        }
         (Tool::Html, Input::Json(input)) => {
             let markdown = input["markdown"]
                 .as_str()
