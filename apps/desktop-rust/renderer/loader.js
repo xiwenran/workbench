@@ -4849,6 +4849,19 @@ try {
       notice.textContent = result
         ? `已导出 ${result.documents} 份资料的 ${result.count} 张页图，保存到 ${result.directory}`
         : '';
+      if (result?.failures?.length) {
+        const details = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = `${result.failures.length} 份资料未完成`;
+        const list = document.createElement('ul');
+        for (const failure of result.failures) {
+          const item = document.createElement('li');
+          item.textContent = `${failure.name}（${failure.reason}）`;
+          list.append(item);
+        }
+        details.append(summary, list);
+        notice.append(details);
+      }
     } catch (error) {
       notice.textContent = typeof error === 'string' ? error : '资料导出失败';
     } finally {

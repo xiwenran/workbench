@@ -140,7 +140,7 @@ pub async fn workbench_export_document_pages(
     }
     let dialog = rfd::AsyncFileDialog::new().set_parent(&window);
     let sources = if folder {
-        let Some(chosen) = dialog.set_title("选择资料文件夹").pick_folder().await else {
+        let Some(chosen) = dialog.set_title("选择资料文件夹（含子文件夹）").pick_folder().await else {
             return Ok(None);
         };
         let path = chosen.path().to_owned();
@@ -153,13 +153,13 @@ pub async fn workbench_export_document_pages(
             .pick_files().await else {
                 return Ok(None);
             };
-        chosen.into_iter().map(|file| file.path().to_owned()).collect()
+        let paths = chosen.into_iter().map(|file| file.path().to_owned()).collect();
+        tauri::async_runtime::spawn_blocking(move || select_documents(paths, format))
+            .await.map_err(|_| "无法核对所选资料")??
     };
     if sources.is_empty() {
         return Err("所选位置没有该类型的资料".into());
     }
-    let sources = tauri::async_runtime::spawn_blocking(move || select_documents(sources, format))
-        .await.map_err(|_| "无法核对所选资料")??;
     verify_origin(&window, &origin)?;
     let Some(output) = rfd::AsyncFileDialog::new()
         .set_title("选择页图保存目录")

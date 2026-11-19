@@ -1,23 +1,27 @@
 use super::rongjing::{copy_export_image, export_directory_is_current};
 use crate::file_identity::{identify, open_read_only, Identity};
-use cap_fs_ext::DirExt;
-use cap_std::{ambient_authority, fs::Dir};
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, OpenOptions},
+};
 use serde::Serialize;
 use std::ffi::OsStr;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
+#[path = "document_export/conversion.rs"]
+mod conversion;
+#[path = "document_export/office_package.rs"]
+mod office_package;
 #[cfg(target_os = "macos")]
 #[path = "document_export/macos.rs"]
 mod platform;
-#[path = "document_export/office_package.rs"]
-mod office_package;
-#[path = "document_export/conversion.rs"]
-mod conversion;
 pub(crate) use conversion::Converter;
 #[cfg(windows)]
 #[path = "document_export/windows.rs"]
@@ -56,33 +60,139 @@ pub(crate) struct Export {
     directory: String,
     count: usize,
     documents: usize,
+    failures: Vec<ExportFailure>,
 }
 
-pub(crate) fn folder_documents(folder: &Path, format: Format) -> Result<Vec<PathBuf>, String> {
-    let folder = dunce::canonicalize(folder).map_err(|_| "资料目录不可读取")?;
-    let mut paths = Vec::new();
-    for entry in fs::read_dir(folder).map_err(|_| "资料目录不可读取")? {
-        let entry = entry.map_err(|_| "资料目录不可读取")?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if !entry.file_type().map_err(|_| "资料类型不可读取")?.is_file()
-            || name.starts_with('.')
-            || name.starts_with("~$")
-        {
-            continue;
-        }
-        let path = entry.path();
-        if extension(&path, format).is_ok() {
-            paths.push(path);
+#[derive(Serialize)]
+struct ExportFailure {
+    name: String,
+    reason: String,
+}
+
+pub(crate) fn folder_documents(
+    folder: &Path,
+    format: Format,
+) -> Result<Vec<SelectedDocument>, String> {
+    let path = dunce::canonicalize(folder).map_err(|_| "资料目录不可读取")?;
+    let dir = Dir::open_ambient_dir(&path, ambient_authority()).map_err(|_| "资料目录不可读取")?;
+    let root = Arc::new(SelectedFolder {
+        identity: identity(&dir)?,
+        path,
+        dir,
+    });
+    let mut documents = Vec::new();
+    let mut pending = vec![PathBuf::new()];
+    while let Some(relative) = pending.pop() {
+        let directory = root
+            .directory(&relative)
+            .map_err(|_| "资料目录无法读取或已变化")?;
+        for entry in directory.entries().map_err(|_| "资料目录不可读取")? {
+            let entry = entry.map_err(|_| "资料目录不可读取")?;
+            let name = entry.file_name();
+            let displayed = name.to_string_lossy();
+            if displayed.starts_with('.') || displayed.starts_with("~$") {
+                continue;
+            }
+            let kind = entry.file_type().map_err(|_| "资料类型不可读取")?;
+            let item = relative.join(&name);
+            if kind.is_dir() {
+                pending.push(item);
+            } else if kind.is_file() && extension(&item, format).is_ok() {
+                let path = root.path.join(item);
+                let file = folder_file(&directory, &name).map_err(|_| "无法打开所选资料")?;
+                documents.push(SelectedDocument::capture(
+                    path,
+                    file,
+                    Some(Arc::clone(&root)),
+                )?);
+            }
         }
     }
-    paths.sort();
-    Ok(paths)
+    if !root.is_current() {
+        return Err("资料目录已变化，请重新选择".into());
+    }
+    documents
+        .sort_by_cached_key(|document| (document_order(&document.path), document.path.clone()));
+    Ok(documents)
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum PathPart {
+    Number(usize, String),
+    Text(String),
+}
+
+fn document_order(path: &Path) -> Vec<PathPart> {
+    let name = path.to_string_lossy().to_lowercase();
+    name.as_bytes()
+        .chunk_by(|a, b| a.is_ascii_digit() == b.is_ascii_digit())
+        .map(|part| {
+            let text = String::from_utf8_lossy(part);
+            if part[0].is_ascii_digit() {
+                let digits = text.trim_start_matches('0');
+                PathPart::Number(digits.len(), digits.to_owned())
+            } else {
+                PathPart::Text(text.into_owned())
+            }
+        })
+        .collect()
+}
+
+struct SelectedFolder {
+    path: PathBuf,
+    dir: Dir,
+    identity: Identity,
+}
+
+impl SelectedFolder {
+    fn is_current(&self) -> bool {
+        export_directory_is_current(&self.path, &self.identity)
+    }
+
+    fn directory(&self, relative: &Path) -> io::Result<Dir> {
+        if !self.is_current() {
+            return Err(io::Error::other("资料目录已变化"));
+        }
+        let mut directory = self.dir.try_clone()?;
+        for component in relative.components() {
+            let std::path::Component::Normal(name) = component else {
+                return Err(io::Error::other("资料子目录无效"));
+            };
+            directory = directory.open_dir_nofollow(name)?;
+        }
+        Ok(directory)
+    }
+
+    fn file(&self, path: &Path) -> io::Result<File> {
+        let relative = path.strip_prefix(&self.path).map_err(io::Error::other)?;
+        let (Some(parent), Some(name)) = (relative.parent(), relative.file_name()) else {
+            return Err(io::Error::other("资料文件名无效"));
+        };
+        folder_file(&self.directory(parent)?, name)
+    }
+}
+
+fn folder_file(directory: &Dir, name: &OsStr) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    directory
+        .open_with(name, &options)
+        .map(|file| file.into_std())
+}
+
+enum SelectedAccess {
+    File(File),
+    Folder(Arc<SelectedFolder>),
 }
 
 pub(crate) struct SelectedDocument {
     path: PathBuf,
-    file: File,
+    access: SelectedAccess,
     metadata: Metadata,
     identity: Identity,
 }
@@ -96,30 +206,58 @@ pub(crate) fn select_documents(
         .map(|path| {
             extension(&path, format)?;
             let file = open_read_only(&path).map_err(|_| "无法打开所选资料")?;
-            let metadata = file.metadata().map_err(|_| "无法核对所选资料")?;
-            let identity = identify(&file).map_err(|_| "无法核对所选资料")?;
-            if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_BYTES {
-                return Err("资料应为 512 MiB 以内的普通文件".into());
-            }
-            Ok(SelectedDocument {
-                path,
-                file,
-                metadata,
-                identity,
-            })
+            SelectedDocument::capture(path, file, None)
         })
         .collect()
 }
 
 impl SelectedDocument {
-    fn unchanged(&self) -> bool {
-        open_read_only(&self.path).is_ok_and(|current| {
-            identify(&current).ok().as_ref() == Some(&self.identity)
-                && current.metadata().is_ok_and(|after| {
-                    after.len() == self.metadata.len()
-                        && after.modified().ok() == self.metadata.modified().ok()
-                })
+    fn capture(
+        path: PathBuf,
+        file: File,
+        folder: Option<Arc<SelectedFolder>>,
+    ) -> Result<Self, String> {
+        let metadata = file.metadata().map_err(|_| "无法核对所选资料")?;
+        let identity = identify(&file).map_err(|_| "无法核对所选资料")?;
+        if !metadata.is_file() {
+            return Err("请选择普通资料文件".into());
+        }
+        let access = match folder {
+            Some(folder) => SelectedAccess::Folder(folder),
+            None => SelectedAccess::File(file),
+        };
+        Ok(Self {
+            path,
+            access,
+            metadata,
+            identity,
         })
+    }
+
+    fn current(&self) -> Result<File, String> {
+        let file = match &self.access {
+            SelectedAccess::File(_) => open_read_only(&self.path),
+            SelectedAccess::Folder(folder) => folder.file(&self.path),
+        }
+        .map_err(|_| "所选资料已变化，请重新选择")?;
+        let same = identify(&file).ok().as_ref() == Some(&self.identity)
+            && file.metadata().is_ok_and(|after| {
+                after.len() == self.metadata.len()
+                    && after.modified().ok() == self.metadata.modified().ok()
+            });
+        if !same {
+            return Err("所选资料已变化，请重新选择".into());
+        }
+        Ok(file)
+    }
+
+    fn display_name(&self) -> String {
+        let name = match &self.access {
+            SelectedAccess::Folder(folder) => self.path.strip_prefix(&folder.path).ok(),
+            SelectedAccess::File(_) => self.path.file_name().map(Path::new),
+        };
+        name.map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 }
 
@@ -150,77 +288,108 @@ pub(crate) fn export(
         .tempdir()
         .map_err(|_| "无法创建资料中转目录")?;
     let scratch_path = dunce::canonicalize(scratch.path()).map_err(|_| "资料中转目录不可用")?;
-    let prepared = sources
-        .into_iter()
-        .enumerate()
-        .map(|(index, source)| {
-            let name = source
-                .path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            prepare(source, format, max_pages, &scratch_path, index, &conversion)
-                .map_err(|error| format!("{name}：{error}"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    if !export_directory_is_current(&directory, &selected_id) {
-        return Err("保存目录已变化".into());
-    }
     let name = format!("资料页图-{}", Uuid::new_v4().simple());
     let result_path = directory.join(&name);
     let displayed_path = result_path.to_str().ok_or("保存目录名称无法显示")?;
-    selected
-        .create_dir(&name)
-        .map_err(|_| "无法建立页图保存目录")?;
-    let destination = selected
-        .open_dir_nofollow(&name)
-        .map_err(|_| "保存目录已变化")?;
-    let destination_id = identity(&destination)?;
-    let verify = || {
+    let output_current = |target: Option<&(Dir, Identity)>| {
         export_directory_is_current(&directory, &selected_id)
-            && export_directory_is_current(&result_path, &destination_id)
+            && target.is_none_or(|(_, id)| export_directory_is_current(&result_path, id))
     };
-    let save = || -> Result<usize, String> {
-        let mut total = 0;
-        for item in &prepared {
-            if !verify() {
-                return Err("保存目录已变化".into());
+    let mut destination: Option<(Dir, Identity)> = None;
+    let mut failures = Vec::new();
+    let (mut documents, mut count) = (0, 0);
+    for (index, source) in sources.into_iter().enumerate() {
+        let display = source.display_name();
+        let work = tempfile::tempdir_in(&scratch_path).map_err(|_| "无法创建资料中转目录")?;
+        let item = match prepare(source, format, max_pages, work.path(), index, &conversion) {
+            Ok(item) => item,
+            Err(reason) => {
+                failures.push(ExportFailure {
+                    name: display,
+                    reason,
+                });
+                continue;
             }
-            destination
-                .create_dir(&item.name)
-                .map_err(|_| "无法建立单份资料目录")?;
-            let group = destination
-                .open_dir_nofollow(&item.name)
-                .map_err(|_| "保存目录已变化")?;
-            let from = Dir::open_ambient_dir(&item.pages, ambient_authority())
-                .map_err(|_| "无法读取已生成的页图")?;
-            for page in 1..=item.count {
-                let name = format!("{page}.png");
-                copy_export_image(&from, Path::new(&name), &group, OsStr::new(&name))?;
-                total += 1;
-            }
-        }
-        if !verify() {
+        };
+        if !output_current(destination.as_ref()) {
             return Err("保存目录已变化".into());
         }
-        Ok(total)
-    };
-    let count = match save() {
-        Ok(count) => count,
-        Err(error) => {
-            if verify() {
-                return Err(format!("{error}。未完成的页图保存在 {displayed_path}"));
-            }
-            return Err(error);
+        if destination.is_none() {
+            selected
+                .create_dir(&name)
+                .map_err(|_| "无法建立页图保存目录")?;
+            let target = selected
+                .open_dir_nofollow(&name)
+                .map_err(|_| "保存目录已变化")?;
+            let target_id = identity(&target)?;
+            destination = Some((target, target_id));
         }
-    };
+        let (target, _) = destination.as_ref().ok_or("页图保存目录不可用")?;
+        if !output_current(destination.as_ref()) {
+            return Err("保存目录已变化".into());
+        }
+        let saved = save_document(&item, target, &result_path);
+        if !output_current(destination.as_ref()) {
+            return Err("保存目录已变化".into());
+        }
+        match saved {
+            Ok(()) => {
+                documents += 1;
+                count += item.count as usize;
+            }
+            Err(reason) => failures.push(ExportFailure {
+                name: display,
+                reason,
+            }),
+        }
+    }
+    if !output_current(destination.as_ref()) {
+        return Err("保存目录已变化，无法确认页图位置".into());
+    }
+    if documents == 0 {
+        let first = failures.first().ok_or("资料导出未完成")?;
+        let output = if destination.is_some() {
+            format!("。已写入的页图可在 {displayed_path} 查看")
+        } else {
+            String::new()
+        };
+        return Err(format!(
+            "{} 份资料未完成。{}（{}）{output}",
+            failures.len(),
+            first.name,
+            first.reason
+        ));
+    }
     Ok(Export {
         directory: displayed_path.into(),
         count,
-        documents: prepared.len(),
+        documents,
+        failures,
     })
+}
+
+fn save_document(item: &Prepared, destination: &Dir, path: &Path) -> Result<(), String> {
+    destination
+        .create_dir(&item.name)
+        .map_err(|_| "无法建立单份资料目录")?;
+    let group = destination
+        .open_dir_nofollow(&item.name)
+        .map_err(|_| "保存目录已变化")?;
+    let group_path = path.join(&item.name);
+    let expected = identity(&group)?;
+    let from = Dir::open_ambient_dir(&item.pages, ambient_authority())
+        .map_err(|_| "无法读取已生成的页图")?;
+    for page in 1..=item.count {
+        if !export_directory_is_current(&group_path, &expected) {
+            return Err("单份资料的保存目录已变化".into());
+        }
+        let name = format!("{page}.png");
+        copy_export_image(&from, Path::new(&name), &group, OsStr::new(&name))?;
+    }
+    if !export_directory_is_current(&group_path, &expected) {
+        return Err("单份资料的保存目录已变化".into());
+    }
+    Ok(())
 }
 
 struct Prepared {
@@ -240,7 +409,9 @@ pub(crate) fn with_presentation_pages<T>(
         .ok_or("PPT 文件名无法读取")?
         .to_owned();
     let format = Format::PowerPoint;
-    let source = select_documents(vec![path], format)?.pop().ok_or("请选择 PPT")?;
+    let source = select_documents(vec![path], format)?
+        .pop()
+        .ok_or("请选择 PPT")?;
     let scratch = tempfile::Builder::new()
         .prefix("workbench-presentation-")
         .tempdir()
@@ -250,13 +421,15 @@ pub(crate) fn with_presentation_pages<T>(
     let conversion = conversion::Plan::resolve(format, Converter::Auto)?;
     let prepared = prepare(source, format, limit + 1, &root, 0, &conversion)?;
     if prepared.count > limit {
-        return Err(format!("拼图每次最多导入 {limit} 页，请拆分 PPT 后再导入。"));
+        return Err(format!(
+            "拼图每次最多导入 {limit} 页，请拆分 PPT 后再导入。"
+        ));
     }
     receive(&prepared.pages, prepared.count, &name)
 }
 
 fn prepare(
-    mut source: SelectedDocument,
+    source: SelectedDocument,
     format: Format,
     max_pages: u32,
     scratch: &Path,
@@ -268,18 +441,23 @@ fn prepare(
     fs::create_dir_all(&pages).map_err(|_| "无法准备中转目录")?;
     let extension = extension(&source.path, format)?;
     let staged = stage.join(format!("rongjing-{}.{extension}", Uuid::new_v4().simple()));
-    if !source.unchanged() {
-        return Err("所选资料已变化，请重新选择".into());
+    if source.metadata.len() == 0 || source.metadata.len() > MAX_BYTES {
+        return Err("资料应为 512 MiB 以内的非空文件".into());
     }
+    let current = source.current()?;
+    let mut input = match &source.access {
+        SelectedAccess::File(file) => file.try_clone().map_err(|_| "无法读取所选资料")?,
+        SelectedAccess::Folder(_) => current,
+    };
     let mut copy = File::create_new(&staged).map_err(|_| "无法暂存资料")?;
-    let copied = io::copy(&mut (&mut source.file).take(MAX_BYTES + 1), &mut copy)
-        .map_err(|_| "无法暂存资料")?;
-    if copied != source.metadata.len() || !source.unchanged() {
+    let copied =
+        io::copy(&mut (&mut input).take(MAX_BYTES + 1), &mut copy).map_err(|_| "无法暂存资料")?;
+    if copied != source.metadata.len() || source.current().is_err() {
         return Err("读取期间资料已变化，请重新选择".into());
     }
     #[cfg(target_os = "macos")]
     if !matches!(format, Format::Pdf) {
-        platform::preserve_quarantine(&source.file, &copy)?;
+        platform::preserve_quarantine(&input, &copy)?;
     }
     drop(copy);
     let pdf = match format {
@@ -413,8 +591,66 @@ mod tests {
         let sources = select_documents(vec![input.clone()], Format::Pdf).unwrap();
         fs::rename(&input, temp.path().join("previous.pdf")).unwrap();
         fs::write(&input, &pdf).unwrap();
-        let error = export(sources, Format::Pdf, 1, &output, Converter::Auto).err().unwrap();
+        let error = export(sources, Format::Pdf, 1, &output, Converter::Auto)
+            .err()
+            .unwrap();
         assert!(error.contains("所选资料已变化"), "{error}");
+    }
+
+    #[test]
+    fn document_folder_export_includes_subfolders_in_numeric_order_and_reports_failed_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let input = temp.path().join("input");
+        let nested = input.join("课件");
+        let output = temp.path().join("output");
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir(&output).unwrap();
+        let pdf = sample_pdf();
+        fs::write(nested.join("第2讲.pdf"), &pdf).unwrap();
+        fs::write(nested.join("第3讲.pdf"), b"").unwrap();
+        fs::write(nested.join("第10讲.PDF"), &pdf).unwrap();
+        let hidden = input.join(".隐藏");
+        fs::create_dir(&hidden).unwrap();
+        fs::write(hidden.join("不导出.pdf"), &pdf).unwrap();
+        #[cfg(unix)]
+        {
+            let outside = temp.path().join("outside");
+            fs::create_dir(&outside).unwrap();
+            fs::write(outside.join("外部资料.pdf"), &pdf).unwrap();
+            std::os::unix::fs::symlink(&outside, input.join("链接")).unwrap();
+        }
+        let sources = folder_documents(&input, Format::Pdf).unwrap();
+        let names: Vec<_> = sources
+            .iter()
+            .map(|source| {
+                source
+                    .path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, ["第2讲.pdf", "第3讲.pdf", "第10讲.PDF"]);
+        let result = export(sources, Format::Pdf, 1, &output, Converter::Auto).unwrap();
+        assert_eq!(
+            (result.documents, result.count, result.failures.len()),
+            (2, 2, 1)
+        );
+        assert!(result.failures[0].name.ends_with("第3讲.pdf"));
+        let published = Path::new(&result.directory);
+        assert!(published.join("01-第2讲/1.png").is_file());
+        assert!(published.join("03-第10讲/1.png").is_file());
+        assert_eq!(fs::read(nested.join("第10讲.PDF")).unwrap(), pdf);
+
+        #[cfg(unix)]
+        {
+            let planned = folder_documents(&input, Format::Pdf).unwrap();
+            let relocated = temp.path().join("relocated");
+            fs::rename(&nested, &relocated).unwrap();
+            std::os::unix::fs::symlink(&relocated, &nested).unwrap();
+            assert!(planned[0].current().is_err());
+        }
     }
 
     fn sample_pdf() -> Vec<u8> {
