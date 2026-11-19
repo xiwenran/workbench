@@ -36,6 +36,17 @@ pub(super) fn allowed_fields(
         | "notes:history" => &[],
         "notes:source" | "notes:background" => &["file"],
         "notes:cover" => &["sources", "title", "subtitle"],
+        "notes:bg-prompt" => &[
+            "target",
+            "device",
+            "scene",
+            "greenscreen",
+            "decor",
+            "light",
+            "angle",
+            "extra",
+            "aspectRatio",
+        ],
         "notes:template-detect" => &["backgroundId", "templateKey", "templateType"],
         "notes:template-save" => &["key", "template"],
         "notes:collage-save" => &["name", "template"],
@@ -65,6 +76,20 @@ pub(super) fn allowed_fields(
             "outputDirectory",
         ],
         "notes:operation" => match input.get("kind").and_then(Value::as_str) {
+            Some("ai-background") => &[
+                "kind",
+                "target",
+                "device",
+                "scene",
+                "greenscreen",
+                "decor",
+                "light",
+                "angle",
+                "extra",
+                "aspectRatio",
+                "count",
+                "outputDirectory",
+            ],
             Some("office") => &[
                 "kind",
                 "assetIds",
@@ -98,6 +123,9 @@ pub(super) async fn run(
     command: &str,
     input: Map<String, Value>,
 ) -> Result<Value, String> {
+    if command == "notes:bg-prompt" {
+        return rongjing::notes_background_prompt(input);
+    }
     if requires_confirmation(command) {
         let (action, body) = shared_settings(command, input)?;
         return call(backend, action, body, false).await;
@@ -483,6 +511,19 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         assert_eq!(context["project"]["id"], project["id"]);
         assert!(call("notes:history", json!({}), Some(uuid::Uuid::new_v4().to_string())).await.is_err());
         assert!(call("notes:collage-templates", json!({}), None).await.is_ok());
+        let prompt = call("notes:bg-prompt", json!({}), None).await.unwrap();
+        assert_eq!(prompt["prompt"], concat!(
+            "生成一张用于课件透视合成的实拍背景照片，画面比例 3:4。\n",
+            "场景：笔记本室内。设备或主体：笔记本电脑。环境：自然连贯的普通教师住宅或办公室。\n",
+            "装饰：少量朴素生活物件。光线：环境偏暗、屏幕区域清晰。拍摄角度：轻斜拍，完整露出自然横向16:9屏幕四角。\n",
+            "主体屏幕或纸张区域使用平整、纯净的绿色，完整露出四个角，方便之后替换课件图片。\n",
+            "真实自然的材质与空间光影，主体显示区域清晰。"
+        ));
+        let adjusted = call("notes:bg-prompt", json!({"greenscreen":false,"aspectRatio":"16:9","extra":"  保留窗边自然光  "}), None).await.unwrap();
+        let adjusted = adjusted["prompt"].as_str().unwrap();
+        assert!(adjusted.contains("画面比例 16:9") && adjusted.ends_with("保留窗边自然光") && !adjusted.contains("纯净的绿色"));
+        assert!(call("notes:operation", json!({"kind":"ai-background","count":0}), None).await.unwrap_err().contains("张数"));
+        assert!(server.backend.engine.connection.lock().unwrap().is_none());
         let background = call("notes:background", json!({"file":template_background}), None).await.unwrap();
         let sample = call("notes:background", json!({"file":source_path}), None).await.unwrap();
         let detected = call("notes:template-detect", json!({"backgroundId":background["backgroundId"],"templateType":"screen"}), None).await.unwrap();

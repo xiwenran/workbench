@@ -1,18 +1,22 @@
 use super::{
-    check_running, decode, unique_directory, verify_output_project, write_new, Backend, RunningJob,
-    MAX_INPUT,
+    check_running, decode, export_dir_id, export_directory_is_current, export_file_stamp,
+    open_export_source, publish_export_stage, verify_output_project, Backend, ExportImageProof,
+    RunningJob, MAX_INPUT,
 };
 use crate::{
     codex::AppServer,
     conversations::{is_thread_id, sending},
     visual_output,
+    workspace::write_record_checked,
 };
+use cap_fs_ext::DirExt;
+use cap_std::{ambient_authority, fs::Dir};
 use image::ImageFormat;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    io::Cursor,
-    path::Path,
+    io::{self, Cursor, Read},
+    path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
@@ -32,38 +36,77 @@ impl Job {
             .as_u64()
             .filter(|n| (1..=8).contains(n))
             .ok_or("生成张数须为 1 至 8")? as usize;
-        let aspect = input["aspectRatio"]
-            .as_str()
-            .filter(|value| matches!(*value, "1:1" | "16:9" | "9:16" | "4:3" | "3:4"))
-            .ok_or("请选择有效的背景比例")?;
-        let green = input["greenscreen"]
-            .as_bool()
-            .ok_or("请选择背景的屏幕方式")?;
-        let get = |key: &str| {
-            input[key]
-                .as_str()
-                .filter(|text| text.encode_utf16().count() <= 10_000)
-                .map(str::trim)
-                .ok_or("背景描述参数无效")
-        };
-        let mut prompt=format!(
-            "使用内置图片生成工具生成一张实拍背景照片，并返回原生图片结果。\n生成一张用于课件透视合成的实拍背景照片，画面比例 {aspect}。\n场景：{}。设备或主体：{}。环境：{}。\n装饰：{}。光线：{}。拍摄角度：{}。\n",
-            get("target")?,get("device")?,get("scene")?,get("decor")?,get("light")?,get("angle")?
+        let prompt = format!(
+            "使用内置图片生成工具生成一张实拍背景照片，并返回原生图片结果。\n{}",
+            description(input, true)?
         );
-        prompt.push_str(if green {
-            "主体屏幕或纸张区域使用平整、纯净的绿色，完整露出四个角，方便之后替换课件图片。"
-        } else {
-            "主体显示区域保持干净，完整露出四个角，适合之后嵌入课件图片。"
-        });
-        prompt.push_str("\n真实自然的材质与空间光影，主体显示区域清晰。");
-        let extra = get("extra")?;
-        if !extra.is_empty() {
-            prompt.push('\n');
-            prompt.push_str(extra);
-        }
         Ok(Self { count, prompt })
     }
+}
 
+fn description(input: &Value, trim_fields: bool) -> Result<String, String> {
+    let aspect = input["aspectRatio"]
+        .as_str()
+        .filter(|value| matches!(*value, "1:1" | "16:9" | "9:16" | "4:3" | "3:4"))
+        .ok_or("请选择有效的背景比例")?;
+    let green = input["greenscreen"]
+        .as_bool()
+        .ok_or("请选择背景的屏幕方式")?;
+    let get = |key: &str| {
+        input[key]
+            .as_str()
+            .filter(|text| text.encode_utf16().count() <= 10_000)
+            .map(|text| if trim_fields { text.trim() } else { text })
+            .ok_or("背景描述参数无效")
+    };
+    let mut prompt=format!(
+            "生成一张用于课件透视合成的实拍背景照片，画面比例 {aspect}。\n场景：{}。设备或主体：{}。环境：{}。\n装饰：{}。光线：{}。拍摄角度：{}。\n",
+            get("target")?,get("device")?,get("scene")?,get("decor")?,get("light")?,get("angle")?
+        );
+    prompt.push_str(if green {
+        "主体屏幕或纸张区域使用平整、纯净的绿色，完整露出四个角，方便之后替换课件图片。"
+    } else {
+        "主体显示区域保持干净，完整露出四个角，适合之后嵌入课件图片。"
+    });
+    prompt.push_str("\n真实自然的材质与空间光影，主体显示区域清晰。");
+    let extra = get("extra")?.trim();
+    if !extra.is_empty() {
+        prompt.push('\n');
+        prompt.push_str(extra);
+    }
+    Ok(prompt)
+}
+
+#[cfg(target_os = "macos")]
+pub(in crate::backend) fn notes_prompt(
+    provided: serde_json::Map<String, Value>,
+) -> Result<Value, String> {
+    let mut defaults = json!({"target":"笔记本室内","device":"笔记本电脑","scene":"自然连贯的普通教师住宅或办公室",
+        "greenscreen":true,"decor":"少量朴素生活物件","light":"环境偏暗、屏幕区域清晰",
+        "angle":"轻斜拍，完整露出自然横向16:9屏幕四角","extra":"","aspectRatio":"3:4"});
+    defaults
+        .as_object_mut()
+        .ok_or("背景提示词参数无法读取")?
+        .extend(provided);
+    for field in ["target", "device", "scene", "decor", "light", "angle"] {
+        if !defaults[field].as_str().is_some_and(|text| {
+            !text.trim().is_empty()
+                && text.encode_utf16().count() <= 1500
+                && !text.chars().any(char::is_control)
+        }) {
+            return Err("背景提示词描述无效".into());
+        }
+    }
+    if !defaults["extra"]
+        .as_str()
+        .is_some_and(|text| text.encode_utf16().count() <= 1500)
+    {
+        return Err("背景补充要求无效".into());
+    }
+    Ok(json!({"prompt":description(&defaults, false)?}))
+}
+
+impl Job {
     pub(super) fn run(
         self,
         backend: &Backend,
@@ -123,16 +166,16 @@ impl Job {
             let (bytes, ext) = as_background(bytes, ext)?;
             check_running(backend, job)?;
             verify_output_project(backend, job, project, identity)?;
-            let output = match &directory {
-                Some(path) => path,
-                None => directory.insert(unique_directory(
-                    &super::ensure_directory(project, "visuals")?,
-                    "AI 背景",
-                )?),
-            };
+            if directory.is_none() {
+                directory = Some(BackgroundOutput::open(project, identity)?);
+            }
+            let output = directory.as_mut().ok_or("背景成品目录不可读取")?;
             let filename = format!("{}.{}", index + 1, ext);
-            let path = output.join(&filename);
-            write_new(&path, &bytes)?;
+            let proof = output.save(&filename, &bytes, || {
+                check_running(backend, job)?;
+                verify_output_project(backend, job, project, identity)
+            })?;
+            let path = output.path.join(&filename);
             let relative = path
                 .strip_prefix(project)
                 .map_err(|_| "背景图不属于当前项目")?
@@ -142,12 +185,117 @@ impl Job {
             row["results"].as_array_mut().ok_or("背景任务状态不可用")?.push(json!({
                 "id":Uuid::new_v4(),"groupId":"ai-background","templateKey":"","artifactId":format!("rongjing::{id}:{index}"),
                 "imagePath":relative,"kind":"image","sourceKey":"ai-background","sourceName":"AI 背景","publishRel":filename,
-                "nativeThreadId":thread,"nativeTurnId":turn,
+                "nativeThreadId":thread,"nativeTurnId":turn,"sourceProof":proof,
                 "previewUrl":format!("/api/projects/{}/rongjing/jobs/{id}/results/{index}",job.project)
             }));
             row["completed"] = json!(index + 1);
         }
         Ok(())
+    }
+}
+
+struct BackgroundOutput {
+    path: PathBuf,
+    parent: Dir,
+    final_name: String,
+    directory: Dir,
+    identity: crate::file_identity::Identity,
+    published: bool,
+}
+
+impl BackgroundOutput {
+    fn open(project: &Path, owner: (u64, u64)) -> Result<Self, String> {
+        let root = Dir::open_ambient_dir(project, ambient_authority())
+            .map_err(|_| "原项目目录不可读取")?;
+        let root_id = export_dir_id(&root)?;
+        if (root_id.device, root_id.inode) != owner
+            || !export_directory_is_current(project, &root_id)
+        {
+            return Err("背景任务所属项目已变化".into());
+        }
+        match root.create_dir("visuals") {
+            Ok(()) => (),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
+            Err(_) => return Err("项目成品目录无法建立".into()),
+        }
+        let visuals = root
+            .open_dir_nofollow("visuals")
+            .map_err(|_| "项目成品目录不可读取")?;
+        let destination = project.join("visuals");
+        if !export_directory_is_current(&destination, &export_dir_id(&visuals)?) {
+            return Err("项目成品目录已变化".into());
+        }
+        let name = format!(".ai-background-{}", Uuid::new_v4().simple());
+        let mut private = cap_std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use cap_std::fs::DirBuilderExt;
+            private.mode(0o700);
+        }
+        visuals
+            .create_dir_with(&name, &private)
+            .map_err(|_| "背景成品暂存目录无法建立")?;
+        let directory = visuals
+            .open_dir_nofollow(&name)
+            .map_err(|_| "背景成品目录不可读取")?;
+        let identity = export_dir_id(&directory)?;
+        Ok(Self {
+            path: destination.join(name),
+            parent: visuals,
+            final_name: format!("AI 背景-{}", Uuid::new_v4().simple()),
+            directory,
+            identity,
+            published: false,
+        })
+    }
+
+    fn save(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        current: impl Fn() -> Result<(), String>,
+    ) -> Result<ExportImageProof, String> {
+        let ready = || {
+            current()?;
+            if !export_directory_is_current(&self.path, &self.identity) {
+                return Err("背景成品目录已变化".to_owned());
+            }
+            Ok(())
+        };
+        ready()?;
+        write_record_checked(&self.directory, name, bytes, None, || {
+            ready().map_err(io::Error::other)
+        })
+        .map_err(|error| format!("背景成品未确认保存：{error}"))?;
+        let mut file =
+            open_export_source(&self.directory, Path::new(name)).map_err(|_| "背景图回读失败")?;
+        let stamp = export_file_stamp(&file)?;
+        let digest: [u8; 32] = Sha256::digest(bytes).into();
+        let observed = super::super::document_export::copy_with_digest(
+            (&mut file).take(MAX_INPUT as u64 + 1),
+            io::sink(),
+        )
+        .map_err(|_| "背景图回读失败")?;
+        if observed != (bytes.len() as u64, digest) || export_file_stamp(&file)? != stamp {
+            return Err("背景成品写入后内容已变化".into());
+        }
+        ready()?;
+        if !self.published {
+            let stage = self
+                .path
+                .file_name()
+                .and_then(|part| part.to_str())
+                .ok_or("背景暂存目录无效")?;
+            let final_path = self.path.with_file_name(&self.final_name);
+            publish_export_stage(&self.parent, stage, &self.final_name, &self.identity)?;
+            self.path = final_path;
+            self.published = true;
+            current()?;
+            if !export_directory_is_current(&self.path, &self.identity) {
+                return Err("背景成品目录移交结果未确认".into());
+            }
+        }
+        Ok(ExportImageProof { stamp, digest })
     }
 }
 
@@ -277,4 +425,34 @@ fn rongjing_background_accepts_only_the_completed_native_image_from_this_turn() 
         "native-image"
     );
     assert!(generated(&result, "different").is_err());
+    let fixture = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(fixture.path()).unwrap();
+    let dir = Dir::open_ambient_dir(&root, ambient_authority()).unwrap();
+    let identity = export_dir_id(&dir).unwrap();
+    let mut output = BackgroundOutput::open(&root, (identity.device, identity.inode)).unwrap();
+    let mut png = Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(12, 12, image::Rgb([10, 20, 30]))
+        .write_to(&mut png, ImageFormat::Png)
+        .unwrap();
+    let mut collision = BackgroundOutput::open(&root, (identity.device, identity.inode)).unwrap();
+    let occupied = root.join("visuals").join(&collision.final_name);
+    std::fs::create_dir(&occupied).unwrap();
+    std::fs::write(occupied.join("original.txt"), b"kept").unwrap();
+    assert!(collision.save("1.png", png.get_ref(), || Ok(())).is_err());
+    assert!(!occupied.join("1.png").exists());
+    assert_eq!(
+        std::fs::read(occupied.join("original.txt")).unwrap(),
+        b"kept"
+    );
+    let proof = output.save("1.png", png.get_ref(), || Ok(())).unwrap();
+    assert_eq!(
+        proof.digest,
+        <[u8; 32]>::from(Sha256::digest(png.get_ref()))
+    );
+    assert!(output.save("1.png", png.get_ref(), || Ok(())).is_err());
+    let replaced = root.join("new-visuals");
+    std::fs::rename(root.join("visuals"), &replaced).unwrap();
+    std::fs::create_dir(root.join("visuals")).unwrap();
+    assert!(output.save("2.png", png.get_ref(), || Ok(())).is_err());
+    assert_eq!(std::fs::read_dir(root.join("visuals")).unwrap().count(), 0);
 }

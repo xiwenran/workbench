@@ -35,6 +35,8 @@ use uuid::Uuid;
 mod collage;
 mod clean;
 mod background;
+#[cfg(target_os = "macos")]
+pub(super) use background::notes_prompt as notes_background_prompt;
 mod page_video;
 mod music;
 mod office;
