@@ -86,7 +86,10 @@ pub(super) fn workflow_lock(states: &Dir) -> Result<File, String> {
 }
 
 fn local_time() -> Result<PrimitiveDateTime, String> {
-    let now = OffsetDateTime::now_utc();
+    local_time_at(OffsetDateTime::now_utc())
+}
+
+pub(super) fn local_time_at(now: OffsetDateTime) -> Result<PrimitiveDateTime, String> {
     let seconds = now.unix_timestamp();
     let mut civil = std::mem::MaybeUninit::<libc::tm>::uninit();
     // localtime_r writes only to this frame's storage and preserves the legacy local time format.

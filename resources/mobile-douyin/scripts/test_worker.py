@@ -103,18 +103,32 @@ class WorkerRecoveryTests(unittest.TestCase):
             launch = states / 'abc12345.launch.json'
             launch.write_text(json.dumps({'phase': 'preflight', 'device_serial': 'original-device'}))
             def fake_run(args):
-                worker.draft.save({'status': 'content_verified'}, states / 'abc12345.json')
+                self.assertTrue(args.prepare_only)
+                worker.draft.save({'status': 'validated'}, states / 'abc12345.json')
                 args.before_transfer()
             with patch.object(worker, 'inspect_profile', return_value=('original-device', '老师')) as inspect, patch.object(
                 worker.draft, 'run_config', side_effect=fake_run
             ) as run:
                 with self.assertRaisesRegex(worker.draft.Halt, '预检设备已变化'):
-                    self.invoke(root, 'resume', device_serial='other-device', device_receipt_sha256=None)
+                    self.invoke(root, 'prepare-native', device_serial='other-device', device_receipt_sha256=None)
                 inspect.assert_not_called()
-                self.assertEqual(self.invoke(root, 'resume', device_serial='original-device', device_receipt_sha256=None)['status'], 'content_verified')
+                self.assertEqual(self.invoke(root, 'prepare-native', device_serial='original-device', device_receipt_sha256=None)['status'], 'validated')
                 inspect.assert_called_once_with(root.resolve(), 'original-device')
                 run.assert_called_once()
             self.assertEqual(json.loads(launch.read_text()), {'phase': 'runner_entered', 'device_serial': 'original-device'})
+
+    def test_native_resume_waits_for_rust_album_transfer(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            states = root / 'states'
+            states.mkdir()
+            state = states / 'abc12345.json'
+            state.write_text(json.dumps({'run_id': 'abc12345', 'serial': 'original-device', 'status': 'validated'}))
+            with patch.object(worker.draft, 'resume') as resume, patch.object(worker.draft, 'ensure_device') as ensure:
+                with self.assertRaisesRegex(worker.draft.Halt, '先完成工作台传图'):
+                    self.invoke(root, 'resume', device_serial='original-device', device_receipt_sha256=worker.draft.sha256(state))
+                resume.assert_not_called()
+                ensure.assert_not_called()
 
     def test_changed_receipt_stops_before_any_legacy_resume(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -125,10 +139,12 @@ class WorkerRecoveryTests(unittest.TestCase):
             state.write_text(json.dumps({'run_id': 'abc12345', 'serial': 'original-device', 'status': 'ui_started'}))
             old_digest = worker.draft.sha256(state)
             state.write_text(json.dumps({'run_id': 'abc12345', 'serial': 'original-device', 'status': 'saved_unverified'}))
+            current = state.read_bytes()
             with patch.object(worker.draft, 'resume') as resume:
                 with self.assertRaisesRegex(worker.draft.Halt, '回执已变化'):
                     self.invoke(root, 'resume', device_serial='original-device', device_receipt_sha256=old_digest)
                 resume.assert_not_called()
+            self.assertEqual(state.read_bytes(), current)
 
     def test_physical_size_is_not_enough_if_the_override_changed_after_preflight(self):
         rows = 'List of devices attached\noriginal-device device usb:1-2 model:xiaomi\n'

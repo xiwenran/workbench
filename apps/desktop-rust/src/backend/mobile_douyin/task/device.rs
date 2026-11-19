@@ -5,6 +5,7 @@ use super::{
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    fs::File,
     io::{ErrorKind, Read, Seek},
     process::{Command, Stdio},
     sync::atomic::Ordering,
@@ -67,16 +68,7 @@ pub(super) fn pin(
     }
     let expected = prior_device(&prior, &launch)?;
     project.current(backend)?;
-    let rows = probe(runner, &["devices", "-l"], &backend.closing)?;
-    let serial = select(&rows, expected)?;
-    let size = probe(
-        runner,
-        &["-s", &serial, "shell", "wm", "size"],
-        &backend.closing,
-    )?;
-    if !supported_size(&size) {
-        return Err("当前手机的有效屏幕不是 1200×2670，已停止控制".into());
-    }
+    let serial = usb_ready(runner, expected, &backend.closing)?;
     project.current(backend)?;
     if prior.is_null() && expected.is_none() {
         launch["device_serial"] = json!(serial);
@@ -165,11 +157,34 @@ fn supported_size(output: &str) -> bool {
     physical.is_some() && override_size.or(physical) == Some("1200x2670")
 }
 
-fn probe(
+pub(super) fn usb_ready(
     runner: &Runner,
-    args: &[&str],
+    expected: Option<&str>,
     closing: &std::sync::atomic::AtomicBool,
 ) -> Result<String, String> {
+    let rows = command(runner, &["devices", "-l"], None, closing)?;
+    let serial = select(&rows, expected)?;
+    let size = command(
+        runner,
+        &["-s", &serial, "shell", "wm", "size"],
+        None,
+        closing,
+    )?;
+    if !supported_size(&size) {
+        return Err("当前手机的有效屏幕不是 1200×2670，已停止控制".into());
+    }
+    Ok(serial)
+}
+
+pub(super) fn command(
+    runner: &Runner,
+    args: &[&str],
+    input: Option<File>,
+    closing: &std::sync::atomic::AtomicBool,
+) -> Result<String, String> {
+    if closing.load(Ordering::Acquire) {
+        return Err("工作台已关闭，保留手机原任务".into());
+    }
     let mut output = tempfile::tempfile_in(&runner.root).map_err(|_| "手机预检输出无法创建")?;
     let mut child = Command::new(&runner.adb)
         .args(["-P", ADB_PORT])
@@ -178,7 +193,7 @@ fn probe(
         .env_clear()
         .env("PATH", &runner.path)
         .envs(runner.home.as_ref().map(|home| ("HOME", home)))
-        .stdin(Stdio::null())
+        .stdin(input.map_or_else(Stdio::null, Stdio::from))
         .stderr(Stdio::null())
         .stdout(output.try_clone().map_err(|_| "手机预检输出无法开启")?)
         .spawn()

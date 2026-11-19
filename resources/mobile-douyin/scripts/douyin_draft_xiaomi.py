@@ -177,7 +177,7 @@ def media_rows(serial: str, album: str) -> list[tuple[str, int]]:
     return rows
 
 
-def prepare(args: argparse.Namespace, *, before_transfer=None) -> Path:
+def prepare(args: argparse.Namespace, *, before_transfer=None, transfer=True) -> Path:
     for name in ("source","serial","account","title","music","cover_text"):
         value = getattr(args,name,None)
         if not isinstance(value,str) or not value.strip():
@@ -244,7 +244,8 @@ def prepare(args: argparse.Namespace, *, before_transfer=None) -> Path:
     save(state, state_path)
     if before_transfer is not None:
         before_transfer()
-    stage_images(state, state_path)
+    if transfer:
+        stage_images(state, state_path)
     return state_path
 
 
@@ -1015,6 +1016,8 @@ def run_config(args: argparse.Namespace) -> None:
     args.state = str(STATE_ROOT / (config["run_id"]+".json"))
     path = Path(args.state)
     if path.exists():
+        if getattr(args, "prepare_only", False):
+            raise Halt("本次任务已有预检回执，请按原任务继续")
         state = json.loads(path.read_text())
         original = state.get("config_sha256")
         if original != hashlib.sha256(json.dumps(config,sort_keys=True,ensure_ascii=False).encode()).hexdigest():
@@ -1031,9 +1034,11 @@ def run_config(args: argparse.Namespace) -> None:
     config["config_sha256"] = hashlib.sha256(json.dumps(original,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     config["dry_run"] = False
     # prepare 完成即持久化配置指纹，传图中断也能复用。
-    prepared = prepare(argparse.Namespace(**config), before_transfer=getattr(args, "before_transfer", None))
+    prepare_only = getattr(args, "prepare_only", False)
+    prepared = prepare(argparse.Namespace(**config), before_transfer=getattr(args, "before_transfer", None), transfer=not prepare_only)
     args.state = str(prepared)
-    resume(args)
+    if not prepare_only:
+        resume(args)
 
 
 def approve_visual(args: argparse.Namespace) -> None:

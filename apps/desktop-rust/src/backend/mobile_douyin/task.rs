@@ -19,6 +19,8 @@ use uuid::Uuid;
 mod approval;
 #[cfg(target_os = "macos")]
 mod device;
+#[cfg(target_os = "macos")]
+mod transfer;
 
 #[derive(Clone, Copy)]
 pub(in crate::backend) enum Command {
@@ -202,19 +204,7 @@ pub(super) fn execute(
         .spawn(move || {
             let result = match runner {
                 #[cfg(target_os = "macos")]
-                Some(runner) => {
-                    device::pin(&owner, &original, &note_id, &run, &runner).and_then(|binding| {
-                        match binding {
-                            Some(binding) => {
-                                let mut payload = payload;
-                                payload["device_serial"] = json!(binding.serial);
-                                payload["device_receipt_sha256"] = json!(binding.receipt_sha256);
-                                runner.launch(payload)
-                            }
-                            None => Ok(()),
-                        }
-                    })
-                }
+                Some(runner) => runner.run(&owner, &original, &note_id, &run, payload),
                 #[cfg(target_os = "macos")]
                 None => approval_hash
                     .as_deref()
@@ -632,12 +622,62 @@ impl Runner {
             home,
         })
     }
-    fn launch(self, payload: Value) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    fn run(
+        &self,
+        backend: &Backend,
+        project: &str,
+        note: &str,
+        run: &str,
+        mut payload: Value,
+    ) -> Result<(), String> {
+        let started = std::time::Instant::now();
+        let clock = approval::local_time_at(time::OffsetDateTime::now_utc())?
+            .format(time::macros::format_description!(
+                "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:6]"
+            ))
+            .map_err(|_| "原手机任务开始时间无法写入")?;
+        let Some(binding) = device::pin(backend, project, note, run, self)? else {
+            return Ok(());
+        };
+        payload["device_serial"] = json!(binding.serial);
+        payload["device_receipt_sha256"] = json!(binding.receipt_sha256);
+        let expected = match binding.receipt_sha256 {
+            Some(digest) => digest,
+            None => {
+                let prepared = self.invoke("prepare-native", &payload)?;
+                if prepared["status"] != "validated" {
+                    return Err("手机预检未返回原任务的待传图回执".into());
+                }
+                prepared["receipt_sha256"]
+                    .as_str()
+                    .ok_or("手机预检回执摘要缺失")?
+                    .to_owned()
+            }
+        };
+        payload["device_receipt_sha256"] = json!(transfer::run(
+            backend,
+            project,
+            note,
+            run,
+            self,
+            &binding.serial,
+            &expected
+        )?);
+        if backend.closing.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("工作台已关闭，保留手机原任务".into());
+        }
+        payload["native_started_at"] = json!(clock);
+        payload["native_elapsed_seconds"] = json!(started.elapsed().as_secs_f64());
+        self.invoke("resume", &payload).map(|_| ())
+    }
+
+    fn invoke(&self, action: &str, payload: &Value) -> Result<Value, String> {
         let mut process=std::process::Command::new(&self.python).args(["-I","-B"])
             .arg("-c").arg("import runpy,sys,pathlib; script=sys.argv.pop(1); sys.argv[0]=script; sys.path.insert(0,str(pathlib.Path(script).parent)); runpy.run_path(script,run_name='__main__')")
-            .arg(&self.script).arg("--data-root").arg(&self.root).arg("resume")
+            .arg(&self.script).arg("--data-root").arg(&self.root).arg(action)
             .current_dir(&self.root).env_clear().env("PATH",&self.path)
-            .envs(self.home.map(|value|("HOME",value)))
+            .envs(self.home.as_ref().map(|value|("HOME",value)))
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
             .map_err(|_|"手机任务辅助进程未启动")?;
         let result = (|| -> Result<Vec<u8>, String> {
@@ -674,7 +714,7 @@ impl Runner {
                 .map(|error| error.chars().take(600).collect())
                 .unwrap_or_else(|| "手机任务未完成，请核对原手机状态".into()));
         }
-        Ok(())
+        Ok(returned)
     }
 }
 

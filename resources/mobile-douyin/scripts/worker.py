@@ -1,8 +1,10 @@
 """Workbench protocol for the proven phone runner. JSON stdin; no public publishing."""
 import argparse
 import contextlib
+import hashlib
 import io
 import json
+import math
 import os
 import re
 import sys
@@ -44,25 +46,32 @@ def bound_serial(value):
 def confirm_native_handoff(payload, state_path, action):
     if 'device_serial' not in payload and 'device_receipt_sha256' not in payload:
         return None
-    if action != 'resume' or 'device_receipt_sha256' not in payload:
+    if action not in ('resume', 'prepare-native') or 'device_receipt_sha256' not in payload:
         raise draft.Halt('原设备预检交接无效。')
     serial = bound_serial(payload.get('device_serial'))
     digest = payload['device_receipt_sha256']
+    if action == 'prepare-native' and digest is not None:
+        raise draft.Halt('已有任务回执，请继续原任务。')
     if state_path.is_symlink() or state_path.exists() != (digest is not None):
         raise draft.Halt('手机预检后原任务状态已变化，请回查原任务。')
     if digest is not None:
-        if not isinstance(digest, str) or not re.fullmatch(r'[a-f0-9]{64}', digest) or draft.sha256(state_path) != digest:
+        with state_path.open('rb') as file:
+            raw = file.read(16 * 1024 * 1024 + 1)
+        if (len(raw) > 16 * 1024 * 1024 or not isinstance(digest, str)
+                or not re.fullmatch(r'[a-f0-9]{64}', digest) or hashlib.sha256(raw).hexdigest() != digest):
             raise draft.Halt('手机预检后原任务回执已变化，请回查原任务。')
-        prior = json.loads(state_path.read_text())
+        prior = json.loads(raw)
         if prior.get('serial') != serial or prior.get('run_id') != payload['run_id']:
             raise draft.Halt('原任务设备或编号与手机预检不符。')
+        if action == 'resume' and prior.get('status') == 'validated':
+            raise draft.Halt('请先完成工作台传图，再继续原草稿。')
     return serial
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--data-root', required=True)
-    parser.add_argument('action', choices=['run', 'resume', 'approve'])
+    parser.add_argument('action', choices=['run', 'resume', 'approve', 'prepare-native'])
     args = parser.parse_args()
     if sys.platform != 'darwin':
         raise draft.Halt('目前仅适配 macOS 与已验证的小米手机。')
@@ -90,8 +99,22 @@ def main():
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise draft.Halt('已有手机任务执行中，请等待该任务结束。')
+            selected = confirm_native_handoff(payload, state_path, args.action)
+            if args.action == 'prepare-native' and selected is None:
+                raise draft.Halt('原设备预检交接无效。')
+            if args.action == 'resume' and selected is not None:
+                if not state_path.exists():
+                    raise draft.Halt('原相册传图回执缺失，不能进入草稿。')
+                if 'native_elapsed_seconds' in payload or 'native_started_at' in payload:
+                    prior_seconds = payload.get('native_elapsed_seconds')
+                    clock = payload.get('native_started_at')
+                    if (type(prior_seconds) not in (int, float) or not math.isfinite(prior_seconds)
+                            or prior_seconds < 0 or not isinstance(clock, str)
+                            or draft.datetime.fromisoformat(clock).tzinfo is not None):
+                        raise draft.Halt('原任务耗时交接无效。')
+                    started -= prior_seconds
+                    started_at = clock
             try:
-                selected = confirm_native_handoff(payload, state_path, args.action)
                 if args.action == 'approve' and not state_path.exists():
                     raise draft.Halt('原验收记录缺失，请先核对已经保存的草稿。')
                 if args.action == 'run' or not state_path.exists():
@@ -120,6 +143,7 @@ def main():
                     config_path = root / (run_id + '.config.json')
                     draft.save(config, config_path)
                     options.config = str(config_path)
+                    options.prepare_only = args.action == 'prepare-native'
                     options.before_transfer = lambda: draft.save({**marker, 'phase': 'runner_entered'}, launch_path)
                     draft.run_config(options)
                 elif args.action == 'resume':
@@ -144,11 +168,12 @@ def main():
                                     time=draft.datetime.now().isoformat()), failure_path)
                 raise
             finally:
-                draft.record_execution(options, started, started_at, failed)
+                if args.action != 'prepare-native':
+                    draft.record_execution(options, started, started_at, failed)
     finally:
         pass
     state = json.loads(state_path.read_text())
-    return {'status': state['status'], 'state_path': str(state_path)}
+    return {'status': state['status'], 'state_path': str(state_path), 'receipt_sha256': draft.sha256(state_path)}
 
 
 if __name__ == '__main__':
