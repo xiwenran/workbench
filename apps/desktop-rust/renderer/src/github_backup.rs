@@ -13,6 +13,8 @@ pub(super) struct Backup {
     preview_request: Option<u32>,
     confirm_request: Option<u32>,
     reconcile_request: Option<u32>,
+    restore_preview_request: Option<u32>,
+    restore_plan: Option<Value>,
     approved: bool,
     error: String,
 }
@@ -35,6 +37,8 @@ impl Backup {
         self.preview = None;
         self.preview_request = None;
         self.approved = false;
+        self.restore_preview_request = None;
+        self.restore_plan = None;
     }
 
     pub(super) fn select(&mut self, project: &str) {
@@ -52,6 +56,8 @@ impl Backup {
         let request = next_request();
         self.snapshot_request = Some(request);
         self.snapshots = None;
+        self.restore_preview_request = None;
+        self.restore_plan = None;
         self.error.clear();
         unsafe {
             post(
@@ -140,9 +146,48 @@ impl Backup {
         };
     }
 
+    pub(super) fn restore_preview(&mut self, snapshot: &str) {
+        if self.project.is_empty() || self.restore_preview_request.is_some() {
+            return;
+        }
+        let Some(row) = self
+            .snapshots
+            .as_ref()
+            .and_then(|rows| rows.iter().find(|row| row["id"] == snapshot))
+        else {
+            return;
+        };
+        let body = json!({"projectId":self.project,"commit":row["commit"],"prefix":row["prefix"]})
+            .to_string();
+        let path = "/api/github/backup/restore-preview";
+        let request = next_request();
+        self.restore_plan = None;
+        self.restore_preview_request = Some(request);
+        self.error.clear();
+        unsafe {
+            post(
+                path.as_ptr(),
+                path.len(),
+                body.as_ptr(),
+                body.len(),
+                request,
+            )
+        };
+    }
+
     pub(super) fn receive(&mut self, request: u32, status: u32, data: Option<&Value>) -> bool {
         let value = data.filter(|_| status == 200);
-        let ready = if self.reconcile_request == Some(request) {
+        let ready = if self.restore_preview_request == Some(request) {
+            self.restore_preview_request = None;
+            self.restore_plan = value
+                .filter(|row| {
+                    row["projectId"] == self.project
+                        && row["destination"].is_string()
+                        && row["files"].is_array()
+                })
+                .cloned();
+            self.restore_plan.is_some()
+        } else if self.reconcile_request == Some(request) {
             self.reconcile_request = None;
             value
                 .and_then(|updated| {
@@ -262,12 +307,35 @@ impl Backup {
                 for snapshot in snapshots {
                     write!(
                         html,
-                        "<li>{}</li>",
+                        "<li>{} <button type=\"button\" data-github-action=\"backup-restore-preview\" data-github-value=\"{}\">预览恢复</button></li>",
+                        escape(snapshot["id"].as_str().unwrap_or_default()),
                         escape(snapshot["id"].as_str().unwrap_or_default())
                     )
                     .unwrap();
                 }
                 html.push_str("</ul>");
+            }
+        }
+        if self.restore_preview_request.is_some() {
+            html.push_str("<p role=\"status\">正在读取恢复文件清单…</p>");
+        }
+        if available {
+            if let Some(plan) = &self.restore_plan {
+                let files = plan["files"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                write!(html, "<div aria-label=\"恢复预览\"><p>拟恢复到新目录 {}</p><details><summary>{} 个文件 · {} 字节</summary><ul>",
+                    escape(plan["destination"].as_str().unwrap_or_default()), files.len(), plan["totalBytes"].as_u64().unwrap_or_default()).unwrap();
+                for file in files {
+                    write!(
+                        html,
+                        "<li>{}</li>",
+                        escape(file["path"].as_str().unwrap_or_default())
+                    )
+                    .unwrap();
+                }
+                html.push_str("</ul></details></div>");
             }
         }
         match self.receipts.as_deref() {

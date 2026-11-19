@@ -529,5 +529,16 @@ assert.deepEqual(writes.at(-1).slice(0,2),['/api/github/backup/reconcile',{id:re
 upload({...waitReceipt,state:'complete',message:'已核对'},(p,l)=>wasm.receive(writes.at(-1)[2],200,p,l));
 assert.match(markup.get(90),/已核对/);
 assert.doesNotMatch(markup.get(90),/核对远端结果/);
+githubAction('backup-snapshots');
+const snapshotsRequest = writes.at(-1);
+const restoreSnapshot={id:reservation,commit:'ef'.repeat(20),prefix:'workbench-snapshots/fixture'};
+upload({snapshots:[restoreSnapshot]},(p,l)=>wasm.receive(snapshotsRequest[2],200,p,l));
+assert.match(markup.get(90),/预览恢复/);
+githubAction('backup-restore-preview',reservation);
+const restorePreview = writes.at(-1);
+assert.deepEqual(restorePreview.slice(0,2),['/api/github/backup/restore-preview',{projectId:project,commit:restoreSnapshot.commit,prefix:restoreSnapshot.prefix}]);
+upload({id:reservation,projectId:project,destination:'/isolated/new-project',files:[{path:'note.txt'}]},
+  (p,l)=>wasm.receive(restorePreview[2],200,p,l));
+assert.match(markup.get(90),/\/isolated\/new-project/);
 wasm.close_github_settings();
 console.log('备份确认、取消与待核对回执交互通过');

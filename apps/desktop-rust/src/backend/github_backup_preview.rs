@@ -24,9 +24,9 @@ use std::{
     sync::LazyLock,
 };
 
-const MAX_FILES: usize = 5000;
-const MAX_TOTAL: u64 = 512 * 1024 * 1024;
-const MAX_FILE: u64 = 50 * 1024 * 1024;
+pub(super) const MAX_FILES: usize = 5000;
+pub(super) const MAX_TOTAL: u64 = 512 * 1024 * 1024;
+pub(super) const MAX_FILE: u64 = 50 * 1024 * 1024;
 const MAX_IGNORE: u64 = 128 * 1024;
 const MAX_ENTRIES: usize = 20_000;
 const MAX_RULES: usize = 2_000;
@@ -47,7 +47,7 @@ const PROTECTED: Failure = Failure(
     "知识库与工作台内部数据目录不在项目备份范围内",
 );
 const METADATA: &str = "{id,repository:.full_name,url:.html_url,visibility,branch:.default_branch,push:.permissions.push,archived}";
-static EXCLUDED: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static EXCLUDED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
     r"(?i)^(?:\.env(?:\..*)?|\.git|\.codex|\.claude|\.ssh|\.npmrc|\.pypirc|\.netrc|id_rsa|id_ed25519|keys?|auth\.json|token(?:[.-].*)?|\.tmp|tmp|logs|sessions?|node_modules|cache|\.cache|\.ds_store|.*(?:credentials|secrets).*|.*\.(?:key|pem|p12|pfx|jks|keystore))$"
 ).expect("static file exclusion pattern")
@@ -356,7 +356,7 @@ fn below(path: &Path, parent: &Path) -> bool {
             })
 }
 
-fn open_root(path: &Path) -> io::Result<Dir> {
+pub(super) fn open_root(path: &Path) -> io::Result<Dir> {
     let anchor = path
         .ancestors()
         .last()
@@ -368,7 +368,7 @@ fn open_root(path: &Path) -> io::Result<Dir> {
         .try_fold(root, |dir, part| dir.open_dir_nofollow(part))
 }
 
-fn directory_identity(dir: &Dir) -> io::Result<Identity> {
+pub(super) fn directory_identity(dir: &Dir) -> io::Result<Identity> {
     let identity = identify(&dir.try_clone()?.into_std_file())?;
     Ok(Identity {
         links: 0,
@@ -566,7 +566,7 @@ fn relative(prefix: &str, name: &str) -> String {
     }
 }
 
-fn fold(value: &str) -> String {
+pub(super) fn fold(value: &str) -> String {
     let normalized = ComposingNormalizer::new_nfc().normalize(value);
     CaseMapper::new().fold_string(&normalized).into_owned()
 }

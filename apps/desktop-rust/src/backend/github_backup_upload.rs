@@ -4,6 +4,8 @@ use super::{
 };
 #[path = "github_backup_reconcile.rs"]
 mod reconciliation;
+#[path = "github_backup_restore.rs"]
+pub(super) mod restoration;
 use crate::{
     conversations::is_thread_id,
     file_identity::identify,
