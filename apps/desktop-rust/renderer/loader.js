@@ -255,6 +255,7 @@ const elements = new Map([
   [49, document.getElementById('publishing-content')],
   [50, document.getElementById('products-content')],
   [51, document.getElementById('product-preview-content')],
+  [52, document.getElementById('rongjing-collage-preview')],
 ]);
 let wasm;
 let eventSource;
@@ -824,6 +825,14 @@ async function importRongjing(input) {
   const error = eligible.length === 0 ? '没有找到可导入的图片。' : failures ? `${failures} 张图片未能导入，请检查格式和大小。` : '';
   const group = input.hasAttribute('webkitdirectory') ? eligible[0]?.webkitRelativePath?.split('/')[0] : imported[0]?.name;
   transfer(JSON.stringify({project, group, files: imported, error}), (ptr, len) => wasm.finish_rongjing_import(ptr, len));
+  refreshCollagePreview();
+}
+
+function refreshCollagePreview() {
+  const open = document.getElementById('rongjing-collage-settings').open;
+  document.getElementById('rongjing-collage-preview').hidden = !open;
+  const data = open ? Object.fromEntries(new FormData(rongjingForm)) : null;
+  transfer(JSON.stringify(data), (ptr, len) => wasm.preview_rongjing_collage(ptr, len));
 }
 
 function bindYixiaoerSettings() {
@@ -3779,6 +3788,9 @@ try {
       documentExport.removeAttribute('aria-busy');
     }
   });
+  const collageSettings = document.getElementById('rongjing-collage-settings');
+  collageSettings.addEventListener('toggle', refreshCollagePreview);
+  collageSettings.addEventListener('change', refreshCollagePreview);
   rongjingForm.addEventListener('submit', event => {
     event.preventDefault();
     const form = new FormData(rongjingForm);

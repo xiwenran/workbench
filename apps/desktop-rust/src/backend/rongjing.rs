@@ -135,6 +135,7 @@ pub(super) enum Action {
     DetectTemplate,
     UploadPreviewSample,
     CreatePreview,
+    CollagePreview(String),
     ReadPreview(String),
     CreateTemplate,
     ReadTemplate(String),
@@ -180,6 +181,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
                     Some(Action::Source(project, (*source).into()))
                 }
                 (&Method::POST, ["jobs" | "operations"]) => Some(Action::Start(project)),
+                (&Method::POST, ["collage-preview"]) => Some(Action::CollagePreview(project)),
                 (&Method::GET, ["jobs"]) => Some(Action::History(project)),
                 (&Method::GET, ["jobs", job]) if is_thread_id(job) => {
                     Some(Action::Job(project, (*job).into()))
@@ -231,7 +233,7 @@ pub(super) async fn handle(
     if let Some(limit) = match action {
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample if is_binary => Some(MAX_INPUT),
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample => Some(28_000_256),
-        Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate | Action::CreatePreview => Some(16 * 1024),
+        Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate | Action::CreatePreview | Action::CollagePreview(_) => Some(16 * 1024),
         Action::Start(_) => Some(2 * 1024 * 1024),
         _ => None,
     } {
@@ -341,6 +343,16 @@ fn execute(
                 Some(bytes) => template_preview_response(bytes, preview_range),
                 None => error(StatusCode::NOT_FOUND, "预览已过期，请重新生成"),
             });
+        }
+        Action::CollagePreview(project) => {
+            let input: Value = serde_json::from_slice(&body).map_err(|_| "拼图预览参数无效")?;
+            let project_root = project_root(backend, &project)?;
+            let _renderer = backend.rongjing.renderer.lock().map_err(|_| "图片处理暂不可用")?;
+            let job = collage::Job::load(backend, &root, &project, &project_root, &input, ImageFormat::Png, true)?;
+            let file = job.preview()?;
+            let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
+            let id = keep_preview(&mut previews.results, file, MAX_PREVIEW)?;
+            json!({"previewId": id, "projectId": project})
         }
         Action::ReadTemplate(key) => json!({"template":template(&root, &key)?.dto()}),
         Action::CreateTemplate | Action::UpdateTemplate(_) => {
@@ -950,7 +962,7 @@ fn start(
     };
     let (work, total, keys, kind) = match input["kind"].as_str() {
         Some("collage") => {
-            let job = collage::Job::load(backend, root, project, &project_root, input, format)?;
+            let job = collage::Job::load(backend, root, project, &project_root, input, format, false)?;
             let total = job.total();
             (ImageJob::Collage(job), total, Vec::new(), Some("collage"))
         }

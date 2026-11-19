@@ -226,6 +226,8 @@ body { margin: 0; }
 #rongjing-collage-settings { margin-top: 12px; }
 #rongjing-collage-settings .rongjing-options { margin-top: 8px; }
 #rongjing-collage-settings input[type=number] { width: 6ch; }
+#rongjing-collage-preview { margin-bottom: 12px; }
+#rongjing-collage-preview img { display: block; width: auto; max-width: 100%; max-height: 60vh; object-fit: contain; margin: 0 auto; }
 .rongjing-actions { margin-top: 12px; }
 .rongjing-actions button[type=submit]:enabled { color: #fff; background: #365bd5; border-color: #365bd5; cursor: pointer; }
 .rongjing-actions p { width: 100%; margin: 0; color: #555; }

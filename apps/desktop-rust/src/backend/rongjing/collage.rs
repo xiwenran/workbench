@@ -26,6 +26,7 @@ impl Job {
         project: &Path,
         input: &Value,
         format: ImageFormat,
+        first_page: bool,
     ) -> Result<Self, String> {
         if input.get("outputDirectory").is_some() {
             return Err("先在项目内生成，再用「保存成品」选择目标目录".into());
@@ -39,6 +40,7 @@ impl Job {
             .filter(|rows| (1..=200).contains(&rows.len()))
             .ok_or("请选择 1 到 200 张拼图来源")?
             .iter()
+            .take(if first_page { layout.capacity() } else { 200 })
             .map(|source| {
                 let id = source["sourceId"].as_str().ok_or("请先导入拼图来源")?;
                 let (file, root) = source_path(backend, project_id, project, id)?;
@@ -75,6 +77,45 @@ impl Job {
         self.sources.len().div_ceil(self.layout.capacity())
     }
 
+    pub(super) fn preview(&self) -> Result<std::fs::File, String> {
+        let background = self.background.as_ref().map(load_image).transpose()?;
+        let picture = self.render(&self.sources, background.as_ref(), || Ok(()))?;
+        let mut file = tempfile::tempfile().map_err(|_| "无法暂存拼图预览")?;
+        picture
+            .write_to(&mut file, ImageFormat::Png)
+            .map_err(|_| "无法生成拼图预览")?;
+        Ok(file)
+    }
+
+    fn render(
+        &self,
+        sources: &[Source],
+        background: Option<&RgbImage>,
+        active: impl Fn() -> Result<(), String>,
+    ) -> Result<RgbImage, String> {
+        let first = load_image(sources.first().ok_or("没有可拼图的图片")?)?;
+        let geometry = self.layout.geometry(first.dimensions())?;
+        let mut picture = match background {
+            Some(image) => {
+                let fitted = cover(image, geometry.width, geometry.height);
+                if self.blur > 0 {
+                    imageops::blur(&fitted, self.blur as f32)
+                } else {
+                    fitted
+                }
+            }
+            None => RgbImage::from_pixel(geometry.width, geometry.height, self.layout.color),
+        };
+        self.layout.place(&mut picture, &first, &geometry, 0)?;
+        drop(first);
+        for (slot, source) in sources.iter().enumerate().skip(1) {
+            active()?;
+            let image = load_image(source)?;
+            self.layout.place(&mut picture, &image, &geometry, slot)?;
+        }
+        Ok(picture)
+    }
+
     pub(super) fn run(
         self,
         backend: &Backend,
@@ -90,26 +131,8 @@ impl Job {
         let mut output = None;
         for (index, sources) in self.sources.chunks(self.layout.capacity()).enumerate() {
             check_running(backend, job)?;
-            let first = load_image(&sources[0])?;
-            let geometry = self.layout.geometry(first.dimensions())?;
-            let mut picture = match &background {
-                Some(image) => {
-                    let fitted = cover(image, geometry.width, geometry.height);
-                    if self.blur > 0 {
-                        imageops::blur(&fitted, self.blur as f32)
-                    } else {
-                        fitted
-                    }
-                }
-                None => RgbImage::from_pixel(geometry.width, geometry.height, self.layout.color),
-            };
-            self.layout.place(&mut picture, &first, &geometry, 0)?;
-            drop(first);
-            for (slot, source) in sources.iter().enumerate().skip(1) {
-                check_running(backend, job)?;
-                let image = load_image(source)?;
-                self.layout.place(&mut picture, &image, &geometry, slot)?;
-            }
+            let picture =
+                self.render(sources, background.as_ref(), || check_running(backend, job))?;
             let mut encoded = Cursor::new(Vec::new());
             if self.format == ImageFormat::Jpeg {
                 image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 95)
@@ -385,4 +408,30 @@ fn rongjing_collage_keeps_hero_order_spacing_and_output_size() {
     assert_eq!(*output.get_pixel(59, 108), Rgb([0, 0, 255]));
     assert_eq!(*output.get_pixel(50, 108), Rgb([255; 3]));
     assert!(Layout::load(&json!({})).is_err());
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(fixture.path()).unwrap();
+    let sources = [Rgb([255, 0, 0]), Rgb([0, 255, 0]), Rgb([0, 0, 255])]
+        .into_iter()
+        .enumerate()
+        .map(|(index, color)| {
+            let file = root.join(format!("{index}.png"));
+            RgbImage::from_pixel(48, 32, color).save(&file).unwrap();
+            capture(file, root.clone()).unwrap()
+        })
+        .collect();
+    let job = Job {
+        layout,
+        sources,
+        background: None,
+        blur: 0,
+        format: ImageFormat::Png,
+        name: "拼图".into(),
+    };
+    let mut file = job.preview().unwrap();
+    use std::io::{Read, Seek};
+    file.rewind().unwrap();
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).unwrap();
+    assert_eq!(decode(&bytes).unwrap(), output);
 }
