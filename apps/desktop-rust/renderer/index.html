@@ -96,8 +96,9 @@
       </form>
       <form id="research-link-form" aria-label="采集作品链接">
         <fieldset id="research-link-fields">
-          <label>作品链接或分享文字<input name="input" maxlength="8000" required></label>
-          <button type="submit">开始采集</button>
+          <label>操作<select name="source"><option value="link">单条采集</option><option value="downloads">批量下载</option></select></label>
+          <label>作品链接或分享文字<textarea name="input" rows="2" maxlength="8000" required></textarea></label>
+          <button type="submit">开始</button>
         </fieldset>
       </form>
       <div class="history-panes">

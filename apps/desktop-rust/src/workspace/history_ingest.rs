@@ -544,13 +544,17 @@ pub(super) fn create(dir: &Dir, name: &str, data: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
-#[cfg(target_os = "macos")]
 pub(in crate::workspace) fn move_record(from: &Dir, to: &Dir, name: &str) -> io::Result<()> {
-    crate::file_identity::rename_relative_noclobber(from, to, std::ffi::OsStr::new(name))
+    move_record_as(from, to, name, name)
+}
+
+#[cfg(target_os = "macos")]
+pub(in crate::workspace) fn move_record_as(from: &Dir, to: &Dir, name: &str, destination: &str) -> io::Result<()> {
+    crate::file_identity::rename_relative_noclobber_to(from, to, std::ffi::OsStr::new(name), std::ffi::OsStr::new(destination))
 }
 
 #[cfg(windows)]
-pub(in crate::workspace) fn move_record(from: &Dir, to: &Dir, name: &str) -> io::Result<()> {
+pub(in crate::workspace) fn move_record_as(from: &Dir, to: &Dir, name: &str, destination: &str) -> io::Result<()> {
     use cap_std::fs::OpenOptionsExt;
     let mut options = OpenOptions::new();
     options
@@ -558,7 +562,7 @@ pub(in crate::workspace) fn move_record(from: &Dir, to: &Dir, name: &str) -> io:
         .follow(FollowSymlinks::No)
         .access_mode(0x8000_0000 | 0x0001_0000);
     let file = from.open_with(name, &options)?.into_std();
-    crate::file_identity::rename_open_noclobber(&file, to, std::ffi::OsStr::new(name))
+    crate::file_identity::rename_open_noclobber(&file, to, std::ffi::OsStr::new(destination))
 }
 
 fn heading(line: &str) -> Option<&str> {

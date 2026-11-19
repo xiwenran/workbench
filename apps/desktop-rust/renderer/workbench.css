@@ -114,11 +114,12 @@ body { margin: 0; }
 #research-page[data-research-section="jobs"] #research-account-form { display: none; }
 #research-page[data-research-section="accounts"] #research-link-form { display: none; }
 #research-account-fields { display: grid; grid-template-columns: minmax(110px, 160px) auto minmax(150px, 1fr) auto; align-items: end; gap: 10px; padding: 14px 18px; border: 0; margin: 0; }
-#research-link-fields { display: grid; grid-template-columns: minmax(200px, 1fr) auto; align-items: end; gap: 10px; padding: 14px 18px; border: 0; margin: 0; }
+#research-link-fields { display: grid; grid-template-columns: auto minmax(200px, 1fr) auto; align-items: end; gap: 10px; padding: 14px 18px; border: 0; margin: 0; }
 #research-account-fields label { display: grid; gap: 5px; min-width: 0; }
 #research-link-fields label { display: grid; gap: 5px; min-width: 0; }
 #research-account-fields input, #research-account-fields select { min-width: 0; font: inherit; }
-#research-link-fields input { min-width: 0; font: inherit; }
+#research-link-fields textarea, #research-link-fields select { min-width: 0; font: inherit; }
+#research-link-fields textarea { resize: vertical; }
 #research-list, #research-detail { min-width: 0; overflow: auto; padding: 14px 18px; overflow-wrap: anywhere; }
 #research-page[data-research-section="jobs"] #research-list { border-right: 1px solid rgb(0 0 0 / 8%); padding: 8px; }
 #research-list ul { list-style: none; padding: 0; margin: 0; }

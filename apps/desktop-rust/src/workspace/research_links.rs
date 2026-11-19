@@ -15,7 +15,7 @@ pub(crate) struct LinkRun {
     dir: Dir,
     identity: Identity,
     path: PathBuf,
-    job: Value,
+    pub(crate) job: Value,
     initial: Vec<u8>,
 }
 
@@ -39,7 +39,7 @@ impl LinkRun {
         let dir = collections.open_dir_nofollow(&id)?;
         let path = parent_path.join(&id);
         let identity = identify(&dir.try_clone()?.into_std_file())?;
-        let job = json!({"id":id,"projectId":project,"source":"link","target":target,"createdAt":now()?,
+        let job = json!({"id":id,"projectId":project,"source":request["source"],"target":target,"createdAt":now()?,
             "status":"running","title":"正在采集","message":"采集进行中，结果会保存到当前项目。","warnings":[],"items":[]});
         let initial = serde_json::to_vec_pretty(&job)?;
         let run = Self {
@@ -74,13 +74,35 @@ impl LinkRun {
     ) -> Result<(), Box<dyn Error>> {
         self.check(workspace)?;
         match result {
-            Ok((observed, body)) => self.save_evidence(workspace, &observed, &body)?,
+            Ok((observed, body)) => {
+                let evidence = self.save_evidence(workspace, &observed, &body)?;
+                let status = if observed["status"] == "ok" {
+                    "complete"
+                } else {
+                    "partial"
+                };
+                self.job["target"] = observed["target"].clone();
+                self.job["status"] = json!(status);
+                self.job["title"] = observed["item"]["title"].clone();
+                self.job["message"] = json!(if status == "complete" {
+                    "采集内容已保存。"
+                } else {
+                    "已保存本次可取得的内容，覆盖范围有限。"
+                });
+                self.job["items"] = json!([observed["item"]]);
+                self.job["warnings"] = observed["warnings"].clone();
+                self.job["evidencePath"] = json!(evidence);
+            }
             Err(error) => {
                 self.job["status"] = json!("failed");
                 self.job["title"] = json!("采集未完成");
                 self.job["message"] = json!(error);
             }
         }
+        self.checkpoint(workspace)
+    }
+
+    pub(crate) fn checkpoint(&mut self, workspace: &Workspace) -> Result<(), Box<dyn Error>> {
         let bytes = serde_json::to_vec_pretty(&self.job)?;
         if bytes.len() as u64 > RECORD_LIMIT {
             return Err("作品记录超过可保存大小".into());
@@ -88,15 +110,17 @@ impl LinkRun {
         self.check(workspace)?;
         JOB_RECORD.save(&self.dir, Some(&self.initial), &bytes, || {
             self.check(workspace)
-        })
+        })?;
+        self.initial = bytes;
+        Ok(())
     }
 
-    fn save_evidence(
-        &mut self,
+    pub(crate) fn save_evidence(
+        &self,
         workspace: &Workspace,
         observed: &Value,
         body: &str,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<String, Box<dyn Error>> {
         let id = uuid::Uuid::new_v4().to_string();
         let directory = ensure_dir(&self.dir, "evidence")?;
         directory.create_dir(&id)?;
@@ -124,23 +148,18 @@ impl LinkRun {
         if !current_directory(&leaf_path, &leaf_id) {
             return Err("作品证据目录已变化".into());
         }
-        let status = if observed["status"] == "ok" {
-            "complete"
-        } else {
-            "partial"
-        };
-        self.job["target"] = observed["target"].clone();
-        self.job["status"] = json!(status);
-        self.job["title"] = data["title"].clone();
-        self.job["message"] = json!(if status == "complete" {
-            "采集内容已保存。"
-        } else {
-            "已保存本次可取得的内容，覆盖范围有限。"
-        });
-        self.job["items"] = json!([data]);
-        self.job["warnings"] = observed["warnings"].clone();
-        self.job["evidencePath"] = json!(format!("{COLLECTIONS}/{}/evidence/{id}", self.id));
-        Ok(())
+        Ok(format!("{COLLECTIONS}/{}/evidence/{id}", self.id))
+    }
+
+    pub(crate) fn save_materials(&self, workspace: &Workspace) -> Result<(), Box<dyn Error>> {
+        self.check(workspace)?;
+        let contents = json!({"collectedAt":self.job["createdAt"],"downloads":self.job["downloads"],"items":self.job["items"]});
+        create(
+            &self.dir,
+            "materials.json",
+            &serde_json::to_vec_pretty(&contents)?,
+        )?;
+        self.check(workspace)
     }
 
     fn check(&self, workspace: &Workspace) -> Result<(), Box<dyn Error>> {
@@ -151,6 +170,9 @@ impl LinkRun {
         Ok(())
     }
 }
+
+#[path = "research_media_write.rs"]
+mod media_write;
 
 #[cfg(test)]
 #[test]
@@ -205,4 +227,33 @@ fn research_link_jobs_only_report_saved_results_after_evidence() {
     let job = read(&workspace, project_id, Read::Job(&failed_id)).unwrap();
     assert_eq!(job["status"], "failed");
     assert!(job["evidencePath"].is_null());
+
+    let request = json!({"source":"downloads","input":"已保存作品"});
+    let mut batch = LinkRun::start(&workspace, project_id, &request, target).unwrap();
+    let platform = "xhs";
+    let work = "0123456789abcdef01234567";
+    let image = b"\xff\xd8\xff\xe0fixture media payload";
+    let store = |bytes: &[u8]| {
+        batch.save_download(&workspace, platform, work, 1, false, |output| {
+            output.write_all(bytes).map_err(|error| error.to_string())?;
+            Ok(super::downloads::MediaProof {
+                extension: "jpg",
+                mime: "image/jpeg",
+                bytes: bytes.len() as u64,
+                sha256: format!("{:x}", Sha256::digest(bytes)),
+            })
+        })
+    };
+    let file = store(image).unwrap();
+    assert!(store(b"\xff\xd8\xff\xe0different media payload").is_err());
+    batch.job["downloads"] = json!([{"platform":platform,"noteId":work,"kind":"images","status":"downloaded","files":[file]}]);
+    batch.job["status"] = json!("complete");
+    batch.save_materials(&workspace).unwrap();
+    batch.checkpoint(&workspace).unwrap();
+    assert_eq!(
+        super::downloads::open(&workspace, project_id, &batch.id, 0, 0)
+            .unwrap()
+            .size,
+        image.len() as u64
+    );
 }

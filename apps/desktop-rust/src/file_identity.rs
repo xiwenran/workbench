@@ -91,17 +91,28 @@ pub(crate) fn rename_relative_noclobber(
     target: &cap_std::fs::Dir,
     leaf: &std::ffi::OsStr,
 ) -> io::Result<()> {
+    rename_relative_noclobber_to(source, target, leaf, leaf)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn rename_relative_noclobber_to(
+    source: &cap_std::fs::Dir,
+    target: &cap_std::fs::Dir,
+    leaf: &std::ffi::OsStr,
+    destination: &std::ffi::OsStr,
+) -> io::Result<()> {
     use std::{
         ffi::CString,
         os::{fd::AsRawFd, unix::ffi::OsStrExt},
     };
     let name = CString::new(leaf.as_bytes())?;
+    let destination = CString::new(destination.as_bytes())?;
     let code = unsafe {
         libc::renameatx_np(
             source.as_raw_fd(),
             name.as_ptr(),
             target.as_raw_fd(),
-            name.as_ptr(),
+            destination.as_ptr(),
             libc::RENAME_EXCL,
         )
     };

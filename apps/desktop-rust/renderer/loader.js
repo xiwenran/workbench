@@ -382,7 +382,12 @@ const dom = {
       const form = document.getElementById(`research-${kind}-form`);
       document.getElementById(`research-${kind}-fields`).disabled = state === 'pending';
       form.setAttribute('aria-busy', String(state === 'pending'));
-      if (state === 'saved') form.reset();
+      if (state === 'saved') {
+        const source = form.elements.namedItem('source');
+        const selection = source?.value;
+        form.reset();
+        if (source && selection) source.value = selection;
+      }
       return;
     }
     const target = element === 13 ? document.getElementById('recovery-error') : elements.get(element);
@@ -4737,8 +4742,8 @@ try {
   });
   document.getElementById('research-link-form')?.addEventListener('submit', event => {
     event.preventDefault();
-    const input = new FormData(event.currentTarget).get('input');
-    transfer(JSON.stringify({ source: 'link', input }), (ptr, len) => wasm.submit_research_link(ptr, len));
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    transfer(JSON.stringify(fields), (ptr, len) => wasm.submit_research_link(ptr, len));
   });
   setInterval(() => {
     if (researchPage && !researchPage.hidden) wasm.poll_research_link();

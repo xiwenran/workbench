@@ -94,7 +94,7 @@ fn media_type(row: &Value, name: &str) -> Option<&'static str> {
     }
 }
 
-fn signature_matches(prefix: &[u8], mime: &str) -> bool {
+pub(crate) fn signature_matches(prefix: &[u8], mime: &str) -> bool {
     match mime {
         "image/jpeg" => prefix.starts_with(b"\xff\xd8\xff"),
         "image/png" => prefix.starts_with(b"\x89PNG\r\n\x1a\n"),
@@ -119,6 +119,13 @@ fn signature_matches(prefix: &[u8], mime: &str) -> bool {
         "application/json" => true,
         _ => false,
     }
+}
+
+pub(crate) struct MediaProof {
+    pub extension: &'static str,
+    pub mime: &'static str,
+    pub bytes: u64,
+    pub sha256: String,
 }
 
 pub(crate) struct SavedFile {

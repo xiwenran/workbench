@@ -55,13 +55,63 @@ pub(in crate::backend) fn share_url(input: &str) -> Result<Url, String> {
     parse(token)
 }
 
+pub(in crate::backend) struct WorkMedia {
+    pub platform: &'static str,
+    pub id: String,
+    pub video: bool,
+    pub urls: Vec<String>,
+}
+
+pub(in crate::backend) fn batch_urls(input: &str) -> Result<Vec<Url>, String> {
+    let mut remaining = input;
+    let mut links = Vec::new();
+    while let Some(begin) = [remaining.find("https://"), remaining.find("http://")]
+        .into_iter()
+        .flatten()
+        .min()
+    {
+        remaining = &remaining[begin..];
+        let end = remaining
+            .find(|ch: char| ch.is_whitespace() || matches!(ch, '<' | '>' | '"' | '「' | '」'))
+            .unwrap_or(remaining.len());
+        let url = share_url(&remaining[..end])?;
+        if url.scheme() != "https"
+            || url.port_or_known_default() != Some(443)
+            || !url.host_str().is_some_and(|host| {
+                (XHS.contains(&host) && host != "mall.xiaohongshu.com") || DOUYIN.contains(&host)
+            })
+        {
+            return Err("当前批量下载支持小红书和抖音的 HTTPS 作品分享链接".into());
+        }
+        links.push(url);
+        if links.len() > 10 {
+            return Err("每批请提供 1 至 10 条作品分享链接".into());
+        }
+        remaining = &remaining[end..];
+    }
+    if links.is_empty() {
+        return Err("每批请提供 1 至 10 条作品分享链接".into());
+    }
+    Ok(links)
+}
+
 pub(in crate::backend) fn collect(start: &Url) -> Result<(Value, String), String> {
+    observe(start, false).map(|(item, body, _)| (item, body))
+}
+
+pub(in crate::backend) fn collect_media(start: &Url) -> Result<(Value, String, WorkMedia), String> {
+    let (item, body, media) = observe(start, true)?;
+    Ok((item, body, media.ok_or("链接未返回可下载的作品")?))
+}
+
+fn observe(start: &Url, with_media: bool) -> Result<(Value, String, Option<WorkMedia>), String> {
     let mut fetch = Fetch::new();
     let hosts = platform_hosts(start)?;
     let mut page = fetch.get_with(start, hosts, None, true)?;
     let hosts = platform_hosts(&page.url)?;
+    let mut media = None;
     let (kind, source, status, item, warning) = if hosts == XHS {
-        let item = xhs_note(&page)?;
+        let item = xhs_note(&page, with_media.then_some(&mut media))?;
         if let Some(original) = xhs_id(start) {
             if xhs_id(&page.url) != Some(original) {
                 return Err("小红书跳转后的作品与原链接不一致".into());
@@ -89,7 +139,7 @@ pub(in crate::backend) fn collect(start: &Url) -> Result<(Value, String), String
             ))?;
             page = fetch.get_with(&target, DOUYIN, None, true)?;
         }
-        let item = douyin_note(&page, &expected)?;
+        let item = douyin_note(&page, &expected, with_media.then_some(&mut media))?;
         (
             "note",
             "douyin-original-share",
@@ -157,6 +207,7 @@ pub(in crate::backend) fn collect(start: &Url) -> Result<(Value, String), String
     Ok((
         json!({"kind":kind,"source":source,"status":status,"target":target,"warnings":[warning],"item":item}),
         page.body,
+        media,
     ))
 }
 
@@ -281,7 +332,7 @@ fn sample_comment(value: &Value, note: &str, top: bool) -> Result<Value, String>
     Ok(result)
 }
 
-fn xhs_note(page: &Page) -> Result<Value, String> {
+fn xhs_note(page: &Page, media: Option<&mut Option<WorkMedia>>) -> Result<Value, String> {
     let id = xhs_id(&page.url).ok_or("请提供小红书笔记的作品分享链接")?;
     let state = script_state(&page.body, "window.__INITIAL_STATE__")?;
     let data = &state["noteData"]["data"];
@@ -298,6 +349,36 @@ fn xhs_note(page: &Page) -> Result<Value, String> {
         .map(|row| sample_comment(row, id, true))
         .collect::<Result<Vec<_>, _>>()?;
     let metrics = &note["interactInfo"];
+    if let Some(media) = media {
+        let video = note["type"] == "video";
+        let urls = if video {
+            let streams = note["video"]["media"]["stream"]
+                .as_object()
+                .into_iter()
+                .flat_map(|streams| streams.values())
+                .filter_map(Value::as_array)
+                .flatten()
+                .filter(|stream| stream["masterUrl"].is_string());
+            streams
+                .min_by_key(|stream| stream["videoCodec"] != "h264")
+                .and_then(|stream| stream["masterUrl"].as_str())
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        } else {
+            image_urls(&note["imageList"], |image| {
+                image["url"]
+                    .as_str()
+                    .or_else(|| image["urlDefault"].as_str())
+            })?
+        };
+        *media = Some(WorkMedia {
+            platform: "xhs",
+            id: id.into(),
+            video,
+            urls,
+        });
+    }
     Ok(
         json!({"title":nonempty(note["title"].as_str().unwrap_or(""),"小红书作品"),
         "text":text,"url":display_url(&page.url),"author":note["user"]["nickName"],
@@ -322,7 +403,11 @@ fn douyin_id(url: &Url) -> Option<(&str, &str)> {
     .then_some((kind, id))
 }
 
-fn douyin_note(page: &Page, expected: &str) -> Result<Value, String> {
+fn douyin_note(
+    page: &Page,
+    expected: &str,
+    media: Option<&mut Option<WorkMedia>>,
+) -> Result<Value, String> {
     if !douyin_id(&page.url).is_some_and(|(_, id)| id == expected) {
         return Err("抖音续读后的作品与原链接不一致".into());
     }
@@ -346,12 +431,56 @@ fn douyin_note(page: &Page, expected: &str) -> Result<Value, String> {
     let text = note["desc"].as_str().ok_or("抖音作品正文未取得")?;
     let title: String = nonempty(text, "抖音作品").chars().take(120).collect();
     let stats = &note["statistics"];
+    if let Some(media) = media {
+        let images = note["aweme_type"] == 68
+            || note["images"]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty());
+        let urls = if images {
+            image_urls(&note["images"], |image| {
+                image["url_list"].as_array()?.iter().find_map(Value::as_str)
+            })?
+        } else {
+            note["video"]["play_addr"]["url_list"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find_map(Value::as_str)
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        };
+        *media = Some(WorkMedia {
+            platform: "douyin",
+            id: expected.into(),
+            video: !images,
+            urls,
+        });
+    }
     Ok(
         json!({"title":title,"text":text,"url":display_url(&page.url),"author":note["author"]["nickname"],
         "imageCount":note["images"].as_array().map_or(0,Vec::len),"likesRaw":stats["digg_count"],
         "savesRaw":stats["collect_count"],"commentsRaw":stats["comment_count"],
         "publishedLabel":time_label(&note["create_time"],false),"comments":[]}),
     )
+}
+
+fn image_urls(
+    rows: &Value,
+    select: impl Fn(&Value) -> Option<&str>,
+) -> Result<Vec<String>, String> {
+    let rows = rows
+        .as_array()
+        .filter(|rows| (1..=50).contains(&rows.len()))
+        .ok_or("作品图片列表缺失或超过 50 张")?;
+    rows.iter()
+        .map(|row| {
+            select(row)
+                .filter(|url| !url.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| "作品图片列表不完整".into())
+        })
+        .collect()
 }
 
 fn time_label(value: &Value, millis: bool) -> Option<String> {
@@ -372,17 +501,17 @@ fn research_public_works_check_platform_and_exact_share_identity() {
     assert!(platform_hosts(&parse("https://sub.douyin.com/video/1000000000").unwrap()).is_err());
     let mut xhs = Page { url, content_type:"text/html".into(), body:
         r#"<script>window.__INITIAL_STATE__={"noteData":{"data":{"noteData":{"noteId":"fixture-id","title":"例子","desc":"正文 undefined","interactInfo":{"likedCount":"3"},"extra":undefined},"commentData":{"comments":[{"id":"one","noteId":"fixture-id","content":"评论"}]}}}};</script>"#.into() };
-    let result = xhs_note(&xhs).unwrap();
+    let result = xhs_note(&xhs, None).unwrap();
     assert_eq!(result["text"], "正文 undefined");
     assert_eq!(result["likesRaw"], "3");
     assert_eq!(result["comments"][0]["text"], "评论");
     xhs.url = parse("https://www.xiaohongshu.com/explore/unrelated").unwrap();
-    assert!(xhs_note(&xhs).is_err());
+    assert!(xhs_note(&xhs, None).is_err());
     let douyin = Page { url:parse("https://www.iesdouyin.com/share/video/1000000000/").unwrap(),
         content_type:"text/html".into(), body:r#"<script>window._ROUTER_DATA={"loaderData":{"video_(id)/page":{"videoInfoRes":{"item_list":[{"aweme_id":"1000000000","desc":"作品原文","statistics":{"comment_count":4}}]}}}};</script>"#.into() };
     assert_eq!(
-        douyin_note(&douyin, "1000000000").unwrap()["commentsRaw"],
+        douyin_note(&douyin, "1000000000", None).unwrap()["commentsRaw"],
         4
     );
-    assert!(douyin_note(&douyin, "1000000001").is_err());
+    assert!(douyin_note(&douyin, "1000000001", None).is_err());
 }

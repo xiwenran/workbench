@@ -234,11 +234,7 @@ fn request(
         &limit.to_string(),
     ]);
     if research {
-        command.args([
-            "--noproxy", "", "--proxy", "http://127.0.0.1:17897", "--http1.1",
-            "--header", "Accept-Encoding: identity", "--header", "Accept: text/html,application/json;q=0.9,*/*;q=0.5",
-            "--user-agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-        ]);
+        research_proxy(&mut command, "text/html,application/json;q=0.9,*/*;q=0.5");
     } else {
         command.args([
             "--compressed",
@@ -321,6 +317,14 @@ fn request(
         body: String::from_utf8_lossy(data).into_owned(),
         content_type: content_type.into(),
     })
+}
+
+pub(super) fn research_proxy(command: &mut std::process::Command, accept: &str) {
+    command.args([
+        "--noproxy", "", "--proxy", "http://127.0.0.1:17897", "--http1.1",
+        "--header", "Accept-Encoding: identity", "--header", &format!("Accept: {accept}"),
+        "--user-agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+    ]);
 }
 
 #[cfg(test)]

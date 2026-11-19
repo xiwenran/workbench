@@ -23,6 +23,8 @@ mod turn_queue;
 mod history;
 mod text_tools;
 mod public_web;
+mod research_batch;
+mod research_media;
 mod knowledge;
 mod products;
 pub(crate) mod mobile_douyin;
@@ -1359,53 +1361,60 @@ async fn start_research_link(backend: Arc<Backend>, project: String, body: Incom
         Ok(input) if input.as_object().is_some_and(|fields| fields.keys().all(|key| matches!(key.as_str(), "source" | "input" | "maxPages"))) => input,
         _ => return error(StatusCode::BAD_REQUEST, "采集参数无效"),
     };
-    if input["source"] != "link" || input.get("maxPages").is_some_and(|pages| pages != 1) {
-        return error(StatusCode::BAD_REQUEST, "请选择单条作品链接采集");
+    let batch = input["source"] == "downloads";
+    if (!batch && input["source"] != "link") || input.get("maxPages").is_some_and(|pages| pages != 1) {
+        return error(StatusCode::BAD_REQUEST, "请选择作品链接采集或批量下载");
     }
     let Some(text) = input["input"].as_str().filter(|input| input.encode_utf16().count() <= 8000) else {
         return error(StatusCode::BAD_REQUEST, "请输入 8000 字符以内的分享链接");
     };
-    let url = match public_web::research::share_url(text) {
-        Ok(url) => url,
+    let urls = match if batch { public_web::research::batch_urls(text) }
+        else { public_web::research::share_url(text).map(|url| vec![url]) } {
+        Ok(urls) => urls,
         Err(message) => return error(StatusCode::BAD_REQUEST, &message),
     };
-    let target = public_web::research::display_url(&url);
-    let prepared = Arc::clone(&backend);
-    let run = match tokio::task::spawn_blocking(move || {
-        let mut pending = prepared.research_pending.lock().map_err(|_| "采集任务暂不可登记")?;
+    let target = public_web::research::display_url(&urls[0]);
+    let executor = tokio::runtime::Handle::current();
+    match tokio::task::spawn_blocking(move || {
+        let mut pending = backend.research_pending.lock().map_err(|_| "采集任务暂不可登记")?;
         if pending.is_some() {
             return Err("当前项目已有采集任务正在运行".to_owned());
         }
-        if prepared.closing.load(Ordering::Acquire) {
+        if backend.closing.load(Ordering::Acquire) {
             return Err("工作台正在关闭".to_owned());
         }
-        let run = crate::workspace::research::LinkRun::start(&prepared.workspace, &project, &input, &target)
+        let run = crate::workspace::research::LinkRun::start(&backend.workspace, &project, &input, &target)
             .map_err(|error| error.to_string())?;
-        *pending = Some((run.project.clone(), run.id.clone()));
-        Ok(run)
-    }).await {
-        Ok(Ok(run)) => run,
-        Ok(Err(message)) => return error(StatusCode::BAD_REQUEST, &message),
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "采集登记未确认"),
-    };
-    let response = run.status();
-    let id = (run.project.clone(), run.id.clone());
-    tokio::spawn(async move {
-        let worker = Arc::clone(&backend);
-        let finished = tokio::task::spawn_blocking(move || {
-            let result = public_web::research::collect(&url);
-            run.finish(&worker.workspace, result).is_ok()
-        }).await;
-        if !matches!(finished, Ok(true)) {
-            eprintln!("内容雷达结果写入未确认");
-        }
-        if let Ok(mut pending) = backend.research_pending.lock() {
-            if pending.as_ref() == Some(&id) {
-                pending.take();
+        let id = (run.project.clone(), run.id.clone());
+        *pending = Some(id.clone());
+        drop(pending);
+        let response = run.status();
+        // Start the recorded job even when the originating HTTP request disconnects.
+        executor.spawn(async move {
+            let worker = Arc::clone(&backend);
+            let finished = tokio::task::spawn_blocking(move || {
+                if batch {
+                    research_batch::run(run, &worker.workspace, urls, &worker.closing).is_ok()
+                } else {
+                    let result = public_web::research::collect(&urls[0]);
+                    run.finish(&worker.workspace, result).is_ok()
+                }
+            }).await;
+            if !matches!(finished, Ok(true)) {
+                eprintln!("内容雷达结果写入未确认");
             }
-        }
-    });
-    json_response(StatusCode::ACCEPTED, response)
+            if let Ok(mut pending) = backend.research_pending.lock() {
+                if pending.as_ref() == Some(&id) {
+                    pending.take();
+                }
+            }
+        });
+        Ok(response)
+    }).await {
+        Ok(Ok(response)) => json_response(StatusCode::ACCEPTED, response),
+        Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "采集登记未确认"),
+    }
 }
 
 async fn state_json(
