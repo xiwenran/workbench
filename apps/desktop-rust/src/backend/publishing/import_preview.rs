@@ -27,6 +27,15 @@ use std::{
 pub(in crate::backend) struct Previews(Mutex<HashMap<String, (Instant, Box<[u8]>)>>);
 
 impl Previews {
+    pub(super) fn lookup(&self, id: &str) -> Result<Value, String> {
+        let state = self.0.lock().map_err(|_| "预览凭据暂不可读取")?;
+        let (_, bytes) = state
+            .get(id)
+            .filter(|(expires, _)| *expires > Instant::now())
+            .ok_or("预览已过期，请重新预览")?;
+        serde_json::from_slice(bytes).map_err(|_| "预览凭据格式无效".into())
+    }
+
     fn insert(&self, id: String, proof: Value) -> Result<(), String> {
         let bytes = serde_json::to_vec(&proof).map_err(|_| "预览凭据无法保存")?;
         let mut state = self.0.lock().map_err(|_| "预览凭据暂不可保存")?;
@@ -134,6 +143,20 @@ pub(in crate::backend) fn preview(
     project: &str,
     input: Value,
 ) -> Result<Value, String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let (view, prepared) = build(backend, project, input, &id)?;
+    if let Some(prepared) = prepared {
+        backend.publishing_import_previews.insert(id, prepared)?;
+    }
+    Ok(view)
+}
+
+pub(super) fn build(
+    backend: &Backend,
+    project: &str,
+    input: Value,
+    id: &str,
+) -> Result<(Value, Option<Value>), String> {
     if !input.as_object().is_some_and(|input| input.len() == 1) {
         return Err("建档预览参数无效".into());
     }
@@ -356,7 +379,6 @@ pub(in crate::backend) fn preview(
         }
     }
     current()?;
-    let id = uuid::Uuid::new_v4().to_string();
     let failures = results
         .iter()
         .filter(|value| value["status"] == "failed")
@@ -364,6 +386,7 @@ pub(in crate::backend) fn preview(
     let mut output = json!({"previewId":id,"records":results,"summary":{
         "total":records.len(),"ready":ready.len(),
         "skipped":results.iter().filter(|value|value["status"]=="skipped").count(),"failed":failures}});
+    let mut prepared = None;
     if !ready.is_empty() && failures == 0 {
         let proof = json!({"previewId":id,"projectId":project,"connectionGeneration":generation,
             "workspaceRevision":workspace["revision"],"entries":ready.iter().map(|(_,row)|json!({
@@ -376,15 +399,13 @@ pub(in crate::backend) fn preview(
         } else {
             None
         };
-        backend
-            .publishing_import_previews
-            .insert(id, json!({"proof":proof,"approvalFingerprint":approval}))?;
+        prepared = Some(json!({"proof":proof,"approvalFingerprint":approval}));
         if let Some(approval) = approval {
             output["approvalFingerprint"] = json!(approval);
             output["approvals"] = approvals;
         }
     }
-    Ok(output)
+    Ok((output, prepared))
 }
 
 fn prepare(
@@ -650,7 +671,7 @@ fn binding(
     )
 }
 
-fn current_account<'a>(
+pub(super) fn current_account<'a>(
     accounts: &'a Value,
     platform: Platform,
     name: &str,

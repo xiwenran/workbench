@@ -171,6 +171,7 @@ struct Backend {
     publishing_approvals: publishing::PublishingApprovals,
     publishing_source_scans: publishing::SourceScans,
     publishing_import_previews: publishing::ImportPreviews,
+    publishing_import_jobs: publishing::ImportJobs,
     source_uploads: tokio::sync::Semaphore,
     rongjing: rongjing::State,
     login: crate::account::LoginState,
@@ -259,6 +260,7 @@ impl Server {
             publishing_approvals: Default::default(),
             publishing_source_scans: Default::default(),
             publishing_import_previews: Default::default(),
+            publishing_import_jobs: Default::default(),
             source_uploads: tokio::sync::Semaphore::new(2),
             rongjing: Default::default(),
             login: Default::default(),
@@ -513,6 +515,10 @@ async fn route(
         publishing::validate_import_schedule(backend.clone(), request.into_body()).await
     } else if method == Method::POST && path == "/api/zhifa/import/preview" {
         publishing::handle_import_preview(backend.clone(), request.into_body()).await
+    } else if method == Method::POST && path == "/api/zhifa/import/confirm" {
+        publishing::handle_confirm(backend.clone(), request.into_body()).await
+    } else if let Some(id) = (method == Method::GET).then(|| publishing::job_route(path)).flatten() {
+        publishing::handle_job(backend.clone(), id, request.uri()).await
     } else if method == Method::POST && path == "/api/publishing/schedule/scan" {
         publishing::scan_schedule(backend.clone(), request.into_body()).await
     } else if method == Method::POST && matches!(path, "/api/publishing/schedule/queue" | "/api/publishing/schedule/jobs" | "/api/publishing/schedule/cancel") {

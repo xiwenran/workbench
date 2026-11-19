@@ -21,6 +21,8 @@ use std::{
 use tauri::Url;
 
 mod connection;
+mod import_write;
+pub(super) use import_write::Writer as ImportWriter;
 mod media;
 mod transport;
 pub(in crate::backend) use transport::system_command;
@@ -519,7 +521,6 @@ fn table_fields(profile: &Profile, access: &mut String, guard: &impl Fn() -> Res
 pub(super) fn import_schema(
     backend: &Backend, platform: Platform, guard: &impl Fn() -> Result<(), String>,
 ) -> Result<(std::collections::BTreeMap<String, u64>, String), String> {
-    use sha2::{Digest,Sha256};
     let (profile,generation) = connection::resolve(backend,platform)?;
     let check = || -> Result<(), String> {
         guard()?;
@@ -541,8 +542,13 @@ pub(super) fn import_schema(
     if names.len() != fields.len() {
         return Err("飞书表含有重名字段，请先核对表结构".into());
     }
-    let destination = format!("{:x}",Sha256::digest(json!([profile.app_id,profile.app_token,profile.table_id,generation]).to_string()));
+    let destination = import_destination(&profile, generation);
     Ok((names,destination))
+}
+
+fn import_destination(profile: &Profile, generation: u64) -> String {
+    use sha2::{Digest,Sha256};
+    format!("{:x}",Sha256::digest(json!([profile.app_id,profile.app_token,profile.table_id,generation]).to_string()))
 }
 
 fn read_profile(

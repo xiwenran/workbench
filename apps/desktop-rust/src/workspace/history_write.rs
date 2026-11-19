@@ -170,7 +170,11 @@ pub(crate) fn write_record_checked(
             return Err(io::Error::other("创作记录已变化，请重新读取"));
         }
         current()?;
-        dir.rename(&temporary, dir, name)
+        if previous.is_none() {
+            super::ingest::move_record_as(dir, dir, &temporary, name)
+        } else {
+            dir.rename(&temporary, dir, name)
+        }
     })();
     if result.is_err() {
         match dir.remove_file(&temporary) {

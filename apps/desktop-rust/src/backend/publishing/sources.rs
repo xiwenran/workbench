@@ -97,6 +97,16 @@ impl ImportMaterial {
         current: &impl Fn() -> Result<(), String>,
     ) -> Result<(), String> {
         current()?;
+        let root = self.current_root(owner)?;
+        for entry in self.images.iter().chain(&self.videos) {
+            current()?;
+            entry.verify(&root.dir)?;
+        }
+        root.current()?;
+        current()
+    }
+
+    fn current_root(&self, owner: &ProjectAnchor) -> Result<SourceRoot, String> {
         let runtime = registry(owner, false)?;
         if !read_registry(runtime.as_ref())?
             .all()
@@ -108,12 +118,18 @@ impl ImportMaterial {
         if root.identity != self.identity {
             return Err("原素材目录已变化，请重新扫描".into());
         }
-        for entry in self.images.iter().chain(&self.videos) {
-            current()?;
-            entry.verify(&root.dir)?;
-        }
+        Ok(root)
+    }
+
+    pub(super) fn attachment(
+        &self,
+        owner: &ProjectAnchor,
+        entry: &ScanMedia,
+    ) -> Result<std::fs::File, String> {
+        let root = self.current_root(owner)?;
+        let file = entry.open(&root.dir)?;
         root.current()?;
-        current()
+        Ok(file)
     }
 }
 
@@ -389,7 +405,7 @@ fn relative(text: &str) -> bool {
         && !text.split(['/', '\\']).any(|part| part.starts_with('.'))
 }
 
-fn registry(owner: &ProjectAnchor, create: bool) -> Result<Option<Dir>, String> {
+pub(super) fn registry(owner: &ProjectAnchor, create: bool) -> Result<Option<Dir>, String> {
     let root = owner.open_directory()?;
     let Some(folder) = open_child(&root, ".zhifa", create)? else {
         return Ok(None);

@@ -269,6 +269,53 @@ fn send(method: &str, config: &str) -> Result<Reply, String> {
     send_bounded(method,config,MAX_RESPONSE)
 }
 
+pub(super) fn upload_form(
+    app_data: &Path, endpoint: &str, token: &str, fields: &[(&str,String)],
+    input: &mut impl Read, size: u64,
+) -> Result<Reply, String> {
+    if !matches!(endpoint, "upload_all"|"upload_part") || !super::valid_id(token)
+        || size == 0 || size > 20*1024*1024
+        || fields.iter().any(|(name,value)| !matches!(*name,
+            "file_name"|"parent_type"|"parent_node"|"size"|"upload_id"|"seq"|"checksum")
+            || value.chars().any(char::is_control))
+    {
+        return Err("飞书附件上传参数无效".into());
+    }
+    let json = |value: &str| serde_json::to_string(value).map_err(|_| "飞书附件请求无法编码");
+    let url = format!("{FEISHU}/open-apis/drive/v1/medias/{endpoint}");
+    let mut config = format!("url = {}\nheader = {}\n", json(&url)?,
+        json(&format!("Authorization: Bearer {token}"))?);
+    for (name,value) in fields {
+        config.push_str(&format!("form-string = {}\n",json(&format!("{name}={value}"))?));
+    }
+    config.push_str("form = \"file=@-;filename=material;type=application/octet-stream\"\n");
+    let mut temporary = tempfile::Builder::new().prefix(".feishu-upload-")
+        .make_in(app_data, super::connection::private_new_file)
+        .map_err(|_| "无法准备私有飞书附件请求")?;
+    temporary.write_all(config.as_bytes()).and_then(|()|temporary.flush())
+        .map_err(|_| "无法准备飞书附件请求")?;
+    let config = temporary.into_temp_path();
+    let mut command = system_command_with_config("POST","120",config.as_ref())?;
+    command.args(["--write-out","\n%{http_code}"]);
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .spawn().map_err(|_| "飞书附件连接无法启动")?;
+    let output = (|| -> Result<Vec<u8>,String> {
+        let mut sink = child.stdin.take().ok_or("飞书附件请求不可写")?;
+        let sent = std::io::copy(&mut input.take(size+1),&mut sink).map_err(|_| "飞书附件发送失败")?;
+        drop(sink);
+        if sent != size { return Err("飞书附件字节数与确认内容不一致".into()); }
+        let mut bytes = Vec::new();
+        child.stdout.take().ok_or("飞书附件结果不可读取")?.take(64*1024+1)
+            .read_to_end(&mut bytes).map_err(|_| "飞书附件结果不可读取")?;
+        if bytes.len() > 64*1024 { return Err("飞书附件响应超出范围".into()); }
+        Ok(bytes)
+    })();
+    if output.is_err() { let _ = child.kill(); }
+    let status = child.wait().map_err(|_| "飞书附件结果未确认")?;
+    if !status.success() { return Err("飞书附件上传未完成".into()); }
+    parse_output(&output?)
+}
+
 fn send_bounded(method: &str, config: &str, limit: u64) -> Result<Reply,String> {
     let mut command = system_command(method, "15")?;
     command.args(["--write-out", "\n%{http_code}"]);

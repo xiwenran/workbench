@@ -313,6 +313,8 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
         "context" | "notes:context" | "status" | "workspace" | "accounts" => &[],
         "records" => &["platform", "cursor", "limit", "status"],
         "preview" => &["records"],
+        "confirm" => &["previewId", "approvalFingerprint"],
+        "job" => &["jobId"],
         "validate" => &[
             "schedule",
             "allowPartialSchedule",
@@ -326,9 +328,10 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
         "upload-file" => &["uploadId", "relativePath", "base64"],
         _ => return Err("当前工作台命令入口尚未支持该操作".into()),
     };
-    if request.confirmed == Some(true) || payload.keys().any(|key| !allowed.contains(&key.as_str()))
+    if (command == "confirm") != (request.confirmed == Some(true))
+        || payload.keys().any(|key| !allowed.contains(&key.as_str()))
     {
-        return Err("工作台查询命令包含未支持的参数".into());
+        return Err("建档须显式确认，命令只接受已登记的参数".into());
     }
     let key = if command == "notes:context" {
         "rongjing"
@@ -344,6 +347,28 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
     .map_err(|_| "工作台业务目录读取失败")??;
     let actual = owner["id"].as_str().ok_or("工作台业务目录不可读取")?;
     match command {
+        "confirm" => {
+            let project = actual.to_owned();
+            tokio::task::spawn_blocking(move || {
+                publishing::confirm_import_command(backend, &project, Value::Object(payload))
+            })
+            .await
+            .map_err(|_| "建档确认未取得结果，请查询原预览编号")?
+        }
+        "job" => {
+            let project = actual.to_owned();
+            let id = payload
+                .get("jobId")
+                .and_then(Value::as_str)
+                .filter(|id| crate::conversations::is_thread_id(id))
+                .ok_or("建档任务编号无效")?
+                .to_owned();
+            tokio::task::spawn_blocking(move || {
+                publishing::import_job_command(&backend, &project, &id)
+            })
+            .await
+            .map_err(|_| "建档任务回执不可读取")?
+        }
         "preview" => {
             let project = actual.to_owned();
             tokio::task::spawn_blocking(move || {

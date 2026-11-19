@@ -24,6 +24,10 @@ mod local;
 mod sources;
 mod import_schedule;
 mod import_preview;
+mod import_confirm;
+pub(super) use import_confirm::{handle_confirm, handle_job, job_route, Jobs as ImportJobs};
+#[cfg(target_os = "macos")]
+pub(super) use import_confirm::{confirm as confirm_import_command, job as import_job_command};
 mod collation;
 pub(super) use import_preview::{handle as handle_import_preview, Previews as ImportPreviews};
 #[cfg(target_os = "macos")]
@@ -107,7 +111,7 @@ pub(super) fn cli_status(backend: &Backend, project: &str) -> Result<Value, Stri
         return Err("发布工作区已变化，请重新读取".into());
     }
     Ok(json!({"capabilities":{"sourceScan":true,"remoteAccounts":true,"remoteRecords":true,
-        "import":false,"publisherControl":false,"musicValidation":false,"schedulerPlatforms":[]},
+        "import":true,"publisherControl":false,"musicValidation":false,"schedulerPlatforms":[]},
         "configured":{"feishu":feishu,"yixiaoer":yixiaoer},
         "scheduler":{"state":"not_exposed_by_cli"}}))
 }
