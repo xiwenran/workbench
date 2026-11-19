@@ -1973,12 +1973,14 @@ fn source_directory(backend: &Backend, project: &str) -> Result<PathBuf, String>
 pub(super) fn presentation_importer(
     backend: Arc<Backend>,
     project: String,
-) -> Result<impl FnOnce(PathBuf) -> Result<Value, String> + Send + 'static, String> {
+) -> Result<impl FnOnce(PathBuf, Arc<super::document_export::StopToken>) -> Result<Value, String> + Send + 'static, String> {
+    use super::document_export::{check_running, StopToken};
     let root = project_root(&backend, &project)?;
     let identity = writable_project(&backend, &project, &root)?;
     // Scope the rendered output to the project and session selected before the dialog.
-    let run = move |path| {
+    let run = move |path, stop: Arc<StopToken>| {
         let check_project = || -> Result<(), String> {
+            check_running(&stop)?;
             if backend.closing.load(Ordering::Acquire)
                 || self_project_changed(&backend, &project, &root, identity)?
             {
@@ -1990,6 +1992,7 @@ pub(super) fn presentation_importer(
         super::document_export::with_presentation_pages(
             path,
             collage::MAX_SOURCES as u32,
+            &stop,
             |pages, count, name| {
                 check_project()?;
                 use super::products::{ambient, child, directory_current};
@@ -1999,9 +2002,10 @@ pub(super) fn presentation_importer(
                 directory_current(parent, &session)?;
                 let directory = child(&session, &project)?.ok_or("图片来源目录已变化")?;
                 directory_current(&path, &directory)?;
-                let staged = stage_presentation_pages(directory, pages, count)?;
+                let staged = stage_presentation_pages(directory, pages, count, &stop)?;
                 check_project()?;
                 directory_current(&path, &staged.directory)?;
+                stop.commit()?;
                 let files: Vec<_> = staged
                     .finish()
                     .into_iter()
@@ -2021,12 +2025,14 @@ fn stage_presentation_pages(
     directory: Dir,
     pages: &Path,
     count: u32,
+    stop: &super::document_export::StopToken,
 ) -> Result<StagedPresentation, String> {
     let mut staged = StagedPresentation {
         directory,
         files: Vec::new(),
     };
     for page in 1..=count {
+        super::document_export::check_running(stop)?;
         let bytes = read_file(pages, &pages.join(format!("{page}.png")), MAX_INPUT)?;
         if inspect(&bytes)?.0 != ImageFormat::Png {
             return Err("PPT 页图格式无效".into());
@@ -2094,9 +2100,10 @@ fn rongjing_presentation_import_preserves_page_order_and_discards_a_partial_batc
             .unwrap();
     }
     let open = || super::products::ambient(&destination).unwrap();
-    assert!(stage_presentation_pages(open(), &pages, 13).is_err());
+    let stop = super::document_export::StopToken::default();
+    assert!(stage_presentation_pages(open(), &pages, 13, &stop).is_err());
     assert_eq!(fs::read_dir(&destination).unwrap().count(), 0);
-    let pending = stage_presentation_pages(open(), &pages, 12).unwrap().finish();
+    let pending = stage_presentation_pages(open(), &pages, 12, &stop).unwrap().finish();
     assert_eq!(pending.len(), 12);
     for (index, id) in pending.into_iter().enumerate() {
         let bytes = read_file(&destination, &destination.join(id), MAX_INPUT).unwrap();
@@ -2109,7 +2116,7 @@ fn rongjing_presentation_import_preserves_page_order_and_discards_a_partial_batc
         let other = ensure_directory(&root, "another-project").unwrap();
         fs::rename(&destination, &moved).unwrap();
         std::os::unix::fs::symlink(&other, &destination).unwrap();
-        let pending = stage_presentation_pages(dir, &pages, 1).unwrap();
+        let pending = stage_presentation_pages(dir, &pages, 1, &stop).unwrap();
         assert!(super::products::directory_current(&destination, &pending.directory).is_err());
         drop(pending);
         assert_eq!(fs::read_dir(other).unwrap().count(), 0);

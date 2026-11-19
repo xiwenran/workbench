@@ -376,6 +376,7 @@
           <label>每份最多页数<input type="number" name="maxPages" min="1" max="500" value="17" required></label>
           <button type="submit" name="source" value="files">选择资料</button>
           <button type="submit" name="source" value="folder">选择资料文件夹</button>
+          <button type="button" id="rongjing-document-stop" hidden disabled>停止</button>
         </form>
         <div id="rongjing-document-converter-notice" role="status"></div>
         <div id="rongjing-document-notice" role="status"></div>
@@ -400,7 +401,7 @@
           </div>
           <details id="rongjing-collage-settings">
             <summary>拼图设置</summary>
-            <div class="rongjing-source-controls"><button type="button" id="rongjing-collage-import-ppt">导入 PPT</button></div>
+            <div class="rongjing-source-controls"><button type="button" id="rongjing-collage-import-ppt">导入 PPT</button><button type="button" id="rongjing-collage-stop-ppt" hidden disabled>停止导入</button></div>
             <div class="rongjing-options">
               <label>模板<select id="rongjing-collage-template"><option value="">当前设置</option></select></label>
               <label>模板名称<input name="collageName" maxlength="100"></label>

@@ -1,8 +1,88 @@
+use crate::backend::document_export::StopToken;
 use serde_json::{json, Value};
-use std::sync::Mutex;
+use std::{
+    collections::{hash_map::Entry, HashMap},
+    sync::{Arc, Mutex},
+};
 use tauri::{State, Url, WebviewWindow};
+use uuid::Uuid;
 
 pub struct TrustedOrigin(pub Url);
+
+#[derive(Default)]
+pub(crate) struct DocumentRuns(Mutex<HashMap<Uuid, Arc<StopToken>>>);
+
+struct DocumentRun<'a> {
+    owner: &'a DocumentRuns,
+    id: Uuid,
+    stop: Arc<StopToken>,
+}
+
+impl DocumentRuns {
+    fn begin(&self, id: Option<&str>) -> Result<DocumentRun<'_>, String> {
+        let id = id.map(run_id).transpose()?.unwrap_or_else(Uuid::new_v4);
+        let mut active = self.0.lock().map_err(|_| "资料任务暂不可用")?;
+        let Entry::Vacant(entry) = active.entry(id) else {
+            return Err("此资料任务已经启动".into());
+        };
+        let stop = Arc::new(StopToken::default());
+        entry.insert(Arc::clone(&stop));
+        Ok(DocumentRun { owner: self, id, stop })
+    }
+
+    fn stop(&self, id: Uuid) -> Result<bool, String> {
+        let active = self.0.lock().map_err(|_| "资料任务暂不可用")?;
+        let Some(stop) = active.get(&id) else {
+            return Ok(false);
+        };
+        Ok(stop.request_stop())
+    }
+}
+
+impl Drop for DocumentRun<'_> {
+    fn drop(&mut self) {
+        self.stop.request_stop();
+        if let Ok(mut active) = self.owner.0.lock() {
+            active.remove(&self.id);
+        }
+    }
+}
+
+fn run_id(value: &str) -> Result<Uuid, String> {
+    Uuid::parse_str(value)
+        .ok()
+        .filter(|id| id.to_string() == value)
+        .ok_or_else(|| "资料任务编号无效".into())
+}
+
+#[cfg(test)]
+#[test]
+fn document_stop_only_signals_the_named_active_run() {
+    let runs = DocumentRuns::default();
+    let first = runs.begin(None).unwrap();
+    let second = runs.begin(None).unwrap();
+    let id = first.id;
+    assert!(runs.begin(Some(&id.to_string())).is_err());
+    assert!(runs.stop(id).unwrap());
+    assert!(first.stop.is_requested());
+    assert!(!second.stop.is_requested());
+    assert_eq!(first.stop.commit().unwrap_err(), crate::backend::document_export::CANCELLED);
+    second.stop.commit().unwrap();
+    assert!(!runs.stop(second.id).unwrap());
+    drop(first);
+    assert!(!runs.stop(id).unwrap());
+}
+
+#[tauri::command]
+pub async fn workbench_stop_document_run(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    runs: State<'_, DocumentRuns>,
+    run_id: String,
+) -> Result<bool, String> {
+    verify_origin(&window, &origin)?;
+    runs.stop(self::run_id(&run_id)?)
+}
 
 #[tauri::command]
 pub async fn workbench_product_settings(
@@ -125,12 +205,14 @@ pub async fn workbench_export_rongjing(
 pub async fn workbench_export_document_pages(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,
+    runs: State<'_, DocumentRuns>,
     format: String,
     folder: bool,
     max_pages: u32,
     converter: Option<String>,
+    run_id: Option<String>,
 ) -> Result<Option<crate::backend::document_export::Export>, String> {
-    use crate::backend::document_export::{export, folder_documents, select_documents, Converter, Format};
+    use crate::backend::document_export::{export, folder_documents, select_documents, Converter, Export, Format};
 
     verify_origin(&window, &origin)?;
     let format = Format::from_selection(&format)?;
@@ -138,6 +220,7 @@ pub async fn workbench_export_document_pages(
     if !(1..=500).contains(&max_pages) {
         return Err("每份资料请选择导出 1 至 500 页".into());
     }
+    let run = runs.begin(run_id.as_deref())?;
     let dialog = rfd::AsyncFileDialog::new().set_parent(&window);
     let sources = if folder {
         let Some(chosen) = dialog.set_title("选择资料文件夹（含子文件夹）").pick_folder().await else {
@@ -160,6 +243,9 @@ pub async fn workbench_export_document_pages(
     if sources.is_empty() {
         return Err("所选位置没有该类型的资料".into());
     }
+    if run.stop.is_requested() {
+        return Ok(Some(Export::stopped()));
+    }
     verify_origin(&window, &origin)?;
     let Some(output) = rfd::AsyncFileDialog::new()
         .set_title("选择页图保存目录")
@@ -169,7 +255,8 @@ pub async fn workbench_export_document_pages(
         };
     verify_origin(&window, &origin)?;
     let directory = output.path().to_owned();
-    tauri::async_runtime::spawn_blocking(move || export(sources, format, max_pages, &directory, converter))
+    let stop = Arc::clone(&run.stop);
+    tauri::async_runtime::spawn_blocking(move || export(sources, format, max_pages, &directory, converter, &stop))
         .await.map_err(|_| "资料导出未完成")?
         .map(Some)
 }
@@ -179,14 +266,17 @@ pub async fn workbench_import_rongjing_presentation(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,
     host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    runs: State<'_, DocumentRuns>,
     project: String,
+    run_id: Option<String>,
 ) -> Result<Option<Value>, String> {
-    use crate::backend::document_export::Format;
+    use crate::backend::document_export::{Format, CANCELLED};
 
     verify_origin(&window, &origin)?;
     if !crate::conversations::is_thread_id(&project) {
         return Err("拼图项目编号无效".into());
     }
+    let task = runs.begin(run_id.as_deref())?;
     let run = host.lock().map_err(|_| "工作台服务暂不可用")?
         .as_ref().ok_or("工作台服务已停止")?.rongjing_presentation_importer(project)?;
     let Some(chosen) = rfd::AsyncFileDialog::new()
@@ -198,9 +288,12 @@ pub async fn workbench_import_rongjing_presentation(
     };
     verify_origin(&window, &origin)?;
     let path = chosen.path().to_owned();
-    tauri::async_runtime::spawn_blocking(move || run(path))
-        .await.map_err(|_| "PPT 导入未完成")?
-        .map(Some)
+    let stop = Arc::clone(&task.stop);
+    match tauri::async_runtime::spawn_blocking(move || run(path, stop))
+        .await.map_err(|_| "PPT 导入未完成")? {
+        Err(error) if error == CANCELLED => Ok(Some(json!({"cancelled": true}))),
+        result => result.map(Some),
+    }
 }
 
 #[tauri::command]

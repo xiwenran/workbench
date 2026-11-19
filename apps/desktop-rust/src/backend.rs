@@ -283,7 +283,7 @@ impl Server {
     pub(crate) fn rongjing_presentation_importer(
         &self,
         project: String,
-    ) -> Result<impl FnOnce(PathBuf) -> Result<Value, String> + Send + 'static, String> {
+    ) -> Result<impl FnOnce(PathBuf, Arc<document_export::StopToken>) -> Result<Value, String> + Send + 'static, String> {
         rongjing::presentation_importer(Arc::clone(&self.backend), project)
     }
 

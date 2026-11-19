@@ -1,4 +1,4 @@
-use super::{office_package, platform, run_tool, Format};
+use super::{check_running, office_package, platform, run_tool, Format, StopToken};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -100,10 +100,14 @@ impl Plan {
         input: &Path,
         directory: &Path,
         format: Format,
+        stop: &StopToken,
     ) -> Result<PathBuf, String> {
+        check_running(stop)?;
         let native_error = if self.native {
             let output = directory.join("document.pdf");
-            match platform::convert_office(input, &output, format) {
+            let converted = platform::convert_office(input, &output, format, stop);
+            check_running(stop)?;
+            match converted {
                 Ok(())
                     if fs::symlink_metadata(&output)
                         .is_ok_and(|info| info.is_file() && info.len() > 0) =>
@@ -119,7 +123,10 @@ impl Plan {
         let Some(executable) = &self.libreoffice else {
             return Err(native_error.unwrap_or_else(|| "资料转换软件不可用".into()));
         };
-        libreoffice(executable, input, directory, format).map_err(|error| match native_error {
+        check_running(stop)?;
+        let converted = libreoffice(executable, input, directory, format, stop);
+        check_running(stop)?;
+        converted.map_err(|error| match native_error {
             Some(native) => format!("{native}。LibreOffice 也未能转换。{error}"),
             None => error,
         })
@@ -142,6 +149,7 @@ fn libreoffice(
     input: &Path,
     stage: &Path,
     format: Format,
+    stop: &StopToken,
 ) -> Result<PathBuf, String> {
     let executable =
         installed_executable(executable.to_owned()).ok_or("LibreOffice 安装位置已变化")?;
@@ -186,6 +194,7 @@ fn libreoffice(
         ])
         .arg(&output)
         .arg(&safe);
+    check_running(stop)?;
     run_tool(command, "LibreOffice 导出 PDF", Duration::from_secs(180))?;
     Ok(output
         .join(safe.file_name().ok_or("LibreOffice 资料名称无效")?)
@@ -233,7 +242,15 @@ fn document_conversion_local_libreoffice_exports_a_selected_word_page() {
     doc.finish().unwrap();
     let original = fs::read(&source).unwrap();
     let selection = super::select_documents(vec![source.clone()], Format::Word).unwrap();
-    let result = super::export(selection, Format::Word, 1, &root, Converter::LibreOffice).unwrap();
+    let result = super::export(
+        selection,
+        Format::Word,
+        1,
+        &root,
+        Converter::LibreOffice,
+        &StopToken::default(),
+    )
+    .unwrap();
     assert_eq!(result.count, 1);
     assert!(image::open(Path::new(&result.directory).join("01-资料样例/1.png")).is_ok());
     assert_eq!(fs::read(&source).unwrap(), original);

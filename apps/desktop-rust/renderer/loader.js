@@ -1157,24 +1157,61 @@ function refreshCollagePreview(keepPage = false) {
   transfer(JSON.stringify(data), (ptr, len) => wasm.preview_rongjing_collage(ptr, len));
 }
 
+function bindDocumentStop(button) {
+  const label = button.textContent;
+  let active;
+  button.addEventListener('click', async () => {
+    const runId = active;
+    if (!runId || button.disabled) return;
+    button.disabled = true;
+    button.textContent = '正在停止…';
+    try {
+      if (await window.__TAURI_INTERNALS__.invoke('workbench_stop_document_run', { runId })) return;
+    } catch {
+      if (runId !== active) return;
+    }
+    if (runId === active) {
+      button.textContent = '重试停止';
+      button.disabled = false;
+    }
+  });
+  return {
+    begin() {
+      active = crypto.randomUUID();
+      button.textContent = label;
+      button.hidden = button.disabled = false;
+      return active;
+    },
+    finish() {
+      active = undefined;
+      button.hidden = button.disabled = true;
+    },
+  };
+}
+
 function bindCollageSources() {
   const panel = document.getElementById('rongjing-collage-panel');
   const list = document.getElementById('rongjing-collage-sources');
   const importPpt = document.getElementById('rongjing-collage-import-ppt');
+  const pptStop = bindDocumentStop(document.getElementById('rongjing-collage-stop-ppt'));
   importPpt.addEventListener('click', async () => {
     const project = new FormData(rongjingForm).get('project');
     if (!project || !wasm.begin_rongjing_import()) return;
     importPpt.disabled = true;
+    const runId = pptStop.begin();
     let selected = { project, files: [] };
     try {
-      const result = await window.__TAURI_INTERNALS__.invoke('workbench_import_rongjing_presentation', { project });
+      const result = await window.__TAURI_INTERNALS__.invoke('workbench_import_rongjing_presentation', { project, runId });
       if (result?.project === project && result.files.length) {
         selected = result;
         collageVariationKey = undefined;
+      } else if (result?.cancelled) {
+        selected.error = 'PPT 导入已停止。';
       }
     } catch (error) {
       selected.error = typeof error === 'string' ? error : 'PPT 导入失败';
     } finally {
+      pptStop.finish();
       importPpt.disabled = false;
       transfer(JSON.stringify(selected), (ptr, len) => wasm.finish_rongjing_import(ptr, len));
       refreshCollagePreview();
@@ -4790,6 +4827,7 @@ try {
   const documentExport = documentPanel.querySelector('form');
   const documentFormat = documentExport.elements.namedItem('format');
   const documentConverter = documentExport.elements.namedItem('converter');
+  const exportStop = bindDocumentStop(document.getElementById('rongjing-document-stop'));
   const converterChoice = document.getElementById('rongjing-document-converter-choice');
   const converterNotice = document.getElementById('rongjing-document-converter-notice');
   const converterNames = {
@@ -4835,9 +4873,10 @@ try {
     if (documentExport.getAttribute('aria-busy') === 'true') return;
     const notice = document.getElementById('rongjing-document-notice');
     const fields = new FormData(documentExport);
-    const buttons = documentExport.querySelectorAll('button');
+    const buttons = documentExport.querySelectorAll('button[type="submit"]');
     documentExport.setAttribute('aria-busy', 'true');
     buttons.forEach(button => { button.disabled = true; });
+    const runId = exportStop.begin();
     notice.textContent = '选择资料和保存目录，页图生成后会在这里显示结果。';
     try {
       const result = await window.__TAURI_INTERNALS__.invoke('workbench_export_document_pages', {
@@ -4845,10 +4884,14 @@ try {
         folder: event.submitter?.value === 'folder',
         maxPages: Number(fields.get('maxPages')),
         converter: fields.get('converter'),
+        runId,
       });
-      notice.textContent = result
-        ? `已导出 ${result.documents} 份资料的 ${result.count} 张页图，保存到 ${result.directory}`
-        : '';
+      notice.textContent = result?.cancelled ? '已停止资料导出。' : '';
+      if (result?.count) {
+        notice.textContent += `已保存 ${result.count} 张页图（${result.documents} 份资料完整导出），目录 ${result.directory}`;
+      } else if (result?.directory) {
+        notice.textContent += `输出目录为 ${result.directory}`;
+      }
       if (result?.failures?.length) {
         const details = document.createElement('details');
         const summary = document.createElement('summary');
@@ -4865,6 +4908,7 @@ try {
     } catch (error) {
       notice.textContent = typeof error === 'string' ? error : '资料导出失败';
     } finally {
+      exportStop.finish();
       buttons.forEach(button => { button.disabled = false; });
       documentExport.removeAttribute('aria-busy');
     }

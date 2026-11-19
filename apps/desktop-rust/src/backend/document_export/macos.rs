@@ -1,4 +1,4 @@
-use super::{office_package, run_tool, Format, MAX_BYTES};
+use super::{check_running, office_package, run_tool, Format, StopToken, MAX_BYTES};
 use image::{ImageFormat, RgbaImage};
 use std::ffi::{c_char, c_void, CString};
 use std::fs::File;
@@ -60,7 +60,12 @@ pub(super) fn preserve_quarantine(source: &File, copy: &File) -> Result<(), Stri
     Ok(())
 }
 
-pub(super) fn convert_office(input: &Path, output: &Path, format: Format) -> Result<(), String> {
+pub(super) fn convert_office(
+    input: &Path,
+    output: &Path,
+    format: Format,
+    stop: &StopToken,
+) -> Result<(), String> {
     let (name, script) = match format {
         Format::PowerPoint => ("PowerPoint", include_str!("powerpoint.applescript")),
         Format::Word => ("Word", include_str!("word.applescript")),
@@ -87,6 +92,7 @@ pub(super) fn convert_office(input: &Path, output: &Path, format: Format) -> Res
             .arg(source)
             .arg(pdf)
             .arg(source.file_name().ok_or("Office 资料名称无效")?);
+        check_running(stop)?;
         run_tool(
             command,
             &format!("{name} 导出 PDF"),
@@ -101,7 +107,12 @@ pub(super) fn convert_office(input: &Path, output: &Path, format: Format) -> Res
     }
 }
 
-pub(super) fn render_pdf(input: &Path, destination: &Path, max_pages: u32) -> Result<u32, String> {
+pub(super) fn render_pdf(
+    input: &Path,
+    destination: &Path,
+    max_pages: u32,
+    stop: &StopToken,
+) -> Result<u32, String> {
     let path = CString::new(input.as_os_str().as_bytes()).map_err(|_| "PDF 路径无效")?;
     // The provider and document are retained until the last borrowed page is drawn.
     let provider = unsafe {
@@ -125,6 +136,7 @@ pub(super) fn render_pdf(input: &Path, destination: &Path, max_pages: u32) -> Re
     let colors = unsafe { Owned::new(CGColorSpaceCreateDeviceRGB(), CGColorSpaceRelease) }
         .ok_or("无法创建页图色彩空间")?;
     for number in 1..=count {
+        check_running(stop)?;
         let page = unsafe { CGPDFDocumentGetPage(document.ptr, number) };
         if page.is_null() {
             return Err(format!("第 {number} 页无法读取"));

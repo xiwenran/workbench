@@ -11,7 +11,10 @@ use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicU8, Ordering},
+    Arc,
+};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -28,6 +31,51 @@ pub(crate) use conversion::Converter;
 mod platform;
 
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
+pub(crate) const CANCELLED: &str = "已停止资料处理";
+
+#[derive(Default)]
+pub(crate) struct StopToken(AtomicU8);
+
+impl StopToken {
+    const RUNNING: u8 = 0;
+    const STOPPED: u8 = 1;
+    const COMMITTED: u8 = 2;
+
+    pub(crate) fn request_stop(&self) -> bool {
+        matches!(
+            self.0.compare_exchange(
+                Self::RUNNING,
+                Self::STOPPED,
+                Ordering::AcqRel,
+                Ordering::Acquire
+            ),
+            Ok(_) | Err(Self::STOPPED)
+        )
+    }
+
+    pub(crate) fn is_requested(&self) -> bool {
+        self.0.load(Ordering::Acquire) == Self::STOPPED
+    }
+
+    pub(crate) fn commit(&self) -> Result<(), String> {
+        self.0
+            .compare_exchange(
+                Self::RUNNING,
+                Self::COMMITTED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .map(|_| ())
+            .map_err(|_| CANCELLED.into())
+    }
+}
+
+pub(crate) fn check_running(stop: &StopToken) -> Result<(), String> {
+    if stop.is_requested() {
+        return Err(CANCELLED.into());
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Format {
@@ -61,6 +109,19 @@ pub(crate) struct Export {
     count: usize,
     documents: usize,
     failures: Vec<ExportFailure>,
+    cancelled: bool,
+}
+
+impl Export {
+    pub(crate) fn stopped() -> Self {
+        Self {
+            directory: String::new(),
+            count: 0,
+            documents: 0,
+            failures: Vec::new(),
+            cancelled: true,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -267,7 +328,11 @@ pub(crate) fn export(
     max_pages: u32,
     directory: &Path,
     converter: Converter,
+    stop: &StopToken,
 ) -> Result<Export, String> {
+    if check_running(stop).is_err() {
+        return Ok(Export::stopped());
+    }
     if sources.is_empty() {
         return Err("所选位置没有该类型的资料".into());
     }
@@ -297,11 +362,29 @@ pub(crate) fn export(
     };
     let mut destination: Option<(Dir, Identity)> = None;
     let mut failures = Vec::new();
+    let mut cancelled = false;
     let (mut documents, mut count) = (0, 0);
     for (index, source) in sources.into_iter().enumerate() {
+        if check_running(stop).is_err() {
+            cancelled = true;
+            break;
+        }
         let display = source.display_name();
         let work = tempfile::tempdir_in(&scratch_path).map_err(|_| "无法创建资料中转目录")?;
-        let item = match prepare(source, format, max_pages, work.path(), index, &conversion) {
+        let prepared = prepare(
+            source,
+            format,
+            max_pages,
+            work.path(),
+            index,
+            &conversion,
+            stop,
+        );
+        if check_running(stop).is_err() {
+            cancelled = true;
+            break;
+        }
+        let item = match prepared {
             Ok(item) => item,
             Err(reason) => {
                 failures.push(ExportFailure {
@@ -313,6 +396,10 @@ pub(crate) fn export(
         };
         if !output_current(destination.as_ref()) {
             return Err("保存目录已变化".into());
+        }
+        if check_running(stop).is_err() {
+            cancelled = true;
+            break;
         }
         if destination.is_none() {
             selected
@@ -328,14 +415,15 @@ pub(crate) fn export(
         if !output_current(destination.as_ref()) {
             return Err("保存目录已变化".into());
         }
-        let saved = save_document(&item, target, &result_path);
+        let saved = save_document(&item, target, &result_path, stop, &mut count);
         if !output_current(destination.as_ref()) {
             return Err("保存目录已变化".into());
         }
         match saved {
-            Ok(()) => {
-                documents += 1;
-                count += item.count as usize;
+            Ok(()) => documents += 1,
+            Err(reason) if reason == CANCELLED => {
+                cancelled = true;
+                break;
             }
             Err(reason) => failures.push(ExportFailure {
                 name: display,
@@ -346,7 +434,10 @@ pub(crate) fn export(
     if !output_current(destination.as_ref()) {
         return Err("保存目录已变化，无法确认页图位置".into());
     }
-    if documents == 0 {
+    if stop.commit().is_err() {
+        cancelled = true;
+    }
+    if documents == 0 && !cancelled {
         let first = failures.first().ok_or("资料导出未完成")?;
         let output = if destination.is_some() {
             format!("。已写入的页图可在 {displayed_path} 查看")
@@ -361,14 +452,26 @@ pub(crate) fn export(
         ));
     }
     Ok(Export {
-        directory: displayed_path.into(),
+        directory: if destination.is_some() {
+            displayed_path.into()
+        } else {
+            String::new()
+        },
         count,
         documents,
         failures,
+        cancelled,
     })
 }
 
-fn save_document(item: &Prepared, destination: &Dir, path: &Path) -> Result<(), String> {
+fn save_document(
+    item: &Prepared,
+    destination: &Dir,
+    path: &Path,
+    stop: &StopToken,
+    count: &mut usize,
+) -> Result<(), String> {
+    check_running(stop)?;
     destination
         .create_dir(&item.name)
         .map_err(|_| "无法建立单份资料目录")?;
@@ -383,8 +486,10 @@ fn save_document(item: &Prepared, destination: &Dir, path: &Path) -> Result<(), 
         if !export_directory_is_current(&group_path, &expected) {
             return Err("单份资料的保存目录已变化".into());
         }
+        check_running(stop)?;
         let name = format!("{page}.png");
         copy_export_image(&from, Path::new(&name), &group, OsStr::new(&name))?;
+        *count += 1;
     }
     if !export_directory_is_current(&group_path, &expected) {
         return Err("单份资料的保存目录已变化".into());
@@ -401,8 +506,10 @@ struct Prepared {
 pub(crate) fn with_presentation_pages<T>(
     path: PathBuf,
     limit: u32,
+    stop: &StopToken,
     receive: impl FnOnce(&Path, u32, &str) -> Result<T, String>,
 ) -> Result<T, String> {
+    check_running(stop)?;
     let name = path
         .file_name()
         .and_then(OsStr::to_str)
@@ -419,12 +526,13 @@ pub(crate) fn with_presentation_pages<T>(
     let root = dunce::canonicalize(scratch.path()).map_err(|_| "资料中转目录不可用")?;
     // Render one extra page to distinguish a deck at the limit from a truncated deck.
     let conversion = conversion::Plan::resolve(format, Converter::Auto)?;
-    let prepared = prepare(source, format, limit + 1, &root, 0, &conversion)?;
+    let prepared = prepare(source, format, limit + 1, &root, 0, &conversion, stop)?;
     if prepared.count > limit {
         return Err(format!(
             "拼图每次最多导入 {limit} 页，请拆分 PPT 后再导入。"
         ));
     }
+    check_running(stop)?;
     receive(&prepared.pages, prepared.count, &name)
 }
 
@@ -435,7 +543,9 @@ fn prepare(
     scratch: &Path,
     index: usize,
     conversion: &conversion::Plan,
+    stop: &StopToken,
 ) -> Result<Prepared, String> {
+    check_running(stop)?;
     let stage = scratch.join(format!("document-{index}"));
     let pages = stage.join("pages");
     fs::create_dir_all(&pages).map_err(|_| "无法准备中转目录")?;
@@ -460,15 +570,17 @@ fn prepare(
         platform::preserve_quarantine(&input, &copy)?;
     }
     drop(copy);
+    check_running(stop)?;
     let pdf = match format {
         Format::Pdf => staged,
-        _ => conversion.convert(&staged, &stage, format)?,
+        _ => conversion.convert(&staged, &stage, format, stop)?,
     };
+    check_running(stop)?;
     let pdf_metadata = fs::symlink_metadata(&pdf).map_err(|_| "Office 未生成 PDF")?;
     if !pdf_metadata.is_file() || pdf_metadata.len() == 0 || pdf_metadata.len() > MAX_BYTES {
         return Err("生成的 PDF 文件大小或类型无效".into());
     }
-    let count = platform::render_pdf(&pdf, &pages, max_pages)?;
+    let count = platform::render_pdf(&pdf, &pages, max_pages, stop)?;
     if count == 0 || count > max_pages {
         return Err("PDF 页数无效".into());
     }
@@ -515,7 +627,19 @@ fn identity(dir: &Dir) -> Result<Identity, String> {
         .map_err(|_| "保存目录无法核对".into())
 }
 
-fn run_tool(mut command: Command, task: &str, timeout: Duration) -> Result<String, String> {
+fn run_tool(command: Command, task: &str, timeout: Duration) -> Result<String, String> {
+    run_command(command, task, timeout, None)
+}
+
+fn run_command(
+    mut command: Command,
+    task: &str,
+    timeout: Duration,
+    stop: Option<&StopToken>,
+) -> Result<String, String> {
+    if let Some(stop) = stop {
+        check_running(stop)?;
+    }
     let mut stdout = tempfile::tempfile().map_err(|_| "无法保存转换回执")?;
     let mut stderr = tempfile::tempfile().map_err(|_| "无法保存转换回执")?;
     let mut child = command
@@ -544,6 +668,11 @@ fn run_tool(mut command: Command, task: &str, timeout: Duration) -> Result<Strin
                     format!("{task}失败。{detail}")
                 });
             }
+            Ok(None) if stop.is_some_and(StopToken::is_requested) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(CANCELLED.into());
+            }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(70)),
             _ => {
                 let _ = child.kill();
@@ -568,7 +697,15 @@ mod tests {
         fs::create_dir(&output).unwrap();
         let export_pages = |limit| {
             let sources = select_documents(vec![input.clone()], Format::Pdf).unwrap();
-            export(sources, Format::Pdf, limit, &output, Converter::Auto).unwrap()
+            export(
+                sources,
+                Format::Pdf,
+                limit,
+                &output,
+                Converter::Auto,
+                &StopToken::default(),
+            )
+            .unwrap()
         };
         let result = export_pages(2);
         let group = Path::new(&result.directory).join("01-样例");
@@ -591,9 +728,16 @@ mod tests {
         let sources = select_documents(vec![input.clone()], Format::Pdf).unwrap();
         fs::rename(&input, temp.path().join("previous.pdf")).unwrap();
         fs::write(&input, &pdf).unwrap();
-        let error = export(sources, Format::Pdf, 1, &output, Converter::Auto)
-            .err()
-            .unwrap();
+        let error = export(
+            sources,
+            Format::Pdf,
+            1,
+            &output,
+            Converter::Auto,
+            &StopToken::default(),
+        )
+        .err()
+        .unwrap();
         assert!(error.contains("所选资料已变化"), "{error}");
     }
 
@@ -632,7 +776,15 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["第2讲.pdf", "第3讲.pdf", "第10讲.PDF"]);
-        let result = export(sources, Format::Pdf, 1, &output, Converter::Auto).unwrap();
+        let result = export(
+            sources,
+            Format::Pdf,
+            1,
+            &output,
+            Converter::Auto,
+            &StopToken::default(),
+        )
+        .unwrap();
         assert_eq!(
             (result.documents, result.count, result.failures.len()),
             (2, 2, 1)
@@ -651,6 +803,63 @@ mod tests {
             std::os::unix::fs::symlink(&relocated, &nested).unwrap();
             assert!(planned[0].current().is_err());
         }
+    }
+
+    #[test]
+    fn document_stop_preserves_written_pages_and_skips_new_output() {
+        let temp = tempfile::tempdir().unwrap();
+        let input = temp.path().join("资料.pdf");
+        fs::write(&input, sample_pdf()).unwrap();
+        let sources = || select_documents(vec![input.clone()], Format::Pdf).unwrap();
+        let output = temp.path().join("output");
+        fs::create_dir(&output).unwrap();
+        let completed = StopToken::default();
+        let complete = export(
+            sources(),
+            Format::Pdf,
+            1,
+            &output,
+            Converter::Auto,
+            &completed,
+        )
+        .unwrap();
+        assert!(!complete.cancelled);
+        assert!(!completed.request_stop());
+        let stop = StopToken::default();
+        assert!(stop.request_stop());
+        let stopped = export(sources(), Format::Pdf, 2, &output, Converter::Auto, &stop).unwrap();
+        assert!(stopped.cancelled);
+        assert_eq!((stopped.documents, stopped.count), (0, 0));
+        assert!(stopped.directory.is_empty());
+        assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
+        assert!(Path::new(&complete.directory)
+            .join("01-资料/1.png")
+            .is_file());
+        let pending = temp.path().join("pending");
+        fs::create_dir(&pending).unwrap();
+        assert_eq!(
+            platform::render_pdf(&input, &pending, 2, &stop).unwrap_err(),
+            CANCELLED
+        );
+        assert_eq!(fs::read_dir(pending).unwrap().count(), 0);
+        let directory = Path::new(&complete.directory);
+        let anchor = Dir::open_ambient_dir(directory, ambient_authority()).unwrap();
+        let item = Prepared {
+            name: "写入中".into(),
+            pages: directory.join("01-资料"),
+            count: 2,
+        };
+        let mut written = 0;
+        assert!(save_document(
+            &item,
+            &anchor,
+            directory,
+            &StopToken::default(),
+            &mut written
+        )
+        .is_err());
+        assert_eq!(written, 1);
+        assert!(directory.join("写入中/1.png").is_file());
     }
 
     fn sample_pdf() -> Vec<u8> {

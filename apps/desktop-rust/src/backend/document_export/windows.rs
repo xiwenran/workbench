@@ -1,4 +1,4 @@
-use super::{run_tool, Format};
+use super::{check_running, run_command, run_tool, Format, StopToken};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -44,7 +44,12 @@ pub(super) fn installed() -> Result<super::conversion::Installed, String> {
     })
 }
 
-pub(super) fn convert_office(input: &Path, output: &Path, format: Format) -> Result<(), String> {
+pub(super) fn convert_office(
+    input: &Path,
+    output: &Path,
+    format: Format,
+    stop: &StopToken,
+) -> Result<(), String> {
     let application = match format {
         Format::PowerPoint => "PowerPoint",
         Format::Word => "Word",
@@ -55,6 +60,7 @@ pub(super) fn convert_office(input: &Path, output: &Path, format: Format) -> Res
         .env("WORKBENCH_DOCUMENT_APP", application)
         .env("WORKBENCH_DOCUMENT_INPUT", input)
         .env("WORKBENCH_DOCUMENT_OUTPUT", output);
+    check_running(stop)?;
     run_tool(
         command,
         &format!("{application} 导出 PDF"),
@@ -63,15 +69,25 @@ pub(super) fn convert_office(input: &Path, output: &Path, format: Format) -> Res
     .map(|_| ())
 }
 
-pub(super) fn render_pdf(input: &Path, destination: &Path, max_pages: u32) -> Result<u32, String> {
+pub(super) fn render_pdf(
+    input: &Path,
+    destination: &Path,
+    max_pages: u32,
+    stop: &StopToken,
+) -> Result<u32, String> {
     let mut command = powershell(include_str!("pdf.ps1"))?;
     command
         .env("WORKBENCH_DOCUMENT_INPUT", input)
         .env("WORKBENCH_DOCUMENT_OUTPUT", destination)
         .env("WORKBENCH_DOCUMENT_PAGES", max_pages.to_string());
-    run_tool(command, "PDF 页图生成", Duration::from_secs(930))?
-        .parse()
-        .map_err(|_| "无法读取 PDF 导出页数".into())
+    run_command(
+        command,
+        "PDF 页图生成",
+        Duration::from_secs(930),
+        Some(stop),
+    )?
+    .parse()
+    .map_err(|_| "无法读取 PDF 导出页数".into())
 }
 
 fn powershell(script: &str) -> Result<Command, String> {
