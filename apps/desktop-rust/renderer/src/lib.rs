@@ -471,6 +471,7 @@ fn render_composer() {
                 "knowledgeReference":item["type"] == "knowledgeReference"})
         })).collect();
         serde_json::json!({"enabled":draft.is_some_and(|draft| draft.enabled),"selection":composer.selection,"thread":current,"attachments":files,"storedDraftReady":composer.loaded,
+            "projectLinked":draft.is_some_and(|draft| draft.project_linked),
             "execution":draft.and_then(|draft| composer.execution_state(draft)),
             "legacyPermissions":draft.map(|draft| &draft.legacy_policy["permissions"]),"legacyNotice":draft.map(|draft| draft.legacy_notice.as_str()),
             "disabled":draft.is_some_and(|draft| !draft.can_send()),

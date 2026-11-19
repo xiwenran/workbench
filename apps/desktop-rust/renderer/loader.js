@@ -362,6 +362,7 @@ const dom = {
     if (draft.value !== state.text) draft.value = state.text;
     composerError.textContent = state.error;
     attachmentTools.disabled = state.disabled || !state.storedDraftReady;
+    document.getElementById('quote-project-text').hidden = !state.projectLinked;
     renderAttachments(state.attachments, attachmentTools.disabled);
   },
   set_text(element, ptr, len) {
@@ -5280,7 +5281,16 @@ try {
     const selection = composerSelection;
     attachmentPickerOpen = true;
     try {
-      const files = await window.__TAURI_INTERNALS__.invoke('workbench_pick_attachments', { kind: button.dataset.pickAttachment, thread: composerThread });
+      const kind = button.dataset.pickAttachment;
+      if (kind === 'project-reference') {
+        const reply = await fetch(`/api/conversations/${encodeURIComponent(composerThread)}/project-reference`,
+          { credentials: 'same-origin', redirect: 'error', cache: 'no-store' });
+        const reference = await reply.json();
+        if (!reply.ok) throw reference.error || '无法读取项目正文';
+        changeAttachments(selection, { files: [reference] });
+        return;
+      }
+      const files = await window.__TAURI_INTERNALS__.invoke('workbench_pick_attachments', { kind, thread: composerThread });
       if (files.length) changeAttachments(selection, { files });
     } catch (error) {
       changeAttachments(selection, { error: typeof error === 'string' ? error : '附件选择失败' });

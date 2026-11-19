@@ -66,6 +66,11 @@ pub(crate) fn visual_link(engine: &Engine, id: &str) -> Result<Option<Value>, St
     Ok(index::links(engine)?.remove(id).filter(|link| link["historySource"]["visual"].is_object()))
 }
 
+pub(crate) fn project_reference(engine: &Engine, workspace: &crate::workspace::Workspace, id: &str) -> Result<Value, String> {
+    let link = index::links(engine)?.remove(id).ok_or("当前会话尚未登记到工作台")?;
+    crate::workspace::history::project_reference::attach(workspace, &link)
+}
+
 pub fn read(engine: &Engine, workspace: &crate::workspace::Workspace, id: &str) -> Result<Value, String> {
     let server = engine.server()?;
     let mut response = server.request("thread/read", json!({"threadId":id,"includeTurns":true}))?;

@@ -188,14 +188,14 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     Ok(json!({"thread":public_value(thread,0),"link":link}))
 }
 
-pub fn turn(engine: &Engine, id: &str, input: &Value, steer: bool) -> Result<Value, String> {
-    send_turn(engine, id, input, steer, None, None, None)
+pub fn turn(engine: &Engine, workspace: &Workspace, id: &str, input: &Value, steer: bool) -> Result<Value, String> {
+    send_turn(engine, id, input, steer, Some(workspace), None, None, None)
 }
 
 pub(crate) fn workflow_turn(
     engine:&Engine,id:&str,input:&Value,server:&Arc<AppServer>,closing:&AtomicBool,
 ) -> Result<Value,String> {
-    send_turn(engine,id,input,false,None,None,Some((server,closing)))
+    send_turn(engine,id,input,false,None,None,None,Some((server,closing)))
 }
 
 pub fn legacy_turn(
@@ -205,11 +205,12 @@ pub fn legacy_turn(
     input: &Value,
     closing: &AtomicBool,
 ) -> Result<Value, String> {
-    send_turn(engine, id, input, false, None, Some((workspace, closing)), None)
+    send_turn(engine, id, input, false, Some(workspace), None, Some((workspace, closing)), None)
 }
 
 pub fn queued_turn(
     engine: &Engine,
+    workspace: &Workspace,
     id: &str,
     input: &Value,
     server: &Arc<AppServer>,
@@ -221,6 +222,7 @@ pub fn queued_turn(
         id,
         input,
         false,
+        Some(workspace),
         Some((server, previous, closing)),
         None,
         None,
@@ -232,6 +234,7 @@ fn send_turn(
     id: &str,
     input: &Value,
     steer: bool,
+    workspace: Option<&Workspace>,
     after: Option<(&Arc<AppServer>, &str, &AtomicBool)>,
     legacy: Option<(&Workspace, &AtomicBool)>,
     workflow: Option<(&Arc<AppServer>, &AtomicBool)>,
@@ -368,7 +371,9 @@ fn send_turn(
         );
         native_input.push(json!({"type":"text","text":material,"text_elements":[]}));
     }
-    native_input.extend(items.iter().filter(|item| item["type"] != "knowledgeReference").cloned());
+    native_input.extend(items.iter().filter(|item| {
+        !matches!(item["type"].as_str(), Some("knowledgeReference" | "projectReference"))
+    }).cloned());
     let mut legacy_turn_params = None;
     let server = if let Some(expected) = expected {
         let (server, owned) = current_turn(engine, id, expected, link)?;
@@ -435,6 +440,11 @@ fn send_turn(
     }
     for item in items.iter().filter(|item| item["type"] == "knowledgeReference") {
         let text = crate::workspace::knowledge::reference_text(&engine.app_data,item)?;
+        native_input.push(json!({"type":"text","text":text,"text_elements":[]}));
+    }
+    for item in items.iter().filter(|item| item["type"] == "projectReference") {
+        let workspace = workspace.ok_or("当前任务无法引用项目正文")?;
+        let text = crate::workspace::history::project_reference::text(workspace, link, item)?;
         native_input.push(json!({"type":"text","text":text,"text_elements":[]}));
     }
     if let Some(path) = &receipt {

@@ -16,6 +16,7 @@ pub struct Composer {
 #[derive(Default)]
 pub struct Draft {
     pub enabled: bool,
+    pub project_linked: bool,
     pub legacy_policy: Value,
     pub legacy_notice: String,
     legacy_refreshing: bool,
@@ -118,6 +119,7 @@ impl Composer {
             .into();
         draft.enabled =
             history["link"]["rustReadOnly"] == true || draft.legacy_policy["key"].is_string();
+        draft.project_linked = history["link"]["projectId"].as_str().is_some_and(crate::thread_id);
         let status = &history["thread"]["status"];
         draft.compacting = history["compacting"] == true;
         draft.busy = status == "active" || status["type"] == "active" || draft.compacting;
@@ -157,8 +159,20 @@ impl Composer {
             for file in incoming.iter().filter(|item| {
                 item["path"].is_string()
                     && item["name"].is_string()
-                    && matches!(item["type"].as_str(), Some("localImage" | "mention" | "skill"))
+                    && matches!(item["type"].as_str(), Some("localImage" | "mention" | "skill" | "projectReference"))
             }) {
+                if file["type"] == "projectReference" {
+                    if draft.project_linked && file["projectId"].is_string() && file["sourceSha256"].is_string() {
+                        let reference = serde_json::json!({"path":file["path"],"name":file["name"],
+                            "type":"projectReference","projectId":file["projectId"],"sourceSha256":file["sourceSha256"]});
+                        if let Some(existing) = merged.iter_mut().find(|item| item["type"] == "projectReference") {
+                            *existing = reference;
+                        } else {
+                            merged.push(reference);
+                        }
+                    }
+                    continue;
+                }
                 if !merged
                     .iter()
                     .any(|item| item["path"] == file["path"] && item["type"] == file["type"])

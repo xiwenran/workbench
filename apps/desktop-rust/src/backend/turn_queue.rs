@@ -419,6 +419,7 @@ fn drain(
                 }
                 sending::queued_turn(
                     &backend.engine,
+                    &backend.workspace,
                     thread,
                     &input,
                     server,

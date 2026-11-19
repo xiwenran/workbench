@@ -701,6 +701,20 @@ async fn route(
             (&Method::GET, _)
                 if path
                     .strip_prefix("/api/conversations/")
+                    .and_then(|path| path.strip_suffix("/project-reference"))
+                    .is_some_and(crate::conversations::is_thread_id) =>
+            {
+                let id = path.trim_start_matches("/api/conversations/")
+                    .trim_end_matches("/project-reference").to_owned();
+                state_json(backend.clone(), move |backend| {
+                    crate::conversations::project_reference(&backend.engine, &backend.workspace, &id)
+                        .map_err(Into::into)
+                })
+                .await
+            }
+            (&Method::GET, _)
+                if path
+                    .strip_prefix("/api/conversations/")
                     .and_then(|path| path.strip_suffix("/file-preview"))
                     .is_some_and(crate::conversations::is_thread_id) =>
             {
@@ -874,6 +888,9 @@ async fn patch_draft_request(backend: Arc<Backend>, body: Incoming) -> Response<
                     if item["type"] == "knowledgeReference" {
                         return crate::workspace::knowledge::reference_item(item).is_ok();
                     }
+                    if item["type"] == "projectReference" {
+                        return crate::workspace::history::project_reference::item(item).is_ok();
+                    }
                     item["path"].as_str().is_some_and(|path| {
                         std::path::Path::new(path).is_absolute() && !path.contains('\0')
                     }) && item["name"]
@@ -976,7 +993,7 @@ async fn sending_request(
                     publishing::bind_conversation_tool(&backend, &thread)?;
                     products::bind_conversation_tool(&backend, &thread)?;
                     mobile_douyin::conversation::bind(&backend, &thread)?;
-                    crate::conversations::sending::turn(&backend.engine, &thread, &input, false)?
+                    crate::conversations::sending::turn(&backend.engine, &backend.workspace, &thread, &input, false)?
                 };
                 if input["submissionId"].as_str().is_some_and(|id| backend.queues.confirm_submission(&thread, id).is_err()) {
                     response["warning"] = "消息已发送，排队回执未能更新".into();
@@ -984,7 +1001,7 @@ async fn sending_request(
                 history::watch_visual_turn(&backend, &thread, &response["turnId"]);
                 Ok(response)
             }
-            SendingAction::Steer(thread) => crate::conversations::sending::turn(&backend.engine, &thread, &input, true),
+            SendingAction::Steer(thread) => crate::conversations::sending::turn(&backend.engine, &backend.workspace, &thread, &input, true),
             SendingAction::Interrupt(thread) => crate::conversations::sending::interrupt(&backend.engine, &thread, &input),
             SendingAction::Compact(thread) => {
                 if turn_queue::waiting(&backend, &thread)? { return Err("请先处理待发送消息".into()); }

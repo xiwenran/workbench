@@ -25,6 +25,8 @@ pub(crate) use trash::{trash_item, trash_preview};
 pub(crate) mod ingest;
 #[path = "history_tools.rs"]
 pub(crate) mod tools;
+#[path = "history_project_reference.rs"]
+pub(crate) mod project_reference;
 #[path = "visual_history_write.rs"]
 mod visual_writes;
 pub(crate) use visual_writes::save_generated;
