@@ -20,6 +20,7 @@ mod products;
 mod research;
 mod rongjing;
 mod skills;
+mod plugins;
 mod transcript;
 mod video;
 mod visual;
@@ -163,6 +164,7 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
     if rongjing::receive(request, status, result.as_ref().ok()) { return; }
     if video::receive(request, status, result.as_ref().ok()) { return; }
     if skills::receive(request, status, result.as_ref().ok()) { return; }
+    if plugins::receive(request, status, result.as_ref().ok()) { return; }
     if history::receive(request, status, result.as_ref().ok()) { return; }
     if visual::receive(request, status, result.as_ref().ok()) { return; }
     if knowledge::receive(request, status, result.as_ref().ok()) { return; }

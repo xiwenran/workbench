@@ -259,6 +259,8 @@ body { margin: 0; }
 .skills-list small { color: #666; }
 .skills-list button { flex: none; }
 #skill-picker { box-sizing: border-box; width: min(580px, 90vw); border: 1px solid #ddd; border-radius: 10px; padding: 16px; }
+#plugin-dialog { box-sizing: border-box; width: min(580px, 90vw); border: 1px solid #ddd; border-radius: 10px; padding: 16px; }
+#plugin-dialog p { white-space: pre-wrap; overflow-wrap: anywhere; }
 #skill-options { padding: 0; max-height: 55vh; }
 .rongjing-header { padding: 14px 20px; border-bottom: 1px solid rgb(0 0 0 / 8%); }
 .rongjing-header h1 { margin: 0; font-size: 15px; }

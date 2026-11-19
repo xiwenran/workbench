@@ -1,4 +1,4 @@
-use super::{index, public_value};
+use super::{index, plugins, public_value};
 use crate::backend::Engine;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -33,6 +33,9 @@ pub fn approval_requirements(engine: &Engine) -> Result<Value, String> {
 }
 
 pub fn manage(engine: &Engine, id: &str, action: &str, input: Value) -> Result<Value, String> {
+    if id == "global" {
+        return plugins::manage(engine, action, &input);
+    }
     let fields = input.as_object().ok_or("会话操作参数无效")?;
     if fields
         .keys()

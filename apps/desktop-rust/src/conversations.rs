@@ -2,6 +2,7 @@ use crate::backend::Engine;
 use serde_json::{json, Value};
 
 pub mod actions;
+mod plugins;
 pub(crate) mod approval_preview;
 pub mod approvals;
 pub(crate) mod attachments;

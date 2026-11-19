@@ -282,6 +282,7 @@ const elements = new Map([
   [73, feedbackRemoteTarget], [74, document.getElementById('feedback-remote-mapping')],
   [75, document.getElementById('feedback-remote-preview')],
   [76, feedbackTrendAccount], [77, feedbackTrendOutput],
+  [78, document.getElementById('plugins-list')], [79, document.getElementById('plugin-dialog-body')],
 ]);
 let wasm;
 let eventSource;
@@ -604,7 +605,10 @@ function activateModule(module) {
     else button.removeAttribute('aria-current');
   }
   if (module === 'rongjing') wasm.open_rongjing();
-  if (module === 'skills') wasm.load_skills(false);
+  if (module === 'skills') {
+    if (document.getElementById('plugins-list').hidden) wasm.load_skills(false);
+    else wasm.load_plugins(false);
+  }
   if (module === 'visual') wasm.open_visual();
   if (module === 'knowledge') wasm.open_knowledge();
   if (module === 'history') wasm.open_history();
@@ -5362,6 +5366,28 @@ try {
     const button = event.target.closest('[data-skill-toggle]');
     if (button) wasm.toggle_skill(Number(button.dataset.skillToggle));
   });
+  const pluginsList = document.getElementById('plugins-list');
+  const pluginDialog = document.getElementById('plugin-dialog');
+  document.getElementById('plugins-toggle').addEventListener('click', event => {
+    const show = pluginsList.hidden;
+    pluginsList.hidden = !show;
+    document.getElementById('skills-list').hidden = show;
+    event.currentTarget.setAttribute('aria-pressed', String(show));
+    if (show) wasm.load_plugins(false);
+    else wasm.load_skills(false);
+  });
+  pluginsList.addEventListener('click', event => {
+    if (event.target.closest('[data-plugins-refresh]')) wasm.load_plugins(true);
+    const detail = event.target.closest('[data-plugin-detail]');
+    const change = event.target.closest('[data-plugin-change]');
+    if (detail && wasm.open_plugin(Number(detail.dataset.pluginDetail), false)
+      || change && wasm.open_plugin(Number(change.dataset.pluginChange), true)) pluginDialog.showModal();
+  });
+  pluginDialog.addEventListener('click', event => {
+    if (event.target.closest('[data-plugin-close]')) pluginDialog.close();
+    else if (event.target.closest('[data-plugin-confirm]') && wasm.confirm_plugin_change()) pluginDialog.close();
+  });
+  pluginDialog.addEventListener('close', () => wasm.cancel_plugin_change());
   skillPicker.addEventListener('click', event => {
     if (event.target.closest('[data-reload-skills]')) wasm.load_skills(true);
     const button = event.target.closest('[data-skill-index]');

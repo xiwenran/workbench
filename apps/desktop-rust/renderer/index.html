@@ -480,8 +480,9 @@
       <div id="publishing-content" class="publishing-layout"></div>
     </main>
     <main id="skills-page" class="rongjing-page" hidden>
-      <header class="rongjing-header"><h1>扩展技能</h1></header>
+      <header class="rongjing-header"><h1>扩展技能</h1><button type="button" id="plugins-toggle" aria-pressed="false">插件</button></header>
       <section class="skills-list" id="skills-list" aria-label="技能清单" aria-live="polite"></section>
+      <section class="skills-list" id="plugins-list" aria-label="本地插件" aria-live="polite" hidden></section>
     </main>
     <main id="rongjing-page" class="rongjing-page" hidden>
       <header class="rongjing-header"><h1>融景</h1><div class="rongjing-source-controls"><button id="rongjing-new-template" type="button">新建模板</button><button id="rongjing-backup-start" type="button">导出模板备份</button><button id="rongjing-restore-start" type="button">预览恢复</button><button id="rongjing-cache-open" type="button">预览缓存</button></div></header>
@@ -920,6 +921,9 @@
     <h2 id="skill-picker-title">选择技能</h2>
     <div id="skill-options" class="skills-list" aria-live="polite"></div>
     <form method="dialog" class="dialog-actions"><button type="submit">关闭</button></form>
+  </dialog>
+  <dialog id="plugin-dialog" aria-label="插件说明与确认">
+    <div id="plugin-dialog-body" aria-live="polite"></div>
   </dialog>
 </body>
 </html>
