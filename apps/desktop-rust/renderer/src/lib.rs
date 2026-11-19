@@ -12,6 +12,7 @@ mod conversation_text;
 mod live;
 mod history;
 mod github;
+mod wechat_chat_import;
 mod knowledge;
 mod knowledge_markdown;
 #[path = "../../src/model_choice.rs"]
@@ -171,6 +172,7 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
     if plugins::receive(request, status, result.as_ref().ok()) { return; }
     if history::receive(request, status, result.as_ref().ok()) { return; }
     if github::receive(request, status, result.as_ref().ok()) { return; }
+    if wechat_chat_import::receive(request, status, result.as_ref().ok()) { return; }
     if visual::receive(request, status, result.as_ref().ok()) { return; }
     if knowledge::receive(request, status, result.as_ref().ok()) { return; }
     if publishing::receive(request, status, result.as_ref().ok()) { return; }

@@ -550,3 +550,23 @@ upload(null,(p,l)=>wasm.receive(restoreConfirmations[0][1],204,p,l));
 assert.equal(reads.at(-1)[0],'/api/github/backup/receipts');
 wasm.close_github_settings();
 console.log('备份确认、取消与待核对回执交互通过');
+
+const wechatStatus = '/api/wechat-chat-import/status';
+wasm.load_wechat_import_status();
+assert.equal(reads.at(-1)[0],wechatStatus);
+const oldWechat = reads.at(-1)[1];
+wasm.close_wechat_import_status();
+wasm.load_wechat_import_status();
+const currentWechat = reads.at(-1)[1];
+upload({tasks:[{state:'replied',receivedAt:'2026-10-01T00:00:00Z'}]},(p,l)=>wasm.receive(oldWechat,200,p,l));
+assert.doesNotMatch(markup.get(91),/已分析/);
+upload({supported:true,previouslyEnabled:true,enabled:false,
+  tasks:[{state:'uncertain',receivedAt:'2026-10-02T00:00:00Z',files:1,threadId:thread}]},
+  (p,l)=>wasm.receive(currentWechat,200,p,l));
+assert.match(markup.get(91),/旧版接收已开启/);
+assert.match(markup.get(91),/待核对/);
+assert.match(markup.get(91),/打开原会话/);
+assert.ok(markup.get(91).includes(thread));
+wasm.close_wechat_import_status();
+assert.equal(markup.get(91),'');
+console.log('微信聊天旧回执状态与原会话入口通过');

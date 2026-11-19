@@ -207,6 +207,7 @@ const knowledgeNav = document.getElementById('knowledge-nav');
 const settingsPage = document.getElementById('settings-page');
 const settingsNav = document.getElementById('settings-nav');
 const githubSettings = document.getElementById('github-settings');
+const wechatImportSettings = document.getElementById('wechat-import-settings');
 const knowledgeLibraries = document.getElementById('knowledge-libraries');
 const knowledgeRoots = document.getElementById('knowledge-roots');
 const knowledgeOrder = document.getElementById('knowledge-order');
@@ -297,6 +298,7 @@ const elements = new Map([
   [78, document.getElementById('plugins-list')], [79, document.getElementById('plugin-dialog-body')],
   [80, document.getElementById('knowledge-draft-status')],
   [90, githubSettings],
+  [91, wechatImportSettings],
 ]);
 let wasm;
 let eventSource;
@@ -553,6 +555,12 @@ const dom = {
       for (const item of target.querySelectorAll('time[data-hot-time]')) {
         const date = new Date(item.dateTime);
         if (Number.isFinite(date.valueOf())) item.textContent = researchTopicTime.format(date) + '（北京时间）';
+      }
+    }
+    if (target === wechatImportSettings) {
+      for (const item of target.querySelectorAll('time[data-wechat-received]')) {
+        const date = new Date(item.dateTime);
+        if (Number.isFinite(date.valueOf())) item.textContent = historyDateFormat.format(date);
       }
     }
     if (feedbackSelector && retainedTarget) target.value = retainedTarget;
@@ -837,8 +845,12 @@ function activateModule(module) {
   if (settingsOpen && module !== 'settings') {
     clearTimeout(githubBackupPoll);
     wasm.close_github_settings();
+    wasm.close_wechat_import_status();
   }
-  if (!settingsOpen && module === 'settings') wasm.open_github_settings();
+  if (!settingsOpen && module === 'settings') {
+    wasm.open_github_settings();
+    wasm.load_wechat_import_status();
+  }
   if (module === 'skills') {
     if (document.getElementById('plugins-list').hidden) wasm.load_skills(false);
     else wasm.load_plugins(false);
@@ -5323,6 +5335,17 @@ try {
     if (!event.target.matches('#github-mapping-form')) return;
     event.preventDefault();
     githubAction('save');
+  });
+  wechatImportSettings.addEventListener('click', event => {
+    const button = event.target.closest('[data-wechat-refresh], [data-wechat-thread]');
+    if (!button) return;
+    if (button.hasAttribute('data-wechat-refresh')) {
+      wasm.load_wechat_import_status();
+    } else if (button.dataset.wechatThread) {
+      const thread = button.dataset.wechatThread;
+      activateModule('conversation');
+      transfer(thread, (ptr, len) => wasm.open_thread(ptr, len));
+    }
   });
   document.getElementById('knowledge-register').addEventListener('click', async event => {
     const button = event.currentTarget;
