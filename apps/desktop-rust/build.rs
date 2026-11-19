@@ -5,6 +5,7 @@ fn main() {
         "workbench_pick_mobile_note",
         "workbench_export_rongjing",
         "workbench_export_document_pages",
+        "workbench_import_rongjing_presentation",
         "workbench_codex_login",
         "workbench_feishu_settings",
         "workbench_yixiaoer_settings",

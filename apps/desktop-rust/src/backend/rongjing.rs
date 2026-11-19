@@ -1967,6 +1967,153 @@ fn source_directory(backend: &Backend, project: &str) -> Result<PathBuf, String>
     ensure_directory(&root, project)
 }
 
+pub(super) fn presentation_importer(
+    backend: Arc<Backend>,
+    project: String,
+) -> Result<impl FnOnce(PathBuf) -> Result<Value, String> + Send + 'static, String> {
+    let root = project_root(&backend, &project)?;
+    let identity = writable_project(&backend, &project, &root)?;
+    // Scope the rendered output to the project and session selected before the dialog.
+    let run = move |path| {
+        let check_project = || -> Result<(), String> {
+            if backend.closing.load(Ordering::Acquire)
+                || self_project_changed(&backend, &project, &root, identity)?
+            {
+                return Err("原拼图项目已变化，请重新选择。".into());
+            }
+            Ok(())
+        };
+        check_project()?;
+        super::document_export::with_presentation_pages(
+            path,
+            collage::MAX_SOURCES as u32,
+            |pages, count, name| {
+                check_project()?;
+                use super::products::{ambient, child, directory_current};
+                let path = source_directory(&backend, &project)?;
+                let parent = path.parent().ok_or("图片来源暂不可用")?;
+                let session = ambient(parent)?;
+                directory_current(parent, &session)?;
+                let directory = child(&session, &project)?.ok_or("图片来源目录已变化")?;
+                directory_current(&path, &directory)?;
+                let staged = stage_presentation_pages(directory, pages, count)?;
+                check_project()?;
+                directory_current(&path, &staged.directory)?;
+                let files: Vec<_> = staged
+                    .finish()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, id)| {
+                        json!({"sourceId":id,"name":format!("第 {} 页.png", index + 1)})
+                    })
+                    .collect();
+                Ok(json!({"project":project,"group":name,"files":files}))
+            },
+        )
+    };
+    Ok(run)
+}
+
+fn stage_presentation_pages(
+    directory: Dir,
+    pages: &Path,
+    count: u32,
+) -> Result<StagedPresentation, String> {
+    let mut staged = StagedPresentation {
+        directory,
+        files: Vec::new(),
+    };
+    for page in 1..=count {
+        let bytes = read_file(pages, &pages.join(format!("{page}.png")), MAX_INPUT)?;
+        if inspect(&bytes)?.0 != ImageFormat::Png {
+            return Err("PPT 页图格式无效".into());
+        }
+        let id = format!("{}.png", Uuid::new_v4());
+        let mut file = staged
+            .directory
+            .open_with(
+                &id,
+                OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create_new(true)
+                    .follow(FollowSymlinks::No),
+            )
+            .map_err(|_| "无法暂存 PPT 页图")?
+            .into_std();
+        let identity = identify(&file).map_err(|_| "无法核对 PPT 页图")?;
+        staged.files.push((id, identity));
+        file.write_all(&bytes)
+            .map_err(|_| "无法暂存 PPT 页图")?;
+    }
+    Ok(staged)
+}
+
+struct StagedPresentation {
+    directory: Dir,
+    files: Vec<(String, crate::file_identity::Identity)>,
+}
+
+impl StagedPresentation {
+    fn finish(mut self) -> Vec<String> {
+        // The session TempDir owns the published sources.
+        std::mem::take(&mut self.files)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
+    }
+}
+
+impl Drop for StagedPresentation {
+    fn drop(&mut self) {
+        for (name, expected) in &self.files {
+            let current = self
+                .directory
+                .open_with(name, OpenOptions::new().read(true).follow(FollowSymlinks::No))
+                .and_then(|file| identify(&file.into_std()));
+            if current.is_ok_and(|identity| identity == *expected) {
+                let _ = self.directory.remove_file(name);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn rongjing_presentation_import_preserves_page_order_and_discards_a_partial_batch() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(scratch.path()).unwrap();
+    let pages = ensure_directory(&root, "pages").unwrap();
+    let destination = ensure_directory(&root, "sources").unwrap();
+    for page in 1..=12 {
+        image::RgbImage::from_pixel(2, 2, image::Rgb([page, 20, 40]))
+            .save(pages.join(format!("{page}.png")))
+            .unwrap();
+    }
+    let open = || super::products::ambient(&destination).unwrap();
+    assert!(stage_presentation_pages(open(), &pages, 13).is_err());
+    assert_eq!(fs::read_dir(&destination).unwrap().count(), 0);
+    let pending = stage_presentation_pages(open(), &pages, 12).unwrap().finish();
+    assert_eq!(pending.len(), 12);
+    for (index, id) in pending.into_iter().enumerate() {
+        let bytes = read_file(&destination, &destination.join(id), MAX_INPUT).unwrap();
+        assert_eq!(decode(&bytes).unwrap().get_pixel(0, 0)[0], index as u8 + 1);
+    }
+    #[cfg(unix)]
+    {
+        let dir = open();
+        let moved = root.join("moved-sources");
+        let other = ensure_directory(&root, "another-project").unwrap();
+        fs::rename(&destination, &moved).unwrap();
+        std::os::unix::fs::symlink(&other, &destination).unwrap();
+        let pending = stage_presentation_pages(dir, &pages, 1).unwrap();
+        assert!(super::products::directory_current(&destination, &pending.directory).is_err());
+        drop(pending);
+        assert_eq!(fs::read_dir(other).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(moved).unwrap().count(), 12);
+    }
+}
+
 fn source_path(
     backend: &Backend,
     project: &str,

@@ -280,6 +280,13 @@ impl Server {
         move |project, job, directory| rongjing::export(&backend, project, job, directory)
     }
 
+    pub(crate) fn rongjing_presentation_importer(
+        &self,
+        project: String,
+    ) -> Result<impl FnOnce(PathBuf) -> Result<Value, String> + Send + 'static, String> {
+        rongjing::presentation_importer(Arc::clone(&self.backend), project)
+    }
+
     pub(crate) fn codex_login_action(
         &self, cancel: bool,
     ) -> impl FnOnce() -> Result<(), String> + Send + 'static {

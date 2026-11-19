@@ -1160,6 +1160,27 @@ function refreshCollagePreview(keepPage = false) {
 function bindCollageSources() {
   const panel = document.getElementById('rongjing-collage-panel');
   const list = document.getElementById('rongjing-collage-sources');
+  const importPpt = document.getElementById('rongjing-collage-import-ppt');
+  importPpt.addEventListener('click', async () => {
+    const project = new FormData(rongjingForm).get('project');
+    if (!project || !wasm.begin_rongjing_import()) return;
+    importPpt.disabled = true;
+    let selected = { project, files: [] };
+    try {
+      const result = await window.__TAURI_INTERNALS__.invoke('workbench_import_rongjing_presentation', { project });
+      if (result?.project === project && result.files.length) {
+        selected = result;
+        collageVariationKey = undefined;
+      }
+    } catch (error) {
+      selected.error = typeof error === 'string' ? error : 'PPT 导入失败';
+    } finally {
+      importPpt.disabled = false;
+      transfer(JSON.stringify(selected), (ptr, len) => wasm.finish_rongjing_import(ptr, len));
+      refreshCollagePreview();
+      refreshCleanPreview();
+    }
+  });
   let dragged;
   function edit(action, control) {
     const scroll = list.scrollLeft;

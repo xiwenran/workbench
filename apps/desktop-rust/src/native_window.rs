@@ -69,6 +69,7 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, check: bool,
             crate::native_commands::workbench_pick_mobile_note,
             crate::native_commands::workbench_export_rongjing,
             crate::native_commands::workbench_export_document_pages,
+            crate::native_commands::workbench_import_rongjing_presentation,
             crate::native_commands::workbench_codex_login,
             crate::native_commands::workbench_feishu_settings,
             crate::native_commands::workbench_yixiaoer_settings,
@@ -85,6 +86,7 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, check: bool,
                 .permission("allow-workbench-pick-mobile-note")
                 .permission("allow-workbench-export-rongjing")
                 .permission("allow-workbench-export-document-pages")
+                .permission("allow-workbench-import-rongjing-presentation")
                 .permission("allow-workbench-codex-login")
                 .permission("allow-workbench-feishu-settings")
                 .permission("allow-workbench-yixiaoer-settings")

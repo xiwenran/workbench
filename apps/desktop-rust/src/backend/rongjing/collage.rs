@@ -13,6 +13,8 @@ use uuid::Uuid;
 mod lettering;
 pub(super) mod library;
 
+pub(super) const MAX_SOURCES: usize = 200;
+
 pub(super) struct Job {
     layout: Layout,
     name: String,
@@ -80,7 +82,7 @@ impl Job {
         };
         let selected = input["sources"]
             .as_array()
-            .filter(|rows| (1..=200).contains(&rows.len()))
+            .filter(|rows| (1..=MAX_SOURCES).contains(&rows.len()))
             .ok_or("请选择 1 到 200 张拼图来源")?;
         let requested = if appearance == Appearance::Legacy {
             0

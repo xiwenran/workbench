@@ -173,6 +173,35 @@ pub async fn workbench_export_document_pages(
 }
 
 #[tauri::command]
+pub async fn workbench_import_rongjing_presentation(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    project: String,
+) -> Result<Option<Value>, String> {
+    use crate::backend::document_export::Format;
+
+    verify_origin(&window, &origin)?;
+    if !crate::conversations::is_thread_id(&project) {
+        return Err("拼图项目编号无效".into());
+    }
+    let run = host.lock().map_err(|_| "工作台服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?.rongjing_presentation_importer(project)?;
+    let Some(chosen) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_title("选择一份 PPT")
+        .add_filter("PowerPoint", Format::PowerPoint.extensions())
+        .pick_file().await else {
+        return Ok(None);
+    };
+    verify_origin(&window, &origin)?;
+    let path = chosen.path().to_owned();
+    tauri::async_runtime::spawn_blocking(move || run(path))
+        .await.map_err(|_| "PPT 导入未完成")?
+        .map(Some)
+}
+
+#[tauri::command]
 pub async fn workbench_pick_directory(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,

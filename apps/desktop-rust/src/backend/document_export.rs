@@ -222,6 +222,31 @@ struct Prepared {
     count: u32,
 }
 
+pub(crate) fn with_presentation_pages<T>(
+    path: PathBuf,
+    limit: u32,
+    receive: impl FnOnce(&Path, u32, &str) -> Result<T, String>,
+) -> Result<T, String> {
+    let name = path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .ok_or("PPT 文件名无法读取")?
+        .to_owned();
+    let format = Format::PowerPoint;
+    let source = select_documents(vec![path], format)?.pop().ok_or("请选择 PPT")?;
+    let scratch = tempfile::Builder::new()
+        .prefix("workbench-presentation-")
+        .tempdir()
+        .map_err(|_| "无法创建资料中转目录")?;
+    let root = dunce::canonicalize(scratch.path()).map_err(|_| "资料中转目录不可用")?;
+    // Render one extra page to distinguish a deck at the limit from a truncated deck.
+    let prepared = prepare(source, format, limit + 1, &root, 0)?;
+    if prepared.count > limit {
+        return Err(format!("拼图每次最多导入 {limit} 页，请拆分 PPT 后再导入。"));
+    }
+    receive(&prepared.pages, prepared.count, &name)
+}
+
 fn prepare(
     mut source: SelectedDocument,
     format: Format,
