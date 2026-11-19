@@ -1,10 +1,9 @@
 use super::{
-    check_running, extension, inspect, read_file, safe_name, source_path, unchanged,
-    unique_directory, verify_output_project, write_proven_image, Backend, RunningJob, Source, MAX_INPUT,
+    capture_reference, check_running, extension, inspect, safe_name, unchanged, unique_directory,
+    verify_output_project, write_proven_image, Backend, RunningJob, Source, MAX_INPUT,
 };
 use image::{imageops, DynamicImage, GenericImageView, ImageFormat, ImageReader, Rgb, RgbImage};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fs::File, io::Cursor, path::Path};
 use uuid::Uuid;
 
@@ -62,8 +61,7 @@ impl Job {
             .iter()
             .enumerate()
             .map(|(index, row)| {
-                let (file, folder) = source(backend, project, root, row)?;
-                let bytes = read_file(&folder, &file, MAX_INPUT)?;
+                let (source, bytes) = capture_reference(backend, project, root, row)?;
                 let (format, _) = inspect(&bytes)?;
                 let name = row["name"]
                     .as_str()
@@ -72,11 +70,7 @@ impl Job {
                     .map(safe_name)
                     .unwrap_or_else(|| (index + 1).to_string());
                 Ok(Input {
-                    source: Source {
-                        file,
-                        root: folder,
-                        digest: Sha256::digest(bytes).into(),
-                    },
+                    source,
                     format: target.unwrap_or(format),
                     name,
                 })
@@ -147,20 +141,6 @@ impl Job {
     }
 }
 
-fn source(
-    backend: &Backend,
-    project: &str,
-    root: &Path,
-    row: &Value,
-) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
-    source_path(
-        backend,
-        project,
-        root,
-        row["sourceId"].as_str().ok_or("请先导入要处理的图片")?,
-    )
-}
-
 pub(super) fn preview(
     backend: &Backend,
     project: &str,
@@ -168,8 +148,7 @@ pub(super) fn preview(
     input: &Value,
 ) -> Result<(File, File, (u32, u32)), String> {
     let strength = Strength::parse(&input["strength"])?;
-    let (file, folder) = source(backend, project, root, &input["source"])?;
-    let bytes = read_file(&folder, &file, MAX_INPUT)?;
+    let (source, bytes) = capture_reference(backend, project, root, &input["source"])?;
     let original = decode(&bytes)?;
     let size = original.dimensions();
     let png = |image: &DynamicImage| -> Result<File, String> {
@@ -184,7 +163,7 @@ pub(super) fn preview(
         Ok(file)
     };
     let source_png = png(&original)?;
-    let result = process(original, strength, &Sha256::digest(bytes).into())?;
+    let result = process(original, strength, &source.digest)?;
     Ok((png(&result)?, source_png, size))
 }
 

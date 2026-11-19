@@ -1792,15 +1792,9 @@ fn load_batch(
         }
         let mut inputs = Vec::new();
         for source in sources {
-            let id = source["sourceId"].as_str().ok_or("请先导入图片来源")?;
-            let (file, root) = source_path(backend, project, project_root, id)?;
-            let bytes = read_file(&root, &file, MAX_INPUT)?;
+            let (source, bytes) = capture_reference(backend, project, project_root, source)?;
             decode(&bytes)?;
-            inputs.push(Source {
-                file,
-                root,
-                digest: Sha256::digest(bytes).into(),
-            });
+            inputs.push(source);
         }
         total = total
             .checked_add(inputs.len().checked_mul(keys.len()).ok_or("任务数量过大")?)
@@ -2025,6 +2019,7 @@ fn apply_delivery(row: &mut Value, delivery: &ExportReport) -> Result<(), String
         Ok::<_, &str>((name, proof))
     }).collect::<Result<Vec<_>, _>>()?;
     for (result, (path, proof)) in results.iter_mut().zip(names) {
+        result["projectImagePath"] = result["imagePath"].clone();
         result["imagePath"] = json!(path);
         result["previewUrl"] = json!("");
         result["outputProof"] = proof;
@@ -2301,6 +2296,109 @@ fn source_path(
     }
     let previous = root.join(".rongjing/sources");
     Ok((previous.join(id), previous))
+}
+
+fn capture_reference(
+    backend: &Backend,
+    project: &str,
+    root: &Path,
+    value: &Value,
+) -> Result<(Source, Vec<u8>), String> {
+    if let Some(id) = value["sourceId"].as_str() {
+        if value.get("artifactId").is_some() || value.get("imageIndex").is_some() {
+            return Err("请选择一个图片来源".into());
+        }
+        let (file, directory) = source_path(backend, project, root, id)?;
+        let bytes = read_file(&directory, &file, MAX_INPUT)?;
+        let digest = Sha256::digest(&bytes).into();
+        return Ok((Source { file, root: directory, digest }, bytes));
+    }
+    if value.get("sourceId").is_some() {
+        return Err("请选择一个图片来源".into());
+    }
+    let artifact = value["artifactId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or("请先导入图片或选择当前项目的图片成品")?;
+    let index = value["imageIndex"]
+        .as_u64()
+        .and_then(|index| usize::try_from(index).ok())
+        .ok_or("成品图片序号无效")?;
+    let directory = Dir::open_ambient_dir(root, ambient_authority())
+        .map_err(|_| "成品所属项目不可读取")?;
+    let identity = export_dir_id(&directory)?;
+    let current = || -> Result<(), String> {
+        if project_root(backend, project)? != root || !export_directory_is_current(root, &identity) {
+            return Err("成品所属项目已变化".into());
+        }
+        Ok(())
+    };
+    current()?;
+    let (relative, mut file, expected) = if let Some(value) = artifact.strip_prefix("rongjing::") {
+        let (job, selected) = value
+            .rsplit_once(':')
+            .filter(|(id, _)| is_thread_id(id))
+            .ok_or("融景成品编号无效")?;
+        if index != 0 {
+            return Err("此融景成品只包含一张图".into());
+        }
+        let selected = selected.parse::<usize>().map_err(|_| "融景成品编号无效")?;
+        let stored = job_if_recorded(backend, root, project, job)?.ok_or("原融景成品不存在")?;
+        if !matches!(stored["status"].as_str(), Some("completed" | "cancelled" | "failed")) {
+            return Err("请等待原融景任务结束".into());
+        }
+        let row = stored["results"]
+            .get(selected)
+            .filter(|row| row["artifactId"] == artifact && (row["kind"].is_null() || row["kind"] == "image"))
+            .ok_or("原任务没有此图片成品")?;
+        let delivered = !stored["outputDirectory"].is_null();
+        let source = if delivered { &row["projectImagePath"] } else { &row["imagePath"] };
+        let expected = row
+            .get("sourceProof")
+            .map(|proof| serde_json::from_value::<ExportImageProof>(proof.clone()))
+            .transpose()
+            .map_err(|_| "融景成品来源校验信息无效")?;
+        if delivered && expected.is_none() {
+            return Err("此交付没有可用的项目内图片".into());
+        }
+        let image = relative_path(root, source.as_str().ok_or("原任务没有可用的项目内图片")?)?;
+        let relative = image.strip_prefix(root).map_err(|_| "成品超出当前项目")?.to_owned();
+        let inside = relative.strip_prefix("visuals").map_err(|_| "成品超出项目图片目录")?;
+        let visuals = directory
+            .open_dir_nofollow("visuals")
+            .map_err(|_| "项目成品目录不可读取")?;
+        let parent = export_parent(&visuals, inside, false)?;
+        let name = inside.file_name().ok_or("成品图片名称无效")?;
+        let file = open_export_source(&parent, Path::new(name)).map_err(|_| "原融景图片不可读取")?;
+        (relative, file, expected)
+    } else {
+        let (relative, file) = crate::workspace::history::publishing_image(&directory, artifact, index)
+            .map_err(|_| "请选择当前项目的图片成品")?;
+        (relative, file, None)
+    };
+    let stamp = export_file_stamp(&file)?;
+    if !(1..=MAX_INPUT as u64).contains(&stamp.1) {
+        return Err("请选择 20 MB 以内的成品图片".into());
+    }
+    let mut bytes = Vec::with_capacity(stamp.1 as usize);
+    if let Some(proof) = &expected {
+        verify_export_bytes(file, proof, &mut bytes)?;
+    } else {
+        (&mut file)
+            .take(MAX_INPUT as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "成品图片不可读取")?;
+        if bytes.len() as u64 != stamp.1 || export_file_stamp(&file)? != stamp {
+            return Err("读取期间成品图片已变化".into());
+        }
+    }
+    current()?;
+    let source = Source {
+        file: root.join(relative),
+        root: root.to_owned(),
+        digest: Sha256::digest(&bytes).into(),
+    };
+    Ok((source, bytes))
 }
 
 fn active(backend: &Backend, project: &str, id: &str) -> Result<Option<Arc<RunningJob>>, String> {

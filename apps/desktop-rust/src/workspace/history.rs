@@ -118,7 +118,15 @@ pub(crate) fn publishing_images(root: &Dir, artifact: &str) -> io::Result<Vec<Pa
         if !segment(tool) || !segment(name) {
             return Err(invalid_artifact());
         }
-        vec![Path::new("text-tools").join(tool).join(name)]
+        let tools = Path::new("text-tools");
+        if !entries(root, tools, true)?.iter().any(|entry| entry == tool) {
+            return Err(invalid_artifact());
+        }
+        let directory = tools.join(tool);
+        if !entries(root, &directory, false)?.iter().any(|entry| entry == name) {
+            return Err(invalid_artifact());
+        }
+        vec![directory.join(name)]
     } else {
         let (tool, timestamp) = artifact
             .strip_prefix("visual:").unwrap_or(artifact).rsplit_once("::")
@@ -137,6 +145,12 @@ pub(crate) fn publishing_images(root: &Dir, artifact: &str) -> io::Result<Vec<Pa
         open_file(root, image)?;
     }
     Ok(images)
+}
+
+pub(crate) fn publishing_image(root: &Dir, artifact: &str, index: usize) -> io::Result<(PathBuf, File)> {
+    let paths = publishing_images(root, artifact)?;
+    let path = paths.get(index).ok_or_else(invalid_artifact)?;
+    Ok((path.clone(), open_file(root, path)?))
 }
 
 fn invalid_artifact() -> io::Error {

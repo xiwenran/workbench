@@ -1,5 +1,5 @@
 use super::{
-    check_running, decode, extension, inspect, media, read_file, safe_name, source_path, unchanged,
+    capture_reference, check_running, decode, extension, inspect, media, read_file, safe_name, unchanged,
     unique_directory, uploaded_background, verify_output_project, write_proven_image, Backend, RunningJob,
     Source, MAX_INPUT,
 };
@@ -124,9 +124,9 @@ impl Job {
         for group in groups {
             let start = sources.len();
             for source in &selected[group] {
-                let id = source["sourceId"].as_str().ok_or("请先导入拼图来源")?;
-                let (file, root) = source_path(backend, project_id, project, id)?;
-                sources.push(capture(file, root)?);
+                let (selected, bytes) = capture_reference(backend, project_id, project, source)?;
+                inspect(&bytes)?;
+                sources.push(selected);
             }
             pages.push(start..sources.len());
         }

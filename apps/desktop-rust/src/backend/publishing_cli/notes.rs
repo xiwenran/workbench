@@ -465,6 +465,22 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
     image::RgbImage::from_pixel(16, 12, image::Rgb([198, 101, 47]))
         .save(&second_page)
         .unwrap();
+    let project_visuals = Path::new(project["path"].as_str().unwrap()).join("visuals");
+    fs::create_dir_all(&project_visuals).unwrap();
+    let artifact_id = "visual:tuyan-cover::1700000000001";
+    fs::copy(
+        &source_path,
+        project_visuals.join("tuyan-cover-1700000000001-0.png"),
+    )
+    .unwrap();
+    fs::copy(
+        &second_page,
+        project_visuals.join("tuyan-cover-1700000000001-1.png"),
+    )
+    .unwrap();
+    let text_tool = project_visuals.with_file_name("text-tools").join("format");
+    fs::create_dir_all(&text_tool).unwrap();
+    fs::copy(&source_path, text_tool.join(".private.png")).unwrap();
     let output = create("export");
     let document = root.join("资料.pptx");
     fs::write(&document, b"isolated office registration fixture").unwrap();
@@ -593,6 +609,11 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         assert_ne!(processed, reference);
         assert_eq!(call("notes:preview-release", json!({"previewId":preview_id}), None).await.unwrap()["released"], true);
         assert!(request_image("processed").await.is_err());
+        let from_history = call("notes:preview", json!({"kind":"dewatermark","source":{"artifactId":artifact_id,"imageIndex":1},"strength":"low"}), None).await.unwrap();
+        let original = call("notes:preview-file", json!({"previewId":from_history["previewId"],"variant":"original"}), None).await.unwrap();
+        assert_eq!(decode_preview(original).get_pixel(0, 0).0, [198, 101, 47]);
+        assert!(call("notes:preview", json!({"kind":"dewatermark","source":{"artifactId":artifact_id,"imageIndex":2},"strength":"low"}), None).await.is_err());
+        assert!(call("notes:preview", json!({"kind":"dewatermark","source":{"artifactId":"text-tool::format::.private.png","imageIndex":0},"strength":"low"}), None).await.is_err());
         let second = call("notes:source", json!({"file":second_page}), None).await.unwrap();
         let cover = call("notes:cover", json!({"sources":[{"sourceId":media["sourceId"]},{"sourceId":second["sourceId"]}],
             "title":"古诗词课件","subtitle":"教学设计＋逐字稿"}), None).await.unwrap();
@@ -648,6 +669,7 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         let unrelated = output.join("existing.txt");
         fs::write(&unrelated, "already there").unwrap();
         let mut direct = options;
+        direct["sources"] = json!([{"artifactId":artifact_id,"imageIndex":0}]);
         direct["outputDirectory"] = json!(output);
         let started = call("notes:operation", direct, None).await.unwrap();
         assert_eq!(started["status"], "running");
@@ -667,6 +689,7 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
             .join(format!("{}.json", started["id"].as_str().unwrap()));
         let history: Value = serde_json::from_slice(&fs::read(persisted).unwrap()).unwrap();
         assert_eq!(history["outputIdentity"], finished["outputIdentity"]);
+        assert!(finished["results"][0]["projectImagePath"].as_str().is_some());
         let modified = fs::metadata(&exported).unwrap().modified().unwrap();
         let mut replaced = fs::read(&file).unwrap();
         replaced[0] ^= 1;
@@ -674,5 +697,8 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         fs::File::options().write(true).open(&exported).unwrap()
             .set_times(fs::FileTimes::new().set_modified(modified)).unwrap();
         assert!(call("notes:export", requested, None).await.unwrap_err().contains("已变化"));
+        let from_job = call("notes:preview", json!({"kind":"dewatermark","source":{"artifactId":finished["results"][0]["artifactId"],"imageIndex":0},"strength":"low"}), None).await.unwrap();
+        let original = call("notes:preview-file", json!({"previewId":from_job["previewId"],"variant":"original"}), None).await.unwrap();
+        assert_eq!(decode_preview(original).dimensions(), (100,132));
     });
 }
