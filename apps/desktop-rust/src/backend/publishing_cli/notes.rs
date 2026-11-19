@@ -1,6 +1,6 @@
 use super::{decode, Backend, RESPONSE_LIMIT, STANDARD};
 use crate::{
-    backend::rongjing::{self, Action},
+    backend::rongjing::{self, Action, CleanPreviewAccess},
     conversations::is_thread_id,
     file_identity::{identify, open_read_only},
 };
@@ -14,6 +14,7 @@ use std::{
 };
 
 const MAX_IMAGE: u64 = 20 * 1024 * 1024;
+const MAX_PREVIEW_RESPONSE: usize = (RESPONSE_LIMIT - 4096) / 4 * 3;
 
 pub(super) fn requires_confirmation(command: &str) -> bool {
     matches!(
@@ -47,6 +48,11 @@ pub(super) fn allowed_fields(
             "points",
             "fit",
         ],
+        "notes:preview" if input.get("kind").and_then(Value::as_str) == Some("dewatermark") => {
+            &["kind", "source", "strength"]
+        }
+        "notes:preview-status" | "notes:preview-release" => &["previewId"],
+        "notes:preview-file" => &["previewId", "variant"],
         "notes:asset" => &["file", "kind"],
         "notes:batch" => &[
             "groups",
@@ -150,9 +156,8 @@ pub(super) async fn run(
         if body.len() > 16 * 1024 {
             return Err("模板预览参数过大".into());
         }
-        let limit = (RESPONSE_LIMIT - 4096) / 4 * 3;
         let (id, image) = tokio::task::spawn_blocking(move || {
-            rongjing::template_preview_for_cli(&backend, &input, limit)
+            rongjing::template_preview_for_cli(&backend, &input, MAX_PREVIEW_RESPONSE)
         })
         .await
         .map_err(|_| "模板预览未完成")??;
@@ -190,9 +195,15 @@ pub(super) async fn run(
             .cloned()
             .ok_or("双页封面需提供两个已登记的图片来源编号")?;
         let project = project.to_owned();
-        let limit = (RESPONSE_LIMIT - 4096) / 4 * 3;
         let (image, source, template) = tokio::task::spawn_blocking(move || {
-            rongjing::notes_cover(&backend, &project, &sources, &title, &subtitle, limit)
+            rongjing::notes_cover(
+                &backend,
+                &project,
+                &sources,
+                &title,
+                &subtitle,
+                MAX_PREVIEW_RESPONSE,
+            )
         })
         .await
         .map_err(|_| "双页封面生成未完成")??;
@@ -205,6 +216,43 @@ pub(super) async fn run(
             "template":template,"contentType":"image/png","base64":STANDARD.encode(image)}),
         );
     }
+    if matches!(
+        command,
+        "notes:preview-status" | "notes:preview-file" | "notes:preview-release"
+    ) {
+        let id = input
+            .get("previewId")
+            .and_then(Value::as_str)
+            .filter(|id| is_thread_id(id))
+            .ok_or("图片预览编号无效")?
+            .to_owned();
+        let action = match command {
+            "notes:preview-status" => CleanPreviewAccess::Status,
+            "notes:preview-release" => CleanPreviewAccess::Release,
+            _ => {
+                let original = match input.get("variant") {
+                    None => false,
+                    Some(value) if value == "original" => true,
+                    Some(value) if value == "processed" => false,
+                    _ => return Err("请选择 original 或 processed 预览版本".into()),
+                };
+                CleanPreviewAccess::Image {
+                    original,
+                    limit: MAX_PREVIEW_RESPONSE,
+                }
+            }
+        };
+        let project = project.to_owned();
+        let (record, image) = tokio::task::spawn_blocking(move || {
+            rongjing::access_clean_preview(&backend, &project, &id, action)
+        })
+        .await
+        .map_err(|_| "图片预览操作未确认")??;
+        return Ok(match image {
+            None => record,
+            Some(bytes) => json!({"contentType":"image/png","base64":STANDARD.encode(bytes)}),
+        });
+    }
     let action = match command {
         "notes:templates" => Action::Templates,
         "notes:collage-templates" => Action::CollageTemplates,
@@ -215,6 +263,7 @@ pub(super) async fn run(
         "notes:source" => Action::Upload(project.into()),
         "notes:background" => Action::UploadBackground,
         "notes:template-detect" => Action::DetectTemplate,
+        "notes:preview" => Action::StartMediaPreview(project.into()),
         "notes:job" => Action::Job(project.into(), job_id()?),
         "notes:cancel" => Action::Cancel(project.into(), job_id()?),
         _ => return Err("工作台制作命令不支持此操作".into()),
@@ -230,8 +279,8 @@ pub(super) async fn run(
         return decode(reply).await;
     }
     let body = serde_json::to_vec(&input).map_err(|_| "制作命令参数无法编码")?;
-    if command == "notes:template-detect" && body.len() > 16 * 1024 {
-        return Err("模板识别参数过大".into());
+    if matches!(command, "notes:template-detect" | "notes:preview") && body.len() > 16 * 1024 {
+        return Err("图片识别或预览参数过大".into());
     }
     call(backend, action, Bytes::from(body), false).await
 }
@@ -476,6 +525,25 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
             "documentType":"ppt","maxPages":20,"backend":"auto"}), None).await.unwrap_err().contains("未在当前"));
         let media = call("notes:source", json!({"file":source_path}), None).await.unwrap();
         assert_eq!(media["width"], 16);
+        assert!(call("notes:preview-release", json!({"previewId":preview["previewId"]}), None).await.is_err());
+        let comparison = call("notes:preview", json!({"kind":"dewatermark","source":{"sourceId":media["sourceId"]},"strength":"medium"}), None).await.unwrap();
+        let preview_id = comparison["previewId"].clone();
+        let view = call("notes:preview-status", json!({"previewId":preview_id}), None).await.unwrap();
+        assert_eq!(view["status"], "completed");
+        assert_eq!(view["kind"], "dewatermark");
+        let request_image = |variant| call("notes:preview-file", json!({"previewId":preview_id,"variant":variant}), None);
+        let decode_preview = |reply: Value| {
+            assert_eq!(reply["contentType"], "image/png");
+            image::load_from_memory(&STANDARD.decode(reply["base64"].as_str().unwrap()).unwrap()).unwrap().into_rgb8()
+        };
+        let reference = decode_preview(request_image("original").await.unwrap());
+        let processed = decode_preview(request_image("processed").await.unwrap());
+        assert_eq!(reference.dimensions(), (16,12));
+        assert_eq!(reference.get_pixel(0,0).0, [40,80,120]);
+        assert_eq!(processed.dimensions(), (16,12));
+        assert_ne!(processed, reference);
+        assert_eq!(call("notes:preview-release", json!({"previewId":preview_id}), None).await.unwrap()["released"], true);
+        assert!(request_image("processed").await.is_err());
         let second = call("notes:source", json!({"file":second_page}), None).await.unwrap();
         let cover = call("notes:cover", json!({"sources":[{"sourceId":media["sourceId"]},{"sourceId":second["sourceId"]}],
             "title":"古诗词课件","subtitle":"教学设计＋逐字稿"}), None).await.unwrap();

@@ -84,6 +84,42 @@ enum PreviewKind {
     PageVideo(Option<String>, &'static str),
 }
 
+#[cfg(target_os = "macos")]
+pub(super) enum CleanPreviewAccess {
+    Status,
+    Image { original: bool, limit: usize },
+    Release,
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn access_clean_preview(
+    backend: &Backend, project: &str, id: &str, action: CleanPreviewAccess,
+) -> Result<(Value, Option<Vec<u8>>), String> {
+    project_root(backend, project)?;
+    let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
+    let files = &mut previews.results;
+    let index = files.iter().position(|entry| entry.id == id && entry.job.as_ref().is_some_and(|job| {
+        job.project == project && matches!(job.kind, PreviewKind::Clean(..))
+    })).ok_or("图片预览已释放、过期或不属于当前项目")?;
+    let entry = &files[index];
+    let mut record = preview_record(id, entry.job.as_ref().ok_or("图片预览状态不可读取")?);
+    match action {
+        CleanPreviewAccess::Status => Ok((record, None)),
+        CleanPreviewAccess::Release => {
+            let removed = files.remove(index).ok_or("图片预览已变化")?;
+            drop(removed);
+            record["released"] = json!(true);
+            Ok((record, None))
+        }
+        CleanPreviewAccess::Image { original, limit } => {
+            let size = if original { entry.original.as_ref().map(|(_, size)| *size).ok_or("此预览没有原图版本")? } else { entry.size };
+            if size > limit { return Err("预览图片超过命令行返回上限".into()); }
+            let image = preview_variant(files, id, original)?.ok_or("图片预览已变化")?;
+            Ok((record, Some(image)))
+        }
+    }
+}
+
 fn keep_preview(
     files: &mut VecDeque<PreviewFile>,
     file: fs::File,
