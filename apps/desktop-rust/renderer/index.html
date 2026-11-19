@@ -106,6 +106,23 @@
         <button type="button" id="mobile-pick-images">选图片</button>
         <button type="button" id="mobile-pick-folder">选编号套图目录</button>
         <div id="mobile-notes" aria-live="polite"></div>
+        <section id="mobile-task" hidden>
+          <label>本次笔记<select id="mobile-task-note"></select></label>
+          <form id="mobile-task-form" hidden>
+            <label>标题<input name="title" maxlength="100" required></label>
+            <label>五个话题（以空格分隔）<input name="tags" required></label>
+            <label>封面课题<input name="coverText" maxlength="100" required></label>
+            <button type="submit">存入手机草稿</button>
+          </form>
+          <button type="button" id="mobile-task-resume" hidden>继续原手机任务</button>
+          <button type="button" id="mobile-task-review" hidden>查看封面与音乐截图</button>
+          <section id="mobile-review-panel" hidden>
+            <p id="mobile-review-summary"></p>
+            <img id="mobile-review-image" alt="本次草稿回查截图">
+            <label><input id="mobile-review-checked" type="checkbox">已核对本次封面和音乐</label>
+            <button type="button" id="mobile-review-approve" disabled>确认草稿验收</button>
+          </section>
+        </section>
       </section>
     </main>
     <main id="products-page" class="rongjing-page" hidden>

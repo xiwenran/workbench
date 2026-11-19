@@ -26,7 +26,8 @@ if (mac && (process.platform !== 'darwin' || !destination.endsWith('.app'))) {
 const sourceCommit = execFileSync('git', ['rev-parse', '--short=8', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 const sourceModified = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal', '--',
   'apps/desktop-rust', 'vendor/codex/manifest.json', 'web/public/branding',
-  'resources/product-workspace/skills/xiaohongshu-product-upload/assets/product-marketing'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
+  'resources/product-workspace/skills/xiaohongshu-product-upload/assets/product-marketing',
+  'resources/mobile-douyin'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
 const version = `v${config.version} (${sourceCommit})`;
 const engine = JSON.parse(await readFile(await bundledFile(`vendor/codex/${target}/codex-package.json`), 'utf8'));
 const codex = manifests.find(manifest => manifest.version === engine.version);
@@ -133,6 +134,15 @@ try {
   }
   for (const name of ['LICENSE', 'NOTICE']) {
     await copy(path.join(root, 'vendor/codex', name), path.join(resources, 'vendor/codex', name));
+  }
+  if (mac) {
+    const scripts=['worker.py','douyin_draft_xiaomi.py','douyin_native_control.py','douyin_ui_reader.py',
+      'douyin_draft_ocr.swift','android/DraftUiReader.jar','android/DraftUiReader.java','android/DraftUiReader.json'];
+    for (const name of scripts) {
+      const relative = `mobile-douyin/scripts/${name}`;
+      await copy(path.join(root,'resources',relative),path.join(resources,relative));
+    }
+    candidate.mobileDouyin = true;
   }
   if (availableVideo) {
     const included = {};

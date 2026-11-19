@@ -19,12 +19,15 @@ const LIMIT: u64 = 16 * 1024 * 1024;
 const IMAGE_LIMIT: u64 = 40 * 1024 * 1024;
 const MAX_IMAGES: usize = 18;
 const PREFIX: &str = "/api/mobile-douyin/";
+mod task;
 
 pub(super) enum Action {
     Workspace(String),
     Music,
     Add,
     Preview(String, String),
+    Task(task::Command),
+    Review(String, String, bool),
 }
 pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
     let path = uri.path().strip_prefix(PREFIX)?;
@@ -39,12 +42,18 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::GET, "workspace") => Some(Action::Workspace(project()?)),
         (&Method::PATCH, "music") => Some(Action::Music),
         (&Method::POST, "notes") => Some(Action::Add),
-        (&Method::GET, _) => Some(Action::Preview(
-            project()?,
-            path.strip_prefix("notes/")?
-                .strip_suffix("/preview")?
-                .into(),
-        )),
+        (&Method::POST, "tasks/start") => Some(Action::Task(task::Command::Start)),
+        (&Method::POST, "tasks/resume") => Some(Action::Task(task::Command::Resume)),
+        (&Method::POST, "tasks/approve") => Some(Action::Task(task::Command::Approve)),
+        (&Method::GET, _) => {
+            let (id, suffix) = path.strip_prefix("notes/")?.split_once('/')?;
+            match suffix {
+                "preview" => Some(Action::Preview(project()?, id.into())),
+                "review" => Some(Action::Review(project()?, id.into(), false)),
+                "review-image" => Some(Action::Review(project()?, id.into(), true)),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -69,7 +78,7 @@ pub(super) async fn handle(
             "抖音草稿适用于 macOS 与已支持的小米手机。",
         );
     }
-    let body = if matches!(action, Action::Music | Action::Add) {
+    let body = if matches!(action, Action::Music | Action::Add | Action::Task(_)) {
         match Limited::new(request.into_body(), 32768).collect().await {
             Ok(body) => body.to_bytes(),
             Err(_) => return error(StatusCode::BAD_REQUEST, "抖音草稿请求过大"),
@@ -82,7 +91,18 @@ pub(super) async fn handle(
         match action {
             Action::Workspace(project) => {
                 let scope = Project::open(&backend, &host, &project)?;
-                let state = host.workspace(&scope)?;
+                let mut state = host.workspace(&scope)?;
+                let active = backend
+                    .mobile_run
+                    .lock()
+                    .map_err(|_| "手机执行状态不可读")?;
+                if let Some(run) = active.as_deref() {
+                    if let Some(notes) = state["notes"].as_array_mut() {
+                        for note in notes.iter_mut().filter(|note| note["runId"] == run) {
+                            note["status"] = json!("running");
+                        }
+                    }
+                }
                 scope.current(&backend)?;
                 Ok(json_response(StatusCode::OK, state))
             }
@@ -115,6 +135,14 @@ pub(super) async fn handle(
                     hyper::header::HeaderValue::from_static("nosniff"),
                 );
                 Ok(reply)
+            }
+            Action::Task(command) => Ok(json_response(
+                StatusCode::ACCEPTED,
+                task::execute(backend.clone(), &host, command, &body)?,
+            )),
+            Action::Review(project, id, binary) => {
+                let scope = Project::open(&backend, &host, &project)?;
+                task::review(&backend, &host, &scope, &id, binary)
             }
         }
     })
@@ -403,10 +431,17 @@ impl Host {
                 if !run_id(id) {
                     return Err("原手机任务编号无效".into());
                 }
-                let receipt = match child(&self.dir, "states")? {
-                    Some(states) => read(&states, &format!("{id}.json"), Value::Null)?,
-                    None => Value::Null,
+                let (receipt, timing) = match child(&self.dir, "states")? {
+                    Some(states) => {
+                        directory_current(&self.path.join("states"), &states)?;
+                        (
+                            read(&states, &format!("{id}.json"), Value::Null)?,
+                            read(&states, &format!("{id}.timing.json"), Value::Null)?,
+                        )
+                    }
+                    None => (Value::Null, Value::Null),
                 };
+                note["timing"] = timing;
                 if !receipt.is_null() {
                     note["phase"] = receipt["status"].clone();
                     note["actualMusic"] = receipt["music_selection"].clone();

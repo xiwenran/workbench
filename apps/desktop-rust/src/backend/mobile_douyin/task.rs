@@ -1,0 +1,581 @@
+use super::{
+    actual_dir, child, directory_current, ensure_dir, image, image_at, json_response, read,
+    response, run_id, text, Backend, Body, Host, Project, PREFIX,
+};
+use crate::backend::products::write_new;
+use hyper::{header, Response, StatusCode};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::HashSet,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+};
+use uuid::Uuid;
+
+#[derive(Clone, Copy)]
+pub(in crate::backend) enum Command {
+    Start,
+    Resume,
+    Approve,
+}
+impl Command {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Start => "resume",
+            Self::Resume => "resume",
+            Self::Approve => "approve",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Input {
+    project_id: String,
+    note_id: String,
+    title: Option<String>,
+    tags: Option<Vec<String>>,
+    cover_text: Option<String>,
+    visual_confirmed: Option<bool>,
+    screenshot_sha256: Option<String>,
+    music: Option<Value>,
+}
+
+pub(super) fn execute(
+    backend: Arc<Backend>,
+    host: &Host,
+    command: Command,
+    body: &[u8],
+) -> Result<Value, String> {
+    let input: Input = serde_json::from_slice(body).map_err(|_| "抖音任务请求无效")?;
+    if Uuid::parse_str(&input.note_id).is_err() {
+        return Err("原抖音笔记编号无效".into());
+    }
+    let _write = backend
+        .mobile_notes
+        .lock()
+        .map_err(|_| "手机任务记录当前不可写")?;
+    let mut active = backend
+        .mobile_run
+        .lock()
+        .map_err(|_| "手机执行状态不可读")?;
+    if active.is_some() {
+        return Err("已有手机任务在执行".into());
+    }
+    let project = Project::open(&backend, host, &input.project_id)?;
+    let mut state = host.project_state(&project)?;
+    let note = note_mut(&mut state, &input.note_id)?;
+    if !note["cleanup"].is_null() || note["status"] == "completed" {
+        return Err("本次笔记已有清理记录，请回查原状态".into());
+    }
+    if matches!(command, Command::Start) && note["runId"].is_string() {
+        return Ok(note.clone());
+    }
+    let runner = Runner::discover(backend.engine.runtime.resources(), &host.path)?;
+    let (run, payload) = match command {
+        Command::Start => {
+            let title = text(&json!(input.title), "标题", 100)?;
+            if title
+                .chars()
+                .filter(|ch| !"，。！？、,.!?".contains(*ch))
+                .count()
+                > 20
+            {
+                return Err("标题去标点后仍超过 20 字".into());
+            }
+            let tags = input
+                .tags
+                .filter(|tags| {
+                    tags.len() == 5
+                        && tags.iter().collect::<HashSet<_>>().len() == 5
+                        && tags.iter().all(|tag| {
+                            !tag.is_empty()
+                                && tag.len() <= 400
+                                && !tag
+                                    .chars()
+                                    .any(|ch| ch == '#' || ch.is_whitespace() || ch.is_control())
+                        })
+                })
+                .ok_or("请填写五个不重复、不含井号和空格的话题")?;
+            let cover = text(&json!(input.cover_text), "封面课题", 100)?;
+            let music = if let Some(data) = &input.music {
+                music_input(data)?
+            } else {
+                let prefs = host.preferences()?;
+                prefs["music"]
+                    .as_array()
+                    .and_then(|rows| {
+                        rows.iter()
+                            .find(|row| row["id"] == prefs["selectedMusicId"])
+                    })
+                    .cloned()
+                    .ok_or("未找到当前默认音乐")?
+            };
+            let fallback = if input.music.is_some()
+                && (music["artist"].is_string() || music["version"].is_string())
+            {
+                "stop"
+            } else {
+                "shortest-any"
+            };
+            let run = Uuid::new_v4().simple().to_string()[..8].to_owned();
+            stage(host, note, &run, || project.current(&backend))?;
+            register_preflight(host, &run)?;
+            note["runId"] = json!(run);
+            note["name"] = json!(cover);
+            note["title"] = json!(title);
+            note["tags"] = json!(tags);
+            note["coverText"] = json!(cover);
+            note["music"] = music;
+            note["musicFallback"] = json!(fallback);
+            (run.clone(), device_payload(host, note, &run)?)
+        }
+        Command::Resume => {
+            let run = note_run(note)?.to_owned();
+            let prior = receipt(host, &run)?;
+            if matches!(
+                prior["status"].as_str(),
+                Some("content_verified" | "verified")
+            ) {
+                let mut known = note.clone();
+                known["status"] = prior["status"].clone();
+                return Ok(known);
+            }
+            verify_staged(host, note, &run)?;
+            (run.clone(), device_payload(host, note, &run)?)
+        }
+        Command::Approve => {
+            let run = note_run(note)?.to_owned();
+            let prior = receipt(host, &run)?;
+            if prior["status"] == "verified" {
+                let mut known = note.clone();
+                known["status"] = json!("verified");
+                return Ok(known);
+            }
+            let proof = review_proof(host, note, false)?;
+            let hash = proof.meta["sha256"].as_str().ok_or("原验收截图摘要无效")?;
+            if input.visual_confirmed != Some(true)
+                || input.screenshot_sha256.as_deref() != Some(hash)
+            {
+                return Err("请查看并确认本次封面及音乐截图".into());
+            }
+            verify_staged(host, note, &run)?;
+            (run.clone(), json!({"run_id":run,"screenshot_sha256":hash}))
+        }
+    };
+    note["status"] = json!("running");
+    note.as_object_mut()
+        .ok_or("原笔记记录格式无效")?
+        .remove("error");
+    let view = note.clone();
+    project.current(&backend)?;
+    host.save(
+        &host.projects,
+        &host.path.join("projects"),
+        &project.name,
+        &state,
+    )?;
+    *active = Some(run.clone());
+    let owner = Arc::clone(&backend);
+    let original = project.id;
+    let note_id = input.note_id;
+    let active_run = run.clone();
+    if std::thread::Builder::new()
+        .name("mobile-douyin-worker".into())
+        .spawn(move || {
+            let result = runner.launch(command, payload);
+            if let Err(error) = save_outcome(&owner, &original, &note_id, &run, command, result) {
+                eprintln!("手机任务结果记录待核对：{error}");
+            }
+            if let Ok(mut active) = owner.mobile_run.lock() {
+                if active.as_deref() == Some(run.as_str()) {
+                    *active = None;
+                }
+            }
+        })
+        .is_err()
+    {
+        if active.as_deref() == Some(active_run.as_str()) {
+            *active = None;
+        }
+        return Err("手机任务进程未启动，请保留原任务记录".into());
+    }
+    Ok(view)
+}
+
+fn save_outcome(
+    backend: &Backend,
+    project: &str,
+    id: &str,
+    run: &str,
+    command: Command,
+    result: Result<(), String>,
+) -> Result<(), String> {
+    let _write = backend
+        .mobile_notes
+        .lock()
+        .map_err(|_| "手机任务结果暂不可写")?;
+    let host = Host::open(&backend.engine.app_data)?;
+    let project = Project::open(backend, &host, project)?;
+    let mut state = host.project_state(&project)?;
+    let note = note_mut(&mut state, id)?;
+    if note["runId"] != run {
+        return Err("手机任务原笔记归属已变化".into());
+    }
+    let result = result.and_then(|_| {
+        let actual = receipt(&host, run)?;
+        let phase = actual["status"].as_str().ok_or("手机未返回任务状态")?;
+        if matches!(command, Command::Approve)
+            && (phase != "verified"
+                || actual["verification"]["cover"] != true
+                || actual["verification"]["music_retained"] != true)
+        {
+            return Err("手机封面或音乐验收仍待核对".into());
+        }
+        Ok(phase.to_owned())
+    });
+    match result {
+        Ok(phase) => {
+            note["status"] = json!(phase);
+            note.as_object_mut()
+                .ok_or("原笔记记录格式无效")?
+                .remove("error");
+        }
+        Err(reason) => {
+            note["status"] = json!("failed");
+            note["error"] = json!(reason);
+        }
+    }
+    project.current(backend)?;
+    host.save(
+        &host.projects,
+        &host.path.join("projects"),
+        &project.name,
+        &state,
+    )
+}
+
+fn note_mut<'a>(state: &'a mut Value, id: &str) -> Result<&'a mut Value, String> {
+    state["notes"]
+        .as_array_mut()
+        .and_then(|notes| notes.iter_mut().find(|note| note["id"] == id))
+        .ok_or_else(|| "本次笔记不存在".into())
+}
+fn note_run(note: &Value) -> Result<&str, String> {
+    note["runId"]
+        .as_str()
+        .filter(|id| run_id(id))
+        .ok_or_else(|| "原手机任务编号缺失或无效".into())
+}
+fn receipt(host: &Host, run: &str) -> Result<Value, String> {
+    if !run_id(run) {
+        return Err("原手机任务编号无效".into());
+    }
+    let Some(states) = child(&host.dir, "states")? else {
+        return Ok(Value::Null);
+    };
+    directory_current(&host.path.join("states"), &states)?;
+    read(&states, &format!("{run}.json"), Value::Null)
+}
+
+fn register_preflight(host: &Host, run: &str) -> Result<(), String> {
+    if !run_id(run) {
+        return Err("原手机任务编号无效".into());
+    }
+    let states = ensure_dir(&host.dir, "states")?;
+    directory_current(&host.path.join("states"), &states)?;
+    let marker = format!("{run}.launch.json");
+    write_new(&states, &marker, b"{\"phase\":\"preflight\"}")
+        .map_err(|_| "原手机任务的准备记录无法保存".into())
+}
+
+fn images(note: &Value) -> Result<&[Value], String> {
+    note["images"]
+        .as_array()
+        .filter(|rows| !rows.is_empty() && rows.len() <= super::MAX_IMAGES)
+        .map(Vec::as_slice)
+        .ok_or_else(|| "原笔记图片清单无效".into())
+}
+fn name(index: usize, item: &Value) -> Result<String, String> {
+    let suffix = item["extension"]
+        .as_str()
+        .filter(|ext| matches!(*ext, ".png" | ".jpg" | ".jpeg"))
+        .ok_or("原图片类型无效")?;
+    Ok(format!("{index}{suffix}"))
+}
+fn stage(
+    host: &Host,
+    note: &Value,
+    run: &str,
+    guard: impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    let images = images(note)?;
+    guard()?;
+    let source = ensure_dir(&host.dir, "source")?;
+    source
+        .create_dir(run)
+        .map_err(|_| "本次手机暂存目录无法创建")?;
+    let dir = child(&source, run)?.ok_or("手机暂存目录已变化")?;
+    let path = host.path.join("source").join(run);
+    let result = (|| {
+        for (index, item) in images.iter().enumerate() {
+            guard()?;
+            directory_current(&path, &dir)?;
+            let original = PathBuf::from(item["path"].as_str().ok_or("原图片路径缺失")?);
+            let image = image(&original, true)?;
+            if image.meta["sha256"] != item["sha256"]
+                || image.meta["extension"] != item["extension"]
+            {
+                return Err("原图在准备手机资料时已变化".into());
+            }
+            write_new(&dir, &name(index, item)?, &image.bytes)?;
+        }
+        directory_current(&path, &dir)?;
+        guard()
+    })();
+    if result.is_err() && directory_current(&path, &dir).is_ok() {
+        let _ = dir.remove_open_dir_all();
+    }
+    result
+}
+fn verify_staged(host: &Host, note: &Value, run: &str) -> Result<(), String> {
+    let path = host.path.join("source").join(run);
+    let dir = actual_dir(&path)?;
+    for (index, item) in images(note)?.iter().enumerate() {
+        let image = image_at(&path, &dir, &path.join(name(index, item)?), false)?;
+        if image.meta["sha256"] != item["sha256"] {
+            return Err("原手机任务的暂存图片已变化".into());
+        }
+    }
+    Ok(())
+}
+fn music_input(data: &Value) -> Result<Value, String> {
+    let mut music = json!({"name":text(&data["name"],"歌名",100)?});
+    for field in ["artist", "version"] {
+        if !data[field].is_null() && data[field] != "" {
+            music[field] = json!(text(&data[field], "音乐版本资料", 100)?);
+        }
+    }
+    Ok(music)
+}
+fn device_payload(host: &Host, note: &Value, run: &str) -> Result<Value, String> {
+    if !note["title"].is_string()
+        || !note["tags"].is_array()
+        || !note["coverText"].is_string()
+        || !note["music"]["name"].is_string()
+    {
+        return Err("原手机任务资料记录不完整".into());
+    }
+    Ok(
+        json!({"run_id":run,"source":host.path.join("source").join(run),"title":note["title"],
+        "tags":note["tags"],"cover_text":note["coverText"],"music":note["music"],"music_fallback":note["musicFallback"]}),
+    )
+}
+
+fn review_proof(host: &Host, note: &Value, keep: bool) -> Result<super::Image, String> {
+    let run = note_run(note)?;
+    let state = receipt(host, run)?;
+    let images = images(note)?;
+    let check = &state["verification"];
+    if state["status"] != "content_verified"
+        || check["image_count"] != images.len()
+        || check["title"] != true
+        || check["tags"] != true
+        || state["images"].as_array().is_none_or(|saved| {
+            saved.len() != images.len()
+                || saved
+                    .iter()
+                    .zip(images)
+                    .any(|(old, new)| old["sha256"] != new["sha256"])
+        })
+    {
+        return Err("手机尚未完成本次标题、话题和实际图数核对".into());
+    }
+    let path = PathBuf::from(
+        check["editor_screenshot"]
+            .as_str()
+            .ok_or("验收截图路径缺失")?,
+    );
+    let proof = image_at(&host.path, &host.dir, &path, keep)?;
+    if proof.meta["sha256"] != check["editor_sha256"] {
+        return Err("本次验收截图已变化".into());
+    }
+    Ok(proof)
+}
+
+pub(super) fn review(
+    backend: &Backend,
+    host: &Host,
+    project: &Project,
+    id: &str,
+    binary: bool,
+) -> Result<Response<Body>, String> {
+    let mut notes = host.project_state(project)?;
+    let note = note_mut(&mut notes, id)?;
+    let run = note_run(note)?;
+    if backend
+        .mobile_run
+        .lock()
+        .map_err(|_| "手机状态不可读")?
+        .as_deref()
+        == Some(run)
+    {
+        return Err("请等待手机完成本次回查".into());
+    }
+    let proof = review_proof(host, note, binary)?;
+    project.current(backend)?;
+    if binary {
+        let mut reply = response(StatusCode::OK, proof.mime, proof.bytes);
+        reply.headers_mut().insert(
+            header::CACHE_CONTROL,
+            hyper::header::HeaderValue::from_static("private, no-store"),
+        );
+        reply.headers_mut().insert(
+            header::X_CONTENT_TYPE_OPTIONS,
+            hyper::header::HeaderValue::from_static("nosniff"),
+        );
+        Ok(reply)
+    } else {
+        Ok(json_response(
+            StatusCode::OK,
+            json!({"noteId":id,"screenshotSha256":proof.meta["sha256"],
+            "screenshotUrl":format!("{PREFIX}notes/{id}/review-image?projectId={}",project.id),
+            "imageCount":images(note)?.len(),"music":receipt(host,run)?["music_selection"]}),
+        ))
+    }
+}
+
+struct Runner {
+    python: PathBuf,
+    script: PathBuf,
+    root: PathBuf,
+    path: std::ffi::OsString,
+}
+impl Runner {
+    fn discover(resources: &Path, root: &Path) -> Result<Self, String> {
+        let scripts = resources.join("mobile-douyin/scripts");
+        let dir = actual_dir(&scripts).map_err(|_| "此候选包缺少 Mac 抖音草稿手机运行资源")?;
+        let script = scripts.join("worker.py");
+        super::metadata(&dir, "worker.py", 1024 * 1024).map_err(|_| "原手机任务入口不可读取")?;
+        let python = [
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3",
+            "/usr/bin/python3",
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|path| path.is_file())
+        .ok_or("Mac 缺少可用 Python 3 运行环境")?;
+        let mut paths = vec![
+            PathBuf::from("/opt/homebrew/bin"),
+            PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/bin"),
+        ];
+        if let Some(home) = std::env::var_os("HOME") {
+            let sdk = PathBuf::from(home).join("Library/Android/sdk/platform-tools");
+            if sdk.is_dir() {
+                paths.push(sdk);
+            }
+        }
+        if !paths.iter().any(|parent| parent.join("adb").is_file()) {
+            return Err("Mac 缺少用于连接手机的 ADB".into());
+        }
+        let path = std::env::join_paths(paths).map_err(|_| "手机系统工具目录无效")?;
+        Ok(Self {
+            python,
+            script,
+            root: root.into(),
+            path,
+        })
+    }
+    fn launch(self, command: Command, payload: Value) -> Result<(), String> {
+        let mut process=std::process::Command::new(&self.python).args(["-I","-B"])
+            .arg("-c").arg("import runpy,sys,pathlib; script=sys.argv.pop(1); sys.argv[0]=script; sys.path.insert(0,str(pathlib.Path(script).parent)); runpy.run_path(script,run_name='__main__')")
+            .arg(&self.script).arg("--data-root").arg(&self.root).arg(command.word())
+            .current_dir(&self.root).env_clear().env("PATH",&self.path)
+            .envs(std::env::var_os("HOME").map(|value|("HOME",value)))
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+            .map_err(|_|"手机任务辅助进程未启动")?;
+        let result = (|| -> Result<Vec<u8>, String> {
+            let body = serde_json::to_vec(&payload).map_err(|_| "手机任务参数无效")?;
+            process
+                .stdin
+                .take()
+                .ok_or("手机任务输入不可写")?
+                .write_all(&body)
+                .map_err(|_| "手机任务参数未送达")?;
+            let mut output = Vec::new();
+            process
+                .stdout
+                .take()
+                .ok_or("手机任务回执不可读")?
+                .take(65_537)
+                .read_to_end(&mut output)
+                .map_err(|_| "手机任务回执读取失败")?;
+            if output.len() > 65_536 {
+                return Err("手机任务回执超出读取范围".into());
+            }
+            Ok(output)
+        })();
+        if result.is_err() {
+            let _ = process.kill();
+        }
+        let status = process.wait().map_err(|_| "手机任务退出状态不可读取")?;
+        let output = result?;
+        let returned: Value =
+            serde_json::from_slice(&output).map_err(|_| "手机任务没有返回可核对的回执")?;
+        if !status.success() || !returned["status"].is_string() {
+            return Err(returned["error"]
+                .as_str()
+                .map(|error| error.chars().take(600).collect())
+                .unwrap_or_else(|| "手机任务未完成，请核对原手机状态".into()));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn mobile_douyin_task_stages_exact_images_and_checks_visual_proof() {
+    let fixture = tempfile::tempdir().unwrap();
+    let app = dunce::canonicalize(fixture.path()).unwrap();
+    let host = Host::open(&app).unwrap();
+    let cover = app.join("0.png");
+    image::DynamicImage::new_rgb8(2, 3).save(&cover).unwrap();
+    let source = image(&cover, false).unwrap();
+    let mut note = json!({"images":[source.meta],"runId":"abcdef12"});
+    stage(&host, &note, "abcdef12", || Ok(())).unwrap();
+    register_preflight(&host, "abcdef12").unwrap();
+    verify_staged(&host, &note, "abcdef12").unwrap();
+    let states = ensure_dir(&host.dir, "states").unwrap();
+    assert_eq!(
+        read(&states, "abcdef12.launch.json", Value::Null).unwrap()["phase"],
+        "preflight"
+    );
+    assert!(register_preflight(&host, "abcdef12").is_err());
+    let screenshot = host.path.join("editor.png");
+    image::DynamicImage::new_rgb8(5, 3)
+        .save(&screenshot)
+        .unwrap();
+    let proof = image(&screenshot, false).unwrap();
+    host.save(
+        &states,
+        &host.path.join("states"),
+        "abcdef12.json",
+        &json!({"status":"content_verified",
+        "images":note["images"],"verification":{"image_count":1,"title":true,"tags":true,
+            "editor_screenshot":screenshot,"editor_sha256":proof.meta["sha256"]}}),
+    )
+    .unwrap();
+    assert_eq!(
+        review_proof(&host, &note, true).unwrap().bytes,
+        std::fs::read(screenshot).unwrap()
+    );
+    note["images"][0]["sha256"] = json!("wrong");
+    assert!(verify_staged(&host, &note, "abcdef12").is_err());
+    assert!(review_proof(&host, &note, false).is_err());
+}

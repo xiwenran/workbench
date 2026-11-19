@@ -534,11 +534,40 @@ function bindMobileNotes() {
   const get = id => document.getElementById('mobile-' + id);
   const notice = get('notice'), music = get('default-music'), notes = get('notes');
   const form = get('music-form');
+  const task = get('task'), taskNote = get('task-note'), taskForm = get('task-form');
+  const resume = get('task-resume'), inspect = get('task-review');
+  const reviewPanel = get('review-panel'), reviewImage = get('review-image');
+  const reviewChecked = get('review-checked'), approve = get('review-approve');
   let project = null;
   let busy = false;
+  let roster = [];
+  let watch = null;
+  let proof = null;
+  let imageLoaded = false;
+  const picked = () => roster.find(note=>note.id === taskNote.value);
+  function clearReview() {
+    proof = null;
+    imageLoaded = false;
+    reviewChecked.checked = false;
+    reviewPanel.hidden = true;
+    reviewImage.removeAttribute('src');
+    approve.disabled = true;
+  }
+  function syncTask() {
+    const note = picked();
+    task.hidden = !note;
+    const reviewable = note?.phase === 'content_verified' && note.status !== 'running' && !note.cleanup;
+    taskForm.hidden = !note || Boolean(note.runId);
+    inspect.hidden = !reviewable;
+    resume.hidden = !note?.runId || reviewable || ['running','verified','completed'].includes(note.status)
+      || note.phase === 'verified' || Boolean(note.cleanup);
+    if (!reviewable || (proof && proof.noteId !== note?.id)) clearReview();
+    approve.disabled = busy || !proof || !imageLoaded || !reviewChecked.checked;
+  }
   function loading(value) {
     busy = value;
     for (const control of mobilePage.querySelectorAll('button,input,select')) control.disabled = value;
+    if (!value) syncTask();
   }
   async function api(path, options = {}) {
     const response = await fetch(path,{credentials:'same-origin',redirect:'error',cache:'no-store',...options});
@@ -562,7 +591,14 @@ function bindMobileNotes() {
     const statuses = {queued:'待处理',running:'处理中',interrupted:'结果待查',failed:'需处理',
       content_verified:'待核对截图',verified:'草稿已验收',saved_unverified:'已保存，待验收',
       save_requested:'保存结果待查',completed:'已完成'};
-    for (const note of data.notes) {
+    const selected = taskNote.value;
+    roster = data.notes;
+    taskNote.replaceChildren();
+    for (const note of roster) {
+      const choice = document.createElement('option');
+      choice.value = note.id;
+      choice.textContent = note.name;
+      taskNote.append(choice);
       const item = document.createElement('article');
       if (note.status !== 'completed' && note.previewUrl.startsWith('/api/mobile-douyin/notes/')) {
         const preview = document.createElement('img');
@@ -577,6 +613,12 @@ function bindMobileNotes() {
         note.actualMusic?.name,note.error].filter(Boolean).join(' · ');
       item.append(label);
       notes.append(item);
+    }
+    taskNote.value = roster.some(note=>note.id === selected) ? selected : roster[0]?.id ?? '';
+    syncTask();
+    clearTimeout(watch);
+    if (roster.some(note=>note.status === 'running')) {
+      watch = setTimeout(()=>{if (!mobilePage.hidden) void refreshMobile();},2200);
     }
   }
   async function readWorkspace() {
@@ -621,6 +663,51 @@ function bindMobileNotes() {
     const value=name=>form.querySelector('[name="'+name+'"]').value.trim();
     const add={name:value('name'),artist:value('artist'),version:value('version')};
     void perform(async ()=>{await saveMusic({add});form.reset();});
+  });
+  taskNote.addEventListener('change',()=>{clearReview();syncTask();});
+  async function sendTask(action, noteId, details = {}) {
+    await api('/api/mobile-douyin/tasks/' + action,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({projectId:project,noteId,...details})});
+    await readWorkspace();
+  }
+  taskForm.addEventListener('submit',event=>{
+    event.preventDefault();
+    const note = picked();
+    if (!project || !note || note.runId) return;
+    const field = name => taskForm.querySelector('[name="' + name + '"]').value.trim();
+    const tags = field('tags').split(/\s+/).filter(Boolean);
+    void perform(()=>sendTask('start',note.id,{title:field('title'),coverText:field('coverText'),tags}));
+  });
+  resume.addEventListener('click',()=>{
+    const note = picked();
+    if (project && note?.runId && !resume.hidden) void perform(()=>sendTask('resume',note.id));
+  });
+  inspect.addEventListener('click',()=>{
+    const note = picked();
+    if (!project || !note || inspect.hidden) return;
+    void perform(async()=>{
+      const review=await api('/api/mobile-douyin/notes/'+encodeURIComponent(note.id)+'/review?projectId='+encodeURIComponent(project));
+      if (review.noteId !== note.id || !review.screenshotUrl.startsWith('/api/mobile-douyin/notes/'+note.id+'/review-image?')) {
+        throw new Error('截图回执与本次笔记不符。');
+      }
+      clearReview();
+      proof=review;
+      get('review-summary').textContent=[review.imageCount + ' 张',review.music?.name,review.music?.artist].filter(Boolean).join(' · ');
+      reviewImage.src=review.screenshotUrl;
+      reviewPanel.hidden=false;
+    });
+  });
+  reviewImage.addEventListener('load',()=>{imageLoaded=Boolean(proof);syncTask();});
+  reviewImage.addEventListener('error',()=>{clearReview();notice.textContent='本次验收截图读取失败。';});
+  reviewChecked.addEventListener('change',syncTask);
+  approve.addEventListener('click',()=>{
+    const note = picked();
+    if (!proof || !note || !imageLoaded || !reviewChecked.checked || proof.noteId !== note.id) return;
+    const screenshotSha256=proof.screenshotSha256;
+    void perform(async()=>{
+      await sendTask('approve',note.id,{visualConfirmed:true,screenshotSha256});
+      clearReview();
+    });
   });
 }
 

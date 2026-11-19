@@ -64,6 +64,36 @@ class WorkerRecoveryTests(unittest.TestCase):
                 self.assertEqual(self.invoke(root, 'resume')['status'], 'content_verified')
                 run.assert_called_once()
 
+    def test_runner_preflight_failure_remains_resumable_until_transfer(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            states = root / 'states'
+            with patch.object(worker, 'inspect_profile', return_value=('test', '老师')), patch.object(
+                worker.draft, 'run_config', side_effect=worker.draft.Halt('预检断开')
+            ):
+                with self.assertRaisesRegex(worker.draft.Halt, '预检断开'):
+                    self.invoke(root, 'run')
+            launch = states / 'abc12345.launch.json'
+            self.assertEqual(json.loads(launch.read_text())['phase'], 'preflight')
+            def fake_run(args):
+                worker.draft.save({'status': 'content_verified'}, states / 'abc12345.json')
+                args.before_transfer()
+            with patch.object(worker, 'inspect_profile', return_value=('test', '老师')), patch.object(
+                worker.draft, 'run_config', side_effect=fake_run
+            ):
+                self.assertEqual(self.invoke(root, 'resume')['status'], 'content_verified')
+            self.assertEqual(json.loads(launch.read_text())['phase'], 'runner_entered')
+
+    def test_approve_never_launches_from_preflight(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'states').mkdir()
+            (root / 'states/abc12345.launch.json').write_text(json.dumps({'phase': 'preflight'}))
+            with patch.object(worker.draft, 'run_config') as run:
+                with self.assertRaisesRegex(worker.draft.Halt, '原验收记录缺失'):
+                    self.invoke(root, 'approve')
+                run.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

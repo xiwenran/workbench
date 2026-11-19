@@ -173,7 +173,7 @@ def media_rows(serial: str, album: str) -> list[tuple[str, int]]:
     return rows
 
 
-def prepare(args: argparse.Namespace) -> Path:
+def prepare(args: argparse.Namespace, *, before_transfer=None) -> Path:
     for name in ("source","serial","account","title","music","cover_text"):
         value = getattr(args,name,None)
         if not isinstance(value,str) or not value.strip():
@@ -238,6 +238,8 @@ def prepare(args: argparse.Namespace) -> Path:
             phone.preflight(args.account, args.music)
     state["preflight"] = "native_control_and_account_verified"
     save(state, state_path)
+    if before_transfer is not None:
+        before_transfer()
     stage_images(state, state_path)
     return state_path
 
@@ -1025,7 +1027,7 @@ def run_config(args: argparse.Namespace) -> None:
     config["config_sha256"] = hashlib.sha256(json.dumps(original,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     config["dry_run"] = False
     # prepare 完成即持久化配置指纹，传图中断也能复用。
-    prepared = prepare(argparse.Namespace(**config))
+    prepared = prepare(argparse.Namespace(**config), before_transfer=getattr(args, "before_transfer", None))
     args.state = str(prepared)
     resume(args)
 

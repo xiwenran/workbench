@@ -66,6 +66,8 @@ def main():
             except BlockingIOError:
                 raise draft.Halt('已有手机任务执行中，请等待该任务结束。')
             try:
+                if args.action == 'approve' and not state_path.exists():
+                    raise draft.Halt('原验收记录缺失，请先核对已经保存的草稿。')
                 if args.action == 'run' or not state_path.exists():
                     if state_path.exists():
                         raise draft.Halt('任务已开始，使用原任务继续，避免重复建稿。')
@@ -85,7 +87,7 @@ def main():
                     config_path = root / (run_id + '.config.json')
                     draft.save(config, config_path)
                     options.config = str(config_path)
-                    draft.save({'phase': 'runner_entered'}, launch_path)
+                    options.before_transfer = lambda: draft.save({'phase': 'runner_entered'}, launch_path)
                     draft.run_config(options)
                 elif args.action == 'resume':
                     options.action = 'resume'

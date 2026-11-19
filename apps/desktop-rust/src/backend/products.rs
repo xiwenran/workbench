@@ -802,7 +802,7 @@ fn add_template(
     result
 }
 
-fn write_new(dir: &Dir, name: &str, bytes: &[u8]) -> Result<(), String> {
+pub(super) fn write_new(dir: &Dir, name: &str, bytes: &[u8]) -> Result<(), String> {
     let mut options = OpenOptions::new();
     options
         .write(true)
