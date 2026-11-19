@@ -194,6 +194,7 @@ struct Directory {
 enum Item {
     Directory(Directory),
     Media(ScanMedia),
+    ArchivedMedia(String),
 }
 
 impl Item {
@@ -201,6 +202,7 @@ impl Item {
         match self {
             Self::Directory(entry) => &entry.name,
             Self::Media(entry) => &entry.name,
+            Self::ArchivedMedia(name) => name,
         }
     }
 }
@@ -209,18 +211,33 @@ impl Directory {
     fn folders(&self) -> impl Iterator<Item = &Directory> {
         self.items.iter().filter_map(|item| match item {
             Item::Directory(dir) => Some(dir),
-            Item::Media(_) => None,
+            Item::Media(_) | Item::ArchivedMedia(_) => None,
         })
     }
 
     fn media(&self) -> impl Iterator<Item = &ScanMedia> {
         self.items.iter().filter_map(|item| match item {
             Item::Media(media) => Some(media),
+            Item::Directory(_) | Item::ArchivedMedia(_) => None,
+        })
+    }
+
+    fn layout_media(&self) -> impl Iterator<Item = &str> {
+        self.items.iter().filter_map(|item| match item {
+            Item::Media(file) => Some(file.name.as_str()),
+            Item::ArchivedMedia(name) => Some(name.as_str()),
             Item::Directory(_) => None,
         })
     }
 
     fn within_note(&self) -> bool {
+        self.layout_media().next().is_some()
+            || self
+                .folders()
+                .any(|dir| dir.layout_media().next().is_some())
+    }
+
+    fn has_live_media(&self) -> bool {
         self.media().next().is_some() || self.folders().any(|dir| dir.media().next().is_some())
     }
 
@@ -230,10 +247,33 @@ impl Directory {
             match item {
                 Item::Media(media) => data.push(media.clone()),
                 Item::Directory(dir) if nested => data.extend(dir.media().cloned()),
-                Item::Directory(_) => (),
+                Item::Directory(_) | Item::ArchivedMedia(_) => (),
             }
         }
         data
+    }
+
+    fn remember_archived(&mut self, parts: &[&str]) {
+        let Some((name, rest)) = parts.split_first() else {
+            return;
+        };
+        let index = self.items.iter().position(|item| item.name() == *name);
+        if rest.is_empty() {
+            if index.is_none() {
+                self.items.push(Item::ArchivedMedia((*name).into()));
+            }
+        } else {
+            let index = index.unwrap_or_else(|| {
+                self.items.push(Item::Directory(Directory {
+                    name: (*name).into(),
+                    items: Vec::new(),
+                }));
+                self.items.len() - 1
+            });
+            if let Item::Directory(folder) = &mut self.items[index] {
+                folder.remember_archived(rest);
+            }
+        }
     }
 }
 
@@ -396,10 +436,14 @@ fn natural_order(mut left: &str, mut right: &str) -> Ordering {
 }
 
 fn cover(media: &ScanMedia) -> Option<u8> {
-    if !media.image() {
+    cover_rank(&media.name)
+}
+
+fn cover_rank(name: &str) -> Option<u8> {
+    if !media_type(name).is_some_and(|kind| kind.starts_with("image/")) {
         return None;
     }
-    let stem = Path::new(&media.name)
+    let stem = Path::new(name)
         .file_stem()?
         .to_str()?
         .trim()
@@ -410,7 +454,7 @@ fn cover(media: &ScanMedia) -> Option<u8> {
         "0" => Some(0),
         "cover" => Some(1),
         "封面" => Some(2),
-        _ if rank(&media.name).is_some_and(|(major, minor)| major == 0 && minor >= 0)
+        _ if rank(name).is_some_and(|(major, minor)| major == 0 && minor >= 0)
             && (stem.starts_with("0(") || stem.starts_with("0.")) =>
         {
             Some(3)
@@ -496,20 +540,25 @@ fn grouped(root: &Directory) -> Result<Vec<Group>, String> {
                     ));
                 }
                 let is_topic = !children.is_empty()
-                    && (!covers.is_empty()
+                    && (folder.layout_media().any(|name| cover_rank(name).is_some())
                         || children.len() >= 2
                         || rank(&folder.name).is_none()
                             && children.iter().all(|child| rank(&child.name).is_some()));
                 if is_topic {
-                    notes.extend(children.into_iter().map(|child| {
-                        note(
-                            child,
-                            format!("{}/{}/{}", group.name, folder.name, child.name),
-                            true,
-                            true,
-                            &covers,
-                        )
-                    }));
+                    notes.extend(
+                        children
+                            .into_iter()
+                            .filter(|child| child.has_live_media())
+                            .map(|child| {
+                                note(
+                                    child,
+                                    format!("{}/{}/{}", group.name, folder.name, child.name),
+                                    true,
+                                    true,
+                                    &covers,
+                                )
+                            }),
+                    );
                 } else {
                     notes.push(note(
                         folder,
@@ -529,25 +578,52 @@ fn grouped(root: &Directory) -> Result<Vec<Group>, String> {
 }
 
 pub(super) fn scan(root: &Dir, label: &str, remaining: &mut usize) -> Result<Vec<Group>, String> {
-    let tree = read_directory(root, root, label.to_owned(), Path::new(""), 4, remaining)?;
+    scan_with_layout(root, label, remaining, &[])
+}
+
+pub(super) fn scan_with_layout(
+    root: &Dir,
+    label: &str,
+    remaining: &mut usize,
+    archived: &[&str],
+) -> Result<Vec<Group>, String> {
+    let mut tree = read_directory(root, root, label.to_owned(), Path::new(""), 4, remaining)?;
+    for path in archived {
+        let parts: Vec<_> = path.split('/').collect();
+        if parts.len() <= 5 {
+            tree.remember_archived(&parts);
+        }
+    }
     let count = tree.folders().count();
     if count == 0 {
         return Ok(Vec::new());
     }
     let leaves = tree
         .folders()
-        .filter(|dir| dir.media().any(ScanMedia::image))
+        .filter(|dir| {
+            dir.layout_media()
+                .any(|name| media_type(name).is_some_and(|kind| kind.starts_with("image/")))
+        })
         .count();
-    if leaves * 5 >= count * 4 {
+    let mut groups = if leaves * 5 >= count * 4 {
         let notes = tree
             .folders()
             .map(|dir| note(dir, format!("{label}/{}", dir.name), true, false, &[]))
             .collect();
-        Ok(vec![Group {
+        vec![Group {
             topic: label.into(),
             notes,
-        }])
+        }]
     } else {
-        grouped(&tree)
+        grouped(&tree)?
+    };
+    if !archived.is_empty() {
+        for group in &mut groups {
+            group
+                .notes
+                .retain(|note| !note.images.is_empty() || !note.videos.is_empty());
+        }
+        groups.retain(|group| !group.notes.is_empty());
     }
+    Ok(groups)
 }

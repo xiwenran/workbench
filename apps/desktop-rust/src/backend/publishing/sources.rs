@@ -29,7 +29,7 @@ mod tree;
 mod upload;
 use tree::{Group, ScanMedia};
 pub(in crate::backend) use upload::{handle_file, receive_file, MAX_FILE_BYTES};
-pub(super) use upload::assess_import_copies;
+pub(super) use upload::{recover_copy_locations, recycle_import_copies};
 
 const REGISTRY: &str = "sources.json";
 const NATIVE_REGISTRY: &str = "sources-native.json";
@@ -344,10 +344,11 @@ pub(in crate::backend) fn execute(
                     .file_name()
                     .and_then(|name| name.to_str())
                     .ok_or_else(|| invalid("素材目录名称无法读取"))?;
-                let groups = tree::scan(&root.dir, label, &mut remaining).map_err(invalid)?;
-                if records.native.contains(source) {
-                    upload::check_scan(&owner, project, source, &root, &groups).map_err(invalid)?;
-                }
+                let groups = if records.native.contains(source) {
+                    upload::scan_registered(&owner, project, source, &root, label, &mut remaining)
+                } else {
+                    tree::scan(&root.dir, label, &mut remaining)
+                }.map_err(invalid)?;
                 root.current().map_err(invalid)?;
                 for group in &groups {
                     topics.push(group.response(project, id, &batch_id).map_err(invalid)?);

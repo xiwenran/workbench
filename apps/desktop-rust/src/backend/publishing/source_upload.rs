@@ -19,11 +19,15 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "source_upload_recycle.rs"]
+mod recycle;
+pub(in crate::backend::publishing) use recycle::recover_copy_locations;
+
 pub(in crate::backend) const MAX_FILE_BYTES: usize = 20 * 1024 * 1024;
 pub(super) const IMPORTS: &str = "zhifa-imports";
 const MAX_FILES: usize = 10_000;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Receipt {
     path: String,
@@ -40,6 +44,8 @@ struct Upload {
     label: String,
     directory: Identity,
     files: Vec<Receipt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    released_notes: Vec<String>,
 }
 
 struct OpenUpload {
@@ -142,6 +148,7 @@ pub(super) fn begin(
         label: label.into(),
         directory: root.identity.clone(),
         files: Vec::new(),
+        released_notes: Vec::new(),
     };
     save(&runtime, &state, None, || {
         guard()?;
@@ -185,6 +192,11 @@ impl OpenUpload {
             || !crate::conversations::is_thread_id(&state.source_id)
             || !valid_label(&state.label)
             || state.files.len() > MAX_FILES
+            || state.released_notes.len() > state.files.len()
+            || state
+                .released_notes
+                .iter()
+                .any(|note| !valid_path(&format!("{note}/reclaim.png")))
             || state.files.iter().any(|file| {
                 !valid_path(&file.path)
                     || !names.insert(path_key(&file.path))
@@ -647,12 +659,8 @@ pub(super) fn complete(
 fn validate_files(upload: &OpenUpload) -> Result<(), String> {
     let mut present = HashSet::new();
     list_files(&upload.root.dir, "", 0, &mut present)?;
-    if present.len() != upload.state.files.len()
-        || upload
-            .state
-            .files
-            .iter()
-            .any(|file| !present.contains(&file.path))
+    let expected = active_receipts(upload)?;
+    if present.len() != expected.len() || expected.iter().any(|file| !present.contains(&file.path))
     {
         return Err("上传目录与本批回执不符".into());
     }
@@ -664,7 +672,7 @@ fn verify_batch(
     guard: &impl Fn() -> Result<(), String>,
 ) -> Result<(), String> {
     validate_files(upload)?;
-    for file in &upload.state.files {
+    for file in active_receipts(upload)? {
         guard()?;
         if !verified(&upload.root.dir, file)? {
             return Err("本批素材未完整保存，请核对原上传会话".into());
@@ -673,16 +681,48 @@ fn verify_batch(
     Ok(())
 }
 
-pub(super) fn check_scan(
+fn absent_recycled_notes(upload: &OpenUpload) -> Result<HashSet<&str>, String> {
+    let mut absent = HashSet::new();
+    for note in &upload.state.released_notes {
+        let found = if let Some((parent, leaf)) = target(&upload.root.dir, note, None)? {
+            open_child(&parent, &leaf, false)?.is_some()
+        } else {
+            false
+        };
+        if !found {
+            absent.insert(note.as_str());
+        }
+    }
+    Ok(absent)
+}
+
+fn was_recycled(file: &Receipt, absent: &HashSet<&str>) -> bool {
+    file.path
+        .rsplit_once('/')
+        .is_some_and(|(parent, _)| absent.contains(parent))
+}
+
+fn active_receipts(upload: &OpenUpload) -> Result<Vec<&Receipt>, String> {
+    let absent = absent_recycled_notes(upload)?;
+    Ok(upload
+        .state
+        .files
+        .iter()
+        .filter(|file| !was_recycled(file, &absent))
+        .collect())
+}
+
+pub(super) fn scan_registered(
     owner: &ProjectAnchor,
     project: &str,
     source: &Source,
     root: &SourceRoot,
-    groups: &[super::Group],
-) -> Result<(), String> {
+    label: &str,
+    remaining: &mut usize,
+) -> Result<Vec<super::Group>, String> {
     let relative = Path::new(&source.relative_path);
     let Ok(tail) = relative.strip_prefix(IMPORTS) else {
-        return Ok(());
+        return super::tree::scan(&root.dir, label, remaining);
     };
     let id = tail
         .to_str()
@@ -692,6 +732,15 @@ pub(super) fn check_scan(
     if !upload.sealed || upload.source() != *source || upload.root.identity != root.identity {
         return Err("素材来源与完成的上传会话不符".into());
     }
+    let absent = absent_recycled_notes(&upload)?;
+    let archived = upload
+        .state
+        .files
+        .iter()
+        .filter(|file| was_recycled(file, &absent))
+        .map(|file| file.path.as_str())
+        .collect::<Vec<_>>();
+    let groups = super::tree::scan_with_layout(&root.dir, label, remaining, &archived)?;
     validate_files(&upload)?;
     let proofs = upload
         .state
@@ -712,12 +761,14 @@ pub(super) fn check_scan(
     {
         return Err("扫描素材与原上传回执不一致".into());
     }
-    upload.current(owner)
+    upload.current(owner)?;
+    Ok(groups)
 }
 
-pub(in crate::backend::publishing) fn assess_import_copies(
+pub(in crate::backend::publishing) fn recycle_import_copies(
     owner: &ProjectAnchor,
     project: &str,
+    job: &str,
     entries: &[Value],
     guard: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
@@ -768,13 +819,20 @@ pub(in crate::backend::publishing) fn assess_import_copies(
         {
             return Err("建档素材副本与原上传会话不符".into());
         }
-        if let Some((relative, count, bytes)) =
+        if let Some((relative, receipts, bytes, identity)) =
             complete_copy_note(upload, &entry["source"]["images"])?
         {
             if visited.insert((id, relative.clone())) {
-                candidates.push(json!({"uploadId":id,"sourceId":source.source_id,
-                    "noteKey":entry["input"]["noteKey"],"relativePath":location(id).join(relative),
-                    "files":count,"bytes":bytes}));
+                let item = json!({"uploadId":id,"sourceId":source.source_id,
+                    "noteKey":entry["input"]["noteKey"],"relativePath":location(id).join(&relative),
+                    "files":receipts.len(),"bytes":bytes});
+                candidates.push(recycle::CopyNote {
+                    upload_id: id,
+                    relative,
+                    identity,
+                    receipts,
+                    item,
+                });
             }
         }
         upload.current(owner)?;
@@ -783,18 +841,18 @@ pub(in crate::backend::publishing) fn assess_import_copies(
     if !has_copies {
         return Ok(json!({"state":"none","removed":[],"reason":"本批没有可回收的工作台上传副本"}));
     }
-    let reason = if candidates.is_empty() {
-        "没有整目录匹配已建档图文的上传副本，已保留"
-    } else {
-        "已核对可回收的上传图文副本，原目录已保留"
-    };
-    Ok(json!({"state":"kept","removed":[],"reason":reason,"candidates":candidates}))
+    if candidates.is_empty() {
+        return Ok(
+            json!({"state":"kept","removed":[],"reason":"没有整目录匹配已建档图文的上传副本，已保留"}),
+        );
+    }
+    recycle::move_notes(owner, project, job, candidates, guard)
 }
 
 fn complete_copy_note(
     upload: &OpenUpload,
     images: &Value,
-) -> Result<Option<(String, usize, u64)>, String> {
+) -> Result<Option<(String, Vec<Receipt>, u64, Identity)>, String> {
     let Some(images) = images.as_array().filter(|images| !images.is_empty()) else {
         return Ok(None);
     };
@@ -821,7 +879,7 @@ fn complete_copy_note(
     }) {
         return Ok(None);
     }
-    let mut count = 0;
+    let mut receipts = Vec::new();
     let mut bytes = 0;
     for file in upload.state.files.iter().filter(|file| {
         file.path
@@ -837,10 +895,10 @@ fn complete_copy_note(
         if !verified(&upload.root.dir, file)? {
             return Ok(None);
         }
-        count += 1;
+        receipts.push(file.clone());
         bytes += file.bytes as u64;
     }
-    if count != chosen.len() {
+    if receipts.len() != chosen.len() {
         return Ok(None);
     }
     let Some((directory, _)) = target(&upload.root.dir, first, None)? else {
@@ -860,7 +918,8 @@ fn complete_copy_note(
         }
         present += 1;
     }
-    Ok((present == count).then(|| (parent.to_owned(), count, bytes)))
+    let identity = dir_identity(&directory)?;
+    Ok((present == receipts.len()).then(|| (parent.to_owned(), receipts, bytes, identity)))
 }
 
 pub(in crate::backend) fn receive_file(
@@ -951,7 +1010,8 @@ fn publishing_source_upload_reuses_receipts_and_only_registers_verified_files() 
     let ok = || Ok(());
     let start = begin(&owner, &project, "隔离素材", &ok).unwrap();
     let id = start["uploadId"].as_str().unwrap();
-    let path = "主题/1/0.png";
+    let path = "主题/9/1/0.png";
+    let sibling = "主题/9/2/0.png";
     let bytes = b"fixture-image";
     assert!(complete(&owner, &project, id, &ok).is_err());
     assert!(upload_file(&owner, &project, id, "../0.png", bytes, &ok).is_err());
@@ -983,6 +1043,7 @@ fn publishing_source_upload_reuses_receipts_and_only_registers_verified_files() 
     fs::write(&other, b"outside receipt").unwrap();
     assert!(complete(&owner, &project, id, &ok).is_err());
     fs::remove_file(&other).unwrap();
+    upload_file(&owner, &project, id, sibling, bytes, &ok).unwrap();
     let mut interrupted = OpenUpload::load(&owner, &project, id).unwrap();
     interrupted.seal(&owner, &ok).unwrap();
     assert!(upload_file(&owner, &project, id, path, bytes, &ok).is_err());
@@ -1011,31 +1072,66 @@ fn publishing_source_upload_reuses_receipts_and_only_registers_verified_files() 
     let sources = read_registry(Some(&runtime)).unwrap();
     assert_eq!(sources.native.len(), 1);
     let held = super::open_source(&owner, &sources.native[0]).unwrap();
-    let groups = super::tree::scan(&held.dir, "隔离素材", &mut 100).unwrap();
-    check_scan(&owner, &project, &sources.native[0], &held, &groups).unwrap();
+    let scan = || {
+        scan_registered(
+            &owner,
+            &project,
+            &sources.native[0],
+            &held,
+            "隔离素材",
+            &mut 100,
+        )
+    };
+    let groups = scan().unwrap();
     assert_eq!(groups[0].notes[0].images[0].name, "0.png");
+    assert_eq!(groups[0].notes[1].key, "主题/9/2");
     let proof = json!({"input":{"sourceId":source["sourceId"],"noteKey":"fixture-note"},
         "source":{"sourceId":source["sourceId"],"identity":held.identity,"videos":[],
         "images":[groups[0].notes[0].images[0].import_proof()]}});
-    let report = assess_import_copies(&owner, &project, std::slice::from_ref(&proof), &ok).unwrap();
-    assert_eq!(report["state"], "kept");
-    assert_eq!(report["removed"], json!([]));
-    assert_eq!(
-        report["candidates"][0]["relativePath"],
-        json!(location(id).join("主题/1"))
-    );
-    assert_eq!(report["candidates"][0]["bytes"], bytes.len());
-    let dummy = root.join(location(id)).join("主题/1/unrelated.txt");
+    let job = Uuid::new_v4().to_string();
+    let dummy = root.join(location(id)).join("主题/9/1/unrelated.txt");
     fs::write(&dummy, b"not uploaded").unwrap();
     let untouched =
-        assess_import_copies(&owner, &project, std::slice::from_ref(&proof), &ok).unwrap();
-    assert_eq!(untouched["candidates"], json!([]));
+        recycle_import_copies(&owner, &project, &job, std::slice::from_ref(&proof), &ok).unwrap();
+    assert_eq!(untouched["removed"], json!([]));
     assert_eq!(fs::read(&dummy).unwrap(), b"not uploaded");
     fs::remove_file(dummy).unwrap();
-    fs::write(committed, b"changed").unwrap();
-    assert!(assess_import_copies(&owner, &project, &[proof], &ok).is_err());
-    let groups = super::tree::scan(&held.dir, "隔离素材", &mut 100).unwrap();
-    assert!(check_scan(&owner, &project, &sources.native[0], &held, &groups).is_err());
+    fs::write(&committed, b"changed").unwrap();
+    assert!(
+        recycle_import_copies(&owner, &project, &job, std::slice::from_ref(&proof), &ok).is_err()
+    );
+    assert!(scan().is_err());
+    fs::write(&committed, bytes).unwrap();
+    let interrupted = recycle_import_copies(
+        &owner,
+        &project,
+        &job,
+        std::slice::from_ref(&proof),
+        &|| {
+            if committed.exists() {
+                Ok(())
+            } else {
+                Err("模拟移位后工作区关闭".into())
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(interrupted["state"], "kept");
+    assert_eq!(fs::read(&committed).unwrap(), bytes);
+    assert_eq!(complete(&owner, &project, id, &ok).unwrap(), source);
+    let report = recycle_import_copies(&owner, &project, &job, &[proof], &ok).unwrap();
+    assert_eq!(report["state"], "released");
+    assert_eq!(report["removed"], json!([location(id).join("主题/9/1")]));
+    assert_eq!(report["archived"][0]["bytes"], bytes.len());
+    let archived = root.join(report["archived"][0]["archivePath"].as_str().unwrap());
+    assert_eq!(fs::read(archived.join("0.png")).unwrap(), bytes);
+    assert!(!committed.exists());
+    assert_eq!(complete(&owner, &project, id, &ok).unwrap(), source);
+    let remaining = scan().unwrap();
+    assert_eq!(remaining[0].notes.len(), 1);
+    assert_eq!(remaining[0].notes[0].key, "主题/9/2");
+    let recovered = recover_copy_locations(&owner, &project, &job).unwrap();
+    assert_eq!(recovered["archived"], report["archived"]);
 }
 
 #[cfg(test)]

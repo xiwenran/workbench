@@ -4,7 +4,7 @@ use super::{
     import_preview, import_schedule,
     local::{dir_identity, open_child},
     optional_json,
-    sources::{assess_import_copies, import_material, registry},
+    sources::{import_material, recover_copy_locations, recycle_import_copies, registry},
     Backend, Body,
 };
 use crate::{
@@ -335,17 +335,46 @@ fn run(active: Active, owner: ProjectAnchor, project: String, journal: Journal, 
                                 && result["recordId"].as_str().is_some_and(|id| !id.is_empty())
                         })
                 });
-            job["state"] = json!(if completed { "completed" } else { "failed" });
-            job["uploadCopyCleanup"] = if completed {
-                let current = || {
-                    store()?;
-                    legacy_writer_idle(&active.backend)
-                };
-                assess_import_copies(&owner, &project, rows, &current)
-                    .unwrap_or_else(|reason| json!({"state":"kept","removed":[],"reason":reason}))
+            let recycle = completed
+                && job["results"].as_array().is_some_and(|results| {
+                    results.iter().all(|result| result["status"] == "created")
+                });
+            job["state"] = json!(if recycle {
+                "running"
+            } else if completed {
+                "completed"
+            } else {
+                "failed"
+            });
+            job["cleanupPending"] = json!(recycle);
+            job["uploadCopyCleanup"] = if recycle {
+                json!({"state":"kept","removed":[],"reason":"建档已确认，副本回收结果待核对"})
+            } else if completed {
+                json!({"state":"kept","removed":[],"reason":"本批有同指纹跳过记录，附件内容未获回读确认"})
             } else {
                 json!({"state":"kept","removed":[],"reason":"本批建档回执不完整，已保留副本"})
             };
+            if journal
+                .save(&owner, &name, &job, Some(&previous), store)
+                .is_err()
+                || !recycle
+            {
+                return;
+            }
+            let Ok(Some((previous, durable))) = journal.get(&name) else {
+                return;
+            };
+            if durable != job {
+                return;
+            }
+            let current = || {
+                store()?;
+                legacy_writer_idle(&active.backend)
+            };
+            job["uploadCopyCleanup"] = recycle_import_copies(&owner, &project, id, rows, &current)
+                .unwrap_or_else(|reason| json!({"state":"kept","removed":[],"reason":reason}));
+            job["state"] = json!("completed");
+            job["cleanupPending"] = json!(false);
             let _ = journal.save(&owner, &name, &job, Some(&previous), store);
         }
     }
@@ -862,8 +891,15 @@ pub(in crate::backend) fn job(backend: &Backend, project: &str, id: &str) -> Res
             .lock()
             .map_err(|_| "建档运行状态不可读取")?;
         if active.as_deref() != Some(id) {
-            data["state"] = json!("failed");
-            data["message"] = json!("原建档结果待核对，请用原任务与导入指纹查询，勿重复建档");
+            if data["cleanupPending"] == true {
+                data["state"] = json!("completed");
+                data["message"] = json!("飞书建档已确认，副本回收结果请核对工作台回收区");
+                data["uploadCopyCleanup"] = recover_copy_locations(&owner, project, id)
+                    .unwrap_or_else(|reason| json!({"state":"kept","removed":[],"reason":reason}));
+            } else {
+                data["state"] = json!("failed");
+                data["message"] = json!("原建档结果待核对，请用原任务与导入指纹查询，勿重复建档");
+            }
         }
     }
     owner_current(backend, &owner, project)?;
