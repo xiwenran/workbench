@@ -830,8 +830,13 @@ async function importRongjing(input) {
 
 function refreshCollagePreview() {
   const open = document.getElementById('rongjing-collage-settings').open;
+  const fields = new FormData(rongjingForm);
+  const background = fields.get('collageBackground');
+  document.getElementById('rongjing-collage-background-choice').hidden = background !== 'image';
+  document.getElementById('rongjing-collage-blur').hidden = background === 'color';
+  document.getElementById('rongjing-collage-background-notice').hidden = background !== 'image';
   document.getElementById('rongjing-collage-preview').hidden = !open;
-  const data = open ? Object.fromEntries(new FormData(rongjingForm)) : null;
+  const data = open ? Object.fromEntries(fields) : null;
   transfer(JSON.stringify(data), (ptr, len) => wasm.preview_rongjing_collage(ptr, len));
 }
 
@@ -3790,7 +3795,35 @@ try {
   });
   const collageSettings = document.getElementById('rongjing-collage-settings');
   collageSettings.addEventListener('toggle', refreshCollagePreview);
-  collageSettings.addEventListener('change', refreshCollagePreview);
+  const backgroundFile = document.getElementById('rongjing-collage-background-file');
+  collageSettings.addEventListener('change', event => {
+    if (event.target !== backgroundFile) refreshCollagePreview();
+  });
+  let collageBackgroundRevision = 0;
+  backgroundFile.addEventListener('change', async () => {
+    const file = backgroundFile.files[0];
+    backgroundFile.value = '';
+    if (!file) return;
+    const revision = ++collageBackgroundRevision;
+    const field = rongjingForm.elements.namedItem('collageBackgroundId');
+    const notice = document.getElementById('rongjing-collage-background-notice');
+    field.value = '';
+    notice.textContent = '正在导入背景图…';
+    refreshCollagePreview();
+    try {
+      const response = await fetch('/api/rongjing/backgrounds', {method:'POST', credentials:'same-origin',
+        redirect:'error', headers:{'Content-Type':'application/octet-stream'}, body:file});
+      const data = await response.json();
+      if (!response.ok || typeof data.backgroundId !== 'string') throw new Error(data.error || '背景图导入失败');
+      if (revision !== collageBackgroundRevision) return;
+      field.value = data.backgroundId;
+      notice.textContent = file.name;
+    } catch (error) {
+      if (revision !== collageBackgroundRevision) return;
+      notice.textContent = error instanceof Error ? error.message : '背景图导入失败';
+    }
+    refreshCollagePreview();
+  });
   rongjingForm.addEventListener('submit', event => {
     event.preventDefault();
     const form = new FormData(rongjingForm);

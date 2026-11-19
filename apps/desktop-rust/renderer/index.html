@@ -406,6 +406,13 @@
               <label>边距<input name="collagePadding" type="number" value="8" min="0" max="40" step="1" required></label>
               <label>底色<input name="collageColor" type="color" value="#ffffff"></label>
             </div>
+            <div class="rongjing-options">
+              <label>背景<select name="collageBackground"><option value="auto">自动模糊</option><option value="color">纯色</option><option value="image">自选图片</option></select></label>
+              <label id="rongjing-collage-blur">模糊<input type="range" name="collageBlur" min="0" max="50" value="32" aria-label="拼图背景模糊强度"></label>
+              <label class="rongjing-file-choice" id="rongjing-collage-background-choice" hidden>选择背景图<input id="rongjing-collage-background-file" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff"></label>
+              <input type="hidden" name="collageBackgroundId">
+            </div>
+            <div id="rongjing-collage-background-notice" role="status"></div>
           </details>
           <div id="rongjing-actions"></div>
         </form>

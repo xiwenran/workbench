@@ -16,6 +16,20 @@ pub(super) struct Job {
     background: Option<Source>,
     blur: u32,
     format: ImageFormat,
+    appearance: Appearance,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Appearance {
+    Legacy,
+    Auto,
+    Color,
+    Image,
+}
+
+struct Backdrop {
+    source: Option<RgbImage>,
+    cached: Option<RgbImage>,
 }
 
 impl Job {
@@ -47,14 +61,39 @@ impl Job {
                 capture(file, root)
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let appearance = match input.get("appearance") {
+            None => Appearance::Legacy,
+            Some(settings) => match settings["background"].as_str() {
+                Some("auto") => Appearance::Auto,
+                Some("color") => Appearance::Color,
+                Some("image") => Appearance::Image,
+                _ => return Err("请选择拼图背景方式".into()),
+            },
+        };
         let background = if input["backgroundId"].is_null() {
+            if appearance == Appearance::Image {
+                return Err("请先上传拼图背景图".into());
+            }
             None
         } else {
+            if !matches!(appearance, Appearance::Legacy | Appearance::Image) {
+                return Err("当前拼图背景方式无需上传背景图".into());
+            }
             let id = input["backgroundId"].as_str().ok_or("拼图背景标识无效")?;
             let (file, directory) = uploaded_background(root, id)?;
             Some(capture(file, directory)?)
         };
-        let blur = number(input, "backgroundBlur", 0, 50, Some(0))?;
+        let blur = number(
+            input,
+            "backgroundBlur",
+            0,
+            50,
+            Some(if appearance == Appearance::Legacy {
+                0
+            } else {
+                32
+            }),
+        )?;
         let source_name = input["sourceName"]
             .as_str()
             .filter(|name| !name.trim().is_empty());
@@ -70,6 +109,7 @@ impl Job {
             background,
             blur,
             format,
+            appearance,
         })
     }
 
@@ -78,8 +118,8 @@ impl Job {
     }
 
     pub(super) fn preview(&self) -> Result<std::fs::File, String> {
-        let background = self.background.as_ref().map(load_image).transpose()?;
-        let picture = self.render(&self.sources, background.as_ref(), || Ok(()))?;
+        let mut backdrop = self.backdrop()?;
+        let picture = self.render(&self.sources, &mut backdrop, || Ok(()))?;
         let mut file = tempfile::tempfile().map_err(|_| "无法暂存拼图预览")?;
         picture
             .write_to(&mut file, ImageFormat::Png)
@@ -87,32 +127,83 @@ impl Job {
         Ok(file)
     }
 
+    fn backdrop(&self) -> Result<Backdrop, String> {
+        Ok(Backdrop {
+            source: self.background.as_ref().map(load_image).transpose()?,
+            cached: None,
+        })
+    }
+
     fn render(
         &self,
         sources: &[Source],
-        background: Option<&RgbImage>,
+        backdrop: &mut Backdrop,
         active: impl Fn() -> Result<(), String>,
     ) -> Result<RgbImage, String> {
         let first = load_image(sources.first().ok_or("没有可拼图的图片")?)?;
-        let geometry = self.layout.geometry(first.dimensions())?;
-        let mut picture = match background {
-            Some(image) => {
-                let fitted = cover(image, geometry.width, geometry.height);
-                if self.blur > 0 {
-                    imageops::blur(&fitted, self.blur as f32)
-                } else {
-                    fitted
-                }
-            }
-            None => RgbImage::from_pixel(geometry.width, geometry.height, self.layout.color),
+        let legacy = self.appearance == Appearance::Legacy;
+        let geometry = self.layout.geometry(
+            first.dimensions(),
+            if legacy { self.layout.height } else { 0 },
+        )?;
+        let mut content = match (legacy, &backdrop.source) {
+            (true, Some(image)) => blur(
+                cover(image, geometry.width, geometry.height, false),
+                self.blur,
+            ),
+            _ => RgbImage::from_pixel(geometry.width, geometry.height, self.layout.color),
         };
-        self.layout.place(&mut picture, &first, &geometry, 0)?;
+        self.layout
+            .place(&mut content, &first, &geometry, 0, !legacy);
         drop(first);
         for (slot, source) in sources.iter().enumerate().skip(1) {
             active()?;
             let image = load_image(source)?;
-            self.layout.place(&mut picture, &image, &geometry, slot)?;
+            self.layout
+                .place(&mut content, &image, &geometry, slot, !legacy);
         }
+        if legacy {
+            return Ok(content);
+        }
+        let width = geometry.width;
+        let height = if self.layout.height == 0 {
+            geometry.height
+        } else {
+            self.layout.height
+        };
+        let use_backdrop = self.appearance != Appearance::Color;
+        let mut picture = if use_backdrop {
+            if backdrop
+                .cached
+                .as_ref()
+                .is_none_or(|image| image.dimensions() != (width, height))
+            {
+                let source = backdrop.source.as_ref().unwrap_or(&content);
+                backdrop.cached = Some(blur(cover(source, width, height, true), self.blur));
+                if self.appearance == Appearance::Auto
+                    && self.layout.height == 0
+                    && backdrop.source.is_none()
+                {
+                    backdrop.source = Some(content.clone());
+                }
+            }
+            backdrop.cached.as_ref().ok_or("拼图底图未生成")?.clone()
+        } else {
+            RgbImage::from_pixel(width, height, self.layout.color)
+        };
+        let inset = if use_backdrop {
+            ((f64::from(width) * 0.045).round() as u32).min((height - 1) / 2)
+        } else {
+            0
+        };
+        draw_contained(
+            &mut picture,
+            &content,
+            inset,
+            inset,
+            width - 2 * inset,
+            height - 2 * inset,
+        );
         Ok(picture)
     }
 
@@ -126,13 +217,12 @@ impl Job {
         id: &str,
     ) -> Result<(), String> {
         check_running(backend, job)?;
-        let background = self.background.as_ref().map(load_image).transpose()?;
+        let mut backdrop = self.backdrop()?;
         let ext = extension(self.format)?;
         let mut output = None;
         for (index, sources) in self.sources.chunks(self.layout.capacity()).enumerate() {
             check_running(backend, job)?;
-            let picture =
-                self.render(sources, background.as_ref(), || check_running(backend, job))?;
+            let picture = self.render(sources, &mut backdrop, || check_running(backend, job))?;
             let mut encoded = Cursor::new(Vec::new());
             if self.format == ImageFormat::Jpeg {
                 image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 95)
@@ -282,7 +372,11 @@ impl Layout {
         (self.rows * self.cols) as usize + usize::from(self.hero)
     }
 
-    fn geometry(&self, (first_w, first_h): (u32, u32)) -> Result<Geometry, String> {
+    fn geometry(
+        &self,
+        (first_w, first_h): (u32, u32),
+        fixed_height: u32,
+    ) -> Result<Geometry, String> {
         let inner = self.width - self.padding * 2;
         let cell_width = (inner - self.gap * (self.cols - 1)) / self.cols;
         let spaces = self.padding * 2 + self.gap * (self.rows - 1 + u32::from(self.hero));
@@ -291,7 +385,7 @@ impl Layout {
         } else {
             self.ratio
         };
-        let (hero_height, cell_height, height) = if self.height == 0 {
+        let (hero_height, cell_height, height) = if fixed_height == 0 {
             let scaled = |width| (f64::from(width) / ratio).round_ties_even().max(1.0) as u32;
             let hero_height = if self.hero { scaled(inner) } else { 0 };
             let cell_height = scaled(cell_width);
@@ -304,7 +398,7 @@ impl Layout {
                 u32::try_from(height).map_err(|_| "拼图画布过大")?,
             )
         } else {
-            let available = self.height - spaces;
+            let available = fixed_height - spaces;
             let hero_height = if self.hero {
                 ((f64::from(available) * 0.58).round_ties_even() as u32)
                     .clamp(1, available - self.rows)
@@ -314,7 +408,7 @@ impl Layout {
             (
                 hero_height,
                 (available - hero_height) / self.rows,
-                self.height,
+                fixed_height,
             )
         };
         media::check_image_size(self.width, height)?;
@@ -333,7 +427,8 @@ impl Layout {
         image: &RgbImage,
         size: &Geometry,
         index: usize,
-    ) -> Result<(), String> {
+        preserve: bool,
+    ) {
         let (left, top, width, height) = if self.hero && index == 0 {
             (
                 self.padding,
@@ -356,17 +451,53 @@ impl Layout {
                 size.cell_height,
             )
         };
-        imageops::replace(
-            output,
-            &cover(image, width, height),
-            i64::from(left),
-            i64::from(top),
-        );
-        Ok(())
+        if preserve {
+            draw_contained(output, image, left, top, width, height);
+        } else {
+            imageops::replace(
+                output,
+                &cover(image, width, height, false),
+                i64::from(left),
+                i64::from(top),
+            );
+        }
     }
 }
 
-fn cover(source: &RgbImage, width: u32, height: u32) -> RgbImage {
+fn draw_contained(
+    output: &mut RgbImage,
+    source: &RgbImage,
+    left: u32,
+    top: u32,
+    width: u32,
+    height: u32,
+) {
+    let scale = (f64::from(width) / f64::from(source.width()))
+        .min(f64::from(height) / f64::from(source.height()));
+    let w = (f64::from(source.width()) * scale)
+        .round()
+        .clamp(1.0, f64::from(width)) as u32;
+    let h = (f64::from(source.height()) * scale)
+        .round()
+        .clamp(1.0, f64::from(height)) as u32;
+    let fitted = imageops::resize(source, w, h, imageops::FilterType::Lanczos3);
+    imageops::replace(
+        output,
+        &fitted,
+        i64::from(left + (width - w) / 2),
+        i64::from(top + (height - h) / 2),
+    );
+}
+
+fn blur(image: RgbImage, sigma: u32) -> RgbImage {
+    if sigma > 0 {
+        imageops::blur(&image, sigma as f32)
+    } else {
+        image
+    }
+}
+
+fn cover(source: &RgbImage, width: u32, height: u32, overscan: bool) -> RgbImage {
     let (sw, sh) = source.dimensions();
     let (sw64, sh64, width64, height64) = (
         u64::from(sw),
@@ -374,8 +505,15 @@ fn cover(source: &RgbImage, width: u32, height: u32) -> RgbImage {
         u64::from(width),
         u64::from(height),
     );
-    let crop_w = (sh64 * width64 / height64).clamp(1, sw64) as u32;
-    let crop_h = (sw64 * height64 / width64).clamp(1, sh64) as u32;
+    let zoom = |dimension: u64| {
+        if overscan {
+            (dimension * 100 / 108).max(1)
+        } else {
+            dimension
+        }
+    };
+    let crop_w = zoom((sh64 * width64 / height64).clamp(1, sw64)) as u32;
+    let crop_h = zoom((sw64 * height64 / width64).clamp(1, sh64)) as u32;
     let cropped = imageops::crop_imm(source, (sw - crop_w) / 2, (sh - crop_h) / 2, crop_w, crop_h);
     imageops::resize(&*cropped, width, height, imageops::FilterType::Lanczos3)
 }
@@ -387,20 +525,19 @@ fn rongjing_collage_keeps_hero_order_spacing_and_output_size() {
         "outputWidth":100,"outputHeight":132,"cellAspectRatio":0,"backgroundColor":"#fff"});
     let layout = Layout::load(&spec).unwrap();
     assert_eq!(layout.capacity(), 3);
-    let size = layout.geometry((48, 32)).unwrap();
+    let size = layout.geometry((48, 32), layout.height).unwrap();
     let mut output = RgbImage::from_pixel(size.width, size.height, layout.color);
     for (index, color) in [Rgb([255, 0, 0]), Rgb([0, 255, 0]), Rgb([0, 0, 255])]
         .into_iter()
         .enumerate()
     {
-        layout
-            .place(
-                &mut output,
-                &RgbImage::from_pixel(48, 32, color),
-                &size,
-                index,
-            )
-            .unwrap();
+        layout.place(
+            &mut output,
+            &RgbImage::from_pixel(48, 32, color),
+            &size,
+            index,
+            false,
+        );
     }
     assert_eq!(output.dimensions(), (100, 132));
     assert_eq!(*output.get_pixel(12, 15), Rgb([255, 0, 0]));
@@ -420,13 +557,14 @@ fn rongjing_collage_keeps_hero_order_spacing_and_output_size() {
             capture(file, root.clone()).unwrap()
         })
         .collect();
-    let job = Job {
+    let mut job = Job {
         layout,
         sources,
         background: None,
         blur: 0,
         format: ImageFormat::Png,
         name: "拼图".into(),
+        appearance: Appearance::Legacy,
     };
     let mut file = job.preview().unwrap();
     use std::io::{Read, Seek};
@@ -434,4 +572,17 @@ fn rongjing_collage_keeps_hero_order_spacing_and_output_size() {
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).unwrap();
     assert_eq!(decode(&bytes).unwrap(), output);
+
+    job.appearance = Appearance::Auto;
+    job.blur = 3;
+    let mut backdrop = job.backdrop().unwrap();
+    let first = job
+        .render(&job.sources[..1], &mut backdrop, || Ok(()))
+        .unwrap();
+    let next = job
+        .render(&job.sources[1..2], &mut backdrop, || Ok(()))
+        .unwrap();
+    assert_eq!(first.dimensions(), (100, 132));
+    assert_eq!(first.get_pixel(50, 2), next.get_pixel(50, 2));
+    assert_ne!(first, next);
 }
