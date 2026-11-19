@@ -13,6 +13,7 @@
       <span class="workspace-brand" id="workspace-title">工作台</span>
       <nav><button class="nav-current module-button" id="conversation-nav" type="button" aria-current="page">AI 对话</button><button class="module-button" id="visual-nav" type="button">图片创作</button><button class="module-button" id="rongjing-nav" type="button">融景</button><button class="module-button" id="video-nav" type="button">视频制作</button><button class="module-button" id="products-nav" type="button">商品管理</button><button class="module-button" id="publishing-nav" type="button">发布管理</button><button class="module-button" id="research-nav" type="button">内容雷达</button><button class="module-button" id="knowledge-nav" type="button">知识库</button><button class="module-button" id="history-nav" type="button">创作记录</button><button class="module-button" id="skills-nav" type="button">扩展技能</button></nav>
       <button class="module-button" id="mobile-nav" type="button" hidden>抖音草稿</button>
+      <button class="module-button" id="settings-nav" type="button">设置</button>
     </aside>
     <div class="conversation-layout">
       <aside class="sessions" aria-label="会话列表">
@@ -54,6 +55,13 @@
         </form>
       </main>
     </div>
+    <main id="settings-page" class="rongjing-page" hidden>
+      <header class="rongjing-header"><h1>设置</h1></header>
+      <div class="settings-main">
+        <div class="settings-section-label">外部连接</div>
+        <div id="github-settings"></div>
+      </div>
+    </main>
     <main id="visual-page" class="rongjing-page" hidden>
       <header class="rongjing-header"><h1>图片创作</h1><div class="rongjing-source-controls"><button type="button" id="visual-ingest-open">导入正文</button><button type="button" id="visual-reset">新建</button></div></header>
       <p id="visual-ingest-result" class="directory-notice" role="status"></p>

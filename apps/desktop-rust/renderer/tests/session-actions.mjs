@@ -17,6 +17,7 @@ wasm=(await WebAssembly.instantiate(await readFile(process.argv[2]),{workbench_d
   subscribe_events(p,l,generation){subscriptions.push([read(p,l),generation]);},
   set_composer(p,l){composer=JSON.parse(read(p,l));},
   post(p,l,b,s,id){writes.push([read(p,l),JSON.parse(read(b,s)),id]);},
+  put(){},
   patch(p,l,b,s,id){patches.push([read(p,l),JSON.parse(read(b,s)),id]);},
   delete_request(p,l,id){deletes.push([read(p,l),id]);},
 }})).instance.exports;

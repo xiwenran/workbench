@@ -204,6 +204,9 @@ const productPreview = document.getElementById('product-preview');
 const productTrash = document.getElementById('product-trash');
 const knowledgePage = document.getElementById('knowledge-page');
 const knowledgeNav = document.getElementById('knowledge-nav');
+const settingsPage = document.getElementById('settings-page');
+const settingsNav = document.getElementById('settings-nav');
+const githubSettings = document.getElementById('github-settings');
 const knowledgeLibraries = document.getElementById('knowledge-libraries');
 const knowledgeRoots = document.getElementById('knowledge-roots');
 const knowledgeOrder = document.getElementById('knowledge-order');
@@ -293,6 +296,7 @@ const elements = new Map([
   [76, feedbackTrendAccount], [77, feedbackTrendOutput],
   [78, document.getElementById('plugins-list')], [79, document.getElementById('plugin-dialog-body')],
   [80, document.getElementById('knowledge-draft-status')],
+  [90, githubSettings],
 ]);
 let wasm;
 let eventSource;
@@ -513,7 +517,11 @@ const dom = {
     if (element >= 14) mediaMarkup.set(element, markup);
     const feedbackSelector = target === feedbackImportTarget || target === feedbackRemoteTarget || target === feedbackTrendAccount;
     const retainedTarget = feedbackSelector ? target.value : '';
+    const focusedSetting = target === githubSettings && target.contains(document.activeElement) ? document.activeElement.name : '';
     target.innerHTML = markup;
+    if (focusedSetting) {
+      target.querySelector(`select[name="${CSS.escape(focusedSetting)}"]:not(:disabled)`)?.focus({ preventScroll: true });
+    }
     if (target === knowledgeDocument) {
       clearTimeout(knowledgeReadingTimer);
       pendingReadingOffset = undefined;
@@ -592,6 +600,9 @@ const dom = {
   },
   post(ptr, len, body, size, id) {
     request(read(ptr, len), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: read(body, size) }, id);
+  },
+  put(ptr, len, body, size, id) {
+    request(read(ptr, len), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: read(body, size) }, id);
   },
   patch(ptr, len, body, size, id) {
     request(read(ptr, len), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: read(body, size) }, id);
@@ -774,6 +785,7 @@ function changePreviewPage(direction) {
 }
 
 function activateModule(module) {
+  const settingsOpen = !settingsPage.hidden;
   if (!knowledgePage.hidden && module !== 'knowledge') flushKnowledgeReading();
   rongjingPage.hidden = module !== 'rongjing';
   videoPage.hidden = module !== 'video';
@@ -785,8 +797,9 @@ function activateModule(module) {
   historyPage.hidden = module !== 'history';
   if (researchPage) researchPage.hidden = module !== 'research';
   skillsPage.hidden = module !== 'skills';
+  settingsPage.hidden = module !== 'settings';
   document.querySelector('.conversation-layout').hidden = module !== 'conversation';
-  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [visualNav, 'visual'], [publishingNav, 'publishing'], [productsNav, 'products'], [mobileNav,'mobile'], [researchNav, 'research'], [knowledgeNav, 'knowledge'], [historyNav, 'history'], [skillsNav, 'skills']]) {
+  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [visualNav, 'visual'], [publishingNav, 'publishing'], [productsNav, 'products'], [mobileNav,'mobile'], [researchNav, 'research'], [knowledgeNav, 'knowledge'], [historyNav, 'history'], [skillsNav, 'skills'], [settingsNav, 'settings']]) {
     if (!button) continue;
     const selected = module === name;
     button.classList.toggle('nav-current', selected);
@@ -794,6 +807,8 @@ function activateModule(module) {
     else button.removeAttribute('aria-current');
   }
   if (module === 'rongjing') wasm.open_rongjing();
+  if (settingsOpen && module !== 'settings') wasm.close_github_settings();
+  if (!settingsOpen && module === 'settings') wasm.open_github_settings();
   if (module === 'skills') {
     if (document.getElementById('plugins-list').hidden) wasm.load_skills(false);
     else wasm.load_plugins(false);
@@ -5259,6 +5274,22 @@ try {
   knowledgeNav.addEventListener('click', () => {
     if (wasm.open_knowledge_conversation()) activateModule('conversation');
     else activateModule('knowledge');
+  });
+  settingsNav.addEventListener('click', () => activateModule('settings'));
+  const githubAction = (kind, value = '') => {
+    transfer(JSON.stringify({ kind, value }), (ptr, len) => wasm.github_settings_action(ptr, len));
+  };
+  githubSettings.addEventListener('click', event => {
+    const button = event.target.closest('[data-github-action]');
+    if (button) githubAction(button.dataset.githubAction);
+  });
+  githubSettings.addEventListener('change', event => {
+    if (event.target.matches('#github-mapping-form select')) githubAction(event.target.name, event.target.value);
+  });
+  githubSettings.addEventListener('submit', event => {
+    if (!event.target.matches('#github-mapping-form')) return;
+    event.preventDefault();
+    githubAction('save');
   });
   document.getElementById('knowledge-register').addEventListener('click', async event => {
     const button = event.currentTarget;

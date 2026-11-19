@@ -11,6 +11,7 @@ mod composer;
 mod conversation_text;
 mod live;
 mod history;
+mod github;
 mod knowledge;
 mod knowledge_markdown;
 #[path = "../../src/model_choice.rs"]
@@ -35,6 +36,7 @@ extern "C" {
     fn subscribe_events(uri: *const u8, len: usize, generation: u32);
     fn set_composer(state: *const u8, len: usize);
     fn post(uri: *const u8, len: usize, body: *const u8, size: usize, request: u32);
+    fn put(uri: *const u8, len: usize, body: *const u8, size: usize, request: u32);
     fn patch(uri: *const u8, len: usize, body: *const u8, size: usize, request: u32);
     fn delete_request(uri: *const u8, len: usize, request: u32);
     fn pick_directory();
@@ -166,6 +168,7 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
     if skills::receive(request, status, result.as_ref().ok()) { return; }
     if plugins::receive(request, status, result.as_ref().ok()) { return; }
     if history::receive(request, status, result.as_ref().ok()) { return; }
+    if github::receive(request, status, result.as_ref().ok()) { return; }
     if visual::receive(request, status, result.as_ref().ok()) { return; }
     if knowledge::receive(request, status, result.as_ref().ok()) { return; }
     if publishing::receive(request, status, result.as_ref().ok()) { return; }
