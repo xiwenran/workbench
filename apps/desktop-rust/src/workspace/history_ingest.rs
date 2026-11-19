@@ -325,7 +325,7 @@ fn recover_pending(project: &str, root: &Dir, path: &Path) -> Result<bool, Box<d
     Ok(recovered)
 }
 
-fn project_directory(
+pub(super) fn project_directory(
     workspace: &Workspace,
     id: &str,
 ) -> Result<(Value, PathBuf, Dir), Box<dyn Error>> {
@@ -533,7 +533,7 @@ pub(crate) fn apply(
         "backupDirectory":plan.documents.iter().any(|document| document.before.is_some()).then(|| archive.path.join("previous"))}))
 }
 
-fn create(dir: &Dir, name: &str, data: &[u8]) -> io::Result<()> {
+pub(super) fn create(dir: &Dir, name: &str, data: &[u8]) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options
         .write(true)
@@ -545,12 +545,12 @@ fn create(dir: &Dir, name: &str, data: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn move_record(from: &Dir, to: &Dir, name: &str) -> io::Result<()> {
+pub(super) fn move_record(from: &Dir, to: &Dir, name: &str) -> io::Result<()> {
     crate::file_identity::rename_relative_noclobber(from, to, std::ffi::OsStr::new(name))
 }
 
 #[cfg(windows)]
-fn move_record(from: &Dir, to: &Dir, name: &str) -> io::Result<()> {
+pub(super) fn move_record(from: &Dir, to: &Dir, name: &str) -> io::Result<()> {
     use cap_std::fs::OpenOptionsExt;
     let mut options = OpenOptions::new();
     options
