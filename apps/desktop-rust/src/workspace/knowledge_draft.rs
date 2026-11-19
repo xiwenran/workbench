@@ -46,7 +46,13 @@ pub(crate) fn save(app_data: &Path, input: &Value) -> Result<Value, String> {
         return Err("草稿已更新，请重新打开后合并".into());
     }
     if normalize_newlines(&original.text, text) == original.text {
-        return Err("草稿没有修改，已保留原草稿".into());
+        if previous.is_null() {
+            reader.unchanged(app_data)?;
+            return Ok(reply(&previous, &original.text));
+        }
+        if previous["baseSha256"] != source {
+            return Err("草稿没有修改，已保留原草稿".into());
+        }
     }
     let verify_source = || -> Result<(), String> {
         reader.unchanged(app_data)?;
@@ -319,7 +325,12 @@ fn knowledge_draft_restores_legacy_and_persists_edits_without_writing_the_page()
     let mut next = input;
     next["expectedVersion"] = saved["version"].clone();
     next["content"] = "# 再编辑\n".into();
-    assert_eq!(save(&app, &next).unwrap()["content"], "# 再编辑\n");
+    let edited = save(&app, &next).unwrap();
+    assert_eq!(edited["content"], "# 再编辑\n");
+    next["expectedVersion"] = edited["version"].clone();
+    next["content"] = concurrent.into();
+    assert!(save(&app, &next).unwrap()["content"].is_null());
+    assert!(load(&app, library, scope, path).unwrap()["content"].is_null());
     let previous = app
         .join("knowledge-edits")
         .join(document_folder(&reader, path))

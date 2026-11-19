@@ -214,6 +214,9 @@ const knowledgeConnections = document.getElementById('knowledge-connections');
 const knowledgeEditorDialog = document.getElementById('knowledge-editor-dialog');
 let pendingKnowledgeSection = '';
 let selectedKnowledgeText = '';
+let knowledgeDraftTimer;
+let knowledgeAfterDraft;
+let knowledgeDraftComposing = false;
 const historyPage = document.getElementById('history-page');
 const historyNav = document.getElementById('history-nav');
 const researchNav = document.getElementById('research-nav');
@@ -283,6 +286,7 @@ const elements = new Map([
   [75, document.getElementById('feedback-remote-preview')],
   [76, feedbackTrendAccount], [77, feedbackTrendOutput],
   [78, document.getElementById('plugins-list')], [79, document.getElementById('plugin-dialog-body')],
+  [80, document.getElementById('knowledge-draft-status')],
 ]);
 let wasm;
 let eventSource;
@@ -295,6 +299,13 @@ function deliver(request, status, buffer) {
   const ptr = wasm.allocate(buffer.byteLength);
   new Uint8Array(wasm.memory.buffer, ptr, buffer.byteLength).set(new Uint8Array(buffer));
   wasm.receive(request, status, ptr, buffer.byteLength);
+  const draftAck = wasm.take_knowledge_draft_ack();
+  if (draftAck === 1 && knowledgeEditorDialog.open) {
+    if (knowledgeAfterDraft) finishKnowledgeEdit(knowledgeAfterDraft);
+    else scheduleKnowledgeDraft();
+  } else if (draftAck === 2) {
+    knowledgeAfterDraft = undefined;
+  }
   if (wasm.take_knowledge_save_ack() && knowledgeEditorDialog.open) knowledgeEditorDialog.close();
   if ((!historyPage.hidden && wasm.open_history_conversation()) || (!visualPage.hidden && wasm.open_visual_conversation())
     || (!knowledgePage.hidden && wasm.open_knowledge_conversation())
@@ -568,6 +579,35 @@ function visualSettings(form) {
 
 function knowledgeAction(kind, value = '') {
   transfer(JSON.stringify({ kind, value }), (ptr, len) => wasm.knowledge_action(ptr, len));
+}
+
+function scheduleKnowledgeDraft() {
+  clearTimeout(knowledgeDraftTimer);
+  if (!knowledgeEditorDialog.open || knowledgeDraftComposing || !wasm.knowledge_draft_ready() || !wasm.knowledge_draft_dirty()
+    || wasm.knowledge_edit_busy()) return;
+  knowledgeDraftTimer = setTimeout(() => knowledgeAction('edit-draft-save'), 600);
+}
+
+function finishKnowledgeEdit(action) {
+  clearTimeout(knowledgeDraftTimer);
+  if (knowledgeDraftComposing) return;
+  if (wasm.knowledge_draft_busy()) {
+    knowledgeAfterDraft = action;
+    return;
+  }
+  if (wasm.knowledge_edit_busy()) return;
+  if (wasm.knowledge_draft_dirty() && wasm.knowledge_draft_ready()) {
+    knowledgeAfterDraft = action;
+    knowledgeAction('edit-draft-save');
+    return;
+  }
+  knowledgeAfterDraft = undefined;
+  if (action === 'close') {
+    if (!wasm.knowledge_draft_dirty()) knowledgeEditorDialog.close();
+  } else {
+    const contents = knowledgeEditorDialog.querySelector('textarea[name="content"]');
+    if (contents) knowledgeAction('edit-preview', contents.value);
+  }
 }
 
 function focusKnowledgeHeading(section) {
@@ -5138,18 +5178,50 @@ try {
   });
   knowledgeEditorDialog.addEventListener('submit', event => {
     event.preventDefault();
-    const action = event.submitter?.hasAttribute('data-save-knowledge-draft') ? 'edit-draft-save' : 'edit-preview';
-    knowledgeAction(action, new FormData(event.target).get('content') ?? '');
+    if (knowledgeDraftComposing) return;
+    knowledgeAction('edit-draft-input', new FormData(event.target).get('content') ?? '');
+    if (event.submitter?.hasAttribute('data-save-knowledge-draft')) {
+      clearTimeout(knowledgeDraftTimer);
+      knowledgeAction('edit-draft-save');
+    } else {
+      finishKnowledgeEdit('preview');
+    }
+  });
+  knowledgeEditorDialog.addEventListener('input', event => {
+    if (!event.target.matches('textarea[name="content"]')) return;
+    knowledgeAction('edit-draft-input', event.target.value);
+    if (event.isComposing) clearTimeout(knowledgeDraftTimer);
+    else scheduleKnowledgeDraft();
+  });
+  knowledgeEditorDialog.addEventListener('compositionstart', () => {
+    knowledgeDraftComposing = true;
+    clearTimeout(knowledgeDraftTimer);
+  });
+  knowledgeEditorDialog.addEventListener('compositionend', () => {
+    knowledgeDraftComposing = false;
+    scheduleKnowledgeDraft();
   });
   knowledgeEditorDialog.addEventListener('click', event => {
     const action = event.target.closest('[data-knowledge-edit]');
     if (action) knowledgeAction(action.dataset.knowledgeEdit);
-    if (event.target.closest('[data-knowledge-editor-close]') && !wasm.knowledge_edit_busy()) knowledgeEditorDialog.close();
+    if (event.target.closest('[data-knowledge-editor-close]')) finishKnowledgeEdit('close');
   });
   knowledgeEditorDialog.addEventListener('cancel', event => {
-    if (wasm.knowledge_edit_busy()) event.preventDefault();
+    event.preventDefault();
+    finishKnowledgeEdit('close');
   });
-  knowledgeEditorDialog.addEventListener('close', () => knowledgeAction('edit-close'));
+  knowledgeEditorDialog.addEventListener('close', () => {
+    clearTimeout(knowledgeDraftTimer);
+    knowledgeAfterDraft = undefined;
+    knowledgeDraftComposing = false;
+    knowledgeAction('edit-close');
+  });
+  window.addEventListener('beforeunload', event => {
+    if (knowledgeEditorDialog.open && wasm.knowledge_draft_dirty()) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
   document.addEventListener('selectionchange', () => {
     if (knowledgePage.hidden) return;
     const control = knowledgeDocument.querySelector('[data-quote-knowledge]');
