@@ -18,6 +18,7 @@ class UiReader:
     def __init__(self, control):
         self.control = control
         self.process = None
+        self.native = None
         self.log = None
         self.buffer = bytearray()
 
@@ -36,33 +37,81 @@ class UiReader:
                 'CLASSPATH='+remote+':/data/local/tmp/scrcpy-draft-'+self.control.instance+'.jar app_process / DraftUiReader'],
                 stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=self.log,bufsize=0)
             deadline = time.monotonic()+10
-            while True:
-                line=self._line(deadline)
-                if line==b'READY':break
-                self.log.write(line+b'\n');self.log.flush()
+            executable = os.environ.get('WORKBENCH_MOBILE_UI_EXE')
+            if executable:
+                if not Path(executable).is_absolute():
+                    raise RuntimeError('工作台界面读取组件路径无效')
+                write_fd, read_fd = self.process.stdin.fileno(), self.process.stdout.fileno()
+                self.native = subprocess.Popen([executable, '--mobile-ui-reader', str(write_fd), str(read_fd)],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, pass_fds=(write_fd, read_fd), bufsize=0)
+                if self._native_line(deadline).get('ready') is not True:
+                    raise RuntimeError('工作台界面读取组件未完成握手')
+            else:
+                while True:
+                    line=self._line(deadline)
+                    if line==b'READY':break
+                    self.log.write(line+b'\n');self.log.flush()
             self.control.record('ui_reader_ready', backend='persistent-all-windows-clear-cache')
             return self
         except BaseException:
             self.close()
             raise
 
-    def _line(self, deadline: float) -> bytes:
+    def _line(self, deadline: float, process=None, limit: int = 4 * 1024 * 1024) -> bytes:
+        process = self.process if process is None else process
         while b'\n' not in self.buffer:
             remaining = deadline-time.monotonic()
             if remaining <= 0:
                 raise RuntimeError('只读界面组件超时，停止，不读取旧树')
-            ready,_,_ = select.select([self.process.stdout],[],[],remaining)
+            ready,_,_ = select.select([process.stdout],[],[],remaining)
             if not ready:
                 raise RuntimeError('只读界面组件超时，停止，不读取旧树')
-            chunk = os.read(self.process.stdout.fileno(),65536)
+            chunk = os.read(process.stdout.fileno(),65536)
             if not chunk:
                 raise RuntimeError('只读界面组件已退出，查看本次 reader.log')
             self.buffer.extend(chunk)
-            if len(self.buffer)>4*1024*1024:
+            if len(self.buffer)>limit:
                 raise RuntimeError('界面响应超过大小上限')
         line,_,rest = self.buffer.partition(b'\n')
         self.buffer = bytearray(rest)
         return bytes(line).rstrip(b'\r')
+
+    def _native_line(self, deadline):
+        line = self._line(deadline, self.native, limit=8*1024*1024)
+        try:
+            result = json.loads(line)
+        except (ValueError, UnicodeError) as error:
+            raise RuntimeError('工作台界面读取回执格式无效') from error
+        if not isinstance(result, dict):
+            raise RuntimeError('工作台界面读取回执格式无效')
+        return result
+
+    def dump_with_nodes(self, request_id, timeout=8):
+        if self.native is None:
+            return self.dump(request_id, timeout=timeout), None
+        if not request_id or len(request_id) > 64 or any(c not in '0123456789abcdefghijklmnopqrstuvwxyz-' for c in request_id):
+            raise ValueError('非法界面读取编号')
+        deadline = time.monotonic()+timeout
+        packet = {'id': request_id, 'timeout_ms': min(8000, max(1, int(timeout*1000)))}
+        try:
+            self.native.stdin.write(json.dumps(packet).encode('utf-8')+b'\n')
+            self.native.stdin.flush()
+        except OSError as error:
+            raise RuntimeError('工作台界面读取组件已退出') from error
+        data = self._native_line(deadline)
+        if data.get('id') != request_id:
+            raise RuntimeError('界面响应与本次截图编号不符')
+        if isinstance(data.get('error'), str):
+            raise RuntimeError(data['error'])
+        if not isinstance(data.get('xml'), str) or not isinstance(data.get('nodes'), list):
+            raise RuntimeError('工作台界面读取回执缺少当次证据')
+        try:
+            raw = base64.b64decode(data['xml'], validate=True)
+        except ValueError as error:
+            raise RuntimeError('工作台界面读取证据格式无效') from error
+        if time.monotonic() >= deadline:
+            raise RuntimeError('只读界面组件超时，停止，不读取旧树')
+        return raw, data['nodes']
 
     def dump(self, request_id: str, timeout: float = 8) -> bytes:
         if not request_id or any(c not in '0123456789abcdefghijklmnopqrstuvwxyz-' for c in request_id):
@@ -84,6 +133,24 @@ class UiReader:
             self.log.flush()
 
     def close(self):
+        try:
+            self._close_native()
+        finally:
+            self._close_device()
+
+    def _close_native(self):
+        if self.native:
+            try:
+                self.native.stdin.close()
+                self.native.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.native.kill()
+                self.native.wait(timeout=3)
+            finally:
+                self.native.stdout.close()
+                self.native=None
+
+    def _close_device(self):
         if self.process:
             try:
                 self.process.stdin.write(b'EXIT\n');self.process.stdin.flush()

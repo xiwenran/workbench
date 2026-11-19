@@ -1,16 +1,31 @@
 import argparse
+import base64
 import io
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import worker
 
 
 class WorkerRecoveryTests(unittest.TestCase):
+    def test_native_screen_returns_the_matching_snapshot_without_legacy_reparse(self):
+        reader = worker.draft.UiReader(None)
+        reader.native = SimpleNamespace(stdin=io.BytesIO())
+        xml = b'<hierarchy />'
+        lines = [{'text': '本次相册'}]
+        current = dict(id='abc-0001', xml=base64.b64encode(xml).decode('ascii'), nodes=lines)
+        with patch.object(reader, '_native_line', side_effect=[current, current]), patch.object(reader, 'dump') as legacy:
+            self.assertEqual(reader.dump_with_nodes('abc-0001', timeout=1), (xml, lines))
+            self.assertEqual(json.loads(reader.native.stdin.getvalue()), {'id': 'abc-0001', 'timeout_ms': 1000})
+            with self.assertRaisesRegex(RuntimeError, '编号不符'):
+                reader.dump_with_nodes('abc-0002', timeout=1)
+            legacy.assert_not_called()
+
     def test_started_task_in_own_album_recovers_without_creating_again(self):
         state={'status':'ui_started','serial':'test','account':'老师','album':'ND_abc12345','images':[{}],'cover_text':'测试','music':'测试'}
         with tempfile.TemporaryDirectory() as folder:

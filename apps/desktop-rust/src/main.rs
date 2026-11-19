@@ -8,6 +8,8 @@ mod conversation_text;
 mod conversations;
 mod file_identity;
 mod media;
+#[cfg(target_os = "macos")]
+mod mobile_ui;
 mod model_choice;
 mod native_commands;
 mod native_window;
@@ -25,6 +27,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_none() {
         return candidate::launch(None);
+    }
+    #[cfg(target_os = "macos")]
+    if args.next_if(|arg| arg == "--mobile-ui-reader").is_some() {
+        return mobile_ui::command(args);
     }
     if args.next_if(|arg| arg == "--check-bundle").is_some() {
         let profile = args.next().map(PathBuf::from).ok_or("用法：--check-bundle <独立试验配置目录>")?;

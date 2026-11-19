@@ -347,12 +347,13 @@ class Phone:
         remaining = min(8,max(.1,self.verification_deadline-time.monotonic())) if self.verification_deadline else 8
         request_id=f"{self.control.instance}-{self.control.sequence:04d}"
         try:
-            raw = self.reader.dump(request_id,timeout=remaining)
+            raw, lines = self.reader.dump_with_nodes(request_id,timeout=remaining)
         except RuntimeError as error:
             self.control.record("ui_read_failed",seconds=round(time.monotonic()-started,3),diagnostic=str(error),screenshot=str(self.shot))
             raise UiUnavailable(str(error)) from error
         self.shot.with_suffix(".xml").write_bytes(raw)
-        lines = parse_ui(raw)
+        if lines is None:
+            lines = parse_ui(raw)
         if not lines:
             raise UiUnavailable(f"当前抖音窗口无可读内容；不复用旧树：{self.shot}")
         self.shot.with_suffix(".ax.json").write_text(json.dumps(lines, ensure_ascii=False, indent=2))
