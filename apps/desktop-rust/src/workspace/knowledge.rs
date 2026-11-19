@@ -778,6 +778,54 @@ mod tests {
         let receipts = app_data.join("knowledge-attachments");
         fs::rename(receipts.join(format!("{id}.rust-done.json")), receipts.join("isolated-done.json")).unwrap();
         assert_eq!(attachments::reconcile(&app_data, &query).unwrap()["status"], "saved");
+        let legacy_id = uuid::Uuid::new_v4().to_string();
+        let attachment_dir = open_read_only(&vault.join("课堂/分组")).unwrap();
+        let destination_id = identify(&attachment_dir).unwrap();
+        #[allow(unused_mut)]
+        let mut destination = json!({"dev":destination_id.device,"ino":destination_id.inode});
+        #[cfg(windows)]
+        { destination["win32"] = json!([destination_id.device.to_string(),destination_id.inode.to_string()]); }
+        let mut connection = config["libraries"][0].clone();
+        connection["activationNonce"] = config["activationNonce"].clone();
+        let legacy = json!({"recordedAt":1700000000000_u64,"connection":connection,
+            "directory":"课堂/分组","targetIdentity":destination,"pageBefore":page["sha256"],
+            "pageAfter":format!("{:x}", Sha256::digest(preview["content"].as_str().unwrap())),
+            "receipt":{"previewId":legacy_id,"targetPath":preview["targetPath"],"pagePath":preview["pagePath"],
+                "sourceSha256":preview["sourceSha256"],"status":"partial","error":"等待回读"}});
+        let legacy_path = receipts.join(format!("{legacy_id}.{}.json", uuid::Uuid::new_v4()));
+        let old_bytes = legacy.to_string();
+        fs::write(&legacy_path, &old_bytes).unwrap();
+        let legacy_query = json!({"previewId":legacy_id});
+        let restored = attachments::reconcile(&app_data, &legacy_query).unwrap();
+        assert_eq!(restored["status"], "saved");
+        assert!(restored.get("error").is_none());
+        assert_eq!(fs::read_to_string(legacy_path).unwrap(), old_bytes);
+        #[cfg(not(windows))]
+        {
+            let old_profile = root.join("old-profile");
+            let old_receipts = old_profile.join("knowledge-attachments");
+            fs::create_dir_all(&old_receipts).unwrap();
+            let flat = json!({"root":vault,"allowedDirectories":["课堂"],"enabled":true,"readonly":true});
+            fs::write(old_profile.join("knowledge-library.json"), flat.to_string()).unwrap();
+            let old_id = registry(&old_profile).unwrap().active.unwrap();
+            let mut old_record = legacy;
+            old_record["connection"] = flat;
+            old_record["connection"]["id"] = old_id.into();
+            old_record["connection"]["activationNonce"] = "legacy".into();
+            old_record["connection"]["authorizationRevision"] = "legacy".into();
+            fs::write(old_receipts.join(format!("{legacy_id}.{}.json", uuid::Uuid::new_v4())),
+                old_record.to_string()).unwrap();
+            assert_eq!(attachments::reconcile(&old_profile, &legacy_query).unwrap()["status"], "saved");
+        }
+        fs::write(vault.join("课堂/分组/讲义.pdf"), b"changed fixture").unwrap();
+        let restored = attachments::reconcile(&app_data, &legacy_query).unwrap();
+        assert_eq!(restored["status"], "partial");
+        assert_eq!(restored["attachment"], "changed");
+        config["activationNonce"] = "another-activation".into();
+        fs::write(&path, config.to_string()).unwrap();
+        assert!(attachments::reconcile(&app_data, &legacy_query).is_err());
+        config["activationNonce"] = "initial".into();
+        fs::write(&path, config.to_string()).unwrap();
         assert!(pending.prepare(&workspace, &app_data, &selected).is_err());
         selected["directory"] = "课堂外".into();
         assert!(pending.prepare(&workspace, &app_data, &selected).is_err());

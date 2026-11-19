@@ -9,10 +9,16 @@ use crate::{
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
 use serde_json::{json, Value};
-use std::{io, path::Path, time::Instant};
+use std::{
+    fs::File,
+    io,
+    path::Path,
+    time::{Instant, SystemTime},
+};
 
 const RECEIPTS: &str = "knowledge-attachments";
 const MAX_RECEIPT: u64 = 64 * 1024;
+const MAX_LEGACY_RECEIPT: u64 = 16 * 1024;
 
 impl Previews {
     pub(crate) fn confirm(
@@ -115,7 +121,8 @@ fn commit_attachment(
             name,
             &record["receipt"]["sourceSha256"],
             Some(&copied),
-        ) != "verified"
+        )
+        .is_err()
         {
             return Err("已复制附件在正文保存期间发生变化".into());
         }
@@ -174,7 +181,119 @@ pub(crate) fn reconcile(app_data: &Path, input: &Value) -> Result<Value, String>
             return observe(app_data, &record);
         }
     }
-    Err("附件回执不存在".into())
+    let legacy = latest_legacy(&directory, id)?;
+    observe(app_data, &normalize_legacy(app_data, &legacy)?)
+}
+
+fn latest_legacy(directory: &Dir, id: &str) -> Result<Value, String> {
+    let prefix = format!("{id}.");
+    let mut latest: Option<(u64, Value)> = None;
+    for entry in directory.entries().map_err(|_| "旧附件回执目录不可读取")? {
+        let entry = entry.map_err(|_| "旧附件回执目录不可读取")?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some(revision) = name
+            .strip_prefix(&prefix)
+            .and_then(|name| name.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        if !crate::conversations::is_thread_id(revision) {
+            continue;
+        }
+        let bytes = read_scoped_bytes(directory, &name, MAX_LEGACY_RECEIPT)
+            .map_err(|_| "旧附件回执不可读取")?
+            .ok_or("旧附件回执已变化")?;
+        let value: Value = serde_json::from_slice(&bytes).map_err(|_| "旧附件回执损坏")?;
+        if value["receipt"]["previewId"] != id {
+            return Err("旧附件回执归属不符".into());
+        }
+        let time = value["recordedAt"].as_u64().ok_or("旧附件回执时间无效")?;
+        if let Some((previous, existing)) = &latest {
+            let same = [
+                "connection",
+                "directory",
+                "targetIdentity",
+                "pageBefore",
+                "pageAfter",
+            ]
+            .iter()
+            .all(|&field| value[field] == existing[field])
+                && ["pagePath", "targetPath", "sourceSha256"]
+                    .iter()
+                    .all(|&field| value["receipt"][field] == existing["receipt"][field]);
+            if !same {
+                return Err("同一编号的旧附件回执归属不一致".into());
+            }
+            if time < *previous || (time == *previous && existing["receipt"]["status"] == "saved") {
+                continue;
+            }
+        }
+        latest = Some((time, value));
+    }
+    latest
+        .map(|(_, value)| value)
+        .ok_or_else(|| "附件回执不存在".into())
+}
+
+fn normalize_legacy(app_data: &Path, record: &Value) -> Result<Value, String> {
+    use super::super::{config_value, decode_identity, parse_registry, Library};
+    let current = config_value(app_data)?;
+    let registered = parse_registry(&current)?;
+    let mut saved = record["connection"]
+        .as_object()
+        .cloned()
+        .ok_or("旧附件回执缺少知识库绑定")?;
+    let id = saved
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("旧附件回执的知识库编号无效")?
+        .to_owned();
+    let nonce = saved
+        .remove("activationNonce")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or("旧附件回执的授权标记无效")?;
+    let stored = current["version"] == 2;
+    if !stored {
+        if saved.get("authorizationRevision").and_then(Value::as_str) != Some("legacy") {
+            return Err("旧附件回执的知识库授权已变化".into());
+        }
+        saved.remove("authorizationRevision");
+        saved.remove("id");
+    }
+    let binding = Library::parse(&Value::Object(saved), &id, &nonce, stored)?;
+    if registered.active.as_deref() != Some(id.as_str())
+        || !registered
+            .libraries
+            .iter()
+            .any(|library| library.enabled && library.id == id && library.scope == binding.scope)
+    {
+        return Err("旧附件回执的知识库授权已变化，请返回原知识页".into());
+    }
+    let (device, inode) = decode_identity(&record["targetIdentity"])?;
+    for value in [
+        &record["pageBefore"],
+        &record["pageAfter"],
+        &record["receipt"]["sourceSha256"],
+    ] {
+        if !value.as_str().is_some_and(|hash| {
+            hash.len() == 64 && hash.bytes().all(|part| part.is_ascii_hexdigit())
+        }) {
+            return Err("旧附件回执的文件摘要无效".into());
+        }
+    }
+    let receipt = &record["receipt"];
+    let mut clean = json!({"previewId":receipt["previewId"],"targetPath":receipt["targetPath"],
+        "pagePath":receipt["pagePath"],"sourceSha256":receipt["sourceSha256"]});
+    if let Some(error) = receipt["error"].as_str() {
+        clean["error"] = error.into();
+    }
+    Ok(
+        json!({"libraryId":id,"scope":binding.scope,"directory":record["directory"],
+        "destination":Identity {device,inode,links:1}, "pageBefore":record["pageBefore"],
+        "pageAfter":record["pageAfter"],"receipt":clean}),
+    )
 }
 
 fn observe(app_data: &Path, record: &Value) -> Result<Value, String> {
@@ -214,6 +333,7 @@ fn observe(app_data: &Path, record: &Value) -> Result<Value, String> {
     if !same_directory(&destination, &current_destination) {
         return Err("附件目录已变化，请核对原位置".into());
     }
+    let attachment = current_attachment_status(attachment, &current_destination, name);
     let mut result = record["receipt"].clone();
     result["attachment"] = attachment.into();
     result["page"] = page.into();
@@ -223,6 +343,11 @@ fn observe(app_data: &Path, record: &Value) -> Result<Value, String> {
         _ => "partial",
     }
     .into();
+    if result["status"] == "saved" {
+        if let Some(fields) = result.as_object_mut() {
+            fields.remove("error");
+        }
+    }
     Ok(result)
 }
 
@@ -231,34 +356,91 @@ fn attachment_at(
     name: &str,
     expected_sha: &Value,
     expected_identity: Option<&Identity>,
-) -> &'static str {
-    match super::file(directory, name) {
-        Ok(file) => {
-            let identity = crate::file_identity::identify(&file).ok();
-            if identity.is_none()
-                || expected_identity.is_some_and(|expected| identity.as_ref() != Some(expected))
-            {
-                return "changed";
-            }
-            let bytes = read_bounded(file, 32 * 1024 * 1024);
-            let current = super::file(directory, name)
-                .and_then(|file| crate::file_identity::identify(&file))
-                .ok();
-            if current == identity
-                && bytes.is_ok_and(|bytes| {
-                    expected_sha
-                        .as_str()
-                        .is_some_and(|expected| expected == digest(&bytes))
-                })
-            {
-                "verified"
-            } else {
-                "changed"
-            }
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => "missing",
-        Err(_) => "changed",
+) -> Result<AttachmentStamp, &'static str> {
+    let file = open_attachment(directory, name)?;
+    let stamp = attachment_stamp(&file)?;
+    if expected_identity.is_some_and(|identity| *identity != stamp.identity) {
+        return Err("changed");
     }
+    let bytes = read_bounded(file, 32 * 1024 * 1024).map_err(|_| "changed")?;
+    if !expected_sha
+        .as_str()
+        .is_some_and(|expected| expected == digest(&bytes))
+        || attachment_stamp(&open_attachment(directory, name)?)? != stamp
+    {
+        return Err("changed");
+    }
+    Ok(stamp)
+}
+
+#[derive(PartialEq, Eq)]
+struct AttachmentStamp {
+    identity: Identity,
+    size: u64,
+    modified: SystemTime,
+    #[cfg(unix)]
+    changed: (i64, i64),
+}
+
+fn attachment_stamp(file: &File) -> Result<AttachmentStamp, &'static str> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata().map_err(|_| "changed")?;
+    let identity = crate::file_identity::identify(file).map_err(|_| "changed")?;
+    if !metadata.is_file() || identity.links != 1 {
+        return Err("changed");
+    }
+    Ok(AttachmentStamp {
+        identity,
+        size: metadata.len(),
+        modified: metadata.modified().map_err(|_| "changed")?,
+        #[cfg(unix)]
+        changed: (metadata.ctime(), metadata.ctime_nsec()),
+    })
+}
+
+fn open_attachment(directory: &Dir, name: &str) -> Result<File, &'static str> {
+    super::file(directory, name).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            "missing"
+        } else {
+            "changed"
+        }
+    })
+}
+
+fn current_attachment_status(
+    earlier: Result<AttachmentStamp, &'static str>,
+    directory: &Dir,
+    name: &str,
+) -> &'static str {
+    match (
+        earlier,
+        open_attachment(directory, name).and_then(|file| attachment_stamp(&file)),
+    ) {
+        (Ok(earlier), Ok(current)) if earlier == current => "verified",
+        (_, Err(status)) => status,
+        _ => "changed",
+    }
+}
+
+#[test]
+fn attachment_recheck_rejects_a_file_replaced_during_page_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("notes.pdf");
+    let other = temp.path().join("alternate.pdf");
+    std::fs::write(&source, b"%PDF-1.7\nold").unwrap();
+    std::fs::write(&other, b"%PDF-1.7\nnew").unwrap();
+    let dir = Dir::open_ambient_dir(temp.path(), cap_std::ambient_authority()).unwrap();
+    let expected = json!(digest(b"%PDF-1.7\nold"));
+    let earlier = attachment_at(&dir, "notes.pdf", &expected, None);
+    assert!(earlier.is_ok());
+    std::fs::rename(&source, temp.path().join("initial.pdf")).unwrap();
+    std::fs::rename(other, source).unwrap();
+    assert_eq!(
+        current_attachment_status(earlier, &dir, "notes.pdf"),
+        "changed"
+    );
 }
 
 fn current_connection(app_data: &Path, reader: &Reader) -> Result<(), String> {
