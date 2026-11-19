@@ -169,6 +169,7 @@ struct Backend {
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
     knowledge_attachment_previews: Mutex<crate::workspace::knowledge::attachments::Previews>,
     github: Mutex<github::State>,
+    wechat_scan: Mutex<()>,
     publishing_feishu: Mutex<publishing::FeishuConnection>,
     publishing_bitbrowser: publishing::BitBrowserSettings,
     publishing_scan: publishing::ScheduleScanState,
@@ -275,6 +276,7 @@ impl Server {
             knowledge_editor: Mutex::new(Default::default()),
             knowledge_attachment_previews: Mutex::new(Default::default()),
             github: Mutex::new(Default::default()),
+            wechat_scan: Mutex::new(()),
             publishing_feishu: Mutex::new(Default::default()),
             publishing_bitbrowser: Default::default(),
             publishing_scan: Default::default(),
@@ -484,7 +486,12 @@ async fn route(
     } else if let Some(action) = github::route(method, path) {
         github::handle(backend.clone(), action, request).await
     } else if method == Method::GET && path == "/api/wechat-chat-import/status" && request.uri().query().is_none() {
-        state_json(backend.clone(), |backend| wechat_chat_import::status(&backend.engine.app_data)).await
+        state_json(backend.clone(), |backend| wechat_chat_import::status(&backend.engine.app_data, backend.production)).await
+    } else if method == Method::POST && path == "/api/wechat-chat-import/scan" && request.uri().query().is_none() {
+        state_json(backend.clone(), |backend| {
+            let _scan = backend.wechat_scan.try_lock().map_err(|_| "正在检查接收目录")?;
+            wechat_chat_import::scan(&backend.engine.app_data, &backend.engine.home, backend.production)
+        }).await
     } else if let Some(action) = rongjing::route(method, path) {
         rongjing::handle(backend.clone(), action, request).await
     } else if let Some(action) = videos::route(method, path) {

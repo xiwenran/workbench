@@ -1,4 +1,4 @@
-use super::{get, next_request, set_markup, transcript::escape};
+use super::{get, next_request, post, set_markup, transcript::escape};
 use serde_json::Value;
 use std::{cell::Cell, fmt::Write};
 
@@ -17,8 +17,22 @@ pub extern "C" fn load_wechat_import_status() {
         }
         let id = next_request();
         pending.set(Some(id));
-        render("<p role=\"status\">正在读取微信接收记录…</p>", false);
+        render("<p role=\"status\">正在读取微信接收记录…</p>", false, false);
         unsafe { get(STATUS.as_ptr(), STATUS.len(), id) };
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn scan_wechat_import_directory() {
+    PENDING.with(|pending| {
+        if pending.get().is_some() {
+            return;
+        }
+        let id = next_request();
+        pending.set(Some(id));
+        render("<p role=\"status\">正在检查微信接收目录…</p>", false, false);
+        let path = "/api/wechat-chat-import/scan";
+        unsafe { post(path.as_ptr(), path.len(), b"{}".as_ptr(), 2, id) };
     });
 }
 
@@ -40,9 +54,16 @@ pub(super) fn receive(request: u32, status: u32, reply: Option<&Value>) -> bool 
     }
 
     let Some(value) = reply.filter(|data| status == 200 && data["tasks"].is_array()) else {
+        let error = reply
+            .and_then(|row| row["error"].as_str())
+            .unwrap_or("微信接收记录暂不可读取。");
         render(
-            "<p role=\"alert\" class=\"directory-notice\">微信接收记录暂不可读取。</p>",
+            &format!(
+                "<p role=\"alert\" class=\"directory-notice\">{}</p>",
+                escape(error)
+            ),
             true,
+            false,
         );
         return true;
     };
@@ -82,14 +103,18 @@ pub(super) fn receive(request: u32, status: u32, reply: Option<&Value>) -> bool 
     } else {
         content.push_str("<p>暂无微信接收记录。</p>");
     }
-    render(&content, true);
+    render(&content, true, value["canScan"] == true);
     true
 }
 
-fn render(content: &str, refresh: bool) {
+fn render(content: &str, refresh: bool, scan: bool) {
     let mut html = format!("<section class=\"settings-card\" aria-labelledby=\"wechat-import-title\"><h2 id=\"wechat-import-title\">微信聊天导入</h2>{content}");
     if refresh {
-        html.push_str("<div class=\"dialog-actions\"><button type=\"button\" data-wechat-refresh>刷新记录</button></div>");
+        html.push_str("<div class=\"dialog-actions\"><button type=\"button\" data-wechat-refresh>刷新记录</button>");
+        if scan {
+            html.push_str("<button type=\"button\" data-wechat-scan>检查接收目录</button>");
+        }
+        html.push_str("</div>");
     }
     html.push_str("</section>");
     unsafe { set_markup(PANEL, html.as_ptr(), html.len()) };

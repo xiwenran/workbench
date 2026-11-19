@@ -3,19 +3,26 @@ use cap_std::{ambient_authority, fs::Dir};
 use serde_json::{json, Value};
 use std::{collections::HashSet, error::Error, path::Path};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+#[path = "wechat_chat_handoff.rs"]
+mod handoff;
+pub(super) use handoff::scan;
 
 const FILE: &str = "wechat-chat-import.json";
 const MAX_STATUS: u64 = 8 * 1024 * 1024;
 
-pub(super) fn status(app_data: &Path) -> Result<Value, Box<dyn Error>> {
+pub(super) fn status(app_data: &Path, production: bool) -> Result<Value, Box<dyn Error>> {
     let root =
         Dir::open_ambient_dir(app_data, ambient_authority()).map_err(|_| "微信接收记录无法读取")?;
     let Some(bytes) =
         read_scoped_bytes(&root, FILE, MAX_STATUS).map_err(|_| "微信接收记录无法读取")?
     else {
-        return Ok(result(None, Vec::new()));
+        return Ok(result(None, Vec::new(), production));
     };
     let saved: Value = serde_json::from_slice(&bytes).map_err(|_| "微信接收记录格式有误")?;
+    view(&saved, production)
+}
+
+fn view(saved: &Value, production: bool) -> Result<Value, Box<dyn Error>> {
     let enabled = saved["enabled"].as_bool().ok_or("微信接收设置格式有误")?;
     if !saved["activation"].is_string() {
         return Err("微信接收设置格式有误".into());
@@ -49,11 +56,12 @@ pub(super) fn status(app_data: &Path) -> Result<Value, Box<dyn Error>> {
         }
         tasks.push(task);
     }
-    Ok(result(Some(enabled), tasks))
+    Ok(result(Some(enabled), tasks, production))
 }
 
-fn result(previously_enabled: Option<bool>, tasks: Vec<Value>) -> Value {
+fn result(previously_enabled: Option<bool>, tasks: Vec<Value>, production: bool) -> Value {
     json!({"supported":cfg!(target_os = "macos"), "enabled":false,
+        "canScan":cfg!(target_os = "macos") && production && previously_enabled == Some(true),
         "previouslyEnabled":previously_enabled,"tasks":tasks})
 }
 
@@ -61,7 +69,7 @@ fn result(previously_enabled: Option<bool>, tasks: Vec<Value>) -> Value {
 fn wechat_import_status_reads_legacy_receipts_without_restarting_or_exposing_private_fields() {
     use std::fs;
     let fixture = tempfile::tempdir().unwrap();
-    assert_eq!(status(fixture.path()).unwrap()["tasks"], json!([]));
+    assert_eq!(status(fixture.path(), true).unwrap()["tasks"], json!([]));
     let path = fixture.path().join(FILE);
     let active = "00000000-0000-4000-8000-000000000011";
     let thread = "00000000-0000-4000-8000-000000000012";
@@ -71,7 +79,7 @@ fn wechat_import_status_reads_legacy_receipts_without_restarting_or_exposing_pri
             "identity":"样本身份","participants":["样本参与者"],"error":"样本原始错误"},
             {"id":finished,"receivedAt":"2026-10-29T01:00:00.125Z","state":"replied"}]}).to_string();
     fs::write(&path, &stored).unwrap();
-    let value = status(fixture.path()).unwrap();
+    let value = status(fixture.path(), true).unwrap();
     assert_eq!(value["enabled"], false);
     assert_eq!(value["previouslyEnabled"], true);
     assert_eq!(
@@ -83,5 +91,5 @@ fn wechat_import_status_reads_legacy_receipts_without_restarting_or_exposing_pri
     assert_eq!(fs::read_to_string(&path).unwrap(), stored);
     assert!(!value.to_string().contains("opaque"));
     fs::write(&path, b"{").unwrap();
-    assert!(status(fixture.path()).is_err());
+    assert!(status(fixture.path(), true).is_err());
 }

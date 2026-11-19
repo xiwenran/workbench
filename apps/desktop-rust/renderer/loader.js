@@ -5337,10 +5337,12 @@ try {
     githubAction('save');
   });
   wechatImportSettings.addEventListener('click', event => {
-    const button = event.target.closest('[data-wechat-refresh], [data-wechat-thread]');
+    const button = event.target.closest('[data-wechat-refresh], [data-wechat-scan], [data-wechat-thread]');
     if (!button) return;
     if (button.hasAttribute('data-wechat-refresh')) {
       wasm.load_wechat_import_status();
+    } else if (button.hasAttribute('data-wechat-scan')) {
+      wasm.scan_wechat_import_directory();
     } else if (button.dataset.wechatThread) {
       const thread = button.dataset.wechatThread;
       activateModule('conversation');

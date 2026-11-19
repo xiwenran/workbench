@@ -560,13 +560,21 @@ wasm.load_wechat_import_status();
 const currentWechat = reads.at(-1)[1];
 upload({tasks:[{state:'replied',receivedAt:'2026-10-01T00:00:00Z'}]},(p,l)=>wasm.receive(oldWechat,200,p,l));
 assert.doesNotMatch(markup.get(91),/已分析/);
-upload({supported:true,previouslyEnabled:true,enabled:false,
+upload({supported:true,previouslyEnabled:true,enabled:false,canScan:true,
   tasks:[{state:'uncertain',receivedAt:'2026-10-02T00:00:00Z',files:1,threadId:thread}]},
   (p,l)=>wasm.receive(currentWechat,200,p,l));
 assert.match(markup.get(91),/旧版接收已开启/);
 assert.match(markup.get(91),/待核对/);
 assert.match(markup.get(91),/打开原会话/);
 assert.ok(markup.get(91).includes(thread));
+assert.match(markup.get(91),/检查接收目录/);
+wasm.scan_wechat_import_directory();
+wasm.scan_wechat_import_directory();
+const wechatScan = writes.at(-1);
+assert.deepEqual(wechatScan.slice(0,2),['/api/wechat-chat-import/scan',{}]);
+upload({supported:true,canScan:true,tasks:[{state:'received',receivedAt:'2026-10-02T00:00:00Z',files:1}]},
+  (p,l)=>wasm.receive(wechatScan[2],200,p,l));
+assert.match(markup.get(91),/已接收/);
 wasm.close_wechat_import_status();
 assert.equal(markup.get(91),'');
 console.log('微信聊天旧回执状态与原会话入口通过');
