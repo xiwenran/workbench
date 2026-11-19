@@ -37,6 +37,9 @@ mod clean;
 mod background;
 mod page_video;
 mod music;
+mod office;
+#[cfg(target_os = "macos")]
+pub(super) use office::register as register_office_asset;
 mod video_embed;
 mod backup;
 mod restore;
@@ -50,6 +53,7 @@ const MAX_TEMPLATE_RECORD: usize = 256 * 1024;
 #[derive(Default)]
 pub(super) struct State {
     sources: Mutex<Option<TempDir>>,
+    office_assets: Mutex<HashMap<String, office::Asset>>,
     jobs: Mutex<HashMap<String, Arc<RunningJob>>>,
     renderer: Mutex<()>,
     registration: Mutex<()>,
@@ -186,6 +190,7 @@ struct RunningJob {
     project: String,
     row: Mutex<Value>,
     cancelled: AtomicBool,
+    document_stop: Option<Arc<super::document_export::StopToken>>,
     template_keys: Vec<String>,
 }
 
@@ -800,6 +805,7 @@ pub(super) fn execute(
             project_root(backend, &project)?;
             let live = active(backend, &project, &id)?.ok_or("任务不在当前运行中")?;
             live.cancelled.store(true, Ordering::Release);
+            if let Some(stop) = &live.document_stop { stop.request_stop(); }
             snapshot(&live)?
         }
         Action::Result(project, id, index) => {
@@ -1068,6 +1074,7 @@ fn rongjing_template_trash_moves_one_confirmed_record_and_preserves_background()
         project: "fixture".into(),
         row: Mutex::new(json!({"status":"running"})),
         cancelled: AtomicBool::new(false),
+        document_stop: None,
         template_keys: vec![key.into()],
     });
     state
@@ -1480,6 +1487,7 @@ enum ImageJob {
     Background(background::Job),
     PageVideo(page_video::Job),
     VideoEmbed(video_embed::Job),
+    Office(office::Job),
 }
 
 fn start(
@@ -1522,6 +1530,11 @@ fn start(
             let job = collage::Job::load(backend, root, project, &project_root, input, format()?, None)?;
             let total = job.total();
             (ImageJob::Collage(job), total, Vec::new(), Some("collage"))
+        }
+        Some("office") => {
+            let job = office::Job::load(backend, project, input)?;
+            let total = job.total();
+            (ImageJob::Office(job), total, Vec::new(), Some("office"))
         }
         Some("dewatermark") => {
             let job=clean::Job::load(backend,project,&project_root,input)?;
@@ -1572,6 +1585,7 @@ fn start(
         project: project.into(),
         row: Mutex::new(row.clone()),
         cancelled: AtomicBool::new(false),
+        document_stop: matches!(&work, ImageJob::Office(_)).then(|| Arc::new(Default::default())),
         template_keys: keys,
     });
     backend
@@ -1585,6 +1599,10 @@ fn start(
     tokio::task::spawn_blocking(move || {
         match work {
             ImageJob::Background(work) => {
+                let result = work.run(&backend, &task, &project_root, project_identity, &id);
+                finish_job(&backend, &task, &project_root, project_identity, &id, result);
+            }
+            ImageJob::Office(work) => {
                 let result = work.run(&backend, &task, &project_root, project_identity, &id);
                 finish_job(&backend, &task, &project_root, project_identity, &id, result);
             }
@@ -1725,6 +1743,7 @@ fn run(
             ImageJob::Clean(work) => {
                 return work.run(backend, job, project, &visuals, project_identity, id);
             }
+            ImageJob::Office(_) => return Err("资料导图应使用独立转换任务".into()),
             ImageJob::Background(_) => return Err("背景图应使用原生出图任务".into()),
             ImageJob::PageVideo(work) => return work.run(backend,job,project,&visuals,backgrounds,project_identity,id),
             ImageJob::VideoEmbed(work) => return work.run(backend,job,project,&visuals,backgrounds,project_identity,id),
@@ -2361,7 +2380,7 @@ pub(super) fn export(
             let output = export_parent(&destination, relative, true)?;
             let parent = export_dir_id(&output)?;
             let name = relative.file_name().ok_or("成品保存路径无效")?;
-            let written = copy_export_image(&source, relative, &output, name)?;
+            let written = copy_export_image(&source, relative, &output, name)?.stamp;
             copies.push((relative, parent, written));
         }
         let mut read = OpenOptions::new();
@@ -2413,6 +2432,11 @@ fn export_parent(directory: &Dir, relative: &Path, create: bool) -> Result<Dir, 
 
 type ExportFileStamp = (crate::file_identity::Identity, u64, std::time::SystemTime);
 
+pub(super) struct ExportImageProof {
+    stamp: ExportFileStamp,
+    digest: [u8; 32],
+}
+
 fn export_file_stamp(file: &fs::File) -> Result<ExportFileStamp, String> {
     let identity = identify(file).map_err(|_| "导出文件身份不可读取")?;
     let details = file.metadata().map_err(|_| "导出文件不可读取")?;
@@ -2429,12 +2453,7 @@ pub(super) fn export_directory_is_current(path: &Path, expected: &crate::file_id
             .is_ok_and(|actual| actual.device == expected.device && actual.inode == expected.inode)
 }
 
-pub(super) fn copy_export_image(
-    root: &Dir,
-    input: &Path,
-    output: &Dir,
-    name: &std::ffi::OsStr,
-) -> Result<ExportFileStamp, String> {
+fn open_export_source(root: &Dir, input: &Path) -> io::Result<fs::File> {
     let mut options = OpenOptions::new();
     options.read(true).follow(FollowSymlinks::No);
     #[cfg(unix)]
@@ -2442,7 +2461,16 @@ pub(super) fn copy_export_image(
         use cap_std::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NONBLOCK);
     }
-    let open = || root.open_with(input, &options).map(|file| file.into_std());
+    root.open_with(input, &options).map(|file| file.into_std())
+}
+
+pub(super) fn copy_export_image(
+    root: &Dir,
+    input: &Path,
+    output: &Dir,
+    name: &std::ffi::OsStr,
+) -> Result<ExportImageProof, String> {
+    let open = || open_export_source(root, input);
     let mut source = open().map_err(|_| "成品无法读取")?;
     let metadata = source.metadata().map_err(|_| "成品无法读取")?;
     let identity = identify(&source).map_err(|_| "成品身份无法核对")?;
@@ -2463,9 +2491,8 @@ pub(super) fn copy_export_image(
     let mut destination = output
         .open_with(name, OpenOptions::new().write(true).create_new(true))
         .map_err(|_| "成品无法保存")?;
-    let copied = io::copy(
-        &mut (&mut source).take(MAX_PREVIEW as u64 + 1),
-        &mut destination,
+    let (copied, digest) = super::document_export::copy_with_digest(
+        (&mut source).take(MAX_PREVIEW as u64 + 1), &mut destination,
     )
     .map_err(|_| "成品复制失败")?;
     let current = open().map_err(|_| "导出期间成品发生变化")?;
@@ -2480,7 +2507,31 @@ pub(super) fn copy_export_image(
     if written.1 != copied {
         return Err("导出期间保存的图片字节数已变化".into());
     }
-    Ok(written)
+    Ok(ExportImageProof { stamp: written, digest })
+}
+
+pub(super) fn copy_verified_export_image(
+    root: &Dir, input: &Path, output: &Dir, name: &std::ffi::OsStr, expected: &ExportImageProof,
+) -> Result<ExportFileStamp, String> {
+    let source = open_export_source(root, input).map_err(|_| "本次转换页图不可读取")?;
+    if export_file_stamp(&source)? != expected.stamp {
+        return Err("本次转换页图身份已变化".into());
+    }
+    let mut snapshot = tempfile::tempfile().map_err(|_| "无法暂存已转换页图")?;
+    let (bytes, digest) = super::document_export::copy_with_digest(
+        source.take(expected.stamp.1 + 1), &mut snapshot,
+    ).map_err(|_| "无法核对本次转换页图")?;
+    if bytes != expected.stamp.1 || digest != expected.digest {
+        return Err("本次转换页图内容已变化".into());
+    }
+    snapshot.rewind().map_err(|_| "无法读取已转换页图")?;
+    let mut file = output.open_with(name, OpenOptions::new().write(true).create_new(true))
+        .map_err(|_| "本次转换页图无法写入项目")?;
+    let copied = io::copy(&mut snapshot, &mut file).map_err(|_| "本次转换页图写入失败")?;
+    file.sync_all().map_err(|_| "本次转换页图保存未确认")?;
+    let stamp = export_file_stamp(&file.into_std())?;
+    if copied != bytes || stamp.1 != bytes { return Err("本次转换页图保存长度不符".into()); }
+    Ok(stamp)
 }
 
 fn history(backend: &Backend, root: &Path, project: &str) -> Result<Value, String> {

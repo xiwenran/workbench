@@ -1,4 +1,4 @@
-use super::rongjing::{copy_export_image, export_directory_is_current};
+use super::rongjing::{copy_export_image, export_directory_is_current, ExportImageProof};
 use crate::file_identity::{identify, open_read_only, Identity};
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{
@@ -6,9 +6,10 @@ use cap_std::{
     fs::{Dir, OpenOptions},
 };
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::fs::{self, File, Metadata};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{
@@ -110,6 +111,14 @@ pub(crate) struct Export {
     documents: usize,
     failures: Vec<ExportFailure>,
     cancelled: bool,
+    #[serde(skip)]
+    pub(crate) pages: Vec<ExportedPage>,
+}
+
+pub(crate) struct ExportedPage {
+    pub(crate) source_index: usize,
+    pub(crate) relative: PathBuf,
+    pub(super) proof: ExportImageProof,
 }
 
 impl Export {
@@ -120,7 +129,15 @@ impl Export {
             documents: 0,
             failures: Vec::new(),
             cancelled: true,
+            pages: Vec::new(),
         }
+    }
+
+    pub(crate) fn directory(&self) -> &Path {
+        Path::new(&self.directory)
+    }
+    pub(crate) fn has_failures(&self) -> bool {
+        !self.failures.is_empty()
     }
 }
 
@@ -256,6 +273,33 @@ pub(crate) struct SelectedDocument {
     access: SelectedAccess,
     metadata: Metadata,
     identity: Identity,
+    expected_snapshot: Option<DocumentSnapshot>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct DocumentSnapshot {
+    pub(crate) bytes: u64,
+    digest: [u8; 32],
+    #[cfg(target_os = "macos")]
+    quarantine: Option<Vec<u8>>,
+}
+
+pub(super) fn copy_with_digest(
+    mut source: impl Read,
+    mut target: impl Write,
+) -> io::Result<(u64, [u8; 32])> {
+    let mut buffer = [0; 32 * 1024];
+    let mut digest = Sha256::new();
+    let mut copied = 0;
+    loop {
+        let count = source.read(&mut buffer)?;
+        if count == 0 {
+            return Ok((copied, digest.finalize().into()));
+        }
+        target.write_all(&buffer[..count])?;
+        digest.update(&buffer[..count]);
+        copied += count as u64;
+    }
 }
 
 pub(crate) fn select_documents(
@@ -273,6 +317,18 @@ pub(crate) fn select_documents(
 }
 
 impl SelectedDocument {
+    pub(crate) fn from_opened(
+        path: PathBuf,
+        format: Format,
+        file: File,
+        expected: DocumentSnapshot,
+    ) -> Result<Self, String> {
+        extension(&path, format)?;
+        let mut selected = Self::capture(path, file, None)?;
+        selected.expected_snapshot = Some(expected);
+        Ok(selected)
+    }
+
     fn capture(
         path: PathBuf,
         file: File,
@@ -292,6 +348,7 @@ impl SelectedDocument {
             access,
             metadata,
             identity,
+            expected_snapshot: None,
         })
     }
 
@@ -319,6 +376,56 @@ impl SelectedDocument {
         };
         name.map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default()
+    }
+
+    pub(crate) fn copy_snapshot(
+        &self,
+        destination: &Path,
+        format: Format,
+    ) -> Result<DocumentSnapshot, String> {
+        if !(1..=MAX_BYTES).contains(&self.metadata.len()) {
+            return Err("资料应为 512 MiB 以内的非空文件".into());
+        }
+        let current = self.current()?;
+        let mut input = match &self.access {
+            SelectedAccess::File(file) => file.try_clone().map_err(|_| "无法读取所选资料")?,
+            SelectedAccess::Folder(_) => current,
+        };
+        #[cfg(target_os = "macos")]
+        let quarantine = if matches!(format, Format::Pdf) {
+            None
+        } else {
+            platform::quarantine(&input)?
+        };
+        let mut copy = File::create_new(destination).map_err(|_| "无法暂存资料")?;
+        let (copied, digest) = copy_with_digest((&mut input).take(MAX_BYTES + 1), &mut copy)
+            .map_err(|_| "无法暂存资料")?;
+        if copied != self.metadata.len() || self.current().is_err() {
+            return Err("读取期间资料已变化，请重新选择".into());
+        }
+        #[cfg(target_os = "macos")]
+        if !matches!(format, Format::Pdf) {
+            if platform::quarantine(&input)? != quarantine {
+                return Err("读取期间 macOS 下载来源标记已变化".into());
+            }
+            platform::apply_quarantine(&copy, quarantine.as_deref())?;
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = format;
+        let observed = DocumentSnapshot {
+            bytes: copied,
+            digest,
+            #[cfg(target_os = "macos")]
+            quarantine,
+        };
+        if self
+            .expected_snapshot
+            .as_ref()
+            .is_some_and(|expected| expected != &observed)
+        {
+            return Err("资料副本内容或下载来源标记已变化，请重新导入".into());
+        }
+        Ok(observed)
     }
 }
 
@@ -363,7 +470,8 @@ pub(crate) fn export(
     let mut destination: Option<(Dir, Identity)> = None;
     let mut failures = Vec::new();
     let mut cancelled = false;
-    let (mut documents, mut count) = (0, 0);
+    let mut documents = 0;
+    let mut pages = Vec::new();
     for (index, source) in sources.into_iter().enumerate() {
         if check_running(stop).is_err() {
             cancelled = true;
@@ -415,7 +523,7 @@ pub(crate) fn export(
         if !output_current(destination.as_ref()) {
             return Err("保存目录已变化".into());
         }
-        let saved = save_document(&item, target, &result_path, stop, &mut count);
+        let saved = save_document(&item, index, target, &result_path, stop, &mut pages);
         if !output_current(destination.as_ref()) {
             return Err("保存目录已变化".into());
         }
@@ -457,19 +565,21 @@ pub(crate) fn export(
         } else {
             String::new()
         },
-        count,
+        count: pages.len(),
         documents,
         failures,
         cancelled,
+        pages,
     })
 }
 
 fn save_document(
     item: &Prepared,
+    source_index: usize,
     destination: &Dir,
     path: &Path,
     stop: &StopToken,
-    count: &mut usize,
+    pages: &mut Vec<ExportedPage>,
 ) -> Result<(), String> {
     check_running(stop)?;
     destination
@@ -488,8 +598,12 @@ fn save_document(
         }
         check_running(stop)?;
         let name = format!("{page}.png");
-        copy_export_image(&from, Path::new(&name), &group, OsStr::new(&name))?;
-        *count += 1;
+        let proof = copy_export_image(&from, Path::new(&name), &group, OsStr::new(&name))?;
+        pages.push(ExportedPage {
+            source_index,
+            relative: Path::new(&item.name).join(name),
+            proof,
+        });
     }
     if !export_directory_is_current(&group_path, &expected) {
         return Err("单份资料的保存目录已变化".into());
@@ -551,25 +665,7 @@ fn prepare(
     fs::create_dir_all(&pages).map_err(|_| "无法准备中转目录")?;
     let extension = extension(&source.path, format)?;
     let staged = stage.join(format!("rongjing-{}.{extension}", Uuid::new_v4().simple()));
-    if source.metadata.len() == 0 || source.metadata.len() > MAX_BYTES {
-        return Err("资料应为 512 MiB 以内的非空文件".into());
-    }
-    let current = source.current()?;
-    let mut input = match &source.access {
-        SelectedAccess::File(file) => file.try_clone().map_err(|_| "无法读取所选资料")?,
-        SelectedAccess::Folder(_) => current,
-    };
-    let mut copy = File::create_new(&staged).map_err(|_| "无法暂存资料")?;
-    let copied =
-        io::copy(&mut (&mut input).take(MAX_BYTES + 1), &mut copy).map_err(|_| "无法暂存资料")?;
-    if copied != source.metadata.len() || source.current().is_err() {
-        return Err("读取期间资料已变化，请重新选择".into());
-    }
-    #[cfg(target_os = "macos")]
-    if !matches!(format, Format::Pdf) {
-        platform::preserve_quarantine(&input, &copy)?;
-    }
-    drop(copy);
+    source.copy_snapshot(&staged, format)?;
     check_running(stop)?;
     let pdf = match format {
         Format::Pdf => staged,
@@ -722,6 +818,64 @@ mod tests {
         );
         assert!(second.get_pixel(60, 100).0[1] > 200 && second.get_pixel(60, 100).0[0] < 30);
         assert_eq!(fs::read(&input).unwrap(), pdf);
+        let copied = temp.path().join("checked");
+        fs::create_dir(&copied).unwrap();
+        let root = Dir::open_ambient_dir(result.directory(), ambient_authority()).unwrap();
+        let checked = Dir::open_ambient_dir(&copied, ambient_authority()).unwrap();
+        let page = &result.pages[0];
+        let copy = |name: &str| {
+            crate::backend::rongjing::copy_verified_export_image(
+                &root,
+                &page.relative,
+                &checked,
+                OsStr::new(name),
+                &page.proof,
+            )
+        };
+        assert_eq!(page.source_index, 0);
+        copy("verified.png").unwrap();
+        let rendered = result.directory().join(&page.relative);
+        let mut original = fs::read(&rendered).unwrap();
+        assert_eq!(fs::read(copied.join("verified.png")).unwrap(), original);
+        let modified = fs::metadata(&rendered).unwrap().modified().unwrap();
+        original[0] ^= 1;
+        fs::write(&rendered, &original).unwrap();
+        File::options()
+            .write(true)
+            .open(rendered)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        assert!(copy("changed.png").is_err());
+        assert!(!copied.join("changed.png").exists());
+        #[cfg(target_os = "macos")]
+        {
+            let source = temp.path().join("original.pptx");
+            fs::write(&source, b"fixture only, not opened by Office").unwrap();
+            let open = |path: &Path| File::options().read(true).write(true).open(path).unwrap();
+            platform::apply_quarantine(&open(&source), Some(b"0081;00000001;Fixture;")).unwrap();
+            let local = temp.path().join("registered.pptx");
+            let original = select_documents(vec![source], Format::PowerPoint)
+                .unwrap()
+                .pop()
+                .unwrap();
+            let witness = original.copy_snapshot(&local, Format::PowerPoint).unwrap();
+            assert_eq!(
+                platform::quarantine(&open(&local)).unwrap().as_deref(),
+                Some(b"0081;00000001;Fixture;".as_slice())
+            );
+            platform::apply_quarantine(&open(&local), Some(b"0081;00000002;Fixture;")).unwrap();
+            let selected = SelectedDocument::from_opened(
+                local.clone(),
+                Format::PowerPoint,
+                open(&local),
+                witness,
+            )
+            .unwrap();
+            assert!(selected
+                .copy_snapshot(&temp.path().join("refused.pptx"), Format::PowerPoint)
+                .is_err());
+        }
         let capped = export_pages(1);
         assert_eq!(capped.count, 1);
         assert_ne!(result.directory, capped.directory);
@@ -849,16 +1003,17 @@ mod tests {
             pages: directory.join("01-资料"),
             count: 2,
         };
-        let mut written = 0;
+        let mut written = Vec::new();
         assert!(save_document(
             &item,
+            0,
             &anchor,
             directory,
             &StopToken::default(),
             &mut written
         )
         .is_err());
-        assert_eq!(written, 1);
+        assert_eq!(written.len(), 1);
         assert!(directory.join("写入中/1.png").is_file());
     }
 

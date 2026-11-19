@@ -22,6 +22,7 @@ pub(super) fn allowed_fields(
         | "notes:music"
         | "notes:history" => &[],
         "notes:source" | "notes:background" => &["file"],
+        "notes:asset" => &["file", "kind"],
         "notes:batch" => &[
             "groups",
             "format",
@@ -33,6 +34,14 @@ pub(super) fn allowed_fields(
             "outputDirectory",
         ],
         "notes:operation" => match input.get("kind").and_then(Value::as_str) {
+            Some("office") => &[
+                "kind",
+                "assetIds",
+                "documentType",
+                "maxPages",
+                "backend",
+                "outputDirectory",
+            ],
             Some("collage") => &[
                 "kind",
                 "sources",
@@ -58,6 +67,18 @@ pub(super) async fn run(
     command: &str,
     input: Map<String, Value>,
 ) -> Result<Value, String> {
+    if command == "notes:asset" {
+        if input.get("kind").and_then(Value::as_str) != Some("office") {
+            return Err("当前制作命令接受 office 资料".into());
+        }
+        let target = selected_path(&input, "file")?.to_owned();
+        let project = project.to_owned();
+        return tokio::task::spawn_blocking(move || {
+            rongjing::register_office_asset(&backend, &project, &target)
+        })
+        .await
+        .map_err(|_| "资料登记结果未确认，请核对当前工作区")?;
+    }
     let job_id = || {
         input
             .get("jobId")
@@ -220,6 +241,8 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         .save(&source_path)
         .unwrap();
     let output = create("export");
+    let document = root.join("资料.pptx");
+    fs::write(&document, b"isolated office registration fixture").unwrap();
     let call = |command: &str, input: Value, project_id: Option<String>| {
         dispatch(
             Arc::clone(&server.backend),
@@ -240,6 +263,13 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         assert_eq!(context["project"]["id"], project["id"]);
         assert!(call("notes:history", json!({}), Some(uuid::Uuid::new_v4().to_string())).await.is_err());
         assert!(call("notes:collage-templates", json!({}), None).await.is_ok());
+        let asset = call("notes:asset", json!({"file":document,"kind":"office"}), None).await.unwrap();
+        assert_eq!(asset["name"], "资料.pptx");
+        assert_eq!(asset["bytes"], b"isolated office registration fixture".len());
+        assert!(call("notes:operation", json!({"kind":"office","assetIds":[asset["assetId"]],
+            "documentType":"word","maxPages":20,"backend":"auto"}), None).await.unwrap_err().contains("扩展名"));
+        assert!(call("notes:operation", json!({"kind":"office","assetIds":[uuid::Uuid::new_v4().to_string()],
+            "documentType":"ppt","maxPages":20,"backend":"auto"}), None).await.unwrap_err().contains("未在当前"));
         let media = call("notes:source", json!({"file":source_path}), None).await.unwrap();
         assert_eq!(media["width"], 16);
         let options = json!({"kind":"collage","sources":[{"sourceId":media["sourceId"]}],"format":"PNG",

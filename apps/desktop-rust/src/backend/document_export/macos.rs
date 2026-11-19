@@ -25,6 +25,10 @@ pub(super) fn installed() -> Result<super::conversion::Installed, String> {
 }
 
 pub(super) fn preserve_quarantine(source: &File, copy: &File) -> Result<(), String> {
+    apply_quarantine(copy, quarantine(source)?.as_deref())
+}
+
+pub(super) fn quarantine(source: &File) -> Result<Option<Vec<u8>>, String> {
     let attribute = c"com.apple.quarantine";
     let mut value = [0u8; 4096];
     let size = unsafe {
@@ -39,17 +43,25 @@ pub(super) fn preserve_quarantine(source: &File, copy: &File) -> Result<(), Stri
     };
     if size < 0 {
         return if io::Error::last_os_error().raw_os_error() == Some(libc::ENOATTR) {
-            Ok(())
+            Ok(None)
         } else {
             Err("无法读取资料的 macOS 下载来源标记".into())
         };
     }
+    Ok(Some(value[..size as usize].to_vec()))
+}
+
+pub(super) fn apply_quarantine(copy: &File, value: Option<&[u8]>) -> Result<(), String> {
+    let Some(value) = value else {
+        return Ok(());
+    };
+    let attribute = c"com.apple.quarantine";
     let status = unsafe {
         libc::fsetxattr(
             copy.as_raw_fd(),
             attribute.as_ptr(),
             value.as_ptr().cast(),
-            size as usize,
+            value.len(),
             0,
             0,
         )
