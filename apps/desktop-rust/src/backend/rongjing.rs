@@ -32,6 +32,8 @@ use std::{
 use tempfile::{NamedTempFile, TempDir};
 use uuid::Uuid;
 
+mod collage;
+
 const MAX_INPUT: usize = 20 * 1024 * 1024;
 const MAX_PREVIEW: usize = 160 * 1024 * 1024;
 const MAX_TEMPLATE_PREVIEWS: usize = 8;
@@ -177,7 +179,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
                 (&Method::GET, ["sources", source]) => {
                     Some(Action::Source(project, (*source).into()))
                 }
-                (&Method::POST, ["jobs"]) => Some(Action::Start(project)),
+                (&Method::POST, ["jobs" | "operations"]) => Some(Action::Start(project)),
                 (&Method::GET, ["jobs"]) => Some(Action::History(project)),
                 (&Method::GET, ["jobs", job]) if is_thread_id(job) => {
                     Some(Action::Job(project, (*job).into()))
@@ -258,7 +260,7 @@ fn execute(
     let result = match action {
         Action::Templates => {
             let (templates, unreadable) = templates(&root)?;
-            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"resolution":true,"templateOutputSize":true,"realism":true},
+            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"resolution":true,"templateOutputSize":true,"realism":true},
                 "templates":templates.iter().map(Template::dto).collect::<Vec<_>>(),"unreadableKeys":unreadable})
         }
         Action::Background(key) => {
@@ -904,7 +906,11 @@ struct Batch {
     fit: Fit,
     width: u32,
     strength: u8,
-    project_identity: (u64, u64),
+}
+
+enum ImageJob {
+    Batch(Batch),
+    Collage(collage::Job),
 }
 
 fn start(
@@ -942,6 +948,63 @@ fn start(
         Some("JPEG") => ImageFormat::Jpeg,
         _ => return Err("请选择 PNG 或 JPEG 输出".into()),
     };
+    let (work, total, keys, kind) = match input["kind"].as_str() {
+        Some("collage") => {
+            let job = collage::Job::load(backend, root, project, &project_root, input, format)?;
+            let total = job.total();
+            (ImageJob::Collage(job), total, Vec::new(), Some("collage"))
+        }
+        None if input["kind"].is_null() => {
+            let (batch, total) = load_batch(backend, root, project, &project_root, input, format)?;
+            let keys = batch.templates.keys().cloned().collect();
+            (ImageJob::Batch(batch), total, keys, None)
+        }
+        _ => return Err("当前融景入口尚不支持该处理类型".into()),
+    };
+    let mut row = json!({"id":id,"projectId":project,"status":"running","total":total,"completed":0,"results":[]});
+    if let Some(kind) = kind {
+        row["kind"] = json!(kind);
+    }
+    if let Some(sha) = submission {
+        if self_project_changed(backend, project, &project_root, project_identity)? {
+            return Err("任务所属项目已变化".into());
+        }
+        row["submissionSha256"] = sha.into();
+        let directory = ensure_directory(&project_root, ".rongjing")
+            .and_then(|root| ensure_directory(&root, "job-receipts"))?;
+        write_new(
+            &directory.join(format!("{id}.json")),
+            row.to_string().as_bytes(),
+        )?;
+    }
+    let task = Arc::new(RunningJob {
+        project: project.into(),
+        row: Mutex::new(row.clone()),
+        cancelled: AtomicBool::new(false),
+        template_keys: keys,
+    });
+    backend
+        .rongjing
+        .jobs
+        .lock()
+        .map_err(|_| "任务状态不可用")?
+        .insert(id.clone(), task.clone());
+    let backend = Arc::clone(backend);
+    let template_root = root.join("backgrounds");
+    tokio::task::spawn_blocking(move || {
+        run(&backend, &task, &project_root, &template_root, work, project_identity, &id)
+    });
+    Ok(row)
+}
+
+fn load_batch(
+    backend: &Backend,
+    root: &Path,
+    project: &str,
+    project_root: &Path,
+    input: &Value,
+    format: ImageFormat,
+) -> Result<(Batch, usize), String> {
     let fit = Fit::parse(input["fit"].as_str().unwrap_or_default())?;
     let width = input
         .get("maxWidth")
@@ -969,7 +1032,6 @@ fn start(
         fit,
         width,
         strength: if realism { strength as u8 } else { 0 },
-        project_identity,
     };
     let mut total = 0usize;
     for group in groups {
@@ -1007,7 +1069,7 @@ fn start(
         let mut inputs = Vec::new();
         for source in sources {
             let id = source["sourceId"].as_str().ok_or("请先导入图片来源")?;
-            let (file, root) = source_path(backend, project, &project_root, id)?;
+            let (file, root) = source_path(backend, project, project_root, id)?;
             let bytes = read_file(&root, &file, MAX_INPUT)?;
             decode(&bytes)?;
             inputs.push(Source {
@@ -1039,37 +1101,7 @@ fn start(
             keys,
         });
     }
-    let mut row = json!({"id":id,"projectId":project,"status":"running","total":total,"completed":0,"results":[]});
-    if let Some(sha) = submission {
-        if self_project_changed(backend, project, &project_root, project_identity)? {
-            return Err("任务所属项目已变化".into());
-        }
-        row["submissionSha256"] = sha.into();
-        let directory = ensure_directory(&project_root, ".rongjing")
-            .and_then(|root| ensure_directory(&root, "job-receipts"))?;
-        write_new(
-            &directory.join(format!("{id}.json")),
-            row.to_string().as_bytes(),
-        )?;
-    }
-    let task = Arc::new(RunningJob {
-        project: project.into(),
-        row: Mutex::new(row.clone()),
-        cancelled: AtomicBool::new(false),
-        template_keys: batch.templates.keys().cloned().collect(),
-    });
-    backend
-        .rongjing
-        .jobs
-        .lock()
-        .map_err(|_| "任务状态不可用")?
-        .insert(id.clone(), task.clone());
-    let backend = Arc::clone(backend);
-    let template_root = root.join("backgrounds");
-    tokio::task::spawn_blocking(move || {
-        run(&backend, &task, &project_root, &template_root, batch, &id)
-    });
-    Ok(row)
+    Ok((batch, total))
 }
 
 fn run(
@@ -1077,7 +1109,8 @@ fn run(
     job: &RunningJob,
     project: &Path,
     backgrounds: &Path,
-    batch: Batch,
+    work: ImageJob,
+    project_identity: (u64, u64),
     id: &str,
 ) {
     let result = (|| -> Result<(), String> {
@@ -1086,8 +1119,14 @@ fn run(
             .renderer
             .lock()
             .map_err(|_| "合成任务暂不可用")?;
-        verify_output_project(backend, job, project, batch.project_identity)?;
+        verify_output_project(backend, job, project, project_identity)?;
         let visuals = ensure_directory(project, "visuals")?;
+        let batch = match work {
+            ImageJob::Batch(batch) => batch,
+            ImageJob::Collage(work) => {
+                return work.run(backend, job, project, &visuals, project_identity, id);
+            }
+        };
         let mut labels = BTreeMap::new();
         for (key, template) in &batch.templates {
             let label = safe_name(template.info["name"].as_str().unwrap_or(key));
@@ -1161,7 +1200,7 @@ fn run(
                             .map_err(|error| error.to_string())?;
                     }
                     check_running(backend, job)?;
-                    verify_output_project(backend, job, project, batch.project_identity)?;
+                    verify_output_project(backend, job, project, project_identity)?;
                     let directory = ensure_directory(&output, &labels[key])?;
                     let count = counts.entry(key).or_insert(0usize);
                     *count += 1;
@@ -1203,7 +1242,7 @@ fn run(
         .unwrap_or_default()
         .as_millis() as u64)
         .into();
-    let save = verify_output_project(backend, job, project, batch.project_identity)
+    let save = verify_output_project(backend, job, project, project_identity)
         .and_then(|_| ensure_directory(project, ".rongjing"))
         .and_then(|directory| ensure_directory(&directory, "job-history"))
         .and_then(|directory| {

@@ -394,6 +394,19 @@
             <label><span><input type="checkbox" name="realismEnabled" value="on" checked> 实拍增强</span></label>
             <label>强度<input type="range" name="realismStrength" min="0" max="100" value="70" aria-label="实拍增强强度"></label>
           </div>
+          <details id="rongjing-collage-settings">
+            <summary>拼图设置</summary>
+            <div class="rongjing-options">
+              <label>布局<select name="collageLayout"><option value="grid">网格</option><option value="hero">主图加小图</option></select></label>
+              <label>行数<input name="collageRows" type="number" value="2" min="1" max="4" step="1" required></label>
+              <label>列数<input name="collageCols" type="number" value="2" min="1" max="6" step="1" required></label>
+            </div>
+            <div class="rongjing-options">
+              <label>间距<input name="collageGap" type="number" value="8" min="0" max="200" step="1" required></label>
+              <label>边距<input name="collagePadding" type="number" value="8" min="0" max="40" step="1" required></label>
+              <label>底色<input name="collageColor" type="color" value="#ffffff"></label>
+            </div>
+          </details>
           <div id="rongjing-actions"></div>
         </form>
         <section class="rongjing-results" aria-label="合成结果">

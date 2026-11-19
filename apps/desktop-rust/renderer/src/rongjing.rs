@@ -245,19 +245,33 @@ pub unsafe extern "C" fn submit_rongjing(ptr: *mut u8, len: usize) {
         let mut page = page.borrow_mut();
         if !page.can_start() { return; }
         let Some(id) = value["submissionId"].as_str().filter(|id| thread_id(id)) else { return; };
-        let keys: Vec<_> = value["templateKeys"].as_array().into_iter().flatten().filter_map(Value::as_str)
-            .filter(|key| page.templates.iter().any(|template| template == key)).collect();
-        if keys.is_empty() {
-            page.notice = "请先选择模板。".into();
-            page.render_controls();
-            return;
-        }
         let sources: Vec<_> = page.sources.iter().map(|(id,_)| json!({"sourceId":id})).collect();
-        let name = &page.group;
-        let payload = json!({"submissionId":id,"groups":[{"id":"rongjing","name":name,"sources":sources,"templateKeys":keys}],
-            "fit":value["fit"],"format":value["format"],"maxWidth":value["maxWidth"].as_str().and_then(|width| width.parse::<u32>().ok()).unwrap_or(0),
-            "realismEnabled":value["realismEnabled"] == "on",
-            "realismStrength":value["realismStrength"].as_str().and_then(|strength| strength.parse::<u8>().ok()).filter(|strength|*strength<=100).unwrap_or(0)});
+        let payload = if value["mode"] == "collage" {
+            let number = |key:&str| value[key].as_str().and_then(|text| text.parse::<u32>().ok());
+            let (Some(rows),Some(cols),Some(gap),Some(padding)) = (
+                number("collageRows"),number("collageCols"),number("collageGap"),number("collagePadding"),
+            ) else {
+                page.notice = "请填写拼图的行列、间距和边距。".into();
+                page.render_controls();
+                return;
+            };
+            json!({"kind":"collage","submissionId":id,"format":value["format"],"sources":sources,
+                "sourceName":format!("{}-拼图",page.group),"template":{"layout":value["collageLayout"],
+                    "rows":rows,"cols":cols,"gap":gap,"padding":padding,"backgroundColor":value["collageColor"],
+                    "cellAspectRatio":0,"outputWidth":1200,"outputHeight":1600}})
+        } else {
+            let keys: Vec<_> = value["templateKeys"].as_array().into_iter().flatten().filter_map(Value::as_str)
+                .filter(|key| page.templates.iter().any(|template| template == key)).collect();
+            if keys.is_empty() {
+                page.notice = "请先选择模板。".into();
+                page.render_controls();
+                return;
+            }
+            json!({"submissionId":id,"groups":[{"id":"rongjing","name":page.group,"sources":sources,"templateKeys":keys}],
+                "fit":value["fit"],"format":value["format"],"maxWidth":value["maxWidth"].as_str().and_then(|width| width.parse::<u32>().ok()).unwrap_or(0),
+                "realismEnabled":value["realismEnabled"] == "on",
+                "realismStrength":value["realismStrength"].as_str().and_then(|strength| strength.parse::<u8>().ok()).filter(|strength|*strength<=100).unwrap_or(0)})
+        };
         if let Some(path) = page.jobs_path() {
             page.notice.clear();
             page.submission = Some(payload.clone());
@@ -339,7 +353,6 @@ impl Page {
         self.project.is_some()
             && self.history_loaded
             && !self.sources.is_empty()
-            && !self.templates.is_empty()
             && !self.importing
             && !self.running()
             && !self.uncertain
@@ -440,8 +453,9 @@ impl Page {
             markup_for(SOURCES, "");
         }
         let project = self.project.as_deref().unwrap_or_default();
-        let disabled = if self.can_start() { "" } else { " disabled" };
-        let mut output = format!("<div class=\"rongjing-actions\"><input type=\"hidden\" name=\"project\" value=\"{project}\"><button type=\"submit\"{disabled}>合成图片</button>");
+        let collage = if self.can_start() { "" } else { " disabled" };
+        let batch = if self.can_start() && !self.templates.is_empty() { "" } else { " disabled" };
+        let mut output = format!("<div class=\"rongjing-actions\"><input type=\"hidden\" name=\"project\" value=\"{project}\"><button type=\"submit\" value=\"batch\" formnovalidate{batch}>合成图片</button><button type=\"submit\" value=\"collage\"{collage}>生成拼图</button>");
         if self.running() {
             let dis = if self.pending(Request::Cancel) {
                 " disabled"

@@ -3784,6 +3784,7 @@ try {
     const form = new FormData(rongjingForm);
     const input = Object.fromEntries(form);
     input.templateKeys = form.getAll('templateKeys');
+    input.mode = event.submitter?.value || 'batch';
     input.submissionId = crypto.randomUUID();
     transfer(JSON.stringify(input), (ptr, len) => wasm.submit_rongjing(ptr, len));
   });

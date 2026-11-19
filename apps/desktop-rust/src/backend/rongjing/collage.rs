@@ -1,0 +1,388 @@
+use super::{
+    check_running, decode, extension, inspect, media, read_file, safe_name, source_path, unchanged,
+    unique_directory, uploaded_background, verify_output_project, write_new, Backend, RunningJob,
+    Source, MAX_INPUT,
+};
+use image::{imageops, ImageFormat, Rgb, RgbImage};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{io::Cursor, path::Path};
+use uuid::Uuid;
+
+pub(super) struct Job {
+    layout: Layout,
+    name: String,
+    sources: Vec<Source>,
+    background: Option<Source>,
+    blur: u32,
+    format: ImageFormat,
+}
+
+impl Job {
+    pub(super) fn load(
+        backend: &Backend,
+        root: &Path,
+        project_id: &str,
+        project: &Path,
+        input: &Value,
+        format: ImageFormat,
+    ) -> Result<Self, String> {
+        if input.get("outputDirectory").is_some() {
+            return Err("先在项目内生成，再用「保存成品」选择目标目录".into());
+        }
+        if !input.get("diversify").is_none_or(|value| value == "none") {
+            return Err("当前拼图支持标准输出，差异化效果尚待迁移".into());
+        }
+        let layout = Layout::load(&input["template"])?;
+        let sources = input["sources"]
+            .as_array()
+            .filter(|rows| (1..=200).contains(&rows.len()))
+            .ok_or("请选择 1 到 200 张拼图来源")?
+            .iter()
+            .map(|source| {
+                let id = source["sourceId"].as_str().ok_or("请先导入拼图来源")?;
+                let (file, root) = source_path(backend, project_id, project, id)?;
+                capture(file, root)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let background = if input["backgroundId"].is_null() {
+            None
+        } else {
+            let id = input["backgroundId"].as_str().ok_or("拼图背景标识无效")?;
+            let (file, directory) = uploaded_background(root, id)?;
+            Some(capture(file, directory)?)
+        };
+        let blur = number(input, "backgroundBlur", 0, 50, Some(0))?;
+        let source_name = input["sourceName"]
+            .as_str()
+            .filter(|name| !name.trim().is_empty());
+        let name = safe_name(
+            source_name
+                .or(input["template"]["name"].as_str())
+                .unwrap_or("拼图"),
+        );
+        Ok(Self {
+            layout,
+            name,
+            sources,
+            background,
+            blur,
+            format,
+        })
+    }
+
+    pub(super) fn total(&self) -> usize {
+        self.sources.len().div_ceil(self.layout.capacity())
+    }
+
+    pub(super) fn run(
+        self,
+        backend: &Backend,
+        job: &RunningJob,
+        project: &Path,
+        visuals: &Path,
+        identity: (u64, u64),
+        id: &str,
+    ) -> Result<(), String> {
+        check_running(backend, job)?;
+        let background = self.background.as_ref().map(load_image).transpose()?;
+        let ext = extension(self.format)?;
+        let mut output = None;
+        for (index, sources) in self.sources.chunks(self.layout.capacity()).enumerate() {
+            check_running(backend, job)?;
+            let first = load_image(&sources[0])?;
+            let geometry = self.layout.geometry(first.dimensions())?;
+            let mut picture = match &background {
+                Some(image) => {
+                    let fitted = cover(image, geometry.width, geometry.height);
+                    if self.blur > 0 {
+                        imageops::blur(&fitted, self.blur as f32)
+                    } else {
+                        fitted
+                    }
+                }
+                None => RgbImage::from_pixel(geometry.width, geometry.height, self.layout.color),
+            };
+            self.layout.place(&mut picture, &first, &geometry, 0)?;
+            drop(first);
+            for (slot, source) in sources.iter().enumerate().skip(1) {
+                check_running(backend, job)?;
+                let image = load_image(source)?;
+                self.layout.place(&mut picture, &image, &geometry, slot)?;
+            }
+            let mut encoded = Cursor::new(Vec::new());
+            if self.format == ImageFormat::Jpeg {
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 95)
+                    .encode_image(&picture)
+                    .map_err(|error| error.to_string())?;
+            } else {
+                picture
+                    .write_to(&mut encoded, self.format)
+                    .map_err(|error| error.to_string())?;
+            }
+            check_running(backend, job)?;
+            verify_output_project(backend, job, project, identity)?;
+            let directory = match &output {
+                Some(directory) => directory,
+                None => output.insert(unique_directory(visuals, &self.name)?),
+            };
+            let filename = format!("{}.{ext}", index + 1);
+            let file = directory.join(&filename);
+            write_new(&file, encoded.get_ref())?;
+            let relative = file
+                .strip_prefix(project)
+                .map_err(|_| "成品不属于当前项目")?
+                .to_string_lossy()
+                .replace('\\', "/");
+            let mut row = job.row.lock().map_err(|_| "任务状态不可用")?;
+            let results = row["results"].as_array_mut().ok_or("任务状态不可用")?;
+            results.push(json!({"id":Uuid::new_v4(),"groupId":"collage","templateKey":"collage",
+                "artifactId":format!("rongjing::{id}:{index}"),"imagePath":relative,"kind":"image",
+                "sourceKey":"collage","sourceName":self.name,"publishRel":filename,
+                "previewUrl":format!("/api/projects/{}/rongjing/jobs/{id}/results/{index}",job.project)}));
+            row["completed"] = json!(index + 1);
+        }
+        Ok(())
+    }
+}
+
+fn capture(file: std::path::PathBuf, root: std::path::PathBuf) -> Result<Source, String> {
+    let bytes = read_file(&root, &file, MAX_INPUT)?;
+    inspect(&bytes)?;
+    Ok(Source {
+        file,
+        root,
+        digest: Sha256::digest(bytes).into(),
+    })
+}
+
+fn load_image(source: &Source) -> Result<RgbImage, String> {
+    decode(&unchanged(
+        &source.root,
+        &source.file,
+        MAX_INPUT,
+        &source.digest,
+    )?)
+}
+
+fn number(
+    value: &Value,
+    key: &str,
+    min: u32,
+    max: u32,
+    default: Option<u32>,
+) -> Result<u32, String> {
+    value
+        .get(key)
+        .map_or(default.map(u64::from), Value::as_u64)
+        .filter(|value| (u64::from(min)..=u64::from(max)).contains(value))
+        .map(|value| value as u32)
+        .ok_or_else(|| format!("拼图参数 {key} 超出范围"))
+}
+
+struct Layout {
+    hero: bool,
+    rows: u32,
+    cols: u32,
+    gap: u32,
+    padding: u32,
+    width: u32,
+    height: u32,
+    ratio: f64,
+    color: Rgb<u8>,
+}
+
+struct Geometry {
+    width: u32,
+    height: u32,
+    cell_width: u32,
+    cell_height: u32,
+    hero_height: u32,
+}
+
+impl Layout {
+    fn load(spec: &Value) -> Result<Self, String> {
+        let hero = match spec["layout"].as_str() {
+            Some("hero") => true,
+            Some("grid" | "horizontal" | "vertical") => false,
+            _ => return Err("请选择有效的拼图布局".into()),
+        };
+        let rows = number(spec, "rows", 1, 4, None)?;
+        let cols = number(spec, "cols", 1, 6, None)?;
+        let gap = number(spec, "gap", 0, 200, None)?;
+        let padding = number(spec, "padding", 0, 40, None)?;
+        let width = number(spec, "outputWidth", 100, 8000, None)?;
+        let height = number(spec, "outputHeight", 0, 8000, None)?;
+        number(spec, "outputCount", 0, 100, Some(0))?;
+        let ratio = spec["cellAspectRatio"]
+            .as_f64()
+            .filter(|ratio| (0.0..=10.0).contains(ratio))
+            .ok_or("拼图单格比例无效")?;
+        let color = spec["backgroundColor"]
+            .as_str()
+            .and_then(|color| color.strip_prefix('#'))
+            .filter(|color| {
+                matches!(color.len(), 3 | 6) && color.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+            .ok_or("请选择有效的拼图背景颜色")?;
+        let color = if color.len() == 3 {
+            color.chars().flat_map(|ch| [ch, ch]).collect()
+        } else {
+            color.to_owned()
+        };
+        let hex = |start| {
+            u8::from_str_radix(&color[start..start + 2], 16).map_err(|_| "拼图背景颜色无效")
+        };
+        if width < padding * 2 + gap * (cols - 1) + cols {
+            return Err("输出宽度不足，请减小间距、边距或列数".into());
+        }
+        if height != 0 {
+            media::check_image_size(width, height)?;
+            if height < padding * 2 + gap * (rows - 1) + rows + u32::from(hero) * (1 + gap) {
+                return Err("输出高度不足，请减小间距、边距或行数".into());
+            }
+        }
+        Ok(Self {
+            hero,
+            rows,
+            cols,
+            gap,
+            padding,
+            width,
+            height,
+            ratio,
+            color: Rgb([hex(0)?, hex(2)?, hex(4)?]),
+        })
+    }
+
+    fn capacity(&self) -> usize {
+        (self.rows * self.cols) as usize + usize::from(self.hero)
+    }
+
+    fn geometry(&self, (first_w, first_h): (u32, u32)) -> Result<Geometry, String> {
+        let inner = self.width - self.padding * 2;
+        let cell_width = (inner - self.gap * (self.cols - 1)) / self.cols;
+        let spaces = self.padding * 2 + self.gap * (self.rows - 1 + u32::from(self.hero));
+        let ratio = if self.ratio == 0.0 {
+            f64::from(first_w) / f64::from(first_h)
+        } else {
+            self.ratio
+        };
+        let (hero_height, cell_height, height) = if self.height == 0 {
+            let scaled = |width| (f64::from(width) / ratio).round_ties_even().max(1.0) as u32;
+            let hero_height = if self.hero { scaled(inner) } else { 0 };
+            let cell_height = scaled(cell_width);
+            let height = u64::from(spaces)
+                + u64::from(hero_height)
+                + u64::from(cell_height) * u64::from(self.rows);
+            (
+                hero_height,
+                cell_height,
+                u32::try_from(height).map_err(|_| "拼图画布过大")?,
+            )
+        } else {
+            let available = self.height - spaces;
+            let hero_height = if self.hero {
+                ((f64::from(available) * 0.58).round_ties_even() as u32)
+                    .clamp(1, available - self.rows)
+            } else {
+                0
+            };
+            (
+                hero_height,
+                (available - hero_height) / self.rows,
+                self.height,
+            )
+        };
+        media::check_image_size(self.width, height)?;
+        Ok(Geometry {
+            width: self.width,
+            height,
+            cell_width,
+            cell_height,
+            hero_height,
+        })
+    }
+
+    fn place(
+        &self,
+        output: &mut RgbImage,
+        image: &RgbImage,
+        size: &Geometry,
+        index: usize,
+    ) -> Result<(), String> {
+        let (left, top, width, height) = if self.hero && index == 0 {
+            (
+                self.padding,
+                self.padding,
+                size.width - 2 * self.padding,
+                size.hero_height,
+            )
+        } else {
+            let index = index as u32 - u32::from(self.hero);
+            (
+                self.padding + (index % self.cols) * (size.cell_width + self.gap),
+                self.padding
+                    + if self.hero {
+                        size.hero_height + self.gap
+                    } else {
+                        0
+                    }
+                    + (index / self.cols) * (size.cell_height + self.gap),
+                size.cell_width,
+                size.cell_height,
+            )
+        };
+        imageops::replace(
+            output,
+            &cover(image, width, height),
+            i64::from(left),
+            i64::from(top),
+        );
+        Ok(())
+    }
+}
+
+fn cover(source: &RgbImage, width: u32, height: u32) -> RgbImage {
+    let (sw, sh) = source.dimensions();
+    let (sw64, sh64, width64, height64) = (
+        u64::from(sw),
+        u64::from(sh),
+        u64::from(width),
+        u64::from(height),
+    );
+    let crop_w = (sh64 * width64 / height64).clamp(1, sw64) as u32;
+    let crop_h = (sw64 * height64 / width64).clamp(1, sh64) as u32;
+    let cropped = imageops::crop_imm(source, (sw - crop_w) / 2, (sh - crop_h) / 2, crop_w, crop_h);
+    imageops::resize(&*cropped, width, height, imageops::FilterType::Lanczos3)
+}
+
+#[cfg(test)]
+#[test]
+fn rongjing_collage_keeps_hero_order_spacing_and_output_size() {
+    let spec = json!({"layout":"hero","rows":1,"cols":2,"gap":4,"padding":6,
+        "outputWidth":100,"outputHeight":132,"cellAspectRatio":0,"backgroundColor":"#fff"});
+    let layout = Layout::load(&spec).unwrap();
+    assert_eq!(layout.capacity(), 3);
+    let size = layout.geometry((48, 32)).unwrap();
+    let mut output = RgbImage::from_pixel(size.width, size.height, layout.color);
+    for (index, color) in [Rgb([255, 0, 0]), Rgb([0, 255, 0]), Rgb([0, 0, 255])]
+        .into_iter()
+        .enumerate()
+    {
+        layout
+            .place(
+                &mut output,
+                &RgbImage::from_pixel(48, 32, color),
+                &size,
+                index,
+            )
+            .unwrap();
+    }
+    assert_eq!(output.dimensions(), (100, 132));
+    assert_eq!(*output.get_pixel(12, 15), Rgb([255, 0, 0]));
+    assert_eq!(*output.get_pixel(12, 108), Rgb([0, 255, 0]));
+    assert_eq!(*output.get_pixel(59, 108), Rgb([0, 0, 255]));
+    assert_eq!(*output.get_pixel(50, 108), Rgb([255; 3]));
+    assert!(Layout::load(&json!({})).is_err());
+}
