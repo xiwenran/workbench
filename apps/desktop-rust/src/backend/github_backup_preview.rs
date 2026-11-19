@@ -280,7 +280,7 @@ pub(super) fn verify_target(
     Ok(())
 }
 
-fn target(
+pub(super) fn target(
     invoke: &mut impl FnMut(&[&str]) -> Result<Output>,
     repository: &str,
     expected: u64,
@@ -571,7 +571,7 @@ fn fold(value: &str) -> String {
     CaseMapper::new().fold_string(&normalized).into_owned()
 }
 
-fn safe_name(name: &str) -> bool {
+pub(super) fn safe_name(name: &str) -> bool {
     if name.is_empty()
         || name.ends_with(['.', ' '])
         || name.contains(['\\', ':', '<', '>', '"', '|', '?', '*'])

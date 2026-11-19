@@ -517,5 +517,17 @@ assert.deepEqual(backupConfirmations[0][0],{id:reservation,confirmation:`${repos
 assert.equal(writes.at(-1),backupPreview);
 upload(null,(p,l)=>wasm.receive(backupConfirmations[0][1],204,p,l));
 assert.equal(reads.at(-1)[0],'/api/github/backup/receipts');
+const waitReceipt={id:reservation,repository,message:'待核对',state:'unknown',commit:'cd'.repeat(20)};
+githubReply('/api/github/backup/receipts',[waitReceipt]);
+assert.match(markup.get(90),/核对远端结果/);
+const requestsBeforeReconcile=writes.length;
+githubAction('backup-reconcile','unlisted');
+githubAction('backup-reconcile',reservation);
+githubAction('backup-reconcile',reservation);
+assert.equal(writes.length,requestsBeforeReconcile+1);
+assert.deepEqual(writes.at(-1).slice(0,2),['/api/github/backup/reconcile',{id:reservation}]);
+upload({...waitReceipt,state:'complete',message:'已核对'},(p,l)=>wasm.receive(writes.at(-1)[2],200,p,l));
+assert.match(markup.get(90),/已核对/);
+assert.doesNotMatch(markup.get(90),/核对远端结果/);
 wasm.close_github_settings();
-console.log('备份预览绑定本人确认，重复点击与取消通过');
+console.log('备份确认、取消与待核对回执交互通过');

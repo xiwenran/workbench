@@ -12,6 +12,7 @@ pub(super) struct Backup {
     snapshot_request: Option<u32>,
     preview_request: Option<u32>,
     confirm_request: Option<u32>,
+    reconcile_request: Option<u32>,
     approved: bool,
     error: String,
 }
@@ -114,9 +115,45 @@ impl Backup {
         unsafe { confirm_github_backup(body.as_ptr(), body.len(), request) };
     }
 
+    pub(super) fn reconcile(&mut self, id: &str) {
+        if self.reconcile_request.is_some()
+            || !self
+                .receipts
+                .as_ref()
+                .is_some_and(|rows| rows.iter().any(|row| row["id"] == id && can_reconcile(row)))
+        {
+            return;
+        }
+        let path = "/api/github/backup/reconcile";
+        let body = json!({"id":id}).to_string();
+        let request = next_request();
+        self.reconcile_request = Some(request);
+        self.error.clear();
+        unsafe {
+            post(
+                path.as_ptr(),
+                path.len(),
+                body.as_ptr(),
+                body.len(),
+                request,
+            )
+        };
+    }
+
     pub(super) fn receive(&mut self, request: u32, status: u32, data: Option<&Value>) -> bool {
         let value = data.filter(|_| status == 200);
-        let ready = if self.confirm_request == Some(request) {
+        let ready = if self.reconcile_request == Some(request) {
+            self.reconcile_request = None;
+            value
+                .and_then(|updated| {
+                    self.receipts
+                        .as_mut()?
+                        .iter_mut()
+                        .find(|row| row["id"] == updated["id"])
+                        .map(|row| *row = updated.clone())
+                })
+                .is_some()
+        } else if self.confirm_request == Some(request) {
             self.confirm_request = None;
             self.refresh();
             matches!(status, 202 | 204)
@@ -212,6 +249,9 @@ impl Backup {
         if self.confirm_request.is_some() {
             html.push_str("<p role=\"status\">正在提交备份确认…</p>");
         }
+        if self.reconcile_request.is_some() {
+            html.push_str("<p role=\"status\">正在核对远端回执…</p>");
+        }
         if self.snapshot_request.is_some() {
             html.push_str("<p role=\"status\">正在读取快照…</p>");
         } else if let Some(snapshots) = &self.snapshots {
@@ -248,6 +288,15 @@ impl Backup {
                     if let Some(path) = row["restoredPath"].as_str() {
                         write!(html, "<p>{}</p>", escape(path)).unwrap();
                     }
+                    if can_reconcile(row) {
+                        let disabled = if self.reconcile_request.is_some() {
+                            " disabled"
+                        } else {
+                            ""
+                        };
+                        write!(html, "<button type=\"button\" data-github-action=\"backup-reconcile\" data-github-value=\"{}\"{disabled}>核对远端结果</button>",
+                            escape(row["id"].as_str().unwrap_or_default())).unwrap();
+                    }
                     html.push_str("</li>");
                 }
                 html.push_str("</ul>");
@@ -257,6 +306,10 @@ impl Backup {
         html.push_str("</section>");
         html
     }
+}
+
+fn can_reconcile(receipt: &Value) -> bool {
+    receipt["state"] == "unknown" && receipt["commit"].is_string() && receipt["id"].is_string()
 }
 
 fn can_confirm(preview: &Value) -> bool {

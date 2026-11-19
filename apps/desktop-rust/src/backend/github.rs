@@ -44,6 +44,7 @@ pub(super) enum Action {
     BackupReceipts,
     BackupSnapshots,
     BackupPreview,
+    BackupReconcile,
 }
 
 pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
@@ -55,6 +56,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
         (&Method::GET, "/api/github/backup/receipts") => Some(Action::BackupReceipts),
         (&Method::POST, "/api/github/backup/snapshots") => Some(Action::BackupSnapshots),
         (&Method::POST, "/api/github/backup/preview") => Some(Action::BackupPreview),
+        (&Method::POST, "/api/github/backup/reconcile") => Some(Action::BackupReconcile),
         _ => None,
     }
 }
@@ -109,7 +111,7 @@ pub(super) async fn handle(
     request: Request<Incoming>,
 ) -> Response<Body> {
     let uri = request.uri().clone();
-    let backup_input = matches!(action, Action::BackupSnapshots | Action::BackupPreview);
+    let backup_input = matches!(action, Action::BackupSnapshots | Action::BackupPreview | Action::BackupReconcile);
     let input = if matches!(action, Action::SaveMapping) || backup_input {
         let body = match Limited::new(request.into_body(), 16 * 1024).collect().await {
             Ok(body) => body.to_bytes(),
@@ -165,6 +167,12 @@ pub(super) async fn handle(
                 let response = preview.response.clone();
                 backend.github.lock().map_err(|_| STORAGE)?.backup.remember(preview)?;
                 Ok(response)
+            }
+            Action::BackupReconcile if uri.query().is_none() => {
+                let active = backend.github.lock().map_err(|_| STORAGE)?.backup.active.clone();
+                backup_upload::reconcile(app_data, &backend.workspace, &input, active.as_deref(), |args| {
+                    run_backup(app_data, args, None, backup_upload::READBACK_LIMIT)
+                })
             }
             Action::SaveMapping if uri.query().is_none() => backend
                 .github

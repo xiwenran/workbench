@@ -2,6 +2,8 @@ use super::{
     app_directory, backup, backup_preview as source, run, run_backup, Backend, Failure, Output,
     Result, STORAGE,
 };
+#[path = "github_backup_reconcile.rs"]
+mod reconciliation;
 use crate::{
     conversations::is_thread_id,
     file_identity::identify,
@@ -12,6 +14,7 @@ use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
 use hyper::StatusCode;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+pub(super) use reconciliation::reconcile;
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -24,7 +27,7 @@ use std::{
 const PREVIEW_TTL: Duration = Duration::from_secs(30 * 60);
 const MAX_PREVIEWS: usize = 4;
 const MAX_RECEIPT: u64 = 64 * 1024;
-const READBACK_LIMIT: u64 = 12 * 1024 * 1024;
+pub(super) const READBACK_LIMIT: u64 = 12 * 1024 * 1024;
 const PENDING: Failure = Failure(
     StatusCode::CONFLICT,
     "BACKUP_BUSY",
@@ -228,7 +231,7 @@ impl<'a> Receipt<'a> {
             .filter(|id| is_thread_id(id))
             .ok_or(STALE)?;
         let row = json!({"id":id,"repository":plan.response["repository"],"prefix":plan.response["prefix"],
-            "state":"uploading","message":"正在复核并冻结已确认的文件清单。"});
+            "repositoryId":plan.response["repositoryId"],"state":"uploading","message":"正在复核并冻结已确认的文件清单。"});
         let mut receipt = Self {
             app_data,
             dir,
@@ -423,6 +426,20 @@ fn verify_snapshot(
     manifest_oid: &str,
 ) -> Result<()> {
     let snapshot = snapshot_tree(read, repository, tree, prefix)?.ok_or(REMOTE)?;
+    verify_snapshot_files(read, repository, &snapshot, prefix, expected)?;
+    if remote_manifest(read, repository, manifest_oid)? != manifest {
+        return Err(REMOTE);
+    }
+    Ok(())
+}
+
+fn verify_snapshot_files(
+    read: &mut impl FnMut(&[&str]) -> Result<Output>,
+    repository: &str,
+    snapshot: &str,
+    prefix: &str,
+    expected: &[Value],
+) -> Result<()> {
     let result = backup::api(
         read,
         &format!("repos/{repository}/git/trees/{snapshot}?recursive=1"),
@@ -454,20 +471,38 @@ fn verify_snapshot(
             return Err(REMOTE);
         }
     }
+    Ok(())
+}
+
+fn remote_manifest(
+    read: &mut impl FnMut(&[&str]) -> Result<Output>,
+    repository: &str,
+    manifest_oid: &str,
+) -> Result<Vec<u8>> {
     let blob = backup::api(
         read,
         &format!("repos/{repository}/git/blobs/{manifest_oid}"),
         "{sha,size,content,encoding}",
     )?;
-    let data: String = blob["content"].as_str().ok_or(REMOTE)?.lines().collect();
-    if blob["encoding"] != "base64"
-        || blob["sha"] != manifest_oid
-        || blob["size"] != manifest.len() as u64
-        || STANDARD.decode(data).map_err(|_| REMOTE)? != manifest
-    {
+    checked_manifest(&blob, manifest_oid)
+}
+
+const MAX_MANIFEST: u64 = 8 * 1024 * 1024;
+
+fn checked_manifest(blob: &Value, oid: &str) -> Result<Vec<u8>> {
+    let size = blob["size"]
+        .as_u64()
+        .filter(|size| *size <= MAX_MANIFEST)
+        .ok_or(REMOTE)?;
+    if blob["encoding"] != "base64" || blob["sha"] != oid {
         return Err(REMOTE);
     }
-    Ok(())
+    let data: String = blob["content"].as_str().ok_or(REMOTE)?.lines().collect();
+    let bytes = STANDARD.decode(data).map_err(|_| REMOTE)?;
+    if bytes.len() as u64 != size || source::blob_oid(&bytes) != oid {
+        return Err(REMOTE);
+    }
+    Ok(bytes)
 }
 
 #[test]
@@ -502,6 +537,9 @@ fn github_backup_upload_binds_preview_and_preserves_unknown_if_ref_reply_is_lost
     let namespace = "f".repeat(40);
     let snapshot = "1".repeat(40);
     let head_updated = Cell::new(false);
+    let branch_advanced = Cell::new(false);
+    let branch_contains_snapshot = Cell::new(false);
+    let next_head = "2".repeat(40);
     let objects = RefCell::new(HashMap::<String, String>::new());
     let entries = RefCell::new(Vec::<Value>::new());
     let seen_prefix = RefCell::new(String::new());
@@ -510,16 +548,35 @@ fn github_backup_upload_binds_preview_and_preserves_unknown_if_ref_reply_is_lost
     let lose_ref_response = Cell::new(false);
     let tree_entry = |name: &str, sha: &str| json!({"truncated":false,"tree":[{"path":name,"mode":"040000","type":"tree","sha":sha}]});
     let read = |args: &[&str]| {
+        assert_eq!(
+            &args[..5],
+            ["api", "--hostname", "github.com", "--method", "GET"]
+        );
         let tree_endpoint = |tree: &str| format!("repos/sample/archive/git/trees/{tree}");
         let value = match args[5] {
             "repos/sample/archive" => {
                 json!({"id":9,"repository":"sample/archive","url":"https://github.com/sample/archive",
                 "visibility":"private","branch":"main","push":true,"archived":false})
             }
+            "repos/sample/archive/commits/main" if branch_advanced.get() => {
+                json!({"head":next_head,"tree":new_tree})
+            }
             "repos/sample/archive/commits/main" if head_updated.get() => {
                 json!({"head":new_head,"tree":new_tree})
             }
             "repos/sample/archive/commits/main" => json!({"head":old_head,"tree":old_tree}),
+            url if url == format!("repos/sample/archive/git/commits/{new_head}") => {
+                json!({"sha":new_head,"tree":new_tree})
+            }
+            url if url
+                == format!("repos/sample/archive/compare/{new_head}...{next_head}?per_page=1") =>
+            {
+                if branch_contains_snapshot.get() {
+                    json!({"status":"ahead","base":new_head})
+                } else {
+                    json!({"status":"diverged","base":old_head})
+                }
+            }
             url if url == format!("{}?recursive=1", tree_endpoint(&old_tree)) => {
                 json!({"truncated":false,"blobs":[]})
             }
@@ -643,6 +700,37 @@ fn github_backup_upload_binds_preview_and_preserves_unknown_if_ref_reply_is_lost
             .unwrap()
             .iter()
             .any(|row| row["id"] == plan.response["id"] && row["state"] == expected));
+        if lost {
+            let id = plan.response["id"].as_str().unwrap();
+            let query = json!({"id":id});
+            assert_eq!(
+                reconcile(&app, &workspace, &query, Some(id), read)
+                    .unwrap_err()
+                    .1,
+                "BACKUP_BUSY"
+            );
+            branch_advanced.set(true);
+            let before = writes.get();
+            let missing = reconcile(&app, &workspace, &query, None, read).unwrap();
+            assert_eq!(missing["state"], "unknown");
+            let manifest_oid = receipt.row["manifestOid"].as_str().unwrap();
+            let legacy_manifest = STANDARD.decode(&objects.borrow()[manifest_oid]).unwrap();
+            let folder = app.join("project-backups");
+            fs::write(folder.join(format!("{id}.manifest.json")), &legacy_manifest).unwrap();
+            let filename = folder.join(format!("{id}.receipt.json"));
+            let mut legacy: Value = serde_json::from_slice(&fs::read(&filename).unwrap()).unwrap();
+            legacy.as_object_mut().unwrap().remove("manifestOid");
+            legacy.as_object_mut().unwrap().remove("repositoryId");
+            fs::write(&filename, legacy.to_string()).unwrap();
+            branch_contains_snapshot.set(true);
+            let verified = reconcile(&app, &workspace, &query, None, read).unwrap();
+            assert_eq!(verified["state"], "complete");
+            assert_eq!(writes.get(), before);
+            assert_eq!(
+                fs::read(folder.join(format!("{id}.manifest.json"))).unwrap(),
+                legacy_manifest
+            );
+        }
     }
     assert_eq!(refs.get(), 2);
 

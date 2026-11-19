@@ -106,7 +106,7 @@ pub unsafe extern "C" fn github_settings_action(ptr: *mut u8, len: usize) {
             }
         }
         Some("save") => save(),
-        Some("backup-project" | "backup-refresh" | "backup-snapshots" | "backup-preview" | "backup-confirm" | "backup-approved") => {
+        Some("backup-project" | "backup-refresh" | "backup-snapshots" | "backup-preview" | "backup-confirm" | "backup-approved" | "backup-reconcile") => {
             SETTINGS.with(|settings| {
                 let mut settings = settings.borrow_mut();
                 let Some(settings) = settings.as_mut() else {
@@ -117,6 +117,7 @@ pub unsafe extern "C" fn github_settings_action(ptr: *mut u8, len: usize) {
                         .backup
                         .select(input["value"].as_str().unwrap_or_default()),
                     Some("backup-refresh") => settings.backup.refresh(),
+                    Some("backup-reconcile") => settings.backup.reconcile(input["value"].as_str().unwrap_or_default()),
                     Some("backup-approved") => settings.backup.approve(input["value"] == "true"),
                     Some("backup-snapshots" | "backup-preview") => {
                         let project = &settings.backup.project;

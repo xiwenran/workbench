@@ -5305,7 +5305,9 @@ try {
   };
   githubSettings.addEventListener('click', event => {
     const button = event.target.closest('[data-github-action]');
-    if (button && (button.dataset.githubAction !== 'backup-confirm' || event.isTrusted)) githubAction(button.dataset.githubAction);
+    if (button && (button.dataset.githubAction !== 'backup-confirm' || event.isTrusted)) {
+      githubAction(button.dataset.githubAction, button.dataset.githubValue);
+    }
   });
   githubSettings.addEventListener('change', event => {
     if (event.target.matches('#github-mapping-form select, select[name="backup-project"]')) githubAction(event.target.name, event.target.value);
