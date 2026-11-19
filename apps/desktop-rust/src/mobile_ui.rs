@@ -253,6 +253,10 @@ struct Node {
     resource_id: String,
     editable: bool,
     clickable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    actual_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    focused: Option<bool>,
 }
 
 fn parse_xml(xml: &[u8]) -> Result<Vec<Node>, Box<dyn Error>> {
@@ -272,7 +276,12 @@ fn parse_xml(xml: &[u8]) -> Result<Vec<Node>, Box<dyn Error>> {
                     root = true;
                 } else if element.name().as_ref() == b"node" {
                     if let Some(node) = parse_node(element)? {
-                        if seen.insert((node.text.clone(), node.bounds)) {
+                        if seen.insert((
+                            node.text.clone(),
+                            node.bounds,
+                            node.actual_text.clone(),
+                            node.focused,
+                        )) {
                             nodes.push(node);
                         }
                         if nodes.len() > 5_000 {
@@ -306,6 +315,7 @@ fn parse_node(element: &BytesStart<'_>) -> Result<Option<Node>, Box<dyn Error>> 
         String::new(),
     );
     let (mut clickable, mut bounds) = (false, None);
+    let (mut focused, mut showing_hint, mut raw_text) = (None, None, None);
     for entry in element.attributes() {
         let entry = entry?;
         let decode = || -> Result<String, Box<dyn Error>> {
@@ -319,12 +329,17 @@ fn parse_node(element: &BytesStart<'_>) -> Result<Option<Node>, Box<dyn Error>> 
             Ok(quick_xml::escape::unescape(&normalized)?.into_owned())
         };
         match entry.key.as_ref() {
-            b"text" => text = decode()?,
+            b"text" => {
+                text = decode()?;
+                raw_text = Some(text.clone());
+            }
             b"content-desc" => description = decode()?,
             b"hint" => hint = decode()?,
             b"resource-id" => resource = decode()?,
             b"class" => class = decode()?,
             b"clickable" => clickable = decode()? == "true",
+            b"focused" => focused = decode()?.parse::<bool>().ok(),
+            b"showing-hint" => showing_hint = decode()?.parse::<bool>().ok(),
             b"bounds" => bounds = parse_bounds(&decode()?),
             _ => {}
         }
@@ -332,9 +347,18 @@ fn parse_node(element: &BytesStart<'_>) -> Result<Option<Node>, Box<dyn Error>> 
     let Some([x1, y1, x2, y2]) = bounds else {
         return Ok(None);
     };
+    let editable = class.ends_with("EditText");
+    let actual_text = if editable {
+        raw_text
+            .zip(showing_hint)
+            .map(|(value, hint)| if hint { String::new() } else { value })
+    } else {
+        None
+    };
     let Some(text) = [text, description, hint]
         .into_iter()
         .find(|value| !value.is_empty())
+        .or_else(|| editable.then(String::new))
     else {
         return Ok(None);
     };
@@ -344,8 +368,10 @@ fn parse_node(element: &BytesStart<'_>) -> Result<Option<Node>, Box<dyn Error>> 
         y: y1 + (y2 - y1) / 2,
         bounds: [x1, y1, x2, y2],
         resource_id: resource,
-        editable: class.ends_with("EditText"),
+        editable,
         clickable,
+        actual_text,
+        focused: focused.filter(|_| editable),
     }))
 }
 
@@ -418,4 +444,8 @@ fn mobile_ui_reader_correlates_live_device_evidence_and_rejects_a_stale_frame() 
     assert!(packets[2]["error"].as_str().unwrap().contains("编号不符"));
     assert!(packets[2].get("nodes").is_none());
     assert!(parse_xml(b"<hierarchy><node></hierarchy>").is_err());
+    let distinct = parse_xml("<hierarchy><node text=\"添加标题\" class=\"EditText\" bounds=\"[0,0][20,30]\" focused=\"true\" showing-hint=\"true\"/><node text=\"添加标题\" class=\"EditText\" bounds=\"[0,40][20,70]\" focused=\"false\" showing-hint=\"false\"/></hierarchy>".as_bytes()).unwrap();
+    assert_eq!(distinct[0].actual_text.as_deref(), Some(""));
+    assert_eq!(distinct[0].focused, Some(true));
+    assert_eq!(distinct[1].actual_text.as_deref(), Some("添加标题"));
 }
