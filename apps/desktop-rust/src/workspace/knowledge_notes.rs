@@ -19,20 +19,27 @@ impl Notes {
 }
 
 pub(super) fn load(
-    app_data: &Path,
+    app: &Dir,
     reader: &Reader,
     path: &str,
+    legacy: &Result<Value, String>,
 ) -> Result<(String, Vec<Value>), String> {
-    let app = drafts::open_app(app_data)?;
-    let notes = current(&app, reader, path)?;
+    let notes = current(app, reader, path, || {
+        legacy_notes(legacy.as_ref().map_err(Clone::clone)?)
+    })?;
     Ok((notes.version(), notes.entries))
 }
 
-fn current(app: &Dir, reader: &Reader, path: &str) -> Result<Notes, String> {
+fn current(
+    app: &Dir,
+    reader: &Reader,
+    path: &str,
+    legacy: impl FnOnce() -> Result<Notes, String>,
+) -> Result<Notes, String> {
     let folder = folder_name(reader, path);
     let (revision, items) = match drafts::read_revision(app, &folder)? {
         Some(value) => value,
-        None => return legacy_notes(app, reader, path),
+        None => return legacy(),
     };
     Ok(Notes {
         revision,
@@ -40,8 +47,7 @@ fn current(app: &Dir, reader: &Reader, path: &str) -> Result<Notes, String> {
     })
 }
 
-fn legacy_notes(app: &Dir, reader: &Reader, path: &str) -> Result<Notes, String> {
-    let state = drafts::legacy_state(app, reader, path)?;
+fn legacy_notes(state: &Value) -> Result<Notes, String> {
     Ok(Notes {
         revision: 0,
         entries: if state.is_null() {
@@ -89,7 +95,8 @@ pub(crate) fn update(app_data: &Path, input: &Value) -> Result<Value, String> {
         return Err("原文已修改，请重新打开知识页".into());
     }
     let app = drafts::open_app(app_data)?;
-    let mut notes = current(&app, &reader, path)?;
+    let read_legacy = || legacy_notes(&drafts::legacy_state(&app, &reader, path)?);
+    let mut notes = current(&app, &reader, path, read_legacy)?;
     let expected_version = notes.version();
     if input["expectedAnnotationsVersion"] != expected_version {
         return Err("批注已更新，请重新打开知识页".into());
@@ -109,9 +116,7 @@ pub(crate) fn update(app_data: &Path, input: &Value) -> Result<Value, String> {
             if observe()? != source {
                 return Err("原文已修改，请重新打开知识页".into());
             }
-            if notes.revision == 0
-                && legacy_notes(&app, &reader, path)?.version() != expected_version
-            {
+            if notes.revision == 0 && read_legacy()?.version() != expected_version {
                 return Err("旧版批注已更新，请重新打开知识页".into());
             }
             Ok(())

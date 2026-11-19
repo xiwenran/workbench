@@ -407,18 +407,29 @@ pub(crate) fn read_with_annotations(app_data: &Path, library: &str, scope: &str,
     if !path.to_ascii_lowercase().ends_with(".md") { return Err("只能打开 Markdown 知识页".into()); }
     let reader = Reader::open(app_data, library, scope)?;
     let mut result = page_response(path, read_content(&reader, path, MAX_TEXT)?)?;
-    match notes::load(app_data, &reader, path) {
+    let (annotations, position, context) = match drafts::open_app(app_data) {
+        Ok(app) => {
+            let legacy = drafts::legacy_state(&app, &reader, path);
+            (
+                notes::load(&app, &reader, path, &legacy),
+                reading::load(&app, &reader, path, &legacy),
+                legacy.as_ref().ok().map(|state| attachments::context_from_state(&reader, path, state)),
+            )
+        }
+        Err(error) => (Err(error.clone()), Err(error), None),
+    };
+    match annotations {
         Ok((version, annotations)) => {
             result["annotationsVersion"] = version.into();
             result["annotations"] = json!(annotations);
         }
         Err(_) => result["annotationError"] = "旧版批注暂不可读取，原记录已保留。".into(),
     }
-    match reading::load(app_data, &reader, path) {
+    match position {
         Ok(saved) => result["reading"] = saved,
         Err(_) => result["readingError"] = "阅读记录暂不可读取，原记录已保留。".into(),
     }
-    if let Ok(context) = attachments::page_context(app_data, &reader, path) {
+    if let Some(context) = context {
         result["attachmentContext"] = context;
     }
     reader.unchanged(app_data)?;

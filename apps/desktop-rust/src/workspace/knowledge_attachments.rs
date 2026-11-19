@@ -191,12 +191,16 @@ fn source_project(workspace: &Workspace, id: &str) -> Result<(PathBuf, Dir), Str
     Ok((project_path, project))
 }
 
-pub(super) fn page_context(app_data: &Path, reader: &Reader, path: &str) -> Result<Value, String> {
+fn page_context(app_data: &Path, reader: &Reader, path: &str) -> Result<Value, String> {
     let state = drafts::legacy_state(&drafts::open_app(app_data)?, reader, path)?;
+    Ok(context_from_state(reader, path, &state))
+}
+
+pub(super) fn context_from_state(reader: &Reader, path: &str, state: &Value) -> Value {
     if state.is_null() {
-        Ok(json!({"documentId":drafts::document_key(reader,path),"libraryId":reader.library.id}))
+        json!({"documentId":drafts::document_key(reader,path),"libraryId":reader.library.id})
     } else {
-        Ok(json!({"documentId":state["documentId"],"libraryId":state["libraryId"]}))
+        json!({"documentId":state["documentId"],"libraryId":state["libraryId"]})
     }
 }
 

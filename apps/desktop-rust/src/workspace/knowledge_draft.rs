@@ -351,6 +351,10 @@ fn knowledge_draft_restores_legacy_and_persists_edits_without_writing_the_page()
     assert_eq!(reading["content"], original);
     assert_eq!(reading["reading"]["offset"], 321);
     assert_eq!(reading["reading"]["archived"], true);
+    assert_eq!(
+        reading["attachmentContext"],
+        json!({"documentId":old_page,"libraryId":old_library})
+    );
     let mut reading_input = json!({"libraryId":library,"scope":scope,"path":path,
         "expectedVersion":reading["reading"]["version"],"change":{"readingOffset":640}});
     let position = crate::workspace::knowledge::reading::update(&app, &reading_input).unwrap();
@@ -425,7 +429,18 @@ fn knowledge_draft_restores_legacy_and_persists_edits_without_writing_the_page()
         merged
     );
     assert_eq!(fs::read_to_string(&page_path).unwrap(), concurrent);
-    assert_eq!(fs::read_to_string(old_record).unwrap(), old_bytes);
+    assert_eq!(fs::read_to_string(&old_record).unwrap(), old_bytes);
+    fs::write(&old_record, "{damaged old record").unwrap();
+    let upgraded =
+        crate::workspace::knowledge::read_with_annotations(&app, library, scope, path).unwrap();
+    assert_eq!(upgraded["content"], concurrent);
+    assert_eq!(upgraded["reading"], reading_saved);
+    assert_eq!(upgraded["annotations"], removed["annotations"]);
+    assert!(upgraded.get("attachmentContext").is_none());
+    assert_eq!(
+        fs::read_to_string(old_record).unwrap(),
+        "{damaged old record"
+    );
     change_connection(&app, library, scope, ConnectionChange::Revoke).unwrap();
     assert!(load(&app, library, scope, path).is_err());
     assert!(crate::workspace::knowledge::notes::update(&app, &annotation_input).is_err());

@@ -34,8 +34,15 @@ impl Reading {
     }
 }
 
-pub(super) fn load(app_data: &Path, reader: &Reader, path: &str) -> Result<Value, String> {
-    let (revision, reading) = current(&drafts::open_app(app_data)?, reader, path)?;
+pub(super) fn load(
+    app: &Dir,
+    reader: &Reader,
+    path: &str,
+    legacy: &Result<Value, String>,
+) -> Result<Value, String> {
+    let (revision, reading) = current(app, reader, path, || {
+        Reading::decode(legacy.as_ref().map_err(Clone::clone)?)
+    })?;
     Ok(reading.reply(revision))
 }
 
@@ -43,11 +50,12 @@ fn folder(reader: &Reader, path: &str) -> String {
     format!("reading-{}", drafts::document_key(reader, path))
 }
 
-fn legacy(app: &Dir, reader: &Reader, path: &str) -> Result<Reading, String> {
-    Reading::decode(&drafts::legacy_state(app, reader, path)?)
-}
-
-fn current(app: &Dir, reader: &Reader, path: &str) -> Result<(u64, Reading), String> {
+fn current(
+    app: &Dir,
+    reader: &Reader,
+    path: &str,
+    legacy: impl FnOnce() -> Result<Reading, String>,
+) -> Result<(u64, Reading), String> {
     if let Some((revision, value)) = drafts::read_revision(app, &folder(reader, path))? {
         if !value.as_object().is_some_and(|fields| fields.len() == 2)
             || value.get("readingOffset").is_none()
@@ -57,7 +65,7 @@ fn current(app: &Dir, reader: &Reader, path: &str) -> Result<(u64, Reading), Str
         }
         return Ok((revision, Reading::decode(&value)?));
     }
-    Ok((0, legacy(app, reader, path)?))
+    Ok((0, legacy()?))
 }
 
 pub(crate) fn update(app_data: &Path, input: &Value) -> Result<Value, String> {
@@ -95,7 +103,8 @@ pub(crate) fn update(app_data: &Path, input: &Value) -> Result<Value, String> {
     };
     let expected_page = identity()?;
     let app = drafts::open_app(app_data)?;
-    let (revision, previous) = current(&app, &reader, path)?;
+    let read_legacy = || Reading::decode(&drafts::legacy_state(&app, &reader, path)?);
+    let (revision, previous) = current(&app, &reader, path, read_legacy)?;
     if input["expectedVersion"] != previous.version(revision) {
         return Err("阅读记录已更新，请重新打开知识页".into());
     }
@@ -125,7 +134,7 @@ pub(crate) fn update(app_data: &Path, input: &Value) -> Result<Value, String> {
         if identity()? != expected_page {
             return Err("知识页已变化，请重新打开".into());
         }
-        if revision == 0 && legacy(&app, &reader, path)? != previous {
+        if revision == 0 && read_legacy()? != previous {
             return Err("旧版阅读记录已更新，请重新打开知识页".into());
         }
         Ok(())
