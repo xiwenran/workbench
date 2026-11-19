@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     error::Error,
-    io::{self, Read},
+    io::{self, ErrorKind, Read},
     path::Path,
 };
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
@@ -19,6 +19,226 @@ const BUNDLE: &str = "com.xili.contentworkbench";
 const RECEIVER: &str = "workbench-receiver.json";
 const READY: &str = "workbench-ready.json";
 const MAX_SHARED_FILE: u64 = 64 * 1024 * 1024;
+
+pub(super) fn receiver_status(
+    mut info: Value,
+    state: Option<&Value>,
+    home: &Path,
+    production: bool,
+) -> Value {
+    if !cfg!(target_os = "macos") || !production {
+        return info;
+    }
+    info["canConfigure"] = true.into();
+    info["inbox"] = json!(home.join("Downloads/微信聊天分析/工作台"));
+    let Some(state) = state.filter(|state| state["enabled"] == true) else {
+        return info;
+    };
+    let active = inbox(home)
+        .and_then(|root| {
+            let descriptor = read_scoped_bytes(&root, RECEIVER, 4096)?;
+            matched(&root, state, descriptor.as_deref())
+        })
+        .unwrap_or(false);
+    info["enabled"] = active.into();
+    info["canScan"] = active.into();
+    if !active {
+        info["receiverError"] = "接收目录或分享凭据已变化，请重新开启接收。".into();
+    }
+    info
+}
+
+pub(in crate::backend) fn configure(
+    app: &Path,
+    home: &Path,
+    production: bool,
+    enabled: bool,
+) -> Result<Value, Box<dyn Error>> {
+    if !cfg!(target_os = "macos") || !production {
+        return Err("当前运行配置不支持修改微信分享接收设置".into());
+    }
+    configure_local(app, home, enabled)
+}
+
+fn configure_local(app: &Path, home: &Path, enabled: bool) -> Result<Value, Box<dyn Error>> {
+    let status_dir = trusted_directory(app)?;
+    let previous = read_scoped_bytes(&status_dir, FILE, MAX_STATUS)?;
+    let mut state: Value = match previous.as_deref() {
+        Some(bytes) => serde_json::from_slice(bytes).map_err(|_| "微信接收记录格式有误")?,
+        None => json!({"enabled":false,"activation":"","tasks":[]}),
+    };
+    view(&state)?;
+    let status_id = directory_id(&status_dir)?;
+
+    if enabled {
+        let root = create_inbox(home)?;
+        let before = read_scoped_bytes(&root, RECEIVER, 4096)?;
+        let prior_activation = before
+            .as_deref()
+            .map(|descriptor| claim_descriptor(&root, &state, previous.is_some(), descriptor))
+            .transpose()?;
+        if matched(&root, &state, before.as_deref()).unwrap_or(false) {
+            return Ok(receiver_status(view(&state)?, Some(&state), home, true));
+        }
+        state["activation"] = uuid::Uuid::new_v4().to_string().into();
+        state["enabled"] = true.into();
+        state["receiverDirectory"] = directory_tag(&root)?;
+        state["previousReceiverActivation"] = json!(prior_activation);
+        let next = save_receiver_state(app, &status_dir, status_id, previous.as_deref(), &state)?;
+        save_descriptor(app, home, &root, before.as_deref(), &next, &state)
+            .map_err(|_| "接收设置尚未同步到系统分享，请重新开启")?;
+    } else {
+        state["enabled"] = false.into();
+        let next = save_receiver_state(app, &status_dir, status_id, previous.as_deref(), &state)?;
+        match inbox(home) {
+            Err(err) if err.kind() == ErrorKind::NotFound => (),
+            Err(_) => return Err("接收已关闭，系统分享凭据暂未同步".into()),
+            Ok(root) => {
+                let result = (|| -> Result<(), Box<dyn Error>> {
+                    let Some(before) = read_scoped_bytes(&root, RECEIVER, 4096)? else {
+                        return Ok(());
+                    };
+                    claim_descriptor(&root, &state, previous.is_some(), &before)?;
+                    save_descriptor(app, home, &root, Some(&before), &next, &state)?;
+                    Ok(())
+                })();
+                if result.is_err() {
+                    return Err("接收已关闭，系统分享凭据暂未同步".into());
+                }
+            }
+        }
+    }
+    Ok(receiver_status(view(&state)?, Some(&state), home, true))
+}
+
+fn save_receiver_state(
+    app: &Path,
+    root: &Dir,
+    id: (u64, u64),
+    previous: Option<&[u8]>,
+    state: &Value,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    let data = serde_json::to_vec(state)?;
+    if data.len() as u64 > MAX_STATUS {
+        return Err("微信接收记录超过容量限制".into());
+    }
+    write_record_checked_with_limit(root, FILE, &data, previous, MAX_STATUS, || {
+        if directory_id(&trusted_directory(app)?)? != id {
+            return Err(io::Error::other("微信接收资料目录已变化"));
+        }
+        Ok(())
+    })?;
+    Ok(data)
+}
+
+fn save_descriptor(
+    app: &Path,
+    home: &Path,
+    root: &Dir,
+    before: Option<&[u8]>,
+    state_bytes: &[u8],
+    state: &Value,
+) -> Result<(), Box<dyn Error>> {
+    let id = directory_id(root)?;
+    let data = json!({"version":1,"enabled":state["enabled"],"activation":state["activation"],"bundleId":BUNDLE});
+    write_record_checked_with_limit(
+        root,
+        RECEIVER,
+        &serde_json::to_vec(&data)?,
+        before,
+        4096,
+        || {
+            if directory_id(&inbox(home)?)? != id
+                || read_scoped_bytes(&trusted_directory(app)?, FILE, MAX_STATUS)?.as_deref()
+                    != Some(state_bytes)
+            {
+                return Err(io::Error::other("微信接收目录或设置已变化"));
+            }
+            Ok(())
+        },
+    )?;
+    Ok(())
+}
+
+fn owned_descriptor(bytes: &[u8]) -> io::Result<Value> {
+    let descriptor: Value = serde_json::from_slice(bytes).map_err(io::Error::other)?;
+    if descriptor["version"] != 1 || descriptor["bundleId"] != BUNDLE {
+        return Err(io::Error::other("分享凭据属于其他接收入口"));
+    }
+    Ok(descriptor)
+}
+
+fn claim_descriptor(
+    root: &Dir,
+    state: &Value,
+    has_settings: bool,
+    bytes: &[u8],
+) -> io::Result<String> {
+    let receiver = owned_descriptor(bytes)?;
+    check_saved_directory(root, state)?;
+    let activation = receiver["activation"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("分享凭据缺少授权批次"))?;
+    let matches_current = state["activation"] == activation
+        && (is_thread_id(activation) || (activation.is_empty() && receiver["enabled"] == false));
+    let matches_previous = state["previousReceiverActivation"] == activation
+        && state.get("receiverDirectory").is_some()
+        && is_thread_id(activation);
+    if !has_settings || (!matches_current && !matches_previous) {
+        return Err(io::Error::other("分享凭据与本机已授权的接收批次不符"));
+    }
+    Ok(activation.into())
+}
+
+fn directory_tag(root: &Dir) -> io::Result<Value> {
+    let (device, inode) = directory_id(root)?;
+    Ok(json!([device.to_string(), inode.to_string()]))
+}
+
+fn check_saved_directory(root: &Dir, state: &Value) -> io::Result<()> {
+    if let Some(known) = state.get("receiverDirectory") {
+        if *known != directory_tag(root)? {
+            return Err(io::Error::other("微信接收目录身份已变化"));
+        }
+    }
+    Ok(())
+}
+
+fn matched(root: &Dir, state: &Value, descriptor: Option<&[u8]>) -> io::Result<bool> {
+    let Some(activation) = state["activation"].as_str().filter(|id| is_thread_id(id)) else {
+        return Ok(false);
+    };
+    let Some(bytes) = descriptor else {
+        return Ok(false);
+    };
+    let receiver = owned_descriptor(bytes)?;
+    check_saved_directory(root, state)?;
+    Ok(state["enabled"] == true
+        && receiver["enabled"] == true
+        && receiver["activation"] == activation)
+}
+
+fn create_inbox(home: &Path) -> io::Result<Dir> {
+    ["Downloads", "微信聊天分析", "工作台"]
+        .into_iter()
+        .try_fold(trusted_directory(home)?, |dir, leaf| {
+            let result = {
+                #[cfg(unix)]
+                {
+                    use cap_std::fs::{DirBuilder, DirBuilderExt};
+                    dir.create_dir_with(leaf, DirBuilder::new().mode(0o700))
+                }
+                #[cfg(not(unix))]
+                dir.create_dir(leaf)
+            };
+            if let Err(error) = result {
+                if error.kind() != ErrorKind::AlreadyExists {
+                    return Err(error);
+                }
+            }
+            dir.open_dir_nofollow(leaf)
+        })
+}
 
 pub(in crate::backend) fn scan(
     app: &Path,
@@ -36,7 +256,7 @@ fn scan_existing(app: &Path, home: &Path) -> Result<Value, Box<dyn Error>> {
     let original =
         read_scoped_bytes(&status_dir, FILE, MAX_STATUS)?.ok_or("找不到已开启的微信接收设置")?;
     let mut state: Value = serde_json::from_slice(&original).map_err(|_| "微信接收记录格式有误")?;
-    view(&state, true)?;
+    view(&state)?;
     let activation = state["activation"]
         .as_str()
         .filter(|activation| is_thread_id(activation))
@@ -45,13 +265,7 @@ fn scan_existing(app: &Path, home: &Path) -> Result<Value, Box<dyn Error>> {
         .to_owned();
     let root = inbox(home).map_err(|_| "微信接收目录不可读取或已变化")?;
     let descriptor = read_scoped_bytes(&root, RECEIVER, 4096)?.ok_or("缺少微信分享接收凭据")?;
-    let receiver: Value =
-        serde_json::from_slice(&descriptor).map_err(|_| "微信分享接收凭据格式有误")?;
-    if receiver["version"] != 1
-        || receiver["enabled"] != true
-        || receiver["bundleId"] != BUNDLE
-        || receiver["activation"] != activation
-    {
+    if !matched(&root, &state, Some(&descriptor))? {
         return Err("微信分享接收凭据与本机设置不符".into());
     }
 
@@ -114,7 +328,7 @@ fn scan_existing(app: &Path, home: &Path) -> Result<Value, Box<dyn Error>> {
         new.push(receipt);
     }
     if new.is_empty() {
-        return view(&state, true);
+        return Ok(receiver_status(view(&state)?, Some(&state), home, true));
     }
     tasks.splice(0..0, new.into_iter().rev());
     let data = serde_json::to_vec(&state)?;
@@ -142,7 +356,7 @@ fn scan_existing(app: &Path, home: &Path) -> Result<Value, Box<dyn Error>> {
         },
     )
     .map_err(|_| "微信接收状态已变化，未保存本轮记录")?;
-    view(&state, true)
+    Ok(receiver_status(view(&state)?, Some(&state), home, true))
 }
 
 fn trusted_directory(path: &Path) -> io::Result<Dir> {
@@ -230,6 +444,52 @@ fn verified_digest(batch: &Dir, id: &str) -> Result<String, ()> {
         return Err(());
     }
     Ok(expected_hash.into())
+}
+
+#[test]
+fn wechat_import_receiver_toggle_preserves_history_rotates_authorization_and_respects_descriptor_ownership(
+) {
+    use std::fs;
+    let fixture = tempfile::tempdir().unwrap();
+    let base = dunce::canonicalize(fixture.path()).unwrap();
+    let app = base.join("profile");
+    let home = base.join("home");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir(&home).unwrap();
+    let record = json!({"id":"00000000-0000-4000-8000-000000000002","state":"replied","receivedAt":"2026-11-18T00:00:00Z","identity":"样本身份"});
+    fs::write(
+        app.join(FILE),
+        json!({"enabled":false,"activation":"","tasks":[record]}).to_string(),
+    )
+    .unwrap();
+    let read = |path: &Path| serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap();
+
+    assert!(configure(&app, &home, false, true).is_err());
+    let active = configure_local(&app, &home, true).unwrap();
+    let descriptor = home.join("Downloads/微信聊天分析/工作台").join(RECEIVER);
+    let first = read(&descriptor);
+    assert_eq!(active["enabled"], cfg!(target_os = "macos"));
+    assert_eq!(first["enabled"], true);
+    assert!(first["activation"].as_str().is_some_and(is_thread_id));
+    assert_eq!(first["activation"], read(&app.join(FILE))["activation"]);
+    configure_local(&app, &home, true).unwrap();
+    assert_eq!(read(&descriptor), first);
+
+    let disabled = configure_local(&app, &home, false).unwrap();
+    assert_eq!(disabled["enabled"], false);
+    assert_eq!(read(&descriptor)["enabled"], false);
+    assert_eq!(read(&app.join(FILE))["tasks"][0], record);
+    assert!(scan_existing(&app, &home).is_err());
+    configure_local(&app, &home, true).unwrap();
+    assert_ne!(read(&descriptor)["activation"], first["activation"]);
+    let foreign = json!({"version":1,"enabled":true,"bundleId":BUNDLE,
+        "activation":"00000000-0000-4000-8000-000000000099"});
+    fs::write(&descriptor, foreign.to_string()).unwrap();
+    assert!(configure_local(&app, &home, true).is_err());
+    assert!(configure_local(&app, &home, false).is_err());
+    assert_eq!(read(&descriptor), foreign);
+    assert_eq!(read(&app.join(FILE))["enabled"], false);
+    assert_eq!(read(&app.join(FILE))["tasks"][0], record);
 }
 
 #[test]

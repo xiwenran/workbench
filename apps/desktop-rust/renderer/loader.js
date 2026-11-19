@@ -5337,12 +5337,19 @@ try {
     githubAction('save');
   });
   wechatImportSettings.addEventListener('click', event => {
-    const button = event.target.closest('[data-wechat-refresh], [data-wechat-scan], [data-wechat-thread]');
+    const button = event.target.closest('[data-wechat-refresh], [data-wechat-scan], [data-wechat-configure], [data-wechat-thread]');
     if (!button) return;
     if (button.hasAttribute('data-wechat-refresh')) {
       wasm.load_wechat_import_status();
     } else if (button.hasAttribute('data-wechat-scan')) {
       wasm.scan_wechat_import_directory();
+    } else if (button.dataset.wechatConfigure && event.isTrusted) {
+      const enabled = button.dataset.wechatConfigure === 'enable';
+      const id = wasm.begin_wechat_receiver_change();
+      if (!id) return;
+      void Promise.resolve().then(() => window.__TAURI_INTERNALS__.invoke('workbench_configure_wechat_receiver', { enabled }))
+        .then(result => deliver(id, result ? 200 : 204, encoder.encode(JSON.stringify(result))))
+        .catch(error => deliver(id, 409, encoder.encode(JSON.stringify({ error: String(error) }))));
     } else if (button.dataset.wechatThread) {
       const thread = button.dataset.wechatThread;
       activateModule('conversation');

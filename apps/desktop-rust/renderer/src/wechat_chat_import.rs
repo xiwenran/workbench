@@ -11,29 +11,36 @@ thread_local! {
 
 #[no_mangle]
 pub extern "C" fn load_wechat_import_status() {
-    PENDING.with(|pending| {
-        if pending.get().is_some() {
-            return;
-        }
-        let id = next_request();
-        pending.set(Some(id));
-        render("<p role=\"status\">正在读取微信接收记录…</p>", false, false);
+    let id = begin("正在读取微信接收记录…");
+    if id != 0 {
         unsafe { get(STATUS.as_ptr(), STATUS.len(), id) };
-    });
+    }
 }
 
 #[no_mangle]
 pub extern "C" fn scan_wechat_import_directory() {
+    let id = begin("正在检查微信接收目录…");
+    if id != 0 {
+        let path = "/api/wechat-chat-import/scan";
+        unsafe { post(path.as_ptr(), path.len(), b"{}".as_ptr(), 2, id) };
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn begin_wechat_receiver_change() -> u32 {
+    begin("正在确认微信接收设置…")
+}
+
+fn begin(message: &str) -> u32 {
     PENDING.with(|pending| {
         if pending.get().is_some() {
-            return;
+            return 0;
         }
         let id = next_request();
         pending.set(Some(id));
-        render("<p role=\"status\">正在检查微信接收目录…</p>", false, false);
-        let path = "/api/wechat-chat-import/scan";
-        unsafe { post(path.as_ptr(), path.len(), b"{}".as_ptr(), 2, id) };
-    });
+        render(&format!("<p role=\"status\">{message}</p>"), false, None);
+        id
+    })
 }
 
 #[no_mangle]
@@ -52,6 +59,10 @@ pub(super) fn receive(request: u32, status: u32, reply: Option<&Value>) -> bool 
     }) {
         return false;
     }
+    if status == 204 {
+        load_wechat_import_status();
+        return true;
+    }
 
     let Some(value) = reply.filter(|data| status == 200 && data["tasks"].is_array()) else {
         let error = reply
@@ -63,7 +74,7 @@ pub(super) fn receive(request: u32, status: u32, reply: Option<&Value>) -> bool 
                 escape(error)
             ),
             true,
-            false,
+            None,
         );
         return true;
     };
@@ -71,10 +82,25 @@ pub(super) fn receive(request: u32, status: u32, reply: Option<&Value>) -> bool 
     if value["supported"] == false {
         content.push_str("<p>系统分享接收适用于 macOS。</p>");
     }
-    if value["previouslyEnabled"] == true && value["enabled"] != true {
+    if value["enabled"] == true {
+        content.push_str("<p>接收目录已开启。</p>");
+    } else if value["canConfigure"] == true {
+        content.push_str("<p>接收已关闭。</p>");
+    } else if value["previouslyEnabled"] == true {
         content.push_str("<p>旧版接收已开启，当前可查看已有记录。</p>");
     } else if value["previouslyEnabled"] == false {
         content.push_str("<p>旧版接收已关闭。</p>");
+    }
+    if let Some(error) = value["receiverError"].as_str() {
+        write!(content, "<p role=\"alert\">{}</p>", escape(error)).unwrap();
+    }
+    if let Some(path) = value["inbox"].as_str() {
+        write!(
+            content,
+            "<p class=\"directory-notice\">接收目录　{}</p>",
+            escape(path)
+        )
+        .unwrap();
     }
     if let Some(tasks) = value["tasks"].as_array().filter(|rows| !rows.is_empty()) {
         content.push_str("<ul aria-label=\"微信接收记录\">");
@@ -103,16 +129,26 @@ pub(super) fn receive(request: u32, status: u32, reply: Option<&Value>) -> bool 
     } else {
         content.push_str("<p>暂无微信接收记录。</p>");
     }
-    render(&content, true, value["canScan"] == true);
+    render(&content, true, Some(value));
     true
 }
 
-fn render(content: &str, refresh: bool, scan: bool) {
+fn render(content: &str, refresh: bool, state: Option<&Value>) {
     let mut html = format!("<section class=\"settings-card\" aria-labelledby=\"wechat-import-title\"><h2 id=\"wechat-import-title\">微信聊天导入</h2>{content}");
     if refresh {
         html.push_str("<div class=\"dialog-actions\"><button type=\"button\" data-wechat-refresh>刷新记录</button>");
-        if scan {
-            html.push_str("<button type=\"button\" data-wechat-scan>检查接收目录</button>");
+        if let Some(value) = state {
+            if value["canScan"] == true {
+                html.push_str("<button type=\"button\" data-wechat-scan>检查接收目录</button>");
+            }
+            if value["canConfigure"] == true {
+                if value["enabled"] != true {
+                    html.push_str("<button type=\"button\" class=\"settings-primary\" data-wechat-configure=\"enable\">开启接收</button>");
+                }
+                if value["previouslyEnabled"] == true {
+                    html.push_str("<button type=\"button\" data-wechat-configure=\"disable\">关闭接收</button>");
+                }
+            }
         }
         html.push_str("</div>");
     }

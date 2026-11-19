@@ -201,6 +201,15 @@ pub struct Server {
 }
 
 impl Server {
+    pub(crate) fn wechat_receiver_action(&self, enabled: bool) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || {
+            let _guard = backend.wechat_scan.try_lock().map_err(|_| "正在检查微信接收目录")?;
+            wechat_chat_import::configure(&backend.engine.app_data, &backend.engine.home, backend.production, enabled)
+                .map_err(|error| error.to_string())
+        }
+    }
+
     pub(crate) fn github_restore_action(
         &self,
         id: String,
@@ -486,7 +495,7 @@ async fn route(
     } else if let Some(action) = github::route(method, path) {
         github::handle(backend.clone(), action, request).await
     } else if method == Method::GET && path == "/api/wechat-chat-import/status" && request.uri().query().is_none() {
-        state_json(backend.clone(), |backend| wechat_chat_import::status(&backend.engine.app_data, backend.production)).await
+        state_json(backend.clone(), |backend| wechat_chat_import::status(&backend.engine.app_data, &backend.engine.home, backend.production)).await
     } else if method == Method::POST && path == "/api/wechat-chat-import/scan" && request.uri().query().is_none() {
         state_json(backend.clone(), |backend| {
             let _scan = backend.wechat_scan.try_lock().map_err(|_| "正在检查接收目录")?;

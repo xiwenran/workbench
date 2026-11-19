@@ -74,6 +74,35 @@ fn document_stop_only_signals_the_named_active_run() {
 }
 
 #[tauri::command]
+pub async fn workbench_configure_wechat_receiver(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    enabled: bool,
+) -> Result<Option<Value>, String> {
+    verify_origin(&window, &origin)?;
+    if !cfg!(target_os = "macos") {
+        return Err("微信系统分享接收适用于 macOS".into());
+    }
+    if enabled {
+        let decision = rfd::AsyncMessageDialog::new()
+            .set_parent(&window)
+            .set_title("开启微信聊天接收")
+            .set_description("之后主动从微信分享的聊天文件将保存到工作台接收目录。分析功能接入后，这些文件会交给内置 Codex 分析，并使用相应额度。")
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show()
+            .await;
+        if decision != rfd::MessageDialogResult::Yes {
+            return Ok(None);
+        }
+    }
+    let action = host.lock().map_err(|_| "工作台服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?.wechat_receiver_action(enabled);
+    tauri::async_runtime::spawn_blocking(action).await
+        .map_err(|_| "微信接收设置未保存")?.map(Some)
+}
+
+#[tauri::command]
 pub async fn workbench_restore_github_backup(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,

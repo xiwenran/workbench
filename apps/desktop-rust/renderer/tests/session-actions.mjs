@@ -575,6 +575,18 @@ assert.deepEqual(wechatScan.slice(0,2),['/api/wechat-chat-import/scan',{}]);
 upload({supported:true,canScan:true,tasks:[{state:'received',receivedAt:'2026-10-02T00:00:00Z',files:1}]},
   (p,l)=>wasm.receive(wechatScan[2],200,p,l));
 assert.match(markup.get(91),/已接收/);
+const wechatChange = wasm.begin_wechat_receiver_change();
+assert.ok(wechatChange);
+assert.equal(wasm.begin_wechat_receiver_change(),0);
+upload(null,(p,l)=>wasm.receive(wechatChange,204,p,l));
+assert.equal(reads.at(-1)[0],wechatStatus);
+upload({supported:true,canConfigure:true,enabled:false,previouslyEnabled:false,tasks:[]},
+  (p,l)=>wasm.receive(reads.at(-1)[1],200,p,l));
+assert.match(markup.get(91),/开启接收/);
+upload({supported:true,canConfigure:true,enabled:true,previouslyEnabled:true,tasks:[]},
+  (p,l)=>wasm.receive(wasm.begin_wechat_receiver_change(),200,p,l));
+assert.match(markup.get(91),/接收目录已开启/);
+assert.match(markup.get(91),/关闭接收/);
 wasm.close_wechat_import_status();
 assert.equal(markup.get(91),'');
 console.log('微信聊天旧回执状态与原会话入口通过');

@@ -71,6 +71,7 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, check: bool,
             crate::native_commands::workbench_export_document_pages,
             crate::native_commands::workbench_stop_document_run,
             crate::native_commands::workbench_confirm_github_backup,
+            crate::native_commands::workbench_configure_wechat_receiver,
             crate::native_commands::workbench_restore_github_backup,
             crate::native_commands::workbench_import_rongjing_presentation,
             crate::native_commands::workbench_codex_login,
@@ -91,6 +92,7 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, check: bool,
                 .permission("allow-workbench-export-document-pages")
                 .permission("allow-workbench-stop-document-run")
                 .permission("allow-workbench-confirm-github-backup")
+                .permission("allow-workbench-configure-wechat-receiver")
                 .permission("allow-workbench-restore-github-backup")
                 .permission("allow-workbench-import-rongjing-presentation")
                 .permission("allow-workbench-codex-login")
