@@ -26,8 +26,18 @@ pub(in crate::backend) fn contents(
     platform: &str,
     account: &str,
 ) -> Result<(FeedbackBatch, [u8; 32]), String> {
+    contents_checked(backend, platform, account, || Ok(()))
+}
+
+pub(in crate::backend) fn contents_checked(
+    backend: &Backend,
+    platform: &str,
+    account: &str,
+    check: impl Fn() -> Result<(), String>,
+) -> Result<(FeedbackBatch, [u8; 32]), String> {
     let selected = connection(backend)?;
     let guard = || -> Result<(), String> {
+        check()?;
         if backend.closing.load(Ordering::Acquire) {
             return Err("工作台正在关闭，蚁小二取数已停止".into());
         }
@@ -144,9 +154,6 @@ fn fetch(
             return Err("蚁小二返回重复分页，请稍后重试".into());
         }
         if data.len() < PAGE_SIZE {
-            if rows.is_empty() {
-                return Err("蚁小二本次没有返回作品，已有历史保留".into());
-            }
             let text = serde_json::to_string(&rows).map_err(|_| "蚁小二作品无法整理")?;
             let coverage=format!("本次读取 {page} 页、{} 篇作品，范围为接口当前保留数据。无时区的发布时间按北京时间解释，来源更新时间另行记录。",rows.len());
             return Ok(FeedbackBatch {

@@ -1,7 +1,14 @@
 use super::{feedback, reserve_preview, Backend, LIFETIME};
 use crate::backend::publishing::{feedback_connection_binding, feedback_contents, FeedbackBatch};
 use serde_json::{json, Value};
-use std::{collections::HashMap, time::Instant};
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Instant,
+};
 
 pub(in crate::backend) type RemotePending = HashMap<String, Remote>;
 
@@ -13,23 +20,66 @@ pub(in crate::backend) struct Remote {
     expires: Instant,
 }
 
-struct Flight<'a> {
+pub(in crate::backend) type ActiveReads = HashMap<String, ActiveRead>;
+
+pub(in crate::backend) struct ActiveRead {
+    stop: Arc<AtomicBool>,
+    collection: bool,
+}
+
+pub(super) struct Flight<'a> {
     backend: &'a Backend,
     key: String,
+    stop: Arc<AtomicBool>,
 }
 
 impl<'a> Flight<'a> {
-    fn start(backend: &'a Backend, project: &str, account: &str) -> Result<Self, String> {
+    pub(super) fn start(
+        backend: &'a Backend,
+        project: &str,
+        account: &str,
+        collection: bool,
+    ) -> Result<Self, String> {
         let key = format!("{project}/{account}");
         let mut running = backend
             .feedback_fetching
             .lock()
             .map_err(|_| "运营反馈取数状态不可用")?;
-        if running.len() >= 2 || !running.insert(key.clone()) {
+        if running.len() >= 2 || running.contains_key(&key) {
             return Err("已有运营反馈正在取数，请稍后重试".into());
         }
-        Ok(Self { backend, key })
+        let stop = Arc::new(AtomicBool::new(false));
+        running.insert(
+            key.clone(),
+            ActiveRead {
+                stop: Arc::clone(&stop),
+                collection,
+            },
+        );
+        Ok(Self { backend, key, stop })
     }
+
+    pub(super) fn ensure_running(&self) -> Result<(), String> {
+        if self.stop.load(Ordering::Acquire) {
+            Err("回收计划已变化或停止".into())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+pub(super) fn collection_control(
+    backend: &Backend,
+    project: &str,
+    account: &str,
+) -> Option<Arc<AtomicBool>> {
+    backend
+        .feedback_fetching
+        .lock()
+        .ok()?
+        .get(&format!("{project}/{account}"))
+        .filter(|read| read.collection)
+        .map(|read| Arc::clone(&read.stop))
 }
 
 impl Drop for Flight<'_> {
@@ -47,8 +97,11 @@ pub(super) fn fetch(backend: &Backend, project: &str, input: &Value) -> Result<V
         .ok_or("请选择运营反馈账号")?;
     let account = feedback::source_account(&backend.workspace, project, id)
         .map_err(|error| error.to_string())?;
-    let _flight = Flight::start(backend, project, id)?;
+    let _flight = Flight::start(backend, project, id, false)?;
     let (batch, connection) = feedback_contents(backend, &account.platform, &account.external)?;
+    if batch.text == "[]" {
+        return Err("蚁小二本次没有返回作品，已有历史保留".into());
+    }
     if feedback::source_account(&backend.workspace, project, id)
         .map_err(|error| error.to_string())?
         != account

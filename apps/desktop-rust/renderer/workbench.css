@@ -127,6 +127,7 @@ body { margin: 0; }
 #research-feedback-content > details { margin-top: 12px; }
 #feedback-work-metadata { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 12px 0; }
 #feedback-work-metadata label { display: grid; gap: 4px; }
+.feedback-schedule-form { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 5px; }
 #feedback-date-fields { margin: 0; }
 #feedback-trend-form { margin-top: 8px; }
 #feedback-trend-output table { width: 100%; border-collapse: collapse; }

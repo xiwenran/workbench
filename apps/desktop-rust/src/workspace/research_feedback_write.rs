@@ -447,76 +447,87 @@ pub(crate) fn confirm(
         return Err("导入预览不属于当前项目".into());
     }
     change(workspace, project, false, |state, store| {
-        let owner = accounts(state)?
-            .iter()
-            .find(|account| account["id"] == pending.account)
-            .ok_or("运营反馈账号已变化")?;
-        if (
-            owner["platform"].clone(),
-            owner["platformAccountId"].clone(),
-        ) != pending.account_fingerprint
-        {
-            return Err("运营反馈账号已变化，请重新预览".into());
-        }
-        let data = &pending.data;
-        ensure_works_owner(state, owner, data)?;
-        if let Some(remote) = &pending.remote {
-            if SourceAccount::from_owner(owner, store)? != remote.account {
-                return Err("取数后的账号归属已变化，请重新取数".into());
-            }
-        }
-        let receipt = batch(&pending.account, data)?;
-        let mut imports = array(state, "imports")?;
-        let plan_changed = if pending.remote.is_some() {
-            bind_yixiaoer_plan(state, &pending.account, data)?
-        } else {
-            false
-        };
-        if imports.iter().any(|entry| entry == &receipt) {
-            state["imports"] = Value::Array(imports);
-            return Ok((json!({"duplicate":true,"imported":0}), plan_changed));
-        }
-        let mut publications = array(state, "publications")?;
-        let mut snapshots = array(state, "snapshots")?;
-        let mut ids: HashMap<String, String> = publications
-            .iter()
-            .filter(|item| item["accountId"] == pending.account)
-            .filter_map(|item| {
-                Some((
-                    key(&item["platformPostId"])?.to_owned(),
-                    key(&item["id"])?.to_owned(),
-                ))
-            })
-            .collect();
-        let rows = data["rows"].as_array().ok_or("导入预览缺少作品")?;
-        let imported_at = now()?;
-        for row in rows {
-            let platform_id = key(&row["platformPostId"]).ok_or("作品编号不可读取")?;
-            let publication = ids.entry(platform_id.to_owned()).or_insert_with(|| {
-                let id = uuid::Uuid::new_v4().to_string();
-                publications.push(json!({"id":id,"accountId":pending.account,"platformPostId":platform_id,
-                    "title":row["title"],"url":row["url"],"publishedAt":row["publishedAt"],"topic":"","createdAt":imported_at}));
-                id
-            });
-            let mut source =
-                json!({"kind":"file","fileName":data["fileName"],"digest":data["digest"]});
-            if let Some(remote) = &pending.remote {
-                source["kind"] = json!("yixiaoer");
-                source["coverage"] = json!(remote.coverage);
-                source["updatedAt"] = json!(remote.updates.get(platform_id));
-            }
-            snapshots.push(json!({"id":uuid::Uuid::new_v4().to_string(),"publicationId":publication,
-                "observedAt":data["observedAt"],"importedAt":imported_at,"basis":data["basis"],
-                "periodStart":data["periodStart"],"periodEnd":data["periodEnd"],"metrics":row["metrics"],
-                "source":source}));
-        }
-        imports.push(Value::from(receipt));
-        state["imports"] = Value::Array(imports);
-        state["publications"] = Value::Array(publications);
-        state["snapshots"] = Value::Array(snapshots);
-        Ok((json!({"duplicate":false,"imported":rows.len()}), true))
+        apply_import(state, store, pending, true)
     })
 }
+
+fn apply_import(
+    state: &mut Value,
+    store: &Store,
+    pending: &Prepared,
+    bind: bool,
+) -> Result<(Value, bool), Box<dyn Error>> {
+    let owner = accounts(state)?
+        .iter()
+        .find(|account| account["id"] == pending.account)
+        .ok_or("运营反馈账号已变化")?;
+    if (
+        owner["platform"].clone(),
+        owner["platformAccountId"].clone(),
+    ) != pending.account_fingerprint
+    {
+        return Err("运营反馈账号已变化，请重新预览".into());
+    }
+    let data = &pending.data;
+    ensure_works_owner(state, owner, data)?;
+    if let Some(remote) = &pending.remote {
+        if SourceAccount::from_owner(owner, store)? != remote.account {
+            return Err("取数后的账号归属已变化，请重新取数".into());
+        }
+    }
+    let receipt = batch(&pending.account, data)?;
+    let mut imports = array(state, "imports")?;
+    let plan_changed = if bind && pending.remote.is_some() {
+        bind_yixiaoer_plan(state, &pending.account, data)?
+    } else {
+        false
+    };
+    if imports.iter().any(|entry| entry == &receipt) {
+        state["imports"] = Value::Array(imports);
+        return Ok((json!({"duplicate":true,"imported":0}), plan_changed));
+    }
+    let mut publications = array(state, "publications")?;
+    let mut snapshots = array(state, "snapshots")?;
+    let mut ids: HashMap<String, String> = publications
+        .iter()
+        .filter(|item| item["accountId"] == pending.account)
+        .filter_map(|item| {
+            Some((
+                key(&item["platformPostId"])?.to_owned(),
+                key(&item["id"])?.to_owned(),
+            ))
+        })
+        .collect();
+    let rows = data["rows"].as_array().ok_or("导入预览缺少作品")?;
+    let imported_at = now()?;
+    for row in rows {
+        let platform_id = key(&row["platformPostId"]).ok_or("作品编号不可读取")?;
+        let publication = ids.entry(platform_id.to_owned()).or_insert_with(|| {
+            let id = uuid::Uuid::new_v4().to_string();
+            publications.push(json!({"id":id,"accountId":pending.account,"platformPostId":platform_id,
+                "title":row["title"],"url":row["url"],"publishedAt":row["publishedAt"],"topic":"","createdAt":imported_at}));
+            id
+        });
+        let mut source = json!({"kind":"file","fileName":data["fileName"],"digest":data["digest"]});
+        if let Some(remote) = &pending.remote {
+            source["kind"] = json!("yixiaoer");
+            source["coverage"] = json!(remote.coverage);
+            source["updatedAt"] = json!(remote.updates.get(platform_id));
+        }
+        snapshots.push(json!({"id":uuid::Uuid::new_v4().to_string(),"publicationId":publication,
+            "observedAt":data["observedAt"],"importedAt":imported_at,"basis":data["basis"],
+            "periodStart":data["periodStart"],"periodEnd":data["periodEnd"],"metrics":row["metrics"],
+            "source":source}));
+    }
+    imports.push(Value::from(receipt));
+    state["imports"] = Value::Array(imports);
+    state["publications"] = Value::Array(publications);
+    state["snapshots"] = Value::Array(snapshots);
+    Ok((json!({"duplicate":false,"imported":rows.len()}), true))
+}
+
+#[path = "research_feedback_schedule.rs"]
+pub(crate) mod schedule;
 
 fn bind_yixiaoer_plan(
     state: &mut Value,
@@ -654,4 +665,42 @@ fn research_feedback_import_matches_legacy_digest_and_checks_owner() {
         "2026-11-20T10:00:00Z"
     );
     assert_eq!(online["collectionPlans"][0]["enabled"], false);
+    let id = account["id"].as_str().unwrap();
+    let clock = super::timestamp(&json!("2026-11-20T12:00:00Z")).unwrap();
+    schedule::set(&workspace, project, id, true, 6, clock).unwrap();
+    assert!(schedule::due(&workspace, project, clock)
+        .unwrap()
+        .is_empty());
+    let due = clock + time::Duration::hours(6);
+    assert_eq!(schedule::due(&workspace, project, due).unwrap(), vec![id]);
+    let claimed = schedule::claim(&workspace, project, id, true, due).unwrap();
+    assert!(schedule::claim(&workspace, project, id, false, due).is_err());
+    assert_eq!(
+        schedule::finish(
+            &workspace,
+            project,
+            &claimed,
+            None,
+            "2026-11-20T18:00:00Z",
+            "本次未返回作品"
+        )
+        .unwrap()["imported"],
+        0
+    );
+    let collected = super::view(&workspace, project).unwrap();
+    assert_eq!(collected["collectionPlans"][0]["state"], "success");
+    let during = schedule::claim(&workspace, project, id, false, due).unwrap();
+    schedule::set(&workspace, project, id, false, 6, due).unwrap();
+    assert!(schedule::finish(
+        &workspace,
+        project,
+        &during,
+        None,
+        "2026-11-20T18:30:00Z",
+        "过期批次"
+    )
+    .is_err());
+    let paused = super::view(&workspace, project).unwrap();
+    assert_eq!(paused["collectionPlans"][0]["enabled"], false);
+    assert_eq!(paused["snapshotCount"], 2);
 }

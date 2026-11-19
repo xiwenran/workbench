@@ -17,6 +17,7 @@ mod feedback;
 mod trend;
 pub(in crate::backend) use trend::trend as feedback_trend;
 pub(in crate::backend) use feedback::{contents as feedback_contents, current_binding as feedback_connection_binding, FeedbackBatch};
+pub(in crate::backend) use feedback::contents_checked as feedback_contents_checked;
 pub(super) mod receipts;
 pub(super) mod submission;
 pub(in crate::backend) use authorization::update as authorize;

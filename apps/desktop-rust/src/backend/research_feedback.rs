@@ -14,7 +14,10 @@ pub(super) type Pending = HashMap<String, (Instant, feedback::Prepared)>;
 const LIFETIME: Duration = Duration::from_secs(10 * 60);
 #[path = "research_feedback_online.rs"]
 mod online;
-pub(super) use online::RemotePending;
+pub(super) use online::{ActiveReads, RemotePending};
+#[path = "research_feedback_scheduler.rs"]
+mod scheduler;
+pub(super) use scheduler::run as run_feedback_scheduler;
 
 pub(super) enum Action {
     Account,
@@ -25,6 +28,8 @@ pub(super) enum Action {
     YixiaoerFetch,
     YixiaoerPreview,
     PlatformTrend,
+    Schedule,
+    Collect,
 }
 
 pub(super) fn route(path: &str) -> Option<(&str, Action)> {
@@ -56,6 +61,8 @@ pub(super) fn route(path: &str) -> Option<(&str, Action)> {
             "preview" => Action::Preview,
             "confirm" => Action::Confirm,
             "platform-trend" => Action::PlatformTrend,
+            "schedule" => Action::Schedule,
+            "collect" => Action::Collect,
             _ => return None,
         },
     ))
@@ -99,6 +106,8 @@ pub(super) async fn handle(
         Action::YixiaoerFetch => &["accountId"],
         Action::YixiaoerPreview => &["token", "mapping", "basis", "confirmedCumulative"],
         Action::PlatformTrend => &["platform", "accountId", "startDate", "endDate"],
+        Action::Schedule => &["accountId", "enabled", "intervalHours"],
+        Action::Collect => &["accountId"],
     };
     if !input
         .as_object()
@@ -121,6 +130,8 @@ pub(super) async fn handle(
 fn run(backend: &Backend, project: &str, action: Action, input: &Value) -> Result<Value, String> {
     let workspace = &backend.workspace;
     match action {
+        Action::Schedule => scheduler::set(backend, project, input),
+        Action::Collect => scheduler::manual(backend, project, input),
         Action::PlatformTrend => platform_trend(backend, project, input),
         Action::YixiaoerFetch => online::fetch(backend, project, input),
         Action::YixiaoerPreview => online::preview(backend, project, input),

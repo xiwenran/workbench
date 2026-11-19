@@ -33,6 +33,7 @@ struct Import {
     project: Option<String>,
     inspect: Option<(u32, u32)>,
     pending: Option<(u32, usize, u32)>,
+    collecting: Option<u32>,
     file_revision: u32,
     revision: u32,
     token: Option<String>,
@@ -125,17 +126,20 @@ pub unsafe extern "C" fn send_research_feedback_import(action: usize, ptr: *mut 
         "yixiaoer/fetch",
         "yixiaoer/preview",
         "confirm",
+        "schedule",
+        "collect",
     ]
     .get(action) else {
         return;
     };
     STATE.with(|state| {
         let mut state = state.borrow_mut();
-        if action == 1
-            && state
-                .inspect
-                .is_some_and(|(_, revision)| revision == state.file_revision)
-            || action != 1
+        if action == 9 && state.collecting.is_some()
+            || action == 1
+                && state
+                    .inspect
+                    .is_some_and(|(_, revision)| revision == state.file_revision)
+            || !matches!(action, 1 | 9)
                 && state.pending.is_some_and(|(_, pending, revision)| {
                     action != 2 || pending != 2 || revision == state.revision
                 })
@@ -205,6 +209,8 @@ pub unsafe extern "C" fn send_research_feedback_import(action: usize, ptr: *mut 
         let request = next_request();
         if action == 1 {
             state.inspect = Some((request, state.file_revision));
+        } else if action == 9 {
+            state.collecting = Some(request);
         } else {
             state.pending = Some((
                 request,
@@ -224,7 +230,9 @@ pub unsafe extern "C" fn send_research_feedback_import(action: usize, ptr: *mut 
             4 => "正在保存作品信息…",
             5 => "正在从蚁小二取数…",
             6 => "正在预览蚁小二数据…",
-            _ => "正在保存蚁小二反馈…",
+            7 => "正在保存蚁小二反馈…",
+            8 => "正在保存回收设置…",
+            _ => "正在手动回收…",
         });
         post(
             path.as_ptr(),
@@ -239,7 +247,9 @@ pub unsafe extern "C" fn send_research_feedback_import(action: usize, ptr: *mut 
 pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
     let Some((_, action, revision)) = STATE.with(|state| {
         let mut state = state.borrow_mut();
-        if state.inspect.is_some_and(|(pending, _)| pending == request) {
+        if state.collecting == Some(request) {
+            state.collecting.take().map(|request| (request, 9, 0))
+        } else if state.inspect.is_some_and(|(pending, _)| pending == request) {
             state
                 .inspect
                 .take()
@@ -277,6 +287,9 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
             data.and_then(|data| data["error"].as_str())
                 .unwrap_or("反馈操作结果未确认，请刷新后核对。"),
         );
+        if action == 9 {
+            open_research_feedback();
+        }
         return true;
     };
     match action {
@@ -351,6 +364,23 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
                 notice("这批蚁小二数据已经入库。");
             } else {
                 notice(&format!("已保存 {imported} 篇作品的蚁小二数据。"));
+            }
+            open_research_feedback();
+        }
+        8 => {
+            notice(if data["enabled"] == true {
+                "定时回收已启用。"
+            } else {
+                "定时回收已暂停。"
+            });
+            open_research_feedback();
+        }
+        9 => {
+            let imported = data["imported"].as_u64().unwrap_or(0);
+            if data["duplicate"] == true {
+                notice("本次数据与已有回执相同。");
+            } else {
+                notice(&format!("回收结束，已保存 {imported} 条反馈。"));
             }
             open_research_feedback();
         }

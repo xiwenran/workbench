@@ -4905,6 +4905,12 @@ try {
   });
   researchFeedbackContent?.addEventListener('submit', event => {
     const form = event.target;
+    if (form.matches('.feedback-schedule-form')) {
+      event.preventDefault();
+      const fields = new FormData(form);
+      submitFeedback(8, { accountId:form.dataset.account, enabled:fields.has('enabled'), intervalHours:Number(fields.get('intervalHours')) });
+      return;
+    }
     if (form.id !== 'feedback-work-metadata') return;
     event.preventDefault();
     const fields = new FormData(form);
@@ -5010,6 +5016,8 @@ try {
       submitFeedback(3, {});
     } else if (button.id === 'feedback-refresh') {
       wasm.open_research_feedback();
+    } else if (button.dataset.feedbackCollect) {
+      submitFeedback(9, { accountId:button.dataset.feedbackCollect });
     } else if (button.dataset.feedbackPage) {
       filterResearchFeedback({ page:Number(button.dataset.feedbackPage) });
     } else if (button.dataset.feedbackPublication) {

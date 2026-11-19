@@ -266,7 +266,7 @@ fn render(state: &Feedback) {
     }
     let plans = rows(&state.view, "collectionPlans");
     if !plans.is_empty() {
-        html.push_str("<h2>已有回收计划</h2><table><thead><tr><th>账号</th><th>原设置</th><th>最近成功</th></tr></thead><tbody>");
+        html.push_str("<h2>回收计划</h2><table><thead><tr><th>账号</th><th>回收设置</th><th>进度</th><th>下次回收</th><th>最近成功</th></tr></thead><tbody>");
         for plan in plans {
             let Some(owner) = plan["accountId"]
                 .as_str()
@@ -276,16 +276,50 @@ fn render(state: &Feedback) {
                 continue;
             };
             let name = label(&owner["name"], "账号");
-            let interval = plan["intervalHours"].as_u64().unwrap_or(0);
-            let setting = if plan["enabled"] == true {
-                format!("每 {interval} 小时")
+            let id = label(&owner["id"], "");
+            let source = label(&plan["source"], "yixiaoer");
+            let supported = source == "yixiaoer";
+            let source = if supported { "蚁小二" } else { "比特" };
+            write!(html,"<tr><td>{name}<br>{source}</td><td><form class=\"feedback-schedule-form\" data-account=\"{id}\"><label>间隔<select name=\"intervalHours\">").unwrap();
+            for hours in [6, 12, 24] {
+                let selected = if plan["intervalHours"] == hours {
+                    " selected"
+                } else {
+                    ""
+                };
+                write!(
+                    html,
+                    "<option value=\"{hours}\"{selected}>{hours} 小时</option>"
+                )
+                .unwrap();
+            }
+            let checked = if plan["enabled"] == true {
+                " checked"
             } else {
-                "暂停".into()
+                ""
             };
+            write!(html,"</select></label><label><input name=\"enabled\" type=\"checkbox\"{checked}>启用定时</label><button type=\"submit\">保存</button></form>").unwrap();
+            if supported {
+                let disabled = if plan["state"] == "running" {
+                    " disabled"
+                } else {
+                    ""
+                };
+                write!(html,"<button type=\"button\" data-feedback-collect=\"{id}\"{disabled}>立即回收</button>").unwrap();
+            }
+            let status = match plan["state"].as_str() {
+                Some("running") => "回收中",
+                Some("success") => "成功",
+                Some("failed") => "未完成",
+                _ if plan["enabled"] == false => "已暂停",
+                _ => "待回收",
+            };
+            let message = label(&plan["message"], "");
+            let next = local_time(&plan["nextRunAt"]);
             let last = local_time(&plan["lastSuccessAt"]);
             write!(
                 html,
-                "<tr><td>{name}</td><td>{setting}</td><td>{last}</td></tr>"
+                "</td><td>{status}<br>{message}</td><td>{next}</td><td>{last}</td></tr>"
             )
             .unwrap();
         }

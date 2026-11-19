@@ -158,7 +158,8 @@ struct Backend {
     research_pending: Mutex<Option<ActiveResearch>>,
     feedback_previews: Mutex<research_feedback::Pending>,
     feedback_remote: Mutex<research_feedback::RemotePending>,
-    feedback_fetching: Mutex<std::collections::HashSet<String>>,
+    feedback_fetching: Mutex<research_feedback::ActiveReads>,
+    feedback_claim_gate: Mutex<()>,
     yixiaoer_connection_gate: Mutex<()>,
     topics_refresh: Mutex<()>,
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
@@ -238,6 +239,7 @@ impl Server {
             feedback_previews: Mutex::new(Default::default()),
             feedback_remote: Mutex::new(Default::default()),
             feedback_fetching: Mutex::new(Default::default()),
+            feedback_claim_gate: Mutex::new(()),
             yixiaoer_connection_gate: Mutex::new(()),
             topics_refresh: Mutex::new(()),
             knowledge_editor: Mutex::new(Default::default()),
@@ -259,6 +261,7 @@ impl Server {
         };
         let (stop, mut stopped) = oneshot::channel();
         publishing::start_schedule(&backend)?;
+        runtime.spawn(research_feedback::run_feedback_scheduler(Arc::clone(&backend)));
         let state = Arc::clone(&backend);
         let worker = thread::spawn(move || {
             runtime.block_on(async {
