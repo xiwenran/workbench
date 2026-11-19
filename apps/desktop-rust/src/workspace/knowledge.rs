@@ -13,7 +13,7 @@ mod reference;
 pub(crate) use reference::{create_draft, reference_item, reference_text};
 #[path = "knowledge_edit.rs"]
 mod edit;
-pub(crate) use edit::Editor;
+pub(crate) use edit::{drafts, Editor};
 
 const MAX_TEXT: u64 = 1 << 20;
 const MAX_IMAGE: u64 = 10 << 20;

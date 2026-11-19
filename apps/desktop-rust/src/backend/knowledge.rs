@@ -5,11 +5,11 @@ use hyper::{body::Incoming, header::{self, HeaderValue}, Response, StatusCode, U
 use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
 
-pub(super) enum Update { Activate, Revoke, Sort, Reference, EditPreview, EditConfirm }
+pub(super) enum Update { Activate, Revoke, Sort, Reference, EditPreview, EditConfirm, SaveDraft }
 
 pub(super) async fn update(backend: Arc<Backend>, operation: Update, body: Incoming) -> Response<Body> {
     let limit = match &operation {
-        Update::EditPreview => 8 * 1024 * 1024,
+        Update::EditPreview | Update::SaveDraft => 8 * 1024 * 1024,
         Update::Reference => 256 * 1024,
         _ => 8 * 1024,
     };
@@ -26,6 +26,7 @@ pub(super) async fn update(backend: Arc<Backend>, operation: Update, body: Incom
         let app_data = &backend.engine.app_data;
         let fields = value.as_object().ok_or("知识库设置必须是对象")?;
         match operation {
+            Update::SaveDraft => knowledge::drafts::save(app_data, &value),
             Update::EditPreview | Update::EditConfirm => {
                 let mut editor = backend.knowledge_editor.lock().map_err(|_| "知识库编辑暂不可用")?;
                 if matches!(operation, Update::EditPreview) { editor.preview(app_data,&value) }
@@ -78,6 +79,8 @@ pub(super) async fn handle(backend: Arc<Backend>, uri: &Uri) -> Response<Body> {
             "/api/knowledge/directory" => knowledge::list(app_data, id, scope, read("path")?, read("order")?, fields.get("cursor").map(String::as_str))
                 .map(|page| json_response(StatusCode::OK, page)),
             "/api/knowledge/read" => knowledge::read(app_data, id, scope, read("path")?).map(|page| json_response(StatusCode::OK, page)),
+            "/api/knowledge/editor/draft" if fields.len() == 3 => knowledge::drafts::load(app_data, id, scope, read("path")?)
+                .map(|draft| json_response(StatusCode::OK, draft)),
             "/api/knowledge/search" => knowledge::search(app_data,id,scope,read("q")?).map(|rows| json_response(StatusCode::OK, rows)),
             "/api/knowledge/resolve" => knowledge::resolve_wiki(app_data, id, scope, read("document")?, read("wiki")?, false)
                 .map(|path| json_response(StatusCode::OK, serde_json::json!({"path":path}))),

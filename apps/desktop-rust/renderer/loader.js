@@ -5138,7 +5138,8 @@ try {
   });
   knowledgeEditorDialog.addEventListener('submit', event => {
     event.preventDefault();
-    knowledgeAction('edit-preview', new FormData(event.target).get('content') ?? '');
+    const action = event.submitter?.hasAttribute('data-save-knowledge-draft') ? 'edit-draft-save' : 'edit-preview';
+    knowledgeAction(action, new FormData(event.target).get('content') ?? '');
   });
   knowledgeEditorDialog.addEventListener('click', event => {
     const action = event.target.closest('[data-knowledge-edit]');

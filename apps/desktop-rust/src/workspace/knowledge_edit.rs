@@ -15,6 +15,9 @@ use std::{
 #[path = "knowledge_edit_windows.rs"]
 mod windows;
 
+#[path = "knowledge_draft.rs"]
+pub(crate) mod drafts;
+
 #[derive(Default)]
 pub(crate) struct Editor(Option<Preview>);
 

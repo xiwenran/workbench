@@ -18,6 +18,8 @@ const QUOTE_DRAFT: u32 = 45;
 const EDITOR: u32 = 46;
 const EDIT_PREVIEW: u32 = 47;
 const EDIT_CONFIRM: u32 = 48;
+const EDIT_DRAFT_LOAD: u32 = 49;
+const EDIT_DRAFT_SAVE: u32 = 50;
 
 struct Edit {
     source: Value,
@@ -25,6 +27,9 @@ struct Edit {
     draft: String,
     pending: Option<(u32,u32)>,
     preview: Option<Value>,
+    draft_version: Option<Value>,
+    previous_draft: Option<String>,
+    notice: String,
     error: String,
 }
 
@@ -140,8 +145,9 @@ pub unsafe extern "C" fn knowledge_action(ptr: *mut u8, len: usize) {
             if !path.is_empty() { list(&path,false); }
         }
         Some("quote") => open_quote(value, action["requestId"].as_str().unwrap_or_default()),
-        Some("edit-preview") => edit_request(Some(value)),
-        Some("edit-confirm") => edit_request(None),
+        Some("edit-preview") => edit_request(EDIT_PREVIEW, Some(value)),
+        Some("edit-draft-save") => edit_request(EDIT_DRAFT_SAVE, Some(value)),
+        Some("edit-confirm") => edit_request(EDIT_CONFIRM, None),
         Some("edit-resume") => {
             READER.with(|reader| { if let Some(edit) = reader.borrow_mut().edit.as_mut() { edit.preview = None; } });
             render_editor();
@@ -155,19 +161,24 @@ pub unsafe extern "C" fn knowledge_action(ptr: *mut u8, len: usize) {
 
 #[no_mangle]
 pub extern "C" fn open_knowledge_editor() -> bool {
-    let opened = READER.with(|reader| {
+    let request = next_request();
+    let url = READER.with(|reader| {
         let mut reader = reader.borrow_mut();
-        if reader.settings.is_some() || reader.edit.is_some() || reader.document.is_empty() || reader.document_digest.is_empty() { return false; }
-        let Some(book) = reader.book() else { return false; };
+        if reader.settings.is_some() || reader.edit.is_some() || reader.document.is_empty() || reader.document_digest.is_empty() { return None; }
+        let book = reader.book()?;
         let source = json!({"libraryId":book["id"],"scope":book["scope"],"path":reader.document,
             "expectedSourceSha256":reader.document_digest});
+        let url = format!("/api/knowledge/editor/draft?{}&path={}", reader.query()?, url_value(&reader.document));
         reader.edit = Some(Edit { source,original:reader.document_text.clone(),draft:reader.document_text.clone(),
-            pending:None,preview:None,error:String::new() });
+            pending:Some((request,EDIT_DRAFT_LOAD)),preview:None,draft_version:None,previous_draft:None,
+            error:String::new(),notice:"正在读取草稿…".into() });
         reader.saved = false;
-        true
+        Some(url)
     });
-    if opened { render_editor(); }
-    opened
+    let Some(url) = url else { return false; };
+    render_editor();
+    get_path(&url, request);
+    true
 }
 
 #[no_mangle]
@@ -180,30 +191,36 @@ pub extern "C" fn take_knowledge_save_ack() -> bool {
     READER.with(|reader| std::mem::take(&mut reader.borrow_mut().saved))
 }
 
-fn edit_request(contents: Option<&str>) {
+fn edit_request(target: u32, contents: Option<&str>) {
     let request = next_request();
     let action = READER.with(|reader| {
         let mut reader = reader.borrow_mut();
         let edit = reader.edit.as_mut()?;
         if edit.pending.is_some() { return None; }
         let mut data = edit.source.clone();
-        let target = if let Some(contents) = contents {
+        if let Some(contents) = contents {
             edit.draft = contents.to_owned();
             edit.preview = None;
             data["content"] = contents.into();
-            EDIT_PREVIEW
+            if target == EDIT_DRAFT_SAVE {
+                data["expectedVersion"] = edit.draft_version.clone()?;
+            }
         } else {
             let preview = edit.preview.as_ref()?;
             data = json!({"previewId":preview["previewId"],"expectedPreviewHash":preview["previewHash"],"confirmed":true});
-            EDIT_CONFIRM
-        };
+        }
         edit.error.clear();
+        edit.notice.clear();
         edit.pending = Some((request,target));
         Some((target,data.to_string()))
     });
     if let Some((target,body)) = action {
         render_editor();
-        let path = if target == EDIT_PREVIEW { "/api/knowledge/editor/preview" } else { "/api/knowledge/editor/confirm" };
+        let path = match target {
+            EDIT_DRAFT_SAVE => "/api/knowledge/editor/draft",
+            EDIT_PREVIEW => "/api/knowledge/editor/preview",
+            _ => "/api/knowledge/editor/confirm",
+        };
         unsafe { post(path.as_ptr(),path.len(),body.as_ptr(),body.len(),request) };
     }
 }
@@ -216,12 +233,17 @@ fn render_editor() {
         let title = escape(edit.source["path"].as_str().unwrap_or_default().rsplit('/').next().unwrap_or_default());
         let mut html = format!("<header><h2>{title}</h2></header>");
         if !edit.error.is_empty() { write!(html,"<p role=\"alert\">{}</p>",escape(&edit.error)).unwrap(); }
+        if !edit.notice.is_empty() { write!(html,"<p role=\"status\">{}</p>",escape(&edit.notice)).unwrap(); }
         if let Some(preview) = &edit.preview {
             let checked = escape(preview["content"].as_str().unwrap_or_default());
             let original = escape(&edit.original);
             write!(html,"<div class=\"knowledge-edit-compare\"><section><h3>原文</h3><pre>{original}</pre></section><section><h3>待保存正文</h3><pre>{checked}</pre></section></div><button type=\"button\" data-knowledge-edit=\"edit-resume\"{disabled}>返回编辑</button> <button type=\"button\" data-knowledge-edit=\"edit-confirm\"{disabled}>确认保存</button>").unwrap();
         } else {
-            write!(html,"<form id=\"knowledge-edit-form\"><label>Markdown 正文<textarea name=\"content\" rows=\"15\"{disabled}>{}</textarea></label><button type=\"submit\"{disabled}>预览修改</button></form>",escape(&edit.draft)).unwrap();
+            if let Some(previous) = &edit.previous_draft {
+                write!(html,"<details><summary>查看旧草稿</summary><pre>{}</pre></details>",escape(previous)).unwrap();
+            }
+            let draft_disabled = if edit.draft_version.is_none() { " disabled" } else { disabled };
+            write!(html,"<form id=\"knowledge-edit-form\"><label>Markdown 正文<textarea name=\"content\" rows=\"15\"{disabled}>{}</textarea></label><button type=\"submit\"{disabled}>预览修改</button> <button type=\"submit\" data-save-knowledge-draft{draft_disabled}>保存草稿</button></form>",escape(&edit.draft)).unwrap();
         }
         write!(html," <button type=\"button\" data-knowledge-editor-close{disabled}>关闭编辑</button>").unwrap();
         html
@@ -406,9 +428,13 @@ pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) ->
     let Some((target,path)) = target else { return false; };
     let Some(data) = result.filter(|_| status_code == 200) else {
         let message = result.and_then(|data| data["error"].as_str()).unwrap_or("知识库内容暂不可读。");
-        if matches!(target,EDIT_PREVIEW | EDIT_CONFIRM) {
+        if matches!(target,EDIT_PREVIEW | EDIT_CONFIRM | EDIT_DRAFT_LOAD | EDIT_DRAFT_SAVE) {
             READER.with(|reader| {
-                if let Some(edit) = reader.borrow_mut().edit.as_mut() { edit.error = message.to_owned(); edit.preview = None; }
+                if let Some(edit) = reader.borrow_mut().edit.as_mut() {
+                    edit.error = message.to_owned();
+                    edit.notice.clear();
+                    edit.preview = None;
+                }
             });
             render_editor();
             return true;
@@ -420,7 +446,34 @@ pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) ->
         } else { status(message); if target == SORT_UPDATED { render_controls(); } }
         return true;
     };
-    if target == EDIT_PREVIEW {
+    if matches!(target, EDIT_DRAFT_LOAD | EDIT_DRAFT_SAVE) {
+        READER.with(|reader| {
+            let mut reader = reader.borrow_mut();
+            let Some(edit) = reader.edit.as_mut() else { return; };
+            edit.notice.clear();
+            if data["sourceSha256"] != edit.source["expectedSourceSha256"] {
+                edit.error = "原文已更新，请重新打开知识页。".into();
+                return;
+            }
+            let Some(version) = data.get("version").filter(|value| value.is_null() || value.is_string()) else {
+                edit.error = "草稿状态未确认，请重新打开编辑。".into();
+                return;
+            };
+            edit.draft_version = Some(version.clone());
+            if target == EDIT_DRAFT_SAVE {
+                edit.notice = "草稿已保存到工作台。".into();
+            } else if let Some(contents) = data["content"].as_str() {
+                if data["baseChanged"] == true {
+                    edit.previous_draft = Some(contents.into());
+                    edit.notice = "原文已更新，可对照旧草稿合并。".into();
+                } else {
+                    edit.draft = contents.into();
+                    edit.notice = "已恢复工作台草稿。".into();
+                }
+            }
+        });
+        render_editor();
+    } else if target == EDIT_PREVIEW {
         READER.with(|reader| {
             if let Some(edit) = reader.borrow_mut().edit.as_mut() {
                 if data["previewId"].is_string() && data["previewHash"].is_string() && data["content"].is_string() {
