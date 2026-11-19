@@ -128,11 +128,13 @@ pub async fn workbench_export_document_pages(
     format: String,
     folder: bool,
     max_pages: u32,
+    converter: Option<String>,
 ) -> Result<Option<crate::backend::document_export::Export>, String> {
-    use crate::backend::document_export::{export, folder_documents, select_documents, Format};
+    use crate::backend::document_export::{export, folder_documents, select_documents, Converter, Format};
 
     verify_origin(&window, &origin)?;
     let format = Format::from_selection(&format)?;
+    let converter = Converter::from_selection(converter.as_deref(), format)?;
     if !(1..=500).contains(&max_pages) {
         return Err("每份资料请选择导出 1 至 500 页".into());
     }
@@ -167,7 +169,7 @@ pub async fn workbench_export_document_pages(
         };
     verify_origin(&window, &origin)?;
     let directory = output.path().to_owned();
-    tauri::async_runtime::spawn_blocking(move || export(sources, format, max_pages, &directory))
+    tauri::async_runtime::spawn_blocking(move || export(sources, format, max_pages, &directory, converter))
         .await.map_err(|_| "资料导出未完成")?
         .map(Some)
 }

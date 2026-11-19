@@ -4786,7 +4786,50 @@ try {
     transfer(JSON.stringify({assetId:row.dataset.rongjingVideoAsset,custom,keys}),
       (ptr,len)=>wasm.set_rongjing_video_templates(ptr,len));
   });
-  const documentExport = document.querySelector('#rongjing-document-export form');
+  const documentPanel = document.getElementById('rongjing-document-export');
+  const documentExport = documentPanel.querySelector('form');
+  const documentFormat = documentExport.elements.namedItem('format');
+  const documentConverter = documentExport.elements.namedItem('converter');
+  const converterChoice = document.getElementById('rongjing-document-converter-choice');
+  const converterNotice = document.getElementById('rongjing-document-converter-notice');
+  const converterNames = {
+    ppt_mac: 'PowerPoint（macOS）', ppt_com: 'PowerPoint（Windows）',
+    word_mac: 'Word（macOS）', word_com: 'Word（Windows）', libreoffice: 'LibreOffice',
+  };
+  let officeBackends;
+  let backendLoading = false;
+  let backendError = '';
+  function showConverters() {
+    const format = documentFormat.value;
+    const previous = documentConverter.value;
+    const prefix = format === 'ppt' ? 'ppt_' : 'word_';
+    const choices = (officeBackends ?? []).filter(key =>
+      Object.hasOwn(converterNames, key) && (key.startsWith(prefix) || key === 'libreoffice'));
+    converterChoice.hidden = format === 'pdf';
+    documentConverter.replaceChildren(new Option('自动选择', 'auto'),
+      ...choices.map(key => new Option(converterNames[key], key)));
+    documentConverter.value = choices.includes(previous) ? previous : 'auto';
+    converterNotice.textContent = format === 'pdf' ? '' : backendError ||
+      (officeBackends && !choices.length ? '尚未检测到可转换此资料的 Microsoft Office 或 LibreOffice。' : '');
+  }
+  documentPanel.addEventListener('toggle', async () => {
+    if (!documentPanel.open || backendLoading) return;
+    backendLoading = true;
+    try {
+      const response = await fetch('/api/rongjing/office-backends', { credentials:'same-origin', redirect:'error' });
+      const data = await response.json();
+      if (!response.ok || !Array.isArray(data.backends)) throw new Error('probe');
+      officeBackends = data.backends;
+      backendError = '';
+    } catch {
+      officeBackends = undefined;
+      backendError = '暂时无法读取转换软件列表，可使用自动选择。';
+    } finally {
+      backendLoading = false;
+      showConverters();
+    }
+  });
+  documentFormat.addEventListener('change', showConverters);
   documentExport.addEventListener('submit', async event => {
     event.preventDefault();
     if (documentExport.getAttribute('aria-busy') === 'true') return;
@@ -4801,6 +4844,7 @@ try {
         format: fields.get('format'),
         folder: event.submitter?.value === 'folder',
         maxPages: Number(fields.get('maxPages')),
+        converter: fields.get('converter'),
       });
       notice.textContent = result
         ? `已导出 ${result.documents} 份资料的 ${result.count} 张页图，保存到 ${result.directory}`

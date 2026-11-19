@@ -1,18 +1,28 @@
-use super::{run_tool, Format, MAX_BYTES};
+use super::{office_package, run_tool, Format, MAX_BYTES};
 use image::{ImageFormat, RgbaImage};
 use std::ffi::{c_char, c_void, CString};
 use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-#[path = "office_package.rs"]
-mod office_package;
 #[path = "office_staging.rs"]
 mod office_staging;
+
+pub(super) const POWERPOINT: &str = "ppt_mac";
+pub(super) const WORD: &str = "word_mac";
+
+pub(super) fn installed() -> Result<super::conversion::Installed, String> {
+    let candidate = PathBuf::from("/Applications/LibreOffice.app/Contents/MacOS/soffice");
+    Ok(super::conversion::Installed {
+        powerpoint: Path::new("/Applications/Microsoft PowerPoint.app").is_dir(),
+        word: Path::new("/Applications/Microsoft Word.app").is_dir(),
+        libreoffice: super::conversion::installed_executable(candidate),
+    })
+}
 
 pub(super) fn preserve_quarantine(source: &File, copy: &File) -> Result<(), String> {
     let attribute = c"com.apple.quarantine";

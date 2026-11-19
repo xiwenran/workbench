@@ -1,9 +1,48 @@
 use super::{run_tool, Format};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+
+pub(super) const POWERPOINT: &str = "ppt_com";
+pub(super) const WORD: &str = "word_com";
+
+pub(super) fn installed() -> Result<super::conversion::Installed, String> {
+    let command = powershell(
+        r#"
+        [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+        $office = $null
+        foreach ($folder in @('ProgramFiles', 'ProgramFilesX86')) {
+            $root = [Environment]::GetFolderPath($folder)
+            if ([string]::IsNullOrWhiteSpace($root)) { continue }
+            $candidate = [IO.Path]::Combine($root, 'LibreOffice', 'program', 'soffice.com')
+            if ([IO.File]::Exists($candidate)) { $office = $candidate; break }
+        }
+        @{
+            powerpoint = Test-Path -LiteralPath 'Registry::HKEY_CLASSES_ROOT\PowerPoint.Application\CLSID'
+            word = Test-Path -LiteralPath 'Registry::HKEY_CLASSES_ROOT\Word.Application\CLSID'
+            libreoffice = $office
+        } | ConvertTo-Json -Compress
+    "#,
+    )?;
+    let value: serde_json::Value = serde_json::from_str(&run_tool(
+        command,
+        "检测资料转换软件",
+        Duration::from_secs(8),
+    )?)
+    .map_err(|_| "无法识别本机资料转换软件")?;
+    Ok(super::conversion::Installed {
+        powerpoint: value["powerpoint"]
+            .as_bool()
+            .ok_or("PowerPoint 安装检测无效")?,
+        word: value["word"].as_bool().ok_or("Word 安装检测无效")?,
+        libreoffice: value["libreoffice"]
+            .as_str()
+            .map(PathBuf::from)
+            .and_then(super::conversion::installed_executable),
+    })
+}
 
 pub(super) fn convert_office(input: &Path, output: &Path, format: Format) -> Result<(), String> {
     let application = match format {

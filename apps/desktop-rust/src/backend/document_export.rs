@@ -14,6 +14,11 @@ use uuid::Uuid;
 #[cfg(target_os = "macos")]
 #[path = "document_export/macos.rs"]
 mod platform;
+#[path = "document_export/office_package.rs"]
+mod office_package;
+#[path = "document_export/conversion.rs"]
+mod conversion;
+pub(crate) use conversion::Converter;
 #[cfg(windows)]
 #[path = "document_export/windows.rs"]
 mod platform;
@@ -123,6 +128,7 @@ pub(crate) fn export(
     format: Format,
     max_pages: u32,
     directory: &Path,
+    converter: Converter,
 ) -> Result<Export, String> {
     if sources.is_empty() {
         return Err("所选位置没有该类型的资料".into());
@@ -137,6 +143,7 @@ pub(crate) fn export(
     if !export_directory_is_current(&directory, &selected_id) {
         return Err("保存目录已变化".into());
     }
+    let conversion = conversion::Plan::resolve(format, converter)?;
 
     let scratch = tempfile::Builder::new()
         .prefix("workbench-document-")
@@ -153,7 +160,7 @@ pub(crate) fn export(
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            prepare(source, format, max_pages, &scratch_path, index)
+            prepare(source, format, max_pages, &scratch_path, index, &conversion)
                 .map_err(|error| format!("{name}：{error}"))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -240,7 +247,8 @@ pub(crate) fn with_presentation_pages<T>(
         .map_err(|_| "无法创建资料中转目录")?;
     let root = dunce::canonicalize(scratch.path()).map_err(|_| "资料中转目录不可用")?;
     // Render one extra page to distinguish a deck at the limit from a truncated deck.
-    let prepared = prepare(source, format, limit + 1, &root, 0)?;
+    let conversion = conversion::Plan::resolve(format, Converter::Auto)?;
+    let prepared = prepare(source, format, limit + 1, &root, 0, &conversion)?;
     if prepared.count > limit {
         return Err(format!("拼图每次最多导入 {limit} 页，请拆分 PPT 后再导入。"));
     }
@@ -253,6 +261,7 @@ fn prepare(
     max_pages: u32,
     scratch: &Path,
     index: usize,
+    conversion: &conversion::Plan,
 ) -> Result<Prepared, String> {
     let stage = scratch.join(format!("document-{index}"));
     let pages = stage.join("pages");
@@ -275,11 +284,7 @@ fn prepare(
     drop(copy);
     let pdf = match format {
         Format::Pdf => staged,
-        _ => {
-            let pdf = stage.join("document.pdf");
-            platform::convert_office(&staged, &pdf, format)?;
-            pdf
-        }
+        _ => conversion.convert(&staged, &stage, format)?,
     };
     let pdf_metadata = fs::symlink_metadata(&pdf).map_err(|_| "Office 未生成 PDF")?;
     if !pdf_metadata.is_file() || pdf_metadata.len() == 0 || pdf_metadata.len() > MAX_BYTES {
@@ -312,6 +317,10 @@ fn prepare(
         if stem.is_empty() { "资料" } else { stem }
     );
     Ok(Prepared { name, pages, count })
+}
+
+pub(super) fn office_backends() -> Result<Vec<&'static str>, String> {
+    conversion::available()
 }
 
 fn extension(path: &Path, format: Format) -> Result<String, String> {
@@ -349,10 +358,10 @@ fn run_tool(mut command: Command, task: &str, timeout: Duration) -> Result<Strin
     loop {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => return Ok(output(&mut stdout)),
-            Ok(Some(_)) => {
+            Ok(Some(status)) => {
                 let detail = output(&mut stderr);
                 return Err(if detail.is_empty() {
-                    format!("{task}失败")
+                    format!("{task}失败（{status}）")
                 } else {
                     format!("{task}失败。{detail}")
                 });
@@ -381,7 +390,7 @@ mod tests {
         fs::create_dir(&output).unwrap();
         let export_pages = |limit| {
             let sources = select_documents(vec![input.clone()], Format::Pdf).unwrap();
-            export(sources, Format::Pdf, limit, &output).unwrap()
+            export(sources, Format::Pdf, limit, &output, Converter::Auto).unwrap()
         };
         let result = export_pages(2);
         let group = Path::new(&result.directory).join("01-样例");
@@ -404,7 +413,7 @@ mod tests {
         let sources = select_documents(vec![input.clone()], Format::Pdf).unwrap();
         fs::rename(&input, temp.path().join("previous.pdf")).unwrap();
         fs::write(&input, &pdf).unwrap();
-        let error = export(sources, Format::Pdf, 1, &output).err().unwrap();
+        let error = export(sources, Format::Pdf, 1, &output, Converter::Auto).err().unwrap();
         assert!(error.contains("所选资料已变化"), "{error}");
     }
 

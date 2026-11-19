@@ -216,6 +216,7 @@ pub(super) enum Action {
     SaveCachePreferences,
     CachePreview,
     CommitCacheCleanup,
+    OfficeBackends,
     CollageTemplates,
     SaveCollageTemplate(String),
     TrashCollageTemplate(String),
@@ -257,6 +258,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
         (&Method::GET, ["rongjing", "collage-templates"]) => Some(Action::CollageTemplates),
         (&Method::GET, ["rongjing", "common-texts"]) => Some(Action::CollageTexts),
         (&Method::GET, ["rongjing", "music"]) => Some(Action::Music),
+        (&Method::GET, ["rongjing", "office-backends"]) => Some(Action::OfficeBackends),
         (&Method::GET, ["rongjing", "music", id, "content"]) => Some(Action::MusicTrack((*id).into())),
         (&Method::POST, ["rongjing", "backups"]) => Some(Action::ExportBackup),
         (&Method::GET, ["rongjing", "backups", id, "content"]) if is_thread_id(id) => Some(Action::BackupContent((*id).into())),
@@ -525,6 +527,7 @@ fn execute(
             restore::preview(&root,&before,&input)?
         }
         Action::PendingRestores => restore::pending(&root)?,
+        Action::OfficeBackends => json!({"backends":super::document_export::office_backends()?}),
         Action::CacheStats(days) => cache::stats(&root,days,live_preview_sizes(backend)?)?,
         Action::CachePreferences => backend.workspace.rongjing_cache_preferences()?,
         Action::SaveCachePreferences => {

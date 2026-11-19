@@ -13,7 +13,16 @@ const MAX_EXPANDED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const INVALID: &str = "无法确认 Office 文件格式，请用 Office 另存为不含宏的文件或 PDF";
 const ACTIVE: &str = "资料含可能执行的 Office 内容，请用 Office 手动另存为 PDF 后导出页图";
 
+#[cfg(target_os = "macos")]
 pub(super) fn write_macro_free_copy(path: &Path, format: Format) -> Result<PathBuf, String> {
+    write_checked_copy(path, format, false)
+}
+
+pub(super) fn write_standalone_copy(path: &Path, format: Format) -> Result<PathBuf, String> {
+    write_checked_copy(path, format, true)
+}
+
+fn write_checked_copy(path: &Path, format: Format, standalone: bool) -> Result<PathBuf, String> {
     let (extension, main_part, main_type) = match format {
         Format::PowerPoint => (
             "pptx",
@@ -29,7 +38,7 @@ pub(super) fn write_macro_free_copy(path: &Path, format: Format) -> Result<PathB
     };
     if path.extension().and_then(|value| value.to_str()) != Some(extension) {
         return Err(
-            "Mac 上的旧版 Office 二进制格式需先用 Office 转为不含宏的现代格式或 PDF".into(),
+            "当前转换方式需要不含宏的 .pptx 或 .docx。旧版资料可先另存为现代格式或 PDF。".into(),
         );
     }
     let file = File::open(path).map_err(|_| INVALID)?;
@@ -83,7 +92,7 @@ pub(super) fn write_macro_free_copy(path: &Path, format: Format) -> Result<PathB
                 return Err(INVALID.into());
             }
             remaining -= size;
-            if inspect_xml(&bytes, content_types, main_part, main_type)? {
+            if inspect_xml(&bytes, content_types, main_part, main_type, standalone)? {
                 has_main_type = true;
             }
             safe.write_all(&bytes)
@@ -117,6 +126,7 @@ fn inspect_xml(
     content_types: bool,
     main_part: &str,
     main_type: &str,
+    standalone: bool,
 ) -> Result<bool, String> {
     let mut reader = Reader::from_reader(bytes);
     let mut matched = false;
@@ -125,11 +135,22 @@ fn inspect_xml(
             Event::Start(node) | Event::Empty(node) => {
                 let mut part = None;
                 let mut content = None;
+                let mut target = None;
+                let mut external = false;
                 for attribute in node.attributes() {
                     let attribute = attribute.map_err(|_| INVALID)?;
                     let value = attribute.unescape_value().map_err(|_| INVALID)?;
-                    match attribute.key.as_ref() {
+                    let key = attribute.key.as_ref();
+                    match key {
                         b"PartName" if content_types => part = Some(value),
+                        b"Target" if standalone && !content_types => target = Some(value),
+                        b"TargetMode" if standalone && !content_types => {
+                            external = match value.as_ref() {
+                                "External" => true,
+                                "Internal" => false,
+                                _ => return Err(INVALID.into()),
+                            };
+                        }
                         b"ContentType" | b"Type" => {
                             let lower = value.to_ascii_lowercase();
                             if [
@@ -144,10 +165,19 @@ fn inspect_xml(
                             {
                                 return Err(ACTIVE.into());
                             }
-                            content = Some(value);
+                            if (content_types && key == b"ContentType")
+                                || (!content_types && key == b"Type")
+                            {
+                                content = Some(value);
+                            }
                         }
                         _ => (),
                     }
+                }
+                if (external || target.as_deref().is_some_and(absolute_target))
+                    && !passive_hyperlink(content.as_deref(), target.as_deref())
+                {
+                    return Err("资料引用了外部资源，请嵌入素材或另存为 PDF 后重试".into());
                 }
                 if content_types && part.as_deref() == Some(main_part) {
                     if matched || content.as_deref() != Some(main_type) {
@@ -161,4 +191,41 @@ fn inspect_xml(
             _ => (),
         }
     }
+}
+
+fn absolute_target(target: &str) -> bool {
+    let target = target.trim();
+    target.starts_with("//") || target.starts_with('\\') || tauri::Url::parse(target).is_ok()
+}
+
+fn passive_hyperlink(kind: Option<&str>, target: Option<&str>) -> bool {
+    matches!(
+        kind,
+        Some(
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+                | "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink"
+        )
+    ) && target
+        .and_then(|url| tauri::Url::parse(url).ok())
+        .is_some_and(|url| matches!(url.scheme(), "https" | "http" | "mailto"))
+}
+
+#[cfg(test)]
+#[test]
+fn document_conversion_rejects_linked_resources_in_the_libreoffice_copy() {
+    let proof = |kind: &str, target: &str, mode: &str| {
+        let xml = format!(
+            r#"<Relationships><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}" {mode}/></Relationships>"#
+        );
+        inspect_xml(xml.as_bytes(), false, "", "", true)
+    };
+    let external = "https://example.invalid/resource";
+    let mode = r#"TargetMode="External""#;
+    assert!(proof("image", external, mode).is_err());
+    assert!(proof("image", external, "").is_err());
+    assert!(proof("hyperlink", external, mode).is_ok());
+    assert!(proof("image", "/ppt/media/image1.png", "").is_ok());
+    assert!(proof("image", "media/image.png", r#"TargetMode="Unknown""#).is_err());
+    assert!(proof("image", external, &format!("{mode} {passive}", passive =
+        r#"ContentType="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink""#)).is_err());
 }
