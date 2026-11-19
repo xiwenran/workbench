@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stageWechatShare } from './stage-wechat-share.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const desktop = path.join(root, 'apps/desktop-rust');
@@ -36,7 +37,8 @@ const sourceCommit = execFileSync('git', ['rev-parse', '--short=8', 'HEAD'], { c
 const sourceModified = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal', '--',
   'apps/desktop-rust', 'vendor/codex/manifest.json', 'web/public/branding',
   'resources/product-workspace/skills/xiaohongshu-product-upload/assets/product-marketing',
-  'resources/mobile-douyin'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
+  'resources/mobile-douyin', 'apps/wechat-share',
+  'scripts/prepare-wechat-chat-share.mjs'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
 const version = `v${config.version} (${sourceCommit})`;
 const engine = JSON.parse(await readFile(await bundledFile(`vendor/codex/${target}/codex-package.json`), 'utf8'));
 if (production && (sourceModified || engine.version !== manifests[0].version)) {
@@ -149,6 +151,12 @@ try {
   }
   if (mac) {
     candidate.mobileDouyin = true;
+    if (production) {
+      candidate.wechatShare = await stageWechatShare({
+        sourceRoot: root, work: path.join(stage, 'wechat-share-work'), bundle,
+        bundleId: bundleIdentifier, revision: sourceCommit,
+      });
+    }
   }
   if (availableVideo) {
     const included = {};
@@ -180,6 +188,9 @@ try {
     await writeFile(path.join(bundle, 'Contents/Info.plist'), plist, { flag: 'wx' });
     await copy(path.join(root, 'web/public/branding/app-icon.icns'), path.join(resources, 'app-icon.icns'));
     execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--timestamp=none', bundle], { stdio: 'inherit' });
+    if (candidate.wechatShare) {
+      execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle], { stdio: 'inherit' });
+    }
   }
   const logicalBytes = await logicalSize(bundle);
   await rename(bundle, destination);
