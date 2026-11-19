@@ -3409,7 +3409,15 @@ function bindRongjingTemplateEditor() {
   const coordinates = document.getElementById('rongjing-template-points');
   const detect = document.getElementById('rongjing-detect-template');
   const notice = document.getElementById('rongjing-template-notice');
+  const resultNotice = document.getElementById('rongjing-template-result');
   const save = form.querySelector('button[type="submit"]');
+  const close = document.getElementById('rongjing-close-template');
+  const trash = document.getElementById('rongjing-template-trash');
+  const trashDialog = document.getElementById('rongjing-template-trash-dialog');
+  const trashMessage = document.getElementById('rongjing-template-trash-message');
+  let originalName = '';
+  let pendingTrash;
+  let removing = false;
   const previewPane = document.getElementById('rongjing-template-preview');
   const previewImage = document.getElementById('rongjing-preview-image');
   const previewNotice = document.getElementById('rongjing-preview-notice');
@@ -3509,6 +3517,9 @@ function bindRongjingTemplateEditor() {
     const expected = ++generation;
     editing = key;
     expectedRevision = null;
+    originalName = '';
+    trash.hidden = true;
+    resultNotice.textContent = '';
     title.textContent = editing ? '编辑融景模板' : '新建融景模板';
     form.reset();
     sample = null;
@@ -3581,6 +3592,8 @@ function bindRongjingTemplateEditor() {
         return;
       }
       expectedRevision = template.revision;
+      originalName = template.name;
+      trash.hidden = false;
       for (const name of ['name', 'category', 'templateType', 'outputWidth', 'outputHeight']) {
         field(name).value = template[name] ?? '';
       }
@@ -3596,7 +3609,43 @@ function bindRongjingTemplateEditor() {
       if (generation === expected) notice.textContent = '模板无法读取';
     }
   });
-  document.getElementById('rongjing-close-template').addEventListener('click', () => dialog.close());
+  close.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('cancel', event => { if (removing) event.preventDefault(); });
+  trash.addEventListener('click', () => {
+    if (!editing || !expectedRevision || save.disabled || removing || trashDialog.open) return;
+    pendingTrash = { key: editing, revision: expectedRevision, generation };
+    trashMessage.textContent = '将「' + originalName + '」移入回收区。';
+    trashDialog.returnValue = '';
+    trashDialog.showModal();
+  });
+  trashDialog.addEventListener('close', async () => {
+    const selection = pendingTrash;
+    pendingTrash = undefined;
+    if (trashDialog.returnValue !== 'confirm' || !selection || !dialog.open
+        || selection.generation !== generation || removing) return;
+    removing = close.disabled = save.disabled = trash.disabled = true;
+    notice.textContent = '正在移入回收区…';
+    try {
+      const response = await fetch('/api/rongjing/templates/' + encodeURIComponent(selection.key) + '/trash', {
+        method: 'POST', credentials: 'same-origin', redirect: 'error',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: true, expectedKey: selection.key, expectedRevision: selection.revision }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.ok !== true) {
+        notice.textContent = data.error || '模板未能移入回收区';
+        return;
+      }
+      wasm.refresh_rongjing_templates();
+      dialog.close();
+      resultNotice.textContent = '模板已移入回收区。';
+    } catch {
+      wasm.refresh_rongjing_templates();
+      notice.textContent = '未收到移入确认，请核对模板列表。';
+    } finally {
+      removing = close.disabled = save.disabled = trash.disabled = false;
+    }
+  });
   dialog.addEventListener('close', () => {
     generation++;
     sampleRevision++;
@@ -3741,7 +3790,7 @@ function bindRongjingTemplateEditor() {
   field('templateType').addEventListener('change', refreshPreview);
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (save.disabled) return;
+    if (save.disabled || removing) return;
     const corners = points();
     if (!background || corners.some(point => point === null)) {
       notice.textContent = '请先选择背景并标记四角';

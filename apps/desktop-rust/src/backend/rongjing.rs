@@ -45,6 +45,7 @@ mod cache;
 const MAX_INPUT: usize = 20 * 1024 * 1024;
 const MAX_PREVIEW: usize = 160 * 1024 * 1024;
 const MAX_TEMPLATE_PREVIEWS: usize = 8;
+const MAX_TEMPLATE_RECORD: usize = 256 * 1024;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -224,6 +225,7 @@ pub(super) enum Action {
     CreateTemplate,
     ReadTemplate(String),
     UpdateTemplate(String),
+    TrashTemplate(String),
     Upload(String),
     Source(String, String),
     SourceThumbnail(String, String),
@@ -243,6 +245,9 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
             percent_decode_str(key).decode_utf8().ok()?.into_owned(),
         )),
         (&Method::PUT, ["rongjing", "templates", key]) => Some(Action::UpdateTemplate(
+            percent_decode_str(key).decode_utf8().ok()?.into_owned(),
+        )),
+        (&Method::POST, ["rongjing", "templates", key, "trash"]) => Some(Action::TrashTemplate(
             percent_decode_str(key).decode_utf8().ok()?.into_owned(),
         )),
         (&Method::POST, ["rongjing", "backgrounds"]) => Some(Action::UploadBackground),
@@ -367,7 +372,7 @@ pub(super) async fn handle(
     if let Some(limit) = match action {
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample if is_binary => Some(MAX_INPUT),
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample => Some(28_000_256),
-        Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate | Action::CreatePreview
+        Action::CreateTemplate | Action::UpdateTemplate(_) | Action::TrashTemplate(_) | Action::DetectTemplate | Action::CreatePreview
             | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) | Action::StartMediaPreview(_)
             | Action::PreviewRestore | Action::CommitRestore | Action::RollbackRestore | Action::SaveCachePreferences
             | Action::CachePreview | Action::CommitCacheCleanup => Some(16 * 1024),
@@ -720,6 +725,11 @@ fn execute(
             json!({"ok":true})
         }
         Action::ReadTemplate(key) => json!({"template":template(&root, &key)?.dto()}),
+        Action::TrashTemplate(key) => {
+            let input = serde_json::from_slice(&body).map_err(|_| "模板移除参数无效")?;
+            trash_template(&backend.rongjing, &root, &key, &input)?;
+            json!({"ok":true})
+        }
         Action::CreateTemplate | Action::UpdateTemplate(_) => {
             let edit = match &action {
                 Action::UpdateTemplate(key) => Some(key.as_str()),
@@ -858,17 +868,26 @@ fn templates(root: &Path) -> Result<(Vec<Template>, Vec<String>), String> {
     Ok((output, unreadable))
 }
 
-fn template(root: &Path, key: &str) -> Result<Template, String> {
+fn template_filename(key: &str) -> Result<String, String> {
     if key.is_empty() || key.contains(['/', '\\', '\0', ':']) || matches!(key, "." | "..") {
         return Err("模板标识无效".into());
     }
+    Ok(format!("{key}.json"))
+}
+
+fn template(root: &Path, key: &str) -> Result<Template, String> {
+    let name = template_filename(key)?;
     let directory = root.join("templates");
     let info: Value = serde_json::from_slice(&read_file(
         &directory,
-        &directory.join(format!("{key}.json")),
-        256 * 1024,
+        &directory.join(name),
+        MAX_TEMPLATE_RECORD,
     )?)
     .map_err(|_| "模板记录损坏")?;
+    template_from_info(root, key, info)
+}
+
+fn template_from_info(root: &Path, key: &str, info: Value) -> Result<Template, String> {
     if !["name", "category"].iter().all(|field| {
         info[*field]
             .as_str()
@@ -934,6 +953,143 @@ fn template(root: &Path, key: &str) -> Result<Template, String> {
         output,
         points,
     })
+}
+
+fn trash_template(state: &State, root: &Path, key: &str, input: &Value) -> Result<(), String> {
+    use super::products::{ambient, child, directory_current, ensure_dir, metadata, read_limited};
+
+    if input["confirm"] != true || input["expectedKey"] != key {
+        return Err("请确认要移除的单个模板".into());
+    }
+    let name = template_filename(key)?;
+    let _registration = state
+        .registration
+        .lock()
+        .map_err(|_| "模板登记暂不可用")?;
+    let anchor = ambient(root)?;
+    directory_current(root, &anchor)?;
+    let _archive = backup::archive_lock(&anchor)?;
+    backup::ensure_ready(&anchor)?;
+    let source = child(&anchor, "templates")?.ok_or("模板不存在")?;
+    let source_path = root.join("templates");
+    directory_current(&source_path, &source)?;
+    let limit = MAX_TEMPLATE_RECORD as u64;
+    let record = |dir: &Dir| -> Result<_, String> {
+        let file = metadata(dir, &name, limit)?;
+        let identity = identify(&file).map_err(|_| "模板身份无法核对")?;
+        Ok((identity, read_limited(dir, &name, limit)?))
+    };
+    let expected = record(&source)?;
+    let info: Value = serde_json::from_slice(&expected.1).map_err(|_| "模板记录损坏")?;
+    let saved = template_from_info(root, key, info)?;
+    if input
+        .get("expectedRevision")
+        .is_some_and(|revision| revision != &saved.revision())
+    {
+        return Err("模板已更新，请重新打开后再移除".into());
+    }
+
+    let jobs = state.jobs.lock().map_err(|_| "任务状态不可用")?;
+    for task in jobs.values() {
+        if task.row.lock().map_err(|_| "任务状态不可用")?["status"] != "running" {
+            continue;
+        }
+        for selected in &task.template_keys {
+            let same_file = || -> Option<_> {
+                let name = template_filename(selected).ok()?;
+                identify(&metadata(&source, &name, limit).ok()?).ok()
+            };
+            if selected == key || same_file().as_ref() == Some(&expected.0) {
+                return Err("模板正在用于导出，请等待任务结束后再移除".into());
+            }
+        }
+    }
+    drop(jobs);
+
+    let bin = ensure_dir(&anchor, "trash")?;
+    let slot = Uuid::new_v4().simple().to_string();
+    bin.create_dir(&slot)
+        .map_err(|_| "模板回收位置无法创建")?;
+    let target = child(&bin, &slot)?.ok_or("模板回收位置已变化")?;
+    directory_current(&source_path, &source)?;
+    directory_current(&root.join("trash").join(&slot), &target)?;
+    restore::move_noclobber(&source, &target, &name).map_err(|_| "模板未能移入回收区")?;
+    if record(&target).is_ok_and(|current| current == expected) {
+        return Ok(());
+    }
+    if restore::move_noclobber(&target, &source, &name).is_ok() {
+        return Err("模板在移入时已变化，已放回原处".into());
+    }
+    Err(format!("模板在移入时已变化，记录位于回收区 {slot}"))
+}
+
+#[cfg(test)]
+#[test]
+fn rongjing_template_trash_moves_one_confirmed_record_and_preserves_background() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(fixture.path()).unwrap();
+    let directory = ensure_directory(&root, "templates").unwrap();
+    let background = ensure_directory(&root, "backgrounds")
+        .unwrap()
+        .join("scene.png");
+    image::RgbImage::from_pixel(64, 48, image::Rgb([20, 42, 65]))
+        .save(&background)
+        .unwrap();
+    let original_image = fs::read(&background).unwrap();
+    let key = "教室屏幕";
+    let filename = format!("{key}.json");
+    let file = directory.join(&filename);
+    let original = json!({"name":key,"category":"教室","background_path":background,
+        "template_type":"screen","screen_points":[[6,6],[54,6],[54,40],[6,40]]}).to_string();
+    fs::write(&file, &original).unwrap();
+    fs::write(directory.join("另一模板.json"), &original).unwrap();
+    let path = format!(
+        "/api/rongjing/templates/{}/trash",
+        utf8_percent_encode(key, NON_ALPHANUMERIC)
+    );
+    assert!(
+        matches!(route(&Method::POST, &path), Some(Action::TrashTemplate(value)) if value == key)
+    );
+
+    let state = State::default();
+    let mut input = json!({"confirm":false,"expectedKey":key,"expectedRevision":"old"});
+    assert!(trash_template(&state, &root, key, &input)
+        .unwrap_err()
+        .contains("请确认"));
+    input["confirm"] = true.into();
+    assert!(trash_template(&state, &root, key, &input)
+        .unwrap_err()
+        .contains("已更新"));
+    input["expectedRevision"] = template(&root, key).unwrap().revision().into();
+    let active = Arc::new(RunningJob {
+        project: "fixture".into(),
+        row: Mutex::new(json!({"status":"running"})),
+        cancelled: AtomicBool::new(false),
+        template_keys: vec![key.into()],
+    });
+    state
+        .jobs
+        .lock()
+        .unwrap()
+        .insert("fixture-job".into(), active.clone());
+    assert!(trash_template(&state, &root, key, &input)
+        .unwrap_err()
+        .contains("正在用于导出"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), original);
+    active.row.lock().unwrap()["status"] = "completed".into();
+
+    trash_template(&state, &root, key, &input).unwrap();
+    assert!(!file.exists());
+    assert_eq!(json_keys(&directory).unwrap(), ["另一模板"]);
+    assert_eq!(fs::read(&background).unwrap(), original_image);
+    let trash = fs::read_dir(root.join("trash"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(fs::read_to_string(trash.join(filename)).unwrap(), original);
+    assert!(trash_template(&state, &root, key, &input).is_err());
 }
 
 fn uploaded_background(root: &Path, id: &str) -> Result<(PathBuf, PathBuf), String> {

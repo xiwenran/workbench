@@ -385,7 +385,7 @@
             <label class="rongjing-file-choice">选择文件夹<input id="rongjing-folder" type="file" webkitdirectory multiple></label>
           </div>
           <div id="rongjing-sources" aria-live="polite"></div>
-          <fieldset><legend>模板</legend><div id="rongjing-templates" class="rongjing-templates"></div></fieldset>
+          <fieldset><legend>模板</legend><div id="rongjing-templates" class="rongjing-templates"></div><div id="rongjing-template-result" role="status"></div></fieldset>
           <div class="rongjing-options">
             <label>适配<select name="fit"><option value="cover">居中裁切</option><option value="contain">完整页面</option><option value="stretch">拉伸</option></select></label>
             <label>格式<select name="format"><option value="PNG">PNG</option><option value="JPEG">JPEG</option></select></label>
@@ -574,6 +574,13 @@
       <div class="dialog-actions"><button value="cancel">取消</button><button value="confirm">确认移入</button></div>
     </form>
   </dialog>
+  <dialog id="rongjing-template-trash-dialog" aria-labelledby="rongjing-template-trash-title">
+    <form method="dialog">
+      <h2 id="rongjing-template-trash-title">移入模板回收区</h2>
+      <p id="rongjing-template-trash-message"></p>
+      <div class="dialog-actions"><button value="cancel" autofocus>取消</button><button value="confirm">确认移入</button></div>
+    </form>
+  </dialog>
   <dialog id="thread-action-dialog">
     <form method="dialog">
       <h2 id="thread-action-title"></h2>
@@ -748,7 +755,7 @@
         </div>
       </fieldset>
       <p class="directory-notice" id="rongjing-template-notice" role="status"></p>
-      <div class="dialog-actions"><button id="rongjing-close-template" type="button">取消</button><button type="submit">保存模板</button></div>
+      <div class="dialog-actions"><button id="rongjing-template-trash" type="button" hidden>移入回收区</button><button id="rongjing-close-template" type="button">取消</button><button type="submit">保存模板</button></div>
     </form>
   </dialog>
   <dialog id="knowledge-editor-dialog" aria-label="知识页编辑">
