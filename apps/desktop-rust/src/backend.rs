@@ -170,6 +170,7 @@ struct Backend {
     knowledge_attachment_previews: Mutex<crate::workspace::knowledge::attachments::Previews>,
     github: Mutex<github::State>,
     wechat_scan: Mutex<()>,
+    wechat_scan_error: Mutex<Option<String>>,
     publishing_feishu: Mutex<publishing::FeishuConnection>,
     publishing_bitbrowser: publishing::BitBrowserSettings,
     publishing_scan: publishing::ScheduleScanState,
@@ -286,6 +287,7 @@ impl Server {
             knowledge_attachment_previews: Mutex::new(Default::default()),
             github: Mutex::new(Default::default()),
             wechat_scan: Mutex::new(()),
+            wechat_scan_error: Mutex::new(None),
             publishing_feishu: Mutex::new(Default::default()),
             publishing_bitbrowser: Default::default(),
             publishing_scan: Default::default(),
@@ -308,6 +310,9 @@ impl Server {
         };
         let (stop, mut stopped) = oneshot::channel();
         publishing::start_schedule(&backend)?;
+        if cfg!(target_os = "macos") && production {
+            runtime.spawn(wechat_chat_import::receive_in_background(Arc::clone(&backend)));
+        }
         runtime.spawn(research_feedback::run_feedback_scheduler(Arc::clone(&backend)));
         #[cfg(target_os = "macos")]
         if let Some(channel) = channel {
@@ -495,7 +500,14 @@ async fn route(
     } else if let Some(action) = github::route(method, path) {
         github::handle(backend.clone(), action, request).await
     } else if method == Method::GET && path == "/api/wechat-chat-import/status" && request.uri().query().is_none() {
-        state_json(backend.clone(), |backend| wechat_chat_import::status(&backend.engine.app_data, &backend.engine.home, backend.production)).await
+        state_json(backend.clone(), |backend| {
+            let mut status = wechat_chat_import::status(&backend.engine.app_data, &backend.engine.home, backend.production)?;
+            let failure = backend.wechat_scan_error.lock().map_err(|_| "微信接收状态暂不可读取")?;
+            if status["enabled"] == true && status["receiverError"].is_null() {
+                if let Some(error) = failure.as_ref() { status["receiverError"] = json!(error); }
+            }
+            Ok(status)
+        }).await
     } else if method == Method::POST && path == "/api/wechat-chat-import/scan" && request.uri().query().is_none() {
         state_json(backend.clone(), |backend| {
             let _scan = backend.wechat_scan.try_lock().map_err(|_| "正在检查接收目录")?;

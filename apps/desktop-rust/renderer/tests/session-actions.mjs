@@ -572,9 +572,9 @@ wasm.scan_wechat_import_directory();
 wasm.scan_wechat_import_directory();
 const wechatScan = writes.at(-1);
 assert.deepEqual(wechatScan.slice(0,2),['/api/wechat-chat-import/scan',{}]);
-upload({supported:true,canScan:true,tasks:[{state:'received',receivedAt:'2026-10-02T00:00:00Z',files:1}]},
+upload({supported:true,canScan:true,tasks:[{state:'received',receivedAt:'2026-10-02T00:00:00Z',files:1,prepared:true}]},
   (p,l)=>wasm.receive(wechatScan[2],200,p,l));
-assert.match(markup.get(91),/已接收/);
+assert.match(markup.get(91),/已整理/);
 const wechatChange = wasm.begin_wechat_receiver_change();
 assert.ok(wechatChange);
 assert.equal(wasm.begin_wechat_receiver_change(),0);

@@ -5442,6 +5442,7 @@ dependencies = [
  "cap-std",
  "crc32fast",
  "dunce",
+ "encoding_rs",
  "futures-util",
  "getrandom 0.3.4",
  "http-body-util",

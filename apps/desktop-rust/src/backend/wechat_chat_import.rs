@@ -1,14 +1,49 @@
 use crate::{conversations::is_thread_id, workspace::read_scoped_bytes};
 use cap_std::{ambient_authority, fs::Dir};
 use serde_json::{json, Value};
+use std::sync::{atomic::Ordering, Arc};
 use std::{collections::HashSet, error::Error, path::Path};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 #[path = "wechat_chat_handoff.rs"]
 mod handoff;
+#[path = "wechat_chat_text.rs"]
+mod text;
 pub(super) use handoff::{configure, scan};
 
 const FILE: &str = "wechat-chat-import.json";
 const MAX_STATUS: u64 = 8 * 1024 * 1024;
+
+pub(super) async fn receive_in_background(backend: Arc<super::Backend>) {
+    let mut ticks = tokio::time::interval(std::time::Duration::from_millis(2500));
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        ticks.tick().await;
+        if backend.closing.load(Ordering::Acquire) {
+            return;
+        }
+        let current = Arc::clone(&backend);
+        let result = tokio::task::spawn_blocking(move || {
+            let Ok(_scan) = current.wechat_scan.try_lock() else {
+                return;
+            };
+            if current.closing.load(Ordering::Acquire) {
+                return;
+            }
+            let error = handoff::scan_if_enabled(&current.engine.app_data, &current.engine.home)
+                .err()
+                .map(|error| error.to_string());
+            if let Ok(mut saved) = current.wechat_scan_error.lock() {
+                *saved = error;
+            }
+        })
+        .await;
+        if result.is_err() {
+            if let Ok(mut saved) = backend.wechat_scan_error.lock() {
+                *saved = Some("后台检查微信接收记录时发生错误。".into());
+            }
+        }
+    }
+}
 
 pub(super) fn status(
     app_data: &Path,
@@ -55,6 +90,9 @@ fn view(saved: &Value) -> Result<Value, Box<dyn Error>> {
             .ok_or("微信接收时间格式有误")?;
         let state = match row["state"].as_str() {
             Some("importing" | "submitting" | "analysing") => "uncertain",
+            Some("received") if !row["digest"].as_str().is_some_and(text::valid_digest) => {
+                "uncertain"
+            }
             Some(
                 state @ ("received" | "waiting" | "needs_answer" | "replied" | "failed"
                 | "uncertain" | "duplicate"),
@@ -64,6 +102,9 @@ fn view(saved: &Value) -> Result<Value, Box<dyn Error>> {
         let mut task = json!({"id":id,"receivedAt":received_at,"state":state});
         if let Some(files) = row["files"].as_u64() {
             task["files"] = files.into();
+        }
+        if row["preparedImport"].is_object() {
+            task["prepared"] = true.into();
         }
         if let Some(thread) = row["threadId"].as_str().filter(|id| is_thread_id(id)) {
             task["threadId"] = thread.into();

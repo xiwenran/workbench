@@ -106,7 +106,11 @@ pub(super) fn receive(request: u32, status: u32, reply: Option<&Value>) -> bool 
         content.push_str("<ul aria-label=\"微信接收记录\">");
         for task in tasks {
             let when = escape(task["receivedAt"].as_str().unwrap_or_default());
-            let state = label(task["state"].as_str().unwrap_or_default());
+            let state = if task["state"] == "received" && task["prepared"] == true {
+                "已整理"
+            } else {
+                label(task["state"].as_str().unwrap_or_default())
+            };
             write!(
                 content,
                 "<li><time datetime=\"{when}\" data-wechat-received>{when}</time> · {state}"
