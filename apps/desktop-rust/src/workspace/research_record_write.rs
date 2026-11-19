@@ -11,6 +11,7 @@ use std::{
 const PREVIOUS: &str = "previous";
 const NEXT: &str = "next";
 const DIGEST: &str = "sha256";
+const BEFORE_DIGEST: &str = "previous-sha256";
 
 pub(super) fn directory(parent: &Dir, name: &str) -> io::Result<Option<Dir>> {
     match parent.open_dir_nofollow(name) {
@@ -20,14 +21,42 @@ pub(super) fn directory(parent: &Dir, name: &str) -> io::Result<Option<Dir>> {
     }
 }
 
-fn discard_stage(record: Record, stage: Dir) -> Result<(), Box<dyn Error>> {
-    for name in [NEXT, PREVIOUS] {
+fn discard_stage(
+    record: Record,
+    stage: Dir,
+    previous: Option<&str>,
+    next: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    for (name, expected) in [(NEXT, next), (PREVIOUS, previous)] {
         if let Some(slot) = directory(&stage, name)? {
-            remove_file(&slot, record.file)?;
+            if let Some(bytes) = existing(&slot, record.file, record.limit)? {
+                if Some(fingerprint(&bytes).as_str()) != expected {
+                    return Err(format!(
+                        "暂存槽 {name} 有未登记文件，已保留 {} 中的记录",
+                        record.stage
+                    )
+                    .into());
+                }
+                let disposal = uuid::Uuid::new_v4().to_string();
+                stage.create_dir(&disposal)?;
+                let disposal = stage.open_dir_nofollow(&disposal)?;
+                move_record(&slot, &disposal, record.file)?;
+                let captured = existing(&disposal, record.file, record.limit)?;
+                if captured.as_deref().map(fingerprint).as_deref() != expected {
+                    move_record(&disposal, &slot, record.file)?;
+                    return Err("暂存文件在清理时已变化，已归还".into());
+                }
+                remove_file(&disposal, record.file)?;
+                disposal.remove_open_dir()?;
+            }
             slot.remove_open_dir()?;
         }
     }
-    remove_file(&stage, DIGEST)?;
+    for name in [DIGEST, BEFORE_DIGEST] {
+        if journal(&stage, name)?.is_some() {
+            remove_file(&stage, name)?;
+        }
+    }
     stage.remove_open_dir()?;
     Ok(())
 }
@@ -59,14 +88,16 @@ pub(super) fn create(parent: &Dir, name: &str, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
-fn journal(stage: &Dir) -> Result<Option<Vec<u8>>, Box<dyn Error>> {
-    let digest = existing(stage, DIGEST, 64)?;
-    if digest.as_ref().is_some_and(|bytes| {
-        bytes.len() != 64 || !bytes.iter().all(|byte| byte.is_ascii_hexdigit())
-    }) {
+fn journal(stage: &Dir, name: &str) -> Result<Option<String>, Box<dyn Error>> {
+    let Some(bytes) = existing(stage, name, 64)? else {
+        return Ok(None);
+    };
+    if !(bytes.len() == 64 && bytes.iter().all(u8::is_ascii_hexdigit)
+        || name == BEFORE_DIGEST && bytes == b"absent")
+    {
         return Err("记录恢复凭据无效".into());
     }
-    Ok(digest)
+    Ok(Some(String::from_utf8(bytes)?))
 }
 
 #[derive(Clone, Copy)]
@@ -84,7 +115,12 @@ impl Record {
         if let Some(stage) = directory(parent, self.stage)? {
             if let Some(previous) = directory(&stage, PREVIOUS)? {
                 if let Some(original) = existing(&previous, self.file, self.limit)? {
-                    journal(&stage)?.ok_or("记录恢复凭据缺失")?;
+                    journal(&stage, DIGEST)?.ok_or("记录恢复凭据缺失")?;
+                    if journal(&stage, BEFORE_DIGEST)?
+                        .is_some_and(|sha| sha != fingerprint(&original))
+                    {
+                        return Err("暂存旧记录与恢复凭据不相符".into());
+                    }
                     return Ok(Some(original));
                 }
             }
@@ -97,15 +133,22 @@ impl Record {
         let Some(stage) = directory(parent, self.stage)? else {
             return Ok(());
         };
+        let planned = journal(&stage, DIGEST)?;
+        let before = journal(&stage, BEFORE_DIGEST)?;
         if let Some(previous) = directory(&stage, PREVIOUS)? {
-            if existing(&previous, self.file, self.limit)?.is_some() {
-                let planned = journal(&stage)?;
+            if let Some(original) = existing(&previous, self.file, self.limit)? {
+                if before
+                    .as_ref()
+                    .is_some_and(|sha| *sha != fingerprint(&original))
+                {
+                    return Err("暂存旧记录与恢复凭据不相符，已保留".into());
+                }
                 let planned = planned.as_deref().ok_or("记录恢复凭据缺失")?;
                 match existing(parent, self.file, self.limit)? {
                     None => move_record(&previous, parent, self.file)?,
                     Some(current) => {
                         let next = directory(&stage, NEXT)?.ok_or("记录暂存目录缺失")?;
-                        let installed = planned == fingerprint(&current).as_bytes()
+                        let installed = planned == fingerprint(&current)
                             && existing(&next, self.file, self.limit)?.is_none();
                         if !installed {
                             return Err(format!(
@@ -118,7 +161,7 @@ impl Record {
                 }
             }
         }
-        discard_stage(self, stage)
+        discard_stage(self, stage, before.as_deref(), planned.as_deref())
     }
 
     pub(super) fn save(
@@ -133,13 +176,20 @@ impl Record {
         let stage = parent.open_dir_nofollow(self.stage)?;
         let mut captured = false;
         let mut published = false;
+        let before_digest = previous.map(fingerprint);
+        let next_digest = fingerprint(bytes);
         let operation = (|| -> Result<(), Box<dyn Error>> {
             stage.create_dir(PREVIOUS)?;
             stage.create_dir(NEXT)?;
             let before = stage.open_dir_nofollow(PREVIOUS)?;
             let next = stage.open_dir_nofollow(NEXT)?;
+            create(
+                &stage,
+                BEFORE_DIGEST,
+                before_digest.as_deref().unwrap_or("absent").as_bytes(),
+            )?;
+            create(&stage, DIGEST, next_digest.as_bytes())?;
             create(&next, self.file, bytes)?;
-            create(&stage, DIGEST, fingerprint(bytes).as_bytes())?;
             check()?;
             if previous.is_some() {
                 move_record(parent, &before, self.file)?;
@@ -174,7 +224,7 @@ impl Record {
                     let before = stage.open_dir_nofollow(PREVIOUS)?;
                     move_record(&before, parent, self.file)?;
                 }
-                discard_stage(self, stage)
+                discard_stage(self, stage, before_digest.as_deref(), Some(&next_digest))
             })();
             return if restored.is_ok() {
                 Err(error)
@@ -182,7 +232,7 @@ impl Record {
                 Err(format!("{error}。暂存目录保留在 {}，请核对原记录。", self.stage).into())
             };
         }
-        discard_stage(self, stage)
+        discard_stage(self, stage, before_digest.as_deref(), Some(&next_digest))
     }
 }
 
@@ -201,7 +251,7 @@ fn research_account_write_preserves_the_original_on_conflict_or_move() {
 
     let fixture = tempfile::tempdir().unwrap();
     let root = Dir::open_ambient_dir(fixture.path(), ambient_authority()).unwrap();
-    for name in ["conflict", "moved", "interrupted"] {
+    for name in ["conflict", "moved", "interrupted", "unexpected"] {
         root.create_dir(name).unwrap();
     }
     let conflict = root.open_dir_nofollow("conflict").unwrap();
@@ -255,4 +305,33 @@ fn research_account_write_preserves_the_original_on_conflict_or_move() {
     assert_eq!(record.read(&interrupted).unwrap().unwrap(), b"original");
     record.recover(&interrupted).unwrap();
     assert_eq!(interrupted.read(FILE).unwrap(), b"original");
+
+    let unexpected = root.open_dir_nofollow("unexpected").unwrap();
+    unexpected.write(FILE, b"original").unwrap();
+    calls.set(0);
+    assert!(record
+        .save(&unexpected, Some(b"original"), b"proposal", || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 4 {
+                unexpected.rename(
+                    ".accounts-update/previous/accounts.json",
+                    &unexpected,
+                    "held-original.json",
+                )?;
+                unexpected.write(
+                    ".accounts-update/previous/accounts.json",
+                    b"unrelated cache",
+                )?;
+            }
+            Ok(())
+        })
+        .is_err());
+    assert_eq!(unexpected.read(FILE).unwrap(), b"proposal");
+    assert_eq!(unexpected.read("held-original.json").unwrap(), b"original");
+    assert_eq!(
+        unexpected
+            .read(".accounts-update/previous/accounts.json")
+            .unwrap(),
+        b"unrelated cache"
+    );
 }

@@ -34,6 +34,8 @@ pub(crate) use links::LinkRun;
 pub(crate) mod downloads;
 #[path = "research_record_write.rs"]
 mod record_write;
+#[path = "research_topics.rs"]
+pub(crate) mod topics;
 
 pub(crate) enum Read<'a> {
     Accounts,

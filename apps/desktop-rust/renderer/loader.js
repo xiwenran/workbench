@@ -220,6 +220,9 @@ const researchNav = document.getElementById('research-nav');
 const researchPage = document.getElementById('research-page');
 const researchList = document.getElementById('research-list');
 const researchDetail = document.getElementById('research-detail');
+const researchTopicBoard = document.getElementById('research-topic-board');
+const researchTopicComments = document.getElementById('research-topic-comments');
+const researchTopicTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
 const historyList = document.getElementById('history-list');
 const historyDetail = document.getElementById('history-detail');
 const historyRange = document.getElementById('history-range');
@@ -266,6 +269,7 @@ const elements = new Map([
   [56, document.getElementById('rongjing-embed-video-sources')],
   [57, researchList], [58, researchDetail], [59, document.getElementById('research-copy-content')],
   [61, document.getElementById('research-notice')],
+  [64, researchTopicBoard], [66, researchTopicComments],
 ]);
 let wasm;
 let eventSource;
@@ -376,6 +380,13 @@ const dom = {
       researchNav.hidden = read(ptr, len) === 'hidden';
       return;
     }
+    if (element === 65 && researchPage) {
+      const button = document.getElementById('research-topic-update');
+      const busy = read(ptr, len) === 'busy';
+      button.disabled = busy;
+      button.textContent = busy ? '正在更新…' : '立即更新';
+      return;
+    }
     if ((element === 62 || element === 63) && researchPage) {
       const state = read(ptr, len);
       const kind = element === 62 ? 'account' : 'link';
@@ -417,6 +428,12 @@ const dom = {
       if (target.querySelector('.knowledge-title') && pendingKnowledgeSection) {
         focusKnowledgeHeading(pendingKnowledgeSection);
         pendingKnowledgeSection = '';
+      }
+    }
+    if (target === researchTopicBoard) {
+      for (const item of target.querySelectorAll('time[data-hot-time]')) {
+        const date = new Date(item.dateTime);
+        if (Number.isFinite(date.valueOf())) item.textContent = researchTopicTime.format(date) + '（北京时间）';
       }
     }
     if (target === historyDetail) {
@@ -549,7 +566,10 @@ function activateModule(module) {
   if (module === 'visual') wasm.open_visual();
   if (module === 'knowledge') wasm.open_knowledge();
   if (module === 'history') wasm.open_history();
-  if (module === 'research') wasm.open_research();
+  if (module === 'research') {
+    if (researchPage?.dataset.researchSection === 'topics') wasm.open_research_topics(0);
+    else wasm.open_research();
+  }
   if (module === 'publishing') wasm.open_publishing();
   if (module === 'products') wasm.open_products();
   if (module === 'mobile') void refreshMobile?.();
@@ -4746,8 +4766,25 @@ try {
     transfer(JSON.stringify(fields), (ptr, len) => wasm.submit_research_link(ptr, len));
   });
   setInterval(() => {
-    if (researchPage && !researchPage.hidden) wasm.poll_research_link();
+    if (researchPage && !researchPage.hidden && researchPage.dataset.researchSection === 'jobs') wasm.poll_research_link();
   }, 1000);
+  setInterval(() => {
+    if (researchPage && !researchPage.hidden && researchPage.dataset.researchSection === 'topics') wasm.open_research_topics(0);
+  }, 30000);
+  document.getElementById('research-topic-platform')?.addEventListener('change', event => {
+    const index = Number(event.currentTarget.value);
+    document.getElementById('research-topic-comment-panel').hidden = index > 1;
+    document.getElementById('research-topic-comments-form').reset();
+    wasm.choose_research_topic_platform(index);
+  });
+  function queryTopicComments(more, form) {
+    const value = new FormData(form).get('input');
+    if (typeof value === 'string') transfer(value, (ptr, len) => wasm.query_research_topic_comments(more, ptr, len));
+  }
+  document.getElementById('research-topic-comments-form')?.addEventListener('submit', event => {
+    event.preventDefault();
+    queryTopicComments(0, event.currentTarget);
+  });
   researchPage?.addEventListener('click', async event => {
     const button = event.target.closest('button');
     if (!button) return;
@@ -4759,7 +4796,19 @@ try {
       for (const item of researchPage.querySelectorAll('[data-research-tab]')) {
         item.setAttribute('aria-pressed', String(item.dataset.researchTab === tab));
       }
-      wasm.select_research_tab(Number(tab === 'jobs'));
+      if (tab === 'topics') wasm.open_research_topics(0);
+      else wasm.select_research_tab(Number(tab === 'jobs'));
+    } else if (button.id === 'research-topic-update') {
+      wasm.open_research_topics(1);
+    } else if (button.id === 'research-comment-more') {
+      queryTopicComments(1, document.getElementById('research-topic-comments-form'));
+    } else if (button.dataset.topicCopy) {
+      try {
+        await navigator.clipboard.writeText(button.dataset.topicCopy);
+        notice.textContent = '已复制话题链接';
+      } catch {
+        notice.textContent = '无法访问剪贴板，请重试。';
+      }
     } else if (button.id === 'research-refresh') {
       wasm.open_research();
     } else if (button.dataset.researchJob !== undefined) {

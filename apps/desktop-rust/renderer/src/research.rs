@@ -10,6 +10,9 @@ const NOTICE: u32 = 61;
 const ACCOUNT_FORM_STATE: u32 = 62;
 const LINK_FORM_STATE: u32 = 63;
 
+#[path = "research_topics.rs"]
+mod topics;
+
 #[derive(Default)]
 struct Research {
     project: Option<String>,
@@ -234,6 +237,9 @@ pub extern "C" fn research_job_action(retry: u32) {
 }
 
 pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
+    if topics::receive(request, status, data) {
+        return true;
+    }
     let job_action = STATE.with(|state| {
         let mut state = state.borrow_mut();
         if state

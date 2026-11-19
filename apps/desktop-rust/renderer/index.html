@@ -82,6 +82,7 @@
         <div class="history-filters" role="group" aria-label="内容雷达视图">
           <button type="button" data-research-tab="accounts" aria-pressed="true">账号库</button>
           <button type="button" data-research-tab="jobs" aria-pressed="false">作品分析</button>
+          <button type="button" data-research-tab="topics" aria-pressed="false">热点与选题</button>
           <button type="button" id="research-refresh">刷新</button>
         </div>
       </header>
@@ -104,6 +105,22 @@
       <div class="history-panes">
         <section id="research-list" aria-label="雷达记录" aria-live="polite"></section>
         <section id="research-detail" aria-label="作品详情" aria-live="polite"></section>
+      </div>
+      <div id="research-topics-pane">
+        <div class="research-topics-tools">
+          <label>平台<select id="research-topic-platform"><option value="0">抖音</option><option value="1">小红书</option><option value="2">B 站</option><option value="3">微博</option></select></label>
+          <button type="button" id="research-topic-update">立即更新</button>
+          <span>自动更新已暂停</span>
+        </div>
+        <section id="research-topic-board" aria-label="热点榜单" aria-live="polite"></section>
+        <details id="research-topic-comment-panel">
+          <summary>作品评论</summary>
+          <form id="research-topic-comments-form">
+            <label>作品编号或完整链接<input name="input" maxlength="2000" required></label>
+            <button type="submit">读取评论</button>
+          </form>
+          <div id="research-topic-comments" aria-live="polite"></div>
+        </details>
       </div>
       <div id="research-copy-content" hidden></div>
     </main>

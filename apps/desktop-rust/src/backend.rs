@@ -26,6 +26,7 @@ mod public_web;
 mod research_batch;
 mod research_control;
 mod research_media;
+mod research_topics;
 mod knowledge;
 mod products;
 pub(crate) mod mobile_douyin;
@@ -154,6 +155,7 @@ struct Backend {
     queues: turn_queue::Queues,
     visual_pending: Mutex<std::collections::HashSet<(String, String)>>,
     research_pending: Mutex<Option<ActiveResearch>>,
+    topics_refresh: Mutex<()>,
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
     publishing_feishu: Mutex<publishing::FeishuConnection>,
     publishing_bitbrowser: publishing::BitBrowserSettings,
@@ -228,6 +230,7 @@ impl Server {
             queues,
             visual_pending: Mutex::new(Default::default()),
             research_pending: Mutex::new(None),
+            topics_refresh: Mutex::new(()),
             knowledge_editor: Mutex::new(Default::default()),
             publishing_feishu: Mutex::new(Default::default()),
             publishing_bitbrowser: Default::default(),
@@ -428,6 +431,8 @@ async fn route(
         rongjing::handle(backend.clone(), action, request).await
     } else if let Some(action) = videos::route(method, path) {
         videos::handle(backend.clone(), action, request).await
+    } else if let Some(action) = research_topics::route(method, path) {
+        research_topics::handle(backend.clone(), action, request.into_body()).await
     } else if let (&Method::POST, Some((project, crate::workspace::research::Read::Accounts))) = (method, crate::workspace::research::route(path)) {
         add_research_account(backend.clone(), project.to_owned(), request.into_body()).await
     } else if let (&Method::POST, Some((project, crate::workspace::research::Read::Jobs))) = (method, crate::workspace::research::route(path)) {

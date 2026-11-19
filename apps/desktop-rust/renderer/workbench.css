@@ -111,8 +111,21 @@ body { margin: 0; }
 .history-panes { display: grid; grid-template-columns: clamp(190px, 29vw, 290px) minmax(0, 1fr); flex: 1; min-height: 0; }
 #research-page[data-research-section="accounts"] .history-panes { grid-template-columns: minmax(0, 1fr); }
 #research-page[data-research-section="accounts"] #research-detail { display: none; }
-#research-page[data-research-section="jobs"] #research-account-form { display: none; }
-#research-page[data-research-section="accounts"] #research-link-form { display: none; }
+#research-page:not([data-research-section="accounts"]) #research-account-form { display: none; }
+#research-page:not([data-research-section="jobs"]) #research-link-form { display: none; }
+#research-page:not([data-research-section="topics"]) #research-topics-pane { display: none; }
+#research-page[data-research-section="topics"] .history-panes, #research-page[data-research-section="topics"] #research-refresh { display: none; }
+#research-topics-pane { overflow: auto; padding: 14px 18px; }
+.research-topics-tools, #research-topic-comments-form { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
+.research-topics-tools label, #research-topic-comments-form label { display: grid; gap: 4px; }
+.research-topics-tools span { color: #666; margin-bottom: 4px; }
+#research-topic-board h2 { font-size: 17px; margin-bottom: 6px; }
+#research-topic-board table { width: 100%; border-collapse: collapse; }
+#research-topic-board th, #research-topic-board td { text-align: left; border-bottom: 1px solid #eee; padding: 8px; overflow-wrap: anywhere; }
+#research-topic-board td button { margin-left: 8px; }
+#research-topic-comment-panel { margin-top: 16px; }
+#research-topic-comments-form { margin-top: 8px; }
+#research-topic-comments li { margin-bottom: 8px; overflow-wrap: anywhere; }
 #research-account-fields { display: grid; grid-template-columns: minmax(110px, 160px) auto minmax(150px, 1fr) auto; align-items: end; gap: 10px; padding: 14px 18px; border: 0; margin: 0; }
 #research-link-fields { display: grid; grid-template-columns: auto minmax(200px, 1fr) auto; align-items: end; gap: 10px; padding: 14px 18px; border: 0; margin: 0; }
 #research-account-fields label { display: grid; gap: 5px; min-width: 0; }
