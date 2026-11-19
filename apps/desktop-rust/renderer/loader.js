@@ -5284,7 +5284,7 @@ try {
     if (button) githubAction(button.dataset.githubAction);
   });
   githubSettings.addEventListener('change', event => {
-    if (event.target.matches('#github-mapping-form select')) githubAction(event.target.name, event.target.value);
+    if (event.target.matches('#github-mapping-form select, select[name="backup-project"]')) githubAction(event.target.name, event.target.value);
   });
   githubSettings.addEventListener('submit', event => {
     if (!event.target.matches('#github-mapping-form')) return;

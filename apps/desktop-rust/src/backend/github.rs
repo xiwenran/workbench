@@ -18,6 +18,9 @@ use std::{
 };
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
+#[path = "github_backup_read.rs"]
+mod backup;
+
 const MAPPING_FILE: &str = "github-mappings.json";
 const MAX_MAPPINGS: u64 = 64 * 1024 * 1024;
 const MAX_OUTPUT: u64 = 512 * 1024;
@@ -31,6 +34,8 @@ pub(super) enum Action {
     Repositories,
     Mappings,
     SaveMapping,
+    BackupReceipts,
+    BackupSnapshots,
 }
 
 pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
@@ -39,6 +44,8 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
         (&Method::GET, "/api/github/repositories") => Some(Action::Repositories),
         (&Method::GET, "/api/github/mappings") => Some(Action::Mappings),
         (&Method::PUT, "/api/github/mappings") => Some(Action::SaveMapping),
+        (&Method::GET, "/api/github/backup/receipts") => Some(Action::BackupReceipts),
+        (&Method::POST, "/api/github/backup/snapshots") => Some(Action::BackupSnapshots),
         _ => None,
     }
 }
@@ -93,14 +100,26 @@ pub(super) async fn handle(
     request: Request<Incoming>,
 ) -> Response<Body> {
     let uri = request.uri().clone();
-    let input = if matches!(action, Action::SaveMapping) {
+    let input = if matches!(action, Action::SaveMapping | Action::BackupSnapshots) {
         let body = match Limited::new(request.into_body(), 16 * 1024).collect().await {
             Ok(body) => body.to_bytes(),
-            Err(_) => return reply(Err(INVALID_MAPPING)),
+            Err(_) => {
+                return reply(Err(if matches!(action, Action::BackupSnapshots) {
+                    backup::INVALID
+                } else {
+                    INVALID_MAPPING
+                }))
+            }
         };
         match serde_json::from_slice(&body) {
             Ok(value) => value,
-            Err(_) => return reply(Err(INVALID_MAPPING)),
+            Err(_) => {
+                return reply(Err(if matches!(action, Action::BackupSnapshots) {
+                    backup::INVALID
+                } else {
+                    INVALID_MAPPING
+                }))
+            }
         }
     } else {
         Value::Null
@@ -118,6 +137,12 @@ pub(super) async fn handle(
                     .repositories(page, |args| run(app_data, args))
             }
             Action::Mappings if uri.query().is_none() => mappings(app_data, &backend.workspace),
+            Action::BackupReceipts if uri.query().is_none() => backup::receipts(app_data),
+            Action::BackupSnapshots if uri.query().is_none() => {
+                backup::snapshots(app_data, &backend.workspace, &input, |args| {
+                    run(app_data, args)
+                })
+            }
             Action::SaveMapping if uri.query().is_none() => backend
                 .github
                 .lock()

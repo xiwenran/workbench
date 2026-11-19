@@ -2,11 +2,14 @@ use super::{get, next_request, put, set_markup, transcript::escape};
 use serde_json::{json, Value};
 use std::{cell::RefCell, fmt::Write};
 
+#[path = "github_backup.rs"]
+mod backup;
 const PANEL: u32 = 90;
 const MAPPINGS: &str = "/api/github/mappings";
 
 #[derive(Default)]
 struct Settings {
+    backup: backup::Backup,
     status: Option<Value>,
     mappings: Option<Value>,
     status_request: Option<u32>,
@@ -61,7 +64,11 @@ thread_local! {
 
 #[no_mangle]
 pub extern "C" fn open_github_settings() {
-    SETTINGS.with(|settings| *settings.borrow_mut() = Some(Settings::default()));
+    SETTINGS.with(|settings| {
+        let mut opened = Settings::default();
+        opened.backup.refresh();
+        *settings.borrow_mut() = Some(opened);
+    });
     refresh();
 }
 
@@ -99,6 +106,36 @@ pub unsafe extern "C" fn github_settings_action(ptr: *mut u8, len: usize) {
             }
         }
         Some("save") => save(),
+        Some("backup-project" | "backup-refresh" | "backup-snapshots") => {
+            SETTINGS.with(|settings| {
+                let mut settings = settings.borrow_mut();
+                let Some(settings) = settings.as_mut() else {
+                    return;
+                };
+                match input["kind"].as_str() {
+                    Some("backup-project") => settings
+                        .backup
+                        .select(input["value"].as_str().unwrap_or_default()),
+                    Some("backup-refresh") => settings.backup.refresh(),
+                    Some("backup-snapshots") => {
+                        let project = &settings.backup.project;
+                        if settings
+                            .rows("mappings")
+                            .iter()
+                            .any(|row| row["localProjectId"] == *project)
+                            && settings
+                                .rows("localProjects")
+                                .iter()
+                                .any(|row| row["id"] == *project)
+                        {
+                            settings.backup.read_snapshots();
+                        }
+                    }
+                    _ => (),
+                }
+            });
+            render();
+        }
         Some("cancel") => {
             SETTINGS.with(|settings| {
                 if let Some(settings) = settings
@@ -208,6 +245,9 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
         let Some(settings) = value.as_mut() else {
             return false;
         };
+        if settings.backup.receive(request, status, data) {
+            return true;
+        }
         let reply = data.filter(|_| status == 200);
         let applied = if settings.status_request == Some(request) {
             settings.status_request = None;
@@ -228,6 +268,7 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
                 .filter(|reply| reply["localProjects"].is_array() && reply["mappings"].is_array())
             {
                 settings.mappings = Some(reply.clone());
+                settings.backup.clear_snapshots();
                 if saved {
                     settings.picking = false;
                     settings.notice = "项目关联已保存。".into();
@@ -355,6 +396,11 @@ fn markup(settings: &Settings) -> String {
         write!(html,"<div class=\"dialog-actions\"><button type=\"button\" data-github-action=\"refresh\"{disabled}>刷新状态</button><button type=\"button\" class=\"settings-primary\" data-github-action=\"read\"{read_disabled}>关联仓库</button></div>").unwrap();
     }
     html.push_str("</section>");
+    html.push_str(
+        &settings
+            .backup
+            .markup(settings.rows("localProjects"), settings.rows("mappings")),
+    );
     html
 }
 
