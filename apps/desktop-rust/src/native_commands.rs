@@ -223,6 +223,31 @@ pub async fn workbench_register_knowledge(
 }
 
 #[tauri::command]
+pub async fn workbench_pick_mobile_note(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    project: String,
+    directory:bool,
+)->Result<Option<Value>,String>{
+    verify_origin(&window,&origin)?;
+    if !cfg!(target_os="macos"){return Err("抖音草稿适用于 macOS。".into());}
+    if !crate::conversations::is_thread_id(&project){return Err("原手机工作区编号无效".into());}
+    let picker=rfd::AsyncFileDialog::new().set_parent(&window);
+    let selected=if directory{
+        picker.set_title("选择从 0 编号的独立抖音套图目录").pick_folder().await.map(|folder|vec![folder])
+    }else{
+        picker.set_title("选择抖音草稿图片").add_filter("图片",&["png","jpg","jpeg"]).pick_files().await
+    };
+    let Some(files)=selected else{return Ok(None);};
+    verify_origin(&window,&origin)?;
+    let paths=files.iter().map(|file|file.path().to_owned()).collect();
+    let run=host.lock().map_err(|_|"工作台服务暂不可用")?.as_ref()
+        .ok_or("工作台服务已停止")?.accept_mobile_note(project,paths,directory);
+    tauri::async_runtime::spawn_blocking(run).await.map_err(|_|"抖音草稿素材登记失败")?.map(Some)
+}
+
+#[tauri::command]
 pub async fn workbench_pick_attachments(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,

@@ -197,6 +197,9 @@ const publishingPage = document.getElementById('publishing-page');
 const publishingNav = document.getElementById('publishing-nav');
 const productsNav = document.getElementById('products-nav');
 const productsPage = document.getElementById('products-page');
+const mobileNav = document.getElementById('mobile-nav');
+const mobilePage = document.getElementById('mobile-page');
+let refreshMobile = null;
 const productPreview = document.getElementById('product-preview');
 const productTrash = document.getElementById('product-trash');
 const knowledgePage = document.getElementById('knowledge-page');
@@ -499,10 +502,11 @@ function activateModule(module) {
   knowledgePage.hidden = module !== 'knowledge';
   publishingPage.hidden = module !== 'publishing';
   if (productsPage) productsPage.hidden = module !== 'products';
+  if (mobilePage) mobilePage.hidden = module !== 'mobile';
   historyPage.hidden = module !== 'history';
   skillsPage.hidden = module !== 'skills';
   document.querySelector('.conversation-layout').hidden = module !== 'conversation';
-  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [visualNav, 'visual'], [publishingNav, 'publishing'], [productsNav, 'products'], [knowledgeNav, 'knowledge'], [historyNav, 'history'], [skillsNav, 'skills']]) {
+  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [visualNav, 'visual'], [publishingNav, 'publishing'], [productsNav, 'products'], [mobileNav,'mobile'], [knowledgeNav, 'knowledge'], [historyNav, 'history'], [skillsNav, 'skills']]) {
     if (!button) continue;
     const selected = module === name;
     button.classList.toggle('nav-current', selected);
@@ -516,11 +520,108 @@ function activateModule(module) {
   if (module === 'history') wasm.open_history();
   if (module === 'publishing') wasm.open_publishing();
   if (module === 'products') wasm.open_products();
+  if (module === 'mobile') void refreshMobile?.();
   if (module === 'video') {
     if (!videoPage.querySelector('[data-shot-dirty]')) wasm.open_video();
   } else {
     videoPage.querySelectorAll('video, audio').forEach(media => media.pause());
   }
+}
+
+function bindMobileNotes() {
+  if (!mobileNav || !mobilePage || !/Mac/i.test(navigator.platform || navigator.userAgent)) return;
+  mobileNav.hidden = false;
+  const get = id => document.getElementById('mobile-' + id);
+  const notice = get('notice'), music = get('default-music'), notes = get('notes');
+  const form = get('music-form');
+  let project = null;
+  let busy = false;
+  function loading(value) {
+    busy = value;
+    for (const control of mobilePage.querySelectorAll('button,input,select')) control.disabled = value;
+  }
+  async function api(path, options = {}) {
+    const response = await fetch(path,{credentials:'same-origin',redirect:'error',cache:'no-store',...options});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error ?? '抖音草稿请求未完成。');
+    return data;
+  }
+  function setMusic(data) {
+    music.replaceChildren();
+    for (const song of data.music) {
+      const option = document.createElement('option');
+      option.value = song.id;
+      option.textContent = [song.name,song.artist,song.version,song.seconds && song.seconds + ' 秒'].filter(Boolean).join(' · ');
+      music.append(option);
+    }
+    music.value = data.selectedMusicId;
+  }
+  function render(data) {
+    setMusic(data);
+    notes.replaceChildren();
+    const statuses = {queued:'待处理',running:'处理中',interrupted:'结果待查',failed:'需处理',
+      content_verified:'待核对截图',verified:'草稿已验收',saved_unverified:'已保存，待验收',
+      save_requested:'保存结果待查',completed:'已完成'};
+    for (const note of data.notes) {
+      const item = document.createElement('article');
+      if (note.status !== 'completed' && note.previewUrl.startsWith('/api/mobile-douyin/notes/')) {
+        const preview = document.createElement('img');
+        preview.src = note.previewUrl;
+        preview.alt = '封面';
+        preview.width = 64;
+        preview.loading = 'lazy';
+        item.append(preview);
+      }
+      const label = document.createElement('p');
+      label.textContent = [note.name,note.images.length + ' 张',statuses[note.status] ?? '待核对',
+        note.actualMusic?.name,note.error].filter(Boolean).join(' · ');
+      item.append(label);
+      notes.append(item);
+    }
+  }
+  async function readWorkspace() {
+    const boot = await api('/api/bootstrap');
+    project = boot.businessWorkspaces?.mobile?.id ?? null;
+    if (!project) throw new Error('手机工作区尚未登记。');
+    render(await api('/api/mobile-douyin/workspace?projectId=' + encodeURIComponent(project)));
+  }
+  async function perform(action) {
+    if (busy) return;
+    loading(true);
+    notice.textContent = '';
+    try { await action(); }
+    catch (error) { notice.textContent = typeof error === 'string' ? error : error.message; }
+    finally { loading(false); }
+  }
+  refreshMobile = () => perform(readWorkspace);
+  mobileNav.addEventListener('click',()=>activateModule('mobile'));
+  get('refresh').addEventListener('click',refreshMobile);
+  async function selectNote(directory) {
+    if (!project) return;
+    await perform(async ()=>{
+      const result=await window.__TAURI_INTERNALS__.invoke('workbench_pick_mobile_note',{project,directory});
+      if (!result) return;
+      await readWorkspace();
+      notice.textContent='已登记「' + result.name + '」。';
+    });
+  }
+  get('pick-images').addEventListener('click',()=>void selectNote(false));
+  get('pick-folder').addEventListener('click',()=>void selectNote(true));
+  async function saveMusic(body) {
+    const result=await api('/api/mobile-douyin/music',{method:'PATCH',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(body)});
+    setMusic(result);
+  }
+  music.addEventListener('change',()=>void perform(async ()=>{
+    try { await saveMusic({selectedMusicId:music.value}); }
+    catch (error) { await readWorkspace(); throw error; }
+  }));
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    const value=name=>form.querySelector('[name="'+name+'"]').value.trim();
+    const add={name:value('name'),artist:value('artist'),version:value('version')};
+    void perform(async ()=>{await saveMusic({add});form.reset();});
+  });
 }
 
 function addVideoShot(form) {
@@ -3162,6 +3263,7 @@ try {
   bindProductDirectoryUpload();
   bindProductShare();
   bindProductQianfan();
+  bindMobileNotes();
   bindYixiaoerSettings();
   bindBitBrowserSettings();
   bindPublishingScheduleSettings();

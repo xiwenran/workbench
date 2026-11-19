@@ -23,6 +23,7 @@ mod turn_queue;
 mod history;
 mod knowledge;
 mod products;
+mod mobile_douyin;
 pub(crate) use products::{compatible_sku_snapshot, SkuValue};
 pub(crate) use products::draft_delivery_digest;
 pub(crate) use products::product_price_fen;
@@ -136,6 +137,7 @@ struct Backend {
     confirmed_requests: Arc<AtomicU8>,
     native_mutation: Mutex<()>,
     product_settings: Mutex<()>,
+    mobile_notes: Mutex<()>,
     product_sharing: Mutex<()>,
     product_prices: Mutex<()>,
     product_upload_targets: Arc<Mutex<std::collections::HashMap<String,Option<String>>>>,
@@ -194,6 +196,7 @@ impl Server {
             confirmed_requests: Arc::clone(&confirmed_requests),
             native_mutation: Mutex::new(()),
             product_settings: Mutex::new(()),
+            mobile_notes: Mutex::new(()),
             product_sharing: Mutex::new(()),
             product_prices: Mutex::new(()),
             product_upload_targets: Default::default(),
@@ -326,6 +329,13 @@ impl Server {
         let backend = Arc::clone(&self.backend);
         move || products::settings::apply(&backend, &project, action)
     }
+
+    pub(crate) fn accept_mobile_note(
+        &self,project:String,paths:Vec<PathBuf>,directory:bool,
+    )->impl FnOnce()->Result<Value,String>+Send+'static {
+        let backend=Arc::clone(&self.backend);
+        move || mobile_douyin::add_from_picker(&backend,project,paths,directory)
+    }
 }
 
 impl Drop for Server {
@@ -418,6 +428,8 @@ async fn route(
         publishing::schedule_scan_latest(backend.clone(), project).await
     } else if let Some(action) = products::route(method, request.uri()) {
         products::handle(backend.clone(), action, request).await
+    } else if let Some(action) = mobile_douyin::route(method,request.uri()) {
+        mobile_douyin::handle(backend.clone(),action,request).await
     } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/search" | "/api/knowledge/resolve" | "/api/knowledge/asset") {
         knowledge::handle(backend.clone(), request.uri()).await
     } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference" | "/api/knowledge/editor/preview" | "/api/knowledge/editor/confirm") {

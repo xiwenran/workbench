@@ -47,6 +47,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
         .invoke_handler(tauri::generate_handler![
             crate::native_commands::workbench_pick_directory,
             crate::native_commands::workbench_pick_attachments,
+            crate::native_commands::workbench_pick_mobile_note,
             crate::native_commands::workbench_export_rongjing,
             crate::native_commands::workbench_export_document_pages,
             crate::native_commands::workbench_codex_login,
@@ -62,6 +63,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
                 .remote(format!("{}/*", origin_url.origin().ascii_serialization()))
                 .permission("allow-workbench-pick-directory")
                 .permission("allow-workbench-pick-attachments")
+                .permission("allow-workbench-pick-mobile-note")
                 .permission("allow-workbench-export-rongjing")
                 .permission("allow-workbench-export-document-pages")
                 .permission("allow-workbench-codex-login")

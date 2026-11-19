@@ -447,11 +447,11 @@ fn product_scope(backend: &Backend, id: &str, path: &Path, root: &Dir) -> Result
     directory_current(path, root)
 }
 
-fn ambient(path: &Path) -> Result<Dir, String> {
+pub(super) fn ambient(path: &Path) -> Result<Dir, String> {
     Dir::open_ambient_dir(path, ambient_authority()).map_err(|_| "商品资料目录无法读取".into())
 }
 
-fn directory_current(path: &Path, dir: &Dir) -> Result<(), String> {
+pub(super) fn directory_current(path: &Path, dir: &Dir) -> Result<(), String> {
     let file = dir
         .try_clone()
         .map_err(|_| "商品资料目录无法核对")?
@@ -462,7 +462,7 @@ fn directory_current(path: &Path, dir: &Dir) -> Result<(), String> {
     Ok(())
 }
 
-fn child(dir: &Dir, name: &str) -> Result<Option<Dir>, String> {
+pub(super) fn child(dir: &Dir, name: &str) -> Result<Option<Dir>, String> {
     match dir.open_dir_nofollow(name) {
         Ok(child) => Ok(Some(child)),
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
@@ -470,7 +470,7 @@ fn child(dir: &Dir, name: &str) -> Result<Option<Dir>, String> {
     }
 }
 
-fn ensure_dir(dir: &Dir, name: &str) -> Result<Dir, String> {
+pub(super) fn ensure_dir(dir: &Dir, name: &str) -> Result<Dir, String> {
     match dir.create_dir(name) {
         Ok(()) => (),
         Err(err) if err.kind() == ErrorKind::AlreadyExists => (),
@@ -575,7 +575,7 @@ fn custom_id(id: &str) -> bool {
     })
 }
 
-fn metadata(dir: &Dir, name: &str, limit: u64) -> Result<std::fs::File, String> {
+pub(super) fn metadata(dir: &Dir, name: &str, limit: u64) -> Result<std::fs::File, String> {
     metadata_between(dir, name, 1, limit)
 }
 
@@ -604,7 +604,7 @@ fn metadata_between(
     Ok(file)
 }
 
-fn read_limited(dir: &Dir, name: &str, limit: u64) -> Result<Vec<u8>, String> {
+pub(super) fn read_limited(dir: &Dir, name: &str, limit: u64) -> Result<Vec<u8>, String> {
     let file = metadata(dir, name, limit)?;
     let initial = file.metadata().map_err(|_| "商品资料文件无法核对")?;
     let mut bytes = Vec::with_capacity(initial.len() as usize);
