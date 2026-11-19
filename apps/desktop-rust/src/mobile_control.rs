@@ -29,6 +29,7 @@ const WIDTH: u16 = 1200;
 const HEIGHT: u16 = 2670;
 const MAX_TEXT: usize = 16 * 1024;
 const MAX_REQUEST: u64 = 100 * 1024;
+mod save;
 
 pub(crate) fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     let fd = args
@@ -88,6 +89,9 @@ enum Action {
     Clipboard {
         text: String,
     },
+    SaveDraft {
+        interval_ms: u16,
+    },
 }
 
 fn serve(
@@ -118,12 +122,28 @@ fn serve(
         last = request.id;
         let result = (|| -> Result<(), Box<dyn Error>> {
             let base = Instant::now();
+            let limit = if matches!(&request.action, Action::SaveDraft { .. }) {
+                75_000_000_000
+            } else {
+                8_000_000_000
+            };
             let remaining = request
                 .expires_at_ns
                 .checked_sub(monotonic_ns()?)
-                .filter(|value| (1..=8_000_000_000).contains(value))
+                .filter(|value| (1..=limit).contains(value))
                 .ok_or("手机控制请求已过期或超出时限")?;
-            controller.issue(request.action, base + Duration::from_nanos(remaining))
+            let deadline = base + Duration::from_nanos(remaining);
+            match request.action {
+                Action::SaveDraft { interval_ms } => save::run(
+                    &mut controller,
+                    &mut requests,
+                    &mut replies,
+                    last,
+                    deadline,
+                    interval_ms,
+                ),
+                action => controller.issue(action, deadline),
+            }
         })();
         match result {
             Ok(()) => write_reply(&mut replies, &json!({"id":last,"ok":true}))?,
@@ -265,6 +285,7 @@ impl Controller {
                 }
                 self.send(&clipboard(text.as_bytes()), deadline)?;
             }
+            Action::SaveDraft { .. } => return Err("抖音草稿保存需要本次状态回执".into()),
         }
         Ok(())
     }

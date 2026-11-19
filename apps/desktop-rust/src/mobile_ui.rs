@@ -208,7 +208,7 @@ impl Lines {
     }
 }
 
-fn wait(fd: RawFd, events: libc::c_short, deadline: Instant) -> io::Result<()> {
+pub(crate) fn wait(fd: RawFd, events: libc::c_short, deadline: Instant) -> io::Result<()> {
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {

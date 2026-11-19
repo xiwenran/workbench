@@ -13,6 +13,31 @@ import worker
 
 
 class WorkerRecoveryTests(unittest.TestCase):
+    def test_native_draft_unknown_result_keeps_original_save_intent_and_refuses_second_attempt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'task.json'
+            state = dict(run_id='abc12345', status='filled_verified')
+            path.write_text(json.dumps(state))
+            phone = Mock()
+            phone.control.interval = .3
+            phone.wait_for.return_value = [dict(text='存草稿', x=100, y=100), dict(text='不存草稿', x=120, y=110)]
+
+            def interrupted(action, *, on_callback, **_):
+                self.assertEqual(action, 'save_draft')
+                on_callback('foreground');on_callback('foreground')
+                self.assertEqual(on_callback('menu'), [dict(x=100,y=100)])
+                self.assertIs(on_callback('reserve'), True)
+                self.assertEqual(json.loads(path.read_text())['status'], 'save_requested')
+                raise RuntimeError('保存结果未知')
+
+            phone.control._native_action.side_effect = interrupted
+            with self.assertRaisesRegex(RuntimeError, '保存结果未知'):
+                worker.draft.save_draft_native(phone, state, path)
+            with self.assertRaisesRegex(RuntimeError, '已请求保存'):
+                worker.draft.save_draft_native(phone, state, path)
+            phone.control._native_action.assert_called_once()
+            self.assertEqual(len(json.loads(path.read_text())['history']), 1)
+
     def test_native_control_timeout_closes_the_socket_and_disallows_more_commands(self):
         with tempfile.TemporaryDirectory() as folder:
             control = worker.draft.NativeControl('sample', Path(folder))

@@ -9,6 +9,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 import unicodedata
@@ -814,6 +815,8 @@ def fill(phone: Phone, state: dict) -> None:
 
 @measured("save", 1, 2)
 def save_draft(phone: Phone, state: dict, state_path: Path) -> list[dict]:
+    if phone.control.native_executable:
+        return save_draft_native(phone, state, state_path)
     phone.tap(75, 225)
     time.sleep(.7)
     phone.tap(75, 225)
@@ -826,6 +829,66 @@ def save_draft(phone: Phone, state: dict, state_path: Path) -> list[dict]:
     save(state, state_path)
     phone.tap(80, 220)
     return phone.wait_for(state["account"])
+
+
+def persist_save_phase(state: dict, path: Path, current: str, target: str) -> None:
+    fields = ("run_id", "serial", "source", "album", "account", "title", "tags", "images")
+    stored = json.loads(path.read_text())
+    if (state.get("status") != current or stored.get("status") != current
+            or not state.get("run_id") or any(stored.get(field) != state.get(field) for field in fields)):
+        raise Halt("原草稿状态已变化，停止保存")
+    changed = dict(state, status=target)
+    if target == "save_requested":
+        changed["history"] = [*state.get("history", []), dict(status=target, time=datetime.now().isoformat())]
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, prefix=".draft-save-", delete=False) as tmp:
+        temporary = Path(tmp.name)
+        try:
+            json.dump(changed, tmp, ensure_ascii=False, indent=2)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+    state.update(changed)
+
+
+def save_draft_native(phone: Phone, state: dict, state_path: Path) -> list[dict]:
+    if state.get("status") != "filled_verified":
+        raise Halt("本次草稿已请求保存，请回查原任务")
+    callback_order = iter(("foreground", "foreground", "menu", "reserve", "foreground", "fresh_menu",
+                           "album", "saved", "foreground", "profile"))
+    profile = None
+
+    def evidence(kind):
+        nonlocal profile
+        if kind != next(callback_order, None):
+            raise Halt("抖音草稿保存步骤与原任务不符")
+        if kind == "foreground":
+            phone.control.foreground()
+        elif kind in ("menu", "fresh_menu"):
+            lines = phone.wait_for("存草稿") if kind == "menu" else phone.screen()
+            expires = time.monotonic_ns() + 500_000_000
+            buttons = [{"x": item["x"], "y": item["y"]} for item in lines if item["text"] == "存草稿"]
+            return buttons if kind == "menu" else dict(buttons=buttons, expires_at_ns=expires)
+        elif kind == "reserve":
+            persist_save_phase(state, state_path, "filled_verified", "save_requested")
+        elif kind == "album":
+            phone.wait_for("相册", seconds=20)
+        elif kind == "saved":
+            persist_save_phase(state, state_path, "save_requested", "saved_unverified")
+        elif kind == "profile":
+            profile = phone.wait_for(state["account"])
+        return True
+
+    phone.control._native_action("save_draft", interval_ms=round(phone.control.interval*1000), on_callback=evidence)
+    if profile is None or state.get("status") != "saved_unverified":
+        raise Halt("本次草稿保存结果待核对")
+    return profile
 
 
 @measured("verification", 1, 2)

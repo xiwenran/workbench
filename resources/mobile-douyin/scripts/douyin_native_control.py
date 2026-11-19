@@ -186,11 +186,11 @@ class NativeControl:
             raise RuntimeError('工作台手机控制回执格式无效')
         return result
 
-    def _native_action(self, kind, **arguments):
+    def _native_action(self, kind, *, on_callback=None, **arguments):
         if self.native is None or self.native_failed:
             raise RuntimeError('原手机控制连接已关闭')
         now = time.monotonic_ns()
-        expires = now + 8_000_000_000
+        expires = now + (75_000_000_000 if on_callback is not None else 8_000_000_000)
         if self.deadline is not None:
             expires = min(expires, int(self.deadline*1_000_000_000))
         if expires <= now:
@@ -201,14 +201,29 @@ class NativeControl:
         try:
             self.native.stdin.write(json.dumps(packet, ensure_ascii=False).encode('utf-8')+b'\n')
             self.native.stdin.flush()
-            remaining = (expires-time.monotonic_ns())/1_000_000_000
-            if remaining <= 0:
-                raise RuntimeError('手机控制结果待核对，停止后续输入')
-            result = self._native_reply(remaining)
-            if result.get('id') != self.native_request:
-                raise RuntimeError('手机控制回执与本次操作不符')
-            if time.monotonic_ns() >= expires or result.get('ok') is not True:
-                raise RuntimeError(result.get('error') or '手机控制结果待核对，停止后续输入')
+            callback_id = 0
+            while True:
+                remaining = (expires-time.monotonic_ns())/1_000_000_000
+                if remaining <= 0:
+                    raise RuntimeError('手机控制结果待核对，停止后续输入')
+                result = self._native_reply(remaining)
+                if result.get('id') != self.native_request:
+                    raise RuntimeError('手机控制回执与本次操作不符')
+                if time.monotonic_ns() >= expires:
+                    raise RuntimeError('手机控制结果待核对，停止后续输入')
+                if 'callback' not in result:
+                    if result.get('ok') is not True:
+                        raise RuntimeError(result.get('error') or '手机控制结果待核对，停止后续输入')
+                    break
+                if on_callback is None or result.get('callback_id') != callback_id+1:
+                    raise RuntimeError('手机控制状态回执与本次操作不符')
+                callback_id += 1
+                value = on_callback(result['callback'])
+                if time.monotonic_ns() >= expires:
+                    raise RuntimeError('手机控制结果待核对，停止后续输入')
+                response = dict(id=self.native_request, callback_id=callback_id, value=value)
+                self.native.stdin.write(json.dumps(response, ensure_ascii=False).encode('utf-8')+b'\n')
+                self.native.stdin.flush()
         except (OSError, RuntimeError) as error:
             self._interrupt_native()
             if isinstance(error, RuntimeError):
