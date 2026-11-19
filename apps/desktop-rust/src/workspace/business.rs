@@ -1,5 +1,7 @@
 use super::projects::{now, PROJECT_DIRECTORIES};
 use super::Workspace;
+use cap_fs_ext::DirExt;
+use cap_std::{ambient_authority, fs::Dir};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::error::Error;
@@ -21,6 +23,21 @@ const NAMES: &[(&str, &str)] = &[
 ];
 
 impl Workspace {
+    pub(super) fn feedback_directory_inode(&self, id: &str) -> Result<Option<u64>, Box<dyn Error>> {
+        let raw = read_json(&self.app_data.join("business-workspaces.json"))?
+            .ok_or("运营反馈保存位置未登记")?;
+        let binding = &raw["bindings"]["feedback"];
+        if binding["project"]["id"] != id {
+            return Err("运营反馈保存位置已变化".into());
+        }
+        match binding.get("feedbackInode") {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => value.as_str().filter(|value| value.len() == 16)
+                .and_then(|value| u64::from_str_radix(value, 16).ok())
+                .map(Some).ok_or_else(|| "运营反馈目录登记无效".into()),
+        }
+    }
+
     pub(crate) fn registered_rongjing(&self, id: &str) -> Result<Option<Value>, Box<dyn Error>> {
         self.registered_business("rongjing", id)
     }
@@ -180,12 +197,48 @@ fn validate(mut raw: Value, selected: Option<&str>) -> Result<(Value, Option<Val
             let inode = actual["inode"].as_u64().ok_or("业务资料文件编号无效")?;
             selected_identity = Some((device, inode));
         }
-        if actual["device"].as_f64() != old["device"].as_f64() {
+        let device_changed = actual["device"].as_f64() != old["device"].as_f64();
+        let feedback_inode = if selected.is_none() && key == "feedback" && old.get("feedbackInode").is_none() {
+            // Adopt the legacy directory once under its already registered project.
+            Some(register_feedback_inode(project_path(project)?, &actual)?)
+        } else {
+            None
+        };
+        if let Some(inode) = feedback_inode {
+            raw["bindings"][key]["feedbackInode"] = json!(inode.map(|inode| format!("{inode:016x}")));
+            changed = true;
+        }
+        if device_changed {
             raw["bindings"][key]["device"] = actual["device"].clone();
             changed = true;
         }
     }
     Ok((Value::Object(result), changed.then_some(raw), selected_identity))
+}
+
+fn register_feedback_inode(path: &Path, root: &Value) -> Result<Option<u64>, Box<dyn Error>> {
+    use crate::file_identity::identify;
+    use super::history::trash::current_directory;
+
+    let real = dunce::canonicalize(path)?;
+    let path = real.as_path();
+    let opened = Dir::open_ambient_dir(path, ambient_authority())?;
+    let identity = identify(&opened.try_clone()?.into_std_file())?;
+    if root["device"].as_u64() != Some(identity.device) || root["inode"].as_u64() != Some(identity.inode) {
+        return Err("运营反馈项目在登记时发生变化".into());
+    }
+    let dir = match opened.open_dir_nofollow("operations-feedback") {
+        Ok(dir) => dir,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let feedback = identify(&dir.into_std_file())?;
+    if feedback.device != identity.device || !current_directory(path, &identity)
+        || !current_directory(&path.join("operations-feedback"), &feedback)
+    {
+        return Err("运营反馈目录在登记时发生变化".into());
+    }
+    Ok(Some(feedback.inode))
 }
 
 fn binding(project: &Value, origin: &str) -> Result<Value, Box<dyn Error>> {

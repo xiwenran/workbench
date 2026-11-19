@@ -10,6 +10,8 @@ const NOTICE: u32 = 61;
 const ACCOUNT_FORM_STATE: u32 = 62;
 const LINK_FORM_STATE: u32 = 63;
 
+#[path = "research_feedback.rs"]
+mod feedback;
 #[path = "research_topics.rs"]
 mod topics;
 
@@ -33,6 +35,7 @@ thread_local! {
 }
 
 pub(super) fn workspace(data: Option<&Value>) {
+    feedback::workspace(data);
     if let Some(data) = data {
         let hidden = data["settings"]["hiddenSidebarModules"]
             .as_array()
@@ -237,6 +240,9 @@ pub extern "C" fn research_job_action(retry: u32) {
 }
 
 pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
+    if feedback::receive(request, status, data) {
+        return true;
+    }
     if topics::receive(request, status, data) {
         return true;
     }

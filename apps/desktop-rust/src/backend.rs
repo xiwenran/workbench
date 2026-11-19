@@ -433,6 +433,11 @@ async fn route(
         videos::handle(backend.clone(), action, request).await
     } else if let Some(action) = research_topics::route(method, path) {
         research_topics::handle(backend.clone(), action, request.into_body()).await
+    } else if let (&Method::GET, Some(project)) = (method, crate::workspace::research::feedback::route(path)) {
+        let project = project.to_owned();
+        state_json(backend.clone(), move |backend| {
+            crate::workspace::research::feedback::view(&backend.workspace, &project)
+        }).await
     } else if let (&Method::POST, Some((project, crate::workspace::research::Read::Accounts))) = (method, crate::workspace::research::route(path)) {
         add_research_account(backend.clone(), project.to_owned(), request.into_body()).await
     } else if let (&Method::POST, Some((project, crate::workspace::research::Read::Jobs))) = (method, crate::workspace::research::route(path)) {

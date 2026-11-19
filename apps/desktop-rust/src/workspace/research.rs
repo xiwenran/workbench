@@ -32,6 +32,8 @@ mod links;
 pub(crate) use links::LinkRun;
 #[path = "research_downloads.rs"]
 pub(crate) mod downloads;
+#[path = "research_feedback.rs"]
+pub(crate) mod feedback;
 #[path = "research_record_write.rs"]
 mod record_write;
 #[path = "research_topics.rs"]
@@ -147,6 +149,7 @@ fn public_job(mut job: Value) -> Value {
 }
 
 struct Anchor {
+    key: &'static str,
     registration: (Value, (u64, u64)),
     dir: Dir,
     path: PathBuf,
@@ -155,20 +158,29 @@ struct Anchor {
 
 impl Anchor {
     fn open(workspace: &Workspace, project: &str) -> Result<Self, Box<dyn Error>> {
+        Self::for_business(workspace, "research", project)
+    }
+
+    fn for_business(
+        workspace: &Workspace,
+        key: &'static str,
+        project: &str,
+    ) -> Result<Self, Box<dyn Error>> {
         let registration = workspace
-            .registered_business_with_identity("research", project)?
-            .ok_or("内容雷达保存位置未登记")?;
-        let path = PathBuf::from(
+            .registered_business_with_identity(key, project)?
+            .ok_or("业务资料保存位置未登记")?;
+        let path = dunce::canonicalize(
             registration.0["path"]
                 .as_str()
-                .ok_or("内容雷达保存位置无效")?,
-        );
+                .ok_or("业务资料保存位置无效")?,
+        )?;
         let dir = Dir::open_ambient_dir(&path, ambient_authority())?;
         let identity = identify(&dir.try_clone()?.into_std_file())?;
         if (identity.device, identity.inode) != registration.1 {
-            return Err("内容雷达保存位置已变化，请刷新后重试".into());
+            return Err("业务资料保存位置已变化，请刷新后重试".into());
         }
         Ok(Self {
+            key,
             registration,
             dir,
             path,
@@ -178,12 +190,12 @@ impl Anchor {
 
     fn check(&self, workspace: &Workspace, project: &str) -> Result<(), Box<dyn Error>> {
         if workspace
-            .registered_business_with_identity("research", project)?
+            .registered_business_with_identity(self.key, project)?
             .as_ref()
             != Some(&self.registration)
             || !current_directory(&self.path, &self.identity)
         {
-            return Err("内容雷达保存位置已变化，请刷新后重试".into());
+            return Err("业务资料保存位置已变化，请刷新后重试".into());
         }
         Ok(())
     }

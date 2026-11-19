@@ -83,6 +83,7 @@
           <button type="button" data-research-tab="accounts" aria-pressed="true">账号库</button>
           <button type="button" data-research-tab="jobs" aria-pressed="false">作品分析</button>
           <button type="button" data-research-tab="topics" aria-pressed="false">热点与选题</button>
+          <button type="button" data-research-tab="feedback" aria-pressed="false">后台分析</button>
           <button type="button" id="research-refresh">刷新</button>
         </div>
       </header>
@@ -121,6 +122,14 @@
           </form>
           <div id="research-topic-comments" aria-live="polite"></div>
         </details>
+      </div>
+      <div id="research-feedback-pane">
+        <div class="research-feedback-tools">
+          <label>平台<select id="feedback-platform"><option value="">全部平台</option><option value="xhs">小红书</option><option value="douyin">抖音</option><option value="x">X</option></select></label>
+          <label>作品或选题<input id="feedback-keyword" type="search" maxlength="200"></label>
+          <button type="button" id="feedback-refresh">刷新记录</button>
+        </div>
+        <section id="research-feedback-content" aria-label="运营反馈"></section>
       </div>
       <div id="research-copy-content" hidden></div>
     </main>

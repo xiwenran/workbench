@@ -222,6 +222,7 @@ const researchList = document.getElementById('research-list');
 const researchDetail = document.getElementById('research-detail');
 const researchTopicBoard = document.getElementById('research-topic-board');
 const researchTopicComments = document.getElementById('research-topic-comments');
+const researchFeedbackContent = document.getElementById('research-feedback-content');
 const researchTopicTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
 const historyList = document.getElementById('history-list');
 const historyDetail = document.getElementById('history-detail');
@@ -270,6 +271,7 @@ const elements = new Map([
   [57, researchList], [58, researchDetail], [59, document.getElementById('research-copy-content')],
   [61, document.getElementById('research-notice')],
   [64, researchTopicBoard], [66, researchTopicComments],
+  [67, researchFeedbackContent],
 ]);
 let wasm;
 let eventSource;
@@ -436,6 +438,12 @@ const dom = {
         if (Number.isFinite(date.valueOf())) item.textContent = researchTopicTime.format(date) + '（北京时间）';
       }
     }
+    if (target === researchFeedbackContent) {
+      for (const item of target.querySelectorAll('time[data-feedback-time]')) {
+        const date = new Date(item.dateTime);
+        if (Number.isFinite(date.valueOf())) item.textContent = researchTopicTime.format(date);
+      }
+    }
     if (target === historyDetail) {
       const time = target.querySelector('time[data-history-date]');
       if (time) {
@@ -568,6 +576,7 @@ function activateModule(module) {
   if (module === 'history') wasm.open_history();
   if (module === 'research') {
     if (researchPage?.dataset.researchSection === 'topics') wasm.open_research_topics(0);
+    else if (researchPage?.dataset.researchSection === 'feedback') wasm.open_research_feedback();
     else wasm.open_research();
   }
   if (module === 'publishing') wasm.open_publishing();
@@ -4785,6 +4794,18 @@ try {
     event.preventDefault();
     queryTopicComments(0, event.currentTarget);
   });
+  const feedbackPlatform = document.getElementById('feedback-platform');
+  const feedbackKeyword = document.getElementById('feedback-keyword');
+  function filterResearchFeedback(selected = '', resetAccount = false) {
+    const account = resetAccount ? '' : researchFeedbackContent?.querySelector('select[name="account"]')?.value ?? '';
+    const inputs = JSON.stringify({ platform: feedbackPlatform.value, keyword: feedbackKeyword.value, account, selected });
+    transfer(inputs, (ptr, len) => wasm.filter_research_feedback(ptr, len));
+  }
+  feedbackPlatform?.addEventListener('change', () => filterResearchFeedback('', true));
+  feedbackKeyword?.addEventListener('input', () => filterResearchFeedback());
+  researchFeedbackContent?.addEventListener('change', event => {
+    if (event.target.matches('select[name="account"]')) filterResearchFeedback();
+  });
   researchPage?.addEventListener('click', async event => {
     const button = event.target.closest('button');
     if (!button) return;
@@ -4797,7 +4818,13 @@ try {
         item.setAttribute('aria-pressed', String(item.dataset.researchTab === tab));
       }
       if (tab === 'topics') wasm.open_research_topics(0);
+      else if (tab === 'feedback') wasm.open_research_feedback();
       else wasm.select_research_tab(Number(tab === 'jobs'));
+    } else if (button.id === 'feedback-refresh') {
+      wasm.open_research_feedback();
+    } else if (button.dataset.feedbackPublication) {
+      filterResearchFeedback(button.dataset.feedbackPublication);
+      document.getElementById('feedback-selected-history')?.scrollIntoView({ block:'start' });
     } else if (button.id === 'research-topic-update') {
       wasm.open_research_topics(1);
     } else if (button.id === 'research-comment-more') {
