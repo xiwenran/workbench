@@ -1,5 +1,6 @@
 use super::{
     public_web::research::{collect_media, display_url, WorkMedia},
+    research_control::Control,
     research_media,
 };
 use crate::workspace::{
@@ -10,11 +11,7 @@ use crate::workspace::{
     Workspace,
 };
 use serde_json::json;
-use std::{
-    collections::HashSet,
-    error::Error,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::{collections::HashSet, error::Error, sync::Arc};
 use tauri::Url;
 
 const BATCH_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
@@ -23,7 +20,7 @@ pub(super) fn run(
     mut run: LinkRun,
     workspace: &Workspace,
     urls: Vec<Url>,
-    closing: &AtomicBool,
+    control: &Arc<Control>,
 ) -> Result<(), Box<dyn Error>> {
     let mut inputs = HashSet::new();
     let mut identities = HashSet::new();
@@ -36,7 +33,7 @@ pub(super) fn run(
     run.checkpoint(workspace)?;
     for (index, link) in urls.iter().enumerate() {
         let row = &mut run.job["downloads"][index];
-        if closing.load(Ordering::Acquire) {
+        if control.stopping() {
             row["status"] = json!("failed");
             row["error"] = json!("下载已停止，尚未处理此项");
             continue;
@@ -55,7 +52,7 @@ pub(super) fn run(
             link,
             &mut identities,
             &mut total_bytes,
-            closing,
+            control,
         );
         if let Err(error) = result {
             let row = &mut run.job["downloads"][index];
@@ -85,7 +82,7 @@ pub(super) fn run(
             .as_array()
             .is_some_and(|files| !files.is_empty())
     });
-    let status = if closing.load(Ordering::Acquire) {
+    let status = if control.stopping() {
         "cancelled"
     } else if failed == 0 {
         "complete"
@@ -111,7 +108,7 @@ fn download_row(
     link: &Url,
     identities: &mut HashSet<String>,
     total: &mut u64,
-    closing: &AtomicBool,
+    control: &Arc<Control>,
 ) -> Result<(), Box<dyn Error>> {
     let (
         observed,
@@ -122,7 +119,7 @@ fn download_row(
             video,
             urls,
         },
-    ) = collect_media(link)?;
+    ) = collect_media(link, Arc::clone(control))?;
     if !works_id(platform, &id) || urls.is_empty() || urls.len() > 50 {
         return Err("作品媒体列表缺失或归属无法核对".into());
     }
@@ -156,7 +153,7 @@ fn download_row(
     run.checkpoint(workspace)?;
     let limit = if video { VIDEO_LIMIT } else { IMAGE_LIMIT };
     for (file_index, url) in urls.iter().enumerate() {
-        if closing.load(Ordering::Acquire) {
+        if control.stopping() {
             return Err("下载已停止".into());
         }
         if total.saturating_add(limit) > BATCH_LIMIT {
@@ -164,7 +161,7 @@ fn download_row(
         }
         let file =
             run.save_download(workspace, platform, &id, file_index + 1, video, |output| {
-                research_media::download(url, video, output, closing)
+                research_media::download(url, video, output, control)
             })?;
         *total += file["bytes"].as_u64().ok_or("保存的文件没有大小回执")?;
         let row = &mut run.job["downloads"][index];

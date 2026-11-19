@@ -24,6 +24,7 @@ mod history;
 mod text_tools;
 mod public_web;
 mod research_batch;
+mod research_control;
 mod research_media;
 mod knowledge;
 mod products;
@@ -152,7 +153,7 @@ struct Backend {
     selected_images: crate::conversations::preview::SelectedImages,
     queues: turn_queue::Queues,
     visual_pending: Mutex<std::collections::HashSet<(String, String)>>,
-    research_pending: Mutex<Option<(String, String)>>,
+    research_pending: Mutex<Option<ActiveResearch>>,
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
     publishing_feishu: Mutex<publishing::FeishuConnection>,
     publishing_bitbrowser: publishing::BitBrowserSettings,
@@ -161,6 +162,12 @@ struct Backend {
     rongjing: rongjing::State,
     login: crate::account::LoginState,
     closing: Arc<AtomicBool>,
+}
+
+struct ActiveResearch {
+    project: String,
+    id: String,
+    control: Arc<research_control::Control>,
 }
 
 pub struct Server {
@@ -370,6 +377,11 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.closing.store(true, Ordering::Release);
+        if let Ok(active) = self.backend.research_pending.lock() {
+            if let Some(active) = active.as_ref() {
+                let _ = active.control.stop();
+            }
+        }
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -420,6 +432,8 @@ async fn route(
         add_research_account(backend.clone(), project.to_owned(), request.into_body()).await
     } else if let (&Method::POST, Some((project, crate::workspace::research::Read::Jobs))) = (method, crate::workspace::research::route(path)) {
         start_research_link(backend.clone(), project.to_owned(), request.into_body()).await
+    } else if let (&Method::POST, Some((project, id, retry))) = (method, research_job_update_route(path)) {
+        research_job_update(backend.clone(), project.to_owned(), id.to_owned(), retry, request.into_body()).await
     } else if let (&Method::GET, Some((project, id, row, file))) = (method, crate::workspace::research::downloads::route(path)) {
         research_file(backend.clone(), project.to_owned(), id.to_owned(), row, file).await
     } else if method == Method::GET && crate::workspace::research::route(path).is_some() {
@@ -427,7 +441,7 @@ async fn route(
         state_json(backend.clone(), move |backend| {
             let (project, action) = crate::workspace::research::route(&path).ok_or("采集记录路径无效")?;
             let active = backend.research_pending.lock().map_err(|_| "采集状态暂不可读取")?
-                .as_ref().filter(|(owner, _)| owner == project).map(|(_, id)| id.clone());
+                .as_ref().filter(|active| active.project == project).map(|active| active.id.clone());
             crate::workspace::research::read_active(&backend.workspace, project, action, active.as_deref())
         }).await
     } else if let Some(project) = publishing::route(method, path) {
@@ -1361,6 +1375,10 @@ async fn start_research_link(backend: Arc<Backend>, project: String, body: Incom
         Ok(input) if input.as_object().is_some_and(|fields| fields.keys().all(|key| matches!(key.as_str(), "source" | "input" | "maxPages"))) => input,
         _ => return error(StatusCode::BAD_REQUEST, "采集参数无效"),
     };
+    queue_research(backend, project, input).await
+}
+
+async fn queue_research(backend: Arc<Backend>, project: String, input: Value) -> Response<Body> {
     let batch = input["source"] == "downloads";
     if (!batch && input["source"] != "link") || input.get("maxPages").is_some_and(|pages| pages != 1) {
         return error(StatusCode::BAD_REQUEST, "请选择作品链接采集或批量下载");
@@ -1385,28 +1403,37 @@ async fn start_research_link(backend: Arc<Backend>, project: String, body: Incom
         }
         let run = crate::workspace::research::LinkRun::start(&backend.workspace, &project, &input, &target)
             .map_err(|error| error.to_string())?;
-        let id = (run.project.clone(), run.id.clone());
-        *pending = Some(id.clone());
+        let control = Arc::new(research_control::Control::default());
+        let id = run.id.clone();
+        *pending = Some(ActiveResearch { project: run.project.clone(), id: id.clone(), control: Arc::clone(&control) });
         drop(pending);
         let response = run.status();
         // Start the recorded job even when the originating HTTP request disconnects.
         executor.spawn(async move {
             let worker = Arc::clone(&backend);
+            let work_control = Arc::clone(&control);
             let finished = tokio::task::spawn_blocking(move || {
                 if batch {
-                    research_batch::run(run, &worker.workspace, urls, &worker.closing).is_ok()
+                    research_batch::run(run, &worker.workspace, urls, &work_control).is_ok()
                 } else {
-                    let result = public_web::research::collect(&urls[0]);
-                    run.finish(&worker.workspace, result).is_ok()
+                    let result = public_web::research::collect(&urls[0], Arc::clone(&work_control));
+                    if work_control.stopping() {
+                        run.cancel(&worker.workspace).is_ok()
+                    } else {
+                        run.finish(&worker.workspace, result).is_ok()
+                    }
                 }
             }).await;
             if !matches!(finished, Ok(true)) {
                 eprintln!("内容雷达结果写入未确认");
             }
             if let Ok(mut pending) = backend.research_pending.lock() {
-                if pending.as_ref() == Some(&id) {
+                control.finish();
+                if pending.as_ref().is_some_and(|active| active.id == id) {
                     pending.take();
                 }
+            } else {
+                control.finish();
             }
         });
         Ok(response)
@@ -1415,6 +1442,111 @@ async fn start_research_link(backend: Arc<Backend>, project: String, body: Incom
         Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "采集登记未确认"),
     }
+}
+
+fn research_job_update_route(path: &str) -> Option<(&str, &str, bool)> {
+    let (base, operation) = path.rsplit_once('/')?;
+    let retry = match operation {
+        "retry" => true,
+        "cancel" => false,
+        _ => return None,
+    };
+    match crate::workspace::research::route(base)? {
+        (project, crate::workspace::research::Read::Job(id)) => Some((project, id, retry)),
+        _ => None,
+    }
+}
+
+async fn research_job_update(backend: Arc<Backend>, project: String, id: String, retry: bool, body: Incoming) -> Response<Body> {
+    let payload = Limited::new(body, 4096).collect().await.ok()
+        .and_then(|body| serde_json::from_slice::<Value>(&body.to_bytes()).ok());
+    if !payload.as_ref().and_then(Value::as_object).is_some_and(serde_json::Map::is_empty) {
+        return error(StatusCode::BAD_REQUEST, "采集任务操作参数无效");
+    }
+    if retry {
+        let worker = Arc::clone(&backend);
+        let owner = project.clone();
+        return match tokio::task::spawn_blocking(move || {
+            let (job, input) = crate::workspace::research::retry_source(&worker.workspace, &owner, &id)
+                .map_err(|error| error.to_string())?;
+            research_retry_input(&job, input)
+        }).await {
+            Ok(Ok(input)) => queue_research(backend, project, input).await,
+            Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
+            Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "上次采集请求不可读取"),
+        };
+    }
+    let active = match backend.research_pending.lock() {
+        Ok(active) => active.as_ref().filter(|active| active.project == project && active.id == id)
+            .map(|active| Arc::clone(&active.control)),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "采集状态不可读取"),
+    };
+    if let Some(active) = active {
+        if let Err(message) = active.stop() {
+            return error(StatusCode::CONFLICT, &message);
+        }
+        if tokio::time::timeout(Duration::from_secs(12), active.wait_until_done()).await.is_err() {
+            return json_response(StatusCode::ACCEPTED, json!({"id":id,"projectId":project,"status":"running","stopRequested":true}));
+        }
+    }
+    state_json(backend, move |backend| {
+        crate::workspace::research::read_active(&backend.workspace, &project,
+            crate::workspace::research::Read::Job(&id), None)
+    }).await
+}
+
+fn research_retry_input(job: &Value, mut input: Value) -> Result<Value, String> {
+    use public_web::research::{legacy_link_matches, share_url, share_urls};
+    let bound = job.get("requestSha256").is_some();
+    let original = input["input"].as_str().ok_or("原下载或采集地址不可读取")?;
+    if input["source"] != "downloads" {
+        if !bound && !legacy_link_matches(&share_url(original)?, &job["target"]) {
+            return Err("旧记录无法核对原链接，请重新粘贴分享链接".into());
+        }
+        return Ok(input);
+    }
+    let links = share_urls(original)?;
+    if job.get("downloads").is_none() {
+        if !bound && !(links.len() == 1 && legacy_link_matches(&links[0], &job["target"])) {
+            return Err("旧批次缺少可核对的作品记录，请重新粘贴分享链接".into());
+        }
+        return Ok(input);
+    }
+    let rows = job["downloads"].as_array().filter(|rows| rows.len() == links.len())
+        .ok_or("原下载链接与批次记录数量不一致")?;
+    let mut remaining = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        if row["index"].as_u64() != Some(index as u64) {
+            return Err("原下载链接与作品编号不一致".into());
+        }
+        match row["status"].as_str() {
+            Some("downloaded" | "duplicate") => (),
+            Some("partial" | "failed" | "pending" | "downloading") => {
+                if !bound && !legacy_link_matches(&links[index], &row["url"]) {
+                    return Err("旧批次的原链接与作品记录无法核对，请重新粘贴分享链接".into());
+                }
+                remaining.push(links[index].as_str());
+            }
+            _ => return Err("原下载状态待确认".into()),
+        }
+    }
+    if remaining.is_empty() {
+        return Err("此批没有可重试项".into());
+    }
+    input["input"] = json!(remaining.join("\n"));
+    Ok(input)
+}
+
+#[cfg(test)]
+#[test]
+fn research_retry_uses_only_unfinished_original_links() {
+    let input = json!({"source":"downloads","input":"https://www.youtube.com/watch?v=0123456789A\nhttps://v.douyin.com/unfinished/\nhttps://xhslink.com/completed"});
+    let mut job = json!({"downloads":[{"index":0,"status":"downloaded"},{"index":1,"status":"partial","url":"https://v.douyin.com/unfinished/"},{"index":2,"status":"duplicate"}]});
+    assert_eq!(research_retry_input(&job,input.clone()).unwrap()["input"],"https://v.douyin.com/unfinished/");
+    let swapped = json!({"source":"downloads","input":"https://v.douyin.com/unfinished/\nhttps://xhslink.com/completed\nhttps://www.youtube.com/watch?v=0123456789A"});
+    assert!(research_retry_input(&job,swapped).is_err());
+    job["downloads"][1]["index"] = json!(0);
+    assert!(research_retry_input(&job,input).is_err());
 }
 
 async fn state_json(

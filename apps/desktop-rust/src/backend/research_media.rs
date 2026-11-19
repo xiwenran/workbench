@@ -1,13 +1,9 @@
-use super::{public_web, publishing};
+use super::{public_web, publishing, research_control::Control};
 use crate::workspace::research::downloads::{
     signature_matches, MediaProof, IMAGE_LIMIT, VIDEO_LIMIT,
 };
 use sha2::{Digest, Sha256};
-use std::{
-    io::{BufRead, BufReader, Read, Write},
-    process::Stdio,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::io::{BufRead, BufReader, Read, Write};
 use tauri::Url;
 
 const VIDEO_HOSTS: &[&str] = &["xhscdn.com", "douyinvod.com", "amemv.com", "zjcdn.com"];
@@ -70,14 +66,14 @@ pub(super) fn download(
     value: &str,
     video: bool,
     output: &mut dyn Write,
-    closing: &AtomicBool,
+    control: &Control,
 ) -> Result<MediaProof, String> {
     let mut url = media_url(value, video)?;
     for _ in 0..=3 {
-        if closing.load(Ordering::Acquire) {
+        if control.stopping() {
             return Err("下载已停止".into());
         }
-        match transfer(&url, video, output, closing)? {
+        match transfer(&url, video, output, control)? {
             Reply::Redirect(location) => {
                 let target = url.join(&location).map_err(|_| "媒体跳转地址无效")?;
                 url = media_url(target.as_str(), video)?;
@@ -92,7 +88,7 @@ fn transfer(
     url: &Url,
     video: bool,
     output: &mut dyn Write,
-    closing: &AtomicBool,
+    control: &Control,
 ) -> Result<Reply, String> {
     let limit = if video { VIDEO_LIMIT } else { IMAGE_LIMIT };
     let mut command = publishing::system_command("GET", if video { "7200" } else { "900" })?;
@@ -112,25 +108,13 @@ fn transfer(
         "url = {}\n",
         serde_json::to_string(url.as_str()).map_err(|_| "媒体地址不能提交")?
     );
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "无法启动研究媒体读取程序")?;
-    let result = (|| {
-        child
-            .stdin
-            .take()
-            .ok_or("媒体地址不能提交")?
-            .write_all(config.as_bytes())
-            .map_err(|_| "媒体地址不能提交")?;
-        let mut stream = BufReader::new(child.stdout.take().ok_or("媒体响应无法读取")?);
+    let (result, status) = control.execute(command, config.as_bytes(), |stdout| {
+        let mut stream = BufReader::new(stdout);
         let headers = headers(&mut stream)?;
         if matches!(headers.status, 301 | 302 | 303 | 307 | 308) {
             return headers
                 .location
-                .map(Reply::Redirect)
+                .map(|target| (Reply::Redirect(target), true))
                 .ok_or_else(|| "媒体跳转缺少目标".to_owned());
         }
         if headers.status != 200
@@ -147,16 +131,13 @@ fn transfer(
         {
             return Err("媒体大小无效或超过单文件限制".into());
         }
-        meter(&mut stream, output, video, headers.size, closing).map(Reply::Saved)
-    })();
-    if !matches!(&result, Ok(Reply::Saved(_))) {
-        let _ = child.kill();
-    }
-    let status = child.wait().map_err(|_| "媒体下载进程退出状态未确认")?;
-    if matches!(&result, Ok(Reply::Saved(_))) && !status.success() {
+        meter(&mut stream, output, video, headers.size, control)
+            .map(|proof| (Reply::Saved(proof), false))
+    })?;
+    if matches!(&result, Reply::Saved(_)) && !status.success() {
         return Err("媒体传输中断，文件未保存".into());
     }
-    result
+    Ok(result)
 }
 
 struct Headers {
@@ -218,7 +199,7 @@ fn meter(
     output: &mut dyn Write,
     video: bool,
     size: Option<u64>,
-    closing: &AtomicBool,
+    control: &Control,
 ) -> Result<MediaProof, String> {
     let limit = size.unwrap_or(if video { VIDEO_LIMIT } else { IMAGE_LIMIT });
     let mut buffer = [0; 64 * 1024];
@@ -226,7 +207,7 @@ fn meter(
     let mut bytes = 0u64;
     let mut hash = Sha256::new();
     loop {
-        if closing.load(Ordering::Acquire) {
+        if control.stopping() {
             return Err("下载已停止".into());
         }
         let length = stream.read(&mut buffer).map_err(|_| "媒体读取中断")?;
@@ -286,7 +267,7 @@ fn research_media_stream_checks_redirect_rules_length_and_format() {
     let mut stream = Cursor::new(bytes);
     let header = headers(&mut stream).unwrap();
     let mut output = Vec::new();
-    let closing = AtomicBool::new(false);
+    let closing = Control::default();
     let saved = meter(&mut stream, &mut output, false, header.size, &closing).unwrap();
     assert_eq!(output, body);
     assert_eq!(saved.extension, "jpg");

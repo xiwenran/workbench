@@ -1,5 +1,5 @@
 use super::{
-    history::{directory, trash::current_directory},
+    history::{directory, open_file, read_limited, trash::current_directory},
     Workspace,
 };
 use crate::{
@@ -8,6 +8,7 @@ use crate::{
 };
 use cap_std::{ambient_authority, fs::Dir};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     error::Error,
     io::ErrorKind,
@@ -86,10 +87,61 @@ pub(crate) fn read_active(
             id,
             active,
         )?
+        .map(public_job)
         .ok_or("没有找到该采集记录")?,
     };
     root.check(workspace, project)?;
     Ok(value)
+}
+
+pub(crate) fn retry_source(
+    workspace: &Workspace,
+    project: &str,
+    id: &str,
+) -> Result<(Value, Value), Box<dyn Error>> {
+    if !is_thread_id(id) {
+        return Err("采集任务编号无效".into());
+    }
+    let root = Anchor::open(workspace, project)?;
+    let collections = directory(&root.dir, Path::new(COLLECTIONS))?;
+    let dir = record_write::directory(&collections, id)?.ok_or("采集记录不可读取")?;
+    let identity = identify(&dir.try_clone()?.into_std_file())?;
+    let path = root.path.join(COLLECTIONS).join(id);
+    if !current_directory(&path, &identity) {
+        return Err("采集任务目录已变化".into());
+    }
+    let job = read_job(&dir, project, id, None)?.ok_or("采集记录不可读取")?;
+    if job["status"] == "unknown" {
+        return Err("上次任务的退出状态待确认，请先核对记录".into());
+    }
+    if !matches!(
+        job["status"].as_str(),
+        Some("failed" | "partial" | "blocked" | "cancelled")
+    ) {
+        return Err("此任务当前没有可重试项".into());
+    }
+    let bytes = read_limited(open_file(&dir, Path::new("request.json"))?, 32_000)?;
+    if let Some(expected) = job.get("requestSha256") {
+        if expected != &format!("{:x}", Sha256::digest(&bytes)) {
+            return Err("原始请求已变化，请核对本批之后重新输入链接".into());
+        }
+    }
+    let input: Value = serde_json::from_slice(&bytes)?;
+    if input["source"] != job["source"] {
+        return Err("原始请求与采集任务归属不符".into());
+    }
+    root.check(workspace, project)?;
+    if !current_directory(&path, &identity) {
+        return Err("采集任务目录已变化".into());
+    }
+    Ok((job, input))
+}
+
+fn public_job(mut job: Value) -> Value {
+    if let Some(object) = job.as_object_mut() {
+        object.remove("requestSha256");
+    }
+    job
 }
 
 struct Anchor {
@@ -247,6 +299,7 @@ fn read_job(
                     | "comparison"
                     | "accountId"
                     | "evidencePath"
+                    | "requestSha256"
             )
         });
     Ok(Some(value))

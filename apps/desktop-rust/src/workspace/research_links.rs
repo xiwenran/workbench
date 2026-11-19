@@ -39,7 +39,9 @@ impl LinkRun {
         let dir = collections.open_dir_nofollow(&id)?;
         let path = parent_path.join(&id);
         let identity = identify(&dir.try_clone()?.into_std_file())?;
+        let request_bytes = serde_json::to_vec_pretty(request)?;
         let job = json!({"id":id,"projectId":project,"source":request["source"],"target":target,"createdAt":now()?,
+            "requestSha256":format!("{:x}",Sha256::digest(&request_bytes)),
             "status":"running","title":"正在采集","message":"采集进行中，结果会保存到当前项目。","warnings":[],"items":[]});
         let initial = serde_json::to_vec_pretty(&job)?;
         let run = Self {
@@ -53,18 +55,21 @@ impl LinkRun {
             initial,
         };
         run.check(workspace)?;
-        create(
-            &run.dir,
-            "request.json",
-            &serde_json::to_vec_pretty(request)?,
-        )?;
+        create(&run.dir, "request.json", &request_bytes)?;
         run.check(workspace)?;
         JOB_RECORD.save(&run.dir, None, &run.initial, || run.check(workspace))?;
         Ok(run)
     }
 
     pub(crate) fn status(&self) -> Value {
-        self.job.clone()
+        super::public_job(self.job.clone())
+    }
+
+    pub(crate) fn cancel(mut self, workspace: &Workspace) -> Result<(), Box<dyn Error>> {
+        self.job["status"] = json!("cancelled");
+        self.job["title"] = json!("采集已停止");
+        self.job["message"] = json!("任务已停止，已保存的文件保留。");
+        self.checkpoint(workspace)
     }
 
     pub(crate) fn finish(
@@ -227,6 +232,22 @@ fn research_link_jobs_only_report_saved_results_after_evidence() {
     let job = read(&workspace, project_id, Read::Job(&failed_id)).unwrap();
     assert_eq!(job["status"], "failed");
     assert!(job["evidencePath"].is_null());
+    assert_eq!(
+        super::retry_source(&workspace, project_id, &failed_id)
+            .unwrap()
+            .1,
+        request
+    );
+    let stored_request = PathBuf::from(project["path"].as_str().unwrap())
+        .join(COLLECTIONS)
+        .join(&failed_id)
+        .join("request.json");
+    std::fs::write(
+        stored_request,
+        br#"{"source":"link","input":"https://example.com/unrelated"}"#,
+    )
+    .unwrap();
+    assert!(super::retry_source(&workspace, project_id, &failed_id).is_err());
 
     let request = json!({"source":"downloads","input":"已保存作品"});
     let mut batch = LinkRun::start(&workspace, project_id, &request, target).unwrap();

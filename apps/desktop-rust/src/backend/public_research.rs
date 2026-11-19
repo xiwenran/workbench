@@ -1,6 +1,8 @@
 use super::{formats, parse, Fetch, Page, MAX_BODY};
+use crate::backend::research_control::Control;
 use kuchikiki::traits::TendrilSink;
 use serde_json::{json, Value};
+use std::sync::Arc;
 use tauri::Url;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
@@ -63,6 +65,20 @@ pub(in crate::backend) struct WorkMedia {
 }
 
 pub(in crate::backend) fn batch_urls(input: &str) -> Result<Vec<Url>, String> {
+    let links = share_urls(input)?;
+    if links.iter().any(|url| {
+        url.scheme() != "https"
+            || url.port_or_known_default() != Some(443)
+            || !url.host_str().is_some_and(|host| {
+                (XHS.contains(&host) && host != "mall.xiaohongshu.com") || DOUYIN.contains(&host)
+            })
+    }) {
+        return Err("当前批量下载支持小红书和抖音的 HTTPS 作品分享链接".into());
+    }
+    Ok(links)
+}
+
+pub(in crate::backend) fn share_urls(input: &str) -> Result<Vec<Url>, String> {
     let mut remaining = input;
     let mut links = Vec::new();
     while let Some(begin) = [remaining.find("https://"), remaining.find("http://")]
@@ -74,16 +90,7 @@ pub(in crate::backend) fn batch_urls(input: &str) -> Result<Vec<Url>, String> {
         let end = remaining
             .find(|ch: char| ch.is_whitespace() || matches!(ch, '<' | '>' | '"' | '「' | '」'))
             .unwrap_or(remaining.len());
-        let url = share_url(&remaining[..end])?;
-        if url.scheme() != "https"
-            || url.port_or_known_default() != Some(443)
-            || !url.host_str().is_some_and(|host| {
-                (XHS.contains(&host) && host != "mall.xiaohongshu.com") || DOUYIN.contains(&host)
-            })
-        {
-            return Err("当前批量下载支持小红书和抖音的 HTTPS 作品分享链接".into());
-        }
-        links.push(url);
+        links.push(share_url(&remaining[..end])?);
         if links.len() > 10 {
             return Err("每批请提供 1 至 10 条作品分享链接".into());
         }
@@ -95,17 +102,27 @@ pub(in crate::backend) fn batch_urls(input: &str) -> Result<Vec<Url>, String> {
     Ok(links)
 }
 
-pub(in crate::backend) fn collect(start: &Url) -> Result<(Value, String), String> {
-    observe(start, false).map(|(item, body, _)| (item, body))
+pub(in crate::backend) fn collect(
+    start: &Url,
+    control: Arc<Control>,
+) -> Result<(Value, String), String> {
+    observe(start, false, control).map(|(item, body, _)| (item, body))
 }
 
-pub(in crate::backend) fn collect_media(start: &Url) -> Result<(Value, String, WorkMedia), String> {
-    let (item, body, media) = observe(start, true)?;
+pub(in crate::backend) fn collect_media(
+    start: &Url,
+    control: Arc<Control>,
+) -> Result<(Value, String, WorkMedia), String> {
+    let (item, body, media) = observe(start, true, control)?;
     Ok((item, body, media.ok_or("链接未返回可下载的作品")?))
 }
 
-fn observe(start: &Url, with_media: bool) -> Result<(Value, String, Option<WorkMedia>), String> {
-    let mut fetch = Fetch::new();
+fn observe(
+    start: &Url,
+    with_media: bool,
+    control: Arc<Control>,
+) -> Result<(Value, String, Option<WorkMedia>), String> {
+    let mut fetch = Fetch::controlled(control);
     let hosts = platform_hosts(start)?;
     let mut page = fetch.get_with(start, hosts, None, true)?;
     let hosts = platform_hosts(&page.url)?;
@@ -216,6 +233,19 @@ pub(in crate::backend) fn display_url(url: &Url) -> String {
     url.set_query(None);
     url.set_fragment(None);
     url.into()
+}
+
+pub(in crate::backend) fn legacy_link_matches(original: &Url, recorded: &Value) -> bool {
+    let Some(recorded) = recorded.as_str().and_then(|value| parse(value).ok()) else {
+        return false;
+    };
+    *original == recorded
+        || xhs_id(original)
+            .zip(xhs_id(&recorded))
+            .is_some_and(|(a, b)| a == b)
+        || douyin_id(original)
+            .zip(douyin_id(&recorded))
+            .is_some_and(|((_, a), (_, b))| a == b)
 }
 
 fn nonempty<'a>(text: &'a str, fallback: &'a str) -> &'a str {

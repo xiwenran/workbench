@@ -1,11 +1,11 @@
-use super::{error, json_response, Body};
+use super::{error, json_response, research_control::Control, Body};
 use http_body_util::{BodyExt, Limited};
 use hyper::{body::Incoming, Response as HttpResponse, StatusCode};
 use serde_json::{json, Value};
 use std::{
-    io::{Read, Write},
+    io::Read,
     net::{IpAddr, ToSocketAddrs},
-    process::Stdio,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tauri::Url;
@@ -77,6 +77,7 @@ fn parse(text: &str) -> Result<Url, String> {
 
 struct Fetch {
     deadline: Instant,
+    control: Option<Arc<Control>>,
 }
 
 struct Page {
@@ -89,6 +90,14 @@ impl Fetch {
     fn new() -> Self {
         Self {
             deadline: Instant::now() + Duration::from_secs(30),
+            control: None,
+        }
+    }
+
+    fn controlled(control: Arc<Control>) -> Self {
+        Self {
+            control: Some(control),
+            ..Self::new()
         }
     }
 
@@ -111,6 +120,13 @@ impl Fetch {
         let mut url = start.clone();
         let mut hosts = allowed_hosts;
         for _ in 0..=5 {
+            if self
+                .control
+                .as_ref()
+                .is_some_and(|control| control.stopping())
+            {
+                return Err("任务已停止".into());
+            }
             if research && hosts.is_empty() {
                 hosts = research::platform_hosts(&url)?;
             }
@@ -128,7 +144,13 @@ impl Fetch {
             if remaining.is_zero() {
                 return Err("链接读取超时".into());
             }
-            let response = request(&url, target.as_deref(), remaining, via_research_proxy)?;
+            let response = request(
+                &url,
+                target.as_deref(),
+                remaining,
+                via_research_proxy,
+                self.control.as_deref(),
+            )?;
             if matches!(response.status, 301 | 302 | 303 | 307 | 308) {
                 let linked = url
                     .join(&response.location)
@@ -222,6 +244,7 @@ fn request(
     target: Option<&str>,
     remaining: Duration,
     research: bool,
+    control: Option<&Control>,
 ) -> Result<Response, String> {
     let limit = if research { 3 * 1024 * 1024 } else { MAX_PAGE };
     let timeout = format!("{:.3}", remaining.as_secs_f64().max(0.001));
@@ -253,39 +276,22 @@ fn request(
         "url = {}\n",
         serde_json::to_string(url.as_str()).map_err(|_| "网页地址无法准备")?
     );
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "系统网页读取程序无法启动")?;
-    if !child
-        .stdin
-        .take()
-        .is_some_and(|mut stdin| stdin.write_all(input.as_bytes()).is_ok())
-    {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err("网页地址无法交给系统读取程序".into());
-    }
-    let mut raw = Vec::new();
-    let fetched = child
-        .stdout
-        .take()
-        .ok_or("网页响应无法读取")
-        .and_then(|output| {
-            output
-                .take((limit + MAX_LINK + 512) as u64)
-                .read_to_end(&mut raw)
-                .map(|_| ())
-                .map_err(|_| "网页响应读取中断")
-        });
-    if fetched.is_err() || raw.len() >= limit + MAX_LINK + 512 {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err("网页内容超过大小限制或读取中断".into());
-    }
-    if !child.wait().map_err(|_| "网页读取程序状态未知")?.success() {
+    let consume = |output: std::process::ChildStdout| {
+        let mut raw = Vec::new();
+        output
+            .take((limit + MAX_LINK + 512) as u64)
+            .read_to_end(&mut raw)
+            .map_err(|_| "网页响应读取中断")?;
+        if raw.len() >= limit + MAX_LINK + 512 {
+            return Err("网页内容超过大小限制".into());
+        }
+        Ok((raw, false))
+    };
+    let (raw, status) = match control {
+        Some(control) => control.execute(command, input.as_bytes(), consume),
+        None => Control::default().execute(command, input.as_bytes(), consume),
+    }?;
+    if !status.success() {
         return Err(if research {
             "研究代理或来源网站不可用，请检查内容雷达连接"
         } else {

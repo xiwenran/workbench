@@ -4766,6 +4766,8 @@ try {
       const index = button.dataset.researchJob;
       wasm.select_research_job(Number(index));
       researchList.querySelector(`[data-research-job="${index}"]`)?.focus({ preventScroll: true });
+    } else if (button.dataset.researchAction) {
+      wasm.research_job_action(Number(button.dataset.researchAction === 'retry'));
     } else if (button.id === 'research-copy') {
       const material = document.getElementById('research-copy-content');
       wasm.copy_research_material();

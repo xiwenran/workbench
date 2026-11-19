@@ -19,6 +19,7 @@ struct Research {
     pending: Option<(u32, bool)>,
     adding: Option<(u32, String)>,
     collecting: Option<(u32, String)>,
+    job_action: Option<(u32, String, String, bool)>,
     records: Vec<Value>,
     selected: Option<String>,
     detail: Option<Value>,
@@ -189,7 +190,107 @@ pub extern "C" fn poll_research_link() {
     });
 }
 
+#[no_mangle]
+pub extern "C" fn research_job_action(retry: u32) {
+    let retry = retry == 1;
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.job_action.is_some() {
+            return;
+        }
+        let (Some(project), Some(id), Some(detail)) =
+            (&state.project, &state.selected, &state.detail)
+        else {
+            return;
+        };
+        if detail["id"] != *id
+            || detail["projectId"] != *project
+            || !matches!(detail["source"].as_str(), Some("link" | "downloads"))
+            || if retry {
+                !matches!(
+                    detail["status"].as_str(),
+                    Some("failed" | "partial" | "cancelled" | "blocked")
+                )
+            } else {
+                detail["status"] != "running"
+            }
+        {
+            return;
+        }
+        let operation = if retry { "retry" } else { "cancel" };
+        let path = format!("/api/research/projects/{project}/jobs/{id}/{operation}");
+        let request = next_request();
+        state.job_action = Some((request, project.clone(), id.clone(), retry));
+        set(
+            NOTICE,
+            if retry {
+                "正在登记重试…"
+            } else {
+                "正在停止任务…"
+            },
+        );
+        unsafe { post(path.as_ptr(), path.len(), b"{}".as_ptr(), 2, request) };
+    });
+}
+
 pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
+    let job_action = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state
+            .job_action
+            .as_ref()
+            .is_some_and(|(pending, _, _, _)| *pending == request)
+        {
+            state.job_action.take()
+        } else {
+            None
+        }
+    });
+    if let Some((_, project, old, retry)) = job_action {
+        if let Some(record) = data.filter(|record| {
+            record["projectId"] == project
+                && if retry {
+                    status == 202 && record["id"].as_str().is_some_and(thread_id)
+                } else {
+                    matches!(status, 200 | 202) && record["id"] == old
+                }
+        }) {
+            let message = if retry {
+                "重试已开始。"
+            } else if record["status"] == "cancelled" {
+                "任务已停止，已保存文件保留。"
+            } else if record["status"] == "running" {
+                "停止请求已发出，正在等待任务退出。"
+            } else if record["status"] == "unknown" {
+                "任务退出状态待确认，请核对记录。"
+            } else {
+                "任务已有结果，已更新记录。"
+            };
+            set(NOTICE, message);
+            let reload = STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                if state.jobs
+                    && state.project.as_deref() == Some(project.as_str())
+                    && state.selected.as_deref() == Some(old.as_str())
+                {
+                    state.selected = record["id"].as_str().map(str::to_owned);
+                    true
+                } else {
+                    false
+                }
+            });
+            if reload {
+                open_research();
+            }
+        } else {
+            set(
+                NOTICE,
+                data.and_then(|data| data["error"].as_str())
+                    .unwrap_or("任务操作结果未确认，请刷新后核对。"),
+            );
+        }
+        return true;
+    }
     let collect = STATE.with(|state| {
         let mut state = state.borrow_mut();
         if state
@@ -388,6 +489,17 @@ fn render_detail(record: &Value) -> String {
     let message = field(record, "message", "");
     let status = label(&record["status"]);
     let mut html = format!("<h2>{title}</h2><p>{status} · {message}</p>");
+    if matches!(record["source"].as_str(), Some("link" | "downloads")) {
+        match record["status"].as_str() {
+            Some("running") => html.push_str(
+                "<button type=\"button\" data-research-action=\"cancel\">停止任务</button>",
+            ),
+            Some("failed" | "partial" | "cancelled" | "blocked") => html.push_str(
+                "<button type=\"button\" data-research-action=\"retry\">重试未完成项</button>",
+            ),
+            _ => (),
+        }
+    }
     if let Some(downloads) = record["downloads"]
         .as_array()
         .filter(|rows| !rows.is_empty())
