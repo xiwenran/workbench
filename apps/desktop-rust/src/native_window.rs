@@ -10,6 +10,12 @@ use std::time::{Duration, Instant};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 
+enum WindowMode {
+    Interactive,
+    ShareBackground,
+    Verify { attachment: bool },
+}
+
 pub fn run(mut args: impl Iterator<Item = OsString>, check: bool, cli_channel: Option<&'static str>) -> Result<(), Box<dyn Error>> {
     let (Some(resources), Some(renderer), Some(profile)) = (args.next(), args.next(), args.next())
     else {
@@ -33,10 +39,15 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool, cli_channel: O
         connection: Mutex::new(None),
     };
     let server = Server::start_with_cli(PathBuf::from(renderer).canonicalize()?, engine, cli_channel)?;
-    run_window(server, profile.join("webview"), profile_lock, check, with_attachment)
+    let mode = if check {
+        WindowMode::Verify { attachment: with_attachment }
+    } else {
+        WindowMode::Interactive
+    };
+    run_window(server, profile.join("webview"), profile_lock, mode)
 }
 
-pub(crate) fn run_production(resources: PathBuf, renderer: PathBuf) -> Result<(), Box<dyn Error>> {
+pub(crate) fn run_production(resources: PathBuf, renderer: PathBuf, share_background: bool) -> Result<(), Box<dyn Error>> {
     let profile = profile::production_profile()?;
     let engine = Engine {
         runtime: codex::Runtime::load(&resources)?,
@@ -46,10 +57,14 @@ pub(crate) fn run_production(resources: PathBuf, renderer: PathBuf) -> Result<()
         connection: Mutex::new(None),
     };
     let server = Server::start_production(renderer.canonicalize()?, engine, profile.projects)?;
-    run_window(server, profile.webview, profile.lock, false, false)
+    let mode = if share_background { WindowMode::ShareBackground } else { WindowMode::Interactive };
+    run_window(server, profile.webview, profile.lock, mode)
 }
 
-fn run_window(server: Server, webview: PathBuf, profile_lock: File, check: bool, with_attachment: bool) -> Result<(), Box<dyn Error>> {
+fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: WindowMode) -> Result<(), Box<dyn Error>> {
+    let check = matches!(mode, WindowMode::Verify { .. });
+    let with_attachment = matches!(mode, WindowMode::Verify { attachment: true });
+    let share_background = matches!(mode, WindowMode::ShareBackground);
     let verified_requests = server.window_check(with_attachment);
     let selected_images = server.selected_images.clone();
     let mut launch = Url::parse(&server.origin())?;
@@ -106,6 +121,8 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, check: bool,
                 .title("工作台")
                 .inner_size(1360.0, 900.0)
                 .min_inner_size(1000.0, 680.0)
+                .visible(!share_background)
+                .focused(!share_background)
                 .incognito(true)
                 .data_directory(webview)
                 .on_navigation(move |url| url.origin() == origin)
@@ -144,10 +161,21 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, check: bool,
         })
         .build(crate::app_context())?;
     let exit_code = app.run_return(|handle, event| {
-        if let RunEvent::Exit = event {
-            if let Ok(mut guard) = handle.state::<Mutex<Option<Server>>>().lock() {
-                guard.take();
+        match event {
+            RunEvent::Exit => {
+                if let Ok(mut guard) = handle.state::<Mutex<Option<Server>>>().lock() {
+                    guard.take();
+                }
             }
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { has_visible_windows:false, .. } if share_background => {
+                if let Some(window) = handle.get_webview_window("workbench") {
+                    if window.show().and_then(|_| window.set_focus()).is_err() {
+                        eprintln!("工作台窗口暂不可打开");
+                    }
+                }
+            }
+            _ => (),
         }
     });
     if exit_code == 0 {

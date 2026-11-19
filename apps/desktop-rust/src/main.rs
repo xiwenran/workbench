@@ -31,6 +31,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         return candidate::launch(None);
     }
     #[cfg(target_os = "macos")]
+    if args.next_if(|arg| arg == "--wechat-import-background").is_some() {
+        if args.next().is_some() {
+            return Err("微信分享后台启动参数无效".into());
+        }
+        return candidate::launch_wechat_background();
+    }
+    #[cfg(target_os = "macos")]
     if args.next_if(|arg| arg == "--mobile-ui-reader").is_some() {
         return mobile_ui::command(args);
     }

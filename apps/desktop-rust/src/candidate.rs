@@ -5,6 +5,15 @@ use std::path::{Path, PathBuf};
 const CANDIDATE_PROFILE: &str = "com.xili.contentworkbench.tauri-candidate";
 
 pub(crate) fn launch(check_profile: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
+    launch_bundle(check_profile, false)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn launch_wechat_background() -> Result<(), Box<dyn Error>> {
+    launch_bundle(None, true)
+}
+
+fn launch_bundle(check_profile: Option<PathBuf>, share_background: bool) -> Result<(), Box<dyn Error>> {
     let exe = std::env::current_exe()?;
     let resources = bundled_resources(&exe, cfg!(target_os = "macos"))?;
     let renderer = resources.join("renderer");
@@ -13,8 +22,8 @@ pub(crate) fn launch(check_profile: Option<PathBuf>) -> Result<(), Box<dyn Error
             return Err("候选应用的界面文件不完整".into());
         }
     }
-    if check_profile.is_none() && production_bundle(&resources)? {
-        return crate::native_window::run_production(resources, renderer);
+    if launch_production(&resources, check_profile.is_some(), share_background, cfg!(target_os = "macos"))? {
+        return crate::native_window::run_production(resources, renderer, share_background);
     }
     let check = check_profile.is_some();
     let profile = match check_profile {
@@ -25,6 +34,15 @@ pub(crate) fn launch(check_profile: Option<PathBuf>) -> Result<(), Box<dyn Error
         .map(OsString::from)
         .into_iter();
     crate::native_window::run(args, check, (!check).then_some("candidate"))
+}
+
+fn launch_production(resources: &Path, check: bool, share_background: bool, macos: bool)
+    -> Result<bool, Box<dyn Error>> {
+    let production = !check && production_bundle(resources)?;
+    if share_background && (!macos || !production) {
+        return Err("微信分享后台接收需要 Mac 正式版工作台".into());
+    }
+    Ok(production)
 }
 
 fn production_bundle(resources: &Path) -> Result<bool, Box<dyn Error>> {
@@ -99,5 +117,19 @@ mod tests {
         assert!(production_bundle(dir.path()).unwrap());
         std::fs::write(&manifest, r#"{"channel":"invalid"}"#).unwrap();
         assert!(production_bundle(dir.path()).is_err());
+    }
+
+    #[test]
+    fn only_the_macos_production_bundle_accepts_wechat_background_launch() {
+        let root = tempfile::tempdir().unwrap();
+        let manifest = root.path().join("candidate.json");
+        std::fs::write(&manifest, r#"{"channel":"candidate"}"#).unwrap();
+        assert!(!launch_production(root.path(), false, false, true).unwrap());
+        assert!(launch_production(root.path(), false, true, true).is_err());
+        std::fs::write(&manifest, r#"{"channel":"production"}"#).unwrap();
+        assert!(launch_production(root.path(), false, true, true).unwrap());
+        assert!(launch_production(root.path(), false, true, false).is_err());
+        assert!(launch_production(root.path(), true, true, true).is_err());
+        assert!(!launch_production(root.path(), true, false, true).unwrap());
     }
 }
