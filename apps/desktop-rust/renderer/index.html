@@ -443,7 +443,10 @@
           <div id="rongjing-actions"></div>
         </form>
         <section class="rongjing-results" aria-label="合成结果">
-          <div id="rongjing-collage-preview" role="status" hidden></div>
+          <section id="rongjing-collage-panel" aria-label="拼图预览" hidden>
+            <ul id="rongjing-collage-sources" aria-label="拼图图片"></ul>
+            <div id="rongjing-collage-preview" aria-live="polite"></div>
+          </section>
           <div id="rongjing-output"></div>
           <details id="rongjing-history-panel"><summary>合成历史</summary><div id="rongjing-history"></div></details>
         </section>

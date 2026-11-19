@@ -147,6 +147,7 @@ pub(super) enum Action {
     UpdateTemplate(String),
     Upload(String),
     Source(String, String),
+    SourceThumbnail(String, String),
     Start(String),
     History(String),
     Job(String, String),
@@ -193,6 +194,9 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
                 (&Method::POST, ["sources"]) => Some(Action::Upload(project)),
                 (&Method::GET, ["sources", source]) => {
                     Some(Action::Source(project, (*source).into()))
+                }
+                (&Method::GET, ["sources", source, "thumbnail"]) => {
+                    Some(Action::SourceThumbnail(project, (*source).into()))
                 }
                 (&Method::POST, ["jobs" | "operations"]) => Some(Action::Start(project)),
                 (&Method::POST, ["collage-preview"]) => Some(Action::CollagePreview(project)),
@@ -362,13 +366,15 @@ fn execute(
         }
         Action::CollagePreview(project) => {
             let input: Value = serde_json::from_slice(&body).map_err(|_| "拼图预览参数无效")?;
+            let index = input.get("previewPage").map_or(Some(0), Value::as_u64)
+                .filter(|index| *index < 200).ok_or("拼图预览页码无效")? as usize;
             let project_root = project_root(backend, &project)?;
             let _renderer = backend.rongjing.renderer.lock().map_err(|_| "图片处理暂不可用")?;
-            let job = collage::Job::load(backend, &root, &project, &project_root, &input, ImageFormat::Png, true)?;
-            let file = job.preview()?;
+            let job = collage::Job::load(backend, &root, &project, &project_root, &input, ImageFormat::Png, Some(index))?;
+            let (file, index, total) = job.preview()?;
             let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
             let id = keep_preview(&mut previews.results, file, MAX_PREVIEW)?;
-            json!({"previewId": id, "projectId": project})
+            json!({"previewId": id, "projectId": project, "pageIndex":index, "totalPages":total})
         }
         Action::CollageTemplates => {
             let _guard = backend.rongjing.registration.lock().map_err(|_| "拼图模板当前不可用")?;
@@ -438,6 +444,19 @@ fn execute(
             let project_root = project_root(backend, &project)?;
             let (file, directory) = source_path(backend, &project, &project_root, &source)?;
             return image_response(file, &directory);
+        }
+        Action::SourceThumbnail(project, source) => {
+            let project_root = project_root(backend, &project)?;
+            let (file, directory) = source_path(backend, &project, &project_root, &source)?;
+            let _renderer = backend.rongjing.renderer.lock().map_err(|_| "图片处理暂不可用")?;
+            let bytes = read_file(&directory, &file, MAX_INPUT)?;
+            let image = image::DynamicImage::ImageRgb8(decode(&bytes)?).thumbnail(160, 160);
+            let mut encoded = Cursor::new(Vec::new());
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 82)
+                .encode_image(&image).map_err(|_| "无法生成图片缩略图")?;
+            let mut result = response(StatusCode::OK, "image/jpeg", encoded.into_inner());
+            result.headers_mut().insert(header::CACHE_CONTROL, hyper::header::HeaderValue::from_static("private, max-age=300"));
+            return Ok(result);
         }
         Action::Start(project) => {
             let input: Value = serde_json::from_slice(&body).map_err(|_| "任务参数无效")?;
@@ -1006,7 +1025,7 @@ fn start(
     };
     let (work, total, keys, kind) = match input["kind"].as_str() {
         Some("collage") => {
-            let job = collage::Job::load(backend, root, project, &project_root, input, format, false)?;
+            let job = collage::Job::load(backend, root, project, &project_root, input, format, None)?;
             let total = job.total();
             (ImageJob::Collage(job), total, Vec::new(), Some("collage"))
         }

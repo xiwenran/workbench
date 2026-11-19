@@ -11,6 +11,7 @@ const SOURCES: u32 = 16;
 const OUTPUT: u32 = 17;
 const HISTORY: u32 = 18;
 const COLLAGE_PREVIEW: u32 = 52;
+const COLLAGE_SOURCES: u32 = 53;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Request {
@@ -41,6 +42,9 @@ struct Page {
     collage_open: bool,
     next_collage_preview: Option<Value>,
     collage_response_current: bool,
+    collage_items: Vec<(usize, bool)>,
+    collage_current: Option<usize>,
+    collage_page: usize,
 }
 
 thread_local! { static PAGE: RefCell<Page> = RefCell::new(Page::default()); }
@@ -56,6 +60,10 @@ pub(super) fn workspace(value: &Value) {
             if page.project.as_deref() != Some(id) {
                 page.project = Some(id.to_owned());
                 page.sources.clear();
+                page.collage_items.clear();
+                page.collage_current = None;
+                page.collage_page = 0;
+                markup_for(COLLAGE_SOURCES, "");
                 page.group.clear();
                 page.job = Value::Null;
                 page.submission = None;
@@ -83,8 +91,21 @@ pub(super) fn receive(id: u32, status: u32, value: Option<&Value>) -> bool {
             if std::mem::take(&mut page.collage_response_current) {
                 let preview = value.filter(|data| status == 200 &&
                     page.project.as_deref() == data["projectId"].as_str());
-                if let Some(id) = preview.and_then(|data| data["previewId"].as_str()).filter(|id| thread_id(id)) {
-                    markup_for(COLLAGE_PREVIEW, &format!("<img src=\"/api/rongjing/previews/{id}\" alt=\"拼图第一页预览\">"));
+                if let Some((preview_id, index, total)) = preview.and_then(|data| {
+                    let preview_id = data["previewId"].as_str().filter(|id| thread_id(id))?;
+                    let index = data["pageIndex"].as_u64()?;
+                    let total = data["totalPages"].as_u64()?;
+                    (index < total && total <= 200 && index as usize == page.collage_page)
+                        .then_some((preview_id, index, total))
+                }) {
+                    let mut markup = format!("<img src=\"/api/rongjing/previews/{preview_id}\" alt=\"拼图预览\">");
+                    if total > 1 {
+                        let previous = if index == 0 { " disabled" } else { "" };
+                        let next = if index + 1 >= total { " disabled" } else { "" };
+                        write!(markup,"<div class=\"rongjing-collage-pages\"><button type=\"button\" data-collage-action=\"page\" data-collage-index=\"{}\"{previous}>上一张</button><span>{} / {total}</span><button type=\"button\" data-collage-action=\"page\" data-collage-index=\"{}\"{next}>下一张</button></div>",
+                            index.saturating_sub(1),index+1,index+1).unwrap();
+                    }
+                    markup_for(COLLAGE_PREVIEW, &markup);
                 } else {
                     let error = value.and_then(|data| data["error"].as_str()).unwrap_or("拼图预览未生成");
                     markup_for(COLLAGE_PREVIEW, &format!("<p>{}</p>", escape(error)));
@@ -250,6 +271,10 @@ pub unsafe extern "C" fn finish_rongjing_import(ptr: *mut u8, len: usize) {
                 .collect::<Vec<_>>();
             if !files.is_empty() {
                 page.sources = files;
+                page.collage_items = (0..page.sources.len()).map(|index| (index, true)).collect();
+                page.collage_current = None;
+                page.collage_page = 0;
+                page.render_collage_sources();
                 page.group = value["group"]
                     .as_str()
                     .filter(|name| !name.is_empty())
@@ -322,8 +347,18 @@ pub unsafe extern "C" fn preview_rongjing_collage(ptr: *mut u8, len: usize) {
         } else if page.importing {
             markup_for(COLLAGE_PREVIEW, "<p>正在导入图片…</p>");
         } else {
+            if value["keepPage"] != true {
+                page.collage_page = 0;
+                if page.collage_current.take().is_some() {
+                    page.render_collage_sources();
+                }
+            }
+            if page.show_original() {
+                return;
+            }
             match page.collage_payload(&value) {
-                Ok(payload) => {
+                Ok(mut payload) => {
+                    payload["previewPage"] = json!(page.collage_page);
                     page.next_collage_preview = Some(payload);
                     markup_for(COLLAGE_PREVIEW, "<p>正在生成预览…</p>");
                     page.request_collage_preview();
@@ -331,6 +366,47 @@ pub unsafe extern "C" fn preview_rongjing_collage(ptr: *mut u8, len: usize) {
                 Err(error) => markup_for(COLLAGE_PREVIEW, &format!("<p>{}</p>", escape(&error))),
             }
         }
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn edit_rongjing_collage_sources(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else { return; };
+    PAGE.with(|page| {
+        let mut page = page.borrow_mut();
+        if page.importing { return; }
+        let index = value["index"].as_u64().and_then(|index| usize::try_from(index).ok());
+        match (value["action"].as_str(),index) {
+            (Some("view"),Some(index)) if index < page.sources.len() => page.collage_current = Some(index),
+            (Some("composite"),_) => page.collage_current = None,
+            (Some("page"),Some(index)) if index < 200 => {
+                page.collage_page = index;
+                page.collage_current = None;
+            }
+            (Some("include"),Some(index)) => {
+                if let (Some(item),Some(included)) = (
+                    page.collage_items.iter_mut().find(|item|item.0==index),value["included"].as_bool(),
+                ) { item.1 = included; }
+                page.collage_page = 0;
+            }
+            (Some("move"),Some(index)) => {
+                let Some(from) = page.collage_items.iter().position(|item|item.0==index) else { return; };
+                let to = value["target"].as_u64().and_then(|target| {
+                    page.collage_items.iter().position(|item|item.0==target as usize)
+                }).or_else(|| value["step"].as_i64().filter(|step| matches!(*step, -1 | 1)).and_then(|step| {
+                    from.checked_add_signed(step as isize).filter(|to| *to < page.collage_items.len())
+                }));
+                if let Some(to) = to {
+                    let item = page.collage_items.remove(from);
+                    page.collage_items.insert(to,item);
+                    page.collage_page = 0;
+                }
+            }
+            _ => return,
+        }
+        page.render_collage_sources();
+        page.render_controls();
     });
 }
 
@@ -422,7 +498,7 @@ impl Page {
     }
 
     fn collage_payload(&self, value: &Value) -> Result<Value, String> {
-        if self.sources.is_empty() {
+        if !self.collage_items.iter().any(|(_,included)| *included) {
             return Err("请先选择拼图图片。".into());
         }
         if let Some(error) = value["collageTextError"].as_str() {
@@ -434,11 +510,34 @@ impl Page {
             Some(value["collageBackgroundId"].as_str().filter(|id| !id.is_empty())
                 .ok_or("请先选择并上传背景图。")?)
         } else { None };
-        let sources: Vec<_> = self.sources.iter().map(|(id,_)| json!({"sourceId":id})).collect();
+        let sources: Vec<_> = self.collage_items.iter().filter(|(_,included)|*included)
+            .map(|(index,_)|json!({"sourceId":self.sources[*index].0})).collect();
         Ok(json!({"kind":"collage","format":value["format"],"sources":sources,"appearance":{"background":background,"textLayer":value["collageTextLayer"]},
             "diversify":value["collageDiversify"],"variationKey":value["variationKey"],
             "backgroundId":background_id,"backgroundBlur":value["collageBlur"].as_str().and_then(|text| text.parse::<u32>().ok()).unwrap_or(32),
             "sourceName":format!("{}-拼图",self.group),"template":template}))
+    }
+
+    fn show_original(&self) -> bool {
+        let Some(project) = self.project.as_deref() else { return false; };
+        let Some((source,name)) = self.collage_current.and_then(|index|self.sources.get(index)) else { return false; };
+        markup_for(COLLAGE_PREVIEW, &format!("<img src=\"/api/projects/{project}/rongjing/sources/{source}\" alt=\"{}\"><div class=\"rongjing-collage-pages\"><button type=\"button\" data-collage-action=\"composite\">返回拼图预览</button></div>",escape(name)));
+        true
+    }
+
+    fn render_collage_sources(&self) {
+        let Some(project) = self.project.as_deref() else { return; };
+        let mut markup = String::new();
+        for (position, (index,included)) in self.collage_items.iter().enumerate() {
+            let (source,name) = &self.sources[*index];
+            let name = escape(name);
+            let checked = if *included { " checked" } else { "" };
+            let selected = self.collage_current == Some(*index);
+            let first = if position == 0 { " disabled" } else { "" };
+            let last = if position + 1 == self.collage_items.len() { " disabled" } else { "" };
+            write!(markup,"<li data-collage-tile=\"{index}\"><button type=\"button\" draggable=\"true\" data-collage-action=\"view\" data-collage-index=\"{index}\" aria-current=\"{selected}\" title=\"{name}\"><img loading=\"lazy\" decoding=\"async\" src=\"/api/projects/{project}/rongjing/sources/{source}/thumbnail\" alt=\"\"><span>{name}</span></button><label><input type=\"checkbox\" data-collage-action=\"include\" data-collage-index=\"{index}\"{checked}>参与拼图</label><div><button type=\"button\" data-collage-action=\"move\" data-collage-index=\"{index}\" data-step=\"-1\" aria-label=\"将{name}左移\"{first}>←</button><button type=\"button\" data-collage-action=\"move\" data-collage-index=\"{index}\" data-step=\"1\" aria-label=\"将{name}右移\"{last}>→</button></div></li>").unwrap();
+        }
+        markup_for(COLLAGE_SOURCES,&markup);
     }
 
     fn request_collage_preview(&mut self) {
@@ -537,7 +636,7 @@ impl Page {
             markup_for(SOURCES, "");
         }
         let project = self.project.as_deref().unwrap_or_default();
-        let collage = if self.can_start() { "" } else { " disabled" };
+        let collage = if self.can_start() && self.collage_items.iter().any(|(_,included)|*included) { "" } else { " disabled" };
         let batch = if self.can_start() && !self.templates.is_empty() { "" } else { " disabled" };
         let mut output = format!("<div class=\"rongjing-actions\"><input type=\"hidden\" name=\"project\" value=\"{project}\"><button type=\"submit\" value=\"batch\" formnovalidate{batch}>合成图片</button><button type=\"submit\" value=\"collage\"{collage}>生成拼图</button>");
         if self.running() {

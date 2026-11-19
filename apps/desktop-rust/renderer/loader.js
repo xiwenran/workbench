@@ -256,6 +256,7 @@ const elements = new Map([
   [50, document.getElementById('products-content')],
   [51, document.getElementById('product-preview-content')],
   [52, document.getElementById('rongjing-collage-preview')],
+  [53, document.getElementById('rongjing-collage-sources')],
 ]);
 let wasm;
 let eventSource;
@@ -931,16 +932,73 @@ function collageFormInput(fields) {
   return input;
 }
 
-function refreshCollagePreview() {
+function refreshCollagePreview(keepPage = false) {
   const open = document.getElementById('rongjing-collage-settings').open;
   const fields = new FormData(rongjingForm);
   const background = fields.get('collageBackground');
   document.getElementById('rongjing-collage-background-choice').hidden = background !== 'image';
   document.getElementById('rongjing-collage-blur').hidden = background === 'color';
   document.getElementById('rongjing-collage-background-notice').hidden = background !== 'image';
-  document.getElementById('rongjing-collage-preview').hidden = !open;
-  const data = open ? collageFormInput(fields) : null;
+  document.getElementById('rongjing-collage-panel').hidden = !open;
+  const data = open ? {...collageFormInput(fields), keepPage:keepPage === true} : null;
   transfer(JSON.stringify(data), (ptr, len) => wasm.preview_rongjing_collage(ptr, len));
+}
+
+function bindCollageSources() {
+  const panel = document.getElementById('rongjing-collage-panel');
+  const list = document.getElementById('rongjing-collage-sources');
+  let dragged;
+  function edit(action, control) {
+    const scroll = list.scrollLeft;
+    transfer(JSON.stringify(action), (ptr, len) => wasm.edit_rongjing_collage_sources(ptr, len));
+    list.scrollLeft = scroll;
+    if (control && list.contains(control) === false) {
+      const next = list.querySelector(`[data-collage-action="${action.action}"][data-collage-index="${action.index}"]${action.step ? `[data-step="${action.step}"]` : ''}`);
+      if (next && !next.disabled) next.focus({preventScroll:true});
+    }
+    refreshCollagePreview(true);
+  }
+  panel.addEventListener('click', event => {
+    const control = event.target.closest('button[data-collage-action]');
+    if (!control || control.disabled) return;
+    const {collageAction, collageIndex, step} = control.dataset;
+    edit({action:collageAction, index:Number(collageIndex), step:step ? Number(step) : null}, control);
+  });
+  list.addEventListener('change', event => {
+    const control = event.target.closest('input[data-collage-action="include"]');
+    if (control) edit({action:'include', index:Number(control.dataset.collageIndex), included:control.checked}, control);
+  });
+  list.addEventListener('dragstart', event => {
+    const tile = event.target.closest('[data-collage-tile]');
+    if (!tile) return;
+    dragged = Number(tile.dataset.collageTile);
+    event.dataTransfer.setData('text/plain', String(dragged));
+    event.dataTransfer.effectAllowed = 'move';
+  });
+  list.addEventListener('dragend', () => { dragged = undefined; });
+  list.addEventListener('dragover', event => {
+    if (dragged !== undefined && event.target.closest('[data-collage-tile]')) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+    }
+  });
+  list.addEventListener('drop', event => {
+    const tile = event.target.closest('[data-collage-tile]');
+    if (dragged === undefined || !tile) return;
+    event.preventDefault();
+    const index = dragged, target = Number(tile.dataset.collageTile);
+    dragged = undefined;
+    if (index !== target) edit({action:'move',index,target});
+  });
+  list.addEventListener('wheel', event => {
+    const max = list.scrollWidth - list.clientWidth;
+    if (max <= 0 || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    const distance = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? list.clientWidth : 1);
+    const next = Math.max(0, Math.min(max, list.scrollLeft + distance));
+    if (next === list.scrollLeft) return;
+    event.preventDefault();
+    list.scrollLeft = next;
+  }, {passive:false});
 }
 
 function bindCollageTexts(details) {
@@ -4023,6 +4081,7 @@ try {
     }
   });
   const collageSettings = document.getElementById('rongjing-collage-settings');
+  bindCollageSources();
   bindCollageTemplates(collageSettings);
   bindCollageTexts(collageSettings);
   collageSettings.addEventListener('toggle', refreshCollagePreview);

@@ -237,6 +237,15 @@ body { margin: 0; }
 #rongjing-collage-background-notice { overflow-wrap: anywhere; font-size: 12px; }
 #rongjing-collage-preview { margin-bottom: 12px; }
 #rongjing-collage-preview img { display: block; width: auto; max-width: 100%; max-height: 60vh; object-fit: contain; margin: 0 auto; }
+#rongjing-collage-sources { display: flex; gap: 8px; list-style: none; padding: 4px; margin: 0 0 12px; overflow-x: auto; }
+#rongjing-collage-sources:empty { display: none; }
+#rongjing-collage-sources li { flex: 0 0 96px; display: grid; gap: 4px; font-size: 12px; }
+#rongjing-collage-sources button[data-collage-action=view] { display: grid; gap: 2px; min-width: 0; padding: 3px; background: #fff; border: 1px solid #d6d6d6; border-radius: 6px; cursor: grab; }
+#rongjing-collage-sources button[aria-current=true] { outline: 2px solid #07a657; outline-offset: 1px; }
+#rongjing-collage-sources img { display: block; width: 88px; height: 64px; object-fit: contain; }
+#rongjing-collage-sources span { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+#rongjing-collage-sources li div { display: flex; gap: 4px; }
+.rongjing-collage-pages { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 8px; }
 .rongjing-actions { margin-top: 12px; }
 .rongjing-actions button[type=submit]:enabled { color: #fff; background: #365bd5; border-color: #365bd5; cursor: pointer; }
 .rongjing-actions p { width: 100%; margin: 0; color: #555; }

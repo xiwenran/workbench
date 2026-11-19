@@ -18,6 +18,7 @@ pub(super) struct Job {
     name: String,
     sources: Vec<Source>,
     pages: Vec<Range<usize>>,
+    preview_page: Option<(usize, usize)>,
     background: Option<Source>,
     blur: u32,
     format: ImageFormat,
@@ -49,7 +50,7 @@ impl Job {
         project: &Path,
         input: &Value,
         format: ImageFormat,
-        first_page: bool,
+        preview_index: Option<usize>,
     ) -> Result<Self, String> {
         if input.get("outputDirectory").is_some() {
             return Err("先在项目内生成，再用「保存成品」选择目标目录".into());
@@ -86,19 +87,29 @@ impl Job {
         } else {
             layout.output_count
         };
-        let mut pages = split(selected.len(), layout.capacity(), requested);
-        if first_page {
-            pages.truncate(1);
-        }
-        let end = pages.last().ok_or("没有可拼图的图片")?.end;
-        let sources = selected[..end]
-            .iter()
-            .map(|source| {
+        let planned = split(selected.len(), layout.capacity(), requested);
+        let preview_page = preview_index.map(|index| (index, planned.len()));
+        let groups = if let Some(index) = preview_index {
+            let chosen = planned.get(index).ok_or("拼图预览页码超出范围")?.clone();
+            if appearance == Appearance::Auto && index > 0 {
+                vec![planned[0].clone(), chosen]
+            } else {
+                vec![chosen]
+            }
+        } else {
+            planned
+        };
+        let mut sources = Vec::new();
+        let mut pages = Vec::with_capacity(groups.len());
+        for group in groups {
+            let start = sources.len();
+            for source in &selected[group] {
                 let id = source["sourceId"].as_str().ok_or("请先导入拼图来源")?;
                 let (file, root) = source_path(backend, project_id, project, id)?;
-                capture(file, root)
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+                sources.push(capture(file, root)?);
+            }
+            pages.push(start..sources.len());
+        }
         let background = if input["backgroundId"].is_null() {
             if appearance == Appearance::Image {
                 return Err("请先上传拼图背景图".into());
@@ -136,6 +147,7 @@ impl Job {
             name,
             sources,
             pages,
+            preview_page,
             background,
             blur,
             format,
@@ -151,15 +163,23 @@ impl Job {
         self.pages.len()
     }
 
-    pub(super) fn preview(&self) -> Result<std::fs::File, String> {
+    pub(super) fn preview(&self) -> Result<(std::fs::File, usize, usize), String> {
+        let (index, total) = self.preview_page.unwrap_or((0, self.pages.len()));
         let mut backdrop = self.backdrop()?;
-        let picture = self.render(&self.sources, &mut backdrop, || Ok(()))?;
-        let picture = self.variant(picture, "collage-preview", 0);
+        let first = self.pages.first().ok_or("本次没有可拼图的图片")?;
+        let page = if self.preview_page.is_some() && self.pages.len() > 1 {
+            self.render(&self.sources[first.clone()], &mut backdrop, || Ok(()))?;
+            self.pages.last().ok_or("本次没有可预览的拼图")?
+        } else {
+            first
+        };
+        let picture = self.render(&self.sources[page.clone()], &mut backdrop, || Ok(()))?;
+        let picture = self.variant(picture, "collage-preview", index);
         let mut file = tempfile::tempfile().map_err(|_| "无法暂存拼图预览")?;
         picture
             .write_to(&mut file, ImageFormat::Png)
             .map_err(|_| "无法生成拼图预览")?;
-        Ok(file)
+        Ok((file, index, total))
     }
 
     fn variant(&self, picture: RgbImage, fallback_key: &str, index: usize) -> RgbImage {
@@ -632,6 +652,7 @@ fn rongjing_collage_keeps_hero_order_spacing_and_output_size() {
         layout,
         sources,
         pages: vec![0..3],
+        preview_page: None,
         background: None,
         blur: 0,
         format: ImageFormat::Png,
@@ -642,7 +663,7 @@ fn rongjing_collage_keeps_hero_order_spacing_and_output_size() {
         variation: Level::None,
         variation_key: None,
     };
-    let mut file = job.preview().unwrap();
+    let (mut file, _, _) = job.preview().unwrap();
     use std::io::{Read, Seek};
     file.rewind().unwrap();
     let mut bytes = Vec::new();
@@ -667,6 +688,14 @@ fn rongjing_collage_keeps_hero_order_spacing_and_output_size() {
         job.variant(first.clone(), "preview", 0),
         job.variant(first, "export", 0)
     );
+    job.pages = vec![0..1, 1..2];
+    job.preview_page = Some((2, 4));
+    let (mut later, index, total) = job.preview().unwrap();
+    assert_eq!((index, total), (2, 4));
+    bytes.clear();
+    later.rewind().unwrap();
+    later.read_to_end(&mut bytes).unwrap();
+    assert_eq!(decode(&bytes).unwrap(), job.variant(next, "export", index));
     assert_eq!(split(10, 4, 0), vec![0..4, 4..8, 8..10]);
     assert_eq!(split(10, 4, 4), vec![0..3, 3..6, 6..8, 8..10]);
 }
