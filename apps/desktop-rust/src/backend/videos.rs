@@ -364,6 +364,11 @@ struct Media {
     range: Result<Option<(u64, u64)>, ()>,
 }
 
+pub(super) fn scoped_mp4(root:&Path,relative:&str,range:Option<&str>)->Result<Response<Body>,String> {
+    let file=open_file(root,relative).map_err(|(_,message)|message.to_owned())?;
+    Ok(Media::prepare(file,"video/mp4",range).map_err(|(_,message)|message.to_owned())?.response(false))
+}
+
 impl Media {
     fn prepare(mut file: File, mime: &'static str, range: Option<&str>) -> Result<Self, Failure> {
         let size = file.metadata().map_err(file_error)?.len();

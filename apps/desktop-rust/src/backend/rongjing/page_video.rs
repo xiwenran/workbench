@@ -1,0 +1,253 @@
+use super::{
+    check_running, decode, ensure_directory, inspect, read_file, safe_name, source_path, template,
+    unchanged, unique_directory, verify_output_project, Backend, Group, RunningJob, Source,
+    Template, MAX_INPUT, MAX_PREVIEW,
+};
+use crate::media::{
+    self,
+    video::pages::{Encoder, Timeline},
+    Fit, Surface,
+};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::Path,
+};
+use uuid::Uuid;
+
+pub(super) struct Job {
+    groups: Vec<Group>,
+    templates: BTreeMap<String, Template>,
+    timeline: Timeline,
+    width: u32,
+    strength: u8,
+}
+
+impl Job {
+    pub(super) fn load(
+        backend: &Backend,
+        root: &Path,
+        project: &str,
+        project_root: &Path,
+        input: &Value,
+    ) -> Result<Self, String> {
+        if input.get("outputDirectory").is_some() {
+            return Err("先在项目内生成，再用「保存成品」选择目标目录".into());
+        }
+        if input.get("musicMode").is_some_and(|mode| mode != "none") {
+            return Err("请先选择无配乐，翻页音乐库接入待完成".into());
+        }
+        let number = |key: &str, min: f64, max: f64| {
+            input[key]
+                .as_f64()
+                .filter(|n| (min..=max).contains(n))
+                .ok_or_else(|| format!("翻页参数 {key} 超出范围"))
+        };
+        let hold = number("holdSeconds", 0.1, 60.0)?;
+        let turn = number("turnSeconds", 0.1, 5.0)?;
+        let fps = input["fps"]
+            .as_u64()
+            .filter(|n| (1..=60).contains(n))
+            .ok_or("翻页帧率须为 1 至 60")? as u32;
+        let mirror = match input["direction"].as_str() {
+            Some("right_to_left") => false,
+            Some("left_to_right") => true,
+            _ => return Err("请选择翻页方向".into()),
+        };
+        let width = input
+            .get("maxWidth")
+            .map_or(Some(0), Value::as_u64)
+            .filter(|w| matches!(*w, 0 | 1920 | 2560 | 3840))
+            .ok_or("翻页输出宽度无效")? as u32;
+        let strength = input["realismStrength"]
+            .as_u64()
+            .filter(|n| *n <= 100)
+            .ok_or("实拍强度无效")? as u8;
+        let realism = input["realismEnabled"].as_bool().ok_or("实拍选项无效")?;
+        let plans = input["groups"]
+            .as_array()
+            .filter(|rows| (1..=100).contains(&rows.len()))
+            .ok_or("请选择页面分组")?;
+        let mut groups = Vec::new();
+        let mut templates = BTreeMap::new();
+        let mut group_ids = HashSet::new();
+        let mut result_count = 0;
+        for group in plans {
+            let id = group["id"]
+                .as_str()
+                .filter(|id| !id.is_empty() && id.len() <= 256)
+                .ok_or("页面分组标识无效")?;
+            if !group_ids.insert(id) {
+                return Err("页面分组重复".into());
+            }
+            let pages = group["sources"]
+                .as_array()
+                .filter(|items| (1..=200).contains(&items.len()))
+                .ok_or("每组请选择 1 到 200 张页面")?;
+            if pages.len() as f64 * (hold + turn) > 7200.0 {
+                return Err("单个翻页视频预计超过两小时".into());
+            }
+            let chosen = group["templateKeys"]
+                .as_array()
+                .filter(|items| (1..=100).contains(&items.len()))
+                .ok_or("请选择屏幕模板")?;
+            result_count += chosen.len();
+            if result_count > 100 {
+                return Err("一次翻页导出最多生成 100 个视频".into());
+            }
+            let mut keys = Vec::new();
+            for key in chosen {
+                let key = key.as_str().ok_or("屏幕模板标识无效")?;
+                if keys.iter().any(|prior: &String| prior == key) {
+                    return Err("页面组中的屏幕模板重复".into());
+                }
+                if !templates.contains_key(key) {
+                    let saved = template(root, key)?;
+                    if saved.info["template_type"] != "screen" {
+                        return Err("翻页视频请选择屏幕模板".into());
+                    }
+                    templates.insert(key.to_owned(), saved);
+                }
+                keys.push(key.to_owned());
+            }
+            let inputs = pages
+                .iter()
+                .map(|page| {
+                    let id = page["sourceId"].as_str().ok_or("请先导入翻页图片")?;
+                    let (file, root) = source_path(backend, project, project_root, id)?;
+                    let bytes = read_file(&root, &file, MAX_INPUT)?;
+                    inspect(&bytes)?;
+                    Ok(Source {
+                        file,
+                        root,
+                        digest: Sha256::digest(bytes).into(),
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            groups.push(Group {
+                id: id.to_owned(),
+                name: safe_name(group["name"].as_str().unwrap_or("页面翻页")),
+                inputs,
+                keys,
+            });
+        }
+        Ok(Self {
+            groups,
+            templates,
+            timeline: Timeline {
+                hold,
+                turn,
+                fps,
+                mirror,
+            },
+            width,
+            strength: if realism { strength } else { 0 },
+        })
+    }
+
+    pub(super) fn total(&self) -> usize {
+        self.groups.iter().map(|group| group.keys.len()).sum()
+    }
+    pub(super) fn keys(&self) -> Vec<String> {
+        self.templates.keys().cloned().collect()
+    }
+
+    pub(super) fn run(
+        self,
+        backend: &Backend,
+        job: &RunningJob,
+        project: &Path,
+        visuals: &Path,
+        backgrounds: &Path,
+        identity: (u64, u64),
+        id: &str,
+    ) -> Result<(), String> {
+        let encoder =
+            Encoder::load(backend.engine.runtime.resources()).map_err(|error| error.to_string())?;
+        for group in self.groups {
+            check_running(backend, job)?;
+            verify_output_project(backend, job, project, identity)?;
+            let directory = unique_directory(visuals, &group.name)?;
+            let mut names = HashSet::new();
+            for key in &group.keys {
+                check_running(backend, job)?;
+                let template = &self.templates[key];
+                let background = decode(&unchanged(
+                    backgrounds,
+                    &template.background,
+                    MAX_PREVIEW,
+                    &template.digest,
+                )?)?;
+                let scratch = tempfile::Builder::new()
+                    .prefix(".page-video-")
+                    .tempdir_in(&directory)
+                    .map_err(|_| "无法创建翻页视频暂存目录")?;
+                let pending = tempfile::Builder::new()
+                    .suffix(".mp4")
+                    .tempfile_in(scratch.path())
+                    .map_err(|_| "无法创建翻页视频暂存文件")?
+                    .into_temp_path();
+                let active = || check_running(backend, job);
+                encoder
+                    .render(
+                        &pending,
+                        group.inputs.len(),
+                        &self.timeline,
+                        |index| {
+                            let source = &group.inputs[index];
+                            let page = decode(&unchanged(
+                                &source.root,
+                                &source.file,
+                                MAX_INPUT,
+                                &source.digest,
+                            )?)?;
+                            media::compose(
+                                page,
+                                background.clone(),
+                                template.points,
+                                Fit::Cover,
+                                self.width,
+                                template.output,
+                                self.strength,
+                                Surface::Screen,
+                            )
+                            .map_err(str::to_owned)
+                        },
+                        active,
+                    )
+                    .map_err(|error| error.to_string())?;
+                active()?;
+                verify_output_project(backend, job, project, identity)?;
+                let label = safe_name(template.info["name"].as_str().unwrap_or(key));
+                let filename = (1..)
+                    .map(|number| {
+                        if number == 1 {
+                            format!("{label}.mp4")
+                        } else {
+                            format!("{label}_{number}.mp4")
+                        }
+                    })
+                    .find(|name| names.insert(name.to_lowercase()))
+                    .ok_or("翻页成品名称无效")?;
+                let file = directory.join(&filename);
+                pending
+                    .persist_noclobber(&file)
+                    .map_err(|_| "翻页视频成品保存失败")?;
+                let relative = file
+                    .strip_prefix(project)
+                    .map_err(|_| "成品不属于当前项目")?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let mut row = job.row.lock().map_err(|_| "翻页任务状态不可用")?;
+                let results = row["results"].as_array_mut().ok_or("翻页任务状态不可用")?;
+                let index = results.len();
+                results.push(json!({"id":Uuid::new_v4(),"groupId":group.id,"templateKey":key,"artifactId":format!("rongjing::{id}:{index}"),
+                    "imagePath":relative,"kind":"video","sourceKey":group.id,"sourceName":group.name,"publishRel":filename,
+                    "previewUrl":format!("/api/projects/{}/rongjing/jobs/{id}/results/{index}",job.project)}));
+                row["completed"] = json!(index + 1);
+            }
+        }
+        Ok(())
+    }
+}

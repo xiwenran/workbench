@@ -256,6 +256,11 @@ body { margin: 0; }
 #rongjing-ai-settings input[list] { width: 13ch; }
 #rongjing-ai-settings input[type=number] { width: 6ch; }
 .rongjing-background-result { display: grid; gap: 4px; align-content: start; }
+#rongjing-page-video-settings { margin-top: 12px; }
+#rongjing-page-video-settings .rongjing-options { margin-top: 8px; }
+#rongjing-page-video-settings input { width: 6ch; }
+.rongjing-video-result { display: grid; gap: 4px; align-content: start; }
+.rongjing-video-result video { width: 100%; max-height: 52vh; }
 .rongjing-actions { margin-top: 12px; }
 .rongjing-actions button[type=submit]:enabled { color: #fff; background: #365bd5; border-color: #365bd5; cursor: pointer; }
 .rongjing-actions p { width: 100%; margin: 0; color: #555; }

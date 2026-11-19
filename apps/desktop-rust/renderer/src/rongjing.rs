@@ -312,6 +312,24 @@ pub unsafe extern "C" fn submit_rongjing(ptr: *mut u8, len: usize) {
                     return;
                 }
             }
+        } else if value["mode"] == "page-video" {
+            let keys: Vec<_> = value["templateKeys"].as_array().into_iter().flatten().filter_map(Value::as_str)
+                .filter(|key| page.templates.iter().any(|template| template == key)).collect();
+            if keys.is_empty() {
+                page.notice="请先选择翻页用的屏幕模板。".into();
+                page.render_controls();
+                return;
+            }
+            let sources: Vec<_> = page.sources.iter().map(|(id,_)|json!({"sourceId":id})).collect();
+            let time=|key:&str| value[key].as_str().and_then(|text|text.parse::<f64>().ok());
+            json!({"kind":"page-video","submissionId":id,
+                "groups":[{"id":"rongjing","name":page.group,"sources":sources,"templateKeys":keys}],
+                "holdSeconds":time("pageHold"),"turnSeconds":time("pageTurn"),
+                "fps":value["pageFps"].as_str().and_then(|text|text.parse::<u8>().ok()),
+                "direction":value["pageDirection"],"maxWidth":value["maxWidth"].as_str().and_then(|text|text.parse::<u32>().ok()).unwrap_or(0),
+                "realismEnabled":value["realismEnabled"]=="on",
+                "realismStrength":value["realismStrength"].as_str().and_then(|text|text.parse::<u8>().ok()).unwrap_or(0),
+                "musicMode":"none","musicIds":[],"musicVolume":35})
         } else if value["mode"] == "ai-background" {
             let Some(count) = value["aiCount"].as_str().and_then(|text|text.parse::<u8>().ok()).filter(|count|(1..=8).contains(count)) else {
                 page.notice="生成张数须为 1 至 8。".into();
@@ -669,7 +687,7 @@ impl Page {
         let batch = if self.can_start() && !self.templates.is_empty() { "" } else { " disabled" };
         let clean = if self.can_start() { "" } else { " disabled" };
         let background = if self.can_submit() { "" } else { " disabled" };
-        let mut output = format!("<div class=\"rongjing-actions\"><input type=\"hidden\" name=\"project\" value=\"{project}\"><button type=\"submit\" value=\"batch\" formnovalidate{batch}>合成图片</button><button type=\"submit\" value=\"collage\"{collage}>生成拼图</button><button type=\"submit\" value=\"dewatermark\" formnovalidate{clean}>去水印导出</button><button type=\"submit\" value=\"ai-background\" formnovalidate{background}>生成背景</button>");
+        let mut output = format!("<div class=\"rongjing-actions\"><input type=\"hidden\" name=\"project\" value=\"{project}\"><button type=\"submit\" value=\"batch\" formnovalidate{batch}>合成图片</button><button type=\"submit\" value=\"collage\"{collage}>生成拼图</button><button type=\"submit\" value=\"dewatermark\" formnovalidate{clean}>去水印导出</button><button type=\"submit\" value=\"ai-background\" formnovalidate{background}>生成背景</button><button type=\"submit\" value=\"page-video\" formnovalidate{batch}>导出翻页视频</button>");
         if self.running() {
             let dis = if self.pending(Request::Cancel) {
                 " disabled"
@@ -715,6 +733,7 @@ impl Page {
         };
         let background = self.job["kind"] == "ai-background";
         let status = match self.job["status"].as_str() {
+            Some("running") if self.job["kind"] == "page-video" => "正在生成翻页视频",
             Some("running") if background => "正在生成背景",
             Some("running") => "正在合成",
             Some("completed") => "已完成",
@@ -753,7 +772,9 @@ impl Page {
                         .and_then(|name| name.rsplit('/').next())
                         .unwrap_or("合成图片"),
                 );
-                if background {
+                if result["kind"] == "video" {
+                    write!(markup,"<div class=\"rongjing-video-result\"><video src=\"{path}\" controls preload=\"metadata\" playsinline aria-label=\"{alt}\"></video><a href=\"{path}\" download=\"{alt}\">下载视频</a></div>").unwrap();
+                } else if background {
                     write!(markup,"<div class=\"rongjing-background-result\"><a href=\"{path}\" download=\"{alt}\"><img src=\"{path}\" alt=\"{alt}\" loading=\"lazy\"></a><button type=\"button\" data-rongjing-use-background=\"{path}\">用作模板背景</button></div>").unwrap();
                 } else {
                     write!(markup,"<a href=\"{path}\" download=\"{alt}\"><img src=\"{path}\" alt=\"{alt}\" loading=\"lazy\"></a>").unwrap();

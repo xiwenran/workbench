@@ -35,6 +35,7 @@ use uuid::Uuid;
 mod collage;
 mod clean;
 mod background;
+mod page_video;
 
 const MAX_INPUT: usize = 20 * 1024 * 1024;
 const MAX_PREVIEW: usize = 160 * 1024 * 1024;
@@ -261,7 +262,7 @@ pub(super) async fn handle(
     request: Request<Incoming>,
 ) -> Response<Body> {
     let mut original = false;
-    let preview_range = if matches!(&action, Action::ReadPreview(_)) {
+    let preview_range = if matches!(&action, Action::ReadPreview(_) | Action::Result(_,_,_)) {
         if let Some(query) = request.uri().query() {
             let variant = tauri::Url::parse(&format!("http://127.0.0.1/?{query}"))
                 .ok().and_then(|url| url.query_pairs().find(|(key, _)| key == "variant")
@@ -322,7 +323,7 @@ fn execute(
     let result = match action {
         Action::Templates => {
             let (templates, unreadable) = templates(&root)?;
-            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"dewatermark":true,"dewatermarkPreview":true,"aiBackground":true,"diversify":true,"resolution":true,"templateOutputSize":true,"realism":true},
+            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"dewatermark":true,"dewatermarkPreview":true,"aiBackground":true,"pageVideo":true,"diversify":true,"resolution":true,"templateOutputSize":true,"realism":true},
                 "templates":templates.iter().map(Template::dto).collect::<Vec<_>>(),"unreadableKeys":unreadable})
         }
         Action::Background(key) => {
@@ -537,10 +538,17 @@ fn execute(
             if !record["outputDirectory"].is_null() {
                 return Err("请在成品保存目录查看文件".into());
             }
-            let name = record["results"][index]["imagePath"]
+            let result=&record["results"][index];
+            let name = result["imagePath"]
                 .as_str()
                 .ok_or("成品不存在")?;
-            return image_response(relative_path(&root, name)?, &root.join("visuals"));
+            let file=relative_path(&root,name)?;
+            let visuals=root.join("visuals");
+            if result["kind"]=="video" && file.extension().and_then(|ext|ext.to_str()).is_some_and(|ext|ext.eq_ignore_ascii_case("mp4")) {
+                let path=file.strip_prefix(&visuals).map_err(|_|"翻页视频不属于当前成品目录")?;
+                return super::videos::scoped_mp4(&visuals,&path.to_string_lossy().replace('\\',"/"),preview_range);
+            }
+            return image_response(file, &visuals);
         }
     };
     Ok(json_response(StatusCode::OK, result))
@@ -1046,6 +1054,7 @@ enum ImageJob {
     Collage(collage::Job),
     Clean(clean::Job),
     Background(background::Job),
+    PageVideo(page_video::Job),
 }
 
 fn start(
@@ -1098,6 +1107,12 @@ fn start(
             let job=background::Job::load(input)?;
             let total=job.count;
             (ImageJob::Background(job),total,Vec::new(),Some("ai-background"))
+        }
+        Some("page-video") => {
+            let job=page_video::Job::load(backend,root,project,&project_root,input)?;
+            let total=job.total();
+            let keys=job.keys();
+            (ImageJob::PageVideo(job),total,keys,Some("page-video"))
         }
         None if input["kind"].is_null() => {
             let (batch, total) = load_batch(backend, root, project, &project_root, input, format()?)?;
@@ -1280,6 +1295,7 @@ fn run(
                 return work.run(backend, job, project, &visuals, project_identity, id);
             }
             ImageJob::Background(_) => return Err("背景图应使用原生出图任务".into()),
+            ImageJob::PageVideo(work) => return work.run(backend,job,project,&visuals,backgrounds,project_identity,id),
         };
         let mut labels = BTreeMap::new();
         for (key, template) in &batch.templates {
@@ -1641,7 +1657,7 @@ fn stored_job(root: &Path, project: &str, id: &str) -> Result<Value, String> {
         if !result.is_object() {
             return Err("任务结果损坏".into());
         }
-        let mut preview = !external;
+        let preview = !external;
         if !external {
             let path = relative_path(root, result["imagePath"].as_str().ok_or("任务结果损坏")?)?;
             scoped_path(&root.join("visuals"), &path)?;
@@ -1652,7 +1668,7 @@ fn stored_job(root: &Path, project: &str, id: &str) -> Result<Value, String> {
                 .to_ascii_lowercase();
             match extension.as_str() {
                 "png" | "jpg" | "jpeg" => (),
-                "mp4" => preview = false,
+                "mp4" => result["kind"] = json!("video"),
                 _ => return Err("任务结果格式无效".into()),
             }
         }

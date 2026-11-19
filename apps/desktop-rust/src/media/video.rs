@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 pub mod handdraw;
 pub(crate) mod material;
+pub(crate) mod pages;
 
 const CLOSING_MARKS: &str = "，。；：、！？…）》」』】〕〉”’％．.,;:!?)]}";
 
