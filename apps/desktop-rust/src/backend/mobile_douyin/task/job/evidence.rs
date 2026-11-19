@@ -17,9 +17,50 @@ struct Node {
     y: u32,
     bounds: [u32; 4],
     editable: bool,
+    clickable: bool,
+    resource_id: String,
     actual_text: Option<String>,
     focused: Option<bool>,
     input_hint: Option<String>,
+}
+
+pub(in crate::backend::mobile_douyin::task) fn profile_account(
+    phone: &mut Phone,
+    active: &impl Fn() -> Result<()>,
+) -> Result<String> {
+    let until = Instant::now() + Duration::from_secs(20);
+    let frame = if phone.activity(until, active)?.as_deref() == Some(DRAFT_BOX) {
+        phone.tap(75, 225, until, active)?;
+        wait(phone, "我的订单", 12, until, active)?
+    } else {
+        read(phone, until, active)?
+    };
+    if !frame.has("我的订单") {
+        return Err("请解锁手机并打开当前抖音账号的「我」页".into());
+    }
+    account_name(&frame.nodes)
+}
+
+fn account_name(nodes: &[Node]) -> Result<String> {
+    let names: HashSet<_> = nodes
+        .iter()
+        .filter(|node| {
+            !node.clickable
+                && !node.editable
+                && node.resource_id.is_empty()
+                && (121..360).contains(&node.y)
+                && node.bounds[0] < 100
+                && node.bounds[2] > 400
+                && !node.text.contains(['\n', '\r'])
+                && (2..=80).contains(&node.text.chars().count())
+                && !node.text.trim().is_empty()
+        })
+        .map(|node| node.text.as_str())
+        .collect();
+    if names.len() != 1 {
+        return Err("当前抖音主页名称无法唯一读取，请停在完整的「我」页后继续".into());
+    }
+    Ok(names.into_iter().collect())
 }
 
 struct Frame {

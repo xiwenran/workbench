@@ -8,9 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
-    io::{Read, Write},
     path::{Path, PathBuf},
-    process::Stdio,
     sync::Arc,
 };
 use uuid::Uuid;
@@ -23,6 +21,8 @@ mod bridge;
 mod device;
 #[cfg(target_os = "macos")]
 mod job;
+#[cfg(target_os = "macos")]
+mod prepare;
 #[cfg(target_os = "macos")]
 mod transfer;
 
@@ -86,12 +86,9 @@ pub(super) fn execute(
     let runner = if matches!(command, Command::Approve) {
         None
     } else {
-        Some(Runner::discover(
-            backend.engine.runtime.resources(),
-            &host.path,
-        )?)
+        Some(Runner::discover(&host.path)?)
     };
-    let (run, payload) = match command {
+    let (run, approval_hash) = match command {
         Command::Start => {
             let title = text(&json!(input.title), "标题", 100)?;
             if title
@@ -147,7 +144,7 @@ pub(super) fn execute(
             note["coverText"] = json!(cover);
             note["music"] = music;
             note["musicFallback"] = json!(fallback);
-            (run.clone(), device_payload(host, note, &run)?)
+            (run, None)
         }
         Command::Resume => {
             let run = note_run(note)?.to_owned();
@@ -161,7 +158,7 @@ pub(super) fn execute(
                 return Ok(known);
             }
             verify_staged(host, note, &run)?;
-            (run.clone(), device_payload(host, note, &run)?)
+            (run, None)
         }
         Command::Approve => {
             let run = note_run(note)?.to_owned();
@@ -182,7 +179,7 @@ pub(super) fn execute(
                 return Err("请查看并确认本次封面及音乐截图".into());
             }
             verify_staged(host, note, &run)?;
-            (run.clone(), json!({"run_id":run,"screenshot_sha256":hash}))
+            (run, Some(hash.to_owned()))
         }
     };
     note["status"] = json!("running");
@@ -202,13 +199,12 @@ pub(super) fn execute(
     let original = project.id;
     let note_id = input.note_id;
     let active_run = run.clone();
-    let approval_hash = payload["screenshot_sha256"].as_str().map(str::to_owned);
     if std::thread::Builder::new()
         .name("mobile-douyin-worker".into())
         .spawn(move || {
             let result = match runner {
                 #[cfg(target_os = "macos")]
-                Some(runner) => runner.run(&owner, &original, &note_id, &run, payload),
+                Some(runner) => runner.run(&owner, &original, &note_id, &run),
                 #[cfg(target_os = "macos")]
                 None => approval_hash
                     .as_deref()
@@ -411,20 +407,6 @@ fn music_input(data: &Value) -> Result<Value, String> {
     }
     Ok(music)
 }
-fn device_payload(host: &Host, note: &Value, run: &str) -> Result<Value, String> {
-    if !note["title"].is_string()
-        || !note["tags"].is_array()
-        || !note["coverText"].is_string()
-        || !note["music"]["name"].is_string()
-    {
-        return Err("原手机任务资料记录不完整".into());
-    }
-    Ok(
-        json!({"run_id":run,"source":host.path.join("source").join(run),"title":note["title"],
-        "tags":note["tags"],"cover_text":note["coverText"],"music":note["music"],"music_fallback":note["musicFallback"]}),
-    )
-}
-
 pub(super) fn review_proof(
     host: &Host,
     note: &Value,
@@ -574,8 +556,6 @@ pub(super) fn review_record(
 }
 
 struct Runner {
-    python: PathBuf,
-    script: PathBuf,
     root: PathBuf,
     path: std::ffi::OsString,
     #[cfg(target_os = "macos")]
@@ -583,20 +563,7 @@ struct Runner {
     home: Option<std::ffi::OsString>,
 }
 impl Runner {
-    fn discover(resources: &Path, root: &Path) -> Result<Self, String> {
-        let scripts = resources.join("mobile-douyin/scripts");
-        let dir = actual_dir(&scripts).map_err(|_| "此候选包缺少 Mac 抖音草稿手机运行资源")?;
-        let script = scripts.join("worker.py");
-        super::metadata(&dir, "worker.py", 1024 * 1024).map_err(|_| "原手机任务入口不可读取")?;
-        let python = [
-            "/opt/homebrew/bin/python3",
-            "/usr/local/bin/python3",
-            "/usr/bin/python3",
-        ]
-        .into_iter()
-        .map(PathBuf::from)
-        .find(|path| path.is_file())
-        .ok_or("Mac 缺少可用 Python 3 运行环境")?;
+    fn discover(root: &Path) -> Result<Self, String> {
         let mut paths = vec![
             PathBuf::from("/opt/homebrew/bin"),
             PathBuf::from("/usr/local/bin"),
@@ -617,8 +584,6 @@ impl Runner {
             .ok_or("Mac 缺少用于连接手机的 ADB")?;
         let path = std::env::join_paths(paths).map_err(|_| "手机系统工具目录无效")?;
         Ok(Self {
-            python,
-            script,
             root: root.into(),
             path,
             #[cfg(target_os = "macos")]
@@ -627,14 +592,7 @@ impl Runner {
         })
     }
     #[cfg(target_os = "macos")]
-    fn run(
-        &self,
-        backend: &Backend,
-        project: &str,
-        note: &str,
-        run: &str,
-        mut payload: Value,
-    ) -> Result<(), String> {
+    fn run(&self, backend: &Backend, project: &str, note: &str, run: &str) -> Result<(), String> {
         let started = std::time::Instant::now();
         let clock = approval::local_time_at(time::OffsetDateTime::now_utc())?
             .format(time::macros::format_description!(
@@ -644,20 +602,9 @@ impl Runner {
         let Some(binding) = device::pin(backend, project, note, run, self)? else {
             return Ok(());
         };
-        payload["device_serial"] = json!(binding.serial);
-        payload["device_receipt_sha256"] = json!(binding.receipt_sha256);
         let expected = match binding.receipt_sha256 {
             Some(digest) => digest,
-            None => {
-                let prepared = self.invoke("prepare-native", &payload)?;
-                if prepared["status"] != "validated" {
-                    return Err("手机预检未返回原任务的待传图回执".into());
-                }
-                prepared["receipt_sha256"]
-                    .as_str()
-                    .ok_or("手机预检回执摘要缺失")?
-                    .to_owned()
-            }
+            None => prepare::run(backend, project, note, run, self, &binding.serial)?,
         };
         let digest = transfer::run(
             backend,
@@ -682,55 +629,6 @@ impl Runner {
             started,
             &clock,
         )
-    }
-
-    #[cfg(target_os = "macos")]
-    fn invoke(&self, action: &str, payload: &Value) -> Result<Value, String> {
-        let executable = std::env::current_exe().map_err(|_| "无法定位工作台手机界面读取组件")?;
-        let mut process=std::process::Command::new(&self.python).args(["-I","-B"])
-            .arg("-c").arg("import runpy,sys,pathlib; script=sys.argv.pop(1); sys.argv[0]=script; sys.path.insert(0,str(pathlib.Path(script).parent)); runpy.run_path(script,run_name='__main__')")
-            .arg(&self.script).arg("--data-root").arg(&self.root).arg(action)
-            .current_dir(&self.root).env_clear().env("PATH",&self.path)
-            .env("WORKBENCH_MOBILE_UI_EXE", executable)
-            .env("WORKBENCH_MOBILE_ADB_EXE", &self.adb)
-            .envs(self.home.as_ref().map(|value|("HOME",value)))
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
-            .map_err(|_|"手机任务辅助进程未启动")?;
-        let result = (|| -> Result<Vec<u8>, String> {
-            let body = serde_json::to_vec(&payload).map_err(|_| "手机任务参数无效")?;
-            process
-                .stdin
-                .take()
-                .ok_or("手机任务输入不可写")?
-                .write_all(&body)
-                .map_err(|_| "手机任务参数未送达")?;
-            let mut output = Vec::new();
-            process
-                .stdout
-                .take()
-                .ok_or("手机任务回执不可读")?
-                .take(65_537)
-                .read_to_end(&mut output)
-                .map_err(|_| "手机任务回执读取失败")?;
-            if output.len() > 65_536 {
-                return Err("手机任务回执超出读取范围".into());
-            }
-            Ok(output)
-        })();
-        if result.is_err() {
-            let _ = process.kill();
-        }
-        let status = process.wait().map_err(|_| "手机任务退出状态不可读取")?;
-        let output = result?;
-        let returned: Value =
-            serde_json::from_slice(&output).map_err(|_| "手机任务没有返回可核对的回执")?;
-        if !status.success() || !returned["status"].is_string() {
-            return Err(returned["error"]
-                .as_str()
-                .map(|error| error.chars().take(600).collect())
-                .unwrap_or_else(|| "手机任务未完成，请核对原手机状态".into()));
-        }
-        Ok(returned)
     }
 }
 

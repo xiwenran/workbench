@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod evidence;
+pub(super) use evidence::profile_account;
 
 #[derive(PartialEq, Eq, Debug)]
 enum Step {
@@ -278,7 +279,7 @@ fn read_state(dir: &Dir, name: &str) -> Result<Vec<u8>> {
     Ok(super::super::read_limited(dir, name, super::super::LIMIT)?)
 }
 
-fn stamp() -> Result<String> {
+pub(super) fn stamp() -> Result<String> {
     Ok(
         approval::local_time_at(time::OffsetDateTime::now_utc())?.format(
             time::macros::format_description!(

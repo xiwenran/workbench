@@ -147,12 +147,6 @@ try {
     await copy(path.join(root, 'vendor/codex', name), path.join(resources, 'vendor/codex', name));
   }
   if (mac) {
-    const scripts=['worker.py','douyin_draft_xiaomi.py','douyin_native_control.py','douyin_ui_reader.py',
-      'douyin_draft_ocr.swift','android/DraftUiReader.jar','android/DraftUiReader.java','android/DraftUiReader.json'];
-    for (const name of scripts) {
-      const relative = `mobile-douyin/scripts/${name}`;
-      await copy(path.join(root,'resources',relative),path.join(resources,relative));
-    }
     candidate.mobileDouyin = true;
   }
   if (availableVideo) {
