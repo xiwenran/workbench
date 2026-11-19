@@ -1,0 +1,269 @@
+use super::{decode, Backend};
+use crate::{
+    backend::rongjing::{self, Action},
+    conversations::is_thread_id,
+    file_identity::{identify, open_read_only},
+};
+use hyper::body::Bytes;
+use serde_json::{Map, Value};
+use std::{io::Read, path::Path, sync::Arc};
+
+const MAX_IMAGE: u64 = 20 * 1024 * 1024;
+
+pub(super) fn allowed_fields(
+    command: &str,
+    input: &Map<String, Value>,
+) -> Option<&'static [&'static str]> {
+    Some(match command {
+        "notes:templates"
+        | "notes:collage-templates"
+        | "notes:backends"
+        | "notes:common-texts"
+        | "notes:music"
+        | "notes:history" => &[],
+        "notes:source" | "notes:background" => &["file"],
+        "notes:batch" => &[
+            "groups",
+            "format",
+            "fit",
+            "maxWidth",
+            "realismEnabled",
+            "realismStrength",
+            "diversify",
+            "outputDirectory",
+        ],
+        "notes:operation" => match input.get("kind").and_then(Value::as_str) {
+            Some("collage") => &[
+                "kind",
+                "sources",
+                "template",
+                "format",
+                "diversify",
+                "backgroundId",
+                "backgroundBlur",
+                "outputDirectory",
+            ],
+            Some("dewatermark") => &["kind", "sources", "strength", "format", "outputDirectory"],
+            _ => return None,
+        },
+        "notes:job" | "notes:cancel" => &["jobId"],
+        "notes:export" => &["jobId", "directory"],
+        _ => return None,
+    })
+}
+
+pub(super) async fn run(
+    backend: Arc<Backend>,
+    project: &str,
+    command: &str,
+    input: Map<String, Value>,
+) -> Result<Value, String> {
+    let job_id = || {
+        input
+            .get("jobId")
+            .and_then(Value::as_str)
+            .filter(|id| is_thread_id(id))
+            .map(str::to_owned)
+            .ok_or_else(|| "融景任务编号无效".to_owned())
+    };
+    if command == "notes:export" {
+        let job = job_id()?;
+        let target = selected_path(&input, "directory")?.to_owned();
+        let status = call(
+            Arc::clone(&backend),
+            Action::Job(project.into(), job.clone()),
+            Bytes::new(),
+            false,
+        )
+        .await?;
+        if status["status"] != "completed" {
+            return Err("请等待融景任务完成后再导出".into());
+        }
+        let project = project.to_owned();
+        return tokio::task::spawn_blocking(move || {
+            rongjing::export(&backend, &project, &job, &target)
+        })
+        .await
+        .map_err(|_| "成品导出结果未确认，请核对保存目录")?;
+    }
+    let action = match command {
+        "notes:templates" => Action::Templates,
+        "notes:collage-templates" => Action::CollageTemplates,
+        "notes:backends" => Action::OfficeBackends,
+        "notes:common-texts" => Action::CollageTexts,
+        "notes:music" => Action::Music,
+        "notes:history" => Action::History(project.into()),
+        "notes:source" => Action::Upload(project.into()),
+        "notes:background" => Action::UploadBackground,
+        "notes:batch" | "notes:operation" => {
+            if input.contains_key("outputDirectory") {
+                return Err("请先提交项目内制作，完成后使用 export 选择保存目录".into());
+            }
+            Action::Start(project.into())
+        }
+        "notes:job" => Action::Job(project.into(), job_id()?),
+        "notes:cancel" => Action::Cancel(project.into(), job_id()?),
+        _ => return Err("工作台制作命令不支持此操作".into()),
+    };
+    if matches!(command, "notes:source" | "notes:background") {
+        let target = selected_path(&input, "file")?.to_owned();
+        let reply = tokio::task::spawn_blocking(move || {
+            let content = selected_image(&target)?;
+            rongjing::execute(&backend, action, content, true, None, false)
+        })
+        .await
+        .map_err(|_| "图片导入结果未确认，请核对当前工作区")??;
+        return decode(reply).await;
+    }
+    let body = serde_json::to_vec(&input).map_err(|_| "制作命令参数无法编码")?;
+    call(backend, action, Bytes::from(body), false).await
+}
+
+async fn call(
+    backend: Arc<Backend>,
+    action: Action,
+    body: Bytes,
+    binary: bool,
+) -> Result<Value, String> {
+    let response = tokio::task::spawn_blocking(move || {
+        rongjing::execute(&backend, action, body, binary, None, false)
+    })
+    .await
+    .map_err(|_| "制作命令结果未确认，请查询原任务")??;
+    decode(response).await
+}
+
+fn selected_path<'a>(input: &'a Map<String, Value>, key: &str) -> Result<&'a Path, String> {
+    input
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|value| {
+            !value.trim().is_empty()
+                && value.encode_utf16().count() <= 1500
+                && !value.chars().any(char::is_control)
+        })
+        .map(Path::new)
+        .filter(|value| value.is_absolute())
+        .ok_or_else(|| "请选择素材文件或导出目录的绝对路径".into())
+}
+
+fn selected_image(path: &Path) -> Result<Bytes, String> {
+    let resolved = dunce::canonicalize(path).map_err(|_| "选定图片不可读取")?;
+    if !resolved
+        .extension()
+        .and_then(|text| text.to_str())
+        .is_some_and(|text| matches!(text.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg"))
+    {
+        return Err("请选择 PNG 或 JPEG 图片".into());
+    }
+    let mut file = open_read_only(&resolved).map_err(|_| "选定图片不可读取")?;
+    let identity = identify(&file).map_err(|_| "选定图片身份无法核对")?;
+    let before = file.metadata().map_err(|_| "选定图片无法核对")?;
+    if !before.is_file() || !(1..=MAX_IMAGE).contains(&before.len()) {
+        return Err("单张图片须为 1 字节至 20 MiB 的普通文件".into());
+    }
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(MAX_IMAGE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "选定图片不可读取")?;
+    let after = file.metadata().map_err(|_| "选定图片无法复核")?;
+    let current = dunce::canonicalize(path)
+        .ok()
+        .filter(|now| now == &resolved)
+        .and_then(|now| open_read_only(&now).ok())
+        .and_then(|file| identify(&file).ok());
+    if bytes.len() as u64 != before.len()
+        || after.len() != before.len()
+        || before.modified().ok() != after.modified().ok()
+        || current.as_ref() != Some(&identity)
+    {
+        return Err("读取期间图片已变化，请重新选择".into());
+    }
+    Ok(Bytes::from(bytes))
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires the pinned Codex resources"]
+fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
+    use super::{
+        super::{Engine, Server},
+        dispatch, Command,
+    };
+    use crate::codex::Runtime;
+    use serde_json::json;
+    use std::{fs, path::PathBuf, sync::Mutex, time::Duration};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(fixture.path()).unwrap();
+    let create = |name| crate::profile::safe_subdir(&root, name).unwrap();
+    let app_data = create("appData");
+    let selected_project_root = create("registered-projects");
+    let renderer = create("renderer");
+    fs::write(renderer.join("index.html"), "<!doctype html>").unwrap();
+    fs::write(renderer.join("workbench.wasm"), []).unwrap();
+    let resources = PathBuf::from(std::env::var_os("WORKBENCH_TEST_CODEX_RESOURCES").unwrap());
+    let engine = Engine {
+        runtime: Runtime::load(&resources).unwrap(),
+        codex_home: crate::profile::safe_subdir(&app_data, "codex").unwrap(),
+        home: create("home"),
+        app_data,
+        connection: Mutex::new(None),
+    };
+    let server =
+        Server::start_at(renderer, engine, selected_project_root.clone(), false, None).unwrap();
+    let project =
+        server.backend.workspace.bootstrap().unwrap()["businessWorkspaces"]["rongjing"].clone();
+    let source_path = root.join("fixture.png");
+    image::RgbImage::from_pixel(16, 12, image::Rgb([40, 80, 120]))
+        .save(&source_path)
+        .unwrap();
+    let output = create("export");
+    let call = |command: &str, input: Value, project_id: Option<String>| {
+        dispatch(
+            Arc::clone(&server.backend),
+            Command {
+                command: command.to_owned(),
+                project_id,
+                input: Some(input.as_object().unwrap().clone()),
+                confirmed: None,
+            },
+        )
+    };
+    let task = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    task.block_on(async {
+        let context = call("notes:context", json!({}), None).await.unwrap();
+        assert_eq!(context["project"]["id"], project["id"]);
+        assert!(call("notes:history", json!({}), Some(uuid::Uuid::new_v4().to_string())).await.is_err());
+        assert!(call("notes:collage-templates", json!({}), None).await.is_ok());
+        let media = call("notes:source", json!({"file":source_path}), None).await.unwrap();
+        assert_eq!(media["width"], 16);
+        let options = json!({"kind":"collage","sources":[{"sourceId":media["sourceId"]}],"format":"PNG",
+            "template":{"layout":"hero","rows":1,"cols":2,"gap":4,"padding":6,"outputWidth":100,"outputHeight":132,"cellAspectRatio":0,"backgroundColor":"#fff"}});
+        let mut unsupported = options.clone();
+        unsupported["outputDirectory"] = json!(output);
+        assert!(call("notes:operation", unsupported, None).await.unwrap_err().contains("export"));
+        let started = call("notes:operation", options, None).await.unwrap();
+        let job = json!({"jobId":started["id"]});
+        let completed = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let status = call("notes:job", job.clone(), None).await.unwrap();
+                if status["status"] != "running" { break status; }
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+        }).await.unwrap();
+        assert_eq!(completed["status"], "completed", "{completed}");
+        let saved = call("notes:export", json!({"jobId":started["id"],"directory":output}), None).await.unwrap();
+        let file = PathBuf::from(saved["files"][0].as_str().unwrap());
+        assert_eq!(saved["count"], 1);
+        assert!(file.starts_with(output));
+        assert!(file.is_file());
+        assert!(Path::new(project["path"].as_str().unwrap()).starts_with(selected_project_root));
+        let original = Path::new(project["path"].as_str().unwrap()).join(completed["results"][0]["imagePath"].as_str().unwrap());
+        assert_eq!(fs::read(file).unwrap(), fs::read(original).unwrap());
+    });
+}

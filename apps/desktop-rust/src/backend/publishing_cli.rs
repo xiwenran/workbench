@@ -20,6 +20,8 @@ use tokio::{
     time::timeout,
 };
 
+mod notes;
+
 const REQUEST_LIMIT: u64 = 28 * 1024 * 1024;
 const JSON_LIMIT: usize = 64 * 1024;
 const RESPONSE_LIMIT: usize = 20 * 1024 * 1024;
@@ -246,7 +248,11 @@ where
                     || bytes.len() <= JSON_LIMIT
                     || matches!(
                         command.command.as_str(),
-                        "validate" | "preview" | "save-workspace"
+                        "validate"
+                            | "preview"
+                            | "save-workspace"
+                            | "notes:batch"
+                            | "notes:operation"
                     ) && bytes.len() <= 2 * 1024 * 1024 =>
             {
                 Ok(command)
@@ -330,14 +336,14 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
         "upload-start" => &["label"],
         "upload-complete" => &["uploadId"],
         "upload-file" => &["uploadId", "relativePath", "base64"],
-        _ => return Err("当前工作台命令入口尚未支持该操作".into()),
+        _ => notes::allowed_fields(command, &payload).ok_or("当前工作台命令入口尚未支持该操作")?,
     };
     if (command == "confirm") != (request.confirmed == Some(true))
         || payload.keys().any(|key| !allowed.contains(&key.as_str()))
     {
         return Err("建档须显式确认，命令只接受已登记的参数".into());
     }
-    let key = if command == "notes:context" {
+    let key = if command.starts_with("notes:") {
         "rongjing"
     } else {
         "publishing"
@@ -350,6 +356,9 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
     .await
     .map_err(|_| "工作台业务目录读取失败")??;
     let actual = owner["id"].as_str().ok_or("工作台业务目录不可读取")?;
+    if command.starts_with("notes:") && command != "notes:context" {
+        return notes::run(backend, actual, command, payload).await;
+    }
     match command {
         "save-workspace" => {
             let project = actual.to_owned();

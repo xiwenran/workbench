@@ -55,6 +55,10 @@ impl Workspace {
         }
     }
 
+    pub(crate) fn project_storage_root(&self) -> &Path {
+        &self.projects_root
+    }
+
     pub fn bootstrap(&self) -> Result<Value, Box<dyn Error>> {
         let settings = self.load_settings()?;
         let projects = self.projects()?;

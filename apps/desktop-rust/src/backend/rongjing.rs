@@ -478,7 +478,7 @@ async fn read_media_upload(body:Incoming,temp:&tempfile::NamedTempFile,limit:usi
     Ok(bytes)
 }
 
-fn execute(
+pub(super) fn execute(
     backend: &Arc<Backend>,
     action: Action,
     body: Bytes,
@@ -1908,12 +1908,7 @@ fn project_root(backend: &Backend, id: &str) -> Result<PathBuf, String> {
 }
 
 fn writable_project(backend: &Backend, id: &str, project: &Path) -> Result<(u64, u64), String> {
-    let root = backend
-        .engine
-        .app_data
-        .parent()
-        .ok_or("候选项目目录不可用")?
-        .join("projects");
+    let root = backend.workspace.project_storage_root();
     let fixed = project == root.join("业务资料/融景")
         && backend
             .workspace
@@ -1924,11 +1919,11 @@ fn writable_project(backend: &Backend, id: &str, project: &Path) -> Result<(u64,
                     .as_str()
                     .is_some_and(|path| Path::new(path) == project)
             });
-    if (!fixed && project.parent() != Some(root.as_path()))
-        || dunce::canonicalize(&root).ok().as_ref() != Some(&root)
+    if (!fixed && project.parent() != Some(root))
+        || dunce::canonicalize(root).ok().as_deref() != Some(root)
         || dunce::canonicalize(project).ok().as_deref() != Some(project)
     {
-        return Err("请在候选工作台的项目副本中合成图片".into());
+        return Err("请在当前工作台登记的项目目录中合成图片".into());
     }
     let file = open_read_only(project).map_err(|_| "项目目录不可用")?;
     let identity = identify(&file).map_err(|_| "项目目录身份不可用")?;
@@ -2282,6 +2277,12 @@ pub(super) fn export(
     }
     let root = project_root(backend, project)?;
     let visuals = root.join("visuals");
+    let project_directory = Dir::open_ambient_dir(&root, ambient_authority())
+        .map_err(|_| "无法打开原项目目录")?;
+    let project_identity = export_dir_id(&project_directory)?;
+    if project_root(backend, project)? != root || !export_directory_is_current(&root, &project_identity) {
+        return Err("成品所属项目已变化".into());
+    }
     let record = job(backend, &root, project, id)?;
     if !matches!(
         record["status"].as_str(),
@@ -2311,9 +2312,8 @@ pub(super) fn export(
     if images.is_empty() {
         return Err("此任务没有可导出的图片".into());
     }
-    let source = Dir::open_ambient_dir(&root, ambient_authority())
-        .and_then(|dir| dir.open_dir_nofollow("visuals"))
-        .map_err(|_| "无法打开项目成品目录")?;
+    let source = project_directory.open_dir_nofollow("visuals").map_err(|_| "无法打开项目成品目录")?;
+    let source_identity = export_dir_id(&source)?;
     let directory = dunce::canonicalize(directory).map_err(|_| "选择的目录不可用")?;
     let observed = open_read_only(&directory)
         .and_then(|file| identify(&file))
@@ -2342,43 +2342,84 @@ pub(super) fn export(
         .and_then(|dir| identify(&dir.into_std_file()))
         .map_err(|_| "保存目录已变化")?;
     let path = directory.join(&name);
+    let output_directory = path.to_str().ok_or("保存目录名称无法显示")?;
     let verify = || {
-        export_directory_is_current(&directory, &identity)
+        export_directory_is_current(&root, &project_identity)
+            && export_directory_is_current(&visuals, &source_identity)
+            && export_directory_is_current(&directory, &identity)
             && export_directory_is_current(&path, &staged_identity)
     };
-    let result = (|| -> Result<String, String> {
+    let result = (|| -> Result<Vec<PathBuf>, String> {
+        let mut copies = Vec::with_capacity(images.len());
         for relative in &images {
             if backend.closing.load(Ordering::Acquire) {
                 return Err("工作台即将关闭，导出已停止".into());
             }
             if !verify() {
-                return Err("保存目录已变化".into());
+                return Err("项目或保存目录已变化".into());
             }
-            let mut output = destination.try_clone().map_err(|_| "成品目录无法读取")?;
-            for segment in relative.parent().ok_or("成品保存路径无效")? {
-                match output.create_dir(segment) {
-                    Ok(()) => (),
-                    Err(error) if error.kind() == ErrorKind::AlreadyExists => (),
-                    Err(_) => return Err("无法建立成品目录".into()),
-                }
-                output = output
-                    .open_dir_nofollow(segment)
-                    .map_err(|_| "成品目录位置已变化")?;
-            }
+            let output = export_parent(&destination, relative, true)?;
+            let parent = export_dir_id(&output)?;
             let name = relative.file_name().ok_or("成品保存路径无效")?;
-            copy_export_image(&source, relative, &output, name)?;
+            let written = copy_export_image(&source, relative, &output, name)?;
+            copies.push((relative, parent, written));
         }
-        if !verify() {
-            return Err("保存目录已变化".into());
+        let mut read = OpenOptions::new();
+        read.read(true).follow(FollowSymlinks::No);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            read.custom_flags(libc::O_NONBLOCK);
         }
-        path.to_str()
-            .map(str::to_owned)
-            .ok_or_else(|| "保存目录名称无法显示".into())
+        for (relative, original_parent, written) in &copies {
+            let parent = export_parent(&destination, relative, false)?;
+            let name = relative.file_name().ok_or("成品保存路径无效")?;
+            let file = parent.open_with(name, &read)
+                .map_err(|_| "本次导出的成品已变化")?.into_std();
+            let actual = export_dir_id(&parent)?;
+            if (actual.device, actual.inode) != (original_parent.device, original_parent.inode)
+                || export_file_stamp(&file)? != *written
+            {
+                return Err("本次导出的成品已变化".into());
+            }
+        }
+        if project_root(backend, project)? != root || !verify() {
+            return Err("项目或保存目录已变化".into());
+        }
+        Ok(copies.into_iter().map(|(relative, _, _)| path.join(relative)).collect())
     })();
-    if result.is_err() && verify() && destination.remove_open_dir_all().is_err() {
-        return Err("保存未完成，所选目录保留了本次导出文件夹".into());
+    let files = result.map_err(|message| format!("{message}。请核对本次导出目录 {}", path.display()))?;
+    Ok(json!({"directory":output_directory,"count":files.len(),"files":files}))
+}
+
+fn export_dir_id(directory: &Dir) -> Result<crate::file_identity::Identity, String> {
+    directory.try_clone().and_then(|dir| identify(&dir.into_std_file())).map_err(|_| "导出目录身份不可读取".into())
+}
+
+fn export_parent(directory: &Dir, relative: &Path, create: bool) -> Result<Dir, String> {
+    let mut output = directory.try_clone().map_err(|_| "成品目录无法读取")?;
+    for segment in relative.parent().ok_or("成品保存路径无效")? {
+        if create {
+            match output.create_dir(segment) {
+                Ok(()) => (),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => (),
+                Err(_) => return Err("无法建立成品目录".into()),
+            }
+        }
+        output = output.open_dir_nofollow(segment).map_err(|_| "成品目录位置已变化")?;
     }
-    Ok(json!({"directory":result?,"count":images.len()}))
+    Ok(output)
+}
+
+type ExportFileStamp = (crate::file_identity::Identity, u64, std::time::SystemTime);
+
+fn export_file_stamp(file: &fs::File) -> Result<ExportFileStamp, String> {
+    let identity = identify(file).map_err(|_| "导出文件身份不可读取")?;
+    let details = file.metadata().map_err(|_| "导出文件不可读取")?;
+    if !details.is_file() || identity.links != 1 {
+        return Err("导出文件不再是工作台写入的普通文件".into());
+    }
+    Ok((identity, details.len(), details.modified().map_err(|_| "导出文件版本不可读取")?))
 }
 
 pub(super) fn export_directory_is_current(path: &Path, expected: &crate::file_identity::Identity) -> bool {
@@ -2393,7 +2434,7 @@ pub(super) fn copy_export_image(
     input: &Path,
     output: &Dir,
     name: &std::ffi::OsStr,
-) -> Result<(), String> {
+) -> Result<ExportFileStamp, String> {
     let mut options = OpenOptions::new();
     options.read(true).follow(FollowSymlinks::No);
     #[cfg(unix)]
@@ -2434,7 +2475,12 @@ pub(super) fn copy_export_image(
     {
         return Err("导出期间成品发生变化".into());
     }
-    destination.sync_all().map_err(|_| "成品无法保存".into())
+    destination.sync_all().map_err(|_| "成品无法保存")?;
+    let written = export_file_stamp(&destination.into_std())?;
+    if written.1 != copied {
+        return Err("导出期间保存的图片字节数已变化".into());
+    }
+    Ok(written)
 }
 
 fn history(backend: &Backend, root: &Path, project: &str) -> Result<Value, String> {
