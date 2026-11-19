@@ -418,6 +418,9 @@ pub(crate) fn read_with_annotations(app_data: &Path, library: &str, scope: &str,
         Ok(saved) => result["reading"] = saved,
         Err(_) => result["readingError"] = "阅读记录暂不可读取，原记录已保留。".into(),
     }
+    if let Ok(context) = attachments::page_context(app_data, &reader, path) {
+        result["attachmentContext"] = context;
+    }
     reader.unchanged(app_data)?;
     Ok(result)
 }
@@ -733,6 +736,24 @@ mod tests {
         browse["sourceDirectory"] = ".".into();
         assert!(attachments::browse(&workspace, &app_data, &browse).is_err());
         assert!(attachments::relative("课堂/archive.pem", true).is_err());
+        let page = read_with_annotations(&app_data, "classroom", scope, "课堂/课10.md").unwrap();
+        let mut selected = json!({"projectId":project["id"],"sourcePath":"素材/讲义.pdf",
+            "directory":"课堂/分组","pagePath":"课堂/课10.md","expectedPageSha256":page["sha256"],
+            "expectedDocumentId":page["attachmentContext"]["documentId"],
+            "expectedLibraryId":page["attachmentContext"]["libraryId"]});
+        let mut pending = attachments::Previews::default();
+        let preview = pending.prepare(&workspace, &app_data, &selected).unwrap();
+        assert_eq!(preview["targetPath"], "课堂/分组/讲义.pdf");
+        assert_eq!(preview["reference"], "[讲义.pdf](%E5%88%86%E7%BB%84/%E8%AE%B2%E4%B9%89.pdf)");
+        assert!(preview["content"].as_str().unwrap().starts_with("# 课堂正文"));
+        assert_eq!(preview["bytes"], data.len());
+        assert_eq!(pending.prepare(&workspace, &app_data, &selected).unwrap(), preview);
+        assert!(!vault.join("课堂/分组/讲义.pdf").exists());
+        assert_eq!(fs::read_to_string(vault.join("课堂/课10.md")).unwrap(), "# 课堂正文");
+        fs::write(vault.join("课堂/分组/讲义.pdf"), b"existing").unwrap();
+        assert!(pending.prepare(&workspace, &app_data, &selected).is_err());
+        selected["directory"] = "课堂外".into();
+        assert!(pending.prepare(&workspace, &app_data, &selected).is_err());
         config["libraries"][0]["enabled"] = false.into();
         fs::write(&path,config.to_string()).unwrap();
         assert!(asset(&app_data,"classroom",scope,"课堂/示意.png").is_err());

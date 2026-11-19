@@ -165,6 +165,7 @@ struct Backend {
     yixiaoer_connection_gate: Mutex<()>,
     topics_refresh: Mutex<()>,
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
+    knowledge_attachment_previews: Mutex<crate::workspace::knowledge::attachments::Previews>,
     publishing_feishu: Mutex<publishing::FeishuConnection>,
     publishing_bitbrowser: publishing::BitBrowserSettings,
     publishing_scan: publishing::ScheduleScanState,
@@ -254,6 +255,7 @@ impl Server {
             yixiaoer_connection_gate: Mutex::new(()),
             topics_refresh: Mutex::new(()),
             knowledge_editor: Mutex::new(Default::default()),
+            knowledge_attachment_previews: Mutex::new(Default::default()),
             publishing_feishu: Mutex::new(Default::default()),
             publishing_bitbrowser: Default::default(),
             publishing_scan: Default::default(),
@@ -558,7 +560,7 @@ async fn route(
         mobile_douyin::handle(backend.clone(),action,request).await
     } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/search" | "/api/knowledge/resolve" | "/api/knowledge/asset" | "/api/knowledge/editor/draft" | "/api/knowledge/attachments/download") {
         knowledge::handle(backend.clone(), request.uri()).await
-    } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference" | "/api/knowledge/editor/preview" | "/api/knowledge/editor/confirm" | "/api/knowledge/editor/draft" | "/api/knowledge/annotations" | "/api/knowledge/reading-state" | "/api/knowledge/attachments/browse") {
+    } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference" | "/api/knowledge/editor/preview" | "/api/knowledge/editor/confirm" | "/api/knowledge/editor/draft" | "/api/knowledge/annotations" | "/api/knowledge/reading-state" | "/api/knowledge/attachments/browse" | "/api/knowledge/attachments/preview") {
         let operation = match path {
             "/api/knowledge/libraries/activate" => knowledge::Update::Activate,
             "/api/knowledge/libraries/remove" => knowledge::Update::Revoke,
@@ -569,6 +571,7 @@ async fn route(
             "/api/knowledge/annotations" => knowledge::Update::Annotate,
             "/api/knowledge/reading-state" => knowledge::Update::Reading,
             "/api/knowledge/attachments/browse" => knowledge::Update::BrowseAttachments,
+            "/api/knowledge/attachments/preview" => knowledge::Update::PreviewAttachment,
             _ => knowledge::Update::Sort,
         };
         if request.uri().query().is_some() {

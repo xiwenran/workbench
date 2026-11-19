@@ -6,7 +6,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, sync::Arc};
 
-pub(super) enum Update { Activate, Revoke, Sort, Reference, EditPreview, EditConfirm, SaveDraft, Annotate, Reading, BrowseAttachments }
+pub(super) enum Update { Activate, Revoke, Sort, Reference, EditPreview, EditConfirm, SaveDraft, Annotate, Reading, BrowseAttachments, PreviewAttachment }
 
 pub(super) async fn update(backend: Arc<Backend>, operation: Update, body: Incoming) -> Response<Body> {
     let limit = match &operation {
@@ -31,6 +31,8 @@ pub(super) async fn update(backend: Arc<Backend>, operation: Update, body: Incom
             Update::Annotate => knowledge::notes::update(app_data, &value),
             Update::Reading => knowledge::reading::update(app_data, &value),
             Update::BrowseAttachments => knowledge::attachments::browse(&backend.workspace, app_data, &value),
+            Update::PreviewAttachment => backend.knowledge_attachment_previews.lock()
+                .map_err(|_| "附件预览暂不可用")?.prepare(&backend.workspace, app_data, &value),
             Update::EditPreview | Update::EditConfirm => {
                 let mut editor = backend.knowledge_editor.lock().map_err(|_| "知识库编辑暂不可用")?;
                 if matches!(operation, Update::EditPreview) { editor.preview(app_data,&value) }
