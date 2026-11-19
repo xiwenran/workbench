@@ -13,6 +13,33 @@ import worker
 
 
 class WorkerRecoveryTests(unittest.TestCase):
+    def test_native_pending_music_only_reads_back_without_selecting_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'task.json'
+            selected = dict(name='原曲',artist='原作者',seconds=39,query='原曲 原作者',card_title='原曲')
+            state = dict(run_id='abc12345',status='music_use_requested',music='原曲',music_artist='原作者',
+                         music_fallback='stop',music_selection=selected)
+            path.write_text(json.dumps(state))
+            phone = Mock()
+            phone.state_path = path
+            phone.shot = Path('1234abcd-0001.png')
+            phone.control.root = path.parent
+            phone.control.interval = .3
+            phone.screen.return_value = []
+
+            def readback(action, *, music, on_callback):
+                self.assertEqual(action, 'use_music')
+                self.assertIs(music['apply'], False)
+                self.assertEqual(music['track']['artist'], '原作者')
+                return dict(editor_screenshot=on_callback('screen')['shot'])
+
+            phone.control._native_action.side_effect = readback
+            worker.draft.music_native(phone, state)
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved['status'], 'music_selected')
+            self.assertEqual(saved['music_selection']['editor_screenshot'], str(path.parent / phone.shot.name))
+            phone.control._native_action.assert_called_once()
+
     def test_native_reopened_draft_reserves_attempt_and_rejects_unobserved_proof(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'task.json'

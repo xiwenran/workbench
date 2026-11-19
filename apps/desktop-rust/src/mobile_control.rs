@@ -29,6 +29,7 @@ const WIDTH: u16 = 1200;
 const HEIGHT: u16 = 2670;
 const MAX_TEXT: usize = 16 * 1024;
 const MAX_REQUEST: u64 = 100 * 1024;
+mod music;
 mod save;
 mod selection;
 mod text;
@@ -116,6 +117,12 @@ enum Action {
     VerifyDraft {
         verify: verification::Input,
     },
+    FindMusic {
+        music: music::Input,
+    },
+    UseMusic {
+        music: music::UseInput,
+    },
 }
 
 fn serve(
@@ -153,6 +160,8 @@ fn serve(
                     | Action::SelectImages { .. }
                     | Action::FillDraft { .. }
                     | Action::VerifyDraft { .. }
+                    | Action::FindMusic { .. }
+                    | Action::UseMusic { .. }
             ) {
                 75_000_000_000
             } else {
@@ -201,6 +210,24 @@ fn serve(
                     deadline,
                     verify,
                     evidence.as_ref().ok_or("缺少本次手机截图目录")?,
+                )
+                .map(Some),
+                Action::FindMusic { music } => music::find(
+                    &mut controller,
+                    &mut requests,
+                    &mut replies,
+                    last,
+                    deadline,
+                    music,
+                )
+                .map(Some),
+                Action::UseMusic { music } => music::apply(
+                    &mut controller,
+                    &mut requests,
+                    &mut replies,
+                    last,
+                    deadline,
+                    music,
                 )
                 .map(Some),
                 action => controller.issue(action, deadline).map(|_| None),
@@ -352,7 +379,9 @@ impl Controller {
             Action::SaveDraft { .. }
             | Action::SelectImages { .. }
             | Action::FillDraft { .. }
-            | Action::VerifyDraft { .. } => return Err("抖音草稿流程需要本次状态回执".into()),
+            | Action::VerifyDraft { .. }
+            | Action::FindMusic { .. }
+            | Action::UseMusic { .. } => return Err("抖音草稿流程需要本次状态回执".into()),
         }
         Ok(())
     }

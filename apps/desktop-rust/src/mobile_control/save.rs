@@ -110,7 +110,7 @@ fn read_callback(
         let available = requests.fill_buf()?;
         let end = available.iter().position(|byte| *byte == b'\n');
         let count = end.map_or(available.len(), |index| index + 1);
-        if count == 0 || line.len() + count > 4096 {
+        if count == 0 || line.len() + count > 24 * 1024 {
             return Err("抖音草稿未收到本次回执".into());
         }
         line.extend_from_slice(&available[..count]);

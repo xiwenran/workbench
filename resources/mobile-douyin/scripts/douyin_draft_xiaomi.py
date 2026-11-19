@@ -838,6 +838,76 @@ def music(phone: Phone, state: dict) -> dict:
     return selected
 
 
+def music_native(phone: Phone, state: dict) -> None:
+    phase = state.get("status")
+    if phase not in ("images_selected", "music_search", "music_use_requested") or not state.get("run_id"):
+        raise Halt("音乐选择与本次草稿状态不符")
+    policy = dict(name=state["music"], artist=state.get("music_artist") or None,
+                  version=state.get("music_version") or None, fallback=state.get("music_fallback", "stop"))
+    interval = round(phone.control.interval*1000)
+    labels = {"选择音乐", "选音乐", "添加音乐", "音乐", "搜索歌名", "搜索音乐", "搜索", "删除", "下一步", "发布",
+              "所有照片", "文字", "贴纸", "裁剪", "编辑", "剪辑", "滤镜", "使用", "加载中", "正在加载", "正在搜索",
+              "没有更多了", "没有更多音乐", "已全部展示", "暂无搜索结果", "未找到相关音乐", "没有找到相关音乐"}
+    evidence_shots = set()
+
+    def evidence(kind):
+        if kind == "reserve_search" and state["status"] == "images_selected":
+            persist_draft_phase(state, phone.state_path, "images_selected", "music_search")
+            return True
+        if kind != "screen":
+            raise Halt("音乐页面回执与原草稿状态不符")
+        started = time.monotonic_ns()
+        nodes = []
+        for item in phone.screen():
+            text = item["text"].strip()
+            if text in ("搜索失败", "音乐搜索失败", "网络异常", "加载失败"):
+                raise Halt("音乐页面返回加载错误，保留原任务")
+            x, y = item["x"], item["y"]
+            editable = item.get("editable") is True
+            focused = item.get("focused") is True
+            result_row = 350 < y < 2390 and (x > 240 or re.match(r"^\d{1,3}[:：]\d{2}", text))
+            if not (y < 500 or focused or text in labels or result_row):
+                continue
+            node = dict(text=text, x=x, y=y, bounds=item["bounds"], editable=editable, focused=focused,
+                        actual_text=item.get("actual_text") if editable else None, input_hint=item.get("input_hint"))
+            if node not in nodes:
+                nodes.append(node)
+        if len(nodes)>90:
+            raise Halt("音乐页面回执过多，无法确认原卡片")
+        phone.control.foreground()
+        shot = phone.shot.name
+        evidence_shots.add(shot)
+        expires = min(started+3_000_000_000, time.monotonic_ns()+500_000_000)
+        return dict(nodes=nodes, shot=shot, foreground=True, expires_at_ns=expires)
+
+    def track(receipt):
+        if not isinstance(receipt, dict) or any(key not in receipt for key in ("name", "artist", "seconds", "query")):
+            raise Halt("原音乐卡片回执缺失")
+        return dict(name=receipt["name"],artist=receipt["artist"],seconds=receipt["seconds"],
+                    card_title=receipt.get("card_title",receipt["name"]),credited_original=bool(receipt.get("credited_original")))
+
+    apply = phase != "music_use_requested"
+    if apply:
+        previous = verified_music(state)
+        preferred = None if previous is None else dict(track=track(previous),receipt=previous["receipt"],query=previous["query"])
+        selected = phone.control._native_action("find_music", music=dict(policy=policy, preferred=preferred,
+                                                enter=phase=="images_selected", interval_ms=interval), on_callback=evidence)
+        track(selected)
+        if selected.get("screenshot") not in evidence_shots:
+            raise Halt("音乐卡片截图不属于本次选择")
+        selected["screenshot"] = str(phone.control.root / selected["screenshot"])
+        selected.update(requested_name=policy["name"], requested_artist=policy["artist"], requested_version=policy["version"])
+        persist_draft_phase(state, phone.state_path, "music_search", "music_use_requested", music_selection=selected)
+    selected = state.get("music_selection")
+    result = phone.control._native_action("use_music", music=dict(policy=policy, track=track(selected), query=selected["query"],
+                                          any_short=bool(selected.get("any_short")),apply=apply,interval_ms=interval), on_callback=evidence)
+    if not isinstance(result, dict) or result.get("editor_screenshot") not in evidence_shots:
+        raise Halt("未回读到本次草稿配乐")
+    selected = dict(selected, editor_screenshot=str(phone.control.root / result["editor_screenshot"]))
+    persist_draft_phase(state, phone.state_path, "music_use_requested", "music_selected", music_selection=selected)
+    phone.control.record("music_selected", **selected)
+
+
 def check_text(phone: Phone, state: dict, lines: list[dict]) -> None:
     if not any(n["text"].strip() == state["title"] for n in lines):
         raise Halt(f"填写页标题未完整保留原文；停止存稿，截图 {phone.shot}")
@@ -953,13 +1023,15 @@ def save_draft(phone: Phone, state: dict, state_path: Path) -> list[dict]:
 
 def persist_draft_phase(state: dict, path: Path, current: str, target: str, **changes) -> None:
     fields = ("run_id", "serial", "source", "album", "account", "title", "tags", "images", "selection_view",
-              "selection_second_shot", "selection_next_requested", "verification_attempts", "verification_started_at")
+              "selection_second_shot", "selection_next_requested", "verification_attempts", "verification_started_at",
+              "music", "music_artist", "music_version", "music_fallback", "music_selection")
     stored = json.loads(path.read_text())
     if (state.get("status") != current or stored.get("status") != current
             or not state.get("run_id") or any(stored.get(field) != state.get(field) for field in fields)):
         raise Halt("原草稿状态已变化，停止保存")
     changed = dict(state, status=target, **changes)
-    if target != current and target in ("save_requested", "album_open", "filling", "content_verified"):
+    if target != current and target in ("save_requested", "album_open", "filling", "content_verified", "music_search",
+                                        "music_use_requested", "music_selected"):
         changed["history"] = [*state.get("history", []), dict(status=target, time=datetime.now().isoformat())]
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, prefix=".draft-save-", delete=False) as tmp:
         temporary = Path(tmp.name)
@@ -1153,7 +1225,7 @@ def compose(args: argparse.Namespace) -> None:
     if status in ("save_requested", "saved_unverified"):
         verify_existing(args)
         return
-    if status not in ("staged_verified", "ui_started", "album_open", "images_selected", "music_search", "music_selected", "filling", "filled_verified"):
+    if status not in ("staged_verified", "ui_started", "album_open", "images_selected", "music_search", "music_use_requested", "music_selected", "filling", "filled_verified"):
         raise Halt(f"状态 {status} 不能重新建稿；使用 status 查看断点与失败证据")
     ensure_device(state["serial"])
     with Phone(state["serial"], args.interval, path) as phone:
@@ -1206,7 +1278,12 @@ def compose(args: argparse.Namespace) -> None:
             with timed_step(state, path, "selection"):
                 select_images(phone,len(state["images"]),state["cover_text"])
             checkpoint(state,path,"images_selected")
-        if state["status"] in ("images_selected","music_search"):
+        if native_selection and state["status"] in ("images_selected", "music_search", "music_use_requested"):
+            with timed_step(state,path,"music"):
+                music_native(phone,state)
+        elif state["status"] == "music_use_requested":
+            raise Halt("使用音乐的结果待核对，保留原草稿")
+        elif state["status"] in ("images_selected","music_search"):
             with timed_step(state, path, "music"):
                 state["music_selection"] = music(phone,state)
             checkpoint(state,path,"music_selected")
