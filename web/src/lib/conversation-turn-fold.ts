@@ -5,7 +5,7 @@
  * 「已处理 · N 段思考 · N 段文字 · N 个工具 · 耗时」卡片并默认折叠，最终回答独立于折叠的过程区。
  * 手动展开／收起按「会话 + 回合」记住，优先于默认策略，滚动重挂载时不回弹。
  */
-import type { TimelineEntry, TimelineItem } from "./conversation-timeline.js";
+import { hasFinalAgentText, type TimelineEntry, type TimelineItem } from "./conversation-timeline.js";
 
 export type FoldKind = "user" | "thinking" | "text" | "check" | "tool";
 
@@ -46,8 +46,10 @@ export function splitTurn(entries: TimelineEntry[], running: boolean): SplitTurn
   const checks = entries.filter((entry) => foldKind(entry.item) === "check");
   const rest = entries.filter((entry) => !["user", "check"].includes(foldKind(entry.item)));
   const last = rest[rest.length - 1];
+  const latestFirst = running ? [] : [...rest].reverse();
   const final = running ? last && foldKind(last.item) === "text" ? last : undefined
-    : [...rest].reverse().find((entry) => foldKind(entry.item) === "text");
+    : latestFirst.find((entry) => hasFinalAgentText(entry.item))
+      ?? latestFirst.find((entry) => foldKind(entry.item) === "text" && entry.item.phase !== "final_answer");
   const process = rest.filter((entry) => entry !== final);
   return { users, process, final, checks, attention: process.filter((entry) => foldKind(entry.item) === "tool" && needsAttention(entry.item)) };
 }

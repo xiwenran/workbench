@@ -2,6 +2,24 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { applyTimelineEvent, emptyLiveTimeline, retainLiveChecks, timelineEntries, timelineItemText } from "./conversation-timeline.js";
 
+test("同一回合的实时最终回复补齐旧历史，已保存的最终回复仍优先", () => {
+  const message = { id: "reply", type: "agentMessage", phase: "final_answer", text: "本轮结果" };
+  const live = applyTimelineEvent(emptyLiveTimeline(), {
+    method: "item/completed", params: { threadId: "thread", turnId: "turn", item: message }
+  });
+  const commentary = { ...message, phase: "commentary", text: "正在核对" };
+  const emptyFinal = { ...message, text: " " };
+  for (const item of [commentary, emptyFinal]) {
+    const entries = timelineEntries([{ id: "turn", status: "completed", items: [item] }], live);
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].item.phase, "final_answer");
+    assert.equal(entries[0].item.text, "本轮结果");
+  }
+  const stored = { ...message, text: "已保存的结果" };
+  assert.equal(timelineEntries([{ id: "turn", items: [stored] }], live)[0].item.text, "已保存的结果");
+  assert.equal(timelineEntries([{ id: "other", items: [commentary] }], live)[0].item.text, "正在核对");
+});
+
 test("没有协作快照时也隐藏附加规则和范围建议，保留本人输入及工具原文", () => {
   const rule = '本轮任务规则发现（流程约定，非机械权限拦截）：本人输入来源=composerText，内部查询参数';
   const scope = '工作台可选范围建议（只整理，不创建或移交）：本人输入原文="完成了吗"。nonce=fixture';

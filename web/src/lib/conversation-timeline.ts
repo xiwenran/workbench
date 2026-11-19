@@ -163,6 +163,10 @@ export function applyTimelineEvent(state: LiveTimeline, event: ConversationEvent
   return next.type === "hookRun" ? boundLiveChecks(updated) : updated;
 }
 
+export function hasFinalAgentText(item: TimelineItem | undefined): boolean {
+  return item?.type === "agentMessage" && item.phase === "final_answer" && Boolean(timelineItemText(item).trim());
+}
+
 export function timelineEntries(turns: CodexTurn[], live: LiveTimeline, liveTurnId = "live"): TimelineEntry[] {
   const entries: TimelineEntry[] = [];
   const storedIds = new Set<string>();
@@ -176,8 +180,11 @@ export function timelineEntries(turns: CodexTurn[], live: LiveTimeline, liveTurn
           for (const id of live.order) if (live.items[id]?.type === "reasoning" && live.items[id]?.id === item.id && live.items[id]?.turnId === turn.id) storedIds.add(id);
         }
       }
-      const currentHost = item.type === "hostTask" && item.id ? live.items[item.id] : undefined;
-      entries.push({ key, turnId: turn.id, turnStatus: turn.status, ...(typeof turn.durationMs === "number" ? { turnDurationMs: turn.durationMs } : {}), item: currentHost ?? (item.type === "contextCompaction"
+      const current = item.id ? live.items[item.id] : undefined;
+      const currentHost = item.type === "hostTask" ? current : undefined;
+      const currentFinal = item.type === "agentMessage" && current?.turnId === turn.id
+        && hasFinalAgentText(current) && !hasFinalAgentText(item) ? current : undefined;
+      entries.push({ key, turnId: turn.id, turnStatus: turn.status, ...(typeof turn.durationMs === "number" ? { turnDurationMs: turn.durationMs } : {}), item: currentHost ?? currentFinal ?? (item.type === "contextCompaction"
         ? { ...item, status: ["failed", "interrupted"].includes(turn.status ?? "") ? turn.status : turn.status === "completed" ? "completed" : "inProgress" } : item) });
     });
     if (Array.isArray(turn.plan)) {

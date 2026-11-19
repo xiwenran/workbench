@@ -36,6 +36,15 @@ test("运行中只有末尾正在输出的正文归为回复", () => {
   assert.equal(answering.final?.key, "t2");
 });
 
+test("结束回合保留有正文的最终回答，迟到的过程消息留在折叠区", () => {
+  const answer = entry("final", "agentMessage", { phase: "final_answer", text: "核对结果" });
+  const empty = entry("empty", "agentMessage", { phase: "final_answer", text: "" });
+  const commentary = entry("late", "agentMessage", { phase: "commentary", text: "过程提示" });
+  const turn = splitTurn([answer, empty, commentary], false);
+  assert.equal(turn.final?.key, "final");
+  assert.deepEqual(turn.process.map(item => item.key), ["empty", "late"]);
+});
+
 test("连续思考合并为一段，连续工具按类型成组", () => {
   const segments = processSegments([entry("r1", "reasoning"), entry("r2", "reasoning"), entry("c1", "commandExecution"), entry("c2", "commandExecution"),
     entry("t", "agentMessage"), entry("f", "fileChange"), entry("w", "webSearch"), entry("r3", "reasoning")]);
