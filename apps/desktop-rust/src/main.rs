@@ -9,6 +9,8 @@ mod conversations;
 mod file_identity;
 mod media;
 #[cfg(target_os = "macos")]
+mod mobile_control;
+#[cfg(target_os = "macos")]
 mod mobile_ui;
 mod model_choice;
 mod native_commands;
@@ -31,6 +33,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     #[cfg(target_os = "macos")]
     if args.next_if(|arg| arg == "--mobile-ui-reader").is_some() {
         return mobile_ui::command(args);
+    }
+    #[cfg(target_os = "macos")]
+    if args.next_if(|arg| arg == "--mobile-control").is_some() {
+        return mobile_control::command(args);
     }
     if args.next_if(|arg| arg == "--check-bundle").is_some() {
         let profile = args.next().map(PathBuf::from).ok_or("用法：--check-bundle <独立试验配置目录>")?;

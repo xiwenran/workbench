@@ -7,12 +7,37 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import worker
 
 
 class WorkerRecoveryTests(unittest.TestCase):
+    def test_native_control_timeout_closes_the_socket_and_disallows_more_commands(self):
+        with tempfile.TemporaryDirectory() as folder:
+            control = worker.draft.NativeControl('sample', Path(folder))
+            control.native = SimpleNamespace(stdin=io.BytesIO(), kill=Mock())
+            control.sock = Mock()
+            with patch.object(control, '_native_reply', side_effect=RuntimeError('结果待核对')):
+                with self.assertRaisesRegex(RuntimeError, '结果待核对'):
+                    control._native_action('tap', x=10, y=10)
+            control.sock.shutdown.assert_called_once()
+            control.native.kill.assert_called_once()
+            with self.assertRaisesRegex(RuntimeError, '已关闭'):
+                control._native_action('tap', x=20, y=20)
+            self.assertEqual(len(control.native.stdin.getvalue().splitlines()), 1)
+
+    def test_native_paste_keeps_the_original_foreground_checks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            control = worker.draft.NativeControl('sample', Path(folder))
+            control.native_executable = '/sample-workbench'
+            events = []
+            with patch.object(control,'foreground',side_effect=lambda: events.append('check')), patch.object(
+                    control,'_native_action',side_effect=lambda kind,**_: events.append(kind)
+            ), patch.object(worker.draft.time,'sleep'), patch.object(control,'record'):
+                control.paste('本次题目')
+            self.assertEqual(events, ['check', 'clipboard', 'check', 'key'])
+
     def test_native_screen_returns_the_matching_snapshot_without_legacy_reparse(self):
         reader = worker.draft.UiReader(None)
         reader.native = SimpleNamespace(stdin=io.BytesIO())
