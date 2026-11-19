@@ -3810,6 +3810,72 @@ function bindRongjingBackup() {
   });
 }
 
+function bindRongjingCache() {
+  const opener = document.getElementById('rongjing-cache-open');
+  const dialog = document.getElementById('rongjing-cache-dialog');
+  const days = document.getElementById('rongjing-cache-days');
+  const statsButton = document.getElementById('rongjing-cache-stats');
+  const previewButton = document.getElementById('rongjing-cache-preview');
+  const notice = document.getElementById('rongjing-cache-notice');
+  const output = document.getElementById('rongjing-cache-result');
+  let generation=0;
+  const number=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1});
+  const size=bytes=>bytes>=1048576?number.format(bytes/1048576)+' MiB':number.format(bytes/1024)+' KiB';
+  function busy(active) { days.disabled=statsButton.disabled=previewButton.disabled=active; }
+  async function inspect(preview) {
+    const retention=Number(days.value);
+    if(!Number.isInteger(retention)||retention<1||retention>365){notice.textContent='请输入 1 到 365 天。';return;}
+    const expected=++generation;
+    busy(true);
+    output.replaceChildren();
+    notice.textContent=preview?'正在核对可清理的过期预览…':'正在统计预览缓存…';
+    try {
+      const response=await fetch(preview?'/api/rongjing/cache/preview':'/api/rongjing/cache?days='+retention, {
+        method:preview?'POST':'GET',credentials:'same-origin',redirect:'error',
+        ...(preview?{headers:{'Content-Type':'application/json'},body:JSON.stringify({days:retention})}:{})
+      });
+      const result=await response.json();
+      if(generation!==expected||!dialog.open)return;
+      if(!response.ok)throw new Error(result.error||'无法读取预览缓存');
+      const stats=preview?result.stats:result;
+      const report=document.createElement('p');
+      report.textContent='预览 '+stats.totalCount+' 项（'+size(stats.totalBytes)+'），过期 '+stats.expiredCount+' 项（'
+        +size(stats.expiredBytes)+'），正在使用 '+stats.activeCount+' 项，归属待核对 '+stats.rejectedCount+' 项。';
+      output.append(report);
+      if(preview&&result.entries.length){
+        const detail=document.createElement('details');
+        const summary=document.createElement('summary');
+        summary.textContent='可清理的预览 '+result.entries.length+' 项';
+        const list=document.createElement('ul');
+        for(const entry of result.entries){
+          const item=document.createElement('li');
+          item.textContent=entry.id+' · '+size(entry.bytes);
+          list.append(item);
+        }
+        detail.append(summary,list);
+        output.append(detail);
+      }
+      notice.textContent=preview?'清理预览已生成。':'';
+    } catch(error) {
+      if(generation===expected)notice.textContent=error instanceof Error?error.message:'无法读取预览缓存';
+    } finally {
+      if(generation===expected)busy(false);
+    }
+  }
+  opener.addEventListener('click',()=>{
+    if (dialog.open) return;
+    generation++;
+    output.replaceChildren();
+    notice.textContent='';
+    busy(false);
+    dialog.showModal();
+  });
+  dialog.addEventListener('close',()=>{generation++;});
+  days.addEventListener('change',()=>{output.replaceChildren();notice.textContent='';});
+  statsButton.addEventListener('click',()=>void inspect(false));
+  previewButton.addEventListener('click',()=>void inspect(true));
+}
+
 function bindRongjingRestorePreview() {
   const button = document.getElementById('rongjing-restore-start');
   const dialog = document.getElementById('rongjing-restore-dialog');
@@ -4152,6 +4218,7 @@ try {
   rongjingNav.addEventListener('click', () => activateModule('rongjing'));
   bindRongjingTemplateEditor();
   bindRongjingBackup();
+  bindRongjingCache();
   bindRongjingRestorePreview();
   bindLocalPublishing();
   bindFeishuSettings();

@@ -366,7 +366,7 @@
       <section class="skills-list" id="skills-list" aria-label="技能清单" aria-live="polite"></section>
     </main>
     <main id="rongjing-page" class="rongjing-page" hidden>
-      <header class="rongjing-header"><h1>融景</h1><div class="rongjing-source-controls"><button id="rongjing-new-template" type="button">新建模板</button><button id="rongjing-backup-start" type="button">导出模板备份</button><button id="rongjing-restore-start" type="button">预览恢复</button></div></header>
+      <header class="rongjing-header"><h1>融景</h1><div class="rongjing-source-controls"><button id="rongjing-new-template" type="button">新建模板</button><button id="rongjing-backup-start" type="button">导出模板备份</button><button id="rongjing-restore-start" type="button">预览恢复</button><button id="rongjing-cache-open" type="button">预览缓存</button></div></header>
       <div id="rongjing-backup-result" class="rongjing-source-controls" hidden><span id="rongjing-backup-notice" role="status"></span><a id="rongjing-backup-download" download hidden>下载 ZIP</a></div>
       <details class="rongjing-controls" id="rongjing-document-export">
         <summary>资料导出</summary>
@@ -531,6 +531,17 @@
       </main>
     </section>
   </div>
+  <dialog id="rongjing-cache-dialog" aria-labelledby="rongjing-cache-title">
+    <h2 id="rongjing-cache-title">预览缓存</h2>
+    <div class="rongjing-source-controls">
+      <label>保留最近（天）<input id="rongjing-cache-days" type="number" value="30" min="1" max="365"></label>
+      <button type="button" id="rongjing-cache-stats">统计缓存</button>
+      <button type="button" id="rongjing-cache-preview">预览清理</button>
+    </div>
+    <p id="rongjing-cache-notice" role="status"></p>
+    <div id="rongjing-cache-result"></div>
+    <form method="dialog" class="dialog-actions"><button type="submit">关闭</button></form>
+  </dialog>
   <dialog id="rongjing-restore-dialog" aria-labelledby="rongjing-restore-title">
     <h2 id="rongjing-restore-title">预览恢复融景备份</h2>
     <div class="rongjing-source-controls">

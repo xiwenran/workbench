@@ -40,6 +40,7 @@ mod music;
 mod video_embed;
 mod backup;
 mod restore;
+mod cache;
 
 const MAX_INPUT: usize = 20 * 1024 * 1024;
 const MAX_PREVIEW: usize = 160 * 1024 * 1024;
@@ -209,6 +210,8 @@ pub(super) enum Action {
     CommitRestore,
     PendingRestores,
     RollbackRestore,
+    CacheStats(u64),
+    CachePreview,
     CollageTemplates,
     SaveCollageTemplate(String),
     TrashCollageTemplate(String),
@@ -254,6 +257,8 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
         (&Method::POST, ["rongjing", "restores", "commit"]) => Some(Action::CommitRestore),
         (&Method::GET, ["rongjing", "restores", "pending"]) => Some(Action::PendingRestores),
         (&Method::POST, ["rongjing", "restores", "rollback"]) => Some(Action::RollbackRestore),
+        (&Method::GET, ["rongjing", "cache"]) => Some(Action::CacheStats(30)),
+        (&Method::POST, ["rongjing", "cache", "preview"]) => Some(Action::CachePreview),
         (&Method::PUT, ["rongjing", "common-texts"]) => Some(Action::SaveCollageTexts),
         (&Method::PUT, ["rongjing", "collage-templates", name]) => Some(Action::SaveCollageTemplate(
             percent_decode_str(name).decode_utf8().ok()?.into_owned(),
@@ -305,9 +310,18 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
 
 pub(super) async fn handle(
     backend: Arc<Backend>,
-    action: Action,
+    mut action: Action,
     request: Request<Incoming>,
 ) -> Response<Body> {
+    if let Action::CacheStats(days)=&mut action {
+        if let Some(value)=request.uri().query().and_then(|query|tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
+            .and_then(|url|url.query_pairs().find(|(key,_)|key=="days").map(|(_,value)|value.into_owned())){
+            match cache::days(&value.parse::<u64>().ok().map_or(Value::Null,|value|json!(value))){
+                Ok(value)=>*days=value,
+                Err(message)=>return error(StatusCode::BAD_REQUEST,&message),
+            }
+        }
+    }
     if let Action::UploadMusic(project)=action {
         return upload_music(backend,project,request).await;
     }
@@ -348,7 +362,7 @@ pub(super) async fn handle(
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample if is_binary => Some(MAX_INPUT),
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample => Some(28_000_256),
         Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate | Action::CreatePreview
-            | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) | Action::StartMediaPreview(_) | Action::PreviewRestore | Action::CommitRestore | Action::RollbackRestore => Some(16 * 1024),
+            | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) | Action::StartMediaPreview(_) | Action::PreviewRestore | Action::CommitRestore | Action::RollbackRestore | Action::CachePreview => Some(16 * 1024),
         Action::SaveCollageTexts => Some(32 * 1024),
         Action::Start(_) | Action::CollagePreview(_) => Some(2 * 1024 * 1024),
         _ => None,
@@ -498,6 +512,14 @@ fn execute(
             restore::preview(&root,&before,&input)?
         }
         Action::PendingRestores => restore::pending(&root)?,
+        Action::CacheStats(days) => cache::stats(&root,days,live_preview_sizes(backend)?)?,
+        Action::CachePreview => {
+            let input:Value=serde_json::from_slice(&body).map_err(|_|"清理预览参数无效")?;
+            let days=cache::days(&input["days"])?;
+            let _guard=backend.rongjing.registration.lock().map_err(|_|"融景数据当前不可用")?;
+            let root=ensure_directory(&backend.engine.app_data,"rongjing")?;
+            cache::preview(&root,days,live_preview_sizes(backend)?)?
+        }
         Action::CommitRestore | Action::RollbackRestore => {
             let input:Value=serde_json::from_slice(&body).map_err(|_|"恢复确认参数无效")?;
             let _guard=backend.rongjing.registration.lock().map_err(|_|"融景模板当前不可用")?;
@@ -758,6 +780,14 @@ fn execute(
         }
     };
     Ok(json_response(StatusCode::OK, result))
+}
+
+fn live_preview_sizes(backend:&Backend)->Result<(usize,u64),String>{
+    let state=backend.rongjing.previews.lock().map_err(|_|"当前预览缓存无法读取")?;
+    let bytes=state.samples.iter().chain(state.results.iter()).map(|entry|{
+        entry.size as u64+entry.original.as_ref().map_or(0,|(_,size)|*size as u64)
+    }).sum();
+    Ok((state.samples.len()+state.results.len(),bytes))
 }
 
 struct Template {

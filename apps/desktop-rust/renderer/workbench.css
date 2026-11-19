@@ -217,6 +217,9 @@ body { margin: 0; }
 #rongjing-backup-result { padding: 0 16px 8px; font-size: 13px; }
 #rongjing-backup-result[hidden], #rongjing-backup-result [hidden] { display: none; }
 #rongjing-restore-dialog { width: min(560px, 90vw); max-height: 78vh; overflow: auto; }
+#rongjing-cache-dialog { width: min(560px, 90vw); max-height: 78vh; overflow: auto; }
+#rongjing-cache-days { width: 6ch; }
+#rongjing-cache-result { font-size: 13px; overflow-wrap: anywhere; }
 #rongjing-restore-changes { font-size: 13px; overflow-wrap: anywhere; }
 #rongjing-restore-changes ul { margin-top: 5px; }
 #rongjing-recovery-id { max-width: 100%; }
