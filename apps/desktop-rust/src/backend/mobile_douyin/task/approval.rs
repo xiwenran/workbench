@@ -60,7 +60,7 @@ pub(super) fn approve(
     Ok(())
 }
 
-fn workflow_lock(states: &Dir) -> Result<File, String> {
+pub(super) fn workflow_lock(states: &Dir) -> Result<File, String> {
     let mut options = OpenOptions::new();
     options
         .read(true)

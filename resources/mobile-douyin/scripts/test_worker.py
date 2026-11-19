@@ -29,9 +29,10 @@ class WorkerRecoveryTests(unittest.TestCase):
             phone.control.activity.return_value=None;phone.screen.return_value=lines;phone.has.return_value=True
             self.assertEqual(worker.inspect_profile(Path(folder)),('b5458d6c','测试老师'))
 
-    def invoke(self, root, action):
+    def invoke(self, root, action, **extra):
         payload = {'run_id': 'abc12345', 'source': str(root / 'images'), 'title': '测试',
                    'tags': ['一', '二', '三', '四', '五'], 'cover_text': '测试', 'music': {'name': '测试'}}
+        payload.update(extra)
         with patch.object(sys, 'argv', ['worker', '--data-root', str(root), action]), patch.object(sys, 'stdin', io.StringIO(json.dumps(payload))):
             return worker.main()
 
@@ -93,6 +94,50 @@ class WorkerRecoveryTests(unittest.TestCase):
                 with self.assertRaisesRegex(worker.draft.Halt, '原验收记录缺失'):
                     self.invoke(root, 'approve')
                 run.assert_not_called()
+
+    def test_native_handoff_uses_only_the_pinned_usb_device(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            states = root / 'states'
+            states.mkdir()
+            launch = states / 'abc12345.launch.json'
+            launch.write_text(json.dumps({'phase': 'preflight', 'device_serial': 'original-device'}))
+            def fake_run(args):
+                worker.draft.save({'status': 'content_verified'}, states / 'abc12345.json')
+                args.before_transfer()
+            with patch.object(worker, 'inspect_profile', return_value=('original-device', '老师')) as inspect, patch.object(
+                worker.draft, 'run_config', side_effect=fake_run
+            ) as run:
+                with self.assertRaisesRegex(worker.draft.Halt, '预检设备已变化'):
+                    self.invoke(root, 'resume', device_serial='other-device', device_receipt_sha256=None)
+                inspect.assert_not_called()
+                self.assertEqual(self.invoke(root, 'resume', device_serial='original-device', device_receipt_sha256=None)['status'], 'content_verified')
+                inspect.assert_called_once_with(root.resolve(), 'original-device')
+                run.assert_called_once()
+            self.assertEqual(json.loads(launch.read_text()), {'phase': 'runner_entered', 'device_serial': 'original-device'})
+
+    def test_changed_receipt_stops_before_any_legacy_resume(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            states = root / 'states'
+            states.mkdir()
+            state = states / 'abc12345.json'
+            state.write_text(json.dumps({'run_id': 'abc12345', 'serial': 'original-device', 'status': 'ui_started'}))
+            old_digest = worker.draft.sha256(state)
+            state.write_text(json.dumps({'run_id': 'abc12345', 'serial': 'original-device', 'status': 'saved_unverified'}))
+            with patch.object(worker.draft, 'resume') as resume:
+                with self.assertRaisesRegex(worker.draft.Halt, '回执已变化'):
+                    self.invoke(root, 'resume', device_serial='original-device', device_receipt_sha256=old_digest)
+                resume.assert_not_called()
+
+    def test_physical_size_is_not_enough_if_the_override_changed_after_preflight(self):
+        rows = 'List of devices attached\noriginal-device device usb:1-2 model:xiaomi\n'
+        with tempfile.TemporaryDirectory() as folder, patch.object(worker.draft, 'command', return_value=rows), patch.object(
+            worker.draft, 'adb', return_value='Physical size: 1200x2670\nOverride size: 1080x2400'
+        ), patch.object(worker.draft, 'Phone') as phone:
+            with self.assertRaisesRegex(worker.draft.Halt, '有效尺寸'):
+                worker.inspect_profile(Path(folder), 'original-device')
+            phone.assert_not_called()
 
 
 if __name__ == '__main__':

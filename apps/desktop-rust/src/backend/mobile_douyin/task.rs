@@ -17,6 +17,8 @@ use uuid::Uuid;
 
 #[cfg(target_os = "macos")]
 mod approval;
+#[cfg(target_os = "macos")]
+mod device;
 
 #[derive(Clone, Copy)]
 pub(in crate::backend) enum Command {
@@ -199,14 +201,27 @@ pub(super) fn execute(
         .name("mobile-douyin-worker".into())
         .spawn(move || {
             let result = match runner {
-                Some(runner) => runner.launch(payload),
+                #[cfg(target_os = "macos")]
+                Some(runner) => {
+                    device::pin(&owner, &original, &note_id, &run, &runner).and_then(|binding| {
+                        match binding {
+                            Some(binding) => {
+                                let mut payload = payload;
+                                payload["device_serial"] = json!(binding.serial);
+                                payload["device_receipt_sha256"] = json!(binding.receipt_sha256);
+                                runner.launch(payload)
+                            }
+                            None => Ok(()),
+                        }
+                    })
+                }
                 #[cfg(target_os = "macos")]
                 None => approval_hash
                     .as_deref()
                     .ok_or_else(|| "原验收截图摘要缺失".into())
                     .and_then(|hash| approval::approve(&owner, &original, &note_id, &run, hash)),
                 #[cfg(not(target_os = "macos"))]
-                None => Err("此平台不支持抖音草稿验收".into()),
+                _ => Err("此平台不支持抖音草稿任务".into()),
             };
             if let Err(error) = save_outcome(
                 &owner,
@@ -427,13 +442,7 @@ pub(super) fn review_proof(
     proof_from_receipt(host, note, &state, keep, accept_verified)
 }
 
-fn proof_from_receipt(
-    host: &Host,
-    note: &Value,
-    state: &Value,
-    keep: bool,
-    accept_verified: bool,
-) -> Result<(super::Image, Value), String> {
+fn check_receipt_identity(host: &Host, note: &Value, state: &Value) -> Result<(), String> {
     let images = images(note)?;
     let run = note_run(note)?;
     let source = host.path.join("source").join(run);
@@ -451,20 +460,6 @@ fn proof_from_receipt(
         || state["cover_text"] != note["coverText"]
         || !note["music"]["name"].is_string()
         || state["music"] != note["music"]["name"]
-    {
-        return Err("手机回执与本次笔记的原任务资料不符".into());
-    }
-    let check = &state["verification"];
-    let verified = accept_verified
-        && state["status"] == "verified"
-        && check["cover"] == true
-        && check["music_retained"] == true
-        && check["visual_review"]["screenshot_sha256"] == check["editor_sha256"];
-    if (state["status"] != "content_verified" && !verified)
-        || check["image_count"] != images.len()
-        || check["title"] != true
-        || check["tags"] != true
-        || check["published"] != false
         || state["images"].as_array().is_none_or(|saved| {
             saved.len() != images.len()
                 || saved
@@ -479,6 +474,32 @@ fn proof_from_receipt(
                             })
                     })
         })
+    {
+        return Err("手机回执与本次笔记的原任务资料不符".into());
+    }
+    Ok(())
+}
+
+fn proof_from_receipt(
+    host: &Host,
+    note: &Value,
+    state: &Value,
+    keep: bool,
+    accept_verified: bool,
+) -> Result<(super::Image, Value), String> {
+    check_receipt_identity(host, note, state)?;
+    let run = note_run(note)?;
+    let check = &state["verification"];
+    let verified = accept_verified
+        && state["status"] == "verified"
+        && check["cover"] == true
+        && check["music_retained"] == true
+        && check["visual_review"]["screenshot_sha256"] == check["editor_sha256"];
+    if (state["status"] != "content_verified" && !verified)
+        || check["image_count"] != images(note)?.len()
+        || check["title"] != true
+        || check["tags"] != true
+        || check["published"] != false
     {
         return Err("手机尚未完成本次标题、话题和实际图数核对".into());
     }
@@ -563,6 +584,9 @@ struct Runner {
     script: PathBuf,
     root: PathBuf,
     path: std::ffi::OsString,
+    #[cfg(target_os = "macos")]
+    adb: PathBuf,
+    home: Option<std::ffi::OsString>,
 }
 impl Runner {
     fn discover(resources: &Path, root: &Path) -> Result<Self, String> {
@@ -585,21 +609,27 @@ impl Runner {
             PathBuf::from("/usr/bin"),
             PathBuf::from("/bin"),
         ];
-        if let Some(home) = std::env::var_os("HOME") {
+        let home = std::env::var_os("HOME");
+        if let Some(home) = home.as_ref() {
             let sdk = PathBuf::from(home).join("Library/Android/sdk/platform-tools");
             if sdk.is_dir() {
                 paths.push(sdk);
             }
         }
-        if !paths.iter().any(|parent| parent.join("adb").is_file()) {
-            return Err("Mac 缺少用于连接手机的 ADB".into());
-        }
+        let _adb = paths
+            .iter()
+            .map(|parent| parent.join("adb"))
+            .find(|path| path.is_file())
+            .ok_or("Mac 缺少用于连接手机的 ADB")?;
         let path = std::env::join_paths(paths).map_err(|_| "手机系统工具目录无效")?;
         Ok(Self {
             python,
             script,
             root: root.into(),
             path,
+            #[cfg(target_os = "macos")]
+            adb: _adb,
+            home,
         })
     }
     fn launch(self, payload: Value) -> Result<(), String> {
@@ -607,7 +637,7 @@ impl Runner {
             .arg("-c").arg("import runpy,sys,pathlib; script=sys.argv.pop(1); sys.argv[0]=script; sys.path.insert(0,str(pathlib.Path(script).parent)); runpy.run_path(script,run_name='__main__')")
             .arg(&self.script).arg("--data-root").arg(&self.root).arg("resume")
             .current_dir(&self.root).env_clear().env("PATH",&self.path)
-            .envs(std::env::var_os("HOME").map(|value|("HOME",value)))
+            .envs(self.home.map(|value|("HOME",value)))
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
             .map_err(|_|"手机任务辅助进程未启动")?;
         let result = (|| -> Result<Vec<u8>, String> {

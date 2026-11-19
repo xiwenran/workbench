@@ -55,13 +55,17 @@ def adb(serial: str, *args: str) -> str:
     return command(["adb", "-P", str(ADB_PORT), "-s", serial, *args])
 
 
-def ensure_device(serial: str) -> None:
+def ensure_device(serial: str, *, usb: bool = False) -> None:
     rows = command(["adb", "-P", str(ADB_PORT), "devices", "-l"]).splitlines()
-    if not any(re.match(rf"^{re.escape(serial)}\s+device\b", row) for row in rows):
+    matches = [parts for row in rows if (parts := row.split())[:2] == [serial, "device"]
+               and (not usb or any(field.startswith("usb:") and len(field) > 4 for field in parts[2:]))]
+    if len(matches) != 1:
         raise Halt(f"手机 {serial} 未以 USB 调试状态连接")
-    size = adb(serial, "shell", "wm", "size")
-    if f"{SIZE[0]}x{SIZE[1]}" not in size:
-        raise Halt(f"当前脚本只验证了 {SIZE[0]}×{SIZE[1]} 屏幕，实际为 {size}")
+    measured = adb(serial, "shell", "wm", "size").splitlines()
+    physical = [line.split(":", 1)[1].strip() for line in measured if line.startswith("Physical size:")]
+    override = [line.split(":", 1)[1].strip() for line in measured if line.startswith("Override size:")]
+    if len(physical) != 1 or len(override) > 1 or (override or physical)[0] != f"{SIZE[0]}x{SIZE[1]}":
+        raise Halt(f"当前脚本只验证了有效尺寸为 {SIZE[0]}×{SIZE[1]} 的屏幕")
 
 
 def parse_ui(raw: bytes) -> list[dict]:

@@ -4,19 +4,21 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 import douyin_draft_xiaomi as draft
 
 
-def inspect_profile(root):
-    rows = draft.command(['adb', '-P', str(draft.ADB_PORT), 'devices', '-l']).splitlines()
-    serials = [parts[0] for line in rows if len(parts := line.split()) >= 2 and parts[1] == 'device' and 'usb:' in line]
-    if len(serials) != 1:
-        raise draft.Halt('请只连接一台手机，并确认 USB 调试已授权。')
-    serial = serials[0]
-    draft.ensure_device(serial)
+def inspect_profile(root, serial=None):
+    if serial is None:
+        rows = draft.command(['adb', '-P', str(draft.ADB_PORT), 'devices', '-l']).splitlines()
+        serials = [parts[0] for line in rows if len(parts := line.split()) >= 2 and parts[1] == 'device' and 'usb:' in line]
+        if len(serials) != 1:
+            raise draft.Halt('请只连接一台手机，并确认 USB 调试已授权。')
+        serial = serials[0]
+    draft.ensure_device(serial, usb=True)
     with draft.Phone(serial, .3, root / 'preflight.json') as phone:
         if phone.control.activity() == 'com.ss.android.ugc.aweme.tools.draftui.draftbox.DraftBoxActivity':
             phone.tap(75, 225)
@@ -31,6 +33,30 @@ def inspect_profile(root):
         if len(candidates) != 1:
             raise draft.Halt('当前账号主页名称无法唯一读取，请停在完整的「我」页后继续。')
         return serial, candidates.pop()
+
+
+def bound_serial(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9._][A-Za-z0-9._-]{0,127}', value):
+        raise draft.Halt('原任务的预检设备记录无效。')
+    return value
+
+
+def confirm_native_handoff(payload, state_path, action):
+    if 'device_serial' not in payload and 'device_receipt_sha256' not in payload:
+        return None
+    if action != 'resume' or 'device_receipt_sha256' not in payload:
+        raise draft.Halt('原设备预检交接无效。')
+    serial = bound_serial(payload.get('device_serial'))
+    digest = payload['device_receipt_sha256']
+    if state_path.is_symlink() or state_path.exists() != (digest is not None):
+        raise draft.Halt('手机预检后原任务状态已变化，请回查原任务。')
+    if digest is not None:
+        if not isinstance(digest, str) or not re.fullmatch(r'[a-f0-9]{64}', digest) or draft.sha256(state_path) != digest:
+            raise draft.Halt('手机预检后原任务回执已变化，请回查原任务。')
+        prior = json.loads(state_path.read_text())
+        if prior.get('serial') != serial or prior.get('run_id') != payload['run_id']:
+            raise draft.Halt('原任务设备或编号与手机预检不符。')
+    return serial
 
 
 def main():
@@ -49,7 +75,6 @@ def main():
     draft.OCR_BINARY = root / 'preview-counter'
     draft.configure({'adb_port': 5038})
     run_id = payload.get('run_id', '')
-    import re
     if not re.fullmatch('[a-f0-9]{8}', run_id):
         raise draft.Halt('任务编号无效。')
     state_path = draft.STATE_ROOT / (run_id + '.json')
@@ -66,6 +91,7 @@ def main():
             except BlockingIOError:
                 raise draft.Halt('已有手机任务执行中，请等待该任务结束。')
             try:
+                selected = confirm_native_handoff(payload, state_path, args.action)
                 if args.action == 'approve' and not state_path.exists():
                     raise draft.Halt('原验收记录缺失，请先核对已经保存的草稿。')
                 if args.action == 'run' or not state_path.exists():
@@ -76,8 +102,15 @@ def main():
                         raise draft.Halt('原任务状态缺失且无法证明尚未开始存稿，请保留手机现场核对，不重新建稿。')
                     if args.action == 'run' and launch is not None:
                         raise draft.Halt('任务已有启动记录，沿用原任务继续。')
-                    draft.save({'phase': 'preflight'}, launch_path)
-                    serial, account = inspect_profile(root)
+                    pinned = bound_serial(launch['device_serial']) if launch and 'device_serial' in launch else None
+                    if selected is not None and selected != pinned:
+                        raise draft.Halt('原预检设备已变化，请回查原任务。')
+                    marker = {'phase': 'preflight'} if pinned is None else {'phase': 'preflight', 'device_serial': pinned}
+                    draft.save(marker, launch_path)
+                    if pinned is None:
+                        serial, account = inspect_profile(root)
+                    else:
+                        serial, account = inspect_profile(root, pinned)
                     music = payload['music']
                     config = dict(run_id=run_id, source=payload['source'], serial=serial, account=account,
                                   title=payload['title'], tag=payload['tags'], cover_text=payload['cover_text'],
@@ -87,10 +120,12 @@ def main():
                     config_path = root / (run_id + '.config.json')
                     draft.save(config, config_path)
                     options.config = str(config_path)
-                    options.before_transfer = lambda: draft.save({'phase': 'runner_entered'}, launch_path)
+                    options.before_transfer = lambda: draft.save({**marker, 'phase': 'runner_entered'}, launch_path)
                     draft.run_config(options)
                 elif args.action == 'resume':
                     options.action = 'resume'
+                    if selected is not None:
+                        draft.ensure_device(selected, usb=True)
                     draft.resume(options)
                 else:
                     options.action = 'approve-visual'
