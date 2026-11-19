@@ -322,7 +322,7 @@ def main():
         raise ValueError("bundle manifest mismatch")
     manifest = json.loads(raw)
     engine_version = manifest.get("engineVersion")
-    if engine_version not in ("0.160.0", "0.163.0"):
+    if engine_version not in ("0.160.0", "0.163.0", "0.169.1"):
         raise ValueError("bundle engine version unsupported")
     for relative, expected in manifest["files"].items():
         if relative.startswith("/") or ".." in Path(relative).parts:

@@ -6,6 +6,7 @@ import os from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import manifest from "../../../vendor/codex/manifest.json" with { type: "json" };
+import { CODEX_ENGINE_VERSION } from "./codex-engine-version.js";
 import { codexAppServerArgs, codexChildEnv, codexFileSha256, CodexRuntimeUnavailableError, resolveBundledCodexRuntime, installProductWorkspaceSkills, installMaterialVideoSkill, installSocialResearchSkill } from "./codex-runtime.js";
 
 test('采集 Skill 从包内装入独立引擎，更新正文和细则且保留其他文件', async () => {
@@ -100,7 +101,7 @@ test("macOS固定系统shell实际执行无写标记命令", { skip: process.pla
 });
 
 test("固定发布清单含两平台官方完整资源与所有Windows辅助程序", () => {
-  assert.equal(manifest.version, "0.163.0");
+  assert.equal(manifest.version, CODEX_ENGINE_VERSION);
   assert.deepEqual(Object.keys(manifest.targets).sort(), ["darwin-arm64", "win32-x64"]);
   const windows = manifest.targets["win32-x64"];
   for (const file of ["bin/codex.exe", "bin/codex-code-mode-host.exe", "codex-resources/codex-command-runner.exe",

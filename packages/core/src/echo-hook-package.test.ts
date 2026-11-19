@@ -552,7 +552,7 @@ async function fixture(adapter = adapterSourcePath) {
   await fs.writeFile(target, JSON.stringify({ extra: { keep: true }, hooks: { PreToolUse: [untouched], Custom: [{ opaque: 1 }] } }));
   const calls: string[] = [];
   const client = {
-    runtime: { source: "bundled", version: "0.163.0", codexHome: managedHome },
+    runtime: { source: "bundled", version: CODEX_ENGINE_VERSION, codexHome: managedHome },
     async request<T>(method: string): Promise<T> {
       calls.push(method);
       const tree = JSON.parse(await fs.readFile(target, "utf8"));
@@ -607,7 +607,7 @@ test("随包固定来源与显式解释器为新隔离用户登记完整22源和
   const manifest=JSON.parse(await fs.readFile(path.join(directory,'manifest.json'),'utf8'));
   const actualPython=await promisify(execFile)(explicitPython,['-I','-S','-B','-c','import sys;print(sys.executable)']);
   assert.equal(manifest.pythonPath,await fs.realpath(actualPython.stdout.trim()));
-  assert.equal(manifest.engineVersion,'0.163.0');
+  assert.equal(manifest.engineVersion,CODEX_ENGINE_VERSION);
   assert.deepEqual(manifest.sources,ECHO_WORKFLOW_HOOK_SOURCES);
   assert.equal(Object.keys(manifest.sources).length,22); assert.equal(Object.keys(manifest.files).length,46);
   for(const[relative,expected]of Object.entries(ECHO_WORKFLOW_HOOK_SOURCES)) assert.equal(createHash('sha256').update(await fs.readFile(path.join(directory,'source',relative))).digest('hex'),expected);
@@ -674,7 +674,7 @@ test("旧版检查关闭时不依赖来源，重新启用时才迁移到当前�
   assert.equal((await unavailable.status()).selectedSha256, legacySha);
   const migrated = await f.manager.setEnabled(true);
   assert.equal(migrated.enabled, true);
-  assert.equal(migrated.engineVersion, "0.163.0");
+  assert.equal(migrated.engineVersion, CODEX_ENGINE_VERSION);
   assert.notEqual(migrated.selectedSha256, legacySha);
 });
 test('仅更新检查脚本也能使用旧会话绑定，保留冻结来源、规则选择和关闭状态', frozen, async () => {
