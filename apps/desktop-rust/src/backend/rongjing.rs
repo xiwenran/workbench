@@ -33,6 +33,7 @@ use tempfile::{NamedTempFile, TempDir};
 use uuid::Uuid;
 
 mod collage;
+mod clean;
 
 const MAX_INPUT: usize = 20 * 1024 * 1024;
 const MAX_PREVIEW: usize = 160 * 1024 * 1024;
@@ -57,6 +58,8 @@ struct PreviewFile {
     id: String,
     file: fs::File,
     size: usize,
+    original: Option<(fs::File, usize)>,
+    cleanup: Option<(String, (u32, u32))>,
 }
 
 fn keep_preview(
@@ -64,35 +67,65 @@ fn keep_preview(
     file: fs::File,
     budget: usize,
 ) -> Result<String, String> {
-    let size = file.metadata().map_err(|_| "无法核对预览文件")?.len();
-    if size == 0 || size > budget as u64 {
+    keep_preview_assets(files, file, None, None, budget)
+}
+
+fn keep_preview_assets(
+    files: &mut VecDeque<PreviewFile>,
+    file: fs::File,
+    original: Option<fs::File>,
+    cleanup: Option<(String, (u32, u32))>,
+    budget: usize,
+) -> Result<String,String> {
+    let size_of = |file:&fs::File| file.metadata().map_err(|_|"无法核对预览文件").map(|meta|meta.len());
+    let size = size_of(&file)?;
+    let original_size = original.as_ref().map(size_of).transpose()?.unwrap_or_default();
+    if size == 0 || size.saturating_add(original_size) > budget as u64 || (original.is_some() && original_size==0) {
         return Err("预览文件大小无效".into());
     }
     let size = size as usize;
-    let mut used = files.iter().map(|entry| entry.size).sum::<usize>();
-    while used + size > budget || files.len() >= MAX_TEMPLATE_PREVIEWS {
+    let total_size = |entry:&PreviewFile| entry.size + entry.original.as_ref().map_or(0,|(_,size)|*size);
+    let mut used = files.iter().map(total_size).sum::<usize>();
+    while used + size + original_size as usize > budget || files.len() >= MAX_TEMPLATE_PREVIEWS {
         let Some(oldest) = files.pop_front() else { break };
-        used -= oldest.size;
+        used -= total_size(&oldest);
     }
     let id = Uuid::new_v4().to_string();
-    files.push_back(PreviewFile { id: id.clone(), file, size });
+    files.push_back(PreviewFile { id: id.clone(),file,size,
+        original:original.map(|file|(file,original_size as usize)),cleanup });
     Ok(id)
 }
 
 fn preview_bytes(files: &mut VecDeque<PreviewFile>, id: &str) -> Result<Option<Vec<u8>>, String> {
+    preview_variant(files,id,false)
+}
+
+fn preview_variant(files:&mut VecDeque<PreviewFile>,id:&str,original:bool)->Result<Option<Vec<u8>>,String>{
     let Some(index) = files.iter().position(|file| file.id == id) else { return Ok(None) };
+    if original && files[index].original.is_none() {return Err("此预览没有原图版本".into());}
     let mut entry = files.remove(index).ok_or("无法获取预览文件")?;
+    let (file, size) = if original {
+        let (file,size)=entry.original.as_mut().ok_or("此预览没有原图版本")?;
+        (file,*size)
+    } else {(&mut entry.file,entry.size)};
     let read = (|| {
-        entry.file.rewind()?;
-        let mut bytes = Vec::with_capacity(entry.size);
-        (&mut entry.file).take(entry.size as u64 + 1).read_to_end(&mut bytes)?;
-        if bytes.len() != entry.size {
+        file.rewind()?;
+        let mut bytes = Vec::with_capacity(size);
+        file.take(size as u64 + 1).read_to_end(&mut bytes)?;
+        if bytes.len() != size {
             return Err(io::Error::other("预览文件长度有变化"));
         }
         Ok(bytes)
     })();
     files.push_back(entry);
     read.map(Some).map_err(|_| "预览文件不可读取".into())
+}
+
+fn clean_preview_record(id:&str,project:&str,(width,height):(u32,u32))->Value {
+    json!({"previewId":id,"projectId":project,"kind":"dewatermark","status":"completed",
+        "progress":{"done":1,"total":1},"width":width,"height":height,
+        "previewUrl":format!("/api/rongjing/previews/{id}"),
+        "sourcePreviewUrl":format!("/api/rongjing/previews/{id}?variant=original")})
 }
 
 pub(super) fn remove_project(
@@ -136,6 +169,8 @@ pub(super) enum Action {
     UploadPreviewSample,
     CreatePreview,
     CollagePreview(String),
+    CleanPreview(String),
+    ReadCleanPreview(String,String),
     CollageTemplates,
     SaveCollageTemplate(String),
     TrashCollageTemplate(String),
@@ -200,6 +235,8 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
                 }
                 (&Method::POST, ["jobs" | "operations"]) => Some(Action::Start(project)),
                 (&Method::POST, ["collage-preview"]) => Some(Action::CollagePreview(project)),
+                (&Method::POST, ["preview-jobs"]) => Some(Action::CleanPreview(project)),
+                (&Method::GET, ["preview-jobs", id]) if is_thread_id(id) => Some(Action::ReadCleanPreview(project, (*id).into())),
                 (&Method::GET, ["jobs"]) => Some(Action::History(project)),
                 (&Method::GET, ["jobs", job]) if is_thread_id(job) => {
                     Some(Action::Job(project, (*job).into()))
@@ -222,6 +259,7 @@ pub(super) async fn handle(
     action: Action,
     request: Request<Incoming>,
 ) -> Response<Body> {
+    let mut original = false;
     let preview_range = if matches!(&action, Action::ReadPreview(_)) {
         if let Some(query) = request.uri().query() {
             let variant = tauri::Url::parse(&format!("http://127.0.0.1/?{query}"))
@@ -229,7 +267,7 @@ pub(super) async fn handle(
                     .map(|(_, value)| value.into_owned()));
             match variant.as_deref() {
                 None | Some("processed") => (),
-                Some("original") => return error(StatusCode::BAD_REQUEST, "此预览没有原图版本"),
+                Some("original") => original = true,
                 Some(_) => return error(StatusCode::BAD_REQUEST, "预览版本无效"),
             }
         }
@@ -252,7 +290,7 @@ pub(super) async fn handle(
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample if is_binary => Some(MAX_INPUT),
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample => Some(28_000_256),
         Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate | Action::CreatePreview
-            | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) => Some(16 * 1024),
+            | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) | Action::CleanPreview(_) => Some(16 * 1024),
         Action::SaveCollageTexts => Some(32 * 1024),
         Action::Start(_) | Action::CollagePreview(_) => Some(2 * 1024 * 1024),
         _ => None,
@@ -263,7 +301,7 @@ pub(super) async fn handle(
         body = read.to_bytes();
     }
     match tokio::task::spawn_blocking(move || {
-        execute(&backend, action, body, is_binary, preview_range.as_deref())
+        execute(&backend, action, body, is_binary, preview_range.as_deref(), original)
     }).await {
         Ok(Ok(result)) => result,
         Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
@@ -277,12 +315,13 @@ fn execute(
     body: Bytes,
     binary: bool,
     preview_range: Option<&str>,
+    original: bool,
 ) -> Result<Response<Body>, String> {
     let root = backend.engine.app_data.join("rongjing");
     let result = match action {
         Action::Templates => {
             let (templates, unreadable) = templates(&root)?;
-            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"diversify":true,"resolution":true,"templateOutputSize":true,"realism":true},
+            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"dewatermark":true,"dewatermarkPreview":true,"diversify":true,"resolution":true,"templateOutputSize":true,"realism":true},
                 "templates":templates.iter().map(Template::dto).collect::<Vec<_>>(),"unreadableKeys":unreadable})
         }
         Action::Background(key) => {
@@ -359,10 +398,28 @@ fn execute(
         }
         Action::ReadPreview(id) => {
             let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
-            return Ok(match preview_bytes(&mut previews.results, &id)? {
+            return Ok(match preview_variant(&mut previews.results, &id, original)? {
                 Some(bytes) => template_preview_response(bytes, preview_range),
                 None => error(StatusCode::NOT_FOUND, "预览已过期，请重新生成"),
             });
+        }
+        Action::CleanPreview(project) => {
+            let input:Value=serde_json::from_slice(&body).map_err(|_|"预览参数无效")?;
+            if input["kind"]!="dewatermark" {return Err("请选择去水印预览".into());}
+            let project_root=project_root(backend,&project)?;
+            let _renderer=backend.rongjing.renderer.lock().map_err(|_|"图片处理暂不可用")?;
+            let (result, original, size)=clean::preview(backend,&project,&project_root,&input)?;
+            let mut previews=backend.rongjing.previews.lock().map_err(|_|"预览暂不可用")?;
+            let id=keep_preview_assets(&mut previews.results,result,Some(original),Some((project.clone(),size)),MAX_PREVIEW)?;
+            return Ok(json_response(StatusCode::CREATED,clean_preview_record(&id,&project,size)));
+        }
+        Action::ReadCleanPreview(project,id) => {
+            project_root(backend,&project)?;
+            let previews=backend.rongjing.previews.lock().map_err(|_|"预览暂不可用")?;
+            let size=previews.results.iter().find(|entry|entry.id==id)
+                .and_then(|entry|entry.cleanup.as_ref()).filter(|(owner,_)|owner==&project)
+                .map(|(_,size)|*size).ok_or("预览已过期，请重新生成")?;
+            clean_preview_record(&id,&project,size)
         }
         Action::CollagePreview(project) => {
             let input: Value = serde_json::from_slice(&body).map_err(|_| "拼图预览参数无效")?;
@@ -986,6 +1043,7 @@ struct Batch {
 enum ImageJob {
     Batch(Batch),
     Collage(collage::Job),
+    Clean(clean::Job),
 }
 
 fn start(
@@ -1018,19 +1076,24 @@ fn start(
             (id.to_owned(), Some(digest))
         }
     };
-    let format = match input["format"].as_str() {
-        Some("PNG") => ImageFormat::Png,
-        Some("JPEG") => ImageFormat::Jpeg,
-        _ => return Err("请选择 PNG 或 JPEG 输出".into()),
+    let format = || match input["format"].as_str() {
+        Some("PNG") => Ok(ImageFormat::Png),
+        Some("JPEG") => Ok(ImageFormat::Jpeg),
+        _ => Err("请选择 PNG 或 JPEG 输出"),
     };
     let (work, total, keys, kind) = match input["kind"].as_str() {
         Some("collage") => {
-            let job = collage::Job::load(backend, root, project, &project_root, input, format, None)?;
+            let job = collage::Job::load(backend, root, project, &project_root, input, format()?, None)?;
             let total = job.total();
             (ImageJob::Collage(job), total, Vec::new(), Some("collage"))
         }
+        Some("dewatermark") => {
+            let job=clean::Job::load(backend,project,&project_root,input)?;
+            let total=job.total();
+            (ImageJob::Clean(job),total,Vec::new(),Some("dewatermark"))
+        }
         None if input["kind"].is_null() => {
-            let (batch, total) = load_batch(backend, root, project, &project_root, input, format)?;
+            let (batch, total) = load_batch(backend, root, project, &project_root, input, format()?)?;
             let keys = batch.templates.keys().cloned().collect();
             (ImageJob::Batch(batch), total, keys, None)
         }
@@ -1198,6 +1261,9 @@ fn run(
         let batch = match work {
             ImageJob::Batch(batch) => batch,
             ImageJob::Collage(work) => {
+                return work.run(backend, job, project, &visuals, project_identity, id);
+            }
+            ImageJob::Clean(work) => {
                 return work.run(backend, job, project, &visuals, project_identity, id);
             }
         };

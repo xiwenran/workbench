@@ -257,6 +257,7 @@ const elements = new Map([
   [51, document.getElementById('product-preview-content')],
   [52, document.getElementById('rongjing-collage-preview')],
   [53, document.getElementById('rongjing-collage-sources')],
+  [54, document.getElementById('rongjing-clean-source')],
 ]);
 let wasm;
 let eventSource;
@@ -828,6 +829,78 @@ async function importRongjing(input) {
   if (imported.length) collageVariationKey = undefined;
   transfer(JSON.stringify({project, group, files: imported, error}), (ptr, len) => wasm.finish_rongjing_import(ptr, len));
   refreshCollagePreview();
+  refreshCleanPreview();
+}
+
+let refreshCleanPreview = () => {};
+
+function bindCleanPreview() {
+  const settings = document.getElementById('rongjing-clean-settings');
+  const panel = document.getElementById('rongjing-clean-preview');
+  const notice = document.getElementById('rongjing-clean-notice');
+  const picker = document.getElementById('rongjing-clean-switch');
+  const image = document.getElementById('rongjing-clean-image');
+  let busy = false, pending, revision = 0, previewId, variant = 'processed';
+  function show() {
+    picker.hidden = image.hidden = !previewId;
+    if (!previewId) {
+      image.removeAttribute('src');
+      return;
+    }
+    image.src = '/api/rongjing/previews/' + previewId + '?variant=' + variant;
+    image.alt = variant === 'original' ? '去水印前的原图' : '去水印处理后';
+    picker.querySelectorAll('[data-clean-variant]').forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.cleanVariant === variant));
+    });
+  }
+  async function request() {
+    if (busy || !pending) return;
+    const {project, sourceId, strength, token} = pending;
+    pending = undefined;
+    busy = true;
+    try {
+      const reply = await fetch('/api/projects/' + encodeURIComponent(project) + '/rongjing/preview-jobs', {
+        method:'POST', credentials:'same-origin', redirect:'error', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({kind:'dewatermark', source:{sourceId}, strength}),
+      });
+      const data = await reply.json();
+      if (!reply.ok || data.status !== 'completed' || data.projectId !== project || !/^[a-f0-9-]{36}$/.test(data.previewId)) {
+        throw new Error(data.error || '去水印预览未生成');
+      }
+      if (token !== revision) return;
+      previewId = data.previewId;
+      notice.textContent = '';
+      show();
+    } catch (error) {
+      if (token === revision) notice.textContent = error instanceof Error ? error.message : '去水印预览未生成';
+    } finally {
+      busy = false;
+      void request();
+    }
+  }
+  refreshCleanPreview = () => {
+    const token = ++revision;
+    const fields = new FormData(rongjingForm);
+    const project = fields.get('project'), sourceId = fields.get('cleanSource');
+    previewId = pending = undefined;
+    panel.hidden = !settings.open;
+    show();
+    if (!settings.open) return;
+    if (!project || !sourceId) { notice.textContent = '请先选择图片。'; return; }
+    notice.textContent = '正在生成预览…';
+    pending = {project,sourceId,strength:fields.get('cleanStrength'),token};
+    void request();
+  };
+  settings.addEventListener('toggle', refreshCleanPreview);
+  settings.addEventListener('change', event => {
+    if (event.target.name !== 'cleanFormat') refreshCleanPreview();
+  });
+  picker.addEventListener('click', event => {
+    const button = event.target.closest('[data-clean-variant]');
+    if (!button || !previewId) return;
+    variant = button.dataset.cleanVariant;
+    show();
+  });
 }
 
 const collageTemplateFields = {
@@ -4081,6 +4154,7 @@ try {
     }
   });
   const collageSettings = document.getElementById('rongjing-collage-settings');
+  bindCleanPreview();
   bindCollageSources();
   bindCollageTemplates(collageSettings);
   bindCollageTexts(collageSettings);

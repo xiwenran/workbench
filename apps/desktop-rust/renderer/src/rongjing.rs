@@ -12,6 +12,7 @@ const OUTPUT: u32 = 17;
 const HISTORY: u32 = 18;
 const COLLAGE_PREVIEW: u32 = 52;
 const COLLAGE_SOURCES: u32 = 53;
+const CLEAN_SOURCES: u32 = 54;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Request {
@@ -64,6 +65,7 @@ pub(super) fn workspace(value: &Value) {
                 page.collage_current = None;
                 page.collage_page = 0;
                 markup_for(COLLAGE_SOURCES, "");
+                page.render_clean_sources();
                 page.group.clear();
                 page.job = Value::Null;
                 page.submission = None;
@@ -275,6 +277,7 @@ pub unsafe extern "C" fn finish_rongjing_import(ptr: *mut u8, len: usize) {
                 page.collage_current = None;
                 page.collage_page = 0;
                 page.render_collage_sources();
+                page.render_clean_sources();
                 page.group = value["group"]
                     .as_str()
                     .filter(|name| !name.is_empty())
@@ -309,6 +312,10 @@ pub unsafe extern "C" fn submit_rongjing(ptr: *mut u8, len: usize) {
                     return;
                 }
             }
+        } else if value["mode"] == "dewatermark" {
+            let sources: Vec<_> = page.sources.iter().map(|(id,name)|json!({"sourceId":id,"name":name})).collect();
+            json!({"kind":"dewatermark","submissionId":id,"sources":sources,
+                "strength":value["cleanStrength"],"format":value["cleanFormat"]})
         } else {
             let sources: Vec<_> = page.sources.iter().map(|(id,_)| json!({"sourceId":id})).collect();
             let keys: Vec<_> = value["templateKeys"].as_array().into_iter().flatten().filter_map(Value::as_str)
@@ -540,6 +547,15 @@ impl Page {
         markup_for(COLLAGE_SOURCES,&markup);
     }
 
+    fn render_clean_sources(&self) {
+        let options: String = if self.sources.is_empty() {
+            "<option value=\"\">选择图片后预览</option>".into()
+        } else {
+            self.sources.iter().map(|(id,name)|format!("<option value=\"{id}\">{}</option>",escape(name))).collect()
+        };
+        markup_for(CLEAN_SOURCES,&options);
+    }
+
     fn request_collage_preview(&mut self) {
         if self.pending(Request::CollagePreview) || self.importing || !self.collage_open {
             return;
@@ -638,7 +654,8 @@ impl Page {
         let project = self.project.as_deref().unwrap_or_default();
         let collage = if self.can_start() && self.collage_items.iter().any(|(_,included)|*included) { "" } else { " disabled" };
         let batch = if self.can_start() && !self.templates.is_empty() { "" } else { " disabled" };
-        let mut output = format!("<div class=\"rongjing-actions\"><input type=\"hidden\" name=\"project\" value=\"{project}\"><button type=\"submit\" value=\"batch\" formnovalidate{batch}>合成图片</button><button type=\"submit\" value=\"collage\"{collage}>生成拼图</button>");
+        let clean = if self.can_start() { "" } else { " disabled" };
+        let mut output = format!("<div class=\"rongjing-actions\"><input type=\"hidden\" name=\"project\" value=\"{project}\"><button type=\"submit\" value=\"batch\" formnovalidate{batch}>合成图片</button><button type=\"submit\" value=\"collage\"{collage}>生成拼图</button><button type=\"submit\" value=\"dewatermark\" formnovalidate{clean}>去水印导出</button>");
         if self.running() {
             let dis = if self.pending(Request::Cancel) {
                 " disabled"

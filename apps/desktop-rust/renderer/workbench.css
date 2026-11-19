@@ -246,6 +246,11 @@ body { margin: 0; }
 #rongjing-collage-sources span { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 #rongjing-collage-sources li div { display: flex; gap: 4px; }
 .rongjing-collage-pages { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 8px; }
+#rongjing-clean-settings { margin-top: 12px; }
+#rongjing-clean-source { max-width: 22ch; }
+#rongjing-clean-preview { margin-bottom: 12px; }
+#rongjing-clean-preview [hidden] { display: none; }
+#rongjing-clean-preview img { display: block; max-width: 100%; max-height: 60vh; object-fit: contain; margin: 8px auto; }
 .rongjing-actions { margin-top: 12px; }
 .rongjing-actions button[type=submit]:enabled { color: #fff; background: #365bd5; border-color: #365bd5; cursor: pointer; }
 .rongjing-actions p { width: 100%; margin: 0; color: #555; }

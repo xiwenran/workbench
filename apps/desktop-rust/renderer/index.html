@@ -440,12 +440,28 @@
             </div>
             <div id="rongjing-collage-text-notice" role="status"></div>
           </details>
+          <details id="rongjing-clean-settings">
+            <summary>去水印</summary>
+            <div class="rongjing-options">
+              <label>预览图片<select id="rongjing-clean-source" name="cleanSource"><option value="">选择图片后预览</option></select></label>
+              <label>强度<select name="cleanStrength"><option value="low">低</option><option value="medium" selected>中</option><option value="high">高</option></select></label>
+              <label>输出<select name="cleanFormat"><option value="original">保持原格式</option><option value="PNG">PNG</option><option value="JPEG">JPEG</option></select></label>
+            </div>
+          </details>
           <div id="rongjing-actions"></div>
         </form>
         <section class="rongjing-results" aria-label="合成结果">
           <section id="rongjing-collage-panel" aria-label="拼图预览" hidden>
             <ul id="rongjing-collage-sources" aria-label="拼图图片"></ul>
             <div id="rongjing-collage-preview" aria-live="polite"></div>
+          </section>
+          <section id="rongjing-clean-preview" aria-label="去水印预览" hidden>
+            <p id="rongjing-clean-notice" role="status"></p>
+            <div class="rongjing-collage-pages" id="rongjing-clean-switch" hidden>
+              <button type="button" data-clean-variant="original" aria-pressed="false">原图</button>
+              <button type="button" data-clean-variant="processed" aria-pressed="true">处理后</button>
+            </div>
+            <img id="rongjing-clean-image" alt="去水印预览" hidden>
           </section>
           <div id="rongjing-output"></div>
           <details id="rongjing-history-panel"><summary>合成历史</summary><div id="rongjing-history"></div></details>
