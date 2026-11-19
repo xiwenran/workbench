@@ -14,6 +14,22 @@ import worker
 
 
 class WorkerRecoveryTests(unittest.TestCase):
+    def test_native_ui_reader_delegates_device_startup_and_releases_its_host_pipes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            control = Mock(native_executable='/sample-workbench', root=Path(directory), serial='original-usb', instance='1a2b3c4d')
+            reader = worker.draft.UiReader(control)
+            with patch.object(reader,'_native_line',return_value=dict(ready=True)), patch.object(worker.draft.subprocess,'Popen') as popen:
+                reader.__enter__()
+                command = popen.call_args.args[0]
+                self.assertEqual(command[:2], ['/sample-workbench','--mobile-ui-reader'])
+                self.assertEqual(command[-2:], ['original-usb','1a2b3c4d'])
+                control.adb.assert_not_called()
+                reader.close()
+                process = popen.return_value
+                process.stdin.close.assert_called_once()
+                process.stdout.close.assert_called_once()
+                process.kill.assert_not_called()
+
     def test_rust_session_cancellation_signals_cleanup_without_killing_the_owner(self):
         with tempfile.TemporaryDirectory() as directory:
             control = worker.draft.NativeControl('sample', Path(directory))

@@ -23,6 +23,26 @@ class UiReader:
         self.buffer = bytearray()
 
     def __enter__(self):
+        executable = self.control.native_executable
+        if executable:
+            try:
+                if not Path(executable).is_absolute():
+                    raise RuntimeError('工作台界面读取组件路径无效')
+                self.log = (self.control.root / f'{self.control.instance}-reader-control.log').open('xb')
+                evidence = os.open(self.control.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    self.native = subprocess.Popen([executable, '--mobile-ui-reader', str(evidence), self.control.serial, self.control.instance],
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, pass_fds=(evidence,), bufsize=0)
+                finally:
+                    os.close(evidence)
+                status = self._native_line(time.monotonic()+25)
+                if status.get('ready') is not True:
+                    raise RuntimeError(status.get('error') or '工作台界面读取组件未完成握手')
+                self.control.record('ui_reader_ready', backend='persistent-all-windows-clear-cache')
+                return self
+            except BaseException:
+                self.close()
+                raise
         manifest = json.loads(LOCK.read_text())
         if hashlib.sha256(ASSET.read_bytes()).hexdigest() != manifest['jar_sha256']:
             raise RuntimeError('只读界面组件哈希不符，停止启动')
@@ -37,20 +57,10 @@ class UiReader:
                 'CLASSPATH='+remote+':/data/local/tmp/scrcpy-draft-'+self.control.instance+'.jar app_process / DraftUiReader'],
                 stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=self.log,bufsize=0)
             deadline = time.monotonic()+10
-            executable = os.environ.get('WORKBENCH_MOBILE_UI_EXE')
-            if executable:
-                if not Path(executable).is_absolute():
-                    raise RuntimeError('工作台界面读取组件路径无效')
-                write_fd, read_fd = self.process.stdin.fileno(), self.process.stdout.fileno()
-                self.native = subprocess.Popen([executable, '--mobile-ui-reader', str(write_fd), str(read_fd)],
-                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, pass_fds=(write_fd, read_fd), bufsize=0)
-                if self._native_line(deadline).get('ready') is not True:
-                    raise RuntimeError('工作台界面读取组件未完成握手')
-            else:
-                while True:
-                    line=self._line(deadline)
-                    if line==b'READY':break
-                    self.log.write(line+b'\n');self.log.flush()
+            while True:
+                line=self._line(deadline)
+                if line==b'READY':break
+                self.log.write(line+b'\n');self.log.flush()
             self.control.record('ui_reader_ready', backend='persistent-all-windows-clear-cache')
             return self
         except BaseException:
@@ -140,15 +150,17 @@ class UiReader:
 
     def _close_native(self):
         if self.native:
+            native, self.native = self.native, None
             try:
-                self.native.stdin.close()
-                self.native.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                self.native.kill()
-                self.native.wait(timeout=3)
+                native.stdin.close()
+            except OSError:
+                pass
             finally:
-                self.native.stdout.close()
-                self.native=None
+                native.stdout.close()
+            try:
+                native.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                self.control.record('cleanup_warning', operation='stop_native_ui_reader', error='只读进程退出结果待核对')
 
     def _close_device(self):
         if self.process:

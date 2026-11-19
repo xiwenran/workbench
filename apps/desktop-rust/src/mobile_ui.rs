@@ -1,4 +1,5 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use cap_std::fs::Dir;
 use quick_xml::{
     events::{BytesStart, Event},
     Reader,
@@ -9,36 +10,60 @@ use std::{
     collections::HashSet,
     error::Error,
     ffi::OsString,
-    fs::File,
-    io::{self, BufRead, Read, Write},
-    os::fd::{AsRawFd, FromRawFd, RawFd},
+    io::{self, Read, Write},
+    os::fd::{AsRawFd, RawFd},
     time::{Duration, Instant},
 };
+mod bootstrap;
 
 const ANDROID_LINE: usize = 4 * 1024 * 1024;
 const HOST_LINE: usize = 8 * 1024 * 1024;
-const REQUEST_LINE: u64 = 512;
+const REQUEST_LINE: usize = 512;
 
 pub(crate) fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
-    let mut next_fd = || {
-        args.next()
-            .and_then(|arg| arg.into_string().ok())
-            .and_then(|arg| arg.parse::<RawFd>().ok())
-            .filter(|fd| *fd >= 3)
-            .ok_or("手机界面读取管道编号无效")
-    };
-    let (request, response) = (next_fd()?, next_fd()?);
-    if request == response || args.next().is_some() {
-        return Err("手机界面读取管道参数无效".into());
+    let descriptor = args
+        .next()
+        .and_then(|arg| arg.into_string().ok())
+        .and_then(|arg| arg.parse::<RawFd>().ok())
+        .filter(|fd| *fd >= 3)
+        .ok_or("手机界面读取目录描述符无效")?;
+    let serial = args
+        .next()
+        .and_then(|arg| arg.into_string().ok())
+        .ok_or("手机界面读取序列号无效")?;
+    let instance = args
+        .next()
+        .and_then(|arg| arg.into_string().ok())
+        .ok_or("手机界面读取会话编号无效")?;
+    if args.next().is_some()
+        || unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) } != 0
+    {
+        return Err("手机界面读取描述符参数无效".into());
     }
-    pipe(request, libc::O_WRONLY)?;
-    pipe(response, libc::O_RDONLY)?;
-    // This subprocess owns the two validated inherited descriptors.
-    let request = unsafe { File::from_raw_fd(request) };
-    let response = unsafe { File::from_raw_fd(response) };
-    serve(request, response, io::stdin().lock(), io::stdout().lock())
+    let directory = Dir::from_std_file(crate::mobile_control::session::inherited(
+        descriptor,
+        libc::S_IFDIR,
+    )?);
+    let mut stdout = io::stdout().lock();
+    let (_reader, input, output) = match bootstrap::Reader::start(&directory, &serial, &instance) {
+        Ok(reader) => reader,
+        Err(error) => {
+            reply(&mut stdout, &json!({"error":error.to_string()}))?;
+            return Err(error);
+        }
+    };
+    serve(
+        input,
+        output,
+        io::stdin().lock(),
+        stdout,
+        &instance,
+        || crate::mobile_control::session::current_lease(&directory, &serial, &instance),
+        |id, fresh| bootstrap::screenshot(&directory, &instance, id, fresh),
+    )
 }
 
+#[cfg(test)]
 fn pipe(fd: RawFd, mode: libc::c_int) -> Result<(), Box<dyn Error>> {
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
@@ -59,20 +84,29 @@ struct Request {
     timeout_ms: u64,
 }
 
-fn serve(
-    mut device_input: File,
-    device_output: File,
-    mut requests: impl BufRead,
+fn serve<S: PartialEq>(
+    mut device_input: impl Write + AsRawFd,
+    device_output: impl Read + AsRawFd,
+    requests: impl Read + AsRawFd,
     mut replies: impl Write,
+    instance: &str,
+    current: impl Fn() -> Result<(), Box<dyn Error>>,
+    snapshot: impl Fn(&str, bool) -> Result<S, Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
     let mut device = Lines {
         pipe: device_output,
         pending: Vec::new(),
     };
+    let mut host = Lines {
+        pipe: requests,
+        pending: Vec::new(),
+    };
     let mut log_budget = 16 * 1024;
     let startup = Instant::now() + Duration::from_secs(10);
     loop {
-        let line = device.next(startup)?;
+        let line = device
+            .next(Some(startup), ANDROID_LINE, &current)?
+            .ok_or("手机只读组件未完成握手")?;
         if line == b"READY" {
             break;
         }
@@ -81,37 +115,38 @@ fn serve(
         }
         log_line(&line, &mut log_budget);
     }
+    current()?;
     reply(&mut replies, &json!({"ready":true}))?;
-    let mut raw = Vec::new();
+    let mut last_sequence = 0;
     loop {
-        raw.clear();
-        if (&mut requests)
-            .take(REQUEST_LINE + 1)
-            .read_until(b'\n', &mut raw)?
-            == 0
-        {
+        let Some(raw) = host.next(None, REQUEST_LINE, &current)? else {
             return Ok(());
-        }
-        if raw.len() as u64 > REQUEST_LINE || !raw.ends_with(b"\n") {
-            return Err("手机界面读取请求过大或不完整".into());
-        }
+        };
         let request: Request = serde_json::from_slice(&raw)?;
-        if request.id.is_empty()
-            || request.id.len() > 64
-            || !request
-                .id
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-            || !(1..=8_000).contains(&request.timeout_ms)
-        {
+        let sequence = request
+            .id
+            .split_once('-')
+            .filter(|(prefix, number)| {
+                *prefix == instance
+                    && (4..=8).contains(&number.len())
+                    && number.bytes().all(|byte| byte.is_ascii_digit())
+            })
+            .and_then(|(_, number)| number.parse::<u32>().ok())
+            .ok_or("截图编号不属于本次手机控制会话")?;
+        if sequence <= last_sequence || !(1..=8_000).contains(&request.timeout_ms) {
             return Err("手机界面读取请求编号或等待时间无效".into());
         }
+        last_sequence = sequence;
         let deadline = Instant::now() + Duration::from_millis(request.timeout_ms);
         let got = (|| -> Result<Value, Box<dyn Error>> {
+            current()?;
+            let before = snapshot(&request.id, true)?;
             wait(device_input.as_raw_fd(), libc::POLLOUT, deadline)?;
             device_input.write_all(format!("DUMP {}\n", request.id).as_bytes())?;
             loop {
-                let line = device.next(deadline)?;
+                let line = device
+                    .next(Some(deadline), ANDROID_LINE, &current)?
+                    .ok_or("只读界面组件已退出")?;
                 if line.starts_with(b"XML ") || line.starts_with(b"ERR ") {
                     let mut fields = line.splitn(3, |byte| *byte == b' ');
                     let kind = fields.next().unwrap_or_default();
@@ -128,6 +163,10 @@ fn serve(
                     let nodes = parse_xml(&xml)?;
                     if Instant::now() >= deadline {
                         return Err("手机界面读取超时，已停止".into());
+                    }
+                    current()?;
+                    if snapshot(&request.id, false)? != before {
+                        return Err("手机截图在回读期间发生变化".into());
                     }
                     return Ok(
                         json!({"id":request.id,"xml":std::str::from_utf8(payload)?,"nodes":nodes}),
@@ -168,21 +207,28 @@ fn log_line(line: &[u8], remaining: &mut usize) {
     }
 }
 
-struct Lines {
-    pipe: File,
+struct Lines<R> {
+    pipe: R,
     pending: Vec<u8>,
 }
-impl Lines {
-    fn next(&mut self, deadline: Instant) -> Result<Vec<u8>, Box<dyn Error>> {
+impl<R: Read + AsRawFd> Lines<R> {
+    fn next(
+        &mut self,
+        deadline: Option<Instant>,
+        limit: usize,
+        current: &impl Fn() -> Result<(), Box<dyn Error>>,
+    ) -> Result<Option<Vec<u8>>, Box<dyn Error>> {
         let mut scanned = 0;
         let mut bytes = [0; 16 * 1024];
+        let mut incomplete = None;
+        current()?;
         loop {
             if let Some(split) = self.pending[scanned..]
                 .iter()
                 .position(|byte| *byte == b'\n')
             {
                 let split = split + scanned;
-                if split >= ANDROID_LINE {
+                if split >= limit {
                     return Err("界面响应超过大小上限".into());
                 }
                 let rest = self.pending.split_off(split + 1);
@@ -191,15 +237,36 @@ impl Lines {
                 if line.last() == Some(&b'\r') {
                     line.pop();
                 }
-                return Ok(line);
+                return Ok(Some(line));
             }
             scanned = self.pending.len();
-            if scanned >= ANDROID_LINE {
+            if scanned >= limit {
                 return Err("界面响应超过大小上限".into());
             }
-            wait(self.pipe.as_raw_fd(), libc::POLLIN, deadline)?;
+            let now = Instant::now();
+            if deadline.is_none() && incomplete.is_none() && scanned != 0 {
+                incomplete = Some(now + Duration::from_secs(2));
+            }
+            let finish = deadline.or(incomplete);
+            if finish.is_some_and(|finish| now >= finish) {
+                return Err("等待手机界面回执已超时".into());
+            }
+            let tick = now + Duration::from_millis(250);
+            match wait(
+                self.pipe.as_raw_fd(),
+                libc::POLLIN,
+                finish.map_or(tick, |finish| finish.min(tick)),
+            ) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                    current()?;
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            }
             match self.pipe.read(&mut bytes) {
-                Ok(0) => return Err("只读界面组件已退出，查看本次 reader.log".into()),
+                Ok(0) if self.pending.is_empty() => return Ok(None),
+                Ok(0) => return Err("手机界面读取回执不完整".into()),
                 Ok(length) => self.pending.extend_from_slice(&bytes[..length]),
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(error.into()),
@@ -401,7 +468,8 @@ fn parse_bounds(text: &str) -> Option<[u32; 4]> {
 #[test]
 fn mobile_ui_reader_correlates_live_device_evidence_and_rejects_a_stale_frame() {
     use std::{
-        io::{BufReader, Cursor},
+        fs::File,
+        io::{BufRead, BufReader},
         os::fd::OwnedFd,
     };
 
@@ -417,18 +485,30 @@ fn mobile_ui_reader_correlates_live_device_evidence_and_rejects_a_stale_frame() 
         device_output.write_all(b"READY\r\n").unwrap();
         let mut line = String::new();
         requests.read_line(&mut line).unwrap();
-        assert_eq!(line, "DUMP first-0001\n");
-        writeln!(device_output, "XML first-0001 {}", STANDARD.encode(xml)).unwrap();
+        assert_eq!(line, "DUMP 1234abcd-0001\n");
+        writeln!(device_output, "XML 1234abcd-0001 {}", STANDARD.encode(xml)).unwrap();
         line.clear();
         requests.read_line(&mut line).unwrap();
-        assert_eq!(line, "DUMP next-0002\n");
-        writeln!(device_output, "XML first-0001 {}", STANDARD.encode(xml)).unwrap();
+        assert_eq!(line, "DUMP 1234abcd-0002\n");
+        writeln!(device_output, "XML 1234abcd-0001 {}", STANDARD.encode(xml)).unwrap();
     });
-    let input = br#"{"id":"first-0001","timeout_ms":2000}
-{"id":"next-0002","timeout_ms":2000}
+    let input = br#"{"id":"1234abcd-0001","timeout_ms":2000}
+{"id":"1234abcd-0002","timeout_ms":2000}
 "#;
+    let (host_input, mut host_messages) = io::pipe().unwrap();
+    host_messages.write_all(input).unwrap();
+    drop(host_messages);
     let mut output = Vec::new();
-    serve(host_writer, host_reader, Cursor::new(input), &mut output).unwrap();
+    serve(
+        host_writer,
+        host_reader,
+        host_input,
+        &mut output,
+        "1234abcd",
+        || Ok(()),
+        |_, _| Ok(()),
+    )
+    .unwrap();
     device.join().unwrap();
     let packets: Vec<Value> = std::str::from_utf8(&output)
         .unwrap()
@@ -444,7 +524,7 @@ fn mobile_ui_reader_correlates_live_device_evidence_and_rejects_a_stale_frame() 
         "bounds":[0,0,20,30],"resource_id":"view","editable":true,"clickable":true})
     );
     assert_eq!(packets[1]["nodes"][1]["text"], "Album");
-    assert_eq!(packets[2]["id"], "next-0002");
+    assert_eq!(packets[2]["id"], "1234abcd-0002");
     assert!(packets[2]["error"].as_str().unwrap().contains("编号不符"));
     assert!(packets[2].get("nodes").is_none());
     assert!(parse_xml(b"<hierarchy><node></hierarchy>").is_err());
@@ -452,4 +532,26 @@ fn mobile_ui_reader_correlates_live_device_evidence_and_rejects_a_stale_frame() 
     assert_eq!(distinct[0].actual_text.as_deref(), Some(""));
     assert_eq!(distinct[0].focused, Some(true));
     assert_eq!(distinct[1].actual_text.as_deref(), Some("添加标题"));
+}
+
+#[cfg(test)]
+#[test]
+fn mobile_ui_reader_leaves_an_idle_pipe_when_its_control_session_expires() {
+    use std::cell::Cell;
+    let (reader, _open_writer) = io::pipe().unwrap();
+    let mut lines = Lines {
+        pipe: reader,
+        pending: Vec::new(),
+    };
+    let checks = Cell::new(0);
+    let failure = lines
+        .next(None, REQUEST_LINE, &|| {
+            checks.set(checks.get() + 1);
+            if checks.get() > 1 {
+                return Err("控制会话结束".into());
+            }
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(failure.to_string(), "控制会话结束");
 }

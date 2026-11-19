@@ -28,6 +28,7 @@ const SCRCPY: &str = "5.0.1";
 pub(super) struct Cancellation {
     stopped: AtomicBool,
     socket: Mutex<Option<TcpStream>>,
+    control_lease: Mutex<Option<File>>,
 }
 
 impl Cancellation {
@@ -40,6 +41,9 @@ impl Cancellation {
             .spawn(move || {
                 let _ = pipe.read(&mut [0]);
                 watcher.stopped.store(true, Ordering::Release);
+                if let Ok(mut active) = watcher.control_lease.lock() {
+                    drop(active.take());
+                }
                 if let Ok(socket) = watcher.socket.lock() {
                     if let Some(socket) = socket.as_ref() {
                         let _ = socket.shutdown(Shutdown::Both);
@@ -64,7 +68,7 @@ impl Cancellation {
     }
 }
 
-fn inherited(fd: RawFd, kind: libc::mode_t) -> Result<File> {
+pub(crate) fn inherited(fd: RawFd, kind: libc::mode_t) -> Result<File> {
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags < 0
@@ -250,7 +254,7 @@ impl Session {
         Err("原生手机控制连接超时".into())
     }
 
-    pub(super) fn verify_input_devices(&self) -> Result<()> {
+    pub(super) fn verify_input_devices(&self, evidence: &Dir, instance: &str) -> Result<()> {
         thread::sleep(Duration::from_millis(500));
         let inputs = self.read(
             self.device(&["shell", "dumpsys", "input"]),
@@ -262,6 +266,27 @@ impl Session {
         {
             return Err("手机未注册本次触控和键盘".into());
         }
+        let mut lease = evidence
+            .open_with(
+                lease_name(instance)?,
+                OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .mode(0o600)
+                    .follow(FollowSymlinks::No),
+            )?
+            .into_std();
+        if unsafe { libc::flock(lease.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err("手机会话证明无法持有".into());
+        }
+        lease.write_all(self.serial.as_bytes())?;
+        let mut active = self
+            .cancel
+            .control_lease
+            .lock()
+            .map_err(|_| "手机控制会话状态不可用")?;
+        self.cancel.current()?;
+        *active = Some(lease);
         Ok(())
     }
 
@@ -286,11 +311,49 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        if let Ok(mut active) = self.cancel.control_lease.lock() {
+            drop(active.take());
+        }
         if let Some(mut child) = self.server.take() {
             let _ = child.kill();
             let _ = child.wait();
         }
     }
+}
+
+fn lease_name(instance: &str) -> Result<String> {
+    if instance.len() != 8
+        || !instance
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err("手机会话编号无效".into());
+    }
+    Ok(format!(".{instance}-control.lock"))
+}
+
+pub(crate) fn current_lease(dir: &Dir, serial: &str, instance: &str) -> Result<()> {
+    let mut file = dir
+        .open_with(
+            lease_name(instance)?,
+            OpenOptions::new()
+                .read(true)
+                .follow(FollowSymlinks::No)
+                .custom_flags(libc::O_NONBLOCK),
+        )?
+        .into_std();
+    if !file.metadata()?.is_file() || crate::file_identity::identify(&file)?.links != 1 {
+        return Err("手机会话证明不是普通文件".into());
+    }
+    let mut owner = String::new();
+    (&mut file).take(129).read_to_string(&mut owner)?;
+    if owner != serial
+        || unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0
+        || io::Error::last_os_error().kind() != io::ErrorKind::WouldBlock
+    {
+        return Err("手机界面读取与当前活跃控制会话不符".into());
+    }
+    Ok(())
 }
 
 fn connect_control(address: SocketAddr, serial: &str, target: &str) -> io::Result<TcpStream> {
@@ -404,4 +467,29 @@ fn mobile_session_connects_only_to_the_bound_service_and_cancels_its_channel() {
     drop(writer);
     fake.join().unwrap();
     assert!(cancel.current().is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn mobile_ui_reader_requires_the_original_active_control_lease() {
+    let fixture = tempfile::tempdir().unwrap();
+    let dir = Dir::open_ambient_dir(fixture.path(), cap_std::ambient_authority()).unwrap();
+    let id = "1234abcd";
+    let mut active = dir
+        .open_with(
+            lease_name(id).unwrap(),
+            OpenOptions::new().write(true).create_new(true),
+        )
+        .unwrap()
+        .into_std();
+    active.write_all(b"original-usb").unwrap();
+    assert!(current_lease(&dir, "original-usb", id).is_err());
+    assert_eq!(
+        unsafe { libc::flock(active.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+        0
+    );
+    assert!(current_lease(&dir, "original-usb", id).is_ok());
+    assert!(current_lease(&dir, "other-usb", id).is_err());
+    drop(active);
+    assert!(current_lease(&dir, "original-usb", id).is_err());
 }

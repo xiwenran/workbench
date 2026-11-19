@@ -32,7 +32,7 @@ const MAX_REQUEST: u64 = 100 * 1024;
 mod music;
 mod save;
 mod selection;
-mod session;
+pub(crate) mod session;
 mod text;
 mod verification;
 
@@ -80,7 +80,7 @@ pub(crate) fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Bo
         Some(evidence),
         io::stdin().lock(),
         io::stdout().lock(),
-        || session.verify_input_devices(),
+        || session.verify_input_devices(&directory, &instance),
     )
 }
 
