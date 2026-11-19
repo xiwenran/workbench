@@ -99,6 +99,8 @@ pub(super) enum Change {
     SaveReply,
     Confirm,
     Continue,
+    TrashPreview,
+    Trash,
     VisualStart,
 }
 
@@ -149,6 +151,14 @@ pub(super) async fn change(
             }
             Change::Confirm if fields.len() == 2 => {
                 history::confirm(&backend.workspace, read("projectId")?, read("id")?)
+                    .map_err(|error| error.to_string())
+            }
+            Change::TrashPreview if fields.len() == 2 => {
+                history::trash_preview(&backend.workspace, read("projectId")?, read("id")?)
+                    .map_err(|error| error.to_string())
+            }
+            Change::Trash if fields.len() == 4 && data["confirm"] == true => {
+                history::trash_item(&backend.workspace, read("projectId")?, read("id")?, read("revision")?)
                     .map_err(|error| error.to_string())
             }
             Change::Continue if fields.len() == 3 => {

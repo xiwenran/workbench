@@ -40,6 +40,79 @@ pub fn identify(file: &File) -> io::Result<Identity> {
 }
 
 #[cfg(windows)]
+pub(crate) fn rename_open_noclobber(
+    file: &File,
+    target: &cap_std::fs::Dir,
+    name: &std::ffi::OsStr,
+) -> io::Result<()> {
+    use std::{
+        ffi::c_void,
+        os::windows::{ffi::OsStrExt, io::AsRawHandle},
+    };
+    use windows_sys::Win32::Storage::FileSystem::{FileRenameInfo, SetFileInformationByHandle};
+
+    #[repr(C)]
+    struct RenameInfo {
+        flags: u32,
+        root: *mut c_void,
+        byte_length: u32,
+        filename: [u16; 260],
+    }
+    let target = target.try_clone()?.into_std_file();
+    let name: Vec<_> = name.encode_wide().collect();
+    if name.is_empty() || name.len() >= 260 {
+        return Err(io::Error::other("文件名称长度无效"));
+    }
+    let mut rename = RenameInfo {
+        flags: 0,
+        root: target.as_raw_handle(),
+        byte_length: (name.len() * 2) as u32,
+        filename: [0; 260],
+    };
+    rename.filename[..name.len()].copy_from_slice(&name);
+    let code = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileRenameInfo,
+            (&rename as *const RenameInfo).cast(),
+            std::mem::size_of::<RenameInfo>() as u32,
+        )
+    };
+    if code == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn rename_relative_noclobber(
+    source: &cap_std::fs::Dir,
+    target: &cap_std::fs::Dir,
+    leaf: &std::ffi::OsStr,
+) -> io::Result<()> {
+    use std::{
+        ffi::CString,
+        os::{fd::AsRawFd, unix::ffi::OsStrExt},
+    };
+    let name = CString::new(leaf.as_bytes())?;
+    let code = unsafe {
+        libc::renameatx_np(
+            source.as_raw_fd(),
+            name.as_ptr(),
+            target.as_raw_fd(),
+            name.as_ptr(),
+            libc::RENAME_EXCL,
+        )
+    };
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(windows)]
 pub fn identify(file: &File) -> io::Result<Identity> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{

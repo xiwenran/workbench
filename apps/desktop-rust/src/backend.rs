@@ -23,7 +23,7 @@ mod turn_queue;
 mod history;
 mod knowledge;
 mod products;
-mod mobile_douyin;
+pub(crate) mod mobile_douyin;
 pub(crate) use mobile_douyin::conversation::spec as mobile_tool_spec;
 pub(crate) use products::{compatible_sku_snapshot, SkuValue};
 pub(crate) use products::draft_delivery_digest;
@@ -471,10 +471,12 @@ async fn route(
         }
     } else if method == Method::GET && matches!(path, "/api/history" | "/api/history/detail" | "/api/history/file" | "/api/visual/history") {
         history::handle(backend.clone(), request.uri()).await
-    } else if method == Method::POST && matches!(path, "/api/history/save-reply" | "/api/history/confirm" | "/api/history/continue" | "/api/visual/start") {
+    } else if method == Method::POST && matches!(path, "/api/history/save-reply" | "/api/history/confirm" | "/api/history/continue" | "/api/history/trash/preview" | "/api/history/trash" | "/api/visual/start") {
         let action = match path {
             "/api/history/save-reply" => history::Change::SaveReply,
             "/api/history/continue" => history::Change::Continue,
+            "/api/history/trash/preview" => history::Change::TrashPreview,
+            "/api/history/trash" => history::Change::Trash,
             "/api/visual/start" => history::Change::VisualStart,
             _ => history::Change::Confirm,
         };

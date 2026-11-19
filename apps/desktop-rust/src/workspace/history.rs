@@ -18,6 +18,9 @@ use std::{
 #[path = "history_write.rs"]
 mod writes;
 pub(crate) use writes::{confirm, save_reply};
+#[path = "history_trash.rs"]
+mod trash;
+pub(crate) use trash::{trash_item, trash_preview};
 #[path = "visual_history_write.rs"]
 mod visual_writes;
 pub(crate) use visual_writes::save_generated;
@@ -310,11 +313,17 @@ fn find(
     project: &str,
     id: &str,
 ) -> Result<(Source, Dir, Item), Box<dyn Error>> {
+    find_in_source(find_source(workspace, project)?, id)
+}
+
+fn find_source(workspace: &Workspace, project: &str) -> Result<Source, Box<dyn Error>> {
     let (sources, _) = sources(workspace)?;
-    let source = sources
-        .into_iter()
+    sources.into_iter()
         .find(|source| source.id == project)
-        .ok_or("创作记录项目不可用")?;
+        .ok_or_else(|| "创作记录项目不可用".into())
+}
+
+fn find_in_source(source: Source, id: &str) -> Result<(Source, Dir, Item), Box<dyn Error>> {
     let (root, records) = read_source(&source)?;
     let item = records
         .into_iter()
@@ -391,7 +400,15 @@ fn read_source(source: &Source) -> Result<(Dir, Vec<Item>), Box<dyn Error>> {
         if !slides && image_mime(&path).is_none() {
             continue;
         }
-        let Some((skill, timestamp)) = visual_key(&name) else {
+        let group = if slides {
+            name.rsplit_once('.')
+                .and_then(|(stem, _)| stem.rsplit_once('-'))
+                .and_then(|(skill, time)| parse_timestamp(time).map(|time| (skill, time)))
+                .or_else(|| visual_key(&name))
+        } else {
+            visual_key(&name)
+        };
+        let Some((skill, timestamp)) = group else {
             continue;
         };
         if skill == "rongjing" {

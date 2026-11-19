@@ -21,7 +21,7 @@ const MAX_IMAGES: usize = 18;
 const PREFIX: &str = "/api/mobile-douyin/";
 pub(super) mod conversation;
 #[cfg(target_os = "macos")]
-mod cleanup;
+pub(crate) mod cleanup;
 mod task;
 
 pub(super) enum Action {

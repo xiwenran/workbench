@@ -593,23 +593,7 @@ pub(in crate::backend::rongjing) fn move_noclobber(
     target: &Dir,
     leaf: &str,
 ) -> io::Result<()> {
-    use std::{ffi::CString, os::fd::AsRawFd};
-    let name = CString::new(leaf)?;
-    // RENAME_EXCL guarantees a coincident destination is preserved.
-    let code = unsafe {
-        libc::renameatx_np(
-            source.as_raw_fd(),
-            name.as_ptr(),
-            target.as_raw_fd(),
-            name.as_ptr(),
-            libc::RENAME_EXCL,
-        )
-    };
-    if code == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
+    crate::file_identity::rename_relative_noclobber(source, target, std::ffi::OsStr::new(leaf))
 }
 
 #[cfg(windows)]
@@ -620,17 +604,6 @@ pub(in crate::backend::rongjing) fn move_noclobber(
 ) -> io::Result<()> {
     use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
     use cap_std::fs::{OpenOptions, OpenOptionsExt};
-    use std::{ffi::c_void, os::windows::io::AsRawHandle};
-    use windows_sys::Win32::Storage::FileSystem::{FileRenameInfo, SetFileInformationByHandle};
-
-    // The leading union uses zero for ReplaceIfExists. RootDirectory is the anchored destination.
-    #[repr(C)]
-    struct RenameInfo {
-        flags: u32,
-        root: *mut c_void,
-        byte_length: u32,
-        filename: [u16; 260],
-    }
     const DELETE_ACCESS: u32 = 0x0001_0000;
     const GENERIC_READ_ACCESS: u32 = 0x8000_0000;
     let mut options = OpenOptions::new();
@@ -639,31 +612,7 @@ pub(in crate::backend::rongjing) fn move_noclobber(
         .follow(FollowSymlinks::No)
         .access_mode(DELETE_ACCESS | GENERIC_READ_ACCESS);
     let file = source.open_with(leaf, &options)?.into_std();
-    let target = target.try_clone()?.into_std_file();
-    let name: Vec<_> = leaf.encode_utf16().collect();
-    if name.len() >= 260 {
-        return Err(io::Error::other("恢复文件名称过长"));
-    }
-    let mut rename = RenameInfo {
-        flags: 0,
-        root: target.as_raw_handle(),
-        byte_length: (name.len() * 2) as u32,
-        filename: [0; 260],
-    };
-    rename.filename[..name.len()].copy_from_slice(&name);
-    let code = unsafe {
-        SetFileInformationByHandle(
-            file.as_raw_handle(),
-            FileRenameInfo,
-            (&rename as *const RenameInfo).cast(),
-            std::mem::size_of::<RenameInfo>() as u32,
-        )
-    };
-    if code != 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
+    crate::file_identity::rename_open_noclobber(&file, target, std::ffi::OsStr::new(leaf))
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]

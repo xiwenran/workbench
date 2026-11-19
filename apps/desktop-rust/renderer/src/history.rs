@@ -473,6 +473,10 @@ fn render_detail(data: &Value) {
     if item["status"] != "confirmed" {
         content.push_str("<button type=\"button\" data-confirm-history>确认成品</button>");
     }
+    if item["id"] != "normalized" {
+        write!(content, " <button type=\"button\" data-history-trash data-project=\"{}\" data-item=\"{}\">移入废纸篓</button>",
+            text(item, "projectId"), text(item, "id")).unwrap();
+    }
     if item["files"].as_array().is_some_and(|files| files.iter().any(|file| file["image"] == true))
         && item["id"].as_str().is_some_and(|id| id.starts_with("visual:") || id.starts_with("text-tool::"))
     {

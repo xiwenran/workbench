@@ -3457,6 +3457,86 @@ function bindLocalPublishing() {
   });
 }
 
+function bindHistoryTrash() {
+  const dialog = document.getElementById('history-trash-dialog');
+  const description = document.getElementById('history-trash-description');
+  const files = document.getElementById('history-trash-files');
+  const notice = document.getElementById('history-trash-notice');
+  const outcome = document.getElementById('history-trash-result');
+  const confirm = document.getElementById('history-trash-confirm');
+  const cancel = dialog.querySelector('[value="cancel"]');
+  let selection;
+  let applying = false;
+  async function request(route, body) {
+    const response = await fetch('/api/history/trash' + route, {
+      method: 'POST', credentials: 'same-origin', redirect: 'error',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || '作品回收未完成');
+    return result;
+  }
+  historyDetail.addEventListener('click', async event => {
+    const button = event.target.closest('[data-history-trash]');
+    if (!button || dialog.open) return;
+    const selected = { projectId: button.dataset.project, id: button.dataset.item };
+    selection = selected;
+    confirm.disabled = true;
+    outcome.replaceChildren();
+    files.replaceChildren();
+    description.textContent = '';
+    notice.textContent = '正在核对作品文件…';
+    dialog.showModal();
+    try {
+      const plan = await request('/preview', selected);
+      if (selection !== selected || !dialog.open) return;
+      selected.revision = plan.revision;
+      description.textContent = '将「' + plan.title + '」的以下文件移入废纸篓。';
+      for (const name of plan.files) {
+        const item = document.createElement('li');
+        item.textContent = name;
+        files.append(item);
+      }
+      notice.textContent = '';
+      confirm.disabled = false;
+    } catch (error) {
+      if (selection === selected) notice.textContent = error.message || '无法核对作品文件';
+    }
+  });
+  confirm.addEventListener('click', async () => {
+    if (!selection?.revision || applying) return;
+    applying = confirm.disabled = cancel.disabled = true;
+    notice.textContent = '正在移入废纸篓…';
+    try {
+      const result = await request('', { ...selection, confirm: true });
+      dialog.close();
+      wasm.open_history();
+      outcome.textContent = `已移入废纸篓 ${result.moved.length} 个文件。`;
+      if (result.archiveDirectory) {
+        const location = document.createElement('p');
+        location.textContent = `回收位置为 ${result.archiveDirectory}`;
+        outcome.append(location);
+      }
+      if (result.failed.length) {
+        const list = document.createElement('ul');
+        for (const failure of result.failed) {
+          const item = document.createElement('li');
+          item.textContent = `${failure.name}（${failure.message}）`;
+          list.append(item);
+        }
+        outcome.append(list);
+      }
+    } catch (error) {
+      wasm.open_history();
+      notice.textContent = error.message || '请核对作品列表和废纸篓';
+    } finally {
+      applying = cancel.disabled = false;
+    }
+  });
+  dialog.addEventListener('cancel', event => { if (applying) event.preventDefault(); });
+  dialog.addEventListener('close', () => { if (!dialog.open) selection = undefined; });
+}
+
 function bindRongjingTemplateEditor() {
   const dialog = document.getElementById('rongjing-template-dialog');
   const form = document.getElementById('rongjing-template-form');
@@ -4587,6 +4667,7 @@ try {
   });
   historyRange.addEventListener('change', filterHistory);
   historyTools.addEventListener('change', filterHistory);
+  bindHistoryTrash();
   historyList.addEventListener('click', event => {
     if (event.target.closest('[data-reload-history]')) wasm.open_history();
     const button = event.target.closest('[data-history-index]');

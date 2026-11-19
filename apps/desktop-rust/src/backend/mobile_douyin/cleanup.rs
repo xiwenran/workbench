@@ -244,7 +244,7 @@ fn absent(dir: &Dir, name: &str) -> Result<bool, String> {
     }
 }
 
-fn file_reference(identity: &Identity) -> Result<Retained<NSURL>, String> {
+pub(crate) fn file_reference(identity: &Identity) -> Result<Retained<NSURL>, String> {
     // Darwin's file-ID lookup keeps this conversion independent of the source file name.
     let by_id = format!("/.vol/{}/{}", identity.device, identity.inode);
     let meta = std::fs::metadata(&by_id).map_err(|_| "此磁盘无法按文件身份移动原图，原图保留")?;
@@ -258,11 +258,11 @@ fn file_reference(identity: &Identity) -> Result<Retained<NSURL>, String> {
         .ok_or_else(|| "系统无法绑定原图文件引用，原图保留".into())
 }
 
-fn resolved_path(url: &NSURL) -> Option<PathBuf> {
+pub(crate) fn resolved_path(url: &NSURL) -> Option<PathBuf> {
     Some(PathBuf::from(url.filePathURL()?.path()?.to_string()))
 }
 
-fn system_recycle(reference: &NSURL) -> Result<(), String> {
+pub(crate) fn system_recycle(reference: &NSURL) -> Result<(), String> {
     let mut destination = None;
     NSFileManager::defaultManager()
         .trashItemAtURL_resultingItemURL_error(reference, Some(&mut destination))
