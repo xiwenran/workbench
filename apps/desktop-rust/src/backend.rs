@@ -29,6 +29,7 @@ mod research_feedback;
 mod research_media;
 mod research_topics;
 mod knowledge;
+mod github;
 mod products;
 pub(crate) mod mobile_douyin;
 pub(crate) use mobile_douyin::conversation::spec as mobile_tool_spec;
@@ -166,6 +167,7 @@ struct Backend {
     topics_refresh: Mutex<()>,
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
     knowledge_attachment_previews: Mutex<crate::workspace::knowledge::attachments::Previews>,
+    github: Mutex<github::State>,
     publishing_feishu: Mutex<publishing::FeishuConnection>,
     publishing_bitbrowser: publishing::BitBrowserSettings,
     publishing_scan: publishing::ScheduleScanState,
@@ -256,6 +258,7 @@ impl Server {
             topics_refresh: Mutex::new(()),
             knowledge_editor: Mutex::new(Default::default()),
             knowledge_attachment_previews: Mutex::new(Default::default()),
+            github: Mutex::new(Default::default()),
             publishing_feishu: Mutex::new(Default::default()),
             publishing_bitbrowser: Default::default(),
             publishing_scan: Default::default(),
@@ -462,6 +465,8 @@ async fn route(
         error(StatusCode::UNAUTHORIZED, "工作台会话未授权")
     } else if let Some(thread) = publishing::approval_route(method, path) {
         publishing::handle_conversation_approval(backend.clone(), thread.to_owned(), method.clone(), request.into_body()).await
+    } else if let Some(action) = github::route(method, path) {
+        github::handle(backend.clone(), action, request).await
     } else if let Some(action) = rongjing::route(method, path) {
         rongjing::handle(backend.clone(), action, request).await
     } else if let Some(action) = videos::route(method, path) {

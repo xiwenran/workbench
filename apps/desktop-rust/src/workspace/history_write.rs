@@ -150,6 +150,29 @@ pub(crate) fn write_record_checked(
     previous: Option<&[u8]>,
     current: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
+    write_record_inner(dir, name, bytes, previous, MAX_TEXT_PREVIEW, current, false)
+}
+
+pub(crate) fn write_record_checked_with_limit(
+    dir: &Dir,
+    name: &str,
+    bytes: &[u8],
+    previous: Option<&[u8]>,
+    limit: u64,
+    current: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    write_record_inner(dir, name, bytes, previous, limit, current, true)
+}
+
+fn write_record_inner(
+    dir: &Dir,
+    name: &str,
+    bytes: &[u8],
+    previous: Option<&[u8]>,
+    limit: u64,
+    current: impl FnOnce() -> io::Result<()>,
+    checked_replacement: bool,
+) -> io::Result<()> {
     let temporary = format!(".history-{}.tmp", uuid::Uuid::new_v4());
     let mut options = OpenOptions::new();
     options
@@ -161,26 +184,104 @@ pub(crate) fn write_record_checked(
         use cap_std::fs::OpenOptionsExt;
         options.mode(0o600);
     }
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut cleanup = true;
+    #[cfg(not(target_os = "macos"))]
+    let _ = checked_replacement;
     let result = (|| {
         let mut write = dir.open_with(&temporary, &options)?;
         write.write_all(bytes)?;
         write.sync_all()?;
         drop(write);
-        if existing(dir, name, MAX_TEXT_PREVIEW)?.as_deref() != previous {
+        if existing(dir, name, limit)?.as_deref() != previous {
             return Err(io::Error::other("创作记录已变化，请重新读取"));
         }
         current()?;
-        if previous.is_none() {
-            super::ingest::move_record_as(dir, dir, &temporary, name)
-        } else {
-            dir.rename(&temporary, dir, name)
+        let Some(previous) = previous else {
+            return super::ingest::move_record_as(dir, dir, &temporary, name);
+        };
+        #[cfg(target_os = "macos")]
+        if checked_replacement {
+            return replace_checked(dir, name, &temporary, previous, bytes, limit, &mut cleanup);
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = previous;
+        dir.rename(&temporary, dir, name)
     })();
-    if result.is_err() {
+    if result.is_err() && cleanup {
         match dir.remove_file(&temporary) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => (),
         }
     }
     result
+}
+
+#[cfg(target_os = "macos")]
+fn replace_checked(
+    dir: &Dir,
+    name: &str,
+    temporary: &str,
+    previous: &[u8],
+    bytes: &[u8],
+    limit: u64,
+    cleanup: &mut bool,
+) -> io::Result<()> {
+    use crate::file_identity::identify;
+    use std::{ffi::CString, os::fd::AsRawFd};
+    let final_name = CString::new(name)?;
+    let staged_name = CString::new(temporary)?;
+    let exchange = || {
+        let result = unsafe {
+            libc::renameatx_np(
+                dir.as_raw_fd(),
+                staged_name.as_ptr(),
+                dir.as_raw_fd(),
+                final_name.as_ptr(),
+                libc::RENAME_SWAP,
+            )
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    };
+    let staged = open_file(dir, Path::new(temporary))?;
+    let installed_id = identify(&staged)?;
+    if read_limited(staged, limit)? != bytes {
+        *cleanup = false;
+        return Err(io::Error::other("关联暂存文件已变化"));
+    }
+    exchange()?;
+    // After the exchange the staging name belongs to the displaced version.
+    *cleanup = false;
+    let displaced = open_file(dir, Path::new(temporary))?;
+    let displaced_id = identify(&displaced)?;
+    let displaced_bytes = read_limited(displaced, limit)?;
+    if displaced_bytes == previous {
+        if open_file(dir, Path::new(temporary))
+            .and_then(|file| identify(&file))
+            .as_ref()
+            .ok()
+            == Some(&displaced_id)
+        {
+            dir.remove_file(temporary)?;
+        }
+        return Ok(());
+    }
+    let still_matches = |name: &str, identity: &crate::file_identity::Identity, contents: &[u8]| {
+        open_file(dir, Path::new(name)).is_ok_and(|file| {
+            identify(&file).ok().as_ref() == Some(identity)
+                && read_limited(file, limit).is_ok_and(|bytes| bytes == contents)
+        })
+    };
+    if still_matches(name, &installed_id, bytes)
+        && still_matches(temporary, &displaced_id, &displaced_bytes)
+    {
+        exchange()?;
+        *cleanup = true;
+        return Err(io::Error::new(io::ErrorKind::WouldBlock, "关联已被更新"));
+    }
+    Err(io::Error::other("关联保存结果需要核对，两份记录均已保留"))
 }
