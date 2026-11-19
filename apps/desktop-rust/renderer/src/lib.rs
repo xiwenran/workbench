@@ -318,12 +318,12 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
         if let Some(id) = selected {
             let html;
             match (status, result) {
-                (200, Ok(ref item)) if item["thread"]["id"] == id => {
+                (200, Ok(ref mut item)) if item["thread"]["id"] == id => {
                     COMPOSER.with(|composer| composer.borrow_mut().update(&id, item));
                     acknowledge_restored_queues();
                     render_composer();
-                    let title = thread_title(&item["thread"]);
                     LIVE.with(|live| live.borrow_mut().apply_history(item));
+                    let title = thread_title(&item["thread"]);
                     html = COMPOSER.with(|composer| {
                         let composer = composer.borrow();
                         transcript::render(
