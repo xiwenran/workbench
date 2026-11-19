@@ -22,6 +22,10 @@ use time::{
 mod account_safety;
 mod local;
 mod sources;
+mod import_schedule;
+pub(super) use import_schedule::handle as validate_import_schedule;
+#[cfg(target_os = "macos")]
+pub(super) use import_schedule::validate as validate_import_schedule_command;
 pub(super) use sources::{handle as handle_sources, media as source_media, Action as SourceAction, Scans as SourceScans};
 pub(super) use sources::handle_file as handle_source_upload;
 #[cfg(target_os = "macos")]
@@ -71,7 +75,6 @@ pub(super) fn route(method: &Method, path: &str) -> Option<String> {
     (method == Method::GET && is_thread_id(id)).then(|| id.to_owned())
 }
 
-#[cfg(target_os = "macos")]
 pub(super) fn cli_workspace(backend: &Backend, project: &str) -> Result<Value, String> {
     let owner = feishu::ProjectAnchor::open(backend, project).map_err(|(_, message)| message)?;
     let root = owner.open_directory()?;
@@ -90,7 +93,7 @@ pub(super) fn cli_workspace(backend: &Backend, project: &str) -> Result<Value, S
     Ok(json!({"revision":revision,"state":state}))
 }
 
-#[cfg(target_os = "macos")]
+    #[cfg(target_os = "macos")]
 pub(super) fn cli_status(backend: &Backend, project: &str) -> Result<Value, String> {
     let owner = feishu::ProjectAnchor::open(backend, project).map_err(|(_, message)| message)?;
     let feishu = feishu::cli_configured(backend);

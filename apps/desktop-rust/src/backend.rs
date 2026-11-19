@@ -507,6 +507,8 @@ async fn route(
         publishing::yixiaoer_accounts(backend.clone(), request.uri()).await
     } else if method == Method::POST && path == "/api/zhifa/accounts/authorize" {
         publishing::authorize_yixiaoer_accounts(backend.clone(), request.into_body()).await
+    } else if method == Method::POST && path == "/api/zhifa/schedule/validate" {
+        publishing::validate_import_schedule(backend.clone(), request.into_body()).await
     } else if method == Method::POST && path == "/api/publishing/schedule/scan" {
         publishing::scan_schedule(backend.clone(), request.into_body()).await
     } else if method == Method::POST && matches!(path, "/api/publishing/schedule/queue" | "/api/publishing/schedule/jobs" | "/api/publishing/schedule/cancel") {

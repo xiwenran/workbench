@@ -754,6 +754,22 @@ fn fetch_page(
     transport: &impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
     access: &mut Option<String>,
 ) -> Result<Value, String> {
+    let data = fetch_page_data(profile, input, transport, access)?;
+    let records = data["items"]
+        .as_array()
+        .ok_or("飞书返回的记录格式无效")?
+        .iter()
+        .map(|item| record(item, input.platform))
+        .collect::<Result<Vec<_>, _>>()?;
+    let cursor = page_cursor(&data, &input.cursor)?;
+    Ok(json!({"records":records,"hasMore":cursor.is_some(),"nextCursor":cursor}))
+}
+
+fn fetch_page_data(
+    profile: &Profile, input: &RecordQuery,
+    transport: &impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
+    access: &mut Option<String>,
+) -> Result<Value, String> {
     let mut records_url = Url::parse(&format!(
         "{FEISHU}/open-apis/bitable/v1/apps/{}/tables/{}/records/search",
         profile.app_token, profile.table_id
@@ -775,27 +791,95 @@ fn fetch_page(
     }
     let response = authorized_post(profile, &records_url, &body, transport, access)?;
     ensure_success(&response, "飞书记录读取失败")?;
-    let records = response.data["data"]["items"]
-        .as_array()
-        .ok_or("飞书返回的记录格式无效")?;
-    let records = records
-        .iter()
-        .map(|item| record(item, input.platform))
-        .collect::<Result<Vec<_>, _>>()?;
-    let more = response.data["data"]["has_more"]
+    Ok(response.data["data"].clone())
+}
+
+fn page_cursor(data: &Value, input_cursor: &str) -> Result<Option<String>, String> {
+    let more = data["has_more"]
         .as_bool()
         .ok_or("飞书返回的分页状态无效")?;
-    let cursor = if more {
+    Ok(if more {
         Some(
-            response.data["data"]["page_token"]
+            data["page_token"]
                 .as_str()
-                .filter(|text| !text.is_empty() && *text != input.cursor && valid_text(text, 2000))
-                .ok_or("飞书返回的分页标识无效")?,
+                .filter(|text| !text.is_empty() && *text != input_cursor && valid_text(text, 2000))
+                .ok_or("飞书返回的分页标识无效")?.to_owned(),
         )
     } else {
         None
-    };
-    Ok(json!({"records":records,"hasMore":more,"nextCursor":cursor}))
+    })
+}
+
+pub(super) struct ScheduleRow {
+    pub(super) platform: Platform,
+    pub(super) record: Value,
+    pub(super) fingerprint: String,
+}
+
+pub(super) fn schedule_rows(
+    backend: &Backend, project: &str, required: &[Platform],
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<Vec<ScheduleRow>, String> {
+    let settings = apply_settings(backend, project, SettingsAction::Read)?;
+    let mut rows = Vec::new();
+    let mut shared_generation = None;
+    for (platform, key) in [(Platform::Xiaohongshu,"xiaohongshuTableId"),(Platform::Douyin,"douyinTableId")] {
+        let has_table = [&settings[key], &settings["tableId"]].into_iter()
+            .any(|field| field.as_str().is_some_and(|value| !value.is_empty()));
+        if !has_table && !required.contains(&platform) {
+            continue;
+        }
+        guard()?;
+        let (profile, generation) = connection::resolve(backend, platform)?;
+        if shared_generation.replace(generation).is_some_and(|previous| previous != generation) {
+            return Err("飞书连接已更新，请重新校验排期".into());
+        }
+        let check = || -> Result<(), String> {
+            guard()?;
+            if !connection::unchanged(backend, generation) {
+                return Err("飞书连接已更新，请重新校验排期".into());
+            }
+            Ok(())
+        };
+        let post = |url: &Url, access: Option<&str>, data: &Value| {
+            check()?;
+            let response = transport::post(url, access, data)?;
+            check()?;
+            Ok(response)
+        };
+        rows.extend(schedule_pages(&profile, project, platform, &post)?);
+    }
+    guard()?;
+    if shared_generation.is_some_and(|generation| !connection::unchanged(backend, generation)) {
+        return Err("飞书连接已更新，请重新校验排期".into());
+    }
+    Ok(rows)
+}
+
+fn schedule_pages(
+    profile: &Profile, project: &str, platform: Platform,
+    post: &impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
+) -> Result<Vec<ScheduleRow>, String> {
+    let mut query = RecordQuery { project:project.into(), platform, limit:100, cursor:String::new(), status:String::new() };
+    let mut access = None;
+    let mut cursors = std::collections::HashSet::new();
+    let mut ids = std::collections::HashSet::new();
+    let mut result = Vec::new();
+    for _ in 0..1000 {
+        let data = fetch_page_data(profile, &query, post, &mut access)?;
+        for item in data["items"].as_array().ok_or("飞书排期记录格式无效")? {
+            let public = record(item, platform)?;
+            let id = public["recordId"].as_str().ok_or("飞书排期记录编号无效")?;
+            if !ids.insert(id.to_owned()) { return Err("飞书排期分页返回重复记录".into()); }
+            let digest = &item["fields"]["导入指纹"];
+            let fingerprint = text(digest.get("value").unwrap_or(digest));
+            result.push(ScheduleRow {platform, record:public, fingerprint});
+        }
+        let Some(cursor) = page_cursor(&data, &query.cursor)? else { return Ok(result); };
+        if !cursors.insert(cursor.clone()) { return Err("飞书排期分页位置重复".into()); }
+        query.cursor = cursor;
+    }
+    Err("飞书排期记录超过本次读取上限".into())
 }
 
 fn authorized_post(

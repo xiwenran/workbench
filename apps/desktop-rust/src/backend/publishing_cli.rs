@@ -241,7 +241,11 @@ where
         Err("工作台命令参数过大".into())
     } else {
         match serde_json::from_slice::<Command>(&bytes) {
-            Ok(command) if command.command == "upload-file" || bytes.len() <= JSON_LIMIT => {
+            Ok(command)
+                if command.command == "upload-file"
+                    || bytes.len() <= JSON_LIMIT
+                    || command.command == "validate" && bytes.len() <= 2 * 1024 * 1024 =>
+            {
                 Ok(command)
             }
             Ok(_) => Err("工作台命令参数过大".into()),
@@ -307,6 +311,12 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
     let allowed: &[&str] = match command {
         "context" | "notes:context" | "status" | "workspace" | "accounts" => &[],
         "records" => &["platform", "cursor", "limit", "status"],
+        "validate" => &[
+            "schedule",
+            "allowPartialSchedule",
+            "confirmation",
+            "minBatchIntervalMinutes",
+        ],
         "register-source" => &["relativePath"],
         "scan" => &["sourceIds"],
         "upload-start" => &["label"],
@@ -332,6 +342,18 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
     .map_err(|_| "工作台业务目录读取失败")??;
     let actual = owner["id"].as_str().ok_or("工作台业务目录不可读取")?;
     match command {
+        "validate" => {
+            let project = actual.to_owned();
+            tokio::task::spawn_blocking(move || {
+                publishing::validate_import_schedule_command(
+                    &backend,
+                    &project,
+                    Value::Object(payload),
+                )
+            })
+            .await
+            .map_err(|_| "发布排期校验未完成")?
+        }
         "register-source" | "scan" | "upload-start" | "upload-complete" => {
             let project = actual.to_owned();
             let action = match command {

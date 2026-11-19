@@ -22,7 +22,7 @@ use std::{
 use time::{macros::format_description, OffsetDateTime};
 use uuid::Uuid;
 
-mod schedule;
+pub(super) mod schedule;
 
 enum Operation {
     Drafts(Option<String>),

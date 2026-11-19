@@ -214,7 +214,7 @@ impl Directory {
 }
 
 pub(super) struct Group {
-    topic: String,
+    pub(super) topic: String,
     pub(super) notes: Vec<Note>,
 }
 

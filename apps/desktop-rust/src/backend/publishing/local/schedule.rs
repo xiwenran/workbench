@@ -5,12 +5,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 // Values from the bundled Zhifa local planner, with no provider reservations.
-const ACCOUNT_INTERVAL: i64 = 361;
-const CROSS_STORE_INTERVAL: i64 = 2880;
-const TEMPLATE_INTERVAL: i64 = 10080;
-const SHORT_WINDOW: i64 = 7;
-const LONG_WINDOW: i64 = 30;
-const TOPIC_MAX: usize = 10;
+pub(in crate::backend::publishing) const ACCOUNT_INTERVAL: i64 = 361;
+pub(in crate::backend::publishing) const CROSS_STORE_INTERVAL: i64 = 2880;
+pub(in crate::backend::publishing) const TEMPLATE_INTERVAL: i64 = 10080;
+pub(in crate::backend::publishing) const SHORT_WINDOW: i64 = 7;
+pub(in crate::backend::publishing) const LONG_WINDOW: i64 = 30;
+pub(in crate::backend::publishing) const TOPIC_MAX: usize = 10;
 
 struct Entry {
     draft: String,
@@ -196,7 +196,7 @@ fn volume_in_window(entries: &[&Entry], days: i64) -> usize {
     count
 }
 
-fn scheduled_time(value: &Value) -> Result<(String, i64), String> {
+pub(in crate::backend::publishing) fn scheduled_time(value: &Value) -> Result<(String, i64), String> {
     let input = value
         .as_str()
         .filter(|time| {
@@ -223,7 +223,7 @@ fn label(value: &Value, name: &str) -> Result<String, String> {
         .ok_or_else(|| format!("{name}不正确"))
 }
 
-fn normalized(text: &str) -> String {
+pub(in crate::backend::publishing) fn normalized(text: &str) -> String {
     ComposingNormalizer::new_nfkc()
         .normalize(text)
         .split_whitespace()

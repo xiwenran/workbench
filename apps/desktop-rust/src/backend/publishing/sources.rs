@@ -73,6 +73,14 @@ struct ScanBatch {
 #[derive(Default)]
 pub(in crate::backend) struct Scans(Mutex<Option<ScanBatch>>);
 
+pub(super) fn scan_topics(backend: &Backend, project: &str) -> Result<HashMap<String,String>, String> {
+    let active = backend.publishing_source_scans.0.lock().map_err(|_| "素材扫描状态暂不可读取")?;
+    Ok(active.as_ref().filter(|batch| batch.project == project).into_iter()
+        .flat_map(|batch| &batch.sources)
+        .flat_map(|(id, source)| source.groups.iter().flat_map(move |group|
+            group.notes.iter().map(move |note| (format!("{id}/{}", note.key), group.topic.clone()))))
+        .collect())
+}
 fn invalid(message: impl Into<String>) -> (StatusCode, String) {
     (StatusCode::BAD_REQUEST, message.into())
 }
