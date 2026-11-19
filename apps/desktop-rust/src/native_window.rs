@@ -160,7 +160,7 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
             Ok(())
         })
         .build(crate::app_context())?;
-    let exit_code = app.run_return(|handle, event| {
+    let exit_code = app.run_return(move |handle, event| {
         match event {
             RunEvent::Exit => {
                 if let Ok(mut guard) = handle.state::<Mutex<Option<Server>>>().lock() {
