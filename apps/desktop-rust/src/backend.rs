@@ -495,6 +495,8 @@ async fn route(
         publishing::local_handle(backend.clone(), action, request.into_body()).await
     } else if method == Method::GET && path == "/api/zhifa/records" {
         publishing::feishu_records(backend.clone(), request.uri()).await
+    } else if (method == Method::GET || method == Method::PUT) && path == "/api/zhifa/workspace-state" {
+        publishing::handle_workspace_state(backend.clone(), request).await
     } else if method == Method::GET && path == "/api/zhifa/media" {
         publishing::source_media(backend.clone(), request.uri()).await
     } else if method == Method::PUT && path == "/api/zhifa/sources/upload" {

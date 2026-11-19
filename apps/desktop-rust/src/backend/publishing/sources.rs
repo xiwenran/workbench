@@ -30,6 +30,7 @@ mod upload;
 use tree::{Group, ScanMedia};
 pub(in crate::backend) use upload::{handle_file, receive_file, MAX_FILE_BYTES};
 pub(super) use upload::{recover_copy_locations, recycle_import_copies};
+pub(super) use upload::move_checked;
 
 const REGISTRY: &str = "sources.json";
 const NATIVE_REGISTRY: &str = "sources-native.json";
@@ -440,6 +441,11 @@ fn read_registry(dir: Option<&Dir>) -> Result<Registry, String> {
         return Err("来源登记编号重复，请核对记录".into());
     }
     Ok(result)
+}
+
+pub(super) fn registered_source_ids(owner: &ProjectAnchor) -> Result<HashSet<String>, String> {
+    let runtime = registry(owner, false)?;
+    Ok(read_registry(runtime.as_ref())?.all().map(|source| source.source_id.clone()).collect())
 }
 
 fn read_registry_file(

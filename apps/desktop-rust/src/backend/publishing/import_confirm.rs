@@ -235,7 +235,7 @@ fn owner_current(backend: &Backend, owner: &ProjectAnchor, project: &str) -> Res
     Ok(())
 }
 
-fn legacy_writer_idle(backend: &Backend) -> Result<(), String> {
+pub(super) fn legacy_writer_idle(backend: &Backend) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if backend.production {
         let old = backend
@@ -245,8 +245,8 @@ fn legacy_writer_idle(backend: &Backend) -> Result<(), String> {
         for marker in ["SingletonLock", "SingletonSocket"] {
             match std::fs::symlink_metadata(old.join(marker)) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-                Ok(_) => return Err("旧工作台仍占用正式配置，请退出旧版后再建档".into()),
-                Err(_) => return Err("旧工作台占用状态无法核对，建档已停止".into()),
+                Ok(_) => return Err("旧工作台仍占用正式配置，请退出旧版后重试".into()),
+                Err(_) => return Err("旧工作台占用状态无法核对，请退出旧版后重试".into()),
             }
         }
     }

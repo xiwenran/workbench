@@ -359,7 +359,7 @@ fn open_name(dir: &Dir, name: &str) -> io::Result<std::fs::File> {
     dir.open_with(name, &options).map(|file| file.into_std())
 }
 
-fn move_checked(
+pub(in crate::backend::publishing) fn move_checked(
     from: &Dir,
     to: &Dir,
     old: &str,

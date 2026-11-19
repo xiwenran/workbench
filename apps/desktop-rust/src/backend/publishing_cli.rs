@@ -244,8 +244,10 @@ where
             Ok(command)
                 if command.command == "upload-file"
                     || bytes.len() <= JSON_LIMIT
-                    || matches!(command.command.as_str(), "validate" | "preview")
-                        && bytes.len() <= 2 * 1024 * 1024 =>
+                    || matches!(
+                        command.command.as_str(),
+                        "validate" | "preview" | "save-workspace"
+                    ) && bytes.len() <= 2 * 1024 * 1024 =>
             {
                 Ok(command)
             }
@@ -313,6 +315,7 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
         "context" | "notes:context" | "status" | "workspace" | "accounts" => &[],
         "records" => &["platform", "cursor", "limit", "status"],
         "product-cards" => &["accountName", "keyword", "cursor", "productId"],
+        "save-workspace" => &["expectedRevision", "state"],
         "preview" => &["records"],
         "confirm" => &["previewId", "approvalFingerprint"],
         "job" => &["jobId"],
@@ -348,6 +351,15 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
     .map_err(|_| "工作台业务目录读取失败")??;
     let actual = owner["id"].as_str().ok_or("工作台业务目录不可读取")?;
     match command {
+        "save-workspace" => {
+            let project = actual.to_owned();
+            tokio::task::spawn_blocking(move || {
+                publishing::save_cli_workspace(&backend, &project, Value::Object(payload))
+                    .map_err(|(_, message)| message)
+            })
+            .await
+            .map_err(|_| "排期草稿保存未确认，请查询当前版本")?
+        }
         "confirm" => {
             let project = actual.to_owned();
             tokio::task::spawn_blocking(move || {

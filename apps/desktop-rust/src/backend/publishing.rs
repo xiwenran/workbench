@@ -25,6 +25,10 @@ mod sources;
 mod import_schedule;
 mod import_preview;
 mod import_confirm;
+mod workspace_state;
+pub(super) use workspace_state::{read as cli_workspace, handle as handle_workspace_state};
+#[cfg(target_os = "macos")]
+pub(super) use workspace_state::save as save_cli_workspace;
 pub(super) use import_confirm::{handle_confirm, handle_job, job_route, Jobs as ImportJobs};
 #[cfg(target_os = "macos")]
 pub(super) use import_confirm::{confirm as confirm_import_command, job as import_job_command};
@@ -83,24 +87,6 @@ pub(super) fn route(method: &Method, path: &str) -> Option<String> {
         .strip_prefix("/api/publishing/projects/")?
         .strip_suffix("/overview")?;
     (method == Method::GET && is_thread_id(id)).then(|| id.to_owned())
-}
-
-pub(super) fn cli_workspace(backend: &Backend, project: &str) -> Result<Value, String> {
-    let owner = feishu::ProjectAnchor::open(backend, project).map_err(|(_, message)| message)?;
-    let root = owner.open_directory()?;
-    let planning = child(&root, ".zhifa")?;
-    let value = optional_json(planning.as_ref(), "workspace.json")?
-        .unwrap_or_else(|| json!({"revision":0,"state":null}));
-    let revision = value["revision"].as_u64().filter(|number| *number <= 9_007_199_254_740_991)
-        .ok_or("发布草稿版本无效")?;
-    let state = value.get("state").ok_or("发布草稿格式无效")?;
-    if !state.is_null() && state["schemaVersion"] != 1 {
-        return Err("发布草稿格式无效".into());
-    }
-    if !owner.current(backend, project) {
-        return Err("发布工作区已变化，请重新读取".into());
-    }
-    Ok(json!({"revision":revision,"state":state}))
 }
 
     #[cfg(target_os = "macos")]
