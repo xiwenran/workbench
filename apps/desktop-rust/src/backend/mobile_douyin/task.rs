@@ -155,7 +155,7 @@ pub(super) fn execute(
                 known["status"] = json!("verified");
                 return Ok(known);
             }
-            let proof = review_proof(host, note, false)?;
+            let (proof, _) = review_proof(host, note, false)?;
             let hash = proof.meta["sha256"].as_str().ok_or("原验收截图摘要无效")?;
             if input.visual_confirmed != Some(true)
                 || input.screenshot_sha256.as_deref() != Some(hash)
@@ -375,7 +375,7 @@ fn device_payload(host: &Host, note: &Value, run: &str) -> Result<Value, String>
     )
 }
 
-fn review_proof(host: &Host, note: &Value, keep: bool) -> Result<super::Image, String> {
+fn review_proof(host: &Host, note: &Value, keep: bool) -> Result<(super::Image, Value), String> {
     let run = note_run(note)?;
     let state = receipt(host, run)?;
     let images = images(note)?;
@@ -403,7 +403,7 @@ fn review_proof(host: &Host, note: &Value, keep: bool) -> Result<super::Image, S
     if proof.meta["sha256"] != check["editor_sha256"] {
         return Err("本次验收截图已变化".into());
     }
-    Ok(proof)
+    Ok((proof, state["music_selection"].clone()))
 }
 
 pub(super) fn review(
@@ -413,9 +413,36 @@ pub(super) fn review(
     id: &str,
     binary: bool,
 ) -> Result<Response<Body>, String> {
+    let (proof, review) = review_record(backend, host, project, id, binary, None)?;
+    if !binary {
+        return Ok(json_response(StatusCode::OK, review));
+    }
+    let mut reply = response(StatusCode::OK, proof.mime, proof.bytes);
+    reply.headers_mut().insert(
+        header::CACHE_CONTROL,
+        hyper::header::HeaderValue::from_static("private, no-store"),
+    );
+    reply.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        hyper::header::HeaderValue::from_static("nosniff"),
+    );
+    Ok(reply)
+}
+
+pub(super) fn review_record(
+    backend: &Backend,
+    host: &Host,
+    project: &Project,
+    id: &str,
+    binary: bool,
+    expected_run: Option<&str>,
+) -> Result<(super::Image, Value), String> {
     let mut notes = host.project_state(project)?;
     let note = note_mut(&mut notes, id)?;
     let run = note_run(note)?;
+    if expected_run.is_some_and(|expected| expected != run) {
+        return Err("笔记的手机任务已变化，请从抖音草稿页重新带入".into());
+    }
     if backend
         .mobile_run
         .lock()
@@ -425,27 +452,12 @@ pub(super) fn review(
     {
         return Err("请等待手机完成本次回查".into());
     }
-    let proof = review_proof(host, note, binary)?;
+    let (proof, music) = review_proof(host, note, binary)?;
     project.current(backend)?;
-    if binary {
-        let mut reply = response(StatusCode::OK, proof.mime, proof.bytes);
-        reply.headers_mut().insert(
-            header::CACHE_CONTROL,
-            hyper::header::HeaderValue::from_static("private, no-store"),
-        );
-        reply.headers_mut().insert(
-            header::X_CONTENT_TYPE_OPTIONS,
-            hyper::header::HeaderValue::from_static("nosniff"),
-        );
-        Ok(reply)
-    } else {
-        Ok(json_response(
-            StatusCode::OK,
-            json!({"noteId":id,"screenshotSha256":proof.meta["sha256"],
-            "screenshotUrl":format!("{PREFIX}notes/{id}/review-image?projectId={}",project.id),
-            "imageCount":images(note)?.len(),"music":receipt(host,run)?["music_selection"]}),
-        ))
-    }
+    let review = json!({"noteId":id,"runId":run,"screenshotSha256":proof.meta["sha256"],
+        "screenshotUrl":format!("{PREFIX}notes/{id}/review-image?projectId={}",project.id),
+        "imageCount":images(note)?.len(),"music":music});
+    Ok((proof, review))
 }
 
 struct Runner {
@@ -572,7 +584,7 @@ fn mobile_douyin_task_stages_exact_images_and_checks_visual_proof() {
     )
     .unwrap();
     assert_eq!(
-        review_proof(&host, &note, true).unwrap().bytes,
+        review_proof(&host, &note, true).unwrap().0.bytes,
         std::fs::read(screenshot).unwrap()
     );
     note["images"][0]["sha256"] = json!("wrong");

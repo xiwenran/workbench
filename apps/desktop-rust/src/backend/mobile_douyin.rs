@@ -19,12 +19,14 @@ const LIMIT: u64 = 16 * 1024 * 1024;
 const IMAGE_LIMIT: u64 = 40 * 1024 * 1024;
 const MAX_IMAGES: usize = 18;
 const PREFIX: &str = "/api/mobile-douyin/";
+pub(super) mod conversation;
 mod task;
 
 pub(super) enum Action {
     Workspace(String),
     Music,
     Add,
+    Conversation,
     Preview(String, String),
     Task(task::Command),
     Review(String, String, bool),
@@ -42,6 +44,7 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::GET, "workspace") => Some(Action::Workspace(project()?)),
         (&Method::PATCH, "music") => Some(Action::Music),
         (&Method::POST, "notes") => Some(Action::Add),
+        (&Method::POST, "conversations") => Some(Action::Conversation),
         (&Method::POST, "tasks/start") => Some(Action::Task(task::Command::Start)),
         (&Method::POST, "tasks/resume") => Some(Action::Task(task::Command::Resume)),
         (&Method::POST, "tasks/approve") => Some(Action::Task(task::Command::Approve)),
@@ -78,7 +81,7 @@ pub(super) async fn handle(
             "抖音草稿适用于 macOS 与已支持的小米手机。",
         );
     }
-    let body = if matches!(action, Action::Music | Action::Add | Action::Task(_)) {
+    let body = if matches!(action, Action::Music | Action::Add | Action::Conversation | Action::Task(_)) {
         match Limited::new(request.into_body(), 32768).collect().await {
             Ok(body) => body.to_bytes(),
             Err(_) => return error(StatusCode::BAD_REQUEST, "抖音草稿请求过大"),
@@ -121,6 +124,10 @@ pub(super) async fn handle(
                     add(&backend, data, false)?,
                 ))
             }
+            Action::Conversation => Ok(json_response(
+                StatusCode::CREATED,
+                conversation::start(&backend, &host, &body)?,
+            )),
             Action::Preview(project, id) => {
                 let scope = Project::open(&backend, &host, &project)?;
                 let (bytes, mime) = host.preview(&scope, &id)?;
@@ -414,10 +421,17 @@ impl Host {
         Ok(prefs)
     }
     fn workspace(&self, project: &Project) -> Result<Value, String> {
+        self.read_workspace(project, None)
+    }
+
+    fn read_workspace(&self, project: &Project, selected: Option<&str>) -> Result<Value, String> {
         let state = self.project_state(project)?;
         let mut prefs = self.preferences()?;
         let mut notes = Vec::new();
         for saved in state["notes"].as_array().ok_or("抖音笔记记录格式无效")? {
+            if selected.is_some_and(|id| saved["id"] != id) {
+                continue;
+            }
             let mut note = saved.clone();
             let id = note["id"]
                 .as_str()

@@ -24,6 +24,7 @@ mod history;
 mod knowledge;
 mod products;
 mod mobile_douyin;
+pub(crate) use mobile_douyin::conversation::spec as mobile_tool_spec;
 pub(crate) use products::{compatible_sku_snapshot, SkuValue};
 pub(crate) use products::draft_delivery_digest;
 pub(crate) use products::product_price_fen;
@@ -938,6 +939,7 @@ async fn sending_request(
                 } else {
                     publishing::bind_conversation_tool(&backend, &thread)?;
                     products::bind_conversation_tool(&backend, &thread)?;
+                    mobile_douyin::conversation::bind(&backend, &thread)?;
                     crate::conversations::sending::turn(&backend.engine, &thread, &input, false)?
                 };
                 if input["submissionId"].as_str().is_some_and(|id| backend.queues.confirm_submission(&thread, id).is_err()) {

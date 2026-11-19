@@ -16,6 +16,7 @@ mod approval;
 mod host_tools;
 pub(crate) use host_tools::PUBLISHING as PUBLISHING_TOOL;
 pub(crate) use host_tools::PRODUCT as PRODUCT_TOOL;
+pub(crate) use host_tools::MOBILE as MOBILE_TOOL;
 #[cfg(test)]
 mod contract_tests;
 
@@ -455,7 +456,7 @@ fn receive(
         let Ok(mut state) = state.lock() else { break };
         if let Some(method) = message["method"].as_str().map(str::to_owned) {
             let mut params = message.get_mut("params").map(Value::take).unwrap_or_else(|| json!({}));
-            if method == "item/tool/call" && matches!(params["tool"].as_str(),Some(PUBLISHING_TOOL|PRODUCT_TOOL)) {
+            if method == "item/tool/call" && matches!(params["tool"].as_str(),Some(PUBLISHING_TOOL|PRODUCT_TOOL|MOBILE_TOOL)) {
                 dispatch.deliver(&state, message["id"].clone(), params);
                 continue;
             }

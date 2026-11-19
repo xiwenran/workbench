@@ -129,10 +129,13 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
         "sandbox":"read-only","historyMode":"legacy","config":{"features.goals":false}});
     let product_tool = history_source.as_ref().is_some_and(|source|
         matches!(source["productWorkspace"]["task"].as_str(),Some("drive"|"upload")));
+    let mobile_tool = history_source.as_ref().and_then(mobile_note_id).is_some();
     if publishing {
         input["dynamicTools"] = json!([crate::backend::conversation_tool_spec()]);
     } else if product_tool {
         input["dynamicTools"] = json!([crate::backend::product_tool_spec()]);
+    } else if mobile_tool {
+        input["dynamicTools"] = json!([crate::backend::mobile_tool_spec()]);
     }
     let response = server.request("thread/start", input)?;
     verify_policy(&response)?;
@@ -158,6 +161,8 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
         link["rustPublishingTool"] = Value::Bool(true);
     } else if product_tool {
         link["rustProductTool"] = Value::Bool(true);
+    } else if mobile_tool {
+        link["rustMobileTool"] = Value::Bool(true);
     }
     if let Some(source) = history_source {
         link["historySource"] = source;
@@ -559,6 +564,29 @@ pub(crate) fn product_tool_project(engine: &Engine, thread: &str) -> Result<Opti
     let cwd = link["cwd"].as_str().map(PathBuf::from).filter(|path| path.is_absolute()).ok_or("原商品会话的目录无效")?;
     let task=link["historySource"]["productWorkspace"]["task"].as_str().ok_or("原商品会话用途无效")?;
     Ok(Some((project.into(), cwd, task.into())))
+}
+
+fn mobile_note_id(source: &Value) -> Option<&str> {
+    source["mobileDouyin"]["noteId"].as_str().filter(|id| is_thread_id(id))
+}
+
+pub(crate) fn mobile_tool_project(engine: &Engine, thread: &str) -> Result<Option<(String, PathBuf, String, Option<String>)>, String> {
+    let links = index::links(engine)?;
+    let Some(link) = links.get(thread).filter(|link| plain_read_only(link) && link["rustMobileTool"] == true) else {
+        return Ok(None);
+    };
+    let source = &link["historySource"];
+    let project = link["projectId"].as_str().filter(|id| is_thread_id(id) && source["projectId"] == *id)
+        .ok_or("抖音会话的项目编号无效")?;
+    let cwd = link["cwd"].as_str().map(PathBuf::from).filter(|path| path.is_absolute())
+        .ok_or("抖音会话的目录无效")?;
+    let note = mobile_note_id(source).ok_or("抖音会话的笔记编号无效")?;
+    let run = match source["mobileDouyin"].get("runId") {
+        Some(Value::Null) => None,
+        Some(Value::String(id)) => Some(id.clone()),
+        _ => return Err("抖音会话的手机任务归属无效".into()),
+    };
+    Ok(Some((project.into(), cwd, note.into(), run)))
 }
 
 fn prepare_read_only(server: &AppServer, id: &str, link: &Value) -> Result<(), String> {

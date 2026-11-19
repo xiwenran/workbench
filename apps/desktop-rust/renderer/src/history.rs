@@ -151,6 +151,12 @@ pub extern "C" fn open_history_conversation() -> bool {
     open_project_conversation(history)
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn open_mobile_conversation(ptr: *mut u8, len: usize) -> bool {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    serde_json::from_slice::<Value>(&bytes).is_ok_and(open_project_conversation)
+}
+
 pub(super) fn open_project_conversation(history: Value) -> bool {
     let Some(thread) = history["thread"]["id"]
         .as_str()

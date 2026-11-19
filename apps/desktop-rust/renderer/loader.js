@@ -544,6 +544,7 @@ function bindMobileNotes() {
   let watch = null;
   let proof = null;
   let imageLoaded = false;
+  const handoffs = new Map();
   const picked = () => roster.find(note=>note.id === taskNote.value);
   function clearReview() {
     proof = null;
@@ -665,6 +666,34 @@ function bindMobileNotes() {
     void perform(async ()=>{await saveMusic({add});form.reset();});
   });
   taskNote.addEventListener('change',()=>{clearReview();syncTask();});
+  get('open-conversation').addEventListener('click',()=>{
+    const note = picked();
+    if (!project || !note) return;
+    const runId = note.runId ?? null;
+    const key = project + ':' + note.id + ':' + (runId ?? '');
+    let handoff = handoffs.get(key);
+    if (!handoff) {
+      handoff = {requestId:crypto.randomUUID()};
+      handoffs.set(key,handoff);
+    }
+    void perform(async()=>{
+      if (handoff.threadId) {
+        transfer(handoff.threadId,(ptr,len)=>wasm.open_thread(ptr,len));
+      } else {
+        const reply = await api('/api/mobile-douyin/conversations',{
+          method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({projectId:project,noteId:note.id,runId,requestId:handoff.requestId})
+        });
+        if (reply.link?.projectId !== project || reply.link.historySource?.mobileDouyin?.noteId !== note.id
+            || reply.link.historySource.mobileDouyin.runId !== runId
+            || !transfer(JSON.stringify(reply),(ptr,len)=>wasm.open_mobile_conversation(ptr,len))) {
+          throw new Error('抖音会话与本次笔记不符。');
+        }
+        handoff.threadId = reply.thread.id;
+      }
+      activateModule('conversation');
+    });
+  });
   async function sendTask(action, noteId, details = {}) {
     await api('/api/mobile-douyin/tasks/' + action,{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({projectId:project,noteId,...details})});

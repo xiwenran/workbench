@@ -8,6 +8,7 @@ use std::{
 
 pub(crate) const PUBLISHING: &str = "workbench_publishing";
 pub(crate) const PRODUCT: &str = "tuyan_product";
+pub(crate) const MOBILE: &str = "tuyan_mobile_douyin";
 pub(crate) type Handler =
     Arc<dyn Fn(&Value, &dyn Fn() -> bool) -> Result<Value, String> + Send + Sync>;
 
