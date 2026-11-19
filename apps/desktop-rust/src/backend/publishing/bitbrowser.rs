@@ -64,6 +64,47 @@ pub(in crate::backend) fn fill_qianfan_promotion(
     })
 }
 
+pub(in crate::backend) fn submit_qianfan_promotion(
+    backend:&Backend,binding:&[String;3],plan:&Value,record:&Value,guard:&impl Fn()->Result<(),String>,
+    mark:impl FnOnce()->Result<(),String>,observed:impl FnOnce(&str)->Result<(),String>,
+)->Result<String,String>{
+    let [address,window,shop]=binding;
+    if plan["shopName"]!=*shop||plan["windowId"]!=*window{return Err("特价计划属于其他店铺或窗口".into());}
+    with_product_window(backend,address,window,guard,|endpoint|{
+        let editor=bound_promotion_editor(endpoint,plan,record)?;
+        cdp::promotion_submit(endpoint,plan,&editor,guard,mark,observed)
+    })
+}
+
+pub(in crate::backend) fn observe_qianfan_promotion_task(
+    backend:&Backend,binding:&[String;3],plan:&Value,record:&Value,task:&str,guard:&impl Fn()->Result<(),String>,
+)->Result<String,String>{
+    let [address,window,shop]=binding;
+    if plan["shopName"]!=*shop||plan["windowId"]!=*window{return Err("特价计划属于其他店铺或窗口".into());}
+    with_product_window(backend,address,window,guard,|endpoint|{
+        let editor=bound_promotion_editor(endpoint,plan,record)?;
+        cdp::promotion_recover_task(endpoint,plan,&editor,task,guard)
+    })
+}
+
+pub(in crate::backend) fn verify_qianfan_promotion(
+    backend:&Backend,binding:&[String;3],plan:&Value,activity:&str,guard:&impl Fn()->Result<(),String>,
+)->Result<(),String>{
+    let product=plan["productId"].as_str().ok_or("原商品编号缺失")?;
+    let seller=plan["sellerId"].as_str().ok_or("原卖家编号缺失")?;
+    let data=read_qianfan_promotion(backend,binding,product,seller,Some(activity),guard)?;
+    cdp::promotion_verify_snapshot(plan,&data,activity)
+}
+
+fn bound_promotion_editor(endpoint:&tauri::Url,plan:&Value,record:&Value)->Result<cdp::PromotionEditor,String>{
+    use sha2::{Digest,Sha256};
+    let hash=format!("{:x}",Sha256::digest(endpoint.as_str()));
+    if record["endpointSha256"]!=hash||record["planRevision"]!=plan["planRevision"]{
+        return Err("原特价编辑窗口已变化".into());
+    }
+    serde_json::from_value(record["editor"].clone()).map_err(|_|"原特价编辑页记录无法读取".into())
+}
+
 pub(in crate::backend) fn apply_qianfan_sku(
     backend: &Backend,
     address: &str,

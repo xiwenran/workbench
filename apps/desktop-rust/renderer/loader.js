@@ -1995,20 +1995,25 @@ function bindProductPromotion(product, project) {
   const changes = get('-changes');
   const fill = get('-fill');
   const review = get('-review');
+  const submitActivity = get('-submit');
+  const reconcile = get('-reconcile');
   const revisionInput = get('-revision');
   const submit = form.querySelector('[type="submit"]');
   let version = 0;
   let checked = null;
   let preparedPlan = null;
+  let filledPlan = null;
   function reset(show) {
     version++;
     checked = null;
     preparedPlan = null;
+    filledPlan = null;
     fill.hidden = true;
+    submitActivity.hidden = true;
     revisionInput.value = '';
     section.hidden = !show;
     form.hidden = true;
-    read.disabled = submit.disabled = fill.disabled = review.disabled = false;
+    read.disabled = submit.disabled = fill.disabled = review.disabled = submitActivity.disabled = reconcile.disabled = false;
     activity.value = '';
     note.textContent = '';
     rows.replaceChildren();
@@ -2018,16 +2023,20 @@ function bindProductPromotion(product, project) {
     version++;
     checked = null;
     preparedPlan = null;
+    filledPlan = null;
     fill.hidden = true;
+    submitActivity.hidden = true;
     form.hidden = true;
     changes.replaceChildren();
-    read.disabled = submit.disabled = fill.disabled = review.disabled = false;
+    read.disabled = submit.disabled = fill.disabled = review.disabled = submitActivity.disabled = reconcile.disabled = false;
   });
   form.addEventListener('input',()=>{
     version++;
     preparedPlan = null;
+    filledPlan = null;
     fill.hidden = true;
-    read.disabled = submit.disabled = fill.disabled = review.disabled = false;
+    submitActivity.hidden = true;
+    read.disabled = submit.disabled = fill.disabled = review.disabled = submitActivity.disabled = reconcile.disabled = false;
   });
   const money = value => Number.isSafeInteger(value) && value >= 0
     ? (value / 100).toFixed(2) + ' 元' : '未参加';
@@ -2091,11 +2100,15 @@ function bindProductPromotion(product, project) {
     const current = () => requestVersion === version && product() === original && project() === projectId;
     const scope = {projectId,productId:original.productId,sellerId:original.sellerId,
       activityId:activity.value.trim() || undefined};
-    read.disabled = submit.disabled = fill.disabled = review.disabled = true;
-    note.textContent = action === 'fill' ? (fields.readOnly ? '正在回读原活动表单…' : '正在核对并填写原活动表单…') : '正在核对千帆活动与原规格…';
-    if (action !== 'fill') {
+    read.disabled = submit.disabled = fill.disabled = review.disabled = submitActivity.disabled = reconcile.disabled = true;
+    const pending = {fill:fields.readOnly ? '正在回读原活动表单…' : '正在核对并填写原活动表单…',
+      submit:'正在核对原表单并提交本次特价…',reconcile:'正在只读回查原特价结果…'};
+    note.textContent = pending[action] ?? '正在核对千帆活动与原规格…';
+    if (action === 'snapshot' || action === 'plan') {
       preparedPlan = null;
+      filledPlan = null;
       fill.hidden = true;
+      submitActivity.hidden = true;
       changes.replaceChildren();
     }
     if (action === 'snapshot') {
@@ -2121,6 +2134,22 @@ function bindProductPromotion(product, project) {
         }
         note.textContent = '千帆编辑页已填写并回读。活动提交待处理。';
         fill.textContent = '回读千帆活动表单';
+        filledPlan = data.planRevision;
+        submitActivity.hidden = false;
+        return;
+      }
+      if (action === 'submit' || action === 'reconcile') {
+        const labels = {verified:'特价已提交并回读确认',unknown:'提交结果待核对，请保留原活动页',
+          task_pending:'后台任务尚待确认',activity_pending_check:'后台已返回活动编号，活动回读待确认'};
+        if (data.planRevision !== fields.planRevision || !Object.hasOwn(labels,data.state)) {
+          throw new Error('活动提交回执与原特价计划不符。');
+        }
+        if (filledPlan === fields.planRevision) {
+          filledPlan = null;
+          submitActivity.hidden = true;
+        }
+        note.textContent = labels[data.state] + (data.activityId ? ' · 活动 ' + data.activityId : '')
+          + (data.taskId ? ' · 任务 ' + data.taskId : '') + (data.reason ? ' · ' + data.reason : '');
         return;
       }
       note.textContent = '已生成特价计划 · ' + data.path;
@@ -2144,7 +2173,7 @@ function bindProductPromotion(product, project) {
     } catch (error) {
       if (current()) note.textContent = error.message;
     } finally {
-      if (current()) read.disabled = submit.disabled = fill.disabled = review.disabled = false;
+      if (current()) read.disabled = submit.disabled = fill.disabled = review.disabled = submitActivity.disabled = reconcile.disabled = false;
     }
   }
   read.addEventListener('click',()=>void request('snapshot',{}));
@@ -2158,6 +2187,19 @@ function bindProductPromotion(product, project) {
       return;
     }
     void request('fill',{planRevision,readOnly:true});
+  });
+  submitActivity.addEventListener('click',()=>{
+    if (filledPlan && !submitActivity.hidden && !submitActivity.disabled) {
+      void request('submit',{planRevision:filledPlan,confirmed:true});
+    }
+  });
+  reconcile.addEventListener('click',()=>{
+    const planRevision = revisionInput.value.trim();
+    if (!/^[0-9a-f]{64}$/.test(planRevision)) {
+      note.textContent = '请填写原特价计划的 64 位版本。';
+      return;
+    }
+    void request('reconcile',{planRevision});
   });
   form.addEventListener('submit',event=>{
     event.preventDefault();

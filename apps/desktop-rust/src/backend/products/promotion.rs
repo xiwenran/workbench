@@ -13,6 +13,7 @@ use time::{
     format_description::well_known::Rfc3339, Date, Month, OffsetDateTime, PrimitiveDateTime,
     UtcOffset,
 };
+mod submission;
 
 #[derive(Deserialize)]
 #[serde(
@@ -35,6 +36,15 @@ pub(super) enum Action {
         scope: Scope,
         plan_revision: String,
         read_only: Option<bool>,
+    },
+    Submit {
+        scope: Scope,
+        plan_revision: String,
+        confirmed: bool,
+    },
+    Reconcile {
+        scope: Scope,
+        plan_revision: String,
     },
 }
 
@@ -82,9 +92,11 @@ pub(super) struct Terms {
 
 pub(super) fn handle(backend: &Backend, action: Action) -> Result<Value, String> {
     let scope = match &action {
-        Action::Snapshot { scope } | Action::Plan { scope, .. } | Action::Fill { scope, .. } => {
-            scope
-        }
+        Action::Snapshot { scope }
+        | Action::Plan { scope, .. }
+        | Action::Fill { scope, .. }
+        | Action::Submit { scope, .. }
+        | Action::Reconcile { scope, .. } => scope,
     };
     let (cwd, root) = project_directory(backend, &scope.project_id)?;
     let app = &backend.engine.app_data;
@@ -100,12 +112,13 @@ pub(super) fn handle(backend: &Backend, action: Action) -> Result<Value, String>
         Ok(())
     };
     guard()?;
-    if let Action::Fill {
-        plan_revision,
-        read_only,
-        ..
-    } = &action
-    {
+    let continuation = match &action {
+        Action::Fill { plan_revision, .. }
+        | Action::Submit { plan_revision, .. }
+        | Action::Reconcile { plan_revision, .. } => Some(plan_revision),
+        _ => None,
+    };
+    if let Some(plan_revision) = continuation {
         if plan_revision.len() != 64
             || !plan_revision
                 .bytes()
@@ -151,8 +164,52 @@ pub(super) fn handle(backend: &Backend, action: Action) -> Result<Value, String>
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(_) => return Err("原特价编辑页记录无法核对".into()),
         };
+        if matches!(action, Action::Submit { .. } | Action::Reconcile { .. }) {
+            if matches!(
+                action,
+                Action::Submit {
+                    confirmed: false,
+                    ..
+                }
+            ) {
+                return Err("请明确确认本次特价计划的提交".into());
+            }
+            return submission::run(
+                backend,
+                &binding,
+                &plan,
+                prior.as_ref(),
+                matches!(
+                    action,
+                    Action::Submit {
+                        confirmed: true,
+                        ..
+                    }
+                ),
+                &current,
+                || {
+                    current()?;
+                    if read_limited(&library, &filename, 1_048_576)? != bytes {
+                        return Err("原特价计划文件已变化".into());
+                    }
+                    let actual = checked_snapshot(backend, &binding, scope, &current)?;
+                    if plan["snapshotRevision"] != actual["revision"]
+                        || plan["activity"]["activityId"] != actual["activity"]["activityId"]
+                    {
+                        return Err("商品原价或活动已变化，请重新生成特价计划".into());
+                    }
+                    Ok(())
+                },
+            );
+        }
         if prior.is_none() {
-            if *read_only == Some(true) {
+            if matches!(
+                action,
+                Action::Fill {
+                    read_only: Some(true),
+                    ..
+                }
+            ) {
                 return Err("原活动计划没有可回读的本次编辑页记录".into());
             }
             match library.symlink_metadata(&attempt_name) {

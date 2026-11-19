@@ -11,6 +11,8 @@ use tauri::Url;
 use time::{format_description::well_known::Rfc3339, macros::format_description, OffsetDateTime};
 
 const CREATE: &str = "/app-promotion/single-item-special-price/create";
+mod submit;
+pub(in crate::backend::publishing::bitbrowser) use submit::{submit,recover_task,verify_snapshot};
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::backend::publishing::bitbrowser) struct Editor {
     target: String,
