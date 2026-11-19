@@ -3474,7 +3474,7 @@ function bindRongjingTemplateEditor() {
         }
         previewImage.hidden = false;
         previewImage.src = `/api/rongjing/previews/${data.previewId}`;
-        previewNotice.textContent = '';
+        previewNotice.textContent = data.cacheNotice || '';
       } catch {
         if (revision === previewRevision && dialog.open) previewNotice.textContent = '合成预览失败';
       }
@@ -3814,6 +3814,8 @@ function bindRongjingCache() {
   const opener = document.getElementById('rongjing-cache-open');
   const dialog = document.getElementById('rongjing-cache-dialog');
   const days = document.getElementById('rongjing-cache-days');
+  const auto = document.getElementById('rongjing-cache-auto');
+  const save = document.getElementById('rongjing-cache-save');
   const statsButton = document.getElementById('rongjing-cache-stats');
   const previewButton = document.getElementById('rongjing-cache-preview');
   const notice = document.getElementById('rongjing-cache-notice');
@@ -3825,9 +3827,19 @@ function bindRongjingCache() {
   let generation=0;
   let planId = '';
   let committing = false;
+  let preferencesReady = false;
   const number=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1});
   const size=bytes=>bytes>=1048576?number.format(bytes/1048576)+' MiB':number.format(bytes/1024)+' KiB';
-  function busy(active) { days.disabled=statsButton.disabled=previewButton.disabled=active; }
+  function busy(active) {
+    days.disabled = statsButton.disabled = previewButton.disabled = active;
+    auto.disabled = save.disabled = active || !preferencesReady;
+  }
+  function retentionDays() {
+    const value = Number(days.value);
+    if (Number.isInteger(value) && value >= 1 && value <= 365) return value;
+    notice.textContent = '请输入 1 到 365 天。';
+    return null;
+  }
   function setPlan(id = '') {
     planId = id;
     confirm.checked = false;
@@ -3835,8 +3847,8 @@ function bindRongjingCache() {
     apply.disabled = true;
   }
   async function inspect(preview) {
-    const retention=Number(days.value);
-    if(!Number.isInteger(retention)||retention<1||retention>365){notice.textContent='请输入 1 到 365 天。';return;}
+    const retention = retentionDays();
+    if (retention === null) return;
     const expected=++generation;
     busy(true);
     setPlan();
@@ -3874,6 +3886,40 @@ function bindRongjingCache() {
       if(generation===expected)notice.textContent=error instanceof Error?error.message:'无法读取预览缓存';
     } finally {
       if(generation===expected)busy(false);
+    }
+  }
+  async function preferences(writing) {
+    if (writing && !preferencesReady) return;
+    const retention = writing ? retentionDays() : null;
+    if (writing && retention === null) return;
+    const expected = ++generation;
+    const status = writing ? '正在保存缓存设置…' : '正在读取缓存设置…';
+    const failure = writing ? '无法保存缓存设置' : '无法读取缓存设置';
+    committing = close.disabled = writing;
+    busy(true);
+    setPlan();
+    output.replaceChildren();
+    notice.textContent = status;
+    try {
+      const response = await fetch('/api/rongjing/cache/preferences', {
+        method: writing ? 'POST' : 'GET', credentials: 'same-origin', redirect: 'error',
+        ...(writing ? {headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({autoCleanup: auto.checked, retentionDays: retention})} : {})
+      });
+      const result = await response.json();
+      if (generation !== expected || !dialog.open) return;
+      if (!response.ok) throw new Error(result.error || failure);
+      days.value = result.retentionDays;
+      auto.checked = result.autoCleanup === true;
+      preferencesReady = true;
+      notice.textContent = writing ? '缓存设置已保存。' : '';
+    } catch (error) {
+      if (generation === expected) notice.textContent = error instanceof Error ? error.message : failure;
+    } finally {
+      if (generation === expected) {
+        committing = close.disabled = false;
+        busy(false);
+      }
     }
   }
   apply.addEventListener('click', async () => {
@@ -3919,13 +3965,17 @@ function bindRongjingCache() {
     output.replaceChildren();
     notice.textContent='';
     setPlan();
-    busy(false);
+    preferencesReady = false;
+    days.value = days.defaultValue;
+    auto.checked = false;
     dialog.showModal();
+    void preferences(false);
   });
   dialog.addEventListener('close',()=>{generation++;});
   dialog.addEventListener('cancel',event=>{if(committing)event.preventDefault();});
   confirm.addEventListener('change',()=>{apply.disabled=!planId||!confirm.checked;});
   days.addEventListener('change',()=>{setPlan();output.replaceChildren();notice.textContent='';});
+  save.addEventListener('click',()=>void preferences(true));
   statsButton.addEventListener('click',()=>void inspect(false));
   previewButton.addEventListener('click',()=>void inspect(true));
 }

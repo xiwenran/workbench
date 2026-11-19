@@ -62,11 +62,41 @@ pub(super) fn stats(root: &Path, days: u64, live: (usize, u64)) -> Result<Value,
 }
 
 pub(super) fn preview(root: &Path, days: u64, live: (usize, u64)) -> Result<Value, String> {
+    prepare(root, days, live, true)
+}
+
+pub(super) fn automatic(
+    root: &Path,
+    workspace: &crate::workspace::Workspace,
+) -> Result<Option<String>, String> {
+    let Some(days) = workspace.rongjing_automatic_cache_days()? else {
+        return Ok(None);
+    };
+    if std::fs::symlink_metadata(root.join("derived-previews"))
+        .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+    {
+        return Ok(None);
+    }
+    let plan = prepare(root, days, (0, 0), false)?;
+    let mut retained = plan["stats"]["rejectedCount"].as_u64().unwrap_or(0);
+    if let Some(id) = plan["planId"].as_str() {
+        let receipt = commit(root, &json!({"planId":id,"confirm":true}))?;
+        retained += receipt["errors"]
+            .as_array()
+            .map_or(0, |errors| errors.len() as u64);
+    }
+    Ok((retained > 0).then(|| "部分旧预览缓存已保留，可在「预览缓存」中核对。".to_owned()))
+}
+
+fn prepare(root: &Path, days: u64, live: (usize, u64), save_empty: bool) -> Result<Value, String> {
     let anchor = ambient(root)?;
     directory_current(root, &anchor)?;
     let _lock = backup::archive_lock(&anchor)?;
     backup::ensure_ready(&anchor)?;
     let (stats, entries) = scan(root, days, live)?;
+    if !save_empty && entries.is_empty() {
+        return Ok(json!({"stats":stats}));
+    }
     let id = Uuid::new_v4().to_string();
     let public = json!({"planId":id,"days":days,"expiresAt":now()+300_000,"stats":stats,
         "entries":entries.iter().map(|entry|json!({"id":entry.id,"bytes":entry.bytes})).collect::<Vec<_>>()});
@@ -674,8 +704,57 @@ fn rongjing_cache_preview_and_commit_only_clean_confirmed_unchanged_previews() {
         std::fs::read(changed_file).unwrap(),
         b"changed after preview"
     );
-    for id in [active, unknown, late_playback, late_cache] {
+    for id in [&active, &unknown, &late_playback, &late_cache] {
         assert!(cache.join(id).is_dir());
     }
     assert!(commit(&root, &input).unwrap_err().contains("已使用"));
+
+    let workspace = crate::workspace::Workspace::new(root.clone(), root.join("projects"));
+    assert_eq!(
+        workspace.rongjing_cache_preferences().unwrap(),
+        json!({"autoCleanup":false,"retentionDays":30})
+    );
+    assert!(automatic(&root, &workspace).unwrap().is_none());
+    assert!(cache.join(&late_cache).is_dir());
+    let state = ensure_directory(&root, "state")
+        .unwrap()
+        .join("settings.json");
+    let missing_days = json!({"integrations":{"rongjing":{"cache":{"autoCleanup":true}}}});
+    std::fs::write(&state, missing_days.to_string()).unwrap();
+    assert_eq!(
+        workspace.rongjing_cache_preferences().unwrap()["autoCleanup"],
+        false
+    );
+    assert!(automatic(&root, &workspace).is_err());
+    assert!(cache.join(&late_cache).is_dir());
+    let previous = json!({"integrations":{"rongjing":{
+        "cache":{"autoCleanup":true,"retentionDays":60,"unrelated":"keep"},
+        "ai":{"model":"fixture"}}
+    }});
+    std::fs::write(&state, previous.to_string()).unwrap();
+    assert_eq!(
+        workspace.rongjing_cache_preferences().unwrap(),
+        json!({"autoCleanup":true,"retentionDays":60})
+    );
+    automatic(&root, &workspace).unwrap();
+    assert!(cache.join(&late_cache).is_dir());
+    let policy = json!({"autoCleanup":true,"retentionDays":30});
+    assert_eq!(
+        workspace.save_rongjing_cache_preferences(&policy).unwrap(),
+        policy
+    );
+    let saved: Value = serde_json::from_slice(&std::fs::read(state).unwrap()).unwrap();
+    assert_eq!(
+        saved["integrations"]["rongjing"]["ai"],
+        previous["integrations"]["rongjing"]["ai"]
+    );
+    assert_eq!(
+        saved["integrations"]["rongjing"]["cache"]["unrelated"],
+        "keep"
+    );
+    assert!(automatic(&root, &workspace).unwrap().is_some());
+    assert!(!cache.join(late_cache).exists());
+    for id in [active, unknown, late_playback] {
+        assert!(cache.join(id).is_dir());
+    }
 }

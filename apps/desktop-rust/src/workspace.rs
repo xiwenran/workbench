@@ -167,6 +167,38 @@ impl Workspace {
         backup_preferences(&self.load_settings()?)
     }
 
+    pub(crate) fn rongjing_cache_preferences(&self) -> Result<Value, String> {
+        cache_preferences(&self.load_rongjing_cache()?)
+    }
+
+    pub(crate) fn rongjing_automatic_cache_days(&self) -> Result<Option<u64>, String> {
+        let cache = self.load_rongjing_cache()?;
+        if cache["autoCleanup"] == true && cache.get("retentionDays").is_none() {
+            return Err("请先保存自动清理的保留天数。".into());
+        }
+        let preferences = cache_preferences(&cache)?;
+        Ok(preferences["retentionDays"].as_u64().filter(|_| preferences["autoCleanup"] == true))
+    }
+
+    fn load_rongjing_cache(&self) -> Result<Value, String> {
+        let _guard = self.settings_guard.lock().map_err(|_| "融景缓存设置暂不可读")?;
+        let settings = self.load_settings().map_err(|error| error.to_string())?;
+        Ok(settings["integrations"]["rongjing"]["cache"].clone())
+    }
+
+    pub(crate) fn save_rongjing_cache_preferences(&self, input: &Value) -> Result<Value, String> {
+        let cache = cache_preferences(input)?;
+        if cache != *input {
+            return Err("融景缓存选项无效".into());
+        }
+        let _guard = self.settings_guard.lock().map_err(|_| "融景缓存设置暂不可写")?;
+        let mut settings = self.load_settings().map_err(|error| error.to_string())?;
+        set_rongjing_fields(&mut settings, "cache", &cache)?;
+        let state = crate::profile::safe_subdir(&self.app_data, "state").map_err(|error| error.to_string())?;
+        write_json(&state.join(PERSISTENCE_FILE), &settings).map_err(|error| error.to_string())?;
+        Ok(cache)
+    }
+
     pub(crate) fn apply_rongjing_backup_preferences(&self,before:&Value,after:&Value)->Result<(),String>{
         let _guard=self.settings_guard.lock().map_err(|_|"融景备份设置暂不可写")?;
         let mut settings=self.load_settings().map_err(|error|error.to_string())?;
@@ -177,12 +209,7 @@ impl Workspace {
         if allowed!=*after{return Err("恢复偏好字段无效".into());}
         if before==after{return Ok(());}
         for (section,fields) in [("cache",&allowed["cache"]),("ai",&allowed["ai"])]{
-            let mut target=&mut settings;
-            for key in ["integrations","rongjing",section]{
-                target=target.as_object_mut().ok_or("融景偏好分组格式无效")?.entry(key).or_insert_with(||json!({}));
-            }
-            target.as_object_mut().ok_or("融景偏好分组格式无效")?
-                .extend(fields.as_object().ok_or("恢复偏好字段无效")?.clone());
+            set_rongjing_fields(&mut settings, section, fields)?;
         }
         let state=crate::profile::safe_subdir(&self.app_data,"state").map_err(|error|error.to_string())?;
         write_json(&state.join(PERSISTENCE_FILE),&settings).map_err(|error|error.to_string())
@@ -266,13 +293,30 @@ impl Workspace {
 
 fn backup_preferences(settings:&Value)->Result<Value,Box<dyn Error>>{
     let value=&settings["integrations"]["rongjing"];
-    let cache=&value["cache"];
-    let auto=cache.get("autoCleanup").map_or(Some(false),Value::as_bool).ok_or("融景缓存选项无效")?;
-    let days=cache.get("retentionDays").map_or(Some(30),Value::as_u64)
-        .filter(|days|(1..=365).contains(days)).ok_or("融景缓存保留天数无效")?;
+    let cache=cache_preferences(&value["cache"])?;
     let model=value["ai"].get("model").map_or(Some("gpt-image-2"),Value::as_str)
         .filter(|model|!model.trim().is_empty()&&model.chars().count()<=200).ok_or("融景背景模型设置无效")?;
-    Ok(json!({"cache":{"autoCleanup":auto,"retentionDays":days},"ai":{"model":model}}))
+    Ok(json!({"cache":cache,"ai":{"model":model}}))
+}
+
+fn cache_preferences(cache: &Value) -> Result<Value, String> {
+    let auto = cache.get("autoCleanup").map_or(Some(false), Value::as_bool)
+        .ok_or("融景缓存选项无效")?;
+    let configured_days = cache.get("retentionDays");
+    let days = configured_days.map_or(Some(30), Value::as_u64)
+        .filter(|days| (1..=365).contains(days)).ok_or("融景缓存保留天数无效")?;
+    Ok(json!({"autoCleanup":auto && configured_days.is_some(),"retentionDays":days}))
+}
+
+fn set_rongjing_fields(settings: &mut Value, section: &str, fields: &Value) -> Result<(), String> {
+    let mut target = settings;
+    for key in ["integrations", "rongjing", section] {
+        target = target.as_object_mut().ok_or("融景偏好分组格式无效")?
+            .entry(key).or_insert_with(|| json!({}));
+    }
+    target.as_object_mut().ok_or("融景偏好分组格式无效")?
+        .extend(fields.as_object().ok_or("融景偏好字段无效")?.clone());
+    Ok(())
 }
 
 #[cfg(test)]

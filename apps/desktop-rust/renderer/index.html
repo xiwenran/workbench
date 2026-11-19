@@ -534,6 +534,10 @@
   <dialog id="rongjing-cache-dialog" aria-labelledby="rongjing-cache-title">
     <h2 id="rongjing-cache-title">预览缓存</h2>
     <div class="rongjing-source-controls">
+      <label><input id="rongjing-cache-auto" type="checkbox">预览模板时自动清理</label>
+      <button type="button" id="rongjing-cache-save">保存设置</button>
+    </div>
+    <div class="rongjing-source-controls">
       <label>保留最近（天）<input id="rongjing-cache-days" type="number" value="30" min="1" max="365"></label>
       <button type="button" id="rongjing-cache-stats">统计缓存</button>
       <button type="button" id="rongjing-cache-preview">预览清理</button>

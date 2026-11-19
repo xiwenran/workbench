@@ -211,6 +211,8 @@ pub(super) enum Action {
     PendingRestores,
     RollbackRestore,
     CacheStats(u64),
+    CachePreferences,
+    SaveCachePreferences,
     CachePreview,
     CommitCacheCleanup,
     CollageTemplates,
@@ -259,6 +261,8 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
         (&Method::GET, ["rongjing", "restores", "pending"]) => Some(Action::PendingRestores),
         (&Method::POST, ["rongjing", "restores", "rollback"]) => Some(Action::RollbackRestore),
         (&Method::GET, ["rongjing", "cache"]) => Some(Action::CacheStats(30)),
+        (&Method::GET, ["rongjing", "cache", "preferences"]) => Some(Action::CachePreferences),
+        (&Method::POST, ["rongjing", "cache", "preferences"]) => Some(Action::SaveCachePreferences),
         (&Method::POST, ["rongjing", "cache", "preview"]) => Some(Action::CachePreview),
         (&Method::POST, ["rongjing", "cache", "commit"]) => Some(Action::CommitCacheCleanup),
         (&Method::PUT, ["rongjing", "common-texts"]) => Some(Action::SaveCollageTexts),
@@ -364,7 +368,9 @@ pub(super) async fn handle(
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample if is_binary => Some(MAX_INPUT),
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample => Some(28_000_256),
         Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate | Action::CreatePreview
-            | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) | Action::StartMediaPreview(_) | Action::PreviewRestore | Action::CommitRestore | Action::RollbackRestore | Action::CachePreview | Action::CommitCacheCleanup => Some(16 * 1024),
+            | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) | Action::StartMediaPreview(_)
+            | Action::PreviewRestore | Action::CommitRestore | Action::RollbackRestore | Action::SaveCachePreferences
+            | Action::CachePreview | Action::CommitCacheCleanup => Some(16 * 1024),
         Action::SaveCollageTexts => Some(32 * 1024),
         Action::Start(_) | Action::CollagePreview(_) => Some(2 * 1024 * 1024),
         _ => None,
@@ -515,6 +521,12 @@ fn execute(
         }
         Action::PendingRestores => restore::pending(&root)?,
         Action::CacheStats(days) => cache::stats(&root,days,live_preview_sizes(backend)?)?,
+        Action::CachePreferences => backend.workspace.rongjing_cache_preferences()?,
+        Action::SaveCachePreferences => {
+            let input = serde_json::from_slice(&body).map_err(|_| "融景缓存选项无效")?;
+            let _guard = backend.rongjing.registration.lock().map_err(|_| "融景数据当前不可用")?;
+            backend.workspace.save_rongjing_cache_preferences(&input)?
+        }
         Action::CachePreview => {
             let input:Value=serde_json::from_slice(&body).map_err(|_|"清理预览参数无效")?;
             let days=cache::days(&input["days"])?;
@@ -614,11 +626,21 @@ fn execute(
                 let (path, directory) = uploaded_background(&root, source)?;
                 read_file(&directory, &path, MAX_INPUT)?
             };
-            let _renderer = backend.rongjing.renderer.lock().map_err(|_| "图片处理暂不可用")?;
-            let file = render_template_preview(&root, &input, &sample)?;
-            let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
-            let id = keep_preview(&mut previews.results, file, MAX_PREVIEW)?;
-            json!({"previewId": id, "previewUrl": format!("/api/rongjing/previews/{id}")})
+            let id = {
+                let _renderer = backend.rongjing.renderer.lock().map_err(|_| "图片处理暂不可用")?;
+                let file = render_template_preview(&root, &input, &sample)?;
+                let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
+                keep_preview(&mut previews.results, file, MAX_PREVIEW)?
+            };
+            let mut result = json!({"previewId": id, "previewUrl": format!("/api/rongjing/previews/{id}")});
+            let cleanup = backend.rongjing.registration.lock().map_err(|_| "融景数据当前不可用".to_owned())
+                .and_then(|_guard| cache::automatic(&root, &backend.workspace));
+            match cleanup {
+                Ok(Some(notice)) => result["cacheNotice"] = notice.into(),
+                Err(message) => result["cacheNotice"] = format!("预览已生成。自动清理未完成，{message}").into(),
+                Ok(None) => (),
+            }
+            result
         }
         Action::ReadPreview(id) => {
             let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
