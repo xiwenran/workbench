@@ -1,5 +1,9 @@
 use super::{feedback, reserve_preview, Backend, LIFETIME};
-use crate::backend::publishing::{feedback_connection_binding, feedback_contents, FeedbackBatch};
+use crate::backend::publishing::{
+    bit_feedback_contents, feedback_connection_binding, feedback_contents,
+    with_bit_feedback_binding, FeedbackBatch,
+};
+use feedback::RemoteSource;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -16,7 +20,7 @@ pub(in crate::backend) struct Remote {
     project: String,
     account: feedback::SourceAccount,
     batch: FeedbackBatch,
-    connection: [u8; 32],
+    source: RemoteSource,
     expires: Instant,
 }
 
@@ -90,17 +94,32 @@ impl Drop for Flight<'_> {
     }
 }
 
-pub(super) fn fetch(backend: &Backend, project: &str, input: &Value) -> Result<Value, String> {
+pub(super) fn fetch(
+    backend: &Backend,
+    project: &str,
+    input: &Value,
+    from_bit: bool,
+) -> Result<Value, String> {
     let id = input["accountId"]
         .as_str()
         .filter(|id| !id.trim().is_empty() && id.encode_utf16().count() <= 150)
         .ok_or("请选择运营反馈账号")?;
     let account = feedback::source_account(&backend.workspace, project, id)
         .map_err(|error| error.to_string())?;
-    let _flight = Flight::start(backend, project, id, false)?;
-    let (batch, connection) = feedback_contents(backend, &account.platform, &account.external)?;
+    let flight = Flight::start(backend, project, id, false)?;
+    let (batch, source) = if from_bit {
+        if account.platform != "xhs" {
+            return Err("比特取数目前仅支持小红书账号".into());
+        }
+        let (batch, binding) =
+            bit_feedback_contents(backend, &account.external, || flight.ensure_running())?;
+        (batch, RemoteSource::BitBrowser(binding))
+    } else {
+        let (batch, connection) = feedback_contents(backend, &account.platform, &account.external)?;
+        (batch, RemoteSource::Yixiaoer(connection))
+    };
     if batch.text == "[]" {
-        return Err("蚁小二本次没有返回作品，已有历史保留".into());
+        return Err("本次没有返回作品，已有历史保留".into());
     }
     if feedback::source_account(&backend.workspace, project, id)
         .map_err(|error| error.to_string())?
@@ -121,7 +140,7 @@ pub(super) fn fetch(backend: &Backend, project: &str, input: &Value) -> Result<V
     }
     let token = uuid::Uuid::new_v4().to_string();
     result["token"] = json!(token);
-    result["source"] = json!("yixiaoer");
+    result["source"] = json!(source.kind());
     result["coverage"] = json!(batch.coverage);
     result["observedAt"] = json!(batch.observed_at);
     remote.insert(
@@ -130,14 +149,19 @@ pub(super) fn fetch(backend: &Backend, project: &str, input: &Value) -> Result<V
             project: project.into(),
             account,
             batch,
-            connection,
+            source,
             expires: now + LIFETIME,
         },
     );
     Ok(result)
 }
 
-pub(super) fn preview(backend: &Backend, project: &str, input: &Value) -> Result<Value, String> {
+pub(super) fn preview(
+    backend: &Backend,
+    project: &str,
+    input: &Value,
+    from_bit: bool,
+) -> Result<Value, String> {
     let token = input["token"]
         .as_str()
         .filter(|token| crate::conversations::is_thread_id(token))
@@ -152,7 +176,11 @@ pub(super) fn preview(backend: &Backend, project: &str, input: &Value) -> Result
             .map_err(|_| "本次取数暂不可读取")?;
         let item = remote
             .get(token)
-            .filter(|item| item.project == project && item.expires > Instant::now())
+            .filter(|item| {
+                item.project == project
+                    && item.expires > Instant::now()
+                    && matches!(item.source, RemoteSource::BitBrowser(_)) == from_bit
+            })
             .ok_or("取数已过期或不属于当前项目")?;
         let request = json!({"accountId":item.account.id,"fileName":item.batch.file_name,
             "format":"json","text":item.batch.text,"mapping":input["mapping"],"basis":"lifetime",
@@ -161,13 +189,11 @@ pub(super) fn preview(backend: &Backend, project: &str, input: &Value) -> Result
             account: item.account.clone(),
             coverage: item.batch.coverage.clone(),
             updates: item.batch.updates.clone(),
-            connection: item.connection,
+            source: item.source.clone(),
         };
         (request, evidence)
     };
-    if feedback_connection_binding(backend)? != evidence.connection {
-        return Err("蚁小二连接已变化，请重新取数".into());
-    }
+    with_current(backend, &evidence, || Ok(()))?;
     if feedback::source_account(&backend.workspace, project, &evidence.account.id)
         .map_err(|error| error.to_string())?
         != evidence.account
@@ -178,4 +204,26 @@ pub(super) fn preview(backend: &Backend, project: &str, input: &Value) -> Result
         .map_err(|error| error.to_string())?;
     prepared.remote = Some(evidence);
     reserve_preview(backend, prepared, &request["accountId"])
+}
+
+pub(super) fn with_current<T>(
+    backend: &Backend,
+    evidence: &feedback::RemoteEvidence,
+    save: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    match &evidence.source {
+        RemoteSource::Yixiaoer(expected) => {
+            let _gate = backend
+                .yixiaoer_connection_gate
+                .lock()
+                .map_err(|_| "蚁小二连接状态不可用")?;
+            if feedback_connection_binding(backend)? != *expected {
+                return Err("蚁小二连接已变化，请重新取数".into());
+            }
+            save()
+        }
+        RemoteSource::BitBrowser(expected) => {
+            with_bit_feedback_binding(backend, &evidence.account.external, expected, save)
+        }
+    }
 }

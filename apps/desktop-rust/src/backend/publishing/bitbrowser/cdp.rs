@@ -9,6 +9,8 @@ use tauri::Url;
 use tungstenite::{client::client_with_config, protocol::WebSocketConfig, Message, WebSocket};
 
 mod creator;
+mod feedback;
+pub(super) use feedback::{read_feedback, FeedbackError};
 mod qianfan;
 pub(super) use qianfan::apply_sku as qianfan_sku;
 pub(super) use qianfan::{open_editor as qianfan_editor, EditorPage as QianfanEditorPage};
@@ -82,7 +84,7 @@ struct Browser {
 
 enum AccountStatus {
     Matched(CreatorPage),
-    Challenge,
+    Stopped(&'static str),
 }
 
 struct CreatorPage {
@@ -196,8 +198,8 @@ pub(super) fn verify_account(
     let target = create_owned_page(&mut browser, guard, true)?;
     let verified = verify_page(&mut browser, &target, expected, guard)
         .map_err(|message| format!("{message}。已保留本次核验页"))?;
-    if matches!(verified, AccountStatus::Challenge) {
-        return Err("小红书要求安全验证，核验已停止并保留本次页面".into());
+    if let AccountStatus::Stopped(reason) = verified {
+        return Err(format!("{reason}。已保留本次核验页"));
     }
     close_owned_page(&mut browser, &target, guard)
 }
@@ -310,7 +312,7 @@ fn verify_page(
             .and_then(|url| Url::parse(url).ok())
             .is_none_or(|url| url.origin().ascii_serialization() != CREATOR)
         {
-            return Err("小红书创作者页已跳转，请核对原账号登录状态".into());
+            return Ok(AccountStatus::Stopped("小红书创作者页已跳转，请核对原账号登录状态"));
         }
         let result = browser.command(
             "Runtime.evaluate",
@@ -338,10 +340,10 @@ fn verify_page(
                     loader: loader_id.into(),
                 }));
             }
-            Some("identified" | "conflict") => return Err("创作者页面账号与原绑定不一致".into()),
-            Some("challenge") => return Ok(AccountStatus::Challenge),
-            Some("restricted") => return Err("小红书页面显示账号受限，账号核验已停止".into()),
-            Some("login") => return Err("小红书登录已失效，请核对原账号".into()),
+            Some("identified" | "conflict") => return Ok(AccountStatus::Stopped("创作者页面账号与原绑定不一致")),
+            Some("challenge") => return Ok(AccountStatus::Stopped("小红书要求安全验证")),
+            Some("restricted") => return Ok(AccountStatus::Stopped("小红书页面显示账号受限")),
+            Some("login") => return Ok(AccountStatus::Stopped("小红书登录已失效，请核对原账号")),
             Some("waiting") => std::thread::sleep(Duration::from_millis(180)),
             _ => return Err("无法核对创作者页面的登录账号".into()),
         }

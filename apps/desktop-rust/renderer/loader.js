@@ -4985,7 +4985,7 @@ try {
     }
   });
   feedbackRemoteForm?.addEventListener('input', event => {
-    wasm.invalidate_research_feedback_remote(Number(event.target === feedbackRemoteTarget));
+    wasm.invalidate_research_feedback_remote(Number(event.target === feedbackRemoteTarget || event.target.name === 'source'));
   });
   feedbackRemoteForm?.addEventListener('submit', event => {
     event.preventDefault();
@@ -5008,8 +5008,10 @@ try {
       if (tab === 'topics') wasm.open_research_topics(0);
       else if (tab === 'feedback') wasm.open_research_feedback();
       else wasm.select_research_tab(Number(tab === 'jobs'));
-    } else if (button.id === 'feedback-fetch-yixiaoer') {
-      if (feedbackRemoteTarget?.reportValidity()) submitFeedback(5,{ accountId:feedbackRemoteTarget.value });
+    } else if (button.id === 'feedback-fetch-remote') {
+      if (feedbackRemoteTarget?.reportValidity()) submitFeedback(5,{
+        accountId:feedbackRemoteTarget.value, source:feedbackRemoteForm.elements.namedItem('source').value
+      });
     } else if (button.id === 'feedback-confirm-remote') {
       submitFeedback(7,{});
     } else if (button.id === 'feedback-confirm-import') {

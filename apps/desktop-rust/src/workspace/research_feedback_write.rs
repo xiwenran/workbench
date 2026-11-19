@@ -313,7 +313,35 @@ pub(crate) struct RemoteEvidence {
     pub(crate) account: SourceAccount,
     pub(crate) coverage: String,
     pub(crate) updates: HashMap<String, String>,
-    pub(crate) connection: [u8; 32],
+    pub(crate) source: RemoteSource,
+}
+
+#[derive(Clone, Eq, PartialEq)]
+pub(crate) struct BitFeedbackBinding {
+    pub(crate) key: String,
+    pub(crate) scope: [u8; 32],
+}
+
+#[derive(Clone)]
+pub(crate) enum RemoteSource {
+    Yixiaoer([u8; 32]),
+    BitBrowser(BitFeedbackBinding),
+}
+
+impl RemoteSource {
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Self::Yixiaoer(_) => "yixiaoer",
+            Self::BitBrowser(_) => "bitbrowser",
+        }
+    }
+
+    fn binding_key(&self) -> Option<&str> {
+        match self {
+            Self::Yixiaoer(_) => None,
+            Self::BitBrowser(binding) => Some(&binding.key),
+        }
+    }
 }
 
 pub(crate) fn source_account(
@@ -477,11 +505,10 @@ fn apply_import(
     }
     let receipt = batch(&pending.account, data)?;
     let mut imports = array(state, "imports")?;
-    let plan_changed = if bind && pending.remote.is_some() {
-        bind_yixiaoer_plan(state, &pending.account, data)?
-    } else {
-        false
-    };
+    let mut plan_changed = false;
+    if let Some(remote) = pending.remote.as_ref().filter(|_| bind) {
+        plan_changed = bind_plan(state, &pending.account, data, &remote.source)?;
+    }
     if imports.iter().any(|entry| entry == &receipt) {
         state["imports"] = Value::Array(imports);
         return Ok((json!({"duplicate":true,"imported":0}), plan_changed));
@@ -510,9 +537,11 @@ fn apply_import(
         });
         let mut source = json!({"kind":"file","fileName":data["fileName"],"digest":data["digest"]});
         if let Some(remote) = &pending.remote {
-            source["kind"] = json!("yixiaoer");
+            source["kind"] = json!(remote.source.kind());
             source["coverage"] = json!(remote.coverage);
-            source["updatedAt"] = json!(remote.updates.get(platform_id));
+            if matches!(remote.source, RemoteSource::Yixiaoer(_)) {
+                source["updatedAt"] = json!(remote.updates.get(platform_id));
+            }
         }
         snapshots.push(json!({"id":uuid::Uuid::new_v4().to_string(),"publicationId":publication,
             "observedAt":data["observedAt"],"importedAt":imported_at,"basis":data["basis"],
@@ -529,10 +558,11 @@ fn apply_import(
 #[path = "research_feedback_schedule.rs"]
 pub(crate) mod schedule;
 
-fn bind_yixiaoer_plan(
+fn bind_plan(
     state: &mut Value,
     account: &str,
     data: &Value,
+    source: &RemoteSource,
 ) -> Result<bool, Box<dyn Error>> {
     if state.get("collectionPlans").is_none() {
         state["collectionPlans"] = json!([]);
@@ -542,7 +572,8 @@ fn bind_yixiaoer_plan(
         .ok_or("运营反馈回收计划不可读取")?;
     let observed = &data["observedAt"];
     if let Some(previous) = plans.iter_mut().find(|plan| plan["accountId"] == account) {
-        if matches!(previous["source"].as_str(), None | Some("yixiaoer"))
+        if previous["source"].as_str().unwrap_or("yixiaoer") == source.kind()
+            && previous["bindingKey"].as_str() == source.binding_key()
             && previous["mapping"] == data["mapping"]
         {
             if super::timestamp(&previous["lastSuccessAt"])
@@ -554,17 +585,21 @@ fn bind_yixiaoer_plan(
             previous["lastSuccessAt"] = observed.clone();
             return Ok(true);
         }
-        *previous = paused_yixiaoer_plan(account, data);
+        *previous = paused_plan(account, data, source);
     } else {
-        plans.push(paused_yixiaoer_plan(account, data));
+        plans.push(paused_plan(account, data, source));
     }
     Ok(true)
 }
 
-fn paused_yixiaoer_plan(account: &str, data: &Value) -> Value {
-    json!({"accountId":account,"enabled":false,"intervalHours":24,"mapping":data["mapping"],
+fn paused_plan(account: &str, data: &Value, source: &RemoteSource) -> Value {
+    let mut plan = json!({"accountId":account,"enabled":false,"intervalHours":24,"mapping":data["mapping"],
         "nextRunAt":null,"lastAttemptAt":null,"lastSuccessAt":data["observedAt"],"state":"idle",
-        "message":"已确认取数字段，可以设置定时回收。","source":"yixiaoer"})
+        "message":"已确认取数字段，可以设置定时回收。","source":source.kind()});
+    if let Some(key) = source.binding_key() {
+        plan["bindingKey"] = json!(key);
+    }
+    plan
 }
 
 #[cfg(test)]
@@ -649,7 +684,7 @@ fn research_feedback_import_matches_legacy_digest_and_checks_owner() {
         account: source_account(&workspace, project, account["id"].as_str().unwrap()).unwrap(),
         coverage: "1 页".into(),
         updates: HashMap::from([("123".into(), "2026-11-20T10:00:00Z".into())]),
-        connection: [0; 32],
+        source: RemoteSource::Yixiaoer([0; 32]),
     });
     assert_eq!(
         confirm(&workspace, project, &remote).unwrap()["imported"],

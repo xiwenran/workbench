@@ -63,8 +63,9 @@ pub(in crate::backend::publishing::bitbrowser) fn observe_published(
     guard()?;
     let mut browser = Browser::connect(endpoint)?;
     let target = create_owned_page(&mut browser, guard, false)?;
-    let AccountStatus::Matched(page) = verify_page(&mut browser, &target, account, guard)? else {
-        return Err("小红书要求安全验证，已保留本次核验页".into());
+    let page = match verify_page(&mut browser, &target, account, guard)? {
+        AccountStatus::Matched(page) => page,
+        AccountStatus::Stopped(reason) => return Err(format!("{reason}。已保留本次核验页")),
     };
     let key = json!(format!("workbenchCreatorCheck-{}", uuid::Uuid::new_v4()));
     let deadline = Instant::now() + ACCOUNT_TIMEOUT;
@@ -106,7 +107,7 @@ pub(in crate::backend::publishing::bitbrowser) fn observe_published(
     Ok(confirmed)
 }
 
-fn check_page(browser: &mut Browser, page: &CreatorPage) -> Result<(), String> {
+pub(super) fn check_page(browser: &mut Browser, page: &CreatorPage) -> Result<(), String> {
     let tree = browser.command("Page.getFrameTree", json!({}), Some(&page.session))?;
     let frame = &tree["frameTree"]["frame"];
     let owner = frame["url"].as_str().and_then(|url| Url::parse(url).ok());

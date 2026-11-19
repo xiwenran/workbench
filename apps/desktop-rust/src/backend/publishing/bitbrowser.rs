@@ -9,6 +9,8 @@ use std::{
 
 mod cdp;
 mod client;
+mod feedback;
+pub(in crate::backend) use feedback::{feedback_contents, with_feedback_binding};
 pub(in crate::backend) fn verify_local_product_browser(address: &str) -> Result<(), String> {
     let connection=product_browser(address)?;
     runtime()?.block_on(connection.health())

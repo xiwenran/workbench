@@ -17,14 +17,18 @@ const LEGACY_RECEIPT: &str =
     "未持久保存本次创建响应的作品编号，保留未知结果，请人工核验，勿重复发布";
 
 pub(super) struct AccountLease {
+    held: LegacyLease,
+    platform: String,
+    account: String,
+    file: String,
+}
+
+pub(super) struct LegacyLease {
     root: Dir,
     path: PathBuf,
     directory: Identity,
     lock: String,
     identity: Identity,
-    platform: String,
-    account: String,
-    file: String,
 }
 
 impl AccountLease {
@@ -56,6 +60,38 @@ impl AccountLease {
         );
         let root = ledger_root(home).map_err(|_| "原发布账本目录无法读取")?;
         let path = home.join(".local/share/content-workbench/publishing");
+        let held = LegacyLease::take(root, path, &key)?;
+        Ok(Self {
+            held,
+            platform: platform.into(),
+            account: account.into(),
+            file: format!("{key}.json"),
+        })
+    }
+
+    pub(super) fn verify(&self) -> Result<(), String> {
+        self.held.verify()
+    }
+
+    pub(super) fn ensure_allowed(&self) -> Result<(), String> {
+        self.verify()?;
+        if let Some(state) = read(&self.held.root, &self.file)? {
+            allowed(&state, &self.platform, &self.account)?;
+        }
+        self.verify()
+    }
+}
+
+impl LegacyLease {
+    pub(super) fn for_workspace(anchor: &super::feishu::ProjectAnchor) -> Result<Self, String> {
+        let root = anchor
+            .open_directory()?
+            .open_dir_nofollow(".publishing")
+            .map_err(|_| "原发布目录无法核对")?;
+        Self::take(root, anchor.path().join(".publishing"), "workspace")
+    }
+
+    fn take(root: Dir, path: PathBuf, key: &str) -> Result<Self, String> {
         let directory = identify(
             &root
                 .try_clone()
@@ -77,7 +113,7 @@ impl AccountLease {
         }
         let mut opened = root
             .open_with(&lock, &options)
-            .map_err(|_| "该账号正被其他任务占用，或上次异常退出，请先核对账号状态")?;
+            .map_err(|_| "原发布操作正被占用，或上次异常退出，请先核对状态")?;
         let identity = identify(
             &opened
                 .try_clone()
@@ -91,9 +127,6 @@ impl AccountLease {
             directory,
             lock,
             identity,
-            platform: platform.into(),
-            account: account.into(),
-            file: format!("{key}.json"),
         };
         opened
             .write_all(json!({"pid":std::process::id()}).to_string().as_bytes())
@@ -121,13 +154,61 @@ impl AccountLease {
         let recovery = self.lock.strip_suffix(".lock").ok_or("原账号锁名称不符")?;
         absent(&self.root, &format!("{recovery}.recovery"))
     }
+}
 
-    pub(super) fn ensure_allowed(&self) -> Result<(), String> {
+impl AccountLease {
+    pub(super) fn pause(&self, reason: &str) -> Result<(), String> {
         self.verify()?;
-        if let Some(state) = read(&self.root, &self.file)? {
-            allowed(&state, &self.platform, &self.account)?;
+        let root = &self.held.root;
+        let mut state = read(root, &self.file)?.unwrap_or_else(|| {
+            json!({"version":1,"platform":self.platform,"accountId":self.account,
+                "attempts":[],"acknowledgements":[]})
+        });
+        validate(&state, &self.platform, &self.account)?;
+        let now = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .map_err(|_| "原账号暂停时间不可用")?;
+        state["stop"] = json!({"scope":"account","reason":reason,"at":now});
+        let saved = serde_json::to_vec(&state).map_err(|_| "原账号暂停记录无法编码")?;
+        let temporary = format!(".pause-{}", uuid::Uuid::new_v4());
+        let mut options = OpenOptions::new();
+        options
+            .write(true)
+            .create_new(true)
+            .follow(FollowSymlinks::No);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
-        self.verify()
+        let mut output = root
+            .open_with(&temporary, &options)
+            .map_err(|_| "原账号暂停记录无法建立")?;
+        (|| {
+            output
+                .write_all(&saved)
+                .and_then(|_| output.sync_all())
+                .map_err(|_| "原账号暂停记录无法保存")?;
+            let written = identify(
+                &output
+                    .try_clone()
+                    .map_err(|_| "原账号暂停记录无法核对")?
+                    .into_std(),
+            )
+            .map_err(|_| "原账号暂停记录无法核对")?;
+            drop(output);
+            self.verify()?;
+            if file_identity(root, &temporary).ok() != Some(written) {
+                return Err("原账号暂停临时记录已变化".into());
+            }
+            root.rename(&temporary, root, &self.file)
+                .map_err(|_| "原账号暂停记录无法替换")?;
+            #[cfg(unix)]
+            root.try_clone()
+                .and_then(|dir| dir.into_std_file().sync_all())
+                .map_err(|_| "原账号暂停记录尚未确认同步")?;
+            self.verify()
+        })()
     }
 }
 
@@ -198,7 +279,7 @@ fn current_user_home() -> Result<PathBuf, String> {
     Ok(path)
 }
 
-impl Drop for AccountLease {
+impl Drop for LegacyLease {
     fn drop(&mut self) {
         if file_identity(&self.root, &self.lock).ok().as_ref() != Some(&self.identity) {
             return;
@@ -296,7 +377,11 @@ fn move_noclobber(root: &Dir, old: &str, new: &str, expected: &Identity) -> io::
     crate::file_identity::rename_open_noclobber(&handle, root, new.as_ref())
 }
 
-fn allowed(state: &Value, platform: &str, account: &str) -> Result<(), String> {
+fn validate<'a>(
+    state: &'a Value,
+    platform: &str,
+    account: &str,
+) -> Result<(&'a [Value], &'a [Value]), String> {
     if state["version"] != 1 || state["platform"] != platform || state["accountId"] != account {
         return Err("原发布账本与账号不符，已停止提交".into());
     }
@@ -324,6 +409,11 @@ fn allowed(state: &Value, platform: &str, account: &str) -> Result<(), String> {
     }) {
         return Err("原发布尝试记录格式无效，已停止提交".into());
     }
+    Ok((attempts, acknowledgements))
+}
+
+fn allowed(state: &Value, platform: &str, account: &str) -> Result<(), String> {
+    let (attempts, acknowledgements) = validate(state, platform, account)?;
     let stop = &state["stop"];
     if !stop.is_null() && stop["scope"] != "attempt" {
         let old_receipt = stop.get("scope").is_none()
@@ -360,6 +450,26 @@ fn instant(value: &Value) -> Option<OffsetDateTime> {
 
 #[cfg(test)]
 #[test]
+fn bitbrowser_feedback_uses_shared_workspace_lock() {
+    let fixture = tempfile::tempdir().unwrap();
+    let path = dunce::canonicalize(fixture.path()).unwrap();
+    let publishing = path.join(".publishing");
+    std::fs::create_dir(&publishing).unwrap();
+    let anchor = super::feishu::ProjectAnchor::fixture(&path);
+    let lock = publishing.join("workspace.lock");
+    std::fs::write(&lock, br#"{"pid":1}"#).unwrap();
+    assert!(LegacyLease::for_workspace(&anchor).is_err());
+    assert_eq!(std::fs::read(&lock).unwrap(), br#"{"pid":1}"#);
+    std::fs::remove_file(&lock).unwrap();
+    let held = LegacyLease::for_workspace(&anchor).unwrap();
+    assert!(held.verify().is_ok());
+    assert!(LegacyLease::for_workspace(&anchor).is_err());
+    drop(held);
+    assert!(!lock.exists());
+}
+
+#[cfg(test)]
+#[test]
 fn publishing_account_safety_keeps_old_pause_and_exclusive_account_lock() {
     let fixture = tempfile::tempdir().unwrap();
     let home = dunce::canonicalize(fixture.path()).unwrap();
@@ -369,18 +479,40 @@ fn publishing_account_safety_keeps_old_pause_and_exclusive_account_lock() {
     assert!(lease.ensure_allowed().is_ok());
     let mut state = json!({"version":1,"platform":"xiaohongshu","accountId":account,
         "attempts":[],"acknowledgements":[],"stop":{"scope":"account","reason":"身份不符"}});
-    lease.root.write(&lease.file, state.to_string()).unwrap();
+    lease
+        .held
+        .root
+        .write(&lease.file, state.to_string())
+        .unwrap();
     assert!(lease.ensure_allowed().is_err());
     drop(lease);
     let fresh = AccountLease::take(&home, "xiaohongshu", account).unwrap();
     assert!(fresh.ensure_allowed().is_err());
     state["stop"] = json!({"scope":"attempt","reason":"旧未知回执"});
-    fresh.root.write(&fresh.file, state.to_string()).unwrap();
+    fresh
+        .held
+        .root
+        .write(&fresh.file, state.to_string())
+        .unwrap();
     assert!(fresh.ensure_allowed().is_ok());
     state["attempts"] = json!([{"id":"prior","stage":"submitting","contentKey":"a".repeat(64),"stateFile":home.join("prior.json")}]);
-    fresh.root.write(&fresh.file, state.to_string()).unwrap();
+    fresh
+        .held
+        .root
+        .write(&fresh.file, state.to_string())
+        .unwrap();
     assert!(fresh.ensure_allowed().is_err());
     state["acknowledgements"] = json!([{"attemptIds":["prior"]}]);
-    fresh.root.write(&fresh.file, state.to_string()).unwrap();
+    fresh
+        .held
+        .root
+        .write(&fresh.file, state.to_string())
+        .unwrap();
     assert!(fresh.ensure_allowed().is_ok());
+    fresh.pause("安全验证").unwrap();
+    let saved = read(&fresh.held.root, &fresh.file).unwrap().unwrap();
+    assert_eq!(saved["attempts"], state["attempts"]);
+    assert_eq!(saved["acknowledgements"], state["acknowledgements"]);
+    assert_eq!(saved["stop"]["scope"], "account");
+    assert!(fresh.ensure_allowed().is_err());
 }

@@ -24,12 +24,16 @@ const NAMES: &[(&str, &str)] = &[
 
 impl Workspace {
     pub(crate) fn registered_feedback_id(&self) -> Result<Option<String>, Box<dyn Error>> {
+        self.registered_business_id("feedback")
+    }
+
+    pub(crate) fn registered_business_id(&self, key: &str) -> Result<Option<String>, Box<dyn Error>> {
         let Some(raw) = read_json(&self.app_data.join("business-workspaces.json"))? else {
             return Ok(None);
         };
-        raw["bindings"]["feedback"]["project"]["id"].as_str()
+        raw["bindings"][key]["project"]["id"].as_str()
             .filter(|id|crate::conversations::is_thread_id(id)).map(|id|Some(id.to_owned()))
-            .ok_or_else(|| "运营反馈保存位置登记无效".into())
+            .ok_or_else(|| "工作区登记无效".into())
     }
 
     pub(super) fn bind_created_feedback_directory(&self, id: &str, inode: u64) -> Result<(), Box<dyn Error>> {

@@ -37,7 +37,7 @@ struct Import {
     file_revision: u32,
     revision: u32,
     token: Option<String>,
-    remote: Option<String>,
+    remote: Option<(String, bool)>,
     remote_preview: Option<String>,
     remote_revision: u32,
 }
@@ -179,11 +179,24 @@ pub unsafe extern "C" fn send_research_feedback_import(action: usize, ptr: *mut 
                 return;
             };
             content
-        } else if action == 6 {
-            let Some(token) = &state.remote else {
-                notice("请先获取蚁小二作品数据。");
+        } else if action == 5 {
+            let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
                 return;
             };
+            if input["source"] == "bitbrowser" {
+                path = format!("/api/operations-feedback/projects/{project}/bitbrowser/fetch");
+            }
+            json!({"accountId":input["accountId"]})
+                .to_string()
+                .into_bytes()
+        } else if action == 6 {
+            let Some((token, from_bit)) = &state.remote else {
+                notice("请先读取作品指标。");
+                return;
+            };
+            if *from_bit {
+                path = format!("/api/operations-feedback/projects/{project}/bitbrowser/preview");
+            }
             let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
                 return;
             };
@@ -228,9 +241,9 @@ pub unsafe extern "C" fn send_research_feedback_import(action: usize, ptr: *mut 
             2 => "正在生成预览…",
             3 => "正在保存反馈…",
             4 => "正在保存作品信息…",
-            5 => "正在从蚁小二取数…",
-            6 => "正在预览蚁小二数据…",
-            7 => "正在保存蚁小二反馈…",
+            5 => "正在读取作品指标…",
+            6 => "正在预览作品指标…",
+            7 => "正在保存作品反馈…",
             8 => "正在保存回收设置…",
             _ => "正在手动回收…",
         });
@@ -340,7 +353,10 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
                 notice("本次取数结果未确认。");
                 return true;
             }
-            STATE.with(|state| state.borrow_mut().remote = token);
+            STATE.with(|state| {
+                state.borrow_mut().remote =
+                    token.map(|token| (token, data["source"] == "bitbrowser"))
+            });
             mapping(data, true);
             notice("已取数，请核对字段和累计口径。");
         }
@@ -350,7 +366,7 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
                 .filter(|token| thread_id(token))
                 .map(str::to_owned);
             if token.is_none() {
-                notice("蚁小二数据预览未确认。");
+                notice("作品指标预览未确认。");
                 return true;
             }
             STATE.with(|state| state.borrow_mut().remote_preview = token);
@@ -361,9 +377,9 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
             invalidate_research_feedback_remote(1);
             let imported = data["imported"].as_u64().unwrap_or(0);
             if data["duplicate"] == true {
-                notice("这批蚁小二数据已经入库。");
+                notice("这批作品指标已经入库。");
             } else {
-                notice(&format!("已保存 {imported} 篇作品的蚁小二数据。"));
+                notice(&format!("已保存 {imported} 篇作品的指标。"));
             }
             open_research_feedback();
         }

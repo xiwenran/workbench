@@ -38,7 +38,7 @@ mod writes;
 pub(crate) use writes::schedule;
 pub(crate) use writes::trend_accounts;
 pub(crate) use writes::{
-    add_account, confirm, edit_metadata, preview, source_account, Prepared, RemoteEvidence,
+    add_account, confirm, edit_metadata, preview, source_account, BitFeedbackBinding, Prepared, RemoteEvidence, RemoteSource,
     SourceAccount,
 };
 

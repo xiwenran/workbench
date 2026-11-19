@@ -99,7 +99,7 @@ fn perform(
             account: account.clone(),
             coverage: batch.coverage.clone(),
             updates: batch.updates,
-            connection,
+            source: feedback::RemoteSource::Yixiaoer(connection),
         });
         Some(prepared)
     };

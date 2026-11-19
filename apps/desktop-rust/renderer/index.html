@@ -165,11 +165,12 @@
         </details>
         <p id="feedback-import-notice" class="directory-notice" role="status"></p>
         <details>
-          <summary>蚁小二取数</summary>
+          <summary>读取作品指标</summary>
           <form id="feedback-remote-form">
             <div class="research-feedback-tools">
               <label>反馈账号<select id="feedback-remote-target" name="accountId" required></select></label>
-              <button type="button" id="feedback-fetch-yixiaoer">读取作品指标</button>
+              <label>数据来源<select name="source"><option value="yixiaoer">蚁小二</option><option value="bitbrowser">比特 · 小红书</option></select></label>
+              <button type="button" id="feedback-fetch-remote">读取作品指标</button>
             </div>
             <div id="feedback-remote-mapping"></div>
           </form>

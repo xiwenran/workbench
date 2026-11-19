@@ -25,19 +25,23 @@ pub(super) enum Action {
     Preview,
     Confirm,
     Metadata(String),
-    YixiaoerFetch,
-    YixiaoerPreview,
+    RemoteFetch(bool),
+    RemotePreview(bool),
     PlatformTrend,
     Schedule,
     Collect,
 }
 
 pub(super) fn route(path: &str) -> Option<(&str, Action)> {
-    if let Some(base) = path.strip_suffix("/yixiaoer/fetch") {
-        return Some((feedback::route(base)?, Action::YixiaoerFetch));
-    }
-    if let Some(base) = path.strip_suffix("/yixiaoer/preview") {
-        return Some((feedback::route(base)?, Action::YixiaoerPreview));
+    for (source, bitbrowser) in [("yixiaoer", false), ("bitbrowser", true)] {
+        if let Some((base, remote)) = path.rsplit_once(&format!("/{source}/")) {
+            let action = match remote {
+                "fetch" => Action::RemoteFetch(bitbrowser),
+                "preview" => Action::RemotePreview(bitbrowser),
+                _ => return None,
+            };
+            return Some((feedback::route(base)?, action));
+        }
     }
     if let Some((base, encoded)) = path
         .strip_suffix("/metadata")
@@ -103,8 +107,8 @@ pub(super) async fn handle(
         ],
         Action::Confirm => &["token", "confirmed"],
         Action::Metadata(_) => &["topic", "publishedAt"],
-        Action::YixiaoerFetch => &["accountId"],
-        Action::YixiaoerPreview => &["token", "mapping", "basis", "confirmedCumulative"],
+        Action::RemoteFetch(_) => &["accountId"],
+        Action::RemotePreview(_) => &["token", "mapping", "basis", "confirmedCumulative"],
         Action::PlatformTrend => &["platform", "accountId", "startDate", "endDate"],
         Action::Schedule => &["accountId", "enabled", "intervalHours"],
         Action::Collect => &["accountId"],
@@ -133,8 +137,8 @@ fn run(backend: &Backend, project: &str, action: Action, input: &Value) -> Resul
         Action::Schedule => scheduler::set(backend, project, input),
         Action::Collect => scheduler::manual(backend, project, input),
         Action::PlatformTrend => platform_trend(backend, project, input),
-        Action::YixiaoerFetch => online::fetch(backend, project, input),
-        Action::YixiaoerPreview => online::preview(backend, project, input),
+        Action::RemoteFetch(bitbrowser) => online::fetch(backend, project, input, bitbrowser),
+        Action::RemotePreview(bitbrowser) => online::preview(backend, project, input, bitbrowser),
         Action::Metadata(id) => feedback::edit_metadata(workspace, project, &id, input)
             .map_err(|error| error.to_string()),
         Action::Account => {
@@ -167,20 +171,14 @@ fn run(backend: &Backend, project: &str, action: Action, input: &Value) -> Resul
             if *expires <= Instant::now() || prepared.owner != project {
                 return Err("导入预览已过期或不属于当前项目".into());
             }
-            let _connection_gate = if let Some(remote) = &prepared.remote {
-                let gate = backend
-                    .yixiaoer_connection_gate
-                    .lock()
-                    .map_err(|_| "蚁小二连接状态不可用")?;
-                if super::publishing::feedback_connection_binding(backend)? != remote.connection {
-                    return Err("蚁小二连接已变化，请重新取数".into());
-                }
-                Some(gate)
-            } else {
-                None
+            let save = || {
+                feedback::confirm(workspace, project, prepared).map_err(|error| error.to_string())
             };
-            let result = feedback::confirm(workspace, project, prepared)
-                .map_err(|error| error.to_string())?;
+            let result = if let Some(remote) = &prepared.remote {
+                online::with_current(backend, remote, save)?
+            } else {
+                save()?
+            };
             pending.remove(token);
             Ok(result)
         }
@@ -239,8 +237,8 @@ fn reserve_preview(
     document["accountId"] = account.clone();
     document["expiresAt"] = json!(expires);
     document["duplicate"] = json!(prepared.duplicate);
-    if prepared.remote.is_some() {
-        document["source"] = json!("yixiaoer");
+    if let Some(remote) = &prepared.remote {
+        document["source"] = json!(remote.source.kind());
     }
     pending.insert(token, (now + LIFETIME, prepared));
     Ok(document)
