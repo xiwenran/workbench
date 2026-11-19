@@ -199,6 +199,14 @@ pub struct Server {
 }
 
 impl Server {
+    pub(crate) fn github_backup_action(
+        &self,
+        id: String,
+        confirmation: String,
+    ) -> Result<(String, impl std::future::Future<Output = Result<Value, String>> + Send + 'static), String> {
+        github::native_backup_action(Arc::clone(&self.backend), id, confirmation)
+    }
+
     #[cfg(test)]
     pub fn start(renderer: PathBuf, engine: Engine) -> Result<Self, Box<dyn Error>> {
         Self::start_with_cli(renderer, engine, None)

@@ -36,6 +36,7 @@ extern "C" {
     fn subscribe_events(uri: *const u8, len: usize, generation: u32);
     fn set_composer(state: *const u8, len: usize);
     fn post(uri: *const u8, len: usize, body: *const u8, size: usize, request: u32);
+    fn confirm_github_backup(body: *const u8, size: usize, request: u32);
     fn put(uri: *const u8, len: usize, body: *const u8, size: usize, request: u32);
     fn patch(uri: *const u8, len: usize, body: *const u8, size: usize, request: u32);
     fn delete_request(uri: *const u8, len: usize, request: u32);

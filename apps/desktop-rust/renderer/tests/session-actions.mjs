@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { strict as assert } from 'node:assert';
-const reads=[], writes=[], deletes=[], patches=[], subscriptions=[], markup=new Map();
+const reads=[], writes=[], deletes=[], patches=[], subscriptions=[], backupConfirmations=[], markup=new Map();
 let composer;
 let wasm;
 const read=(ptr,len)=>new TextDecoder().decode(new Uint8Array(wasm.memory.buffer,ptr,len));
@@ -17,6 +17,7 @@ wasm=(await WebAssembly.instantiate(await readFile(process.argv[2]),{workbench_d
   subscribe_events(p,l,generation){subscriptions.push([read(p,l),generation]);},
   set_composer(p,l){composer=JSON.parse(read(p,l));},
   post(p,l,b,s,id){writes.push([read(p,l),JSON.parse(read(b,s)),id]);},
+  confirm_github_backup(p,l,id){backupConfirmations.push([JSON.parse(read(p,l)),id]);},
   put(){},
   patch(p,l,b,s,id){patches.push([read(p,l),JSON.parse(read(b,s)),id]);},
   delete_request(p,l,id){deletes.push([read(p,l),id]);},
@@ -488,3 +489,33 @@ upload({},(p,l)=>wasm.receive(initialModelSend[2],0,p,l));
 send(retry);
 assert.deepEqual(writes.at(-1).slice(0,2),initialModelSend.slice(0,2));
 console.log('Rust/WASM 默认 Sol medium、Astra 选择、Terra 菜单、偏好保存和发送重试契约通过');
+
+wasm.open_github_settings();
+const githubAction=(kind,value='')=>upload({kind,value},wasm.github_settings_action);
+const project='content:fixture';
+const repository='sample/archive';
+const reservation='00000000-0000-4000-8000-000000000098';
+const backupDigest='ab'.repeat(32);
+const githubReply=(path,data)=>upload(data,(p,l)=>wasm.receive(reads.findLast(row=>row[0]===path)[1],200,p,l));
+githubReply('/api/github/backup/receipts',[]);
+githubReply('/api/github/status',{available:true});
+githubReply('/api/github/mappings',{localProjects:[{id:project,name:'样本'}],
+  mappings:[{localProjectId:project,repositoryId:3,fullName:repository}]});
+githubAction('backup-project',project);
+githubAction('backup-preview');
+const backupPreview=writes.at(-1);
+assert.equal(backupPreview[0],'/api/github/backup/preview');
+upload({projectId:project,repository,id:reservation,digest:backupDigest,
+  files:[{path:'note.txt'}],excluded:[],blocked:[]},(p,l)=>wasm.receive(backupPreview[2],200,p,l));
+githubAction('backup-confirm');
+assert.equal(backupConfirmations.length,0);
+githubAction('backup-approved','true');
+githubAction('backup-confirm');
+githubAction('backup-confirm');
+assert.equal(backupConfirmations.length,1);
+assert.deepEqual(backupConfirmations[0][0],{id:reservation,confirmation:`${repository}:${backupDigest}`});
+assert.equal(writes.at(-1),backupPreview);
+upload(null,(p,l)=>wasm.receive(backupConfirmations[0][1],204,p,l));
+assert.equal(reads.at(-1)[0],'/api/github/backup/receipts');
+wasm.close_github_settings();
+console.log('备份预览绑定本人确认，重复点击与取消通过');

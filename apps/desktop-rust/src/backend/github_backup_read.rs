@@ -27,7 +27,7 @@ const RECEIPT_ERROR: Failure = Failure(
 const MAX_RECEIPT: u64 = 64 * 1024;
 const REPOSITORY_METADATA: &str = "{id,fullName:.full_name,branch:.default_branch}";
 
-pub(super) fn receipts(app_data: &Path) -> Result<Value> {
+pub(super) fn receipts(app_data: &Path, active: Option<&str>) -> Result<Value> {
     let root = app_directory(app_data)?;
     let directory = match root.open_dir_nofollow("project-backups") {
         Ok(directory) => directory,
@@ -52,12 +52,12 @@ pub(super) fn receipts(app_data: &Path) -> Result<Value> {
             .map_err(|_| RECEIPT_ERROR)?
             .ok_or(RECEIPT_ERROR)?;
         let row: Value = serde_json::from_slice(&bytes).map_err(|_| RECEIPT_ERROR)?;
-        rows.push(receipt(id, &row)?);
+        rows.push(receipt(id, &row, active == Some(id))?);
     }
     Ok(json!(rows))
 }
 
-fn receipt(id: &str, row: &Value) -> Result<Value> {
+pub(super) fn receipt(id: &str, row: &Value, active: bool) -> Result<Value> {
     let repository = full_name(&row["repository"]).ok_or(RECEIPT_ERROR)?;
     let prefix = row["prefix"].as_str().ok_or(RECEIPT_ERROR)?;
     let (project_hash, run) = prefix
@@ -73,7 +73,8 @@ fn receipt(id: &str, row: &Value) -> Result<Value> {
         .ok_or(RECEIPT_ERROR)?;
     let state = row["state"].as_str().ok_or(RECEIPT_ERROR)?;
     let (state, message) = match state {
-        "uploading" => ("unknown", "旧版上传尚无结束回执，请核对结果。"),
+        "uploading" | "unknown" if active => ("uploading", message),
+        "uploading" => ("unknown", "上传尚无结束回执，请核对结果。"),
         "restoring" => ("partial", "旧版恢复尚无结束回执，请核对恢复目录。"),
         "complete" | "unknown" | "failed" | "restored" | "partial" => (state, message),
         _ => return Err(RECEIPT_ERROR),
@@ -191,7 +192,7 @@ fn read_namespace(
     Ok(found)
 }
 
-fn child_tree(
+pub(super) fn child_tree(
     invoke: &mut impl FnMut(&[&str]) -> Result<Output>,
     repository: &str,
     parent: &str,
@@ -305,7 +306,7 @@ fn github_backup_reads_old_receipts_and_only_the_selected_project_snapshot_tree(
     let id = format!("content:{}", project["project"]["id"].as_str().unwrap());
     fs::write(app.join("github-mappings.json"), json!([{"localProjectId":id,"repositoryId":9,
         "fullName":"sample/archive","url":"https://github.com/sample/archive","updatedAt":"2026-11-18T00:00:00Z"}]).to_string()).unwrap();
-    assert_eq!(receipts(&app).unwrap(), json!([]));
+    assert_eq!(receipts(&app, None).unwrap(), json!([]));
     let saved = app.join("project-backups");
     fs::create_dir(&saved).unwrap();
     let uuid = uuid::Uuid::new_v4().to_string();
@@ -317,12 +318,12 @@ fn github_backup_reads_old_receipts_and_only_the_selected_project_snapshot_tree(
         "message":"正在写入旧快照"})
     .to_string();
     fs::write(&receipt_path, &raw).unwrap();
-    assert_eq!(receipts(&app).unwrap()[0]["state"], "unknown");
+    assert_eq!(receipts(&app, None).unwrap()[0]["state"], "unknown");
     let mut incomplete: Value = serde_json::from_str(&raw).unwrap();
     incomplete["state"] = "complete".into();
-    assert_eq!(receipt(&uuid, &incomplete).unwrap()["state"], "unknown");
+    assert_eq!(receipt(&uuid, &incomplete, false).unwrap()["state"], "unknown");
     incomplete["state"] = "restored".into();
-    assert_eq!(receipt(&uuid, &incomplete).unwrap()["state"], "partial");
+    assert_eq!(receipt(&uuid, &incomplete, false).unwrap()["state"], "partial");
     assert_eq!(fs::read_to_string(receipt_path).unwrap(), raw);
 
     let commit = "a".repeat(40);

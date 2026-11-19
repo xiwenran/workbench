@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     env, fs,
-    io::{self, Read, Seek, SeekFrom},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
@@ -22,6 +22,8 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 mod backup;
 #[path = "github_backup_preview.rs"]
 mod backup_preview;
+#[path = "github_backup_upload.rs"]
+mod backup_upload;
 
 const MAPPING_FILE: &str = "github-mappings.json";
 const MAX_MAPPINGS: u64 = 64 * 1024 * 1024;
@@ -29,7 +31,10 @@ const MAX_OUTPUT: u64 = 512 * 1024;
 const PROJECTION: &str = r#"map({id, name, fullName: .full_name, description, visibility: (if .private then "private" else "public" end)})"#;
 
 #[derive(Default)]
-pub(super) struct State(HashMap<u32, HashMap<u64, String>>);
+pub(super) struct State {
+    repositories: HashMap<u32, HashMap<u64, String>>,
+    backup: backup_upload::Approvals,
+}
 
 pub(super) enum Action {
     Status,
@@ -142,16 +147,24 @@ pub(super) async fn handle(
                     .repositories(page, |args| run(app_data, args))
             }
             Action::Mappings if uri.query().is_none() => mappings(app_data, &backend.workspace),
-            Action::BackupReceipts if uri.query().is_none() => backup::receipts(app_data),
+            Action::BackupReceipts if uri.query().is_none() => {
+                let lock = backend.github.lock().map_err(|_| STORAGE)?;
+                let active = lock.backup.active.clone();
+                drop(lock);
+                backup::receipts(app_data, active.as_deref())
+            }
             Action::BackupSnapshots if uri.query().is_none() => {
                 backup::snapshots(app_data, &backend.workspace, &input, |args| {
                     run(app_data, args)
                 })
             }
             Action::BackupPreview if uri.query().is_none() => {
-                backup_preview::preview(app_data, &backend.workspace, &input, |args| {
+                let preview = backup_preview::preview(app_data, &backend.workspace, &input, |args| {
                     run(app_data, args)
-                })
+                })?;
+                let response = preview.response.clone();
+                backend.github.lock().map_err(|_| STORAGE)?.backup.remember(preview)?;
+                Ok(response)
             }
             Action::SaveMapping if uri.query().is_none() => backend
                 .github
@@ -165,6 +178,18 @@ pub(super) async fn handle(
     })
     .await;
     reply(result.unwrap_or(Err(STORAGE)))
+}
+
+pub(super) fn native_backup_action(
+    backend: Arc<Backend>,
+    id: String,
+    confirmation: String,
+) -> std::result::Result<(String, impl std::future::Future<Output = std::result::Result<Value, String>> + Send + 'static), String> {
+    let description = backend.github.lock().map_err(|_| STORAGE.2.to_owned())?
+        .backup.describe(&id, &confirmation).map_err(|error| error.2.to_owned())?;
+    Ok((description, async move {
+        backup_upload::start(backend, id, confirmation).await.map_err(|error| error.2.to_owned())
+    }))
 }
 
 fn reply(result: Result<Value>) -> Response<Body> {
@@ -234,9 +259,9 @@ impl State {
         invoke: impl FnOnce(&[&str]) -> Result<Output>,
     ) -> Result<Value> {
         if page == 1 {
-            self.0.clear();
+            self.repositories.clear();
         }
-        self.0.remove(&page);
+        self.repositories.remove(&page);
         let endpoint = format!("user/repos?per_page=30&page={page}&sort=updated");
         let output = invoke(&[
             "api",
@@ -308,7 +333,7 @@ impl State {
                 )
             })
             .collect::<Result<Vec<_>>>()?;
-        self.0.insert(
+        self.repositories.insert(
             page,
             repositories
                 .iter()
@@ -346,7 +371,7 @@ impl State {
         let repo = positive_id(&input["repositoryId"]).ok_or(INVALID_MAPPING)?;
         let full = full_name(&input["fullName"]).ok_or(INVALID_MAPPING)?;
         if !self
-            .0
+            .repositories
             .values()
             .any(|page| page.get(&repo).map(String::as_str) == Some(full))
         {
@@ -586,6 +611,23 @@ fn executable() -> Option<PathBuf> {
 }
 
 fn run(app: &Path, args: &[&str]) -> Result<Output> {
+    run_command(app, args, Stdio::null(), MAX_OUTPUT, Duration::from_secs(20))
+}
+
+fn run_backup(app: &Path, args: &[&str], data: Option<&Value>, limit: u64) -> Result<Output> {
+    let stdin = if let Some(data) = data {
+        let mut file = tempfile::tempfile().map_err(|_| NETWORK)?;
+        serde_json::to_writer(&mut file, data).map_err(|_| NETWORK)?;
+        file.flush().map_err(|_| NETWORK)?;
+        file.seek(SeekFrom::Start(0)).map_err(|_| NETWORK)?;
+        Stdio::from(file)
+    } else {
+        Stdio::null()
+    };
+    run_command(app, args, stdin, limit, Duration::from_secs(120))
+}
+
+fn run_command(app: &Path, args: &[&str], stdin: Stdio, limit: u64, timeout: Duration) -> Result<Output> {
     let executable = executable().ok_or(MISSING)?;
     let mut stdout = tempfile::tempfile().map_err(|_| NETWORK)?;
     let mut stderr = tempfile::tempfile().map_err(|_| NETWORK)?;
@@ -633,7 +675,7 @@ fn run(app: &Path, args: &[&str]) -> Result<Output> {
     let mut child = command
         .args(args)
         .current_dir(app)
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .env("GH_HOST", "github.com")
         .env("GH_DEBUG", "")
         .env("GH_PROMPT_DISABLED", "1")
@@ -649,21 +691,20 @@ fn run(app: &Path, args: &[&str]) -> Result<Output> {
                 NETWORK
             }
         })?;
-    let expires = Instant::now() + Duration::from_secs(20);
+    let expires = Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(exit)) => {
                 return Ok(Output {
                     success: exit.success(),
-                    stdout: bounded_output(&mut stdout)?,
-                    stderr: bounded_output(&mut stderr)?,
+                    stdout: bounded_output(&mut stdout, limit)?,
+                    stderr: bounded_output(&mut stderr, MAX_OUTPUT)?,
                 })
             }
             Ok(None)
                 if Instant::now() < expires
-                    && [&stdout, &stderr]
-                        .iter()
-                        .all(|file| file.metadata().is_ok_and(|meta| meta.len() <= MAX_OUTPUT)) =>
+                    && stdout.metadata().is_ok_and(|meta| meta.len() <= limit)
+                    && stderr.metadata().is_ok_and(|meta| meta.len() <= MAX_OUTPUT) =>
             {
                 std::thread::sleep(Duration::from_millis(35));
             }
@@ -676,13 +717,13 @@ fn run(app: &Path, args: &[&str]) -> Result<Output> {
     }
 }
 
-fn bounded_output(file: &mut fs::File) -> Result<Vec<u8>> {
+fn bounded_output(file: &mut fs::File, limit: u64) -> Result<Vec<u8>> {
     file.seek(SeekFrom::Start(0)).map_err(|_| NETWORK)?;
     let mut output = Vec::new();
-    file.take(MAX_OUTPUT + 1)
+    file.take(limit + 1)
         .read_to_end(&mut output)
         .map_err(|_| NETWORK)?;
-    if output.len() as u64 > MAX_OUTPUT {
+    if output.len() as u64 > limit {
         return Err(NETWORK);
     }
     Ok(output)

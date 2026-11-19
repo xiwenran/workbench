@@ -18,7 +18,8 @@ use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
-    io::{self, Read},
+    fs::File,
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
     sync::LazyLock,
 };
@@ -57,12 +58,20 @@ static SECRET: LazyLock<BytesRegex> = LazyLock::new(|| {
 ).expect("static content exclusion pattern")
 });
 
+pub(super) struct Plan {
+    pub(super) response: Value,
+    pub(super) tree: String,
+    pub(super) known: HashSet<String>,
+    root: PathBuf,
+    identity: Identity,
+}
+
 pub(super) fn preview(
     app_data: &Path,
     workspace: &Workspace,
     input: &Value,
     mut invoke: impl FnMut(&[&str]) -> Result<Output>,
-) -> Result<Value> {
+) -> Result<Plan> {
     let project = backup::project_id(input)?;
     let current_project = || {
         local_projects(workspace)?
@@ -111,6 +120,12 @@ pub(super) fn preview(
         .iter()
         .filter(|file| known.contains(file.git_sha.as_str()))
         .count();
+    let known = scan
+        .files
+        .iter()
+        .filter(|file| known.contains(file.git_sha.as_str()))
+        .map(|file| file.git_sha.clone())
+        .collect();
 
     if target(&mut invoke, repository, expected)? != remote
         || backup::mapped_project(app_data, workspace, project)? != mapping
@@ -151,7 +166,118 @@ pub(super) fn preview(
         json!({"maxFiles":MAX_FILES,"maxTotalBytes":MAX_TOTAL,"maxFileBytes":MAX_FILE});
     response["requestEstimate"] = json!({"newBlobs":new_blobs,"reusedBlobs":reused_blobs,
         "writes":new_blobs+4,"readbacks":13,"exact":exact});
-    Ok(response)
+    Ok(Plan {
+        response,
+        tree: tree.into(),
+        known,
+        root,
+        identity,
+    })
+}
+
+pub(super) struct Frozen {
+    data: File,
+    pub(super) files: Vec<Value>,
+}
+
+impl Frozen {
+    pub(super) fn rewind(&mut self) -> Result<()> {
+        self.data.seek(SeekFrom::Start(0)).map_err(|_| SOURCE)?;
+        Ok(())
+    }
+
+    pub(super) fn next(&mut self, index: usize) -> Result<Vec<u8>> {
+        let row = &self.files[index];
+        let mut bytes = vec![0; row["bytes"].as_u64().ok_or(SOURCE)? as usize];
+        self.data.read_exact(&mut bytes).map_err(|_| SOURCE)?;
+        if row["sha256"] != format!("{:x}", Sha256::digest(&bytes)) {
+            return Err(SOURCE);
+        }
+        Ok(bytes)
+    }
+}
+
+pub(super) fn freeze(
+    app_data: &Path,
+    workspace: &Workspace,
+    approved: &Plan,
+    mut invoke: impl FnMut(&[&str]) -> Result<Output>,
+) -> Result<Frozen> {
+    let project = approved.response["projectId"].as_str().ok_or(SOURCE)?;
+    let checked = preview(
+        app_data,
+        workspace,
+        &json!({"projectId":project}),
+        &mut invoke,
+    )?;
+    if checked.response["digest"] != approved.response["digest"]
+        || checked.response["projectName"] != approved.response["projectName"]
+        || checked.root != approved.root
+        || checked.identity != approved.identity
+        || checked.tree != approved.tree
+    {
+        return Err(TARGET);
+    }
+    let dir = open_root(&checked.root).map_err(|_| SOURCE)?;
+    if directory_identity(&dir).map_err(|_| SOURCE)? != approved.identity {
+        return Err(SOURCE);
+    }
+    let mut data = tempfile::tempfile().map_err(|_| SOURCE)?;
+    let mut files = checked.response["files"].as_array().ok_or(SOURCE)?.clone();
+    for file in &mut files {
+        let path = file["path"].as_str().ok_or(SOURCE)?;
+        let mut parts = path.split('/').peekable();
+        let mut parent = dir.try_clone().map_err(|_| SOURCE)?;
+        let bytes = loop {
+            let part = parts.next().filter(|part| safe_name(part)).ok_or(SOURCE)?;
+            if parts.peek().is_none() {
+                break read_file(&parent, part, MAX_FILE)
+                    .map_err(|_| SOURCE)?
+                    .ok_or(SOURCE)?;
+            }
+            parent = parent.open_dir_nofollow(part).map_err(|_| SOURCE)?;
+        };
+        if file["bytes"] != bytes.len() as u64
+            || file["sha256"] != format!("{:x}", Sha256::digest(&bytes))
+            || SECRET.is_match(&bytes)
+            || binary(&bytes)
+        {
+            return Err(SOURCE);
+        }
+        data.write_all(&bytes).map_err(|_| SOURCE)?;
+        file["gitSha"] = blob_oid(&bytes).into();
+    }
+    if directory_identity(&open_root(&checked.root).map_err(|_| SOURCE)?).map_err(|_| SOURCE)?
+        != approved.identity
+    {
+        return Err(SOURCE);
+    }
+    Ok(Frozen { data, files })
+}
+
+pub(super) fn verify_target(
+    app_data: &Path,
+    workspace: &Workspace,
+    plan: &Plan,
+    head: &str,
+    tree: &str,
+    mut invoke: impl FnMut(&[&str]) -> Result<Output>,
+) -> Result<()> {
+    let project = plan.response["projectId"].as_str().ok_or(TARGET)?;
+    let repository = full_name(&plan.response["repository"]).ok_or(TARGET)?;
+    let expected = positive_id(&plan.response["repositoryId"]).ok_or(TARGET)?;
+    let mapping = backup::mapped_project(app_data, workspace, project)?;
+    let remote = target(&mut invoke, repository, expected)?;
+    if mapping["repositoryId"] != expected
+        || mapping["fullName"] != repository
+        || remote["visibility"] != plan.response["visibility"]
+        || remote["branch"] != plan.response["branch"]
+        || remote["head"] != head
+        || remote["tree"] != tree
+    {
+        return Err(TARGET);
+    }
+    Ok(())
 }
 
 fn target(
@@ -411,21 +537,25 @@ impl Scan {
             self.exhausted = true;
             return Ok(());
         }
-        let mut git = <Sha1 as sha1::Digest>::new();
-        sha1::Digest::update(&mut git, format!("blob {length}\0"));
-        sha1::Digest::update(&mut git, &bytes);
         self.files.push(BackupFile {
             path,
             bytes: length,
             sha256: format!("{:x}", Sha256::digest(&bytes)),
-            git_sha: sha1::Digest::finalize(git)
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect(),
+            git_sha: blob_oid(&bytes),
         });
         self.total += length;
         Ok(())
     }
+}
+
+pub(super) fn blob_oid(bytes: &[u8]) -> String {
+    let mut git = <Sha1 as sha1::Digest>::new();
+    sha1::Digest::update(&mut git, format!("blob {}\0", bytes.len()));
+    sha1::Digest::update(&mut git, bytes);
+    sha1::Digest::finalize(git)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn relative(prefix: &str, name: &str) -> String {
@@ -648,7 +778,8 @@ fn github_backup_preview_checks_registered_project_files_and_target_without_writ
             stderr: Vec::new(),
         })
     })
-    .unwrap();
+    .unwrap()
+    .response;
     assert_eq!(calls.len(), 5);
     let files = result["files"].as_array().unwrap();
     assert_eq!(
@@ -684,6 +815,7 @@ fn github_backup_preview_checks_registered_project_files_and_target_without_writ
     let error = preview(&app, &workspace, &input, |_| {
         panic!("protected source reached GitHub")
     })
-    .unwrap_err();
+    .err()
+    .unwrap();
     assert_eq!(error.1, "BACKUP_PROTECTED_DIRECTORY");
 }

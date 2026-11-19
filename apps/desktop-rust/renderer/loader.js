@@ -300,6 +300,7 @@ const elements = new Map([
 ]);
 let wasm;
 let eventSource;
+let githubBackupPoll;
 
 function read(ptr, len) {
   return decoder.decode(new Uint8Array(wasm.memory.buffer, ptr, len));
@@ -337,7 +338,21 @@ function request(path, options, id) {
   const url = new URL(path, location.origin);
   if (url.origin !== location.origin || !url.pathname.startsWith('/api/')) return;
   void fetch(url, { ...options, credentials: 'same-origin', redirect: 'error' })
-    .then(async result => deliver(id, result.status, await result.arrayBuffer()))
+    .then(async result => {
+      const body = await result.arrayBuffer();
+      if (url.pathname === '/api/github/backup/receipts') {
+        clearTimeout(githubBackupPoll);
+        if (result.ok && !settingsPage.hidden) {
+          const receipts = JSON.parse(decoder.decode(body));
+          if (Array.isArray(receipts) && receipts.some(row => row.state === 'uploading')) {
+            githubBackupPoll = setTimeout(() => {
+              if (!settingsPage.hidden) transfer('{"kind":"backup-refresh"}', (ptr, len) => wasm.github_settings_action(ptr, len));
+            }, 2000);
+          }
+        }
+      }
+      deliver(id, result.status, body);
+    })
     .catch(() => deliver(id, 0, new ArrayBuffer(0)));
 }
 
@@ -601,6 +616,12 @@ const dom = {
   post(ptr, len, body, size, id) {
     request(read(ptr, len), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: read(body, size) }, id);
   },
+  confirm_github_backup(body, size, id) {
+    const args = JSON.parse(read(body, size));
+    void Promise.resolve().then(() => window.__TAURI_INTERNALS__.invoke('workbench_confirm_github_backup', args))
+      .then(receipt => deliver(id, receipt ? 202 : 204, new TextEncoder().encode(JSON.stringify(receipt))))
+      .catch(error => deliver(id, 409, new TextEncoder().encode(JSON.stringify({ error: String(error) }))));
+  },
   put(ptr, len, body, size, id) {
     request(read(ptr, len), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: read(body, size) }, id);
   },
@@ -807,7 +828,10 @@ function activateModule(module) {
     else button.removeAttribute('aria-current');
   }
   if (module === 'rongjing') wasm.open_rongjing();
-  if (settingsOpen && module !== 'settings') wasm.close_github_settings();
+  if (settingsOpen && module !== 'settings') {
+    clearTimeout(githubBackupPoll);
+    wasm.close_github_settings();
+  }
   if (!settingsOpen && module === 'settings') wasm.open_github_settings();
   if (module === 'skills') {
     if (document.getElementById('plugins-list').hidden) wasm.load_skills(false);
@@ -5281,10 +5305,11 @@ try {
   };
   githubSettings.addEventListener('click', event => {
     const button = event.target.closest('[data-github-action]');
-    if (button) githubAction(button.dataset.githubAction);
+    if (button && (button.dataset.githubAction !== 'backup-confirm' || event.isTrusted)) githubAction(button.dataset.githubAction);
   });
   githubSettings.addEventListener('change', event => {
     if (event.target.matches('#github-mapping-form select, select[name="backup-project"]')) githubAction(event.target.name, event.target.value);
+    if (event.isTrusted && event.target.matches('input[name="backup-approved"]')) githubAction('backup-approved', String(event.target.checked));
   });
   githubSettings.addEventListener('submit', event => {
     if (!event.target.matches('#github-mapping-form')) return;

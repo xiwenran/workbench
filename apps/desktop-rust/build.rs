@@ -13,6 +13,7 @@ fn main() {
         "workbench_bitbrowser_settings",
         "workbench_product_settings",
         "workbench_register_knowledge",
+        "workbench_confirm_github_backup",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(native))
         .expect("Tauri project configuration");

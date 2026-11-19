@@ -1,4 +1,4 @@
-use super::super::{get, next_request, post, transcript::escape};
+use super::super::{confirm_github_backup, get, next_request, post, transcript::escape};
 use serde_json::{json, Value};
 use std::fmt::Write;
 
@@ -11,6 +11,8 @@ pub(super) struct Backup {
     receipt_request: Option<u32>,
     snapshot_request: Option<u32>,
     preview_request: Option<u32>,
+    confirm_request: Option<u32>,
+    approved: bool,
     error: String,
 }
 
@@ -31,6 +33,7 @@ impl Backup {
         self.snapshot_request = None;
         self.preview = None;
         self.preview_request = None;
+        self.approved = false;
     }
 
     pub(super) fn select(&mut self, project: &str) {
@@ -69,6 +72,7 @@ impl Backup {
         let request = next_request();
         self.preview_request = Some(request);
         self.preview = None;
+        self.approved = false;
         self.error.clear();
         unsafe {
             post(
@@ -81,9 +85,42 @@ impl Backup {
         };
     }
 
+    pub(super) fn approve(&mut self, approved: bool) {
+        self.approved = approved
+            && self.confirm_request.is_none()
+            && self.preview.as_ref().is_some_and(can_confirm);
+    }
+
+    pub(super) fn confirm(&mut self) {
+        let Some(preview) = self.preview.as_ref().filter(|preview| {
+            self.approved && self.confirm_request.is_none() && can_confirm(preview)
+        }) else {
+            return;
+        };
+        let Some((id, repository, digest)) = preview["id"]
+            .as_str()
+            .zip(preview["repository"].as_str())
+            .zip(preview["digest"].as_str())
+            .map(|((id, repository), digest)| (id, repository, digest))
+        else {
+            return;
+        };
+        let body = json!({"id":id,"confirmation":format!("{repository}:{digest}")}).to_string();
+        let request = next_request();
+        self.confirm_request = Some(request);
+        self.preview = None;
+        self.approved = false;
+        self.error.clear();
+        unsafe { confirm_github_backup(body.as_ptr(), body.len(), request) };
+    }
+
     pub(super) fn receive(&mut self, request: u32, status: u32, data: Option<&Value>) -> bool {
         let value = data.filter(|_| status == 200);
-        let ready = if self.receipt_request == Some(request) {
+        let ready = if self.confirm_request == Some(request) {
+            self.confirm_request = None;
+            self.refresh();
+            matches!(status, 202 | 204)
+        } else if self.receipt_request == Some(request) {
             self.receipt_request = None;
             self.receipts = value.and_then(Value::as_array).cloned();
             self.receipts.is_some()
@@ -146,11 +183,12 @@ impl Backup {
         } else {
             ""
         };
-        let preview_disabled = if !available || self.preview_request.is_some() {
-            " disabled"
-        } else {
-            ""
-        };
+        let preview_disabled =
+            if !available || self.preview_request.is_some() || self.confirm_request.is_some() {
+                " disabled"
+            } else {
+                ""
+            };
         write!(html, "</select></label><div class=\"dialog-actions\"><button type=\"button\" data-github-action=\"backup-preview\"{preview_disabled}>预览备份</button><button type=\"button\" data-github-action=\"backup-snapshots\"{read_disabled}>查看快照</button><button type=\"button\" data-github-action=\"backup-refresh\"{refresh_disabled}>刷新回执</button></div>").unwrap();
         if !self.error.is_empty() {
             write!(
@@ -164,6 +202,15 @@ impl Backup {
             html.push_str("<p role=\"status\">正在生成备份预览…</p>");
         } else if let Some(preview) = &self.preview {
             preview_markup(&mut html, preview);
+            if available && can_confirm(preview) {
+                let checked = if self.approved { " checked" } else { "" };
+                let disabled = if self.approved { "" } else { " disabled" };
+                let repository = escape(preview["repository"].as_str().unwrap_or_default());
+                write!(html, "<label class=\"settings-row\"><span>已审阅完整清单并同意备份至 {repository}</span><input type=\"checkbox\" name=\"backup-approved\"{checked}></label><div class=\"dialog-actions\"><button type=\"button\" class=\"settings-primary\" data-github-action=\"backup-confirm\"{disabled}>确认上传</button></div>").unwrap();
+            }
+        }
+        if self.confirm_request.is_some() {
+            html.push_str("<p role=\"status\">正在提交备份确认…</p>");
         }
         if self.snapshot_request.is_some() {
             html.push_str("<p role=\"status\">正在读取快照…</p>");
@@ -210,6 +257,15 @@ impl Backup {
         html.push_str("</section>");
         html
     }
+}
+
+fn can_confirm(preview: &Value) -> bool {
+    preview["blocked"].as_array().is_some_and(Vec::is_empty)
+        && preview["files"]
+            .as_array()
+            .is_some_and(|files| !files.is_empty())
+        && preview["id"].is_string()
+        && preview["digest"].is_string()
 }
 
 fn preview_markup(html: &mut String, preview: &Value) {
