@@ -388,9 +388,47 @@ fn natural(left: &str, right: &str) -> Ordering {
 pub(crate) fn read(app_data: &Path, library: &str, scope: &str, path: &str) -> Result<Value, String> {
     if !path.to_ascii_lowercase().ends_with(".md") { return Err("只能打开 Markdown 知识页".into()); }
     let bytes = content(app_data, library, scope, path, MAX_TEXT)?;
+    page_response(path, bytes)
+}
+
+fn page_response(path: &str, bytes: Vec<u8>) -> Result<Value, String> {
     let digest = format!("{:x}", Sha256::digest(&bytes));
     let text = String::from_utf8(bytes).map_err(|_| "知识页不是有效 UTF-8 文本")?;
     Ok(json!({"path":path,"content":text,"sha256":digest}))
+}
+
+pub(crate) fn read_with_annotations(app_data: &Path, library: &str, scope: &str, path: &str) -> Result<Value, String> {
+    if !path.to_ascii_lowercase().ends_with(".md") { return Err("只能打开 Markdown 知识页".into()); }
+    let reader = Reader::open(app_data, library, scope)?;
+    let mut result = page_response(path, read_content(&reader, path, MAX_TEXT)?)?;
+    match drafts::legacy_reader_state(app_data, &reader, path).and_then(|state| legacy_annotations(&state)) {
+        Ok(annotations) => result["annotations"] = json!(annotations),
+        Err(_) => result["annotationError"] = "旧版批注暂不可读取，原记录已保留。".into(),
+    }
+    reader.unchanged(app_data)?;
+    Ok(result)
+}
+
+fn legacy_annotations(state: &Value) -> Result<Vec<Value>, String> {
+    if state.is_null() { return Ok(Vec::new()); }
+    let entries = state["annotations"].as_array().ok_or("旧版批注记录无效")?;
+    let mut ids = HashSet::new();
+    entries.iter().map(|item| {
+        let id = item["id"].as_str().filter(|id| crate::conversations::is_thread_id(id) && ids.insert(*id))
+            .ok_or("批注编号无效")?;
+        let text = item["text"].as_str().filter(|text| !text.trim().is_empty() && text.encode_utf16().count() <= 20_000)
+            .ok_or("批注引用无效")?;
+        let start = item["start"].as_u64().ok_or("批注起点无效")?;
+        let end = item["end"].as_u64().filter(|end| *end > start).ok_or("批注终点无效")?;
+        let color = item["color"].as_str().filter(|color| matches!(*color, "yellow" | "green" | "blue")).ok_or("批注颜色无效")?;
+        let prefix = item["prefix"].as_str().filter(|text| text.encode_utf16().count() <= 200).ok_or("批注上文无效")?;
+        let suffix = item["suffix"].as_str().filter(|text| text.encode_utf16().count() <= 200).ok_or("批注下文无效")?;
+        let note = item["note"].as_str().filter(|text| text.encode_utf16().count() <= 20_000).ok_or("批注正文无效")?;
+        let source = item["sourceSha256"].as_str().filter(|sha| sha.len() == 64 && sha.bytes().all(|ch| ch.is_ascii_hexdigit()))
+            .ok_or("批注的原文版本无效")?;
+        Ok(json!({"id":id,"text":text,"start":start,"end":end,"color":color,"prefix":prefix,
+            "suffix":suffix,"note":note,"sourceSha256":source}))
+    }).collect()
 }
 
 pub(crate) fn search(app_data: &Path, library: &str, scope: &str, query: &str) -> Result<Value, String> {

@@ -202,6 +202,14 @@ body { margin: 0; }
 #knowledge-document th, #knowledge-document td { border: 1px solid #ddd; padding: 4px 8px; }
 .knowledge-title { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; border-bottom: 1px solid #eee; margin-bottom: 14px; }
 .knowledge-title h2, .knowledge-contents h2 { font-size: 15px; margin: 0 0 9px; }
+.knowledge-annotations { margin-bottom: 14px; font-size: 13px; }
+.knowledge-annotations ul { padding-left: 18px; }
+.knowledge-annotations li p { margin: 4px 0 8px; white-space: pre-wrap; }
+.knowledge-annotations small { color: #666; }
+.knowledge-mark { color: inherit; border-radius: 2px; }
+.knowledge-mark[data-color="yellow"] { background: #fff0a6; }
+.knowledge-mark[data-color="green"] { background: #cdf0d5; }
+.knowledge-mark[data-color="blue"] { background: #d4eaff; }
 .knowledge-contents { border-left: 1px solid rgb(0 0 0 / 8%); }
 #knowledge-editor-dialog { box-sizing: border-box; width: min(1000px, 90vw); padding: 16px; border: 1px solid #ddd; border-radius: 10px; }
 #knowledge-editor-body h2, #knowledge-editor-body h3 { margin: 0 0 10px; font-size: 15px; }

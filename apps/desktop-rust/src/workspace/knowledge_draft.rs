@@ -137,7 +137,7 @@ fn current(app: &Dir, reader: &Reader, path: &str) -> Result<(u64, Value), Strin
             }
         }
     }
-    Ok((0, legacy(app, reader, path)?))
+    Ok((0, draft(&legacy_state(app, reader, path)?["draft"])?))
 }
 
 fn document_folder(reader: &Reader, path: &str) -> String {
@@ -163,7 +163,15 @@ fn read_bytes(dir: &Dir, name: &str, limit: u64) -> Result<Option<Vec<u8>>, Stri
         .map_err(|_| "草稿记录不可读，原文件已保留".into())
 }
 
-fn legacy(app: &Dir, reader: &Reader, path: &str) -> Result<Value, String> {
+pub(in crate::workspace::knowledge) fn legacy_reader_state(
+    app_data: &Path,
+    reader: &Reader,
+    path: &str,
+) -> Result<Value, String> {
+    legacy_state(&open_app(app_data)?, reader, path)
+}
+
+fn legacy_state(app: &Dir, reader: &Reader, path: &str) -> Result<Value, String> {
     let Some(dir) = optional_folder(app, "knowledge-reader")? else {
         return Ok(Value::Null);
     };
@@ -219,7 +227,7 @@ fn legacy(app: &Dir, reader: &Reader, path: &str) -> Result<Value, String> {
     if state["libraryId"] != library_id || state["documentId"] != id || state["path"] != path {
         return Err("旧草稿归属与知识页不符".into());
     }
-    draft(&state["draft"])
+    Ok(state)
 }
 
 fn draft(value: &Value) -> Result<Value, String> {
@@ -297,14 +305,20 @@ fn knowledge_draft_restores_legacy_and_persists_edits_without_writing_the_page()
     )
     .unwrap();
     let old_record = old.join(format!("{old_page}.json"));
+    let annotation = json!({"id":uuid::Uuid::new_v4(),"text":"课堂","note":"第 1 讲","start":0,"end":2,
+        "color":"yellow","prefix":"","suffix":"内容","sourceSha256":digest(original.as_bytes())});
     let old_bytes = json!({"documentId":old_page,"libraryId":old_library,"path":path,
-        "revision":1,"archived":false,"annotations":[],
+        "revision":1,"archived":false,"annotations":[annotation],
         "draft":{"content":"# 旧版草稿\n","baseSha256":digest(original.as_bytes())}})
     .to_string();
     fs::write(&old_record, &old_bytes).unwrap();
     let restored = load(&app, library, scope, path).unwrap();
     assert_eq!(restored["content"], "# 旧版草稿\n");
     assert_eq!(restored["baseChanged"], false);
+    let reading =
+        crate::workspace::knowledge::read_with_annotations(&app, library, scope, path).unwrap();
+    assert_eq!(reading["annotations"], json!([annotation]));
+    assert_eq!(reading["content"], original);
     let concurrent = "# 外部更新\n";
     let page_path = library_root.join(path);
     fs::write(&page_path, concurrent).unwrap();
@@ -343,4 +357,7 @@ fn knowledge_draft_restores_legacy_and_persists_edits_without_writing_the_page()
     assert_eq!(fs::read_to_string(old_record).unwrap(), old_bytes);
     change_connection(&app, library, scope, ConnectionChange::Revoke).unwrap();
     assert!(load(&app, library, scope, path).is_err());
+    assert!(
+        crate::workspace::knowledge::read_with_annotations(&app, library, scope, path).is_err()
+    );
 }

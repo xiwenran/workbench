@@ -400,6 +400,10 @@ const dom = {
     renderAttachments(state.attachments, attachmentTools.disabled);
   },
   set_text(element, ptr, len) {
+    if (element === 81) {
+      paintKnowledgeAnnotations(JSON.parse(read(ptr, len)));
+      return;
+    }
     if (element === 60 && researchNav) {
       researchNav.hidden = read(ptr, len) === 'hidden';
       return;
@@ -461,6 +465,12 @@ const dom = {
     if (target === knowledgeDocument) {
       target.scrollTop = 0;
       selectedKnowledgeText = '';
+      const article = target.querySelector('.knowledge-text');
+      if (article && target.querySelector('.knowledge-annotations')) {
+        queueMicrotask(() => {
+          if (target.contains(article)) knowledgeAction('annotations', article.textContent ?? '');
+        });
+      }
       if (target.querySelector('.knowledge-title') && pendingKnowledgeSection) {
         focusKnowledgeHeading(pendingKnowledgeSection);
         pendingKnowledgeSection = '';
@@ -579,6 +589,40 @@ function visualSettings(form) {
 
 function knowledgeAction(kind, value = '') {
   transfer(JSON.stringify({ kind, value }), (ptr, len) => wasm.knowledge_action(ptr, len));
+}
+
+function paintKnowledgeAnnotations({ marks, missing }) {
+  const article = knowledgeDocument.querySelector('.knowledge-text');
+  if (!article) return;
+  const unresolved = new Set(missing);
+  for (const entry of knowledgeDocument.querySelectorAll('[data-annotation-entry]')) {
+    const missing = unresolved.has(entry.dataset.annotationEntry);
+    entry.querySelector('[data-annotation-missing]').hidden = !missing;
+    entry.querySelector('[data-find-annotation]').disabled = missing;
+  }
+  for (const mark of marks) {
+    const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+    const spans = [];
+    let offset = 0;
+    while (walker.nextNode() && offset < mark.end) {
+      const node = walker.currentNode;
+      const start = Math.max(mark.start - offset, 0);
+      const end = Math.min(mark.end - offset, node.length);
+      if (end > start) spans.push({ node, start, end });
+      offset += node.length;
+    }
+    for (const { node, start, end } of spans.reverse()) {
+      const selection = document.createRange();
+      selection.setStart(node, start);
+      selection.setEnd(node, end);
+      const highlight = document.createElement('mark');
+      highlight.className = 'knowledge-mark';
+      highlight.dataset.color = mark.color;
+      highlight.dataset.knowledgeAnnotation = mark.id;
+      highlight.title = mark.note || '荧光笔标注';
+      selection.surroundContents(highlight);
+    }
+  }
 }
 
 function scheduleKnowledgeDraft() {
@@ -5148,6 +5192,12 @@ try {
     else if (event.target.closest('[data-knowledge-more]')) knowledgeAction('more');
   });
   knowledgeDocument.addEventListener('click', event => {
+    const annotation = event.target.closest('[data-find-annotation]');
+    if (annotation) {
+      const id = CSS.escape(annotation.dataset.findAnnotation);
+      knowledgeDocument.querySelector(`[data-knowledge-annotation="${id}"]`)?.scrollIntoView({ block: 'center' });
+      return;
+    }
     if (event.target.closest('[data-edit-knowledge]')) {
       if (wasm.open_knowledge_editor() && !knowledgeEditorDialog.open) knowledgeEditorDialog.showModal();
       return;

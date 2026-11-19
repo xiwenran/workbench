@@ -2,6 +2,9 @@ use super::{get, history, knowledge_markdown, next_request, post, set_markup, se
 use serde_json::{json, Value};
 use std::{cell::RefCell, fmt::Write};
 
+#[path = "knowledge_annotations.rs"]
+mod annotations;
+
 const LIBRARIES: u32 = 33;
 const ROOTS: u32 = 34;
 const DIRECTORY: u32 = 35;
@@ -21,6 +24,7 @@ const EDIT_CONFIRM: u32 = 48;
 const EDIT_DRAFT_LOAD: u32 = 49;
 const EDIT_DRAFT_SAVE: u32 = 50;
 const DRAFT_STATUS: u32 = 80;
+const ANNOTATION_RANGES: u32 = 81;
 
 struct Edit {
     source: Value,
@@ -52,6 +56,7 @@ struct Reader {
     document: String,
     document_digest: String,
     document_text: String,
+    annotations: Vec<Value>,
     edit: Option<Edit>,
     saved: bool,
     draft_ack: u32,
@@ -66,7 +71,7 @@ impl Default for Reader {
     fn default() -> Self {
         Self { books:Vec::new(), current:None, root:String::new(), path:String::new(), order:"name".into(), sort_error:String::new(),
             items:Vec::new(), cursor:None, libraries:None, list:None, page:None, resolve:None, document:String::new(),
-            document_digest:String::new(),document_text:String::new(),edit:None,saved:false,draft_ack:0,search:None,quote:None,ready:None,settings:None,connection_error:String::new() }
+            document_digest:String::new(),document_text:String::new(),annotations:Vec::new(),edit:None,saved:false,draft_ack:0,search:None,quote:None,ready:None,settings:None,connection_error:String::new() }
     }
 }
 
@@ -143,6 +148,13 @@ pub unsafe extern "C" fn knowledge_action(ptr: *mut u8, len: usize) {
         }
         Some("file") => read_page(value),
         Some("wiki") => resolve(value),
+        Some("annotations") => {
+            let ranges = READER.with(|reader| {
+                let reader = reader.borrow();
+                annotations::ranges(value, &reader.document_digest, &reader.annotations).to_string()
+            });
+            unsafe { set_text(ANNOTATION_RANGES, ranges.as_ptr(), ranges.len()) };
+        }
         Some("search") => search(value),
         Some("directory-view") => {
             let path = READER.with(|reader| reader.borrow().path.clone());
@@ -638,9 +650,11 @@ pub(super) fn receive(request: u32, status_code: u32, result: Option<&Value>) ->
                 reader.document = path.clone();
                 reader.document_digest = data["sha256"].as_str().unwrap_or_default().to_owned();
                 reader.document_text = text.to_owned();
+                reader.annotations = data["annotations"].as_array().cloned().unwrap_or_default();
             });
             let (body, headings) = knowledge_markdown::render(text, &path, &query);
-            markup(PAGE,&format!("<header class=\"knowledge-title\"><h2>{}</h2><div><button type=\"button\" data-edit-knowledge>编辑</button> <button type=\"button\" data-quote-knowledge disabled>引用选文</button></div></header><div class=\"knowledge-text\">{body}</div>",escape(title)));
+            let notes = READER.with(|reader| annotations::list(&reader.borrow().annotations, data["annotationError"].as_str()));
+            markup(PAGE,&format!("<header class=\"knowledge-title\"><h2>{}</h2><div><button type=\"button\" data-edit-knowledge>编辑</button> <button type=\"button\" data-quote-knowledge disabled>引用选文</button></div></header>{notes}<div class=\"knowledge-text\">{body}</div>",escape(title)));
             markup(CONTENTS, &headings);
         }
     }

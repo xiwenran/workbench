@@ -78,7 +78,7 @@ pub(super) async fn handle(backend: Arc<Backend>, uri: &Uri) -> Response<Body> {
         match path.as_str() {
             "/api/knowledge/directory" => knowledge::list(app_data, id, scope, read("path")?, read("order")?, fields.get("cursor").map(String::as_str))
                 .map(|page| json_response(StatusCode::OK, page)),
-            "/api/knowledge/read" => knowledge::read(app_data, id, scope, read("path")?).map(|page| json_response(StatusCode::OK, page)),
+            "/api/knowledge/read" => knowledge::read_with_annotations(app_data, id, scope, read("path")?).map(|page| json_response(StatusCode::OK, page)),
             "/api/knowledge/editor/draft" if fields.len() == 3 => knowledge::drafts::load(app_data, id, scope, read("path")?)
                 .map(|draft| json_response(StatusCode::OK, draft)),
             "/api/knowledge/search" => knowledge::search(app_data,id,scope,read("q")?).map(|rows| json_response(StatusCode::OK, rows)),
