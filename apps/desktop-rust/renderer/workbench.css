@@ -219,6 +219,7 @@ body { margin: 0; }
 #rongjing-restore-dialog { width: min(560px, 90vw); max-height: 78vh; overflow: auto; }
 #rongjing-restore-changes { font-size: 13px; overflow-wrap: anywhere; }
 #rongjing-restore-changes ul { margin-top: 5px; }
+#rongjing-recovery-id { max-width: 100%; }
 #rongjing-document-export[open] > * + * { margin-top: 10px; }
 #rongjing-document-export input { width: 6ch; }
 #rongjing-document-notice { font-size: 13px; overflow-wrap: anywhere; }

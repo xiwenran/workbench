@@ -18,7 +18,7 @@ use uuid::Uuid;
 use zip::ZipArchive;
 
 mod transaction;
-pub(super) use transaction::commit;
+pub(super) use transaction::{commit,pending,recover};
 
 const MAX_METADATA: usize = 1024 * 1024;
 

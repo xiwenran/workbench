@@ -3822,15 +3822,27 @@ function bindRongjingRestorePreview() {
   const closed=document.getElementById('rongjing-restore-closed');
   const apply=document.getElementById('rongjing-restore-apply');
   const close=document.getElementById('rongjing-restore-close');
+  const confirmLabel=document.getElementById('rongjing-restore-confirm-label');
+  const recoveryChoice=document.getElementById('rongjing-recovery-choice');
+  const recoverySelect=document.getElementById('rongjing-recovery-id');
   let uploaded,ready;
   let waiting=false,committing=false;
+  let pending=[],statusLoaded=false;
   let generation = 0;
+  function recovery() {
+    return pending.find(record=>record.transactionId===recoverySelect.value && record.canRollback);
+  }
   function update() {
-    file.disabled=mode.disabled=waiting;
+    const selected=recovery();
+    file.disabled=mode.disabled=waiting||!statusLoaded||pending.length>0;
     close.disabled=committing;
-    confirmation.hidden=apply.hidden=!ready;
+    recoveryChoice.hidden=pending.length===0;
+    recoverySelect.disabled=waiting;
+    confirmation.hidden=apply.hidden=!ready&&!selected;
+    apply.textContent=selected?'回滚未完成恢复':'确认恢复';
+    confirmLabel.textContent=selected?'已核对这笔未完成的恢复':'已核对预览中的变更';
     confirm.disabled=closed.disabled=waiting;
-    apply.disabled=waiting||!ready||!confirm.checked||!closed.checked;
+    apply.disabled=waiting||(!ready&&!selected)||!confirm.checked||!closed.checked;
   }
   function busy(active) {waiting=active; update();}
   function clearPlan() {ready=undefined;confirm.checked=closed.checked=false;update();}
@@ -3840,6 +3852,24 @@ function bindRongjingRestorePreview() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || '无法读取恢复预览');
     return data;
+  }
+  async function loadPending(expected,keepNotice=false) {
+    const response=await fetch('/api/rongjing/restores/pending',{credentials:'same-origin',redirect:'error'});
+    const data=await response.json();
+    if (!response.ok || !Array.isArray(data.restores)) throw new Error(data.error||'未完成恢复的状态无法读取');
+    if(generation!==expected||!dialog.open)return;
+    if(!data.restores.every(row=>/^[a-f0-9-]{36}$/.test(row.transactionId)))throw new Error('恢复记录编号无效');
+    pending=data.restores;
+    const phases={applying:'文件未全部写入',preferences:'偏好写入待核对',rolling_back:'回滚中断',recovery_required:'需要核对'};
+    recoverySelect.replaceChildren(...pending.map(row=>new Option(
+      row.transactionId + ' · ' + (phases[row.status]||'旧版记录'),row.transactionId)));
+    statusLoaded=true;
+    if(!keepNotice) {
+      notice.textContent=pending.length ? (recovery()
+        ? '检测到未完成的恢复。确认后可还原保留的原件。'
+        : '此恢复记录需在原工作台版本处理。') : '';
+    }
+    update();
   }
   async function preview(expected) {
     if (!uploaded) return;
@@ -3877,17 +3907,22 @@ function bindRongjingRestorePreview() {
     update();
     notice.textContent = '预览已生成。';
   }
-  button.addEventListener('click',()=>{
+  button.addEventListener('click',async()=>{
     if (dialog.open) return;
-    generation++;
+    const expected=++generation;
     uploaded = undefined;
     clearPlan();
     mode.value = 'merge';
     file.value = '';
     changes.replaceChildren();
-    notice.textContent = '';
-    busy(false);
+    pending=[];
+    statusLoaded=false;
+    notice.textContent='正在检查未完成的恢复…';
+    busy(true);
     dialog.showModal();
+    try { await loadPending(expected); }
+    catch(error) {if(generation===expected)notice.textContent=error instanceof Error?error.message:'恢复状态读取失败';}
+    finally {if(generation===expected)busy(false);}
   });
   dialog.addEventListener('close',()=>{generation++;});
   dialog.addEventListener('cancel',event=>{if(committing)event.preventDefault();});
@@ -3924,16 +3959,24 @@ function bindRongjingRestorePreview() {
   });
   confirm.addEventListener('change',update);
   closed.addEventListener('change',update);
+  recoverySelect.addEventListener('change',()=>{
+    clearPlan();
+    notice.textContent=recovery()?'确认后将用保留的原件回滚。':'此恢复记录需在原工作台版本处理。';
+  });
   apply.addEventListener('click',async()=>{
-    if (apply.disabled || !ready) return;
+    if (apply.disabled) return;
+    const selected=recovery();
     const planId=ready;
+    if(!selected&&!planId)return;
     const expected=++generation;
     committing=true;
     busy(true);
-    notice.textContent='正在恢复融景模板…';
+    notice.textContent=selected?'正在回滚未完成的恢复…':'正在恢复融景模板…';
     try {
-      const result=await send('/api/rongjing/restores/commit','application/json',
-        JSON.stringify({planId,confirm:confirm.checked,otherInstancesClosed:closed.checked}));
+      const input=selected?{transactionId:selected.transactionId}:{planId};
+      const path=selected?'/api/rongjing/restores/rollback':'/api/rongjing/restores/commit';
+      const result=await send(path,'application/json',
+        JSON.stringify({...input,confirm:confirm.checked,otherInstancesClosed:closed.checked}));
       if (generation!==expected) return;
       clearPlan();
       if(result.status==='restored'){
@@ -3941,9 +3984,14 @@ function bindRongjingRestorePreview() {
         wasm.refresh_rongjing_templates();
         document.dispatchEvent(new Event('rongjing-restored'));
       }else if(result.status==='rolled_back'){
-        notice.textContent='恢复失败，已还原原件。'+ (result.error || '');
+        notice.textContent=(selected?'已回滚，原件已还原。':'恢复失败，已还原原件。')+(result.error||'');
+        if(selected){wasm.refresh_rongjing_templates();document.dispatchEvent(new Event('rongjing-restored'));}
       }else{
         notice.textContent=(result.error || '恢复状态需要核对') + (result.recoveryId ? '。恢复编号 ' + result.recoveryId : '');
+      }
+      if (selected||result.status==='recovery_required') {
+        statusLoaded=false;
+        await loadPending(expected,true);
       }
     } catch(error) {
       if (generation===expected) {

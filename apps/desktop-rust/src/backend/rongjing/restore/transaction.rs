@@ -6,7 +6,7 @@ use cap_std::fs::Dir;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     io::{self, ErrorKind},
     path::Path,
 };
@@ -32,6 +32,190 @@ struct Record {
 struct Change {
     before: Option<Record>,
     after: Option<Record>,
+}
+
+pub(in crate::backend::rongjing) fn pending(root: &Path) -> Result<Value, String> {
+    if std::fs::symlink_metadata(root).is_err_and(|error| error.kind() == ErrorKind::NotFound) {
+        return Ok(json!({"restores":[]}));
+    }
+    let anchor = ambient(root)?;
+    directory_current(root, &anchor)?;
+    let Some(transactions) = child(&anchor, "restore-transactions")? else {
+        return Ok(json!({"restores":[]}));
+    };
+    directory_current(&root.join("restore-transactions"), &transactions)?;
+    let mut output = Vec::new();
+    for entry in transactions.entries().map_err(|_| "恢复状态无法读取")? {
+        let name = entry.map_err(|_| "恢复状态无法读取")?.file_name();
+        let Some(id) = name.to_str().filter(|id| valid_id(id)) else {
+            continue;
+        };
+        let Some(directory) = child(&transactions, id)? else {
+            continue;
+        };
+        let path = root.join("restore-transactions").join(id);
+        directory_current(&path, &directory)?;
+        if directory
+            .symlink_metadata("journal.json")
+            .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+        {
+            continue;
+        }
+        let journal = read_journal(&directory, id)?;
+        if terminal(&journal) {
+            continue;
+        }
+        let supported = journal["engine"] == "rust-v1"
+            && matches!(
+                journal["status"].as_str(),
+                Some("applying" | "preferences" | "rolling_back" | "recovery_required")
+            );
+        output.push(json!({"transactionId":id,"status":journal["status"],"canRollback":supported}));
+    }
+    output.sort_by(|left, right| {
+        left["transactionId"]
+            .as_str()
+            .cmp(&right["transactionId"].as_str())
+    });
+    Ok(json!({"restores":output}))
+}
+
+pub(in crate::backend::rongjing) fn recover(
+    root: &Path,
+    current: &Value,
+    input: &Value,
+    preferences: impl FnOnce(&Value, &Value) -> Result<(), String>,
+) -> Result<Value, String> {
+    if input["confirm"] != true || input["otherInstancesClosed"] != true {
+        return Err("请确认恢复编号，并退出其他工作台版本".into());
+    }
+    let id = input["transactionId"]
+        .as_str()
+        .filter(|id| valid_id(id))
+        .ok_or("请选择未完成的恢复")?;
+    let anchor = ambient(root)?;
+    directory_current(root, &anchor)?;
+    let _lock = backup::archive_lock(&anchor)?;
+    let transactions = child(&anchor, "restore-transactions")?.ok_or("恢复记录不存在")?;
+    directory_current(&root.join("restore-transactions"), &transactions)?;
+    let transaction = child(&transactions, id)?.ok_or("恢复记录不存在")?;
+    let path = root.join("restore-transactions").join(id);
+    directory_current(&path, &transaction)?;
+    let mut journal = read_journal(&transaction, id)?;
+    if journal["engine"] != "rust-v1" {
+        return Err("请在原工作台版本处理这份恢复记录".into());
+    }
+    if journal["status"] == "restored" {
+        return Err("此恢复已完成，请用备份重新选择要恢复的资料".into());
+    }
+    if journal["status"] == "rolled_back" {
+        return Ok(json!({"transactionId":id,"status":"rolled_back","counts":journal["counts"]}));
+    }
+    if !matches!(
+        journal["status"].as_str(),
+        Some("applying" | "preferences" | "rolling_back" | "recovery_required")
+    ) {
+        return Err("恢复记录状态无效".into());
+    }
+    let before = super::preferences(&journal["preferences"]["before"])?;
+    let after = super::preferences(&journal["preferences"]["after"])?;
+    if *current != before && *current != after {
+        return Err("融景偏好已被修改，保留现场供核对".into());
+    }
+    let changes = changes_from(&journal)?;
+    for role in ["before", "aborted"] {
+        let directory = child(&transaction, role)?.ok_or("恢复副本目录缺失")?;
+        directory_current(&path.join(role), &directory)?;
+    }
+    let record = path.join("journal.json");
+    journal["status"] = json!("rolling_back");
+    persist(&record, &journal)?;
+    let result = (|| -> Result<(), String> {
+        rollback(root, &path.join("before"), &path.join("aborted"), &changes)?;
+        verify_rolled_back(root, &changes)?;
+        let inventory = counts(root)?;
+        preferences(current, &before)?;
+        journal["counts"] = inventory;
+        Ok(())
+    })();
+    let status = if result.is_ok() {
+        "rolled_back"
+    } else {
+        "recovery_required"
+    };
+    journal["status"] = json!(status);
+    let status = if persist(&record, &journal).is_ok() {
+        status
+    } else {
+        "recovery_required"
+    };
+    let mut result = json!({"transactionId":id,"status":status,"counts":journal["counts"]});
+    if status == "recovery_required" {
+        result["recoveryId"] = json!(id);
+        result["error"] = json!("回滚尚未完成，原件和恢复记录仍保留在本机");
+    }
+    Ok(result)
+}
+
+fn valid_id(value: &str) -> bool {
+    Uuid::parse_str(value).is_ok_and(|id| id.to_string() == value)
+}
+
+fn read_journal(dir: &Dir, id: &str) -> Result<Value, String> {
+    let bytes = read_limited(dir, "journal.json", JOURNAL_LIMIT as u64)?;
+    let data: Value = serde_json::from_slice(&bytes).map_err(|_| "恢复记录格式无效")?;
+    if data["id"] != id || !data["status"].is_string() {
+        return Err("恢复记录身份无效".into());
+    }
+    Ok(data)
+}
+
+fn terminal(journal: &Value) -> bool {
+    matches!(journal["status"].as_str(), Some("restored" | "rolled_back"))
+}
+
+fn changes_from(journal: &Value) -> Result<Vec<Change>, String> {
+    let changes: Vec<Change> =
+        serde_json::from_value(journal["moves"].clone()).map_err(|_| "恢复移交记录无效")?;
+    let mut names = HashSet::new();
+    for change in &changes {
+        let record = change
+            .before
+            .as_ref()
+            .or(change.after.as_ref())
+            .ok_or("恢复记录缺少文件")?;
+        let key = fold(&record.name);
+        if !names.insert(key.clone()) {
+            return Err("恢复记录存在同名文件".into());
+        }
+        for record in [change.before.as_ref(), change.after.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let (group, leaf) = relative(&record.name)?;
+            let extension = leaf
+                .rsplit_once('.')
+                .map(|(_, extension)| extension.to_ascii_lowercase())
+                .ok_or("恢复文件类型无效")?;
+            let allowed = if group == "backgrounds" {
+                matches!(
+                    extension.as_str(),
+                    "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff"
+                )
+            } else {
+                extension == "json"
+            };
+            if !allowed
+                || fold(&record.name) != key
+                || record.checksum.bytes == 0
+                || record.checksum.bytes > limit(group)
+                || !super::digest(&record.checksum.sha256)
+            {
+                return Err("恢复文件归属或摘要无效".into());
+            }
+        }
+    }
+    Ok(changes)
 }
 
 pub(in crate::backend::rongjing) fn commit(
@@ -133,7 +317,10 @@ pub(in crate::backend::rongjing) fn commit(
     })();
     let error = result.err();
     let status = if error.is_some() {
-        if rollback(root, &recovery, &aborted, &changes).is_ok() {
+        if rollback(root, &recovery, &aborted, &changes)
+            .and_then(|_| verify_rolled_back(root, &changes))
+            .is_ok()
+        {
             "rolled_back"
         } else {
             "recovery_required"
@@ -347,6 +534,32 @@ fn rollback(root: &Path, saved: &Path, aborted: &Path, changes: &[Change]) -> Re
         }
         if let Some(old) = &change.before {
             relocate(saved, root, old)?;
+        }
+    }
+    Ok(())
+}
+
+fn verify_rolled_back(root: &Path, changes: &[Change]) -> Result<(), String> {
+    for change in changes {
+        if let Some(old) = &change.before {
+            if fingerprint(root, &old.name)?.as_ref() != Some(&old.checksum) {
+                return Err("原件回读不符，保留恢复现场".into());
+            }
+        }
+        if let Some(new) = &change.after {
+            let original = change
+                .before
+                .as_ref()
+                .is_some_and(|old| old.name == new.name);
+            if !original && fingerprint(root, &new.name)?.is_some() {
+                if let Some(old) = &change.before {
+                    if fold(&old.name) == fold(&new.name) && same_file(root, &old.name, &new.name)?
+                    {
+                        continue;
+                    }
+                }
+                return Err("恢复目标仍有额外文件，请核对现场".into());
+            }
         }
     }
     Ok(())
@@ -630,6 +843,41 @@ fn rongjing_restore_transaction_uses_the_plan_and_rolls_back_a_failed_preference
         )))
         .unwrap(),
         original
+    );
+    // A crash after writing preferences leaves the journal nonterminal while new files are live.
+    let journal_path = local.join(format!("restore-transactions/{id}/journal.json"));
+    let mut journal: Value =
+        serde_json::from_slice(&std::fs::read(&journal_path).unwrap()).unwrap();
+    journal["status"] = json!("preferences");
+    persist(&journal_path, &journal).unwrap();
+    assert_eq!(pending(&local).unwrap()["restores"][0]["transactionId"], id);
+    let input = json!({"transactionId":id,"confirm":true,"otherInstancesClosed":true});
+    assert!(recover(
+        &local,
+        &after,
+        &json!({"transactionId":id,"confirm":false}),
+        |_, _| Ok(())
+    )
+    .is_err());
+    let changed = json!({"cache":{"autoCleanup":true,"retentionDays":12},"ai":{"model":"changed"}});
+    assert!(recover(&local, &changed, &input, |_, _| Ok(())).is_err());
+    assert!(current_collages.join("archive-key.json").is_file());
+    let actual = recover(&local, &after, &input, |current, target| {
+        assert_eq!(current, &after);
+        assert_eq!(target, &before);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(actual["status"], "rolled_back");
+    assert_eq!(
+        std::fs::read_to_string(current_collages.join("原记录.json")).unwrap(),
+        original
+    );
+    assert!(!current_collages.join("archive-key.json").exists());
+    assert_eq!(pending(&local).unwrap()["restores"], json!([]));
+    assert_eq!(
+        recover(&local, &before, &input, |_, _| Err("不应再次写入".into())).unwrap()["status"],
+        "rolled_back"
     );
     let source = ensure_directory(&base, "move-from").unwrap();
     let target = ensure_directory(&base, "move-to").unwrap();

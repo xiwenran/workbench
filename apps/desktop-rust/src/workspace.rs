@@ -175,6 +175,7 @@ impl Workspace {
         }
         let allowed=backup_preferences(&json!({"integrations":{"rongjing":after}})).map_err(|error|error.to_string())?;
         if allowed!=*after{return Err("恢复偏好字段无效".into());}
+        if before==after{return Ok(());}
         for (section,fields) in [("cache",&allowed["cache"]),("ai",&allowed["ai"])]{
             let mut target=&mut settings;
             for key in ["integrations","rongjing",section]{
