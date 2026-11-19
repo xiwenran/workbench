@@ -9,6 +9,19 @@ pub struct Identity {
     pub links: u64,
 }
 
+pub(crate) fn matches_directory(path: &Path, expected: &Identity) -> bool {
+    dunce::canonicalize(path).ok().as_deref() == Some(path)
+        && open_read_only(path)
+            .and_then(|file| {
+                if !file.metadata()?.is_dir() {
+                    return Ok(false);
+                }
+                let actual = identify(&file)?;
+                Ok(actual.device == expected.device && actual.inode == expected.inode)
+            })
+            .unwrap_or(false)
+}
+
 pub fn open_read_only(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);

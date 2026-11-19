@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { strict as assert } from 'node:assert';
-const reads=[], writes=[], deletes=[], patches=[], subscriptions=[], backupConfirmations=[], markup=new Map();
+const reads=[], writes=[], deletes=[], patches=[], subscriptions=[], backupConfirmations=[], restoreConfirmations=[], markup=new Map();
 let composer;
 let wasm;
 const read=(ptr,len)=>new TextDecoder().decode(new Uint8Array(wasm.memory.buffer,ptr,len));
@@ -18,6 +18,7 @@ wasm=(await WebAssembly.instantiate(await readFile(process.argv[2]),{workbench_d
   set_composer(p,l){composer=JSON.parse(read(p,l));},
   post(p,l,b,s,id){writes.push([read(p,l),JSON.parse(read(b,s)),id]);},
   confirm_github_backup(p,l,id){backupConfirmations.push([JSON.parse(read(p,l)),id]);},
+  restore_github_backup(p,l,id){restoreConfirmations.push([JSON.parse(read(p,l)),id]);},
   put(){},
   patch(p,l,b,s,id){patches.push([read(p,l),JSON.parse(read(b,s)),id]);},
   delete_request(p,l,id){deletes.push([read(p,l),id]);},
@@ -540,5 +541,11 @@ assert.deepEqual(restorePreview.slice(0,2),['/api/github/backup/restore-preview'
 upload({id:reservation,projectId:project,destination:'/isolated/new-project',files:[{path:'note.txt'}]},
   (p,l)=>wasm.receive(restorePreview[2],200,p,l));
 assert.match(markup.get(90),/\/isolated\/new-project/);
+githubAction('backup-restore-confirm');
+githubAction('backup-restore-confirm');
+assert.equal(restoreConfirmations.length,1);
+assert.deepEqual(restoreConfirmations[0][0],{id:reservation});
+upload(null,(p,l)=>wasm.receive(restoreConfirmations[0][1],204,p,l));
+assert.equal(reads.at(-1)[0],'/api/github/backup/receipts');
 wasm.close_github_settings();
 console.log('备份确认、取消与待核对回执交互通过');

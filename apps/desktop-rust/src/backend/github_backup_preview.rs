@@ -52,7 +52,7 @@ pub(super) static EXCLUDED: LazyLock<Regex> = LazyLock::new(|| {
     r"(?i)^(?:\.env(?:\..*)?|\.git|\.codex|\.claude|\.ssh|\.npmrc|\.pypirc|\.netrc|id_rsa|id_ed25519|keys?|auth\.json|token(?:[.-].*)?|\.tmp|tmp|logs|sessions?|node_modules|cache|\.cache|\.ds_store|.*(?:credentials|secrets).*|.*\.(?:key|pem|p12|pfx|jks|keystore))$"
 ).expect("static file exclusion pattern")
 });
-static SECRET: LazyLock<BytesRegex> = LazyLock::new(|| {
+pub(super) static SECRET: LazyLock<BytesRegex> = LazyLock::new(|| {
     BytesRegex::new(
     r#"(?i-u)(?:-----BEGIN (?:[A-Z ]+)?PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})|\bBearer\s+[A-Za-z0-9_.-]{16,}|(?:api[_-]?key|password|secret|(?:access|auth|refresh)[_-]?token|token)["']?\s*[=:]\s*["']?[^\s"']{8,}|https?://[^\s/@]+:[^\s/@]+@)"#
 ).expect("static content exclusion pattern")
@@ -596,7 +596,7 @@ pub(super) fn safe_name(name: &str) -> bool {
             })
 }
 
-fn binary(bytes: &[u8]) -> bool {
+pub(super) fn binary(bytes: &[u8]) -> bool {
     bytes.starts_with(b"MZ")
         || matches!(
             bytes.get(..4),

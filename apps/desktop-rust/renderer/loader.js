@@ -344,7 +344,7 @@ function request(path, options, id) {
         clearTimeout(githubBackupPoll);
         if (result.ok && !settingsPage.hidden) {
           const receipts = JSON.parse(decoder.decode(body));
-          if (Array.isArray(receipts) && receipts.some(row => row.state === 'uploading')) {
+          if (Array.isArray(receipts) && receipts.some(row => ['uploading', 'restoring'].includes(row.state))) {
             githubBackupPoll = setTimeout(() => {
               if (!settingsPage.hidden) transfer('{"kind":"backup-refresh"}', (ptr, len) => wasm.github_settings_action(ptr, len));
             }, 2000);
@@ -621,6 +621,12 @@ const dom = {
     void Promise.resolve().then(() => window.__TAURI_INTERNALS__.invoke('workbench_confirm_github_backup', args))
       .then(receipt => deliver(id, receipt ? 202 : 204, new TextEncoder().encode(JSON.stringify(receipt))))
       .catch(error => deliver(id, 409, new TextEncoder().encode(JSON.stringify({ error: String(error) }))));
+  },
+  restore_github_backup(body, size, id) {
+    const args = JSON.parse(read(body, size));
+    void Promise.resolve().then(() => window.__TAURI_INTERNALS__.invoke('workbench_restore_github_backup', args))
+      .then(receipt => deliver(id, receipt ? 202 : 204, encoder.encode(JSON.stringify(receipt))))
+      .catch(error => deliver(id, 409, encoder.encode(JSON.stringify({ error: String(error) }))));
   },
   put(ptr, len, body, size, id) {
     request(read(ptr, len), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: read(body, size) }, id);
@@ -5305,7 +5311,7 @@ try {
   };
   githubSettings.addEventListener('click', event => {
     const button = event.target.closest('[data-github-action]');
-    if (button && (button.dataset.githubAction !== 'backup-confirm' || event.isTrusted)) {
+    if (button && (!['backup-confirm', 'backup-restore-confirm'].includes(button.dataset.githubAction) || event.isTrusted)) {
       githubAction(button.dataset.githubAction, button.dataset.githubValue);
     }
   });

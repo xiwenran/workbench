@@ -199,6 +199,13 @@ pub struct Server {
 }
 
 impl Server {
+    pub(crate) fn github_restore_action(
+        &self,
+        id: String,
+    ) -> Result<(String, impl std::future::Future<Output = Result<Value, String>> + Send + 'static), String> {
+        github::native_restore_action(Arc::clone(&self.backend), id)
+    }
+
     pub(crate) fn github_backup_action(
         &self,
         id: String,

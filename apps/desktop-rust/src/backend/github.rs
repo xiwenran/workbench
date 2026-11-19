@@ -180,7 +180,9 @@ pub(super) async fn handle(
                 let plan = backup_upload::restoration::preview(app_data, &backend.workspace, &input, |args| {
                     run_backup(app_data, args, None, backup_upload::READBACK_LIMIT)
                 })?;
-                Ok(plan.response())
+                let response = plan.response();
+                backend.github.lock().map_err(|_| STORAGE)?.backup.restores.remember(plan);
+                Ok(response)
             }
             Action::SaveMapping if uri.query().is_none() => backend
                 .github
@@ -205,6 +207,18 @@ pub(super) fn native_backup_action(
         .backup.describe(&id, &confirmation).map_err(|error| error.2.to_owned())?;
     Ok((description, async move {
         backup_upload::start(backend, id, confirmation).await.map_err(|error| error.2.to_owned())
+    }))
+}
+
+pub(super) fn native_restore_action(
+    backend: Arc<Backend>,
+    id: String,
+) -> std::result::Result<(String, impl std::future::Future<Output = std::result::Result<Value, String>> + Send + 'static), String> {
+    let state = backend.github.lock().map_err(|_| STORAGE.2.to_owned())?;
+    let description = state.backup.restores.describe(&id, state.backup.active.is_some()).map_err(|error| error.2.to_owned())?;
+    drop(state);
+    Ok((description, async move {
+        backup_upload::restoration::start(backend, id).await.map_err(|error| error.2.to_owned())
     }))
 }
 

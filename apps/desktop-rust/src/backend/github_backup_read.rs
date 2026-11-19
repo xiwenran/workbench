@@ -75,7 +75,8 @@ pub(super) fn receipt(id: &str, row: &Value, active: bool) -> Result<Value> {
     let (state, message) = match state {
         "uploading" | "unknown" if active => ("uploading", message),
         "uploading" => ("unknown", "上传尚无结束回执，请核对结果。"),
-        "restoring" => ("partial", "旧版恢复尚无结束回执，请核对恢复目录。"),
+        "restoring" if active => (state, message),
+        "restoring" => ("partial", "恢复尚无结束回执，请核对恢复目录。"),
         "complete" | "unknown" | "failed" | "restored" | "partial" => (state, message),
         _ => return Err(RECEIPT_ERROR),
     };
@@ -110,6 +111,15 @@ pub(super) fn receipt(id: &str, row: &Value, active: bool) -> Result<Value> {
     {
         result["state"] = "partial".into();
         result["message"] = "旧版恢复回执缺少提交或恢复目录，请核对结果。".into();
+    }
+    if result["state"] == "restored" && row.get("restoreTarget").is_some() {
+        let current = result["restoredPath"].as_str().map(Path::new)
+            .zip(serde_json::from_value::<crate::file_identity::Identity>(row["restoreIdentity"].clone()).ok())
+            .is_some_and(|(path, identity)| crate::file_identity::matches_directory(path, &identity));
+        if !current {
+            result["state"] = "partial".into();
+            result["message"] = "恢复目录身份已变化，请核对回执。".into();
+        }
     }
     Ok(result)
 }

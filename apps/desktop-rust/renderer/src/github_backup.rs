@@ -1,4 +1,6 @@
-use super::super::{confirm_github_backup, get, next_request, post, transcript::escape};
+use super::super::{
+    confirm_github_backup, get, next_request, post, restore_github_backup, transcript::escape,
+};
 use serde_json::{json, Value};
 use std::fmt::Write;
 
@@ -14,6 +16,7 @@ pub(super) struct Backup {
     confirm_request: Option<u32>,
     reconcile_request: Option<u32>,
     restore_preview_request: Option<u32>,
+    restore_request: Option<u32>,
     restore_plan: Option<Value>,
     approved: bool,
     error: String,
@@ -175,6 +178,25 @@ impl Backup {
         };
     }
 
+    pub(super) fn restore_confirm(&mut self) {
+        if self.restore_request.is_some() {
+            return;
+        }
+        let Some(id) = self
+            .restore_plan
+            .as_ref()
+            .and_then(|plan| plan["id"].as_str())
+        else {
+            return;
+        };
+        let body = json!({"id":id}).to_string();
+        let request = next_request();
+        self.restore_plan = None;
+        self.restore_request = Some(request);
+        self.error.clear();
+        unsafe { restore_github_backup(body.as_ptr(), body.len(), request) };
+    }
+
     pub(super) fn receive(&mut self, request: u32, status: u32, data: Option<&Value>) -> bool {
         let value = data.filter(|_| status == 200);
         let ready = if self.restore_preview_request == Some(request) {
@@ -187,6 +209,10 @@ impl Backup {
                 })
                 .cloned();
             self.restore_plan.is_some()
+        } else if self.restore_request == Some(request) {
+            self.restore_request = None;
+            self.refresh();
+            matches!(status, 202 | 204)
         } else if self.reconcile_request == Some(request) {
             self.reconcile_request = None;
             value
@@ -319,6 +345,9 @@ impl Backup {
         if self.restore_preview_request.is_some() {
             html.push_str("<p role=\"status\">正在读取恢复文件清单…</p>");
         }
+        if self.restore_request.is_some() {
+            html.push_str("<p role=\"status\">正在提交恢复确认…</p>");
+        }
         if available {
             if let Some(plan) = &self.restore_plan {
                 let files = plan["files"]
@@ -335,7 +364,7 @@ impl Backup {
                     )
                     .unwrap();
                 }
-                html.push_str("</ul></details></div>");
+                html.push_str("</ul></details><div class=\"dialog-actions\"><button type=\"button\" class=\"settings-primary\" data-github-action=\"backup-restore-confirm\">恢复到新目录</button></div></div>");
             }
         }
         match self.receipts.as_deref() {

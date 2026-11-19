@@ -74,6 +74,29 @@ fn document_stop_only_signals_the_named_active_run() {
 }
 
 #[tauri::command]
+pub async fn workbench_restore_github_backup(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    id: String,
+) -> Result<Option<Value>, String> {
+    verify_origin(&window, &origin)?;
+    let (description, submit) = host.lock().map_err(|_| "工作台服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?.github_restore_action(id)?;
+    let decision = rfd::AsyncMessageDialog::new()
+        .set_parent(&window)
+        .set_title("确认恢复到新项目")
+        .set_description(description)
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show()
+        .await;
+    if decision != rfd::MessageDialogResult::Yes {
+        return Ok(None);
+    }
+    submit.await.map(Some)
+}
+
+#[tauri::command]
 pub async fn workbench_confirm_github_backup(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,

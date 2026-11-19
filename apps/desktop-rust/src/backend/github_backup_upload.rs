@@ -50,6 +50,7 @@ const REMOTE: Failure = Failure(
 pub(super) struct Approvals {
     pending: HashMap<String, (Instant, source::Plan)>,
     pub(super) active: Option<String>,
+    pub(super) restores: restoration::Pending,
 }
 
 impl Approvals {
@@ -219,6 +220,16 @@ struct Receipt<'a> {
 
 impl<'a> Receipt<'a> {
     fn create(app_data: &'a Path, plan: &source::Plan) -> Result<Self> {
+        let id = plan.response["id"]
+            .as_str()
+            .filter(|id| is_thread_id(id))
+            .ok_or(STALE)?;
+        let row = json!({"id":id,"repository":plan.response["repository"],"prefix":plan.response["prefix"],
+            "repositoryId":plan.response["repositoryId"],"state":"uploading","message":"正在复核并冻结已确认的文件清单。"});
+        Self::new(app_data, id, row)
+    }
+
+    fn new(app_data: &'a Path, id: &str, row: Value) -> Result<Self> {
         let root = app_directory(app_data)?;
         match root.create_dir("project-backups") {
             Ok(()) => (),
@@ -228,12 +239,6 @@ impl<'a> Receipt<'a> {
         let dir = root
             .open_dir_nofollow("project-backups")
             .map_err(|_| STORAGE)?;
-        let id = plan.response["id"]
-            .as_str()
-            .filter(|id| is_thread_id(id))
-            .ok_or(STALE)?;
-        let row = json!({"id":id,"repository":plan.response["repository"],"prefix":plan.response["prefix"],
-            "repositoryId":plan.response["repositoryId"],"state":"uploading","message":"正在复核并冻结已确认的文件清单。"});
         let mut receipt = Self {
             app_data,
             dir,
@@ -492,9 +497,13 @@ fn remote_manifest(
 const MAX_MANIFEST: u64 = 8 * 1024 * 1024;
 
 fn checked_manifest(blob: &Value, oid: &str) -> Result<Vec<u8>> {
+    checked_blob(blob, oid, MAX_MANIFEST)
+}
+
+fn checked_blob(blob: &Value, oid: &str, limit: u64) -> Result<Vec<u8>> {
     let size = blob["size"]
         .as_u64()
-        .filter(|size| *size <= MAX_MANIFEST)
+        .filter(|size| *size <= limit)
         .ok_or(REMOTE)?;
     if blob["encoding"] != "base64" || blob["sha"] != oid {
         return Err(REMOTE);

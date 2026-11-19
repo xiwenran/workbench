@@ -1,16 +1,23 @@
 use super::{
-    backup, is_thread_id, remote_manifest, snapshot_tree, source, Failure, Output, Result,
-    Workspace, REMOTE,
+    backup, checked_blob, is_thread_id, remote_manifest, run_backup, snapshot_tree, source, Active,
+    Backend, Failure, Output, Receipt, Result, Workspace, MAX_PREVIEWS, PENDING, PREVIEW_TTL,
+    READBACK_LIMIT, REMOTE, STORAGE,
 };
-use crate::file_identity::Identity;
-use cap_std::fs::Dir;
+use crate::{
+    file_identity::{identify, Identity},
+    workspace::DirectoryInput,
+};
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, OpenOptions};
 use hyper::StatusCode;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    io::ErrorKind,
+    io::{ErrorKind, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
 };
 
 const INVALID: Failure = Failure(
@@ -23,6 +30,13 @@ const OUTPUT: Failure = Failure(
     "RESTORE_DIRECTORY_CHANGED",
     "恢复目录不可用或已被占用，请核对回执",
 );
+const REGISTER: Failure = Failure(
+    StatusCode::CONFLICT,
+    "RESTORE_REGISTRATION_FAILED",
+    "文件已保存，新项目登记未完成，请核对恢复目录",
+);
+const BLOB_OUTPUT_LIMIT: u64 = 74 * 1024 * 1024;
+
 pub(in crate::backend::github) struct Plan {
     id: String,
     project: String,
@@ -42,6 +56,7 @@ struct RestoreFile {
     path: String,
     size: u64,
     digest: String,
+    oid: String,
 }
 
 impl Plan {
@@ -62,6 +77,58 @@ impl Plan {
         json!({"id":self.id,"projectId":self.project,"projectName":self.project_name,"repository":self.repository,
             "commit":self.commit,"prefix":self.prefix,"destination":self.destination(),
             "files":files,"totalBytes":self.bytes})
+    }
+}
+
+#[derive(Default)]
+pub(in crate::backend::github) struct Pending(HashMap<String, (Instant, Plan)>);
+
+impl Pending {
+    pub(in crate::backend::github) fn remember(&mut self, plan: Plan) {
+        self.0.retain(|_, (time, saved)| {
+            time.elapsed() <= PREVIEW_TTL && saved.project != plan.project
+        });
+        if self.0.len() >= MAX_PREVIEWS {
+            if let Some(oldest) = self
+                .0
+                .iter()
+                .min_by_key(|(_, (time, _))| *time)
+                .map(|(id, _)| id.clone())
+            {
+                self.0.remove(&oldest);
+            }
+        }
+        self.0.insert(plan.id.clone(), (Instant::now(), plan));
+    }
+
+    fn checked(&self, id: &str, active: bool) -> Result<&Plan> {
+        if active {
+            return Err(PENDING);
+        }
+        if !is_thread_id(id) {
+            return Err(INVALID);
+        }
+        let (time, plan) = self.0.get(id).ok_or(INVALID)?;
+        if time.elapsed() > PREVIEW_TTL {
+            return Err(INVALID);
+        }
+        Ok(plan)
+    }
+
+    pub(in crate::backend::github) fn describe(&self, id: &str, active: bool) -> Result<String> {
+        let plan = self.checked(id, active)?;
+        Ok(format!(
+            "将 {} 的快照中 {} 个文件（{} 字节）恢复到以下新目录：\n{}",
+            plan.repository,
+            plan.files.len(),
+            plan.bytes,
+            plan.destination().display()
+        ))
+    }
+
+    fn take(&mut self, id: &str, active: bool) -> Result<Plan> {
+        self.checked(id, active)?;
+        self.0.remove(id).map(|(_, plan)| plan).ok_or(INVALID)
     }
 }
 
@@ -256,6 +323,7 @@ fn manifest_files(
             path: path.into(),
             size,
             digest: digest.into(),
+            oid: oid.into(),
         });
     }
     if value["totalBytes"] != total {
@@ -303,8 +371,260 @@ fn verify_binding(
     Ok(())
 }
 
+pub(in crate::backend::github) async fn start(backend: Arc<Backend>, id: String) -> Result<Value> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::task::spawn_blocking(move || {
+        let plan = backend
+            .github
+            .lock()
+            .map_err(|_| STORAGE)
+            .and_then(|mut state| {
+                let active = state.backup.active.is_some();
+                let plan = state.backup.restores.take(&id, active)?;
+                state.backup.active = Some(id.clone());
+                Ok(plan)
+            });
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(error) => {
+                let _ = tx.send(Err(error));
+                return;
+            }
+        };
+        let _job = Active {
+            backend: &backend,
+            id: &id,
+        };
+        let app = &backend.engine.app_data;
+        let mut receipt = match new_receipt(app, &plan) {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                let _ = tx.send(Err(error));
+                return;
+            }
+        };
+        let _ = tx.send(Ok(receipt.row.clone()));
+        finish(&mut receipt, app, &backend.workspace, &plan, |args| {
+            let limit = if args[5].contains("/git/blobs/") {
+                BLOB_OUTPUT_LIMIT
+            } else {
+                READBACK_LIMIT
+            };
+            run_backup(app, args, None, limit)
+        });
+    });
+    rx.await.map_err(|_| STORAGE)?
+}
+
+fn new_receipt<'a>(app: &'a Path, plan: &Plan) -> Result<Receipt<'a>> {
+    let row = json!({"id":plan.id,"repository":plan.repository,"prefix":plan.prefix,"commit":plan.commit,
+        "restoreTarget":plan.destination(),"state":"restoring","message":"正在下载并核对快照文件。"});
+    Receipt::new(app, &plan.id, row)
+}
+
+fn finish(
+    receipt: &mut Receipt<'_>,
+    app: &Path,
+    workspace: &Workspace,
+    plan: &Plan,
+    mut read: impl FnMut(&[&str]) -> Result<Output>,
+) {
+    let (state, message) = match write_files(receipt, app, workspace, plan, &mut read) {
+        Ok(()) => ("restored", "文件已校验并登记为新项目。"),
+        Err(Failure(_, _, message)) => ("partial", message),
+    };
+    receipt.row["state"] = state.into();
+    receipt.row["message"] = message.into();
+    if receipt.save().is_err() {
+        eprintln!("工作台 GitHub 恢复回执更新失败，原回执保留");
+    }
+}
+
+fn write_files(
+    receipt: &mut Receipt<'_>,
+    app: &Path,
+    workspace: &Workspace,
+    plan: &Plan,
+    read: &mut impl FnMut(&[&str]) -> Result<Output>,
+) -> Result<()> {
+    verify_binding(app, workspace, plan, read)?;
+    let mut staged = tempfile::tempfile().map_err(|_| OUTPUT)?;
+    for file in &plan.files {
+        let blob = backup::api(
+            read,
+            &format!("repos/{}/git/blobs/{}", plan.repository, file.oid),
+            "{sha,size,content,encoding}",
+        )?;
+        let bytes = checked_blob(&blob, &file.oid, file.size)?;
+        if bytes.len() as u64 != file.size
+            || !matches_digest(file, &bytes)
+            || source::SECRET.is_match(&bytes)
+            || source::binary(&bytes)
+        {
+            return Err(REMOTE);
+        }
+        staged.write_all(&bytes).map_err(|_| OUTPUT)?;
+    }
+    verify_binding(app, workspace, plan, read)?;
+    staged.seek(SeekFrom::Start(0)).map_err(|_| OUTPUT)?;
+    let root = open_project_root(&plan.root)?;
+    if source::directory_identity(&root).map_err(|_| OUTPUT)? != plan.root_identity {
+        return Err(OUTPUT);
+    }
+    let leaf = plan.leaf();
+    let output = create_directory(&root, &leaf)?;
+    let identity = source::directory_identity(&output).map_err(|_| OUTPUT)?;
+    let destination = plan.destination();
+    receipt.row["restoredPath"] = serde_json::to_value(&destination).map_err(|_| OUTPUT)?;
+    receipt.row["restoreIdentity"] = serde_json::to_value(&identity).map_err(|_| OUTPUT)?;
+    receipt.row["message"] = "正在保存已校验的文件。".into();
+    receipt.save()?;
+
+    let mut directories = HashMap::new();
+    let mut installed = Vec::with_capacity(plan.files.len());
+    for file in &plan.files {
+        check_destination(plan, &identity)?;
+        let mut bytes = vec![0; file.size as usize];
+        staged.read_exact(&mut bytes).map_err(|_| OUTPUT)?;
+        if !matches_digest(file, &bytes) {
+            return Err(OUTPUT);
+        }
+        let (parent, name) = file
+            .path
+            .rsplit_once('/')
+            .unwrap_or(("", file.path.as_str()));
+        let target = owned_directory(&output, parent, &mut directories, true)?;
+        let mut options = OpenOptions::new();
+        options
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .follow(FollowSymlinks::No);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut written = target.open_with(name, &options).map_err(|_| OUTPUT)?;
+        written
+            .write_all(&bytes)
+            .and_then(|_| written.sync_all())
+            .map_err(|_| OUTPUT)?;
+        written
+            .seek(SeekFrom::Start(0))
+            .and_then(|_| written.read_exact(&mut bytes))
+            .map_err(|_| OUTPUT)?;
+        if !matches_digest(file, &bytes) {
+            return Err(OUTPUT);
+        }
+        let meta = written.metadata().map_err(|_| OUTPUT)?;
+        let stamp = meta.modified().map_err(|_| OUTPUT)?;
+        let file_id = identify(&written.into_std()).map_err(|_| OUTPUT)?;
+        installed.push((parent, name, file_id, stamp, bytes.len() as u64));
+    }
+
+    let actual = check_destination(plan, &identity)?;
+    for (parent, name, file_id, stamp, size) in installed {
+        let dir = owned_directory(&actual, parent, &mut directories, false)?;
+        let mut options = OpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+        let file = dir.open_with(name, &options).map_err(|_| OUTPUT)?;
+        let meta = file.metadata().map_err(|_| OUTPUT)?;
+        if !meta.is_file()
+            || meta.len() != size
+            || meta.modified().map_err(|_| OUTPUT)? != stamp
+            || identify(&file.into_std()).map_err(|_| OUTPUT)? != file_id
+        {
+            return Err(OUTPUT);
+        }
+    }
+    let input = DirectoryInput::parse(
+        &json!({"cwd":destination,"name":format!("{}（恢复）",plan.project_name)}),
+        true,
+    )
+    .map_err(|_| REGISTER)?;
+    workspace
+        .register_restored_directory(input, &identity)
+        .map_err(|_| REGISTER)?;
+    check_destination(plan, &identity)?;
+    Ok(())
+}
+
+fn check_destination(plan: &Plan, identity: &Identity) -> Result<Dir> {
+    let root = open_project_root(&plan.root)?;
+    if source::directory_identity(&root).map_err(|_| OUTPUT)? != plan.root_identity {
+        return Err(OUTPUT);
+    }
+    let current = root.open_dir_nofollow(plan.leaf()).map_err(|_| OUTPUT)?;
+    if source::directory_identity(&current).map_err(|_| OUTPUT)? != *identity {
+        return Err(OUTPUT);
+    }
+    Ok(current)
+}
+
+fn create_directory(root: &Dir, name: &str) -> Result<Dir> {
+    #[cfg(unix)]
+    {
+        use cap_std::fs::{DirBuilder, DirBuilderExt};
+        root.create_dir_with(name, DirBuilder::new().mode(0o700))
+            .map_err(|_| OUTPUT)?;
+    }
+    #[cfg(not(unix))]
+    root.create_dir(name).map_err(|_| OUTPUT)?;
+    let folder = root.open_dir_nofollow(name).map_err(|_| OUTPUT)?;
+    if folder.entries().map_err(|_| OUTPUT)?.next().is_some() {
+        return Err(OUTPUT);
+    }
+    Ok(folder)
+}
+
+fn owned_directory(
+    root: &Dir,
+    relative: &str,
+    ids: &mut HashMap<String, Identity>,
+    create: bool,
+) -> Result<Dir> {
+    let mut dir = root.try_clone().map_err(|_| OUTPUT)?;
+    let mut prefix = String::new();
+    for part in relative.split('/').filter(|part| !part.is_empty()) {
+        let key = if prefix.is_empty() {
+            part.to_owned()
+        } else {
+            format!("{prefix}/{part}")
+        };
+        dir = match ids.get(&key) {
+            Some(expected) => {
+                let opened = dir.open_dir_nofollow(part).map_err(|_| OUTPUT)?;
+                if source::directory_identity(&opened).map_err(|_| OUTPUT)? != *expected {
+                    return Err(OUTPUT);
+                }
+                opened
+            }
+            None if create => {
+                let opened = create_directory(&dir, part)?;
+                ids.insert(
+                    key.clone(),
+                    source::directory_identity(&opened).map_err(|_| OUTPUT)?,
+                );
+                opened
+            }
+            None => return Err(OUTPUT),
+        };
+        prefix = key;
+    }
+    Ok(dir)
+}
+
+fn matches_digest(file: &RestoreFile, bytes: &[u8]) -> bool {
+    format!("{:x}", Sha256::digest(bytes)) == file.digest
+}
 #[test]
-fn github_backup_restore_preview_checks_snapshot_and_reserves_no_files() {
+fn github_backup_restore_writes_verified_files_and_rejects_replaced_directories() {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     use std::fs;
     let fixture = tempfile::tempdir().unwrap();
@@ -339,6 +659,7 @@ fn github_backup_restore_preview_checks_snapshot_and_reserves_no_files() {
     let tree_root = "c".repeat(40);
     let tree_namespace = "d".repeat(40);
     let tree_snapshot = "e".repeat(40);
+    let corrupt = std::cell::Cell::new(false);
     let tree_row = |name: &str, sha: &str| json!({"truncated":false,"tree":[{"path":name,"mode":"040000","type":"tree","sha":sha}]});
     let blob = |sha: &str, bytes: &[u8]| json!({"sha":sha,"size":bytes.len(),"encoding":"base64","content":STANDARD.encode(bytes)});
     let read = |args: &[&str]| {
@@ -373,6 +694,9 @@ fn github_backup_restore_preview_checks_snapshot_and_reserves_no_files() {
             url if url == format!("repos/sample/archive/git/blobs/{manifest_oid}") => {
                 blob(&manifest_oid, &manifest)
             }
+            url if url == format!("repos/sample/archive/git/blobs/{oid}") => {
+                blob(&oid, if corrupt.get() { b"damaged" } else { contents })
+            }
             _ => panic!("unexpected restore GET"),
         };
         Ok(Output {
@@ -388,6 +712,60 @@ fn github_backup_restore_preview_checks_snapshot_and_reserves_no_files() {
     assert!(plan.destination().starts_with(&projects));
     assert!(!plan.destination().exists());
     assert!(!app.join("project-backups").exists());
+    let mut pending = Pending::default();
+    let id = plan.id.clone();
+    pending.remember(plan);
+    assert!(pending.take(&id, true).is_err());
+    let plan = pending.take(&id, false).unwrap();
+    assert!(pending.take(&id, false).is_err());
+    let mut receipt = new_receipt(&app, &plan).unwrap();
+    finish(&mut receipt, &app, &workspace, &plan, read);
+    assert_eq!(
+        receipt.row["state"], "restored",
+        "{}",
+        receipt.row["message"]
+    );
+    assert_eq!(
+        fs::read(plan.destination().join("notes/one.txt")).unwrap(),
+        contents
+    );
+    assert_eq!(
+        workspace.directories().unwrap()["directories"][0]["status"],
+        "available"
+    );
+    fs::rename(plan.destination(), projects.join("moved-fixture")).unwrap();
+    fs::create_dir(plan.destination()).unwrap();
+    assert_eq!(
+        workspace.directories().unwrap()["directories"][0]["status"],
+        "unavailable"
+    );
+    assert_eq!(
+        backup::receipt(&id, &receipt.row, false).unwrap()["state"],
+        "partial"
+    );
+    let receipt_path = app
+        .join("project-backups")
+        .join(format!("{id}.receipt.json"));
+    fs::rename(&receipt_path, root.join("moved-receipt.fixture")).unwrap();
+    assert_eq!(
+        workspace.directories().unwrap()["directories"][0]["status"],
+        "unavailable"
+    );
+
+    let occupied = preview(&app, &workspace, &query, read).unwrap();
+    fs::create_dir(occupied.destination()).unwrap();
+    let marker = occupied.destination().join("keep.txt");
+    fs::write(&marker, b"keep").unwrap();
+    let mut receipt = new_receipt(&app, &occupied).unwrap();
+    finish(&mut receipt, &app, &workspace, &occupied, read);
+    assert_eq!(receipt.row["state"], "partial");
+    assert_eq!(fs::read(marker).unwrap(), b"keep");
+    let damaged = preview(&app, &workspace, &query, read).unwrap();
+    corrupt.set(true);
+    let mut receipt = new_receipt(&app, &damaged).unwrap();
+    finish(&mut receipt, &app, &workspace, &damaged, read);
+    assert_eq!(receipt.row["state"], "partial");
+    assert!(!damaged.destination().exists());
     assert_eq!(fs::read(original).unwrap(), b"original");
     assert!(super::super::route(&hyper::Method::POST, "/api/github/backup/restore").is_none());
 }

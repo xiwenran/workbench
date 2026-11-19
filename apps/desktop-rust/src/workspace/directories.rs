@@ -1,4 +1,7 @@
 use super::{exists_as_scoped_file, write_json, Workspace};
+use crate::file_identity::{matches_directory, Identity};
+use cap_fs_ext::DirExt;
+use cap_std::{ambient_authority, fs::Dir};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::error::Error;
@@ -64,6 +67,32 @@ impl From<Box<dyn Error>> for DirectoryUpdateError {
 }
 
 impl Workspace {
+    pub(crate) fn register_restored_directory(
+        &self,
+        input: DirectoryInput,
+        expected: &Identity,
+    ) -> Result<(), Box<dyn Error>> {
+        let _guard = self
+            .settings_guard
+            .lock()
+            .map_err(|_| "目录登记暂不可保存")?;
+        let mut entries = self.load_directories()?;
+        if input.cwd.parent() != Some(self.projects_root.as_path())
+            || !matches_directory(&input.cwd, expected)
+            || entries.len() >= LIMIT
+            || entries.iter().any(|entry| entry.cwd == input.cwd)
+        {
+            return Err("恢复目录已变化或已登记".into());
+        }
+        let path = input.cwd.clone();
+        entries.push(input);
+        write_json(&self.app_data.join(FILE), &directory_records(&entries))?;
+        if !matches_directory(&path, expected) {
+            return Err("恢复目录身份已变化".into());
+        }
+        Ok(())
+    }
+
     fn load_directories(&self) -> Result<Vec<DirectoryInput>, Box<dyn Error>> {
         let file = self.app_data.join(FILE);
         if !exists_as_scoped_file(&file)? {
@@ -93,7 +122,7 @@ impl Workspace {
             .lock()
             .map_err(|_| "目录登记暂不可读取")?;
         let directories = self.load_directories()?;
-        directory_list(directories)
+        self.directory_list(directories)
     }
 
     pub fn update_directory(
@@ -138,26 +167,77 @@ impl Workspace {
         } else {
             directories.retain(|entry| entry.cwd != input.cwd);
         }
-        let saved: Vec<_> = directories
-            .iter()
-            .map(|entry| json!({"cwd":entry.cwd,"name":entry.name}))
-            .collect();
-        write_json(&self.app_data.join(FILE), &json!(saved))?;
-        Ok(directory_list(directories)?)
+        write_json(&self.app_data.join(FILE), &directory_records(&directories))?;
+        Ok(self.directory_list(directories)?)
+    }
+
+    fn directory_list(&self, entries: Vec<DirectoryInput>) -> Result<Value, Box<dyn Error>> {
+        let mut directories = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let (status, message) = if self.restored_directory_current(&entry.cwd)? {
+                directory_status(&entry.cwd)?
+            } else {
+                (
+                    "unavailable",
+                    Some("恢复未完成或目录身份已变化，请核对恢复回执"),
+                )
+            };
+            let mut record = json!({"cwd":entry.cwd,"name":entry.name,"status":status});
+            if let Some(message) = message {
+                record["error"] = message.into();
+            }
+            directories.push(record);
+        }
+        Ok(json!({"directories":directories}))
+    }
+
+    fn restored_directory_current(&self, path: &Path) -> Result<bool, Box<dyn Error>> {
+        if path.parent() != Some(self.projects_root.as_path()) {
+            return Ok(true);
+        }
+        let Some(id) = path
+            .file_name()
+            .and_then(|leaf| leaf.to_str())
+            .and_then(|leaf| leaf.strip_prefix("restored-"))
+            .filter(|id| crate::conversations::is_thread_id(id))
+        else {
+            return Ok(true);
+        };
+        let root = Dir::open_ambient_dir(&self.app_data, ambient_authority())?;
+        let folder = match root.open_dir_nofollow("project-backups") {
+            Ok(folder) => folder,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        let Some(bytes) =
+            super::read_scoped_bytes(&folder, &format!("{id}.receipt.json"), 64 * 1024)?
+        else {
+            return Ok(false);
+        };
+        let receipt: Value = serde_json::from_slice(&bytes)?;
+        if receipt.get("restoreTarget").is_none() {
+            return Ok(receipt["id"] == id
+                && receipt["state"] == "restored"
+                && receipt["restoredPath"].as_str().map(Path::new) == Some(path));
+        }
+        if receipt["id"] != id
+            || receipt["state"] != "restored"
+            || receipt["restoreTarget"].as_str().map(Path::new) != Some(path)
+        {
+            return Ok(false);
+        }
+        let identity: Identity = serde_json::from_value(receipt["restoreIdentity"].clone())?;
+        Ok(matches_directory(path, &identity))
     }
 }
 
-fn directory_list(entries: Vec<DirectoryInput>) -> Result<Value, Box<dyn Error>> {
-    let mut directories = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let (status, message) = directory_status(&entry.cwd)?;
-        let mut record = json!({"cwd":entry.cwd,"name":entry.name,"status":status});
-        if let Some(message) = message {
-            record["error"] = message.into();
-        }
-        directories.push(record);
-    }
-    Ok(json!({"directories":directories}))
+fn directory_records(entries: &[DirectoryInput]) -> Value {
+    Value::Array(
+        entries
+            .iter()
+            .map(|entry| json!({"cwd":entry.cwd,"name":entry.name}))
+            .collect(),
+    )
 }
 
 fn directory_status(path: &Path) -> Result<(&'static str, Option<&'static str>), Box<dyn Error>> {
