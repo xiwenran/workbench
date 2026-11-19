@@ -18,7 +18,11 @@ use uuid::Uuid;
 #[cfg(target_os = "macos")]
 mod approval;
 #[cfg(target_os = "macos")]
+mod bridge;
+#[cfg(target_os = "macos")]
 mod device;
+#[cfg(target_os = "macos")]
+mod job;
 #[cfg(target_os = "macos")]
 mod transfer;
 
@@ -655,21 +659,29 @@ impl Runner {
                     .to_owned()
             }
         };
-        payload["device_receipt_sha256"] = json!(transfer::run(
+        let digest = transfer::run(
             backend,
             project,
             note,
             run,
             self,
             &binding.serial,
-            &expected
-        )?);
+            &expected,
+        )?;
         if backend.closing.load(std::sync::atomic::Ordering::Acquire) {
             return Err("工作台已关闭，保留手机原任务".into());
         }
-        payload["native_started_at"] = json!(clock);
-        payload["native_elapsed_seconds"] = json!(started.elapsed().as_secs_f64());
-        self.invoke("resume", &payload).map(|_| ())
+        job::resume(
+            backend,
+            project,
+            note,
+            run,
+            self,
+            &binding.serial,
+            &digest,
+            started,
+            &clock,
+        )
     }
 
     #[cfg(target_os = "macos")]

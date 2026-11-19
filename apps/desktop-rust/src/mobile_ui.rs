@@ -267,12 +267,19 @@ fn log_line(line: &[u8], remaining: &mut usize) {
     }
 }
 
-struct Lines<R> {
+pub(crate) struct Lines<R> {
     pipe: R,
     pending: Vec<u8>,
 }
 impl<R: Read + AsRawFd> Lines<R> {
-    fn next(
+    pub(crate) fn new(pipe: R) -> Self {
+        Self {
+            pipe,
+            pending: Vec::new(),
+        }
+    }
+
+    pub(crate) fn next(
         &mut self,
         deadline: Option<Instant>,
         limit: usize,

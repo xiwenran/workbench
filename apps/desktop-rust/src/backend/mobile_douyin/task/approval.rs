@@ -145,15 +145,32 @@ fn record(
     {
         return Ok(None);
     }
+    let ended_text = receipt["verification"]["visual_review"]["time"]
+        .as_str()
+        .ok_or("原视觉验收时间缺失")?;
+    execution_report(receipt, ended_text, &receipt["status"])
+}
+
+pub(super) fn execution_report(
+    receipt: &Value,
+    ended_text: &str,
+    status: &Value,
+) -> Result<Option<Value>, String> {
+    let execution = &receipt["timing"]["executions"];
+    if execution.is_null() {
+        return Ok(None);
+    }
+    let executions = execution.as_array().ok_or("原手机耗时记录格式无效")?;
+    let Some(first) = executions.first() else {
+        return Ok(None);
+    };
     let began_text = first["started_at"]
         .as_str()
         .ok_or("原手机任务开始时间缺失")?;
     let began =
         PrimitiveDateTime::parse(began_text, OLD_TIME).map_err(|_| "原手机任务开始时间无效")?;
-    let ended_text = receipt["verification"]["visual_review"]["time"]
-        .as_str()
-        .ok_or("原视觉验收时间缺失")?;
-    let ended = PrimitiveDateTime::parse(ended_text, OLD_TIME).map_err(|_| "原视觉验收时间无效")?;
+    let ended =
+        PrimitiveDateTime::parse(ended_text, OLD_TIME).map_err(|_| "原手机任务结束时间无效")?;
     let elapsed = (ended - began).as_seconds_f64();
     let seconds = |value: &Value| {
         value
@@ -181,10 +198,10 @@ fn record(
     let outside = ms((elapsed - active).max(0.0));
     let other = ms((active - phases.values().sum::<f64>()).max(0.0));
     Ok(Some(
-        json!({"status":"verified","started_at":began_text,"ended_at":ended_text,
+        json!({"status":status,"started_at":began_text,"ended_at":ended_text,
         "total_seconds":ms(elapsed),"execution_seconds":ms(active),"outside_execution_seconds":outside,
         "phase_seconds":phases,"connection_and_navigation_seconds":other,"failed_executions":failed,
-        "code_changed":code_changed,"uninterrupted":executions.len()==1 && failed==0,"executions":executions}),
+        "code_changed":code_changed,"uninterrupted":status=="verified" && executions.len()==1 && failed==0,"executions":executions}),
     ))
 }
 
