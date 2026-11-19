@@ -434,6 +434,7 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
     };
     use crate::codex::Runtime;
     use serde_json::json;
+    use std::{io::Write, net::TcpStream};
     use std::{fs, path::PathBuf, sync::Mutex, time::Duration};
 
     let fixture = tempfile::tempdir().unwrap();
@@ -562,6 +563,36 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         changed["expectedRevision"] = created["template"]["revision"].clone();
         let revised = save("notes:template-save", json!({"key":key,"template":changed})).await.unwrap();
         assert_eq!(revised["template"]["name"], "改名样例");
+        let origin = server.origin();
+        let host = origin.strip_prefix("http://").unwrap();
+        let post = |path: &str, headers: &str, body: &str| {
+            let mut socket = TcpStream::connect(host).unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            write!(socket, "POST {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n{body}", body.len()).unwrap();
+            let mut response = String::new();
+            socket.read_to_string(&mut response).unwrap();
+            response
+        };
+        let project_id = project["id"].as_str().unwrap();
+        let compose = format!("/api/projects/{project_id}/rongjing/compose");
+        let mut parameters = json!({"artifactId":"tuyan-cover::1700000000001","imageIndex":2,"templateKey":key});
+        assert!(post(&compose, "", &parameters.to_string()).starts_with("HTTP/1.1 401"));
+        let exchange = post("/_desktop/session", &format!("x-tuyan-launch: {}\r\n", server.launch_code), "");
+        let cookie = exchange.lines().find_map(|line| line.strip_prefix("set-cookie: "))
+            .unwrap().split(';').next().unwrap();
+        let headers = format!("Cookie: {cookie}\r\n");
+        assert!(post(&compose, &headers, &parameters.to_string()).starts_with("HTTP/1.1 400"));
+        parameters["imageIndex"] = 0.into();
+        let response = post(&compose, &headers, &parameters.to_string());
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        let single: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let composed_path = Path::new(single["imagePath"].as_str().unwrap());
+        let number = single["artifactId"].as_str().unwrap().strip_prefix("rongjing::").unwrap();
+        assert_eq!(composed_path.parent(), Some(project_visuals.as_path()));
+        assert!(composed_path.file_name().unwrap().to_str().unwrap().starts_with(&format!("rongjing-{number}-")));
+        let composed = image::open(composed_path).unwrap().into_rgb8();
+        assert_eq!(composed.dimensions(), (640, 480));
+        assert_eq!(composed.get_pixel(320, 200).0, [40, 80, 120]);
         let texts = json!({"texts":[" 标题 ","标题","说明"]});
         assert!(call("notes:common-text-save", texts.clone(), None).await.is_err());
         let saved = save("notes:common-text-save", texts.clone()).await.unwrap();

@@ -275,6 +275,7 @@ pub(super) enum Action {
     Source(String, String),
     SourceThumbnail(String, String),
     Start(String),
+    ComposeArtifact(String),
     History(String),
     Job(String, String),
     Cancel(String, String),
@@ -345,6 +346,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
                     Some(Action::SourceThumbnail(project, (*source).into()))
                 }
                 (&Method::POST, ["jobs" | "operations"]) => Some(Action::Start(project)),
+                (&Method::POST, ["compose"]) => Some(Action::ComposeArtifact(project)),
                 (&Method::POST, ["collage-preview"]) => Some(Action::CollagePreview(project)),
                 (&Method::POST, ["preview-jobs"]) => Some(Action::StartMediaPreview(project)),
                 (&Method::GET, ["preview-jobs", id]) if is_thread_id(id) => Some(Action::ReadMediaPreview(project, (*id).into())),
@@ -421,7 +423,7 @@ pub(super) async fn handle(
         Action::CreateTemplate | Action::UpdateTemplate(_) | Action::TrashTemplate(_) | Action::DetectTemplate | Action::CreatePreview
             | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) | Action::StartMediaPreview(_)
             | Action::PreviewRestore | Action::CommitRestore | Action::RollbackRestore | Action::SaveCachePreferences
-            | Action::CachePreview | Action::CommitCacheCleanup => Some(16 * 1024),
+            | Action::CachePreview | Action::CommitCacheCleanup | Action::ComposeArtifact(_) => Some(16 * 1024),
         Action::SaveCollageTexts => Some(32 * 1024),
         Action::Start(_) | Action::CollagePreview(_) => Some(2 * 1024 * 1024),
         _ => None,
@@ -824,6 +826,10 @@ pub(super) fn execute(
                 StatusCode::CREATED,
                 start(backend, &root, &project, &input, None)?,
             ));
+        }
+        Action::ComposeArtifact(project) => {
+            let input = serde_json::from_slice(&body).map_err(|_| "合成参数无效")?;
+            compose_artifact(backend, &root, &project, &input)?
         }
         Action::History(project) => history(backend, &project_root(backend, &project)?, &project)?,
         Action::Job(project, id) => job(backend, &project_root(backend, &project)?, &project, &id)?,
@@ -2109,6 +2115,92 @@ fn self_project_changed(
     original: (u64, u64),
 ) -> Result<bool, String> {
     Ok(project_root(backend, id)? != path || writable_project(backend, id, path)? != original)
+}
+
+fn compose_artifact(
+    backend: &Backend,
+    media_root: &Path,
+    project: &str,
+    input: &Value,
+) -> Result<Value, String> {
+    let path = project_root(backend, project)?;
+    let identity = writable_project(backend, project, &path)?;
+    let directory =
+        Dir::open_ambient_dir(&path, ambient_authority()).map_err(|_| "项目目录不可用")?;
+    let opened = export_dir_id(&directory)?;
+    if (opened.device, opened.inode) != identity {
+        return Err("项目目录已变化".into());
+    }
+    let key = input["templateKey"].as_str().ok_or("请选择有效模板")?;
+    let source = json!({"artifactId":input["artifactId"], "imageIndex":input["imageIndex"]});
+    let _renderer = backend
+        .rongjing
+        .renderer
+        .lock()
+        .map_err(|_| "合成任务暂不可用")?;
+    let (_, bytes) = capture_reference(backend, project, &path, &source)?;
+    let template = template(media_root, key)?;
+    let background = unchanged(
+        &media_root.join("backgrounds"),
+        &template.background,
+        MAX_PREVIEW,
+        &template.digest,
+    )?;
+    let surface = if template.info["template_type"] == "document_paper" {
+        Surface::Paper
+    } else {
+        Surface::Screen
+    };
+    let result = media::compose(
+        decode(&bytes)?,
+        decode(&background)?,
+        template.points,
+        Fit::Contain,
+        0,
+        template.output,
+        0,
+        surface,
+    )?;
+    let mut encoded = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(result)
+        .write_to(&mut encoded, ImageFormat::Png)
+        .map_err(|_| "无法生成合成 PNG")?;
+
+    let current_project = || -> Result<(), String> {
+        if self_project_changed(backend, project, &path, identity)? {
+            return Err("合成所属项目已变化".into());
+        }
+        Ok(())
+    };
+    current_project()?;
+    match directory.create_dir("visuals") {
+        Ok(()) => (),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => (),
+        Err(_) => return Err("无法创建项目成品目录".into()),
+    }
+    let visuals = directory
+        .open_dir_nofollow("visuals")
+        .map_err(|_| "项目成品目录不可用")?;
+    let visuals_id = export_dir_id(&visuals)?;
+    let visuals_path = path.join("visuals");
+    let current_output = || -> Result<(), String> {
+        current_project()?;
+        if !export_directory_is_current(&visuals_path, &visuals_id) {
+            return Err("项目成品目录已变化".into());
+        }
+        Ok(())
+    };
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "无法读取成品时间")?
+        .as_millis();
+    let name = format!("rongjing-{timestamp}-{}.png", Uuid::new_v4().as_u128());
+    crate::workspace::write_record_checked(&visuals, &name, encoded.get_ref(), None, || {
+        current_output().map_err(io::Error::other)
+    })
+    .map_err(|error| format!("合成成品未能保存：{error}"))?;
+    current_output()?;
+    Ok(json!({"imagePath":visuals_path.join(name),"artifactId":format!("rongjing::{timestamp}")}))
 }
 
 fn source_directory(backend: &Backend, project: &str) -> Result<PathBuf, String> {
