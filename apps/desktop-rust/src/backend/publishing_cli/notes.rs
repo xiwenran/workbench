@@ -560,6 +560,14 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         let asset = call("notes:asset", json!({"file":document,"kind":"office"}), None).await.unwrap();
         assert_eq!(asset["name"], "资料.pptx");
         assert_eq!(asset["bytes"], b"isolated office registration fixture".len());
+        assert!(asset["assetId"].as_str().unwrap().ends_with(".pptx"));
+        let legacy_id = "10111213-1415-4617-8819-202122232425.pptx";
+        let legacy_root = Path::new(project["path"].as_str().unwrap()).join(".rongjing/assets");
+        fs::create_dir_all(&legacy_root).unwrap();
+        fs::write(legacy_root.join(legacy_id), b"office fixture").unwrap();
+        fs::write(legacy_root.join(format!("{legacy_id}.json")), json!({"assetId":legacy_id,"kind":"office","name":"原件.pptx","bytes":14}).to_string()).unwrap();
+        assert!(call("notes:operation", json!({"kind":"office","assetIds":[legacy_id],
+            "documentType":"word","maxPages":20,"backend":"auto"}), None).await.unwrap_err().contains("扩展名"));
         assert!(call("notes:operation", json!({"kind":"office","assetIds":[asset["assetId"]],
             "documentType":"word","maxPages":20,"backend":"auto"}), None).await.unwrap_err().contains("扩展名"));
         assert!(call("notes:operation", json!({"kind":"office","assetIds":[uuid::Uuid::new_v4().to_string()],

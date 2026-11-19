@@ -9,7 +9,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::fs::{self, File, Metadata};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{
@@ -270,10 +270,13 @@ enum SelectedAccess {
 
 pub(crate) struct SelectedDocument {
     path: PathBuf,
+    original_name: Option<String>,
     access: SelectedAccess,
     metadata: Metadata,
     identity: Identity,
     expected_snapshot: Option<DocumentSnapshot>,
+    #[cfg(target_os = "macos")]
+    unknown_download_origin: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -282,6 +285,48 @@ pub(crate) struct DocumentSnapshot {
     digest: [u8; 32],
     #[cfg(target_os = "macos")]
     quarantine: Option<Vec<u8>>,
+}
+
+impl DocumentSnapshot {
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn quarantine_marker(&self) -> Option<&[u8]> {
+        self.quarantine.as_deref()
+    }
+
+    pub(crate) fn digest_hex(&self) -> String {
+        format!("{:x}", sha2::digest::Output::<Sha256>::from(self.digest))
+    }
+    pub(crate) fn inspect(file: &mut File, format: Format) -> Result<Self, String> {
+        let size = file.metadata().map_err(|_| "资料大小不可核对")?.len();
+        if !(1..=MAX_BYTES).contains(&size) {
+            return Err("资料应为 512 MiB 以内的非空文件".into());
+        }
+        #[cfg(target_os = "macos")]
+        let quarantine = if matches!(format, Format::Pdf) {
+            None
+        } else {
+            platform::quarantine(file)?
+        };
+        file.rewind().map_err(|_| "资料内容无法读取")?;
+        let (bytes, digest) = copy_with_digest((&mut *file).take(MAX_BYTES + 1), io::sink())
+            .map_err(|_| "资料内容无法核对")?;
+        if bytes != size {
+            return Err("资料大小已变化".into());
+        }
+        #[cfg(target_os = "macos")]
+        if !matches!(format, Format::Pdf) && platform::quarantine(file)? != quarantine {
+            return Err("资料的 macOS 下载来源标记已变化".into());
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = format;
+        file.rewind().map_err(|_| "资料内容无法读取")?;
+        Ok(Self {
+            bytes,
+            digest,
+            #[cfg(target_os = "macos")]
+            quarantine,
+        })
+    }
 }
 
 pub(super) fn copy_with_digest(
@@ -329,6 +374,17 @@ impl SelectedDocument {
         Ok(selected)
     }
 
+    pub(crate) fn keep_name(mut self, name: String) -> Self {
+        self.original_name = Some(name);
+        self
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn unknown_download_origin(mut self) -> Self {
+        self.unknown_download_origin = true;
+        self
+    }
+
     fn capture(
         path: PathBuf,
         file: File,
@@ -345,10 +401,13 @@ impl SelectedDocument {
         };
         Ok(Self {
             path,
+            original_name: None,
             access,
             metadata,
             identity,
             expected_snapshot: None,
+            #[cfg(target_os = "macos")]
+            unknown_download_origin: false,
         })
     }
 
@@ -370,6 +429,9 @@ impl SelectedDocument {
     }
 
     fn display_name(&self) -> String {
+        if let Some(name) = &self.original_name {
+            return name.clone();
+        }
         let name = match &self.access {
             SelectedAccess::Folder(folder) => self.path.strip_prefix(&folder.path).ok(),
             SelectedAccess::File(_) => self.path.file_name().map(Path::new),
@@ -408,7 +470,11 @@ impl SelectedDocument {
             if platform::quarantine(&input)? != quarantine {
                 return Err("读取期间 macOS 下载来源标记已变化".into());
             }
-            platform::apply_quarantine(&copy, quarantine.as_deref())?;
+            let mark = quarantine.as_deref().or_else(|| {
+                self.unknown_download_origin
+                    .then_some(b"0081;00000000;Content Workbench;".as_slice())
+            });
+            platform::apply_quarantine(&copy, mark)?;
         }
         #[cfg(not(target_os = "macos"))]
         let _ = format;
@@ -681,7 +747,10 @@ fn prepare(
         return Err("PDF 页数无效".into());
     }
     let stem = source
-        .path
+        .original_name
+        .as_deref()
+        .map(Path::new)
+        .unwrap_or(&source.path)
         .file_stem()
         .unwrap_or_default()
         .to_string_lossy();

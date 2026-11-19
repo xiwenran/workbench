@@ -1618,7 +1618,7 @@ fn start(
             (ImageJob::Collage(job), total, Vec::new(), Some("collage"))
         }
         Some("office") => {
-            let job = office::Job::load(backend, project, input)?;
+            let job = office::Job::load(backend, project, &project_root, project_identity, input)?;
             let total = job.total();
             (ImageJob::Office(job), total, Vec::new(), Some("office"))
         }
@@ -1654,6 +1654,12 @@ fn start(
     let mut row = json!({"id":id,"projectId":project,"status":"running","total":total,"completed":0,"results":[]});
     if let Some(kind) = kind {
         row["kind"] = json!(kind);
+    }
+    if let ImageJob::Office(job) = &work {
+        let count = job.legacy_size_only_count();
+        if count > 0 {
+            row["sourceNotes"] = json!({"legacySizeOnlyCount":count,"message":"旧登记仅存文件大小，本次按当前副本建立快照"});
+        }
     }
     if let Some(target) = &delivery {
         row["requestedOutputDirectory"] = json!(target.display_path());
