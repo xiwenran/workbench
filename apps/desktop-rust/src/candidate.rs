@@ -24,7 +24,7 @@ pub(crate) fn launch(check_profile: Option<PathBuf>) -> Result<(), Box<dyn Error
     let args = [resources, renderer, profile]
         .map(OsString::from)
         .into_iter();
-    crate::native_window::run(args, check)
+    crate::native_window::run(args, check, (!check).then_some("candidate"))
 }
 
 fn production_bundle(resources: &Path) -> Result<bool, Box<dyn Error>> {

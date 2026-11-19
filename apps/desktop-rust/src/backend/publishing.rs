@@ -64,6 +64,39 @@ pub(super) fn route(method: &Method, path: &str) -> Option<String> {
     (method == Method::GET && is_thread_id(id)).then(|| id.to_owned())
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn cli_workspace(backend: &Backend, project: &str) -> Result<Value, String> {
+    let owner = feishu::ProjectAnchor::open(backend, project).map_err(|(_, message)| message)?;
+    let root = owner.open_directory()?;
+    let planning = child(&root, ".zhifa")?;
+    let value = optional_json(planning.as_ref(), "workspace.json")?
+        .unwrap_or_else(|| json!({"revision":0,"state":null}));
+    let revision = value["revision"].as_u64().filter(|number| *number <= 9_007_199_254_740_991)
+        .ok_or("发布草稿版本无效")?;
+    let state = value.get("state").ok_or("发布草稿格式无效")?;
+    if !state.is_null() && state["schemaVersion"] != 1 {
+        return Err("发布草稿格式无效".into());
+    }
+    if !owner.current(backend, project) {
+        return Err("发布工作区已变化，请重新读取".into());
+    }
+    Ok(json!({"revision":revision,"state":state}))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn cli_status(backend: &Backend, project: &str) -> Result<Value, String> {
+    let owner = feishu::ProjectAnchor::open(backend, project).map_err(|(_, message)| message)?;
+    let feishu = feishu::cli_configured(backend);
+    let yixiaoer = yixiaoer::cli_configured(backend);
+    if !owner.current(backend, project) {
+        return Err("发布工作区已变化，请重新读取".into());
+    }
+    Ok(json!({"capabilities":{"sourceScan":false,"remoteAccounts":true,"remoteRecords":true,
+        "import":false,"publisherControl":false,"musicValidation":false,"schedulerPlatforms":[]},
+        "configured":{"feishu":feishu,"yixiaoer":yixiaoer},
+        "scheduler":{"state":"not_exposed_by_cli"}}))
+}
+
 pub(super) async fn handle(backend: Arc<Backend>, project_id: String) -> Response<Body> {
     let result = tokio::task::spawn_blocking(move || {
         let root = publishing_root(&backend, &project_id)?;

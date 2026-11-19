@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 
-pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), Box<dyn Error>> {
+pub fn run(mut args: impl Iterator<Item = OsString>, check: bool, cli_channel: Option<&'static str>) -> Result<(), Box<dyn Error>> {
     let (Some(resources), Some(renderer), Some(profile)) = (args.next(), args.next(), args.next())
     else {
         return Err("用法：--native <资源目录> <Rust 界面目录> <独立试验配置目录>".into());
@@ -32,7 +32,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
         home: profile::safe_subdir(&profile, "home")?,
         connection: Mutex::new(None),
     };
-    let server = Server::start(PathBuf::from(renderer).canonicalize()?, engine)?;
+    let server = Server::start_with_cli(PathBuf::from(renderer).canonicalize()?, engine, cli_channel)?;
     run_window(server, profile.join("webview"), profile_lock, check, with_attachment)
 }
 

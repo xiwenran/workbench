@@ -49,10 +49,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         return check_codex(args);
     }
     if args.next_if(|arg| arg == "--native").is_some() {
-        return native_window::run(args, false);
+        return native_window::run(args, false, Some("development"));
     }
     if args.next_if(|arg| arg == "--check-window").is_some() {
-        return native_window::run(args, true);
+        return native_window::run(args, true, None);
     }
     if args.next_if(|arg| arg == "--compose-screen").is_some() {
         return media::compose_screen_command(args);

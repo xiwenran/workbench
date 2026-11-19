@@ -39,6 +39,8 @@ pub(crate) use products::settings::Action as ProductSettingsAction;
 pub(crate) use products::conversation_tool_spec as product_tool_spec;
 pub(crate) mod document_export;
 mod publishing;
+#[cfg(target_os = "macos")]
+mod publishing_cli;
 pub(crate) use publishing::{BitBrowserSettingsAction, FeishuSettingsAction, YixiaoerSettingsAction};
 pub(crate) use publishing::conversation_tool_spec;
 mod rongjing;
@@ -190,19 +192,24 @@ pub struct Server {
 }
 
 impl Server {
+    #[cfg(test)]
     pub fn start(renderer: PathBuf, engine: Engine) -> Result<Self, Box<dyn Error>> {
+        Self::start_with_cli(renderer, engine, None)
+    }
+
+    pub(crate) fn start_with_cli(renderer: PathBuf, engine: Engine, channel: Option<&'static str>) -> Result<Self, Box<dyn Error>> {
         let projects = crate::profile::safe_subdir(
             engine.app_data.parent().ok_or("工作台隔离目录缺失")?,
             "projects",
         )?;
-        Self::start_at(renderer, engine, projects, false)
+        Self::start_at(renderer, engine, projects, false, channel)
     }
 
     pub(crate) fn start_production(renderer: PathBuf, engine: Engine, projects: PathBuf) -> Result<Self, Box<dyn Error>> {
-        Self::start_at(renderer, engine, projects, true)
+        Self::start_at(renderer, engine, projects, true, Some("production"))
     }
 
-    fn start_at(renderer: PathBuf, engine: Engine, projects: PathBuf, production: bool) -> Result<Self, Box<dyn Error>> {
+    fn start_at(renderer: PathBuf, engine: Engine, projects: PathBuf, production: bool, channel: Option<&'static str>) -> Result<Self, Box<dyn Error>> {
         if !renderer.join("index.html").is_file() || !renderer.join("workbench.wasm").is_file() {
             return Err("缺少 Rust 界面构建产物".into());
         }
@@ -262,6 +269,12 @@ impl Server {
         let (stop, mut stopped) = oneshot::channel();
         publishing::start_schedule(&backend)?;
         runtime.spawn(research_feedback::run_feedback_scheduler(Arc::clone(&backend)));
+        #[cfg(target_os = "macos")]
+        if let Some(channel) = channel {
+            runtime.spawn(publishing_cli::run(Arc::clone(&backend), channel));
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = channel;
         let state = Arc::clone(&backend);
         let worker = thread::spawn(move || {
             runtime.block_on(async {
