@@ -478,6 +478,12 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         project_visuals.join("tuyan-cover-1700000000001-1.png"),
     )
     .unwrap();
+    let legacy_rongjing = "rongjing::1700000000003";
+    fs::copy(
+        &source_path,
+        project_visuals.join("rongjing-1700000000003-17711059.png"),
+    )
+    .unwrap();
     let text_tool = project_visuals.with_file_name("text-tools").join("format");
     fs::create_dir_all(&text_tool).unwrap();
     fs::copy(&source_path, text_tool.join(".private.png")).unwrap();
@@ -669,7 +675,7 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         let unrelated = output.join("existing.txt");
         fs::write(&unrelated, "already there").unwrap();
         let mut direct = options;
-        direct["sources"] = json!([{"artifactId":artifact_id,"imageIndex":0}]);
+        direct["sources"] = json!([{"artifactId":legacy_rongjing,"imageIndex":0}]);
         direct["outputDirectory"] = json!(output);
         let started = call("notes:operation", direct, None).await.unwrap();
         assert_eq!(started["status"], "running");

@@ -2334,11 +2334,11 @@ fn capture_reference(
         Ok(())
     };
     current()?;
-    let (relative, mut file, expected) = if let Some(value) = artifact.strip_prefix("rongjing::") {
-        let (job, selected) = value
-            .rsplit_once(':')
-            .filter(|(id, _)| is_thread_id(id))
-            .ok_or("融景成品编号无效")?;
+    let job_result = artifact.strip_prefix("rongjing::").and_then(|id| id.rsplit_once(':'));
+    let (relative, mut file, expected) = if let Some((job, selected)) = job_result {
+        if !is_thread_id(job) {
+            return Err("融景成品编号无效".into());
+        }
         if index != 0 {
             return Err("此融景成品只包含一张图".into());
         }
