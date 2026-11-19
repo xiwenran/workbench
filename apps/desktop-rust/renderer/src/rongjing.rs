@@ -329,7 +329,8 @@ pub unsafe extern "C" fn submit_rongjing(ptr: *mut u8, len: usize) {
                 "direction":value["pageDirection"],"maxWidth":value["maxWidth"].as_str().and_then(|text|text.parse::<u32>().ok()).unwrap_or(0),
                 "realismEnabled":value["realismEnabled"]=="on",
                 "realismStrength":value["realismStrength"].as_str().and_then(|text|text.parse::<u8>().ok()).unwrap_or(0),
-                "musicMode":"none","musicIds":[],"musicVolume":35})
+                "musicMode":value["pageMusicMode"],"musicIds":value["pageMusicIds"],
+                "musicVolume":value["pageMusicVolume"].as_str().and_then(|text|text.parse::<u8>().ok()).unwrap_or(35)})
         } else if value["mode"] == "ai-background" {
             let Some(count) = value["aiCount"].as_str().and_then(|text|text.parse::<u8>().ok()).filter(|count|(1..=8).contains(count)) else {
                 page.notice="生成张数须为 1 至 8。".into();

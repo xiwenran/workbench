@@ -214,6 +214,46 @@ fn wait_media(mut command: Command, timeout_seconds: u64) -> io::Result<()> {
     }
 }
 
+fn select_local_format(command:&mut Command,format:&str) {
+    command.args(["-f", format]);
+    if format=="mov" { command.args(["-enable_drefs","0","-use_absolute_path","0"]); }
+}
+
+pub(crate) fn prepare_rongjing_music(
+    resources:&Path, input:&Path, format:&str, extract:Option<&Path>,
+) -> Result<(f64,String),Box<dyn Error>> {
+    let tools=Tools::load(resources)?;
+    if let Some(output)=extract {
+        let mut command=tools.command(&tools.ffmpeg);
+        select_local_format(&mut command,format);
+        command.arg("-i").arg(input).args(["-y","-xerror","-map","0:a:0","-vn","-sn","-dn",
+            "-map_metadata","-1","-c:a","aac","-movflags","+faststart"]).arg(output).stdout(Stdio::null());
+        wait_media(command,120).map_err(|_|"视频音轨提取失败或没有音轨")?;
+    }
+    let file=extract.unwrap_or(input);
+    let format=if extract.is_some(){"mov"} else {format};
+    let mut info=tempfile::tempfile()?;
+    let mut probe=tools.command(&tools.ffprobe);
+    select_local_format(&mut probe,format);
+    probe.args(["-select_streams","a:0","-show_entries","format=duration:stream=codec_name,duration",
+        "-of","json"]).arg(file).stdout(info.try_clone()?);
+    wait_media(probe,20).map_err(|_|"无法读取音轨")?;
+    info.seek(SeekFrom::Start(0))?;
+    let value:Value=serde_json::from_reader(info.take(1024*1024))?;
+    let codec=value["streams"][0]["codec_name"].as_str().filter(|codec|!codec.is_empty())
+        .ok_or("文件没有音轨")?.to_owned();
+    let duration=[&value["streams"][0]["duration"],&value["format"]["duration"]].into_iter()
+        .filter_map(|duration|duration.as_str()?.parse::<f64>().ok()).find(|duration|duration.is_finite()&&*duration>0.0)
+        .ok_or("音轨时长无效")?;
+    if extract.is_none(){
+        let mut decode=tools.command(&tools.ffmpeg);
+        select_local_format(&mut decode,format);
+        decode.args(["-xerror","-i"]).arg(file).args(["-map","0:a:0","-f","null","-"]).stdout(Stdio::null());
+        wait_media(decode,120).map_err(|_|"音轨无法解码")?;
+    }
+    Ok((duration,codec))
+}
+
 struct Caption {
     start: f64,
     end: f64,

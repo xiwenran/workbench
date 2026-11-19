@@ -834,6 +834,84 @@ async function importRongjing(input) {
 
 let refreshCleanPreview = () => {};
 
+function bindRongjingMusic() {
+  const settings = document.getElementById('rongjing-page-video-settings');
+  const mode = rongjingForm.elements.namedItem('pageMusicMode');
+  const folder = document.getElementById('rongjing-music-choices');
+  const tracks = document.getElementById('rongjing-music-tracks');
+  const upload = document.getElementById('rongjing-music-upload');
+  const player = document.getElementById('rongjing-music-player');
+  const notice = document.getElementById('rongjing-music-notice');
+  let loaded = false;
+  let busy = false;
+  function show() {
+    folder.hidden = tracks.disabled = mode.value === 'none';
+    const selected = tracks.value;
+    player.hidden = folder.hidden || !/^[a-f0-9]{64}$/.test(selected);
+    const source = player.hidden ? '' : '/api/rongjing/music/' + selected + '/content';
+    if (source !== (player.getAttribute('src') || '')) {
+      player.pause();
+      if (source) player.src = source;
+      else player.removeAttribute('src');
+      player.load();
+    }
+  }
+  function useLibrary(data) {
+    if (!Array.isArray(data.tracks)) throw new Error('音乐库未返回曲目');
+    const selected = new Set([...tracks.selectedOptions].map(option => option.value));
+    tracks.replaceChildren(...data.tracks.filter(track => /^[a-f0-9]{64}$/.test(track.id))
+      .map(track => new Option(track.name,track.id,false,selected.has(track.id))));
+    loaded = true;
+    show();
+  }
+  settings.addEventListener('toggle', async () => {
+    if (!settings.open || loaded || busy) return;
+    busy = upload.disabled = true;
+    try {
+      const reply = await fetch('/api/rongjing/music', {credentials:'same-origin',redirect:'error'});
+      const data = await reply.json();
+      if (!reply.ok) throw new Error(data.error || '音乐库无法读取');
+      useLibrary(data);
+    } catch (error) {
+      notice.textContent = error instanceof Error ? error.message : '音乐库无法读取';
+    } finally { busy = upload.disabled = false; }
+  });
+  mode.addEventListener('change', () => {
+    tracks.multiple = mode.value === 'random';
+    tracks.size = tracks.multiple ? 4 : 1;
+    show();
+  });
+  tracks.addEventListener('change', show);
+  upload.addEventListener('change', async () => {
+    const files = [...upload.files];
+    upload.value = '';
+    const project = new FormData(rongjingForm).get('project');
+    if (busy || !project || !files.length) return;
+    busy = upload.disabled = true;
+    let done = 0;
+    const errors = [];
+    try {
+      for (const file of files) {
+        if (new FormData(rongjingForm).get('project') !== project) break;
+        notice.textContent = '正在导入 ' + file.name;
+        try {
+          const reply = await fetch('/api/projects/' + encodeURIComponent(project) + '/rongjing/music', {
+            method:'POST', credentials:'same-origin', redirect:'error',
+            headers:{'Content-Type':'application/octet-stream','X-Rongjing-Filename':encodeURIComponent(file.name)},body:file,
+          });
+          const data = await reply.json();
+          if (!reply.ok) throw new Error(data.error || '导入失败');
+          useLibrary(data);
+          done++;
+        } catch (error) {
+          errors.push(file.name + '：' + (error instanceof Error ? error.message : '导入失败'));
+        }
+      }
+      notice.textContent = [`已处理 ${done}/${files.length} 个文件`,...errors].join('。');
+    } finally { busy = upload.disabled = false; }
+  });
+}
+
 function bindCleanPreview() {
   const settings = document.getElementById('rongjing-clean-settings');
   const panel = document.getElementById('rongjing-clean-preview');
@@ -4215,6 +4293,7 @@ try {
   });
   const collageSettings = document.getElementById('rongjing-collage-settings');
   bindCleanPreview();
+  bindRongjingMusic();
   bindRongjingBackgroundSettings();
   bindCollageSources();
   bindCollageTemplates(collageSettings);
@@ -4254,6 +4333,7 @@ try {
     const form = new FormData(rongjingForm);
     const input = event.submitter?.value === 'collage' ? collageFormInput(form) : Object.fromEntries(form);
     input.templateKeys = form.getAll('templateKeys');
+    input.pageMusicIds = form.getAll('pageMusicIds');
     input.mode = event.submitter?.value || 'batch';
     input.submissionId = crypto.randomUUID();
     transfer(JSON.stringify(input), (ptr, len) => wasm.submit_rongjing(ptr, len));

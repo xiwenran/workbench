@@ -476,6 +476,14 @@
               <label>帧率<input name="pageFps" type="number" min="1" max="60" value="25"></label>
               <label>方向<select name="pageDirection"><option value="right_to_left">从右向左</option><option value="left_to_right">从左向右</option></select></label>
             </div>
+            <div class="rongjing-options">
+              <label>配乐<select name="pageMusicMode"><option value="none">无配乐</option><option value="fixed">固定一首</option><option value="random">随机选一首</option></select></label>
+              <label>音量<input type="range" name="pageMusicVolume" min="0" max="100" value="35" aria-label="翻页配乐音量"></label>
+              <label class="rongjing-file-choice">导入配乐<input id="rongjing-music-upload" type="file" multiple accept="audio/*,.mp4,.mov,.mkv,.avi,.m4v,.webm"></label>
+            </div>
+            <div id="rongjing-music-choices" hidden><label>曲目<select name="pageMusicIds" id="rongjing-music-tracks"></select></label></div>
+            <audio id="rongjing-music-player" controls preload="none" hidden></audio>
+            <div id="rongjing-music-notice" role="status"></div>
           </details>
           <div id="rongjing-actions"></div>
         </form>

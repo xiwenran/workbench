@@ -1,4 +1,4 @@
-use super::Tools;
+use super::{select_local_format, Tools};
 use crate::media::{check_image_size, perspective, sample_bilinear, transform_point};
 use image::{imageops, Rgb, RgbImage};
 use std::{
@@ -27,6 +27,12 @@ impl Timeline {
 
 pub(crate) struct Encoder(Tools);
 
+pub(crate) struct Soundtrack<'a> {
+    pub(crate) path: &'a Path,
+    pub(crate) format: &'static str,
+    pub(crate) volume: u8,
+}
+
 impl Encoder {
     pub(crate) fn load(resources: &Path) -> Result<Self, Box<dyn Error>> {
         Tools::load(resources).map(Self)
@@ -37,6 +43,7 @@ impl Encoder {
         output: &Path,
         count: usize,
         timeline: &Timeline,
+        music: Option<Soundtrack<'_>>,
         mut page: impl FnMut(usize) -> Result<RgbImage, String>,
         active: impl Fn() -> Result<(), String>,
     ) -> Result<(), Box<dyn Error>> {
@@ -55,22 +62,38 @@ impl Encoder {
         let (hold, turn, total) = timeline.frames(count);
         let timings = total.to_string();
         let mut diagnostics = tempfile::tempfile()?;
-        let mut child = self
-            .0
-            .command(&self.0.ffmpeg)
+        let wanted = total as f64 / f64::from(timeline.fps);
+        let mut command = self.0.command(&self.0.ffmpeg);
+        command.args([
+            "-y",
+            "-f",
+            "rawvideo",
+            "-pixel_format",
+            "rgb24",
+            "-video_size",
+            &size,
+            "-framerate",
+            &fps,
+            "-i",
+            "pipe:0",
+        ]);
+        if let Some(track) = music.as_ref() {
+            command.args(["-stream_loop", "-1", "-protocol_whitelist", "file,pipe"]);
+            select_local_format(&mut command, track.format);
+            command
+                .arg("-i")
+                .arg(track.path)
+                .args([
+                    "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-ar", "48000", "-af",
+                ])
+                .arg(format!("volume={:.2}", f64::from(track.volume) / 100.0))
+                .arg("-t")
+                .arg(format!("{wanted:.9}"));
+        } else {
+            command.arg("-an");
+        }
+        let mut child = command
             .args([
-                "-y",
-                "-f",
-                "rawvideo",
-                "-pixel_format",
-                "rgb24",
-                "-video_size",
-                &size,
-                "-framerate",
-                &fps,
-                "-i",
-                "pipe:0",
-                "-an",
                 "-threads",
                 "2",
                 "-c:v",
@@ -159,8 +182,8 @@ impl Encoder {
             thread::sleep(Duration::from_millis(50));
         }
         let measured = self.0.probe(output)?;
-        let wanted = total as f64 / f64::from(timeline.fps);
         if !measured.video
+            || measured.audio != music.is_some()
             || (measured.duration - wanted).abs() > 0.10 + 1.0 / f64::from(timeline.fps)
         {
             return Err("翻页视频时长与计划不符".into());

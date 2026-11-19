@@ -1,11 +1,11 @@
 use super::{
-    check_running, decode, inspect, read_file, safe_name, source_path, template,
-    unchanged, unique_directory, verify_output_project, Backend, Group, RunningJob, Source,
-    Template, MAX_INPUT, MAX_PREVIEW,
+    check_running, decode, inspect, read_file, safe_name, source_path, template, unchanged,
+    unique_directory, verify_output_project, Backend, Group, RunningJob, Source, Template,
+    MAX_INPUT, MAX_PREVIEW,
 };
 use crate::media::{
     self,
-    video::pages::{Encoder, Timeline},
+    video::pages::{Encoder, Soundtrack, Timeline},
     Fit, Surface,
 };
 use serde_json::{json, Value};
@@ -22,6 +22,7 @@ pub(super) struct Job {
     timeline: Timeline,
     width: u32,
     strength: u8,
+    music: super::music::Playlist,
 }
 
 impl Job {
@@ -35,9 +36,7 @@ impl Job {
         if input.get("outputDirectory").is_some() {
             return Err("先在项目内生成，再用「保存成品」选择目标目录".into());
         }
-        if input.get("musicMode").is_some_and(|mode| mode != "none") {
-            return Err("请先选择无配乐，翻页音乐库接入待完成".into());
-        }
+        let music = super::music::Playlist::load(root, input)?;
         let number = |key: &str, min: f64, max: f64| {
             input[key]
                 .as_f64()
@@ -143,6 +142,7 @@ impl Job {
             },
             width,
             strength: if realism { strength } else { 0 },
+            music,
         })
     }
 
@@ -165,6 +165,8 @@ impl Job {
     ) -> Result<(), String> {
         let encoder =
             Encoder::load(backend.engine.runtime.resources()).map_err(|error| error.to_string())?;
+        let mut music_workspace: Option<tempfile::TempDir> = None;
+        let mut staged_track: Option<(String, tempfile::NamedTempFile)> = None;
         for group in self.groups {
             check_running(backend, job)?;
             verify_output_project(backend, job, project, identity)?;
@@ -189,11 +191,34 @@ impl Job {
                     .map_err(|_| "无法创建翻页视频暂存文件")?
                     .into_temp_path();
                 let active = || check_running(backend, job);
+                let selected = self.music.pick();
+                let soundtrack = if let Some(track) = selected {
+                    if staged_track.as_ref().is_none_or(|(id, _)| id != &track.id) {
+                        drop(staged_track.take());
+                        let workspace = match &music_workspace {
+                            Some(workspace) => workspace,
+                            None => music_workspace.insert(
+                                tempfile::tempdir().map_err(|_| "无法创建翻页配乐暂存目录")?,
+                            ),
+                        };
+                        let file = track.stage(workspace.path())?;
+                        staged_track = Some((track.id.clone(), file));
+                    }
+                    let file = &staged_track.as_ref().ok_or("本次配乐暂存失败")?.1;
+                    Some(Soundtrack {
+                        path: file.path(),
+                        format: track.format,
+                        volume: self.music.volume,
+                    })
+                } else {
+                    None
+                };
                 encoder
                     .render(
                         &pending,
                         group.inputs.len(),
                         &self.timeline,
+                        soundtrack,
                         |index| {
                             let source = &group.inputs[index];
                             let page = decode(&unchanged(
@@ -245,6 +270,10 @@ impl Job {
                 results.push(json!({"id":Uuid::new_v4(),"groupId":group.id,"templateKey":key,"artifactId":format!("rongjing::{id}:{index}"),
                     "imagePath":relative,"kind":"video","sourceKey":group.id,"sourceName":group.name,"publishRel":filename,
                     "previewUrl":format!("/api/projects/{}/rongjing/jobs/{id}/results/{index}",job.project)}));
+                if let Some(track) = selected {
+                    results[index]["music"] =
+                        json!({"id":track.id,"name":track.name,"volume":self.music.volume});
+                }
                 row["completed"] = json!(index + 1);
             }
         }

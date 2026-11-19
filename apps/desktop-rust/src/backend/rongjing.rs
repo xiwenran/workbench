@@ -36,6 +36,7 @@ mod collage;
 mod clean;
 mod background;
 mod page_video;
+mod music;
 
 const MAX_INPUT: usize = 20 * 1024 * 1024;
 const MAX_PREVIEW: usize = 160 * 1024 * 1024;
@@ -173,6 +174,9 @@ pub(super) enum Action {
     CollagePreview(String),
     CleanPreview(String),
     ReadCleanPreview(String,String),
+    Music,
+    MusicTrack(String),
+    UploadMusic(String),
     CollageTemplates,
     SaveCollageTemplate(String),
     TrashCollageTemplate(String),
@@ -209,6 +213,8 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
         (&Method::POST, ["rongjing", "previews"]) => Some(Action::CreatePreview),
         (&Method::GET, ["rongjing", "collage-templates"]) => Some(Action::CollageTemplates),
         (&Method::GET, ["rongjing", "common-texts"]) => Some(Action::CollageTexts),
+        (&Method::GET, ["rongjing", "music"]) => Some(Action::Music),
+        (&Method::GET, ["rongjing", "music", id, "content"]) => Some(Action::MusicTrack((*id).into())),
         (&Method::PUT, ["rongjing", "common-texts"]) => Some(Action::SaveCollageTexts),
         (&Method::PUT, ["rongjing", "collage-templates", name]) => Some(Action::SaveCollageTemplate(
             percent_decode_str(name).decode_utf8().ok()?.into_owned(),
@@ -229,6 +235,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
             let project = (*project).to_owned();
             match (method, rest) {
                 (&Method::POST, ["sources"]) => Some(Action::Upload(project)),
+                (&Method::POST, ["music"]) => Some(Action::UploadMusic(project)),
                 (&Method::GET, ["sources", source]) => {
                     Some(Action::Source(project, (*source).into()))
                 }
@@ -261,8 +268,11 @@ pub(super) async fn handle(
     action: Action,
     request: Request<Incoming>,
 ) -> Response<Body> {
+    if let Action::UploadMusic(project)=action {
+        return upload_music(backend,project,request).await;
+    }
     let mut original = false;
-    let preview_range = if matches!(&action, Action::ReadPreview(_) | Action::Result(_,_,_)) {
+    let preview_range = if matches!(&action, Action::ReadPreview(_) | Action::Result(_,_,_) | Action::MusicTrack(_)) {
         if let Some(query) = request.uri().query() {
             let variant = tauri::Url::parse(&format!("http://127.0.0.1/?{query}"))
                 .ok().and_then(|url| url.query_pairs().find(|(key, _)| key == "variant")
@@ -311,6 +321,40 @@ pub(super) async fn handle(
     }
 }
 
+async fn upload_music(backend:Arc<Backend>,project:String,request:Request<Incoming>)->Response<Body>{
+    use tokio::io::AsyncWriteExt as _;
+    let recognized=request.headers().get(header::CONTENT_TYPE).and_then(|value|value.to_str().ok())
+        .is_some_and(|value|value=="application/octet-stream");
+    let name=request.headers().get("x-rongjing-filename").and_then(|value|value.to_str().ok())
+        .and_then(|value|percent_decode_str(value).decode_utf8().ok()).map(|value|value.into_owned());
+    let Some(name)=name.filter(|_|recognized) else{
+        return error(StatusCode::BAD_REQUEST,"请选择要导入的音乐或视频文件");
+    };
+    let selected=match project_root(&backend,&project){Ok(path)=>path,Err(message)=>return error(StatusCode::BAD_REQUEST,&message)};
+    let temp=match tempfile::NamedTempFile::new(){Ok(file)=>file,Err(_)=>return error(StatusCode::INTERNAL_SERVER_ERROR,"音乐暂存失败")};
+    let file=match temp.reopen(){Ok(file)=>file,Err(_)=>return error(StatusCode::INTERNAL_SERVER_ERROR,"音乐暂存失败")};
+    let mut file=tokio::fs::File::from_std(file);
+    let mut body=Limited::new(request.into_body(),music::MAX_UPLOAD as usize);
+    let mut bytes=0u64;
+    while let Some(frame)=body.frame().await {
+        let Ok(frame)=frame else{return error(StatusCode::PAYLOAD_TOO_LARGE,"音乐来源超过 1 GiB 或上传中断");};
+        if let Ok(data)=frame.into_data(){
+            if file.write_all(&data).await.is_err(){return error(StatusCode::INTERNAL_SERVER_ERROR,"音乐暂存失败");}
+            bytes+=data.len() as u64;
+        }
+    }
+    if bytes==0 {return error(StatusCode::BAD_REQUEST,"音乐文件为空");}
+    if file.flush().await.is_err(){return error(StatusCode::INTERNAL_SERVER_ERROR,"音乐暂存失败");}
+    drop(file);
+    match tokio::task::spawn_blocking(move || {
+        music::import(&backend,&backend.engine.app_data,&project,&selected,&name,temp.path())
+    }).await {
+        Ok(Ok(list))=>json_response(StatusCode::CREATED,list),
+        Ok(Err(message))=>error(StatusCode::BAD_REQUEST,&message),
+        Err(_)=>error(StatusCode::INTERNAL_SERVER_ERROR,"音乐导入失败"),
+    }
+}
+
 fn execute(
     backend: &Arc<Backend>,
     action: Action,
@@ -323,12 +367,23 @@ fn execute(
     let result = match action {
         Action::Templates => {
             let (templates, unreadable) = templates(&root)?;
-            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"dewatermark":true,"dewatermarkPreview":true,"aiBackground":true,"pageVideo":true,"diversify":true,"resolution":true,"templateOutputSize":true,"realism":true},
+            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"dewatermark":true,"dewatermarkPreview":true,"aiBackground":true,"pageVideo":true,"bgm":true,"diversify":true,"resolution":true,"templateOutputSize":true,"realism":true},
                 "templates":templates.iter().map(Template::dto).collect::<Vec<_>>(),"unreadableKeys":unreadable})
         }
         Action::Background(key) => {
             return image_response(template(&root, &key)?.background, &root.join("backgrounds"))
         }
+        Action::Music => {
+            let music_root=ensure_directory(&backend.engine.app_data,"rongjing")?;
+            music::list(&music_root)?
+        }
+        Action::MusicTrack(id) => {
+            let music_root=ensure_directory(&backend.engine.app_data,"rongjing")?;
+            let track=music::read(&music_root,&id)?;
+            let (root,name)=track.location();
+            return super::videos::scoped_media(root,name,track.mime,preview_range);
+        }
+        Action::UploadMusic(_) => return Err("请选择要导入的音乐文件".into()),
         Action::UploadBackground => {
             let bytes = if binary {
                 body.to_vec()
