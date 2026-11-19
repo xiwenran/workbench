@@ -20,8 +20,9 @@ if (!['darwin-arm64', 'win32-x64'].includes(target) || !executable || !wasm || !
 }
 
 const mac = target === 'darwin-arm64';
-if (production && (!mac || path.basename(output) !== '工作台.app')) {
-  throw new Error('macOS 正式更新包的输出必须是「工作台.app」');
+const productionName = mac ? '工作台.app' : '工作台';
+if (production && path.basename(output) !== productionName) {
+  throw new Error(`正式更新包的输出必须是「${productionName}」`);
 }
 const bundleName = production ? '工作台' : config.productName;
 const bundleIdentifier = production ? 'com.xili.contentworkbench' : config.identifier;

@@ -14,12 +14,111 @@ pub(crate) struct ProductionProfile {
     pub lock: File,
 }
 
-pub(crate) fn production_profile(home: PathBuf) -> Result<ProductionProfile, Box<dyn Error>> {
-    let home = existing_directory(home)?;
-    let app_data = existing_directory(home.join(".config/content-workbench"))?;
+pub(crate) fn production_profile() -> Result<ProductionProfile, Box<dyn Error>> {
+    open_production_profile(system_legacy_paths()?)
+}
+
+struct LegacyPaths {
+    home: PathBuf,
+    app_data: PathBuf,
+    user_data: PathBuf,
+    projects: PathBuf,
+}
+
+fn system_legacy_paths() -> Result<LegacyPaths, Box<dyn Error>> {
+    let home = system_home()?;
+    #[cfg(target_os = "macos")]
+    let (system_app_data, documents) = (
+        home.join("Library/Application Support"),
+        home.join("Documents"),
+    );
+    #[cfg(windows)]
+    let (system_app_data, documents) = {
+        use windows_sys::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_RoamingAppData};
+        (
+            windows_known_folder(&FOLDERID_RoamingAppData)?,
+            windows_known_folder(&FOLDERID_Documents)?,
+        )
+    };
+    Ok(legacy_paths(
+        home,
+        system_app_data,
+        documents,
+        cfg!(target_os = "macos"),
+    ))
+}
+
+fn legacy_paths(
+    home: PathBuf,
+    system_app_data: PathBuf,
+    documents: PathBuf,
+    macos: bool,
+) -> LegacyPaths {
+    let app_data = if macos {
+        home.join(".config/content-workbench")
+    } else {
+        system_app_data.join("content-workbench")
+    };
+    LegacyPaths {
+        home,
+        app_data,
+        user_data: system_app_data.join("工作台"),
+        projects: documents.join("内容工作台"),
+    }
+}
+
+fn open_production_profile(paths: LegacyPaths) -> Result<ProductionProfile, Box<dyn Error>> {
+    let home = existing_directory(paths.home)?;
+    let app_data = existing_directory(paths.app_data)?;
     let codex_home = existing_directory(app_data.join("codex"))?;
     existing_directory(app_data.join("state"))?;
-    let user_data = existing_directory(home.join("Library/Application Support/工作台"))?;
+    let user_data = existing_directory(paths.user_data)?;
+    let lock = lock_production_profile(&user_data)?;
+    let webview = safe_subdir(&user_data, "native-webview")?;
+    Ok(ProductionProfile {
+        home,
+        app_data,
+        codex_home,
+        projects: paths.projects,
+        webview,
+        lock,
+    })
+}
+
+pub(crate) fn system_home() -> Result<PathBuf, Box<dyn Error>> {
+    #[cfg(unix)]
+    {
+        use std::{ffi::CStr, os::unix::ffi::OsStrExt, ptr};
+        let mut record = std::mem::MaybeUninit::<libc::passwd>::uninit();
+        let mut result = ptr::null_mut();
+        let mut storage = vec![0u8; 64 * 1024];
+        let status = unsafe {
+            libc::getpwuid_r(
+                libc::geteuid(),
+                record.as_mut_ptr(),
+                storage.as_mut_ptr().cast(),
+                storage.len(),
+                &mut result,
+            )
+        };
+        if status != 0 || result.is_null() || unsafe { (*result).pw_dir }.is_null() {
+            return Err("系统用户目录不可用".into());
+        }
+        let home = unsafe { CStr::from_ptr((*result).pw_dir) }.to_bytes();
+        existing_directory(dunce::canonicalize(Path::new(
+            std::ffi::OsStr::from_bytes(home),
+        ))?)
+    }
+    #[cfg(windows)]
+    {
+        existing_directory(windows_known_folder(
+            &windows_sys::Win32::UI::Shell::FOLDERID_Profile,
+        )?)
+    }
+}
+
+#[cfg(not(windows))]
+fn lock_production_profile(user_data: &Path) -> Result<File, Box<dyn Error>> {
     let lock = private_file()
         .write(true)
         .create(true)
@@ -29,9 +128,67 @@ pub(crate) fn production_profile(home: PathBuf) -> Result<ProductionProfile, Box
         return Err("工作台正式版配置锁无效".into());
     }
     lock.try_lock().map_err(|_| "工作台正式版已在运行")?;
-    let webview = safe_subdir(&user_data, "native-webview")?;
-    let projects = home.join("Documents/内容工作台");
-    Ok(ProductionProfile { home, app_data, codex_home, projects, webview, lock })
+    Ok(lock)
+}
+
+#[cfg(windows)]
+fn lock_production_profile(user_data: &Path) -> Result<File, Box<dyn Error>> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+
+    // Chromium's Windows ProcessSingleton holds this same file while Electron is open.
+    let lock = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(user_data.join("lockfile"))
+        .map_err(|_| "无法取得旧版工作台的独占锁，请先退出原工作台并核对锁状态")?;
+    Ok(lock)
+}
+
+#[cfg(windows)]
+pub(crate) fn windows_known_folder(
+    id: &windows_sys::core::GUID,
+) -> Result<PathBuf, Box<dyn Error>> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr};
+    use windows_sys::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DONT_VERIFY},
+    };
+
+    let mut directory = ptr::null_mut();
+    let status = unsafe {
+        SHGetKnownFolderPath(
+            id,
+            KF_FLAG_DONT_VERIFY as u32,
+            ptr::null_mut(),
+            &mut directory,
+        )
+    };
+    if directory.is_null() {
+        return Err("Windows 系统用户目录不可用".into());
+    }
+    let result = if status < 0 {
+        Err("Windows 系统用户目录不可用")
+    } else {
+        let mut length = 0;
+        while length < 32768 && unsafe { *directory.add(length) } != 0 {
+            length += 1;
+        }
+        if length == 32768 {
+            Err("Windows 系统用户目录无效")
+        } else {
+            let value =
+                unsafe { OsString::from_wide(std::slice::from_raw_parts(directory, length)) };
+            Ok(PathBuf::from(value))
+        }
+    };
+    unsafe { CoTaskMemFree(directory.cast()) };
+    let path = result?;
+    Ok(canonical_future(&path)?)
 }
 
 fn existing_directory(path: PathBuf) -> Result<PathBuf, Box<dyn Error>> {
@@ -50,12 +207,59 @@ fn existing_directory(path: PathBuf) -> Result<PathBuf, Box<dyn Error>> {
 }
 
 pub fn isolated_profile(profile: PathBuf) -> Result<(PathBuf, File), Box<dyn Error>> {
+    open_isolated_profile(profile, &system_legacy_paths()?)
+}
+
+fn canonical_future(path: &Path) -> io::Result<PathBuf> {
+    match dunce::canonicalize(path) {
+        Ok(path) => Ok(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let parent = path
+                .parent()
+                .ok_or_else(|| io::Error::other("原工作台目录无效"))?;
+            let name = path
+                .file_name()
+                .ok_or_else(|| io::Error::other("原工作台目录无效"))?;
+            Ok(canonical_future(parent)?.join(name))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn overlaps(left: &Path, right: &Path) -> bool {
+    left.components().zip(right.components()).all(|(a, b)| {
+        a.as_os_str().to_string_lossy().to_lowercase()
+            == b.as_os_str().to_string_lossy().to_lowercase()
+    })
+}
+
+fn open_isolated_profile(
+    profile: PathBuf,
+    legacy: &LegacyPaths,
+) -> Result<(PathBuf, File), Box<dyn Error>> {
+    if !profile.is_absolute() {
+        return Err("应提供独立配置的完整路径".into());
+    }
     let parent = profile
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .ok_or("应提供独立配置的完整路径")?;
     let leaf = profile.file_name().ok_or("独立配置目录无效")?;
-    let profile = dunce::canonicalize(parent)?.join(leaf);
+    #[cfg(windows)]
+    if leaf.to_string_lossy().ends_with(['.', ' ']) {
+        return Err("Windows 隔离目录名不能以点或空格结尾".into());
+    }
+    let canonical = dunce::canonicalize(parent)?.join(leaf);
+    for production in [&legacy.app_data, &legacy.user_data, &legacy.projects] {
+        let resolved = canonical_future(production)?;
+        if [&profile, &canonical]
+            .into_iter()
+            .any(|path| overlaps(path, production) || overlaps(path, &resolved))
+        {
+            return Err("隔离配置目录与原工作台数据目录重叠".into());
+        }
+    }
+    let profile = canonical;
     let marker = profile.join(".tauri-candidate");
     match fs::symlink_metadata(&profile) {
         Ok(metadata) if !metadata.is_dir() || dunce::canonicalize(&profile)? != profile => {
@@ -132,23 +336,113 @@ pub fn safe_subdir(profile: &Path, name: &str) -> Result<PathBuf, Box<dyn Error>
 #[cfg(test)]
 #[test]
 fn production_profile_reuses_the_old_workbench_and_locks_one_process() {
+    for macos in [true, false] {
+        let fixture = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(fixture.path()).unwrap();
+        let system_data = home.join(if macos {
+            "Library/Application Support"
+        } else {
+            "AppData/Roaming"
+        });
+        let documents = home.join(if macos {
+            "Documents"
+        } else {
+            "Redirected/Docs"
+        });
+        let data = if macos {
+            home.join(".config/content-workbench")
+        } else {
+            system_data.join("content-workbench")
+        };
+        let user_data = system_data.join("工作台");
+        let open = || {
+            open_production_profile(legacy_paths(
+                home.clone(),
+                system_data.clone(),
+                documents.clone(),
+                macos,
+            ))
+        };
+        fs::create_dir_all(&system_data).unwrap();
+        assert!(open().is_err());
+        assert!(!data.exists());
+        fs::create_dir_all(data.join("codex/sessions")).unwrap();
+        fs::create_dir_all(data.join("state")).unwrap();
+        fs::create_dir_all(&user_data).unwrap();
+        fs::write(data.join("state/settings.json"), b"{}").unwrap();
+        let profile = open().unwrap();
+        assert_eq!(profile.app_data, data);
+        assert_eq!(profile.codex_home, data.join("codex"));
+        assert_eq!(profile.projects, documents.join("内容工作台"));
+        assert_eq!(profile.webview, user_data.join("native-webview"));
+        assert_eq!(fs::read(data.join("state/settings.json")).unwrap(), b"{}");
+        assert!(open().is_err());
+        drop(profile);
+        assert!(open().is_ok());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn production_profile_rejects_candidate_overlap_before_creating_files() {
     let fixture = tempfile::tempdir().unwrap();
     let home = dunce::canonicalize(fixture.path()).unwrap();
-    let data = home.join(".config/content-workbench");
-    let old_user_data = home.join("Library/Application Support/工作台");
-    fs::create_dir_all(data.join("codex/sessions")).unwrap();
-    fs::create_dir_all(data.join("state")).unwrap();
-    fs::create_dir_all(&old_user_data).unwrap();
-    fs::write(data.join("state/settings.json"), b"{}").unwrap();
-    assert!(production_profile(home.join("missing")).is_err());
+    let system = home.join("Roaming");
+    let documents = home.join("Redirected/Docs");
+    let legacy = legacy_paths(home.clone(), system.clone(), documents, false);
+    fs::create_dir_all(&system).unwrap();
+    #[cfg(windows)]
+    for name in ["content-workbench.", "content-workbench "] {
+        assert!(open_isolated_profile(system.join(name), &legacy).is_err());
+        assert!(!legacy.app_data.exists());
+    }
+    for root in [&legacy.app_data, &legacy.user_data, &legacy.projects] {
+        fs::create_dir_all(root).unwrap();
+        let child = root.join("candidate");
+        assert!(open_isolated_profile(child.clone(), &legacy).is_err());
+        assert!(!child.exists());
+        assert!(open_isolated_profile(root.clone(), &legacy).is_err());
+    }
+    assert!(open_isolated_profile(system.clone(), &legacy).is_err());
+    assert!(!system.join(".tauri-candidate").exists());
+    assert!(overlaps(
+        &legacy.app_data,
+        &system.join("CONTENT-WORKBENCH/check")
+    ));
+    #[cfg(unix)]
+    {
+        let alias = home.join("alias");
+        std::os::unix::fs::symlink(&legacy.projects, &alias).unwrap();
+        assert!(open_isolated_profile(alias.join("candidate"), &legacy).is_err());
+        assert!(!legacy.projects.join("candidate").exists());
+    }
+    let (candidate, _) = open_isolated_profile(home.join("isolated"), &legacy).unwrap();
+    assert!(candidate.join(".tauri-candidate").is_file());
+}
 
-    let profile = production_profile(home.clone()).unwrap();
-    assert_eq!(profile.app_data, data);
-    assert_eq!(profile.codex_home, data.join("codex"));
-    assert_eq!(profile.projects, home.join("Documents/内容工作台"));
-    assert_eq!(profile.webview, old_user_data.join("native-webview"));
-    assert_eq!(fs::read(data.join("state/settings.json")).unwrap(), b"{}");
-    assert!(production_profile(home.clone()).is_err());
-    drop(profile);
-    assert!(production_profile(home).is_ok());
+#[cfg(all(test, windows))]
+#[test]
+fn production_profile_holds_the_legacy_windows_lockfile() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_READ};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let lock = fixture.path().join("lockfile");
+    let chromium = || {
+        OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+            .open(&lock)
+    };
+    let old = chromium().unwrap();
+    assert!(lock_production_profile(fixture.path()).is_err());
+    drop(old);
+    let new = lock_production_profile(fixture.path()).unwrap();
+    assert!(chromium().is_err());
+    drop(new);
+    assert!(!lock.exists());
+    assert!(chromium().is_ok());
 }

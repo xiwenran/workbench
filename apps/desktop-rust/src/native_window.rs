@@ -37,8 +37,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
 }
 
 pub(crate) fn run_production(resources: PathBuf, renderer: PathBuf) -> Result<(), Box<dyn Error>> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("工作台用户目录不可用")?;
-    let profile = profile::production_profile(home)?;
+    let profile = profile::production_profile()?;
     let engine = Engine {
         runtime: codex::Runtime::load(&resources)?,
         codex_home: profile.codex_home,

@@ -224,66 +224,10 @@ impl AccountLease {
 }
 
 fn current_user_home() -> Result<PathBuf, String> {
-    #[cfg(unix)]
-    let expected = {
-        use std::{ffi::CStr, os::unix::ffi::OsStrExt, ptr};
-        let mut record = std::mem::MaybeUninit::<libc::passwd>::uninit();
-        let mut result = ptr::null_mut();
-        let mut storage = vec![0u8; 64 * 1024];
-        let status = unsafe {
-            libc::getpwuid_r(
-                libc::geteuid(),
-                record.as_mut_ptr(),
-                storage.as_mut_ptr().cast(),
-                storage.len(),
-                &mut result,
-            )
-        };
-        if status != 0 || result.is_null() {
-            return Err("无法核对系统用户目录，发布已停止".into());
-        }
-        let directory = unsafe { (*result).pw_dir };
-        if directory.is_null() {
-            return Err("系统用户目录不可用，发布已停止".into());
-        }
-        PathBuf::from(std::ffi::OsStr::from_bytes(
-            unsafe { CStr::from_ptr(directory) }.to_bytes(),
-        ))
-    };
-    #[cfg(windows)]
-    let expected = {
-        use std::{os::windows::ffi::OsStringExt, ptr};
-        use windows_sys::Win32::{
-            System::Com::CoTaskMemFree,
-            UI::Shell::{FOLDERID_Profile, SHGetKnownFolderPath},
-        };
-        let mut directory = ptr::null_mut();
-        let status =
-            unsafe { SHGetKnownFolderPath(&FOLDERID_Profile, 0, ptr::null_mut(), &mut directory) };
-        if directory.is_null() {
-            return Err("无法核对系统用户目录，发布已停止".into());
-        }
-        if status < 0 {
-            unsafe { CoTaskMemFree(directory.cast()) };
-            return Err("无法核对系统用户目录，发布已停止".into());
-        }
-        let mut length = 0;
-        while length < 32768 && unsafe { *directory.add(length) } != 0 {
-            length += 1;
-        }
-        let value =
-            unsafe { std::ffi::OsString::from_wide(std::slice::from_raw_parts(directory, length)) };
-        unsafe { CoTaskMemFree(directory.cast()) };
-        if length == 32768 {
-            return Err("系统用户目录无效，发布已停止".into());
-        }
-        PathBuf::from(value)
-    };
-    let path = dunce::canonicalize(expected).map_err(|_| "系统用户目录无法读取，发布已停止")?;
+    let path = crate::profile::system_home().map_err(|_| "无法核对系统用户目录，发布已停止")?;
     let inherited = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-    if !path.is_dir()
-        || inherited
-            .is_some_and(|value| dunce::canonicalize(value).ok().as_deref() != Some(path.as_path()))
+    if inherited
+        .is_some_and(|value| dunce::canonicalize(value).ok().as_deref() != Some(path.as_path()))
     {
         return Err("原发布账本的用户目录无法确认，发布已停止".into());
     }

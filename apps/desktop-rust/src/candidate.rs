@@ -13,7 +13,7 @@ pub(crate) fn launch(check_profile: Option<PathBuf>) -> Result<(), Box<dyn Error
             return Err("候选应用的界面文件不完整".into());
         }
     }
-    if cfg!(target_os = "macos") && check_profile.is_none() && production_bundle(&resources)? {
+    if check_profile.is_none() && production_bundle(&resources)? {
         return crate::native_window::run_production(resources, renderer);
     }
     let check = check_profile.is_some();
@@ -56,10 +56,11 @@ fn bundled_resources(exe: &Path, macos: bool) -> Result<PathBuf, Box<dyn Error>>
 
 fn profile_parent() -> Result<PathBuf, Box<dyn Error>> {
     #[cfg(target_os = "macos")]
-    let parent = std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join("Library/Application Support"));
+    let parent = Some(crate::profile::system_home()?.join("Library/Application Support"));
     #[cfg(target_os = "windows")]
-    let parent = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let parent = Some(crate::profile::windows_known_folder(
+        &windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData,
+    )?);
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let parent: Option<PathBuf> = None;
     parent
