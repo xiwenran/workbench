@@ -259,6 +259,10 @@ body { margin: 0; }
 #rongjing-page-video-settings { margin-top: 12px; }
 #rongjing-embed-video-settings { margin-top: 12px; }
 #rongjing-embed-video-settings .rongjing-source-controls { margin-top: 8px; }
+#rongjing-embed-video-settings [hidden] { display: none; }
+#rongjing-embed-video-sources .rongjing-video-source { border-top: 1px solid #ddd; padding-top: 4px; }
+.rongjing-video-source legend { max-width: 100%; overflow-wrap: anywhere; }
+.rongjing-video-template-options { display: grid; gap: 4px; margin: 6px 0 0; }
 #rongjing-page-video-settings .rongjing-options { margin-top: 8px; }
 #rongjing-page-video-preview-start { margin-top: 8px; }
 #rongjing-page-video-preview:not(:empty) { margin-bottom: 12px; }

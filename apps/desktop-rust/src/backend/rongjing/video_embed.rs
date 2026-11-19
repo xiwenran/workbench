@@ -1,7 +1,6 @@
 use super::{
-    check_running, decode, music, project_root, safe_name, source_directory,
-    template, unchanged, unique_directory, verify_output_project, Backend, RunningJob, Template,
-    MAX_PREVIEW,
+    check_running, decode, music, project_root, safe_name, source_directory, template, unchanged,
+    unique_directory, verify_output_project, Backend, RunningJob, Template, MAX_PREVIEW,
 };
 use crate::{
     backend::products::{ambient, directory_current, metadata, read_limited},
@@ -143,10 +142,86 @@ impl Asset {
 }
 
 pub(super) struct Job {
-    sources: Vec<Asset>,
-    templates: Vec<(String, Template)>,
+    sources: Vec<(Asset, Vec<String>)>,
+    templates: BTreeMap<String, Template>,
     width: u32,
     strength: u8,
+}
+
+fn source_plan(input: &Value) -> Result<Vec<(&str, Vec<&str>)>, String> {
+    let plan = if let Some(assignments) = input.get("assignments") {
+        if input.get("assetIds").is_some() || input.get("templateKeys").is_some() {
+            return Err("提交逐段模板时请选择一种视频提交格式".into());
+        }
+        assignments
+            .as_array()
+            .filter(|rows| (1..=100).contains(&rows.len()))
+            .ok_or("请选择原视频")?
+            .iter()
+            .map(|row| {
+                let asset = row["assetId"].as_str().ok_or("视频素材标识无效")?;
+                Ok((asset, template_keys(&row["templateKeys"])?))
+            })
+            .collect::<Result<Vec<_>, String>>()?
+    } else {
+        let ids = input["assetIds"]
+            .as_array()
+            .filter(|rows| (1..=100).contains(&rows.len()))
+            .ok_or("请选择原视频")?;
+        let shared = template_keys(&input["templateKeys"])?;
+        ids.iter()
+            .map(|id| Ok((id.as_str().ok_or("视频素材标识无效")?, shared.clone())))
+            .collect::<Result<Vec<_>, String>>()?
+    };
+    let mut seen = HashSet::new();
+    if plan.iter().any(|(id, _)| !seen.insert(*id)) {
+        return Err("视频素材重复".into());
+    }
+    if plan.iter().map(|(_, keys)| keys.len()).sum::<usize>() > 100 {
+        return Err("一次最多导出 100 个套图视频".into());
+    }
+    Ok(plan)
+}
+
+#[cfg(test)]
+#[test]
+fn rongjing_video_template_plan_preserves_each_clips_choices_and_legacy_batch() {
+    let explicit = json!({"assignments":[{"assetId":"first","templateKeys":["A","B"]},
+        {"assetId":"second","templateKeys":["B"]}]});
+    assert_eq!(
+        source_plan(&explicit).unwrap(),
+        vec![("first", vec!["A", "B"]), ("second", vec!["B"])]
+    );
+    let legacy = json!({"assetIds":["first","second"],"templateKeys":["A","B"]});
+    assert_eq!(
+        source_plan(&legacy).unwrap(),
+        vec![("first", vec!["A", "B"]), ("second", vec!["A", "B"])]
+    );
+    let conflict =
+        json!({"assignments":[{"assetId":"first","templateKeys":["A"]}],"templateKeys":["B"]});
+    assert!(source_plan(&conflict).is_err());
+    let duplicate = json!({"assignments":[{"assetId":"first","templateKeys":["A"]},{"assetId":"first","templateKeys":["B"]}]});
+    assert!(source_plan(&duplicate).is_err());
+}
+
+fn template_keys(value: &Value) -> Result<Vec<&str>, String> {
+    let rows = value
+        .as_array()
+        .filter(|rows| (1..=100).contains(&rows.len()))
+        .ok_or("请选择屏幕模板")?;
+    let mut seen = HashSet::new();
+    rows.iter()
+        .map(|value| {
+            let key = value
+                .as_str()
+                .filter(|key| !key.is_empty())
+                .ok_or("屏幕模板无效")?;
+            if !seen.insert(key) {
+                return Err("同一段视频的屏幕模板重复".into());
+            }
+            Ok(key)
+        })
+        .collect()
 }
 
 impl Job {
@@ -160,17 +235,7 @@ impl Job {
         if input.get("outputDirectory").is_some() {
             return Err("先在项目内生成，再用「保存成品」选择目标目录".into());
         }
-        let ids = input["assetIds"]
-            .as_array()
-            .filter(|rows| (1..=100).contains(&rows.len()))
-            .ok_or("请选择原视频")?;
-        let keys = input["templateKeys"]
-            .as_array()
-            .filter(|rows| (1..=100).contains(&rows.len()))
-            .ok_or("请选择屏幕模板")?;
-        if ids.len() * keys.len() > 100 {
-            return Err("一次最多导出 100 个套图视频".into());
-        }
+        let plan = source_plan(input)?;
         let width = input
             .get("maxWidth")
             .map_or(Some(0), Value::as_u64)
@@ -181,32 +246,23 @@ impl Job {
             .filter(|strength| *strength <= 100)
             .ok_or("实拍强度无效")? as u8;
         let realism = input["realismEnabled"].as_bool().ok_or("实拍选项无效")?;
-        let mut unique = HashSet::new();
-        let sources = ids
-            .iter()
-            .map(|value| {
-                let id = value.as_str().ok_or("视频素材标识无效")?;
-                if !unique.insert(id) {
-                    return Err("视频素材重复".into());
+        let mut templates = BTreeMap::new();
+        let mut sources = Vec::with_capacity(plan.len());
+        for (id, keys) in plan {
+            for &key in &keys {
+                if !templates.contains_key(key) {
+                    let saved = template(root, key)?;
+                    if saved.info["template_type"] != "screen" {
+                        return Err("视频套模板请选择屏幕模板".into());
+                    }
+                    templates.insert(key.to_owned(), saved);
                 }
-                Asset::load(backend, project, project_root, id)
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        let mut unique = HashSet::new();
-        let templates = keys
-            .iter()
-            .map(|value| {
-                let key = value.as_str().ok_or("屏幕模板无效")?;
-                if !unique.insert(key) {
-                    return Err("屏幕模板重复".into());
-                }
-                let saved = template(root, key)?;
-                if saved.info["template_type"] != "screen" {
-                    return Err("视频套模板请选择屏幕模板".into());
-                }
-                Ok((key.to_owned(), saved))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+            }
+            sources.push((
+                Asset::load(backend, project, project_root, id)?,
+                keys.into_iter().map(str::to_owned).collect(),
+            ));
+        }
         Ok(Self {
             sources,
             templates,
@@ -216,10 +272,10 @@ impl Job {
     }
 
     pub(super) fn total(&self) -> usize {
-        self.sources.len() * self.templates.len()
+        self.sources.iter().map(|(_, keys)| keys.len()).sum()
     }
     pub(super) fn keys(&self) -> Vec<String> {
-        self.templates.iter().map(|(key, _)| key.clone()).collect()
+        self.templates.keys().cloned().collect()
     }
 
     pub(super) fn run(
@@ -234,7 +290,7 @@ impl Job {
     ) -> Result<(), String> {
         let worker =
             Worker::load(backend.engine.runtime.resources()).map_err(|error| error.to_string())?;
-        for asset in self.sources {
+        for (asset, keys) in self.sources {
             check_running(backend, job)?;
             verify_output_project(backend, job, project, identity)?;
             let destination = unique_directory(visuals, &asset.name)?;
@@ -247,7 +303,8 @@ impl Job {
                 .inspect(input.path(), asset.format)
                 .map_err(|error| error.to_string())?;
             let mut seen = BTreeMap::new();
-            for (key, template) in &self.templates {
+            for key in keys {
+                let template = &self.templates[&key];
                 check_running(backend, job)?;
                 let raw = unchanged(
                     backgrounds,
@@ -280,7 +337,7 @@ impl Job {
                     .map_err(|error| error.to_string())?;
                 check_running(backend, job)?;
                 verify_output_project(backend, job, project, identity)?;
-                let base = safe_name(template.info["name"].as_str().unwrap_or(key));
+                let base = safe_name(template.info["name"].as_str().unwrap_or(&key));
                 let counter = seen.entry(base.to_lowercase()).or_insert(0usize);
                 *counter += 1;
                 let label = if *counter == 1 {

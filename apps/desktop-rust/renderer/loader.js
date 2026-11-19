@@ -4302,6 +4302,16 @@ try {
   for (const id of ['rongjing-embed-video-files','rongjing-embed-video-folder']) {
     document.getElementById(id).addEventListener('change',event=>void importRongjingVideos(event.currentTarget));
   }
+  document.getElementById('rongjing-embed-video-sources').addEventListener('change',event=>{
+    if (!event.target.matches('[data-video-override],[data-video-template]')) return;
+    const row = event.target.closest('[data-rongjing-video-asset]');
+    if (!row) return;
+    const custom = row.querySelector('[data-video-override]').checked;
+    row.querySelector('[data-video-options]').hidden = !custom;
+    const keys = [...row.querySelectorAll('[data-video-template]:checked')].map(input=>input.value);
+    transfer(JSON.stringify({assetId:row.dataset.rongjingVideoAsset,custom,keys}),
+      (ptr,len)=>wasm.set_rongjing_video_templates(ptr,len));
+  });
   const documentExport = document.querySelector('#rongjing-document-export form');
   documentExport.addEventListener('submit', async event => {
     event.preventDefault();

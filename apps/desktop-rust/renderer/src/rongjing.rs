@@ -37,6 +37,8 @@ struct Page {
     requests: HashMap<u32, Request>,
     sources: Vec<(String, String)>,
     videos: Vec<(String,String)>,
+    video_overrides:HashMap<String,Vec<String>>,
+    screen_templates:Vec<(String,String)>,
     group: String,
     importing: bool,
     uncertain: bool,
@@ -67,6 +69,7 @@ pub(super) fn workspace(value: &Value) {
                 page.project = Some(id.to_owned());
                 page.sources.clear();
                 page.videos.clear();
+                page.video_overrides.clear();
                 markup_for(EMBED_VIDEO_SOURCES,"");
                 page.collage_items.clear();
                 page.collage_current = None;
@@ -345,15 +348,15 @@ pub unsafe extern "C" fn submit_rongjing(ptr: *mut u8, len: usize) {
                 }
             }
         } else if value["mode"] == "video" {
-            let keys:Vec<_>=value["templateKeys"].as_array().into_iter().flatten().filter_map(Value::as_str)
-                .filter(|key|page.templates.iter().any(|template|template==key)).collect();
-            if keys.is_empty(){
-                page.notice="请先选择套用的屏幕模板。".into();
-                page.render_controls();
-                return;
-            }
-            json!({"kind":"video","submissionId":id,"templateKeys":keys,
-                "assetIds":page.videos.iter().map(|(id,_)|id).collect::<Vec<_>>(),
+            let assignments=match page.video_plan(&value["templateKeys"]){
+                Ok(plan)=>plan,
+                Err(error)=>{
+                    page.notice=error;
+                    page.render_controls();
+                    return;
+                }
+            };
+            json!({"kind":"video","submissionId":id,"assignments":assignments,
                 "maxWidth":value["maxWidth"].as_str().and_then(|text|text.parse::<u32>().ok()).unwrap_or(0),
                 "realismEnabled":value["realismEnabled"]=="on",
                 "realismStrength":value["realismStrength"].as_str().and_then(|text|text.parse::<u8>().ok()).unwrap_or(0)})
@@ -436,14 +439,32 @@ pub unsafe extern "C" fn finish_rongjing_video_import(ptr:*mut u8,len:usize) {
                 if !thread_id(uuid) || !matches!(ext,"mp4"|"mov"|"m4v"|"avi"|"mkv"|"webm"){return None;}
                 Some((id.to_owned(),file["name"].as_str()?.to_owned()))
             }).collect::<Vec<_>>();
-            if !files.is_empty(){page.videos=files;}
+            if !files.is_empty(){
+                page.videos=files;
+                page.video_overrides.clear();
+            }
             page.notice=value["error"].as_str().unwrap_or_default().to_owned();
         }
-        let names=page.videos.iter().map(|(_,name)|escape(name)).collect::<Vec<_>>().join("、");
-        markup_for(EMBED_VIDEO_SOURCES,&if names.is_empty(){String::new()}else{
-            format!("<p title=\"{names}\">已导入 {} 段视频</p>",page.videos.len())
-        });
+        page.render_video_sources();
         page.render_controls();
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn set_rongjing_video_templates(ptr:*mut u8,len:usize) {
+    let bytes=Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr,len));
+    let Ok(value)=serde_json::from_slice::<Value>(&bytes)else{return;};
+    PAGE.with(|page|{
+        let mut page=page.borrow_mut();
+        let Some(id)=value["assetId"].as_str().filter(|id|page.videos.iter().any(|(asset,_)|asset==id))else{return;};
+        if value["custom"]!=true{
+            page.video_overrides.remove(id);
+            return;
+        }
+        let Some(keys)=value["keys"].as_array()else{return;};
+        let selected:Vec<_>=keys.iter().filter_map(Value::as_str)
+            .filter(|key|page.screen_templates.iter().any(|(known,_)|known==key)).map(str::to_owned).collect();
+        page.video_overrides.insert(id.to_owned(),selected);
     });
 }
 
@@ -756,6 +777,7 @@ impl Page {
     fn receive_templates(&mut self, value: &Value) {
         let mut markup = String::new();
         self.templates.clear();
+        self.screen_templates.clear();
         self.catalogue_loaded = true;
         for template in value["templates"]
             .as_array()
@@ -773,6 +795,9 @@ impl Page {
                 continue;
             };
             self.templates.push(key.to_owned());
+            if template["templateType"]=="screen" {
+                self.screen_templates.push((key.to_owned(),name.to_owned()));
+            }
             let key_value = escape(key);
             let url = url_value(key);
             let name = escape(name);
@@ -783,6 +808,46 @@ impl Page {
             markup.push_str("<p>当前没有可用的模板。</p>");
         }
         markup_for(TEMPLATES, &markup);
+        self.render_video_sources();
+    }
+
+    fn video_plan(&self, shared:&Value)->Result<Vec<Value>,String> {
+        let shared:Vec<_>=shared.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        self.videos.iter().map(|(id,name)|{
+            let selected=self.video_overrides.get(id).map_or_else(||shared.clone(), |keys|keys.iter().map(String::as_str).collect());
+            if selected.is_empty(){
+                return Err(format!("请为「{name}」选择屏幕模板。"));
+            }
+            if selected.len()>100 {
+                return Err(format!("「{name}」最多可选 100 个屏幕模板。"));
+            }
+            if selected.iter().any(|key|!self.screen_templates.iter().any(|(screen,_)|screen==key)){
+                return Err(format!("「{name}」含不可用的屏幕模板，请重新选择。"));
+            }
+            Ok(json!({"assetId":id,"templateKeys":selected}))
+        }).collect()
+    }
+
+    fn render_video_sources(&self) {
+        let mut markup=String::new();
+        for (id,name) in &self.videos {
+            let choice=self.video_overrides.get(id);
+            let checked=if choice.is_some(){" checked"} else {""};
+            let hidden=if choice.is_some(){""} else {" hidden"};
+            write!(markup,"<fieldset class=\"rongjing-video-source\" data-rongjing-video-asset=\"{id}\"><legend>{}</legend><label><input type=\"checkbox\" data-video-override{checked}> 单独选模板</label><div class=\"rongjing-video-template-options\" data-video-options{hidden}>",escape(name)).unwrap();
+            if self.screen_templates.is_empty() {
+                markup.push_str("<p>当前没有可用的屏幕模板。</p>");
+            }
+            if choice.is_some_and(|keys|keys.iter().any(|key|!self.screen_templates.iter().any(|(screen,_)|screen==key))){
+                markup.push_str("<p>部分模板已失效，请重新选择。</p>");
+            }
+            for (key,name) in &self.screen_templates {
+                let selected=if choice.is_some_and(|keys|keys.contains(key)){" checked"}else{""};
+                write!(markup,"<label><input type=\"checkbox\" data-video-template value=\"{}\"{selected}> {}</label>",escape(key),escape(name)).unwrap();
+            }
+            markup.push_str("</div></fieldset>");
+        }
+        markup_for(EMBED_VIDEO_SOURCES,&markup);
     }
 
     fn render_controls(&self) {
@@ -802,7 +867,7 @@ impl Page {
         let batch = if self.can_start() && !self.templates.is_empty() { "" } else { " disabled" };
         let clean = if self.can_start() { "" } else { " disabled" };
         let background = if self.can_submit() { "" } else { " disabled" };
-        let embed=if self.can_submit()&&!self.videos.is_empty()&&!self.templates.is_empty(){""}else{" disabled"};
+        let embed=if self.can_submit()&&!self.videos.is_empty()&&!self.screen_templates.is_empty(){""}else{" disabled"};
         let mut output = format!("<div class=\"rongjing-actions\"><input type=\"hidden\" name=\"project\" value=\"{project}\"><button type=\"submit\" value=\"batch\" formnovalidate{batch}>合成图片</button><button type=\"submit\" value=\"collage\"{collage}>生成拼图</button><button type=\"submit\" value=\"dewatermark\" formnovalidate{clean}>去水印导出</button><button type=\"submit\" value=\"ai-background\" formnovalidate{background}>生成背景</button><button type=\"submit\" value=\"page-video\" formnovalidate{batch}>导出翻页视频</button><button type=\"submit\" value=\"video\" formnovalidate{embed}>导出套模板视频</button>");
         if self.running() {
             let dis = if self.pending(Request::Cancel) {
