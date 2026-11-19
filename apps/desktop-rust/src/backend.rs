@@ -1,5 +1,5 @@
 use crate::codex::{AppServer, Runtime};
-use crate::workspace::{DirectoryInput, DirectoryUpdateError, Workspace};
+use crate::workspace::{DirectoryInput, DirectoryUpdateError, RegistrationChange, RegistrationError, Workspace};
 use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, Limited, StreamBody};
 use hyper::body::{Bytes, Frame, Incoming};
 use hyper::header::{self, HeaderMap, HeaderValue};
@@ -660,6 +660,14 @@ async fn route(
             (&Method::POST, "/api/conversations/skills/config") => {
                 skill_config_request(backend.clone(), request.into_body()).await
             }
+            (&Method::GET, "/api/conversations/skill-registrations") => {
+                state_json(backend.clone(), |state| state.workspace.skill_registrations()).await
+            }
+            (&Method::POST, "/api/conversations/skill-registrations")
+            | (&Method::DELETE, "/api/conversations/skill-registrations") => {
+                let save = method == Method::POST;
+                skill_registration_request(backend.clone(), request.into_body(), save).await
+            }
             (&Method::POST, "/api/conversations/directories")
             | (&Method::DELETE, "/api/conversations/directories") => {
                 let add = method == Method::POST;
@@ -1224,6 +1232,32 @@ async fn skill_config_request(backend: Arc<Backend>, body: Incoming) -> Response
         Ok(Ok(value)) => json_response(StatusCode::OK, value),
         Ok(Err(message)) => error(StatusCode::CONFLICT, &message),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "技能启停操作失败"),
+    }
+}
+
+async fn skill_registration_request(backend: Arc<Backend>, body: Incoming, save: bool) -> Response<Body> {
+    let bytes = match Limited::new(body, 64 * 1024).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "技能登记请求过大"),
+    };
+    let input = match serde_json::from_slice(&bytes) {
+        Ok(value) => value,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "技能登记必须是有效 JSON"),
+    };
+    let change = match RegistrationChange::parse(&input, save) {
+        Ok(change) => change,
+        Err(message) => return error(StatusCode::BAD_REQUEST, message),
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        backend.workspace.update_skill_registrations(change).map_err(|error| match error {
+            RegistrationError::Full => (StatusCode::BAD_REQUEST, "技能登记列表超过上限".into()),
+            RegistrationError::Storage(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        })
+    }).await;
+    match result {
+        Ok(Ok(value)) => json_response(if save { StatusCode::CREATED } else { StatusCode::OK }, value),
+        Ok(Err((status, message))) => error(status, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "技能登记保存失败"),
     }
 }
 
