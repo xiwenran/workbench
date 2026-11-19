@@ -34,6 +34,7 @@ use uuid::Uuid;
 
 mod collage;
 mod clean;
+mod background;
 
 const MAX_INPUT: usize = 20 * 1024 * 1024;
 const MAX_PREVIEW: usize = 160 * 1024 * 1024;
@@ -321,7 +322,7 @@ fn execute(
     let result = match action {
         Action::Templates => {
             let (templates, unreadable) = templates(&root)?;
-            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"dewatermark":true,"dewatermarkPreview":true,"diversify":true,"resolution":true,"templateOutputSize":true,"realism":true},
+            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"dewatermark":true,"dewatermarkPreview":true,"aiBackground":true,"diversify":true,"resolution":true,"templateOutputSize":true,"realism":true},
                 "templates":templates.iter().map(Template::dto).collect::<Vec<_>>(),"unreadableKeys":unreadable})
         }
         Action::Background(key) => {
@@ -1044,6 +1045,7 @@ enum ImageJob {
     Batch(Batch),
     Collage(collage::Job),
     Clean(clean::Job),
+    Background(background::Job),
 }
 
 fn start(
@@ -1092,6 +1094,11 @@ fn start(
             let total=job.total();
             (ImageJob::Clean(job),total,Vec::new(),Some("dewatermark"))
         }
+        Some("ai-background") => {
+            let job=background::Job::load(input)?;
+            let total=job.count;
+            (ImageJob::Background(job),total,Vec::new(),Some("ai-background"))
+        }
         None if input["kind"].is_null() => {
             let (batch, total) = load_batch(backend, root, project, &project_root, input, format()?)?;
             let keys = batch.templates.keys().cloned().collect();
@@ -1130,7 +1137,13 @@ fn start(
     let backend = Arc::clone(backend);
     let template_root = root.join("backgrounds");
     tokio::task::spawn_blocking(move || {
-        run(&backend, &task, &project_root, &template_root, work, project_identity, &id)
+        match work {
+            ImageJob::Background(work) => {
+                let result = work.run(&backend, &task, &project_root, project_identity, &id);
+                finish_job(&backend, &task, &project_root, project_identity, &id, result);
+            }
+            other => run(&backend, &task, &project_root, &template_root, other, project_identity, &id),
+        }
     });
     Ok(row)
 }
@@ -1266,6 +1279,7 @@ fn run(
             ImageJob::Clean(work) => {
                 return work.run(backend, job, project, &visuals, project_identity, id);
             }
+            ImageJob::Background(_) => return Err("背景图应使用原生出图任务".into()),
         };
         let mut labels = BTreeMap::new();
         for (key, template) in &batch.templates {
@@ -1367,6 +1381,12 @@ fn run(
         }
         Ok(())
     })();
+    finish_job(backend,job,project,project_identity,id,result);
+}
+
+fn finish_job(
+    backend:&Backend,job:&RunningJob,project:&Path,project_identity:(u64,u64),id:&str,result:Result<(),String>,
+) {
     let Ok(mut row) = job.row.lock() else {
         return;
     };

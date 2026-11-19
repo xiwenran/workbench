@@ -903,6 +903,34 @@ function bindCleanPreview() {
   });
 }
 
+function bindRongjingBackgroundSettings() {
+  const settings = document.getElementById('rongjing-ai-settings');
+  const field = name => rongjingForm.elements.namedItem(name);
+  const scenes = {
+    教室场景:[['希沃白板','教室大屏','多媒体大屏'],['小学教室','中学教室','多媒体教室','教师办公室'],['自然光','柔光','冷白光']],
+    台式机电脑:[['台式显示器','一体机屏幕','双屏桌面'],['教师办公桌','家里书桌','校园办公室','教研室'],['暖色灯光','自然光','冷白光']],
+    笔记本室内:[['笔记本电脑','笔记本外接屏'],['家里书桌','教师办公桌','居家备课','宿舍'],['暖色灯光','自然光','偏暗氛围']],
+    文档纸张:[['A4 竖版纸','A4 横版纸'],['木质桌面','暖光书桌','冷白办公桌','浅色桌面'],['自然光','柔光','冷白光']],
+    自定义场景:[['屏幕区域','纸张区域'],['教师办公桌','家里书桌','校园办公室','木质桌面'],['暖色灯光','自然光','冷白光','柔光','偏暗氛围']],
+  };
+  function fill(reset) {
+    const target = field('aiTarget').value;
+    const options = scenes[target] || scenes.自定义场景;
+    const decor = target === '教室场景' ? ['学生背影','粉笔槽板擦','标语横幅','国旗','极简'] : ['有植物','有咖啡杯','有书本','有小摆件','极简'];
+    ['devices','scenes','lights','decoration'].forEach((id,index) => {
+      document.getElementById('rongjing-ai-' + id).replaceChildren(...[...options, decor][index].map(value => new Option(value,value)));
+    });
+    if (reset) {
+      for (const name of ['aiDevice','aiScene','aiLight','aiDecor']) field(name).value = '';
+      if (target === '笔记本室内') field('aiRatio').value = '3:4';
+    }
+  }
+  settings.addEventListener('change', event => {
+    if (event.target.name === 'aiTarget') fill(true);
+  });
+  fill(false);
+}
+
 const collageTemplateFields = {
   name:'collageName', layout:'collageLayout', rows:'collageRows', cols:'collageCols', gap:'collageGap',
   padding:'collagePadding', backgroundColor:'collageColor', cellAspectRatio:'collageRatio',
@@ -3387,6 +3415,38 @@ function bindRongjingTemplateEditor() {
     draw();
   };
   document.getElementById('rongjing-new-template').addEventListener('click', () => showEditor(null));
+  document.getElementById('rongjing-output').addEventListener('click', async event => {
+    const button = event.target.closest('[data-rongjing-use-background]');
+    if (!button || dialog.open) return;
+    const path = button.dataset.rongjingUseBackground;
+    if (!/^\/api\/projects\/[a-f0-9-]+\/rongjing\/jobs\/[a-f0-9-]+\/results\/\d+$/.test(path)) return;
+    const expected = showEditor(null);
+    save.disabled = field('background').disabled = true;
+    backgroundLoading = true;
+    notice.textContent = '正在读取生成的背景图…';
+    try {
+      const source = await fetch(path, {credentials:'same-origin',redirect:'error'});
+      if (!source.ok) throw new Error('生成的背景图无法读取');
+      const picture = await source.blob();
+      if (generation !== expected || !dialog.open) return;
+      const response = await fetch('/api/rongjing/backgrounds', {method:'POST',credentials:'same-origin',redirect:'error',
+        headers:{'Content-Type':'application/octet-stream'},body:picture});
+      const data = await response.json();
+      if (generation !== expected || !dialog.open) return;
+      if (!response.ok || !data.backgroundId || !data.width || !data.height) throw new Error(data.error || '背景图导入失败');
+      field('background').required = false;
+      showBackground(data, '/api/rongjing/backgrounds/' + encodeURIComponent(data.backgroundId));
+      notice.textContent = '已导入背景图，请标记四角。';
+    } catch (error) {
+      if (generation === expected && dialog.open) notice.textContent = error instanceof Error ? error.message : '背景图无法读取';
+    } finally {
+      if (generation === expected) {
+        save.disabled = field('background').disabled = false;
+        backgroundLoading = false;
+        refreshPreview();
+      }
+    }
+  });
   document.getElementById('rongjing-templates').addEventListener('click', async event => {
     const edit = event.target.closest('[data-rongjing-edit]');
     if (!edit) return;
@@ -4155,6 +4215,7 @@ try {
   });
   const collageSettings = document.getElementById('rongjing-collage-settings');
   bindCleanPreview();
+  bindRongjingBackgroundSettings();
   bindCollageSources();
   bindCollageTemplates(collageSettings);
   bindCollageTexts(collageSettings);

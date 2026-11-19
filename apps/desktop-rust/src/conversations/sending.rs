@@ -86,24 +86,7 @@ pub(crate) fn open_project_draft(
     text: &str,
     attachments: &[Value],
 ) -> Result<Value, String> {
-    if !is_thread_id(submission) {
-        return Err("继续编辑请求编号无效".into());
-    }
-    let mut origin = source.clone();
-    origin["projectId"] = project.into();
-    origin["submissionId"] = submission.into();
-    let existing = index::records(engine)?.into_iter()
-        .find(|record| record["historySource"]["submissionId"] == submission);
-    let mut reply = if let Some(link) = existing {
-        if link["historySource"] != origin || link["cwd"] != json!(cwd) || link["rustReadOnly"] != true {
-            return Err("继续编辑请求已用于另一份成品".into());
-        }
-        let thread = link["threadId"].as_str().filter(|id| is_thread_id(id)).ok_or("编辑会话编号无效")?;
-        let server = engine.server()?;
-        json!({"thread":read_linked_thread(&server, thread, &link)?,"link":link})
-    } else {
-        create_resolved(engine, cwd, Some(project), Some(origin), false)?
-    };
+    let mut reply = open_project_workflow(engine, cwd, project, submission, source)?;
     let thread = reply["thread"]["id"].as_str().filter(|id| is_thread_id(id)).ok_or("编辑会话编号无效")?;
     let stored = workspace.drafts().map_err(|error| error.to_string())?;
     let draft = if let Some(existing) = stored.get(thread) {
@@ -118,6 +101,33 @@ pub(crate) fn open_project_draft(
     };
     reply["draftState"] = draft;
     Ok(reply)
+}
+
+pub(crate) fn open_project_workflow(
+    engine: &Engine,
+    cwd: &Path,
+    project: &str,
+    submission: &str,
+    source: &Value,
+) -> Result<Value, String> {
+    if !is_thread_id(submission) {
+        return Err("继续编辑请求编号无效".into());
+    }
+    let mut origin = source.clone();
+    origin["projectId"] = project.into();
+    origin["submissionId"] = submission.into();
+    let existing = index::records(engine)?.into_iter()
+        .find(|record| record["historySource"]["submissionId"] == submission);
+    if let Some(link) = existing {
+        if link["historySource"] != origin || link["cwd"] != json!(cwd) || link["rustReadOnly"] != true {
+            return Err("继续编辑请求已用于另一份成品".into());
+        }
+        let thread = link["threadId"].as_str().filter(|id| is_thread_id(id)).ok_or("编辑会话编号无效")?;
+        let server = engine.server()?;
+        Ok(json!({"thread":read_linked_thread(&server, thread, &link)?,"link":link}))
+    } else {
+        create_resolved(engine, cwd, Some(project), Some(origin), false)
+    }
 }
 
 fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>, publishing: bool) -> Result<Value, String> {
@@ -179,7 +189,13 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
 }
 
 pub fn turn(engine: &Engine, id: &str, input: &Value, steer: bool) -> Result<Value, String> {
-    send_turn(engine, id, input, steer, None, None)
+    send_turn(engine, id, input, steer, None, None, None)
+}
+
+pub(crate) fn workflow_turn(
+    engine:&Engine,id:&str,input:&Value,server:&Arc<AppServer>,closing:&AtomicBool,
+) -> Result<Value,String> {
+    send_turn(engine,id,input,false,None,None,Some((server,closing)))
 }
 
 pub fn legacy_turn(
@@ -189,7 +205,7 @@ pub fn legacy_turn(
     input: &Value,
     closing: &AtomicBool,
 ) -> Result<Value, String> {
-    send_turn(engine, id, input, false, None, Some((workspace, closing)))
+    send_turn(engine, id, input, false, None, Some((workspace, closing)), None)
 }
 
 pub fn queued_turn(
@@ -207,6 +223,7 @@ pub fn queued_turn(
         false,
         Some((server, previous, closing)),
         None,
+        None,
     )
 }
 
@@ -217,6 +234,7 @@ fn send_turn(
     steer: bool,
     after: Option<(&Arc<AppServer>, &str, &AtomicBool)>,
     legacy: Option<(&Workspace, &AtomicBool)>,
+    workflow: Option<(&Arc<AppServer>, &AtomicBool)>,
 ) -> Result<Value, String> {
     require_fields(
         input,
@@ -359,8 +377,9 @@ fn send_turn(
         }
         server
     } else {
-        let server = match after {
-            Some((server, _, _))
+        let pinned = after.map(|(server,_,_)| server).or_else(|| workflow.map(|(server,_)|server));
+        let server = match pinned {
+            Some(server)
                 if engine.connection.lock().ok().is_some_and(|current| {
                     current
                         .as_ref()
@@ -369,7 +388,11 @@ fn send_turn(
             {
                 Arc::clone(server)
             }
-            Some(_) => return Err("连接已变化，待发送消息未自动重试".into()),
+            Some(_) => return Err(if after.is_some() {
+                "连接已变化，待发送消息未自动重试"
+            } else {
+                "背景出图引擎连接已变化，原消息未自动重试"
+            }.into()),
             None => engine.server()?,
         };
         let thread = read_linked_thread(&server, id, link)?;
@@ -405,7 +428,8 @@ fn send_turn(
     } else { None };
     let closing = after
         .map(|(_, _, closing)| closing)
-        .or_else(|| legacy.map(|(_, closing)| closing));
+        .or_else(|| legacy.map(|(_, closing)| closing))
+        .or_else(||workflow.map(|(_,closing)|closing));
     if closing.is_some_and(|closing| closing.load(Ordering::Acquire)) {
         return Err("工作台正在关闭，未发送消息".into());
     }

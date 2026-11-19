@@ -298,7 +298,7 @@ pub unsafe extern "C" fn submit_rongjing(ptr: *mut u8, len: usize) {
     };
     PAGE.with(|page| {
         let mut page = page.borrow_mut();
-        if !page.can_start() { return; }
+        if !page.can_submit() || (value["mode"] != "ai-background" && page.sources.is_empty()) { return; }
         let Some(id) = value["submissionId"].as_str().filter(|id| thread_id(id)) else { return; };
         let payload = if value["mode"] == "collage" {
             match page.collage_payload(&value) {
@@ -312,6 +312,16 @@ pub unsafe extern "C" fn submit_rongjing(ptr: *mut u8, len: usize) {
                     return;
                 }
             }
+        } else if value["mode"] == "ai-background" {
+            let Some(count) = value["aiCount"].as_str().and_then(|text|text.parse::<u8>().ok()).filter(|count|(1..=8).contains(count)) else {
+                page.notice="生成张数须为 1 至 8。".into();
+                page.render_controls();
+                return;
+            };
+            json!({"kind":"ai-background","submissionId":id,
+                "target":value["aiTarget"],"device":value["aiDevice"],"scene":value["aiScene"],
+                "decor":value["aiDecor"],"light":value["aiLight"],"angle":value["aiAngle"],"extra":value["aiExtra"],
+                "greenscreen":value["aiGreen"]=="on","aspectRatio":value["aiRatio"],"count":count})
         } else if value["mode"] == "dewatermark" {
             let sources: Vec<_> = page.sources.iter().map(|(id,name)|json!({"sourceId":id,"name":name})).collect();
             json!({"kind":"dewatermark","submissionId":id,"sources":sources,
@@ -486,9 +496,12 @@ impl Page {
     }
 
     fn can_start(&self) -> bool {
+        self.can_submit() && !self.sources.is_empty()
+    }
+
+    fn can_submit(&self) -> bool {
         self.project.is_some()
             && self.history_loaded
-            && !self.sources.is_empty()
             && !self.importing
             && !self.running()
             && !self.uncertain
@@ -655,7 +668,8 @@ impl Page {
         let collage = if self.can_start() && self.collage_items.iter().any(|(_,included)|*included) { "" } else { " disabled" };
         let batch = if self.can_start() && !self.templates.is_empty() { "" } else { " disabled" };
         let clean = if self.can_start() { "" } else { " disabled" };
-        let mut output = format!("<div class=\"rongjing-actions\"><input type=\"hidden\" name=\"project\" value=\"{project}\"><button type=\"submit\" value=\"batch\" formnovalidate{batch}>合成图片</button><button type=\"submit\" value=\"collage\"{collage}>生成拼图</button><button type=\"submit\" value=\"dewatermark\" formnovalidate{clean}>去水印导出</button>");
+        let background = if self.can_submit() { "" } else { " disabled" };
+        let mut output = format!("<div class=\"rongjing-actions\"><input type=\"hidden\" name=\"project\" value=\"{project}\"><button type=\"submit\" value=\"batch\" formnovalidate{batch}>合成图片</button><button type=\"submit\" value=\"collage\"{collage}>生成拼图</button><button type=\"submit\" value=\"dewatermark\" formnovalidate{clean}>去水印导出</button><button type=\"submit\" value=\"ai-background\" formnovalidate{background}>生成背景</button>");
         if self.running() {
             let dis = if self.pending(Request::Cancel) {
                 " disabled"
@@ -699,7 +713,9 @@ impl Page {
         let Some(id) = self.job["id"].as_str().filter(|id| thread_id(id)) else {
             return;
         };
+        let background = self.job["kind"] == "ai-background";
         let status = match self.job["status"].as_str() {
+            Some("running") if background => "正在生成背景",
             Some("running") => "正在合成",
             Some("completed") => "已完成",
             Some("failed") => "合成失败",
@@ -737,7 +753,11 @@ impl Page {
                         .and_then(|name| name.rsplit('/').next())
                         .unwrap_or("合成图片"),
                 );
-                write!(markup,"<a href=\"{path}\" download=\"{alt}\"><img src=\"{path}\" alt=\"{alt}\" loading=\"lazy\"></a>").unwrap();
+                if background {
+                    write!(markup,"<div class=\"rongjing-background-result\"><a href=\"{path}\" download=\"{alt}\"><img src=\"{path}\" alt=\"{alt}\" loading=\"lazy\"></a><button type=\"button\" data-rongjing-use-background=\"{path}\">用作模板背景</button></div>").unwrap();
+                } else {
+                    write!(markup,"<a href=\"{path}\" download=\"{alt}\"><img src=\"{path}\" alt=\"{alt}\" loading=\"lazy\"></a>").unwrap();
+                }
             }
         }
         markup.push_str("</div>");

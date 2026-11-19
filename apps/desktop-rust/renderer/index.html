@@ -448,6 +448,26 @@
               <label>输出<select name="cleanFormat"><option value="original">保持原格式</option><option value="PNG">PNG</option><option value="JPEG">JPEG</option></select></label>
             </div>
           </details>
+          <details id="rongjing-ai-settings">
+            <summary>AI 背景</summary>
+            <div class="rongjing-options">
+              <label>背景场景<select name="aiTarget"><option>教室场景</option><option>台式机电脑</option><option>笔记本室内</option><option>文档纸张</option><option>自定义场景</option></select></label>
+              <label>主体类型<input name="aiDevice" list="rongjing-ai-devices" maxlength="100"></label>
+              <label>环境位置<input name="aiScene" list="rongjing-ai-scenes" maxlength="100"></label>
+              <label>灯光<input name="aiLight" list="rongjing-ai-lights" maxlength="100"></label>
+              <label>拍摄角度<input name="aiAngle" list="rongjing-ai-angles" maxlength="100"></label>
+              <label>摆件<input name="aiDecor" list="rongjing-ai-decoration" maxlength="100"></label>
+            </div>
+            <datalist id="rongjing-ai-devices"></datalist><datalist id="rongjing-ai-scenes"></datalist>
+            <datalist id="rongjing-ai-lights"></datalist><datalist id="rongjing-ai-decoration"></datalist>
+            <datalist id="rongjing-ai-angles"><option value="正面平视"><option value="略偏侧角"><option value="略微仰视"></datalist>
+            <label class="rongjing-collage-text-label">补充描述<textarea name="aiExtra" rows="2" maxlength="10000"></textarea></label>
+            <div class="rongjing-options">
+              <label>画幅<select name="aiRatio"><option value="3:4">3:4</option><option value="4:3">4:3</option><option value="1:1">1:1</option><option value="16:9">16:9</option><option value="9:16">9:16</option></select></label>
+              <label>张数<input name="aiCount" type="number" min="1" max="8" value="4"></label>
+              <label><span><input name="aiGreen" type="checkbox" value="on" checked> 绿幕屏幕</span></label>
+            </div>
+          </details>
           <div id="rongjing-actions"></div>
         </form>
         <section class="rongjing-results" aria-label="合成结果">
