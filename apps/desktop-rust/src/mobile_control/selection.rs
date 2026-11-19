@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod viewport;
-pub(super) use viewport::Evidence;
+pub(super) use viewport::{decode_frame, Evidence};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

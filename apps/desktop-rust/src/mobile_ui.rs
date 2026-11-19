@@ -257,6 +257,8 @@ struct Node {
     actual_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     focused: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_hint: Option<String>,
 }
 
 fn parse_xml(xml: &[u8]) -> Result<Vec<Node>, Box<dyn Error>> {
@@ -348,6 +350,7 @@ fn parse_node(element: &BytesStart<'_>) -> Result<Option<Node>, Box<dyn Error>> 
         return Ok(None);
     };
     let editable = class.ends_with("EditText");
+    let input_hint = (editable && !hint.is_empty()).then(|| hint.clone());
     let actual_text = if editable {
         raw_text
             .zip(showing_hint)
@@ -372,6 +375,7 @@ fn parse_node(element: &BytesStart<'_>) -> Result<Option<Node>, Box<dyn Error>> 
         clickable,
         actual_text,
         focused: focused.filter(|_| editable),
+        input_hint,
     }))
 }
 

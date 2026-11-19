@@ -234,6 +234,7 @@ class NativeControl:
                 raise
             raise RuntimeError('手机控制结果待核对，停止后续输入') from error
         self.native_failed = False
+        return result.get('value')
 
     def _interrupt_native(self):
         try:

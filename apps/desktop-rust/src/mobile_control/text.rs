@@ -361,6 +361,15 @@ fn verify(screen: &Screen, title: &str, tags: &[&str]) -> FlowResult<()> {
     Ok(())
 }
 
+pub(super) fn check_reopened(value: Value, title: &str, tags: &[String]) -> FlowResult<()> {
+    let frame: Screen = serde_json::from_value(value)?;
+    let expected = tags
+        .iter()
+        .map(|tag| tag.trim_start_matches('#'))
+        .collect::<Vec<_>>();
+    verify(&frame, title.trim(), &expected)
+}
+
 fn exact_tags(value: &str, tags: &[&str]) -> bool {
     value
         .split_whitespace()
