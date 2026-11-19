@@ -386,6 +386,77 @@ pub(in crate::backend) struct ProductRecords {
 }
 
 impl ProductRecords {
+    pub(in crate::backend) fn promotion_fields(
+        &mut self,guard:&impl Fn()->Result<(),String>,
+    )->Result<Vec<Value>,String>{
+        let base=format!("{FEISHU}/open-apis/bitable/v1/apps/{}/tables/{}/fields",
+            self.profile.app_token,self.profile.table_id);
+        let mut fields=Vec::new();
+        let mut cursor:Option<String>=None;
+        let mut seen=std::collections::HashSet::new();
+        for _ in 0..20 {
+            let mut url=Url::parse(&base).map_err(|_|"飞书规格表字段地址无效")?;
+            url.query_pairs_mut().append_pair("page_size","100");
+            if let Some(cursor)=&cursor {url.query_pairs_mut().append_pair("page_token",cursor);}
+            guard()?;
+            let mut response=transport::product_fields(&url,&self.access)?;
+            guard()?;
+            if response.status==401 {
+                self.access=tenant_token(&self.profile,&transport::post)?;
+                guard()?;
+                response=transport::product_fields(&url,&self.access)?;
+                guard()?;
+            }
+            ensure_success(&response,"飞书特价字段无法读取")?;
+            let data=&response.data["data"];
+            let items=data["items"].as_array().ok_or("飞书规格表字段结构无效")?;
+            fields.extend(items.iter().cloned());
+            if data["has_more"]==false{return Ok(fields);}
+            if data["has_more"]!=true{return Err("飞书规格表字段分页状态无效".into());}
+            cursor=Some(data["page_token"].as_str().filter(|token|!token.is_empty()
+                && valid_text(token,2000)&&seen.insert((*token).to_owned()))
+                .ok_or("飞书规格表字段分页位置无效")?.to_owned());
+        }
+        Err("飞书规格表字段未完整读回".into())
+    }
+
+    pub(in crate::backend) fn refresh_promotion_row(
+        &mut self, record:&str,guard:&impl Fn()->Result<(),String>,
+    )->Result<Value,String>{
+        if !self.skus.iter().any(|row|row["record_id"]==record){
+            return Err("飞书规格不在本次确认范围内".into());
+        }
+        let post=|url:&Url,access:Option<&str>,body:&Value|{
+            guard()?;
+            let result=transport::post(url,access,body);
+            guard()?;
+            result
+        };
+        let mut access=Some(self.access.clone());
+        let mut rows=fetch_raw_selected(&self.profile,&[record.to_owned()],&post,&mut access)?;
+        self.access=access.ok_or("飞书连接未确认")?;
+        rows.pop().ok_or_else(||"飞书规格未回读".into())
+    }
+
+    pub(in crate::backend) fn update_promotion_row(
+        &self,record:&str,fields:&Value,guard:&impl Fn()->Result<(),String>,
+    )->Result<(),String>{
+        if !self.skus.iter().any(|row|row["record_id"]==record){
+            return Err("飞书规格不在本次确认范围内".into());
+        }
+        let url=Url::parse(&format!("{FEISHU}/open-apis/bitable/v1/apps/{}/tables/{}/records/{record}",
+            self.profile.app_token,self.profile.table_id)).map_err(|_|"飞书规格地址无效")?;
+        guard()?;
+        let result=transport::put_promotion(&url,&self.access,&json!({"fields":fields}));
+        guard()?;
+        let result=result?;
+        ensure_success(&result,"飞书特价回写未获确认")?;
+        if result.data["data"]["record"]["record_id"]!=record {
+            return Err("飞书回写响应的规格编号不符".into());
+        }
+        Ok(())
+    }
+
     pub(in crate::backend) fn delivery_records(
         &mut self,
         table: &str,

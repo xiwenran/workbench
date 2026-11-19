@@ -14,6 +14,7 @@ use time::{
     UtcOffset,
 };
 mod submission;
+mod writeback;
 
 #[derive(Deserialize)]
 #[serde(
@@ -45,6 +46,17 @@ pub(super) enum Action {
     Reconcile {
         scope: Scope,
         plan_revision: String,
+    },
+    FeishuPreview {
+        scope: Scope,
+        plan_revision: String,
+        product_record_id: String,
+    },
+    FeishuApply {
+        scope: Scope,
+        plan_revision: String,
+        writeback_revision: String,
+        confirmed: bool,
     },
 }
 
@@ -96,7 +108,9 @@ pub(super) fn handle(backend: &Backend, action: Action) -> Result<Value, String>
         | Action::Plan { scope, .. }
         | Action::Fill { scope, .. }
         | Action::Submit { scope, .. }
-        | Action::Reconcile { scope, .. } => scope,
+        | Action::Reconcile { scope, .. }
+        | Action::FeishuPreview { scope, .. }
+        | Action::FeishuApply { scope, .. } => scope,
     };
     let (cwd, root) = project_directory(backend, &scope.project_id)?;
     let app = &backend.engine.app_data;
@@ -115,7 +129,9 @@ pub(super) fn handle(backend: &Backend, action: Action) -> Result<Value, String>
     let continuation = match &action {
         Action::Fill { plan_revision, .. }
         | Action::Submit { plan_revision, .. }
-        | Action::Reconcile { plan_revision, .. } => Some(plan_revision),
+        | Action::Reconcile { plan_revision, .. }
+        | Action::FeishuPreview { plan_revision, .. }
+        | Action::FeishuApply { plan_revision, .. } => Some(plan_revision),
         _ => None,
     };
     if let Some(plan_revision) = continuation {
@@ -153,6 +169,34 @@ pub(super) fn handle(backend: &Backend, action: Action) -> Result<Value, String>
             guard()?;
             directory_current(&path, &library)
         };
+        match &action {
+            Action::FeishuPreview {
+                product_record_id, ..
+            } => {
+                return writeback::run(
+                    backend,
+                    &binding,
+                    &plan,
+                    writeback::Operation::Preview(product_record_id),
+                    &current,
+                );
+            }
+            Action::FeishuApply {
+                writeback_revision,
+                confirmed: true,
+                ..
+            } => {
+                return writeback::run(
+                    backend,
+                    &binding,
+                    &plan,
+                    writeback::Operation::Apply(writeback_revision),
+                    &current,
+                );
+            }
+            Action::FeishuApply { .. } => return Err("请核对并确认原飞书回填预览".into()),
+            _ => (),
+        }
         let editor_name = format!("{plan_revision}.editor.json");
         let attempt_name = format!("{plan_revision}.fill-attempt.json");
         current()?;

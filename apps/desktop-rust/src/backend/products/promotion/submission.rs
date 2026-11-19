@@ -250,3 +250,42 @@ fn qianfan_promotion_submission_blocks_new_versions_until_verified() {
     journal.put(&one, "verified", json!({})).unwrap();
     assert!(journal.guard_fresh(&two).is_ok());
 }
+
+pub(super) fn with_verified<R>(
+    backend: &Backend,
+    binding: &[String; 3],
+    plan: &Value,
+    guard: &impl Fn() -> Result<(), String>,
+    consume: impl FnOnce(&str, &dyn Fn() -> Result<(), String>) -> Result<R, String>,
+) -> Result<R, String> {
+    if plan["windowId"] != binding[1] || plan["shopName"] != binding[2] {
+        return Err("请用原千帆店铺和窗口核对特价结果".into());
+    }
+    let revision = plan["planRevision"].as_str().ok_or("原特价版本缺失")?;
+    guard()?;
+    let journal = Journal::open(&backend.engine.app_data, plan)?;
+    let current = || {
+        guard()?;
+        journal.current()
+    };
+    let verified = journal
+        .get(revision, "verified")?
+        .ok_or("请先回查并确认原千帆活动已生效")?;
+    let task = journal.get(revision, "task")?.ok_or("原特价任务未核实")?;
+    let activity = journal
+        .get(revision, "activity")?
+        .ok_or("原特价活动未核实")?;
+    let id = verified["detail"]["activityId"]
+        .as_str()
+        .filter(|id| *id == activity["detail"]["activityId"])
+        .ok_or("原特价活动归属不符")?;
+    if !verified["detail"]["taskId"].is_string()
+        || verified["detail"]["taskId"] != task["detail"]["taskId"]
+        || (!plan["activity"]["activityId"].is_null() && plan["activity"]["activityId"] != id)
+    {
+        return Err("原特价任务与核验结果不符".into());
+    }
+    verify_qianfan_promotion(backend, binding, plan, id, &current)?;
+    current()?;
+    consume(id, &current)
+}

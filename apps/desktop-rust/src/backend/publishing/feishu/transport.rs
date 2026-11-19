@@ -15,6 +15,21 @@ pub(super) fn post(url: &Url, token: Option<&str>, body: &Value) -> Result<Reply
 }
 
 pub(super) fn put_status(url: &Url, token: &str, body: &Value) -> Result<Reply, String> {
+    record_update_url(url)?;
+    let fields = body["fields"].as_object().ok_or("飞书回写字段无效")?;
+    if body.as_object().is_none_or(|body| body.len() != 1)
+        || fields.len() != 1
+        || !fields.iter().all(|(key, value)| {
+            matches!(key.as_str(), "小红书发布状态" | "抖音发布状态")
+                && matches!(value.as_str(), Some("已发布" | "发布失败"))
+        })
+    {
+        return Err("飞书回写字段无效".into());
+    }
+    send("PUT", &request_config(url, Some(token), body)?)
+}
+
+fn record_update_url(url: &Url) -> Result<(), String> {
     let parts = url
         .path_segments()
         .ok_or("飞书回写地址无效")?
@@ -31,17 +46,50 @@ pub(super) fn put_status(url: &Url, token: &str, body: &Value) -> Result<Reply, 
         }
         _ => return Err("飞书回写地址无效".into()),
     }
-    let fields = body["fields"].as_object().ok_or("飞书回写字段无效")?;
+    Ok(())
+}
+
+pub(super) fn put_promotion(url: &Url, token: &str, body: &Value) -> Result<Reply, String> {
+    record_update_url(url)?;
+    let fields = body["fields"].as_object().ok_or("飞书特价回写字段无效")?;
     if body.as_object().is_none_or(|body| body.len() != 1)
-        || fields.len() != 1
-        || !fields.iter().all(|(key, value)| {
-            matches!(key.as_str(), "小红书发布状态" | "抖音发布状态")
-                && matches!(value.as_str(), Some("已发布" | "发布失败"))
-        })
+        || fields.len() != 4
+        || fields
+            .get("已核验促销价")
+            .and_then(Value::as_f64)
+            .is_none_or(|value| !value.is_finite() || value <= 0.0)
+        || fields
+            .get("特价核验时间")
+            .and_then(Value::as_u64)
+            .is_none_or(|value| value == 0 || value > 253_402_300_799_999)
+        || body["fields"]["执行状态"] != "已提交"
+        || fields
+            .get("处理结果")
+            .and_then(Value::as_str)
+            .is_none_or(|note| note.is_empty() || note.len() > 80_000)
     {
-        return Err("飞书回写字段无效".into());
+        return Err("飞书特价回写字段无效".into());
     }
     send("PUT", &request_config(url, Some(token), body)?)
+}
+
+pub(super) fn product_fields(url: &Url, token: &str) -> Result<Reply, String> {
+    let segments = url
+        .path_segments()
+        .ok_or("飞书特价字段地址无效")?
+        .collect::<Vec<_>>();
+    if !matches!(segments.as_slice(),["open-apis","bitable","v1","apps",base,"tables",table,"fields"]
+        if super::valid_id(base)&&super::valid_id(table))
+        || url.fragment().is_some()
+        || url.query_pairs().any(|(key, value)| match key.as_ref() {
+            "page_size" => value != "100",
+            "page_token" => value.is_empty() || !super::valid_text(&value, 2000),
+            _ => true,
+        })
+    {
+        return Err("飞书特价字段地址无效".into());
+    }
+    send("GET", &request_config_parts(url, Some(token), None)?)
 }
 
 pub(in crate::backend::publishing) fn get_yixiaoer(
@@ -377,19 +425,31 @@ pub(super) fn download_media(
 // Keep the request URL, authorization header and body off process arguments.
 // Curl reads this fixed-shape configuration from an anonymous stdin pipe.
 fn request_config(url: &Url, token: Option<&str>, body: &Value) -> Result<String, String> {
+    request_config_parts(url, token, Some(body))
+}
+
+fn request_config_parts(
+    url: &Url,
+    token: Option<&str>,
+    body: Option<&Value>,
+) -> Result<String, String> {
     let origin = Url::parse(FEISHU).map_err(|_| "飞书连接地址无效")?;
     if url.origin() != origin.origin() || !url.username().is_empty() || url.password().is_some() {
         return Err("飞书连接地址无效".into());
     }
-    if !body.is_object() || token.is_some_and(|token| !super::valid_id(token)) {
+    if body.is_some_and(|body| !body.is_object())
+        || token.is_some_and(|token| !super::valid_id(token))
+    {
         return Err("飞书请求格式无效".into());
     }
     let quoted = |value: &str| serde_json::to_string(value).map_err(|_| "无法准备飞书请求");
     let mut config = format!(
-        "url = {}\nheader = \"Content-Type: application/json\"\ndata-binary = {}\n",
-        quoted(url.as_str())?,
-        quoted(&body.to_string())?
+        "url = {}\nheader = \"Content-Type: application/json\"\n",
+        quoted(url.as_str())?
     );
+    if let Some(body) = body {
+        config.push_str(&format!("data-binary = {}\n", quoted(&body.to_string())?));
+    }
     if let Some(token) = token {
         config.push_str(&format!(
             "header = {}\n",

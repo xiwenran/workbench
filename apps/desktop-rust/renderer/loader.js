@@ -1997,12 +1997,25 @@ function bindProductPromotion(product, project) {
   const review = get('-review');
   const submitActivity = get('-submit');
   const reconcile = get('-reconcile');
+  const feishu = get('-feishu');
+  const feishuProduct = get('-feishu-product');
+  const feishuPreview = get('-feishu-preview');
+  const feishuApply = get('-feishu-apply');
+  const feishuResults = get('-feishu-results');
   const revisionInput = get('-revision');
   const submit = form.querySelector('[type="submit"]');
   let version = 0;
   let checked = null;
   let preparedPlan = null;
   let filledPlan = null;
+  let verifiedPromotion = null;
+  let feishuPlan = null;
+  function clearWriteback() {
+    verifiedPromotion = feishuPlan = null;
+    feishu.hidden = feishuApply.hidden = true;
+    feishuPreview.disabled = feishuApply.disabled = false;
+    feishuResults.replaceChildren();
+  }
   function reset(show) {
     version++;
     checked = null;
@@ -2011,6 +2024,8 @@ function bindProductPromotion(product, project) {
     fill.hidden = true;
     submitActivity.hidden = true;
     revisionInput.value = '';
+    feishuProduct.value = '';
+    clearWriteback();
     section.hidden = !show;
     form.hidden = true;
     read.disabled = submit.disabled = fill.disabled = review.disabled = submitActivity.disabled = reconcile.disabled = false;
@@ -2026,6 +2041,7 @@ function bindProductPromotion(product, project) {
     filledPlan = null;
     fill.hidden = true;
     submitActivity.hidden = true;
+    clearWriteback();
     form.hidden = true;
     changes.replaceChildren();
     read.disabled = submit.disabled = fill.disabled = review.disabled = submitActivity.disabled = reconcile.disabled = false;
@@ -2036,6 +2052,7 @@ function bindProductPromotion(product, project) {
     filledPlan = null;
     fill.hidden = true;
     submitActivity.hidden = true;
+    clearWriteback();
     read.disabled = submit.disabled = fill.disabled = review.disabled = submitActivity.disabled = reconcile.disabled = false;
   });
   const money = value => Number.isSafeInteger(value) && value >= 0
@@ -2101,14 +2118,17 @@ function bindProductPromotion(product, project) {
     const scope = {projectId,productId:original.productId,sellerId:original.sellerId,
       activityId:activity.value.trim() || undefined};
     read.disabled = submit.disabled = fill.disabled = review.disabled = submitActivity.disabled = reconcile.disabled = true;
+    feishuPreview.disabled = feishuApply.disabled = true;
     const pending = {fill:fields.readOnly ? '正在回读原活动表单…' : '正在核对并填写原活动表单…',
-      submit:'正在核对原表单并提交本次特价…',reconcile:'正在只读回查原特价结果…'};
+      submit:'正在核对原表单并提交本次特价…',reconcile:'正在只读回查原特价结果…',
+      feishuPreview:'正在核对飞书回填目标…',feishuApply:'正在回填并读取飞书结果…'};
     note.textContent = pending[action] ?? '正在核对千帆活动与原规格…';
     if (action === 'snapshot' || action === 'plan') {
       preparedPlan = null;
       filledPlan = null;
       fill.hidden = true;
       submitActivity.hidden = true;
+      clearWriteback();
       changes.replaceChildren();
     }
     if (action === 'snapshot') {
@@ -2150,6 +2170,45 @@ function bindProductPromotion(product, project) {
         }
         note.textContent = labels[data.state] + (data.activityId ? ' · 活动 ' + data.activityId : '')
           + (data.taskId ? ' · 任务 ' + data.taskId : '') + (data.reason ? ' · ' + data.reason : '');
+        if (data.state === 'verified' && /^[a-f0-9]{24}$/.test(data.activityId)) {
+          if (verifiedPromotion?.planRevision !== data.planRevision) clearWriteback();
+          verifiedPromotion = {planRevision:data.planRevision,activityId:data.activityId};
+          feishu.hidden = false;
+        } else {
+          clearWriteback();
+        }
+        return;
+      }
+      if (action === 'feishuPreview' || action === 'feishuApply') {
+        if (!verifiedPromotion || data.planRevision !== verifiedPromotion.planRevision
+          || data.activityId !== verifiedPromotion.activityId || !Array.isArray(data.targets)
+          || (action === 'feishuPreview' ? data.state !== 'writeback_preview' :
+            !['writeback_pending','writeback_verified'].includes(data.state) || data.writebackRevision !== fields.writebackRevision)) {
+          throw new Error('飞书回填回执与本次活动不符。');
+        }
+        if (action === 'feishuPreview') {
+          if (data.productRecordId !== fields.productRecordId || !/^[a-f0-9]{64}$/.test(data.writebackRevision)
+            || typeof data.baseId !== 'string' || typeof data.productName !== 'string') {
+            throw new Error('飞书回填目标与本次确认范围不符。');
+          }
+          feishuPlan = data.writebackRevision;
+          feishuApply.textContent = '确认回填飞书规格表';
+          feishuApply.hidden = false;
+          note.textContent = '待回填到飞书 Base ' + data.baseId + ' · 规格表 ' + data.skuTableId +
+            ' · 商品 ' + data.productName + ' (' + data.productRecordId + ')';
+        } else {
+          note.textContent = '已回读确认 ' + data.verifiedCount + ' / ' + data.targets.length + ' 条飞书规格。';
+          feishuApply.hidden = data.state === 'writeback_verified';
+          feishuApply.textContent = '继续核对并回填剩余规格';
+        }
+        feishuResults.replaceChildren();
+        for (const target of data.targets) {
+          const item = document.createElement('li');
+          const outcome = action === 'feishuPreview' ? money(target.promoPriceFen)
+            : target.verified ? '已回读确认' : (target.reason || '待回查');
+          item.textContent = [target.recordId,target.skuId,outcome].join(' · ');
+          feishuResults.append(item);
+        }
         return;
       }
       note.textContent = '已生成特价计划 · ' + data.path;
@@ -2173,7 +2232,10 @@ function bindProductPromotion(product, project) {
     } catch (error) {
       if (current()) note.textContent = error.message;
     } finally {
-      if (current()) read.disabled = submit.disabled = fill.disabled = review.disabled = submitActivity.disabled = reconcile.disabled = false;
+      if (current()) {
+        read.disabled = submit.disabled = fill.disabled = review.disabled = submitActivity.disabled = reconcile.disabled = false;
+        feishuPreview.disabled = feishuApply.disabled = false;
+      }
     }
   }
   read.addEventListener('click',()=>void request('snapshot',{}));
@@ -2200,6 +2262,31 @@ function bindProductPromotion(product, project) {
       return;
     }
     void request('reconcile',{planRevision});
+  });
+  feishuProduct.addEventListener('input',()=>{
+    version++;
+    feishuPlan = null;
+    feishuApply.hidden = true;
+    feishuResults.replaceChildren();
+    read.disabled = submit.disabled = fill.disabled = review.disabled = submitActivity.disabled = reconcile.disabled = false;
+    feishuPreview.disabled = feishuApply.disabled = false;
+  });
+  feishuPreview.addEventListener('click',()=>{
+    const productRecordId = feishuProduct.value.trim();
+    if (!verifiedPromotion || feishu.hidden || feishuPreview.disabled) return;
+    if (!/^rec[A-Za-z0-9_-]+$/.test(productRecordId)) {
+      note.textContent = '请提供原飞书商品记录编号。';
+      return;
+    }
+    feishuPlan = null;
+    feishuApply.hidden = true;
+    void request('feishuPreview',{planRevision:verifiedPromotion.planRevision,productRecordId});
+  });
+  feishuApply.addEventListener('click',()=>{
+    if (verifiedPromotion && feishuPlan && !feishuApply.hidden && !feishuApply.disabled) {
+      void request('feishuApply',{planRevision:verifiedPromotion.planRevision,
+        writebackRevision:feishuPlan,confirmed:true});
+    }
   });
   form.addEventListener('submit',event=>{
     event.preventDefault();
