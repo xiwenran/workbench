@@ -19,6 +19,7 @@ use time::{
     OffsetDateTime,
 };
 
+mod account_safety;
 mod local;
 pub(super) use local::{handle as local_handle, route as local_route};
 mod feishu;

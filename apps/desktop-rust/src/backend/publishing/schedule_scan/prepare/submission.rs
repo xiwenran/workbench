@@ -231,6 +231,18 @@ pub(super) fn submit(
     if approved != Some(approval.as_str()) {
         return Err("发布账号、配乐或准备清单已变化，请重新确认".into());
     }
+    let account_lease = if platform == Platform::Xiaohongshu {
+        let account = sender.approval_identity().0;
+        let lease = crate::backend::publishing::account_safety::AccountLease::for_backend(
+            backend,
+            "xiaohongshu",
+            account,
+        )?;
+        lease.ensure_allowed()?;
+        Some(lease)
+    } else {
+        None
+    };
     let digest = batch.legacy_content_hash(&key.record_id, source_title, description)?;
     let uploaded =
         images.visit_images(&store, &plan, platform, &key.record_id, |mime, bytes| {
@@ -240,6 +252,9 @@ pub(super) fn submit(
 
     let through_commit = || {
         current()?;
+        if let Some(lease) = account_lease.as_ref() {
+            lease.ensure_allowed()?;
+        }
         sender.current(backend)
     };
     let _prevent_cancel = store.lock()?;

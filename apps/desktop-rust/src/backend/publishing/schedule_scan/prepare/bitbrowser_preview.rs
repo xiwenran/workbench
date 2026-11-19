@@ -307,6 +307,16 @@ fn prepare(
                 return Err("原比特预览或发布任务已变化，请重新确认发布".into());
             }
             let account_id = binding["accountId"].as_str().ok_or("原比特账号编号缺失")?;
+            let account_lease = crate::backend::publishing::account_safety::AccountLease::for_backend(
+                backend,
+                "xiaohongshu",
+                account_id,
+            )?;
+            let account_current = || {
+                publication_host()?;
+                account_lease.ensure_allowed()
+            };
+            account_current()?;
             let browser_origin = BrowserOrigin::for_binding(plan_id, &binding)?;
             let hash = remote.legacy_content_hash(record, title, description)?;
             let _prevent_cancel = store.lock()?;
@@ -325,9 +335,9 @@ fn prepare(
                     observed_version: record_view["serverModifiedTime"].as_i64(),
                 },
                 Some(&browser_origin),
-                publication_host,
+                &account_current,
                 || {
-                    publication_host()?;
+                    account_current()?;
                     let latest =
                         feishu::MediaBatch::open(backend, Platform::Xiaohongshu, &[record.into()])?;
                     super::submission::ready_record(&latest, row)?;
@@ -339,7 +349,7 @@ fn prepare(
                     &prepared,
                     title,
                     &body,
-                    &publication_host,
+                    &account_current,
                 ) {
                     SubmitOutcome::Accepted(id) => Ok(Some(id)),
                     SubmitOutcome::Unknown => Ok(None),
