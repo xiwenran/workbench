@@ -31,19 +31,19 @@ tokio = { version = "1.51", features = ["fs", "io-util", "macros", "net", "rt", 
 tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 uuid = { version = "1.23", features = ["v4"] }
 icu_normalizer = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
+icu_casemap = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
+zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 crc32fast = "=1.5.0"
-icu_casemap = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
 objc2 = "=0.6.4"
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "objc2", "CFCGTypes"] }
 objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "objc2", "CGColorSpace"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSData", "NSError", "NSFileManager", "NSString", "NSURL"] }
 quick-xml = "0.38"
-zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security_Authorization", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell"] }

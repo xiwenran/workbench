@@ -90,7 +90,7 @@ fn lock(dir: &Dir) -> Result<File, String> {
     Ok(file)
 }
 
-fn valid_name(name: &str) -> Result<(), String> {
+pub(in crate::backend::rongjing) fn valid_name(name: &str) -> Result<(), String> {
     let stem = name
         .split('.')
         .next()

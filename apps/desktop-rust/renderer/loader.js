@@ -3773,6 +3773,37 @@ function bindRongjingTemplateEditor() {
   });
 }
 
+function bindRongjingBackup() {
+  const button = document.getElementById('rongjing-backup-start');
+  const panel = document.getElementById('rongjing-backup-result');
+  const notice = document.getElementById('rongjing-backup-notice');
+  const download = document.getElementById('rongjing-backup-download');
+  button.addEventListener('click', async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    panel.hidden = false;
+    download.hidden = true;
+    download.removeAttribute('href');
+    notice.textContent = '正在生成模板备份…';
+    try {
+      const response = await fetch('/api/rongjing/backups', {method:'POST', credentials:'same-origin', redirect:'error'});
+      const result = await response.json();
+      const expected = '/api/rongjing/backups/' + result.backupId + '/content';
+      if (!response.ok || !/^[a-f0-9-]{36}$/.test(result.backupId) || result.downloadUrl !== expected) {
+        throw new Error(result.error || '融景模板备份未生成');
+      }
+      download.href = expected;
+      download.download = 'tuyan-rongjing-' + result.backupId + '.zip';
+      download.hidden = false;
+      notice.textContent = '备份已生成。';
+    } catch (error) {
+      notice.textContent = error instanceof Error ? error.message : '融景备份失败';
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
 function renderAttachments(files, disabled) {
   attachmentList.replaceChildren(...files.map((file, index) => {
     const row = document.createElement('div');
@@ -3920,6 +3951,7 @@ try {
   cancelQueuedTurn.addEventListener('click', () => wasm.cancel_queued_turn());
   rongjingNav.addEventListener('click', () => activateModule('rongjing'));
   bindRongjingTemplateEditor();
+  bindRongjingBackup();
   bindLocalPublishing();
   bindFeishuSettings();
   bindProductSettings();

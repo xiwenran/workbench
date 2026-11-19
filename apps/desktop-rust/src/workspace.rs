@@ -162,6 +162,11 @@ impl Workspace {
         write_json(&state.join(PERSISTENCE_FILE), &settings)
     }
 
+    pub(crate) fn rongjing_backup_preferences(&self) -> Result<Value, Box<dyn Error>> {
+        let _guard=self.settings_guard.lock().map_err(|_|"融景备份设置暂不可读")?;
+        backup_preferences(&self.load_settings()?)
+    }
+
     fn load_settings(&self) -> Result<Value, Box<dyn Error>> {
         let path = self.app_data.join("state").join(PERSISTENCE_FILE);
         if exists_as_scoped_file(&path)? {
@@ -236,6 +241,26 @@ impl Workspace {
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
+}
+
+fn backup_preferences(settings:&Value)->Result<Value,Box<dyn Error>>{
+    let value=&settings["integrations"]["rongjing"];
+    let cache=&value["cache"];
+    let auto=cache.get("autoCleanup").map_or(Some(false),Value::as_bool).ok_or("融景缓存选项无效")?;
+    let days=cache.get("retentionDays").map_or(Some(30),Value::as_u64)
+        .filter(|days|(1..=365).contains(days)).ok_or("融景缓存保留天数无效")?;
+    let model=value["ai"].get("model").map_or(Some("gpt-image-2"),Value::as_str)
+        .filter(|model|!model.trim().is_empty()&&model.chars().count()<=200).ok_or("融景背景模型设置无效")?;
+    Ok(json!({"cache":{"autoCleanup":auto,"retentionDays":days},"ai":{"model":model}}))
+}
+
+#[cfg(test)]
+#[test]
+fn rongjing_backup_preferences_only_project_the_v1_fields(){
+    let input=json!({"integrations":{"rongjing":{"cache":{"autoCleanup":true,"retentionDays":12,"localOnly":"fixture"},
+        "ai":{"model":"fixture-model","connectionOnly":"fixture-private"}}},"unrelated":"another-scope"});
+    assert_eq!(backup_preferences(&input).unwrap(),
+        json!({"cache":{"autoCleanup":true,"retentionDays":12},"ai":{"model":"fixture-model"}}));
 }
 
 fn hidden_modules(settings: &Value) -> Vec<String> {

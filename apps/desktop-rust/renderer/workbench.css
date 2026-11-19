@@ -214,6 +214,8 @@ body { margin: 0; }
 .rongjing-controls legend { padding: 0; font-weight: 600; margin-bottom: 8px; }
 .rongjing-source-controls, .rongjing-options, .rongjing-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 #rongjing-document-export { padding: 12px 16px; }
+#rongjing-backup-result { padding: 0 16px 8px; font-size: 13px; }
+#rongjing-backup-result[hidden], #rongjing-backup-result [hidden] { display: none; }
 #rongjing-document-export[open] > * + * { margin-top: 10px; }
 #rongjing-document-export input { width: 6ch; }
 #rongjing-document-notice { font-size: 13px; overflow-wrap: anywhere; }

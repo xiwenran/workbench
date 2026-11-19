@@ -366,7 +366,8 @@
       <section class="skills-list" id="skills-list" aria-label="技能清单" aria-live="polite"></section>
     </main>
     <main id="rongjing-page" class="rongjing-page" hidden>
-      <header class="rongjing-header"><h1>融景</h1><button id="rongjing-new-template" type="button">新建模板</button></header>
+      <header class="rongjing-header"><h1>融景</h1><div class="rongjing-source-controls"><button id="rongjing-new-template" type="button">新建模板</button><button id="rongjing-backup-start" type="button">导出模板备份</button></div></header>
+      <div id="rongjing-backup-result" class="rongjing-source-controls" hidden><span id="rongjing-backup-notice" role="status"></span><a id="rongjing-backup-download" download hidden>下载 ZIP</a></div>
       <details class="rongjing-controls" id="rongjing-document-export">
         <summary>资料导出</summary>
         <form class="rongjing-options">

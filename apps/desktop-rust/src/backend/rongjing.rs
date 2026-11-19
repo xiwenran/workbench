@@ -38,6 +38,7 @@ mod background;
 mod page_video;
 mod music;
 mod video_embed;
+mod backup;
 
 const MAX_INPUT: usize = 20 * 1024 * 1024;
 const MAX_PREVIEW: usize = 160 * 1024 * 1024;
@@ -200,6 +201,8 @@ pub(super) enum Action {
     MusicTrack(String),
     UploadMusic(String),
     UploadVideo(String),
+    ExportBackup,
+    BackupContent(String),
     CollageTemplates,
     SaveCollageTemplate(String),
     TrashCollageTemplate(String),
@@ -238,6 +241,8 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
         (&Method::GET, ["rongjing", "common-texts"]) => Some(Action::CollageTexts),
         (&Method::GET, ["rongjing", "music"]) => Some(Action::Music),
         (&Method::GET, ["rongjing", "music", id, "content"]) => Some(Action::MusicTrack((*id).into())),
+        (&Method::POST, ["rongjing", "backups"]) => Some(Action::ExportBackup),
+        (&Method::GET, ["rongjing", "backups", id, "content"]) if is_thread_id(id) => Some(Action::BackupContent((*id).into())),
         (&Method::PUT, ["rongjing", "common-texts"]) => Some(Action::SaveCollageTexts),
         (&Method::PUT, ["rongjing", "collage-templates", name]) => Some(Action::SaveCollageTemplate(
             percent_decode_str(name).decode_utf8().ok()?.into_owned(),
@@ -299,7 +304,7 @@ pub(super) async fn handle(
         return upload_video(backend,project,request).await;
     }
     let mut original = false;
-    let preview_range = if matches!(&action, Action::ReadPreview(_) | Action::Result(_,_,_) | Action::MusicTrack(_)) {
+    let preview_range = if matches!(&action, Action::ReadPreview(_) | Action::Result(_,_,_) | Action::MusicTrack(_) | Action::BackupContent(_)) {
         if let Some(query) = request.uri().query() {
             let variant = tauri::Url::parse(&format!("http://127.0.0.1/?{query}"))
                 .ok().and_then(|url| url.query_pairs().find(|(key, _)| key == "variant")
@@ -434,6 +439,20 @@ fn execute(
             let track=music::read(&music_root,&id)?;
             let (root,name)=track.location();
             return super::videos::scoped_media(root,name,track.mime,preview_range);
+        }
+        Action::ExportBackup => {
+            let _guard=backend.rongjing.registration.lock().map_err(|_|"融景模板当前不可用")?;
+            let root=ensure_directory(&backend.engine.app_data,"rongjing")?;
+            let preferences=backend.workspace.rongjing_backup_preferences().map_err(|error|error.to_string())?;
+            return Ok(json_response(StatusCode::CREATED,backup::export(&root,&preferences)?));
+        }
+        Action::BackupContent(id) => {
+            let file=backup::open_download(&root,&id)?;
+            let mut content=super::videos::open_media(file,"application/zip",preview_range)?;
+            let disposition=format!("attachment; filename=\"tuyan-rongjing-{id}.zip\"").parse()
+                .map_err(|_|"备份归档编号无效")?;
+            content.headers_mut().insert(header::CONTENT_DISPOSITION,disposition);
+            return Ok(content);
         }
         Action::UploadMusic(_) => return Err("请选择要导入的音乐文件".into()),
         Action::UploadVideo(_) => return Err("请选择要处理的原视频".into()),

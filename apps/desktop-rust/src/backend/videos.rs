@@ -370,6 +370,10 @@ pub(super) fn scoped_mp4(root:&Path,relative:&str,range:Option<&str>)->Result<Re
 
 pub(super) fn scoped_media(root:&Path,relative:&str,mime:&'static str,range:Option<&str>)->Result<Response<Body>,String> {
     let file=open_file(root,relative).map_err(|(_,message)|message.to_owned())?;
+    open_media(file,mime,range)
+}
+
+pub(super) fn open_media(file:File,mime:&'static str,range:Option<&str>)->Result<Response<Body>,String> {
     Ok(Media::prepare(file,mime,range).map_err(|(_,message)|message.to_owned())?.response(false))
 }
 
