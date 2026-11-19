@@ -565,24 +565,52 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         assert_eq!(revised["template"]["name"], "改名样例");
         let origin = server.origin();
         let host = origin.strip_prefix("http://").unwrap();
-        let post = |path: &str, headers: &str, body: &str| {
+        let request = |method: &str, path: &str, headers: &str, body: &str| {
             let mut socket = TcpStream::connect(host).unwrap();
             socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            write!(socket, "POST {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n{body}", body.len()).unwrap();
+            write!(socket, "{method} {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n{body}", body.len()).unwrap();
             let mut response = String::new();
             socket.read_to_string(&mut response).unwrap();
             response
         };
+        let post = |path: &str, headers: &str, body: &str| request("POST", path, headers, body);
         let project_id = project["id"].as_str().unwrap();
-        let compose = format!("/api/projects/{project_id}/rongjing/compose");
+        let project_route = format!("/api/projects/{project_id}/rongjing");
+        let compose = format!("{project_route}/compose");
         let mut parameters = json!({"artifactId":"tuyan-cover::1700000000001","imageIndex":2,"templateKey":key});
         assert!(post(&compose, "", &parameters.to_string()).starts_with("HTTP/1.1 401"));
         let exchange = post("/_desktop/session", &format!("x-tuyan-launch: {}\r\n", server.launch_code), "");
         let cookie = exchange.lines().find_map(|line| line.strip_prefix("set-cookie: "))
             .unwrap().split(';').next().unwrap();
         let headers = format!("Cookie: {cookie}\r\n");
+        let templates = format!("{project_route}/templates");
+        let list = request("GET", &templates, &headers, "");
+        assert!(list.starts_with("HTTP/1.1 200") && list.contains("改名样例"), "{list}");
+        let mut legacy_template = json!({"name":"项目背景模板","templateType":"screen",
+            "backgroundId":background["backgroundId"],"points":detected["points"]});
+        assert!(post(&templates, &headers, &legacy_template.to_string()).starts_with("HTTP/1.1 400"));
+        let image_bytes = fs::read(&template_background).unwrap();
+        let data = json!({"data":format!("data:image/png;base64,{}", STANDARD.encode(&image_bytes))});
+        let uploaded = post(&format!("{project_route}/backgrounds"), &headers, &data.to_string());
+        assert!(uploaded.starts_with("HTTP/1.1 200"), "{uploaded}");
+        let uploaded: Value = serde_json::from_str(uploaded.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let name = uploaded["backgroundId"].as_str().unwrap();
+        let saved_background = project_visuals.with_file_name(".rongjing").join("backgrounds").join(name);
+        assert_eq!(fs::read(saved_background).unwrap(), image_bytes);
+        legacy_template["backgroundId"] = uploaded["backgroundId"].clone();
+        let created = post(&templates, &headers, &legacy_template.to_string());
+        assert!(created.starts_with("HTTP/1.1 200"), "{created}");
+        let created: Value = serde_json::from_str(created.split_once("\r\n\r\n").unwrap().1).unwrap();
+        parameters["templateKey"] = created["template"]["key"].clone();
         assert!(post(&compose, &headers, &parameters.to_string()).starts_with("HTTP/1.1 400"));
         parameters["imageIndex"] = 0.into();
+        let action = rongjing::route(&hyper::Method::POST, &compose).unwrap();
+        let Action::ComposeArtifact(_, stop) = &action else { panic!("legacy compose route") };
+        assert!(stop.request_stop());
+        let before = fs::read_dir(&project_visuals).unwrap().count();
+        let cancelled = rongjing::execute(&server.backend, action, Bytes::from(parameters.to_string()), false, None, false);
+        assert_eq!(cancelled.err().as_deref(), Some("单张合成已取消"));
+        assert_eq!(fs::read_dir(&project_visuals).unwrap().count(), before);
         let response = post(&compose, &headers, &parameters.to_string());
         assert!(response.starts_with("HTTP/1.1 200"), "{response}");
         let single: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();

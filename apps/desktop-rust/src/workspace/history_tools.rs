@@ -58,52 +58,125 @@ impl Target {
                 Ok(_) => stamp += 1,
             }
         };
-        let stage_name = format!(".tool-{}", uuid::Uuid::new_v4().simple());
-        #[cfg(unix)]
-        {
-            use cap_std::fs::{DirBuilder, DirBuilderExt};
-            destination.create_dir_with(&stage_name, DirBuilder::new().mode(0o700))?;
-        }
-        #[cfg(not(unix))]
-        destination.create_dir(&stage_name)?;
-        let stage = destination.open_dir_nofollow(&stage_name)?;
-        let staged_id = directory_id(&stage)?;
-        ingest::create(&stage, &name, bytes)?;
-        let file = identify(&open_file(&stage, Path::new(&name))?)?;
-        if !trash::current_directory(&path, &identity)
-            || !trash::current_directory(&path.join(&stage_name), &staged_id)
-        {
-            return Err("工具结果目录已变化".into());
-        }
-        ingest::move_record(&stage, &destination, &name)?;
-        let current = open_file(&destination, Path::new(&name))
-            .and_then(|output| identify(&output))
-            .ok();
-        if !trash::current_directory(&path, &identity) || current.as_ref() != Some(&file) {
-            if current.as_ref() == Some(&file) {
-                ingest::move_record(&destination, &stage, &name)?;
-                let candidate = open_file(&stage, Path::new(&name))
-                    .and_then(|opened| identify(&opened))
-                    .ok();
-                if candidate.as_ref() == Some(&file) {
-                    stage.remove_file(&name)?;
-                } else if ingest::move_record(&stage, &destination, &name).is_err() {
-                    let location =
-                        stage_location(&stage).unwrap_or_else(|| PathBuf::from(&stage_name));
-                    return Err(format!(
-                        "原位置已被占用，文件保留在 {}",
-                        location.join(&name).display()
-                    )
-                    .into());
+        write_scoped_new(
+            &destination,
+            &path,
+            &name,
+            bytes,
+            || {
+                if trash::current_directory(&path, &identity) {
+                    Ok(())
+                } else {
+                    Err(io::Error::other("工具结果目录已变化"))
                 }
-            }
-            let _ = stage.remove_open_dir();
-            return Err("结果目录已变化，请核对项目文件".into());
-        }
-        let _ = stage.remove_open_dir();
+            },
+            || Ok(()),
+        )?;
         Ok(json!({"outputPath":path.join(&name),"fileName":name,
             "projectId":self.project,"id":format!("text-tool::{tool}::{name}")}))
     }
+}
+
+pub(crate) fn write_scoped_new(
+    destination: &Dir,
+    path: &Path,
+    name: &str,
+    bytes: &[u8],
+    verify: impl Fn() -> io::Result<()>,
+    commit: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let stage_name = format!(".tool-{}", uuid::Uuid::new_v4().simple());
+    #[cfg(unix)]
+    {
+        use cap_std::fs::{DirBuilder, DirBuilderExt};
+        destination.create_dir_with(&stage_name, DirBuilder::new().mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    destination.create_dir(&stage_name)?;
+    let stage = destination.open_dir_nofollow(&stage_name)?;
+    let staged_id = directory_id(&stage)?;
+    ingest::create(&stage, name, bytes)?;
+    let file = identify(&open_file(&stage, Path::new(name))?)?;
+    let publish = (|| {
+        verify()?;
+        if !trash::current_directory(&path.join(&stage_name), &staged_id) {
+            return Err(io::Error::other("结果暂存目录已变化"));
+        }
+        commit()?;
+        ingest::move_record(&stage, destination, name)
+    })();
+    if let Err(error) = publish {
+        remove_staged_file(&stage, name, &file)?;
+        return Err(error);
+    }
+    let current = open_file(destination, Path::new(name))
+        .and_then(|output| identify(&output))
+        .ok();
+    if verify().is_err() || current.as_ref() != Some(&file) {
+        if current.as_ref() == Some(&file) {
+            ingest::move_record(destination, &stage, name)?;
+            let candidate = open_file(&stage, Path::new(name))
+                .and_then(|opened| identify(&opened))
+                .ok();
+            if candidate.as_ref() == Some(&file) {
+                remove_staged_file(&stage, name, &file)?;
+                return Err(io::Error::other("结果目录已变化，本次文件已撤回"));
+            } else if ingest::move_record(&stage, destination, name).is_err() {
+                let location = stage_location(&stage).unwrap_or_else(|| PathBuf::from(&stage_name));
+                return Err(io::Error::other(format!(
+                    "原位置已被占用，文件保留在 {}",
+                    location.join(&name).display()
+                )));
+            }
+        }
+        let _ = stage.remove_open_dir();
+        return Err(io::Error::other("结果目录已变化，请核对项目文件"));
+    }
+    let _ = stage.remove_open_dir();
+    Ok(())
+}
+
+fn remove_staged_file(stage: &Dir, name: &str, expected: &Identity) -> io::Result<()> {
+    let actual = identify(&open_file(stage, Path::new(name))?)?;
+    if &actual != expected {
+        return Err(io::Error::other("暂存文件已变化，请核对项目文件"));
+    }
+    stage.remove_file(name)?;
+    let _ = stage.try_clone()?.remove_open_dir();
+    Ok(())
+}
+
+#[test]
+fn scoped_new_file_is_withdrawn_if_its_directory_moves_during_commit() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(fixture.path()).unwrap();
+    let original = root.join("source-project/backgrounds");
+    let moved = root.join("other-project/backgrounds");
+    std::fs::create_dir_all(&original).unwrap();
+    std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    std::fs::write(original.join("existing.png"), b"existing").unwrap();
+    let dir = Dir::open_ambient_dir(&original, cap_std::ambient_authority()).unwrap();
+    let identity = directory_id(&dir).unwrap();
+    let result = write_scoped_new(
+        &dir,
+        &original,
+        "generated.png",
+        b"new file",
+        || {
+            if trash::current_directory(&original, &identity) {
+                Ok(())
+            } else {
+                Err(io::Error::other("项目目录已变化"))
+            }
+        },
+        || std::fs::rename(&original, &moved),
+    );
+    assert!(result.unwrap_err().to_string().contains("已撤回"));
+    assert_eq!(
+        std::fs::read(moved.join("existing.png")).unwrap(),
+        b"existing"
+    );
+    assert!(!moved.join("generated.png").exists());
 }
 
 fn directory_id(dir: &Dir) -> io::Result<Identity> {

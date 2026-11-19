@@ -1,4 +1,4 @@
-use super::{error, json_response, response, Backend, Body};
+use super::{document_export::StopToken, error, json_response, response, Backend, Body};
 use crate::{
     conversations::is_thread_id,
     file_identity::{identify, open_read_only},
@@ -235,8 +235,10 @@ struct RunningJob {
 
 pub(super) enum Action {
     Templates,
+    ProjectTemplates(String),
     Background(String),
     UploadBackground,
+    UploadProjectBackground(String),
     UploadedBackground(String),
     DetectTemplate,
     UploadPreviewSample,
@@ -268,6 +270,7 @@ pub(super) enum Action {
     SaveCollageTexts,
     ReadPreview(String),
     CreateTemplate,
+    CreateProjectTemplate(String),
     ReadTemplate(String),
     UpdateTemplate(String),
     TrashTemplate(String),
@@ -275,7 +278,7 @@ pub(super) enum Action {
     Source(String, String),
     SourceThumbnail(String, String),
     Start(String),
-    ComposeArtifact(String),
+    ComposeArtifact(String, Arc<StopToken>),
     History(String),
     Job(String, String),
     Cancel(String, String),
@@ -336,6 +339,9 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
         (_, ["projects", project, "rongjing", rest @ ..]) if is_thread_id(project) => {
             let project = (*project).to_owned();
             match (method, rest) {
+                (&Method::GET, ["templates"]) => Some(Action::ProjectTemplates(project)),
+                (&Method::POST, ["templates"]) => Some(Action::CreateProjectTemplate(project)),
+                (&Method::POST, ["backgrounds"]) => Some(Action::UploadProjectBackground(project)),
                 (&Method::POST, ["sources"]) => Some(Action::Upload(project)),
                 (&Method::POST, ["music"]) => Some(Action::UploadMusic(project)),
                 (&Method::POST, ["assets"]) => Some(Action::UploadVideo(project)),
@@ -346,7 +352,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
                     Some(Action::SourceThumbnail(project, (*source).into()))
                 }
                 (&Method::POST, ["jobs" | "operations"]) => Some(Action::Start(project)),
-                (&Method::POST, ["compose"]) => Some(Action::ComposeArtifact(project)),
+                (&Method::POST, ["compose"]) => Some(Action::ComposeArtifact(project, Arc::default())),
                 (&Method::POST, ["collage-preview"]) => Some(Action::CollagePreview(project)),
                 (&Method::POST, ["preview-jobs"]) => Some(Action::StartMediaPreview(project)),
                 (&Method::GET, ["preview-jobs", id]) if is_thread_id(id) => Some(Action::ReadMediaPreview(project, (*id).into())),
@@ -419,11 +425,12 @@ pub(super) async fn handle(
     let mut body = Bytes::new();
     if let Some(limit) = match action {
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample if is_binary => Some(MAX_INPUT),
-        Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample => Some(28_000_256),
+        Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample | Action::UploadProjectBackground(_) => Some(28_000_256),
         Action::CreateTemplate | Action::UpdateTemplate(_) | Action::TrashTemplate(_) | Action::DetectTemplate | Action::CreatePreview
             | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) | Action::StartMediaPreview(_)
             | Action::PreviewRestore | Action::CommitRestore | Action::RollbackRestore | Action::SaveCachePreferences
-            | Action::CachePreview | Action::CommitCacheCleanup | Action::ComposeArtifact(_) => Some(16 * 1024),
+            | Action::CachePreview | Action::CommitCacheCleanup | Action::ComposeArtifact(..)
+            | Action::CreateProjectTemplate(_) => Some(16 * 1024),
         Action::SaveCollageTexts => Some(32 * 1024),
         Action::Start(_) | Action::CollagePreview(_) => Some(2 * 1024 * 1024),
         _ => None,
@@ -433,6 +440,16 @@ pub(super) async fn handle(
         };
         body = read.to_bytes();
     }
+    struct StopOnDisconnect(Arc<StopToken>);
+    impl Drop for StopOnDisconnect {
+        fn drop(&mut self) {
+            self.0.request_stop();
+        }
+    }
+    let _stop = match &action {
+        Action::ComposeArtifact(_, stop) => Some(StopOnDisconnect(Arc::clone(stop))),
+        _ => None,
+    };
     match tokio::task::spawn_blocking(move || {
         execute(&backend, action, body, is_binary, preview_range.as_deref(), original)
     }).await {
@@ -534,7 +551,10 @@ pub(super) fn execute(
 ) -> Result<Response<Body>, String> {
     let root = backend.engine.app_data.join("rongjing");
     let result = match action {
-        Action::Templates => {
+        Action::Templates | Action::ProjectTemplates(_) => {
+            if let Action::ProjectTemplates(project) = &action {
+                project_root(backend, project)?;
+            }
             let (templates, unreadable) = templates(&root)?;
             json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"dewatermark":true,"dewatermarkPreview":true,"aiBackground":true,"video":true,"pageVideo":true,"pageVideoPreview":true,"bgm":true,"diversify":true,"resolution":true,"templateOutputSize":true,"realism":true},
                 "templates":templates.iter().map(Template::dto).collect::<Vec<_>>(),"unreadableKeys":unreadable})
@@ -637,6 +657,22 @@ pub(super) fn execute(
                 json!({"backgroundId":id,"width":width,"height":height,
                 "previewUrl":format!("/api/rongjing/backgrounds/{id}")}),
             ));
+        }
+        Action::UploadProjectBackground(project) => {
+            let scope = ProjectMedia::open(backend, &project)?;
+            let bytes = decode_upload(&body)?;
+            if bytes.len() > MAX_INPUT {
+                return Err("请选择 20 MB 以内的背景图".into());
+            }
+            let (format, (width, height)) = inspect(&bytes)?;
+            if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg) {
+                return Err("背景只支持 20 MB 以内的 PNG 或 JPEG 图片".into());
+            }
+            decode(&bytes)?;
+            let id = format!("{}.{}", Uuid::new_v4(), extension(format)?);
+            let relative = Path::new(".rongjing/backgrounds").join(&id);
+            scope.write(&relative, &bytes, || Ok(()))?;
+            json!({"backgroundId":id,"width":width,"height":height})
         }
         Action::UploadedBackground(id) => {
             let (path, directory) = uploaded_background(&root, &id)?;
@@ -778,8 +814,17 @@ pub(super) fn execute(
                 } else {
                     StatusCode::CREATED
                 },
-                json!({"template":save_template(backend, &root, &input, edit)?.dto()}),
+                json!({"template":save_template(backend, &root, &input, edit, None)?.dto()}),
             ));
+        }
+        Action::CreateProjectTemplate(project) => {
+            let input: Value = serde_json::from_slice(&body).map_err(|_| "模板参数无效")?;
+            let name = input["name"].as_str().filter(|name| name.trim().encode_utf16().count() <= 80)
+                .ok_or("模板名称无效")?;
+            let scope = ProjectMedia::open(backend, &project)?;
+            let input = json!({"name":name,"category":"工作台","templateType":input["templateType"],
+                "backgroundId":input["backgroundId"],"points":input["points"]});
+            json!({"template":save_template(backend, &root, &input, None, Some(&scope))?.dto()})
         }
         Action::Upload(project) => {
             project_root(backend, &project)?;
@@ -827,9 +872,9 @@ pub(super) fn execute(
                 start(backend, &root, &project, &input, None)?,
             ));
         }
-        Action::ComposeArtifact(project) => {
+        Action::ComposeArtifact(project, stop) => {
             let input = serde_json::from_slice(&body).map_err(|_| "合成参数无效")?;
-            compose_artifact(backend, &root, &project, &input)?
+            compose_artifact(backend, &root, &project, &input, &stop)?
         }
         Action::History(project) => history(backend, &project_root(backend, &project)?, &project)?,
         Action::Job(project, id) => job(backend, &project_root(backend, &project)?, &project, &id)?,
@@ -1420,6 +1465,7 @@ fn save_template(
     root: &Path,
     input: &Value,
     edit: Option<&str>,
+    project: Option<&ProjectMedia<'_>>,
 ) -> Result<Template, String> {
     let name = input["name"]
         .as_str()
@@ -1469,11 +1515,17 @@ fn save_template(
         match input.get("backgroundId").filter(|id| !id.is_null()) {
             Some(id) => {
                 let id = id.as_str().ok_or("背景图编号无效")?;
-                let (file, source) = uploaded_background(root, id)?;
-                let bytes = read_file(&source, &file, MAX_INPUT)?;
+                let (file, bytes, needs_copy) = if let Some(project) = project {
+                    let (file, bytes) = project.read_background(id)?;
+                    (file, bytes, true)
+                } else {
+                    let (file, source) = uploaded_background(root, id)?;
+                    let bytes = read_file(&source, &file, MAX_INPUT)?;
+                    (file, bytes, source != root.join("backgrounds"))
+                };
                 let (_, size) = inspect(&bytes)?;
                 let digest = Sha256::digest(&bytes);
-                let copy = (source != root.join("backgrounds")).then_some(bytes);
+                let copy = needs_copy.then_some(bytes);
                 (file, size, digest, copy)
             }
             None => {
@@ -1498,6 +1550,9 @@ fn save_template(
             .ok_or("模板提交编号无效")?
             .to_owned(),
     };
+    if let Some(project) = project {
+        project.current()?;
+    }
     let root = ensure_directory(&backend.engine.app_data, "rongjing")?;
     let directory = ensure_directory(&root, "templates")?;
     let registration = directory.join(format!("{key}.json"));
@@ -2117,20 +2172,96 @@ fn self_project_changed(
     Ok(project_root(backend, id)? != path || writable_project(backend, id, path)? != original)
 }
 
+struct ProjectMedia<'a> {
+    backend: &'a Backend,
+    id: &'a str,
+    path: PathBuf,
+    identity: (u64, u64),
+    directory: Dir,
+}
+
+impl<'a> ProjectMedia<'a> {
+    fn open(backend: &'a Backend, id: &'a str) -> Result<Self, String> {
+        let path = project_root(backend, id)?;
+        let identity = writable_project(backend, id, &path)?;
+        let directory =
+            Dir::open_ambient_dir(&path, ambient_authority()).map_err(|_| "项目目录不可用")?;
+        let opened = export_dir_id(&directory)?;
+        if (opened.device, opened.inode) != identity {
+            return Err("项目目录已变化".into());
+        }
+        Ok(Self { backend, id, path, identity, directory })
+    }
+
+    fn current(&self) -> Result<(), String> {
+        if self_project_changed(self.backend, self.id, &self.path, self.identity)? {
+            return Err("任务所属项目已变化".into());
+        }
+        Ok(())
+    }
+
+    fn read_background(&self, id: &str) -> Result<(PathBuf, Vec<u8>), String> {
+        let (key, suffix) = id.rsplit_once('.').ok_or("背景图编号无效")?;
+        if !is_thread_id(key) || !matches!(suffix, "png" | "jpg") {
+            return Err("背景图编号无效".into());
+        }
+        let relative = Path::new(".rongjing/backgrounds").join(id);
+        let parent = export_parent(&self.directory, &relative, false)?;
+        let parent_id = export_dir_id(&parent)?;
+        let path = self.path.join(&relative);
+        let bytes = crate::workspace::read_scoped_bytes(&parent, id, MAX_INPUT as u64)
+            .map_err(|_| "项目背景图不可读取")?
+            .ok_or("当前项目没有此背景图")?;
+        self.current()?;
+        if !export_directory_is_current(path.parent().ok_or("背景图路径无效")?, &parent_id) {
+            return Err("项目背景图目录已变化".into());
+        }
+        let (format, _) = inspect(&bytes)?;
+        if extension(format)? != suffix {
+            return Err("背景图格式与原编号不符".into());
+        }
+        Ok((path, bytes))
+    }
+
+    fn write(
+        &self,
+        relative: &Path,
+        bytes: &[u8],
+        commit: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.current()?;
+        let parent = export_parent(&self.directory, relative, true)?;
+        let parent_id = export_dir_id(&parent)?;
+        let path = self.path.join(relative);
+        let directory = path.parent().ok_or("项目图片路径无效")?;
+        let name = path.file_name().and_then(|name| name.to_str()).ok_or("项目图片路径无效")?;
+        let current = || -> Result<(), String> {
+            self.current()?;
+            if !export_directory_is_current(directory, &parent_id) {
+                return Err("项目图片目录已变化".into());
+            }
+            Ok(())
+        };
+        crate::workspace::history::tools::write_scoped_new(
+            &parent,
+            directory,
+            name,
+            bytes,
+            || current().map_err(io::Error::other),
+            || commit().map_err(io::Error::other),
+        )
+        .map_err(|error| format!("项目图片未能保存：{error}"))
+    }
+}
+
 fn compose_artifact(
     backend: &Backend,
     media_root: &Path,
     project: &str,
     input: &Value,
+    stop: &StopToken,
 ) -> Result<Value, String> {
-    let path = project_root(backend, project)?;
-    let identity = writable_project(backend, project, &path)?;
-    let directory =
-        Dir::open_ambient_dir(&path, ambient_authority()).map_err(|_| "项目目录不可用")?;
-    let opened = export_dir_id(&directory)?;
-    if (opened.device, opened.inode) != identity {
-        return Err("项目目录已变化".into());
-    }
+    let scope = ProjectMedia::open(backend, project)?;
     let key = input["templateKey"].as_str().ok_or("请选择有效模板")?;
     let source = json!({"artifactId":input["artifactId"], "imageIndex":input["imageIndex"]});
     let _renderer = backend
@@ -2138,7 +2269,14 @@ fn compose_artifact(
         .renderer
         .lock()
         .map_err(|_| "合成任务暂不可用")?;
-    let (_, bytes) = capture_reference(backend, project, &path, &source)?;
+    let check = || -> Result<(), String> {
+        if stop.is_requested() {
+            return Err("单张合成已取消".into());
+        }
+        Ok(())
+    };
+    check()?;
+    let (_, bytes) = capture_reference(backend, project, &scope.path, &source)?;
     let template = template(media_root, key)?;
     let background = unchanged(
         &media_root.join("backgrounds"),
@@ -2166,41 +2304,14 @@ fn compose_artifact(
         .write_to(&mut encoded, ImageFormat::Png)
         .map_err(|_| "无法生成合成 PNG")?;
 
-    let current_project = || -> Result<(), String> {
-        if self_project_changed(backend, project, &path, identity)? {
-            return Err("合成所属项目已变化".into());
-        }
-        Ok(())
-    };
-    current_project()?;
-    match directory.create_dir("visuals") {
-        Ok(()) => (),
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => (),
-        Err(_) => return Err("无法创建项目成品目录".into()),
-    }
-    let visuals = directory
-        .open_dir_nofollow("visuals")
-        .map_err(|_| "项目成品目录不可用")?;
-    let visuals_id = export_dir_id(&visuals)?;
-    let visuals_path = path.join("visuals");
-    let current_output = || -> Result<(), String> {
-        current_project()?;
-        if !export_directory_is_current(&visuals_path, &visuals_id) {
-            return Err("项目成品目录已变化".into());
-        }
-        Ok(())
-    };
+    check()?;
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| "无法读取成品时间")?
         .as_millis();
-    let name = format!("rongjing-{timestamp}-{}.png", Uuid::new_v4().as_u128());
-    crate::workspace::write_record_checked(&visuals, &name, encoded.get_ref(), None, || {
-        current_output().map_err(io::Error::other)
-    })
-    .map_err(|error| format!("合成成品未能保存：{error}"))?;
-    current_output()?;
-    Ok(json!({"imagePath":visuals_path.join(name),"artifactId":format!("rongjing::{timestamp}")}))
+    let relative = PathBuf::from(format!("visuals/rongjing-{timestamp}-{}.png", Uuid::new_v4().as_u128()));
+    scope.write(&relative, encoded.get_ref(), || stop.commit().map_err(|_| "单张合成已取消".into()))?;
+    Ok(json!({"imagePath":scope.path.join(relative),"artifactId":format!("rongjing::{timestamp}")}))
 }
 
 fn source_directory(backend: &Backend, project: &str) -> Result<PathBuf, String> {
