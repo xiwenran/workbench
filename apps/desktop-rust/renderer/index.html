@@ -164,6 +164,17 @@
           <div id="feedback-import-preview"></div>
         </details>
         <p id="feedback-import-notice" class="directory-notice" role="status"></p>
+        <details>
+          <summary>蚁小二取数</summary>
+          <form id="feedback-remote-form">
+            <div class="research-feedback-tools">
+              <label>反馈账号<select id="feedback-remote-target" name="accountId" required></select></label>
+              <button type="button" id="feedback-fetch-yixiaoer">读取作品指标</button>
+            </div>
+            <div id="feedback-remote-mapping"></div>
+          </form>
+          <div id="feedback-remote-preview"></div>
+        </details>
         <section id="research-feedback-content" aria-label="运营反馈"></section>
       </div>
       <div id="research-copy-content" hidden></div>

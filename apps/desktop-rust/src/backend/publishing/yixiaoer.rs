@@ -11,6 +11,9 @@ use std::{collections::HashSet, sync::Arc};
 use tauri::Url;
 
 mod authorization;
+#[path = "yixiaoer/feedback.rs"]
+mod feedback;
+pub(in crate::backend) use feedback::{contents as feedback_contents, current_binding as feedback_connection_binding, FeedbackBatch};
 pub(super) mod receipts;
 pub(super) mod submission;
 pub(in crate::backend) use authorization::update as authorize;
@@ -121,6 +124,9 @@ pub(in crate::backend) fn apply_settings(
     project: &str,
     action: SettingsAction,
 ) -> Result<Value, String> {
+    let _connection_gate = if matches!(action, SettingsAction::SaveFields { .. } | SettingsAction::SetKey { .. } | SettingsAction::RestoreSaved) {
+        Some(backend.yixiaoer_connection_gate.lock().map_err(|_|"蚁小二连接状态不可用")?)
+    } else { None };
     if backend.closing.load(std::sync::atomic::Ordering::Acquire) {
         return Err("工作台正在关闭".into());
     }

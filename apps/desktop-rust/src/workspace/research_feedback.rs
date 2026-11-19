@@ -35,7 +35,10 @@ pub(crate) fn route(path: &str) -> Option<&str> {
 pub(crate) mod import;
 #[path = "research_feedback_write.rs"]
 mod writes;
-pub(crate) use writes::{add_account, confirm, edit_metadata, preview, Prepared};
+pub(crate) use writes::{
+    add_account, confirm, edit_metadata, preview, source_account, Prepared, RemoteEvidence,
+    SourceAccount,
+};
 
 pub(crate) fn view(workspace: &Workspace, project: &str) -> Result<Value, Box<dyn Error>> {
     let _guard = workspace

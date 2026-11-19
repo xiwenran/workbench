@@ -247,6 +247,10 @@ fn table(input: &Value) -> Result<Table, String> {
 }
 
 pub(crate) fn inspect(input: &Value) -> Result<Value, String> {
+    inspect_with_samples(input, 0)
+}
+
+pub(crate) fn inspect_with_samples(input: &Value, limit: usize) -> Result<Value, String> {
     let table = table(input)?;
     let suggestions: Map<String, Value> = ALIASES
         .iter()
@@ -262,7 +266,13 @@ pub(crate) fn inspect(input: &Value) -> Result<Value, String> {
                 .then(|| ((*key).to_owned(), Value::from(name.clone())))
         })
         .collect();
-    Ok(json!({"columns":table.columns,"suggestedMapping":suggestions,"rowCount":table.rows.len()}))
+    let row_count = table.rows.len();
+    let mut result =
+        json!({"columns":table.columns,"suggestedMapping":suggestions,"rowCount":row_count});
+    if limit > 0 {
+        result["sampleRows"] = json!(table.rows.into_iter().take(limit).collect::<Vec<_>>());
+    }
+    Ok(result)
 }
 
 fn cell(value: Option<&Value>) -> Result<String, String> {

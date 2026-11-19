@@ -12,6 +12,9 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 pub(super) type Pending = HashMap<String, (Instant, feedback::Prepared)>;
 const LIFETIME: Duration = Duration::from_secs(10 * 60);
+#[path = "research_feedback_online.rs"]
+mod online;
+pub(super) use online::RemotePending;
 
 pub(super) enum Action {
     Account,
@@ -19,9 +22,17 @@ pub(super) enum Action {
     Preview,
     Confirm,
     Metadata(String),
+    YixiaoerFetch,
+    YixiaoerPreview,
 }
 
 pub(super) fn route(path: &str) -> Option<(&str, Action)> {
+    if let Some(base) = path.strip_suffix("/yixiaoer/fetch") {
+        return Some((feedback::route(base)?, Action::YixiaoerFetch));
+    }
+    if let Some(base) = path.strip_suffix("/yixiaoer/preview") {
+        return Some((feedback::route(base)?, Action::YixiaoerPreview));
+    }
     if let Some((base, encoded)) = path
         .strip_suffix("/metadata")
         .and_then(|path| path.rsplit_once("/publications/"))
@@ -83,6 +94,8 @@ pub(super) async fn handle(
         ],
         Action::Confirm => &["token", "confirmed"],
         Action::Metadata(_) => &["topic", "publishedAt"],
+        Action::YixiaoerFetch => &["accountId"],
+        Action::YixiaoerPreview => &["token", "mapping", "basis", "confirmedCumulative"],
     };
     if !input
         .as_object()
@@ -105,6 +118,8 @@ pub(super) async fn handle(
 fn run(backend: &Backend, project: &str, action: Action, input: &Value) -> Result<Value, String> {
     let workspace = &backend.workspace;
     match action {
+        Action::YixiaoerFetch => online::fetch(backend, project, input),
+        Action::YixiaoerPreview => online::preview(backend, project, input),
         Action::Metadata(id) => feedback::edit_metadata(workspace, project, &id, input)
             .map_err(|error| error.to_string()),
         Action::Account => {
@@ -120,26 +135,7 @@ fn run(backend: &Backend, project: &str, action: Action, input: &Value) -> Resul
         Action::Preview => {
             let prepared =
                 feedback::preview(workspace, project, input).map_err(|error| error.to_string())?;
-            let mut pending = backend
-                .feedback_previews
-                .lock()
-                .map_err(|_| "导入预览暂不可保存")?;
-            let now = Instant::now();
-            pending.retain(|_, (expires, _)| *expires > now);
-            if pending.len() >= 30 {
-                return Err("待确认预览较多，请先完成已有导入".into());
-            }
-            let token = uuid::Uuid::new_v4().to_string();
-            let expires = (OffsetDateTime::now_utc() + time::Duration::minutes(10))
-                .format(&Rfc3339)
-                .map_err(|_| "导入预览时间不可用")?;
-            let mut document = prepared.data.clone();
-            document["token"] = json!(token);
-            document["accountId"] = input["accountId"].clone();
-            document["expiresAt"] = json!(expires);
-            document["duplicate"] = json!(prepared.duplicate);
-            pending.insert(token, (now + LIFETIME, prepared));
-            Ok(document)
+            reserve_preview(backend, prepared, &input["accountId"])
         }
         Action::Confirm => {
             let token = input["token"]
@@ -156,10 +152,52 @@ fn run(backend: &Backend, project: &str, action: Action, input: &Value) -> Resul
             if *expires <= Instant::now() || prepared.owner != project {
                 return Err("导入预览已过期或不属于当前项目".into());
             }
+            let _connection_gate = if let Some(remote) = &prepared.remote {
+                let gate = backend
+                    .yixiaoer_connection_gate
+                    .lock()
+                    .map_err(|_| "蚁小二连接状态不可用")?;
+                if super::publishing::feedback_connection_binding(backend)? != remote.connection {
+                    return Err("蚁小二连接已变化，请重新取数".into());
+                }
+                Some(gate)
+            } else {
+                None
+            };
             let result = feedback::confirm(workspace, project, prepared)
                 .map_err(|error| error.to_string())?;
             pending.remove(token);
             Ok(result)
         }
     }
+}
+
+fn reserve_preview(
+    backend: &Backend,
+    prepared: feedback::Prepared,
+    account: &Value,
+) -> Result<Value, String> {
+    let mut pending = backend
+        .feedback_previews
+        .lock()
+        .map_err(|_| "导入预览暂不可保存")?;
+    let now = Instant::now();
+    pending.retain(|_, (expires, _)| *expires > now);
+    if pending.len() >= 30 {
+        return Err("待确认预览较多，请先完成已有导入".into());
+    }
+    let token = uuid::Uuid::new_v4().to_string();
+    let expires = (OffsetDateTime::now_utc() + time::Duration::minutes(10))
+        .format(&Rfc3339)
+        .map_err(|_| "导入预览时间不可用")?;
+    let mut document = prepared.data.clone();
+    document["token"] = json!(token);
+    document["accountId"] = account.clone();
+    document["expiresAt"] = json!(expires);
+    document["duplicate"] = json!(prepared.duplicate);
+    if prepared.remote.is_some() {
+        document["source"] = json!("yixiaoer");
+    }
+    pending.insert(token, (now + LIFETIME, prepared));
+    Ok(document)
 }

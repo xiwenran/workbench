@@ -8,6 +8,9 @@ const MAPPING: u32 = 69;
 const PREVIEW: u32 = 70;
 const NOTICE: u32 = 71;
 const FINISHED: u32 = 72;
+const REMOTE_TARGET: u32 = 73;
+const REMOTE_MAPPING: u32 = 74;
+const REMOTE_PREVIEW: u32 = 75;
 const FIELDS: &[(&str, &str)] = &[
     ("postId", "作品编号"),
     ("title", "标题"),
@@ -33,6 +36,9 @@ struct Import {
     file_revision: u32,
     revision: u32,
     token: Option<String>,
+    remote: Option<String>,
+    remote_preview: Option<String>,
+    remote_revision: u32,
 }
 
 thread_local! {
@@ -53,6 +59,7 @@ pub(super) fn scope(project: Option<&str>) {
 
 pub(super) fn accounts(view: &Value) {
     let mut choices = String::from("<option value=\"\">请选择账号</option>");
+    let mut remote_choices = choices.clone();
     for row in view["accounts"].as_array().into_iter().flatten() {
         let id = escape(row["id"].as_str().unwrap_or(""));
         let name = escape(row["name"].as_str().unwrap_or("账号"));
@@ -62,8 +69,32 @@ pub(super) fn accounts(view: &Value) {
             "<option value=\"{id}\">{platform} · {name}</option>"
         )
         .unwrap();
+        if matches!(row["platform"].as_str(), Some("xhs" | "douyin")) {
+            write!(
+                remote_choices,
+                "<option value=\"{id}\">{platform} · {name}</option>"
+            )
+            .unwrap();
+        }
     }
     markup(TARGETS, &choices);
+    markup(REMOTE_TARGET, &remote_choices);
+}
+
+#[no_mangle]
+pub extern "C" fn invalidate_research_feedback_remote(clear: u32) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        state.remote_revision = state.remote_revision.wrapping_add(1);
+        state.remote_preview = None;
+        if clear == 1 {
+            state.remote = None;
+        }
+    });
+    markup(REMOTE_PREVIEW, "");
+    if clear == 1 {
+        markup(REMOTE_MAPPING, "");
+    }
 }
 
 #[no_mangle]
@@ -85,8 +116,17 @@ pub extern "C" fn invalidate_research_feedback_import(mapping: u32) {
 #[no_mangle]
 pub unsafe extern "C" fn send_research_feedback_import(action: usize, ptr: *mut u8, len: usize) {
     let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
-    let Some(operation) = ["accounts", "inspect", "preview", "confirm", "metadata"].get(action)
-    else {
+    let Some(operation) = [
+        "accounts",
+        "inspect",
+        "preview",
+        "confirm",
+        "metadata",
+        "yixiaoer/fetch",
+        "yixiaoer/preview",
+        "confirm",
+    ]
+    .get(action) else {
         return;
     };
     STATE.with(|state| {
@@ -107,8 +147,13 @@ pub unsafe extern "C" fn send_research_feedback_import(action: usize, ptr: *mut 
             return;
         };
         let mut path = format!("/api/operations-feedback/projects/{project}/{operation}");
-        let content = if action == 3 {
-            let Some(token) = &state.token else {
+        let content = if matches!(action, 3 | 7) {
+            let token = if action == 3 {
+                &state.token
+            } else {
+                &state.remote_preview
+            };
+            let Some(token) = token else {
                 notice("请先预览本次导入。");
                 return;
             };
@@ -130,6 +175,18 @@ pub unsafe extern "C" fn send_research_feedback_import(action: usize, ptr: *mut 
                 return;
             };
             content
+        } else if action == 6 {
+            let Some(token) = &state.remote else {
+                notice("请先获取蚁小二作品数据。");
+                return;
+            };
+            let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
+                return;
+            };
+            json!({"token":token,"mapping":input["mapping"],"basis":"lifetime",
+                "confirmedCumulative":input["confirmedCumulative"]})
+            .to_string()
+            .into_bytes()
         } else {
             bytes.into_vec()
         };
@@ -137,18 +194,37 @@ pub unsafe extern "C" fn send_research_feedback_import(action: usize, ptr: *mut 
             state.token = None;
             markup(PREVIEW, "");
         }
+        if matches!(action, 5 | 6) {
+            state.remote_preview = None;
+            markup(REMOTE_PREVIEW, "");
+            if action == 5 {
+                state.remote = None;
+                markup(REMOTE_MAPPING, "");
+            }
+        }
         let request = next_request();
         if action == 1 {
             state.inspect = Some((request, state.file_revision));
         } else {
-            state.pending = Some((request, action, state.revision));
+            state.pending = Some((
+                request,
+                action,
+                if action >= 5 {
+                    state.remote_revision
+                } else {
+                    state.revision
+                },
+            ));
         }
         notice(match action {
             0 => "正在登记账号…",
             1 => "正在读取表头…",
             2 => "正在生成预览…",
             3 => "正在保存反馈…",
-            _ => "正在保存作品信息…",
+            4 => "正在保存作品信息…",
+            5 => "正在从蚁小二取数…",
+            6 => "正在预览蚁小二数据…",
+            _ => "正在保存蚁小二反馈…",
         });
         post(
             path.as_ptr(),
@@ -192,6 +268,10 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
         notice("表单已更新，请重新读取或预览。");
         return true;
     }
+    if matches!(action, 5 | 6) && STATE.with(|state| state.borrow().remote_revision != revision) {
+        notice("取数表单已更改，请重新操作。");
+        return true;
+    }
     let Some(data) = data.filter(|data| matches!(status, 200 | 201) && data.is_object()) else {
         notice(
             data.and_then(|data| data["error"].as_str())
@@ -208,7 +288,7 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
         1 => {
             let count = data["rowCount"].as_u64().unwrap_or(0);
             notice(&format!("已读取 {count} 篇作品，请核对字段。"));
-            mapping(data);
+            mapping(data, false);
         }
         2 => {
             let token = data["token"]
@@ -220,7 +300,7 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
                 return true;
             }
             STATE.with(|state| state.borrow_mut().token = token);
-            preview(data);
+            preview(data, false);
             notice("");
         }
         3 => {
@@ -238,13 +318,63 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
             notice("作品信息已保存。");
             open_research_feedback();
         }
+        5 => {
+            let token = data["token"]
+                .as_str()
+                .filter(|token| thread_id(token))
+                .map(str::to_owned);
+            if token.is_none() {
+                notice("本次取数结果未确认。");
+                return true;
+            }
+            STATE.with(|state| state.borrow_mut().remote = token);
+            mapping(data, true);
+            notice("已取数，请核对字段和累计口径。");
+        }
+        6 => {
+            let token = data["token"]
+                .as_str()
+                .filter(|token| thread_id(token))
+                .map(str::to_owned);
+            if token.is_none() {
+                notice("蚁小二数据预览未确认。");
+                return true;
+            }
+            STATE.with(|state| state.borrow_mut().remote_preview = token);
+            preview(data, true);
+            notice("");
+        }
+        7 => {
+            invalidate_research_feedback_remote(1);
+            let imported = data["imported"].as_u64().unwrap_or(0);
+            if data["duplicate"] == true {
+                notice("这批蚁小二数据已经入库。");
+            } else {
+                notice(&format!("已保存 {imported} 篇作品的蚁小二数据。"));
+            }
+            open_research_feedback();
+        }
         _ => (),
     }
     true
 }
 
-fn mapping(data: &Value) {
-    let mut html = String::from("<div class=\"feedback-mapping\">");
+fn mapping(data: &Value, remote: bool) {
+    let mut html = String::new();
+    if remote {
+        if let Some(coverage) = data["coverage"].as_str() {
+            write!(html, "<p>{}</p>", escape(coverage)).unwrap();
+        }
+        if let Some(samples) = data["sampleRows"].as_array() {
+            let sample = escape(&serde_json::to_string_pretty(samples).unwrap_or_default());
+            write!(
+                html,
+                "<details><summary>字段样例</summary><pre>{sample}</pre></details>"
+            )
+            .unwrap();
+        }
+    }
+    html.push_str("<div class=\"feedback-mapping\">");
     for (key, label) in FIELDS {
         write!(
             html,
@@ -267,11 +397,15 @@ fn mapping(data: &Value) {
         }
         html.push_str("</select></label>");
     }
-    html.push_str("</div><button type=\"submit\">预览导入</button>");
-    markup(MAPPING, &html);
+    html.push_str("</div>");
+    if remote {
+        html.push_str("<label><input name=\"confirmedCumulative\" type=\"checkbox\" required>已核对为作品累计指标</label>");
+    }
+    html.push_str("<button type=\"submit\">预览导入</button>");
+    markup(if remote { REMOTE_MAPPING } else { MAPPING }, &html);
 }
 
-fn preview(data: &Value) {
+fn preview(data: &Value, remote: bool) {
     let rows = data["rows"]
         .as_array()
         .map(Vec::as_slice)
@@ -284,7 +418,7 @@ fn preview(data: &Value) {
     let mut html = format!("<h3>{scope}数据 · {} 篇作品</h3>", rows.len());
     if data["duplicate"] == true {
         html.push_str("<p>这批数据已经导入。</p>");
-        markup(PREVIEW, &html);
+        markup(if remote { REMOTE_PREVIEW } else { PREVIEW }, &html);
         return;
     }
     html.push_str("<ul>");
@@ -301,8 +435,17 @@ fn preview(data: &Value) {
             .collect();
         write!(html, "<li>{title} · {id}<br>{}</li>", metrics.join(" · ")).unwrap();
     }
-    html.push_str("</ul><button type=\"button\" id=\"feedback-confirm-import\">确认导入</button>");
-    markup(PREVIEW, &html);
+    let button = if remote {
+        "feedback-confirm-remote"
+    } else {
+        "feedback-confirm-import"
+    };
+    write!(
+        html,
+        "</ul><button type=\"button\" id=\"{button}\">确认导入</button>"
+    )
+    .unwrap();
+    markup(if remote { REMOTE_PREVIEW } else { PREVIEW }, &html);
 }
 
 fn notice(value: &str) {

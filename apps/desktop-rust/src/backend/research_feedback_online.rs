@@ -1,0 +1,128 @@
+use super::{feedback, reserve_preview, Backend, LIFETIME};
+use crate::backend::publishing::{feedback_connection_binding, feedback_contents, FeedbackBatch};
+use serde_json::{json, Value};
+use std::{collections::HashMap, time::Instant};
+
+pub(in crate::backend) type RemotePending = HashMap<String, Remote>;
+
+pub(in crate::backend) struct Remote {
+    project: String,
+    account: feedback::SourceAccount,
+    batch: FeedbackBatch,
+    connection: [u8; 32],
+    expires: Instant,
+}
+
+struct Flight<'a> {
+    backend: &'a Backend,
+    key: String,
+}
+
+impl<'a> Flight<'a> {
+    fn start(backend: &'a Backend, project: &str, account: &str) -> Result<Self, String> {
+        let key = format!("{project}/{account}");
+        let mut running = backend
+            .feedback_fetching
+            .lock()
+            .map_err(|_| "运营反馈取数状态不可用")?;
+        if running.len() >= 2 || !running.insert(key.clone()) {
+            return Err("已有运营反馈正在取数，请稍后重试".into());
+        }
+        Ok(Self { backend, key })
+    }
+}
+
+impl Drop for Flight<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut running) = self.backend.feedback_fetching.lock() {
+            running.remove(&self.key);
+        }
+    }
+}
+
+pub(super) fn fetch(backend: &Backend, project: &str, input: &Value) -> Result<Value, String> {
+    let id = input["accountId"]
+        .as_str()
+        .filter(|id| !id.trim().is_empty() && id.encode_utf16().count() <= 150)
+        .ok_or("请选择运营反馈账号")?;
+    let account = feedback::source_account(&backend.workspace, project, id)
+        .map_err(|error| error.to_string())?;
+    let _flight = Flight::start(backend, project, id)?;
+    let (batch, connection) = feedback_contents(backend, &account.platform, &account.external)?;
+    if feedback::source_account(&backend.workspace, project, id)
+        .map_err(|error| error.to_string())?
+        != account
+    {
+        return Err("取数期间账号归属已变化，请重新取数".into());
+    }
+    let mut result =
+        feedback::import::inspect_with_samples(&json!({"format":"json","text":batch.text}), 3)?;
+    let mut remote = backend
+        .feedback_remote
+        .lock()
+        .map_err(|_| "本次取数暂不可保存")?;
+    let now = Instant::now();
+    remote.retain(|_, item| item.expires > now);
+    if remote.len() >= 20 {
+        return Err("待核对取数较多，请先完成已有预览".into());
+    }
+    let token = uuid::Uuid::new_v4().to_string();
+    result["token"] = json!(token);
+    result["source"] = json!("yixiaoer");
+    result["coverage"] = json!(batch.coverage);
+    result["observedAt"] = json!(batch.observed_at);
+    remote.insert(
+        token,
+        Remote {
+            project: project.into(),
+            account,
+            batch,
+            connection,
+            expires: now + LIFETIME,
+        },
+    );
+    Ok(result)
+}
+
+pub(super) fn preview(backend: &Backend, project: &str, input: &Value) -> Result<Value, String> {
+    let token = input["token"]
+        .as_str()
+        .filter(|token| crate::conversations::is_thread_id(token))
+        .ok_or("请先取数后预览")?;
+    if input["basis"] != "lifetime" || input["confirmedCumulative"] != true {
+        return Err("请先确认这些字段确实是作品累计指标".into());
+    }
+    let (request, evidence) = {
+        let remote = backend
+            .feedback_remote
+            .lock()
+            .map_err(|_| "本次取数暂不可读取")?;
+        let item = remote
+            .get(token)
+            .filter(|item| item.project == project && item.expires > Instant::now())
+            .ok_or("取数已过期或不属于当前项目")?;
+        let request = json!({"accountId":item.account.id,"fileName":item.batch.file_name,
+            "format":"json","text":item.batch.text,"mapping":input["mapping"],"basis":"lifetime",
+            "observedAt":item.batch.observed_at});
+        let evidence = feedback::RemoteEvidence {
+            account: item.account.clone(),
+            coverage: item.batch.coverage.clone(),
+            updates: item.batch.updates.clone(),
+            connection: item.connection,
+        };
+        (request, evidence)
+    };
+    if feedback_connection_binding(backend)? != evidence.connection {
+        return Err("蚁小二连接已变化，请重新取数".into());
+    }
+    if feedback::source_account(&backend.workspace, project, &evidence.account.id)
+        .map_err(|error| error.to_string())?
+        != evidence.account
+    {
+        return Err("账号归属已变化，请重新取数".into());
+    }
+    let mut prepared = feedback::preview(&backend.workspace, project, &request)
+        .map_err(|error| error.to_string())?;
+    prepared.remote = Some(evidence);
+    reserve_preview(backend, prepared, &request["accountId"])
+}

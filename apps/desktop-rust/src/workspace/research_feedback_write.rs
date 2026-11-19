@@ -129,7 +129,7 @@ fn change(
     workspace: &Workspace,
     project: &str,
     create: bool,
-    update: impl FnOnce(&mut Value) -> Result<(Value, bool), Box<dyn Error>>,
+    update: impl FnOnce(&mut Value, &Store) -> Result<(Value, bool), Box<dyn Error>>,
 ) -> Result<Value, Box<dyn Error>> {
     let _guard = workspace
         .settings_guard
@@ -143,7 +143,7 @@ fn change(
         None => default_state(),
     };
     validate(&state)?;
-    let (response, changed) = update(&mut state)?;
+    let (response, changed) = update(&mut state, &store)?;
     if changed {
         STATE.save(
             &store.dir,
@@ -212,7 +212,7 @@ pub(crate) fn add_account(
         .as_str()
         .filter(|value| matches!(*value, "xhs" | "douyin" | "x"))
         .ok_or("请选择账号平台")?;
-    change(workspace, project, true, |state| {
+    change(workspace, project, true, |state, _| {
         let saved = state["accounts"]
             .as_array_mut()
             .ok_or("运营反馈账号清单不可读取")?;
@@ -259,7 +259,7 @@ pub(crate) fn edit_metadata(
     if topic.is_none() && published.is_none() {
         return Err("请填写需要更新的作品信息".into());
     }
-    change(workspace, project, false, |state| {
+    change(workspace, project, false, |state, _| {
         let item = state["publications"]
             .as_array_mut()
             .and_then(|rows| rows.iter_mut().find(|row| row["id"] == id))
@@ -287,6 +287,54 @@ pub(crate) struct Prepared {
     account_fingerprint: (Value, Value),
     pub(crate) data: Value,
     pub(crate) duplicate: bool,
+    pub(crate) remote: Option<RemoteEvidence>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct SourceAccount {
+    pub(crate) id: String,
+    pub(crate) platform: String,
+    pub(crate) external: String,
+    directory: (u64, u64),
+}
+
+impl SourceAccount {
+    fn from_owner(owner: &Value, store: &Store) -> Result<Self, Box<dyn Error>> {
+        Ok(Self {
+            id: import::bounded(&owner["id"], "反馈账号", 150)?.to_owned(),
+            platform: import::bounded(&owner["platform"], "账号平台", 16)?.to_owned(),
+            external: import::bounded(&owner["platformAccountId"], "平台账号编号", 200)?.to_owned(),
+            directory: (store.identity.device, store.identity.inode),
+        })
+    }
+}
+
+pub(crate) struct RemoteEvidence {
+    pub(crate) account: SourceAccount,
+    pub(crate) coverage: String,
+    pub(crate) updates: HashMap<String, String>,
+    pub(crate) connection: [u8; 32],
+}
+
+pub(crate) fn source_account(
+    workspace: &Workspace,
+    project: &str,
+    id: &str,
+) -> Result<SourceAccount, Box<dyn Error>> {
+    let _guard = workspace
+        .settings_guard
+        .lock()
+        .map_err(|_| "运营反馈账号暂不可读取")?;
+    let store = Store::open(workspace, project, false)?;
+    let state = read(&store.dir)?.ok_or("请先登记运营反馈账号")?;
+    validate(&state)?;
+    let owner = accounts(&state)?
+        .iter()
+        .find(|owner| owner["id"] == id)
+        .ok_or("账号不属于当前项目")?;
+    let result = SourceAccount::from_owner(owner, &store)?;
+    store.check(workspace, project)?;
+    Ok(result)
 }
 
 pub(crate) fn preview(
@@ -325,6 +373,7 @@ pub(crate) fn preview(
         ),
         data,
         duplicate,
+        remote: None,
     })
 }
 
@@ -371,7 +420,7 @@ pub(crate) fn confirm(
     if pending.owner != project {
         return Err("导入预览不属于当前项目".into());
     }
-    change(workspace, project, false, |state| {
+    change(workspace, project, false, |state, store| {
         let owner = accounts(state)?
             .iter()
             .find(|account| account["id"] == pending.account)
@@ -385,10 +434,21 @@ pub(crate) fn confirm(
         }
         let data = &pending.data;
         ensure_works_owner(state, owner, data)?;
+        if let Some(remote) = &pending.remote {
+            if SourceAccount::from_owner(owner, store)? != remote.account {
+                return Err("取数后的账号归属已变化，请重新取数".into());
+            }
+        }
         let receipt = batch(&pending.account, data)?;
         let mut imports = array(state, "imports")?;
+        let plan_changed = if pending.remote.is_some() {
+            bind_yixiaoer_plan(state, &pending.account, data)?
+        } else {
+            false
+        };
         if imports.iter().any(|entry| entry == &receipt) {
-            return Ok((json!({"duplicate":true,"imported":0}), false));
+            state["imports"] = Value::Array(imports);
+            return Ok((json!({"duplicate":true,"imported":0}), plan_changed));
         }
         let mut publications = array(state, "publications")?;
         let mut snapshots = array(state, "snapshots")?;
@@ -412,10 +472,17 @@ pub(crate) fn confirm(
                     "title":row["title"],"url":row["url"],"publishedAt":row["publishedAt"],"topic":"","createdAt":imported_at}));
                 id
             });
+            let mut source =
+                json!({"kind":"file","fileName":data["fileName"],"digest":data["digest"]});
+            if let Some(remote) = &pending.remote {
+                source["kind"] = json!("yixiaoer");
+                source["coverage"] = json!(remote.coverage);
+                source["updatedAt"] = json!(remote.updates.get(platform_id));
+            }
             snapshots.push(json!({"id":uuid::Uuid::new_v4().to_string(),"publicationId":publication,
                 "observedAt":data["observedAt"],"importedAt":imported_at,"basis":data["basis"],
                 "periodStart":data["periodStart"],"periodEnd":data["periodEnd"],"metrics":row["metrics"],
-                "source":{"kind":"file","fileName":data["fileName"],"digest":data["digest"]}}));
+                "source":source}));
         }
         imports.push(Value::from(receipt));
         state["imports"] = Value::Array(imports);
@@ -423,6 +490,44 @@ pub(crate) fn confirm(
         state["snapshots"] = Value::Array(snapshots);
         Ok((json!({"duplicate":false,"imported":rows.len()}), true))
     })
+}
+
+fn bind_yixiaoer_plan(
+    state: &mut Value,
+    account: &str,
+    data: &Value,
+) -> Result<bool, Box<dyn Error>> {
+    if state.get("collectionPlans").is_none() {
+        state["collectionPlans"] = json!([]);
+    }
+    let plans = state["collectionPlans"]
+        .as_array_mut()
+        .ok_or("运营反馈回收计划不可读取")?;
+    let observed = &data["observedAt"];
+    if let Some(previous) = plans.iter_mut().find(|plan| plan["accountId"] == account) {
+        if matches!(previous["source"].as_str(), None | Some("yixiaoer"))
+            && previous["mapping"] == data["mapping"]
+        {
+            if super::timestamp(&previous["lastSuccessAt"])
+                .zip(super::timestamp(observed))
+                .is_some_and(|(previous, current)| previous >= current)
+            {
+                return Ok(false);
+            }
+            previous["lastSuccessAt"] = observed.clone();
+            return Ok(true);
+        }
+        *previous = paused_yixiaoer_plan(account, data);
+    } else {
+        plans.push(paused_yixiaoer_plan(account, data));
+    }
+    Ok(true)
+}
+
+fn paused_yixiaoer_plan(account: &str, data: &Value) -> Value {
+    json!({"accountId":account,"enabled":false,"intervalHours":24,"mapping":data["mapping"],
+        "nextRunAt":null,"lastAttemptAt":null,"lastSuccessAt":data["observedAt"],"state":"idle",
+        "message":"已确认取数字段，可以设置定时回收。","source":"yixiaoer"})
 }
 
 #[cfg(test)]
@@ -499,4 +604,28 @@ fn research_feedback_import_matches_legacy_digest_and_checks_owner() {
     assert_eq!(updated["publications"][0]["topic"], "课程");
     assert_eq!(updated["publications"][0]["analysis"]["publishHour"], "18");
     assert_eq!(updated["snapshotCount"], 1);
+    let mut request = competing;
+    request["accountId"] = account["id"].clone();
+    request["observedAt"] = json!("2026-11-20T11:00:00Z");
+    let mut remote = preview(&workspace, project, &request).unwrap();
+    remote.remote = Some(RemoteEvidence {
+        account: source_account(&workspace, project, account["id"].as_str().unwrap()).unwrap(),
+        coverage: "1 页".into(),
+        updates: HashMap::from([("123".into(), "2026-11-20T10:00:00Z".into())]),
+        connection: [0; 32],
+    });
+    assert_eq!(
+        confirm(&workspace, project, &remote).unwrap()["imported"],
+        1
+    );
+    let online = super::view(&workspace, project).unwrap();
+    assert_eq!(
+        online["publications"][0]["latest"]["source"]["kind"],
+        "yixiaoer"
+    );
+    assert_eq!(
+        online["publications"][0]["latest"]["source"]["updatedAt"],
+        "2026-11-20T10:00:00Z"
+    );
+    assert_eq!(online["collectionPlans"][0]["enabled"], false);
 }

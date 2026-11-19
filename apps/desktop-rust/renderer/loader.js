@@ -224,6 +224,7 @@ const researchTopicBoard = document.getElementById('research-topic-board');
 const researchTopicComments = document.getElementById('research-topic-comments');
 const researchFeedbackContent = document.getElementById('research-feedback-content');
 const feedbackImportTarget = document.getElementById('feedback-import-target');
+const feedbackRemoteTarget = document.getElementById('feedback-remote-target');
 let feedbackImportFile = null;
 const researchTopicTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
 const historyList = document.getElementById('history-list');
@@ -276,6 +277,8 @@ const elements = new Map([
   [67, researchFeedbackContent],
   [68, feedbackImportTarget], [69, document.getElementById('feedback-import-mapping')],
   [70, document.getElementById('feedback-import-preview')], [71, document.getElementById('feedback-import-notice')],
+  [73, feedbackRemoteTarget], [74, document.getElementById('feedback-remote-mapping')],
+  [75, document.getElementById('feedback-remote-preview')],
 ]);
 let wasm;
 let eventSource;
@@ -437,7 +440,8 @@ const dom = {
     const markup = read(ptr, len);
     if (element >= 14 && mediaMarkup.get(element) === markup) return;
     if (element >= 14) mediaMarkup.set(element, markup);
-    const retainedTarget = target === feedbackImportTarget ? target.value : '';
+    const feedbackSelector = target === feedbackImportTarget || target === feedbackRemoteTarget;
+    const retainedTarget = feedbackSelector ? target.value : '';
     target.innerHTML = markup;
     if (target === knowledgeDocument) {
       target.scrollTop = 0;
@@ -453,7 +457,7 @@ const dom = {
         if (Number.isFinite(date.valueOf())) item.textContent = researchTopicTime.format(date) + '（北京时间）';
       }
     }
-    if (target === feedbackImportTarget && retainedTarget) target.value = retainedTarget;
+    if (feedbackSelector && retainedTarget) target.value = retainedTarget;
     if (target === researchFeedbackContent) {
       for (const item of target.querySelectorAll('time[data-feedback-time]')) {
         const date = new Date(item.dateTime);
@@ -4860,6 +4864,7 @@ try {
   const feedbackImportNotice = document.getElementById('feedback-import-notice');
   const feedbackImportForm = document.getElementById('feedback-import-form');
   const feedbackImportPicker = document.getElementById('feedback-import-file');
+  const feedbackRemoteForm = document.getElementById('feedback-remote-form');
   researchFeedbackContent?.addEventListener('submit', event => {
     const form = event.target;
     if (form.id !== 'feedback-work-metadata') return;
@@ -4935,6 +4940,16 @@ try {
       feedbackImportNotice.textContent = '请核对采集时间和统计区间。';
     }
   });
+  feedbackRemoteForm?.addEventListener('input', event => {
+    wasm.invalidate_research_feedback_remote(Number(event.target === feedbackRemoteTarget));
+  });
+  feedbackRemoteForm?.addEventListener('submit', event => {
+    event.preventDefault();
+    const fields = new FormData(feedbackRemoteForm);
+    const mapping = Object.fromEntries([...fields].filter(([key,value]) => key.startsWith('map-') && value)
+      .map(([key,value]) => [key.slice(4),value]));
+    submitFeedback(6,{ mapping, confirmedCumulative:fields.has('confirmedCumulative') });
+  });
   researchPage?.addEventListener('click', async event => {
     const button = event.target.closest('button');
     if (!button) return;
@@ -4949,6 +4964,10 @@ try {
       if (tab === 'topics') wasm.open_research_topics(0);
       else if (tab === 'feedback') wasm.open_research_feedback();
       else wasm.select_research_tab(Number(tab === 'jobs'));
+    } else if (button.id === 'feedback-fetch-yixiaoer') {
+      if (feedbackRemoteTarget?.reportValidity()) submitFeedback(5,{ accountId:feedbackRemoteTarget.value });
+    } else if (button.id === 'feedback-confirm-remote') {
+      submitFeedback(7,{});
     } else if (button.id === 'feedback-confirm-import') {
       submitFeedback(3, {});
     } else if (button.id === 'feedback-refresh') {

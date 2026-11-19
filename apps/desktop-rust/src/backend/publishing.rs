@@ -45,6 +45,7 @@ pub(super) use conversation::bind as bind_conversation_tool;
 pub(super) use conversation::{approval_route, handle_approval as handle_conversation_approval, Board as PublishingApprovals};
 pub(super) use feishu::handle as feishu_records;
 pub(super) use yixiaoer::{apply_settings as update_yixiaoer_settings, handle as yixiaoer_accounts};
+pub(super) use yixiaoer::{feedback_connection_binding, feedback_contents, FeedbackBatch};
 pub(super) use yixiaoer::authorize as authorize_yixiaoer_accounts;
 pub(crate) use yixiaoer::SettingsAction as YixiaoerSettingsAction;
 pub(super) use feishu::{apply_settings as update_feishu_settings, ConnectionState as FeishuConnection};

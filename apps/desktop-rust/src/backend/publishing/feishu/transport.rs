@@ -121,6 +121,14 @@ fn yixiaoer(method: &str, url: &Url, api_key: &str, body: Option<&Value>) -> Res
             | "/api/taskSets",
             None,
         ) => true,
+        ("GET", "/api/contents/overviews", None) => {
+            let pairs: Vec<_> = url.query_pairs().collect();
+            matches!(pairs.as_slice(),[(platform,name),(account,id),(page,index),(size,limit)]
+                if platform == "platform" && matches!(name.as_ref(),"小红书"|"抖音")
+                && account == "platformAccountId" && super::valid_text(id,200)
+                && page == "page" && index.parse::<usize>().is_ok_and(|index|(1..=10).contains(&index))
+                && size == "size" && limit == "100")
+        }
         ("GET", _, None) => {
             let parts = url.path_segments().map(|items| items.collect::<Vec<_>>());
             let mut query = url.query_pairs();
@@ -151,7 +159,11 @@ fn yixiaoer(method: &str, url: &Url, api_key: &str, body: Option<&Value>) -> Res
         let payload = serde_json::to_string(&body.to_string()).map_err(|_| "无法准备蚁小二请求")?;
         config.push_str(&format!("data-binary = {payload}\n"));
     }
-    send(method, &config)
+    if url.path() == "/api/contents/overviews" {
+        send_bounded(method, &config, 2_000_000)
+    } else {
+        send(method, &config)
+    }
 }
 
 pub(in crate::backend::publishing) fn upload_yixiaoer_asset(
@@ -237,6 +249,10 @@ pub(in crate::backend::publishing) fn valid_yixiaoer_upload(url: &Url) -> bool {
 }
 
 fn send(method: &str, config: &str) -> Result<Reply, String> {
+    send_bounded(method,config,MAX_RESPONSE)
+}
+
+fn send_bounded(method: &str, config: &str, limit: u64) -> Result<Reply,String> {
     let mut command = system_command(method, "15")?;
     command.args(["--write-out", "\n%{http_code}"]);
     let mut child = command
@@ -257,10 +273,10 @@ fn send(method: &str, config: &str) -> Result<Reply, String> {
             .stdout
             .take()
             .ok_or("连接响应无法读取")?
-            .take(MAX_RESPONSE + 1)
+            .take(limit + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| "连接响应无法读取")?;
-        if bytes.len() as u64 > MAX_RESPONSE {
+        if bytes.len() as u64 > limit {
             return Err("响应超出单页读取范围".into());
         }
         Ok(bytes)
