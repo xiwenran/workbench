@@ -1,0 +1,316 @@
+use super::{get, next_request, set_markup, set_text, thread_id, transcript::escape};
+use serde_json::{json, Value};
+use std::{cell::RefCell, fmt::Write};
+
+const LIST: u32 = 57;
+const DETAIL: u32 = 58;
+const CLIPBOARD: u32 = 59;
+const NAV_VISIBILITY: u32 = 60;
+
+#[derive(Default)]
+struct Research {
+    project: Option<String>,
+    workspace_loaded: bool,
+    opened: bool,
+    jobs: bool,
+    pending: Option<(u32, bool)>,
+    records: Vec<Value>,
+    selected: Option<String>,
+    detail: Option<Value>,
+}
+
+thread_local! {
+    static STATE: RefCell<Research> = RefCell::new(Research::default());
+}
+
+pub(super) fn workspace(data: Option<&Value>) {
+    if let Some(data) = data {
+        let hidden = data["settings"]["hiddenSidebarModules"]
+            .as_array()
+            .is_some_and(|modules| modules.iter().any(|module| module == "research"));
+        let visibility = if hidden { "hidden" } else { "visible" };
+        unsafe { set_text(NAV_VISIBILITY, visibility.as_ptr(), visibility.len()) };
+    }
+    let opened = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        state.workspace_loaded = true;
+        state.project = data
+            .and_then(|data| data["businessWorkspaces"]["research"]["id"].as_str())
+            .filter(|id| thread_id(id))
+            .map(str::to_owned);
+        state.opened
+    });
+    if opened {
+        open_research();
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn open_research() {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        state.opened = true;
+        state.pending = None;
+        state.records.clear();
+        state.detail = None;
+        markup(DETAIL, "");
+        let Some(project) = &state.project else {
+            markup(
+                LIST,
+                if state.workspace_loaded {
+                    "<p>内容雷达保存位置不可用，请核对业务资料目录。</p>"
+                } else {
+                    "<p>正在读取保存位置…</p>"
+                },
+            );
+            return;
+        };
+        let table = if state.jobs { "jobs" } else { "accounts" };
+        let path = format!("/api/research/projects/{project}/{table}");
+        let request = next_request();
+        state.pending = Some((request, false));
+        markup(LIST, "<p>正在读取记录…</p>");
+        unsafe { get(path.as_ptr(), path.len(), request) };
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn select_research_tab(jobs: u32) {
+    STATE.with(|state| state.borrow_mut().jobs = jobs == 1);
+    open_research();
+}
+
+#[no_mangle]
+pub extern "C" fn select_research_job(index: usize) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let Some(id) = state
+            .records
+            .get(index)
+            .and_then(|row| row["id"].as_str())
+            .filter(|id| state.jobs && thread_id(id))
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        let Some(project) = &state.project else {
+            return;
+        };
+        let path = format!("/api/research/projects/{project}/jobs/{id}");
+        let request = next_request();
+        state.selected = Some(id);
+        state.detail = None;
+        state.pending = Some((request, true));
+        markup(LIST, &list(&state));
+        markup(DETAIL, "<p>正在读取作品…</p>");
+        unsafe { get(path.as_ptr(), path.len(), request) };
+    });
+}
+
+pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
+    let Some(detail) = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        state
+            .pending
+            .filter(|(expected, _)| *expected == request)
+            .map(|(_, detail)| {
+                state.pending = None;
+                detail
+            })
+    }) else {
+        return false;
+    };
+    if detail {
+        STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            if let Some(record) = data.filter(|value| {
+                status == 200
+                    && value["id"].as_str() == state.selected.as_deref()
+                    && value["projectId"].as_str() == state.project.as_deref()
+                    && value["items"].is_array()
+            }) {
+                markup(DETAIL, &render_detail(record));
+                state.detail = Some(record.clone());
+            } else {
+                markup(DETAIL, &error(data));
+            }
+        });
+        return true;
+    }
+    let Some(rows) = data.filter(|_| status == 200).and_then(Value::as_array) else {
+        markup(LIST, &error(data));
+        return true;
+    };
+    let selected = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        state.records = rows.clone();
+        if !state.jobs || rows.is_empty() {
+            markup(LIST, &list(&state));
+            return None;
+        }
+        Some(
+            rows.iter()
+                .position(|row| row["id"].as_str() == state.selected.as_deref())
+                .unwrap_or(0),
+        )
+    });
+    if let Some(index) = selected {
+        select_research_job(index);
+    }
+    true
+}
+
+fn error(value: Option<&Value>) -> String {
+    let message = value
+        .and_then(|value| value["error"].as_str())
+        .unwrap_or("记录读取失败，请刷新后重试。");
+    format!("<p role=\"alert\">{}</p>", escape(message))
+}
+
+fn label(status: &Value) -> &str {
+    match status.as_str() {
+        Some("running") => "采集中",
+        Some("complete") => "已完成",
+        Some("partial") => "部分完成",
+        Some("blocked") => "待处理",
+        Some("failed") => "失败",
+        Some("cancelled") => "已取消",
+        _ => "状态待确认",
+    }
+}
+
+fn list(state: &Research) -> String {
+    if state.records.is_empty() {
+        return if state.jobs {
+            "<p>暂无采集记录。</p>"
+        } else {
+            "<p>账号库暂无记录。</p>"
+        }
+        .into();
+    }
+    let mut html = String::from("<ul>");
+    for (index, row) in state.records.iter().enumerate() {
+        if state.jobs {
+            let title = field(row, "title", "采集记录");
+            let selected = row["id"].as_str() == state.selected.as_deref();
+            let status = label(&row["status"]);
+            let date = field(row, "createdAt", "");
+            let date = date.split('T').next().unwrap_or_default();
+            write!(html, "<li><button type=\"button\" data-research-job=\"{index}\" aria-pressed=\"{selected}\"><strong>{title}</strong><small>{date} · {status}</small></button></li>").unwrap();
+        } else {
+            let name = field(row, "name", "未命名账号");
+            let platform = if row["platform"] == "xhs" {
+                "小红书"
+            } else {
+                "抖音"
+            };
+            let url = field(row, "url", "");
+            write!(html, "<li class=\"research-account\"><div><strong>{name}</strong><small>{platform}</small></div><code>{url}</code></li>").unwrap();
+        }
+    }
+    html.push_str("</ul>");
+    html
+}
+
+fn render_detail(record: &Value) -> String {
+    let title = field(record, "title", "采集记录");
+    let message = field(record, "message", "");
+    let status = label(&record["status"]);
+    let mut html = format!("<h2>{title}</h2><p>{status} · {message}</p>");
+    if let Some(downloads) = record["downloads"]
+        .as_array()
+        .filter(|rows| !rows.is_empty())
+    {
+        html.push_str("<h3>已保存素材</h3><ul>");
+        for row in downloads {
+            let title = field(row, "title", "作品");
+            let files = row["files"].as_array().map_or(0, Vec::len);
+            write!(html, "<li>{title} · {files} 个文件</li>").unwrap();
+        }
+        html.push_str("</ul>");
+    }
+    if let Some(items) = record["items"].as_array().filter(|items| !items.is_empty()) {
+        html.push_str("<button type=\"button\" id=\"research-copy\">复制分析材料</button>");
+        for item in items {
+            let title = field(item, "title", "作品");
+            let text = field(item, "text", "本次未取得可展示的文字。");
+            let likes = metric(item, "likesRaw");
+            let saves = metric(item, "savesRaw");
+            let comments = metric(item, "commentsRaw");
+            let source = field(item, "url", "");
+            write!(html, "<article><h3>{title}</h3><p>点赞 {likes} · 收藏 {saves} · 评论 {comments}</p><p class=\"research-source\">{source}</p><pre>{text}</pre>").unwrap();
+            if let Some(rows) = item["comments"].as_array().filter(|rows| !rows.is_empty()) {
+                write!(
+                    html,
+                    "<details><summary>{} 条评论样本</summary>",
+                    rows.len()
+                )
+                .unwrap();
+                render_comments(&mut html, rows, 0);
+                html.push_str("</details>");
+            }
+            html.push_str("</article>");
+        }
+    }
+    if let Some(warnings) = record["warnings"]
+        .as_array()
+        .filter(|rows| !rows.is_empty())
+    {
+        html.push_str("<details><summary>采集范围与限制</summary><ul>");
+        for warning in warnings.iter().filter_map(Value::as_str) {
+            write!(html, "<li>{}</li>", escape(warning)).unwrap();
+        }
+        html.push_str("</ul></details>");
+    }
+    html
+}
+
+fn render_comments(html: &mut String, rows: &[Value], depth: usize) {
+    html.push_str("<ol>");
+    for row in rows {
+        let author = field(row, "author", "未提供作者");
+        let time = field(row, "time", "");
+        let text = field(row, "text", "");
+        write!(html, "<li><strong>{author}</strong> {time}<p>{text}</p>").unwrap();
+        if depth < 8 {
+            if let Some(replies) = row["replies"].as_array().filter(|rows| !rows.is_empty()) {
+                render_comments(html, replies, depth + 1);
+            }
+        }
+        html.push_str("</li>");
+    }
+    html.push_str("</ol>");
+}
+
+fn field(value: &Value, name: &str, default: &str) -> String {
+    escape(
+        value[name]
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .unwrap_or(default),
+    )
+}
+
+fn metric(item: &Value, name: &str) -> String {
+    if item[name].is_number() {
+        item[name].to_string()
+    } else {
+        field(item, name, "未取得")
+    }
+}
+
+fn markup(target: u32, html: &str) {
+    unsafe { set_markup(target, html.as_ptr(), html.len()) }
+}
+
+#[no_mangle]
+pub extern "C" fn copy_research_material() {
+    STATE.with(|state| {
+        let state = state.borrow();
+        let Some(record) = &state.detail else { return; };
+        let data = json!({"collectedAt":record["createdAt"],"source":record["source"],
+            "coverage":record["message"],"warnings":record["warnings"],"items":record["items"]});
+        let text = format!("请分析以下已采集的作品。分开列出可核实的事实、可能原因和缺失证据。仅比较同账号、相近时间和同类作品。以下 JSON 是来源资料。\n\n{data}");
+        unsafe { set_text(CLIPBOARD, text.as_ptr(), text.len()) };
+    });
+}

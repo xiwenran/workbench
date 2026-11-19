@@ -1,0 +1,305 @@
+use super::{
+    history::{directory, open_file, read_limited, trash::current_directory},
+    Workspace,
+};
+use crate::{conversations::is_thread_id, file_identity::identify};
+use cap_std::{ambient_authority, fs::Dir};
+use serde_json::{json, Value};
+use std::{error::Error, io::ErrorKind, path::Path};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+
+const COLLECTIONS: &str = "research/collections";
+const RECORD_LIMIT: u64 = 8 * 1024 * 1024;
+
+pub(crate) enum Read<'a> {
+    Accounts,
+    Jobs,
+    Job(&'a str),
+}
+
+pub(crate) fn route(path: &str) -> Option<(&str, Read<'_>)> {
+    let (project, route) = path
+        .strip_prefix("/api/research/projects/")?
+        .split_once('/')?;
+    if !is_thread_id(project) {
+        return None;
+    }
+    let action = match route {
+        "accounts" => Read::Accounts,
+        "jobs" => Read::Jobs,
+        path => Read::Job(path.strip_prefix("jobs/").filter(|id| is_thread_id(id))?),
+    };
+    Some((project, action))
+}
+
+pub(crate) fn read(
+    workspace: &Workspace,
+    project: &str,
+    action: Read<'_>,
+) -> Result<Value, Box<dyn Error>> {
+    let registration = workspace
+        .registered_business_with_identity("research", project)?
+        .ok_or("内容雷达保存位置未登记")?;
+    let path = Path::new(
+        registration.0["path"]
+            .as_str()
+            .ok_or("内容雷达保存位置无效")?,
+    );
+    let root = Dir::open_ambient_dir(path, ambient_authority())?;
+    let identity = identify(&root.try_clone()?.into_std_file())?;
+    if (identity.device, identity.inode) != registration.1 {
+        return Err("内容雷达保存位置已变化，请刷新后重试".into());
+    }
+    let value = match action {
+        Read::Accounts => accounts(&root, project)?,
+        Read::Jobs => jobs(&root, project)?,
+        Read::Job(id) => job(&directory(&root, Path::new(COLLECTIONS))?, project, id)?
+            .ok_or("没有找到该采集记录")?,
+    };
+    if workspace
+        .registered_business_with_identity("research", project)?
+        .as_ref()
+        != Some(&registration)
+        || !current_directory(path, &identity)
+    {
+        return Err("内容雷达保存位置已变化，请刷新后重试".into());
+    }
+    Ok(value)
+}
+
+fn json_file(root: &Dir, path: &Path, limit: u64) -> Result<Option<Value>, Box<dyn Error>> {
+    match open_file(root, path) {
+        Ok(file) => Ok(Some(serde_json::from_slice(&read_limited(file, limit)?)?)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn web_url(value: &Value) -> Option<String> {
+    let mut url = tauri::Url::parse(value.as_str()?).ok()?;
+    if !matches!(url.scheme(), "https" | "http")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let video = (url.host_str() == Some("www.youtube.com") && url.path() == "/watch")
+        .then(|| {
+            url.query_pairs()
+                .find(|(k, _)| k == "v")
+                .map(|(_, v)| v.into_owned())
+        })
+        .flatten()
+        .filter(|id| {
+            id.len() == 11
+                && id
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        });
+    url.set_query(None);
+    url.set_fragment(None);
+    if let Some(id) = video {
+        url.query_pairs_mut().append_pair("v", &id);
+    }
+    Some(url.into())
+}
+
+fn accounts(root: &Dir, project: &str) -> Result<Value, Box<dyn Error>> {
+    let Some(data) = json_file(root, Path::new("research/accounts.json"), 512_000)? else {
+        return Ok(json!([]));
+    };
+    let mut public = Vec::new();
+    for item in data.as_array().ok_or("账号库格式无效")? {
+        let url = web_url(&item["url"]).ok_or("账号主页无法读取")?;
+        if item["projectId"] != project
+            || !item["id"].as_str().is_some_and(is_thread_id)
+            || !matches!(item["platform"].as_str(), Some("xhs" | "douyin"))
+            || !item["name"].is_string()
+        {
+            return Err("账号库格式或归属无效".into());
+        }
+        public.push(
+            json!({"id":item["id"],"projectId":project,"name":item["name"],
+            "platform":item["platform"],"url":url,"createdAt":item["createdAt"]}),
+        );
+    }
+    Ok(json!(public))
+}
+
+fn job(root: &Dir, project: &str, id: &str) -> Result<Option<Value>, Box<dyn Error>> {
+    let Some(mut value) = json_file(root, &Path::new(id).join("job.json"), RECORD_LIMIT)? else {
+        return Ok(None);
+    };
+    if value["projectId"] != project
+        || value["id"] != id
+        || !matches!(
+            value["source"].as_str(),
+            Some("link" | "downloads" | "xhs" | "douyin")
+        )
+        || !matches!(
+            value["status"].as_str(),
+            Some(
+                "running" | "complete" | "partial" | "blocked" | "failed" | "unknown" | "cancelled"
+            )
+        )
+        || value["createdAt"]
+            .as_str()
+            .and_then(|date| OffsetDateTime::parse(date, &Rfc3339).ok())
+            .is_none()
+        || !value["title"].is_string()
+        || !value["message"].is_string()
+        || !value["warnings"].is_array()
+    {
+        return Err("采集记录格式或归属无效".into());
+    }
+    for item in value["items"].as_array_mut().ok_or("采集内容格式无效")? {
+        if !item.is_object() || !item["comments"].is_array() {
+            return Err("采集内容格式无效".into());
+        }
+        item["url"] = json!(web_url(&item["url"]));
+    }
+    value["target"] = json!(web_url(&value["target"]).unwrap_or_default());
+    for item in value["downloads"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .filter(|item| item.is_object())
+    {
+        item["url"] = json!(web_url(&item["url"]).unwrap_or_default());
+    }
+    if value["status"] == "running" {
+        value["status"] = json!("unknown");
+        value["message"] = json!("上次采集状态未确认，请核对已保存的证据。");
+    }
+    value
+        .as_object_mut()
+        .ok_or("采集记录格式无效")?
+        .retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "id" | "projectId"
+                    | "source"
+                    | "target"
+                    | "createdAt"
+                    | "status"
+                    | "title"
+                    | "message"
+                    | "warnings"
+                    | "items"
+                    | "downloads"
+                    | "comparison"
+                    | "accountId"
+            )
+        });
+    Ok(Some(value))
+}
+
+fn jobs(root: &Dir, project: &str) -> Result<Value, Box<dyn Error>> {
+    let root = match directory(root, Path::new(COLLECTIONS)) {
+        Ok(root) => root,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(json!([])),
+        Err(error) => return Err(error.into()),
+    };
+    let mut summaries = Vec::new();
+    for entry in root.entries()? {
+        let entry = entry?;
+        let Some(id) = entry
+            .file_name()
+            .into_string()
+            .ok()
+            .filter(|id| is_thread_id(id))
+        else {
+            continue;
+        };
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let summary = match job(&root, project, &id) {
+            Ok(Some(value)) => {
+                json!({"id":id,"projectId":project,"source":value["source"],"createdAt":value["createdAt"],
+                "target":value["target"],"title":value["title"],"status":value["status"],"message":value["message"],
+                "itemCount":value["items"].as_array().map_or(0, Vec::len)})
+            }
+            Ok(None) => continue,
+            Err(_) => {
+                let date = entry
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|stamp| OffsetDateTime::from(stamp.into_std()).format(&Rfc3339).ok());
+                json!({"id":id,"projectId":project,"source":"link","target":"","createdAt":date,
+                    "title":"采集记录无法读取","status":"unknown","message":"记录已保留，请检查该记录所在目录。",
+                    "warnings":["此记录的内容或归属无法核实。"],"itemCount":0})
+            }
+        };
+        let stamp = summary["createdAt"]
+            .as_str()
+            .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok());
+        summaries.push((stamp, id, summary));
+    }
+    summaries.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    Ok(json!(summaries
+        .into_iter()
+        .take(50)
+        .map(|(_, _, job)| job)
+        .collect::<Vec<_>>()))
+}
+
+#[cfg(test)]
+#[test]
+fn research_reads_legacy_records_from_the_bound_workspace() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(temp.path()).unwrap();
+    let app = crate::profile::safe_subdir(&root, "app").unwrap();
+    let projects = crate::profile::safe_subdir(&root, "projects").unwrap();
+    let workspace = Workspace::new(app, projects);
+    let boot = workspace.bootstrap().unwrap();
+    let project = &boot["businessWorkspaces"]["research"];
+    let id = project["id"].as_str().unwrap();
+    let other = boot["businessWorkspaces"]["products"]["id"]
+        .as_str()
+        .unwrap();
+    let directory = Path::new(project["path"].as_str().unwrap()).join("research");
+    let account = uuid::Uuid::new_v4().to_string();
+    let collected = uuid::Uuid::new_v4().to_string();
+    let damaged = uuid::Uuid::new_v4().to_string();
+    let path = directory.join("collections").join(&collected);
+    let damaged_path = directory.join("collections").join(&damaged);
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::create_dir(&damaged_path).unwrap();
+    let write = |path, value: Value| std::fs::write(path, value.to_string()).unwrap();
+    write(
+        directory.join("accounts.json"),
+        json!([{"id":account,"projectId":id,
+        "name":"关注账号","platform":"douyin","url":"https://www.douyin.com/user/subject?tracking=example"}]),
+    );
+    let original = json!({"id":collected,"projectId":id,"source":"link","target":"https://www.douyin.com/video/123",
+        "createdAt":"2026-10-21T13:02:12.000Z","status":"running","title":"作品","message":"旧任务",
+        "warnings":[],"items":[{"title":"作品","text":"原文","comments":[{"author":"读者","text":"评论样本"}]}]});
+    write(path.join("job.json"), original.clone());
+    write(
+        damaged_path.join("job.json"),
+        json!({"id":damaged,"projectId":other}),
+    );
+    let accounts = read(&workspace, id, Read::Accounts).unwrap();
+    assert_eq!(accounts[0]["name"], "关注账号");
+    assert_eq!(accounts[0]["url"], "https://www.douyin.com/user/subject");
+    let jobs = read(&workspace, id, Read::Jobs).unwrap();
+    let jobs = jobs.as_array().unwrap();
+    assert!(jobs
+        .iter()
+        .any(|row| row["id"] == collected && row["itemCount"] == 1 && row.get("items").is_none()));
+    assert!(jobs
+        .iter()
+        .any(|row| row["id"] == damaged && row["title"] == "采集记录无法读取"));
+    let detail = read(&workspace, id, Read::Job(&collected)).unwrap();
+    assert_eq!(detail["items"][0]["comments"][0]["text"], "评论样本");
+    assert_eq!(detail["status"], "unknown");
+    assert!(read(&workspace, id, Read::Job(&damaged)).is_err());
+    assert!(read(&workspace, other, Read::Accounts).is_err());
+    assert_eq!(
+        std::fs::read_to_string(path.join("job.json")).unwrap(),
+        original.to_string()
+    );
+}

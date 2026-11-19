@@ -17,6 +17,7 @@ mod knowledge_markdown;
 mod model_choice;
 mod publishing;
 mod products;
+mod research;
 mod rongjing;
 mod skills;
 mod transcript;
@@ -167,6 +168,7 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
     if knowledge::receive(request, status, result.as_ref().ok()) { return; }
     if publishing::receive(request, status, result.as_ref().ok()) { return; }
     if products::receive(request, status, result.as_ref().ok()) { return; }
+    if research::receive(request, status, result.as_ref().ok()) { return; }
     if request == RECOVERY_REVIEW {
         if let (201, Ok(ref reply)) = (status, &result) {
             if let (Some(thread), Some(turn)) = (reply["threadId"].as_str(), reply["turnId"].as_str()) {
@@ -297,6 +299,7 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
         return;
     }
     if request == BOOTSTRAP {
+        research::workspace((status == 200).then(|| result.as_ref().ok()).flatten());
         if let (200, Ok(state)) = (status, result) {
             rongjing::workspace(&state);
             video::workspace(&state);

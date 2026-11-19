@@ -11,7 +11,7 @@
   <div class="app-shell-v2">
     <aside class="module-rail" aria-label="模块导航">
       <span class="workspace-brand" id="workspace-title">工作台</span>
-      <nav><button class="nav-current module-button" id="conversation-nav" type="button" aria-current="page">AI 对话</button><button class="module-button" id="visual-nav" type="button">图片创作</button><button class="module-button" id="rongjing-nav" type="button">融景</button><button class="module-button" id="video-nav" type="button">视频制作</button><button class="module-button" id="products-nav" type="button">商品管理</button><button class="module-button" id="publishing-nav" type="button">发布管理</button><button class="module-button" id="knowledge-nav" type="button">知识库</button><button class="module-button" id="history-nav" type="button">创作记录</button><button class="module-button" id="skills-nav" type="button">扩展技能</button></nav>
+      <nav><button class="nav-current module-button" id="conversation-nav" type="button" aria-current="page">AI 对话</button><button class="module-button" id="visual-nav" type="button">图片创作</button><button class="module-button" id="rongjing-nav" type="button">融景</button><button class="module-button" id="video-nav" type="button">视频制作</button><button class="module-button" id="products-nav" type="button">商品管理</button><button class="module-button" id="publishing-nav" type="button">发布管理</button><button class="module-button" id="research-nav" type="button">内容雷达</button><button class="module-button" id="knowledge-nav" type="button">知识库</button><button class="module-button" id="history-nav" type="button">创作记录</button><button class="module-button" id="skills-nav" type="button">扩展技能</button></nav>
       <button class="module-button" id="mobile-nav" type="button" hidden>抖音草稿</button>
     </aside>
     <div class="conversation-layout">
@@ -75,6 +75,22 @@
         <article id="knowledge-document" aria-label="知识页正文"></article>
         <aside class="knowledge-contents" aria-label="本页目录"><h2>本页目录</h2><ul id="knowledge-contents"></ul></aside>
       </div>
+    </main>
+    <main id="research-page" class="rongjing-page" data-research-section="accounts" hidden>
+      <header class="rongjing-header">
+        <h1>内容雷达</h1>
+        <div class="history-filters" role="group" aria-label="内容雷达视图">
+          <button type="button" data-research-tab="accounts" aria-pressed="true">账号库</button>
+          <button type="button" data-research-tab="jobs" aria-pressed="false">作品分析</button>
+          <button type="button" id="research-refresh">刷新</button>
+        </div>
+      </header>
+      <p id="research-notice" class="directory-notice" role="status"></p>
+      <div class="history-panes">
+        <section id="research-list" aria-label="雷达记录" aria-live="polite"></section>
+        <section id="research-detail" aria-label="作品详情" aria-live="polite"></section>
+      </div>
+      <div id="research-copy-content" hidden></div>
     </main>
     <main id="history-page" class="rongjing-page" hidden>
       <header class="rongjing-header"><h1>创作记录</h1>

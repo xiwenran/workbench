@@ -412,6 +412,12 @@ async fn route(
         rongjing::handle(backend.clone(), action, request).await
     } else if let Some(action) = videos::route(method, path) {
         videos::handle(backend.clone(), action, request).await
+    } else if method == Method::GET && crate::workspace::research::route(path).is_some() {
+        let path = path.to_owned();
+        state_json(backend.clone(), move |backend| {
+            let (project, action) = crate::workspace::research::route(&path).ok_or("采集记录路径无效")?;
+            crate::workspace::research::read(&backend.workspace, project, action)
+        }).await
     } else if let Some(project) = publishing::route(method, path) {
         publishing::handle(backend.clone(), project).await
     } else if let Some(action) = publishing::local_route(method, request.uri()) {

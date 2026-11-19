@@ -109,6 +109,19 @@ body { margin: 0; }
 #publishing-local-images button, #publishing-local-entries button { margin-left: 6px; }
 #publishing-local-validation > p { margin: 4px 0; overflow-wrap: anywhere; }
 .history-panes { display: grid; grid-template-columns: clamp(190px, 29vw, 290px) minmax(0, 1fr); flex: 1; min-height: 0; }
+#research-page[data-research-section="accounts"] .history-panes { grid-template-columns: minmax(0, 1fr); }
+#research-page[data-research-section="accounts"] #research-detail { display: none; }
+#research-list, #research-detail { min-width: 0; overflow: auto; padding: 14px 18px; overflow-wrap: anywhere; }
+#research-page[data-research-section="jobs"] #research-list { border-right: 1px solid rgb(0 0 0 / 8%); padding: 8px; }
+#research-list ul { list-style: none; padding: 0; margin: 0; }
+#research-list button { display: grid; gap: 4px; width: 100%; margin-bottom: 4px; padding: 9px; text-align: left; overflow-wrap: anywhere; }
+#research-list button[aria-pressed="true"], #research-page [data-research-tab][aria-pressed="true"] { border-color: #dce2ff; background: #f2f4ff; }
+.research-account { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; padding: 12px 0; border-bottom: 1px solid rgb(0 0 0 / 8%); }
+.research-account small { margin-left: 8px; }
+.research-account code, .research-source, #research-list small { color: #666; }
+#research-detail h2 { margin: 0; font-size: 17px; }
+#research-detail article { margin-top: 16px; border-top: 1px solid rgb(0 0 0 / 8%); }
+#research-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.65; }
 .knowledge-panes { display: grid; grid-template-columns: minmax(180px, 235px) minmax(0, 1fr) minmax(125px, 185px); flex: 1; min-height: 0; }
 .knowledge-header-actions { display: flex; gap: 8px; }
 .knowledge-panes > * { overflow: auto; min-width: 0; padding: 14px; }

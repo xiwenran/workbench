@@ -14,6 +14,7 @@ pub(crate) mod knowledge;
 mod preferences;
 mod projects;
 mod publishing_schedule;
+pub(crate) mod research;
 pub(crate) use publishing_schedule::PublishingSchedule;
 pub(crate) use projects::now as timestamp;
 pub use directories::{DirectoryInput, DirectoryUpdateError};

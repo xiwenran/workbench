@@ -19,7 +19,7 @@ use std::{
 mod writes;
 pub(crate) use writes::{confirm, save_reply};
 #[path = "history_trash.rs"]
-mod trash;
+pub(super) mod trash;
 pub(crate) use trash::{trash_item, trash_preview};
 #[path = "history_ingest.rs"]
 pub(crate) mod ingest;
@@ -519,7 +519,7 @@ fn visual_key(name: &str) -> Option<(&str, u64)> {
     Some((skill, parse_timestamp(time)?))
 }
 
-fn directory(root: &Dir, path: &Path) -> io::Result<Dir> {
+pub(super) fn directory(root: &Dir, path: &Path) -> io::Result<Dir> {
     path.iter().try_fold(root.try_clone()?, |dir, segment| {
         dir.open_dir_nofollow(segment)
     })
@@ -555,7 +555,7 @@ fn entries(root: &Dir, path: &Path, folders: bool) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
-fn open_file(root: &Dir, path: &Path) -> io::Result<File> {
+pub(super) fn open_file(root: &Dir, path: &Path) -> io::Result<File> {
     let dir = directory(
         root,
         path.parent()
@@ -598,7 +598,7 @@ fn modified(root: &Dir, path: &Path) -> io::Result<Option<u64>> {
     }
 }
 
-fn read_limited(file: File, limit: u64) -> io::Result<Vec<u8>> {
+pub(super) fn read_limited(file: File, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {

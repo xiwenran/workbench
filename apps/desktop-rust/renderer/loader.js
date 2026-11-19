@@ -216,6 +216,10 @@ let pendingKnowledgeSection = '';
 let selectedKnowledgeText = '';
 const historyPage = document.getElementById('history-page');
 const historyNav = document.getElementById('history-nav');
+const researchNav = document.getElementById('research-nav');
+const researchPage = document.getElementById('research-page');
+const researchList = document.getElementById('research-list');
+const researchDetail = document.getElementById('research-detail');
 const historyList = document.getElementById('history-list');
 const historyDetail = document.getElementById('history-detail');
 const historyRange = document.getElementById('history-range');
@@ -260,6 +264,7 @@ const elements = new Map([
   [54, document.getElementById('rongjing-clean-source')],
   [55, document.getElementById('rongjing-page-video-preview')],
   [56, document.getElementById('rongjing-embed-video-sources')],
+  [57, researchList], [58, researchDetail], [59, document.getElementById('research-copy-content')],
 ]);
 let wasm;
 let eventSource;
@@ -366,6 +371,10 @@ const dom = {
     renderAttachments(state.attachments, attachmentTools.disabled);
   },
   set_text(element, ptr, len) {
+    if (element === 60 && researchNav) {
+      researchNav.hidden = read(ptr, len) === 'hidden';
+      return;
+    }
     const target = element === 13 ? document.getElementById('recovery-error') : elements.get(element);
     if (target) target.textContent = read(ptr, len);
   },
@@ -510,9 +519,10 @@ function activateModule(module) {
   if (productsPage) productsPage.hidden = module !== 'products';
   if (mobilePage) mobilePage.hidden = module !== 'mobile';
   historyPage.hidden = module !== 'history';
+  if (researchPage) researchPage.hidden = module !== 'research';
   skillsPage.hidden = module !== 'skills';
   document.querySelector('.conversation-layout').hidden = module !== 'conversation';
-  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [visualNav, 'visual'], [publishingNav, 'publishing'], [productsNav, 'products'], [mobileNav,'mobile'], [knowledgeNav, 'knowledge'], [historyNav, 'history'], [skillsNav, 'skills']]) {
+  for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [visualNav, 'visual'], [publishingNav, 'publishing'], [productsNav, 'products'], [mobileNav,'mobile'], [researchNav, 'research'], [knowledgeNav, 'knowledge'], [historyNav, 'history'], [skillsNav, 'skills']]) {
     if (!button) continue;
     const selected = module === name;
     button.classList.toggle('nav-current', selected);
@@ -524,6 +534,7 @@ function activateModule(module) {
   if (module === 'visual') wasm.open_visual();
   if (module === 'knowledge') wasm.open_knowledge();
   if (module === 'history') wasm.open_history();
+  if (module === 'research') wasm.open_research();
   if (module === 'publishing') wasm.open_publishing();
   if (module === 'products') wasm.open_products();
   if (module === 'mobile') void refreshMobile?.();
@@ -4708,6 +4719,39 @@ try {
   bindBitBrowserSettings();
   bindPublishingScheduleSettings();
   conversationNav.addEventListener('click', () => activateModule('conversation'));
+  researchNav?.addEventListener('click', () => activateModule('research'));
+  researchPage?.addEventListener('click', async event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const notice = document.getElementById('research-notice');
+    notice.textContent = '';
+    if (button.dataset.researchTab) {
+      const tab = button.dataset.researchTab;
+      researchPage.dataset.researchSection = tab;
+      for (const item of researchPage.querySelectorAll('[data-research-tab]')) {
+        item.setAttribute('aria-pressed', String(item.dataset.researchTab === tab));
+      }
+      wasm.select_research_tab(Number(tab === 'jobs'));
+    } else if (button.id === 'research-refresh') {
+      wasm.open_research();
+    } else if (button.dataset.researchJob !== undefined) {
+      const index = button.dataset.researchJob;
+      wasm.select_research_job(Number(index));
+      researchList.querySelector(`[data-research-job="${index}"]`)?.focus({ preventScroll: true });
+    } else if (button.id === 'research-copy') {
+      const material = document.getElementById('research-copy-content');
+      wasm.copy_research_material();
+      const text = material.textContent;
+      material.textContent = '';
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        notice.textContent = '已复制分析材料';
+      } catch {
+        notice.textContent = '无法访问剪贴板，请重试。';
+      }
+    }
+  });
   videoNav.addEventListener('click', () => activateModule('video'));
   visualNav.addEventListener('click', () => {
     if (wasm.open_visual_conversation()) activateModule('conversation');

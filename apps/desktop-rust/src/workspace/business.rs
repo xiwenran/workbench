@@ -30,14 +30,22 @@ impl Workspace {
         key: &str,
         id: &str,
     ) -> Result<Option<Value>, Box<dyn Error>> {
+        Ok(self.registered_business_with_identity(key, id)?.map(|(project, _)| project))
+    }
+
+    pub(super) fn registered_business_with_identity(
+        &self,
+        key: &str,
+        id: &str,
+    ) -> Result<Option<(Value, (u64, u64))>, Box<dyn Error>> {
         let Some(raw) = read_json(&self.app_data.join("business-workspaces.json"))? else {
             return Ok(None);
         };
         if raw["bindings"][key]["project"]["id"] != id {
             return Ok(None);
         }
-        let (workspaces, _) = validate(raw)?;
-        Ok(Some(workspaces[key].clone()))
+        let (workspaces, _, identity) = validate(raw, Some(key))?;
+        Ok(Some((workspaces[key].clone(), identity.ok_or("未找到业务资料目录身份")?)))
     }
 
     pub(super) fn business(&self, projects: &[Value]) -> Result<Value, Box<dyn Error>> {
@@ -47,7 +55,7 @@ impl Workspace {
             .map_err(|_| "业务资料映射暂不可读取")?;
         let manifest = self.app_data.join("business-workspaces.json");
         if let Some(raw) = read_json(&manifest)? {
-            let (result, refreshed) = validate(raw)?;
+            let (result, refreshed, _) = validate(raw, None)?;
             if let Some(updated) = refreshed {
                 super::write_json(&manifest, &updated)?;
             }
@@ -79,7 +87,7 @@ impl Workspace {
                 }
                 for _ in 0..100 {
                     if let Some(raw) = read_json(manifest)? {
-                        return validate(raw).map(|(workspaces, _)| workspaces);
+                        return validate(raw, None).map(|(workspaces, _, _)| workspaces);
                     }
                     std::thread::sleep(Duration::from_millis(50));
                 }
@@ -116,7 +124,7 @@ impl Workspace {
             }
             json!({"version":1,"projectsRoot":root,"bindings":bindings})
         };
-        let (workspaces, updated) = validate(raw.clone())?;
+        let (workspaces, updated, _) = validate(raw.clone(), None)?;
         serde_json::to_writer_pretty(&mut writer, &updated.unwrap_or(raw))?;
         writer.flush()?;
         writer.sync_all()?;
@@ -126,7 +134,7 @@ impl Workspace {
     }
 }
 
-fn validate(mut raw: Value) -> Result<(Value, Option<Value>), Box<dyn Error>> {
+fn validate(mut raw: Value, selected: Option<&str>) -> Result<(Value, Option<Value>, Option<(u64, u64)>), Box<dyn Error>> {
     let root = raw["projectsRoot"]
         .as_str()
         .map(PathBuf::from)
@@ -142,6 +150,7 @@ fn validate(mut raw: Value) -> Result<(Value, Option<Value>), Box<dyn Error>> {
     let mut result = Map::new();
     let mut ids = HashSet::new();
     let mut changed = false;
+    let mut selected_identity = None;
     for &(key, name) in NAMES {
         let old = &raw["bindings"][key];
         let project = &old["project"];
@@ -166,12 +175,17 @@ fn validate(mut raw: Value) -> Result<(Value, Option<Value>), Box<dyn Error>> {
             return Err(format!("业务资料目录身份已变化：{key}").into());
         }
         result.insert(key.into(), project.clone());
+        if selected == Some(key) {
+            let device = actual["device"].as_u64().ok_or("业务资料设备编号无效")?;
+            let inode = actual["inode"].as_u64().ok_or("业务资料文件编号无效")?;
+            selected_identity = Some((device, inode));
+        }
         if actual["device"].as_f64() != old["device"].as_f64() {
             raw["bindings"][key]["device"] = actual["device"].clone();
             changed = true;
         }
     }
-    Ok((Value::Object(result), changed.then_some(raw)))
+    Ok((Value::Object(result), changed.then_some(raw), selected_identity))
 }
 
 fn binding(project: &Value, origin: &str) -> Result<Value, Box<dyn Error>> {
