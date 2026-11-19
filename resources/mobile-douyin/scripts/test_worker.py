@@ -13,6 +13,29 @@ import worker
 
 
 class WorkerRecoveryTests(unittest.TestCase):
+    def test_native_reopened_draft_reserves_attempt_and_rejects_unobserved_proof(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'task.json'
+            state = dict(run_id='abc12345', status='save_requested', account='原账号', music='原曲', title='原题',
+                         tags=['甲', '乙', '丙', '丁', '戊'], images=[{}])
+            path.write_text(json.dumps(state))
+            phone = Mock()
+            phone.control.interval = .3
+
+            def absent(kind, *, verify, on_callback):
+                self.assertEqual(kind, 'verify_draft')
+                self.assertIs(verify['recovering'], True)
+                self.assertIs(on_callback('reserve'), True)
+                self.assertEqual(json.loads(path.read_text())['verification_attempts'], 1)
+                return dict(image_count=1, draft_list='outside.png')
+
+            phone.control._native_action.side_effect = absent
+            with self.assertRaisesRegex(worker.draft.Halt, '缺少本次证据'):
+                worker.draft.verify_draft_native(phone, state, path, existing=True)
+            self.assertEqual(json.loads(path.read_text())['status'], 'save_requested')
+            phone.tap.assert_not_called()
+            self.assertIsNone(phone.control.deadline)
+
     def test_native_filled_draft_replay_uses_read_only_field_values(self):
         state = {'run_id': 'abc12345', 'status': 'filled_verified', 'title': '原题', 'tags': ['一', '二', '三', '四', '五']}
         phone = Mock()

@@ -48,7 +48,14 @@ impl Evidence {
         Ok(())
     }
 
-    fn frame(&self, name: &str, current: bool) -> Result<GrayImage, Box<dyn Error>> {
+    pub(in crate::mobile_control) fn current_file(
+        &self,
+        name: &str,
+    ) -> Result<File, Box<dyn Error>> {
+        self.open(name, true)
+    }
+
+    fn open(&self, name: &str, current: bool) -> Result<File, Box<dyn Error>> {
         let (instance, sequence) = name
             .strip_suffix(".png")
             .and_then(|stem| stem.split_once('-'))
@@ -74,18 +81,28 @@ impl Evidence {
         if !meta.is_file() || meta.len() > 24 * 1024 * 1024 {
             return Err("手机截图文件无效".into());
         }
-        let mut reader = ImageReader::with_format(BufReader::new(file), ImageFormat::Png);
-        let mut limits = Limits::default();
-        limits.max_image_width = Some(1200);
-        limits.max_image_height = Some(2670);
-        limits.max_alloc = Some(32 * 1024 * 1024);
-        reader.limits(limits);
-        let image = reader.decode()?.into_luma8();
-        if image.dimensions() != (1200, 2670) {
-            return Err("手机截图尺寸不符".into());
-        }
-        Ok(image)
+        Ok(file)
     }
+
+    fn frame(&self, name: &str, current: bool) -> Result<GrayImage, Box<dyn Error>> {
+        Ok(decode_frame(self.open(name, current)?)?.into_luma8())
+    }
+}
+
+pub(in crate::mobile_control) fn decode_frame(
+    file: File,
+) -> Result<image::DynamicImage, Box<dyn Error>> {
+    let mut reader = ImageReader::with_format(BufReader::new(file), ImageFormat::Png);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(1200);
+    limits.max_image_height = Some(2670);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode()?;
+    if (image.width(), image.height()) != (1200, 2670) {
+        return Err("手机截图尺寸不符".into());
+    }
+    Ok(image)
 }
 
 fn session(value: &str) -> bool {

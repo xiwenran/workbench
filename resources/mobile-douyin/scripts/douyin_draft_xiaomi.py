@@ -304,7 +304,8 @@ class Phone:
         self.reader = None
 
     def __enter__(self):
-        self.compile_ocr()
+        if not self.control.native_executable:
+            self.compile_ocr()
         self.control.__enter__()
         try:
             self.reader = UiReader(self.control)
@@ -888,7 +889,6 @@ def fill_native(phone: Phone, state: dict, *, verify_only=False) -> None:
     if state.get("status") not in valid_phases or not state.get("run_id"):
         raise Halt("标题话题与原草稿状态不符")
     song = (state.get("music_selection") or {}).get("name") or state.get("music", "")
-    control_labels = {"预览", "下一步", "发布", "文字", "贴纸", "裁剪", "编辑", "剪辑", "滤镜"}
 
     def evidence(kind):
         if kind == "reserve":
@@ -901,21 +901,7 @@ def fill_native(phone: Phone, state: dict, *, verify_only=False) -> None:
         started = time.monotonic_ns()
         nodes = phone.wait_for("预览") if kind == "form" else phone.screen()
         expires = min(started + 3_000_000_000, time.monotonic_ns() + 500_000_000)
-        controls = []
-        for node in nodes:
-            text = node["text"].strip()
-            bounds = node["bounds"]
-            editable = node.get("editable") is True
-            wanted_field = editable and bounds[0] <= 300 and bounds[2] >= 290 and bounds[1] <= 1290 and bounds[3] >= 1100
-            focused = node.get("focused") is True
-            if wanted_field or focused or text in control_labels or (song and song in text and bounds[1] < 400):
-                control = dict(text=text, bounds=bounds, editable=editable, focused=focused,
-                               actual_text=node.get("actual_text"))
-                if control not in controls:
-                    controls.append(control)
-        if len(controls) > 30:
-            raise Halt("填写界面回执不唯一")
-        return dict(controls=controls, expires_at_ns=expires)
+        return draft_text_evidence(nodes, song, expires)
 
     original = state.get("title_requested") or ""
     fill_settings = dict(title=state["title"], tags=state["tags"], song=song,
@@ -926,6 +912,25 @@ def fill_native(phone: Phone, state: dict, *, verify_only=False) -> None:
     if not verify_only:
         state.pop("replace_truncated_title", None)
         phone.control.record("filled_verified")
+
+
+def draft_text_evidence(nodes, song, expires):
+    labels = {"预览", "下一步", "发布", "文字", "贴纸", "裁剪", "编辑", "剪辑", "滤镜"}
+    controls = []
+    for node in nodes:
+        text = node["text"].strip()
+        bounds = node["bounds"]
+        editable = node.get("editable") is True
+        wanted = editable and bounds[0] <= 300 and bounds[2] >= 290 and bounds[1] <= 1290 and bounds[3] >= 1100
+        focused = node.get("focused") is True
+        if wanted or focused or text in labels or (song and song in text and bounds[1] < 400):
+            control = dict(text="" if editable else text, bounds=bounds, editable=editable, focused=focused,
+                           actual_text=node.get("actual_text"))
+            if control not in controls:
+                controls.append(control)
+    if len(controls) > 30:
+        raise Halt("填写界面回执不唯一")
+    return dict(controls=controls, expires_at_ns=expires)
 
 
 @measured("save", 1, 2)
@@ -948,13 +953,13 @@ def save_draft(phone: Phone, state: dict, state_path: Path) -> list[dict]:
 
 def persist_draft_phase(state: dict, path: Path, current: str, target: str, **changes) -> None:
     fields = ("run_id", "serial", "source", "album", "account", "title", "tags", "images", "selection_view",
-              "selection_second_shot", "selection_next_requested")
+              "selection_second_shot", "selection_next_requested", "verification_attempts", "verification_started_at")
     stored = json.loads(path.read_text())
     if (state.get("status") != current or stored.get("status") != current
             or not state.get("run_id") or any(stored.get(field) != state.get(field) for field in fields)):
         raise Halt("原草稿状态已变化，停止保存")
     changed = dict(state, status=target, **changes)
-    if target != current and target in ("save_requested", "album_open", "filling"):
+    if target != current and target in ("save_requested", "album_open", "filling", "content_verified"):
         changed["history"] = [*state.get("history", []), dict(status=target, time=datetime.now().isoformat())]
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, prefix=".draft-save-", delete=False) as tmp:
         temporary = Path(tmp.name)
@@ -1013,6 +1018,8 @@ def save_draft_native(phone: Phone, state: dict, state_path: Path) -> list[dict]
 @measured("verification", 1, 2)
 def verify_draft(phone: Phone, state: dict, state_path: Path, *, existing: bool = False,
                  start_lines: list[dict] | None = None) -> None:
+    if phone.control.native_executable:
+        return verify_draft_native(phone, state, state_path, existing=existing)
     started = time.monotonic()
     state["verification_attempts"] = state.get("verification_attempts",0)+1
     state["verification_started_at"] = datetime.now().isoformat()
@@ -1057,6 +1064,86 @@ def verify_draft(phone: Phone, state: dict, state_path: Path, *, existing: bool 
 def preview_count(path: Path) -> int:
     # Decode the narrow progress row via the existing macOS image helper; no new dependency.
     return int(command([str(OCR_BINARY), "--preview-count", str(path)]))
+
+
+def verify_draft_native(phone: Phone, state: dict, state_path: Path, *, existing=False) -> None:
+    phase = state.get("status")
+    if phase not in ("save_requested", "saved_unverified") or not state.get("run_id"):
+        raise Halt("本次草稿没有已保存或保存待核对断点")
+    started = time.monotonic()
+    phone.verification_deadline = started+60
+    phone.control.deadline = phone.verification_deadline
+    camera = "com.ss.android.ugc.aweme.shortvideo.ui.VideoRecordNewActivity"
+    draft_box = "com.ss.android.ugc.aweme.tools.draftui.draftbox.DraftBoxActivity"
+    song = (state.get("music_selection") or {}).get("name") or state["music"]
+    labels = {"我的订单", "草稿箱", "预览", "下一步", "发布", "文字", "贴纸", "裁剪", "编辑", "剪辑", "滤镜", state["account"],
+              "退出预览", "关闭预览", "预览效果", "返回编辑", "发布设置", "重试", "加载中", "正在加载", "无法预览", "网络异常"}
+    evidence_names = set()
+
+    def evidence(kind):
+        if kind == "reserve":
+            persist_draft_phase(state, state_path, phase, phase,
+                                verification_attempts=state.get("verification_attempts", 0)+1,
+                                verification_started_at=datetime.now().isoformat())
+            return True
+        if kind == "entry":
+            activity = phone.control.activity()
+            return "draft_list" if activity == draft_box else "camera" if activity == camera else "profile"
+        began = time.monotonic_ns()
+        nodes = []
+        if kind in ("entry_list", "entry_camera", "listing"):
+            phone.shot = phone.control.capture()
+        elif kind == "profile":
+            nodes = phone.wait_for("我的订单")
+        elif kind in ("editor", "preview"):
+            nodes = phone.screen()
+        elif kind == "form":
+            nodes = phone.wait_for("预览")
+        else:
+            raise Halt("回查页面与原草稿任务不符")
+        buttons = []
+        for node in nodes:
+            text = node["text"].strip()
+            if not node.get("editable") and (text in labels or (song and node["y"] < 400 and song in text)
+                                               or (text.startswith("草稿") and node["x"] < 400)):
+                button = dict(text=text, x=node["x"], y=node["y"])
+                if button not in buttons:
+                    buttons.append(button)
+        if len(buttons) > 24:
+            raise Halt("草稿回查页面回执冲突")
+        if kind in ("entry_list", "entry_camera", "listing"):
+            phone.control.require_activity(camera if kind == "entry_camera" else draft_box)
+        else:
+            phone.control.foreground()
+        expires = min(began+3_000_000_000, time.monotonic_ns()+500_000_000)
+        name = phone.shot.name
+        evidence_names.add(name)
+        fields = draft_text_evidence(nodes, song, expires) if kind == "form" else None
+        return dict(shot=name, expires_at_ns=expires, buttons=buttons, fields=fields, foreground=True)
+
+    try:
+        inputs = dict(account=state["account"], song=song, title=state["title"], tags=state["tags"], count=len(state["images"]),
+                      recovering=existing, interval_ms=round(phone.control.interval*1000))
+        proof = phone.control._native_action("verify_draft", verify=inputs, on_callback=evidence)
+        keys = ("draft_list", "editor", "text", "preview")
+        if (not isinstance(proof, dict) or proof.get("image_count") != inputs["count"]
+                or any(not isinstance(proof.get(key), str) or proof[key] not in evidence_names for key in keys)
+                or not isinstance(proof.get("editor_sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", proof["editor_sha256"])):
+            raise Halt("原草稿回查缺少本次证据")
+        paths = {key:str(phone.control.root / proof[key]) for key in keys}
+        verification = dict(draft_count=None, draft_list_screenshot=paths["draft_list"], image_count=proof["image_count"],
+                            title=True, tags=True, published=False, editor_screenshot=paths["editor"], text_screenshot=paths["text"],
+                            preview_screenshot=paths["preview"], editor_sha256=proof["editor_sha256"],
+                            music_credit_source="selection_card_only", seconds=round(time.monotonic()-started,2))
+        persist_draft_phase(state, state_path, phase, "content_verified", verification=verification)
+        phone.tap(75,205)
+        phone.tap(75,225)
+        phone.tap(75,225)
+        print(json.dumps(dict(status=state["status"], state=str(state_path), visual_review=paths["editor"],
+                         elapsed_seconds=round(time.monotonic()-phone.control.started,2)),ensure_ascii=False))
+    finally:
+        phone.verification_deadline = None
+        phone.control.deadline = None
 
 
 def compose(args: argparse.Namespace) -> None:
@@ -1151,7 +1238,7 @@ def verify_existing(args: argparse.Namespace) -> None:
     ensure_device(state["serial"])
     with Phone(state["serial"], args.interval, path) as phone:
         profile_lines=None
-        if state["status"] in ("save_requested","saved_unverified") and phone.control.activity()=="com.ss.android.ugc.aweme.shortvideo.ui.VideoRecordNewActivity":
+        if not phone.control.native_executable and state["status"] in ("save_requested","saved_unverified") and phone.control.activity()=="com.ss.android.ugc.aweme.shortvideo.ui.VideoRecordNewActivity":
             phone.tap(80,220)
             profile_lines=phone.wait_for("我的订单")
         if getattr(args,"preflight",False):
