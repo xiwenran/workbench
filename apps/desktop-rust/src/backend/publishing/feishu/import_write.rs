@@ -1,6 +1,6 @@
 use super::{
     authorized_post, connection, ensure_success, import_destination, record, tenant_token, text,
-    transport, valid_id, Backend, Platform, Profile, FEISHU,
+    transport, valid_id, Backend, Platform, Profile, PublicationScope, FEISHU,
 };
 use serde_json::{json, Value};
 use std::{
@@ -33,6 +33,16 @@ fn client_token(base: &str, table: &str, fingerprint: &str) -> uuid::Uuid {
 }
 
 impl Writer {
+    pub(in crate::backend::publishing) fn scope_hash(&self, id: &str) -> Result<String, String> {
+        PublicationScope {
+            base_token: self.profile.app_token.clone(),
+            table_id: self.profile.table_id.clone(),
+            record_id: id.to_owned(),
+            platform: self.platform.key().into(),
+        }
+        .digest()
+    }
+
     pub(in crate::backend::publishing) fn open(
         backend: &Backend,
         platform: Platform,
@@ -105,7 +115,19 @@ impl Writer {
                 if text(field.get("value").unwrap_or(field)) != fingerprint {
                     return Err("飞书查重返回其他记录，已停止".into());
                 }
-                record(row, self.platform)
+                let mut snapshot = record(row, self.platform)?;
+                snapshot["attachmentTokens"] = row["fields"]["素材"]
+                    .as_array()
+                    .map(|files| {
+                        Value::Array(
+                            files
+                                .iter()
+                                .map(|file| file["file_token"].clone())
+                                .collect(),
+                        )
+                    })
+                    .unwrap_or(Value::Null);
+                Ok(snapshot)
             })
             .transpose()
     }

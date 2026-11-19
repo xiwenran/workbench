@@ -2,7 +2,8 @@ use super::{
     cli_workspace,
     feishu::{self, ImportWriter, ProjectAnchor},
     import_preview, import_schedule,
-    local::dir_identity,
+    local::{dir_identity, open_child},
+    optional_json,
     sources::{import_material, registry},
     Backend, Body,
 };
@@ -294,6 +295,9 @@ fn run(active: Active, owner: ProjectAnchor, project: String, journal: Journal, 
                 )
             }
         };
+        if result["localPublication"]["state"] == "failed" {
+            failure = true;
+        }
         if result["status"] == "created" {
             if let (Ok(platform), Some(id), Some(fingerprint)) = (
                 import_schedule::platform(&entry["input"]["platform"]),
@@ -331,6 +335,7 @@ fn run(active: Active, owner: ProjectAnchor, project: String, journal: Journal, 
     }
 }
 
+#[derive(Debug)]
 enum Outcome {
     Failed(String),
     Unknown(Option<String>),
@@ -401,9 +406,25 @@ fn run_entry(
         approved["destination"].as_str().ok_or("原飞书目标缺失")?,
         &current,
     )?;
+    let finish_existing = |writer: &ImportWriter, record: &Value| {
+        let result = existing_result(note, entry, record)?;
+        Ok(finish_bit_draft(result, input, || {
+            let id = record["recordId"].as_str().ok_or("飞书记录编号无效")?;
+            material.verify(owner, &current)?;
+            attach_bit_draft(
+                journal,
+                owner,
+                project,
+                &writer.scope_hash(id)?,
+                entry,
+                record,
+                &current,
+            )
+        }))
+    };
     let found = writer.locate(fingerprint, &current)?;
     if let Some(existing) = found {
-        return existing_result(note, entry, &existing);
+        return finish_existing(&writer, &existing);
     }
     if !entry["existingRecordId"].is_null() {
         return Err("预览中的原飞书记录已变化，已停止建档".into());
@@ -449,7 +470,7 @@ fn run_entry(
         }
     }
     if let Some(existing) = writer.locate(fingerprint, &current)? {
-        return existing_result(note, entry, &existing);
+        return finish_existing(&writer, &existing);
     }
     let mut fields = entry["fields"].clone();
     if !fields.is_object() {
@@ -470,11 +491,25 @@ fn run_entry(
         writer.create_once(&fields)
     })
     .map(|id| {
-        result_for(
-            note,
-            "created",
-            &id,
-            input["channel"].as_str() == Some("bitbrowser"),
+        finish_bit_draft(
+            json!({"noteKey":note,"status":"created","recordId":id}),
+            input,
+            || {
+                let record = writer
+                    .locate(fingerprint, &current)?
+                    .ok_or("新飞书记录暂未读回")?;
+                verify_created_bit_record(&id, entry, &fields, &record)?;
+                material.verify(owner, &current)?;
+                attach_bit_draft(
+                    journal,
+                    owner,
+                    project,
+                    &writer.scope_hash(&id)?,
+                    entry,
+                    &record,
+                    &current,
+                )
+            },
         )
     })
 }
@@ -618,20 +653,126 @@ fn existing_result(note: &str, entry: &Value, existing: &Value) -> Result<Value,
     let bit = entry["input"]["channel"] == "bitbrowser";
     if bit
         && (entry["existingRecordId"] != id
+            || existing["published"] != false
+            || !existing["recordFingerprint"].as_str().is_some_and(digest)
             || entry["binding"]["recoveredRecordFingerprint"] != existing["recordFingerprint"])
     {
         return Err("原比特记录与已确认预览不符，已保留原记录".into());
     }
-    Ok(result_for(note, "skipped", id, bit))
+    Ok(json!({"noteKey":note,"status":"skipped","recordId":id}))
 }
 
-fn result_for(note: &str, status: &str, id: &str, bit: bool) -> Value {
-    let mut value = json!({"noteKey":note,"status":status,"recordId":id});
-    if bit {
-        value["localPublication"] =
-            json!({"state":"pending","message":"飞书记录已保存，工作台发布任务关联待处理"});
+fn verify_created_bit_record(
+    id: &str,
+    entry: &Value,
+    fields: &Value,
+    record: &Value,
+) -> Result<(), String> {
+    use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+    let input = &entry["input"];
+    let time = record["publishTime"]
+        .as_str()
+        .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok())
+        .map(|value| value.unix_timestamp_nanos() / 1_000_000);
+    let tokens = fields["素材"]
+        .as_array()
+        .ok_or("比特图文缺少已上传的附件")?
+        .iter()
+        .map(|file| &file["file_token"])
+        .collect::<Vec<_>>();
+    if record["recordId"] != id
+        || record["title"] != input["title"]
+        || record["description"] != input["body"]
+        || record["tags"] != input["tags"]
+        || record["xiaohongshuAccount"] != input["accountName"]
+        || record["xiaohongshuPublishChannel"] != "比特浏览器"
+        || record["xiaohongshuStatus"] != "待处理"
+        || record["published"] != false
+        || record["contentType"] != "图文"
+        || time.is_none()
+        || time != fields["发布时间"].as_i64().map(i128::from)
+        || tokens.is_empty()
+        || record["attachmentTokens"] != json!(tokens)
+    {
+        return Err("读回的飞书记录与已确认图文不符".into());
     }
-    value
+    Ok(())
+}
+
+fn finish_bit_draft(
+    mut result: Value,
+    input: &Value,
+    attach: impl FnOnce() -> Result<String, String>,
+) -> Value {
+    if input["channel"] == "bitbrowser" {
+        match attach() {
+            Ok(id) => {
+                result["feishuTaskId"] = json!(id);
+                result["localPublication"] = json!({"state":"draft"});
+            }
+            Err(reason) => {
+                result["localPublication"] = json!({"state":"failed","message":reason});
+            }
+        }
+    }
+    result
+}
+
+fn attach_bit_draft(
+    journal: &Journal,
+    owner: &ProjectAnchor,
+    project: &str,
+    scope: &str,
+    entry: &Value,
+    record: &Value,
+    current: &impl Fn() -> Result<(), String>,
+) -> Result<String, String> {
+    current()?;
+    let record_id = record["recordId"].as_str().ok_or("飞书记录编号无效")?;
+    if !digest(scope) || !record["recordFingerprint"].as_str().is_some_and(digest) {
+        return Err("比特草稿的原记录身份无效".into());
+    }
+    let _lease = super::account_safety::LegacyLease::for_workspace(owner)?;
+    let root = owner.open_directory()?;
+    let folder = open_child(&root, ".publishing", false)?;
+    let workspace =
+        optional_json(folder.as_ref(), "workspace.json")?.ok_or("比特账号工作区不存在")?;
+    if workspace["version"] != 1 || workspace["projectId"] != project {
+        return Err("比特账号工作区归属不符".into());
+    }
+    let tasks = workspace["tasks"]
+        .as_array()
+        .ok_or("原发布任务列表不可读取")?;
+    if tasks
+        .iter()
+        .any(|task| task["feishu"]["recordId"] == record_id)
+    {
+        return Err("原飞书记录已有旧版发布任务，请核对原任务".into());
+    }
+    let input = &entry["input"];
+    let name = format!("bit-draft-{scope}.json");
+    let approved = json!({"schema":1,"state":"draft","projectId":project,"scopeHash":scope,
+        "recordId":record_id,"recordFingerprint":record["recordFingerprint"],"fingerprint":entry["fingerprint"],
+        "binding":entry["binding"]["account"]["binding"],"review":input["bitbrowser"]["review"],
+        "title":input["title"],"body":input["body"],"tags":input["tags"],"scheduledAt":record["publishTime"],
+        "sourceId":input["sourceId"],"images":entry["source"]["images"]});
+    if let Some((_, mut draft)) = journal.get(&name)? {
+        let id = draft
+            .as_object_mut()
+            .and_then(|data| data.remove("id"))
+            .and_then(|id| id.as_str().filter(|id| is_thread_id(id)).map(str::to_owned))
+            .ok_or("原比特草稿编号无效")?;
+        current()?;
+        if draft != approved {
+            return Err("原比特草稿与本次确认不符，已保留原草稿".into());
+        }
+        return Ok(id);
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut draft = approved;
+    draft["id"] = json!(id);
+    journal.save(owner, &name, &draft, None, current)?;
+    Ok(id)
 }
 
 fn create_from_intent(
@@ -722,6 +863,71 @@ pub(in crate::backend) fn job(backend: &Backend, project: &str, id: &str) -> Res
         .map(|result| public_value(result, 0))
         .collect::<Vec<_>>());
     Ok(visible)
+}
+
+#[cfg(test)]
+#[test]
+fn import_confirm_bit_draft_preserves_original_record_and_approval() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(fixture.path()).unwrap();
+    let owner = ProjectAnchor::fixture(&root);
+    let journal = Journal::open(&owner, true).unwrap().unwrap();
+    std::fs::create_dir(root.join(".publishing")).unwrap();
+    std::fs::write(
+        root.join(".publishing/workspace.json"),
+        br#"{"version":1,"projectId":"project","tasks":[]}"#,
+    )
+    .unwrap();
+    let scope = "a".repeat(64);
+    let fingerprint = "b".repeat(64);
+    let entry = json!({"fingerprint":"导入指纹","existingRecordId":"rec-example",
+        "input":{"channel":"bitbrowser","title":"样例","body":"正文","tags":["标签"],
+        "accountName":"样例号","bitbrowser":{"review":{"rightsConfirmed":true,"commercial":false}}},
+        "binding":{"recoveredRecordFingerprint":fingerprint}});
+    let record = json!({"recordId":"rec-example","recordFingerprint":fingerprint,
+        "title":"样例","description":"正文","tags":["标签"],"xiaohongshuAccount":"样例号",
+        "xiaohongshuPublishChannel":"比特浏览器","xiaohongshuStatus":"待处理","published":false,
+        "contentType":"图文","publishTime":"2027-01-01T00:00:00Z","attachmentTokens":["file-one","file-two"]});
+    let fields = json!({"发布时间":1798761600000_i64,"素材":[{"file_token":"file-one"},{"file_token":"file-two"}]});
+    verify_created_bit_record("rec-example", &entry, &fields, &record).unwrap();
+    let mut reordered = record.clone();
+    reordered["attachmentTokens"] = json!(["file-two", "file-one"]);
+    assert!(verify_created_bit_record("rec-example", &entry, &fields, &reordered).is_err());
+    let attach = |entry: &Value| {
+        attach_bit_draft(&journal, &owner, "project", &scope, entry, &record, &|| {
+            Ok(())
+        })
+    };
+    let created = finish_bit_draft(
+        json!({"status":"created","recordId":"rec-example"}),
+        &entry["input"],
+        || attach(&entry),
+    );
+    let replay = finish_bit_draft(
+        existing_result("note", &entry, &record).unwrap(),
+        &entry["input"],
+        || attach(&entry),
+    );
+    assert!(created["feishuTaskId"].as_str().is_some_and(is_thread_id));
+    assert_eq!(created["localPublication"]["state"], "draft");
+    assert_eq!(created["feishuTaskId"], replay["feishuTaskId"]);
+    let mut changed = entry.clone();
+    changed["input"]["bitbrowser"]["review"]["commercial"] = json!(true);
+    let failed = finish_bit_draft(
+        existing_result("note", &changed, &record).unwrap(),
+        &changed["input"],
+        || attach(&changed),
+    );
+    assert_eq!(failed["recordId"], "rec-example");
+    assert_eq!(failed["localPublication"]["state"], "failed");
+    assert!(failed["feishuTaskId"].is_null());
+    let stored = journal
+        .get(&format!("bit-draft-{scope}.json"))
+        .unwrap()
+        .unwrap()
+        .1;
+    assert_eq!(stored["id"], created["feishuTaskId"]);
+    assert_eq!(stored["review"]["commercial"], false);
 }
 
 #[cfg(test)]
