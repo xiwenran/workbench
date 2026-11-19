@@ -124,6 +124,13 @@ body { margin: 0; }
 #research-feedback-content h2 { font-size: 17px; }
 #research-feedback-content table { width: 100%; border-collapse: collapse; }
 #research-feedback-content th, #research-feedback-content td { text-align: left; border-bottom: 1px solid #eee; padding: 8px; overflow-wrap: anywhere; }
+#research-feedback-pane > details { margin: 10px 0; }
+#feedback-import-form, #feedback-account-form { margin-top: 8px; }
+#feedback-import-period { margin-left: 0; border: 0; padding: 0; }
+.feedback-mapping { display: grid; grid-template-columns: repeat(auto-fit,minmax(140px,1fr)); gap: 8px; margin-bottom: 8px; }
+.feedback-mapping label { display: grid; gap: 4px; min-width: 0; }
+.feedback-mapping select { min-width: 0; }
+#feedback-import-preview { overflow-wrap: anywhere; }
 #research-topics-pane { overflow: auto; padding: 14px 18px; }
 .research-topics-tools, #research-topic-comments-form { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
 .research-topics-tools label, #research-topic-comments-form label { display: grid; gap: 4px; }

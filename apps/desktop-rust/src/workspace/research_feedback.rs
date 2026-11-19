@@ -29,7 +29,17 @@ pub(crate) fn route(path: &str) -> Option<&str> {
         .filter(|id| is_thread_id(id))
 }
 
+#[path = "research_feedback_import.rs"]
+pub(crate) mod import;
+#[path = "research_feedback_write.rs"]
+mod writes;
+pub(crate) use writes::{add_account, confirm, preview, Prepared};
+
 pub(crate) fn view(workspace: &Workspace, project: &str) -> Result<Value, Box<dyn Error>> {
+    let _guard = workspace
+        .settings_guard
+        .lock()
+        .map_err(|_| "运营反馈暂不可读取")?;
     let root = Anchor::for_business(workspace, "feedback", project)?;
     let expected = workspace.feedback_directory_inode(project)?;
     let result = if let Some(dir) = record_write::directory(&root.dir, DIRECTORY)? {
@@ -64,7 +74,7 @@ pub(crate) fn view(workspace: &Workspace, project: &str) -> Result<Value, Box<dy
 fn read(dir: &Dir) -> Result<Option<Value>, Box<dyn Error>> {
     let file = match open_file(dir, Path::new("state.json")) {
         Ok(file) => file,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound => return writes::read_recovery(dir),
         Err(error) => return Err(error.into()),
     };
     let before = file.metadata()?;

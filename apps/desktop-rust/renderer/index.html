@@ -129,6 +129,33 @@
           <label>作品或选题<input id="feedback-keyword" type="search" maxlength="200"></label>
           <button type="button" id="feedback-refresh">刷新记录</button>
         </div>
+        <details>
+          <summary>登记反馈账号</summary>
+          <form id="feedback-account-form" class="research-feedback-tools">
+            <label>名称<input name="name" maxlength="80" required></label>
+            <label>平台<select name="platform"><option value="xhs">小红书</option><option value="douyin">抖音</option><option value="x">X</option></select></label>
+            <label>平台账号编号<input name="platformAccountId" maxlength="150" required></label>
+            <button type="submit">登记账号</button>
+          </form>
+        </details>
+        <details>
+          <summary>导入 CSV／JSON</summary>
+          <form id="feedback-import-form">
+            <div class="research-feedback-tools">
+              <label>数据文件<input type="file" id="feedback-import-file" accept=".csv,.json" required></label>
+              <label>反馈账号<select id="feedback-import-target" name="accountId" required></select></label>
+              <label>采集时间<input name="observedAt" type="datetime-local" required></label>
+              <label>统计口径<select name="basis" id="feedback-import-basis"><option value="lifetime">累计</option><option value="period">区间</option></select></label>
+            </div>
+            <fieldset id="feedback-import-period" class="research-feedback-tools" hidden>
+              <label>区间开始<input type="datetime-local" name="periodStart"></label>
+              <label>区间结束<input type="datetime-local" name="periodEnd"></label>
+            </fieldset>
+            <div id="feedback-import-mapping"></div>
+          </form>
+          <div id="feedback-import-preview"></div>
+        </details>
+        <p id="feedback-import-notice" class="directory-notice" role="status"></p>
         <section id="research-feedback-content" aria-label="运营反馈"></section>
       </div>
       <div id="research-copy-content" hidden></div>

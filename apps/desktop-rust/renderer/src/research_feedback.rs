@@ -3,6 +3,8 @@ use serde_json::Value;
 use std::{cell::RefCell, collections::HashMap, fmt::Write};
 
 const OUTPUT: u32 = 67;
+#[path = "research_feedback_import.rs"]
+mod import;
 const METRICS: &[(&str, &str)] = &[
     ("views", "浏览／播放量"),
     ("likes", "点赞"),
@@ -36,6 +38,7 @@ pub(super) fn workspace(data: Option<&Value>) {
             .and_then(|data| data["businessWorkspaces"]["feedback"]["id"].as_str())
             .filter(|id| thread_id(id))
             .map(str::to_owned);
+        import::scope(state.project.as_deref());
         state.opened
     });
     if open {
@@ -88,6 +91,9 @@ pub unsafe extern "C" fn filter_research_feedback(ptr: *mut u8, len: usize) {
 }
 
 pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
+    if import::receive(request, status, data) {
+        return true;
+    }
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         if state.pending != Some(request) {
@@ -98,6 +104,7 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
             status == 200 && view["accounts"].is_array() && view["publications"].is_array()
         }) {
             state.view = view.clone();
+            import::accounts(&state.view);
             if !state.view["accounts"].as_array().is_some_and(|accounts| {
                 accounts
                     .iter()

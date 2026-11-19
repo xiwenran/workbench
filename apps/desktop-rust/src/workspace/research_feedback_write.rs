@@ -1,0 +1,438 @@
+use super::{
+    array, current_directory, identify, import, key, read, record_write, Anchor, Dir, Workspace,
+    DIRECTORY,
+};
+use crate::{
+    file_identity::Identity,
+    workspace::{history::writes::existing, projects::now},
+};
+use cap_fs_ext::DirExt;
+use serde_json::{json, Value};
+use std::{collections::HashMap, error::Error, path::PathBuf};
+
+const STATE: record_write::Record = record_write::Record {
+    file: "state.json",
+    stage: ".feedback-update",
+    limit: u64::MAX - 1,
+};
+
+struct Store {
+    root: Anchor,
+    dir: Dir,
+    path: PathBuf,
+    identity: Identity,
+}
+
+impl Store {
+    fn open(workspace: &Workspace, project: &str, create: bool) -> Result<Self, Box<dyn Error>> {
+        let root = Anchor::for_business(workspace, "feedback", project)?;
+        let expected = workspace.feedback_directory_inode(project)?;
+        let path = root.path.join(DIRECTORY);
+        let (dir, existing_identity) = match record_write::directory(&root.dir, DIRECTORY)? {
+            Some(dir) => (dir, None),
+            None if create && expected.is_none() => {
+                root.check(workspace, project)?;
+                let (dir, identity) = create_directory(&root)?;
+                (dir, Some(identity))
+            }
+            None => return Err("运营反馈目录暂不可读取".into()),
+        };
+        let identity = identify(&dir.try_clone()?.into_std_file())?;
+        if identity.device != root.identity.device
+            || !current_directory(&path, &identity)
+            || match &existing_identity {
+                Some(created) => *created != identity,
+                None => expected != Some(identity.inode),
+            }
+        {
+            return Err("运营反馈目录与登记不符".into());
+        }
+        if existing_identity.is_some() {
+            root.check(workspace, project)?;
+            workspace.bind_created_feedback_directory(project, identity.inode)?;
+        }
+        let store = Self {
+            root,
+            dir,
+            path,
+            identity,
+        };
+        store.check(workspace, project)?;
+        Ok(store)
+    }
+
+    fn check(&self, workspace: &Workspace, project: &str) -> Result<(), Box<dyn Error>> {
+        self.root.check(workspace, project)?;
+        if workspace.feedback_directory_inode(project)? != Some(self.identity.inode)
+            || !current_directory(&self.path, &self.identity)
+        {
+            return Err("运营反馈目录已变化".into());
+        }
+        Ok(())
+    }
+}
+
+fn create_directory(root: &Anchor) -> Result<(Dir, Identity), Box<dyn Error>> {
+    let name = format!(".feedback-{}", uuid::Uuid::new_v4());
+    root.dir.create_dir(&name)?;
+    let staged = root.dir.open_dir_nofollow(&name)?;
+    let identity = identify(&staged.try_clone()?.into_std_file())?;
+    #[cfg(target_os = "macos")]
+    crate::file_identity::rename_relative_noclobber_to(
+        &root.dir,
+        &root.dir,
+        std::ffi::OsStr::new(&name),
+        std::ffi::OsStr::new(DIRECTORY),
+    )?;
+    drop(staged);
+    #[cfg(windows)]
+    {
+        use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt, OpenOptionsMaybeDirExt};
+        use cap_std::fs::{OpenOptions, OpenOptionsExt};
+        let mut options = OpenOptions::new();
+        options
+            .read(true)
+            .follow(FollowSymlinks::No)
+            .maybe_dir(true)
+            .access_mode(0x8000_0000 | 0x0001_0000);
+        let opened = root.dir.open_with(&name, &options)?.into_std();
+        if !opened.metadata()?.is_dir() || identify(&opened)? != identity {
+            return Err("运营反馈暂存目录在创建时已变化".into());
+        }
+        crate::file_identity::rename_open_noclobber(
+            &opened,
+            &root.dir,
+            std::ffi::OsStr::new(DIRECTORY),
+        )?;
+    }
+    let directory = root.dir.open_dir_nofollow(DIRECTORY)?;
+    if identify(&directory.try_clone()?.into_std_file())? != identity
+        || directory.entries()?.next().is_some()
+    {
+        return Err("运营反馈目录在创建后已变化".into());
+    }
+    Ok((directory, identity))
+}
+
+pub(super) fn read_recovery(dir: &Dir) -> Result<Option<Value>, Box<dyn Error>> {
+    STATE
+        .read(dir)?
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(Into::into))
+        .transpose()
+}
+
+fn default_state() -> Value {
+    json!({"version":1,"accounts":[],"publications":[],"snapshots":[],"imports":[]})
+}
+
+fn change(
+    workspace: &Workspace,
+    project: &str,
+    create: bool,
+    update: impl FnOnce(&mut Value) -> Result<(Value, bool), Box<dyn Error>>,
+) -> Result<Value, Box<dyn Error>> {
+    let _guard = workspace
+        .settings_guard
+        .lock()
+        .map_err(|_| "运营反馈暂不可写")?;
+    let store = Store::open(workspace, project, create)?;
+    STATE.recover(&store.dir)?;
+    let before = existing(&store.dir, STATE.file, STATE.limit)?;
+    let mut state = match &before {
+        Some(bytes) => serde_json::from_slice(bytes)?,
+        None => default_state(),
+    };
+    validate(&state)?;
+    let (response, changed) = update(&mut state)?;
+    if changed {
+        STATE.save(
+            &store.dir,
+            before.as_deref(),
+            &serde_json::to_vec_pretty(&state)?,
+            || store.check(workspace, project),
+        )?;
+    }
+    Ok(response)
+}
+
+fn validate(state: &Value) -> Result<(), Box<dyn Error>> {
+    if state["version"] != 1
+        || ["accounts", "publications", "snapshots", "imports"]
+            .iter()
+            .any(|key| !state[*key].is_array())
+    {
+        return Err("运营反馈记录格式无效".into());
+    }
+    let accounts: HashMap<_, _> = state["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|account| key(&account["id"]).map(|id| (id, account)))
+        .collect();
+    let works: HashMap<_, _> = state["publications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| key(&item["id"]).map(|id| (id, item)))
+        .collect();
+    if accounts.len() != state["accounts"].as_array().unwrap().len()
+        || works.len() != state["publications"].as_array().unwrap().len()
+        || accounts
+            .values()
+            .any(|account| !matches!(account["platform"].as_str(), Some("xhs" | "douyin" | "x")))
+        || works
+            .values()
+            .any(|item| !key(&item["accountId"]).is_some_and(|id| accounts.contains_key(id)))
+        || state["snapshots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| !key(&item["publicationId"]).is_some_and(|id| works.contains_key(id)))
+    {
+        return Err("运营反馈已有记录归属无效".into());
+    }
+    Ok(())
+}
+
+fn accounts(state: &Value) -> Result<&[Value], Box<dyn Error>> {
+    state["accounts"]
+        .as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| "运营反馈账号清单不可读取".into())
+}
+
+pub(crate) fn add_account(
+    workspace: &Workspace,
+    project: &str,
+    request: &Value,
+) -> Result<Value, Box<dyn Error>> {
+    let name = import::bounded(&request["name"], "账号名称", 80)?;
+    let external = import::bounded(&request["platformAccountId"], "平台账号编号", 150)?;
+    let platform = request["platform"]
+        .as_str()
+        .filter(|value| matches!(*value, "xhs" | "douyin" | "x"))
+        .ok_or("请选择账号平台")?;
+    change(workspace, project, true, |state| {
+        let saved = state["accounts"]
+            .as_array_mut()
+            .ok_or("运营反馈账号清单不可读取")?;
+        if let Some(account) = saved.iter().find(|account| {
+            account["platform"] == platform && account["platformAccountId"] == external
+        }) {
+            return Ok((account.clone(), false));
+        }
+        if saved.len() >= 100 {
+            return Err("当前项目账号数量已达上限".into());
+        }
+        let account = json!({"id":uuid::Uuid::new_v4().to_string(),"name":name,"platform":platform,"platformAccountId":external,"createdAt":now()?});
+        saved.push(account.clone());
+        Ok((account, true))
+    })
+}
+
+pub(crate) struct Prepared {
+    pub(crate) owner: String,
+    account: String,
+    account_fingerprint: (Value, Value),
+    pub(crate) data: Value,
+    pub(crate) duplicate: bool,
+}
+
+pub(crate) fn preview(
+    workspace: &Workspace,
+    project: &str,
+    request: &Value,
+) -> Result<Prepared, Box<dyn Error>> {
+    let _guard = workspace
+        .settings_guard
+        .lock()
+        .map_err(|_| "运营反馈暂不可读取")?;
+    let store = Store::open(workspace, project, false)?;
+    let state = read(&store.dir)?.ok_or("请先登记运营反馈账号")?;
+    validate(&state)?;
+    let id = import::bounded(&request["accountId"], "反馈账号", 150)?;
+    let owner = accounts(&state)?
+        .iter()
+        .find(|account| account["id"] == id)
+        .ok_or("账号不属于当前项目")?;
+    let data = import::parse(
+        request,
+        owner["platform"].as_str().ok_or("账号平台不可读取")?,
+    )?;
+    ensure_works_owner(&state, owner, &data)?;
+    let batch = batch(id, &data)?;
+    let duplicate = state["imports"]
+        .as_array()
+        .is_some_and(|imports| imports.iter().any(|entry| entry == &batch));
+    store.check(workspace, project)?;
+    Ok(Prepared {
+        owner: project.into(),
+        account: id.into(),
+        account_fingerprint: (
+            owner["platform"].clone(),
+            owner["platformAccountId"].clone(),
+        ),
+        data,
+        duplicate,
+    })
+}
+
+fn batch(account: &str, data: &Value) -> Result<String, Box<dyn Error>> {
+    let digest = data["digest"].as_str().ok_or("导入记录缺少摘要")?;
+    Ok(format!("{account}:{digest}"))
+}
+
+fn ensure_works_owner(state: &Value, account: &Value, data: &Value) -> Result<(), Box<dyn Error>> {
+    let other: std::collections::HashSet<_> = accounts(state)?
+        .iter()
+        .filter(|saved| saved["platform"] == account["platform"] && saved["id"] != account["id"])
+        .filter_map(|saved| key(&saved["id"]))
+        .collect();
+    let ids: std::collections::HashSet<_> = data["rows"]
+        .as_array()
+        .ok_or("导入预览缺少作品")?
+        .iter()
+        .filter_map(|row| key(&row["platformPostId"]))
+        .collect();
+    if let Some(work) = state["publications"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|work| {
+            key(&work["accountId"]).is_some_and(|id| other.contains(id))
+                && key(&work["platformPostId"]).is_some_and(|id| ids.contains(id))
+        })
+    {
+        return Err(format!(
+            "作品 {} 已归属同平台的另一账号",
+            work["platformPostId"].as_str().unwrap_or("")
+        )
+        .into());
+    }
+    Ok(())
+}
+
+pub(crate) fn confirm(
+    workspace: &Workspace,
+    project: &str,
+    pending: &Prepared,
+) -> Result<Value, Box<dyn Error>> {
+    if pending.owner != project {
+        return Err("导入预览不属于当前项目".into());
+    }
+    change(workspace, project, false, |state| {
+        let owner = accounts(state)?
+            .iter()
+            .find(|account| account["id"] == pending.account)
+            .ok_or("运营反馈账号已变化")?;
+        if (
+            owner["platform"].clone(),
+            owner["platformAccountId"].clone(),
+        ) != pending.account_fingerprint
+        {
+            return Err("运营反馈账号已变化，请重新预览".into());
+        }
+        let data = &pending.data;
+        ensure_works_owner(state, owner, data)?;
+        let receipt = batch(&pending.account, data)?;
+        let mut imports = array(state, "imports")?;
+        if imports.iter().any(|entry| entry == &receipt) {
+            return Ok((json!({"duplicate":true,"imported":0}), false));
+        }
+        let mut publications = array(state, "publications")?;
+        let mut snapshots = array(state, "snapshots")?;
+        let mut ids: HashMap<String, String> = publications
+            .iter()
+            .filter(|item| item["accountId"] == pending.account)
+            .filter_map(|item| {
+                Some((
+                    key(&item["platformPostId"])?.to_owned(),
+                    key(&item["id"])?.to_owned(),
+                ))
+            })
+            .collect();
+        let rows = data["rows"].as_array().ok_or("导入预览缺少作品")?;
+        let imported_at = now()?;
+        for row in rows {
+            let platform_id = key(&row["platformPostId"]).ok_or("作品编号不可读取")?;
+            let publication = ids.entry(platform_id.to_owned()).or_insert_with(|| {
+                let id = uuid::Uuid::new_v4().to_string();
+                publications.push(json!({"id":id,"accountId":pending.account,"platformPostId":platform_id,
+                    "title":row["title"],"url":row["url"],"publishedAt":row["publishedAt"],"topic":"","createdAt":imported_at}));
+                id
+            });
+            snapshots.push(json!({"id":uuid::Uuid::new_v4().to_string(),"publicationId":publication,
+                "observedAt":data["observedAt"],"importedAt":imported_at,"basis":data["basis"],
+                "periodStart":data["periodStart"],"periodEnd":data["periodEnd"],"metrics":row["metrics"],
+                "source":{"kind":"file","fileName":data["fileName"],"digest":data["digest"]}}));
+        }
+        imports.push(Value::from(receipt));
+        state["imports"] = Value::Array(imports);
+        state["publications"] = Value::Array(publications);
+        state["snapshots"] = Value::Array(snapshots);
+        Ok((json!({"duplicate":false,"imported":rows.len()}), true))
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn research_feedback_import_matches_legacy_digest_and_checks_owner() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(fixture.path()).unwrap();
+    let app = crate::profile::safe_subdir(&root, "app").unwrap();
+    let projects = crate::profile::safe_subdir(&root, "projects").unwrap();
+    let workspace = Workspace::new(app, projects);
+    let boot = workspace.bootstrap().unwrap();
+    let feedback = &boot["businessWorkspaces"]["feedback"];
+    let project = feedback["id"].as_str().unwrap();
+    let account = add_account(
+        &workspace,
+        project,
+        &json!({"name":"测试账号","platform":"douyin","platformAccountId":"fixture"}),
+    )
+    .unwrap();
+    let path = PathBuf::from(feedback["path"].as_str().unwrap())
+        .join(DIRECTORY)
+        .join("state.json");
+    let initial = std::fs::read(&path).unwrap();
+    let input = json!({"accountId":account["id"],"fileName":"fixture.csv","format":"csv",
+        "text":"作品编号,标题,播放量\n123,测试作品,2万",
+        "mapping":{"postId":"作品编号","title":"标题","views":"播放量"},
+        "observedAt":"2026-11-19T20:00:00+08:00","basis":"lifetime"});
+    let planned = preview(&workspace, project, &input).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), initial);
+    assert_eq!(
+        planned.data["digest"],
+        "05b81207904252ad014420d6c5d633c608c6b1fc62cb519a6e4c870ca4d98cd3"
+    );
+    assert_eq!(planned.data["rows"][0]["metrics"]["views"]["exact"], false);
+    let unrelated = boot["businessWorkspaces"]["research"]["id"]
+        .as_str()
+        .unwrap();
+    assert!(confirm(&workspace, unrelated, &planned).is_err());
+    let competitor = add_account(
+        &workspace,
+        project,
+        &json!({"name":"另一个账号","platform":"douyin","platformAccountId":"other"}),
+    )
+    .unwrap();
+    let mut competing = input;
+    competing["accountId"] = competitor["id"].clone();
+    let competing_preview = preview(&workspace, project, &competing).unwrap();
+    assert_eq!(
+        confirm(&workspace, project, &planned).unwrap()["imported"],
+        1
+    );
+    assert!(confirm(&workspace, project, &competing_preview).is_err());
+    assert!(preview(&workspace, project, &competing).is_err());
+    assert_eq!(
+        confirm(&workspace, project, &planned).unwrap()["duplicate"],
+        true
+    );
+    let result = super::view(&workspace, project).unwrap();
+    assert_eq!(result["snapshotCount"], 1);
+    assert_eq!(
+        result["publications"][0]["latest"]["metrics"]["views"]["value"],
+        20_000
+    );
+}

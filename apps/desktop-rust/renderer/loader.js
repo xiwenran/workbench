@@ -223,6 +223,8 @@ const researchDetail = document.getElementById('research-detail');
 const researchTopicBoard = document.getElementById('research-topic-board');
 const researchTopicComments = document.getElementById('research-topic-comments');
 const researchFeedbackContent = document.getElementById('research-feedback-content');
+const feedbackImportTarget = document.getElementById('feedback-import-target');
+let feedbackImportFile = null;
 const researchTopicTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
 const historyList = document.getElementById('history-list');
 const historyDetail = document.getElementById('history-detail');
@@ -272,6 +274,8 @@ const elements = new Map([
   [61, document.getElementById('research-notice')],
   [64, researchTopicBoard], [66, researchTopicComments],
   [67, researchFeedbackContent],
+  [68, feedbackImportTarget], [69, document.getElementById('feedback-import-mapping')],
+  [70, document.getElementById('feedback-import-preview')], [71, document.getElementById('feedback-import-notice')],
 ]);
 let wasm;
 let eventSource;
@@ -389,6 +393,16 @@ const dom = {
       button.textContent = busy ? '正在更新…' : '立即更新';
       return;
     }
+    if (element === 72 && researchPage) {
+      const operation = read(ptr,len);
+      if (operation === 'account') document.getElementById('feedback-account-form').reset();
+      else if (operation === 'imported') {
+        feedbackImportFile = null;
+        document.getElementById('feedback-import-form').reset();
+        document.getElementById('feedback-import-period').hidden = true;
+      }
+      return;
+    }
     if ((element === 62 || element === 63) && researchPage) {
       const state = read(ptr, len);
       const kind = element === 62 ? 'account' : 'link';
@@ -423,6 +437,7 @@ const dom = {
     const markup = read(ptr, len);
     if (element >= 14 && mediaMarkup.get(element) === markup) return;
     if (element >= 14) mediaMarkup.set(element, markup);
+    const retainedTarget = target === feedbackImportTarget ? target.value : '';
     target.innerHTML = markup;
     if (target === knowledgeDocument) {
       target.scrollTop = 0;
@@ -438,6 +453,7 @@ const dom = {
         if (Number.isFinite(date.valueOf())) item.textContent = researchTopicTime.format(date) + '（北京时间）';
       }
     }
+    if (target === feedbackImportTarget && retainedTarget) target.value = retainedTarget;
     if (target === researchFeedbackContent) {
       for (const item of target.querySelectorAll('time[data-feedback-time]')) {
         const date = new Date(item.dateTime);
@@ -4806,6 +4822,65 @@ try {
   researchFeedbackContent?.addEventListener('change', event => {
     if (event.target.matches('select[name="account"]')) filterResearchFeedback();
   });
+  function submitFeedback(action, value) {
+    transfer(JSON.stringify(value), (ptr, len) => wasm.send_research_feedback_import(action, ptr, len));
+  }
+  const feedbackImportNotice = document.getElementById('feedback-import-notice');
+  const feedbackImportForm = document.getElementById('feedback-import-form');
+  const feedbackImportPicker = document.getElementById('feedback-import-file');
+  document.getElementById('feedback-account-form')?.addEventListener('submit', event => {
+    event.preventDefault();
+    submitFeedback(0, Object.fromEntries(new FormData(event.currentTarget)));
+  });
+  feedbackImportPicker?.addEventListener('change', async () => {
+    const file = feedbackImportPicker.files?.[0];
+    feedbackImportFile = null;
+    wasm.invalidate_research_feedback_import(1);
+    if (!file) return;
+    const format = file.name.toLowerCase().split('.').at(-1);
+    if (!['csv', 'json'].includes(format) || file.size > 2_000_000) {
+      feedbackImportNotice.textContent = '请选择 2 MB 以内的 CSV 或 JSON 文件。';
+      return;
+    }
+    try {
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+      if (feedbackImportPicker.files?.[0] !== file) return;
+      feedbackImportFile = { fileName: file.name, text, format };
+      submitFeedback(1, { text, format });
+    } catch {
+      if (feedbackImportPicker.files?.[0] === file) feedbackImportNotice.textContent = '请选择 UTF-8 编码的 CSV 或 JSON 文件。';
+    }
+  });
+  feedbackImportForm?.addEventListener('input', event => {
+    if (event.target === feedbackImportPicker) return;
+    if (event.target.id === 'feedback-import-basis') {
+      document.getElementById('feedback-import-period').hidden = event.target.value !== 'period';
+    }
+    wasm.invalidate_research_feedback_import(0);
+  });
+  feedbackImportForm?.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!feedbackImportFile) {
+      feedbackImportNotice.textContent = '请先选择数据文件。';
+      return;
+    }
+    const data = new FormData(feedbackImportForm);
+    const mapping = Object.fromEntries([...data].filter(([key, value]) => key.startsWith('map-') && value)
+      .map(([key, value]) => [key.slice(4), value]));
+    try {
+      const date = key => new Date(data.get(key)).toISOString();
+      const basis = data.get('basis');
+      const input = { ...feedbackImportFile, accountId: data.get('accountId'), observedAt: date('observedAt'), basis, mapping };
+      if (basis === 'period') {
+        if (!data.get('periodStart') || !data.get('periodEnd')) throw new Error();
+        input.periodStart = date('periodStart');
+        input.periodEnd = date('periodEnd');
+      }
+      submitFeedback(2, input);
+    } catch {
+      feedbackImportNotice.textContent = '请核对采集时间和统计区间。';
+    }
+  });
   researchPage?.addEventListener('click', async event => {
     const button = event.target.closest('button');
     if (!button) return;
@@ -4820,6 +4895,8 @@ try {
       if (tab === 'topics') wasm.open_research_topics(0);
       else if (tab === 'feedback') wasm.open_research_feedback();
       else wasm.select_research_tab(Number(tab === 'jobs'));
+    } else if (button.id === 'feedback-confirm-import') {
+      submitFeedback(3, {});
     } else if (button.id === 'feedback-refresh') {
       wasm.open_research_feedback();
     } else if (button.dataset.feedbackPublication) {

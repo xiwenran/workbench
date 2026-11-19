@@ -23,6 +23,17 @@ const NAMES: &[(&str, &str)] = &[
 ];
 
 impl Workspace {
+    pub(super) fn bind_created_feedback_directory(&self, id: &str, inode: u64) -> Result<(), Box<dyn Error>> {
+        let manifest = self.app_data.join("business-workspaces.json");
+        let mut raw = read_json(&manifest)?.ok_or("运营反馈保存位置未登记")?;
+        let binding = &mut raw["bindings"]["feedback"];
+        if binding["project"]["id"] != id || !binding["feedbackInode"].is_null() {
+            return Err("运营反馈登记已变化".into());
+        }
+        binding["feedbackInode"] = json!(format!("{inode:016x}"));
+        super::write_json(&manifest, &raw)
+    }
+
     pub(super) fn feedback_directory_inode(&self, id: &str) -> Result<Option<u64>, Box<dyn Error>> {
         let raw = read_json(&self.app_data.join("business-workspaces.json"))?
             .ok_or("运营反馈保存位置未登记")?;

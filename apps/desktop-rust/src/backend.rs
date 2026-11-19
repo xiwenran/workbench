@@ -25,6 +25,7 @@ mod text_tools;
 mod public_web;
 mod research_batch;
 mod research_control;
+mod research_feedback;
 mod research_media;
 mod research_topics;
 mod knowledge;
@@ -155,6 +156,7 @@ struct Backend {
     queues: turn_queue::Queues,
     visual_pending: Mutex<std::collections::HashSet<(String, String)>>,
     research_pending: Mutex<Option<ActiveResearch>>,
+    feedback_previews: Mutex<research_feedback::Pending>,
     topics_refresh: Mutex<()>,
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
     publishing_feishu: Mutex<publishing::FeishuConnection>,
@@ -230,6 +232,7 @@ impl Server {
             queues,
             visual_pending: Mutex::new(Default::default()),
             research_pending: Mutex::new(None),
+            feedback_previews: Mutex::new(Default::default()),
             topics_refresh: Mutex::new(()),
             knowledge_editor: Mutex::new(Default::default()),
             publishing_feishu: Mutex::new(Default::default()),
@@ -438,6 +441,8 @@ async fn route(
         state_json(backend.clone(), move |backend| {
             crate::workspace::research::feedback::view(&backend.workspace, &project)
         }).await
+    } else if let (&Method::POST, Some((project, action))) = (method, research_feedback::route(path)) {
+        research_feedback::handle(backend.clone(), project.to_owned(), action, request.into_body()).await
     } else if let (&Method::POST, Some((project, crate::workspace::research::Read::Accounts))) = (method, crate::workspace::research::route(path)) {
         add_research_account(backend.clone(), project.to_owned(), request.into_body()).await
     } else if let (&Method::POST, Some((project, crate::workspace::research::Read::Jobs))) = (method, crate::workspace::research::route(path)) {
