@@ -4,7 +4,7 @@ use super::{
     import_preview, import_schedule,
     local::{dir_identity, open_child},
     optional_json,
-    sources::{import_material, registry},
+    sources::{assess_import_copies, import_material, registry},
     Backend, Body,
 };
 use crate::{
@@ -325,11 +325,27 @@ fn run(active: Active, owner: ProjectAnchor, project: String, journal: Journal, 
     if let Ok(Some((previous, mut job))) = journal.get(&name) {
         if check_job(&job, &project, id).is_ok() {
             let done = job["progress"]["done"].as_u64().unwrap_or_default() as usize;
-            job["state"] = json!(if failure || done != rows.len() {
-                "failed"
+            let completed = !failure
+                && done == rows.len()
+                && job["results"].as_array().is_some_and(|results| {
+                    results.len() == rows.len()
+                        && results.iter().zip(rows).all(|(result, entry)| {
+                            result["noteKey"] == entry["input"]["noteKey"]
+                                && matches!(result["status"].as_str(), Some("created" | "skipped"))
+                                && result["recordId"].as_str().is_some_and(|id| !id.is_empty())
+                        })
+                });
+            job["state"] = json!(if completed { "completed" } else { "failed" });
+            job["uploadCopyCleanup"] = if completed {
+                let current = || {
+                    store()?;
+                    legacy_writer_idle(&active.backend)
+                };
+                assess_import_copies(&owner, &project, rows, &current)
+                    .unwrap_or_else(|reason| json!({"state":"kept","removed":[],"reason":reason}))
             } else {
-                "completed"
-            });
+                json!({"state":"kept","removed":[],"reason":"本批建档回执不完整，已保留副本"})
+            };
             let _ = journal.save(&owner, &name, &job, Some(&previous), store);
         }
     }

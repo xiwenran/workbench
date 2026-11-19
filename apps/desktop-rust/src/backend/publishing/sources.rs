@@ -29,6 +29,7 @@ mod tree;
 mod upload;
 use tree::{Group, ScanMedia};
 pub(in crate::backend) use upload::{handle_file, receive_file, MAX_FILE_BYTES};
+pub(super) use upload::assess_import_copies;
 
 const REGISTRY: &str = "sources.json";
 const NATIVE_REGISTRY: &str = "sources-native.json";

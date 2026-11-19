@@ -715,6 +715,154 @@ pub(super) fn check_scan(
     upload.current(owner)
 }
 
+pub(in crate::backend::publishing) fn assess_import_copies(
+    owner: &ProjectAnchor,
+    project: &str,
+    entries: &[Value],
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    guard()?;
+    let runtime = registry(owner, false)?;
+    let records = read_registry(runtime.as_ref())?;
+    let mut uploads = HashMap::new();
+    let mut visited = HashSet::new();
+    let mut candidates = Vec::new();
+    let mut has_copies = false;
+    for entry in entries {
+        let source = records
+            .native
+            .iter()
+            .find(|source| entry["input"]["sourceId"] == source.source_id);
+        let Some((source, id)) = source.and_then(|source| {
+            let id = Path::new(&source.relative_path)
+                .strip_prefix(IMPORTS)
+                .ok()?
+                .to_str()?;
+            (source.absolute_path.is_none() && crate::conversations::is_thread_id(id))
+                .then_some((source, id))
+        }) else {
+            continue;
+        };
+        has_copies = true;
+        if entry["input"]["channel"] == "bitbrowser"
+            || entry["source"]["videos"]
+                .as_array()
+                .is_none_or(|files| !files.is_empty())
+        {
+            continue;
+        }
+        guard()?;
+        let upload = match uploads.entry(id) {
+            std::collections::hash_map::Entry::Occupied(upload) => upload.into_mut(),
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(OpenUpload::load(owner, project, id)?)
+            }
+        };
+        if !upload.sealed
+            || upload.source() != *source
+            || entry["source"]["sourceId"] != source.source_id
+            || serde_json::from_value::<Identity>(entry["source"]["identity"].clone())
+                .ok()
+                .as_ref()
+                != Some(&upload.root.identity)
+        {
+            return Err("建档素材副本与原上传会话不符".into());
+        }
+        if let Some((relative, count, bytes)) =
+            complete_copy_note(upload, &entry["source"]["images"])?
+        {
+            if visited.insert((id, relative.clone())) {
+                candidates.push(json!({"uploadId":id,"sourceId":source.source_id,
+                    "noteKey":entry["input"]["noteKey"],"relativePath":location(id).join(relative),
+                    "files":count,"bytes":bytes}));
+            }
+        }
+        upload.current(owner)?;
+    }
+    guard()?;
+    if !has_copies {
+        return Ok(json!({"state":"none","removed":[],"reason":"本批没有可回收的工作台上传副本"}));
+    }
+    let reason = if candidates.is_empty() {
+        "没有整目录匹配已建档图文的上传副本，已保留"
+    } else {
+        "已核对可回收的上传图文副本，原目录已保留"
+    };
+    Ok(json!({"state":"kept","removed":[],"reason":reason,"candidates":candidates}))
+}
+
+fn complete_copy_note(
+    upload: &OpenUpload,
+    images: &Value,
+) -> Result<Option<(String, usize, u64)>, String> {
+    let Some(images) = images.as_array().filter(|images| !images.is_empty()) else {
+        return Ok(None);
+    };
+    let mut chosen = HashMap::new();
+    for proof in images {
+        let Some(path) = proof["relativePath"].as_str() else {
+            return Ok(None);
+        };
+        let path = path.replace(std::path::MAIN_SEPARATOR, "/");
+        if !valid_path(&path) || chosen.insert(path, proof).is_some() {
+            return Ok(None);
+        }
+    }
+    let Some(first) = chosen.keys().next() else {
+        return Ok(None);
+    };
+    let Some((parent, _)) = first.rsplit_once('/') else {
+        return Ok(None);
+    };
+    if chosen.keys().any(|path| {
+        !path
+            .rsplit_once('/')
+            .is_some_and(|(folder, _)| folder == parent)
+    }) {
+        return Ok(None);
+    }
+    let mut count = 0;
+    let mut bytes = 0;
+    for file in upload.state.files.iter().filter(|file| {
+        file.path
+            .strip_prefix(parent)
+            .is_some_and(|tail| tail.starts_with('/'))
+    }) {
+        let Some(proof) = chosen.get(&file.path) else {
+            return Ok(None);
+        };
+        if proof["size"].as_u64() != Some(file.bytes as u64) || proof["digest"] != file.sha256 {
+            return Err("建档图片摘要与上传回执不符".into());
+        }
+        if !verified(&upload.root.dir, file)? {
+            return Ok(None);
+        }
+        count += 1;
+        bytes += file.bytes as u64;
+    }
+    if count != chosen.len() {
+        return Ok(None);
+    }
+    let Some((directory, _)) = target(&upload.root.dir, first, None)? else {
+        return Ok(None);
+    };
+    let mut present = 0;
+    for entry in directory.entries().map_err(|_| "上传笔记副本不可读取")? {
+        let entry = entry.map_err(|_| "上传笔记副本不可读取")?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            return Ok(None);
+        };
+        if !entry.file_type().is_ok_and(|kind| kind.is_file())
+            || !chosen.contains_key(&format!("{parent}/{name}"))
+        {
+            return Ok(None);
+        }
+        present += 1;
+    }
+    Ok((present == count).then(|| (parent.to_owned(), count, bytes)))
+}
+
 pub(in crate::backend) fn receive_file(
     backend: &Backend,
     project: &str,
@@ -866,7 +1014,26 @@ fn publishing_source_upload_reuses_receipts_and_only_registers_verified_files() 
     let groups = super::tree::scan(&held.dir, "隔离素材", &mut 100).unwrap();
     check_scan(&owner, &project, &sources.native[0], &held, &groups).unwrap();
     assert_eq!(groups[0].notes[0].images[0].name, "0.png");
+    let proof = json!({"input":{"sourceId":source["sourceId"],"noteKey":"fixture-note"},
+        "source":{"sourceId":source["sourceId"],"identity":held.identity,"videos":[],
+        "images":[groups[0].notes[0].images[0].import_proof()]}});
+    let report = assess_import_copies(&owner, &project, std::slice::from_ref(&proof), &ok).unwrap();
+    assert_eq!(report["state"], "kept");
+    assert_eq!(report["removed"], json!([]));
+    assert_eq!(
+        report["candidates"][0]["relativePath"],
+        json!(location(id).join("主题/1"))
+    );
+    assert_eq!(report["candidates"][0]["bytes"], bytes.len());
+    let dummy = root.join(location(id)).join("主题/1/unrelated.txt");
+    fs::write(&dummy, b"not uploaded").unwrap();
+    let untouched =
+        assess_import_copies(&owner, &project, std::slice::from_ref(&proof), &ok).unwrap();
+    assert_eq!(untouched["candidates"], json!([]));
+    assert_eq!(fs::read(&dummy).unwrap(), b"not uploaded");
+    fs::remove_file(dummy).unwrap();
     fs::write(committed, b"changed").unwrap();
+    assert!(assess_import_copies(&owner, &project, &[proof], &ok).is_err());
     let groups = super::tree::scan(&held.dir, "隔离素材", &mut 100).unwrap();
     assert!(check_scan(&owner, &project, &sources.native[0], &held, &groups).is_err());
 }
