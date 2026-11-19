@@ -119,13 +119,7 @@ pub(super) fn snapshots(
     input: &Value,
     mut invoke: impl FnMut(&[&str]) -> Result<Output>,
 ) -> Result<Value> {
-    if !input.as_object().is_some_and(|fields| fields.len() == 1) {
-        return Err(INVALID);
-    }
-    let project = input["projectId"]
-        .as_str()
-        .filter(|id| !id.is_empty() && id.len() <= 4096)
-        .ok_or(INVALID)?;
+    let project = project_id(input)?;
     let current = || mapped_project(app_data, workspace, project);
     let mapping = current()?;
     let repository = full_name(&mapping["fullName"]).ok_or(INVALID)?;
@@ -231,7 +225,7 @@ fn entries(value: &Value) -> Result<&[Value]> {
         .ok_or(READ_ERROR)
 }
 
-fn api(
+pub(super) fn api(
     invoke: &mut impl FnMut(&[&str]) -> Result<Output>,
     path: &str,
     projection: &str,
@@ -252,7 +246,16 @@ fn api(
     serde_json::from_slice(&outcome.stdout).map_err(|_| READ_ERROR)
 }
 
-fn mapped_project(
+pub(super) fn project_id(input: &Value) -> Result<&str> {
+    if !input.as_object().is_some_and(|fields| fields.len() == 1) {
+        return Err(INVALID);
+    }
+    input["projectId"].as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 4096 && !id.chars().any(char::is_control))
+        .ok_or(INVALID)
+}
+
+pub(super) fn mapped_project(
     app_data: &Path,
     workspace: &crate::workspace::Workspace,
     project: &str,
@@ -270,7 +273,7 @@ fn mapped_project(
         .ok_or(INVALID)
 }
 
-fn hash(value: &Value) -> Result<&str> {
+pub(super) fn hash(value: &Value) -> Result<&str> {
     value
         .as_str()
         .filter(|value| hex(value, 40))

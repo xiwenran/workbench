@@ -106,7 +106,7 @@ pub unsafe extern "C" fn github_settings_action(ptr: *mut u8, len: usize) {
             }
         }
         Some("save") => save(),
-        Some("backup-project" | "backup-refresh" | "backup-snapshots") => {
+        Some("backup-project" | "backup-refresh" | "backup-snapshots" | "backup-preview") => {
             SETTINGS.with(|settings| {
                 let mut settings = settings.borrow_mut();
                 let Some(settings) = settings.as_mut() else {
@@ -117,7 +117,7 @@ pub unsafe extern "C" fn github_settings_action(ptr: *mut u8, len: usize) {
                         .backup
                         .select(input["value"].as_str().unwrap_or_default()),
                     Some("backup-refresh") => settings.backup.refresh(),
-                    Some("backup-snapshots") => {
+                    Some("backup-snapshots" | "backup-preview") => {
                         let project = &settings.backup.project;
                         if settings
                             .rows("mappings")
@@ -128,7 +128,11 @@ pub unsafe extern "C" fn github_settings_action(ptr: *mut u8, len: usize) {
                                 .iter()
                                 .any(|row| row["id"] == *project)
                         {
-                            settings.backup.read_snapshots();
+                            if input["kind"] == "backup-preview" {
+                                settings.backup.read_preview();
+                            } else {
+                                settings.backup.read_snapshots();
+                            }
                         }
                     }
                     _ => (),
@@ -164,6 +168,7 @@ fn refresh() {
         settings.status_request = Some(status);
         settings.mappings_request = Some(mappings);
         settings.mappings = None;
+        settings.backup.clear_project_results();
         settings.repositories.clear();
         settings.repository.clear();
         settings.next_page = None;
@@ -268,7 +273,7 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
                 .filter(|reply| reply["localProjects"].is_array() && reply["mappings"].is_array())
             {
                 settings.mappings = Some(reply.clone());
-                settings.backup.clear_snapshots();
+                settings.backup.clear_project_results();
                 if saved {
                     settings.picking = false;
                     settings.notice = "项目关联已保存。".into();

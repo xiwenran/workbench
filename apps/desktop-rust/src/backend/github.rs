@@ -20,6 +20,8 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 #[path = "github_backup_read.rs"]
 mod backup;
+#[path = "github_backup_preview.rs"]
+mod backup_preview;
 
 const MAPPING_FILE: &str = "github-mappings.json";
 const MAX_MAPPINGS: u64 = 64 * 1024 * 1024;
@@ -36,6 +38,7 @@ pub(super) enum Action {
     SaveMapping,
     BackupReceipts,
     BackupSnapshots,
+    BackupPreview,
 }
 
 pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
@@ -46,6 +49,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
         (&Method::PUT, "/api/github/mappings") => Some(Action::SaveMapping),
         (&Method::GET, "/api/github/backup/receipts") => Some(Action::BackupReceipts),
         (&Method::POST, "/api/github/backup/snapshots") => Some(Action::BackupSnapshots),
+        (&Method::POST, "/api/github/backup/preview") => Some(Action::BackupPreview),
         _ => None,
     }
 }
@@ -100,11 +104,12 @@ pub(super) async fn handle(
     request: Request<Incoming>,
 ) -> Response<Body> {
     let uri = request.uri().clone();
-    let input = if matches!(action, Action::SaveMapping | Action::BackupSnapshots) {
+    let backup_input = matches!(action, Action::BackupSnapshots | Action::BackupPreview);
+    let input = if matches!(action, Action::SaveMapping) || backup_input {
         let body = match Limited::new(request.into_body(), 16 * 1024).collect().await {
             Ok(body) => body.to_bytes(),
             Err(_) => {
-                return reply(Err(if matches!(action, Action::BackupSnapshots) {
+                return reply(Err(if backup_input {
                     backup::INVALID
                 } else {
                     INVALID_MAPPING
@@ -114,7 +119,7 @@ pub(super) async fn handle(
         match serde_json::from_slice(&body) {
             Ok(value) => value,
             Err(_) => {
-                return reply(Err(if matches!(action, Action::BackupSnapshots) {
+                return reply(Err(if backup_input {
                     backup::INVALID
                 } else {
                     INVALID_MAPPING
@@ -140,6 +145,11 @@ pub(super) async fn handle(
             Action::BackupReceipts if uri.query().is_none() => backup::receipts(app_data),
             Action::BackupSnapshots if uri.query().is_none() => {
                 backup::snapshots(app_data, &backend.workspace, &input, |args| {
+                    run(app_data, args)
+                })
+            }
+            Action::BackupPreview if uri.query().is_none() => {
+                backup_preview::preview(app_data, &backend.workspace, &input, |args| {
                     run(app_data, args)
                 })
             }

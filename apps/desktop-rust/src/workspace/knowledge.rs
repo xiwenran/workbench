@@ -50,6 +50,10 @@ struct Reader {
     anchors: Vec<(String, Dir)>,
 }
 
+pub(crate) fn protected_roots(app_data: &Path) -> Result<Vec<PathBuf>, String> {
+    Ok(registry(app_data)?.libraries.into_iter().map(|library| library.root).collect())
+}
+
 pub(crate) fn libraries(app_data: &Path) -> Result<Value, String> {
     let registry = registry(app_data)?;
     let libraries: Vec<_> = registry.libraries.iter().map(|library| {
