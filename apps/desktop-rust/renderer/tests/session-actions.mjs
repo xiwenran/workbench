@@ -433,12 +433,12 @@ assert.equal(wasm.begin_rongjing_import(),1);
 upload({project:media,group:'课程组',files:[{sourceId:mediaSource,name:'课件.png'}]},(p,l)=>wasm.finish_rongjing_import(p,l));
 assert.match(markup.get(16), /已导入 1 张图片/);
 const beforeMedia = writes.length;
-const submitMedia = () => upload({submissionId:mediaJob,templateKeys:['屏幕'],format:'PNG',fit:'cover',maxWidth:'0'},(p,l)=>wasm.submit_rongjing(p,l));
+const submitMedia = () => upload({submissionId:mediaJob,templateKeys:['屏幕'],format:'PNG',fit:'cover',maxWidth:'0',batchDiversify:'none'},(p,l)=>wasm.submit_rongjing(p,l));
 submitMedia();
 submitMedia();
 assert.equal(writes.length,beforeMedia+1);
 assert.deepEqual(writes.at(-1).slice(0,2),[jobsUrl,{submissionId:mediaJob,groups:[{id:'rongjing',name:'课程组',sources:[{sourceId:mediaSource}],templateKeys:['屏幕']}],
-  fit:'cover',format:'PNG',maxWidth:0,realismEnabled:false,realismStrength:0}]);
+  fit:'cover',format:'PNG',maxWidth:0,diversify:'none',realismEnabled:false,realismStrength:0}]);
 const originalMedia = writes.at(-1);
 upload({},(p,l)=>wasm.receive(originalMedia[2],0,p,l));
 assert.match(markup.get(14), /重试提交/);
@@ -455,10 +455,11 @@ upload({id:mediaJob,projectId:media,status:'completed',total:1,completed:1,
 assert.match(markup.get(17), /已完成 · 1\/1 张/);
 assert.ok(markup.get(17).includes(mediaPreview));
 const subsequent = '00000000-0000-4000-8000-000000000093';
-upload({submissionId:subsequent,templateKeys:['屏幕'],format:'PNG',fit:'cover',maxWidth:'0',realismEnabled:'on',realismStrength:'70'},(p,l)=>wasm.submit_rongjing(p,l));
+upload({submissionId:subsequent,templateKeys:['屏幕'],format:'PNG',fit:'cover',maxWidth:'0',batchDiversify:'medium',realismEnabled:'on',realismStrength:'70'},(p,l)=>wasm.submit_rongjing(p,l));
 assert.equal(writes.at(-1)[1].submissionId,subsequent);
 assert.equal(writes.at(-1)[1].realismEnabled,true);
 assert.equal(writes.at(-1)[1].realismStrength,70);
+assert.equal(writes.at(-1)[1].diversify,'medium');
 upload({},(p,l)=>wasm.receive(writes.at(-1)[2],0,p,l));
 wasm.retry_rongjing();
 upload({error:'模板已移除'},(p,l)=>wasm.receive(writes.at(-1)[2],400,p,l));
