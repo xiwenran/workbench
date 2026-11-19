@@ -5398,6 +5398,8 @@ dependencies = [
  "libc",
  "md-5",
  "multer",
+ "objc2",
+ "objc2-foundation",
  "percent-encoding",
  "quick-xml",
  "rfd",

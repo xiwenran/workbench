@@ -36,6 +36,8 @@ icu_normalizer = { version = "=2.2.0", default-features = false, features = ["co
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "=0.6.4"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
 quick-xml = "0.38"
 zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
 

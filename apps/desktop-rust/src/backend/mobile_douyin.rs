@@ -20,6 +20,8 @@ const IMAGE_LIMIT: u64 = 40 * 1024 * 1024;
 const MAX_IMAGES: usize = 18;
 const PREFIX: &str = "/api/mobile-douyin/";
 pub(super) mod conversation;
+#[cfg(target_os = "macos")]
+mod cleanup;
 mod task;
 
 pub(super) enum Action {
@@ -641,6 +643,8 @@ fn numbered(path: &Path, anchor: &Dir) -> Result<Vec<PathBuf>, String> {
 
 struct Image {
     meta: Value,
+    #[cfg(target_os = "macos")]
+    identity: crate::file_identity::Identity,
     bytes: Vec<u8>,
     mime: &'static str,
 }
@@ -707,7 +711,7 @@ fn image_at(root: &Path, anchor: &Dir, path: &Path, keep: bool) -> Result<Image,
     directory_current(parent, &dir)?;
     let after = metadata(&dir, leaf, IMAGE_LIMIT)?;
     if count != before.len()
-        || identify(&after).ok() != Some(identity)
+        || identify(&after).ok().as_ref() != Some(&identity)
         || after.metadata().and_then(|meta| meta.modified()).ok() != before.modified().ok()
     {
         return Err("图片在读取期间已变化".into());
@@ -715,6 +719,8 @@ fn image_at(root: &Path, anchor: &Dir, path: &Path, keep: bool) -> Result<Image,
     let mime = if png { "image/png" } else { "image/jpeg" };
     Ok(Image {
         meta: json!({"path":path,"sha256":format!("{:x}",sha.finalize()),"extension":format!(".{ext}")}),
+        #[cfg(target_os = "macos")]
+        identity,
         bytes,
         mime,
     })

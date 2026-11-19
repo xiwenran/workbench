@@ -41,6 +41,7 @@ struct Input {
     cover_text: Option<String>,
     visual_confirmed: Option<bool>,
     screenshot_sha256: Option<String>,
+    trash_originals: Option<bool>,
     music: Option<Value>,
 }
 
@@ -74,7 +75,20 @@ pub(super) fn execute(
     if matches!(command, Command::Start) && note["runId"].is_string() {
         return Ok(note.clone());
     }
-    let runner = Runner::discover(backend.engine.runtime.resources(), &host.path)?;
+    let trash = matches!(command, Command::Approve) && input.trash_originals == Some(true);
+    if !matches!(command, Command::Approve) && input.trash_originals.is_some() {
+        return Err("仅在封面和音乐验收时可确认移动原图".into());
+    }
+    let verified = matches!(command, Command::Approve)
+        && receipt(host, note_run(note)?)?["status"] == "verified";
+    let runner = if verified {
+        None
+    } else {
+        Some(Runner::discover(
+            backend.engine.runtime.resources(),
+            &host.path,
+        )?)
+    };
     let (run, payload) = match command {
         Command::Start => {
             let title = text(&json!(input.title), "标题", 100)?;
@@ -149,13 +163,12 @@ pub(super) fn execute(
         }
         Command::Approve => {
             let run = note_run(note)?.to_owned();
-            let prior = receipt(host, &run)?;
-            if prior["status"] == "verified" {
+            if verified && !trash {
                 let mut known = note.clone();
                 known["status"] = json!("verified");
                 return Ok(known);
             }
-            let (proof, _) = review_proof(host, note, false)?;
+            let (proof, _) = review_proof(host, note, false, verified)?;
             let hash = proof.meta["sha256"].as_str().ok_or("原验收截图摘要无效")?;
             if input.visual_confirmed != Some(true)
                 || input.screenshot_sha256.as_deref() != Some(hash)
@@ -183,11 +196,24 @@ pub(super) fn execute(
     let original = project.id;
     let note_id = input.note_id;
     let active_run = run.clone();
+    let cleanup_screenshot = if trash {
+        payload["screenshot_sha256"].as_str().map(str::to_owned)
+    } else {
+        None
+    };
     if std::thread::Builder::new()
         .name("mobile-douyin-worker".into())
         .spawn(move || {
-            let result = runner.launch(command, payload);
-            if let Err(error) = save_outcome(&owner, &original, &note_id, &run, command, result) {
+            let result = runner.map_or(Ok(()), |runner| runner.launch(command, payload));
+            if let Err(error) = save_outcome(
+                &owner,
+                &original,
+                &note_id,
+                &run,
+                command,
+                result,
+                cleanup_screenshot.as_deref(),
+            ) {
                 eprintln!("手机任务结果记录待核对：{error}");
             }
             if let Ok(mut active) = owner.mobile_run.lock() {
@@ -213,6 +239,7 @@ fn save_outcome(
     run: &str,
     command: Command,
     result: Result<(), String>,
+    cleanup_screenshot: Option<&str>,
 ) -> Result<(), String> {
     let _write = backend
         .mobile_notes
@@ -235,8 +262,16 @@ fn save_outcome(
         {
             return Err("手机封面或音乐验收仍待核对".into());
         }
+        if cleanup_screenshot.is_some_and(|hash| {
+            actual["verification"]["visual_review"]["screenshot_sha256"] != hash
+                || actual["verification"]["editor_sha256"] != hash
+        }) {
+            return Err("手机验收回执与本次确认的截图不符".into());
+        }
         Ok(phase.to_owned())
     });
+    #[cfg(target_os = "macos")]
+    let verified = result.as_ref().is_ok_and(|phase| phase == "verified");
     match result {
         Ok(phase) => {
             note["status"] = json!(phase);
@@ -255,16 +290,21 @@ fn save_outcome(
         &host.path.join("projects"),
         &project.name,
         &state,
-    )
+    )?;
+    #[cfg(target_os = "macos")]
+    if let Some(hash) = cleanup_screenshot.filter(|_| verified) {
+        return super::cleanup::verified(backend, &host, &project, &mut state, id, hash);
+    }
+    Ok(())
 }
 
-fn note_mut<'a>(state: &'a mut Value, id: &str) -> Result<&'a mut Value, String> {
+pub(super) fn note_mut<'a>(state: &'a mut Value, id: &str) -> Result<&'a mut Value, String> {
     state["notes"]
         .as_array_mut()
         .and_then(|notes| notes.iter_mut().find(|note| note["id"] == id))
         .ok_or_else(|| "本次笔记不存在".into())
 }
-fn note_run(note: &Value) -> Result<&str, String> {
+pub(super) fn note_run(note: &Value) -> Result<&str, String> {
     note["runId"]
         .as_str()
         .filter(|id| run_id(id))
@@ -292,7 +332,7 @@ fn register_preflight(host: &Host, run: &str) -> Result<(), String> {
         .map_err(|_| "原手机任务的准备记录无法保存".into())
 }
 
-fn images(note: &Value) -> Result<&[Value], String> {
+pub(super) fn images(note: &Value) -> Result<&[Value], String> {
     note["images"]
         .as_array()
         .filter(|rows| !rows.is_empty() && rows.len() <= super::MAX_IMAGES)
@@ -375,12 +415,22 @@ fn device_payload(host: &Host, note: &Value, run: &str) -> Result<Value, String>
     )
 }
 
-fn review_proof(host: &Host, note: &Value, keep: bool) -> Result<(super::Image, Value), String> {
+pub(super) fn review_proof(
+    host: &Host,
+    note: &Value,
+    keep: bool,
+    accept_verified: bool,
+) -> Result<(super::Image, Value), String> {
     let run = note_run(note)?;
     let state = receipt(host, run)?;
     let images = images(note)?;
     let check = &state["verification"];
-    if state["status"] != "content_verified"
+    let verified = accept_verified
+        && state["status"] == "verified"
+        && check["cover"] == true
+        && check["music_retained"] == true
+        && check["visual_review"]["screenshot_sha256"] == check["editor_sha256"];
+    if (state["status"] != "content_verified" && !verified)
         || check["image_count"] != images.len()
         || check["title"] != true
         || check["tags"] != true
@@ -452,7 +502,7 @@ pub(super) fn review_record(
     {
         return Err("请等待手机完成本次回查".into());
     }
-    let (proof, music) = review_proof(host, note, binary)?;
+    let (proof, music) = review_proof(host, note, binary, note["cleanup"].is_null())?;
     project.current(backend)?;
     let review = json!({"noteId":id,"runId":run,"screenshotSha256":proof.meta["sha256"],
         "screenshotUrl":format!("{PREFIX}notes/{id}/review-image?projectId={}",project.id),
@@ -584,10 +634,10 @@ fn mobile_douyin_task_stages_exact_images_and_checks_visual_proof() {
     )
     .unwrap();
     assert_eq!(
-        review_proof(&host, &note, true).unwrap().0.bytes,
+        review_proof(&host, &note, true, false).unwrap().0.bytes,
         std::fs::read(screenshot).unwrap()
     );
     note["images"][0]["sha256"] = json!("wrong");
     assert!(verify_staged(&host, &note, "abcdef12").is_err());
-    assert!(review_proof(&host, &note, false).is_err());
+    assert!(review_proof(&host, &note, false, false).is_err());
 }

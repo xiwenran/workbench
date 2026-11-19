@@ -557,7 +557,7 @@ function bindMobileNotes() {
   function syncTask() {
     const note = picked();
     task.hidden = !note;
-    const reviewable = note?.phase === 'content_verified' && note.status !== 'running' && !note.cleanup;
+    const reviewable = ['content_verified','verified'].includes(note?.phase) && note.status !== 'running' && !note.cleanup;
     taskForm.hidden = !note || Boolean(note.runId);
     inspect.hidden = !reviewable;
     resume.hidden = !note?.runId || reviewable || ['running','verified','completed'].includes(note.status)
@@ -591,7 +591,7 @@ function bindMobileNotes() {
     notes.replaceChildren();
     const statuses = {queued:'待处理',running:'处理中',interrupted:'结果待查',failed:'需处理',
       content_verified:'待核对截图',verified:'草稿已验收',saved_unverified:'已保存，待验收',
-      save_requested:'保存结果待查',completed:'已完成'};
+      save_requested:'保存结果待查',completed:'已完成，原图已移入废纸篓'};
     const selected = taskNote.value;
     roster = data.notes;
     taskNote.replaceChildren();
@@ -610,7 +610,8 @@ function bindMobileNotes() {
         item.append(preview);
       }
       const label = document.createElement('p');
-      label.textContent = [note.name,note.images.length + ' 张',statuses[note.status] ?? '待核对',
+      const cleanupPending = ['requested','unknown'].includes(note.cleanup?.state) && note.status !== 'running';
+      label.textContent = [note.name,note.images.length + ' 张',cleanupPending ? '草稿已验收，原图移动结果待核对' : (statuses[note.status] ?? '待核对'),
         note.actualMusic?.name,note.error].filter(Boolean).join(' · ');
       item.append(label);
       notes.append(item);
@@ -716,7 +717,8 @@ function bindMobileNotes() {
     if (!project || !note || inspect.hidden) return;
     void perform(async()=>{
       const review=await api('/api/mobile-douyin/notes/'+encodeURIComponent(note.id)+'/review?projectId='+encodeURIComponent(project));
-      if (review.noteId !== note.id || !review.screenshotUrl.startsWith('/api/mobile-douyin/notes/'+note.id+'/review-image?')) {
+      if (review.noteId !== note.id || review.runId !== note.runId
+          || !review.screenshotUrl.startsWith('/api/mobile-douyin/notes/'+note.id+'/review-image?')) {
         throw new Error('截图回执与本次笔记不符。');
       }
       clearReview();
@@ -731,10 +733,10 @@ function bindMobileNotes() {
   reviewChecked.addEventListener('change',syncTask);
   approve.addEventListener('click',()=>{
     const note = picked();
-    if (!proof || !note || !imageLoaded || !reviewChecked.checked || proof.noteId !== note.id) return;
+    if (!proof || !note || !imageLoaded || !reviewChecked.checked || proof.noteId !== note.id || proof.runId !== note.runId) return;
     const screenshotSha256=proof.screenshotSha256;
     void perform(async()=>{
-      await sendTask('approve',note.id,{visualConfirmed:true,screenshotSha256});
+      await sendTask('approve',note.id,{visualConfirmed:true,trashOriginals:true,screenshotSha256});
       clearReview();
     });
   });
