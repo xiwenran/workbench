@@ -592,7 +592,12 @@
       <fieldset id="visual-ingest-fields">
         <div class="rongjing-source-controls">
           <label>目标项目<select name="project" required></select></label>
-          <label>本地文件<input name="localFile" type="file" accept=".md,.markdown,.txt"></label>
+          <label>内容来源<select name="sourceKind"><option value="local">文本或本地文件</option><option value="url">网页链接</option><option value="x">X 帖子</option><option value="youtube">YouTube 字幕</option></select></label>
+          <label id="visual-ingest-local">本地文件<input name="localFile" type="file" accept=".md,.markdown,.txt"></label>
+        </div>
+        <div id="visual-ingest-link" class="rongjing-source-controls" hidden>
+          <label>公开链接<input name="url" type="url" maxlength="4096" disabled></label>
+          <button id="visual-ingest-read-link" type="button">读取链接</button>
         </div>
         <label>正文<textarea name="content" rows="8" required></textarea></label>
       </fieldset>

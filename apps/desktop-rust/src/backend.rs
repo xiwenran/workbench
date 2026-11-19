@@ -21,6 +21,7 @@ use tokio::sync::oneshot;
 
 mod turn_queue;
 mod history;
+mod public_web;
 mod knowledge;
 mod products;
 pub(crate) mod mobile_douyin;
@@ -471,6 +472,8 @@ async fn route(
         }
     } else if method == Method::GET && path == "/api/ingest/projects" {
         state_json(backend.clone(), |backend| crate::workspace::history::ingest::choices(&backend.workspace)).await
+    } else if method == Method::POST && path == "/api/ingest/link" {
+        public_web::handle(request.into_body()).await
     } else if let Some((project, action)) = (method == Method::POST).then(|| history::ingest_route(path)).flatten() {
         history::ingest(backend.clone(), project.to_owned(), action, request.into_body()).await
     } else if method == Method::GET && matches!(path, "/api/history" | "/api/history/detail" | "/api/history/file" | "/api/visual/history") {

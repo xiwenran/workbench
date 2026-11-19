@@ -15,6 +15,7 @@ http-body-util = "0.1"
 hyper = { version = "1.9", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "jpeg", "png", "tiff", "webp"] }
+kuchikiki = "=0.8.8-speedreader"
 md-5 = "=0.10.6"
 multer = { version = "=3.1.0", default-features = false }
 rfd = { version = "0.15.4", default-features = false }

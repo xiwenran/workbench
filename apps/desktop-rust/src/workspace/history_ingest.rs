@@ -36,7 +36,7 @@ struct Version {
 struct PendingDocument {
     parent: Identity,
     before: Option<Version>,
-    staged: Version,
+    staged: Option<Version>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -45,7 +45,7 @@ struct Journal {
     archive: Identity,
     previous: Identity,
     next: Identity,
-    documents: [PendingDocument; 2],
+    documents: Vec<PendingDocument>,
 }
 
 struct Archive {
@@ -113,7 +113,7 @@ struct Document {
     id: Identity,
     name: &'static str,
     before: Option<Version>,
-    next: String,
+    next: Option<String>,
     staged: Option<Version>,
     old_moved: bool,
     new_moved: bool,
@@ -125,7 +125,7 @@ impl Document {
         path: &Path,
         folder: &str,
         name: &'static str,
-        next: String,
+        next: Option<String>,
     ) -> Result<Self, Box<dyn Error>> {
         let parent = root.open_dir_nofollow(folder)?;
         let id = identify(&parent.try_clone()?.into_std_file())?;
@@ -157,8 +157,10 @@ impl Document {
     }
 
     fn stage(&mut self, next: &Dir) -> Result<(), Box<dyn Error>> {
-        create(next, self.name, self.next.as_bytes())?;
-        self.staged = version(next, self.name)?;
+        if let Some(contents) = &self.next {
+            create(next, self.name, contents.as_bytes())?;
+            self.staged = Some(version(next, self.name)?.ok_or("新正文尚未暂存")?);
+        }
         Ok(())
     }
 
@@ -171,8 +173,10 @@ impl Document {
                 return Err("原正文在保存时发生变化".into());
             }
         }
-        move_record(next, &self.parent, self.name)?;
-        self.new_moved = true;
+        if self.staged.is_some() {
+            move_record(next, &self.parent, self.name)?;
+            self.new_moved = true;
+        }
         if version(&self.parent, self.name)? != self.staged {
             return Err("新正文回读不一致".into());
         }
@@ -192,12 +196,12 @@ impl Document {
         Ok(())
     }
 
-    fn pending(&self) -> Result<PendingDocument, Box<dyn Error>> {
-        Ok(PendingDocument {
+    fn pending(&self) -> PendingDocument {
+        PendingDocument {
             parent: self.id.clone(),
             before: self.before.clone(),
-            staged: self.staged.clone().ok_or("新正文尚未暂存")?,
-        })
+            staged: self.staged.clone(),
+        }
     }
 
     fn recovery_steps(
@@ -211,11 +215,11 @@ impl Document {
         let current = version(&self.parent, self.name)?;
         let previous = version(&archive.previous, self.name)?;
         let next = version(&archive.next, self.name)?;
-        let put_new_back = current.as_ref() == Some(&record.staged);
+        let put_new_back = record.staged.is_some() && current == record.staged;
         let valid_stage = if put_new_back {
             next.is_none()
         } else {
-            next.as_ref() == Some(&record.staged)
+            next == record.staged
         };
         if !valid_stage {
             return Err("暂存正文已变化".into());
@@ -263,19 +267,27 @@ pub(super) fn check_committed(root: &Dir) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn recover_pending(project: &str, documents: &[Document; 2]) -> Result<bool, Box<dyn Error>> {
-    let subdir = documents[0].path.join(".imports");
+fn recover_pending(project: &str, root: &Dir, path: &Path) -> Result<bool, Box<dyn Error>> {
+    let subdir = path.join("sources/.imports");
     let mut recovered = false;
-    for (name, dir) in pending_archives(&documents[0].parent)? {
+    let sources = root.open_dir_nofollow("sources")?;
+    for (name, dir) in pending_archives(&sources)? {
         let file = open_file(&dir, Path::new("import.json"))?;
-        let path = subdir.join(name);
+        let archived_path = subdir.join(name);
         let journal: Journal = serde_json::from_slice(&read_limited(file, MAX_METADATA)?)?;
-        let archive = Archive::open(dir, path)?;
+        let archive = Archive::open(dir, archived_path)?;
         archive.verify(&journal)?;
-        if journal.project != project {
+        if journal.project != project || !matches!(journal.documents.len(), 2 | 3) {
             return Err("待恢复正文的项目归属不符".into());
         }
         let restore = (|| -> Result<(), Box<dyn Error>> {
+            let mut documents = vec![
+                Document::new(root, path, "sources", "source.md", None)?,
+                Document::new(root, path, "content", "normalized.md", None)?,
+            ];
+            if journal.documents.len() == 3 {
+                documents.push(Document::new(root, path, "sources", "source.url", None)?);
+            }
             for (document, record) in documents.iter().zip(&journal.documents) {
                 document.recovery_steps(&archive, record)?;
             }
@@ -284,7 +296,7 @@ fn recover_pending(project: &str, documents: &[Document; 2]) -> Result<bool, Box
                 let (put_new_back, restore_old) = document.recovery_steps(&archive, record)?;
                 if put_new_back {
                     move_record(&document.parent, &archive.next, document.name)?;
-                    if version(&archive.next, document.name)?.as_ref() != Some(&record.staged) {
+                    if version(&archive.next, document.name)? != record.staged {
                         let _ = move_record(&archive.next, &document.parent, document.name);
                         return Err("待恢复正文在移动时发生变化".into());
                     }
@@ -347,43 +359,54 @@ fn project_directory(
 
 pub(crate) fn recover(workspace: &Workspace, project: &str) -> Result<Value, Box<dyn Error>> {
     let (_, path, root) = project_directory(workspace, project)?;
-    let documents = [
-        Document::new(&root, &path, "sources", "source.md", String::new())?,
-        Document::new(&root, &path, "content", "normalized.md", String::new())?,
-    ];
-    Ok(json!({"recovered":recover_pending(project, &documents)?}))
+    Ok(json!({"recovered":recover_pending(project, &root, &path)?}))
 }
 
 struct Plan {
     project: Value,
-    documents: [Document; 2],
+    documents: Vec<Document>,
     revision: String,
 }
 
 impl Plan {
     fn from_input(workspace: &Workspace, id: &str, input: &Value) -> Result<Self, Box<dyn Error>> {
-        if !matches!(input["type"].as_str(), Some("text" | "markdown")) {
-            return Err("请选择粘贴文本或导入本地 Markdown 文件".into());
-        }
+        let source = match input["type"].as_str() {
+            Some("text" | "markdown") => None,
+            Some("url" | "x" | "youtube") => Some(validate_source_url(&input["sourceUrl"])?),
+            _ => return Err("请选择文本、文件或公开链接".into()),
+        };
         let raw = input["content"].as_str().ok_or("正文格式无效")?.trim();
         if raw.is_empty() || raw.len() as u64 > MAX_INPUT || raw.contains('\0') {
             return Err("请输入 2 MiB 以内的非空正文".into());
         }
         let (project, path, root) = project_directory(workspace, id)?;
         let name = project["name"].as_str().unwrap_or_default();
-        let mut documents = [
-            Document::new(&root, &path, "sources", "source.md", format!("{raw}\n"))?,
+        recover_pending(id, &root, &path)?;
+        let mut documents = vec![
+            Document::new(
+                &root,
+                &path,
+                "sources",
+                "source.md",
+                Some(format!("{raw}\n")),
+            )?,
             Document::new(
                 &root,
                 &path,
                 "content",
                 "normalized.md",
-                normalize(raw, name),
+                Some(normalize(raw, name)),
             )?,
         ];
-        recover_pending(id, &documents)?;
-        for document in &mut documents {
-            document.before = version(&document.parent, document.name)?;
+        let provenance = Document::new(
+            &root,
+            &path,
+            "sources",
+            "source.url",
+            source.map(|url| format!("{url}\n")),
+        )?;
+        if provenance.before.is_some() || provenance.next.is_some() {
+            documents.push(provenance);
         }
         let fingerprint = json!({
             "project":id,
@@ -397,6 +420,22 @@ impl Plan {
             revision,
         })
     }
+}
+
+fn validate_source_url(input: &Value) -> Result<tauri::Url, Box<dyn Error>> {
+    let text = input
+        .as_str()
+        .filter(|url| url.len() <= 4096)
+        .ok_or("原链接格式无效")?;
+    let url = tauri::Url::parse(text)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("原链接必须是公开网页地址".into());
+    }
+    Ok(url)
 }
 
 pub(crate) fn preview(
@@ -441,7 +480,7 @@ pub(crate) fn apply(
         archive: directory_id(&archive.dir)?,
         previous: directory_id(&archive.previous)?,
         next: directory_id(&archive.next)?,
-        documents: [plan.documents[0].pending()?, plan.documents[1].pending()?],
+        documents: plan.documents.iter().map(Document::pending).collect(),
     };
     archive.verify(&journal)?;
     create(&archive.next, "import.json", &serde_json::to_vec(&journal)?)?;
@@ -490,7 +529,7 @@ pub(crate) fn apply(
     Ok(json!({"projectId":project,
         "sourcePath":plan.documents[0].path.join("source.md"),
         "normalizedPath":plan.documents[1].path.join("normalized.md"),
-        "sourceMarkdown":plan.documents[0].next.trim_end(),
+        "sourceMarkdown":plan.documents[0].next.as_deref().ok_or("正文未取得")?.trim_end(),
         "backupDirectory":plan.documents.iter().any(|document| document.before.is_some()).then(|| archive.path.join("previous"))}))
 }
 
@@ -558,7 +597,7 @@ fn normalize(raw: &str, project: &str) -> String {
 
 #[cfg(test)]
 #[test]
-fn history_ingest_writes_legacy_files_and_preserves_previous_text() {
+fn link_import_persists_provenance_and_preserves_legacy_text_recovery() {
     let fixture = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(fixture.path()).unwrap();
     let projects = crate::profile::safe_subdir(&root, "projects").unwrap();
@@ -639,9 +678,9 @@ fn history_ingest_writes_legacy_files_and_preserves_previous_text() {
         archive: directory_id(&archive.dir).unwrap(),
         previous: directory_id(&archive.previous).unwrap(),
         next: directory_id(&archive.next).unwrap(),
-        documents: [
-            interrupted.documents[0].pending().unwrap(),
-            interrupted.documents[1].pending().unwrap(),
+        documents: vec![
+            interrupted.documents[0].pending(),
+            interrupted.documents[1].pending(),
         ],
     };
     create(
@@ -671,4 +710,31 @@ fn history_ingest_writes_legacy_files_and_preserves_previous_text() {
         plan["body"].as_str().unwrap()
     );
     assert_eq!(recover(&workspace, project).unwrap()["recovered"], false);
+    let linked = json!({"type":"url","content":"# 公开网页\n\n可编辑引用","sourceUrl":"https://example.com/article"});
+    let proposal = preview(&workspace, project, &linked).unwrap();
+    apply(
+        &workspace,
+        project,
+        &json!({
+            "type":linked["type"], "content":linked["content"], "sourceUrl":linked["sourceUrl"],
+            "revision":proposal["revision"], "confirm":true,
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(project_path.join("sources/source.url")).unwrap(),
+        "https://example.com/article\n"
+    );
+    assert!(super::visual_text(project_path)
+        .unwrap()
+        .contains("可编辑引用"));
+    let local = json!({"type":"text","content":"本地替换"});
+    let proposal = preview(&workspace, project, &local).unwrap();
+    let result = apply(&workspace, project, &activate(&local, &proposal)).unwrap();
+    assert!(!project_path.join("sources/source.url").exists());
+    let previous = Path::new(result["backupDirectory"].as_str().unwrap());
+    assert_eq!(
+        std::fs::read_to_string(previous.join("source.url")).unwrap(),
+        "https://example.com/article\n"
+    );
 }

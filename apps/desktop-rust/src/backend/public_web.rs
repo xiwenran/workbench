@@ -1,0 +1,297 @@
+use super::{error, json_response, Body};
+use http_body_util::{BodyExt, Limited};
+use hyper::{body::Incoming, Response as HttpResponse, StatusCode};
+use serde_json::{json, Value};
+use std::{
+    io::Read,
+    net::{IpAddr, ToSocketAddrs},
+    process::Stdio,
+    time::{Duration, Instant},
+};
+use tauri::Url;
+
+#[path = "public_web_formats.rs"]
+mod formats;
+
+const MAX_PAGE: usize = 10 * 1024 * 1024;
+const MAX_LINK: usize = 4096;
+const MAX_BODY: usize = 2 * 1024 * 1024;
+
+pub(super) async fn handle(body: Incoming) -> HttpResponse<Body> {
+    let bytes = match Limited::new(body, 32 * 1024).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "链接请求过大"),
+    };
+    let input: Value = match serde_json::from_slice(&bytes) {
+        Ok(input) => input,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "链接请求格式无效"),
+    };
+    match tokio::task::spawn_blocking(move || load(&input)).await {
+        Ok(Ok(value)) => json_response(StatusCode::OK, value),
+        Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "链接读取未完成"),
+    }
+}
+
+pub(super) fn load(input: &Value) -> Result<Value, String> {
+    let kind = input["type"].as_str().ok_or("请选择链接类型")?;
+    let link = input["url"].as_str().ok_or("请输入链接")?;
+    let url = parse(link)?;
+    let mut fetch = Fetch::new();
+    let text = match kind {
+        "url" => formats::webpage(&mut fetch, &url),
+        "x" => formats::x_post(&mut fetch, &url),
+        "youtube" => formats::youtube(&mut fetch, &url),
+        _ => Err("请选择网页、X 或 YouTube 链接".into()),
+    }?;
+    if text.trim().is_empty() || text.len() > MAX_BODY {
+        return Err("链接正文为空或超过 2 MiB".into());
+    }
+    Ok(json!({"content":text,"sourceUrl":url.as_str()}))
+}
+
+fn parse(text: &str) -> Result<Url, String> {
+    let text = text.trim();
+    if text.len() > MAX_LINK {
+        return Err("链接过长".into());
+    }
+    let mut url = Url::parse(text).map_err(|_| "请输入有效的公开网页地址")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("请选择无需登录的 HTTP 或 HTTPS 链接".into());
+    }
+    url.set_fragment(None);
+    Ok(url)
+}
+
+struct Fetch {
+    deadline: Instant,
+}
+
+struct Page {
+    url: Url,
+    body: String,
+}
+
+impl Fetch {
+    fn new() -> Self {
+        Self {
+            deadline: Instant::now() + Duration::from_secs(30),
+        }
+    }
+
+    fn get(
+        &mut self,
+        start: &Url,
+        allowed_hosts: &[&str],
+        path: Option<&str>,
+    ) -> Result<Page, String> {
+        let mut url = start.clone();
+        for _ in 0..=5 {
+            if (!allowed_hosts.is_empty()
+                && (url.scheme() != "https"
+                    || url.port_or_known_default() != Some(443)
+                    || !url
+                        .host_str()
+                        .is_some_and(|host| allowed_hosts.contains(&host))))
+                || path.is_some_and(|path| url.path() != path)
+            {
+                return Err("链接跳转到不受支持的网站".into());
+            }
+            let target = pin(&url)?;
+            let remaining = self.deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("链接读取超时".into());
+            }
+            let response = request(&url, target.as_deref(), remaining)?;
+            if matches!(response.status, 301 | 302 | 303 | 307 | 308) {
+                let linked = url
+                    .join(&response.location)
+                    .map_err(|_| "网页跳转地址无效")?;
+                if response.location.is_empty() {
+                    return Err("网页跳转缺少目标地址".into());
+                }
+                url = parse(linked.as_str())?;
+                continue;
+            }
+            if !(200..300).contains(&response.status) {
+                return Err(format!(
+                    "网站未提供可读取的内容（HTTP {}）",
+                    response.status
+                ));
+            }
+            return Ok(Page {
+                url,
+                body: response.body,
+            });
+        }
+        Err("网页跳转次数过多".into())
+    }
+}
+
+fn pin(url: &Url) -> Result<Option<String>, String> {
+    let host = url.host_str().ok_or("链接缺少域名")?;
+    let port = url.port_or_known_default().ok_or("网页端口无效")?;
+    if let Ok(address) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
+        return if public_address(address) {
+            Ok(None)
+        } else {
+            Err("仅可读取公开网络地址".into())
+        };
+    }
+    let ips = (host, port)
+        .to_socket_addrs()
+        .map_err(|_| "网站地址无法解析")?;
+    let address = ips
+        .map(|socket| socket.ip())
+        .filter(|ip| public_address(*ip))
+        .min_by_key(|ip| ip.is_ipv6())
+        .ok_or("网站未解析到可访问的公开网络地址")?;
+    let address = match address {
+        IpAddr::V4(ip) => ip.to_string(),
+        IpAddr::V6(ip) => format!("[{ip}]"),
+    };
+    Ok(Some(format!("{host}:{port}:{address}")))
+}
+
+fn public_address(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => match address.octets() {
+            [0 | 10 | 127, ..]
+            | [224..=255, ..]
+            | [100, 64..=127, ..]
+            | [169, 254, ..]
+            | [172, 16..=31, ..]
+            | [192, 0, 0 | 2, _]
+            | [192, 88, 99, _]
+            | [192, 168, ..]
+            | [198, 18 | 19, ..]
+            | [198, 51, 100, _]
+            | [203, 0, 113, _] => false,
+            _ => true,
+        },
+        IpAddr::V6(address) => match address.segments() {
+            [0x2000..=0x3fff, ..]
+                if !matches!(
+                    address.segments(),
+                    [0x2001, 0..=0x01ff | 0x0db8, ..] | [0x2002 | 0x3fff, ..]
+                ) =>
+            {
+                true
+            }
+            _ => false,
+        },
+    }
+}
+
+struct Response {
+    status: u16,
+    location: String,
+    body: String,
+}
+
+fn request(url: &Url, target: Option<&str>, remaining: Duration) -> Result<Response, String> {
+    let timeout = format!("{:.3}", remaining.as_secs_f64().max(0.001));
+    let mut command = super::publishing::system_command("GET", &timeout)?;
+    command.args([
+        "--proto",
+        "=http,https",
+        "--globoff",
+        "--compressed",
+        "--max-filesize",
+        &MAX_PAGE.to_string(),
+        "--user-agent",
+        "Mozilla/5.0 (compatible; ContentWorkbench/1.1)",
+        "--write-out",
+        "\n%{http_code}\n%{redirect_url}",
+        "--url",
+        url.as_str(),
+    ]);
+    if let Some(target) = target {
+        command.args(["--resolve", target]);
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "系统网页读取程序无法启动")?;
+    drop(child.stdin.take());
+    let mut raw = Vec::new();
+    let fetched = child
+        .stdout
+        .take()
+        .ok_or("网页响应无法读取")
+        .and_then(|output| {
+            output
+                .take((MAX_PAGE + MAX_LINK + 32) as u64)
+                .read_to_end(&mut raw)
+                .map(|_| ())
+                .map_err(|_| "网页响应读取中断")
+        });
+    if fetched.is_err() || raw.len() >= MAX_PAGE + MAX_LINK + 32 {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("网页内容超过 10 MiB 或读取中断".into());
+    }
+    if !child.wait().map_err(|_| "网页读取程序状态未知")?.success() {
+        return Err("网页读取失败，请检查网络和网站访问状态".into());
+    }
+    let mut parts = raw.rsplitn(3, |byte| *byte == b'\n');
+    let location = parts
+        .next()
+        .and_then(|data| std::str::from_utf8(data).ok())
+        .ok_or("网页跳转地址无效")?;
+    let status = parts
+        .next()
+        .and_then(|data| std::str::from_utf8(data).ok())
+        .and_then(|status| status.parse().ok())
+        .ok_or("网站响应格式无效")?;
+    let data = parts
+        .next()
+        .filter(|data| data.len() <= MAX_PAGE)
+        .ok_or("网页内容超过 10 MiB")?;
+    Ok(Response {
+        status,
+        location: location.into(),
+        body: String::from_utf8_lossy(data).into_owned(),
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn link_import_rejects_nonpublic_addresses_and_invalid_schemes() {
+    for address in [
+        "127.0.0.1",
+        "10.0.0.1",
+        "169.254.1.1",
+        "198.18.0.1",
+        "::1",
+        "::ffff:127.0.0.1",
+        "fd00::1",
+        "2002::1",
+    ] {
+        assert!(!public_address(address.parse().unwrap()), "{address}");
+    }
+    assert!(public_address("8.8.8.8".parse().unwrap()));
+    assert!(public_address("2606:4700:4700::1111".parse().unwrap()));
+    assert!(pin(&parse("http://127.1/local").unwrap()).is_err());
+    assert!(parse("ftp://example.com/hidden").is_err());
+    assert!(parse("https://user@example.com/").is_err());
+    let mut fetch = Fetch::new();
+    for url in [
+        "http://example.com/api/timedtext",
+        "https://example.com:8443/api/timedtext",
+        "https://example.com/other",
+    ] {
+        let result = fetch.get(
+            &parse(url).unwrap(),
+            &["example.com"],
+            Some("/api/timedtext"),
+        );
+        assert!(matches!(result, Err(message) if message.contains("不受支持")));
+    }
+}

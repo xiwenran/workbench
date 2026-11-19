@@ -3462,6 +3462,11 @@ function bindVisualIngest() {
   const form = document.getElementById('visual-ingest-form');
   const fields = document.getElementById('visual-ingest-fields');
   const project = form.elements.namedItem('project');
+  const sourceKind = form.elements.namedItem('sourceKind');
+  const sourceUrl = form.elements.namedItem('url');
+  const localChoice = document.getElementById('visual-ingest-local');
+  const linkChoice = document.getElementById('visual-ingest-link');
+  const readLink = document.getElementById('visual-ingest-read-link');
   const localFile = form.elements.namedItem('localFile');
   const body = form.elements.namedItem('content');
   const close = document.getElementById('visual-ingest-close');
@@ -3473,6 +3478,7 @@ function bindVisualIngest() {
   const receipt = document.getElementById('visual-ingest-result');
   let plan;
   let sourceType = 'text';
+  let loadedLink;
   let busy = false;
   function pending(value) {
     busy = fields.disabled = prepare.disabled = confirm.disabled = close.disabled = value;
@@ -3501,6 +3507,39 @@ function bindVisualIngest() {
     const result = await api(route() + '/recover', {});
     if (result.recovered) notice.textContent = '已恢复上次导入前的项目正文。';
   }
+  function showSource() {
+    const local = sourceKind.value === 'local';
+    localChoice.hidden = !local;
+    linkChoice.hidden = local;
+    localFile.disabled = !local;
+    sourceUrl.disabled = local;
+  }
+  sourceKind.addEventListener('change', () => {
+    loadedLink = undefined;
+    clearPlan();
+    showSource();
+  });
+  sourceUrl.addEventListener('input', () => {
+    loadedLink = undefined;
+    clearPlan();
+  });
+  readLink.addEventListener('click', async () => {
+    if (busy || !sourceUrl.value.trim() || !sourceUrl.reportValidity()) return;
+    clearPlan();
+    loadedLink = undefined;
+    pending(true);
+    notice.textContent = '正在读取链接正文…';
+    try {
+      const result = await api('/api/ingest/link', { type: sourceKind.value, url: sourceUrl.value });
+      loadedLink = result.sourceUrl;
+      body.value = result.content;
+      notice.textContent = '正文已读出，可编辑后预览。';
+    } catch (error) {
+      notice.textContent = error.message || '链接读取失败';
+    } finally {
+      pending(false);
+    }
+  });
   document.getElementById('visual-ingest-open').addEventListener('click', async () => {
     if (dialog.open) return;
     dialog.showModal();
@@ -3552,7 +3591,13 @@ function bindVisualIngest() {
     if (busy || !project.value || !body.value.trim()) return;
     clearPlan();
     const target = route();
-    const input = {type: sourceType, content: body.value};
+    if (sourceKind.value !== 'local' && !loadedLink) {
+      notice.textContent = '请先读取当前链接正文。';
+      return;
+    }
+    const input = sourceKind.value === 'local'
+      ? {type: sourceType, content: body.value}
+      : {type: sourceKind.value, content: body.value, sourceUrl: loadedLink};
     pending(true);
     try {
       const result = await api(target + '/preview', input);
@@ -3578,7 +3623,11 @@ function bindVisualIngest() {
       receipt.textContent = `已导入「${current.name}」的项目正文。`
         + (saved.backupDirectory ? `上一版保存在 ${saved.backupDirectory}。` : '');
       body.value = localFile.value = '';
+      sourceUrl.value = '';
+      sourceKind.value = 'local';
+      loadedLink = undefined;
       sourceType = 'text';
+      showSource();
       clearPlan();
       dialog.close();
     } catch (error) {
