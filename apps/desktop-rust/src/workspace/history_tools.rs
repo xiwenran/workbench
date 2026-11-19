@@ -85,6 +85,45 @@ pub(crate) fn write_scoped_new(
     verify: impl Fn() -> io::Result<()>,
     commit: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
+    write_scoped_file(
+        destination,
+        path,
+        name,
+        bytes,
+        verify,
+        commit,
+        ingest::create,
+    )
+    .map(|_| ())
+}
+
+pub(crate) fn write_scoped_private(
+    destination: &Dir,
+    path: &Path,
+    name: &str,
+    bytes: &[u8],
+    verify: impl Fn() -> io::Result<()>,
+) -> io::Result<Identity> {
+    write_scoped_file(
+        destination,
+        path,
+        name,
+        bytes,
+        verify,
+        || Ok(()),
+        ingest::create_private,
+    )
+}
+
+fn write_scoped_file(
+    destination: &Dir,
+    path: &Path,
+    name: &str,
+    bytes: &[u8],
+    verify: impl Fn() -> io::Result<()>,
+    commit: impl FnOnce() -> io::Result<()>,
+    create: fn(&Dir, &str, &[u8]) -> io::Result<()>,
+) -> io::Result<Identity> {
     let stage_name = format!(".tool-{}", uuid::Uuid::new_v4().simple());
     #[cfg(unix)]
     {
@@ -95,7 +134,7 @@ pub(crate) fn write_scoped_new(
     destination.create_dir(&stage_name)?;
     let stage = destination.open_dir_nofollow(&stage_name)?;
     let staged_id = directory_id(&stage)?;
-    ingest::create(&stage, name, bytes)?;
+    create(&stage, name, bytes)?;
     let file = identify(&open_file(&stage, Path::new(name))?)?;
     let publish = (|| {
         verify()?;
@@ -133,7 +172,7 @@ pub(crate) fn write_scoped_new(
         return Err(io::Error::other("结果目录已变化，请核对项目文件"));
     }
     let _ = stage.remove_open_dir();
-    Ok(())
+    Ok(file)
 }
 
 fn remove_staged_file(stage: &Dir, name: &str, expected: &Identity) -> io::Result<()> {

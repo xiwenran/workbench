@@ -3,7 +3,7 @@ use super::{
     MAX_TEXT,
 };
 use crate::{
-    file_identity::identify,
+    file_identity::{identify, Identity},
     workspace::{history::ingest::project_directory, Workspace},
 };
 use cap_std::fs::Dir;
@@ -26,7 +26,23 @@ struct PreviewIdentity {
     expires: Instant,
     expires_at: u64,
     id: uuid::Uuid,
+    input: Value,
+    hash: String,
 }
+
+struct CapturedAttachment {
+    reader: Reader,
+    destination: Dir,
+    bytes: Vec<u8>,
+    details: Value,
+    key: String,
+    page_id: Identity,
+    page_parent: Identity,
+}
+
+#[path = "knowledge_attachment_commit.rs"]
+mod commit;
+pub(crate) use commit::reconcile;
 
 pub(super) fn relative(path: &str, directory: bool) -> Result<&str, String> {
     if directory && path == "." {
@@ -191,6 +207,44 @@ impl Previews {
         app_data: &Path,
         input: &Value,
     ) -> Result<Value, String> {
+        let CapturedAttachment { details, key, .. } = Self::capture(workspace, app_data, input)?;
+        let now = Instant::now();
+        self.0.retain(|_, preview| preview.expires > now);
+        if !self.0.contains_key(&key) {
+            if self.0.len() >= 32 {
+                return Err("待确认附件过多，请稍后重新预览".into());
+            }
+            let expires = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| "系统时间不可用")?
+                + PREVIEW_LIFETIME;
+            let id = uuid::Uuid::new_v4();
+            let expires_at = expires.as_millis() as u64;
+            let hash = digest(json!([key, id, expires_at]).to_string().as_bytes());
+            self.0.insert(
+                key.clone(),
+                PreviewIdentity {
+                    expires: now + PREVIEW_LIFETIME,
+                    expires_at,
+                    id,
+                    input: input.clone(),
+                    hash,
+                },
+            );
+        }
+        let identity = self.0.get(&key).ok_or("附件预览暂不可用")?;
+        let mut preview = details;
+        preview["previewId"] = json!(identity.id);
+        preview["expiresAt"] = json!(identity.expires_at);
+        preview["previewHash"] = json!(identity.hash);
+        Ok(preview)
+    }
+
+    fn capture(
+        workspace: &Workspace,
+        app_data: &Path,
+        input: &Value,
+    ) -> Result<CapturedAttachment, String> {
         if !input.as_object().is_some_and(|fields| fields.len() == 7) {
             return Err("附件预览参数无效".into());
         }
@@ -225,13 +279,13 @@ impl Previews {
         if draft["content"].is_string() {
             return Err("知识页有编辑草稿，请先处理草稿再添加附件".into());
         }
-        let original = reader.file(path).map_err(|_| "目标知识页不可读取")?;
-        let page_id = identify(&original).map_err(|_| "知识页身份不可读取")?;
-        let original = read_bounded(original, MAX_TEXT).map_err(|error| error.to_string())?;
-        if digest(&original) != expected {
+        let original = super::edit::page(&reader, path)?;
+        let page_id = original.identity;
+        let page_parent = original.parent_identity;
+        if digest(original.text.as_bytes()) != expected {
             return Err("知识页已变化，请重新打开".into());
         }
-        let original = String::from_utf8(original).map_err(|_| "知识页不是有效 UTF-8 文本")?;
+        let original = original.text;
 
         let (project_path, project) = source_project(workspace, id)?;
         let (parent, name) = source.rsplit_once('/').unwrap_or((".", source));
@@ -252,7 +306,6 @@ impl Previews {
         validate_material(name, &bytes, mime)?;
         let source_sha = digest(&bytes);
         let source_size = bytes.len();
-        drop(bytes);
 
         let destination = reader.directory(target).map_err(|_| "目标目录不可读取")?;
         match destination.symlink_metadata(name) {
@@ -280,7 +333,7 @@ impl Previews {
         let current_parent =
             directory(&current_project, parent).map_err(|_| "项目附件目录已变化")?;
         let current_file = file(&current_parent, name).map_err(|_| "项目附件已变化")?;
-        let current_page = reader.file(path).map_err(|_| "知识页已变化")?;
+        let current_page = super::edit::page(&reader, path)?;
         let current_destination = reader.directory(target).map_err(|_| "目标目录已变化")?;
         if project_path != current_path
             || !same_directory(&project, &current_project)
@@ -290,9 +343,12 @@ impl Previews {
                 meta.len() == source_size as u64 && meta.modified().ok() == Some(modified)
             })
             || !same_directory(&destination, &current_destination)
-            || identify(&current_page).ok().as_ref() != Some(&page_id)
-            || digest(&read_bounded(current_page, MAX_TEXT).map_err(|error| error.to_string())?)
-                != expected
+            || current_page.identity != page_id
+            || (
+                current_page.parent_identity.device,
+                current_page.parent_identity.inode,
+            ) != (page_parent.device, page_parent.inode)
+            || digest(current_page.text.as_bytes()) != expected
         {
             return Err("附件、目标目录或知识页已变化，请重新选择".into());
         }
@@ -318,36 +374,20 @@ impl Previews {
             library.scope,
             source_id,
             page_id,
+            page_parent,
             directory_identity(&project).map_err(|_| "项目身份不可读")?,
             directory_identity(&source_parent).map_err(|_| "项目附件目录身份不可读")?,
             directory_identity(&destination).map_err(|_| "目标目录身份不可读")?
         ]);
-        let key = digest(bindings.to_string().as_bytes());
-        let now = Instant::now();
-        self.0.retain(|_, preview| preview.expires > now);
-        if !self.0.contains_key(&key) {
-            if self.0.len() >= 32 {
-                return Err("待确认附件过多，请稍后重新预览".into());
-            }
-            let expires = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_err(|_| "系统时间不可用")?
-                + PREVIEW_LIFETIME;
-            self.0.insert(
-                key.clone(),
-                PreviewIdentity {
-                    expires: now + PREVIEW_LIFETIME,
-                    expires_at: expires.as_millis() as u64,
-                    id: uuid::Uuid::new_v4(),
-                },
-            );
-        }
-        let identity = self.0.get(&key).ok_or("附件预览暂不可用")?;
-        let mut preview = details;
-        preview["previewId"] = json!(identity.id);
-        preview["expiresAt"] = json!(identity.expires_at);
-        preview["previewHash"] = digest(json!([key, preview]).to_string().as_bytes()).into();
-        Ok(preview)
+        Ok(CapturedAttachment {
+            reader,
+            destination,
+            bytes,
+            details,
+            key: digest(bindings.to_string().as_bytes()),
+            page_id,
+            page_parent,
+        })
     }
 }
 

@@ -14,6 +14,8 @@ use std::{
 #[cfg(windows)]
 #[path = "knowledge_edit_windows.rs"]
 mod windows;
+#[cfg(windows)]
+pub(super) use windows::pin_attachment;
 
 #[path = "knowledge_draft.rs"]
 pub(crate) mod drafts;
@@ -34,12 +36,12 @@ struct Preview {
     expires: Instant,
 }
 
-struct Page<'a> {
+pub(super) struct Page<'a> {
     parent: Dir,
     name: &'a str,
-    parent_identity: Identity,
-    identity: Identity,
-    text: String,
+    pub(super) parent_identity: Identity,
+    pub(super) identity: Identity,
+    pub(super) text: String,
 }
 
 impl Editor {
@@ -90,6 +92,21 @@ impl Editor {
     }
 
     pub(crate) fn confirm(&mut self, app_data: &Path, input: &Value) -> Result<Value, String> {
+        self.confirm_checked(app_data, input, &|| Ok(()))
+    }
+
+    pub(super) fn matches_target(&self, identity: &Identity, parent: &Identity) -> bool {
+        self.0.as_ref().is_some_and(|preview| {
+            preview.target == *identity && same_parent(&preview.parent, parent)
+        })
+    }
+
+    pub(super) fn confirm_checked(
+        &mut self,
+        app_data: &Path,
+        input: &Value,
+        guard: &dyn Fn() -> Result<(), String>,
+    ) -> Result<Value, String> {
         if !input.as_object().is_some_and(|fields| fields.len() == 3) || input["confirmed"] != true
         {
             return Err("请确认这次正文保存".into());
@@ -110,6 +127,7 @@ impl Editor {
         {
             return Err("原文或目录已变化，请重新预览".into());
         }
+        guard()?;
         let backup_dir = recovery_directory(app_data)?;
         let backup_name = format!("{}.before.md", preview.id);
         #[cfg(windows)]
@@ -140,6 +158,7 @@ impl Editor {
             &preview,
             &backup_dir,
             &backup_name,
+            guard,
         )?;
         let checked = super::read(app_data, &preview.library_id, &preview.scope, &preview.path)
             .map_err(|_| "保存结果未确认，请核对原文及恢复副本")?;
@@ -193,7 +212,7 @@ fn editing_reader(app_data: &Path, library: &str, scope: &str) -> Result<Reader,
     Reader::open(app_data, library, scope)
 }
 
-fn page<'a>(reader: &Reader, path: &'a str) -> Result<Page<'a>, String> {
+pub(super) fn page<'a>(reader: &Reader, path: &'a str) -> Result<Page<'a>, String> {
     let (root, suffix) = reader.location(path).map_err(|error| error.to_string())?;
     let (folder, name) = suffix.rsplit_once('/').unwrap_or((".", suffix));
     let lower = name.to_ascii_lowercase();
@@ -229,6 +248,7 @@ fn replace(
     preview: &Preview,
     backup: &Path,
     backup_name: &str,
+    guard: &dyn Fn() -> Result<(), String>,
 ) -> Result<Option<String>, String> {
     use cap_std::fs::{OpenOptions, OpenOptionsExt};
     use std::os::fd::AsRawFd;
@@ -288,7 +308,7 @@ fn replace(
         }
         reader.unchanged(app_data)?;
         check()?;
-        Ok(())
+        guard()
     })();
     if let Err(error) = prepared {
         if temporary_matches() {
@@ -304,6 +324,7 @@ fn replace(
         &preview.before,
         &staged,
         &preview.after,
+        guard,
     ) {
         return Err(format!("{error}。原目录暂存文件：{temporary}"));
     }
@@ -341,6 +362,7 @@ fn swap_checked(
     before: &str,
     new: &Identity,
     after: &str,
+    guard: &dyn Fn() -> Result<(), String>,
 ) -> Result<(), String> {
     use std::{ffi::CString, os::fd::AsRawFd};
     let final_name = CString::new(name).map_err(|_| "正文文件名无效")?;
@@ -364,6 +386,12 @@ fn swap_checked(
         return Err("此卷未能安全交换正文".into());
     }
     if matches(temporary, old, before) {
+        if let Err(error) = guard() {
+            if matches(name, new, after) && matches(temporary, old, before) && swap() == 0 {
+                return Err(format!("{error}，已撤回本次正文修改"));
+            }
+            return Err(format!("{error}，原文和暂存文件需要核对"));
+        }
         return Ok(());
     }
     // A writer that ignores flock can update or replace the old file before the swap.
@@ -383,8 +411,9 @@ fn replace(
     preview: &Preview,
     _backup: &Path,
     _name: &str,
+    guard: &dyn Fn() -> Result<(), String>,
 ) -> Result<Option<String>, String> {
-    windows::replace(reader, original, preview).map(|()| None)
+    windows::replace(reader, original, preview, guard).map(|()| None)
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -395,6 +424,7 @@ fn replace(
     _: &Preview,
     _: &Path,
     _: &str,
+    _: &dyn Fn() -> Result<(), String>,
 ) -> Result<Option<String>, String> {
     Err("当前桌面平台未提供知识库安全保存".into())
 }
@@ -607,9 +637,26 @@ mod tests {
             &old,
             &digest(b"old"),
             &new,
-            &digest(b"draft")
+            &digest(b"draft"),
+            &|| Ok(())
         )
         .is_err());
+        assert_eq!(fs::read_to_string(&original).unwrap(), "other editor");
+        assert_eq!(fs::read_to_string(&staging).unwrap(), "draft");
+        let rolled_back = swap_checked(
+            &parent,
+            "page.md",
+            ".reader-test.before.md",
+            &old,
+            &digest(b"other editor"),
+            &new,
+            &digest(b"draft"),
+            &|| {
+                assert_eq!(fs::read_to_string(&original).unwrap(), "draft");
+                Err("附件身份已变化".into())
+            },
+        );
+        assert!(rolled_back.unwrap_err().contains("已撤回"));
         assert_eq!(fs::read_to_string(original).unwrap(), "other editor");
         assert_eq!(fs::read_to_string(staging).unwrap(), "draft");
     }

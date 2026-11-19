@@ -534,11 +534,26 @@ pub(crate) fn apply(
 }
 
 pub(super) fn create(dir: &Dir, name: &str, data: &[u8]) -> io::Result<()> {
+    create_with_mode(dir, name, data, false)
+}
+
+pub(super) fn create_private(dir: &Dir, name: &str, data: &[u8]) -> io::Result<()> {
+    create_with_mode(dir, name, data, true)
+}
+
+fn create_with_mode(dir: &Dir, name: &str, data: &[u8], private: bool) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options
         .write(true)
         .create_new(true)
         .follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    if private {
+        use cap_std::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
     let mut file = dir.open_with(name, &options)?;
     file.write_all(data)?;
     file.sync_all()

@@ -560,7 +560,7 @@ async fn route(
         mobile_douyin::handle(backend.clone(),action,request).await
     } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/search" | "/api/knowledge/resolve" | "/api/knowledge/asset" | "/api/knowledge/editor/draft" | "/api/knowledge/attachments/download") {
         knowledge::handle(backend.clone(), request.uri()).await
-    } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference" | "/api/knowledge/editor/preview" | "/api/knowledge/editor/confirm" | "/api/knowledge/editor/draft" | "/api/knowledge/annotations" | "/api/knowledge/reading-state" | "/api/knowledge/attachments/browse" | "/api/knowledge/attachments/preview") {
+    } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference" | "/api/knowledge/editor/preview" | "/api/knowledge/editor/confirm" | "/api/knowledge/editor/draft" | "/api/knowledge/annotations" | "/api/knowledge/reading-state" | "/api/knowledge/attachments/browse" | "/api/knowledge/attachments/preview" | "/api/knowledge/attachments/confirm" | "/api/knowledge/attachments/reconcile") {
         let operation = match path {
             "/api/knowledge/libraries/activate" => knowledge::Update::Activate,
             "/api/knowledge/libraries/remove" => knowledge::Update::Revoke,
@@ -572,6 +572,8 @@ async fn route(
             "/api/knowledge/reading-state" => knowledge::Update::Reading,
             "/api/knowledge/attachments/browse" => knowledge::Update::BrowseAttachments,
             "/api/knowledge/attachments/preview" => knowledge::Update::PreviewAttachment,
+            "/api/knowledge/attachments/confirm" => knowledge::Update::ConfirmAttachment,
+            "/api/knowledge/attachments/reconcile" => knowledge::Update::ReconcileAttachment,
             _ => knowledge::Update::Sort,
         };
         if request.uri().query().is_some() {

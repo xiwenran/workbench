@@ -55,6 +55,7 @@ pub(super) fn replace(
     reader: &Reader,
     original: &Page<'_>,
     preview: &Preview,
+    guard: &dyn Fn() -> Result<(), String>,
 ) -> Result<(), String> {
     let target = reader.library.root.join(&preview.path);
     let parent = target.parent().ok_or("缺少知识页所在目录")?;
@@ -76,7 +77,7 @@ pub(super) fn replace(
     if transaction == INVALID_HANDLE_VALUE || transaction.is_null() {
         return Err("无法启动 Windows 安全保存事务".into());
     }
-    let result = (|| {
+    let result = (|| -> Result<(), String> {
         // Deny writes and deletion by other handles while checking and writing this file.
         let handle = unsafe {
             CreateFileTransactedW(
@@ -93,7 +94,7 @@ pub(super) fn replace(
             )
         };
         if handle == INVALID_HANDLE_VALUE || handle.is_null() {
-            return Err("Windows 无法安全打开原文");
+            return Err("Windows 无法安全打开原文".into());
         }
         let mut opened = unsafe { File::from_raw_handle(handle) };
         let info = opened.metadata().map_err(|_| "无法读取原文身份")?;
@@ -101,14 +102,14 @@ pub(super) fn replace(
             || info.file_attributes() & (0x400 | 0x4000) != 0
             || identify(&opened).ok().as_ref() != Some(&preview.target)
         {
-            return Err("原文身份已变化或文件卷不支持安全编辑");
+            return Err("原文身份已变化或文件卷不支持安全编辑".into());
         }
         let current = opened
             .try_clone()
             .and_then(|file| read_bounded(file, MAX_TEXT))
             .map_err(|_| "无法核对原文")?;
         if digest(&current) != preview.before {
-            return Err("原文已变，请重新预览");
+            return Err("原文已变，请重新预览".into());
         }
         opened
             .seek(SeekFrom::Start(0))
@@ -117,8 +118,9 @@ pub(super) fn replace(
             .and_then(|_| opened.sync_all())
             .map_err(|_| "Windows 安全事务写入失败")?;
         drop(opened);
+        guard()?;
         if unsafe { CommitTransaction(transaction) } == 0 {
-            return Err("Windows 正文保存事务未能提交");
+            return Err("Windows 正文保存事务未能提交".into());
         }
         Ok(())
     })();
@@ -127,7 +129,27 @@ pub(super) fn replace(
     if !rolled_back {
         return Err("Windows 文件事务结果未确认，请核对原文和恢复副本".into());
     }
-    result.map_err(str::to_owned)
+    result
+}
+
+pub(in crate::workspace::knowledge) fn pin_attachment(
+    path: &Path,
+) -> Result<(Vec<File>, File), String> {
+    let parent = path.parent().ok_or("缺少附件目录")?;
+    let mut chain: Vec<_> = parent.ancestors().filter(|item| item.has_root()).collect();
+    chain.reverse();
+    let directories = chain.into_iter().map(pin).collect::<Result<Vec<_>, _>>()?;
+    let opened = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|_| "无法保护已复制附件")?;
+    let info = opened.metadata().map_err(|_| "无法读取已复制附件的身份")?;
+    if !info.is_file() || info.file_attributes() & 0x400 != 0 {
+        return Err("已复制附件类型已变化".into());
+    }
+    Ok((directories, opened))
 }
 
 fn pin(path: &Path) -> Result<File, String> {

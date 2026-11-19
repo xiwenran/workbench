@@ -6,12 +6,13 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, sync::Arc};
 
-pub(super) enum Update { Activate, Revoke, Sort, Reference, EditPreview, EditConfirm, SaveDraft, Annotate, Reading, BrowseAttachments, PreviewAttachment }
+pub(super) enum Update { Activate, Revoke, Sort, Reference, EditPreview, EditConfirm, SaveDraft, Annotate, Reading, BrowseAttachments, PreviewAttachment, ConfirmAttachment, ReconcileAttachment }
 
 pub(super) async fn update(backend: Arc<Backend>, operation: Update, body: Incoming) -> Response<Body> {
     let limit = match &operation {
         Update::EditPreview | Update::SaveDraft => 8 * 1024 * 1024,
         Update::Reference | Update::Annotate => 256 * 1024,
+        Update::PreviewAttachment => 64 * 1024,
         _ => 8 * 1024,
     };
     let body = match Limited::new(body, limit).collect().await {
@@ -33,6 +34,9 @@ pub(super) async fn update(backend: Arc<Backend>, operation: Update, body: Incom
             Update::BrowseAttachments => knowledge::attachments::browse(&backend.workspace, app_data, &value),
             Update::PreviewAttachment => backend.knowledge_attachment_previews.lock()
                 .map_err(|_| "附件预览暂不可用")?.prepare(&backend.workspace, app_data, &value),
+            Update::ConfirmAttachment => backend.knowledge_attachment_previews.lock()
+                .map_err(|_| "附件预览暂不可用")?.confirm(&backend.workspace, app_data, &value),
+            Update::ReconcileAttachment => knowledge::attachments::reconcile(app_data, &value),
             Update::EditPreview | Update::EditConfirm => {
                 let mut editor = backend.knowledge_editor.lock().map_err(|_| "知识库编辑暂不可用")?;
                 if matches!(operation, Update::EditPreview) { editor.preview(app_data,&value) }

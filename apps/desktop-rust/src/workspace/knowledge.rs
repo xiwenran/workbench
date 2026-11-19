@@ -750,13 +750,41 @@ mod tests {
         assert_eq!(pending.prepare(&workspace, &app_data, &selected).unwrap(), preview);
         assert!(!vault.join("课堂/分组/讲义.pdf").exists());
         assert_eq!(fs::read_to_string(vault.join("课堂/课10.md")).unwrap(), "# 课堂正文");
-        fs::write(vault.join("课堂/分组/讲义.pdf"), b"existing").unwrap();
+        let mut approved = json!({"previewId":preview["previewId"],"expectedPreviewHash":preview["previewHash"],"confirmed":false});
+        assert!(pending.confirm(&workspace, &app_data, &approved).is_err());
+        assert!(!vault.join("课堂/分组/讲义.pdf").exists());
+        approved["confirmed"] = true.into();
+        let saved = pending.confirm(&workspace, &app_data, &approved).unwrap();
+        assert_eq!(saved["status"], "saved", "{saved}");
+        assert_eq!(fs::read(vault.join("课堂/分组/讲义.pdf")).unwrap(), data);
+        assert_eq!(fs::read(materials.join("讲义.pdf")).unwrap(), data);
+        assert_eq!(fs::read_to_string(vault.join("课堂/课10.md")).unwrap(), preview["content"].as_str().unwrap());
+        let id = preview["previewId"].as_str().unwrap();
+        let query = json!({"previewId":id});
+        let actual = attachments::reconcile(&app_data, &query).unwrap();
+        assert_eq!(actual["attachment"], "verified");
+        assert_eq!(actual["page"], "linked");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(vault.join("课堂/分组/讲义.pdf")).unwrap().permissions().mode() & 0o077, 0);
+        }
+        assert!(pending.confirm(&workspace, &app_data, &approved).is_err());
+        fs::write(vault.join("课堂/分组/讲义.pdf"), b"independently changed").unwrap();
+        let changed = attachments::reconcile(&app_data, &query).unwrap();
+        assert_eq!(changed["status"], "partial");
+        assert_eq!(changed["attachment"], "changed");
+        fs::write(vault.join("课堂/分组/讲义.pdf"), data).unwrap();
+        let receipts = app_data.join("knowledge-attachments");
+        fs::rename(receipts.join(format!("{id}.rust-done.json")), receipts.join("isolated-done.json")).unwrap();
+        assert_eq!(attachments::reconcile(&app_data, &query).unwrap()["status"], "saved");
         assert!(pending.prepare(&workspace, &app_data, &selected).is_err());
         selected["directory"] = "课堂外".into();
         assert!(pending.prepare(&workspace, &app_data, &selected).is_err());
         config["libraries"][0]["enabled"] = false.into();
         fs::write(&path,config.to_string()).unwrap();
         assert!(asset(&app_data,"classroom",scope,"课堂/示意.png").is_err());
+        assert!(attachments::reconcile(&app_data, &query).is_err());
         assert!(reference_text(&app_data,&quote).is_err());
     }
 }
