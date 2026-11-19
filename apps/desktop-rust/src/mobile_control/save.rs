@@ -45,22 +45,7 @@ pub(super) fn run(
     if interval > 2_000 {
         return Err("抖音草稿点击间隔无效".into());
     }
-    let mut callback_id = 0;
-    let mut callback = |kind| -> Result<Value, Box<dyn Error>> {
-        time_left(deadline)?;
-        callback_id += 1;
-        write_reply(
-            replies,
-            &json!({"id":id,"callback_id":callback_id,"callback":kind}),
-        )?;
-        let input = read_callback(requests, libc::STDIN_FILENO, deadline)?;
-        let response: Reply = serde_json::from_slice(&input)?;
-        if (response.id, response.callback_id) != (id, callback_id) {
-            return Err("抖音草稿状态回执与本次操作不符".into());
-        }
-        time_left(deadline)?;
-        Ok(response.value)
-    };
+    let mut callback = relay(requests, replies, id, deadline);
     let mut tap = |point: Point, menu_expiry: Option<u64>| {
         let action_deadline = match menu_expiry {
             Some(expiry) => {
@@ -85,6 +70,30 @@ pub(super) fn run(
     guide(&mut callback, &mut tap, || {
         pause(deadline, Duration::from_millis(700))
     })
+}
+
+pub(super) fn relay<'a>(
+    requests: &'a mut impl BufRead,
+    replies: &'a mut impl Write,
+    id: u32,
+    deadline: Instant,
+) -> impl FnMut(&'static str) -> Result<Value, Box<dyn Error>> + 'a {
+    let mut callback_id = 0u8;
+    move |kind| {
+        time_left(deadline)?;
+        callback_id = callback_id.checked_add(1).ok_or("手机状态回执过多")?;
+        write_reply(
+            replies,
+            &json!({"id":id,"callback_id":callback_id,"callback":kind}),
+        )?;
+        let input = read_callback(requests, libc::STDIN_FILENO, deadline)?;
+        let response: Reply = serde_json::from_slice(&input)?;
+        if (response.id, response.callback_id) != (id, callback_id) {
+            return Err("抖音草稿状态回执与本次操作不符".into());
+        }
+        time_left(deadline)?;
+        Ok(response.value)
+    }
 }
 
 fn read_callback(
@@ -112,7 +121,7 @@ fn read_callback(
     }
 }
 
-fn pause(deadline: Instant, delay: Duration) -> Result<(), Box<dyn Error>> {
+pub(super) fn pause(deadline: Instant, delay: Duration) -> Result<(), Box<dyn Error>> {
     require_time(deadline, delay)?;
     thread::sleep(delay);
     Ok(())
@@ -146,7 +155,7 @@ fn guide(
     Ok(())
 }
 
-fn acknowledged(value: Value) -> Result<(), Box<dyn Error>> {
+pub(super) fn acknowledged(value: Value) -> Result<(), Box<dyn Error>> {
     if value != true {
         return Err("抖音草稿未确认本次保存状态".into());
     }

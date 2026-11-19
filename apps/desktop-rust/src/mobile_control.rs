@@ -30,15 +30,22 @@ const HEIGHT: u16 = 2670;
 const MAX_TEXT: usize = 16 * 1024;
 const MAX_REQUEST: u64 = 100 * 1024;
 mod save;
+mod selection;
 
 pub(crate) fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
-    let fd = args
+    let mut next_fd = || {
+        args.next()
+            .and_then(|arg| arg.into_string().ok())
+            .and_then(|arg| arg.parse::<RawFd>().ok())
+            .filter(|fd| *fd >= 3)
+            .ok_or("手机控制连接描述符无效")
+    };
+    let (fd, evidence) = (next_fd()?, next_fd()?);
+    let instance = args
         .next()
         .and_then(|arg| arg.into_string().ok())
-        .and_then(|arg| arg.parse::<RawFd>().ok())
-        .filter(|fd| *fd >= 3)
-        .ok_or("手机控制连接描述符无效")?;
-    if args.next().is_some() {
+        .ok_or("手机截图会话编号无效")?;
+    if fd == evidence || args.next().is_some() {
         return Err("手机控制连接参数无效".into());
     }
     let mut kind = 0;
@@ -57,7 +64,13 @@ pub(crate) fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Bo
     }
     // The isolated helper owns the inherited socket for this scrcpy session.
     let socket = unsafe { TcpStream::from_raw_fd(fd) };
-    serve(socket, io::stdin().lock(), io::stdout().lock())
+    let evidence = selection::Evidence::from_descriptor(evidence, instance)?;
+    serve(
+        socket,
+        Some(evidence),
+        io::stdin().lock(),
+        io::stdout().lock(),
+    )
 }
 
 #[derive(Deserialize)]
@@ -92,10 +105,14 @@ enum Action {
     SaveDraft {
         interval_ms: u16,
     },
+    SelectImages {
+        selection: selection::Input,
+    },
 }
 
 fn serve(
     socket: TcpStream,
+    evidence: Option<selection::Evidence>,
     mut requests: impl BufRead,
     mut replies: impl Write,
 ) -> Result<(), Box<dyn Error>> {
@@ -122,7 +139,10 @@ fn serve(
         last = request.id;
         let result = (|| -> Result<(), Box<dyn Error>> {
             let base = Instant::now();
-            let limit = if matches!(&request.action, Action::SaveDraft { .. }) {
+            let limit = if matches!(
+                &request.action,
+                Action::SaveDraft { .. } | Action::SelectImages { .. }
+            ) {
                 75_000_000_000
             } else {
                 8_000_000_000
@@ -141,6 +161,15 @@ fn serve(
                     last,
                     deadline,
                     interval_ms,
+                ),
+                Action::SelectImages { selection } => selection::run(
+                    &mut controller,
+                    &mut requests,
+                    &mut replies,
+                    last,
+                    deadline,
+                    selection,
+                    evidence.as_ref().ok_or("缺少本次手机截图目录")?,
                 ),
                 action => controller.issue(action, deadline),
             }
@@ -285,7 +314,9 @@ impl Controller {
                 }
                 self.send(&clipboard(text.as_bytes()), deadline)?;
             }
-            Action::SaveDraft { .. } => return Err("抖音草稿保存需要本次状态回执".into()),
+            Action::SaveDraft { .. } | Action::SelectImages { .. } => {
+                return Err("抖音草稿流程需要本次状态回执".into())
+            }
         }
         Ok(())
     }
@@ -383,7 +414,7 @@ fn mobile_control_emits_legacy_hid_frames_and_stops_before_an_invalid_tap() {
 "#
     );
     let mut replies = Vec::new();
-    serve(sender, Cursor::new(input.as_bytes()), &mut replies).unwrap();
+    serve(sender, None, Cursor::new(input.as_bytes()), &mut replies).unwrap();
     let mut wire = Vec::new();
     peer.read_to_end(&mut wire).unwrap();
     let touch_create = create(TOUCH_ID, b"Draft Touch", TOUCH);
@@ -414,7 +445,7 @@ fn mobile_control_emits_legacy_hid_frames_and_stops_before_an_invalid_tap() {
     let (mut peer, _) = listener.accept().unwrap();
     let request = b"{\"id\":1,\"expires_at_ns\":1,\"action\":{\"kind\":\"tap\",\"x\":0,\"y\":0}}\n";
     let mut replies = Vec::new();
-    serve(sender, Cursor::new(request), &mut replies).unwrap();
+    serve(sender, None, Cursor::new(request), &mut replies).unwrap();
     let mut wire = Vec::new();
     peer.read_to_end(&mut wire).unwrap();
     assert_eq!(

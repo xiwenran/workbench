@@ -162,8 +162,12 @@ class NativeControl:
             raise RuntimeError('工作台手机控制组件路径无效')
         self.sock.setblocking(True)
         fd = self.sock.fileno()
-        self.native = subprocess.Popen([self.native_executable, '--mobile-control', str(fd)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, pass_fds=(fd,))
+        evidence = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            self.native = subprocess.Popen([self.native_executable, '--mobile-control', str(fd), str(evidence), self.instance],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, pass_fds=(fd, evidence,))
+        finally:
+            os.close(evidence)
         if self._native_reply(4).get('ready') is not True:
             raise RuntimeError('工作台手机控制组件未完成握手')
 

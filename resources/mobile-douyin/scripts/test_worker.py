@@ -13,6 +13,38 @@ import worker
 
 
 class WorkerRecoveryTests(unittest.TestCase):
+    def test_native_selection_restarts_in_editor_readback_after_next_was_requested(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'task.json'
+            state = dict(run_id='abc12345', album='ND_abc12345', status='album_open', images=[{}])
+            path.write_text(json.dumps(state))
+            phone = Mock()
+            phone.shot = Path('abc12345-0020.png')
+            phone.control.interval = .3
+            phone.screen.return_value = [dict(text='选择音乐', x=650, y=220), dict(text='文字', x=100, y=800)]
+
+            def interrupted(action, *, selection, on_callback):
+                self.assertEqual(action, 'select_images')
+                self.assertFalse(selection['next_requested'])
+                self.assertIs(on_callback('next_requested'), True)
+                raise RuntimeError('下一步结果未知')
+
+            phone.control._native_action.side_effect = interrupted
+            with self.assertRaisesRegex(RuntimeError, '下一步结果未知'):
+                worker.draft.select_images_native(phone, state, path)
+            reopened = json.loads(path.read_text())
+            self.assertIs(reopened['selection_next_requested'], True)
+
+            def verify_only(action, *, selection, on_callback):
+                self.assertTrue(selection['next_requested'])
+                self.assertEqual(on_callback('editor')['shot'], phone.shot.name)
+                with self.assertRaisesRegex(worker.draft.Halt, '与原任务状态不符'):
+                    on_callback('next_requested')
+
+            phone.control._native_action.side_effect = verify_only
+            worker.draft.select_images_native(phone, reopened, path)
+            phone.tap.assert_not_called()
+
     def test_native_draft_unknown_result_keeps_original_save_intent_and_refuses_second_attempt(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'task.json'
@@ -82,6 +114,7 @@ class WorkerRecoveryTests(unittest.TestCase):
             p=Path(folder)/'state.json';p.write_text(json.dumps(state))
             with patch.object(worker.draft,'ensure_device'),patch.object(worker.draft,'Phone') as factory,patch.object(worker.draft,'select_images'),patch.object(worker.draft,'music',return_value={}),patch.object(worker.draft,'fill'),patch.object(worker.draft,'save_draft'),patch.object(worker.draft,'verify_draft'):
                 phone=factory.return_value.__enter__.return_value
+                phone.control.native_executable = None
                 phone.screen.return_value=[{'text':'ND_abc12…','y':225},{'text':'下一步','y':2500}]
                 worker.draft.compose(argparse.Namespace(state=str(p),interval=.3))
                 phone.control.require_activity.assert_not_called()

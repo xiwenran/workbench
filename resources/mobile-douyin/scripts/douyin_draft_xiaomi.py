@@ -472,6 +472,8 @@ def selected_count(lines: list[dict]) -> int:
 
 def select_images(phone: Phone, count: int, cover_text: str) -> None:
     state = json.loads(phone.state_path.read_text())
+    if state.get("selection_next_requested"):
+        raise Halt("本次已请求进入编辑页，请回查原相册，不能再次点击下一步")
     lines = phone.screen()
     if not any(state["album"][:7] in n["text"] and n["y"]<350 for n in lines):
         raise Halt("当前不是本任务相册，保留选图断点")
@@ -508,6 +510,71 @@ def select_images(phone: Phone, count: int, cover_text: str) -> None:
     phone.tap(900,2500)
     time.sleep(.8)
     phone.shot=phone.control.capture()
+
+
+def select_images_native(phone: Phone, state: dict, state_path: Path) -> None:
+    album = state.get("album")
+    if (state.get("status") not in ("ui_started", "album_open") or not re.fullmatch(r"[a-f0-9]{8}", state.get("run_id", ""))
+            or album != "ND_" + state["run_id"]):
+        raise Halt("选图任务相册归属无效")
+
+    def snapshot(lines):
+        headings = []
+        controls = []
+        for item in lines:
+            label = item["text"].strip()
+            if label.startswith("ND_") and item["y"] < 350 and label not in headings:
+                headings.append(label)
+            if label in ("相册", "所有照片", album, "选择音乐", "选音乐", "添加音乐",
+                         "文字", "贴纸", "裁剪", "编辑", "剪辑", "滤镜"):
+                button = dict(text=label, x=item["x"], y=item["y"])
+                if button not in controls:
+                    controls.append(button)
+        frames = ("".join(item["text"] for item in lines)).split("下一步", 9)[1:]
+        if len(frames) > 8 or len(headings) > 8 or len(controls) > 24:
+            raise Halt("手机相册界面证据冲突")
+        return dict(headings=headings, next=[entry[:48] for entry in frames], controls=controls, shot=phone.shot.name)
+
+    def evidence(kind):
+        if kind == "foreground":
+            phone.control.foreground()
+        elif kind == "screen":
+            return snapshot(phone.screen())
+        elif kind == "camera" and state["status"] == "ui_started":
+            phone.control.require_activity("com.ss.android.ugc.aweme.shortvideo.ui.VideoRecordNewActivity")
+            return snapshot(phone.wait_for("选择音乐", seconds=3))
+        elif kind == "all_photos" and state["status"] == "ui_started":
+            phone.wait_for("所有照片")
+        elif kind == "opened_album" and state["status"] == "ui_started":
+            return snapshot(phone.wait_for(album[:7]))
+        elif kind == "album_binding":
+            prefix = album[:7]
+            query = ("content query --uri content://media/external/images/media --projection bucket_display_name "
+                     f'--where "bucket_display_name LIKE \'{prefix}%\'"')
+            rows = phone.control.adb("shell", query).decode("utf-8").splitlines()
+            names = {line.split(" bucket_display_name=", 1)[1].strip() for line in rows
+                     if line.startswith("Row:") and " bucket_display_name=" in line}
+            return sorted(name for name in names if name.startswith(prefix))
+        elif kind == "album_open":
+            persist_draft_phase(state, state_path, "ui_started", "album_open")
+        elif kind in ("scroll_requested", "second"):
+            expected = "first" if kind == "scroll_requested" else "scroll_requested"
+            if state.get("selection_view", "first") != expected:
+                raise Halt("原相册滚动状态已变化")
+            extra = {"selection_second_shot": phone.shot.name} if kind == "second" else {}
+            persist_draft_phase(state, state_path, "album_open", "album_open", selection_view=kind, **extra)
+        elif kind == "next_requested" and not state.get("selection_next_requested"):
+            persist_draft_phase(state, state_path, "album_open", "album_open", selection_next_requested=True)
+        elif kind == "editor" and state.get("selection_next_requested"):
+            return snapshot(phone.screen())
+        else:
+            raise Halt("相册选图操作与原任务状态不符")
+        return True
+
+    selection = dict(album=album, count=len(state["images"]), open_album=state["status"] == "ui_started",
+                     view=state.get("selection_view", "first"), interval_ms=round(phone.control.interval*1000),
+                     second_shot=state.get("selection_second_shot"), next_requested=bool(state.get("selection_next_requested")))
+    phone.control._native_action("select_images", selection=selection, on_callback=evidence)
 
 
 def music_text(value: str) -> str:
@@ -831,14 +898,15 @@ def save_draft(phone: Phone, state: dict, state_path: Path) -> list[dict]:
     return phone.wait_for(state["account"])
 
 
-def persist_save_phase(state: dict, path: Path, current: str, target: str) -> None:
-    fields = ("run_id", "serial", "source", "album", "account", "title", "tags", "images")
+def persist_draft_phase(state: dict, path: Path, current: str, target: str, **changes) -> None:
+    fields = ("run_id", "serial", "source", "album", "account", "title", "tags", "images", "selection_view",
+              "selection_second_shot", "selection_next_requested")
     stored = json.loads(path.read_text())
     if (state.get("status") != current or stored.get("status") != current
             or not state.get("run_id") or any(stored.get(field) != state.get(field) for field in fields)):
         raise Halt("原草稿状态已变化，停止保存")
-    changed = dict(state, status=target)
-    if target == "save_requested":
+    changed = dict(state, status=target, **changes)
+    if target != current and target in ("save_requested", "album_open"):
         changed["history"] = [*state.get("history", []), dict(status=target, time=datetime.now().isoformat())]
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, prefix=".draft-save-", delete=False) as tmp:
         temporary = Path(tmp.name)
@@ -877,13 +945,13 @@ def save_draft_native(phone: Phone, state: dict, state_path: Path) -> list[dict]
             buttons = [{"x": item["x"], "y": item["y"]} for item in lines if item["text"] == "存草稿"]
             return buttons if kind == "menu" else dict(buttons=buttons, expires_at_ns=expires)
         elif kind == "reserve":
-            persist_save_phase(state, state_path, "filled_verified", "save_requested")
+            persist_draft_phase(state, state_path, "filled_verified", "save_requested")
         elif kind == "album":
             album = phone.wait_for("相册", seconds=20)
             if any(item["text"] == "存草稿" for item in album):
                 raise Halt("存草稿弹窗仍在，保存结果待核对")
         elif kind == "saved":
-            persist_save_phase(state, state_path, "save_requested", "saved_unverified")
+            persist_draft_phase(state, state_path, "save_requested", "saved_unverified")
         elif kind == "profile":
             profile = phone.wait_for(state["account"])
         return True
@@ -955,6 +1023,7 @@ def compose(args: argparse.Namespace) -> None:
     ensure_device(state["serial"])
     with Phone(state["serial"], args.interval, path) as phone:
         profile_lines = None
+        native_selection = bool(phone.control.native_executable)
         failure = path.with_suffix(".last-failure.json")
         if status == "images_selected" and failure.exists():
             lines = phone.screen()
@@ -964,7 +1033,12 @@ def compose(args: argparse.Namespace) -> None:
             phone.home(state["account"])
             checkpoint(state,path,"ui_started")
             phone.tap(595,2540)
-            camera_lines=phone.wait_for("选择音乐")
+            if not native_selection:
+                camera_lines=phone.wait_for("选择音乐")
+        if native_selection and state["status"] in ("ui_started", "album_open"):
+            with timed_step(state,path,"selection"):
+                select_images_native(phone,state,path)
+            checkpoint(state,path,"images_selected")
         if state["status"]=="ui_started":
             if status=="ui_started":
                 lines = phone.screen()
