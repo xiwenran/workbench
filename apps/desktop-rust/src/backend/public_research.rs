@@ -14,6 +14,8 @@ const XHS: &[&str] = &[
     "xhslink.com",
 ];
 const DOUYIN: &[&str] = &["www.douyin.com", "www.iesdouyin.com", "v.douyin.com"];
+#[path = "public_research_product.rs"]
+mod product;
 
 pub(super) fn platform_hosts(url: &Url) -> Result<&'static [&'static str], String> {
     let host = url.host_str().ok_or("作品链接缺少域名")?;
@@ -123,8 +125,22 @@ fn observe(
     control: Arc<Control>,
 ) -> Result<(Value, String, Option<WorkMedia>), String> {
     let mut fetch = Fetch::controlled(control);
+    if let Some(id) = product::target(start)? {
+        return if with_media {
+            Err("请使用单条采集读取商品资料".into())
+        } else {
+            product::collect(&mut fetch, &id).map(|(item, body)| (item, body, None))
+        };
+    }
     let hosts = platform_hosts(start)?;
     let mut page = fetch.get_with(start, hosts, None, true)?;
+    if let Some(id) = product::target(&page.url)? {
+        return if with_media {
+            Err("请使用单条采集读取商品资料".into())
+        } else {
+            product::collect(&mut fetch, &id).map(|(item, body)| (item, body, None))
+        };
+    }
     let hosts = platform_hosts(&page.url)?;
     let mut media = None;
     let (kind, source, status, item, warning) = if hosts == XHS {
@@ -240,6 +256,11 @@ pub(in crate::backend) fn legacy_link_matches(original: &Url, recorded: &Value) 
         return false;
     };
     *original == recorded
+        || product::target(original)
+            .ok()
+            .flatten()
+            .zip(product::target(&recorded).ok().flatten())
+            .is_some_and(|(a, b)| a == b)
         || xhs_id(original)
             .zip(xhs_id(&recorded))
             .is_some_and(|(a, b)| a == b)

@@ -136,7 +136,7 @@ impl LinkRun {
         if !current_directory(&leaf_path, &leaf_id) {
             return Err("作品证据目录已变化".into());
         }
-        let data = &observed["item"];
+        let data = observed.get("evidenceData").unwrap_or(&observed["item"]);
         let record = json!({"version":1,"runId":id,"observedAt":now()?,"status":observed["status"],
             "kind":observed["kind"],"source":observed["source"],"target":observed["target"],
             "data":data,"warnings":observed["warnings"],

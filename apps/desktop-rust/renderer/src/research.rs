@@ -545,11 +545,21 @@ fn render_detail(record: &Value) -> String {
         for item in items {
             let title = field(item, "title", "作品");
             let text = field(item, "text", "本次未取得可展示的文字。");
-            let likes = metric(item, "likesRaw");
-            let saves = metric(item, "savesRaw");
-            let comments = metric(item, "commentsRaw");
+            write!(html, "<article><h3>{title}</h3>").unwrap();
+            if ["likesRaw", "savesRaw", "commentsRaw"]
+                .iter()
+                .any(|name| !item[*name].is_null())
+            {
+                let likes = metric(item, "likesRaw");
+                let saves = metric(item, "savesRaw");
+                let comments = metric(item, "commentsRaw");
+                write!(html, "<p>点赞 {likes} · 收藏 {saves} · 评论 {comments}</p>").unwrap();
+            }
             let source = field(item, "url", "");
-            write!(html, "<article><h3>{title}</h3><p>点赞 {likes} · 收藏 {saves} · 评论 {comments}</p><p class=\"research-source\">{source}</p><pre>{text}</pre>").unwrap();
+            if !source.is_empty() {
+                write!(html, "<p class=\"research-source\">{source}</p>").unwrap();
+            }
+            write!(html, "<pre>{text}</pre>").unwrap();
             if let Some(rows) = item["comments"].as_array().filter(|rows| !rows.is_empty()) {
                 write!(
                     html,
