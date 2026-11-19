@@ -23,8 +23,16 @@ pub(super) struct Collator(NonNull<c_void>);
 
 impl Collator {
     pub(super) fn default_locale() -> Result<Self, String> {
+        Self::open(std::ptr::null())
+    }
+
+    pub(super) fn chinese_numeric() -> Result<Self, String> {
+        Self::open(c"zh-CN-u-kn-true".as_ptr())
+    }
+
+    fn open(locale: *const c_char) -> Result<Self, String> {
         let mut status = 0;
-        let raw = unsafe { ucol_open(std::ptr::null(), &mut status) };
+        let raw = unsafe { ucol_open(locale, &mut status) };
         let handle = NonNull::new(raw).map(Self).ok_or("系统素材排序不可用")?;
         if status > 0 {
             return Err("系统素材排序不可用".into());

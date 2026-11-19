@@ -1,3 +1,4 @@
+use super::super::collation::Collator;
 use crate::file_identity::{identify, Identity};
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
@@ -346,6 +347,7 @@ fn read_directory(
     location: &Path,
     depth: usize,
     remaining: &mut usize,
+    collator: &Collator,
 ) -> Result<Directory, String> {
     let mut items = Vec::new();
     for entry in dir.entries().map_err(|_| "素材目录不可读取")? {
@@ -374,6 +376,7 @@ fn read_directory(
                 &path,
                 depth - 1,
                 remaining,
+                collator,
             )?));
         } else if kind.is_file() {
             if let Some(mime) = media_type(&name) {
@@ -381,7 +384,17 @@ fn read_directory(
             }
         }
     }
-    items.sort_by(|a, b| entry_order(a.name(), b.name()));
+    let mut sort_error = None;
+    items.sort_by(|a, b| match entry_order(a.name(), b.name(), collator) {
+        Ok(order) => order,
+        Err(message) => {
+            sort_error = Some(message);
+            Ordering::Equal
+        }
+    });
+    if let Some(error) = sort_error {
+        return Err(error);
+    }
     Ok(Directory { name, items })
 }
 
@@ -399,40 +412,13 @@ fn rank(name: &str) -> Option<(u64, i64)> {
     super::super::local::numeric_image_key(&name)
 }
 
-fn entry_order(left: &str, right: &str) -> Ordering {
+fn entry_order(left: &str, right: &str, collator: &Collator) -> Result<Ordering, String> {
     match (rank(left), rank(right)) {
-        (Some(left), Some(right)) => left.cmp(&right),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => natural_order(left, right),
+        (Some(left), Some(right)) => Ok(left.cmp(&right)),
+        (Some(_), None) => Ok(Ordering::Less),
+        (None, Some(_)) => Ok(Ordering::Greater),
+        (None, None) => collator.compare(left, right),
     }
-}
-
-fn natural_order(mut left: &str, mut right: &str) -> Ordering {
-    while !left.is_empty() && !right.is_empty() {
-        let left_len = left.bytes().take_while(u8::is_ascii_digit).count();
-        let right_len = right.bytes().take_while(u8::is_ascii_digit).count();
-        if left_len > 0 && right_len > 0 {
-            let a = left[..left_len].trim_start_matches('0');
-            let b = right[..right_len].trim_start_matches('0');
-            let order = a.len().cmp(&b.len()).then_with(|| a.cmp(b));
-            if order != Ordering::Equal {
-                return order;
-            }
-            left = &left[left_len..];
-            right = &right[right_len..];
-        } else {
-            let a = left.chars().next().unwrap();
-            let b = right.chars().next().unwrap();
-            let order = a.cmp(&b);
-            if order != Ordering::Equal {
-                return order;
-            }
-            left = &left[a.len_utf8()..];
-            right = &right[b.len_utf8()..];
-        }
-    }
-    left.len().cmp(&right.len())
 }
 
 fn cover(media: &ScanMedia) -> Option<u8> {
@@ -528,11 +514,7 @@ fn grouped(root: &Directory) -> Result<Vec<Group>, String> {
                     .media()
                     .filter(|media| cover(media).is_some())
                     .collect();
-                covers.sort_by(|a, b| {
-                    cover(a)
-                        .cmp(&cover(b))
-                        .then_with(|| entry_order(&a.name, &b.name))
-                });
+                covers.sort_by_key(|file| cover(file));
                 if !children.is_empty() && folder.media().any(|media| cover(media).is_none()) {
                     return Err(format!(
                         "检测到混合素材结构：{}/{}，请明确每篇笔记的目录",
@@ -587,7 +569,16 @@ pub(super) fn scan_with_layout(
     remaining: &mut usize,
     archived: &[&str],
 ) -> Result<Vec<Group>, String> {
-    let mut tree = read_directory(root, root, label.to_owned(), Path::new(""), 4, remaining)?;
+    let collator = Collator::chinese_numeric()?;
+    let mut tree = read_directory(
+        root,
+        root,
+        label.to_owned(),
+        Path::new(""),
+        4,
+        remaining,
+        &collator,
+    )?;
     for path in archived {
         let parts: Vec<_> = path.split('/').collect();
         if parts.len() <= 5 {
@@ -626,4 +617,46 @@ pub(super) fn scan_with_layout(
         groups.retain(|group| !group.notes.is_empty());
     }
     Ok(groups)
+}
+
+#[cfg(test)]
+#[test]
+fn publishing_source_scan_matches_legacy_chinese_numeric_order() {
+    let fixture = tempfile::tempdir().unwrap();
+    let note = fixture.path().join("图文");
+    std::fs::create_dir(&note).unwrap();
+    for name in [
+        "章节10.png",
+        "深圳.png",
+        "重庆图片.png",
+        "10.png",
+        "上海.png",
+        "章节2.png",
+        "广州.png",
+        "北京.png",
+        "2.png",
+    ] {
+        std::fs::write(note.join(name), b"isolated image fixture").unwrap();
+    }
+    let root = Dir::open_ambient_dir(fixture.path(), cap_std::ambient_authority()).unwrap();
+    let groups = scan(&root, "素材", &mut 100).unwrap();
+    let ordered: Vec<_> = groups[0].notes[0]
+        .images
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    assert_eq!(
+        ordered,
+        [
+            "2.png",
+            "10.png",
+            "北京.png",
+            "重庆图片.png",
+            "广州.png",
+            "上海.png",
+            "深圳.png",
+            "章节2.png",
+            "章节10.png"
+        ]
+    );
 }
