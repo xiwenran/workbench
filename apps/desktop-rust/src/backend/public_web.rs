@@ -3,7 +3,7 @@ use http_body_util::{BodyExt, Limited};
 use hyper::{body::Incoming, Response as HttpResponse, StatusCode};
 use serde_json::{json, Value};
 use std::{
-    io::Read,
+    io::{Read, Write},
     net::{IpAddr, ToSocketAddrs},
     process::Stdio,
     time::{Duration, Instant},
@@ -12,6 +12,8 @@ use tauri::Url;
 
 #[path = "public_web_formats.rs"]
 mod formats;
+#[path = "public_research.rs"]
+pub(super) mod research;
 
 const MAX_PAGE: usize = 10 * 1024 * 1024;
 const MAX_LINK: usize = 4096;
@@ -51,7 +53,9 @@ pub(super) fn load(input: &Value) -> Result<Value, String> {
 }
 
 pub(super) fn account_redirect(start: &Url, allowed_hosts: &[&str]) -> Result<Url, String> {
-    Fetch::new().get(start, allowed_hosts, None).map(|page| page.url)
+    Fetch::new()
+        .get_with(start, allowed_hosts, None, true)
+        .map(|page| page.url)
 }
 
 fn parse(text: &str) -> Result<Url, String> {
@@ -78,6 +82,7 @@ struct Fetch {
 struct Page {
     url: Url,
     body: String,
+    content_type: String,
 }
 
 impl Fetch {
@@ -93,24 +98,37 @@ impl Fetch {
         allowed_hosts: &[&str],
         path: Option<&str>,
     ) -> Result<Page, String> {
+        self.get_with(start, allowed_hosts, path, false)
+    }
+
+    fn get_with(
+        &mut self,
+        start: &Url,
+        allowed_hosts: &[&str],
+        path: Option<&str>,
+        research: bool,
+    ) -> Result<Page, String> {
         let mut url = start.clone();
+        let mut hosts = allowed_hosts;
         for _ in 0..=5 {
-            if (!allowed_hosts.is_empty()
+            if research && hosts.is_empty() {
+                hosts = research::platform_hosts(&url)?;
+            }
+            if (!hosts.is_empty()
                 && (url.scheme() != "https"
                     || url.port_or_known_default() != Some(443)
-                    || !url
-                        .host_str()
-                        .is_some_and(|host| allowed_hosts.contains(&host))))
+                    || !url.host_str().is_some_and(|host| hosts.contains(&host))))
                 || path.is_some_and(|path| url.path() != path)
             {
                 return Err("链接跳转到不受支持的网站".into());
             }
-            let target = pin(&url)?;
+            let via_research_proxy = research && !hosts.is_empty();
+            let target = if via_research_proxy { None } else { pin(&url)? };
             let remaining = self.deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err("链接读取超时".into());
             }
-            let response = request(&url, target.as_deref(), remaining)?;
+            let response = request(&url, target.as_deref(), remaining, via_research_proxy)?;
             if matches!(response.status, 301 | 302 | 303 | 307 | 308) {
                 let linked = url
                     .join(&response.location)
@@ -130,6 +148,7 @@ impl Fetch {
             return Ok(Page {
                 url,
                 body: response.body,
+                content_type: response.content_type,
             });
         }
         Err("网页跳转次数过多".into())
@@ -195,35 +214,64 @@ struct Response {
     status: u16,
     location: String,
     body: String,
+    content_type: String,
 }
 
-fn request(url: &Url, target: Option<&str>, remaining: Duration) -> Result<Response, String> {
+fn request(
+    url: &Url,
+    target: Option<&str>,
+    remaining: Duration,
+    research: bool,
+) -> Result<Response, String> {
+    let limit = if research { 3 * 1024 * 1024 } else { MAX_PAGE };
     let timeout = format!("{:.3}", remaining.as_secs_f64().max(0.001));
     let mut command = super::publishing::system_command("GET", &timeout)?;
     command.args([
         "--proto",
         "=http,https",
         "--globoff",
-        "--compressed",
         "--max-filesize",
-        &MAX_PAGE.to_string(),
-        "--user-agent",
-        "Mozilla/5.0 (compatible; ContentWorkbench/1.1)",
+        &limit.to_string(),
+    ]);
+    if research {
+        command.args([
+            "--noproxy", "", "--proxy", "http://127.0.0.1:17897", "--http1.1",
+            "--header", "Accept-Encoding: identity", "--header", "Accept: text/html,application/json;q=0.9,*/*;q=0.5",
+            "--user-agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+        ]);
+    } else {
+        command.args([
+            "--compressed",
+            "--user-agent",
+            "Mozilla/5.0 (compatible; ContentWorkbench/1.1)",
+        ]);
+    }
+    command.args([
         "--write-out",
-        "\n%{http_code}\n%{redirect_url}",
-        "--url",
-        url.as_str(),
+        "\n%{http_code}\n%{content_type}\n%{redirect_url}",
     ]);
     if let Some(target) = target {
         command.args(["--resolve", target]);
     }
+    let input = format!(
+        "url = {}\n",
+        serde_json::to_string(url.as_str()).map_err(|_| "网页地址无法准备")?
+    );
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "系统网页读取程序无法启动")?;
-    drop(child.stdin.take());
+    if !child
+        .stdin
+        .take()
+        .is_some_and(|mut stdin| stdin.write_all(input.as_bytes()).is_ok())
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("网页地址无法交给系统读取程序".into());
+    }
     let mut raw = Vec::new();
     let fetched = child
         .stdout
@@ -231,24 +279,33 @@ fn request(url: &Url, target: Option<&str>, remaining: Duration) -> Result<Respo
         .ok_or("网页响应无法读取")
         .and_then(|output| {
             output
-                .take((MAX_PAGE + MAX_LINK + 32) as u64)
+                .take((limit + MAX_LINK + 512) as u64)
                 .read_to_end(&mut raw)
                 .map(|_| ())
                 .map_err(|_| "网页响应读取中断")
         });
-    if fetched.is_err() || raw.len() >= MAX_PAGE + MAX_LINK + 32 {
+    if fetched.is_err() || raw.len() >= limit + MAX_LINK + 512 {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("网页内容超过 10 MiB 或读取中断".into());
+        return Err("网页内容超过大小限制或读取中断".into());
     }
     if !child.wait().map_err(|_| "网页读取程序状态未知")?.success() {
-        return Err("网页读取失败，请检查网络和网站访问状态".into());
+        return Err(if research {
+            "研究代理或来源网站不可用，请检查内容雷达连接"
+        } else {
+            "网页读取失败，请检查网络和网站访问状态"
+        }
+        .into());
     }
-    let mut parts = raw.rsplitn(3, |byte| *byte == b'\n');
+    let mut parts = raw.rsplitn(4, |byte| *byte == b'\n');
     let location = parts
         .next()
         .and_then(|data| std::str::from_utf8(data).ok())
         .ok_or("网页跳转地址无效")?;
+    let content_type = parts
+        .next()
+        .and_then(|data| std::str::from_utf8(data).ok())
+        .ok_or("网页响应类型无效")?;
     let status = parts
         .next()
         .and_then(|data| std::str::from_utf8(data).ok())
@@ -256,12 +313,13 @@ fn request(url: &Url, target: Option<&str>, remaining: Duration) -> Result<Respo
         .ok_or("网站响应格式无效")?;
     let data = parts
         .next()
-        .filter(|data| data.len() <= MAX_PAGE)
-        .ok_or("网页内容超过 10 MiB")?;
+        .filter(|data| data.len() <= limit)
+        .ok_or("网页内容超过大小限制")?;
     Ok(Response {
         status,
         location: location.into(),
         body: String::from_utf8_lossy(data).into_owned(),
+        content_type: content_type.into(),
     })
 }
 

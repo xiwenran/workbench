@@ -8,6 +8,7 @@ const CLIPBOARD: u32 = 59;
 const NAV_VISIBILITY: u32 = 60;
 const NOTICE: u32 = 61;
 const ACCOUNT_FORM_STATE: u32 = 62;
+const LINK_FORM_STATE: u32 = 63;
 
 #[derive(Default)]
 struct Research {
@@ -17,6 +18,7 @@ struct Research {
     jobs: bool,
     pending: Option<(u32, bool)>,
     adding: Option<(u32, String)>,
+    collecting: Option<(u32, String)>,
     records: Vec<Value>,
     selected: Option<String>,
     detail: Option<Value>,
@@ -137,7 +139,98 @@ pub unsafe extern "C" fn submit_research_account(ptr: *mut u8, len: usize) {
     });
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn submit_research_link(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.collecting.is_some() || !state.jobs {
+            return;
+        }
+        let Some(project) = state.project.clone() else {
+            set(NOTICE, "内容雷达保存位置暂不可用。");
+            return;
+        };
+        let request = next_request();
+        let path = format!("/api/research/projects/{project}/jobs");
+        state.collecting = Some((request, project));
+        set(LINK_FORM_STATE, "pending");
+        set(NOTICE, "正在登记采集…");
+        post(
+            path.as_ptr(),
+            path.len(),
+            bytes.as_ptr(),
+            bytes.len(),
+            request,
+        );
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn poll_research_link() {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.pending.is_some()
+            || !state.jobs
+            || !state
+                .detail
+                .as_ref()
+                .is_some_and(|detail| detail["status"] == "running")
+        {
+            return;
+        }
+        let (Some(project), Some(id)) = (&state.project, &state.selected) else {
+            return;
+        };
+        let path = format!("/api/research/projects/{project}/jobs/{id}");
+        let request = next_request();
+        state.pending = Some((request, true));
+        unsafe { get(path.as_ptr(), path.len(), request) };
+    });
+}
+
 pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
+    let collect = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state
+            .collecting
+            .as_ref()
+            .is_some_and(|(pending, _)| *pending == request)
+        {
+            state.collecting.take().map(|(_, project)| project)
+        } else {
+            None
+        }
+    });
+    if let Some(project) = collect {
+        let id = data
+            .filter(|record| status == 202 && record["projectId"] == project)
+            .and_then(|record| record["id"].as_str())
+            .filter(|id| thread_id(id));
+        if let Some(id) = id {
+            set(LINK_FORM_STATE, "saved");
+            set(NOTICE, "采集已开始，可在作品分析中查看状态。");
+            let reload = STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                if state.project.as_deref() == Some(&project) {
+                    state.selected = Some(id.to_owned());
+                    state.jobs
+                } else {
+                    false
+                }
+            });
+            if reload {
+                open_research();
+            }
+        } else {
+            set(LINK_FORM_STATE, "failed");
+            let message = data
+                .and_then(|data| data["error"].as_str())
+                .unwrap_or("采集结果未确认，请刷新作品分析后核对。");
+            set(NOTICE, message);
+        }
+        return true;
+    }
     let add = STATE.with(|state| {
         let mut state = state.borrow_mut();
         if state
@@ -196,7 +289,20 @@ pub(super) fn receive(request: u32, status: u32, data: Option<&Value>) -> bool {
             }) {
                 markup(DETAIL, &render_detail(record));
                 state.detail = Some(record.clone());
+                if let Some(summary) = state
+                    .records
+                    .iter_mut()
+                    .find(|row| row["id"] == record["id"])
+                {
+                    if summary["status"] != record["status"] || summary["title"] != record["title"]
+                    {
+                        summary["status"] = record["status"].clone();
+                        summary["title"] = record["title"].clone();
+                        markup(LIST, &list(&state));
+                    }
+                }
             } else {
+                state.detail = None;
                 markup(DETAIL, &error(data));
             }
         });

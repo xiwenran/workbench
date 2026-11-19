@@ -7,7 +7,7 @@ const X_HOSTS: &[&str] = &["x.com", "www.x.com", "twitter.com", "www.twitter.com
 const YOUTUBE_HOSTS: &[&str] = &["www.youtube.com", "youtube.com", "m.youtube.com"];
 
 pub(super) fn webpage(fetch: &mut Fetch, url: &Url) -> Result<String, String> {
-    let page = fetch.get(url, &[], None)?;
+    let page = fetch.get_with(url, &[], None, true)?;
     html_body(&page.body, &page.url)
 }
 
@@ -22,7 +22,7 @@ fn clean(text: &str) -> String {
     plain
 }
 
-fn html_body(html: &str, base: &Url) -> Result<String, String> {
+pub(super) fn html_body(html: &str, base: &Url) -> Result<String, String> {
     let document = kuchikiki::parse_html().one(html).document_node;
     let discard = document
         .select(

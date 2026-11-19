@@ -1,5 +1,5 @@
 use super::{
-    history::{directory, open_file, read_limited, trash::current_directory},
+    history::{directory, trash::current_directory},
     Workspace,
 };
 use crate::{
@@ -17,10 +17,20 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 const COLLECTIONS: &str = "research/collections";
 const RECORD_LIMIT: u64 = 8 * 1024 * 1024;
+const JOB_RECORD: record_write::Record = record_write::Record {
+    file: "job.json",
+    stage: ".job-update",
+    limit: RECORD_LIMIT,
+};
 
 #[path = "research_accounts.rs"]
 mod account_book;
 pub(crate) use account_book::add_account;
+#[path = "research_links.rs"]
+mod links;
+pub(crate) use links::LinkRun;
+#[path = "research_record_write.rs"]
+mod record_write;
 
 pub(crate) enum Read<'a> {
     Accounts,
@@ -43,10 +53,20 @@ pub(crate) fn route(path: &str) -> Option<(&str, Read<'_>)> {
     Some((project, action))
 }
 
+#[cfg(test)]
 pub(crate) fn read(
     workspace: &Workspace,
     project: &str,
     action: Read<'_>,
+) -> Result<Value, Box<dyn Error>> {
+    read_active(workspace, project, action, None)
+}
+
+pub(crate) fn read_active(
+    workspace: &Workspace,
+    project: &str,
+    action: Read<'_>,
+    active: Option<&str>,
 ) -> Result<Value, Box<dyn Error>> {
     let root = Anchor::open(workspace, project)?;
     let value = match action {
@@ -57,9 +77,14 @@ pub(crate) fn read(
                 .map_err(|_| "账号库暂不可读")?;
             account_book::accounts(&root.dir, project)?
         }
-        Read::Jobs => jobs(&root.dir, project)?,
-        Read::Job(id) => job(&directory(&root.dir, Path::new(COLLECTIONS))?, project, id)?
-            .ok_or("没有找到该采集记录")?,
+        Read::Jobs => jobs(&root.dir, project, active)?,
+        Read::Job(id) => job(
+            &directory(&root.dir, Path::new(COLLECTIONS))?,
+            project,
+            id,
+            active,
+        )?
+        .ok_or("没有找到该采集记录")?,
     };
     root.check(workspace, project)?;
     Ok(value)
@@ -108,14 +133,6 @@ impl Anchor {
     }
 }
 
-fn json_file(root: &Dir, path: &Path, limit: u64) -> Result<Option<Value>, Box<dyn Error>> {
-    match open_file(root, path) {
-        Ok(file) => Ok(Some(serde_json::from_slice(&read_limited(file, limit)?)?)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
 fn web_url(value: &Value) -> Option<String> {
     let mut url = tauri::Url::parse(value.as_str()?).ok()?;
     if !matches!(url.scheme(), "https" | "http")
@@ -146,10 +163,19 @@ fn web_url(value: &Value) -> Option<String> {
     Some(url.into())
 }
 
-fn job(root: &Dir, project: &str, id: &str) -> Result<Option<Value>, Box<dyn Error>> {
-    let Some(mut value) = json_file(root, &Path::new(id).join("job.json"), RECORD_LIMIT)? else {
+fn job(
+    root: &Dir,
+    project: &str,
+    id: &str,
+    active: Option<&str>,
+) -> Result<Option<Value>, Box<dyn Error>> {
+    let Some(dir) = record_write::directory(root, id)? else {
         return Ok(None);
     };
+    let Some(bytes) = JOB_RECORD.read(&dir)? else {
+        return Ok(None);
+    };
+    let mut value: Value = serde_json::from_slice(&bytes)?;
     if value["projectId"] != project
         || value["id"] != id
         || !matches!(
@@ -187,7 +213,7 @@ fn job(root: &Dir, project: &str, id: &str) -> Result<Option<Value>, Box<dyn Err
     {
         item["url"] = json!(web_url(&item["url"]).unwrap_or_default());
     }
-    if value["status"] == "running" {
+    if value["status"] == "running" && active != Some(id) {
         value["status"] = json!("unknown");
         value["message"] = json!("上次采集状态未确认，请核对已保存的证据。");
     }
@@ -209,12 +235,13 @@ fn job(root: &Dir, project: &str, id: &str) -> Result<Option<Value>, Box<dyn Err
                     | "downloads"
                     | "comparison"
                     | "accountId"
+                    | "evidencePath"
             )
         });
     Ok(Some(value))
 }
 
-fn jobs(root: &Dir, project: &str) -> Result<Value, Box<dyn Error>> {
+fn jobs(root: &Dir, project: &str, active: Option<&str>) -> Result<Value, Box<dyn Error>> {
     let root = match directory(root, Path::new(COLLECTIONS)) {
         Ok(root) => root,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(json!([])),
@@ -234,7 +261,7 @@ fn jobs(root: &Dir, project: &str) -> Result<Value, Box<dyn Error>> {
         if !entry.file_type()?.is_dir() {
             continue;
         }
-        let summary = match job(&root, project, &id) {
+        let summary = match job(&root, project, &id, active) {
             Ok(Some(value)) => {
                 json!({"id":id,"projectId":project,"source":value["source"],"createdAt":value["createdAt"],
                 "target":value["target"],"title":value["title"],"status":value["status"],"message":value["message"],

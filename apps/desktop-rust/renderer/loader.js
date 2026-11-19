@@ -376,10 +376,11 @@ const dom = {
       researchNav.hidden = read(ptr, len) === 'hidden';
       return;
     }
-    if (element === 62 && researchPage) {
+    if ((element === 62 || element === 63) && researchPage) {
       const state = read(ptr, len);
-      const form = document.getElementById('research-account-form');
-      document.getElementById('research-account-fields').disabled = state === 'pending';
+      const kind = element === 62 ? 'account' : 'link';
+      const form = document.getElementById(`research-${kind}-form`);
+      document.getElementById(`research-${kind}-fields`).disabled = state === 'pending';
       form.setAttribute('aria-busy', String(state === 'pending'));
       if (state === 'saved') form.reset();
       return;
@@ -4734,6 +4735,14 @@ try {
     const data = Object.fromEntries(new FormData(event.currentTarget));
     transfer(JSON.stringify(data), (ptr, len) => wasm.submit_research_account(ptr, len));
   });
+  document.getElementById('research-link-form')?.addEventListener('submit', event => {
+    event.preventDefault();
+    const input = new FormData(event.currentTarget).get('input');
+    transfer(JSON.stringify({ source: 'link', input }), (ptr, len) => wasm.submit_research_link(ptr, len));
+  });
+  setInterval(() => {
+    if (researchPage && !researchPage.hidden) wasm.poll_research_link();
+  }, 1000);
   researchPage?.addEventListener('click', async event => {
     const button = event.target.closest('button');
     if (!button) return;

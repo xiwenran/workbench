@@ -150,6 +150,7 @@ struct Backend {
     selected_images: crate::conversations::preview::SelectedImages,
     queues: turn_queue::Queues,
     visual_pending: Mutex<std::collections::HashSet<(String, String)>>,
+    research_pending: Mutex<Option<(String, String)>>,
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
     publishing_feishu: Mutex<publishing::FeishuConnection>,
     publishing_bitbrowser: publishing::BitBrowserSettings,
@@ -217,6 +218,7 @@ impl Server {
             selected_images: selected_images.clone(),
             queues,
             visual_pending: Mutex::new(Default::default()),
+            research_pending: Mutex::new(None),
             knowledge_editor: Mutex::new(Default::default()),
             publishing_feishu: Mutex::new(Default::default()),
             publishing_bitbrowser: Default::default(),
@@ -414,11 +416,15 @@ async fn route(
         videos::handle(backend.clone(), action, request).await
     } else if let (&Method::POST, Some((project, crate::workspace::research::Read::Accounts))) = (method, crate::workspace::research::route(path)) {
         add_research_account(backend.clone(), project.to_owned(), request.into_body()).await
+    } else if let (&Method::POST, Some((project, crate::workspace::research::Read::Jobs))) = (method, crate::workspace::research::route(path)) {
+        start_research_link(backend.clone(), project.to_owned(), request.into_body()).await
     } else if method == Method::GET && crate::workspace::research::route(path).is_some() {
         let path = path.to_owned();
         state_json(backend.clone(), move |backend| {
             let (project, action) = crate::workspace::research::route(&path).ok_or("采集记录路径无效")?;
-            crate::workspace::research::read(&backend.workspace, project, action)
+            let active = backend.research_pending.lock().map_err(|_| "采集状态暂不可读取")?
+                .as_ref().filter(|(owner, _)| owner == project).map(|(_, id)| id.clone());
+            crate::workspace::research::read_active(&backend.workspace, project, action, active.as_deref())
         }).await
     } else if let Some(project) = publishing::route(method, path) {
         publishing::handle(backend.clone(), project).await
@@ -1324,6 +1330,64 @@ async fn add_research_account(backend: Arc<Backend>, project: String, body: Inco
         Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "账号登记结果未确认"),
     }
+}
+
+async fn start_research_link(backend: Arc<Backend>, project: String, body: Incoming) -> Response<Body> {
+    let bytes = match Limited::new(body, 64 * 1024).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "采集信息超过大小限制"),
+    };
+    let input = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(input) if input.as_object().is_some_and(|fields| fields.keys().all(|key| matches!(key.as_str(), "source" | "input" | "maxPages"))) => input,
+        _ => return error(StatusCode::BAD_REQUEST, "采集参数无效"),
+    };
+    if input["source"] != "link" || input.get("maxPages").is_some_and(|pages| pages != 1) {
+        return error(StatusCode::BAD_REQUEST, "请选择单条作品链接采集");
+    }
+    let Some(text) = input["input"].as_str().filter(|input| input.encode_utf16().count() <= 8000) else {
+        return error(StatusCode::BAD_REQUEST, "请输入 8000 字符以内的分享链接");
+    };
+    let url = match public_web::research::share_url(text) {
+        Ok(url) => url,
+        Err(message) => return error(StatusCode::BAD_REQUEST, &message),
+    };
+    let target = public_web::research::display_url(&url);
+    let prepared = Arc::clone(&backend);
+    let run = match tokio::task::spawn_blocking(move || {
+        let mut pending = prepared.research_pending.lock().map_err(|_| "采集任务暂不可登记")?;
+        if pending.is_some() {
+            return Err("当前项目已有采集任务正在运行".to_owned());
+        }
+        if prepared.closing.load(Ordering::Acquire) {
+            return Err("工作台正在关闭".to_owned());
+        }
+        let run = crate::workspace::research::LinkRun::start(&prepared.workspace, &project, &input, &target)
+            .map_err(|error| error.to_string())?;
+        *pending = Some((run.project.clone(), run.id.clone()));
+        Ok(run)
+    }).await {
+        Ok(Ok(run)) => run,
+        Ok(Err(message)) => return error(StatusCode::BAD_REQUEST, &message),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "采集登记未确认"),
+    };
+    let response = run.status();
+    let id = (run.project.clone(), run.id.clone());
+    tokio::spawn(async move {
+        let worker = Arc::clone(&backend);
+        let finished = tokio::task::spawn_blocking(move || {
+            let result = public_web::research::collect(&url);
+            run.finish(&worker.workspace, result).is_ok()
+        }).await;
+        if !matches!(finished, Ok(true)) {
+            eprintln!("内容雷达结果写入未确认");
+        }
+        if let Ok(mut pending) = backend.research_pending.lock() {
+            if pending.as_ref() == Some(&id) {
+                pending.take();
+            }
+        }
+    });
+    json_response(StatusCode::ACCEPTED, response)
 }
 
 async fn state_json(

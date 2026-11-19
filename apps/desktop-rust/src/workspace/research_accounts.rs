@@ -22,8 +22,11 @@ const XHS_HOSTS: &[&str] = &[
 ];
 const DOUYIN_HOSTS: &[&str] = &["www.douyin.com", "www.iesdouyin.com", "v.douyin.com"];
 
-#[path = "research_account_write.rs"]
-mod update;
+const ACCOUNTS: super::record_write::Record = super::record_write::Record {
+    file: FILE,
+    stage: ".accounts-update",
+    limit: LIMIT,
+};
 
 pub(super) fn accounts(root: &Dir, project: &str) -> Result<Value, Box<dyn Error>> {
     let dir = match directory(root, Path::new("research")) {
@@ -31,7 +34,7 @@ pub(super) fn accounts(root: &Dir, project: &str) -> Result<Value, Box<dyn Error
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(json!([])),
         Err(error) => return Err(error.into()),
     };
-    let bytes = update::read(&dir)?;
+    let bytes = ACCOUNTS.read(&dir)?;
     let rows = parse_book(bytes.as_deref(), project)?;
     Ok(json!(rows
         .iter()
@@ -206,7 +209,7 @@ pub(crate) fn add_account(
         }
     };
     check()?;
-    update::recover(&dir)?;
+    ACCOUNTS.recover(&dir)?;
     let previous = existing(&dir, FILE, LIMIT)?;
     let mut rows = parse_book(previous.as_deref(), project)?;
     if let Some(existing) = rows.iter().find(|row| {
@@ -232,7 +235,7 @@ pub(crate) fn add_account(
     if bytes.len() as u64 > LIMIT {
         return Err("账号库已超过可保存大小".into());
     }
-    update::save(&dir, previous.as_deref(), &bytes, || {
+    ACCOUNTS.save(&dir, previous.as_deref(), &bytes, || {
         root.check(workspace, project)?;
         check()?;
         Ok(())
