@@ -395,35 +395,7 @@ impl ProductRecords {
     pub(in crate::backend) fn promotion_fields(
         &mut self,guard:&impl Fn()->Result<(),String>,
     )->Result<Vec<Value>,String>{
-        let base=format!("{FEISHU}/open-apis/bitable/v1/apps/{}/tables/{}/fields",
-            self.profile.app_token,self.profile.table_id);
-        let mut fields=Vec::new();
-        let mut cursor:Option<String>=None;
-        let mut seen=std::collections::HashSet::new();
-        for _ in 0..20 {
-            let mut url=Url::parse(&base).map_err(|_|"飞书规格表字段地址无效")?;
-            url.query_pairs_mut().append_pair("page_size","100");
-            if let Some(cursor)=&cursor {url.query_pairs_mut().append_pair("page_token",cursor);}
-            guard()?;
-            let mut response=transport::product_fields(&url,&self.access)?;
-            guard()?;
-            if response.status==401 {
-                self.access=tenant_token(&self.profile,&transport::post)?;
-                guard()?;
-                response=transport::product_fields(&url,&self.access)?;
-                guard()?;
-            }
-            ensure_success(&response,"飞书特价字段无法读取")?;
-            let data=&response.data["data"];
-            let items=data["items"].as_array().ok_or("飞书规格表字段结构无效")?;
-            fields.extend(items.iter().cloned());
-            if data["has_more"]==false{return Ok(fields);}
-            if data["has_more"]!=true{return Err("飞书规格表字段分页状态无效".into());}
-            cursor=Some(data["page_token"].as_str().filter(|token|!token.is_empty()
-                && valid_text(token,2000)&&seen.insert((*token).to_owned()))
-                .ok_or("飞书规格表字段分页位置无效")?.to_owned());
-        }
-        Err("飞书规格表字段未完整读回".into())
+        table_fields(&self.profile, &mut self.access, guard)
     }
 
     pub(in crate::backend) fn refresh_promotion_row(
@@ -513,6 +485,64 @@ impl ProductRecords {
         let attachment = media::attachment(entry, false, table, record)?;
         media::download_attachment(&self.profile, &mut self.access, &attachment, target, guard)
     }
+}
+
+fn table_fields(profile: &Profile, access: &mut String, guard: &impl Fn() -> Result<(), String>) -> Result<Vec<Value>, String> {
+    let base = format!("{FEISHU}/open-apis/bitable/v1/apps/{}/tables/{}/fields", profile.app_token, profile.table_id);
+    let mut fields = Vec::new();
+    let mut cursor = String::new();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..20 {
+        let mut url = Url::parse(&base).map_err(|_| "飞书表字段地址无效")?;
+        url.query_pairs_mut().append_pair("page_size", "100");
+        if !cursor.is_empty() { url.query_pairs_mut().append_pair("page_token", &cursor); }
+        guard()?;
+        let mut response = transport::product_fields(&url, access)?;
+        guard()?;
+        if response.status == 401 {
+            *access = tenant_token(profile, &transport::post)?;
+            guard()?;
+            response = transport::product_fields(&url, access)?;
+            guard()?;
+        }
+        ensure_success(&response, "飞书表字段无法读取")?;
+        let data = &response.data["data"];
+        let items = data["items"].as_array().ok_or("飞书表字段结构无效")?;
+        fields.extend(items.iter().cloned());
+        let Some(next) = page_cursor(data,&cursor)? else { return Ok(fields); };
+        if !seen.insert(next.clone()) { return Err("飞书表字段分页位置重复".into()); }
+        cursor = next;
+    }
+    Err("飞书表字段未完整读回".into())
+}
+
+pub(super) fn import_schema(
+    backend: &Backend, platform: Platform, guard: &impl Fn() -> Result<(), String>,
+) -> Result<(std::collections::BTreeMap<String, u64>, String), String> {
+    use sha2::{Digest,Sha256};
+    let (profile,generation) = connection::resolve(backend,platform)?;
+    let check = || -> Result<(), String> {
+        guard()?;
+        if !connection::unchanged(backend, generation) {
+            return Err("飞书连接已更新，请重新预览".into());
+        }
+        Ok(())
+    };
+    check()?;
+    let mut access = tenant_token(&profile, &transport::post)?;
+    let fields = table_fields(&profile,&mut access,&check)?;
+    check()?;
+    let names = fields.iter().map(|field| {
+        let name = field["field_name"].as_str().filter(|name| !name.trim().is_empty())
+            .ok_or("飞书表字段名称无效")?;
+        let kind = field["type"].as_u64().ok_or("飞书表字段类型无法核对")?;
+        Ok::<_,String>((name.to_owned(), kind))
+    }).collect::<Result<std::collections::BTreeMap<_,_>,_>>()?;
+    if names.len() != fields.len() {
+        return Err("飞书表含有重名字段，请先核对表结构".into());
+    }
+    let destination = format!("{:x}",Sha256::digest(json!([profile.app_id,profile.app_token,profile.table_id,generation]).to_string()));
+    Ok((names,destination))
 }
 
 fn read_profile(

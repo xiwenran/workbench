@@ -126,7 +126,7 @@ pub(in crate::backend) fn validate(
     let required: Vec<_> = pending.iter().map(|slot| slot.platform).collect();
     let remote = feishu::schedule_rows(backend, project, &required, &current)?;
     current()?;
-    let existing = facts::reservations(&owner, project, &groups, remote)?;
+    let existing = facts::reservations(&owner, project, &groups, &remote, &[])?;
     let result = evaluate(schedule, &pending, &existing)?;
     current()?;
     if cli_workspace(backend, project)? != workspace {
@@ -135,7 +135,26 @@ pub(in crate::backend) fn validate(
     Ok(result)
 }
 
-fn platform(value: &Value) -> Result<Platform, String> {
+pub(super) fn validate_prepared(
+    owner: &ProjectAnchor,
+    project: &str,
+    workspace: &Value,
+    schedule: &[Value],
+    topics: &HashMap<String, String>,
+    remote: &[feishu::ScheduleRow],
+    recovering: &[(Platform, String)],
+) -> Result<Value, String> {
+    let groups = account_groups(&workspace["state"])?;
+    let pending = schedule
+        .iter()
+        .enumerate()
+        .map(|(index, value)| candidate(index, value, topics, &Value::Null, &groups))
+        .collect::<Result<Vec<_>, _>>()?;
+    let existing = facts::reservations(owner, project, &groups, remote, recovering)?;
+    evaluate(schedule, &pending, &existing)
+}
+
+pub(super) fn platform(value: &Value) -> Result<Platform, String> {
     match value.as_str() {
         Some("xiaohongshu") => Ok(Platform::Xiaohongshu),
         Some("douyin") => Ok(Platform::Douyin),
@@ -443,7 +462,8 @@ fn import_schedule_checks_real_slots_topics_and_legacy_template_identity() {
         &anchor,
         &project,
         &groups,
-        vec![remote, another_topic, old_douyin],
+        &[remote, another_topic, old_douyin],
+        &[],
     )
     .unwrap();
     assert_eq!(existing.len(), 4);

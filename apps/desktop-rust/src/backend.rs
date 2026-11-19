@@ -170,6 +170,7 @@ struct Backend {
     publishing_scan: publishing::ScheduleScanState,
     publishing_approvals: publishing::PublishingApprovals,
     publishing_source_scans: publishing::SourceScans,
+    publishing_import_previews: publishing::ImportPreviews,
     source_uploads: tokio::sync::Semaphore,
     rongjing: rongjing::State,
     login: crate::account::LoginState,
@@ -257,6 +258,7 @@ impl Server {
             publishing_scan: Default::default(),
             publishing_approvals: Default::default(),
             publishing_source_scans: Default::default(),
+            publishing_import_previews: Default::default(),
             source_uploads: tokio::sync::Semaphore::new(2),
             rongjing: Default::default(),
             login: Default::default(),
@@ -509,6 +511,8 @@ async fn route(
         publishing::authorize_yixiaoer_accounts(backend.clone(), request.into_body()).await
     } else if method == Method::POST && path == "/api/zhifa/schedule/validate" {
         publishing::validate_import_schedule(backend.clone(), request.into_body()).await
+    } else if method == Method::POST && path == "/api/zhifa/import/preview" {
+        publishing::handle_import_preview(backend.clone(), request.into_body()).await
     } else if method == Method::POST && path == "/api/publishing/schedule/scan" {
         publishing::scan_schedule(backend.clone(), request.into_body()).await
     } else if method == Method::POST && matches!(path, "/api/publishing/schedule/queue" | "/api/publishing/schedule/jobs" | "/api/publishing/schedule/cancel") {

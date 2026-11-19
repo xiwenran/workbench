@@ -87,13 +87,20 @@ pub(super) fn reservations(
     owner: &ProjectAnchor,
     project: &str,
     stores: &HashMap<String, String>,
-    remote: Vec<ScheduleRow>,
+    remote: &[ScheduleRow],
+    recovering: &[(Platform, String)],
 ) -> Result<Vec<Slot>, String> {
     let root = owner.open_directory()?;
     let planning = super::super::child(&root, ".zhifa")?;
     let journal = journal(planning.as_ref(), project)?;
     let mut rows = Vec::new();
     for row in remote {
+        if recovering
+            .iter()
+            .any(|(platform, id)| row.platform == *platform && row.record["recordId"] == *id)
+        {
+            continue;
+        }
         let Some(slot) = remote_slot(row, &journal, stores)? else {
             continue;
         };
@@ -213,7 +220,7 @@ fn journal(planning: Option<&cap_std::fs::Dir>, project: &str) -> Result<Journal
 }
 
 fn remote_slot(
-    row: ScheduleRow,
+    row: &ScheduleRow,
     journal: &Journal,
     stores: &HashMap<String, String>,
 ) -> Result<Option<Slot>, String> {

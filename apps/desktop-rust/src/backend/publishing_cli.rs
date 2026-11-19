@@ -244,7 +244,8 @@ where
             Ok(command)
                 if command.command == "upload-file"
                     || bytes.len() <= JSON_LIMIT
-                    || command.command == "validate" && bytes.len() <= 2 * 1024 * 1024 =>
+                    || matches!(command.command.as_str(), "validate" | "preview")
+                        && bytes.len() <= 2 * 1024 * 1024 =>
             {
                 Ok(command)
             }
@@ -311,6 +312,7 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
     let allowed: &[&str] = match command {
         "context" | "notes:context" | "status" | "workspace" | "accounts" => &[],
         "records" => &["platform", "cursor", "limit", "status"],
+        "preview" => &["records"],
         "validate" => &[
             "schedule",
             "allowPartialSchedule",
@@ -342,6 +344,14 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
     .map_err(|_| "工作台业务目录读取失败")??;
     let actual = owner["id"].as_str().ok_or("工作台业务目录不可读取")?;
     match command {
+        "preview" => {
+            let project = actual.to_owned();
+            tokio::task::spawn_blocking(move || {
+                publishing::preview_import_command(&backend, &project, Value::Object(payload))
+            })
+            .await
+            .map_err(|_| "建档预览未完成")?
+        }
         "validate" => {
             let project = actual.to_owned();
             tokio::task::spawn_blocking(move || {

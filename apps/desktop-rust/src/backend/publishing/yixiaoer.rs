@@ -74,7 +74,7 @@ pub(in crate::backend) async fn handle(backend: Arc<Backend>, uri: &Uri) -> Resp
     }
 }
 
-fn accounts(backend: &Backend, project: &str) -> Result<Value, (StatusCode, String)> {
+pub(super) fn accounts(backend: &Backend, project: &str) -> Result<Value, (StatusCode, String)> {
     let scope = ProjectAnchor::open(backend, project)?;
     let scoped = || {
         if !scope.current(backend, project) {

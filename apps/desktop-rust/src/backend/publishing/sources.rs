@@ -73,12 +73,138 @@ struct ScanBatch {
 #[derive(Default)]
 pub(in crate::backend) struct Scans(Mutex<Option<ScanBatch>>);
 
-pub(super) fn scan_topics(backend: &Backend, project: &str) -> Result<HashMap<String,String>, String> {
-    let active = backend.publishing_source_scans.0.lock().map_err(|_| "素材扫描状态暂不可读取")?;
-    Ok(active.as_ref().filter(|batch| batch.project == project).into_iter()
+pub(super) struct ImportMaterial {
+    pub(super) batch: String,
+    pub(super) topic: String,
+    pub(super) folder: String,
+    pub(super) images: Vec<ScanMedia>,
+    pub(super) videos: Vec<ScanMedia>,
+    source: Source,
+    identity: Identity,
+}
+
+impl ImportMaterial {
+    pub(super) fn proof(&self) -> Value {
+        let files =
+            |data: &[ScanMedia]| data.iter().map(ScanMedia::import_proof).collect::<Vec<_>>();
+        json!({"batch":self.batch,"sourceId":self.source.source_id,"identity":self.identity,
+            "images":files(&self.images),"videos":files(&self.videos)})
+    }
+
+    pub(super) fn verify(
+        &self,
+        owner: &ProjectAnchor,
+        current: &impl Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
+        current()?;
+        let runtime = registry(owner, false)?;
+        if !read_registry(runtime.as_ref())?
+            .all()
+            .any(|item| item == &self.source)
+        {
+            return Err("素材登记已变化，请重新扫描".into());
+        }
+        let root = open_source(owner, &self.source)?;
+        if root.identity != self.identity {
+            return Err("原素材目录已变化，请重新扫描".into());
+        }
+        for entry in self.images.iter().chain(&self.videos) {
+            current()?;
+            entry.verify(&root.dir)?;
+        }
+        root.current()?;
+        current()
+    }
+}
+
+pub(super) fn import_material(
+    backend: &Backend,
+    project: &str,
+    batch: &str,
+    id: &str,
+    note: &str,
+    indexes: Option<&[usize]>,
+) -> Result<ImportMaterial, String> {
+    let receipts = backend
+        .publishing_source_scans
+        .0
+        .lock()
+        .map_err(|_| "素材扫描暂不可读取")?;
+    let scan = receipts
+        .as_ref()
+        .filter(|scan| scan.project == project && scan.id == batch)
+        .ok_or("素材扫描已更新，请重新扫描并核对图片顺序")?;
+    let source = scan.sources.get(id).ok_or("素材来源未在本次扫描中")?;
+    let key = note
+        .strip_prefix(id)
+        .and_then(|path| path.strip_prefix('/'))
+        .ok_or("笔记编号不属于当前来源")?;
+    let (group, note) = source
+        .groups
+        .iter()
+        .find_map(|group| {
+            group
+                .notes
+                .iter()
+                .find(|note| note.key == key)
+                .map(|note| (group, note))
+        })
+        .ok_or("笔记未在当前素材扫描中，请重新扫描")?;
+    let default_indexes;
+    let indexes = match indexes {
+        Some(indexes) => indexes,
+        None => {
+            default_indexes = (0..note.images.len()).collect::<Vec<_>>();
+            &default_indexes
+        }
+    };
+    let mut seen = HashSet::new();
+    if indexes.len() > 100
+        || indexes
+            .iter()
+            .any(|&index| !seen.insert(index) || index >= note.images.len())
+    {
+        return Err("图片选择无效".into());
+    }
+    if indexes.is_empty() && note.videos.is_empty() {
+        return Err("笔记没有可用素材".into());
+    }
+    Ok(ImportMaterial {
+        batch: scan.id.clone(),
+        topic: group.topic.clone(),
+        folder: note.folder.clone(),
+        images: indexes
+            .iter()
+            .map(|&index| note.images[index].clone())
+            .collect(),
+        videos: note.videos.clone(),
+        source: source.source.clone(),
+        identity: source.identity.clone(),
+    })
+}
+
+pub(super) fn scan_topics(
+    backend: &Backend,
+    project: &str,
+) -> Result<HashMap<String, String>, String> {
+    let active = backend
+        .publishing_source_scans
+        .0
+        .lock()
+        .map_err(|_| "素材扫描状态暂不可读取")?;
+    Ok(active
+        .as_ref()
+        .filter(|batch| batch.project == project)
+        .into_iter()
         .flat_map(|batch| &batch.sources)
-        .flat_map(|(id, source)| source.groups.iter().flat_map(move |group|
-            group.notes.iter().map(move |note| (format!("{id}/{}", note.key), group.topic.clone()))))
+        .flat_map(|(id, source)| {
+            source.groups.iter().flat_map(move |group| {
+                group
+                    .notes
+                    .iter()
+                    .map(move |note| (format!("{id}/{}", note.key), group.topic.clone()))
+            })
+        })
         .collect())
 }
 fn invalid(message: impl Into<String>) -> (StatusCode, String) {
@@ -222,7 +348,7 @@ pub(in crate::backend) fn execute(
                 .into_iter()
                 .filter(|source| ids.contains(&source.source_id.as_str()))
                 .collect();
-            let result = json!({"sources":listed,"topics":topics});
+            let result = json!({"scanId":batch_id,"sources":listed,"topics":topics});
             if serde_json::to_vec(&result)
                 .map_err(|_| invalid("素材结果无法返回"))?
                 .len()

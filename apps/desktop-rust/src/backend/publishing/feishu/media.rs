@@ -9,6 +9,7 @@ use tauri::Url;
 
 const MAX_SIZE: u64 = 512 * 1024 * 1024;
 
+#[derive(Clone)]
 pub(in crate::backend::publishing) struct Attachment {
     pub(in crate::backend::publishing) name: String,
     pub(in crate::backend::publishing) size: u64,

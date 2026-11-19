@@ -23,6 +23,11 @@ mod account_safety;
 mod local;
 mod sources;
 mod import_schedule;
+mod import_preview;
+mod collation;
+pub(super) use import_preview::{handle as handle_import_preview, Previews as ImportPreviews};
+#[cfg(target_os = "macos")]
+pub(super) use import_preview::preview as preview_import_command;
 pub(super) use import_schedule::handle as validate_import_schedule;
 #[cfg(target_os = "macos")]
 pub(super) use import_schedule::validate as validate_import_schedule_command;

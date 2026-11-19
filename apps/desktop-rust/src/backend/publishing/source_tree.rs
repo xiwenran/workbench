@@ -14,9 +14,9 @@ use std::{
 const MAX_MEDIA_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(Clone)]
-pub(super) struct ScanMedia {
-    pub(super) name: String,
-    pub(super) size: u64,
+pub(in crate::backend::publishing) struct ScanMedia {
+    pub(in crate::backend::publishing) name: String,
+    pub(in crate::backend::publishing) size: u64,
     relative: PathBuf,
     identity: Identity,
     modified: SystemTime,
@@ -52,18 +52,42 @@ impl ScanMedia {
     }
 
     pub(super) fn open(&self, root: &Dir) -> Result<File, String> {
-        let (file, identity, size, modified) = open_relative(root, &self.relative)?;
-        if self.identity != identity || self.size != size || self.modified != modified {
-            return Err("素材自扫描后已变化，请重新扫描".into());
-        }
+        let file = self.checked_file(root)?;
         let mut snapshot = tempfile::tempfile().map_err(|_| "无法暂存本次素材预览")?;
-        if digest(file, size, Some(&mut snapshot))? != self.digest {
+        if digest(file, self.size, Some(&mut snapshot))? != self.digest {
             return Err("素材自扫描后已变化，请重新扫描".into());
         }
         snapshot
             .seek(SeekFrom::Start(0))
             .map_err(|_| "暂存素材预览不可读取")?;
         Ok(snapshot)
+    }
+
+    fn checked_file(&self, root: &Dir) -> Result<File, String> {
+        let (file, identity, size, modified) = open_relative(root, &self.relative)?;
+        if self.identity != identity || self.size != size || self.modified != modified {
+            return Err("素材自扫描后已变化，请重新扫描".into());
+        }
+        Ok(file)
+    }
+
+    pub(super) fn verify(&self, root: &Dir) -> Result<(), String> {
+        if self.size == 0 || digest(self.checked_file(root)?, self.size, None)? != self.digest {
+            return Err("素材为空或自扫描后已变化，请重新扫描".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn import_proof(&self) -> Value {
+        json!({"name":self.name,"relativePath":self.relative,"size":self.size,
+            "digest":self.sha256()})
+    }
+
+    pub(in crate::backend::publishing) fn sha256(&self) -> String {
+        self.digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     fn read(
@@ -220,7 +244,7 @@ pub(super) struct Group {
 
 pub(super) struct Note {
     pub(super) key: String,
-    folder: String,
+    pub(super) folder: String,
     pub(super) images: Vec<ScanMedia>,
     pub(super) videos: Vec<ScanMedia>,
     warnings: Vec<String>,
@@ -244,7 +268,7 @@ impl Group {
                     .collect::<Result<Vec<_>, _>>()
             };
             notes.push(
-                json!({"sourceId":source,"noteKey":id,"topic":self.topic,"folderName":note.folder,
+                json!({"sourceId":source,"scanId":batch,"noteKey":id,"topic":self.topic,"folderName":note.folder,
                 "images":media(&note.images)?,"videos":media(&note.videos)?,
                 "imageCount":note.images.len(),"videoCount":note.videos.len(),
                 "hasVideo":!note.videos.is_empty(),"warnings":note.warnings}),
