@@ -12,7 +12,9 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
+    fs::File,
     path::Path,
+    time::{Duration, Instant},
 };
 use uuid::Uuid;
 
@@ -167,7 +169,7 @@ impl Job {
             Encoder::load(backend.engine.runtime.resources()).map_err(|error| error.to_string())?;
         let mut music_workspace: Option<tempfile::TempDir> = None;
         let mut staged_track: Option<(String, tempfile::NamedTempFile)> = None;
-        for group in self.groups {
+        for group in &self.groups {
             check_running(backend, job)?;
             verify_output_project(backend, job, project, identity)?;
             let directory = unique_directory(visuals, &group.name)?;
@@ -175,12 +177,6 @@ impl Job {
             for key in &group.keys {
                 check_running(backend, job)?;
                 let template = &self.templates[key];
-                let background = decode(&unchanged(
-                    backgrounds,
-                    &template.background,
-                    MAX_PREVIEW,
-                    &template.digest,
-                )?)?;
                 let scratch = tempfile::Builder::new()
                     .prefix(".page-video-")
                     .tempdir_in(&directory)
@@ -213,35 +209,15 @@ impl Job {
                 } else {
                     None
                 };
-                encoder
-                    .render(
-                        &pending,
-                        group.inputs.len(),
-                        &self.timeline,
-                        soundtrack,
-                        |index| {
-                            let source = &group.inputs[index];
-                            let page = decode(&unchanged(
-                                &source.root,
-                                &source.file,
-                                MAX_INPUT,
-                                &source.digest,
-                            )?)?;
-                            media::compose(
-                                page,
-                                background.clone(),
-                                template.points,
-                                Fit::Cover,
-                                self.width,
-                                template.output,
-                                self.strength,
-                                Surface::Screen,
-                            )
-                            .map_err(str::to_owned)
-                        },
-                        active,
-                    )
-                    .map_err(|error| error.to_string())?;
+                self.render(
+                    &encoder,
+                    &pending,
+                    group,
+                    template,
+                    backgrounds,
+                    soundtrack,
+                    active,
+                )?;
                 active()?;
                 verify_output_project(backend, job, project, identity)?;
                 let label = safe_name(template.info["name"].as_str().unwrap_or(key));
@@ -279,4 +255,150 @@ impl Job {
         }
         Ok(())
     }
+
+    fn render(
+        &self,
+        encoder: &Encoder,
+        file: &Path,
+        group: &Group,
+        template: &Template,
+        backgrounds: &Path,
+        soundtrack: Option<Soundtrack<'_>>,
+        active: impl Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let background = decode(&unchanged(
+            backgrounds,
+            &template.background,
+            MAX_PREVIEW,
+            &template.digest,
+        )?)?;
+        encoder
+            .render(
+                file,
+                group.inputs.len(),
+                &self.timeline,
+                soundtrack,
+                |index| {
+                    let source = &group.inputs[index];
+                    let page = decode(&unchanged(
+                        &source.root,
+                        &source.file,
+                        MAX_INPUT,
+                        &source.digest,
+                    )?)?;
+                    media::compose(
+                        page,
+                        background.clone(),
+                        template.points,
+                        Fit::Cover,
+                        self.width,
+                        template.output,
+                        self.strength,
+                        Surface::Screen,
+                    )
+                    .map_err(str::to_owned)
+                },
+                active,
+            )
+            .map_err(|error| error.to_string())
+    }
+}
+
+pub(super) fn preview(
+    backend: &Backend,
+    root: &Path,
+    project: &str,
+    project_root: &Path,
+    input: &Value,
+) -> Result<(File, Option<String>), String> {
+    let keys = input["templateKeys"]
+        .as_array()
+        .filter(|keys| (1..=100).contains(&keys.len()))
+        .ok_or("请选择屏幕模板")?;
+    let screen = keys
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|key| {
+            template(root, key).is_ok_and(|template| template.info["template_type"] == "screen")
+        })
+        .ok_or("翻页预览请选择屏幕模板")?;
+    let plan = preview_plan(input, screen)?;
+    let mut job = Job::load(backend, root, project, project_root, &plan)?;
+    job.width = 960;
+    let group = &job.groups[0];
+    let template = &job.templates[screen];
+    let encoder =
+        Encoder::load(backend.engine.runtime.resources()).map_err(|error| error.to_string())?;
+    let output = tempfile::Builder::new()
+        .suffix(".mp4")
+        .tempfile()
+        .map_err(|_| "无法暂存翻页预览")?;
+    let scratch = tempfile::tempdir().map_err(|_| "无法创建翻页预览暂存目录")?;
+    let selected = job.music.pick();
+    let frozen = selected
+        .map(|track| track.stage(scratch.path()))
+        .transpose()?;
+    let soundtrack = selected
+        .zip(frozen.as_ref())
+        .map(|(track, file)| Soundtrack {
+            path: file.path(),
+            format: track.format,
+            volume: job.music.volume,
+        });
+    let end = Instant::now() + Duration::from_secs(45);
+    job.render(
+        &encoder,
+        output.path(),
+        group,
+        template,
+        &root.join("backgrounds"),
+        soundtrack,
+        || {
+            if backend.closing.load(std::sync::atomic::Ordering::Acquire) {
+                return Err("工作台正在关闭".into());
+            }
+            if Instant::now() >= end {
+                return Err("快速翻页预览超时".into());
+            }
+            Ok(())
+        },
+    )?;
+    Ok((output.into_file(), selected.map(|track| track.name.clone())))
+}
+
+fn preview_plan(input: &Value, screen: &str) -> Result<Value, String> {
+    let pages = input["sources"]
+        .as_array()
+        .filter(|sources| sources.len() >= 2)
+        .ok_or("预览需要至少两张页面")?;
+    Ok(
+        json!({"kind":"page-video","groups":[{"id":"preview","name":"翻页预览",
+          "sources":&pages[..2],"templateKeys":[screen]}],
+        "holdSeconds":0.5,"turnSeconds":0.7,"fps":15,"direction":input["direction"],"maxWidth":0,
+        "realismEnabled":input["realismEnabled"],"realismStrength":input["realismStrength"],
+        "musicMode":input.get("musicMode").cloned().unwrap_or(json!("none")),
+        "musicIds":input.get("musicIds").cloned().unwrap_or(json!([])),
+        "musicVolume":input.get("musicVolume").cloned().unwrap_or(json!(35))}),
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn rongjing_page_video_quick_preview_uses_two_pages_and_keeps_music_settings() {
+    let result = preview_plan(
+        &json!({"sources":[{"sourceId":"one"},{"sourceId":"two"},{"sourceId":"three"}],
+        "direction":"left_to_right","realismEnabled":true,"realismStrength":65,
+        "musicMode":"fixed","musicIds":["track"],"musicVolume":42}),
+        "screen",
+    )
+    .unwrap();
+    assert_eq!(
+        result["groups"][0]["sources"],
+        json!([{"sourceId":"one"},{"sourceId":"two"}])
+    );
+    assert_eq!(result["groups"][0]["templateKeys"], json!(["screen"]));
+    assert_eq!(result["fps"], 15);
+    assert_eq!(result["holdSeconds"], 0.5);
+    assert_eq!(result["musicIds"], json!(["track"]));
+    assert_eq!(result["musicVolume"], 42);
 }

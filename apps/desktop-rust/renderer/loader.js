@@ -258,6 +258,7 @@ const elements = new Map([
   [52, document.getElementById('rongjing-collage-preview')],
   [53, document.getElementById('rongjing-collage-sources')],
   [54, document.getElementById('rongjing-clean-source')],
+  [55, document.getElementById('rongjing-page-video-preview')],
 ]);
 let wasm;
 let eventSource;
@@ -4294,6 +4295,20 @@ try {
   const collageSettings = document.getElementById('rongjing-collage-settings');
   bindCleanPreview();
   bindRongjingMusic();
+  document.getElementById('rongjing-page-video-preview-start').addEventListener('click', () => {
+    const form = new FormData(rongjingForm);
+    const input = {...Object.fromEntries(form),templateKeys:form.getAll('templateKeys'),pageMusicIds:form.getAll('pageMusicIds')};
+    transfer(JSON.stringify(input), (ptr,len) => wasm.preview_rongjing_page_video(ptr,len));
+  });
+  const pageSettings = document.getElementById('rongjing-page-video-settings');
+  pageSettings.addEventListener('toggle', () => {
+    if (!pageSettings.open) wasm.clear_rongjing_page_video_preview();
+  });
+  rongjingForm.addEventListener('change', event => {
+    if (['templateKeys','pageDirection','pageMusicMode','pageMusicIds','pageMusicVolume','realismEnabled','realismStrength'].includes(event.target.name)) {
+      wasm.clear_rongjing_page_video_preview();
+    }
+  });
   bindRongjingBackgroundSettings();
   bindCollageSources();
   bindCollageTemplates(collageSettings);

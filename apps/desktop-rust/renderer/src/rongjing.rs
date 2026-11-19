@@ -13,6 +13,7 @@ const HISTORY: u32 = 18;
 const COLLAGE_PREVIEW: u32 = 52;
 const COLLAGE_SOURCES: u32 = 53;
 const CLEAN_SOURCES: u32 = 54;
+const PAGE_VIDEO_PREVIEW:u32=55;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Request {
@@ -23,6 +24,7 @@ enum Request {
     History,
     Selected,
     CollagePreview,
+    PageVideoPreview,
 }
 
 #[derive(Default)]
@@ -46,6 +48,7 @@ struct Page {
     collage_items: Vec<(usize, bool)>,
     collage_current: Option<usize>,
     collage_page: usize,
+    page_video_preview_current:bool,
 }
 
 thread_local! { static PAGE: RefCell<Page> = RefCell::new(Page::default()); }
@@ -66,6 +69,8 @@ pub(super) fn workspace(value: &Value) {
                 page.collage_page = 0;
                 markup_for(COLLAGE_SOURCES, "");
                 page.render_clean_sources();
+                page.page_video_preview_current=false;
+                markup_for(PAGE_VIDEO_PREVIEW,"");
                 page.group.clear();
                 page.job = Value::Null;
                 page.submission = None;
@@ -89,6 +94,22 @@ pub(super) fn receive(id: u32, status: u32, value: Option<&Value>) -> bool {
         let Some(request) = page.requests.remove(&id) else {
             return false;
         };
+        if request == Request::PageVideoPreview {
+            if std::mem::take(&mut page.page_video_preview_current) {
+                let preview=value.filter(|data|status==201 && data["status"]=="completed"
+                    && data["kind"]=="page-video" && page.project.as_deref()==data["projectId"].as_str());
+                if let Some(id)=preview.and_then(|data|data["previewId"].as_str()).filter(|id|thread_id(id)){
+                    let track=preview.and_then(|data|data["music"].as_str()).map(escape);
+                    let mut output=format!("<video src=\"/api/rongjing/previews/{id}\" controls preload=\"metadata\" playsinline aria-label=\"快速翻页预览\"></video>");
+                    if let Some(track)=track{write!(output,"<p>配乐 · {track}</p>").unwrap();}
+                    markup_for(PAGE_VIDEO_PREVIEW,&output);
+                } else {
+                    let error=value.and_then(|data|data["error"].as_str()).unwrap_or("翻页预览未生成");
+                    markup_for(PAGE_VIDEO_PREVIEW,&format!("<p>{}</p>",escape(error)));
+                }
+            }
+            return true;
+        }
         if request == Request::CollagePreview {
             if std::mem::take(&mut page.collage_response_current) {
                 let preview = value.filter(|data| status == 200 &&
@@ -234,6 +255,8 @@ pub extern "C" fn begin_rongjing_import() -> u32 {
         page.importing = true;
         page.next_collage_preview = None;
         page.collage_response_current = false;
+        page.page_video_preview_current=false;
+        markup_for(PAGE_VIDEO_PREVIEW,"");
         if page.collage_open {
             markup_for(COLLAGE_PREVIEW, "<p>正在导入图片…</p>");
         }
@@ -322,15 +345,14 @@ pub unsafe extern "C" fn submit_rongjing(ptr: *mut u8, len: usize) {
             }
             let sources: Vec<_> = page.sources.iter().map(|(id,_)|json!({"sourceId":id})).collect();
             let time=|key:&str| value[key].as_str().and_then(|text|text.parse::<f64>().ok());
-            json!({"kind":"page-video","submissionId":id,
-                "groups":[{"id":"rongjing","name":page.group,"sources":sources,"templateKeys":keys}],
-                "holdSeconds":time("pageHold"),"turnSeconds":time("pageTurn"),
-                "fps":value["pageFps"].as_str().and_then(|text|text.parse::<u8>().ok()),
-                "direction":value["pageDirection"],"maxWidth":value["maxWidth"].as_str().and_then(|text|text.parse::<u32>().ok()).unwrap_or(0),
-                "realismEnabled":value["realismEnabled"]=="on",
-                "realismStrength":value["realismStrength"].as_str().and_then(|text|text.parse::<u8>().ok()).unwrap_or(0),
-                "musicMode":value["pageMusicMode"],"musicIds":value["pageMusicIds"],
-                "musicVolume":value["pageMusicVolume"].as_str().and_then(|text|text.parse::<u8>().ok()).unwrap_or(35)})
+            let mut payload=page_video_settings(&value);
+            payload["submissionId"]=json!(id);
+            payload["groups"]=json!([{"id":"rongjing","name":page.group,"sources":sources,"templateKeys":keys}]);
+            payload["holdSeconds"]=json!(time("pageHold"));
+            payload["turnSeconds"]=json!(time("pageTurn"));
+            payload["fps"]=json!(value["pageFps"].as_str().and_then(|text|text.parse::<u8>().ok()));
+            payload["maxWidth"]=json!(value["maxWidth"].as_str().and_then(|text|text.parse::<u32>().ok()).unwrap_or(0));
+            payload
         } else if value["mode"] == "ai-background" {
             let Some(count) = value["aiCount"].as_str().and_then(|text|text.parse::<u8>().ok()).filter(|count|(1..=8).contains(count)) else {
                 page.notice="生成张数须为 1 至 8。".into();
@@ -367,6 +389,50 @@ pub unsafe extern "C" fn submit_rongjing(ptr: *mut u8, len: usize) {
             page.render_controls();
         }
     });
+}
+
+fn page_video_settings(value:&Value)->Value {
+    json!({"kind":"page-video","direction":value["pageDirection"],
+        "realismEnabled":value["realismEnabled"]=="on",
+        "realismStrength":value["realismStrength"].as_str().and_then(|text|text.parse::<u8>().ok()).unwrap_or(0),
+        "musicMode":value["pageMusicMode"],"musicIds":value["pageMusicIds"],
+        "musicVolume":value["pageMusicVolume"].as_str().and_then(|text|text.parse::<u8>().ok()).unwrap_or(35)})
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn preview_rongjing_page_video(ptr:*mut u8,len:usize){
+    let bytes=Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr,len));
+    let Ok(value)=serde_json::from_slice::<Value>(&bytes) else{return;};
+    PAGE.with(|page|{
+        let mut page=page.borrow_mut();
+        let Some(project)=page.project.clone() else{return;};
+        if page.pending(Request::PageVideoPreview) {
+            markup_for(PAGE_VIDEO_PREVIEW,"<p>上一份短样还在生成，结束后可重新预览。</p>");
+            return;
+        }
+        if page.importing || page.running() || page.pending(Request::Start) {
+            markup_for(PAGE_VIDEO_PREVIEW,"<p>请等待当前任务结束。</p>");
+            return;
+        }
+        let keys:Vec<_>=value["templateKeys"].as_array().into_iter().flatten().filter_map(Value::as_str)
+            .filter(|key|page.templates.iter().any(|template|template==key)).collect();
+        if page.sources.len()<2 || keys.is_empty(){
+            markup_for(PAGE_VIDEO_PREVIEW,"<p>请选择至少两张页面和一个屏幕模板。</p>");
+            return;
+        }
+        let mut payload=page_video_settings(&value);
+        payload["sources"]=json!(page.sources.iter().take(2).map(|(id,_)|json!({"sourceId":id})).collect::<Vec<_>>());
+        payload["templateKeys"]=json!(keys);
+        page.page_video_preview_current=true;
+        markup_for(PAGE_VIDEO_PREVIEW,"<p>正在生成翻页短样…</p>");
+        page.write(Request::PageVideoPreview,&format!("/api/projects/{project}/rongjing/preview-jobs"),payload);
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn clear_rongjing_page_video_preview(){
+    PAGE.with(|page|page.borrow_mut().page_video_preview_current=false);
+    markup_for(PAGE_VIDEO_PREVIEW,"");
 }
 
 #[no_mangle]

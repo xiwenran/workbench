@@ -62,7 +62,17 @@ struct PreviewFile {
     file: fs::File,
     size: usize,
     original: Option<(fs::File, usize)>,
-    cleanup: Option<(String, (u32, u32))>,
+    job: Option<PreviewJob>,
+}
+
+struct PreviewJob {
+    project:String,
+    kind:PreviewKind,
+}
+
+enum PreviewKind {
+    Clean(u32,u32),
+    PageVideo(Option<String>),
 }
 
 fn keep_preview(
@@ -77,7 +87,7 @@ fn keep_preview_assets(
     files: &mut VecDeque<PreviewFile>,
     file: fs::File,
     original: Option<fs::File>,
-    cleanup: Option<(String, (u32, u32))>,
+    job:Option<PreviewJob>,
     budget: usize,
 ) -> Result<String,String> {
     let size_of = |file:&fs::File| file.metadata().map_err(|_|"无法核对预览文件").map(|meta|meta.len());
@@ -95,7 +105,7 @@ fn keep_preview_assets(
     }
     let id = Uuid::new_v4().to_string();
     files.push_back(PreviewFile { id: id.clone(),file,size,
-        original:original.map(|file|(file,original_size as usize)),cleanup });
+        original:original.map(|file|(file,original_size as usize)),job });
     Ok(id)
 }
 
@@ -124,11 +134,21 @@ fn preview_variant(files:&mut VecDeque<PreviewFile>,id:&str,original:bool)->Resu
     read.map(Some).map_err(|_| "预览文件不可读取".into())
 }
 
-fn clean_preview_record(id:&str,project:&str,(width,height):(u32,u32))->Value {
-    json!({"previewId":id,"projectId":project,"kind":"dewatermark","status":"completed",
-        "progress":{"done":1,"total":1},"width":width,"height":height,
-        "previewUrl":format!("/api/rongjing/previews/{id}"),
-        "sourcePreviewUrl":format!("/api/rongjing/previews/{id}?variant=original")})
+fn preview_record(id:&str,job:&PreviewJob)->Value {
+    let mut output=json!({"previewId":id,"projectId":job.project,"status":"completed",
+        "progress":{"done":1,"total":1},"previewUrl":format!("/api/rongjing/previews/{id}")});
+    match &job.kind {
+        PreviewKind::Clean(width,height)=>{
+            output["kind"]=json!("dewatermark");
+            output["width"]=json!(width); output["height"]=json!(height);
+            output["sourcePreviewUrl"]=json!(format!("/api/rongjing/previews/{id}?variant=original"));
+        }
+        PreviewKind::PageVideo(music)=>{
+            output["kind"]=json!("page-video");
+            output["music"]=json!(music);
+        }
+    }
+    output
 }
 
 pub(super) fn remove_project(
@@ -172,8 +192,8 @@ pub(super) enum Action {
     UploadPreviewSample,
     CreatePreview,
     CollagePreview(String),
-    CleanPreview(String),
-    ReadCleanPreview(String,String),
+    StartMediaPreview(String),
+    ReadMediaPreview(String,String),
     Music,
     MusicTrack(String),
     UploadMusic(String),
@@ -244,8 +264,8 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
                 }
                 (&Method::POST, ["jobs" | "operations"]) => Some(Action::Start(project)),
                 (&Method::POST, ["collage-preview"]) => Some(Action::CollagePreview(project)),
-                (&Method::POST, ["preview-jobs"]) => Some(Action::CleanPreview(project)),
-                (&Method::GET, ["preview-jobs", id]) if is_thread_id(id) => Some(Action::ReadCleanPreview(project, (*id).into())),
+                (&Method::POST, ["preview-jobs"]) => Some(Action::StartMediaPreview(project)),
+                (&Method::GET, ["preview-jobs", id]) if is_thread_id(id) => Some(Action::ReadMediaPreview(project, (*id).into())),
                 (&Method::GET, ["jobs"]) => Some(Action::History(project)),
                 (&Method::GET, ["jobs", job]) if is_thread_id(job) => {
                     Some(Action::Job(project, (*job).into()))
@@ -302,7 +322,7 @@ pub(super) async fn handle(
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample if is_binary => Some(MAX_INPUT),
         Action::Upload(_) | Action::UploadBackground | Action::UploadPreviewSample => Some(28_000_256),
         Action::CreateTemplate | Action::UpdateTemplate(_) | Action::DetectTemplate | Action::CreatePreview
-            | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) | Action::CleanPreview(_) => Some(16 * 1024),
+            | Action::SaveCollageTemplate(_) | Action::TrashCollageTemplate(_) | Action::StartMediaPreview(_) => Some(16 * 1024),
         Action::SaveCollageTexts => Some(32 * 1024),
         Action::Start(_) | Action::CollagePreview(_) => Some(2 * 1024 * 1024),
         _ => None,
@@ -367,7 +387,7 @@ fn execute(
     let result = match action {
         Action::Templates => {
             let (templates, unreadable) = templates(&root)?;
-            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"dewatermark":true,"dewatermarkPreview":true,"aiBackground":true,"pageVideo":true,"bgm":true,"diversify":true,"resolution":true,"templateOutputSize":true,"realism":true},
+            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"dewatermark":true,"dewatermarkPreview":true,"aiBackground":true,"pageVideo":true,"pageVideoPreview":true,"bgm":true,"diversify":true,"resolution":true,"templateOutputSize":true,"realism":true},
                 "templates":templates.iter().map(Template::dto).collect::<Vec<_>>(),"unreadableKeys":unreadable})
         }
         Action::Background(key) => {
@@ -455,28 +475,41 @@ fn execute(
         }
         Action::ReadPreview(id) => {
             let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
+            let movie=previews.results.iter().find(|entry|entry.id==id).and_then(|entry|entry.job.as_ref())
+                .is_some_and(|job|matches!(job.kind,PreviewKind::PageVideo(_)));
+            let mime=if !original&&movie{"video/mp4"}else{"image/png"};
             return Ok(match preview_variant(&mut previews.results, &id, original)? {
-                Some(bytes) => template_preview_response(bytes, preview_range),
+                Some(bytes) => media_preview_response(bytes, mime, preview_range),
                 None => error(StatusCode::NOT_FOUND, "预览已过期，请重新生成"),
             });
         }
-        Action::CleanPreview(project) => {
+        Action::StartMediaPreview(project) => {
             let input:Value=serde_json::from_slice(&body).map_err(|_|"预览参数无效")?;
-            if input["kind"]!="dewatermark" {return Err("请选择去水印预览".into());}
             let project_root=project_root(backend,&project)?;
             let _renderer=backend.rongjing.renderer.lock().map_err(|_|"图片处理暂不可用")?;
-            let (result, original, size)=clean::preview(backend,&project,&project_root,&input)?;
+            let (result,original,kind)=match input["kind"].as_str(){
+                Some("dewatermark")=>{
+                    let (result,original,(w,h))=clean::preview(backend,&project,&project_root,&input)?;
+                    (result,Some(original),PreviewKind::Clean(w,h))
+                }
+                Some("page-video")=>{
+                    let (result,music)=page_video::preview(backend,&root,&project,&project_root,&input)?;
+                    (result,None,PreviewKind::PageVideo(music))
+                }
+                _=>return Err("请选择有效的预览类型".into())
+            };
             let mut previews=backend.rongjing.previews.lock().map_err(|_|"预览暂不可用")?;
-            let id=keep_preview_assets(&mut previews.results,result,Some(original),Some((project.clone(),size)),MAX_PREVIEW)?;
-            return Ok(json_response(StatusCode::CREATED,clean_preview_record(&id,&project,size)));
+            let id=keep_preview_assets(&mut previews.results,result,original,Some(PreviewJob{project,kind}),MAX_PREVIEW)?;
+            let job=previews.results.back().and_then(|entry|entry.job.as_ref()).ok_or("预览未登记")?;
+            return Ok(json_response(StatusCode::CREATED,preview_record(&id,job)));
         }
-        Action::ReadCleanPreview(project,id) => {
+        Action::ReadMediaPreview(project,id) => {
             project_root(backend,&project)?;
             let previews=backend.rongjing.previews.lock().map_err(|_|"预览暂不可用")?;
-            let size=previews.results.iter().find(|entry|entry.id==id)
-                .and_then(|entry|entry.cleanup.as_ref()).filter(|(owner,_)|owner==&project)
-                .map(|(_,size)|*size).ok_or("预览已过期，请重新生成")?;
-            clean_preview_record(&id,&project,size)
+            let job=previews.results.iter().find(|entry|entry.id==id)
+                .and_then(|entry|entry.job.as_ref()).filter(|job|job.project==project)
+                .ok_or("预览已过期，请重新生成")?;
+            preview_record(&id,job)
         }
         Action::CollagePreview(project) => {
             let input: Value = serde_json::from_slice(&body).map_err(|_| "拼图预览参数无效")?;
@@ -825,7 +858,7 @@ fn render_template_preview(root: &Path, input: &Value, source: &[u8]) -> Result<
     Ok(file)
 }
 
-fn template_preview_response(bytes: Vec<u8>, range: Option<&str>) -> Response<Body> {
+fn media_preview_response(bytes: Vec<u8>, mime:&'static str, range: Option<&str>) -> Response<Body> {
     let bytes = Bytes::from(bytes);
     let size = bytes.len();
     let (status, body, content_range) = match range {
@@ -839,7 +872,7 @@ fn template_preview_response(bytes: Vec<u8>, range: Option<&str>) -> Response<Bo
             Err(()) => (StatusCode::RANGE_NOT_SATISFIABLE, Bytes::new(), Some(format!("bytes */{size}"))),
         },
     };
-    let mut result = response(status, "image/png", body);
+    let mut result = response(status, mime, body);
     result.headers_mut().insert(header::ACCEPT_RANGES, header::HeaderValue::from_static("bytes"));
     if let Some(range) = content_range {
         result.headers_mut().insert(header::CONTENT_RANGE, range.parse().expect("numeric range"));
@@ -881,7 +914,7 @@ fn rongjing_template_preview_returns_the_current_render_without_saving() {
     assert_eq!(*picture.get_pixel(3, 3), background);
     assert_eq!(*picture.get_pixel(160, 120), sample);
     assert_eq!(preview_bytes(&mut store.results, &preview_id).unwrap().unwrap(), bytes);
-    let ranged = template_preview_response(bytes.clone(), Some("bytes=0-7"));
+    let ranged = media_preview_response(bytes.clone(),"image/png", Some("bytes=0-7"));
     assert_eq!(ranged.status(), StatusCode::PARTIAL_CONTENT);
     assert_eq!(
         ranged.headers()[header::CONTENT_RANGE].to_str().unwrap(),
