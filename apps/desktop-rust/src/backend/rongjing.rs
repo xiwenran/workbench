@@ -631,21 +631,8 @@ pub(super) fn execute(
         }
         Action::CreatePreview => {
             let input: Value = serde_json::from_slice(&body).map_err(|_| "预览参数无效")?;
-            let source = input["sourceBackgroundId"].as_str().ok_or("请先选择试样图")?;
-            let sample = if is_thread_id(source) {
-                let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
-                preview_bytes(&mut previews.samples, source)?
-                    .ok_or("试样图已过期，请重新选择")?
-            } else {
-                let (path, directory) = uploaded_background(&root, source)?;
-                read_file(&directory, &path, MAX_INPUT)?
-            };
-            let id = {
-                let _renderer = backend.rongjing.renderer.lock().map_err(|_| "图片处理暂不可用")?;
-                let file = render_template_preview(&root, &input, &sample)?;
-                let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
-                keep_preview(&mut previews.results, file, MAX_PREVIEW)?
-            };
+            let file = render_selected_template_preview(backend, &root, &input)?;
+            let id = register_template_preview(backend, file)?;
             let mut result = json!({"previewId": id, "previewUrl": format!("/api/rongjing/previews/{id}")});
             let cleanup = backend.rongjing.registration.lock().map_err(|_| "融景数据当前不可用".to_owned())
                 .and_then(|_guard| cache::automatic(&root, &backend.workspace));
@@ -1201,6 +1188,38 @@ fn render_template_preview(root: &Path, input: &Value, source: &[u8]) -> Result<
         .write_to(&mut file, ImageFormat::Png)
         .map_err(|_| "无法生成预览 PNG")?;
     Ok(file)
+}
+
+fn render_selected_template_preview(backend: &Backend, root: &Path, input: &Value) -> Result<fs::File, String> {
+    let source = input["sourceBackgroundId"].as_str().ok_or("请先选择试样图")?;
+    let sample = if is_thread_id(source) {
+        let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
+        preview_bytes(&mut previews.samples, source)?.ok_or("试样图已过期，请重新选择")?
+    } else {
+        let (path, directory) = uploaded_background(root, source)?;
+        read_file(&directory, &path, MAX_INPUT)?
+    };
+    let _renderer = backend.rongjing.renderer.lock().map_err(|_| "图片处理暂不可用")?;
+    render_template_preview(root, input, &sample)
+}
+
+fn register_template_preview(backend: &Backend, file: fs::File) -> Result<String, String> {
+    let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
+    keep_preview(&mut previews.results, file, MAX_PREVIEW)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn template_preview_for_cli(backend: &Backend, input: &Value, limit: usize) -> Result<(String, Vec<u8>), String> {
+    if backend.closing.load(Ordering::Acquire) { return Err("工作台正在关闭".into()); }
+    let mut output = render_selected_template_preview(backend, &backend.engine.app_data.join("rongjing"), input)?;
+    let length = output.metadata().map_err(|_| "预览文件不可读取")?.len();
+    if length == 0 || length > limit as u64 { return Err("预览图片超过命令行返回上限，请使用较小的背景图片".into()); }
+    output.rewind().map_err(|_| "预览文件不可读取")?;
+    let mut bytes = Vec::with_capacity(length as usize);
+    (&mut output).take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|_| "预览文件不可读取")?;
+    if bytes.len() as u64 != length { return Err("本次预览文件长度不符".into()); }
+    let id = register_template_preview(backend, output)?;
+    Ok((id, bytes))
 }
 
 fn media_preview_response(bytes: Vec<u8>, mime:&'static str, range: Option<&str>) -> Response<Body> {

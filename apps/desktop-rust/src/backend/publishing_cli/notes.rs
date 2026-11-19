@@ -1,11 +1,12 @@
-use super::{decode, Backend};
+use super::{decode, Backend, RESPONSE_LIMIT, STANDARD};
 use crate::{
     backend::rongjing::{self, Action},
     conversations::is_thread_id,
     file_identity::{identify, open_read_only},
 };
+use base64::Engine as _;
 use hyper::body::Bytes;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::{io::Read, path::Path, sync::Arc};
 
 const MAX_IMAGE: u64 = 20 * 1024 * 1024;
@@ -22,6 +23,15 @@ pub(super) fn allowed_fields(
         | "notes:music"
         | "notes:history" => &[],
         "notes:source" | "notes:background" => &["file"],
+        "notes:template-detect" => &["backgroundId", "templateKey", "templateType"],
+        "notes:template-preview" => &[
+            "backgroundId",
+            "templateKey",
+            "templateType",
+            "sourceBackgroundId",
+            "points",
+            "fit",
+        ],
         "notes:asset" => &["file", "kind"],
         "notes:batch" => &[
             "groups",
@@ -115,6 +125,23 @@ pub(super) async fn run(
         .await
         .map_err(|_| "制作任务提交结果未确认，请查询 history 中的原任务")?;
     }
+    if command == "notes:template-preview" {
+        let input = Value::Object(input);
+        let body = serde_json::to_vec(&input).map_err(|_| "预览参数无法编码")?;
+        if body.len() > 16 * 1024 {
+            return Err("模板预览参数过大".into());
+        }
+        let limit = (RESPONSE_LIMIT - 4096) / 4 * 3;
+        let (id, image) = tokio::task::spawn_blocking(move || {
+            rongjing::template_preview_for_cli(&backend, &input, limit)
+        })
+        .await
+        .map_err(|_| "模板预览未完成")??;
+        return Ok(
+            json!({"previewId":id,"previewUrl":format!("/api/rongjing/previews/{id}"),
+            "contentType":"image/png","base64":STANDARD.encode(image)}),
+        );
+    }
     let action = match command {
         "notes:templates" => Action::Templates,
         "notes:collage-templates" => Action::CollageTemplates,
@@ -124,6 +151,7 @@ pub(super) async fn run(
         "notes:history" => Action::History(project.into()),
         "notes:source" => Action::Upload(project.into()),
         "notes:background" => Action::UploadBackground,
+        "notes:template-detect" => Action::DetectTemplate,
         "notes:job" => Action::Job(project.into(), job_id()?),
         "notes:cancel" => Action::Cancel(project.into(), job_id()?),
         _ => return Err("工作台制作命令不支持此操作".into()),
@@ -139,6 +167,9 @@ pub(super) async fn run(
         return decode(reply).await;
     }
     let body = serde_json::to_vec(&input).map_err(|_| "制作命令参数无法编码")?;
+    if command == "notes:template-detect" && body.len() > 16 * 1024 {
+        return Err("模板识别参数过大".into());
+    }
     call(backend, action, Bytes::from(body), false).await
 }
 
@@ -245,6 +276,27 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
     let output = create("export");
     let document = root.join("资料.pptx");
     fs::write(&document, b"isolated office registration fixture").unwrap();
+    let template_background = root.join("background.png");
+    let corners = [
+        [117.0, 96.0],
+        [507.0, 112.0],
+        [492.0, 316.0],
+        [108.0, 305.0],
+    ];
+    image::RgbImage::from_fn(640, 480, |x, y| {
+        let inside = (0..4).all(|index| {
+            let [a, b] = corners[index];
+            let [c, d] = corners[(index + 1) % 4];
+            (c - a) * (f64::from(y) - b) >= (d - b) * (f64::from(x) - a)
+        });
+        image::Rgb(if inside {
+            [28, 30, 33]
+        } else {
+            [156, 138, 118]
+        })
+    })
+    .save(&template_background)
+    .unwrap();
     let call = |command: &str, input: Value, project_id: Option<String>| {
         dispatch(
             Arc::clone(&server.backend),
@@ -265,6 +317,19 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         assert_eq!(context["project"]["id"], project["id"]);
         assert!(call("notes:history", json!({}), Some(uuid::Uuid::new_v4().to_string())).await.is_err());
         assert!(call("notes:collage-templates", json!({}), None).await.is_ok());
+        let background = call("notes:background", json!({"file":template_background}), None).await.unwrap();
+        let sample = call("notes:background", json!({"file":source_path}), None).await.unwrap();
+        let detected = call("notes:template-detect", json!({"backgroundId":background["backgroundId"],"templateType":"screen"}), None).await.unwrap();
+        assert_eq!(detected["points"].as_array().unwrap().len(), 4);
+        let preview = call("notes:template-preview", json!({"backgroundId":background["backgroundId"],"sourceBackgroundId":sample["backgroundId"],
+            "templateType":"screen","points":detected["points"],"fit":"stretch"}), None).await.unwrap();
+        assert!(preview["previewId"].as_str().is_some_and(is_thread_id));
+        assert_eq!(preview["contentType"], "image/png");
+        let data = STANDARD.decode(preview["base64"].as_str().unwrap()).unwrap();
+        let image = image::load_from_memory(&data).unwrap().into_rgb8();
+        assert_eq!(image.dimensions(), (640, 480));
+        assert_eq!(image.get_pixel(320, 200).0, [40, 80, 120]);
+        assert!(call("notes:template-preview", json!({"previewId":preview["previewId"]}), None).await.is_err());
         let asset = call("notes:asset", json!({"file":document,"kind":"office"}), None).await.unwrap();
         assert_eq!(asset["name"], "资料.pptx");
         assert_eq!(asset["bytes"], b"isolated office registration fixture".len());
