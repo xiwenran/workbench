@@ -25,6 +25,7 @@ import { createComponentFetch } from './component-fetch.js';
 import { PerformanceDiagnostics } from './performance-diagnostics.js';
 import { PerformanceSampler } from './performance-sampler.js';
 import { publishingCliPath, startPublishingCli } from './publishing-cli.js';
+import { RongjingDirectories, rongjingDirectorySlot } from "../../../packages/core/src/rongjing-directories.js";
 
 const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, shell, utilityProcess, clipboard, nativeImage, systemPreferences, net } = electron;
 // Resolve the OS vault only when explicitly migrating old encrypted records.
@@ -157,6 +158,7 @@ ipcMain.handle("tuyan:confirm-collaboration", async (event, threadId: string, in
 });
 
 const allowedNativePaths = new Set<string>();
+const rongjingDirectories = new RongjingDirectories(desktopProfile.appData);
 function allowNativePath(target: string) { allowedNativePaths.add(path.resolve(target)); }
 function isAllowedNativePath(target: string) {
   const resolved = path.resolve(target);
@@ -167,49 +169,62 @@ function isAllowedNativePath(target: string) {
 function defaultExistingPath(value: unknown) {
   return typeof value === "string" && path.isAbsolute(value) ? value : undefined;
 }
-ipcMain.handle("tuyan:select-directory", async (event, title: unknown, defaultPath?: unknown) => {
+ipcMain.handle("tuyan:rongjing-export-directory", async (event, scope: unknown) => {
   assertSender(event);
-  const result = await dialog.showOpenDialog(window!, { title: typeof title === "string" && title.length <= 40 ? title : "选择内容项目文件夹", defaultPath: defaultExistingPath(defaultPath), properties: ["openDirectory", "createDirectory"] });
+  const slot = rongjingDirectorySlot(scope);
+  if (slot !== "batch-output" && slot !== "office-output") throw new Error("导出路径类型无效");
+  return (await rongjingDirectories.get(slot)) ?? null;
+});
+ipcMain.handle("tuyan:select-directory", async (event, title: unknown, defaultPath?: unknown, scope?: unknown) => {
+  assertSender(event);
+  const slot = scope === undefined ? undefined : rongjingDirectorySlot(scope);
+  if (slot && slot !== "batch-output" && slot !== "office-output") throw new Error("导出路径类型无效");
+  const remembered = slot && await rongjingDirectories.get(slot);
+  const result = await dialog.showOpenDialog(window!, { title: typeof title === "string" && title.length <= 40 ? title : "选择内容项目文件夹", defaultPath: defaultExistingPath(defaultPath) ?? remembered, properties: ["openDirectory", "createDirectory"] });
   const selected = result.canceled ? null : result.filePaths[0] ?? null;
-  if (selected) allowNativePath(selected);
+  if (selected) {
+    if (slot) await rongjingDirectories.remember(slot, selected);
+    allowNativePath(selected);
+  }
   return selected;
 });
-ipcMain.handle("tuyan:path-exists", async (event, target: unknown) => {
+ipcMain.handle("tuyan:path-exists", async (event, target: unknown, directory?: unknown) => {
   assertSender(event);
   if (typeof target !== "string" || !path.isAbsolute(target)) return false;
-  try { await fs.stat(target); return true; } catch { return false; }
+  try { const info = await fs.stat(target); return directory !== true || info.isDirectory(); } catch { return false; }
 });
 ipcMain.handle("tuyan:select-input", async (event, options: unknown) => {
   assertSender(event);
   if (!options || typeof options !== "object") throw new Error("选择参数无效");
-  const input = options as { mode?: unknown; title?: unknown; defaultPath?: unknown; accept?: unknown; multiple?: unknown; maxBytes?: unknown };
+  const input = options as { mode?: unknown; title?: unknown; defaultPath?: unknown; accept?: unknown; multiple?: unknown; maxBytes?: unknown; rongjingScope?: unknown };
   if (input.mode !== "files" && input.mode !== "directory") throw new Error("选择类型无效");
+  const slot = input.rongjingScope === undefined ? undefined : rongjingDirectorySlot(input.rongjingScope);
+  if (slot && slot !== "batch-input" && slot !== "office-input") throw new Error("导入路径类型无效");
+  const remembered = slot && await rongjingDirectories.get(slot);
   const maxBytes = Number.isInteger(input.maxBytes) && Number(input.maxBytes) > 0 ? Math.min(Number(input.maxBytes), 512 * 1024 * 1024) : 20 * 1024 * 1024;
   const title = typeof input.title === "string" && input.title.length <= 40 ? input.title : (input.mode === "directory" ? "选择文件夹" : "选择文件");
   const extensions = typeof input.accept === "string" ? [...new Set(input.accept.split(",").map(part => part.trim().replace(/^\./, "").toLowerCase()).filter(part => /^[a-z0-9]{1,8}$/.test(part)))] : [];
   const filters = extensions.length ? [{ name: "文件", extensions }] : undefined;
   const result = await dialog.showOpenDialog(window!, {
     title,
-    defaultPath: defaultExistingPath(input.defaultPath),
-    properties: input.mode === "directory" ? ["openDirectory"] : ["openFile", ...(input.multiple === false ? [] : ["multiSelections"])],
+    defaultPath: remembered ?? defaultExistingPath(input.defaultPath),
+    properties: input.mode === "directory" ? ["openDirectory"] : ["openFile", ...(input.multiple === false ? [] : ["multiSelections" as const])],
     filters,
   });
   if (result.canceled || !result.filePaths[0]) return null;
   const selected = result.filePaths.map(file => path.resolve(file));
   selected.forEach(allowNativePath);
   const imageExt = /\.(png|jpe?g|webp|bmp|tiff?)$/i;
-  const listed: { name: string; relativePath: string; path: string }[] = [];
+  let listed: { name: string; relativePath: string; path: string }[] = [];
   async function walk(root: string, rel: string, depth: number) {
     const entries = await fs.readdir(root, { withFileTypes: true });
     const visible = entries.filter(entry => !entry.name.startsWith(".") && !entry.name.startsWith("~$"));
-    const hasSub = visible.some(entry => entry.isDirectory());
     for (const entry of visible) {
       if (entry.isDirectory()) {
-        if (depth === 0 && hasSub) await walk(path.join(root, entry.name), entry.name, depth + 1);
+        if (depth === 0) await walk(path.join(root, entry.name), entry.name, depth + 1);
         continue;
       }
-      if (extensions.length ? extensions.includes(path.extname(entry.name).slice(1).toLowerCase()) : imageExt.test(entry.name)) {
-        if (hasSub && depth === 0) continue;
+      if (entry.isFile() && (extensions.length ? extensions.includes(path.extname(entry.name).slice(1).toLowerCase()) : imageExt.test(entry.name))) {
         listed.push({ name: entry.name, relativePath: rel ? `${rel}/${entry.name}` : entry.name, path: path.join(root, entry.name) });
       }
     }
@@ -217,6 +232,8 @@ ipcMain.handle("tuyan:select-input", async (event, options: unknown) => {
   if (input.mode === "directory") {
     const directory = selected[0]!;
     await walk(directory, path.basename(directory), 0);
+    const grouped = listed.filter(item => path.dirname(item.path) !== directory);
+    if (grouped.length) listed = grouped;
   } else {
     for (const file of selected) listed.push({ name: path.basename(file), relativePath: path.basename(file), path: file });
   }
@@ -228,7 +245,9 @@ ipcMain.handle("tuyan:select-input", async (event, options: unknown) => {
     if (stat.size > maxBytes) throw new Error(maxBytes > 20 * 1024 * 1024 ? "单个素材最多 512 MB" : "请选择 20 MB 以内的图片");
     files.push({ name: item.name, relativePath: item.relativePath, data: await fs.readFile(item.path) });
   }
-  return { directory: input.mode === "directory" ? selected[0]! : path.dirname(selected[0]!), files };
+  const directory = input.mode === "directory" ? selected[0]! : path.dirname(selected[0]!);
+  if (slot && files.length) await rongjingDirectories.remember(slot, directory);
+  return { directory, files };
 });
 ipcMain.handle("tuyan:open-external", async (event, url: unknown) => { assertSender(event); await shell.openExternal(externalUrl(url)); });
 ipcMain.handle("tuyan:copy-text", async (event, value: unknown, ...extra: unknown[]) => {

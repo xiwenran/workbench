@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RongjingJob } from "@core/rongjing-workspace.js";
 import { getNativeBridge } from "../../lib/native-bridge.js";
 import { WorkbenchSelect } from "../WorkbenchSelect.js";
@@ -11,7 +11,79 @@ const write = (key: string, value: string) => { try { localStorage.setItem(key, 
 const recentFolders = (): string[] => { try { const value = JSON.parse(read(RECENT_KEY) ?? "[]"); return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").slice(0, 5) : []; } catch { return []; } };
 const folderName = (folder: string) => folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
 
-export function RongjingOutputFolder({ scope, job, disabled, onDirectoryChange }: { scope: string; job?: RongjingJob; disabled?: boolean; onDirectoryChange: (directory: string) => void }) {
+type OutputProps = { scope: string; job?: RongjingJob; disabled?: boolean; active?: boolean; onDirectoryChange: (directory: string) => void };
+
+export function requiresDesktopOutputFolder() {
+  return !!getNativeBridge()?.selectDirectory;
+}
+
+export function RongjingOutputFolder(props: OutputProps) {
+  if (requiresDesktopOutputFolder() && (props.scope === "batch" || props.scope === "office")) {
+    return <DesktopOutputFolder key={props.scope} {...props} slot={props.scope === "batch" ? "batch-output" : "office-output"} />;
+  }
+  return <ProjectOutputFolder {...props} />;
+}
+
+function DesktopOutputFolder({ scope, slot, job, disabled, active = true, onDirectoryChange }: OutputProps & { slot: "batch-output" | "office-output" }) {
+  const [folder, setFolder] = useState("");
+  const [error, setError] = useState("");
+  const [picking, setPicking] = useState(false);
+  const picked = useRef(false);
+  const lastKey = `tuyan.rongjing.output.${scope}`;
+
+  useEffect(() => {
+    if (!active || picked.current) return;
+    let current = true;
+    onDirectoryChange("");
+    setFolder("");
+    setError("");
+    const bridge = getNativeBridge();
+    async function restore() {
+      try {
+        const last = (await bridge?.rongjingExportDirectory?.(slot)) || read(lastKey);
+        if (!last) return;
+        const available = bridge?.pathExists ? await bridge.pathExists(last, true) : true;
+        if (!current || picked.current) return;
+        if (!available) {
+          setError("上次使用的文件夹暂不可用，请重新选择。");
+          return;
+        }
+        setFolder(last);
+        onDirectoryChange(last);
+      } catch {
+        if (current && !picked.current) setError("无法读取上次的导出文件夹，请重新选择。");
+      }
+    }
+    void restore();
+    return () => { current = false; };
+  }, [active, lastKey, onDirectoryChange, slot]);
+
+  async function pick() {
+    setPicking(true);
+    try {
+      const value = await getNativeBridge()?.selectDirectory("选择导出文件夹", folder || undefined, slot);
+      if (!value) return;
+      picked.current = true;
+      setFolder(value);
+      setError("");
+      write(lastKey, value);
+      onDirectoryChange(value);
+    } catch {
+      setError("无法选择或记住导出文件夹，请重试。");
+    } finally {
+      setPicking(false);
+    }
+  }
+
+  const saved = job?.status === "completed" && job.outputDirectory === folder && folder
+    ? `已保存 ${job.results.length} 个到「${folderName(folder)}」` : "";
+  return <span className="rj-output-folder rj-output-folder--desktop">
+    <button type="button" disabled={disabled || picking} onClick={() => void pick()}>选择导出文件夹…</button>
+    {(error || folder) && <small role={error ? "alert" : "status"} title={folder || undefined}>{error || saved || folder}</small>}
+  </span>;
+}
+
+function ProjectOutputFolder({ scope, job, disabled, onDirectoryChange }: OutputProps) {
   const lastKey = `tuyan.rongjing.output.${scope}`;
   const [folder, setFolder] = useState(() => read(lastKey) ?? PROJECT), [recent, setRecent] = useState(recentFolders);
   const [error, setError] = useState("");

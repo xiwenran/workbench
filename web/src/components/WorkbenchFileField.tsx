@@ -1,30 +1,39 @@
 import { useRef, useState } from "react";
 import { getNativeBridge } from "../lib/native-bridge.js";
 
-export function WorkbenchFileField({ label, ariaLabel, buttonText, selection, hint, accept, multiple, directory, disabled, compact, defaultPath, onFiles, onPickedPath }: {
+export function WorkbenchFileField({ label, ariaLabel, buttonText, selection, hint, accept, multiple, directory, disabled, compact, defaultPath, rongjingScope, onFiles, onPickedPath }: {
   label?: string; ariaLabel?: string; buttonText: string; selection?: string; hint?: string;
   accept?: string; multiple?: boolean; directory?: boolean; disabled?: boolean; compact?: boolean;
   defaultPath?: string;
+  rongjingScope?: "batch-input" | "office-input";
   onFiles: (files: File[]) => void;
   onPickedPath?: (directory: string) => void;
 }) {
   const picker = useRef<HTMLInputElement>(null);
   const [picked, setPicked] = useState("");
+  const [error, setError] = useState("");
   const shownSelection = selection ?? picked;
   async function open() {
+    setError("");
     const bridge = getNativeBridge();
     if (bridge?.selectInput) {
-      const image = !accept || /image|png|jpe?g|webp|bmp|tiff?/i.test(accept);
-      const result = await bridge.selectInput({ mode: directory ? "directory" : "files", title: buttonText, defaultPath, accept, multiple, maxBytes: image && !/\.(ppt|pptx|pptm|doc|docx|docm|mp4|mov|m4v|avi|mkv|webm|mp3|wav|m4a)/i.test(accept ?? "") ? 20 * 1024 * 1024 : 512 * 1024 * 1024 });
-      if (!result?.files.length) return;
-      if (result.directory) onPickedPath?.(result.directory);
-      const files = result.files.map(entry => {
-        const file = new File([entry.data], entry.name);
-        Object.defineProperty(file, "webkitRelativePath", { value: entry.relativePath });
-        return file;
-      });
-      setPicked(directory ? result.directory?.split(/[\\/]/).filter(Boolean).pop() || files[0]!.name : files.length > 1 ? `${files.length} 个文件` : files[0]!.name);
-      onFiles(files);
+      try {
+        const image = !accept || /image|png|jpe?g|webp|bmp|tiff?/i.test(accept);
+        const result = await bridge.selectInput({ mode: directory ? "directory" : "files", title: buttonText, defaultPath, accept, multiple, rongjingScope, maxBytes: image && !/\.(ppt|pptx|pptm|doc|docx|docm|mp4|mov|m4v|avi|mkv|webm|mp3|wav|m4a)/i.test(accept ?? "") ? 20 * 1024 * 1024 : 512 * 1024 * 1024 });
+        if (!result) return;
+        if (!result.files.length) { setError(directory ? "所选文件夹里没有可导入的文件。" : "未找到可导入的文件。"); return; }
+        if (result.directory) onPickedPath?.(result.directory);
+        const files = result.files.map(entry => {
+          const file = new File([entry.data], entry.name);
+          Object.defineProperty(file, "webkitRelativePath", { value: entry.relativePath });
+          return file;
+        });
+        setPicked(directory ? result.directory?.split(/[\\/]/).filter(Boolean).pop() || files[0]!.name : files.length > 1 ? `${files.length} 个文件` : files[0]!.name);
+        onFiles(files);
+      } catch (reason) {
+        const sizeError = reason instanceof Error ? reason.message.match(/请选择 20 MB 以内的图片|单个素材最多 512 MB/) : null;
+        setError(sizeError?.[0] || (directory ? "无法读取所选文件夹，请检查访问权限后重试。" : "无法读取所选文件，请重新选择。"));
+      }
       return;
     }
     picker.current?.click();
@@ -36,7 +45,7 @@ export function WorkbenchFileField({ label, ariaLabel, buttonText, selection, hi
       <button type="button" className="wb-file__button" disabled={disabled} onClick={() => void open()}>{buttonText}</button>
       {shownSelection && <span className="wb-file__selection" title={shownSelection}>{shownSelection}</span>}
     </div>
-    {hint && <p className="wb-file__hint">{hint}</p>}
+    {error ? <p className="wb-file__hint" role="alert">{error}</p> : hint && <p className="wb-file__hint">{hint}</p>}
   </div>;
 }
 

@@ -29,6 +29,53 @@ async function rjFeatureDOM() {
 }
 const rjDataSettings = () => ({ ai: { baseUrl: "https://fixture.example/v1", model: "fixture-image", apiKeyConfigured: false }, cache: { autoCleanup: false, retentionDays: 30 }, capabilities: { secretStorage: false, cacheCleanup: false, backup: true, restore: true, cacheStats: true, manualCacheCleanup: true, clearData: false, skillInstall: false } });
 
+test("桌面资料导出只选文件夹，筛选 PPT 并重开复用目标目录", async context => {
+  const original = { ...workbenchApi };
+  const { root, host, window, click } = await rjFeatureDOM();
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:", hostname: "127.0.0.1", port: "3000" } });
+  Object.defineProperty(window, "top", { configurable: true, value: window });
+  const destination = "/fixture/导出";
+  let remembered = "/fixture/已拔出";
+  Object.defineProperty(window, "tuyanDesktop", { configurable: true, value: {
+    rongjingExportDirectory: async (slot: string) => { assert.equal(slot, "office-output"); return remembered; },
+    pathExists: async (folder: string, directory: boolean) => directory && folder === destination,
+    selectDirectory: async () => (remembered = destination),
+    selectInput: async (options: { mode: string; accept: string; rongjingScope: string }) => {
+      assert.equal(options.mode, "directory");
+      assert.equal(options.accept, ".ppt,.pptx,.pptm");
+      assert.equal(options.rongjingScope, "office-input");
+      return { directory: "/fixture/课件", files: [{ name: "第一课.pptx", relativePath: "课件/第一课.pptx", data: new Uint8Array([1]) }] };
+    },
+  } });
+  context.mock.method(workbenchApi, "getRongjingOfficeBackends", async () => ({ backends: ["libreoffice"] }));
+  context.mock.method(workbenchApi, "uploadRongjingAsset", async (_project, file, kind) => ({ assetId: "fixture", name: file.name, kind, bytes: file.size }));
+  const calls: unknown[] = [];
+  context.mock.method(workbenchApi, "runRongjingOperation", async (projectId, input) => {
+    calls.push(input);
+    return { id: "job", projectId, status: "completed", total: 1, completed: 1, results: [], outputDirectory: destination };
+  });
+  const mount = async () => act(async () => root.render(<RongjingOperationPage page="资料导出" projectId="fixture" capabilities={{ office: true }} onOpenSettings={() => {}} onBackground={() => {}} />));
+  const start = () => [...host.querySelectorAll("button")].find(button => button.textContent === "开始导出")!;
+  try {
+    await mount();
+    await click("选择文件夹…");
+    assert.equal(start().disabled, true);
+    assert.doesNotMatch(host.querySelector(".rj-office-export")?.textContent ?? "", /当前项目/);
+    assert.match(host.querySelector(".rj-output-folder [role=alert]")?.textContent ?? "", /暂不可用/);
+    await click("选择导出文件夹…");
+    assert.equal(start().disabled, false);
+    await click("开始导出");
+    assert.deepEqual(calls, [{ kind: "office", outputDirectory: destination, assetIds: ["fixture"], documentType: "ppt", maxPages: 17, backend: "auto" }]);
+    await act(async () => root.render(null));
+    await mount();
+    assert.match(host.querySelector(".rj-output-folder")?.textContent ?? "", /\/fixture\/导出/);
+  } finally {
+    await act(async () => root.unmount());
+    Reflect.deleteProperty(window, "tuyanDesktop");
+    Object.assign(workbenchApi, original);
+  }
+});
+
 test("拼图新增：背景选择取消与上传失败清空，晚响应不得串项目", async () => {
   const original = { ...workbenchApi }, dom = await rjFeatureDOM(), priorReader = globalThis.FileReader;
   class FixtureReader { result = "data:image/png;base64,AAAA"; onload?: () => void; readAsDataURL() { this.onload?.(); } }
@@ -261,8 +308,14 @@ test("融景保留六页、草稿与宿主设置；桌面选择 JPG 后可分配
   Object.defineProperty(window, "location", { value: { protocol: "http:", hostname: "127.0.0.1", port: "3000" } });
   Object.defineProperty(window, "top", { configurable: true, value: window });
   const jpg = createCanvas(100, 100).toBuffer("image/jpeg");
+  const output = "/fixture/export";
   Object.defineProperty(window, "tuyanDesktop", { configurable: true, value: {
     selectInput: async () => ({ directory: null, files: [{ name: "家长会.jpg", relativePath: "", data: new Uint8Array(jpg) }] }),
+    selectDirectory: async (_title: string, _initial: string | undefined, slot: string) => {
+      assert.equal(slot, "batch-output");
+      return output;
+    },
+    rongjingExportDirectory: async () => null,
   } });
   Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
@@ -281,7 +334,7 @@ test("融景保留六页、草稿与宿主设置；桌面选择 JPG 后可分配
     uploads++;
     return { sourceId: "source-a", width: 100, height: 100, previewUrl: "/fixture/source.jpg" };
   };
-  workbenchApi.startRongjingJob = async (projectId, input) => { starts++; assert.equal(projectId, "project-a"); assert.deepEqual(input.groups[0]?.templateKeys, ["template-a"]); assert.deepEqual(input.groups[0]?.sources, [{ sourceId: "source-a" }]); return { id: "job-a", projectId, status: "completed", total: 1, completed: 1, results: [{ id: "result-a", groupId: input.groups[0]!.id, templateKey: "template-a", artifactId: "result-a", imagePath: "visuals/result.jpg", previewUrl: "/fixture/result.jpg" }] }; };
+  workbenchApi.startRongjingJob = async (projectId, input) => { starts++; assert.equal(projectId, "project-a"); assert.equal(input.outputDirectory, output); assert.deepEqual(input.groups[0]?.templateKeys, ["template-a"]); assert.deepEqual(input.groups[0]?.sources, [{ sourceId: "source-a" }]); return { id: "job-a", projectId, status: "completed", total: 1, completed: 1, results: [{ id: "result-a", groupId: input.groups[0]!.id, templateKey: "template-a", artifactId: "result-a", imagePath: "visuals/result.jpg", previewUrl: "" }] }; };
   const host = document.createElement("div"); document.body.append(host);
   const { createRoot } = await import("react-dom/client"), root = createRoot(host);
   const click = async (label: string) => { const node = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label)!; assert.ok(node, label); await act(async () => node.click()); };
@@ -300,8 +353,14 @@ test("融景保留六页、草稿与宿主设置；桌面选择 JPG 后可分配
     const all = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "全选")!;
     await act(async () => all.click());
     const confirm = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "确定")!;
-    await act(async () => confirm.click()); await click("开始合成");
-    assert.equal(starts, 1); assert.ok(host.querySelector('a[href="/fixture/result.jpg"]')); assert.match(host.textContent ?? "", /合成完成/);
+    await act(async () => confirm.click());
+    const batch = host.querySelector<HTMLElement>(".rj-parameters--batch")!;
+    assert.ok([...batch.querySelectorAll("button")].find(button => button.textContent === "开始合成")?.disabled);
+    assert.doesNotMatch(batch.querySelector(".rj-output-folder")?.textContent ?? "", /当前项目/);
+    await act(async () => batch.querySelector<HTMLButtonElement>(".rj-output-folder button")!.click());
+    assert.match(batch.querySelector(".rj-output-folder")?.textContent ?? "", /\/fixture\/export/);
+    await click("开始合成");
+    assert.equal(starts, 1); assert.equal(host.querySelector('img[alt="合成结果"]'), null); assert.match(host.textContent ?? "", /合成完成/);
   } finally { await act(async () => root.unmount()); Object.assign(workbenchApi, original); Object.assign(globalThis, { FileReader: previousReader }); Reflect.deleteProperty(window, "tuyanDesktop"); }
 });
 

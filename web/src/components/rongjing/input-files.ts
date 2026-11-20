@@ -4,9 +4,9 @@ export function groupSelectedImages(files: File[], directory: boolean) {
     const parts = (file.webkitRelativePath || file.name).split("/");
     return parts.every(part => !part.startsWith(".") && !part.startsWith("~$")) && /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(file.name);
   });
-  const hasSubfolders = directory && files.some(file => {
+  const hasSubfolders = directory && valid.some(file => {
     const parts = file.webkitRelativePath.split("/");
-    return parts.length >= 3 && !parts[1]!.startsWith(".");
+    return parts.length === 3;
   });
   const groups = new Map<string, File[]>();
   for (const file of valid) {
