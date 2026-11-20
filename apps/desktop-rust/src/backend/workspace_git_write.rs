@@ -29,6 +29,8 @@ const OUTCOME: &str = "Git 操作未确认完成，请刷新工作目录核对�
 mod local_commit;
 #[path = "workspace_push.rs"]
 mod upstream_push;
+#[path = "workspace_worktree_remove.rs"]
+mod worktree_remove;
 
 #[derive(PartialEq, Eq)]
 enum Action {
@@ -41,6 +43,7 @@ enum Action {
     },
     Commit(local_commit::Commit),
     Push(upstream_push::Push),
+    Remove(worktree_remove::Removal),
 }
 
 #[derive(PartialEq, Eq)]
@@ -57,6 +60,10 @@ pub(crate) struct MutationPlan {
 }
 
 impl MutationPlan {
+    pub(crate) fn source_directory(&self) -> &Path {
+        &self.directory.cwd
+    }
+
     pub(crate) fn description(&self) -> String {
         match &self.action {
             Action::Switch { .. } => format!(
@@ -76,6 +83,14 @@ impl MutationPlan {
                 operation.description(&self.directory.cwd, &self.current)
             }
             Action::Push(operation) => operation.description(&self.directory.cwd, &self.current),
+            Action::Remove(operation) => operation.description(),
+        }
+    }
+
+    pub(crate) fn removal_detail(&self) -> Option<String> {
+        match &self.action {
+            Action::Remove(operation) => operation.unsafe_to_discard(),
+            _ => None,
         }
     }
 }
@@ -86,7 +101,12 @@ pub(crate) fn prepare(
 ) -> Result<MutationPlan, Box<dyn Error>> {
     let verb = input["action"]
         .as_str()
-        .filter(|key| matches!(*key, "switch" | "createWorktree" | "commit" | "push"))
+        .filter(|key| {
+            matches!(
+                *key,
+                "switch" | "createWorktree" | "commit" | "push" | "removeWorktree"
+            )
+        })
         .ok_or("Git 操作无效")?;
     let count = if verb == "push" { 2 } else { 3 };
     if !input
@@ -107,6 +127,15 @@ pub(crate) fn prepare(
             .ok_or("请填写 1 至 200 字的提交说明")?
     } else if verb == "push" {
         ""
+    } else if verb == "removeWorktree" {
+        input["target"]
+            .as_str()
+            .filter(|path| {
+                path.len() <= 4096
+                    && !path.chars().any(char::is_control)
+                    && Path::new(path).is_absolute()
+            })
+            .ok_or("工作树路径无效")?
     } else {
         input["branch"]
             .as_str()
@@ -161,7 +190,7 @@ fn prepare_for(
         .success
         .then(|| commit(&head.stdout))
         .flatten()
-        .or((verb == "commit").then_some(""))
+        .or(matches!(verb, "commit" | "removeWorktree").then_some(""))
         .ok_or("当前工作树没有可用提交")?
         .to_owned();
     let raw_state = git(&[
@@ -190,6 +219,13 @@ fn prepare_for(
         Action::Commit(local_commit::prepare(&directory, &head, branch, &git)?)
     } else if verb == "push" {
         Action::Push(upstream_push::prepare(&head, &git)?)
+    } else if verb == "removeWorktree" {
+        Action::Remove(worktree_remove::prepare(
+            workspace,
+            &directory,
+            &executable,
+            Path::new(branch),
+        )?)
     } else if verb == "switch" {
         let reference = format!("refs/heads/{branch}");
         let result = git(&["show-ref", "--verify", "--hash", &reference])?;
@@ -230,7 +266,8 @@ fn prepare_for(
     if repository_scope(&directory)?.as_ref() != Some(&scope) {
         return Err(CHANGED.into());
     }
-    let status_hash = if verb == "push" {
+    let reference_only = matches!(verb, "push" | "removeWorktree");
+    let status_hash = if reference_only {
         [0; 32]
     } else {
         fingerprint(&directory.cwd, &raw_state.stdout, git)?
@@ -242,7 +279,7 @@ fn prepare_for(
         branch: branch.into(),
         head,
         current,
-        files: if verb == "push" {
+        files: if reference_only {
             0
         } else {
             parsed["changedFiles"].as_u64().unwrap_or(0) as usize
@@ -258,6 +295,7 @@ pub(crate) fn apply(workspace: &Workspace, plan: MutationPlan) -> Result<Value, 
         Action::Create { .. } => "createWorktree",
         Action::Commit(_) => "commit",
         Action::Push(_) => "push",
+        Action::Remove(_) => "removeWorktree",
     };
     if prepare_for(workspace, &plan.directory.cwd, verb, &plan.branch)? != plan {
         return Err(CHANGED.into());
@@ -362,6 +400,7 @@ pub(crate) fn apply(workspace: &Workspace, plan: MutationPlan) -> Result<Value, 
         }
         Action::Commit(operation) => local_commit::apply(&plan, operation, &flags)?,
         Action::Push(operation) => upstream_push::apply(&plan, operation, &checked)?,
+        Action::Remove(operation) => worktree_remove::apply(workspace, operation)?,
     };
     let mut result = snapshot(&plan.directory).map_err(|_| OUTCOME)?;
     result["workspaceNotice"] = message.into();

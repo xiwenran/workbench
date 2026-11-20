@@ -10,6 +10,47 @@ use uuid::Uuid;
 pub struct TrustedOrigin(pub Url);
 
 #[derive(Default)]
+pub(crate) struct WindowConversation(Mutex<Option<String>>);
+
+impl WindowConversation {
+    fn require(&self, thread: &str) -> Result<(), String> {
+        if self.0.lock().is_ok_and(|current| current.as_deref() == Some(thread)) {
+            Ok(())
+        } else {
+            Err("窗口当前会话已变化，请重新打开工作目录".into())
+        }
+    }
+}
+
+#[test]
+fn workspace_environment_removal_requires_the_selected_native_session() {
+    let state = WindowConversation::default();
+    let current = "00000000-0000-4000-8000-000000000001";
+    let other = "00000000-0000-4000-8000-000000000002";
+    assert!(state.require(current).is_err());
+    *state.0.lock().unwrap() = Some(current.into());
+    assert!(state.require(current).is_ok());
+    assert!(state.require(other).is_err());
+    *state.0.lock().unwrap() = Some(other.into());
+    assert!(state.require(current).is_err());
+}
+
+#[tauri::command]
+pub(crate) fn workbench_select_conversation(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    current: State<'_, WindowConversation>,
+    thread_id: String,
+) -> Result<(), String> {
+    verify_origin(&window, &origin)?;
+    if !crate::conversations::is_thread_id(&thread_id) {
+        return Err("会话编号无效".into());
+    }
+    *current.0.lock().map_err(|_| "窗口会话状态不可用")? = Some(thread_id);
+    Ok(())
+}
+
+#[derive(Default)]
 pub(crate) struct DocumentRuns(Mutex<HashMap<Uuid, Arc<StopToken>>>);
 
 struct DocumentRun<'a> {
@@ -77,13 +118,17 @@ fn document_stop_only_signals_the_named_active_run() {
 pub async fn workbench_workspace_git_action(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,
+    current: State<'_, WindowConversation>,
     host: State<'_, Mutex<Option<crate::backend::Server>>>,
     input: Value,
 ) -> Result<Option<Value>, String> {
     verify_origin(&window, &origin)?;
+    if input["action"] == "removeWorktree" {
+        current.require(input["threadId"].as_str().ok_or("无法确认窗口当前会话")?)?;
+    }
     let prepare = host.lock().map_err(|_|"工作台服务暂不可用")?
         .as_ref().ok_or("工作台服务已停止")?.prepare_workspace_git(input);
-    let plan = tauri::async_runtime::spawn_blocking(prepare).await
+    let (plan, owner) = tauri::async_runtime::spawn_blocking(prepare).await
         .map_err(|_|"Git 操作详情暂不可读取")??;
     let decision = rfd::AsyncMessageDialog::new()
         .set_parent(&window)
@@ -92,8 +137,20 @@ pub async fn workbench_workspace_git_action(
         .set_buttons(rfd::MessageButtons::YesNo)
         .show().await;
     if decision != rfd::MessageDialogResult::Yes { return Ok(None); }
+    if let Some(detail) = plan.removal_detail() {
+        let decision = rfd::AsyncMessageDialog::new()
+            .set_parent(&window)
+            .set_title("再次确认移除工作树")
+            .set_description(detail)
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show().await;
+        if decision != rfd::MessageDialogResult::Yes { return Ok(None); }
+    }
+    if let Some(thread) = owner.as_deref() {
+        current.require(thread)?;
+    }
     let apply = host.lock().map_err(|_|"工作台服务暂不可用")?
-        .as_ref().ok_or("工作台服务已停止")?.apply_workspace_git(plan);
+        .as_ref().ok_or("工作台服务已停止")?.apply_workspace_git(plan, owner);
     tauri::async_runtime::spawn_blocking(apply).await.map_err(|_|"Git 操作未确认，请刷新状态")?.map(Some)
 }
 

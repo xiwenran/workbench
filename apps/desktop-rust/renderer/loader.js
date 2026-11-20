@@ -307,6 +307,7 @@ const elements = new Map([
 ]);
 let wasm;
 let eventSource;
+let workspaceSelection = Promise.resolve();
 let githubBackupPoll;
 
 function read(ptr, len) {
@@ -628,6 +629,11 @@ const dom = {
     const subscription = new EventSource(url);
     eventSource = subscription;
     const thread = url.pathname.split('/')[3];
+    if (window.__TAURI_INTERNALS__) {
+      workspaceSelection = workspaceSelection.catch(() => {}).then(() =>
+        window.__TAURI_INTERNALS__.invoke('workbench_select_conversation', { threadId: thread }));
+      void workspaceSelection.catch(() => {});
+    }
     publishingConfirmationThread = thread;
     renderPublishingConfirmation(thread, null);
     void refreshPublishingConfirmation(thread);
@@ -658,7 +664,8 @@ const dom = {
   },
   workspace_git_action(body, size, id) {
     const input = JSON.parse(read(body, size));
-    void Promise.resolve().then(() => window.__TAURI_INTERNALS__.invoke('workbench_workspace_git_action', { input }))
+    const ready = input.action === 'removeWorktree' ? workspaceSelection : Promise.resolve();
+    void ready.then(() => window.__TAURI_INTERNALS__.invoke('workbench_workspace_git_action', { input }))
       .then(result => deliver(id, result ? 200 : 204, encoder.encode(JSON.stringify(result))))
       .catch(error => deliver(id, 409, encoder.encode(JSON.stringify({ error: String(error) }))));
   },
@@ -5369,6 +5376,11 @@ try {
     () => wasm.load_workspace_environment());
   workspaceEnvironmentDialog.addEventListener('close', () => wasm.close_workspace_environment());
   workspaceEnvironmentDialog.addEventListener('click', event => {
+    const remove = event.target.closest('button[data-worktree-remove]');
+    if (remove && event.isTrusted) {
+      transfer(JSON.stringify({action:'removeWorktree',target:remove.dataset.worktreeRemove}),
+        (ptr,len) => wasm.request_workspace_git_action(ptr,len));
+    }
     const button = event.target.closest('button[data-worktree-view]');
     if (button) transfer(button.dataset.worktreeView, (ptr,len) => wasm.inspect_workspace_worktree(ptr,len));
   });

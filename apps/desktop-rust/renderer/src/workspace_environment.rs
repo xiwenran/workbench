@@ -102,15 +102,18 @@ pub unsafe extern "C" fn request_workspace_git_action(ptr: *mut u8, len: usize) 
     let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
         return;
     };
-    let Some(action) = input["action"]
-        .as_str()
-        .filter(|action| matches!(*action, "switch" | "createWorktree" | "commit" | "push"))
-    else {
+    let Some(action) = input["action"].as_str().filter(|action| {
+        matches!(
+            *action,
+            "switch" | "createWorktree" | "commit" | "push" | "removeWorktree"
+        )
+    }) else {
         return;
     };
     let argument = match action {
         "commit" => Some(("message", 200)),
         "push" => None,
+        "removeWorktree" => Some(("target", 4096)),
         _ => Some(("branch", 81)),
     };
     if super::selected_thread().is_some_and(|id| {
@@ -124,7 +127,12 @@ pub unsafe extern "C" fn request_workspace_git_action(ptr: *mut u8, len: usize) 
         if state.pending.is_some() || !state.can_write {
             return;
         }
-        let mut payload = serde_json::json!({"action":action,"cwd":state.viewing.as_deref().unwrap_or(&state.cwd)});
+        let cwd = if action == "removeWorktree" {
+            &state.cwd
+        } else {
+            state.viewing.as_deref().unwrap_or(&state.cwd)
+        };
+        let mut payload = serde_json::json!({"action":action,"cwd":cwd});
         if let Some((field, limit)) = argument {
             let Some(value) = input[field]
                 .as_str()
@@ -133,6 +141,17 @@ pub unsafe extern "C" fn request_workspace_git_action(ptr: *mut u8, len: usize) 
                 return;
             };
             payload[field] = value.into();
+        }
+        if action == "removeWorktree" {
+            let target = payload["target"].as_str().unwrap_or_default();
+            if target == state.cwd || !state.worktrees.iter().any(|tree| tree == target) {
+                return;
+            }
+            let Some(thread) = super::selected_thread() else {
+                return;
+            };
+            payload["threadId"] = thread.into();
+            state.viewing = None;
         }
         let body = payload.to_string();
         let request = next_request();
@@ -164,7 +183,7 @@ pub(super) fn receive(request: u32, status: u32, response: Option<&Value>) -> bo
                     .filter_map(|row| row["path"].as_str().map(str::to_owned))
                     .collect();
                 state.can_write = data["git"] == true;
-                render(data)
+                render(data, &state.cwd)
             } else {
                 let message = response
                     .and_then(|data| data["error"].as_str())
@@ -187,7 +206,7 @@ fn show(markup: &str) {
     unsafe { set_markup(CONTENT, markup.as_ptr(), markup.len()) };
 }
 
-fn render(data: &Value) -> String {
+fn render(data: &Value, session_cwd: &str) -> String {
     let mut html = format!(
         "<p class=\"directory-notice\">{}</p>",
         escape(data["cwd"].as_str().unwrap_or_default())
@@ -273,7 +292,8 @@ fn render(data: &Value) -> String {
             } else {
                 ""
             };
-            let path = escape(row["path"].as_str().unwrap_or_default());
+            let directory = row["path"].as_str().unwrap_or_default();
+            let path = escape(directory);
             write!(
                 html,
                 "<li>{}{} · {path}",
@@ -287,6 +307,13 @@ fn render(data: &Value) -> String {
                     " <button type=\"button\" data-worktree-view=\"{path}\">查看状态</button>"
                 )
                 .unwrap();
+                if directory != session_cwd
+                    && data["primaryWorktree"]
+                        .as_str()
+                        .is_some_and(|primary| primary != directory)
+                {
+                    write!(html, " <button type=\"button\" data-worktree-remove=\"{path}\">移除工作树</button>").unwrap();
+                }
             }
             html.push_str("</li>");
         }

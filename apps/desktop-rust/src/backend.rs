@@ -204,21 +204,35 @@ pub struct Server {
 }
 
 impl Server {
-    pub(crate) fn prepare_workspace_git(&self, input: Value)
-    -> impl FnOnce() -> Result<workspace_environment::MutationPlan, String> + Send + 'static {
+    pub(crate) fn prepare_workspace_git(&self, mut input: Value)
+    -> impl FnOnce() -> Result<(workspace_environment::MutationPlan, Option<String>), String> + Send + 'static {
         let backend = Arc::clone(&self.backend);
         move || {
             let _lock = backend.workspace_git_mutation.try_lock().map_err(|_| "正在处理 Git 操作")?;
-            workspace_environment::prepare(&backend.workspace, &input).map_err(|error|error.to_string())
+            let owner = if input["action"] == "removeWorktree" {
+                let owner = input.as_object_mut().and_then(|fields| fields.remove("threadId"))
+                    .and_then(|id| id.as_str().filter(|id| crate::conversations::is_thread_id(id)).map(str::to_owned))
+                    .ok_or("无法确认当前会话的工作目录")?;
+                let cwd = input["cwd"].as_str().ok_or("无法确认当前会话的工作目录")?;
+                check_workspace_git_session(&backend.engine, &owner, std::path::Path::new(cwd))?;
+                Some(owner)
+            } else {
+                None
+            };
+            let plan = workspace_environment::prepare(&backend.workspace, &input).map_err(|error|error.to_string())?;
+            Ok((plan, owner))
         }
     }
 
-    pub(crate) fn apply_workspace_git(&self, plan: workspace_environment::MutationPlan)
+    pub(crate) fn apply_workspace_git(&self, plan: workspace_environment::MutationPlan, owner: Option<String>)
     -> impl FnOnce() -> Result<Value, String> + Send + 'static {
         let backend = Arc::clone(&self.backend);
         move || {
             let _lock = backend.workspace_git_mutation.try_lock().map_err(|_| "正在处理 Git 操作")?;
             if backend.closing.load(Ordering::Acquire) { return Err("工作台正在关闭，Git 操作尚未开始".into()); }
+            if let Some(owner) = owner.as_deref() {
+                check_workspace_git_session(&backend.engine, owner, plan.source_directory())?;
+            }
             workspace_environment::apply(&backend.workspace, plan).map_err(|error|error.to_string())
         }
     }
@@ -467,6 +481,19 @@ impl Server {
         let backend=Arc::clone(&self.backend);
         move || mobile_douyin::add_from_picker(&backend,project,paths,directory)
     }
+}
+
+fn check_workspace_git_session(engine: &Engine, id: &str, cwd: &std::path::Path) -> Result<(), String> {
+    let data = engine.server()?.request("thread/read", json!({"threadId":id,"includeTurns":false}))?;
+    let thread = &data["thread"];
+    let actual = thread["cwd"].as_str().and_then(|path| dunce::canonicalize(path).ok());
+    if thread["id"] != id || actual.as_ref() != dunce::canonicalize(cwd).ok().as_ref() || actual.is_none() {
+        return Err("当前会话的工作目录已变化，请刷新后确认".into());
+    }
+    if thread["status"] == "active" || thread["status"]["type"] == "active" {
+        return Err("当前会话仍在运行，请等回合结束后再操作".into());
+    }
+    Ok(())
 }
 
 impl Drop for Server {

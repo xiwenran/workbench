@@ -245,13 +245,19 @@ fn absent(dir: &Dir, name: &str) -> Result<bool, String> {
 }
 
 pub(crate) fn file_reference(identity: &Identity) -> Result<Retained<NSURL>, String> {
+    recycle_reference(identity, false)
+}
+
+pub(crate) fn recycle_reference(identity: &Identity, directory: bool) -> Result<Retained<NSURL>, String> {
     // Darwin's file-ID lookup keeps this conversion independent of the source file name.
     let by_id = format!("/.vol/{}/{}", identity.device, identity.inode);
     let meta = std::fs::metadata(&by_id).map_err(|_| "此磁盘无法按文件身份移动原图，原图保留")?;
-    if !meta.is_file() || meta.dev() != identity.device || meta.ino() != identity.inode {
+    if !(if directory { meta.is_dir() } else { meta.is_file() })
+        || meta.dev() != identity.device || meta.ino() != identity.inode
+    {
         return Err("原图文件身份无法确认，原图保留".into());
     }
-    let id_url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(&by_id), false);
+    let id_url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(&by_id), directory);
     id_url
         .fileReferenceURL()
         .filter(|url| url.isFileReferenceURL())
