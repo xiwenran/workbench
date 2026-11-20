@@ -23,7 +23,7 @@ pub(crate) use skill_registrations::{RegistrationChange, RegistrationError};
 pub use directories::{DirectoryInput, DirectoryUpdateError};
 pub use drafts::draft_input;
 pub use preferences::{model_preference, normalize_preferences};
-pub(crate) use preferences::model_preference_at;
+pub(crate) use preferences::{model_preference_at, RongjingOutputSlot};
 
 const PERSISTENCE_FILE: &str = "settings.json";
 const DATABASE: &str = "content-workbench.sqlite";

@@ -1,4 +1,5 @@
 use crate::backend::document_export::StopToken;
+use crate::workspace::RongjingOutputSlot;
 use serde_json::{json, Value};
 use std::{
     collections::{hash_map::Entry, HashMap},
@@ -506,6 +507,32 @@ pub async fn workbench_codex_login(
         .map_err(|_| "登录请求未完成")?
 }
 
+fn rongjing_output_dialog(
+    window: &WebviewWindow,
+    host: &Mutex<Option<crate::backend::Server>>,
+    slot: RongjingOutputSlot,
+    title: &str,
+) -> Result<rfd::AsyncFileDialog, String> {
+    let previous = host.lock().map_err(|_| "工作台服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?
+        .rongjing_output_directory(slot)?;
+    let dialog = rfd::AsyncFileDialog::new().set_title(title).set_parent(window);
+    Ok(match previous.filter(|path| path.is_dir()) {
+        Some(directory) => dialog.set_directory(directory),
+        None => dialog,
+    })
+}
+
+fn remember_rongjing_output(
+    host: &Mutex<Option<crate::backend::Server>>,
+    slot: RongjingOutputSlot,
+    path: &std::path::Path,
+) -> Result<(), String> {
+    host.lock().map_err(|_| "工作台服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?
+        .remember_rongjing_output_directory(slot, path)
+}
+
 #[tauri::command]
 pub async fn workbench_export_rongjing(
     window: WebviewWindow,
@@ -518,15 +545,14 @@ pub async fn workbench_export_rongjing(
     if !crate::conversations::is_thread_id(&project) || !crate::conversations::is_thread_id(&job) {
         return Err("融景任务编号无效".into());
     }
-    let folder = rfd::AsyncFileDialog::new()
-        .set_title("选择融景成品保存目录")
-        .set_parent(&window)
-        .pick_folder()
-        .await;
+    let slot = RongjingOutputSlot::Batch;
+    let folder = rongjing_output_dialog(&window, &host, slot, "选择融景成品保存目录")?
+        .pick_folder().await;
     let Some(folder) = folder else {
         return Ok(None);
     };
     verify_origin(&window, &origin)?;
+    remember_rongjing_output(&host, slot, folder.path())?;
     let export = host
         .lock()
         .map_err(|_| "工作台服务暂不可用")?
@@ -544,6 +570,7 @@ pub async fn workbench_export_rongjing(
 pub async fn workbench_export_document_pages(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
     runs: State<'_, DocumentRuns>,
     format: String,
     folder: bool,
@@ -586,13 +613,16 @@ pub async fn workbench_export_document_pages(
         return Ok(Some(Export::stopped()));
     }
     verify_origin(&window, &origin)?;
-    let Some(output) = rfd::AsyncFileDialog::new()
-        .set_title("选择页图保存目录")
-        .set_parent(&window)
+    let slot = RongjingOutputSlot::Office;
+    let Some(output) = rongjing_output_dialog(&window, &host, slot, "选择页图保存目录")?
         .pick_folder().await else {
             return Ok(None);
         };
     verify_origin(&window, &origin)?;
+    if run.stop.is_requested() {
+        return Ok(Some(Export::stopped()));
+    }
+    remember_rongjing_output(&host, slot, output.path())?;
     let directory = output.path().to_owned();
     let stop = Arc::clone(&run.stop);
     tauri::async_runtime::spawn_blocking(move || export(sources, format, max_pages, &directory, converter, &stop))

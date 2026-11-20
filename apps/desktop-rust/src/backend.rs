@@ -535,6 +535,23 @@ impl Server {
         format!("http://127.0.0.1:{}", self.port)
     }
 
+    pub(crate) fn rongjing_output_directory(
+        &self,
+        slot: crate::workspace::RongjingOutputSlot,
+    ) -> Result<Option<PathBuf>, String> {
+        self.backend.workspace.rongjing_output_directory(slot)
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn remember_rongjing_output_directory(
+        &self,
+        slot: crate::workspace::RongjingOutputSlot,
+        directory: &std::path::Path,
+    ) -> Result<(), String> {
+        self.backend.workspace.remember_rongjing_output_directory(slot, directory)
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) fn rongjing_exporter(
         &self,
     ) -> impl FnOnce(&str, &str, &std::path::Path) -> Result<Value, String> + Send + 'static {

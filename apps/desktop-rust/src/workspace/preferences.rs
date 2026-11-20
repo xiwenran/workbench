@@ -3,13 +3,55 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::error::Error;
 use std::fs::File;
-use std::path::Path;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 const FILE: &str = "codex-managed-conversation-preferences.json";
 const MODEL_FILE: &str = "codex-managed-model-preference.json";
+const RONGJING_DIRECTORIES: &str = "rongjing-directories.json";
 const LIMIT: usize = 500;
 
+#[derive(Clone, Copy)]
+pub(crate) enum RongjingOutputSlot {
+    Batch,
+    Office,
+}
+
+impl RongjingOutputSlot {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Batch => "batch-output",
+            Self::Office => "office-output",
+        }
+    }
+}
+
 impl Workspace {
+    pub(crate) fn rongjing_output_directory(
+        &self,
+        slot: RongjingOutputSlot,
+    ) -> Result<Option<PathBuf>, Box<dyn Error>> {
+        let _guard = self.settings_guard.lock().map_err(|_| "导出目录暂不可读取")?;
+        let values = read_rongjing_directories(&self.app_data.join(RONGJING_DIRECTORIES))?;
+        Ok(values.get(slot.key()).and_then(Value::as_str)
+            .filter(|value| valid_rongjing_directory(value))
+            .map(PathBuf::from))
+    }
+
+    pub(crate) fn remember_rongjing_output_directory(
+        &self,
+        slot: RongjingOutputSlot,
+        directory: &Path,
+    ) -> Result<(), Box<dyn Error>> {
+        let value = directory.to_str().filter(|value| valid_rongjing_directory(value))
+            .ok_or("所选目录路径无效")?;
+        let _guard = self.settings_guard.lock().map_err(|_| "导出目录暂不可保存")?;
+        let path = self.app_data.join(RONGJING_DIRECTORIES);
+        let mut values = read_rongjing_directories(&path)?;
+        values.insert(slot.key().into(), value.into());
+        write_json(&path, &Value::Object(values))
+    }
+
     pub fn model_preference(&self) -> Result<Value, Box<dyn Error>> {
         model_preference_at(&self.app_data)
     }
@@ -44,6 +86,42 @@ impl Workspace {
         write_json(&self.app_data.join(FILE), &preferences)?;
         Ok(preferences)
     }
+}
+
+fn valid_rongjing_directory(value: &str) -> bool {
+    value.len() <= 4096 && !value.contains('\0') && Path::new(value).is_absolute()
+}
+
+fn read_rongjing_directories(path: &Path) -> Result<serde_json::Map<String, Value>, Box<dyn Error>> {
+    if !exists_as_scoped_file(path)? {
+        return Ok(serde_json::Map::new());
+    }
+    const MAX_BYTES: u64 = 65_536;
+    let mut bytes = Vec::new();
+    crate::file_identity::open_read_only(path)?.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("导出目录记录过大".into());
+    }
+    serde_json::from_slice(&bytes).map_err(|_| "导出目录记录格式错误".into())
+}
+
+#[test]
+fn rongjing_output_memory_reads_electron_paths_and_preserves_other_slots() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(fixture.path()).unwrap();
+    let input = root.join("课件");
+    let batch = root.join("图文");
+    let office = root.join("页图");
+    let file = root.join(RONGJING_DIRECTORIES);
+    write_json(&file, &json!({"office-input": input, "batch-output": batch})).unwrap();
+    let workspace = Workspace::new(root.clone(), root.join("projects"));
+    assert_eq!(workspace.rongjing_output_directory(RongjingOutputSlot::Batch).unwrap(), Some(batch.clone()));
+    workspace.remember_rongjing_output_directory(RongjingOutputSlot::Office, &office).unwrap();
+    let reopened = Workspace::new(root.clone(), root.join("projects"));
+    assert_eq!(reopened.rongjing_output_directory(RongjingOutputSlot::Office).unwrap(), Some(office));
+    assert_eq!(reopened.rongjing_output_directory(RongjingOutputSlot::Batch).unwrap(), Some(batch));
+    assert_eq!(read_rongjing_directories(&file).unwrap()["office-input"], json!(input));
+    assert!(reopened.remember_rongjing_output_directory(RongjingOutputSlot::Office, Path::new("relative")).is_err());
 }
 
 pub(crate) fn model_preference_at(app_data: &Path) -> Result<Value, Box<dyn Error>> {
