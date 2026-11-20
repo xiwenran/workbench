@@ -1378,7 +1378,11 @@ fn render_current(html: &mut String, data: &Value) {
         let created = text(draft, "createdTime", "时间未知");
         let body = text(draft, "body", "");
         let images = draft["imageCount"].as_u64().unwrap_or(0);
-        write!(html, "<details class=\"publishing-draft\"><summary>{title}</summary><small>{created} · {images} 张图</small><p>{body}</p></details>").unwrap();
+        write!(html, "<details class=\"publishing-draft\"><summary>{title}</summary><small>{created} · {images} 张图</small><p>{body}</p>").unwrap();
+        if let (Some(project), Some(id)) = (data["projectId"].as_str(), draft["id"].as_str()) {
+            write!(html, "<button type=\"button\" data-publishing-local-draft=\"{}\" data-project=\"{}\">打开草稿</button>", escape(id), escape(project)).unwrap();
+        }
+        html.push_str("</details>");
     }
 }
 

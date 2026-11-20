@@ -4023,12 +4023,19 @@ function bindLocalPublishing() {
     updateButtons();
   };
   function showDraft(data) {
+    if (data.artifactId) {
+      artifact = data.artifactId;
+      historyId = /^(visual:|text-tool::)/.test(artifact) ? artifact : `visual:${artifact}`;
+    }
     draftId = data.id || '';
     images = [...data.images];
     field(draftForm, 'title').value = data.title;
     field(draftForm, 'body').value = data.body;
-    options(field(draftForm, 'savedDraft'), [['', '选择草稿'], ...drafts.map(item => [item.id, item.title || '未命名草稿'])], draftId);
+    showDraftOptions();
     showImages(data.coverIndex);
+  }
+  function showDraftOptions() {
+    options(field(draftForm, 'savedDraft'), [['', '选择草稿'], ...drafts.map(item => [item.id, item.title || '未命名草稿'])], draftId);
   }
   function showPlan() {
     field(planForm, 'savedPlan').value = planId;
@@ -4053,6 +4060,7 @@ function bindLocalPublishing() {
     project = projectId;
     draftForm.reset(); planForm.reset();
     images = []; drafts = []; allDrafts = []; plans = []; entries = [];
+    historyId = ''; artifact = '';
     draftId = ''; planId = ''; preview = null;
     planBack.hidden = !fromHistory;
   }
@@ -4093,9 +4101,23 @@ function bindLocalPublishing() {
     });
   });
   publishingPage.addEventListener('click', event => {
-    const action = event.target.closest('[data-publishing-local-plan]');
+    const draft = event.target.closest('[data-publishing-local-draft]');
+    const action = draft ?? event.target.closest('[data-publishing-local-plan]');
     if (!event.isTrusted || !action || dialog.open) return;
-    resetLocalPublishing(action.dataset.project, false);
+    resetLocalPublishing(action.dataset.project, Boolean(draft));
+    if (draft) {
+      showDraft({ images: [], title: '', body: '', coverIndex: 0 });
+      show(false);
+      dialog.showModal();
+      void run(async () => {
+        const saved = await localRequest(`/local-drafts/${encodeURIComponent(draft.dataset.publishingLocalDraft)}`);
+        drafts = [saved];
+        showDraft(saved);
+        drafts = await localRequest(`/local-drafts?artifactId=${encodeURIComponent(artifact)}`);
+        showDraftOptions();
+      });
+      return;
+    }
     options(field(planForm, 'draftId'), [['', '选择已保存的草稿']], '');
     options(field(planForm, 'savedPlan'), [['', '选择计划']], '');
     show(true); showPlan();
