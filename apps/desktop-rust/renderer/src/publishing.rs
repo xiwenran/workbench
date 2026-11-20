@@ -1322,10 +1322,12 @@ fn render_feishu(html: &mut String, data: &RemoteRecords, project: Option<&str>)
 fn render_status(html: &mut String, data: &Value) {
     let accounts = rows(&data["accounts"]);
     let tasks = rows(&data["tasks"]);
-    let status = if data["schedulerRunning"] == true {
-        "运行中"
-    } else {
-        "本应用未启动"
+    let status = match data["schedulerState"].as_str() {
+        Some("running") => "运行中",
+        Some("disabled") => "本机未启用发布主机",
+        Some("unknown") => "状态待确认",
+        _ if data["schedulerRunning"] == true => "运行中",
+        _ => "本应用未启动调度",
     };
     write!(html, "<h2>运行概况</h2><dl class=\"publishing-meta\"><dt>调度</dt><dd>{status}</dd><dt>本地排队</dt><dd>{} 条</dd><dt>本地草稿</dt><dd>{} 篇</dd></dl><h3>已登记账号</h3>",
         tasks.iter().filter(|row| row["status"] == "queued").count(),

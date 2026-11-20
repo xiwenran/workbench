@@ -106,7 +106,12 @@ pub(super) fn cli_status(backend: &Backend, project: &str) -> Result<Value, Stri
 pub(super) async fn handle(backend: Arc<Backend>, project_id: String) -> Response<Body> {
     let result = tokio::task::spawn_blocking(move || {
         let root = publishing_root(&backend, &project_id)?;
-        snapshot(&root, &project_id).map_err(|message| (StatusCode::BAD_REQUEST, message))
+        let mut view = snapshot(&root, &project_id)
+            .map_err(|message| (StatusCode::BAD_REQUEST, message))?;
+        let state = schedule_scan::scheduler_state(&backend);
+        view["schedulerState"] = json!(state);
+        view["schedulerRunning"] = json!(state == "running");
+        Ok(view)
     })
     .await;
     match result {
@@ -237,7 +242,7 @@ fn snapshot(root: &Path, project: &str) -> Result<Value, String> {
         return Err("发布工作区已变化，请刷新".into());
     }
     Ok(json!({
-       "projectId":project,"revision":revision,"schedulerRunning":false,"accounts":accounts,
+       "projectId":project,"revision":revision,"accounts":accounts,
        "tasks":tasks,"localDrafts":drafts,"localSchedule":local_schedule,
        "windows":windows,"intervalMin":interval,"unreadableLocalRecords":skipped_drafts + skipped_plans,
     }))
@@ -483,7 +488,6 @@ fn publishing_overview_reads_legacy_records_without_modifying_them() {
         "2026-11-19 12:30"
     );
     assert_eq!(view["unreadableLocalRecords"], 1);
-    assert_eq!(view["schedulerRunning"], false);
     assert_eq!(view["intervalMin"], 30);
     assert_eq!(fs::read_to_string(store).unwrap(), workspace);
     assert!(snapshot(&root, other).is_err());

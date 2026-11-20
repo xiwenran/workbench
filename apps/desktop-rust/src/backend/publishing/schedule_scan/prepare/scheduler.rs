@@ -266,7 +266,7 @@ fn query(backend: &Backend, input: Filter, action: ScheduleAction) -> Result<Val
     })
 }
 
-pub(in crate::backend) fn start(backend: &Arc<Backend>) -> std::io::Result<()> {
+pub(in crate::backend) fn start(backend: &Arc<Backend>) -> std::io::Result<std::thread::JoinHandle<()>> {
     let app = Arc::downgrade(backend);
     std::thread::Builder::new()
         .name("publishing-scheduler".into())
@@ -288,8 +288,20 @@ pub(in crate::backend) fn start(backend: &Arc<Backend>) -> std::io::Result<()> {
                 drop(backend);
                 std::thread::park_timeout(std::time::Duration::from_secs(15));
             }
-        })?;
-    Ok(())
+        })
+}
+
+pub(in crate::backend::publishing) fn state(backend: &Backend) -> &'static str {
+    if backend.closing.load(Ordering::Acquire)
+        || backend.publishing_scheduler.get().is_none_or(|worker| worker.is_finished())
+    {
+        return "stopped";
+    }
+    match policy::active(backend) {
+        Ok(true) => "running",
+        Ok(false) => "disabled",
+        Err(_) => "unknown",
+    }
 }
 
 fn tick(backend: &Backend) -> Result<(), String> {

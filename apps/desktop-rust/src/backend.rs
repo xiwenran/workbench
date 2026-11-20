@@ -13,7 +13,7 @@ use std::error::Error;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
@@ -183,6 +183,7 @@ struct Backend {
     publishing_source_scans: publishing::SourceScans,
     publishing_import_previews: publishing::ImportPreviews,
     publishing_import_jobs: publishing::ImportJobs,
+    publishing_scheduler: OnceLock<JoinHandle<()>>,
     source_uploads: tokio::sync::Semaphore,
     rongjing: rongjing::State,
     login: crate::account::LoginState,
@@ -467,6 +468,7 @@ impl Server {
             publishing_source_scans: Default::default(),
             publishing_import_previews: Default::default(),
             publishing_import_jobs: Default::default(),
+            publishing_scheduler: OnceLock::new(),
             source_uploads: tokio::sync::Semaphore::new(2),
             rongjing: Default::default(),
             login: Default::default(),
@@ -481,7 +483,9 @@ impl Server {
             tokio::net::TcpListener::from_std(socket)?
         };
         let (stop, mut stopped) = oneshot::channel();
-        publishing::start_schedule(&backend)?;
+        let scheduler = publishing::start_schedule(&backend)?;
+        backend.publishing_scheduler.set(scheduler)
+            .map_err(|_| std::io::Error::other("发布调度已启动"))?;
         if cfg!(target_os = "macos") && production {
             runtime.spawn(wechat_chat_import::receive_in_background(Arc::clone(&backend)));
         }
