@@ -3979,6 +3979,11 @@ function bindLocalPublishing() {
     planPreview.disabled = !entries.length;
     planSave.disabled = !preview || Boolean(planId);
   };
+  const markDraftDirty = () => {
+    draftId = '';
+    field(draftForm, 'savedDraft').value = '';
+    updateButtons();
+  };
   const run = async action => {
     if (busy) return;
     busy = true;
@@ -4007,7 +4012,7 @@ function bindLocalPublishing() {
         const coverImage = images[Number(field(draftForm, 'coverIndex').value)];
         const target = index + offset;
         [images[index], images[target]] = [images[target], images[index]];
-        draftId = '';
+        markDraftDirty();
         showImages(Math.max(0, images.indexOf(coverImage)));
       };
       row.append(control('前移', () => move(-1), index === 0), control('后移', () => move(1), index === images.length - 1));
@@ -4066,10 +4071,11 @@ function bindLocalPublishing() {
   close.addEventListener('click', () => { if (!busy) dialog.close(); });
   field(draftForm, 'savedDraft').addEventListener('change', event => {
     if (event.target.value) void run(async () => showDraft(await localRequest(`/local-drafts/${encodeURIComponent(event.target.value)}`)));
+    else markDraftDirty();
   });
   draftForm.addEventListener('input', event => {
     if (event.target.name === 'savedDraft' || !draftId) return;
-    draftId = ''; updateButtons();
+    markDraftDirty();
   });
   draftForm.addEventListener('submit', event => {
     event.preventDefault();
@@ -4087,7 +4093,9 @@ function bindLocalPublishing() {
   });
   planOpen.addEventListener('click', () => void run(async () => {
     [allDrafts, plans] = await Promise.all([localRequest('/local-drafts'), localRequest('/local-plans')]);
-    options(field(planForm, 'draftId'), allDrafts.map(item => [item.id, item.title || '未命名草稿']), draftId || drafts[0]?.id);
+    const selected = allDrafts.some(item => item.id === draftId) ? draftId : '';
+    options(field(planForm, 'draftId'), [['', '选择已保存的草稿'],
+      ...allDrafts.map(item => [item.id, item.title || '未命名草稿'])], selected);
     options(field(planForm, 'savedPlan'), [['', '选择计划'], ...plans.map(item => [item.id, `${item.entries.length} 条 · ${item.createdAt.slice(0, 10)}`])], planId);
     show(true); showPlan();
   }));
