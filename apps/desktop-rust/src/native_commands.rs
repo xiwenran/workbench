@@ -97,6 +97,25 @@ pub(crate) async fn workbench_open_conversation_link(
 }
 
 #[tauri::command]
+pub(crate) async fn workbench_open_research_source(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    project: String,
+    job: String,
+    href: String,
+) -> Result<(), String> {
+    verify_origin(&window, &origin)?;
+    if href.len() > 8192 {
+        return Err("来源链接过长".into());
+    }
+    let read = host.lock().map_err(|_| "工作台服务暂不可用")?.as_ref()
+        .ok_or("工作台服务已停止")?.prepare_research_source(project, job, href);
+    tauri::async_runtime::spawn_blocking(move || crate::account::open_in_browser(&read()?))
+        .await.map_err(|_| "浏览器未能打开来源链接")?
+}
+
+#[tauri::command]
 pub(crate) async fn workbench_copy_research_text(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,

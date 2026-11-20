@@ -26,6 +26,7 @@ pub const COMMANDS: &[&str] = &[
     "workbench_select_conversation",
     "workbench_copy_reply",
     "workbench_copy_research_text",
+    "workbench_open_research_source",
     "workbench_restore_github_backup",
 ];
 

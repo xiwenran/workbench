@@ -5657,6 +5657,22 @@ try {
     submitFeedback(6,{ mapping, confirmedCumulative:fields.has('confirmedCumulative') });
   });
   researchPage?.addEventListener('click', async event => {
+    const source = event.target.closest('[data-research-source]');
+    if (source) {
+      const bridge = window.__TAURI_INTERNALS__;
+      if (!bridge) return;
+      event.preventDefault();
+      if (!event.isTrusted) return;
+      const { project, job } = source.dataset;
+      try {
+        await bridge.invoke('workbench_open_research_source', { project, job, href: source.getAttribute('href') });
+      } catch (error) {
+        if (source.isConnected) {
+          document.getElementById('research-notice').textContent = error instanceof Error ? error.message : String(error);
+        }
+      }
+      return;
+    }
     const button = event.target.closest('button');
     if (!button) return;
     const notice = document.getElementById('research-notice');

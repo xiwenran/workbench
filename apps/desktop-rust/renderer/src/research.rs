@@ -569,8 +569,9 @@ fn render_detail(record: &Value) -> String {
                 write!(html, "<p>点赞 {likes} · 收藏 {saves} · 评论 {comments}</p>").unwrap();
             }
             let source = field(item, "url", "");
-            if !source.is_empty() {
-                write!(html, "<p class=\"research-source\">{source}</p>").unwrap();
+            if source.starts_with("https://") || source.starts_with("http://") {
+                write!(html, "<p class=\"research-source\"><a href=\"{source}\" title=\"{source}\" target=\"_blank\" rel=\"noopener noreferrer\" data-research-source data-project=\"{}\" data-job=\"{}\">来源链接 ↗</a></p>",
+                    field(record, "projectId", ""), field(record, "id", "")).unwrap();
             }
             write!(html, "<pre>{text}</pre>").unwrap();
             if let Some(rows) = item["comments"].as_array().filter(|rows| !rows.is_empty()) {

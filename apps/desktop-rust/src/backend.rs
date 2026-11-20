@@ -213,6 +213,15 @@ pub(crate) enum ResearchCopy {
     Analysis { project: String, job: String },
 }
 
+fn read_research_record(backend: &Backend, project: &str, job: &str) -> Result<Value, String> {
+    use crate::workspace::research;
+    if !crate::conversations::is_thread_id(project) || !crate::conversations::is_thread_id(job) {
+        return Err("采集记录编号无效".into());
+    }
+    research::read_active(&backend.workspace, project, research::Read::Job(job), None)
+        .map_err(|error| error.to_string())
+}
+
 pub(crate) struct McpVerification {
     connection: Arc<AppServer>,
     request: crate::codex::Verification,
@@ -238,14 +247,23 @@ impl Server {
                     known.then_some(url).ok_or_else(|| "此话题链接已更新，请重新选择".into())
                 }
                 ResearchCopy::Analysis { project, job } => {
-                    if !crate::conversations::is_thread_id(&project) || !crate::conversations::is_thread_id(&job) {
-                        return Err("采集记录编号无效".into());
-                    }
-                    let record = research::read_active(&backend.workspace, &project, research::Read::Job(&job), None)
-                        .map_err(|error| error.to_string())?;
+                    let record = read_research_record(&backend, &project, &job)?;
                     crate::research_material::analysis_text(&record).ok_or_else(|| "此记录暂无分析材料".into())
                 }
             }
+        }
+    }
+
+    pub(crate) fn prepare_research_source(&self, project: String, job: String, href: String)
+        -> impl FnOnce() -> Result<tauri::Url, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || {
+            let record = read_research_record(&backend, &project, &job)?;
+            let url = record["items"].as_array().into_iter().flatten()
+                .filter_map(|item| item["url"].as_str())
+                .find(|url| *url == href.as_str())
+                .ok_or("采集记录中的来源链接已变化，请重新打开记录")?;
+            tauri::Url::parse(url).map_err(|_| "来源链接无效".into())
         }
     }
 
