@@ -20,6 +20,8 @@ cargo build --locked --release --target wasm32-unknown-unknown \
 
 Windows x64 的手动构建工作流使用原生 x64 runner 编译工作台和 WASM，组装便携目录，并从包内启动一次 WebView2。产物和运行回执保存为 `workbench-windows-x64-candidate`。需要额外复查源码及原生协议时，打开 `full_regression`。
 
+Mac 媒体资源目录若提供已登记的 YouTube 下载组件，组装时校验固定清单，只随包放入便携 Python、`yt-dlp` 和许可证。`candidate.json` 中的 `youtubeRuntime` 记录组件文件和字节数。新任务的运行入口仍在迁移。
+
 `--check-window` 接受和 `--native` 相同的参数，核对真实窗口回读工作区及 Codex 后关闭。使用已登记、带图片的旧会话样本时，可追加 `--with-attachment` 核对附件读取。`--check-codex <资源目录> <隔离目录> [会话 UUID|--models]` 用于回读原生引擎、历史摘要或模型目录。`--compose-screen <页面> <背景> <四角 JSON> <stretch|contain|cover> <新成品路径> [输出宽度]` 用于核对屏幕模板合成。
 
 `--assemble-video <资源目录> <视频清单> <已渲染画面> <新成品目录> <输入摘要> [预览秒数]` 使用已校验的随包 FFmpeg 和 FFprobe 合成旁白、背景音乐、封面与字幕。输入素材引用来自清单目录。此入口验证媒体封装及导出合同，画面由前序渲染提供。

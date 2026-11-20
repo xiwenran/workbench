@@ -4,6 +4,7 @@ import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpa
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stageWechatShare } from './stage-wechat-share.mjs';
+import { stageYouTubeRuntime } from './stage-youtube-runtime.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const desktop = path.join(root, 'apps/desktop-rust');
@@ -38,7 +39,8 @@ const sourceModified = execFileSync('git', ['status', '--porcelain', '--untracke
   'apps/desktop-rust', 'vendor/codex/manifest.json', 'web/public/branding',
   'resources/product-workspace/skills/xiaohongshu-product-upload/assets/product-marketing',
   'resources/mobile-douyin', 'apps/wechat-share',
-  'scripts/prepare-wechat-chat-share.mjs'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
+  'scripts/prepare-wechat-chat-share.mjs',
+  'packages/core/src/social-research/runtime-pins.ts'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
 const version = `v${config.version} (${sourceCommit})`;
 const engine = JSON.parse(await readFile(await bundledFile(`vendor/codex/${target}/codex-package.json`), 'utf8'));
 if (production && (sourceModified || engine.version !== manifests[0].version)) {
@@ -170,6 +172,8 @@ try {
     const marker = JSON.stringify({ ...video, files: included }, null, 2);
     await writeFile(path.join(resources, 'video/runtime-manifest.json'), marker, { flag: 'wx' });
   }
+  const youtubeRuntime = await stageYouTubeRuntime(mediaRoot, resources, target);
+  if (youtubeRuntime) candidate.youtubeRuntime = youtubeRuntime;
   const info = JSON.stringify({ ...candidate, channel: production ? 'production' : 'candidate' }, null, 2);
   await writeFile(path.join(resources, 'candidate.json'), info, { flag: 'wx' });
   if (mac) {
