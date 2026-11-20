@@ -89,10 +89,37 @@ pub(super) async fn handle(
 struct InstalledCli {
     node: PathBuf,
     entry: PathBuf,
+    #[cfg(windows)]
+    home: PathBuf,
+    #[cfg(windows)]
+    roaming: PathBuf,
 }
 
 impl InstalledCli {
     fn open(home: &Path) -> Result<Self, String> {
+        #[cfg(windows)]
+        let roaming = {
+            use windows_sys::Win32::UI::Shell::FOLDERID_RoamingAppData;
+            crate::profile::windows_known_folder(&FOLDERID_RoamingAppData)
+                .map_err(|_| "无法读取 Windows 的易撰安装目录")?
+        };
+        #[cfg(windows)]
+        let entry = windows_npm_entry(&roaming)
+            .map_err(|_| "未找到 Windows 用户目录中通过 npm 安装的易撰 CLI。")?;
+        #[cfg(not(windows))]
+        let entry = Self::unix_entry(home)?;
+        Ok(Self {
+            node: node().ok_or("本机缺少可用的 Node.js，易撰暂不可连接")?,
+            entry,
+            #[cfg(windows)]
+            home: home.to_owned(),
+            #[cfg(windows)]
+            roaming,
+        })
+    }
+
+    #[cfg(not(windows))]
+    fn unix_entry(home: &Path) -> Result<PathBuf, String> {
         let missing = || "本机易撰未就绪，请检查已安装的易撰 CLI。".to_owned();
         let base = home.join(".local/share/yizhuan-cli");
         if dunce::canonicalize(&base).map_err(|_| missing())? != base {
@@ -117,10 +144,7 @@ impl InstalledCli {
         {
             return Err(missing());
         }
-        Ok(Self {
-            node: node().ok_or("本机缺少可用的 Node.js，易撰暂不可连接")?,
-            entry,
-        })
+        Ok(entry)
     }
 
     fn call(&self, args: &[&str], closing: &AtomicBool) -> Result<Value, String> {
@@ -129,6 +153,9 @@ impl InstalledCli {
         if closing.load(Ordering::Acquire) {
             return Err("工作台正在关闭".into());
         }
+        #[cfg(windows)]
+        let _entry_pins = pin_windows_npm_entry(&self.roaming, &self.entry)
+            .map_err(|_| "易撰安装目录或入口已变化，请重新刷新")?;
         let mut command = Command::new(&self.node);
         command
             .arg(&self.entry)
@@ -139,6 +166,7 @@ impl InstalledCli {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
+            command.env("USERPROFILE", &self.home).env("APPDATA", &self.roaming);
             if let Some(system) = std::env::var_os("SystemRoot") {
                 command.env("SystemRoot", system);
             }
@@ -183,6 +211,83 @@ impl InstalledCli {
         }
         serde_json::from_slice(&bytes).map_err(|_| unavailable.into())
     }
+}
+
+#[cfg(windows)]
+fn pin_windows_npm_entry(roaming: &Path, entry: &Path) -> std::io::Result<Vec<std::fs::File>> {
+    use std::{fs::OpenOptions, io, os::windows::fs::OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        FILE_SHARE_WRITE,
+    };
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "易撰入口发生变化");
+    let root = dunce::canonicalize(roaming)?;
+    if entry != root.join("npm/node_modules/@yizhuan-cli/cli/src/index.js") {
+        return Err(invalid());
+    }
+    let mut path = root;
+    let mut opened = Vec::new();
+    for part in ["", "npm", "node_modules", "@yizhuan-cli", "cli", "src", "index.js"] {
+        if !part.is_empty() {
+            path.push(part);
+        }
+        let is_entry = path == entry;
+        let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
+        let share = if is_entry { FILE_SHARE_READ } else { FILE_SHARE_READ | FILE_SHARE_WRITE };
+        let file = OpenOptions::new().read(true).share_mode(share).custom_flags(flags).open(&path)?;
+        let metadata = file.metadata()?;
+        if dunce::canonicalize(&path)? != path || if is_entry { !metadata.is_file() } else { !metadata.is_dir() } {
+            return Err(invalid());
+        }
+        opened.push(file);
+    }
+    if windows_npm_entry(roaming)? != entry {
+        return Err(invalid());
+    }
+    Ok(opened)
+}
+
+#[cfg(any(windows, test))]
+fn windows_npm_entry(roaming: &Path) -> std::io::Result<PathBuf> {
+    use std::io::{self, ErrorKind};
+    let invalid = || io::Error::new(ErrorKind::InvalidData, "易撰 npm 安装目录或入口无效");
+    let package = dunce::canonicalize(roaming)?.join("npm/node_modules/@yizhuan-cli/cli");
+    let manifest = package.join("package.json");
+    let entry = package.join("src/index.js");
+    if dunce::canonicalize(&manifest)? != manifest || dunce::canonicalize(&entry)? != entry || !entry.is_file() {
+        return Err(invalid());
+    }
+    let file = crate::file_identity::open_read_only(&manifest)?;
+    let mut bytes = Vec::new();
+    const LIMIT: u64 = 128 * 1024;
+    if !file.metadata()?.is_file() {
+        return Err(invalid());
+    }
+    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(invalid());
+    }
+    let manifest: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    if manifest["name"] != "@yizhuan-cli/cli" ||
+        !matches!(manifest["bin"]["yizhuan"].as_str(), Some("src/index.js" | "./src/index.js")) {
+        return Err(invalid());
+    }
+    Ok(entry)
+}
+
+#[test]
+fn research_topics_checks_the_default_windows_npm_entry() {
+    let fixture = tempfile::tempdir().unwrap();
+    let roaming = dunce::canonicalize(fixture.path()).unwrap();
+    let package = roaming.join("npm/node_modules/@yizhuan-cli/cli");
+    std::fs::create_dir_all(package.join("src")).unwrap();
+    let entry = package.join("src/index.js");
+    std::fs::write(&entry, "// fixture").unwrap();
+    let manifest = package.join("package.json");
+    std::fs::write(&manifest, r#"{"name":"@yizhuan-cli/cli","bin":{"yizhuan":"src/index.js"}}"#).unwrap();
+    assert_eq!(windows_npm_entry(&roaming).unwrap(), entry);
+    std::fs::write(manifest, r#"{"name":"@yizhuan-cli/cli","bin":{"yizhuan":"../outside.js"}}"#).unwrap();
+    assert!(windows_npm_entry(&roaming).is_err());
 }
 
 fn node() -> Option<PathBuf> {
