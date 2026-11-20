@@ -6164,9 +6164,26 @@ try {
     } finally { attachmentPickerOpen = false; }
   });
   approvalPanel.addEventListener('click', event => {
+    const verify = event.target.closest('button[data-mcp-verification]');
+    if (verify) {
+      const fieldset = verify.closest('fieldset');
+      const status = fieldset?.querySelector('[data-mcp-verification-status]');
+      if (!event.isTrusted || !fieldset || fieldset.disabled || !status || !composerThread) return;
+      const input = { threadId: composerThread, requestId: verify.dataset.requestId,
+        connectionNonce: verify.dataset.connectionNonce };
+      const generation = Number(verify.dataset.generation);
+      const key = Number(verify.dataset.mcpVerification);
+      fieldset.disabled = true;
+      status.hidden = true;
+      void workspaceSelection.then(() => window.__TAURI_INTERNALS__.invoke('workbench_open_mcp_verification', input))
+        .then(opened => { if (opened) wasm.finish_mcp_verification(generation, key); })
+        .catch(error => { status.textContent = String(error); status.hidden = false; })
+        .finally(() => { fieldset.disabled = false; });
+      return;
+    }
     const button = event.target.closest('button[data-approval]');
     if (button && !button.disabled) {
-      wasm.respond_to_approval(Number(button.dataset.generation), Number(button.dataset.approval), button.dataset.accept === '1' ? 1 : 0);
+      wasm.respond_to_approval(Number(button.dataset.generation), Number(button.dataset.approval), Number(button.dataset.accept));
     }
   });
   approvalPanel.addEventListener('submit', event => {

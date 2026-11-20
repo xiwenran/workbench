@@ -203,7 +203,53 @@ pub struct Server {
     worker: Option<JoinHandle<()>>,
 }
 
+pub(crate) struct McpVerification {
+    connection: Arc<AppServer>,
+    request: crate::codex::Verification,
+}
+
+impl McpVerification {
+    pub(crate) fn description(&self) -> String { self.request.description() }
+}
+
 impl Server {
+    pub(crate) fn prepare_mcp_verification(&self, thread: String, request: String, nonce: String)
+    -> impl FnOnce() -> Result<McpVerification, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || {
+            if !crate::conversations::is_thread_id(&thread) || request.len() > 512 || nonce.len() > 512 {
+                return Err("验证请求参数无效".into());
+            }
+            crate::conversations::approvals::require_approval_scope(&backend.engine, &thread, false)?;
+            let connection = backend.engine.connection.lock().map_err(|_| "验证连接暂不可用")?
+                .as_ref().cloned().ok_or("验证连接已失效")?;
+            let request = connection.prepare_mcp_verification(&thread, &request, &nonce)?;
+            Ok(McpVerification { connection, request })
+        }
+    }
+
+    pub(crate) fn open_mcp_verification(&self, plan: McpVerification, current: crate::native_commands::WindowConversation)
+    -> impl FnOnce() -> Result<(), String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || {
+            let thread = plan.request.thread();
+            let check = || -> Result<(), String> {
+                if backend.closing.load(Ordering::Acquire) || !backend.engine.connection.lock().ok().is_some_and(|connection| {
+                    connection.as_ref().is_some_and(|active| Arc::ptr_eq(active, &plan.connection))
+                }) {
+                    return Err("验证连接已失效，请重新查看请求".into());
+                }
+                crate::conversations::approvals::require_approval_scope(&backend.engine, thread, false)
+            };
+            check()?;
+            current.require(thread)?;
+            plan.connection.open_mcp_verification(&plan.request, crate::account::open_in_browser, || {
+                check()?;
+                current.guard(thread)
+            })
+        }
+    }
+
     pub(crate) fn open_workspace_directory(&self, cwd: String, target: String)
     -> impl FnOnce() -> Result<(), String> + Send + 'static {
         let backend = Arc::clone(&self.backend);

@@ -9,17 +9,20 @@ use uuid::Uuid;
 
 pub struct TrustedOrigin(pub Url);
 
-#[derive(Default)]
-pub(crate) struct WindowConversation(Mutex<Option<String>>);
+#[derive(Clone, Default)]
+pub(crate) struct WindowConversation(Arc<Mutex<Option<String>>>);
 
 impl WindowConversation {
-    fn require(&self, thread: &str) -> Result<(), String> {
-        if self.0.lock().is_ok_and(|current| current.as_deref() == Some(thread)) {
-            Ok(())
+    pub(crate) fn guard(&self, thread: &str) -> Result<std::sync::MutexGuard<'_, Option<String>>, String> {
+        let current = self.0.lock().map_err(|_| "窗口会话状态不可用")?;
+        if current.as_deref() == Some(thread) {
+            Ok(current)
         } else {
-            Err("窗口当前会话已变化，请重新打开工作目录".into())
+            Err("窗口当前会话已变化，请重新查看请求".into())
         }
     }
+
+    pub(crate) fn require(&self, thread: &str) -> Result<(), String> { self.guard(thread).map(drop) }
 }
 
 #[test]
@@ -112,6 +115,32 @@ fn document_stop_only_signals_the_named_active_run() {
     assert!(!runs.stop(second.id).unwrap());
     drop(first);
     assert!(!runs.stop(id).unwrap());
+}
+
+#[tauri::command]
+pub async fn workbench_open_mcp_verification(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    current: State<'_, WindowConversation>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    thread_id: String,
+    request_id: String,
+    connection_nonce: String,
+) -> Result<bool, String> {
+    verify_origin(&window, &origin)?;
+    current.require(&thread_id)?;
+    let prepare = host.lock().map_err(|_| "工作台服务暂不可用")?.as_ref().ok_or("工作台服务已停止")?
+        .prepare_mcp_verification(thread_id.clone(), request_id, connection_nonce);
+    let plan = tauri::async_runtime::spawn_blocking(prepare).await.map_err(|_| "验证请求暂不可读取")??;
+    let decision = rfd::AsyncMessageDialog::new().set_parent(&window)
+        .set_title("打开工具的验证页面").set_description(plan.description())
+        .set_buttons(rfd::MessageButtons::OkCancel).show().await;
+    if decision != rfd::MessageDialogResult::Ok { return Ok(false); }
+    current.require(&thread_id)?;
+    let open = host.lock().map_err(|_| "工作台服务暂不可用")?.as_ref().ok_or("工作台服务已停止")?
+        .open_mcp_verification(plan, current.inner().clone());
+    tauri::async_runtime::spawn_blocking(open).await.map_err(|_| "浏览器打开结果待核对")??;
+    Ok(true)
 }
 
 #[tauri::command]

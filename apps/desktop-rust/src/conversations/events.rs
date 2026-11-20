@@ -197,6 +197,7 @@ fn projection(event: &Value) -> Option<Value> {
     }
     let mut display = event.clone();
     display["params"] = public_value(params, 0);
+    project_approval_url(method, params, &mut display["params"]);
     if params["item"]["type"] == "agentMessage" {
         if let Some(text) = display["params"]["item"]["text"].as_str() {
             display["params"]["item"]["text"] = ProtocolFilter::default().push(text).into();
@@ -226,10 +227,24 @@ pub fn snapshot_request(
         return None;
     }
     let mut display = public_value(params, 0);
+    project_approval_url(method, params, &mut display);
     if method == "item/tool/requestUserInput" {
         super::approval_preview::hydrate(root, params, &mut display);
     }
     Some(json!({"requestId":id,"connectionNonce":nonce,"method":method,"params":display}))
+}
+
+fn project_approval_url(method: &str, raw: &Value, display: &mut Value) {
+    use super::approvals::{verification_host, verification_url, MCP_ELICITATION};
+    if method == MCP_ELICITATION && raw["mode"] == "url" {
+        if let Some(fields) = display.as_object_mut() {
+            fields.remove("url");
+            fields.remove("verificationHost");
+            if let Some(url) = verification_url(raw) {
+                fields.insert("verificationHost".into(), verification_host(&url).into());
+            }
+        }
+    }
 }
 
 fn has_write_preview(event: &Value) -> bool {
@@ -274,6 +289,24 @@ fn frame(event: Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_verification_projects_the_host_for_live_and_restored_approval() {
+        let method = super::super::approvals::MCP_ELICITATION;
+        let mut params = json!({"threadId":"fixture-thread","mode":"url","elicitationId":"fixture",
+            "url":"https://example.invalid/verify?state=fixture","verificationHost":"spoof.invalid"});
+        let live = projection(&json!({"method":method,"requestId":"test","params":params})).unwrap();
+        let restored = snapshot_request(Path::new("."), "test", "nonce", method, &params).unwrap();
+        for view in [live, restored] {
+            assert_eq!(view["params"]["verificationHost"], "example.invalid");
+            assert!(view["params"].get("url").is_none());
+        }
+        for invalid in ["file:///tmp/file", "javascript:void(0)", "http://example.invalid/", "https://label@example.invalid/", "https://example.invalid/\n"] {
+            params["url"] = invalid.into();
+            let restored = snapshot_request(Path::new("."), "test", "nonce", method, &params).unwrap();
+            assert!(restored["params"].get("verificationHost").is_none());
+        }
+    }
 
     #[tokio::test]
     async fn replay_is_thread_scoped_and_reports_evicted_cursors() {

@@ -113,7 +113,7 @@ impl Approvals {
         thread: &str,
         generation: u32,
         key: u32,
-        accept: bool,
+        decision: u32,
         request: u32,
     ) -> Option<(String, String)> {
         if self.generation != generation {
@@ -123,7 +123,13 @@ impl Approvals {
             .entries
             .iter_mut()
             .find(|entry| entry.key == key && entry.submission.is_none())?;
-        let reply = entry.reply(accept)?;
+        let reply = match decision {
+            0 | 1 => entry.reply(decision == 1)?,
+            2 if entry.method == MCP && entry.params["mode"] == "url" => {
+                json!({"connectionNonce":entry.nonce,"action":"decline"})
+            }
+            _ => return None,
+        };
         Some(entry.begin_submission(thread, request, reply))
     }
 
@@ -173,6 +179,19 @@ impl Approvals {
             self.entries[index].submission = None;
             self.entries[index].error = Some(error.to_owned());
         }
+        true
+    }
+
+    pub fn finish_mcp_verification(&mut self, generation: u32, key: u32) -> bool {
+        if self.generation != generation {
+            return false;
+        }
+        let Some(index) = self.entries.iter().position(|entry| {
+            entry.key == key && entry.method == MCP && entry.params["mode"] == "url"
+        }) else {
+            return false;
+        };
+        self.entries.remove(index);
         true
     }
 
@@ -227,8 +246,11 @@ impl Entry {
     }
 
     fn render_form(&self, html: &mut String, generation: u32) {
+        let verification = self.method == MCP && self.params["mode"] == "url";
         let title = if self.method == QUESTION {
             "回答问题"
+        } else if verification {
+            "工具请求外部验证"
         } else {
             "工具请求填写信息"
         };
@@ -252,7 +274,15 @@ impl Entry {
                 write!(html, "<p>{}</p>", escape(message)).unwrap();
             }
         }
-        if let Some(fields) = approval_forms::fields(&self.method, &self.params) {
+        if verification {
+            if let Some(host) = self.params["verificationHost"].as_str() {
+                write!(html, "<p>目标域名　<strong>{}</strong></p><button type=\"button\" data-mcp-verification=\"{}\" data-generation=\"{generation}\" data-request-id=\"{}\" data-connection-nonce=\"{}\"{disabled}>查看地址并打开</button><p role=\"status\" data-mcp-verification-status hidden></p>",
+                    escape(host), self.key, escape(&self.id), escape(&self.nonce)).unwrap();
+            } else {
+                html.push_str("<p>验证地址无效或不安全。</p>");
+            }
+            write!(html, "<button type=\"button\" data-approval=\"{}\" data-generation=\"{generation}\" data-accept=\"2\"{disabled}>拒绝请求</button>", self.key).unwrap();
+        } else if let Some(fields) = approval_forms::fields(&self.method, &self.params) {
             html.push_str(&fields);
             let submit = if self.method == QUESTION {
                 "提交回答"

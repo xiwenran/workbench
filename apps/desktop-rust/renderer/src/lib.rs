@@ -811,7 +811,7 @@ fn render_approvals() {
 }
 
 #[no_mangle]
-pub extern "C" fn respond_to_approval(generation: u32, key: u32, accept: bool) {
+pub extern "C" fn respond_to_approval(generation: u32, key: u32, decision: u32) {
     let Some(thread) = OPEN_THREAD.with(|open| open.borrow().as_ref().map(|(_, id)| id.clone()))
     else {
         return;
@@ -820,12 +820,19 @@ pub extern "C" fn respond_to_approval(generation: u32, key: u32, accept: bool) {
     let Some((path, body)) = APPROVALS.with(|approvals| {
         approvals
             .borrow_mut()
-            .submit(&thread, generation, key, accept, request)
+            .submit(&thread, generation, key, decision, request)
     }) else {
         return;
     };
     render_approvals();
     send_approval(&path, &body, request);
+}
+
+#[no_mangle]
+pub extern "C" fn finish_mcp_verification(generation: u32, key: u32) {
+    if APPROVALS.with(|approvals| approvals.borrow_mut().finish_mcp_verification(generation, key)) {
+        render_approvals();
+    }
 }
 
 #[no_mangle]

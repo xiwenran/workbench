@@ -2,6 +2,42 @@ use super::index;
 use crate::backend::Engine;
 use serde_json::{json, Value};
 
+pub(crate) const MCP_ELICITATION: &str = "mcpServer/elicitation/request";
+
+pub(crate) fn verification_url(params: &Value) -> Option<tauri::Url> {
+    if params["mode"] != "url"
+        || !params["elicitationId"].as_str().is_some_and(|id| {
+            !id.is_empty() && id.len() <= 512 && !id.chars().any(char::is_control)
+        })
+    {
+        return None;
+    }
+    let raw = params["url"].as_str()?;
+    if raw.len() > 8192
+        || raw.chars().any(|c| c.is_whitespace() || c.is_control())
+        || raw.contains('\\')
+    {
+        return None;
+    }
+    let url = tauri::Url::parse(raw).ok()?;
+    let host = url.host_str()?;
+    let development = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+    if !(url.scheme() == "https" || url.scheme() == "http" && development)
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    Some(url)
+}
+
+pub(crate) fn verification_host(url: &tauri::Url) -> String {
+    match url.port() {
+        Some(port) => format!("{}:{port}", url.host_str().unwrap_or_default()),
+        None => url.host_str().unwrap_or_default().to_owned(),
+    }
+}
+
 pub fn respond(engine: &Engine, thread: &str, request: &str, input: Value) -> Result<(), String> {
     let object = input.as_object().ok_or("审批请求格式无效")?;
     let nonce = input["connectionNonce"]
@@ -24,23 +60,7 @@ pub fn respond(engine: &Engine, thread: &str, request: &str, input: Value) -> Re
         return Err("审批请求包含冲突或未知字段".into());
     }
 
-    if let Some(link) = index::links(engine)?.get(thread) {
-        if !link["collaboration"].is_null() {
-            return Err("独立协作问题使用统一答复入口".into());
-        }
-        let controller = &link["controllerContinuation"];
-        if !controller.is_null() && controller["state"] != "active" {
-            return Err("接续主控不能在当前状态答复审批".into());
-        }
-        if choice != "answers"
-            && (!controller.is_null()
-                || ["chatAnalysis", "hostTask", "preparation"]
-                    .iter()
-                    .any(|key| !link[*key].is_null()))
-        {
-            return Err("此会话只接受文本答案，不能通过审批提升权限".into());
-        }
-    }
+    require_approval_scope(engine, thread, choice == "answers")?;
 
     let result = match choice {
         "action" if input["action"] == "accept" => {
@@ -61,4 +81,29 @@ pub fn respond(engine: &Engine, thread: &str, request: &str, input: Value) -> Re
         .clone()
         .ok_or("审批连接已失效，请重新查看请求")?;
     connection.respond_approval(&engine.app_data, thread, request, nonce, result)
+}
+
+pub(crate) fn require_approval_scope(
+    engine: &Engine,
+    thread: &str,
+    text_only: bool,
+) -> Result<(), String> {
+    if let Some(link) = index::links(engine)?.get(thread) {
+        if !link["collaboration"].is_null() {
+            return Err("独立协作问题使用统一答复入口".into());
+        }
+        let controller = &link["controllerContinuation"];
+        if !controller.is_null() && controller["state"] != "active" {
+            return Err("接续主控不能在当前状态答复审批".into());
+        }
+        if !text_only
+            && (!controller.is_null()
+                || ["chatAnalysis", "hostTask", "preparation"]
+                    .iter()
+                    .any(|key| !link[*key].is_null()))
+        {
+            return Err("此会话只接受文本答案，不能通过审批提升权限".into());
+        }
+    }
+    Ok(())
 }

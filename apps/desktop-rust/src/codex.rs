@@ -14,6 +14,8 @@ use tokio::sync::broadcast;
 
 mod approval;
 mod host_tools;
+mod mcp_verification;
+pub(crate) use mcp_verification::Verification;
 pub(crate) use host_tools::PUBLISHING as PUBLISHING_TOOL;
 pub(crate) use host_tools::PRODUCT as PRODUCT_TOOL;
 pub(crate) use host_tools::MOBILE as MOBILE_TOOL;
@@ -176,6 +178,7 @@ struct Approval {
     method: String,
     params: Value,
     answered: bool,
+    opening_verification: bool,
 }
 
 pub struct AppServer {
@@ -386,7 +389,8 @@ impl AppServer {
             .approvals
             .get_mut(request_id)
             .filter(|request| {
-                !request.answered && request.params["threadId"].as_str() == Some(thread_id)
+                !request.answered && !request.opening_verification
+                    && request.params["threadId"].as_str() == Some(thread_id)
             })
             .ok_or("审批请求不存在或不属于此会话")?;
         approval::validate(&request.method, &request.params, &result)?;
@@ -502,6 +506,7 @@ fn receive(
                         method: method.to_owned(),
                         params,
                         answered: false,
+                        opening_verification: false,
                     },
                 );
                 event["requestId"] = Value::String(key);

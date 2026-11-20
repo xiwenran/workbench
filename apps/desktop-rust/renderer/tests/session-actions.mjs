@@ -754,3 +754,16 @@ transferText(environmentThread,wasm.open_thread);
 upload({threadId:worktreeThread,turns:[historyTurn('late','其他会话的晚到记录')],nextCursor:null},
   (p,l)=>wasm.receive(inactive,200,p,l));
 assert.doesNotMatch(markup.get(4),/其他会话的晚到记录/);
+const mcpGeneration = subscriptions.at(-1)[1];
+const verification = {requestId:'fixture-verification',connectionNonce:'native-fixture',method:'mcpServer/elicitation/request',
+  params:{threadId:environmentThread,mode:'url',serverName:'Fixture',verificationHost:'example.invalid'}};
+emit(mcpGeneration,'conversation/approvalSnapshot',100,{threadId:environmentThread,requests:[verification]});
+assert.match(markup.get(11),/example\.invalid/);
+assert.match(markup.get(11),/查看地址并打开/);
+assert.doesNotMatch(markup.get(11),/href=/);
+const verificationKey = Number(markup.get(11).match(/data-mcp-verification="(\d+)"/)[1]);
+wasm.finish_mcp_verification(mcpGeneration-1,verificationKey);
+assert.match(markup.get(11),/查看地址并打开/);
+wasm.respond_to_approval(mcpGeneration,verificationKey,2);
+assert.deepEqual(writes.at(-1).slice(0,2),[`/api/conversations/${environmentThread}/approvals/fixture-verification`,
+  {connectionNonce:'native-fixture',action:'decline'}]);
