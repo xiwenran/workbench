@@ -110,11 +110,14 @@ fn transfer(
     );
     let (result, status) = control.execute(command, config.as_bytes(), |stdout| {
         let mut stream = BufReader::new(stdout);
+        if stream.fill_buf().map_err(|_| "媒体响应头无法读取")?.is_empty() {
+            return Ok((None, false));
+        }
         let headers = headers(&mut stream)?;
         if matches!(headers.status, 301 | 302 | 303 | 307 | 308) {
             return headers
                 .location
-                .map(|target| (Reply::Redirect(target), true))
+                .map(|target| (Some(Reply::Redirect(target)), true))
                 .ok_or_else(|| "媒体跳转缺少目标".to_owned());
         }
         if headers.status != 200
@@ -132,8 +135,9 @@ fn transfer(
             return Err("媒体大小无效或超过单文件限制".into());
         }
         meter(&mut stream, output, video, headers.size, control)
-            .map(|proof| (Reply::Saved(proof), false))
+            .map(|proof| (Some(Reply::Saved(proof)), false))
     })?;
+    let result = result.ok_or_else(|| public_web::research_connection_error(status.code()))?;
     if matches!(&result, Reply::Saved(_)) && !status.success() {
         return Err("媒体传输中断，文件未保存".into());
     }

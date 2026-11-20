@@ -293,7 +293,7 @@ fn request(
     }?;
     if !status.success() {
         return Err(if research {
-            "研究代理或来源网站不可用，请检查内容雷达连接"
+            research_connection_error(status.code())
         } else {
             "网页读取失败，请检查网络和网站访问状态"
         }
@@ -323,6 +323,14 @@ fn request(
         body: String::from_utf8_lossy(data).into_owned(),
         content_type: content_type.into(),
     })
+}
+
+pub(super) fn research_connection_error(code: Option<i32>) -> &'static str {
+    match code {
+        Some(7) => "内容雷达未能连接本机研究代理（127.0.0.1:17897），请确认代理已启动",
+        Some(28) => "内容雷达连接超时，请稍后重试",
+        _ => "研究代理或来源网站不可用，请检查内容雷达连接",
+    }
 }
 
 pub(super) fn research_proxy(command: &mut std::process::Command, accept: &str) {
