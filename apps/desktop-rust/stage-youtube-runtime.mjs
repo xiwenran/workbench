@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, readFile, readlink, realpath, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { RESEARCH_YOUTUBE_PINS } from '../../packages/core/src/social-research/runtime-pins.ts';
+import pins from '../../packages/core/src/social-research/youtube-runtime-pins.json' with { type: 'json' };
 
 const youtubeFiles = ['youtube/yt-dlp', 'youtube/LICENSE', 'youtube/THIRD_PARTY_LICENSES.txt'];
 
-export async function stageYouTubeRuntime(source, resources, target, expected = RESEARCH_YOUTUBE_PINS[target]) {
+export async function stageYouTubeRuntime(source, resources, target, expected = pins[target]) {
   if (target !== 'darwin-arm64') return null;
 
   const relative = path.join('social-research', 'runtime', target);

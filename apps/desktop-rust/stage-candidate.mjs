@@ -40,7 +40,7 @@ const sourceModified = execFileSync('git', ['status', '--porcelain', '--untracke
   'resources/product-workspace/skills/xiaohongshu-product-upload/assets/product-marketing',
   'resources/mobile-douyin', 'apps/wechat-share',
   'scripts/prepare-wechat-chat-share.mjs',
-  'packages/core/src/social-research/runtime-pins.ts'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
+  'packages/core/src/social-research/youtube-runtime-pins.json'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
 const version = `v${config.version} (${sourceCommit})`;
 const engine = JSON.parse(await readFile(await bundledFile(`vendor/codex/${target}/codex-package.json`), 'utf8'));
 if (production && (sourceModified || engine.version !== manifests[0].version)) {

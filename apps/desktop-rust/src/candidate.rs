@@ -4,6 +4,10 @@ use std::path::{Path, PathBuf};
 
 const CANDIDATE_PROFILE: &str = "com.xili.contentworkbench.tauri-candidate";
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[path = "candidate_youtube.rs"]
+mod youtube;
+
 pub(crate) fn launch(check_profile: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
     launch_bundle(check_profile, false)
 }
@@ -21,6 +25,10 @@ fn launch_bundle(check_profile: Option<PathBuf>, share_background: bool) -> Resu
         if !renderer.join(file).is_file() {
             return Err("候选应用的界面文件不完整".into());
         }
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if check_profile.is_some() {
+        youtube::verify_packaged(&resources)?;
     }
     if launch_production(&resources, check_profile.is_some(), share_background, cfg!(target_os = "macos"))? {
         return crate::native_window::run_production(resources, renderer, share_background);
