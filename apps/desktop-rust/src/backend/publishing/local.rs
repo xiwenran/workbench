@@ -14,6 +14,7 @@ use http_body_util::{BodyExt, Limited};
 use hyper::{body::Incoming, Method, Response, StatusCode, Uri};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
@@ -155,6 +156,8 @@ struct DraftImage {
     image_index: usize,
     path: PathBuf,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sha256: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -200,7 +203,7 @@ impl Store {
                 let drafts = self
                     .ids("drafts")?
                     .iter()
-                    .map(|id| self.read_draft(id))
+                    .map(|id| self.read_draft(id, false))
                     .collect::<Result<Vec<_>, _>>()?;
                 let result = drafts
                     .into_iter()
@@ -208,7 +211,7 @@ impl Store {
                     .collect::<Vec<_>>();
                 (StatusCode::OK, json!(result))
             }
-            Operation::Draft(id) => (StatusCode::OK, json!(self.read_draft(&id)?)),
+            Operation::Draft(id) => (StatusCode::OK, json!(self.read_draft(&id, true)?)),
             Operation::DraftPreview | Operation::DraftSave => {
                 if matches!(operation, Operation::DraftSave)
                     && ["title", "body"]
@@ -219,8 +222,8 @@ impl Store {
                 }
                 let input: DraftInput =
                     serde_json::from_value(input).map_err(|_| "草稿参数格式无效")?;
-                let mut images =
-                    self.select_images(&input.artifact_id, input.image_indexes.as_deref())?;
+                let mut images = self.select_images(&input.artifact_id, input.image_indexes.as_deref(),
+                    matches!(operation, Operation::DraftSave))?;
                 if matches!(operation, Operation::DraftPreview) {
                     sort_images(&mut images);
                     (
@@ -260,9 +263,9 @@ impl Store {
                 (StatusCode::OK, json!(plans))
             }
             Operation::Plan(id) => (StatusCode::OK, self.read_plan(&id)?),
-            Operation::PlanPreview => (StatusCode::OK, schedule::preview(self, &input)?),
+            Operation::PlanPreview => (StatusCode::OK, schedule::preview(self, &input, true)?),
             Operation::PlanSave => {
-                let preview = schedule::preview(self, &input)?;
+                let preview = schedule::preview(self, &input, true)?;
                 let mut plan = json!({
                     "schemaVersion":1,"id":Uuid::new_v4().to_string(),"projectId":self.project,
                     "createdAt":now()?,"status":"local"
@@ -280,6 +283,7 @@ impl Store {
         &self,
         artifact: &str,
         selected: Option<&[usize]>,
+        hash_contents: bool,
     ) -> Result<Vec<DraftImage>, String> {
         self.check_root()?;
         let paths = history::publishing_images(&self.dir, artifact)
@@ -301,17 +305,27 @@ impl Store {
                     .file_name()
                     .and_then(|name| name.to_str())
                     .ok_or("作品图片名称无效")?;
+                let sha256 = if hash_contents {
+                    let mut file = history::open_file(&self.dir, relative)
+                        .map_err(|_| "无法读取草稿图片")?;
+                    let mut digest = Sha256::new();
+                    std::io::copy(&mut file, &mut digest).map_err(|_| "无法核对草稿图片内容")?;
+                    Some(format!("{:x}", digest.finalize()))
+                } else {
+                    None
+                };
                 Ok(DraftImage {
                     artifact_id: artifact.into(),
                     image_index: index,
                     path: self.path.join(relative),
                     name: name.into(),
+                    sha256,
                 })
             })
             .collect()
     }
 
-    fn read_draft(&self, id: &str) -> Result<Draft, String> {
+    fn read_draft(&self, id: &str, verify_contents: bool) -> Result<Draft, String> {
         let value = self.read("drafts", id)?;
         let draft: Draft = serde_json::from_value(value).map_err(|_| "草稿内容格式无效")?;
         if draft.cover_index >= draft.images.len() {
@@ -322,13 +336,19 @@ impl Store {
             .iter()
             .map(|image| image.image_index)
             .collect::<Vec<_>>();
-        let images = self.select_images(&draft.artifact_id, Some(&indexes))?;
+        let verify_contents = verify_contents && draft.images.iter().any(|image| image.sha256.is_some());
+        let images = self.select_images(&draft.artifact_id, Some(&indexes), verify_contents)?;
         if images.iter().zip(&draft.images).any(|(live, saved)| {
             live.image_index != saved.image_index
                 || live.path != saved.path
                 || live.artifact_id != saved.artifact_id
         }) {
             return Err("草稿图片已不属于原作品".into());
+        }
+        if verify_contents && images.iter().zip(&draft.images).any(|(live, saved)| {
+            saved.sha256.as_ref().is_some_and(|digest| live.sha256.as_ref() != Some(digest))
+        }) {
+            return Err("草稿保存后图片内容已变化，请从当前成品重新保存草稿".into());
         }
         Ok(draft)
     }
@@ -338,7 +358,7 @@ impl Store {
         if source["status"] != "local" {
             return Err("计划归属或内容不正确".into());
         }
-        let preview = schedule::preview(self, &source)?;
+        let preview = schedule::preview(self, &source, false)?;
         let mut plan = json!({
             "schemaVersion":1,"id":id,"projectId":self.project,"createdAt":source["createdAt"],"status":"local"
         });
@@ -646,6 +666,15 @@ fn local_drafts_and_plans_reopen_with_original_rules() {
         .unwrap();
     assert_eq!(saved, actual);
     assert_eq!(fs::read_dir(root.join(".zhifa/plans")).unwrap().count(), 1);
+    let original = fs::read(&image).unwrap();
+    image::RgbImage::from_pixel(2, 2, image::Rgb([42, 106, 170]))
+        .save(&image)
+        .unwrap();
+    assert!(reopened
+        .execute(Operation::PlanPreview, input.clone())
+        .unwrap_err()
+        .contains("图片内容已变化"));
+    fs::write(&image, original).unwrap();
     let draft_path = root
         .join(".zhifa/drafts")
         .join(format!("{}.json", first["id"].as_str().unwrap()));

@@ -611,7 +611,7 @@ fn entries(root: &Dir, path: &Path, folders: bool) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
-pub(super) fn open_file(root: &Dir, path: &Path) -> io::Result<File> {
+pub(crate) fn open_file(root: &Dir, path: &Path) -> io::Result<File> {
     let dir = directory(
         root,
         path.parent()

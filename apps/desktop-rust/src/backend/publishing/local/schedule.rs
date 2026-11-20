@@ -25,7 +25,7 @@ struct Entry {
     index: usize,
 }
 
-pub(super) fn preview(store: &Store, input: &Value) -> Result<Value, String> {
+pub(super) fn preview(store: &Store, input: &Value, verify_contents: bool) -> Result<Value, String> {
     let raw = input["entries"]
         .as_array()
         .filter(|entries| (1..=500).contains(&entries.len()))
@@ -55,7 +55,7 @@ pub(super) fn preview(store: &Store, input: &Value) -> Result<Value, String> {
         }
         let (time, minute) = scheduled_time(&item["scheduledAt"])?;
         if !topics.contains_key(draft) {
-            let topic = store.read_draft(draft)?.artifact_id;
+            let topic = store.read_draft(draft, verify_contents)?.artifact_id;
             if topic.trim().is_empty() {
                 return Err("无法确定草稿主题".into());
             }
