@@ -814,3 +814,23 @@ upload({canAutoReview:false},(p,l)=>wasm.receive(reads.at(-1)[1],200,p,l));
 const disabledAutoStarts = writes.length;
 transferText(cwdFixture,wasm.create_auto_review_conversation);
 assert.equal(writes.length,disabledAutoStarts);
+receiveHistory(autoThread,[{id:'process/turn',status:'completed',hasExecutionDetails:true,items:[]}],autoLink,{status:{type:'idle'}});
+assert.match(markup.get(4),/data-turn-process="process\/turn"/);
+transferText('process/turn',wasm.open_conversation_process);
+const initialProcess = reads.at(-1);
+assert.equal(initialProcess[0],`/api/conversations/${autoThread}/process?turnId=process%2Fturn`);
+upload({threadId:autoThread,turnId:'process/turn',items:[{id:'a',kind:'commandExecution',exitCode:1}],nextCursor:'next +'},
+  (p,l)=>wasm.receive(initialProcess[1],200,p,l));
+assert.match(markup.get(97),/运行命令.*退出码 1/);
+wasm.load_conversation_process();
+const moreProcess = reads.at(-1);
+assert.match(moreProcess[0],/cursor=next%20%2B$/);
+upload({threadId:autoThread,turnId:'process/turn',items:[{id:'b',kind:'mcpToolCall',name:'<fixture>'}],nextCursor:'last'},
+  (p,l)=>wasm.receive(moreProcess[1],200,p,l));
+assert.match(markup.get(97),/运行命令.*调用工具.*&lt;fixture&gt;/);
+wasm.load_conversation_process();
+const oldProcess = reads.at(-1)[1];
+transferText(environmentThread,wasm.open_thread);
+upload({threadId:autoThread,turnId:'process/turn',items:[{id:'c',kind:'fileChange'}],nextCursor:null},
+  (p,l)=>wasm.receive(oldProcess,200,p,l));
+assert.equal(markup.get(97),'');

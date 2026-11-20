@@ -100,6 +100,9 @@ pub fn render(thread: &str, turns: &[Value], linked: bool, tokens: Option<&HashM
             }
         }
         visual_results(&mut result, turn);
+        if turn["hasExecutionDetails"] == true && !id.is_empty() {
+            write!(result, "<button type=\"button\" data-turn-process=\"{}\">执行明细</button>", escape(id)).unwrap();
+        }
         result.push_str("</div>");
     }
     result

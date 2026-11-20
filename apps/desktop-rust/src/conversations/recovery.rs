@@ -675,7 +675,7 @@ fn unfinished_started(
     started
 }
 
-fn open_rollout(
+pub(super) fn open_rollout(
     root: &Path,
     path: &Path,
     id: &str,
@@ -697,7 +697,7 @@ fn open_rollout(
     Some((file, identity))
 }
 
-fn rollout_payload(reader: &mut impl BufRead, id: &str, cwd: &str) -> Option<Value> {
+pub(super) fn rollout_payload(reader: &mut impl BufRead, id: &str, cwd: &str) -> Option<Value> {
     let mut line = Vec::new();
     reader
         .take(16 * 1024 * 1024 + 1)

@@ -6,6 +6,8 @@ const encoder = new TextEncoder();
 const threadList = document.getElementById('thread-list');
 const archiveList = document.getElementById('archive-list');
 const transcriptScroll = document.querySelector('.transcript');
+const processDialog = document.getElementById('conversation-process-dialog');
+const processContent = document.getElementById('conversation-process-content');
 const approvalPanel = document.getElementById('approval-panel');
 const publishingConfirmation = document.getElementById('publishing-confirmation');
 let publishingConfirmationThread;
@@ -411,6 +413,7 @@ function renderExecution(execution) {
 const dom = {
   set_composer(ptr, len) {
     const state = JSON.parse(read(ptr, len));
+    if (state.thread !== composerThread && processDialog.open) processDialog.close();
     composer.hidden = !state.enabled;
     const legacyScope = state.legacyPermissions === ':workspace' ? '当前项目权限' :
       state.legacyPermissions === ':read-only' ? '只读权限' : '';
@@ -534,6 +537,12 @@ const dom = {
     if (target) target.textContent = read(ptr, len);
   },
   set_markup(element, ptr, len) {
+    if (element === 97) {
+      const top = processContent.scrollTop;
+      processContent.innerHTML = read(ptr, len);
+      processContent.scrollTop = top;
+      return;
+    }
     if (element === 82) {
       const panel = knowledgeDocument.querySelector('[data-knowledge-annotation-list]');
       if (!panel) return;
@@ -5730,6 +5739,14 @@ try {
     }
   });
   transcriptScroll.addEventListener('click', event => {
+    const process = event.target.closest('[data-turn-process]');
+    if (process) {
+      if (event.isTrusted && transfer(process.dataset.turnProcess, wasm.open_conversation_process)) {
+        if (!processDialog.open) processDialog.showModal();
+        processContent.scrollTop = 0;
+      }
+      return;
+    }
     if (event.target.closest('[data-older-conversation]')) {
       wasm.load_older_conversation();
       return;
@@ -5738,6 +5755,16 @@ try {
     if (button) transfer(JSON.stringify({ turnId: button.dataset.turn, itemId: button.dataset.item }),
       (ptr, len) => wasm.save_history_reply(ptr, len));
   });
+  processDialog.addEventListener('close', () => wasm.close_conversation_process());
+  processContent.addEventListener('click', event => {
+    if (event.target.closest('[data-process-next]')) wasm.load_conversation_process();
+  });
+  processContent.addEventListener('scroll', () => {
+    if (processDialog.open && processContent.querySelector('[data-process-next="more"]')
+      && processContent.scrollHeight - processContent.scrollTop - processContent.clientHeight < 40) {
+      wasm.load_conversation_process();
+    }
+  }, { passive: true });
   skillsNav.addEventListener('click', () => activateModule('skills'));
   productsNav?.addEventListener('click', () => activateModule('products'));
   document.getElementById('products-refresh')?.addEventListener('click', () => wasm.open_products());

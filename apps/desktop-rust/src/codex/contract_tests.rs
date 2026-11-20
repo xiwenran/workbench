@@ -18,6 +18,7 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
         std::env::var_os("WORKBENCH_TEST_CODEX_RESOURCES").expect("pinned resources required"),
     );
     let runtime = Runtime::load(&resource).unwrap();
+    let supports_process_paging = runtime.version() == "0.169.1";
     let root = tempfile::tempdir().unwrap();
     let home = root.path().canonicalize().unwrap();
     let app_data = crate::profile::safe_subdir(&home, "appData").unwrap();
@@ -837,6 +838,18 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
     assert_eq!(context["payload"]["sandbox_policy"]["type"], "workspace-write");
     assert_ne!(context["payload"]["sandbox_policy"]["network_access"], true);
     assert!(raw.contains("workspace-write-fixture"));
+    if supports_process_paging {
+        let history = empty_request("GET", &origin, &format!("/api/conversations/{writable_thread}?recent=1"), &session);
+        let history: Value = serde_json::from_str(history.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(history["turns"][0]["hasExecutionDetails"], true);
+        let path = format!("/api/conversations/{writable_thread}/process?turnId={turn}");
+        let result = empty_request("GET", &origin, &path, &session);
+        assert!(result.starts_with("HTTP/1.1 200"), "{result}");
+        let details: Value = serde_json::from_str(result.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(details["turnId"], turn);
+        assert!(details["items"].as_array().unwrap().iter().any(|item| item["kind"] == "commandExecution"));
+        assert!(!result.contains("project-fixture.txt") && !result.contains("sandbox-exec"));
+    }
     if cfg!(target_os = "macos") && raw.contains("sandbox-exec: sandbox_apply: Operation not permitted") {
         eprintln!("当前隔离环境拒绝启动内层沙盒，项目实际落盘留待联测");
     } else {

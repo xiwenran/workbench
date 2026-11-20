@@ -15,6 +15,7 @@ mod github;
 mod sidebar_settings;
 mod workspace_environment;
 mod conversation_pages;
+mod process_dialog;
 mod wechat_chat_import;
 mod knowledge;
 mod knowledge_markdown;
@@ -202,6 +203,7 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
     if sidebar_settings::receive(request, status, result.as_ref().ok()) { return; }
     if workspace_environment::receive(request, status, result.as_ref().ok()) { return; }
     if conversation_pages::receive(request, status, result.as_ref().ok()) { return; }
+    if process_dialog::receive(request, status, result.as_ref().ok()) { return; }
     if wechat_chat_import::receive(request, status, result.as_ref().ok()) { return; }
     if visual::receive(request, status, result.as_ref().ok()) { return; }
     if knowledge::receive(request, status, result.as_ref().ok()) { return; }
@@ -436,6 +438,7 @@ fn request_thread(id: &str) {
         if changed {
             flush_drafts();
             conversation_pages::clear(id);
+            process_dialog::close_conversation_process();
             workspace_environment::context(None);
             history::save_notice("");
             COMPOSER.with(|composer| composer.borrow_mut().selection += 1);

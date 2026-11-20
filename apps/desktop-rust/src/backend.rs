@@ -971,6 +971,16 @@ async fn route(
                 })
                 .await
             }
+            (&Method::GET, path) if path.strip_prefix("/api/conversations/")
+                .and_then(|path| path.strip_suffix("/process")).is_some_and(crate::conversations::is_thread_id) => {
+                let thread = path.trim_start_matches("/api/conversations/").trim_end_matches("/process").to_owned();
+                match process_query(request.uri()) {
+                    Some((turn, cursor)) => state_json(backend.clone(), move |backend| {
+                        crate::conversations::process::read(&backend.engine, &thread, &turn, cursor.as_deref()).map_err(Into::into)
+                    }).await,
+                    None => error(StatusCode::BAD_REQUEST, "执行明细参数无效"),
+                }
+            }
             (&Method::GET, _)
                 if path
                     .strip_prefix("/api/conversations/")
@@ -1155,6 +1165,20 @@ fn conversation_history_query(uri: &hyper::Uri) -> Result<crate::conversations::
         Some((name, value)) if name == "before" && valid_history_cursor(&value) => Ok(HistoryQuery::Older(value.into_owned())),
         _ => Err("会话分页参数无效"),
     }
+}
+
+fn process_query(uri: &hyper::Uri) -> Option<(String, Option<String>)> {
+    let url = tauri::Url::parse(&format!("http://127.0.0.1/?{}", uri.query()?)).ok()?;
+    let mut turn = None;
+    let mut cursor = None;
+    for (key, value) in url.query_pairs() {
+        match key.as_ref() {
+            "turnId" if turn.is_none() && crate::conversations::process::valid_turn_id(&value) => turn = Some(value.into_owned()),
+            "cursor" if cursor.is_none() && crate::conversations::valid_history_cursor(&value) => cursor = Some(value.into_owned()),
+            _ => return None,
+        }
+    }
+    Some((turn?, cursor))
 }
 
 async fn patch_draft_request(backend: Arc<Backend>, body: Incoming) -> Response<Body> {

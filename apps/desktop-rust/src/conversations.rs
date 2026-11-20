@@ -14,6 +14,7 @@ pub(crate) mod legacy_send;
 mod index;
 pub mod preview;
 pub mod recovery;
+pub(crate) mod process;
 pub(crate) use recovery::recovery_id;
 pub mod sending;
 pub(crate) mod wechat;
@@ -159,10 +160,14 @@ pub(crate) fn read(engine: &Engine, workspace: &crate::workspace::Workspace, id:
     let cwd = thread.get("cwd").cloned().unwrap_or_default();
     let live = sending::is_active(&Value::Object(thread.clone()));
     let link = index::links(engine)?.remove(id);
+    let has_process_log = thread.get("path").is_some_and(|path| process::log_root(engine, path).is_some());
     let turns: Vec<_> = native_turns
         .iter()
         .map(|turn| {
             let mut display = public_history_turn(turn);
+            if has_process_log && turn["id"].as_str().is_some_and(process::valid_turn_id) {
+                display["hasExecutionDetails"] = true.into();
+            }
             if let Some(link) = &link {
                 match crate::visual_output::adopt_turn(engine, workspace, link, &cwd, turn) {
                     Ok(Some(group)) => display["visualGroup"] = group,
