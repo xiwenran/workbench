@@ -756,6 +756,7 @@ upload({threadId:worktreeThread,turns:[clippedTurn,...latestPage],nextCursor:'ag
 assert.match(markup.get(4),/更早记录.*最新记录/);
 assert.equal(markup.get(4).match(/最新记录/g).length,1);
 assert.match(markup.get(4),/data-message-full.*查看全文/);
+assert.match(markup.get(4),/data-copy-reply.*复制回复/);
 upload({turnId:'earlier',itemId:'earlier-message'},wasm.open_conversation_message);
 const fullMessage=reads.at(-1);
 assert.equal(fullMessage[0],`/api/conversations/${worktreeThread}/message-text?turnId=earlier&itemId=earlier-message&before=cursor%20%2B%2F`);
@@ -764,6 +765,17 @@ upload({threadId:worktreeThread,turnId:'earlier',itemId:'earlier-message',text:'
 assert.equal(textByElement.get(96),'<完整的旧正文>');
 wasm.close_conversation_message();
 assert.equal(textByElement.get(96),'');
+upload({turnId:'earlier',itemId:'earlier-message',copy:true},wasm.open_conversation_message);
+const copyReply = reads.at(-1);
+assert.equal(copyReply[0],fullMessage[0]);
+upload({threadId:worktreeThread,turnId:'earlier',itemId:'earlier-message',text:'<完整的旧正文>\n第二行'},
+  (p,l)=>wasm.receive(copyReply[1],200,p,l));
+assert.equal(textByElement.get(100),'<完整的旧正文>\n第二行');
+assert.equal(textByElement.get(96),'');
+upload({turnId:'earlier',itemId:'earlier-message',copy:true},wasm.open_conversation_message);
+upload({threadId:environmentThread,turnId:'earlier',itemId:'earlier-message',text:'其他会话的回复'},
+  (p,l)=>wasm.receive(reads.at(-1)[1],200,p,l));
+assert.equal(textByElement.get(100),'');
 upload({turnId:'earlier',itemId:'earlier-message'},wasm.save_history_reply);
 assert.deepEqual(writes.at(-1).slice(0,2),['/api/history/save-reply',{
   threadId:worktreeThread,turnId:'earlier',itemId:'earlier-message',before:'cursor +/'

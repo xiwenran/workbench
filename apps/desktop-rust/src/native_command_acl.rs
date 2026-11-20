@@ -18,6 +18,7 @@ pub const COMMANDS: &[&str] = &[
     "workbench_open_workspace_directory",
     "workbench_open_mcp_verification",
     "workbench_select_conversation",
+    "workbench_copy_reply",
     "workbench_restore_github_backup",
 ];
 

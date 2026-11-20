@@ -7,6 +7,9 @@ use std::{
 use tauri::{State, Url, WebviewWindow};
 use uuid::Uuid;
 
+#[path = "native_clipboard.rs"]
+mod clipboard;
+
 pub struct TrustedOrigin(pub Url);
 
 #[derive(Clone, Default)]
@@ -39,7 +42,7 @@ fn workspace_environment_removal_requires_the_selected_native_session() {
 }
 
 #[tauri::command]
-pub(crate) fn workbench_select_conversation(
+pub(crate) async fn workbench_select_conversation(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,
     current: State<'_, WindowConversation>,
@@ -49,8 +52,35 @@ pub(crate) fn workbench_select_conversation(
     if !crate::conversations::is_thread_id(&thread_id) {
         return Err("会话编号无效".into());
     }
-    *current.0.lock().map_err(|_| "窗口会话状态不可用")? = Some(thread_id);
-    Ok(())
+    let current = current.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        *current.0.lock().map_err(|_| "窗口会话状态不可用")? = Some(thread_id);
+        Ok(())
+    }).await.map_err(|_| "窗口会话状态不可用")?
+}
+
+#[tauri::command]
+pub(crate) async fn workbench_copy_reply(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    current: State<'_, WindowConversation>,
+    thread_id: String,
+    text: String,
+) -> Result<(), String> {
+    verify_origin(&window, &origin)?;
+    clipboard::validate(&text)?;
+    let current = current.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        let window = window.hwnd().map_err(|_| "当前工作台窗口不可用")?;
+        let _selected = current.guard(&thread_id)?;
+        #[cfg(target_os = "macos")]
+        return clipboard::copy(&text);
+        #[cfg(windows)]
+        return clipboard::copy(window.0, &text);
+        #[cfg(not(any(target_os = "macos", windows)))]
+        Err("当前平台不支持系统剪贴板".into())
+    }).await.map_err(|_| "复制回复未完成")?
 }
 
 #[derive(Default)]

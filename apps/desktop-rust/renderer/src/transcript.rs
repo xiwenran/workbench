@@ -74,13 +74,14 @@ pub fn render(thread: &str, turns: &[Value], linked: bool, tokens: Option<&HashM
                 }
                 Some("agentMessage" | "exitedReviewMode") => {
                     result.push_str("<article class=\"message message--assistant\">");
+                    let mut has_text = false;
                     if let Some(content) = item.get("review").unwrap_or(&item["text"]).as_str() {
                         let visible =
                             crate::conversation_text::ProtocolFilter::default().push(content);
+                        has_text = !visible.trim().is_empty();
                         text(&mut result, &Value::String(visible));
                     }
-                    if linked
-                        && item["type"] == "agentMessage"
+                    if item["type"] == "agentMessage"
                         && matches!(
                             turn["status"].as_str(),
                             Some("completed" | "interrupted" | "failed" | "cancelled")
@@ -89,7 +90,12 @@ pub fn render(thread: &str, turns: &[Value], linked: bool, tokens: Option<&HashM
                         if let (Some(turn), Some(message)) =
                             (turn["id"].as_str(), item["id"].as_str())
                         {
-                            write!(result, "<button type=\"button\" data-save-reply data-turn=\"{}\" data-item=\"{}\">保存这段文字</button>", escape(turn), escape(message)).unwrap();
+                            if has_text {
+                                write!(result, "<button type=\"button\" data-copy-reply data-turn=\"{}\" data-item=\"{}\">复制回复</button>", escape(turn), escape(message)).unwrap();
+                            }
+                            if linked {
+                                write!(result, "<button type=\"button\" data-save-reply data-turn=\"{}\" data-item=\"{}\">保存这段文字</button>", escape(turn), escape(message)).unwrap();
+                            }
                         }
                     }
                     full_text_button(&mut result, turn, item);

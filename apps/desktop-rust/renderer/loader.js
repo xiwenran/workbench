@@ -313,9 +313,36 @@ let wasm;
 let eventSource;
 let workspaceSelection = Promise.resolve();
 let githubBackupPoll;
+let pendingReplyCopy;
 
 function read(ptr, len) {
   return decoder.decode(new Uint8Array(wasm.memory.buffer, ptr, len));
+}
+
+async function finishReplyCopy(request, text) {
+  const { button, thread } = request;
+  try {
+    if (!text) throw new Error('未读到回复正文');
+    const bridge = window.__TAURI_INTERNALS__;
+    if (bridge) await workspaceSelection;
+    if (request !== pendingReplyCopy || thread !== composerThread) return;
+    if (bridge) await bridge.invoke('workbench_copy_reply', { threadId: thread, text });
+    else await navigator.clipboard.writeText(text);
+    if (request === pendingReplyCopy) {
+      button.textContent = '已复制';
+      button.removeAttribute('title');
+    }
+  } catch (error) {
+    if (request === pendingReplyCopy) {
+      button.textContent = '复制失败，重试';
+      button.title = error instanceof Error ? error.message : String(error);
+    }
+  } finally {
+    if (request === pendingReplyCopy) {
+      pendingReplyCopy = undefined;
+      button.disabled = false;
+    }
+  }
 }
 
 function deliver(request, status, buffer) {
@@ -417,6 +444,11 @@ const dom = {
     const state = JSON.parse(read(ptr, len));
     if (state.thread !== composerThread && processDialog.open) processDialog.close();
     if (state.thread !== composerThread && messageDialog.open) messageDialog.close();
+    if (state.thread !== composerThread && pendingReplyCopy) {
+      pendingReplyCopy.button.disabled = false;
+      pendingReplyCopy.button.textContent = '复制回复';
+      pendingReplyCopy = undefined;
+    }
     composer.hidden = !state.enabled;
     const legacyScope = state.legacyPermissions === ':workspace' ? '当前项目权限' :
       state.legacyPermissions === ':read-only' ? '只读权限' : '';
@@ -451,6 +483,14 @@ const dom = {
     renderAttachments(state.attachments, attachmentTools.disabled);
   },
   set_text(element, ptr, len) {
+    if (element === 100) {
+      const request = pendingReplyCopy;
+      if (request) {
+        const text = read(ptr, len);
+        void finishReplyCopy(request, text);
+      }
+      return;
+    }
     if (element === 99) {
       document.body.classList.toggle('auto-review-available', read(ptr, len) === 'true');
       return;
@@ -5742,9 +5782,20 @@ try {
     }
   });
   transcriptScroll.addEventListener('click', event => {
+    const copy = event.target.closest('[data-copy-reply]');
+    if (copy) {
+      if (!event.isTrusted || !composerThread || pendingReplyCopy || messageDialog.open) return;
+      pendingReplyCopy = { button: copy, thread: composerThread };
+      copy.disabled = true;
+      copy.textContent = '正在复制…';
+      if (!transfer(JSON.stringify({turnId:copy.dataset.turn,itemId:copy.dataset.item,copy:true}), wasm.open_conversation_message)) {
+        void finishReplyCopy(pendingReplyCopy, '');
+      }
+      return;
+    }
     const message = event.target.closest('[data-message-full]');
     if (message) {
-      if (event.isTrusted && transfer(JSON.stringify({turnId:message.dataset.turn,itemId:message.dataset.item}), wasm.open_conversation_message)
+      if (!pendingReplyCopy && event.isTrusted && transfer(JSON.stringify({turnId:message.dataset.turn,itemId:message.dataset.item}), wasm.open_conversation_message)
           && !messageDialog.open) messageDialog.showModal();
       return;
     }

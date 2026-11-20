@@ -6,12 +6,14 @@ use serde_json::Value;
 use std::cell::RefCell;
 
 const CONTENT: u32 = 96;
+const COPY_REPLY: u32 = 100;
 
 struct Message {
     request: u32,
     thread: String,
     turn: String,
     item: String,
+    copy: bool,
 }
 
 thread_local! {
@@ -41,15 +43,19 @@ pub unsafe extern "C" fn open_conversation_message(ptr: *mut u8, len: usize) -> 
         path.push_str(&format!("&before={}", url_value(&before)));
     }
     let request = next_request();
+    let copy = input["copy"] == true;
     PENDING.with(|state| {
         state.replace(Some(Message {
             request,
             thread,
             turn: turn.into(),
             item: item.into(),
+            copy,
         }))
     });
-    display("正在读取全文…");
+    if !copy {
+        display("正在读取全文…");
+    }
     get(path.as_ptr(), path.len(), request);
     true
 }
@@ -73,13 +79,18 @@ pub(super) fn receive(request: u32, status: u32, value: Option<&Value>) -> bool 
         let content = value
             .filter(|value| {
                 status == 200
+                    && selected_thread().as_deref() == Some(message.thread.as_str())
                     && value["threadId"] == message.thread
                     && value["turnId"] == message.turn
                     && value["itemId"] == message.item
             })
-            .and_then(|value| value["text"].as_str())
-            .unwrap_or("全文读取失败，请关闭后重试。");
-        display(content);
+            .and_then(|value| value["text"].as_str());
+        if message.copy {
+            let text = content.unwrap_or_default();
+            unsafe { set_text(COPY_REPLY, text.as_ptr(), text.len()) };
+        } else {
+            display(content.unwrap_or("全文读取失败，请关闭后重试。"));
+        }
         true
     })
 }
