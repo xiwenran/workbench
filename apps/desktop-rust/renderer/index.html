@@ -774,6 +774,13 @@
     <pre id="conversation-message-content" aria-label="消息正文"></pre>
     <form method="dialog" class="dialog-actions"><button type="submit">关闭</button></form>
   </dialog>
+  <dialog id="conversation-file-dialog" aria-labelledby="conversation-file-title">
+    <h2 id="conversation-file-title">文件预览</h2>
+    <p id="conversation-file-status" class="directory-notice" role="status"></p>
+    <pre id="conversation-file-text" hidden></pre>
+    <img id="conversation-file-image" alt="所选文件预览" hidden>
+    <form method="dialog" class="dialog-actions"><button type="submit">关闭</button></form>
+  </dialog>
   <dialog id="conversation-snapshot-dialog" aria-labelledby="conversation-snapshot-title">
     <h2 id="conversation-snapshot-title">应用快照</h2>
     <img id="conversation-snapshot-image" alt="所选应用窗口的快照">

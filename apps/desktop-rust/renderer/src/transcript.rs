@@ -79,7 +79,7 @@ pub fn render(thread: &str, turns: &[Value], linked: bool, tokens: Option<&HashM
                         let visible =
                             crate::conversation_text::ProtocolFilter::default().push(content);
                         has_text = !visible.trim().is_empty();
-                        super::conversation_markdown::render(&visible, &mut result);
+                        super::conversation_markdown::render(&visible, &mut result, linked);
                     }
                     if item["type"] == "agentMessage"
                         && matches!(

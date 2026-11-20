@@ -1,7 +1,8 @@
 use super::transcript::escape;
+use percent_encoding::percent_decode_str;
 use pulldown_cmark::{html, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
-pub(super) fn render(text: &str, output: &mut String) {
+pub(super) fn render(text: &str, output: &mut String, local_files: bool) {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let events = Parser::new_ext(text, options);
@@ -12,11 +13,18 @@ pub(super) fn render(text: &str, output: &mut String) {
         Event::Start(Tag::Image { .. }) => Event::InlineHtml("<span>".into()),
         Event::End(TagEnd::Image) => Event::InlineHtml("</span>".into()),
         Event::Start(Tag::Link { dest_url, .. }) => {
-            let linked = web_link(&dest_url);
-            links.push(linked);
-            if linked {
+            let attribute = if web_link(&dest_url) {
                 let url = escape(&dest_url);
-                Event::InlineHtml(format!("<button type=\"button\" class=\"message-link\" data-conversation-url=\"{url}\" title=\"{url}\">").into())
+                Some(format!("data-conversation-url=\"{url}\" title=\"{url}\""))
+            } else if local_files {
+                local_path(&dest_url).map(|path| {
+                    let path = escape(&path);
+                    format!("data-conversation-file=\"{path}\" title=\"{path}\"")
+                })
+            } else { None };
+            links.push(attribute.is_some());
+            if let Some(attribute) = attribute {
+                Event::InlineHtml(format!("<button type=\"button\" class=\"message-link\" {attribute}>").into())
             } else {
                 Event::InlineHtml("<span>".into())
             }
@@ -37,6 +45,18 @@ pub(super) fn render(text: &str, output: &mut String) {
     output.push_str("</div>");
 }
 
+fn local_path(url: &str) -> Option<std::borrow::Cow<'_, str>> {
+    let path = percent_decode_str(url).decode_utf8().ok()?;
+    let drive =
+        matches!(path.as_bytes(), [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic());
+    let absolute = (path.starts_with('/') && !path.starts_with("//")) || drive;
+    (absolute
+        && path.encode_utf16().count() <= 8192
+        && !path.chars().any(char::is_control)
+        && !path.split(['/', '\\']).any(|part| part == ".."))
+    .then_some(path)
+}
+
 fn web_link(url: &str) -> bool {
     url.len() <= 8192
         && !url.chars().any(|ch| ch.is_control() || ch == '\\')
@@ -51,7 +71,7 @@ fn web_link(url: &str) -> bool {
 #[test]
 fn conversation_markdown_displays_structured_text_without_executing_embedded_content() {
     let mut out = String::new();
-    render("# 标题\n\n- 项目\n\n|列|\n|---|\n|中文|\n\n```rust\nlet v = \"<x>\";\n```\n\n<script>alert(1)</script>\n\n[外链](https://example.com) [拒绝](javascript:alert%281%29) ![图片](https://example.com/track)", &mut out);
+    render("# 标题\n\n- 项目\n\n|列|\n|---|\n|中文|\n\n```rust\nlet v = \"<x>\";\n```\n\n<script>alert(1)</script>\n\n[外链](https://example.com) [拒绝](javascript:alert%281%29) ![图片](https://example.com/track)", &mut out, true);
     assert!(
         out.contains("<h1>标题</h1>") && out.contains("<li>项目</li>") && out.contains("<table>")
     );
@@ -62,4 +82,16 @@ fn conversation_markdown_displays_structured_text_without_executing_embedded_con
             && !out.contains("javascript:")
             && !out.contains("<img")
     );
+}
+
+#[test]
+fn local_links_require_a_linked_conversation_and_reject_parent_segments() {
+    let text = "[正文](/project/%E7%AC%94%E8%AE%B0.md) [越界](/project/%2e%2e/file.txt) [网络](//server/file)";
+    let mut out = String::new();
+    render(text, &mut out, false);
+    assert!(!out.contains("data-conversation-file"));
+    out.clear();
+    render(text, &mut out, true);
+    assert!(out.contains("data-conversation-file=\"/project/笔记.md\""));
+    assert_eq!(out.matches("data-conversation-file").count(), 1);
 }

@@ -9,6 +9,11 @@ const transcriptScroll = document.querySelector('.transcript');
 const processDialog = document.getElementById('conversation-process-dialog');
 const processContent = document.getElementById('conversation-process-content');
 const messageDialog = document.getElementById('conversation-message-dialog');
+const filePreviewDialog = document.getElementById('conversation-file-dialog');
+const filePreviewTitle = document.getElementById('conversation-file-title');
+const filePreviewStatus = document.getElementById('conversation-file-status');
+const filePreviewText = document.getElementById('conversation-file-text');
+const filePreviewImage = document.getElementById('conversation-file-image');
 const snapshotDialog = document.getElementById('conversation-snapshot-dialog');
 const snapshotImage = document.getElementById('conversation-snapshot-image');
 const snapshotStatus = document.getElementById('conversation-snapshot-status');
@@ -321,9 +326,59 @@ let workspaceSelection = Promise.resolve();
 let githubBackupPoll;
 let pendingReplyCopy;
 let snapshotSelection;
+let localFilePreview;
 
 function read(ptr, len) {
   return decoder.decode(new Uint8Array(wasm.memory.buffer, ptr, len));
+}
+
+function clearLocalFilePreview() {
+  localFilePreview?.controller.abort();
+  if (localFilePreview?.objectUrl) URL.revokeObjectURL(localFilePreview.objectUrl);
+  localFilePreview = undefined;
+  filePreviewImage.removeAttribute('src');
+  filePreviewImage.hidden = filePreviewText.hidden = true;
+  filePreviewText.textContent = '';
+  filePreviewStatus.textContent = '';
+}
+
+async function openLocalFilePreview(path) {
+  if (!composerThread || !path) return;
+  clearLocalFilePreview();
+  const request = { thread: composerThread, controller: new AbortController() };
+  localFilePreview = request;
+  const current = () => localFilePreview === request && composerThread === request.thread;
+  filePreviewTitle.textContent = path.split(/[\\/]/).at(-1) || path;
+  filePreviewStatus.textContent = '正在读取文件…';
+  if (!filePreviewDialog.open) filePreviewDialog.showModal();
+  try {
+    const query = new URLSearchParams({ path });
+    const response = await fetch(`/api/conversations/${encodeURIComponent(request.thread)}/file-preview?${query}`, {
+      credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: request.controller.signal,
+    });
+    if (!current()) return;
+    if (!response.ok) {
+      const problem = await response.json().catch(() => null);
+      throw new Error(problem?.error || '此文件无法预览。');
+    }
+    const type = response.headers.get('Content-Type')?.split(';')[0];
+    if (['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(type)) {
+      const image = await response.blob();
+      if (!current()) return;
+      request.objectUrl = URL.createObjectURL(image);
+      filePreviewImage.src = request.objectUrl;
+      filePreviewImage.hidden = false;
+    } else {
+      const body = await response.json();
+      if (!current()) return;
+      if (body.path !== path || typeof body.content !== 'string') throw new Error('此文件无法预览。');
+      filePreviewText.textContent = body.content;
+      filePreviewText.hidden = false;
+    }
+    filePreviewStatus.textContent = '';
+  } catch (error) {
+    if (current()) filePreviewStatus.textContent = error instanceof Error ? error.message : String(error);
+  }
 }
 
 async function copyResearchText(selection, readText) {
@@ -459,6 +514,7 @@ const dom = {
     const state = JSON.parse(read(ptr, len));
     if (state.thread !== composerThread && processDialog.open) processDialog.close();
     if (state.thread !== composerThread && messageDialog.open) messageDialog.close();
+    if (state.thread !== composerThread && filePreviewDialog.open) filePreviewDialog.close();
     if (state.thread !== composerThread && snapshotDialog.open) snapshotDialog.close();
     if (state.thread !== composerThread && sketchDialog.open) sketchDialog.close();
     if (state.thread !== composerThread && pendingReplyCopy) {
@@ -6130,6 +6186,11 @@ try {
     }
   });
   transcriptScroll.addEventListener('click', async event => {
+    const file = event.target.closest('[data-conversation-file]');
+    if (file) {
+      if (event.isTrusted) await openLocalFilePreview(file.dataset.conversationFile);
+      return;
+    }
     const link = event.target.closest('[data-conversation-url]');
     if (link) {
       if (!event.isTrusted || !composerThread || link.disabled) return;
@@ -6198,6 +6259,7 @@ try {
   });
   processDialog.addEventListener('close', () => wasm.close_conversation_process());
   messageDialog.addEventListener('close', () => wasm.close_conversation_message());
+  filePreviewDialog.addEventListener('close', () => { if (!filePreviewDialog.open) clearLocalFilePreview(); });
   processContent.addEventListener('click', event => {
     if (event.target.closest('[data-process-next]')) wasm.load_conversation_process();
   });
