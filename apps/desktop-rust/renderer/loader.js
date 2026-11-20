@@ -412,9 +412,11 @@ const dom = {
   set_composer(ptr, len) {
     const state = JSON.parse(read(ptr, len));
     composer.hidden = !state.enabled;
-    const legacyScope = state.legacyPermissions === ':workspace' ? '当前项目权限 · 请求本人批准' :
-      state.legacyPermissions === ':read-only' ? '只读权限 · 请求本人批准' : '';
-    legacySendPolicy.textContent = legacyScope || state.legacyNotice || '';
+    const legacyScope = state.legacyPermissions === ':workspace' ? '当前项目权限' :
+      state.legacyPermissions === ':read-only' ? '只读权限' : '';
+    legacySendPolicy.textContent = legacyScope
+      ? `${legacyScope} · ${state.legacyApprovalMode === 'auto' ? '帮我批准' : '请求本人批准'}`
+      : state.legacyNotice || '';
     legacySendPolicy.hidden = !legacySendPolicy.textContent;
     composerSelection = state.selection;
     composerThread = state.thread;

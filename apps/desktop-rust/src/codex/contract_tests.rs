@@ -590,7 +590,7 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
     let stamp = history["legacySendPolicy"]["key"].as_str().unwrap();
     let text = json!({"text":"旧会话确认权限后手动发送","legacyPolicy":stamp,"submissionId":"00000000-0000-4000-8000-000000000048"}).to_string();
     let route = format!("{history_path}/turns");
-    drafts[recovery_thread]["controls"]["approvalMode"] = "auto".into();
+    drafts[recovery_thread]["controls"]["approvalMode"] = "full".into();
     fs::write(&draft_file, drafts.to_string()).unwrap();
     let unsupported = post(&origin, &route, &session, &text);
     assert!(unsupported.starts_with("HTTP/1.1 409") && unsupported.contains("legacyPolicyChanged"), "{unsupported}");
@@ -694,6 +694,28 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
     assert!(turns.iter().filter(|row| row["id"] == compact_id).flat_map(|row| row["items"].as_array().into_iter().flatten())
         .any(|item| item["type"] == "contextCompaction"));
     assert_eq!(fs::read_to_string(&config_path).unwrap(), fixture_config);
+    drafts[recovery_thread]["controls"]["approvalMode"] = "auto".into();
+    drafts[recovery_thread]["controls"]["permissions"] = ":workspace".into();
+    fs::write(&draft_file, drafts.to_string()).unwrap();
+    let auto_history = empty_request("GET", &origin, &history_path, &session);
+    let auto_history: Value = serde_json::from_str(auto_history.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(auto_history["legacySendPolicy"]["approvalMode"], "auto", "{auto_history}");
+    assert_eq!(auto_history["legacySendPolicy"]["permissions"], ":workspace");
+    let auto_input = json!({"text":"原自动审批模式续聊样本","legacyPolicy":auto_history["legacySendPolicy"]["key"]});
+    let events = server.subscribe();
+    let auto_reply = post(&origin, &route, &session, &auto_input.to_string());
+    assert!(auto_reply.starts_with("HTTP/1.1 201"), "{auto_reply}");
+    let auto_reply: Value = serde_json::from_str(auto_reply.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let auto_turn = auto_reply["turnId"].as_str().unwrap();
+    assert_eq!(wait_turn(&test_runtime, events, auto_turn)["params"]["turn"]["status"], "completed");
+    let context = fs::read_to_string(&rollout).unwrap().lines().filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|row| row["type"] == "turn_context" && row["payload"]["turn_id"] == auto_turn).unwrap();
+    assert_eq!(context["payload"]["approval_policy"], "on-request");
+    assert_eq!(context["payload"]["sandbox_policy"]["type"], "workspace-write");
+    assert_eq!(fs::read_to_string(&config_path).unwrap(), fixture_config);
+    drafts[recovery_thread]["controls"]["approvalMode"] = "request".into();
+    drafts[recovery_thread]["controls"]["permissions"] = ":read-only".into();
+    fs::write(&draft_file, drafts.to_string()).unwrap();
     let packages = draft_file.parent().unwrap().join("echo-rule-packages");
     fs::create_dir_all(&packages).unwrap();
     let (_, recovery_package) = write_echo_fixture(&packages, "RECOVERY");

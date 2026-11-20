@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 pub(crate) struct Policy {
     key: String,
     permissions: &'static str,
+    reviewer: &'static str,
     controls: Value,
     model_preference: Value,
 }
@@ -21,9 +22,11 @@ pub(crate) fn policy(workspace: &Workspace, link: &Value) -> Result<Policy, Stri
     let state = workspace.drafts().map_err(|error| error.to_string())?;
     let controls = &state[id]["controls"];
     let fields = controls.as_object().ok_or("该旧会话缺少原审批选择")?;
-    if controls["approvalMode"] != "request" {
-        return Err("该旧会话的原审批方式尚未接入手动发送".into());
-    }
+    let reviewer = match controls["approvalMode"].as_str() {
+        Some("request") => "user",
+        Some("auto") => "auto_review",
+        _ => return Err("该旧会话的原审批方式尚未接入手动发送".into()),
+    };
     let permissions = match fields.get("permissions") {
         None => ":workspace",
         Some(value) if value == ":workspace" => ":workspace",
@@ -76,6 +79,7 @@ pub(crate) fn policy(workspace: &Workspace, link: &Value) -> Result<Policy, Stri
     Ok(Policy {
         key,
         permissions,
+        reviewer,
         controls: controls.clone(),
         model_preference,
     })
@@ -91,6 +95,7 @@ pub(crate) fn offer(
         return Err("旧会话与原生引擎的归属无法确认".into());
     }
     let policy = policy(workspace, link)?;
+    policy.verify_reviewer(engine)?;
     recovery::verify_history_tools(engine, thread, link)?;
     echo_rules::instructions(engine, link)?;
     echo_hooks::verify_binding(engine, &link["cwd"], &link["echoHooks"])?;
@@ -99,7 +104,7 @@ pub(crate) fn offer(
 
 impl Policy {
     pub(crate) fn summary(&self) -> Value {
-        json!({"key":self.key,"permissions":self.permissions})
+        json!({"key":self.key,"permissions":self.permissions,"approvalMode":self.controls["approvalMode"]})
     }
 
     pub(super) fn key(&self) -> &str {
@@ -116,6 +121,7 @@ impl Policy {
         if !recovery::supports_runtime(engine) || !recovery::matches_thread(thread, link) {
             return Err("旧会话与原生引擎的归属无法确认".into());
         }
+        self.verify_reviewer(engine)?;
         let id = thread["id"].as_str().ok_or("原会话编号无效")?;
         let cwd = thread["cwd"].as_str().ok_or("原会话工作目录无效")?;
         let instructions = echo_rules::instructions(engine, link)?;
@@ -127,7 +133,7 @@ impl Policy {
         }) {
             return Err("当前原生引擎不允许旧会话使用原访问权限".into());
         }
-        let mut turn = json!({"permissions":self.permissions,"approvalPolicy":"on-request","approvalsReviewer":"user"});
+        let mut turn = json!({"permissions":self.permissions,"approvalPolicy":"on-request","approvalsReviewer":self.reviewer});
         self.apply_execution(engine, &mut turn)?;
         let config = server.request("config/read", json!({"cwd":cwd,"includeLayers":true}))?;
         let mut config = recovery::recovery_config(server, &config["config"], false)?;
@@ -146,7 +152,7 @@ impl Policy {
             return Err("旧会话未确认卸载，无法恢复原配置".into());
         }
         let mut params = json!({"threadId":id,"modelProvider":link["provider"].as_str().unwrap_or("openai"),
-            "excludeTurns":true,"sandbox":"read-only","approvalPolicy":"on-request","approvalsReviewer":"user",
+            "excludeTurns":true,"sandbox":"read-only","approvalPolicy":"on-request","approvalsReviewer":self.reviewer,
             "config":config});
         if engine.runtime.version() == "0.163.0" {
             params["deferGoalContinuation"] = true.into();
@@ -160,7 +166,9 @@ impl Policy {
             || resumed["sandbox"]["type"] != "readOnly"
             || resumed["sandbox"]["networkAccess"] != false
             || resumed["approvalPolicy"] != "on-request"
-            || resumed["approvalsReviewer"] != "user"
+            || !(resumed["approvalsReviewer"] == self.reviewer
+                || self.reviewer == "auto_review"
+                    && resumed["approvalsReviewer"] == "guardian_subagent")
         {
             return Err("原生引擎未确认旧会话的加载权限".into());
         }
@@ -179,6 +187,27 @@ impl Policy {
         }
         recovery::verify_history_tools(engine, &resumed["thread"], link)?;
         Ok(turn)
+    }
+
+    fn verify_reviewer(&self, engine: &Engine) -> Result<(), String> {
+        if self.reviewer == "user" {
+            return Ok(());
+        }
+        let requirements = super::actions::approval_requirements(engine)?;
+        if requirements["allowedApprovalPolicies"]
+            .as_array()
+            .is_some_and(|policies| !policies.iter().any(|policy| policy == "on-request"))
+            || requirements["allowedApprovalsReviewers"]
+                .as_array()
+                .is_some_and(|reviewers| {
+                    !reviewers.iter().any(|reviewer| {
+                        matches!(reviewer.as_str(), Some("auto_review" | "guardian_subagent"))
+                    })
+                })
+        {
+            return Err("当前引擎配置禁止原会话使用「帮我批准」".into());
+        }
+        Ok(())
     }
 
     fn apply_execution(&self, engine: &Engine, params: &mut Value) -> Result<(), String> {
