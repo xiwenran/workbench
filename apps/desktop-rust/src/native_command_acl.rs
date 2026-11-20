@@ -20,6 +20,7 @@ pub const COMMANDS: &[&str] = &[
     "workbench_configure_wechat_receiver",
     "workbench_workspace_git_action",
     "workbench_open_workspace_directory",
+    "workbench_reveal_history_file",
     "workbench_open_mcp_verification",
     "workbench_select_conversation",
     "workbench_copy_reply",

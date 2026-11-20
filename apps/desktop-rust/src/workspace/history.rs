@@ -38,6 +38,8 @@ struct Source {
     id: String,
     name: String,
     root: PathBuf,
+    #[cfg(target_os = "macos")]
+    registered_root: PathBuf,
 }
 
 #[derive(Default)]
@@ -97,13 +99,51 @@ pub(crate) fn file(
     id: &str,
     name: &str,
 ) -> Result<(File, Option<&'static str>), Box<dyn Error>> {
-    let (_, root, item) = find(workspace, project, id)?;
+    let (_, root, path) = file_in_record(workspace, project, id, name)?;
+    Ok((open_file(&root, &path)?, image_mime(&path)))
+}
+
+fn file_in_record(
+    workspace: &Workspace,
+    project: &str,
+    id: &str,
+    name: &str,
+) -> Result<(Source, Dir, PathBuf), Box<dyn Error>> {
+    let (source, root, item) = find(workspace, project, id)?;
     let path = item
         .files
-        .iter()
+        .into_iter()
         .find(|path| path.file_name().and_then(|part| part.to_str()) == Some(name))
         .ok_or("成品文件不存在")?;
-    Ok((open_file(&root, path)?, image_mime(path)))
+    Ok((source, root, path))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn reveal_file(
+    workspace: &Workspace,
+    project: &str,
+    id: &str,
+    name: &str,
+    reveal: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), Box<dyn Error>> {
+    use crate::file_identity::{matches_directory, open_read_only};
+    let (source, root, relative) = file_in_record(workspace, project, id, name)?;
+    if source.registered_root != source.root {
+        return Err("创作记录的登记目录已移位，请重新打开项目".into());
+    }
+    let root_identity = identify(&root.try_clone()?.into_std_file())?;
+    let file = open_file(&root, &relative)?;
+    let identity = identify(&file)?;
+    let path = source.root.join(relative);
+    let attachment = json!({"type":"mention","name":name,"path":path});
+    let verified = crate::conversations::attachments::request_items(std::slice::from_ref(&attachment))?;
+    if verified[0]["path"] != attachment["path"] || !matches_directory(&source.root, &root_identity)
+        || identify(&open_read_only(&path)?)? != identity
+    {
+        return Err("成品文件位置已变化，请刷新后重试".into());
+    }
+    reveal(&path)?;
+    Ok(())
 }
 
 pub(crate) fn publishing_images(root: &Dir, artifact: &str) -> io::Result<Vec<PathBuf>> {
@@ -323,6 +363,8 @@ fn sources(workspace: &Workspace) -> Result<(Vec<Source>, Vec<String>), Box<dyn 
                 id: id.to_owned(),
                 name: item["name"].as_str().unwrap_or(id).to_owned(),
                 root,
+                #[cfg(target_os = "macos")]
+                registered_root: path.to_owned(),
             })
         })
         .collect();

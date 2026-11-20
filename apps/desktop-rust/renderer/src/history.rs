@@ -493,6 +493,7 @@ fn render_detail(data: &Value) {
     if let Some(message) = data["previewError"].as_str() {
         write!(content, "<p role=\"status\">{}</p>", escape(message)).unwrap();
     }
+    content.push_str("<p data-history-reveal-status role=\"status\" hidden></p>");
     for file in item["files"].as_array().into_iter().flatten() {
         let Some(name) = file["name"].as_str() else {
             continue;
@@ -502,12 +503,14 @@ fn render_detail(data: &Value) {
             url_value(name)
         ));
         let name = escape(name);
+        let reveal = format!("<button type=\"button\" data-reveal-history-file data-project=\"{}\" data-item=\"{}\" data-name=\"{name}\" hidden>在访达中显示</button>",
+            text(item, "projectId"), text(item, "id"));
         if file["image"] == true {
-            write!(content, "<figure><img src=\"{path}\" alt=\"{name}\" loading=\"lazy\"><figcaption><a href=\"{path}&amp;download=1\" download>下载 {name}</a></figcaption></figure>").unwrap();
+            write!(content, "<figure><img src=\"{path}\" alt=\"{name}\" loading=\"lazy\"><figcaption><a href=\"{path}&amp;download=1\" download>下载 {name}</a> {reveal}</figcaption></figure>").unwrap();
         } else {
             write!(
                 content,
-                "<p><a href=\"{path}&amp;download=1\" download>下载 {name}</a></p>"
+                "<p><a href=\"{path}&amp;download=1\" download>下载 {name}</a> {reveal}</p>"
             )
             .unwrap();
         }

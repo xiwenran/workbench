@@ -189,6 +189,34 @@ pub async fn workbench_open_mcp_verification(
 }
 
 #[tauri::command]
+pub async fn workbench_reveal_history_file(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    project: String,
+    item: String,
+    name: String,
+) -> Result<(), String> {
+    verify_origin(&window, &origin)?;
+    #[cfg(target_os = "macos")]
+    {
+        if !crate::conversations::is_thread_id(&project) || item.is_empty() || item.len() > 1024 ||
+            name.is_empty() || name.len() > 1024 || name.contains(['/', '\\']) ||
+            name.chars().any(char::is_control) || item.chars().any(char::is_control) {
+            return Err("成品编号或文件名无效".into());
+        }
+        let reveal = host.lock().map_err(|_| "工作台服务暂不可用")?
+            .as_ref().ok_or("工作台服务已停止")?.reveal_history_file(project, item, name);
+        tauri::async_runtime::spawn_blocking(reveal).await.map_err(|_| "访达定位结果未确认")?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (host, project, item, name);
+        Err("当前平台暂不支持定位成品文件".into())
+    }
+}
+
+#[tauri::command]
 pub async fn workbench_open_workspace_directory(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,

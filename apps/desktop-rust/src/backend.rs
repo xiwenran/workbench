@@ -272,6 +272,21 @@ impl Server {
         move || workspace_environment::open_directory(&backend.workspace, &cwd, &target)
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn reveal_history_file(&self, project: String, item: String, name: String)
+        -> impl FnOnce() -> Result<(), String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || {
+            crate::workspace::history::reveal_file(&backend.workspace, &project, &item, &name, |path| {
+                let status = std::process::Command::new("/usr/bin/open").arg("-R").arg(path)
+                    .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null()).status()?;
+                if !status.success() { return Err(std::io::Error::other("访达未能定位此成品")); }
+                Ok(())
+            }).map_err(|error| error.to_string())
+        }
+    }
+
     pub(crate) fn prepare_workspace_git(&self, mut input: Value)
     -> impl FnOnce() -> Result<(workspace_environment::MutationPlan, Option<String>), String> + Send + 'static {
         let backend = Arc::clone(&self.backend);

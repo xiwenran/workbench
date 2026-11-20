@@ -663,6 +663,9 @@ const dom = {
       }
     }
     if (target === historyDetail) {
+      if (navigator.platform.startsWith('Mac') && window.__TAURI_INTERNALS__) {
+        for (const button of target.querySelectorAll('[data-reveal-history-file]')) button.hidden = false;
+      }
       const time = target.querySelector('time[data-history-date]');
       if (time) {
         const date = new Date(Number(time.dataset.historyDate));
@@ -6007,7 +6010,26 @@ try {
     const button = event.target.closest('[data-history-index]');
     if (button) wasm.select_history(Number(button.dataset.historyIndex));
   });
-  historyDetail.addEventListener('click', event => {
+  historyDetail.addEventListener('click', async event => {
+    const reveal = event.target.closest('[data-reveal-history-file]');
+    if (reveal) {
+      if (!event.isTrusted || reveal.hidden || reveal.disabled) return;
+      const status = historyDetail.querySelector('[data-history-reveal-status]');
+      const { project, item, name } = reveal.dataset;
+      if (status) status.hidden = true;
+      reveal.disabled = true;
+      try {
+        await window.__TAURI_INTERNALS__.invoke('workbench_reveal_history_file', { project, item, name });
+      } catch (error) {
+        if (status?.isConnected) {
+          status.textContent = error instanceof Error ? error.message : String(error);
+          status.hidden = false;
+        }
+      } finally {
+        reveal.disabled = false;
+      }
+      return;
+    }
     if (event.target.closest('[data-confirm-history]')) wasm.confirm_history();
     if (event.target.closest('[data-continue-history]')) {
       transfer(crypto.randomUUID(), (ptr, len) => wasm.continue_history(ptr, len));
