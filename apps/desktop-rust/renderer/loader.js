@@ -4000,6 +4000,7 @@ function bindLocalPublishing() {
   const field = (form, name) => form.querySelector(`[name="${name}"]`);
   let project, historyId, artifact, images = [], drafts = [], allDrafts = [], plans = [];
   let draftId = '', planId = '', entries = [], preview = null, busy = false;
+  let planRequestId = '';
 
   async function localRequest(path, body) {
     const request = { credentials: 'same-origin', redirect: 'error' };
@@ -4099,7 +4100,7 @@ function bindLocalPublishing() {
       const row = document.createElement('li');
       const draft = allDrafts.find(item => item.id === entry.draftId);
       row.append(`${entry.scheduledAt.slice(0, 16).replace('T', ' ')} · ${entry.account.label} · ${draft?.title || '未命名草稿'}`,
-        control('移除', () => { entries.splice(index, 1); preview = null; planId = ''; showPlan(); }));
+        control('移除', () => { entries.splice(index, 1); planChanged(); showPlan(); }));
       return row;
     }));
     const facts = preview?.validation;
@@ -4112,12 +4113,16 @@ function bindLocalPublishing() {
     updateButtons();
   }
 
+  function planChanged() {
+    planId = ''; planRequestId = ''; preview = null;
+  }
+
   function resetLocalPublishing(projectId, fromHistory) {
     project = projectId;
     draftForm.reset(); planForm.reset();
     images = []; drafts = []; allDrafts = []; plans = []; entries = [];
     historyId = ''; artifact = '';
-    draftId = ''; planId = ''; preview = null;
+    draftId = ''; planChanged();
     planBack.hidden = !fromHistory;
   }
 
@@ -4210,6 +4215,7 @@ function bindLocalPublishing() {
     if (!event.target.value) return;
     void run(async () => {
       preview = await localRequest(`/local-plans/${encodeURIComponent(event.target.value)}`);
+      planRequestId = '';
       entries = [...preview.entries]; planId = preview.id; showPlan();
     });
   });
@@ -4226,7 +4232,7 @@ function bindLocalPublishing() {
       draftId, account: { label, storeGroup, platform: field(planForm, 'platform').value },
       scheduledAt: `${when.slice(0, 16)}+08:00`,
     });
-    notice.textContent = ''; preview = null; planId = ''; showPlan();
+    notice.textContent = ''; planChanged(); showPlan();
   });
   field(planForm, 'planFile').addEventListener('change', event => {
     const file = event.target.files?.[0];
@@ -4235,8 +4241,10 @@ function bindLocalPublishing() {
     void run(async () => {
       if (file.size > 1024 * 1024) throw new Error('请选择 1 MB 以内的计划文件');
       const input = JSON.parse(await file.text());
-      preview = await localRequest('/local-plans/preview', input);
-      entries = [...preview.entries]; planId = ''; showPlan();
+      const imported = await localRequest('/local-plans/preview', input);
+      planChanged();
+      preview = imported;
+      entries = [...preview.entries]; showPlan();
     });
   });
   planForm.addEventListener('submit', event => {
@@ -4247,9 +4255,10 @@ function bindLocalPublishing() {
   planSave.addEventListener('click', () => {
     if (planSave.disabled) return;
     void run(async () => {
-      preview = await localRequest('/local-plans', { entries: preview.entries });
+      planRequestId ||= crypto.randomUUID();
+      preview = await localRequest('/local-plans', { entries: preview.entries, requestId: planRequestId });
       planId = preview.id;
-      plans.unshift(preview);
+      plans = [preview, ...plans.filter(item => item.id !== planId)];
       options(field(planForm, 'savedPlan'), [['', '选择计划'], ...plans.map(item => [item.id, `${item.entries.length} 条 · ${item.createdAt.slice(0, 10)}`])], planId);
       notice.textContent = '已保存本地排期计划。';
       showPlan();

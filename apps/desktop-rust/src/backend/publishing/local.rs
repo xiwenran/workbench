@@ -264,19 +264,43 @@ impl Store {
             }
             Operation::Plan(id) => (StatusCode::OK, self.read_plan(&id)?),
             Operation::PlanPreview => (StatusCode::OK, schedule::preview(self, &input, true)?),
-            Operation::PlanSave => {
-                let preview = schedule::preview(self, &input, true)?;
-                let mut plan = json!({
-                    "schemaVersion":1,"id":Uuid::new_v4().to_string(),"projectId":self.project,
-                    "createdAt":now()?,"status":"local"
-                });
-                copy_preview(&mut plan, &preview);
-                self.write("plans", plan["id"].as_str().ok_or("计划编号无效")?, &plan)?;
-                (StatusCode::CREATED, plan)
-            }
+            Operation::PlanSave => self.save_plan(&input)?,
         };
         self.check_root()?;
         Ok((status, result))
+    }
+
+    fn save_plan(&self, input: &Value) -> Result<(StatusCode, Value), String> {
+        let request_id = input.get("requestId").map(|value| {
+            value.as_str().filter(|id| is_thread_id(id)).ok_or("保存请求编号无效")
+        }).transpose()?;
+        let id = request_id.map(str::to_owned).unwrap_or_else(|| Uuid::new_v4().to_string());
+        let digest = request_id.map(|_| {
+            serde_json::to_vec(&input["entries"]).map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+                .map_err(|_| "排期内容无法核对")
+        }).transpose()?;
+        let receipt = || -> Result<Option<Value>, String> {
+            let Some(digest) = &digest else { return Ok(None); };
+            let Some(saved) = self.read_optional("plans", &id)? else { return Ok(None); };
+            if saved["status"] != "local" || saved["requestDigest"].as_str() != Some(digest.as_str()) {
+                return Err("此次排期与原保存请求不一致，请重新校验后保存".into());
+            }
+            Ok(Some(saved))
+        };
+        if let Some(saved) = receipt()? {
+            return Ok((StatusCode::OK, saved));
+        }
+        let preview = schedule::preview(self, input, true)?;
+        let mut plan = json!({"schemaVersion":1,"id":id,"projectId":self.project,
+            "createdAt":now()?,"status":"local"});
+        if let Some(digest) = &digest {
+            plan["requestDigest"] = json!(digest);
+        }
+        copy_preview(&mut plan, &preview);
+        if let Err(error) = self.write("plans", &id, &plan) {
+            return receipt()?.map(|saved| (StatusCode::OK, saved)).ok_or(error);
+        }
+        Ok((StatusCode::CREATED, plan))
     }
 
     fn select_images(
@@ -397,19 +421,24 @@ impl Store {
     }
 
     fn read(&self, collection: &str, id: &str) -> Result<Value, String> {
+        self.read_optional(collection, id)?.ok_or_else(|| "本地发布记录不存在".into())
+    }
+
+    fn read_optional(&self, collection: &str, id: &str) -> Result<Option<Value>, String> {
         if !is_thread_id(id) {
             return Err("本地发布记录编号无效".into());
         }
         let directory = self.directory(collection, false)?;
-        let document = optional_json(directory.as_ref(), &format!("{id}.json"))?
-            .ok_or("本地发布记录不存在")?;
+        let Some(document) = optional_json(directory.as_ref(), &format!("{id}.json"))? else {
+            return Ok(None);
+        };
         if document["schemaVersion"] != 1
             || document["id"] != id
             || document["projectId"] != self.project
         {
             return Err("本地发布记录归属或版本不正确".into());
         }
-        Ok(document)
+        Ok(Some(document))
     }
 
     fn write(&self, collection: &str, id: &str, value: &Value) -> Result<(), String> {
@@ -666,6 +695,15 @@ fn local_drafts_and_plans_reopen_with_original_rules() {
         .unwrap();
     assert_eq!(saved, actual);
     assert_eq!(fs::read_dir(root.join(".zhifa/plans")).unwrap().count(), 1);
+    let mut retryable = input.clone();
+    retryable["requestId"] = json!("00000000-0000-4000-8000-000000000001");
+    let (_, first_receipt) = reopened.execute(Operation::PlanSave, retryable.clone()).unwrap();
+    let (status, retry_receipt) = reopened.execute(Operation::PlanSave, retryable.clone()).unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first_receipt, retry_receipt);
+    assert_eq!(fs::read_dir(root.join(".zhifa/plans")).unwrap().count(), 2);
+    retryable["entries"][0]["scheduledAt"] = json!("2026-11-20T11:00:00+08:00");
+    assert!(reopened.execute(Operation::PlanSave, retryable).unwrap_err().contains("原保存请求不一致"));
     let original = fs::read(&image).unwrap();
     image::RgbImage::from_pixel(2, 2, image::Rgb([42, 106, 170]))
         .save(&image)
