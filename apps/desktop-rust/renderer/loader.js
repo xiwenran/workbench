@@ -5379,8 +5379,8 @@ try {
     if (!event.isTrusted) return;
     const action = form.dataset.workspaceGit;
     const field = action === 'commit' ? 'message' : 'branch';
-    const value = String(new FormData(form).get(field) ?? '');
-    transfer(JSON.stringify({action,[field]:value}),
+    const input = action === 'push' ? {action} : {action,[field]:String(new FormData(form).get(field) ?? '')};
+    transfer(JSON.stringify(input),
       (ptr,len) => wasm.request_workspace_git_action(ptr,len));
   });
   sidebarSettings.addEventListener('change', event => {

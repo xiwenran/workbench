@@ -292,7 +292,7 @@ fn author_text(value: &str) -> Result<String, Box<dyn Error>> {
     Ok(value.into())
 }
 
-fn valid_path(path: &str) -> bool {
+pub(super) fn valid_path(path: &str) -> bool {
     if path.is_empty() || path.ends_with('/') || path.chars().any(char::is_control) {
         return false;
     }

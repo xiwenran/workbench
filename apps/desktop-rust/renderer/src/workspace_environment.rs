@@ -104,21 +104,14 @@ pub unsafe extern "C" fn request_workspace_git_action(ptr: *mut u8, len: usize) 
     };
     let Some(action) = input["action"]
         .as_str()
-        .filter(|action| matches!(*action, "switch" | "createWorktree" | "commit"))
+        .filter(|action| matches!(*action, "switch" | "createWorktree" | "commit" | "push"))
     else {
         return;
     };
-    let field = if action == "commit" {
-        "message"
-    } else {
-        "branch"
-    };
-    let limit = if action == "commit" { 200 } else { 81 };
-    let Some(argument) = input[field]
-        .as_str()
-        .filter(|value| !value.trim().is_empty() && value.chars().count() <= limit)
-    else {
-        return;
+    let argument = match action {
+        "commit" => Some(("message", 200)),
+        "push" => None,
+        _ => Some(("branch", 81)),
     };
     if super::selected_thread().is_some_and(|id| {
         super::COMPOSER.with(|composer| composer.borrow().get(&id).is_some_and(|draft| draft.busy))
@@ -132,7 +125,15 @@ pub unsafe extern "C" fn request_workspace_git_action(ptr: *mut u8, len: usize) 
             return;
         }
         let mut payload = serde_json::json!({"action":action,"cwd":state.viewing.as_deref().unwrap_or(&state.cwd)});
-        payload[field] = argument.into();
+        if let Some((field, limit)) = argument {
+            let Some(value) = input[field]
+                .as_str()
+                .filter(|value| !value.trim().is_empty() && value.chars().count() <= limit)
+            else {
+                return;
+            };
+            payload[field] = value.into();
+        }
         let body = payload.to_string();
         let request = next_request();
         state.pending = Some(request);
@@ -293,5 +294,11 @@ fn render(data: &Value) -> String {
     }
     html.push_str("<form class=\"dialog-actions\" data-workspace-git=\"createWorktree\"><label>新工作树名称 <input name=\"branch\" maxlength=\"64\" required></label><button type=\"submit\">创建工作树</button></form>");
     html.push_str("<form class=\"dialog-actions\" data-workspace-git=\"commit\"><label>提交说明 <input name=\"message\" maxlength=\"200\" required></label><button type=\"submit\">提交改动</button></form>");
+    if data["upstream"]
+        .as_str()
+        .is_some_and(|branch| !branch.is_empty())
+    {
+        html.push_str("<form class=\"dialog-actions\" data-workspace-git=\"push\"><button type=\"submit\">推送到上游</button></form>");
+    }
     html
 }

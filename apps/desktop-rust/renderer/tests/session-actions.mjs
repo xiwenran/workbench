@@ -634,7 +634,7 @@ assert.equal(textByElement.get(94),'ready');
 assert.equal(Boolean(wasm.load_workspace_environment()),true);
 const envRequest = reads.at(-1);
 assert.equal(envRequest[0],'/api/workspace/environment?cwd='+encodeURIComponent(cwdFixture));
-const repoFixture={cwd:cwdFixture,git:true,branch:'测试<分支>',branches:['main','feature'],changedFiles:1,insertions:1,deletions:0,
+const repoFixture={cwd:cwdFixture,git:true,branch:'测试<分支>',upstream:'origin/main',ahead:1,branches:['main','feature'],changedFiles:1,insertions:1,deletions:0,
   files:[{path:'有空格.txt',status:'M'}],worktrees:[{path:cwdFixture,branch:'main',current:true},{path:'/fixture/关联',branch:'feature'}]};
 upload(repoFixture,(p,l)=>wasm.receive(envRequest[1],200,p,l));
 assert.match(markup.get(95),/测试&lt;分支&gt;/);
@@ -656,6 +656,11 @@ upload({action:'commit',message:'提交样本'},wasm.request_workspace_git_actio
 assert.deepEqual(gitConfirmations[1][0],{action:'commit',cwd:cwdFixture,message:'提交样本'});
 upload({...repoFixture,workspaceNotice:'已提交 12345678'},(p,l)=>wasm.receive(gitConfirmations[1][1],200,p,l));
 assert.match(markup.get(95),/已提交 12345678/);
+assert.match(markup.get(95),/推送到上游/);
+upload({action:'push'},wasm.request_workspace_git_action);
+assert.deepEqual(gitConfirmations[2][0],{action:'push',cwd:cwdFixture});
+upload({...repoFixture,ahead:0,workspaceNotice:'已推送到 origin 的 main'},(p,l)=>wasm.receive(gitConfirmations[2][1],200,p,l));
+assert.match(markup.get(95),/已推送到 origin 的 main/);
 const workspaceRequests = reads.length;
 transferText('/unknown',(p,l)=>wasm.inspect_workspace_worktree(p,l));
 assert.equal(reads.length,workspaceRequests);

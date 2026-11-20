@@ -27,6 +27,8 @@ const CHANGED: &str = "Git 工作目录或目标分支已变化，请刷新后�
 const OUTCOME: &str = "Git 操作未确认完成，请刷新工作目录核对结果";
 #[path = "workspace_commit.rs"]
 mod local_commit;
+#[path = "workspace_push.rs"]
+mod upstream_push;
 
 #[derive(PartialEq, Eq)]
 enum Action {
@@ -38,6 +40,7 @@ enum Action {
         parent_id: (u64, u64),
     },
     Commit(local_commit::Commit),
+    Push(upstream_push::Push),
 }
 
 #[derive(PartialEq, Eq)]
@@ -72,6 +75,7 @@ impl MutationPlan {
             Action::Commit(ref operation) => {
                 operation.description(&self.directory.cwd, &self.current)
             }
+            Action::Push(operation) => operation.description(&self.directory.cwd, &self.current),
         }
     }
 }
@@ -80,13 +84,17 @@ pub(crate) fn prepare(
     workspace: &Workspace,
     input: &Value,
 ) -> Result<MutationPlan, Box<dyn Error>> {
-    if !input.as_object().is_some_and(|fields| fields.len() == 3) {
-        return Err("Git 操作参数无效".into());
-    }
     let verb = input["action"]
         .as_str()
-        .filter(|key| matches!(*key, "switch" | "createWorktree" | "commit"))
+        .filter(|key| matches!(*key, "switch" | "createWorktree" | "commit" | "push"))
         .ok_or("Git 操作无效")?;
+    let count = if verb == "push" { 2 } else { 3 };
+    if !input
+        .as_object()
+        .is_some_and(|fields| fields.len() == count)
+    {
+        return Err("Git 操作参数无效".into());
+    }
     let branch = if verb == "commit" {
         input["message"]
             .as_str()
@@ -97,6 +105,8 @@ pub(crate) fn prepare(
                     && !message.chars().any(char::is_control)
             })
             .ok_or("请填写 1 至 200 字的提交说明")?
+    } else if verb == "push" {
+        ""
     } else {
         input["branch"]
             .as_str()
@@ -142,7 +152,7 @@ fn prepare_for(
         "--get-regexp",
         r"^filter\..*\.(clean|process|smudge)$",
     ])?;
-    if filters.code != Some(1) || !filters.stdout.is_empty() {
+    if verb != "push" && (filters.code != Some(1) || !filters.stdout.is_empty()) {
         return Err("此仓库配置了文件过滤器，请在 Git 中执行此操作".into());
     }
 
@@ -178,6 +188,8 @@ fn prepare_for(
 
     let action = if verb == "commit" {
         Action::Commit(local_commit::prepare(&directory, &head, branch, &git)?)
+    } else if verb == "push" {
+        Action::Push(upstream_push::prepare(&head, &git)?)
     } else if verb == "switch" {
         let reference = format!("refs/heads/{branch}");
         let result = git(&["show-ref", "--verify", "--hash", &reference])?;
@@ -218,7 +230,11 @@ fn prepare_for(
     if repository_scope(&directory)?.as_ref() != Some(&scope) {
         return Err(CHANGED.into());
     }
-    let status_hash = fingerprint(&directory.cwd, &raw_state.stdout, git)?;
+    let status_hash = if verb == "push" {
+        [0; 32]
+    } else {
+        fingerprint(&directory.cwd, &raw_state.stdout, git)?
+    };
     Ok(MutationPlan {
         directory,
         executable,
@@ -226,7 +242,11 @@ fn prepare_for(
         branch: branch.into(),
         head,
         current,
-        files: parsed["changedFiles"].as_u64().unwrap_or(0) as usize,
+        files: if verb == "push" {
+            0
+        } else {
+            parsed["changedFiles"].as_u64().unwrap_or(0) as usize
+        },
         status_hash,
         action,
     })
@@ -237,6 +257,7 @@ pub(crate) fn apply(workspace: &Workspace, plan: MutationPlan) -> Result<Value, 
         Action::Switch { .. } => "switch",
         Action::Create { .. } => "createWorktree",
         Action::Commit(_) => "commit",
+        Action::Push(_) => "push",
     };
     if prepare_for(workspace, &plan.directory.cwd, verb, &plan.branch)? != plan {
         return Err(CHANGED.into());
@@ -340,6 +361,7 @@ pub(crate) fn apply(workspace: &Workspace, plan: MutationPlan) -> Result<Value, 
             "已创建工作树".to_owned()
         }
         Action::Commit(operation) => local_commit::apply(&plan, operation, &flags)?,
+        Action::Push(operation) => upstream_push::apply(&plan, operation, &checked)?,
     };
     let mut result = snapshot(&plan.directory).map_err(|_| OUTCOME)?;
     result["workspaceNotice"] = message.into();

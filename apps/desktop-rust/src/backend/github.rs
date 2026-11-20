@@ -592,7 +592,7 @@ struct Output {
     stderr: Vec<u8>,
 }
 
-fn executable() -> Option<PathBuf> {
+pub(super) fn executable() -> Option<PathBuf> {
     let mut candidates = Vec::new();
     #[cfg(target_os = "macos")]
     candidates.extend(["/opt/homebrew/bin/gh", "/usr/local/bin/gh"].map(PathBuf::from));

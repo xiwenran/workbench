@@ -602,7 +602,14 @@ fn run(
     run_command(git_command(binary, cwd, args, flags)?)
 }
 
-fn run_command(mut command: Command) -> Result<GitOutput, Box<dyn Error>> {
+fn run_command(command: Command) -> Result<GitOutput, Box<dyn Error>> {
+    run_command_with_timeout(command, Duration::from_secs(15))
+}
+
+fn run_command_with_timeout(
+    mut command: Command,
+    wait: Duration,
+) -> Result<GitOutput, Box<dyn Error>> {
     let mut stdout = tempfile::tempfile()?;
     let mut stderr = tempfile::tempfile()?;
     let mut child = command
@@ -610,7 +617,7 @@ fn run_command(mut command: Command) -> Result<GitOutput, Box<dyn Error>> {
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?)
         .spawn()?;
-    let until = Instant::now() + Duration::from_secs(15);
+    let until = Instant::now() + wait;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
