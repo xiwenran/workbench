@@ -325,6 +325,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const controlledFilePicker = useRef<HTMLInputElement | null>(null);
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const followMessages = useRef(true);
+  const historyScrollTop = useRef(0);
+  const olderPageAnchor = useRef<{ node: HTMLElement; top: number } | null>(null);
   const [showLatest, setShowLatest] = useState(false);
   const [panelWidth, setPanelWidth] = useState(() => {
     try { const value = Number(window.localStorage?.getItem("tuyan.conversation.panelWidth")); return value >= 320 && value <= 720 ? value : 400; } catch { return 400; }
@@ -837,17 +839,26 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
   async function loadOlder() {
-    if (!threadId || !olderCursor || olderLoading) return;
+    if (!threadId || !olderCursor || olderLoading || (olderAbort.current && !olderAbort.current.signal.aborted)) return;
     const id = threadId;
     const cursor = olderCursor;
     const epoch = threadEpoch.current;
     const controller = new AbortController();
     olderAbort.current = controller;
+    followMessages.current = false;
     setOlderLoading(true);
     setOlderError("");
     try {
       const result = await conversationApi.readPage(id, { cursor, signal: controller.signal });
-      if (epoch !== threadEpoch.current) return;
+      if (epoch !== threadEpoch.current || controller.signal.aborted) return;
+      if (result.nextCursor === cursor) throw new Error("历史分页返回了相同位置，请重试。");
+      const viewport = messagesRef.current;
+      if (viewport && !followMessages.current) {
+        const edge = viewport.getBoundingClientRect().top;
+        const node = [...viewport.querySelectorAll<HTMLElement>("[data-turn-id]")]
+          .find(turn => turn.getBoundingClientRect().bottom > edge);
+        if (node) olderPageAnchor.current = { node, top: node.getBoundingClientRect().top };
+      }
       setTurns((current) => {
         const known = new Set(current.map((turn) => turn.id));
         return [...result.turns.filter((turn) => !known.has(turn.id)), ...current];
@@ -856,8 +867,20 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     } catch (cause) {
       if (epoch === threadEpoch.current && !controller.signal.aborted) setOlderError(conversationError(cause));
     } finally {
-      if (epoch === threadEpoch.current) setOlderLoading(false);
+      if (olderAbort.current === controller) {
+        olderAbort.current = null;
+        if (epoch === threadEpoch.current) setOlderLoading(false);
+      }
     }
+  }
+
+  function scrollMessages(node: HTMLDivElement) {
+    const top = node.scrollTop;
+    const movingUp = top < historyScrollTop.current;
+    historyScrollTop.current = top;
+    followMessages.current = node.scrollHeight - node.clientHeight - top < 64;
+    if (followMessages.current) setShowLatest(false);
+    if (movingUp && top <= 64 && !olderError) void loadOlder();
   }
 
   useEffect(() => {
@@ -1539,7 +1562,16 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     mutation?.observe(node, { subtree: true, childList: true, characterData: true });
     return () => mutation?.disconnect();
   }, [threadId]);
-  useEffect(() => { followMessages.current = true; setShowLatest(false); }, [threadId]);
+  useLayoutEffect(() => {
+    const anchor = olderPageAnchor.current;
+    olderPageAnchor.current = null;
+    const viewport = messagesRef.current;
+    if (anchor && viewport?.contains(anchor.node) && !followMessages.current) {
+      viewport.scrollTop += anchor.node.getBoundingClientRect().top - anchor.top;
+      historyScrollTop.current = viewport.scrollTop;
+    }
+  }, [turns]);
+  useEffect(() => { followMessages.current = true; historyScrollTop.current = messagesRef.current?.scrollTop ?? 0; setShowLatest(false); }, [threadId]);
   useEffect(() => { const node = messagesRef.current; if (node && followMessages.current) node.scrollTop = node.scrollHeight; else if (node && items.length) setShowLatest(true); }, [liveTimeline, turns, threadLoading]);
   const showArtifact = (path: string) => { releasePreviewImage(); ++previewRequest.current;setFilePreview(null);setManageOpen(false); setSubtaskView(null); setSelectedArtifact(path); setPreviewOpen(true); };
   async function showFile(path:string){
@@ -1578,7 +1610,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       {preparation && <div className="conversation__notice" aria-label="只读准备"><span>此会话仅做只读准备。</span></div>}
       {preparation?.ingest && !preparation.intake && onReviewKnowledgeIngest && <div className="conversation__notice">{preparation.ingest.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目审阅沉淀建议。</span> : <button className="ghost-button" disabled={running || !!activeTurn || threadLoading || !lastTurn || lastTurn.status !== "completed"} onClick={() => onReviewKnowledgeIngest({ ...preparation.ingest!, threadId })}>审阅沉淀建议</button>}</div>}
       {preparation?.intake && !preparation.ingest && onReviewKnowledgeIntake && <div className="conversation__notice">{preparation.intake.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目审阅资料分流。</span> : <button className="ghost-button" disabled={running || !!activeTurn || threadLoading || !lastTurn || lastTurn.status !== "completed"} onClick={() => onReviewKnowledgeIntake({ ...preparation.intake!, threadId })}>审阅资料分流</button>}</div>}
-      <div ref={messagesRef} className="conversation__messages" aria-live="polite" onScroll={event => { const node = event.currentTarget; followMessages.current = node.scrollHeight - node.clientHeight - node.scrollTop < 64; if (followMessages.current) setShowLatest(false); }}>
+      <div ref={messagesRef} className="conversation__messages" aria-live="polite" onScroll={event => scrollMessages(event.currentTarget)}>
         <div className="conversation__message-column">
         {threadLoading && <p className="conversation__load-state" role="status">正在读取会话…</p>}
         {threadError && <p className="conversation__load-state conversation__load-state--error" role="alert">会话读取失败：{threadError}<button onClick={() => void refresh(threadId)}>重试</button></p>}

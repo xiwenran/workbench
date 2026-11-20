@@ -13,6 +13,67 @@ import { knowledgeApi } from "../../lib/knowledge-api.js";
 import { codexAccountApi } from "../../lib/codex-account-api.js";
 import type { KnowledgeSaveHandoff } from "../KnowledgeSavePanel.js";
 
+test("历史向上滚动续读，保留阅读位置并拒绝重复请求", async context => {
+  const thread = { id: "history", cwd: "/work", name: "长会话样本" };
+  const calls: string[] = [];
+  let finishPage!: () => void;
+  const pageReady = new Promise<void>(resolve => { finishPage = resolve; });
+  context.mock.method(conversationApi, "preferences", async () => ({ pinnedThreads: [], collapsedCwds: [] }));
+  context.mock.method(conversationApi, "skills", async (cwd: string) => ({ cwd, skills: [], errors: [] }));
+  context.mock.method(conversationApi, "clientState", async () => ({}));
+  context.mock.method(conversationApi, "list", async () => ({ threads: [thread], nextCursor: null }));
+  context.mock.method(conversationApi, "events", () => () => {});
+  context.mock.method(conversationApi, "readPage", async (_id, options) => {
+    if (options?.cursor) {
+      calls.push(options.cursor);
+      await pageReady;
+    }
+    const id = options?.cursor ? "older" : "recent";
+    return { thread, turns: [{ id, status: "completed", items: [{ id: `reply-${id}`, type: "agentMessage", text: id }] }],
+      nextCursor: options?.cursor ? null : "before-20", eventCursor: 0, eventEpoch: "test", historyMode: "native" };
+  });
+  const { window } = parseHTML("<html><body></body></html>");
+  window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.defineProperty(window, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => {} } });
+  Object.assign(globalThis, { React, window, document: window.document, HTMLElement: window.HTMLElement,
+    HTMLTextAreaElement: window.HTMLTextAreaElement, HTMLInputElement: window.HTMLInputElement,
+    Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<ConversationModule bootstrap={{ settings: { projectRoot: "/work" }, projects: [] } as unknown as BootstrapState} selectedProjectId="" />));
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="长会话样本"]')!.click());
+    const viewport = host.querySelector<HTMLDivElement>(".conversation__messages")!;
+    const recent = host.querySelector<HTMLElement>('[data-turn-id="recent"]')!;
+    Object.defineProperties(viewport, {
+      scrollHeight: { value: 500 }, clientHeight: { value: 200 },
+      getBoundingClientRect: { value: () => ({ top: 0 }) },
+    });
+    Object.defineProperty(recent, "getBoundingClientRect", { value: () => {
+      const top = [...viewport.querySelectorAll("[data-turn-id]")].indexOf(recent) * 80 - viewport.scrollTop;
+      return { top, bottom: top + 80 };
+    } });
+    const scroll = (top: number) => {
+      viewport.scrollTop = top;
+      viewport.dispatchEvent(new window.Event("scroll"));
+    };
+    await act(async () => scroll(200));
+    assert.deepEqual(calls, []);
+    await act(async () => { scroll(30); scroll(15); });
+    assert.deepEqual(calls, ["before-20"]);
+    await act(async () => finishPage());
+    assert.deepEqual([...viewport.querySelectorAll<HTMLElement>("[data-turn-id]")].map(node => node.dataset.turnId), ["older", "recent"]);
+    assert.equal(viewport.scrollTop, 95);
+  } finally {
+    finishPage();
+    await act(async () => root.unmount());
+  }
+});
+
 test("独立执行会话使用专用输入，父回合结束不自动停止关联任务", async context => {
   const original = { ...conversationApi };
   const warnings: string[] = [];
