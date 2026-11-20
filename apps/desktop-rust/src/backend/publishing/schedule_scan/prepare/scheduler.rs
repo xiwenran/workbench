@@ -261,7 +261,11 @@ fn query(backend: &Backend, input: Filter, action: ScheduleAction) -> Result<Val
             return Err("任务已进入执行或核对，请查询原回执".into());
         }
         let changed = job.phase != Phase::Cancelled;
-        job.phase = Phase::Cancelled;
+        if changed {
+            job.phase = Phase::Cancelled;
+            job.next_at = now_ms();
+            job.message = "已取消排期".into();
+        }
         Ok((job.view(), changed))
     })
 }

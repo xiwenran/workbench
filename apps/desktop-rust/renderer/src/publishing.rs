@@ -1477,6 +1477,12 @@ fn render_scheduled_jobs(html: &mut String, data: &Value, phases: &[&str], activ
         if let Some(message) = job["message"].as_str().filter(|text| !text.is_empty()) {
             write!(html, "<small>{}</small>", escape(message)).unwrap();
         }
+        if job["phase"] == "queued" {
+            if let (Some(project), Some(id)) = (data["projectId"].as_str(), job["id"].as_str()) {
+                write!(html, "<button type=\"button\" data-cancel-publishing-queue=\"{}\" data-project=\"{}\" data-title=\"{}\">取消排期</button>",
+                    escape(id), escape(project), text(job, "title", "未命名图文")).unwrap();
+            }
+        }
         html.push_str("</li>");
     }
     html.push_str("</ul>");

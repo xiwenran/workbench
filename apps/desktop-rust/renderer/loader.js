@@ -3982,6 +3982,51 @@ function bindProductSettings() {
 }
 
 
+function bindPublishingQueue() {
+  const dialog = document.getElementById('publishing-queue-cancel-dialog');
+  const summary = document.getElementById('publishing-queue-cancel-summary');
+  const confirm = document.getElementById('publishing-queue-cancel-confirm');
+  const back = dialog.querySelector('button[type="submit"]');
+  const notice = document.getElementById('publishing-queue-notice');
+  let cancelTarget;
+
+  publishingPage.addEventListener('click', event => {
+    const button = event.target.closest('[data-cancel-publishing-queue]');
+    if (!event.isTrusted || !button || dialog.open) return;
+    const { project, cancelPublishingQueue: id, title } = button.dataset;
+    cancelTarget = { projectId: project, id };
+    summary.textContent = `取消「${title}」的待发布排期？`;
+    dialog.showModal();
+  });
+  dialog.addEventListener('cancel', event => { if (confirm.disabled) event.preventDefault(); });
+  dialog.addEventListener('close', () => { if (!dialog.open) cancelTarget = undefined; });
+  confirm.addEventListener('click', async event => {
+    if (!event.isTrusted || confirm.disabled || !cancelTarget) return;
+    const target = cancelTarget;
+    confirm.disabled = back.disabled = true;
+    notice.hidden = true;
+    try {
+      const response = await fetch('/api/publishing/schedule/cancel', {
+        method: 'POST', credentials: 'same-origin', redirect: 'error',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(target),
+      });
+      const receipt = await response.json();
+      if (!response.ok) throw new Error(receipt.error || '排期取消未确认，请核对任务状态。');
+      if (receipt.projectId !== target.projectId || receipt.id !== target.id || receipt.phase !== 'cancelled') {
+        throw new Error('排期取消未确认，请核对任务状态。');
+      }
+      notice.textContent = '已取消这条排期。';
+    } catch (error) {
+      notice.textContent = error instanceof Error ? error.message : '排期取消未确认，请核对任务状态。';
+    } finally {
+      dialog.close();
+      confirm.disabled = back.disabled = false;
+      notice.hidden = false;
+      wasm.reload_publishing();
+    }
+  });
+}
+
 function bindLocalPublishing() {
   const dialog = document.getElementById('publishing-local-dialog');
   const draftForm = document.getElementById('publishing-local-draft');
@@ -5513,6 +5558,7 @@ try {
   bindRongjingCache();
   bindRongjingRestorePreview();
   bindLocalPublishing();
+  bindPublishingQueue();
   bindFeishuSettings();
   bindProductSettings();
   bindProductUpload();

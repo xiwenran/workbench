@@ -500,7 +500,16 @@
     </main>
     <main id="publishing-page" class="rongjing-page" hidden>
       <header class="rongjing-header"><h1>发布排期</h1><button id="publishing-refresh" type="button">刷新</button></header>
+      <p id="publishing-queue-notice" class="directory-notice" role="status" hidden></p>
       <div id="publishing-content" class="publishing-layout"></div>
+      <dialog id="publishing-queue-cancel-dialog" aria-labelledby="publishing-queue-cancel-title">
+        <h2 id="publishing-queue-cancel-title">取消排期</h2>
+        <p id="publishing-queue-cancel-summary"></p>
+        <form method="dialog" class="dialog-actions">
+          <button type="submit">返回</button>
+          <button type="button" id="publishing-queue-cancel-confirm">确认取消</button>
+        </form>
+      </dialog>
     </main>
     <main id="skills-page" class="rongjing-page" hidden>
       <header class="rongjing-header"><h1>扩展技能</h1><button type="button" id="plugins-toggle" aria-pressed="false">插件</button></header>
