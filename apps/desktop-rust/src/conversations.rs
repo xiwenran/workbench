@@ -73,17 +73,45 @@ pub(crate) fn project_reference(engine: &Engine, workspace: &crate::workspace::W
     crate::workspace::history::project_reference::attach(workspace, &link)
 }
 
-pub fn read(engine: &Engine, workspace: &crate::workspace::Workspace, id: &str) -> Result<Value, String> {
+pub(crate) enum HistoryQuery {
+    Full,
+    Recent,
+    Older(String),
+}
+
+pub(crate) fn read(engine: &Engine, workspace: &crate::workspace::Workspace, id: &str, query: HistoryQuery) -> Result<Value, String> {
     let server = engine.server()?;
-    let mut response = server.request("thread/read", json!({"threadId":id,"includeTurns":true}))?;
+    let full = matches!(query, HistoryQuery::Full);
+    let mut response = server.request("thread/read", json!({"threadId":id,"includeTurns":full}))?;
     if response["thread"]["id"].as_str() != Some(id) {
         return Err("会话身份不匹配".into());
     }
     let Value::Object(mut thread) = response["thread"].take() else {
         return Err("会话元数据格式无效".into());
     };
-    let native_turns = thread.remove("turns").unwrap_or_else(|| json!([]));
-    let native_turns = native_turns.as_array().ok_or("会话回合格式无效")?;
+    let older = matches!(query, HistoryQuery::Older(_));
+    let (native_turns, next_cursor) = if full {
+        let turns = thread.remove("turns").unwrap_or_else(|| json!([]));
+        let Value::Array(turns) = turns else { return Err("会话回合格式无效".into()) };
+        (turns, Value::Null)
+    } else {
+        thread.remove("turns");
+        let cursor = match &query { HistoryQuery::Older(cursor) => Some(cursor.as_str()), _ => None };
+        let mut page = match server.request("thread/turns/list", json!({"threadId":id,"cursor":cursor,"limit":20,"sortDirection":"desc","itemsView":"full"})) {
+            Ok(page) => page,
+            Err(message) if cursor.is_none() && message.starts_with(&format!("Codex -32600: thread {id} is not materialized yet;")) => json!({"data":[]}),
+            Err(message) => return Err(message),
+        };
+        let Value::Array(mut turns) = page["data"].take() else { return Err("会话分页格式无效".into()) };
+        let next = page["nextCursor"].take();
+        if !next.is_null() && !next.as_str().is_some_and(|next| {
+            valid_history_cursor(next) && Some(next) != cursor && !turns.is_empty()
+        }) {
+            return Err("会话分页位置无效".into());
+        }
+        turns.reverse();
+        (turns, next)
+    };
     let cwd = thread.get("cwd").cloned().unwrap_or_default();
     let live = sending::is_active(&Value::Object(thread.clone()));
     let link = index::links(engine)?.remove(id);
@@ -101,6 +129,9 @@ pub fn read(engine: &Engine, workspace: &crate::workspace::Workspace, id: &str) 
             display
         })
         .collect();
+    if older {
+        return Ok(json!({"threadId":id,"turns":turns,"nextCursor":next_cursor}));
+    }
     let mut thread = public_value(&Value::Object(thread), 0);
     if let Some(link) = &link {
         if link.get("chatAnalysis").is_some()
@@ -114,8 +145,13 @@ pub fn read(engine: &Engine, workspace: &crate::workspace::Workspace, id: &str) 
             thread["tuyanHostTask"] = json!({"kind":"tuyan-host","parentThreadId":task["parentThreadId"],"taskId":task["id"],"name":task["name"]});
         }
     }
-    thread["turns"] = json!(turns);
+    if full {
+        thread["turns"] = json!(turns);
+    }
     let mut result = json!({"thread":thread,"turns":turns});
+    if !full {
+        result["nextCursor"] = next_cursor;
+    }
     if let Some(link) = link {
         if link["cwd"] == cwd {
             result["compacting"] = server.compacting(id).into();
@@ -128,6 +164,10 @@ pub fn read(engine: &Engine, workspace: &crate::workspace::Workspace, id: &str) 
         result["link"] = link;
     }
     Ok(result)
+}
+
+pub(crate) fn valid_history_cursor(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 4096 && !value.chars().any(char::is_control)
 }
 
 pub(crate) fn public_value(value: &Value, depth: u8) -> Value {

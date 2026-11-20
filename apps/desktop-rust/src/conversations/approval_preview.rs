@@ -167,6 +167,7 @@ mod tests {
             thread,
             "epoch",
             None,
+            false,
             vec![],
             sender.subscribe(),
             Some(root.clone()),

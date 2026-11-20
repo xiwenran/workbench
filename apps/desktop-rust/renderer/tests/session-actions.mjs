@@ -56,12 +56,12 @@ upload({},(p,l)=>wasm.receive(writes[0][2],200,p,l));
 assert.deepEqual(reads.slice(-2).map(([url])=>url),['/api/conversations?scan=1','/api/conversations?archived=1&scan=1']);
 assert.equal(subscriptions.length, 1, 'refresh must keep the active event stream');
 const [eventUrl, generation] = subscriptions[0];
-assert.equal(eventUrl, `/api/conversations/${thread}/events`);
+assert.equal(eventUrl, `/api/conversations/${thread}/events?recent=1`);
 const receiveHistory = (id, turns, link = null, state = {}) => {
-  const request = reads.findLast(([url]) => url === `/api/conversations/${id}`)[1];
+  const request = reads.findLast(([url]) => url === `/api/conversations/${id}?recent=1`)[1];
   upload({thread:{id,status:state.status},turns,link,ownedTurn:state.ownedTurn,turnQueue:state.turnQueue,compacting:state.compacting,
     legacySendPolicy:state.legacySendPolicy,legacySendUnavailable:state.legacySendUnavailable,
-    legacyWechatTextOnly:state.legacyWechatTextOnly}, (ptr, len) => wasm.receive(request, 200, ptr, len));
+    legacyWechatTextOnly:state.legacyWechatTextOnly,nextCursor:state.nextCursor}, (ptr, len) => wasm.receive(request, 200, ptr, len));
 };
 receiveHistory(thread, []);
 const emit = (generation, method, sequence, params) => upload({method, sequence, epoch:'test', params},
@@ -92,7 +92,7 @@ const beforeGap = reads.length;
 emit(current, 'conversation/eventsGap', 8, {threadId:next,reloadRecent:true});
 assert.equal(markup.get(10), '');
 assert.equal(reads.length, beforeGap + 1);
-assert.equal(reads.at(-1)[0], `/api/conversations/${next}`);
+assert.equal(reads.at(-1)[0], `/api/conversations/${next}?recent=1`);
 const approval = {requestId:'session/fixture',connectionNonce:'test',method:'item/commandExecution/requestApproval',
   params:{threadId:next,command:'echo <quoted>',availableDecisions:['decline','accept']}};
 emit(current, 'conversation/approvalSnapshot', 9, {threadId:next, requests:[approval]});
@@ -286,7 +286,7 @@ assert.equal(writes.length, beforeReview + 1);
 const review = writes.at(-1);
 assert.deepEqual(review.slice(0,2), ['/api/conversations/recovery/reviewable',{confirmed:true,mode:'review'}]);
 upload({threadId:thread,turnId:'review-turn'},(p,l)=>wasm.receive(review[2],201,p,l));
-assert.deepEqual(reads.slice(-2).map(([url])=>url), [`/api/conversations/${thread}`, '/api/conversations/recovery']);
+assert.deepEqual(reads.slice(-2).map(([url])=>url), [`/api/conversations/${thread}?recent=1`, '/api/conversations/recovery']);
 const currentTurn = '00000000-0000-4000-8000-000000000071';
 const otherTurn = '00000000-0000-4000-8000-000000000072';
 const active = {status:{type:'active'},ownedTurn:{id:currentTurn,canSteer:true}};
@@ -724,5 +724,28 @@ transferText('/fixture/关联',wasm.create_worktree_conversation);
 const worktreeThread = '00000000-0000-4000-8000-000000000102';
 upload({thread:{id:worktreeThread,cwd:'/fixture/关联'},link:{cwd:'/fixture/关联',rustReadOnly:true}},
   (p,l)=>wasm.receive(writes.at(-1)[2],201,p,l));
-assert.equal(reads.at(-1)[0],'/api/conversations/'+worktreeThread);
+assert.equal(reads.at(-1)[0],'/api/conversations/'+worktreeThread+'?recent=1');
 assert.equal(textByElement.get(9),'');
+const historyTurn = (id,text) => ({id,status:'completed',items:[{type:'agentMessage',id:`${id}-message`,text}]});
+const latestPage = [historyTurn('latest','最新记录')];
+receiveHistory(worktreeThread,latestPage,null,{nextCursor:'cursor +/'});
+assert.match(markup.get(4),/读取更早记录/);
+const beforeOlder = reads.length;
+wasm.load_older_conversation();
+wasm.load_older_conversation();
+assert.equal(reads.length,beforeOlder+1);
+assert.equal(reads.at(-1)[0],`/api/conversations/${worktreeThread}?before=cursor%20%2B%2F`);
+upload({threadId:worktreeThread,turns:[historyTurn('earlier','更早记录'),...latestPage],nextCursor:'again'},
+  (p,l)=>wasm.receive(reads.at(-1)[1],200,p,l));
+assert.match(markup.get(4),/更早记录.*最新记录/);
+assert.equal(markup.get(4).match(/最新记录/g).length,1);
+transferText(worktreeThread,wasm.open_thread);
+receiveHistory(worktreeThread,[...latestPage,historyTurn('new','刷新后的记录')],null,{nextCursor:'new-latest'});
+assert.match(markup.get(4),/更早记录.*最新记录.*刷新后的记录/);
+wasm.load_older_conversation();
+const inactive = reads.at(-1)[1];
+assert.match(reads.at(-1)[0],/before=again$/);
+transferText(environmentThread,wasm.open_thread);
+upload({threadId:worktreeThread,turns:[historyTurn('late','其他会话的晚到记录')],nextCursor:null},
+  (p,l)=>wasm.receive(inactive,200,p,l));
+assert.doesNotMatch(markup.get(4),/其他会话的晚到记录/);

@@ -550,6 +550,9 @@ const dom = {
       : null;
     const transcript = element === 4 || element === 10;
     const follow = transcript && transcriptScroll.scrollHeight - transcriptScroll.scrollTop - transcriptScroll.clientHeight < 48;
+    const anchor = element === 4 && !follow && [...target.querySelectorAll('[data-conversation-turn]')]
+      .find(turn => turn.getBoundingClientRect().bottom > transcriptScroll.getBoundingClientRect().top);
+    const anchorTop = anchor && anchor.getBoundingClientRect().top;
     const markup = read(ptr, len);
     if (element >= 14 && mediaMarkup.get(element) === markup) return;
     if (element >= 14) mediaMarkup.set(element, markup);
@@ -618,6 +621,10 @@ const dom = {
     }
     if (recoveryExpanded && target.querySelector('details')) target.querySelector('details').open = true;
     if (follow) transcriptScroll.scrollTop = transcriptScroll.scrollHeight;
+    else if (anchor) {
+      const replacement = target.querySelector(`[data-conversation-turn="${CSS.escape(anchor.dataset.conversationTurn)}"]`);
+      if (replacement) transcriptScroll.scrollTop += replacement.getBoundingClientRect().top - anchorTop;
+    }
   },
   get(ptr, len, id) {
     request(read(ptr, len), { method: 'GET' }, id);
@@ -5706,6 +5713,10 @@ try {
     }
   });
   transcriptScroll.addEventListener('click', event => {
+    if (event.target.closest('[data-older-conversation]')) {
+      wasm.load_older_conversation();
+      return;
+    }
     const button = event.target.closest('[data-save-reply]');
     if (button) transfer(JSON.stringify({ turnId: button.dataset.turn, itemId: button.dataset.item }),
       (ptr, len) => wasm.save_history_reply(ptr, len));

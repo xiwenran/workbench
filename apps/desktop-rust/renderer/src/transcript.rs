@@ -43,10 +43,12 @@ pub fn image_url(thread: &str, path: &str, tokens: Option<&HashMap<String, Strin
     }
 }
 
-pub fn render(thread: &str, data: &Value, tokens: Option<&HashMap<String, String>>) -> String {
+pub fn render(thread: &str, turns: &[Value], linked: bool, tokens: Option<&HashMap<String, String>>) -> String {
     let mut result = String::new();
     let mut first_image = true;
-    for turn in data["turns"].as_array().into_iter().flatten() {
+    for turn in turns {
+        let id = turn["id"].as_str().unwrap_or_default();
+        write!(result, "<div data-conversation-turn=\"{}\">", escape(id)).unwrap();
         for item in turn["items"].as_array().into_iter().flatten() {
             match item["type"].as_str() {
                 Some("userMessage") => {
@@ -76,7 +78,7 @@ pub fn render(thread: &str, data: &Value, tokens: Option<&HashMap<String, String
                             crate::conversation_text::ProtocolFilter::default().push(content);
                         text(&mut result, &Value::String(visible));
                     }
-                    if data["link"].is_object()
+                    if linked
                         && item["type"] == "agentMessage"
                         && matches!(
                             turn["status"].as_str(),
@@ -98,6 +100,7 @@ pub fn render(thread: &str, data: &Value, tokens: Option<&HashMap<String, String
             }
         }
         visual_results(&mut result, turn);
+        result.push_str("</div>");
     }
     result
 }

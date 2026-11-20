@@ -1,7 +1,7 @@
 use super::public_value;
 use crate::conversation_text::ProtocolFilter;
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use tokio::sync::broadcast;
 
@@ -99,6 +99,7 @@ impl Journal {
         thread: &str,
         epoch: &str,
         after: Option<&str>,
+        paged_history: bool,
         requests: Vec<Value>,
         receiver: broadcast::Receiver<Value>,
         app_data: Option<PathBuf>,
@@ -126,12 +127,20 @@ impl Journal {
                 "currentEpoch":epoch,"earliest":earliest,"latest":self.sequence},
                 "eventId":format!("{epoch}:{}", self.sequence),"epoch":epoch,"sequence":self.sequence}));
         } else {
+            let completed: HashSet<_> = if paged_history && after.is_none() {
+                self.events.iter().filter(|event| event["method"] == "turn/completed" && event["params"]["threadId"] == thread)
+                    .filter_map(|event| event["params"]["turn"]["id"].as_str()).collect()
+            } else {
+                HashSet::new()
+            };
             let after = cursor.flatten().unwrap_or(0);
             initial.extend(
                 self.events
                     .iter()
                     .filter(|event| {
                         event["params"]["threadId"] == thread
+                            && event["params"]["turnId"].as_str().or_else(|| event["params"]["turn"]["id"].as_str())
+                                .is_none_or(|id| !completed.contains(id))
                             && event["sequence"]
                                 .as_u64()
                                 .is_some_and(|sequence| sequence > after)
@@ -279,6 +288,7 @@ mod tests {
             "first",
             "epoch",
             Some("epoch:0"),
+            false,
             vec![],
             sender.subscribe(),
             None,
@@ -288,6 +298,7 @@ mod tests {
             "first",
             "epoch",
             Some("epoch:99"),
+            false,
             vec![],
             sender.subscribe(),
             None,
@@ -300,5 +311,23 @@ mod tests {
             .await
             .unwrap()
             .contains("conversation/approvalSnapshot"));
+    }
+
+    #[tokio::test]
+    async fn replay_for_paged_history_preserves_the_in_progress_turn_and_reconnect_cursor() {
+        let mut journal = Journal::default();
+        let (sender, _) = broadcast::channel(1);
+        for mut event in [
+            json!({"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"earlier","itemId":"old","delta":"旧输出"}}),
+            json!({"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"earlier"}}}),
+            json!({"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"active","itemId":"new","delta":"正在输出"}}),
+        ] {
+            journal.record(&mut event, "epoch");
+        }
+        let mut initial = journal.subscription("thread", "epoch", None, true, vec![], sender.subscribe(), None);
+        assert!(initial.next().await.unwrap().contains("正在输出"));
+        assert!(initial.next().await.unwrap().contains("conversation/approvalSnapshot"));
+        let mut reconnect = journal.subscription("thread", "epoch", Some("epoch:1"), true, vec![], sender.subscribe(), None);
+        assert!(reconnect.next().await.unwrap().contains("turn/completed"));
     }
 }

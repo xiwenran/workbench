@@ -336,6 +336,7 @@ impl AppServer {
         app_data: &Path,
         thread: &str,
         after: Option<&str>,
+        paged_history: bool,
     ) -> Result<crate::conversations::events::Subscription, String> {
         let state = self.state.lock().map_err(|_| "内置引擎连接状态无效")?;
         if state.closed {
@@ -362,6 +363,7 @@ impl AppServer {
             thread,
             &self.connection_nonce,
             after,
+            paged_history,
             requests,
             receiver,
             Some(app_data.to_owned()),

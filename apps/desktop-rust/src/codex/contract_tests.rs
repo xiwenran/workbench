@@ -215,6 +215,11 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
     assert!(created.starts_with("HTTP/1.1 201"), "{created}");
     let created: Value = serde_json::from_str(created.split_once("\r\n\r\n").unwrap().1).unwrap();
     let new_thread = created["thread"]["id"].as_str().unwrap();
+    let recent_path = format!("/api/conversations/{new_thread}?recent=1");
+    let empty_history = empty_request("GET", &origin, &recent_path, &session);
+    assert!(empty_history.starts_with("HTTP/1.1 200"), "{empty_history}");
+    let empty_history: Value = serde_json::from_str(empty_history.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(empty_history["turns"], json!([]));
     let turns = format!("/api/conversations/{new_thread}/turns");
     let original = format!("/api/conversations/{thread_id}/turns");
     assert!(post(
@@ -414,6 +419,20 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
         .flat_map(|turn| turn["items"].as_array().into_iter().flatten()).any(|item| item["type"] == "contextCompaction"));
     let log = fs::read_to_string(after_compact["thread"]["path"].as_str().unwrap()).unwrap();
     assert!(log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).any(|row| row["type"] == "compacted"));
+    let recent = empty_request("GET", &origin, &recent_path, &session);
+    assert!(recent.starts_with("HTTP/1.1 200"), "{recent}");
+    let recent: Value = serde_json::from_str(recent.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(recent["thread"]["id"], new_thread);
+    assert!(recent["thread"].get("turns").is_none());
+    assert_eq!(recent["turns"].as_array().unwrap().last().unwrap()["id"], compact_id);
+    let first = server.request("thread/turns/list", json!({"threadId":new_thread,"limit":1,"sortDirection":"desc","itemsView":"full"})).unwrap();
+    let cursor = first["nextCursor"].as_str().unwrap();
+    let encoded = percent_encoding::utf8_percent_encode(cursor, percent_encoding::NON_ALPHANUMERIC);
+    let earlier = empty_request("GET", &origin, &format!("/api/conversations/{new_thread}?before={encoded}"), &session);
+    assert!(earlier.starts_with("HTTP/1.1 200"), "{earlier}");
+    let earlier: Value = serde_json::from_str(earlier.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(earlier["threadId"], new_thread);
+    assert_eq!(earlier["turns"].as_array().unwrap().last().unwrap()["id"], queued_turn);
     let continues = server.subscribe();
     let continued = post(&origin, &turns, &session, r#"{"text":"压缩后在同一个会话继续。","submissionId":"00000000-0000-4000-8000-000000000047"}"#);
     assert!(continued.starts_with("HTTP/1.1 201"), "{continued}");

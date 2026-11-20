@@ -735,7 +735,8 @@ async fn route(
                     .find(|(name, _)| name == "after")
                     .map(|(_, value)| value.into_owned())
             });
-        conversation_event_stream(backend.clone(), id.to_owned(), cursor).await
+        let paged_history = request.uri().query() == Some("recent=1");
+        conversation_event_stream(backend.clone(), id.to_owned(), cursor, paged_history).await
     } else if let Some((id, action)) = native_action_path(method, path) {
         native_action_request(
             backend.clone(),
@@ -1011,9 +1012,12 @@ async fn route(
                     .is_some_and(crate::conversations::is_thread_id) =>
             {
                 let id = path.trim_start_matches("/api/conversations/").to_owned();
+                if let Ok(query) = conversation_history_query(request.uri()) {
                 let backend = backend.clone();
                 match tokio::task::spawn_blocking(move || {
-                    let mut history = crate::conversations::read(&backend.engine, &backend.workspace, &id)?;
+                    let older = matches!(query, crate::conversations::HistoryQuery::Older(_));
+                    let mut history = crate::conversations::read(&backend.engine, &backend.workspace, &id, query)?;
+                    if older { return Ok(history); }
                     history["turnQueue"] = turn_queue::snapshot(&backend, &id)?;
                     if history["link"]["chatAnalysis"].is_object() && history["link"]["rustWechatAnalysis"].is_null() {
                         let verified = crate::conversations::wechat::legacy_proof(&backend.engine.app_data, &history["link"], &id)
@@ -1038,6 +1042,9 @@ async fn route(
                     Ok(Ok(history)) => json_response(StatusCode::OK, history),
                     Ok(Err(message)) => error(StatusCode::INTERNAL_SERVER_ERROR, &message),
                     Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "会话记录不可读取"),
+                }
+                } else {
+                    error(StatusCode::BAD_REQUEST, "会话分页参数无效")
                 }
             }
             (&Method::GET, "/") => asset(&backend, "index.html", "text/html; charset=utf-8"),
@@ -1087,6 +1094,21 @@ async fn route(
         HeaderValue::from_static("no-referrer"),
     );
     Ok(result)
+}
+
+fn conversation_history_query(uri: &hyper::Uri) -> Result<crate::conversations::HistoryQuery, &'static str> {
+    use crate::conversations::{valid_history_cursor, HistoryQuery};
+    let Some(query) = uri.query() else { return Ok(HistoryQuery::Full) };
+    let url = tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).map_err(|_| "会话分页参数无效")?;
+    let mut fields = url.query_pairs().filter(|(key, _)| matches!(key.as_ref(), "recent" | "before"));
+    let first = fields.next();
+    if fields.next().is_some() { return Err("会话分页参数无效"); }
+    match first {
+        None => Ok(HistoryQuery::Full),
+        Some((name, value)) if name == "recent" && value == "1" => Ok(HistoryQuery::Recent),
+        Some((name, value)) if name == "before" && valid_history_cursor(&value) => Ok(HistoryQuery::Older(value.into_owned())),
+        _ => Err("会话分页参数无效"),
+    }
 }
 
 async fn patch_draft_request(backend: Arc<Backend>, body: Incoming) -> Response<Body> {
@@ -1292,12 +1314,14 @@ async fn conversation_event_stream(
     backend: Arc<Backend>,
     thread: String,
     cursor: Option<String>,
+    paged_history: bool,
 ) -> Response<Body> {
     let subscription = tokio::task::spawn_blocking(move || {
         backend.engine.server()?.conversation_events(
             &backend.engine.app_data,
             &thread,
             cursor.as_deref(),
+            paged_history,
         )
     })
     .await;
