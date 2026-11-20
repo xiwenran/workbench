@@ -69,6 +69,7 @@ pub fn render(thread: &str, turns: &[Value], linked: bool, tokens: Option<&HashM
                             _ => (),
                         }
                     }
+                    full_text_button(&mut result, turn, item);
                     result.push_str("</article>");
                 }
                 Some("agentMessage" | "exitedReviewMode") => {
@@ -91,6 +92,7 @@ pub fn render(thread: &str, turns: &[Value], linked: bool, tokens: Option<&HashM
                             write!(result, "<button type=\"button\" data-save-reply data-turn=\"{}\" data-item=\"{}\">保存这段文字</button>", escape(turn), escape(message)).unwrap();
                         }
                     }
+                    full_text_button(&mut result, turn, item);
                     result.push_str("</article>");
                 }
                 Some("contextCompaction") => {
@@ -106,6 +108,15 @@ pub fn render(thread: &str, turns: &[Value], linked: bool, tokens: Option<&HashM
         result.push_str("</div>");
     }
     result
+}
+
+fn full_text_button(output: &mut String, turn: &Value, item: &Value) {
+    if item["hasFullText"] != true || !matches!(turn["status"].as_str(), Some("completed" | "interrupted" | "failed" | "cancelled")) {
+        return;
+    }
+    if let (Some(turn), Some(item)) = (turn["id"].as_str(), item["id"].as_str()) {
+        write!(output, "<button type=\"button\" data-message-full data-turn=\"{}\" data-item=\"{}\">查看全文</button>", escape(turn), escape(item)).unwrap();
+    }
 }
 
 fn visual_results(output: &mut String, turn: &Value) {

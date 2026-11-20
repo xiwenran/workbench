@@ -8,6 +8,7 @@ const archiveList = document.getElementById('archive-list');
 const transcriptScroll = document.querySelector('.transcript');
 const processDialog = document.getElementById('conversation-process-dialog');
 const processContent = document.getElementById('conversation-process-content');
+const messageDialog = document.getElementById('conversation-message-dialog');
 const approvalPanel = document.getElementById('approval-panel');
 const publishingConfirmation = document.getElementById('publishing-confirmation');
 let publishingConfirmationThread;
@@ -306,6 +307,7 @@ const elements = new Map([
   [91, wechatImportSettings],
   [93, sidebarSettings],
   [95, document.getElementById('workspace-environment-content')],
+  [96, document.getElementById('conversation-message-content')],
 ]);
 let wasm;
 let eventSource;
@@ -414,6 +416,7 @@ const dom = {
   set_composer(ptr, len) {
     const state = JSON.parse(read(ptr, len));
     if (state.thread !== composerThread && processDialog.open) processDialog.close();
+    if (state.thread !== composerThread && messageDialog.open) messageDialog.close();
     composer.hidden = !state.enabled;
     const legacyScope = state.legacyPermissions === ':workspace' ? '当前项目权限' :
       state.legacyPermissions === ':read-only' ? '只读权限' : '';
@@ -5739,6 +5742,12 @@ try {
     }
   });
   transcriptScroll.addEventListener('click', event => {
+    const message = event.target.closest('[data-message-full]');
+    if (message) {
+      if (event.isTrusted && transfer(JSON.stringify({turnId:message.dataset.turn,itemId:message.dataset.item}), wasm.open_conversation_message)
+          && !messageDialog.open) messageDialog.showModal();
+      return;
+    }
     const process = event.target.closest('[data-turn-process]');
     if (process) {
       if (event.isTrusted && transfer(process.dataset.turnProcess, wasm.open_conversation_process)) {
@@ -5756,6 +5765,7 @@ try {
       (ptr, len) => wasm.save_history_reply(ptr, len));
   });
   processDialog.addEventListener('close', () => wasm.close_conversation_process());
+  messageDialog.addEventListener('close', () => wasm.close_conversation_message());
   processContent.addEventListener('click', event => {
     if (event.target.closest('[data-process-next]')) wasm.load_conversation_process();
   });

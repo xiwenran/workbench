@@ -28,30 +28,42 @@ pub(crate) fn saved_reply(
     item: &str,
     before: Option<&str>,
 ) -> Result<(String, Option<String>), String> {
+    read_message_text(engine, thread, turn, item, before, MessageText::SavedReply)
+}
+
+pub(crate) fn message_text(engine: &Engine, thread: &str, turn: &str, item: &str, before: Option<&str>) -> Result<Value, String> {
+    let (text, _) = read_message_text(engine, thread, turn, item, before, MessageText::Visible)?;
+    Ok(json!({"threadId":thread,"turnId":turn,"itemId":item,"text":text}))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MessageText { SavedReply, Visible }
+
+fn read_message_text(engine: &Engine, thread: &str, turn: &str, item: &str, before: Option<&str>, mode: MessageText) -> Result<(String, Option<String>), String> {
     if !is_thread_id(thread)
-        || [turn, item].into_iter().any(|id| id.is_empty() || id.len() > 512 || id.contains('\0'))
+        || [turn, item].into_iter().any(|id| !process::valid_turn_id(id))
     {
         return Err("会话正文编号无效".into());
     }
-    let link = index::links(engine)?.remove(thread).ok_or("此会话尚未登记到工作台")?;
+    let link = index::links(engine)?.remove(thread);
+    if mode == MessageText::SavedReply && link.is_none() { return Err("此会话尚未登记到工作台".into()); }
     let server = engine.server()?;
     let data = server.request("thread/read", json!({"threadId":thread, "includeTurns":false}))?;
-    if data["thread"]["id"] != thread || data["thread"]["cwd"] != link["cwd"] {
+    if data["thread"]["id"] != thread || link.as_ref().is_some_and(|link| data["thread"]["cwd"] != link["cwd"]) {
         return Err("原生会话归属不符".into());
     }
-    let text = find_reply(turn, item, before, |cursor| native_turn_page(&server, thread, cursor))?;
-    let visible = crate::conversation_text::ProtocolFilter::default().push(&text);
-    let visible = public_text_with_limit(&visible, usize::MAX);
-    if visible.trim().is_empty() {
-        return Err("回复没有可保存的正文".into());
+    let text = find_reply(turn, item, before, mode, |cursor| native_turn_page(&server, thread, cursor))?;
+    if text.trim().is_empty() {
+        return Err("这条消息没有可读取的正文".into());
     }
-    Ok((visible, link["projectId"].as_str().map(str::to_owned)))
+    Ok((text, link.and_then(|link| link["projectId"].as_str().map(str::to_owned))))
 }
 
 fn find_reply(
     turn: &str,
     item: &str,
     before: Option<&str>,
+    mode: MessageText,
     mut load: impl FnMut(Option<&str>) -> Result<TurnPage, String>,
 ) -> Result<String, String> {
     let at = |page: TurnPage| -> (Option<Result<String, String>>, Option<String>) {
@@ -60,8 +72,8 @@ fn find_reply(
                 return Err("回复尚未结束或无法读取正文".into());
             }
             row["items"].as_array().into_iter().flatten()
-                .find(|row| row["id"] == item && row["type"] == "agentMessage")
-                .and_then(|row| row["text"].as_str()).map(str::to_owned)
+                .find(|row| row["id"] == item)
+                .and_then(|row| visible_item_text(row, mode))
                 .ok_or_else(|| "回复尚未结束或无法读取正文".into())
         });
         (reply, page.next)
@@ -86,6 +98,23 @@ fn find_reply(
             return Err("会话分页位置无效".into());
         }
         cursor = Some(next);
+    }
+}
+
+fn visible_item_text(item: &Value, mode: MessageText) -> Option<String> {
+    let scrub = |text: &str| {
+        let filtered = crate::conversation_text::ProtocolFilter::default().push(text);
+        public_text_with_limit(&filtered, usize::MAX)
+    };
+    match item["type"].as_str()? {
+        "agentMessage" => item["text"].as_str().map(scrub),
+        "exitedReviewMode" if mode == MessageText::Visible => item.get("review").unwrap_or(&item["text"]).as_str().map(scrub),
+        "userMessage" if mode == MessageText::Visible => {
+            let parts = item["content"].as_array()?.iter().filter(|part| part["type"] == "text")
+                .filter_map(|part| part["text"].as_str()).map(scrub).collect::<Vec<_>>();
+            Some(parts.join("\n\n"))
+        }
+        _ => None,
     }
 }
 
@@ -239,6 +268,12 @@ fn public_history_turn(turn: &Value) -> Value {
 }
 
 fn public_history_item(item: &Value) -> Value {
+    if matches!(item["type"].as_str(), Some("agentMessage" | "exitedReviewMode")) {
+        let mut display = public_value(item, 2);
+        let text = item.get("review").filter(|_| item["type"] == "exitedReviewMode").unwrap_or(&item["text"]);
+        display["hasFullText"] = text.as_str().is_some_and(public_text_is_clipped).into();
+        return display;
+    }
     let (Some(fields), Some(content)) = (item.as_object(), item["content"].as_array()) else {
         return public_value(item, 2);
     };
@@ -247,6 +282,9 @@ fn public_history_item(item: &Value) -> Value {
     }
     let mut display = fields.iter().filter(|(key, _)| *key != "content" && !private_field(key))
         .map(|(key, value)| (key.clone(), public_value(value, 3))).collect::<serde_json::Map<_, _>>();
+    let clipped = content.iter().filter(|part| part["type"] == "text")
+        .filter_map(|part| part["text"].as_str()).any(public_text_is_clipped);
+    display.insert("hasFullText".into(), clipped.into());
     display.insert("content".into(), Value::Array(content.iter().enumerate().filter_map(|(index, entry)| {
         let visible = matches!(entry["type"].as_str(), Some("text" | "localImage"));
         (index < PUBLIC_ARRAY_LIMIT || visible).then(|| public_value(entry, 4))
@@ -255,6 +293,7 @@ fn public_history_item(item: &Value) -> Value {
 }
 
 const PUBLIC_ARRAY_LIMIT: usize = 100;
+const PUBLIC_TEXT_LIMIT: usize = 16_384;
 
 pub(crate) fn public_value(value: &Value, depth: u8) -> Value {
     if let Some(text) = value.as_str() {
@@ -320,10 +359,18 @@ fn private_field(key: &str) -> bool {
 }
 
 fn public_text(text: &str) -> String {
-    public_text_with_limit(text, 16_384)
+    public_text_with_limit(text, PUBLIC_TEXT_LIMIT)
 }
 
 fn public_text_with_limit(text: &str, limit: usize) -> String {
+    project_text(text, limit).0
+}
+
+fn public_text_is_clipped(text: &str) -> bool {
+    text.len() > PUBLIC_TEXT_LIMIT && project_text(text, PUBLIC_TEXT_LIMIT).1
+}
+
+fn project_text(text: &str, limit: usize) -> (String, bool) {
     let mut text = text.to_owned();
     while let Some((start, open)) = ["<workbench-lark>", "<workbench-lark-context>"]
         .iter()
@@ -349,7 +396,7 @@ fn public_text_with_limit(text: &str, limit: usize) -> String {
             .and_then(|rest| rest.chars().next())
             .is_some_and(char::is_whitespace)
     {
-        return "[认证信息已隐藏]".into();
+        return ("[认证信息已隐藏]".into(), false);
     }
     if text.split_once(',').is_some_and(|(prefix, _)| {
         let prefix = prefix.to_ascii_lowercase();
@@ -361,7 +408,7 @@ fn public_text_with_limit(text: &str, limit: usize) -> String {
             .take(256)
             .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
     {
-        return "[媒体内容已隐藏]".into();
+        return ("[媒体内容已隐藏]".into(), false);
     }
     let mut units = 0;
     for (index, char) in text.char_indices() {
@@ -369,10 +416,10 @@ fn public_text_with_limit(text: &str, limit: usize) -> String {
         if units > limit {
             text.truncate(index);
             text.push('…');
-            break;
+            return (text, true);
         }
     }
-    text
+    (text, false)
 }
 
 #[cfg(test)]
@@ -380,10 +427,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn message_text_keeps_the_full_body_and_filters_separate_user_parts() {
+        let long = format!("{}尾部正文", "正文".repeat(PUBLIC_TEXT_LIMIT));
+        let user = json!({"type":"userMessage","id":"message","content":[
+            {"type":"text","text":long},
+            {"type":"text","text":format!("{} {}", "Bearer", "fixture-secret")},
+            {"type":"localImage","path":"照片.png"},
+        ]});
+        let preview = public_history_item(&user);
+        assert_eq!(preview["hasFullText"], true);
+        assert!(!preview["content"][0]["text"].as_str().unwrap().contains("尾部正文"));
+        let text = visible_item_text(&user, MessageText::Visible).unwrap();
+        assert!(text.contains("尾部正文"));
+        assert!(!text.contains("fixture-secret") && !text.contains("照片.png"));
+        assert!(visible_item_text(&user, MessageText::SavedReply).is_none());
+        let review = json!({"type":"exitedReviewMode","id":"review","review":long});
+        assert_eq!(public_history_item(&review)["hasFullText"], true);
+        assert_eq!(visible_item_text(&review, MessageText::Visible), Some(long));
+    }
+
+    #[test]
     fn saved_reply_uses_the_displayed_page_and_retries_an_expired_cursor_from_the_start() {
         let target = json!({"id":"earlier","status":"completed","items":[{"type":"agentMessage","id":"reply","text":"旧回复正文"}]});
         let mut calls = Vec::new();
-        let reply = find_reply("earlier", "reply", Some("page"), |cursor| {
+        let reply = find_reply("earlier", "reply", Some("page"), MessageText::SavedReply, |cursor| {
             calls.push(cursor.map(str::to_owned));
             Ok(TurnPage { turns: vec![target.clone()], next: None })
         });
@@ -391,7 +458,7 @@ mod tests {
         assert_eq!(calls, [Some("page".to_owned())]);
 
         calls.clear();
-        let reply = find_reply("earlier", "reply", Some("expired"), |cursor| {
+        let reply = find_reply("earlier", "reply", Some("expired"), MessageText::SavedReply, |cursor| {
             calls.push(cursor.map(str::to_owned));
             match cursor {
                 Some("expired") => Err("游标已变化".into()),
@@ -403,7 +470,7 @@ mod tests {
         assert_eq!(reply.unwrap(), "旧回复正文");
         assert_eq!(calls, [Some("expired".to_owned()), None, Some("older".to_owned())]);
 
-        let stale = find_reply("earlier", "reply", None, |_| {
+        let stale = find_reply("earlier", "reply", None, MessageText::SavedReply, |_| {
             let mut active = target.clone();
             active["status"] = "inProgress".into();
             Ok(TurnPage { turns: vec![active], next: None })

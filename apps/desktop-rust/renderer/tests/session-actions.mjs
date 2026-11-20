@@ -745,10 +745,21 @@ wasm.load_older_conversation();
 wasm.load_older_conversation();
 assert.equal(reads.length,beforeOlder+1);
 assert.equal(reads.at(-1)[0],`/api/conversations/${worktreeThread}?before=cursor%20%2B%2F`);
-upload({threadId:worktreeThread,turns:[historyTurn('earlier','更早记录'),...latestPage],nextCursor:'again'},
+const clippedTurn = historyTurn('earlier','更早记录');
+clippedTurn.items[0].hasFullText = true;
+upload({threadId:worktreeThread,turns:[clippedTurn,...latestPage],nextCursor:'again'},
   (p,l)=>wasm.receive(reads.at(-1)[1],200,p,l));
 assert.match(markup.get(4),/更早记录.*最新记录/);
 assert.equal(markup.get(4).match(/最新记录/g).length,1);
+assert.match(markup.get(4),/data-message-full.*查看全文/);
+upload({turnId:'earlier',itemId:'earlier-message'},wasm.open_conversation_message);
+const fullMessage=reads.at(-1);
+assert.equal(fullMessage[0],`/api/conversations/${worktreeThread}/message-text?turnId=earlier&itemId=earlier-message&before=cursor%20%2B%2F`);
+upload({threadId:worktreeThread,turnId:'earlier',itemId:'earlier-message',text:'<完整的旧正文>'},
+  (p,l)=>wasm.receive(fullMessage[1],200,p,l));
+assert.equal(textByElement.get(96),'<完整的旧正文>');
+wasm.close_conversation_message();
+assert.equal(textByElement.get(96),'');
 upload({turnId:'earlier',itemId:'earlier-message'},wasm.save_history_reply);
 assert.deepEqual(writes.at(-1).slice(0,2),['/api/history/save-reply',{
   threadId:worktreeThread,turnId:'earlier',itemId:'earlier-message',before:'cursor +/'

@@ -36,6 +36,10 @@ body { margin: 0; }
 #conversation-process-dialog h2 { margin: 0 0 12px; font-size: 15px; }
 #conversation-process-content { max-height: 60vh; overflow: auto; }
 #conversation-process-content li { margin-bottom: 8px; }
+#conversation-message-dialog { width: min(760px, 90vw); border: 1px solid rgb(0 0 0 / 12%); border-radius: 10px; padding: 18px; }
+#conversation-message-dialog::backdrop { background: rgb(0 0 0 / 24%); }
+#conversation-message-dialog h2 { margin: 0 0 12px; font-size: 15px; }
+#conversation-message-content { max-height: 62vh; overflow: auto; margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 #workspace-environment-content details { margin: 8px 0; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 #settings-nav { margin-top: 16px; }

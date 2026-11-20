@@ -972,6 +972,16 @@ async fn route(
                 .await
             }
             (&Method::GET, path) if path.strip_prefix("/api/conversations/")
+                .and_then(|path| path.strip_suffix("/message-text")).is_some_and(crate::conversations::is_thread_id) => {
+                let thread = path.trim_start_matches("/api/conversations/").trim_end_matches("/message-text").to_owned();
+                match message_text_query(request.uri()) {
+                    Some((turn, item, before)) => state_json(backend.clone(), move |backend| {
+                        crate::conversations::message_text(&backend.engine, &thread, &turn, &item, before.as_deref()).map_err(Into::into)
+                    }).await,
+                    None => error(StatusCode::BAD_REQUEST, "会话正文参数无效"),
+                }
+            }
+            (&Method::GET, path) if path.strip_prefix("/api/conversations/")
                 .and_then(|path| path.strip_suffix("/process")).is_some_and(crate::conversations::is_thread_id) => {
                 let thread = path.trim_start_matches("/api/conversations/").trim_end_matches("/process").to_owned();
                 match process_query(request.uri()) {
@@ -1179,6 +1189,20 @@ fn process_query(uri: &hyper::Uri) -> Option<(String, Option<String>)> {
         }
     }
     Some((turn?, cursor))
+}
+
+fn message_text_query(uri: &hyper::Uri) -> Option<(String, String, Option<String>)> {
+    let url = tauri::Url::parse(&format!("http://127.0.0.1/?{}", uri.query()?)).ok()?;
+    let (mut turn, mut item, mut before) = (None, None, None);
+    for (key, value) in url.query_pairs() {
+        match key.as_ref() {
+            "turnId" if turn.is_none() && crate::conversations::process::valid_turn_id(&value) => turn = Some(value.into_owned()),
+            "itemId" if item.is_none() && crate::conversations::process::valid_turn_id(&value) => item = Some(value.into_owned()),
+            "before" if before.is_none() && crate::conversations::valid_history_cursor(&value) => before = Some(value.into_owned()),
+            _ => return None,
+        }
+    }
+    Some((turn?, item?, before))
 }
 
 async fn patch_draft_request(backend: Arc<Backend>, body: Incoming) -> Response<Body> {

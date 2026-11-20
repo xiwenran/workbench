@@ -450,6 +450,13 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
     let saved_body = empty_request("GET", &origin, &detail, &session);
     let saved_body: Value = serde_json::from_str(saved_body.split_once("\r\n\r\n").unwrap().1).unwrap();
     assert_eq!(saved_body["text"], native_reply["text"]);
+    let item = percent_encoding::utf8_percent_encode(native_reply["id"].as_str().unwrap(), percent_encoding::NON_ALPHANUMERIC);
+    let full_path = format!("/api/conversations/{new_thread}/message-text?turnId={queued_turn}&itemId={item}&before={encoded}");
+    let full = empty_request("GET", &origin, &full_path, &session);
+    assert!(full.starts_with("HTTP/1.1 200"), "{full}");
+    let full: Value = serde_json::from_str(full.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(full["text"], saved_body["text"]);
+    assert_eq!(full["turnId"], queued_turn);
     let continues = server.subscribe();
     let continued = post(&origin, &turns, &session, r#"{"text":"压缩后在同一个会话继续。","submissionId":"00000000-0000-4000-8000-000000000047"}"#);
     assert!(continued.starts_with("HTTP/1.1 201"), "{continued}");
