@@ -2,6 +2,7 @@ use super::{index, is_thread_id, legacy_send, public_value};
 use crate::{
     backend::Engine,
     codex::{AppServer, OwnedTurn},
+    file_identity::Identity,
     workspace::{write_json, Workspace},
 };
 use serde_json::{json, Value};
@@ -19,13 +20,17 @@ use std::{
 pub const QUEUE_UNCONFIRMED: &str = "待发送消息的提交状态未确认，请核对原会话";
 pub const LEGACY_POLICY_CHANGED: &str = "旧会话权限选择已变化，请刷新会话后确认再发送";
 
-pub fn create(engine: &Engine, workspace: &Workspace, input: &Value) -> Result<Value, String> {
+pub(crate) fn writable_access(value: Option<&Value>) -> Result<bool, String> {
+    match value.map(Value::as_str) {
+        None | Some(Some("read-only")) => Ok(false),
+        Some(Some("workspace")) => Ok(true),
+        _ => Err("会话访问范围无效".into()),
+    }
+}
+
+pub fn create(engine: &Engine, workspace: &Workspace, input: &Value, selected: Option<&Identity>) -> Result<Value, String> {
     require_fields(input, &["cwd", "projectId", "access"])?;
-    let write = match input.get("access").map(Value::as_str) {
-        None | Some(Some("read-only")) => false,
-        Some(Some("workspace")) => true,
-        _ => return Err("会话访问范围无效".into()),
-    };
+    let write = writable_access(input.get("access"))?;
     let cwd = input["cwd"]
         .as_str()
         .filter(|path| Path::new(path).is_absolute())
@@ -69,7 +74,7 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value) -> Result<V
     if write && publishing {
         return Err("业务会话使用已登记的权限".into());
     }
-    create_resolved(engine, &cwd, input.get("projectId").and_then(Value::as_str), None, publishing, write)
+    create_resolved(engine, &cwd, input.get("projectId").and_then(Value::as_str), None, publishing, write, selected)
 }
 
 pub(crate) fn continue_from_history(
@@ -134,19 +139,26 @@ pub(crate) fn open_project_workflow(
         let server = engine.server()?;
         Ok(json!({"thread":read_linked_thread(&server, thread, &link)?,"link":link}))
     } else {
-        create_resolved(engine, cwd, Some(project), Some(origin), false, false)
+        create_resolved(engine, cwd, Some(project), Some(origin), false, false, None)
     }
 }
 
-fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>, publishing: bool, write: bool) -> Result<Value, String> {
-    let workspace = write.then(|| {
-        let file = crate::file_identity::open_read_only(cwd).map_err(|_| "工作目录暂不可用")?;
-        let identity = crate::file_identity::identify(&file).map_err(|_| "无法确认工作目录身份")?;
-        if !crate::file_identity::matches_directory(cwd, &identity) {
+fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>, publishing: bool, write: bool, selected: Option<&Identity>) -> Result<Value, String> {
+    let identity = match selected {
+        Some(identity) => Some(identity.clone()),
+        None if write => {
+            let file = crate::file_identity::open_read_only(cwd).map_err(|_| "工作目录暂不可用")?;
+            Some(crate::file_identity::identify(&file).map_err(|_| "无法确认工作目录身份")?)
+        }
+        None => None,
+    };
+    let verify_directory = || {
+        if identity.as_ref().is_some_and(|id| !crate::file_identity::matches_directory(cwd, id)) {
             return Err("工作目录已变化，请刷新后重试");
         }
-        Ok(identity)
-    }).transpose()?;
+        Ok(())
+    };
+    verify_directory()?;
     let mut records = index::records(engine)?;
     let server = engine.server()?;
     // Native goal continuations can start a turn outside the workbench's mutation lock.
@@ -166,6 +178,7 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     } else if mobile_tool {
         input["dynamicTools"] = json!([crate::backend::mobile_tool_spec()]);
     }
+    verify_directory()?;
     let response = server.request("thread/start", input)?;
     verify_thread_policy(&response, write)?;
     let thread = &response["thread"];
@@ -183,10 +196,8 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
         .map_err(|error| error.to_string())?;
     let mut link = json!({"threadId":id,"cwd":cwd,"provider":"openai","createdAt":created,"rustReadOnly":true,
         "rustConnection":server.connection_nonce()});
-    if let Some(identity) = workspace {
-        if !crate::file_identity::matches_directory(cwd, &identity) {
-            return Err("工作目录已变化，请刷新后重试".into());
-        }
+    verify_directory()?;
+    if write {
         link["rustReadOnly"] = false.into();
         link["rustWorkspaceWrite"] = json!(identity);
     }

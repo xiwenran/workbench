@@ -1318,7 +1318,7 @@ async fn sending_request(
                 if input.get("worktreeOf").is_some() {
                     create_worktree_conversation(&backend, &input)
                 } else {
-                    crate::conversations::sending::create(&backend.engine, &backend.workspace, &input)
+                    crate::conversations::sending::create(&backend.engine, &backend.workspace, &input, None)
                 }
             }
         }
@@ -1334,20 +1334,24 @@ async fn sending_request(
 }
 
 fn create_worktree_conversation(backend: &Backend, input: &Value) -> Result<Value, String> {
-    if !input.as_object().is_some_and(|fields| fields.len() == 2) {
+    if !input.as_object().is_some_and(|fields| fields.keys().all(|key| matches!(key.as_str(), "cwd" | "worktreeOf" | "access"))) {
         return Err("工作树会话参数无效".into());
     }
+    let write = crate::conversations::sending::writable_access(input.get("access"))?;
     let from = input["worktreeOf"].as_str().ok_or("来源工作目录无效")?;
     let selected = input["cwd"].as_str().ok_or("目标工作树路径无效")?;
     let _guard = backend.workspace_git_mutation.try_lock().map_err(|_| "正在处理 Git 操作")?;
     let worktree = workspace_environment::conversation_worktree(&backend.workspace, from, selected)?;
-    let request = json!({"cwd":worktree.cwd()});
+    let mut request = json!({"cwd":worktree.cwd()});
     let directory = DirectoryInput::parse(&request, false)?;
     backend.workspace.register_worktree_directory(directory, &|| worktree.verify()).map_err(|error| match error {
         DirectoryUpdateError::Invalid(message) => message,
         DirectoryUpdateError::Unavailable(error) => error.to_string(),
     })?;
-    crate::conversations::sending::create(&backend.engine, &backend.workspace, &request)
+    if write {
+        request["access"] = "workspace".into();
+    }
+    crate::conversations::sending::create(&backend.engine, &backend.workspace, &request, Some(worktree.identity()))
 }
 
 fn events_thread<'a>(method: &Method, path: &'a str) -> Option<&'a str> {

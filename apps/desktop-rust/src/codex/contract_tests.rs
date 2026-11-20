@@ -825,6 +825,33 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
     let changed = post(&origin, &route, &session, r#"{"text":"普通项目会话写入样本"}"#);
     assert!(changed.starts_with("HTTP/1.1 400") && changed.contains("工作目录已变化"), "{changed}");
     assert!(!writable.join("project-fixture.txt").exists());
+    #[cfg(target_os = "macos")]
+    {
+        let main = crate::profile::safe_subdir(&home, "worktree-source-fixture").unwrap();
+        let linked = home.join("linked-worktree-fixture");
+        let git = |args: &[&str]| {
+            let result = Command::new("/usr/bin/git").current_dir(&main).env_clear()
+                .env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"])
+                .args(args).output().unwrap();
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        };
+        git(&["init", "--template=", "-b", "main"]);
+        git(&["commit", "--allow-empty", "-m", "fixture"]);
+        git(&["worktree", "add", "-b", "linked-fixture", linked.to_str().unwrap()]);
+        let registration = json!({"cwd":main}).to_string();
+        assert!(post(&origin, "/api/conversations/directories", &session, &registration).starts_with("HTTP/1.1 201"));
+        let request = json!({"cwd":linked,"worktreeOf":main,"access":"workspace"}).to_string();
+        let selected = post(&origin, "/api/conversations", &session, &request);
+        assert!(selected.starts_with("HTTP/1.1 201"), "{selected}");
+        let selected: Value = serde_json::from_str(selected.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(selected["thread"]["cwd"], json!(linked));
+        let identity = serde_json::from_value(selected["link"]["rustWorkspaceWrite"].clone()).unwrap();
+        assert!(crate::file_identity::matches_directory(&linked, &identity));
+        assert!(!crate::file_identity::matches_directory(&main, &identity));
+        let unrelated = json!({"cwd":linked,"worktreeOf":writable,"access":"workspace"}).to_string();
+        assert!(post(&origin, "/api/conversations", &session, &unrelated).starts_with("HTTP/1.1 400"));
+    }
     drop(http);
     drop(server);
     shutdown.send(()).unwrap();

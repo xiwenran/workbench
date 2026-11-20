@@ -5390,7 +5390,9 @@ try {
   workspaceEnvironmentDialog.addEventListener('click', event => {
     const useWorktree = event.target.closest('button[data-worktree-conversation]');
     if (useWorktree) {
-      if (event.isTrusted && transfer(useWorktree.dataset.worktreeConversation, wasm.create_worktree_conversation)) {
+      const open = useWorktree.hasAttribute('data-worktree-writable')
+        ? wasm.create_workspace_worktree_conversation : wasm.create_worktree_conversation;
+      if (event.isTrusted && transfer(useWorktree.dataset.worktreeConversation, open)) {
         workspaceEnvironmentDialog.close();
       }
       return;

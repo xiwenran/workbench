@@ -37,6 +37,10 @@ impl ConversationWorktree {
         &self.target.cwd
     }
 
+    pub(super) fn identity(&self) -> &crate::file_identity::Identity {
+        &self.target_identity
+    }
+
     pub(super) fn verify(&self) -> Result<(), String> {
         if !crate::file_identity::matches_directory(self.cwd(), &self.target_identity)
             || repository_scope(&self.source).ok().flatten().as_ref() != Some(&self.source_scope)

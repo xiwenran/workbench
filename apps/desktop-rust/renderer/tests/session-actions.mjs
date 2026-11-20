@@ -705,6 +705,15 @@ wasm.close_workspace_environment();
 assert.equal(Boolean(wasm.load_workspace_environment()),true);
 upload(repoFixture,(p,l)=>wasm.receive(reads.at(-1)[1],200,p,l));
 assert.match(markup.get(95),/在此新建只读会话/);
+assert.match(markup.get(95),/data-worktree-writable>在此新建会话（请求批准）/);
+const writableStarts = writes.length;
+transferText('/unknown',wasm.create_workspace_worktree_conversation);
+assert.equal(writes.length,writableStarts);
+transferText('/fixture/关联',wasm.create_workspace_worktree_conversation);
+assert.deepEqual(writes.at(-1).slice(0,2),['/api/conversations',{
+  cwd:'/fixture/关联',worktreeOf:cwdFixture,access:'workspace'
+}]);
+upload({error:'隔离回执'},(p,l)=>wasm.receive(writes.at(-1)[2],409,p,l));
 const starts = writes.length;
 transferText('/unknown',wasm.create_worktree_conversation);
 transferText(cwdFixture,wasm.create_worktree_conversation);
