@@ -590,7 +590,8 @@ fn receive_composer(request: u32, status: u32, value: Option<&Value>) -> bool {
         return true;
     }
     let stopped = status == 200 && value.is_some_and(|value| value["ok"] == true);
-    if let Some(owner) = COMPOSER.with(|composer| composer.borrow_mut().finish_compact(request, stopped, message)) {
+    let policy_changed = status == 409 && value.is_some_and(|value| value["code"] == "legacyPolicyChanged");
+    if let Some(owner) = COMPOSER.with(|composer| composer.borrow_mut().finish_compact(request, stopped, message, policy_changed)) {
         if selected_thread().as_deref() == Some(owner.as_str()) {
             render_composer();
             request_thread(&owner);
@@ -608,7 +609,6 @@ fn receive_composer(request: u32, status: u32, value: Option<&Value>) -> bool {
     }
     let sent = matches!(status, 200 | 201) && value.is_some_and(|value| value["turnId"].is_string());
     let queued = status == 200 && value.is_some_and(|value| value["queued"] == true);
-    let policy_changed = status == 409 && value.is_some_and(|value| value["code"] == "legacyPolicyChanged");
     if let Some(owner) =
         COMPOSER.with(|composer| composer.borrow_mut().finish(request, sent || queued, message, policy_changed))
     {
@@ -791,9 +791,9 @@ pub extern "C" fn stop_turn() {
 pub extern "C" fn compact_thread() {
     let Some(id) = selected_thread() else { return; };
     let request = next_request();
-    if COMPOSER.with(|composer| composer.borrow_mut().compact(&id, request)) {
+    if let Some(input) = COMPOSER.with(|composer| composer.borrow_mut().compact(&id, request)) {
         render_composer();
-        send_approval(&format!("/api/conversations/{id}/compact"), "{}", request);
+        send_approval(&format!("/api/conversations/{id}/compact"), &input.to_string(), request);
     }
 }
 

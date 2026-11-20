@@ -320,10 +320,7 @@ fn send_turn(
         digest = format!("execution-v1:{key:x}:{digest}");
     }
     let legacy_key = if legacy.is_some() {
-        let key = input["legacyPolicy"]
-            .as_str()
-            .filter(|key| key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit()))
-            .ok_or("旧会话权限选择无效")?;
+        let key = legacy_policy_key(&input["legacyPolicy"])?;
         digest = format!("legacy-v1:{key}:{digest}");
         Some(key)
     } else {
@@ -550,26 +547,45 @@ fn verify_legacy_policy(
     Ok(())
 }
 
-pub fn compact(engine: &Engine, id: &str, input: &Value) -> Result<Value, String> {
-    require_fields(input, &[])?;
+fn legacy_policy_key(value: &Value) -> Result<&str, String> {
+    value.as_str()
+        .filter(|key| key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or_else(|| "旧会话权限选择无效".into())
+}
+
+pub fn compact(engine: &Engine, workspace: &Workspace, id: &str, input: &Value) -> Result<Value, String> {
+    require_fields(input, &["legacyPolicy"])?;
+    let expected_policy = input.get("legacyPolicy").map(legacy_policy_key).transpose()?;
     let links = index::links(engine)?;
     let link = links
         .get(id)
-        .filter(|link| plain_read_only(link))
+        .filter(|link| {
+            if expected_policy.is_some() {
+                link["rustReadOnly"] != true && link["chatAnalysis"].is_null()
+            } else {
+                plain_read_only(link)
+            }
+        })
         .ok_or("此会话的规则及权限尚未迁移，无法发起压缩")?;
     let server = engine.server()?;
     let thread = read_linked_thread(&server, id, link)?;
-    let status = thread["status"]
-        .as_str()
-        .or_else(|| thread["status"]["type"].as_str());
-    if !matches!(status, Some("idle" | "notLoaded")) || server.compacting(id) {
+    if !super::recovery::idle(&thread) || server.compacting(id) {
         return Err("当前会话正在处理，请稍后压缩".into());
     }
     let last = latest_turn(&server, id)?;
-    if !last["id"].is_string() || last["status"] == "inProgress" {
+    if !last["id"].is_string() || !matches!(last["status"].as_str(), Some("completed" | "interrupted" | "failed" | "cancelled")) {
         return Err("请在已有回合结束后压缩会话".into());
     }
-    prepare_read_only(&server, id, link)?;
+    if let Some(expected) = expected_policy {
+        let policy = legacy_send::policy(workspace, link).map_err(|_| LEGACY_POLICY_CHANGED)?;
+        if policy.key() != expected {
+            return Err(LEGACY_POLICY_CHANGED.into());
+        }
+        policy.prepare(engine, &server, &thread, link)?;
+        verify_legacy_policy(engine, workspace, id, expected)?;
+    } else {
+        prepare_read_only(&server, id, link)?;
+    }
     server.compact(id)?;
     Ok(json!({"ok":true}))
 }

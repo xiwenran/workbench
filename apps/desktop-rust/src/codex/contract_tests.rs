@@ -639,6 +639,26 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
     assert_eq!(context["payload"]["sandbox_policy"]["type"], "read-only");
     assert_eq!(context["payload"]["model"], "gpt-6-sol");
     assert_eq!(context["payload"]["effort"], "high");
+    let legacy_compact = format!("{history_path}/compact");
+    let stale = json!({"legacyPolicy":stamp}).to_string();
+    let rejected = post(&origin, &legacy_compact, &session, &stale);
+    assert!(rejected.starts_with("HTTP/1.1 409") && rejected.contains("legacyPolicyChanged"), "{rejected}");
+    assert!(post(&origin, &legacy_compact, &session, "{}").starts_with("HTTP/1.1 400"));
+    let current_policy = json!({"legacyPolicy":history["legacySendPolicy"]["key"]}).to_string();
+    let events = server.subscribe();
+    let compacted = post(&origin, &legacy_compact, &session, &current_policy);
+    assert!(compacted.starts_with("HTTP/1.1 200"), "{compacted}");
+    let (events, started) = wait_event(&test_runtime, events, "turn/started");
+    assert_eq!(started["params"]["threadId"], recovery_thread);
+    let compact_id = started["params"]["turn"]["id"].as_str().unwrap();
+    let terminal = wait_turn(&test_runtime, events, compact_id);
+    assert_eq!(terminal["params"]["turn"]["status"], "completed", "{terminal}");
+    let saved = server.request("thread/read", json!({"threadId": recovery_thread, "includeTurns": true})).unwrap();
+    let turns = saved["thread"]["turns"].as_array().unwrap();
+    assert!(turns.iter().any(|row| row["id"] == turn));
+    assert!(turns.iter().filter(|row| row["id"] == compact_id).flat_map(|row| row["items"].as_array().into_iter().flatten())
+        .any(|item| item["type"] == "contextCompaction"));
+    assert_eq!(fs::read_to_string(&config_path).unwrap(), fixture_config);
     let packages = draft_file.parent().unwrap().join("echo-rule-packages");
     fs::create_dir_all(&packages).unwrap();
     let (_, recovery_package) = write_echo_fixture(&packages, "RECOVERY");

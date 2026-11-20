@@ -356,12 +356,13 @@ impl Composer {
         Some(turn)
     }
 
-    pub fn compact(&mut self, id: &str, request: u32) -> bool {
-        let Some(draft) = self.drafts.get_mut(id).filter(|draft| draft.can_compact()) else {
-            return false;
-        };
+    pub fn compact(&mut self, id: &str, request: u32) -> Option<Value> {
+        let draft = self.drafts.get_mut(id).filter(|draft| draft.can_compact())?;
         draft.compact_request = Some(request);
-        true
+        Some(match draft.legacy_policy["key"].as_str() {
+            Some(key) => serde_json::json!({"legacyPolicy":key}),
+            None => serde_json::json!({}),
+        })
     }
 
     pub fn finish_compact(
@@ -369,6 +370,7 @@ impl Composer {
         request: u32,
         accepted: bool,
         message: &str,
+        policy_changed: bool,
     ) -> Option<String> {
         let (id, draft) = self
             .drafts
@@ -380,6 +382,7 @@ impl Composer {
             draft.busy = true;
         } else {
             draft.error = message.into();
+            draft.legacy_refreshing = policy_changed;
         }
         Some(id.clone())
     }
@@ -662,7 +665,6 @@ impl Draft {
             && !self.text_only
             && !self.busy
             && self.has_turns
-            && self.legacy_policy.is_null()
             && self.queue["queued"].is_null()
     }
 

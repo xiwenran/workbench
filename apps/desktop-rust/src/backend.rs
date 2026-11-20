@@ -1241,7 +1241,7 @@ async fn sending_request(
             SendingAction::Interrupt(thread) => crate::conversations::sending::interrupt(&backend.engine, &thread, &input),
             SendingAction::Compact(thread) => {
                 if turn_queue::waiting(&backend, &thread)? { return Err("请先处理待发送消息".into()); }
-                crate::conversations::sending::compact(&backend.engine, &thread, &input)
+                crate::conversations::sending::compact(&backend.engine, &backend.workspace, &thread, &input)
             }
             SendingAction::Create => {
                 if input.get("worktreeOf").is_some() {

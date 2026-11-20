@@ -405,6 +405,16 @@ receiveHistory(legacyInput, [olderTurn], {provider:'openai'}, {status:{type:'idl
 assert.equal(composer.enabled,true);
 assert.equal(composer.legacyPermissions,':workspace');
 transferText('手动继续旧对话',(p,l)=>wasm.set_draft(p,l));
+assert.equal(composer.canCompact,true);
+const legacyCompactBefore = writes.length;
+wasm.compact_thread();
+wasm.compact_thread();
+assert.equal(writes.length,legacyCompactBefore+1);
+assert.deepEqual(writes.at(-1).slice(0,2),[`/api/conversations/${legacyInput}/compact`,{legacyPolicy:'policy-snapshot'}]);
+upload({error:'旧会话权限已变化',code:'legacyPolicyChanged'},(p,l)=>wasm.receive(writes.at(-1)[2],409,p,l));
+assert.equal(composer.text,'手动继续旧对话');
+assert.equal(composer.canCompact,false);
+receiveHistory(legacyInput, [olderTurn], {provider:'openai'}, {status:{type:'idle'},legacySendPolicy:{key:'policy-snapshot',permissions:':workspace'}});
 send('00000000-0000-4000-8000-000000000084');
 assert.equal(writes.at(-1)[0],`/api/conversations/${legacyInput}/turns`);
 assert.equal(writes.at(-1)[1].legacyPolicy,'policy-snapshot');
