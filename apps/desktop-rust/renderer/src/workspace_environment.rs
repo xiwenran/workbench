@@ -104,13 +104,19 @@ pub unsafe extern "C" fn request_workspace_git_action(ptr: *mut u8, len: usize) 
     };
     let Some(action) = input["action"]
         .as_str()
-        .filter(|action| matches!(*action, "switch" | "createWorktree"))
+        .filter(|action| matches!(*action, "switch" | "createWorktree" | "commit"))
     else {
         return;
     };
-    let Some(branch) = input["branch"]
+    let field = if action == "commit" {
+        "message"
+    } else {
+        "branch"
+    };
+    let limit = if action == "commit" { 200 } else { 81 };
+    let Some(argument) = input[field]
         .as_str()
-        .filter(|branch| !branch.is_empty() && branch.len() <= 81)
+        .filter(|value| !value.trim().is_empty() && value.chars().count() <= limit)
     else {
         return;
     };
@@ -125,9 +131,9 @@ pub unsafe extern "C" fn request_workspace_git_action(ptr: *mut u8, len: usize) 
         if state.pending.is_some() || !state.can_write {
             return;
         }
-        let body = serde_json::json!({"action":action,"branch":branch,
-            "cwd":state.viewing.as_deref().unwrap_or(&state.cwd)})
-        .to_string();
+        let mut payload = serde_json::json!({"action":action,"cwd":state.viewing.as_deref().unwrap_or(&state.cwd)});
+        payload[field] = argument.into();
+        let body = payload.to_string();
         let request = next_request();
         state.pending = Some(request);
         state.can_write = false;
@@ -286,5 +292,6 @@ fn render(data: &Value) -> String {
         html.push_str("</ul></details>");
     }
     html.push_str("<form class=\"dialog-actions\" data-workspace-git=\"createWorktree\"><label>新工作树名称 <input name=\"branch\" maxlength=\"64\" required></label><button type=\"submit\">创建工作树</button></form>");
+    html.push_str("<form class=\"dialog-actions\" data-workspace-git=\"commit\"><label>提交说明 <input name=\"message\" maxlength=\"200\" required></label><button type=\"submit\">提交改动</button></form>");
     html
 }

@@ -599,9 +599,13 @@ fn run(
     args: &[&str],
     flags: &[String],
 ) -> Result<GitOutput, Box<dyn Error>> {
+    run_command(git_command(binary, cwd, args, flags)?)
+}
+
+fn run_command(mut command: Command) -> Result<GitOutput, Box<dyn Error>> {
     let mut stdout = tempfile::tempfile()?;
     let mut stderr = tempfile::tempfile()?;
-    let mut child = git_command(binary, cwd, args, flags)?
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?)

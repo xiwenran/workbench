@@ -25,6 +25,8 @@ use std::{
 
 const CHANGED: &str = "Git 工作目录或目标分支已变化，请刷新后重新确认";
 const OUTCOME: &str = "Git 操作未确认完成，请刷新工作目录核对结果";
+#[path = "workspace_commit.rs"]
+mod local_commit;
 
 #[derive(PartialEq, Eq)]
 enum Action {
@@ -35,6 +37,7 @@ enum Action {
         path: PathBuf,
         parent_id: (u64, u64),
     },
+    Commit(local_commit::Commit),
 }
 
 #[derive(PartialEq, Eq)]
@@ -66,6 +69,9 @@ impl MutationPlan {
                 self.branch,
                 self.head
             ),
+            Action::Commit(ref operation) => {
+                operation.description(&self.directory.cwd, &self.current)
+            }
         }
     }
 }
@@ -79,12 +85,24 @@ pub(crate) fn prepare(
     }
     let verb = input["action"]
         .as_str()
-        .filter(|key| matches!(*key, "switch" | "createWorktree"))
+        .filter(|key| matches!(*key, "switch" | "createWorktree" | "commit"))
         .ok_or("Git 操作无效")?;
-    let branch = input["branch"]
-        .as_str()
-        .filter(|name| branch_name(name, verb == "createWorktree"))
-        .ok_or("分支或工作树名称无效")?;
+    let branch = if verb == "commit" {
+        input["message"]
+            .as_str()
+            .map(str::trim)
+            .filter(|message| {
+                !message.is_empty()
+                    && message.chars().count() <= 200
+                    && !message.chars().any(char::is_control)
+            })
+            .ok_or("请填写 1 至 200 字的提交说明")?
+    } else {
+        input["branch"]
+            .as_str()
+            .filter(|name| branch_name(name, verb == "createWorktree"))
+            .ok_or("分支或工作树名称无效")?
+    };
     let cwd = input["cwd"]
         .as_str()
         .filter(|path| path.len() <= 4096 && !path.chars().any(char::is_control))
@@ -133,6 +151,7 @@ fn prepare_for(
         .success
         .then(|| commit(&head.stdout))
         .flatten()
+        .or((verb == "commit").then_some(""))
         .ok_or("当前工作树没有可用提交")?
         .to_owned();
     let raw_state = git(&[
@@ -157,9 +176,11 @@ fn prepare_for(
     }
     .to_owned();
 
-    let reference = format!("refs/heads/{branch}");
-    let result = git(&["show-ref", "--verify", "--hash", &reference])?;
-    let action = if verb == "switch" {
+    let action = if verb == "commit" {
+        Action::Commit(local_commit::prepare(&directory, &head, branch, &git)?)
+    } else if verb == "switch" {
+        let reference = format!("refs/heads/{branch}");
+        let result = git(&["show-ref", "--verify", "--hash", &reference])?;
         if current == branch {
             return Err("当前已在此分支".into());
         }
@@ -172,6 +193,8 @@ fn prepare_for(
             commit: target.into(),
         }
     } else {
+        let reference = format!("refs/heads/{branch}");
+        let result = git(&["show-ref", "--verify", "--hash", &reference])?;
         if result.success {
             return Err("同名分支已存在".into());
         }
@@ -213,6 +236,7 @@ pub(crate) fn apply(workspace: &Workspace, plan: MutationPlan) -> Result<Value, 
     let verb = match plan.action {
         Action::Switch { .. } => "switch",
         Action::Create { .. } => "createWorktree",
+        Action::Commit(_) => "commit",
     };
     if prepare_for(workspace, &plan.directory.cwd, verb, &plan.branch)? != plan {
         return Err(CHANGED.into());
@@ -220,13 +244,11 @@ pub(crate) fn apply(workspace: &Workspace, plan: MutationPlan) -> Result<Value, 
     let empty_hooks = tempfile::tempdir()?;
     let hooks_path = dunce::canonicalize(empty_hooks.path())?;
     let cwd = &plan.directory.cwd;
-    let metadata = match &plan.directory.link {
-        Some(link) => link.primary.join(".git/worktrees").join(&link.name),
-        None => cwd.join(".git"),
-    };
+    let metadata = metadata_path(&plan.directory);
     let flags = vec![
         format!("--git-dir={}", metadata.display()),
         format!("--work-tree={}", cwd.display()),
+        "--literal-pathspecs".into(),
         "-c".into(),
         format!("core.hooksPath={}", hooks_path.display()),
         "-c".into(),
@@ -266,7 +288,7 @@ pub(crate) fn apply(workspace: &Workspace, plan: MutationPlan) -> Result<Value, 
             {
                 return Err(OUTCOME.into());
             }
-            "已切换分支"
+            "已切换分支".to_owned()
         }
         Action::Create { path, parent_id } => {
             let parent = path.parent().ok_or(OUTCOME)?;
@@ -315,12 +337,20 @@ pub(crate) fn apply(workspace: &Workspace, plan: MutationPlan) -> Result<Value, 
             {
                 return Err(OUTCOME.into());
             }
-            "已创建工作树"
+            "已创建工作树".to_owned()
         }
+        Action::Commit(operation) => local_commit::apply(&plan, operation, &flags)?,
     };
     let mut result = snapshot(&plan.directory).map_err(|_| OUTCOME)?;
     result["workspaceNotice"] = message.into();
     Ok(result)
+}
+
+fn metadata_path(directory: &Directory) -> PathBuf {
+    match &directory.link {
+        Some(link) => link.primary.join(".git/worktrees").join(&link.name),
+        None => directory.cwd.join(".git"),
+    }
 }
 
 fn branch_name(value: &str, directory_name: bool) -> bool {

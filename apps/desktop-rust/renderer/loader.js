@@ -5377,8 +5377,10 @@ try {
     if (!form.matches('form[data-workspace-git]')) return;
     event.preventDefault();
     if (!event.isTrusted) return;
-    const branch = String(new FormData(form).get('branch') ?? '');
-    transfer(JSON.stringify({action:form.dataset.workspaceGit,branch}),
+    const action = form.dataset.workspaceGit;
+    const field = action === 'commit' ? 'message' : 'branch';
+    const value = String(new FormData(form).get(field) ?? '');
+    transfer(JSON.stringify({action,[field]:value}),
       (ptr,len) => wasm.request_workspace_git_action(ptr,len));
   });
   sidebarSettings.addEventListener('change', event => {

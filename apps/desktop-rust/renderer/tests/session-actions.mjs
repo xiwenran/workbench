@@ -651,6 +651,11 @@ assert.deepEqual(gitConfirmations[0][0],{action:'switch',branch:'feature',cwd:cw
 upload(null,(p,l)=>wasm.receive(gitConfirmations[0][1],204,p,l));
 assert.equal(reads.at(-1)[0],envRequest[0]);
 upload(repoFixture,(p,l)=>wasm.receive(reads.at(-1)[1],200,p,l));
+assert.match(markup.get(95),/提交改动/);
+upload({action:'commit',message:'提交样本'},wasm.request_workspace_git_action);
+assert.deepEqual(gitConfirmations[1][0],{action:'commit',cwd:cwdFixture,message:'提交样本'});
+upload({...repoFixture,workspaceNotice:'已提交 12345678'},(p,l)=>wasm.receive(gitConfirmations[1][1],200,p,l));
+assert.match(markup.get(95),/已提交 12345678/);
 const workspaceRequests = reads.length;
 transferText('/unknown',(p,l)=>wasm.inspect_workspace_worktree(p,l));
 assert.equal(reads.length,workspaceRequests);
