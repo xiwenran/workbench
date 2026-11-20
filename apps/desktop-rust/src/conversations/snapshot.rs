@@ -96,7 +96,7 @@ pub(crate) fn save(
     images: &SelectedImages,
 ) -> Result<Value, Box<dyn Error>> {
     if bytes.len() > MAX_BYTES || image_mime(bytes) != Some("image/png") {
-        return Err("请选择有效的 PNG 应用快照".into());
+        return Err("请选择有效的 PNG 图片".into());
     }
     if !path.is_absolute()
         || path.to_str().is_none_or(denied)
@@ -105,21 +105,21 @@ pub(crate) fn save(
             .and_then(|ext| ext.to_str())
             .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
     {
-        return Err("快照须保存到可用的 PNG 文件路径".into());
+        return Err("请选择可用的 PNG 图片保存路径".into());
     }
-    let folder = dunce::canonicalize(path.parent().ok_or("快照保存目录无效")?)?;
+    let folder = dunce::canonicalize(path.parent().ok_or("图片保存目录无效")?)?;
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or("快照文件名无效")?;
+        .ok_or("图片文件名无效")?;
     let target = folder.join(name);
     if target.to_str().is_none_or(denied) {
-        return Err("所选快照目录属于受保护资料".into());
+        return Err("所选图片目录属于受保护资料".into());
     }
     let dir = open_read_only(&folder)?;
     let identity = identify(&dir)?;
     if !dir.metadata()?.is_dir() || !matches_directory(&folder, &identity) {
-        return Err("快照保存目录已变化".into());
+        return Err("图片保存目录已变化".into());
     }
     let mut options = OpenOptions::new();
     options
@@ -130,9 +130,9 @@ pub(crate) fn save(
     let mut file = Dir::from_std_file(dir).open_with(name, &options)?;
     file.write_all(bytes)
         .and_then(|_| file.sync_all())
-        .map_err(|_| "快照未完整保存，请检查刚选择的文件")?;
+        .map_err(|_| "图片未完整保存，请检查刚选择的文件")?;
     if !matches_directory(&folder, &identity) {
-        return Err("快照保存目录已变化，图片未加入草稿".into());
+        return Err("图片保存目录已变化，图片未加入草稿".into());
     }
     let token = images
         .issue(thread, &target)

@@ -14,6 +14,7 @@ const snapshotImage = document.getElementById('conversation-snapshot-image');
 const snapshotStatus = document.getElementById('conversation-snapshot-status');
 const snapshotOpen = document.getElementById('capture-snapshot');
 const snapshotSave = document.getElementById('save-snapshot');
+const sketchDialog = document.getElementById('conversation-sketch-dialog');
 const approvalPanel = document.getElementById('approval-panel');
 const publishingConfirmation = document.getElementById('publishing-confirmation');
 let publishingConfirmationThread;
@@ -451,6 +452,7 @@ const dom = {
     if (state.thread !== composerThread && processDialog.open) processDialog.close();
     if (state.thread !== composerThread && messageDialog.open) messageDialog.close();
     if (state.thread !== composerThread && snapshotDialog.open) snapshotDialog.close();
+    if (state.thread !== composerThread && sketchDialog.open) sketchDialog.close();
     if (state.thread !== composerThread && pendingReplyCopy) {
       pendingReplyCopy.button.disabled = false;
       pendingReplyCopy.button.textContent = '复制回复';
@@ -760,6 +762,124 @@ const dom = {
 
 function changeAttachments(selection, update) {
   transfer(JSON.stringify(update), (ptr, len) => wasm.change_attachments(selection, ptr, len));
+}
+
+function bindSketch() {
+  const open = document.getElementById('open-sketch');
+  open.hidden = !(navigator.platform.startsWith('Mac') && window.__TAURI_INTERNALS__);
+  if (open.hidden) return;
+  const canvas = document.getElementById('sketch-canvas');
+  const color = document.getElementById('sketch-color');
+  const undo = document.getElementById('sketch-undo');
+  const clear = document.getElementById('sketch-clear');
+  const save = document.getElementById('save-sketch');
+  const notice = document.getElementById('conversation-sketch-status');
+  const context = canvas.getContext('2d', { alpha: false });
+  const strokes = [];
+  let selection;
+  let pointer;
+  let saving = false;
+
+  const update = () => {
+    color.disabled = saving;
+    undo.disabled = clear.disabled = save.disabled = saving || !strokes.length;
+  };
+  function draw(from, to, ink) {
+    context.beginPath();
+    if (!from) {
+      context.fillStyle = ink;
+      context.arc(to.x, to.y, 2, 0, 2 * Math.PI);
+      context.fill();
+      return;
+    }
+    context.strokeStyle = ink;
+    context.lineWidth = 4;
+    context.lineCap = 'round';
+    context.moveTo(from.x, from.y);
+    context.lineTo(to.x, to.y);
+    context.stroke();
+  }
+  function redraw() {
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    for (const { points, ink } of strokes) {
+      for (let i = 0; i < points.length; i++) draw(points[i - 1], points[i], ink);
+    }
+    update();
+  }
+  function point(event) {
+    const bounds = canvas.getBoundingClientRect();
+    return { x: (event.clientX - bounds.left) * canvas.width / bounds.width,
+      y: (event.clientY - bounds.top) * canvas.height / bounds.height };
+  }
+  open.addEventListener('click', event => {
+    if (!event.isTrusted || !composerThread || attachmentTools.disabled || attachmentPickerOpen || saving) return;
+    if (!context || attachmentList.children.length >= 16) {
+      changeAttachments(composerSelection, { error: context ? '一条消息最多可附加 16 项。' : '当前窗口无法绘制草图。' });
+      return;
+    }
+    selection = { thread: composerThread, generation: composerSelection };
+    strokes.length = 0;
+    color.value = '#2f2f35';
+    notice.textContent = '';
+    redraw();
+    sketchDialog.showModal();
+  });
+  sketchDialog.addEventListener('close', () => {
+    selection = undefined;
+    pointer = undefined;
+    strokes.length = 0;
+  });
+  canvas.addEventListener('pointerdown', event => {
+    if (!event.isTrusted || !selection || saving || pointer !== undefined || event.button !== 0) return;
+    canvas.setPointerCapture(event.pointerId);
+    pointer = event.pointerId;
+    const start = point(event);
+    strokes.push({ ink: color.value, points: [start] });
+    draw(undefined, start, color.value);
+    update();
+  });
+  canvas.addEventListener('pointermove', event => {
+    if (pointer !== event.pointerId || !selection || saving) return;
+    const stroke = strokes.at(-1);
+    const next = point(event);
+    draw(stroke.points.at(-1), next, stroke.ink);
+    stroke.points.push(next);
+  });
+  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    canvas.addEventListener(event, ({ pointerId }) => { if (pointer === pointerId) pointer = undefined; });
+  }
+  undo.addEventListener('click', () => { pointer = undefined; strokes.pop(); redraw(); });
+  clear.addEventListener('click', () => { pointer = undefined; strokes.length = 0; redraw(); });
+  save.addEventListener('click', async event => {
+    const chosen = selection;
+    const stillCurrent = () => chosen && chosen === selection && chosen.generation === composerSelection
+      && chosen.thread === composerThread;
+    if (!event.isTrusted || !stillCurrent() || !strokes.length || saving) return;
+    saving = true;
+    notice.textContent = '';
+    update();
+    try {
+      await workspaceSelection;
+      if (!stillCurrent()) return;
+      const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!png) throw new Error('草图无法存为 PNG。');
+      const bytes = await png.arrayBuffer();
+      if (!stillCurrent()) return;
+      const attachment = await window.__TAURI_INTERNALS__.invoke('workbench_save_sketch', bytes, {
+        headers: { 'X-Workbench-Thread': chosen.thread },
+      });
+      if (attachment && stillCurrent()) {
+        changeAttachments(chosen.generation, { files: [attachment] });
+        sketchDialog.close();
+      }
+    } catch (error) {
+      if (stillCurrent()) notice.textContent = error instanceof Error ? error.message : String(error);
+    } finally {
+      saving = false;
+      update();
+    }
+  });
 }
 
 async function chooseSnapshot(event) {
@@ -6365,6 +6485,7 @@ try {
   setInterval(() => {
     if (!videoPage.hidden) wasm.poll_video_preview();
   }, 700);
+  bindSketch();
   snapshotOpen.hidden = !(navigator.platform.startsWith('Mac') && window.__TAURI_INTERNALS__);
   snapshotOpen.addEventListener('click', chooseSnapshot);
   snapshotSave.addEventListener('click', saveSnapshot);

@@ -89,6 +89,7 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
             crate::native_commands::workbench_import_clipboard_attachment,
             crate::native_commands::workbench_capture_snapshot,
             crate::native_commands::workbench_save_snapshot,
+            crate::native_commands::workbench_save_sketch,
             crate::native_commands::workbench_pick_mobile_note,
             crate::native_commands::workbench_export_rongjing,
             crate::native_commands::workbench_export_document_pages,

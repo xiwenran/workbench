@@ -617,6 +617,51 @@ pub async fn workbench_pick_mobile_note(
 }
 
 #[tauri::command]
+pub(crate) async fn workbench_save_sketch(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    current: State<'_, WindowConversation>,
+    images: State<'_, crate::conversations::preview::SelectedImages>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<Value>, String> {
+    verify_origin(&window, &origin)?;
+    #[cfg(target_os = "macos")]
+    {
+        let thread = request.headers().get("x-workbench-thread").and_then(|value| value.to_str().ok())
+            .filter(|thread| crate::conversations::is_thread_id(thread)).ok_or("附件会话编号无效")?.to_owned();
+        current.require(&thread)?;
+        let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("草图格式无效".into()); };
+        if bytes.len() > crate::conversations::clipboard_file::MAX_BYTES ||
+            crate::conversations::preview::image_mime(bytes) != Some("image/png") {
+            return Err("请选择有效的 PNG 草图".into());
+        }
+        let Some(path) = choose_conversation_image_path(&window, "草图.png").await else { return Ok(None); };
+        verify_origin(&window, &origin)?;
+        let current = current.inner().clone();
+        let images = images.inner().clone();
+        let bytes = bytes.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _selected = current.guard(&thread)?;
+            crate::conversations::snapshot::save(&path, &bytes, &thread, &images)
+                .map(Some).map_err(|error| error.to_string())
+        }).await.map_err(|_| "草图未保存")?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (current, images, request);
+        Err("当前平台暂不支持保存草图附件".into())
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn choose_conversation_image_path(window: &WebviewWindow, name: &str) -> Option<std::path::PathBuf> {
+    rfd::AsyncFileDialog::new().set_parent(window)
+        .set_title("保存图片并附加到会话").set_file_name(name)
+        .add_filter("PNG 图片", &["png"]).save_file().await
+        .map(|file| file.path().to_owned())
+}
+
+#[tauri::command]
 pub(crate) async fn workbench_capture_snapshot(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,
@@ -672,10 +717,7 @@ pub(crate) async fn workbench_save_snapshot(
                 return Ok(None);
             }
         }
-        let path = rfd::AsyncFileDialog::new().set_parent(&window)
-            .set_title("保存图片并附加到会话").set_file_name("应用快照.png")
-            .add_filter("PNG 图片", &["png"]).save_file().await;
-        let Some(path) = path.map(|path| path.path().to_owned()) else { return Ok(None); };
+        let Some(path) = choose_conversation_image_path(&window, "应用快照.png").await else { return Ok(None); };
         verify_origin(&window, &origin)?;
         let current = current.inner().clone();
         let snapshots = snapshots.inner().clone();

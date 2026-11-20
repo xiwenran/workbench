@@ -4,6 +4,7 @@ pub const COMMANDS: &[&str] = &[
     "workbench_import_clipboard_attachment",
     "workbench_capture_snapshot",
     "workbench_save_snapshot",
+    "workbench_save_sketch",
     "workbench_pick_mobile_note",
     "workbench_export_rongjing",
     "workbench_export_document_pages",
