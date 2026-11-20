@@ -208,6 +208,7 @@ const settingsPage = document.getElementById('settings-page');
 const settingsNav = document.getElementById('settings-nav');
 const githubSettings = document.getElementById('github-settings');
 const wechatImportSettings = document.getElementById('wechat-import-settings');
+const sidebarSettings = document.getElementById('sidebar-settings');
 const knowledgeLibraries = document.getElementById('knowledge-libraries');
 const knowledgeRoots = document.getElementById('knowledge-roots');
 const knowledgeOrder = document.getElementById('knowledge-order');
@@ -299,6 +300,7 @@ const elements = new Map([
   [80, document.getElementById('knowledge-draft-status')],
   [90, githubSettings],
   [91, wechatImportSettings],
+  [93, sidebarSettings],
 ]);
 let wasm;
 let eventSource;
@@ -437,6 +439,13 @@ const dom = {
     renderAttachments(state.attachments, attachmentTools.disabled);
   },
   set_text(element, ptr, len) {
+    if (element === 92) {
+      const hidden = new Set(JSON.parse(read(ptr, len)));
+      for (const button of document.querySelectorAll('button[data-sidebar-module]')) {
+        button.toggleAttribute('data-sidebar-hidden', hidden.has(button.dataset.sidebarModule));
+      }
+      return;
+    }
     if (element === 81) {
       paintKnowledgeAnnotations(JSON.parse(read(ptr, len)));
       return;
@@ -5336,6 +5345,12 @@ try {
     if (!event.target.matches('#github-mapping-form')) return;
     event.preventDefault();
     githubAction('save');
+  });
+  sidebarSettings.addEventListener('change', event => {
+    const control = event.target;
+    if (!control.matches('input[data-sidebar-control]')) return;
+    transfer(JSON.stringify({module:control.dataset.sidebarControl,visible:control.checked}),
+      (ptr,len) => wasm.sidebar_visibility_action(ptr,len));
   });
   wechatImportSettings.addEventListener('click', event => {
     const button = event.target.closest('[data-wechat-refresh], [data-wechat-scan], [data-wechat-configure], [data-wechat-thread]');

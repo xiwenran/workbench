@@ -77,7 +77,7 @@ body { margin: 0; }
 .composer-attachments > div { display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px; border: 1px solid rgb(0 0 0 / 8%); border-radius: 6px; }
 .composer-attachments img { width: 32px; height: 32px; object-fit: contain; }
 .message-image { display: block; max-width: 100%; max-height: 250px; margin-top: 6px; border-radius: 5px; object-fit: contain; }
-[hidden] { display: none !important; }
+[hidden], .module-button[data-sidebar-hidden] { display: none !important; }
 .module-button { display: block; width: calc(100% - 12px); margin: 8px 6px; padding: 8px 10px; border: 0; border-radius: 7px; text-align: left; font: inherit; background: transparent; color: inherit; cursor: pointer; }
 .module-button:hover, .module-button.nav-current { background: #eaeaea; }
 .rongjing-page { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }

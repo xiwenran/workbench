@@ -12,6 +12,7 @@ mod conversation_text;
 mod live;
 mod history;
 mod github;
+mod sidebar_settings;
 mod wechat_chat_import;
 mod knowledge;
 mod knowledge_markdown;
@@ -172,6 +173,7 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
     if plugins::receive(request, status, result.as_ref().ok()) { return; }
     if history::receive(request, status, result.as_ref().ok()) { return; }
     if github::receive(request, status, result.as_ref().ok()) { return; }
+    if sidebar_settings::receive(request, status, result.as_ref().ok()) { return; }
     if wechat_chat_import::receive(request, status, result.as_ref().ok()) { return; }
     if visual::receive(request, status, result.as_ref().ok()) { return; }
     if knowledge::receive(request, status, result.as_ref().ok()) { return; }
@@ -310,6 +312,7 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
     if request == BOOTSTRAP {
         research::workspace((status == 200).then(|| result.as_ref().ok()).flatten());
         if let (200, Ok(state)) = (status, result) {
+            sidebar_settings::bootstrap(&state["settings"]);
             rongjing::workspace(&state);
             video::workspace(&state);
             publishing::workspace(&state);

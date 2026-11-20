@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { strict as assert } from 'node:assert';
-const reads=[], writes=[], deletes=[], patches=[], subscriptions=[], backupConfirmations=[], restoreConfirmations=[], markup=new Map();
+const reads=[], writes=[], deletes=[], patches=[], subscriptions=[], backupConfirmations=[], restoreConfirmations=[], markup=new Map(), textByElement=new Map();
 let composer;
 let wasm;
 const read=(ptr,len)=>new TextDecoder().decode(new Uint8Array(wasm.memory.buffer,ptr,len));
@@ -11,7 +11,7 @@ const upload=(value,callback)=>{
   callback(ptr,bytes.length);
 };
 wasm=(await WebAssembly.instantiate(await readFile(process.argv[2]),{workbench_dom:{
-  set_text(){}, pick_directory(){},
+  set_text(k,p,l){textByElement.set(k,read(p,l));}, pick_directory(){},
   set_markup(k,p,l){markup.set(k,read(p,l));},
   get(p,l,id){reads.push([read(p,l),id]);},
   subscribe_events(p,l,generation){subscriptions.push([read(p,l),generation]);},
@@ -598,6 +598,24 @@ receiveHistory(analysisThread, [], {rustReadOnly:true,rustWechatAnalysis:true}, 
 assert.equal(composer.textOnly,true);
 assert.equal(composer.disabled,false);
 assert.equal(composer.canCompact,false);
+const sidebarBootstrap = reads.findLast(([url])=>url==='/api/bootstrap')[1];
+upload({settings:{hiddenSidebarModules:['history']}},(p,l)=>wasm.receive(sidebarBootstrap,200,p,l));
+assert.deepEqual(JSON.parse(textByElement.get(92)),['history']);
+assert.match(markup.get(93),/创作记录/);
+const changeSidebar=(module,visible)=>upload({module,visible},wasm.sidebar_visibility_action);
+const beforeSidebar = patches.length;
+changeSidebar('knowledge',false);
+changeSidebar('skills',false);
+assert.equal(patches.length,beforeSidebar+1);
+assert.deepEqual(JSON.parse(textByElement.get(92)),['knowledge','history']);
+assert.deepEqual(patches.at(-1).slice(0,2),['/api/settings/sidebar-navigation',{module:'knowledge',visible:false}]);
+upload({error:'设置未保存'},(p,l)=>wasm.receive(patches.at(-1)[2],409,p,l));
+assert.match(markup.get(93),/设置未保存/);
+assert.deepEqual(JSON.parse(textByElement.get(92)),['history']);
+changeSidebar('skills',false);
+upload({hiddenSidebarModules:['history','skills']},(p,l)=>wasm.receive(patches.at(-1)[2],200,p,l));
+assert.deepEqual(JSON.parse(textByElement.get(92)),['history','skills']);
+assert.doesNotMatch(markup.get(93),/设置未保存/);
 const legacyAnalysisThread = '00000000-0000-4000-8000-000000000100';
 transferText(legacyAnalysisThread,(p,l)=>wasm.open_thread(p,l));
 receiveHistory(legacyAnalysisThread, [], {chatAnalysis:{batchId:analysisThread}},

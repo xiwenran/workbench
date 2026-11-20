@@ -11,8 +11,19 @@
   <div class="app-shell-v2">
     <aside class="module-rail" aria-label="模块导航">
       <span class="workspace-brand" id="workspace-title">工作台</span>
-      <nav><button class="nav-current module-button" id="conversation-nav" type="button" aria-current="page">AI 对话</button><button class="module-button" id="visual-nav" type="button">图片创作</button><button class="module-button" id="rongjing-nav" type="button">融景</button><button class="module-button" id="video-nav" type="button">视频制作</button><button class="module-button" id="products-nav" type="button">商品管理</button><button class="module-button" id="publishing-nav" type="button">发布管理</button><button class="module-button" id="research-nav" type="button">内容雷达</button><button class="module-button" id="knowledge-nav" type="button">知识库</button><button class="module-button" id="history-nav" type="button">创作记录</button><button class="module-button" id="skills-nav" type="button">扩展技能</button></nav>
-      <button class="module-button" id="mobile-nav" type="button" hidden>抖音草稿</button>
+      <nav>
+        <button class="nav-current module-button" id="conversation-nav" type="button" aria-current="page">AI 对话</button>
+        <button class="module-button" id="visual-nav" data-sidebar-module="content-creation" type="button">图片创作</button>
+        <button class="module-button" id="rongjing-nav" data-sidebar-module="rongjing" type="button">融景</button>
+        <button class="module-button" id="video-nav" data-sidebar-module="video" type="button">视频制作</button>
+        <button class="module-button" id="products-nav" data-sidebar-module="products" type="button">商品管理</button>
+        <button class="module-button" id="publishing-nav" data-sidebar-module="zhifa" type="button">发布管理</button>
+        <button class="module-button" id="research-nav" data-sidebar-module="research" type="button">内容雷达</button>
+        <button class="module-button" id="knowledge-nav" data-sidebar-module="knowledge" type="button">知识库</button>
+        <button class="module-button" id="history-nav" data-sidebar-module="history" type="button">创作记录</button>
+        <button class="module-button" id="skills-nav" data-sidebar-module="skills" type="button">扩展技能</button>
+      </nav>
+      <button class="module-button" id="mobile-nav" data-sidebar-module="mobile-douyin" type="button" hidden>抖音草稿</button>
       <button class="module-button" id="settings-nav" type="button">设置</button>
     </aside>
     <div class="conversation-layout">
@@ -61,6 +72,7 @@
         <div class="settings-section-label">外部连接</div>
         <div id="github-settings"></div>
         <div id="wechat-import-settings"></div>
+        <div id="sidebar-settings"></div>
       </div>
     </main>
     <main id="visual-page" class="rongjing-page" hidden>
