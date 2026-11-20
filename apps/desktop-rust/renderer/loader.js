@@ -7,7 +7,8 @@ const threadList = document.getElementById('thread-list');
 const archiveList = document.getElementById('archive-list');
 const threadMenu = document.getElementById('thread-menu');
 const threadMenuTrigger = document.getElementById('thread-menu-trigger');
-const transcriptScroll = document.querySelector('.transcript');
+const transcriptScroll = document.getElementById('transcript').parentElement;
+let lastTranscriptTop = 0;
 const processDialog = document.getElementById('conversation-process-dialog');
 const processContent = document.getElementById('conversation-process-content');
 const messageDialog = document.getElementById('conversation-message-dialog');
@@ -789,6 +790,7 @@ const dom = {
       const replacement = target.querySelector(`[data-conversation-turn="${CSS.escape(anchor.dataset.conversationTurn)}"]`);
       if (replacement) transcriptScroll.scrollTop += replacement.getBoundingClientRect().top - anchorTop;
     }
+    if (transcript) lastTranscriptTop = transcriptScroll.scrollTop;
   },
   get(ptr, len, id) {
     request(read(ptr, len), { method: 'GET' }, id);
@@ -6431,6 +6433,16 @@ try {
     if (button) transfer(JSON.stringify({ turnId: button.dataset.turn, itemId: button.dataset.item }),
       (ptr, len) => wasm.save_history_reply(ptr, len));
   });
+  transcriptScroll.addEventListener('scroll', () => {
+    const top = transcriptScroll.scrollTop;
+    const movingUp = top < lastTranscriptTop;
+    lastTranscriptTop = top;
+    if (!movingUp || top > 64) return;
+    const more = transcriptScroll.querySelector('button[data-older-conversation]:enabled');
+    if (more && !more.nextElementSibling?.matches('[role="alert"]')) {
+      wasm.load_older_conversation();
+    }
+  }, { passive: true });
   processDialog.addEventListener('close', () => wasm.close_conversation_process());
   messageDialog.addEventListener('close', () => wasm.close_conversation_message());
   filePreviewDialog.addEventListener('close', () => { if (!filePreviewDialog.open) clearLocalFilePreview(); });
