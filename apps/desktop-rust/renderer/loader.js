@@ -5362,6 +5362,10 @@ try {
   document.getElementById('workspace-environment-refresh').addEventListener('click',
     () => wasm.load_workspace_environment());
   workspaceEnvironmentDialog.addEventListener('close', () => wasm.close_workspace_environment());
+  workspaceEnvironmentDialog.addEventListener('click', event => {
+    const button = event.target.closest('button[data-worktree-view]');
+    if (button) transfer(button.dataset.worktreeView, (ptr,len) => wasm.inspect_workspace_worktree(ptr,len));
+  });
   sidebarSettings.addEventListener('change', event => {
     const control = event.target;
     if (!control.matches('input[data-sidebar-control]')) return;

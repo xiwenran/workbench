@@ -1,7 +1,7 @@
 use super::{get, next_request, set_markup, set_text, transcript::escape};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde_json::Value;
-use std::{cell::RefCell, fmt::Write};
+use std::{cell::RefCell, collections::HashSet, fmt::Write};
 
 const CONTROL: u32 = 94;
 const CONTENT: u32 = 95;
@@ -9,6 +9,8 @@ const CONTENT: u32 = 95;
 #[derive(Default)]
 struct Panel {
     cwd: String,
+    viewing: Option<String>,
+    worktrees: HashSet<String>,
     pending: Option<u32>,
 }
 
@@ -23,6 +25,8 @@ pub(super) fn context(value: Option<&str>) {
         if cwd != state.cwd {
             state.cwd = cwd.into();
             state.pending = None;
+            state.viewing = None;
+            state.worktrees.clear();
         }
         let flag = if cwd.is_empty() { "" } else { "ready" };
         unsafe { set_text(CONTROL, flag.as_ptr(), flag.len()) };
@@ -41,7 +45,10 @@ pub extern "C" fn load_workspace_environment() -> bool {
         }
         let path = format!(
             "/api/workspace/environment?cwd={}",
-            utf8_percent_encode(&state.cwd, NON_ALPHANUMERIC)
+            utf8_percent_encode(
+                state.viewing.as_deref().unwrap_or(&state.cwd),
+                NON_ALPHANUMERIC
+            )
         );
         let request = next_request();
         state.pending = Some(request);
@@ -53,8 +60,36 @@ pub extern "C" fn load_workspace_environment() -> bool {
 
 #[no_mangle]
 pub extern "C" fn close_workspace_environment() {
-    PANEL.with(|state| state.borrow_mut().pending = None);
+    PANEL.with(|state| {
+        let mut state = state.borrow_mut();
+        state.pending = None;
+        state.viewing = None;
+        state.worktrees.clear();
+    });
     show("");
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn inspect_workspace_worktree(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(path) = std::str::from_utf8(&bytes) else {
+        return;
+    };
+    let changed = PANEL.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.pending.is_some()
+            || state.cwd.is_empty()
+            || (!path.is_empty() && !state.worktrees.contains(path))
+        {
+            return false;
+        }
+        state.viewing = (!path.is_empty()).then(|| path.into());
+        state.worktrees.clear();
+        true
+    });
+    if changed {
+        load_workspace_environment();
+    }
 }
 
 pub(super) fn receive(request: u32, status: u32, response: Option<&Value>) -> bool {
@@ -64,8 +99,14 @@ pub(super) fn receive(request: u32, status: u32, response: Option<&Value>) -> bo
             return false;
         }
         state.pending = None;
-        let markup =
+        let mut markup =
             if let Some(data) = response.filter(|data| status == 200 && data["git"].is_boolean()) {
+                state.worktrees = data["worktrees"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|row| row["path"].as_str().map(str::to_owned))
+                    .collect();
                 render(data)
             } else {
                 let message = response
@@ -76,6 +117,10 @@ pub(super) fn receive(request: u32, status: u32, response: Option<&Value>) -> bo
                     escape(message)
                 )
             };
+        if state.viewing.is_some() {
+            markup
+                .push_str("<button type=\"button\" data-worktree-view=\"\">返回会话目录</button>");
+        }
         show(&markup);
         true
     })
@@ -155,14 +200,22 @@ fn render(data: &Value) -> String {
             } else {
                 ""
             };
+            let path = escape(row["path"].as_str().unwrap_or_default());
             write!(
                 html,
-                "<li>{}{} · {}</li>",
+                "<li>{}{} · {path}",
                 escape(row["branch"].as_str().unwrap_or_default()),
-                current,
-                escape(row["path"].as_str().unwrap_or_default())
+                current
             )
             .unwrap();
+            if row["current"] != true && !path.is_empty() {
+                write!(
+                    html,
+                    " <button type=\"button\" data-worktree-view=\"{path}\">查看状态</button>"
+                )
+                .unwrap();
+            }
+            html.push_str("</li>");
         }
         html.push_str("</ul></details>");
     }

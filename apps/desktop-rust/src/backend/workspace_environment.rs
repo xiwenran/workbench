@@ -11,7 +11,7 @@ use std::{
     error::Error,
     fs,
     io::{ErrorKind, Read, Seek, SeekFrom},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
@@ -82,7 +82,7 @@ fn reply(code: StatusCode, value: Value) -> Response<super::Body> {
 fn authorized_directory(
     workspace: &Workspace,
     candidate: &Path,
-) -> Result<Option<PathBuf>, Box<dyn Error>> {
+) -> Result<Option<Directory>, Box<dyn Error>> {
     if !candidate.is_absolute() {
         return Ok(None);
     }
@@ -94,7 +94,7 @@ fn authorized_directory(
     }
     let directories = workspace.directories()?;
     let projects = workspace.projects()?;
-    let allowed = directories["directories"]
+    let mut roots: HashSet<_> = directories["directories"]
         .as_array()
         .into_iter()
         .flatten()
@@ -107,15 +107,103 @@ fn authorized_directory(
                 .filter_map(|row| row["path"].as_str()),
         )
         .filter_map(|path| dunce::canonicalize(path).ok())
-        .any(|path| path == cwd);
-    if allowed {
-        return Ok(Some(cwd));
+        .collect();
+    roots.extend(
+        workspace
+            .registered_business_paths()?
+            .iter()
+            .filter_map(|path| dunce::canonicalize(path).ok()),
+    );
+    if roots.contains(&cwd)
+        && !fs::symlink_metadata(cwd.join(".git")).is_ok_and(|info| info.is_file())
+    {
+        return Ok(Some(Directory { cwd, link: None }));
     }
-    let bound = workspace
-        .registered_business_paths()?
-        .iter()
-        .any(|path| dunce::canonicalize(path).is_ok_and(|actual| actual == cwd));
-    Ok(bound.then_some(cwd))
+    let mut found = None;
+    for primary in roots {
+        if primary == cwd {
+            continue;
+        }
+        if let Some(name) = worktree_registration(&primary, &cwd)? {
+            if found.is_some() {
+                return Err("有多个仓库登记了同一个关联工作树".into());
+            }
+            found = Some(Linked { primary, name });
+        }
+    }
+    Ok(found.map(|link| Directory {
+        cwd,
+        link: Some(link),
+    }))
+}
+
+struct Directory {
+    cwd: PathBuf,
+    link: Option<Linked>,
+}
+
+struct Linked {
+    primary: PathBuf,
+    name: String,
+}
+
+fn worktree_registration(primary: &Path, cwd: &Path) -> Result<Option<String>, Box<dyn Error>> {
+    let root = Dir::open_ambient_dir(primary, ambient_authority())?;
+    let Ok(main) = root.open_dir_nofollow(".git") else {
+        return Ok(None);
+    };
+    if !main
+        .symlink_metadata("commondir")
+        .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+    {
+        return Ok(None);
+    }
+    let Ok(trees) = main.open_dir_nofollow("worktrees") else {
+        return Ok(None);
+    };
+    for entry in trees.entries()? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let row = trees.open_dir_nofollow(&name)?;
+        let Ok(Some(raw)) = read_scoped_bytes(&row, "gitdir", 4096) else {
+            continue;
+        };
+        let metadata = primary.join(".git/worktrees").join(&name);
+        if marker_path(&metadata, &raw, "").is_ok_and(|path| path == cwd.join(".git")) {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
+}
+
+fn marker_path(base: &Path, data: &[u8], prefix: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let name = std::str::from_utf8(data)?.trim_end_matches(['\r', '\n']);
+    let name = name
+        .strip_prefix(prefix)
+        .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
+        .ok_or("Git 工作树关联格式有误")?;
+    let combined = base.join(name);
+    if !combined.is_absolute() {
+        return Err("Git 工作树路径无效".into());
+    }
+    let mut canonical = PathBuf::new();
+    for part in combined.components() {
+        match part {
+            Component::CurDir => (),
+            Component::ParentDir => {
+                if !canonical.pop() {
+                    return Err("Git 工作树路径无效".into());
+                }
+            }
+            other => canonical.push(other.as_os_str()),
+        }
+    }
+    Ok(canonical)
 }
 
 fn executable() -> Option<PathBuf> {
@@ -144,8 +232,9 @@ fn executable() -> Option<PathBuf> {
     None
 }
 
-fn snapshot(cwd: &Path) -> Result<Value, Box<dyn Error>> {
-    let Some(scope) = repository_scope(cwd)? else {
+fn snapshot(directory: &Directory) -> Result<Value, Box<dyn Error>> {
+    let cwd = directory.cwd.as_path();
+    let Some(scope) = repository_scope(directory)? else {
         return Ok(
             json!({"cwd":cwd,"git":false,"changedFiles":0,"insertions":0,"deletions":0,
             "files":[],"branch":"","detached":false,"upstream":"","ahead":0,"behind":0,"branches":[],"worktrees":[],"primaryWorktree":""}),
@@ -153,11 +242,11 @@ fn snapshot(cwd: &Path) -> Result<Value, Box<dyn Error>> {
     };
     let path = executable().ok_or("未找到系统 Git，请安装后刷新")?;
     let git = |args: &[&str], flags: &[String]| -> Result<GitOutput, Box<dyn Error>> {
-        if repository_scope(cwd)?.as_ref() != Some(&scope) {
+        if repository_scope(directory)?.as_ref() != Some(&scope) {
             return Err("Git 仓库读取范围已变化，请刷新".into());
         }
         let result = run(&path, cwd, args, flags)?;
-        if repository_scope(cwd)?.as_ref() != Some(&scope) {
+        if repository_scope(directory)?.as_ref() != Some(&scope) {
             return Err("Git 仓库读取范围已变化，请刷新".into());
         }
         Ok(result)
@@ -270,37 +359,58 @@ fn snapshot(cwd: &Path) -> Result<Value, Box<dyn Error>> {
 
 #[derive(PartialEq, Eq)]
 struct RepoScope {
-    device: u64,
-    inode: u64,
+    common_id: (u64, u64),
+    local_id: (u64, u64),
     config: Option<Vec<u8>>,
+    primary_config: Option<Vec<u8>>,
     worktree_config: Option<Vec<u8>>,
 }
 
-fn repository_scope(cwd: &Path) -> Result<Option<RepoScope>, Box<dyn Error>> {
+fn repository_scope(directory: &Directory) -> Result<Option<RepoScope>, Box<dyn Error>> {
+    let cwd = directory.cwd.as_path();
     if dunce::canonicalize(cwd).ok().as_deref() != Some(cwd) {
         return Err("工作目录已变化，请刷新".into());
     }
     let dir = Dir::open_ambient_dir(cwd, ambient_authority())?;
-    match dir.symlink_metadata(".git") {
-        Ok(info) if info.is_dir() => (),
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        _ => return Err("请从已登记的主工作树查看这份 Git 仓库".into()),
-    }
-    let meta = dir.open_dir_nofollow(".git")?;
-    if !meta
+    let (common, local) = if let Some(link) = &directory.link {
+        linked_metadata(&dir, cwd, link)?
+    } else {
+        match dir.symlink_metadata(".git") {
+            Ok(info) if info.is_dir() => (),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            _ => return Err("无法确认 Git 工作树归属".into()),
+        }
+        let meta = dir.open_dir_nofollow(".git")?;
+        (meta.try_clone()?, meta)
+    };
+    if !common
         .symlink_metadata("commondir")
         .is_err_and(|error| error.kind() == ErrorKind::NotFound)
     {
         return Err("Git 公共目录在登记范围之外".into());
     }
     for name in ["HEAD", "index", "packed-refs", "shallow"] {
-        match meta.symlink_metadata(name) {
-            Ok(info) if info.is_file() => (),
-            Err(error) if error.kind() == ErrorKind::NotFound => (),
-            _ => return Err("Git 元数据指向其他位置".into()),
+        for dir in [&common, &local] {
+            require_regular_if_present(dir, name)?;
         }
     }
-    let objects = meta.open_dir_nofollow("objects")?;
+    match common.open_dir_nofollow("worktrees") {
+        Ok(trees) => {
+            for entry in trees.entries()? {
+                let entry = entry?;
+                if !entry.file_type()?.is_dir() {
+                    return Err("Git 工作树登记指向其他位置".into());
+                }
+                let row = trees.open_dir_nofollow(entry.file_name())?;
+                for label in ["gitdir", "HEAD", "locked"] {
+                    require_regular_if_present(&row, label)?;
+                }
+            }
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => (),
+        Err(_) => return Err("Git 工作树登记不可安全读取".into()),
+    }
+    let objects = common.open_dir_nofollow("objects")?;
     if let Ok(info) = objects.open_dir_nofollow("info") {
         for name in ["alternates", "http-alternates"] {
             if !info
@@ -316,15 +426,52 @@ fn repository_scope(cwd: &Path) -> Result<Option<RepoScope>, Box<dyn Error>> {
     {
         return Err("Git 对象目录指向其他位置".into());
     }
-    let config = scoped_config(&meta, "config")?;
-    let worktree_config = scoped_config(&meta, "config.worktree")?;
-    let identity = identify(&meta.into_std_file())?;
+    let config = scoped_config(&common, "config")?;
+    let primary_config = if directory.link.is_some() {
+        scoped_config(&common, "config.worktree")?
+    } else {
+        None
+    };
+    let worktree_config = scoped_config(&local, "config.worktree")?;
+    let common_id = identify(&common.into_std_file())?;
+    let local_id = identify(&local.into_std_file())?;
     Ok(Some(RepoScope {
-        device: identity.device,
-        inode: identity.inode,
+        common_id: (common_id.device, common_id.inode),
+        local_id: (local_id.device, local_id.inode),
         config,
+        primary_config,
         worktree_config,
     }))
+}
+
+fn require_regular_if_present(dir: &Dir, name: &str) -> Result<(), Box<dyn Error>> {
+    match dir.symlink_metadata(name) {
+        Ok(info) if info.is_file() => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        _ => Err("Git 元数据指向其他位置".into()),
+    }
+}
+
+fn linked_metadata(tree: &Dir, cwd: &Path, link: &Linked) -> Result<(Dir, Dir), Box<dyn Error>> {
+    let error = "关联工作树与已登记主仓的双向记录不一致";
+    if dunce::canonicalize(&link.primary).ok().as_ref() != Some(&link.primary) {
+        return Err(error.into());
+    }
+    let main = Dir::open_ambient_dir(&link.primary, ambient_authority())?;
+    let common = main.open_dir_nofollow(".git")?;
+    let trees = common.open_dir_nofollow("worktrees")?;
+    let local = trees.open_dir_nofollow(&link.name)?;
+    let meta_path = link.primary.join(".git/worktrees").join(&link.name);
+    let forward = read_scoped_bytes(tree, ".git", 4096)?.ok_or(error)?;
+    let backward = read_scoped_bytes(&local, "gitdir", 4096)?.ok_or(error)?;
+    let shared = read_scoped_bytes(&local, "commondir", 4096)?.ok_or(error)?;
+    if marker_path(cwd, &forward, "gitdir: ")? != meta_path
+        || marker_path(&meta_path, &backward, "")? != cwd.join(".git")
+        || marker_path(&meta_path, &shared, "")? != link.primary.join(".git")
+    {
+        return Err(error.into());
+    }
+    Ok((common, local))
 }
 
 fn scoped_config(meta: &Dir, name: &str) -> Result<Option<Vec<u8>>, Box<dyn Error>> {
@@ -589,7 +736,27 @@ fn workspace_environment_reads_registered_git_status_with_exact_file_names_and_w
         .iter()
         .any(|row| row["branch"] == "feature"));
     assert!(!app.join("business-workspaces.json").exists());
-    assert!(snapshot(&worktree).is_err());
+    let linked = authorized_directory(&workspace, &worktree)
+        .unwrap()
+        .unwrap();
+    let status = snapshot(&linked).unwrap();
+    assert_eq!(status["branch"], "feature");
+    assert_eq!(status["primaryWorktree"], json!(repo));
+    assert!(status["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["branch"] == "feature" && row["current"] == true));
+    assert_eq!(
+        marker_path(&repo.join(".git/worktrees/second"), b"../../..\n", "").unwrap(),
+        repo
+    );
+    let recorded = repo.join(".git/worktrees/second/gitdir");
+    fs::rename(&recorded, root.join("backlink.fixture")).unwrap();
+    assert!(snapshot(&linked).is_err());
+    assert!(authorized_directory(&workspace, &worktree)
+        .unwrap()
+        .is_none());
     let config = repo.join(".git/config");
     let before = fs::read_to_string(&config).unwrap();
     fs::write(
