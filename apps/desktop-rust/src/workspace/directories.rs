@@ -127,14 +127,32 @@ impl Workspace {
 
     pub fn update_directory(
         &self,
+        input: DirectoryInput,
+        add: bool,
+    ) -> Result<Value, DirectoryUpdateError> {
+        self.update_directory_checked(input, add, None)
+    }
+
+    pub(crate) fn register_worktree_directory(
+        &self,
+        input: DirectoryInput,
+        verify: &impl Fn() -> Result<(), String>,
+    ) -> Result<Value, DirectoryUpdateError> {
+        self.update_directory_checked(input, true, Some(verify))
+    }
+
+    fn update_directory_checked(
+        &self,
         mut input: DirectoryInput,
         add: bool,
+        verify: Option<&dyn Fn() -> Result<(), String>>,
     ) -> Result<Value, DirectoryUpdateError> {
         let _guard = self
             .settings_guard
             .lock()
             .map_err(|_| DirectoryUpdateError::Unavailable("目录登记暂不可保存".into()))?;
         let mut directories = self.load_directories()?;
+        let original = verify.map(|_| directory_records(&directories));
         if add {
             let (state, message) = directory_status(&input.cwd)?;
             if state != "available" {
@@ -142,8 +160,14 @@ impl Workspace {
                     message.unwrap_or("工作目录不可用").into(),
                 ));
             }
-            input.cwd = dunce::canonicalize(&input.cwd)
+            let resolved = dunce::canonicalize(&input.cwd)
                 .map_err(|error| DirectoryUpdateError::Unavailable(error.into()))?;
+            if verify.is_some() && resolved != input.cwd {
+                return Err(DirectoryUpdateError::Invalid(
+                    "工作树路径已变化，请重新选择".into(),
+                ));
+            }
+            input.cwd = resolved;
             if let Some(existing) = directories.iter_mut().find(|entry| entry.cwd == input.cwd) {
                 if input.name.is_some() {
                     existing.name = input.name;
@@ -167,7 +191,21 @@ impl Workspace {
         } else {
             directories.retain(|entry| entry.cwd != input.cwd);
         }
-        write_json(&self.app_data.join(FILE), &directory_records(&directories))?;
+        let file = self.app_data.join(FILE);
+        if let Some(verify) = verify {
+            verify().map_err(DirectoryUpdateError::Invalid)?;
+        }
+        write_json(&file, &directory_records(&directories))?;
+        if let (Some(verify), Some(original)) = (verify, original) {
+            if let Err(error) = verify() {
+                write_json(&file, &original).map_err(|_| {
+                    DirectoryUpdateError::Unavailable(
+                        "工作树在登记时变化，原目录登记未能自动恢复，请核对目录列表".into(),
+                    )
+                })?;
+                return Err(DirectoryUpdateError::Invalid(error));
+            }
+        }
         Ok(self.directory_list(directories)?)
     }
 

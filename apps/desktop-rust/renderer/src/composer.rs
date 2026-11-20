@@ -4,13 +4,19 @@ use crate::model_choice;
 
 #[derive(Default)]
 pub struct Composer {
-    pub creating: Option<(u32, u32)>,
+    pub(super) creating: Option<CreateRequest>,
     pub selection: u32,
     drafts: HashMap<String, Draft>,
     pub loaded: bool,
     pub load_failed: bool,
     catalogue: Value,
     preference: Value,
+}
+
+pub(super) struct CreateRequest {
+    pub id: u32,
+    pub selection: u32,
+    pub worktree: bool,
 }
 
 #[derive(Default)]

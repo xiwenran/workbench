@@ -5376,6 +5376,13 @@ try {
     () => wasm.load_workspace_environment());
   workspaceEnvironmentDialog.addEventListener('close', () => wasm.close_workspace_environment());
   workspaceEnvironmentDialog.addEventListener('click', event => {
+    const useWorktree = event.target.closest('button[data-worktree-conversation]');
+    if (useWorktree) {
+      if (event.isTrusted && transfer(useWorktree.dataset.worktreeConversation, wasm.create_worktree_conversation)) {
+        workspaceEnvironmentDialog.close();
+      }
+      return;
+    }
     const launcher = event.target.closest('button[data-workspace-open]');
     if (launcher) {
       if (!event.isTrusted || launcher.disabled) return;

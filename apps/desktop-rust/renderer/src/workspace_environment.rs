@@ -97,6 +97,23 @@ pub unsafe extern "C" fn inspect_workspace_worktree(ptr: *mut u8, len: usize) {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn create_worktree_conversation(ptr: *mut u8, len: usize) -> bool {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(cwd) = std::str::from_utf8(&bytes) else {
+        return false;
+    };
+    let input = PANEL.with(|state| {
+        let state = state.borrow();
+        (state.can_write
+            && state.pending.is_none()
+            && cwd != state.cwd
+            && state.worktrees.contains(cwd))
+        .then(|| serde_json::json!({"cwd":cwd,"worktreeOf":state.cwd}))
+    });
+    input.is_some_and(super::request_conversation)
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn request_workspace_git_action(ptr: *mut u8, len: usize) {
     let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
     let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
@@ -332,6 +349,9 @@ fn render(data: &Value, session_cwd: &str) -> String {
                 {
                     write!(html, " <button type=\"button\" data-worktree-remove=\"{path}\">移除工作树</button>").unwrap();
                 }
+            }
+            if !path.is_empty() && directory != session_cwd {
+                write!(html, " <button type=\"button\" data-worktree-conversation=\"{path}\">在此新建只读会话</button>").unwrap();
             }
             html.push_str("</li>");
         }

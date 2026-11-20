@@ -545,29 +545,39 @@ fn receive_composer(request: u32, status: u32, value: Option<&Value>) -> bool {
         let mut composer = composer.borrow_mut();
         if composer
             .creating
-            .is_some_and(|(pending, _)| pending == request)
+            .as_ref()
+            .is_some_and(|pending| pending.id == request)
         {
             return composer
                 .creating
                 .take()
-                .map(|(_, selection)| selection == composer.selection);
+                .map(|pending| (pending.selection == composer.selection, pending.worktree));
         }
         None
     });
-    if let Some(select) = created {
+    if let Some((select, worktree)) = created {
         if let Some(value) =
             value.filter(|value| status == 201 && value["link"]["rustReadOnly"] == true)
         {
             if let Some(id) = value["thread"]["id"].as_str().filter(|id| thread_id(id)) {
                 COMPOSER.with(|composer| composer.borrow_mut().update(id, value));
-                show_directory_notice("");
+                if worktree {
+                    unsafe { get(DIRECTORY_PATH.as_ptr(), DIRECTORY_PATH.len(), DIRECTORIES) };
+                    if select { show_thread_notice(""); }
+                } else {
+                    show_directory_notice("");
+                }
                 if select {
                     request_thread(id);
                 }
                 return true;
             }
         }
-        show_directory_notice(message);
+        if !worktree {
+            show_directory_notice(message);
+        } else if select {
+            show_thread_notice(message);
+        }
         return true;
     }
     let cancelled = value.filter(|value| status == 200 && value["cancelled"] == true);
@@ -670,25 +680,31 @@ pub unsafe extern "C" fn create_publishing_conversation(ptr: *mut u8, len: usize
     }
 }
 
-fn request_conversation(input: Value) {
+fn request_conversation(input: Value) -> bool {
     let request = next_request();
+    let worktree = input.get("worktreeOf").is_some();
     let accepted = COMPOSER.with(|composer| {
         let mut composer = composer.borrow_mut();
         if composer.creating.is_some() {
             return false;
         }
-        composer.creating = Some((request, composer.selection));
+        composer.creating = Some(composer::CreateRequest { id: request, selection: composer.selection, worktree });
         true
     });
     if !accepted {
-        return;
+        return false;
     }
-    show_directory_notice("正在新建会话…");
+    if worktree {
+        show_thread_notice("正在新建工作树会话…");
+    } else {
+        show_directory_notice("正在新建会话…");
+    }
     send_approval(
         "/api/conversations",
         &input.to_string(),
         request,
     );
+    true
 }
 
 #[no_mangle]
