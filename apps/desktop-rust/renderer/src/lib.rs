@@ -9,6 +9,8 @@ mod approvals;
 mod composer;
 #[path = "../../src/conversation_text.rs"]
 mod conversation_text;
+#[path = "../../src/research_material.rs"]
+mod research_material;
 mod live;
 mod history;
 mod github;

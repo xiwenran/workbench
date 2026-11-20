@@ -97,6 +97,31 @@ pub(crate) async fn workbench_open_conversation_link(
 }
 
 #[tauri::command]
+pub(crate) async fn workbench_copy_research_text(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    selection: crate::backend::ResearchCopy,
+) -> Result<(), String> {
+    verify_origin(&window, &origin)?;
+    let read = host.lock().map_err(|_| "工作台服务暂不可用")?.as_ref()
+        .ok_or("工作台服务已停止")?.prepare_research_copy(selection);
+    tauri::async_runtime::spawn_blocking(move || {
+        let text = read()?;
+        clipboard::validate(&text)?;
+        #[cfg(target_os = "macos")]
+        return clipboard::copy(&text);
+        #[cfg(windows)]
+        {
+            let window = window.hwnd().map_err(|_| "当前工作台窗口不可用")?;
+            return clipboard::copy(window.0, &text);
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        Err("当前平台不支持系统剪贴板".into())
+    }).await.map_err(|_| "内容雷达复制未完成")?
+}
+
+#[tauri::command]
 pub(crate) async fn workbench_copy_reply(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,

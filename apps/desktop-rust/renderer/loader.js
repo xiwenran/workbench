@@ -326,6 +326,14 @@ function read(ptr, len) {
   return decoder.decode(new Uint8Array(wasm.memory.buffer, ptr, len));
 }
 
+async function copyResearchText(selection, readText) {
+  const bridge = window.__TAURI_INTERNALS__;
+  if (bridge) return bridge.invoke('workbench_copy_research_text', { selection });
+  const text = readText();
+  if (!text) throw new Error('当前记录暂无可复制内容');
+  return navigator.clipboard.writeText(text);
+}
+
 async function finishReplyCopy(request, text) {
   const { button, thread } = request;
   try {
@@ -5626,11 +5634,13 @@ try {
     } else if (button.id === 'research-comment-more') {
       queryTopicComments(1, document.getElementById('research-topic-comments-form'));
     } else if (button.dataset.topicCopy) {
+      if (!event.isTrusted) return;
       try {
-        await navigator.clipboard.writeText(button.dataset.topicCopy);
+        const url = button.dataset.topicCopy;
+        await copyResearchText({ kind: 'topic', url }, () => url);
         notice.textContent = '已复制话题链接';
-      } catch {
-        notice.textContent = '无法访问剪贴板，请重试。';
+      } catch (error) {
+        notice.textContent = error instanceof Error ? error.message : String(error);
       }
     } else if (button.id === 'research-refresh') {
       wasm.open_research();
@@ -5641,16 +5651,20 @@ try {
     } else if (button.dataset.researchAction) {
       wasm.research_job_action(Number(button.dataset.researchAction === 'retry'));
     } else if (button.id === 'research-copy') {
-      const material = document.getElementById('research-copy-content');
-      wasm.copy_research_material();
-      const text = material.textContent;
-      material.textContent = '';
-      if (!text) return;
+      if (!event.isTrusted) return;
       try {
-        await navigator.clipboard.writeText(text);
+        const { project, job } = button.dataset;
+        await copyResearchText({ kind: 'analysis', project, job }, () => {
+          const material = document.getElementById('research-copy-content');
+          material.textContent = '';
+          wasm.copy_research_material();
+          const text = material.textContent;
+          material.textContent = '';
+          return text;
+        });
         notice.textContent = '已复制分析材料';
-      } catch {
-        notice.textContent = '无法访问剪贴板，请重试。';
+      } catch (error) {
+        notice.textContent = error instanceof Error ? error.message : String(error);
       }
     }
   });

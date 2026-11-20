@@ -103,6 +103,7 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
             crate::native_commands::workbench_open_conversation_link,
             crate::native_commands::workbench_select_conversation,
             crate::native_commands::workbench_copy_reply,
+            crate::native_commands::workbench_copy_research_text,
             crate::native_commands::workbench_restore_github_backup,
             crate::native_commands::workbench_import_rongjing_presentation,
             crate::native_commands::workbench_codex_login,

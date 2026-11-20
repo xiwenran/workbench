@@ -11,7 +11,7 @@ pub(super) fn copy(text: &str) -> Result<(), String> {
         io::Write,
         process::{Command, Stdio},
     };
-    let failure = "无法将回复写入系统剪贴板";
+    let failure = "无法将文字写入系统剪贴板";
     let mut child = Command::new("/usr/bin/pbcopy")
         .env("LC_ALL", "en_US.UTF-8")
         .stdin(Stdio::piped())
@@ -43,7 +43,7 @@ pub(super) fn copy(window: windows_sys::Win32::Foundation::HWND, text: &str) -> 
         },
     };
     const CF_UNICODETEXT: u32 = 13;
-    let failure = "无法将回复写入系统剪贴板";
+    let failure = "无法将文字写入系统剪贴板";
     let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
     // Windows takes ownership only after SetClipboardData succeeds.
     let handle = unsafe { GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of_val(text.as_slice())) };

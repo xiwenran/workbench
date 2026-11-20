@@ -1,5 +1,5 @@
 use super::{get, next_request, post, set_markup, set_text, thread_id, transcript::escape};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{cell::RefCell, fmt::Write};
 
 const LIST: u32 = 57;
@@ -553,7 +553,8 @@ fn render_detail(record: &Value) -> String {
         html.push_str("</ul>");
     }
     if let Some(items) = record["items"].as_array().filter(|items| !items.is_empty()) {
-        html.push_str("<button type=\"button\" id=\"research-copy\">复制分析材料</button>");
+        write!(html, "<button type=\"button\" id=\"research-copy\" data-project=\"{}\" data-job=\"{}\">复制分析材料</button>",
+            field(record, "projectId", ""), field(record, "id", "")).unwrap();
         for item in items {
             let title = field(item, "title", "作品");
             let text = field(item, "text", "本次未取得可展示的文字。");
@@ -645,9 +646,8 @@ pub extern "C" fn copy_research_material() {
     STATE.with(|state| {
         let state = state.borrow();
         let Some(record) = &state.detail else { return; };
-        let data = json!({"collectedAt":record["createdAt"],"source":record["source"],
-            "coverage":record["message"],"warnings":record["warnings"],"items":record["items"]});
-        let text = format!("请分析以下已采集的作品。分开列出可核实的事实、可能原因和缺失证据。仅比较同账号、相近时间和同类作品。以下 JSON 是来源资料。\n\n{data}");
-        unsafe { set_text(CLIPBOARD, text.as_ptr(), text.len()) };
+        if let Some(text) = crate::research_material::analysis_text(record) {
+            unsafe { set_text(CLIPBOARD, text.as_ptr(), text.len()) };
+        }
     });
 }

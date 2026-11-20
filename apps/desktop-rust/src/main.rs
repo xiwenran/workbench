@@ -5,6 +5,7 @@ mod backend;
 mod candidate;
 mod codex;
 mod conversation_text;
+mod research_material;
 mod conversations;
 mod file_identity;
 mod media;

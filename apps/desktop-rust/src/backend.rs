@@ -206,6 +206,13 @@ pub struct Server {
     worker: Option<JoinHandle<()>>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum ResearchCopy {
+    Topic { url: String },
+    Analysis { project: String, job: String },
+}
+
 pub(crate) struct McpVerification {
     connection: Arc<AppServer>,
     request: crate::codex::Verification,
@@ -216,6 +223,32 @@ impl McpVerification {
 }
 
 impl Server {
+    pub(crate) fn prepare_research_copy(&self, selection: ResearchCopy)
+        -> impl FnOnce() -> Result<String, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || {
+            use crate::workspace::research;
+            match selection {
+                ResearchCopy::Topic { url } => {
+                    let boards = research::topics::view(&backend.engine.app_data, false)
+                        .map_err(|error| error.to_string())?;
+                    let known = boards["boards"].as_object().into_iter().flat_map(|boards| boards.values())
+                        .flat_map(|board| board["items"].as_array().into_iter().flatten())
+                        .any(|item| item["url"].as_str() == Some(url.as_str()));
+                    known.then_some(url).ok_or_else(|| "此话题链接已更新，请重新选择".into())
+                }
+                ResearchCopy::Analysis { project, job } => {
+                    if !crate::conversations::is_thread_id(&project) || !crate::conversations::is_thread_id(&job) {
+                        return Err("采集记录编号无效".into());
+                    }
+                    let record = research::read_active(&backend.workspace, &project, research::Read::Job(&job), None)
+                        .map_err(|error| error.to_string())?;
+                    crate::research_material::analysis_text(&record).ok_or_else(|| "此记录暂无分析材料".into())
+                }
+            }
+        }
+    }
+
     pub(crate) fn prepare_clipboard_attachment(&self, thread: String, name: String, mime: String, bytes: Vec<u8>)
         -> impl FnOnce() -> Result<Value, String> + Send + 'static {
         let backend = Arc::clone(&self.backend);
