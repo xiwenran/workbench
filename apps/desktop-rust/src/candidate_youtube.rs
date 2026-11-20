@@ -60,15 +60,28 @@ pub(super) fn verify_packaged(resources: &Path) -> Result<(), Box<dyn Error>> {
         serde_json::from_slice(&fs::read(resources.join("candidate.json"))?)?;
     let root = resources.canonicalize()?.join(RELATIVE);
     if let Some(expected) = candidate.youtube_runtime {
-        let pins: BTreeMap<String, String> = serde_json::from_str(PINS)?;
-        let pin = pins.get(TARGET).ok_or("缺少已登记的 YouTube 组件版本")?;
-        if verify(&root, pin)? != expected {
+        if verify_registered(&root)? != expected {
             return Err("YouTube 下载组件与候选回执不符".into());
         }
     } else if root.try_exists()? {
         return Err("候选包缺少 YouTube 组件回执".into());
     }
     Ok(())
+}
+
+pub(crate) fn download_root(resources: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    let root = resources.canonicalize()?.join(RELATIVE);
+    if !root.try_exists()? {
+        return Err("此工作台版本尚未随包提供 YouTube 下载组件".into());
+    }
+    verify_registered(&root)?;
+    Ok(root)
+}
+
+fn verify_registered(root: &Path) -> Result<Receipt, Box<dyn Error>> {
+    let pins: BTreeMap<String, String> = serde_json::from_str(PINS)?;
+    let pin = pins.get(TARGET).ok_or("缺少已登记的 YouTube 组件版本")?;
+    verify(root, pin)
 }
 
 fn verify(root: &Path, expected: &str) -> Result<Receipt, Box<dyn Error>> {

@@ -7,6 +7,8 @@ const CANDIDATE_PROFILE: &str = "com.xili.contentworkbench.tauri-candidate";
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "candidate_youtube.rs"]
 mod youtube;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub(crate) use youtube::download_root as youtube_download_root;
 
 pub(crate) fn launch(check_profile: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
     launch_bundle(check_profile, false)

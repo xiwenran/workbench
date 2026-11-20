@@ -1,5 +1,5 @@
 use super::{
-    public_web::research::{collect_media, display_url, WorkMedia},
+    public_web::research::{collect_media, display_url, youtube_id, WorkMedia},
     research_control::Control,
     research_media,
 };
@@ -11,7 +11,7 @@ use crate::workspace::{
     Workspace,
 };
 use serde_json::json;
-use std::{collections::HashSet, error::Error, sync::Arc};
+use std::{collections::HashSet, error::Error, path::Path, sync::Arc};
 use tauri::Url;
 
 const BATCH_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
@@ -19,6 +19,7 @@ const BATCH_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 pub(super) fn run(
     mut run: LinkRun,
     workspace: &Workspace,
+    resources: &Path,
     urls: Vec<Url>,
     control: &Arc<Control>,
 ) -> Result<(), Box<dyn Error>> {
@@ -45,15 +46,36 @@ pub(super) fn run(
         row["status"] = json!("downloading");
         run.job["message"] = json!(format!("正在处理第 {}／{count} 条作品", index + 1));
         run.checkpoint(workspace)?;
-        let result = download_row(
-            &mut run,
-            workspace,
-            index,
-            link,
-            &mut identities,
-            &mut total_bytes,
-            control,
-        );
+        let result = if let Some(id) = youtube_id(link) {
+            let row = &mut run.job["downloads"][index];
+            row["platform"] = json!("youtube");
+            row["noteId"] = json!(id);
+            row["kind"] = json!("video");
+            if identities.insert(format!("youtube:{id}")) {
+                download_youtube(
+                    &mut run,
+                    workspace,
+                    resources,
+                    index,
+                    &id,
+                    &mut total_bytes,
+                    control,
+                )
+            } else {
+                row["status"] = json!("duplicate");
+                Ok(())
+            }
+        } else {
+            download_row(
+                &mut run,
+                workspace,
+                index,
+                link,
+                &mut identities,
+                &mut total_bytes,
+                control,
+            )
+        };
         if let Err(error) = result {
             let row = &mut run.job["downloads"][index];
             let saved = row["files"]
@@ -99,6 +121,58 @@ pub(super) fn run(
     run.job["warnings"] = json!(["保存分享页返回的媒体。部分视频画质可能低于原片。"]);
     run.save_materials(workspace)?;
     run.checkpoint(workspace)
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn download_youtube(
+    run: &mut LinkRun,
+    workspace: &Workspace,
+    resources: &Path,
+    index: usize,
+    id: &str,
+    total: &mut u64,
+    control: &Control,
+) -> Result<(), Box<dyn Error>> {
+    use super::research_youtube::{collect, RESERVATION};
+    run.checkpoint(workspace)?;
+    let (article, files, bytes) = run.save_youtube_download(
+        workspace,
+        id,
+        RESERVATION,
+        BATCH_LIMIT - *total,
+        || control.stopping(),
+        |stage| {
+            let mut article = collect(resources, stage, id, control)?;
+            let files = std::mem::take(&mut article.files);
+            Ok((article, files))
+        },
+    )?;
+    *total += bytes;
+    let row = &mut run.job["downloads"][index];
+    row["title"] = json!(article.title);
+    row["expectedFiles"] = json!(files.len());
+    row["files"] = json!(files);
+    row["status"] = json!("downloaded");
+    let item = json!({"platform":"youtube","noteId":id,"url":row["url"],"title":article.title,
+        "author":article.author,"text":article.description,"kind":"video"});
+    run.job["items"]
+        .as_array_mut()
+        .ok_or("批次作品记录不可用")?
+        .push(item);
+    Ok(())
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+fn download_youtube(
+    _: &mut LinkRun,
+    _: &Workspace,
+    _: &Path,
+    _: usize,
+    _: &str,
+    _: &mut u64,
+    _: &Control,
+) -> Result<(), Box<dyn Error>> {
+    Err("当前平台尚未随包提供 YouTube 隔离下载组件".into())
 }
 
 fn download_row(

@@ -228,7 +228,7 @@ pub(super) fn youtube(fetch: &mut Fetch, url: &Url) -> Result<String, String> {
     })
 }
 
-fn video_id(url: &Url) -> Result<String, String> {
+pub(super) fn video_id(url: &Url) -> Result<String, String> {
     let host = url.host_str().unwrap_or("");
     let mut path = url.path_segments().into_iter().flatten();
     let first = path.next().unwrap_or_default();

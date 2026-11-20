@@ -15,13 +15,13 @@ pub(crate) mod embed;
 
 const CLOSING_MARKS: &str = "，。；：、！？…）》」』】〕〉”’％．.,;:!?)]}";
 
-struct Tools {
-    ffmpeg: PathBuf,
-    ffprobe: PathBuf,
+pub(crate) struct Tools {
+    pub(crate) ffmpeg: PathBuf,
+    pub(crate) ffprobe: PathBuf,
 }
 
 impl Tools {
-    fn load(resources: &Path) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn load(resources: &Path) -> Result<Self, Box<dyn Error>> {
         let resources = resources.canonicalize()?;
         let manifest: Value =
             serde_json::from_reader(File::open(resources.join("video/runtime-manifest.json"))?)?;

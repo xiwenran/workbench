@@ -73,11 +73,17 @@ pub(in crate::backend) fn batch_urls(input: &str) -> Result<Vec<Url>, String> {
             || url.port_or_known_default() != Some(443)
             || !url.host_str().is_some_and(|host| {
                 (XHS.contains(&host) && host != "mall.xiaohongshu.com") || DOUYIN.contains(&host)
+                    || youtube_id(url).is_some()
             })
     }) {
-        return Err("当前批量下载支持小红书和抖音的 HTTPS 作品分享链接".into());
+        return Err("请输入小红书、抖音或 YouTube 的 HTTPS 作品分享链接".into());
     }
     Ok(links)
+}
+
+pub(in crate::backend) fn youtube_id(url: &Url) -> Option<String> {
+    (url.scheme() == "https" && url.port_or_known_default() == Some(443))
+        .then(|| formats::video_id(url).ok()).flatten()
 }
 
 pub(in crate::backend) fn share_urls(input: &str) -> Result<Vec<Url>, String> {
@@ -245,6 +251,9 @@ fn observe(
 }
 
 pub(in crate::backend) fn display_url(url: &Url) -> String {
+    if let Some(id) = youtube_id(url) {
+        return format!("https://www.youtube.com/watch?v={id}");
+    }
     let mut url = url.clone();
     url.set_query(None);
     url.set_fragment(None);
@@ -267,6 +276,9 @@ pub(in crate::backend) fn legacy_link_matches(original: &Url, recorded: &Value) 
         || douyin_id(original)
             .zip(douyin_id(&recorded))
             .is_some_and(|((_, a), (_, b))| a == b)
+        || youtube_id(original)
+            .zip(youtube_id(&recorded))
+            .is_some_and(|(a, b)| a == b)
 }
 
 fn nonempty<'a>(text: &'a str, fallback: &'a str) -> &'a str {

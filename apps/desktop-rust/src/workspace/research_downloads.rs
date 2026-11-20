@@ -62,15 +62,7 @@ fn media_type(row: &Value, name: &str) -> Option<&'static str> {
     let platform = row["platform"].as_str()?;
     let id = row["noteId"].as_str().filter(|id| works_id(platform, id))?;
     if platform == "youtube" && row["kind"] == "video" {
-        return match name.strip_prefix(&format!("youtube-{id}."))? {
-            "mkv" => Some("video/x-matroska"),
-            "mp4" => Some("video/mp4"),
-            "webm" => Some("video/webm"),
-            "mp3" => Some("audio/mpeg"),
-            "json" => Some("application/json"),
-            "en.vtt" | "zh.vtt" | "zh-Hans.vtt" | "zh-Hant.vtt" => Some("text/vtt"),
-            _ => None,
-        };
+        return youtube_type(id, name);
     }
     if !matches!(platform, "xhs" | "douyin") {
         return None;
@@ -90,6 +82,18 @@ fn media_type(row: &Value, name: &str) -> Option<&'static str> {
         ("images", "png") => Some("image/png"),
         ("images", "webp") => Some("image/webp"),
         ("images", "avif") => Some("image/avif"),
+        _ => None,
+    }
+}
+
+pub(super) fn youtube_type(id: &str, name: &str) -> Option<&'static str> {
+    match name.strip_prefix(&format!("youtube-{id}."))? {
+        "mkv" => Some("video/x-matroska"),
+        "mp4" => Some("video/mp4"),
+        "webm" => Some("video/webm"),
+        "mp3" => Some("audio/mpeg"),
+        "json" => Some("application/json"),
+        "en.vtt" | "zh.vtt" | "zh-Hans.vtt" | "zh-Hant.vtt" => Some("text/vtt"),
         _ => None,
     }
 }

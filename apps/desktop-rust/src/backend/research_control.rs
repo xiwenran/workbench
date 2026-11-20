@@ -6,7 +6,7 @@ use std::{
         Mutex,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::watch;
 
@@ -66,8 +66,18 @@ impl Control {
 
     pub(super) fn execute<T>(
         &self,
+        command: Command,
+        input: &[u8],
+        consume: impl FnOnce(ChildStdout) -> Result<(T, bool), String>,
+    ) -> Result<(T, ExitStatus), String> {
+        self.execute_until(command, input, None, consume)
+    }
+
+    pub(super) fn execute_until<T>(
+        &self,
         mut command: Command,
         input: &[u8],
+        deadline: Option<Instant>,
         consume: impl FnOnce(ChildStdout) -> Result<(T, bool), String>,
     ) -> Result<(T, ExitStatus), String> {
         #[cfg(unix)]
@@ -79,6 +89,9 @@ impl Control {
             let mut slot = self.child.lock().map_err(|_| "研究程序状态不可用")?;
             if self.stopping() {
                 return Err("任务已停止".into());
+            }
+            if deadline.is_some_and(|end| Instant::now() >= end) {
+                return Err("研究任务已超时".into());
             }
             if slot.is_some() {
                 return Err("上一条研究请求尚未结束".into());
@@ -95,7 +108,7 @@ impl Control {
         };
         let terminate_early = AtomicBool::new(false);
         thread::scope(|scope| {
-            let monitor = scope.spawn(|| self.wait_child(&terminate_early));
+            let monitor = scope.spawn(|| self.wait_child(&terminate_early, deadline));
             let result = (|| {
                 stdin
                     .ok_or("研究请求无法提交")?
@@ -115,19 +128,28 @@ impl Control {
         })
     }
 
-    fn wait_child(&self, terminate_early: &AtomicBool) -> Result<ExitStatus, String> {
+    fn wait_child(
+        &self,
+        terminate_early: &AtomicBool,
+        deadline: Option<Instant>,
+    ) -> Result<ExitStatus, String> {
         loop {
             {
                 let mut slot = self.child.lock().map_err(|_| "研究程序状态不可用")?;
                 let child = slot.as_mut().ok_or("研究程序退出未确认")?;
-                if terminate_early.load(Ordering::Acquire) || self.stopping() {
+                let timed_out = deadline.is_some_and(|end| Instant::now() >= end);
+                if timed_out || terminate_early.load(Ordering::Acquire) || self.stopping() {
                     terminate(child).map_err(|error| format!("研究进程未能终止：{error}"))?;
                 }
                 if let Some(status) =
                     reap(child).map_err(|error| format!("研究程序退出未确认：{error}"))?
                 {
                     slot.take();
-                    return Ok(status);
+                    return if timed_out {
+                        Err("研究任务已超时".into())
+                    } else {
+                        Ok(status)
+                    };
                 }
             }
             thread::sleep(Duration::from_millis(10));

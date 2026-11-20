@@ -12,6 +12,119 @@ use serde_json::{json, Value};
 use std::{error::Error, io::Write, path::Path};
 
 impl LinkRun {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(crate) fn save_youtube_download<T>(
+        &self,
+        workspace: &Workspace,
+        id: &str,
+        reserved: u64,
+        remaining: u64,
+        stopping: impl Fn() -> bool,
+        collect: impl FnOnce(&Path) -> Result<(T, Vec<String>), Box<dyn Error>>,
+    ) -> Result<(T, Vec<Value>, u64), Box<dyn Error>> {
+        use crate::workspace::research::downloads::{signature_matches, works_id, youtube_type};
+        use sha2::{Digest, Sha256};
+        use std::io::Read;
+
+        if !works_id("youtube", id) {
+            return Err("YouTube 作品编号无效".into());
+        }
+        self.check(workspace)?;
+        if self.available_space()? < reserved {
+            return Err("磁盘空间不足，无法准备 YouTube 下载".into());
+        }
+        use cap_std::fs::{DirBuilder, DirBuilderExt};
+        let name = format!(".youtube-{}", uuid::Uuid::new_v4());
+        let mut builder = DirBuilder::new();
+        builder.mode(0o700);
+        self.dir.create_dir_with(&name, &builder)?;
+        let stage = self.dir.open_dir_nofollow(&name)?;
+        let temp = self.path.join(name);
+        let identity = identify(&stage.try_clone()?.into_std_file())?;
+        let check = || -> Result<(), Box<dyn Error>> {
+            self.check(workspace)?;
+            if !crate::file_identity::matches_directory(&temp, &identity) {
+                return Err("YouTube 暂存目录已发生变化".into());
+            }
+            if stopping() {
+                return Err("下载已停止".into());
+            }
+            Ok(())
+        };
+        let result = (|| {
+            check()?;
+            let (article, files) = collect(&temp)?;
+            if !(3..=7).contains(&files.len()) {
+                return Err("YouTube 素材列表不完整".into());
+            }
+            let mut observed = Vec::new();
+            let mut total = 0u64;
+            for name in files {
+                check()?;
+                let mime = youtube_type(id, &name).ok_or("YouTube 素材名与作品不符")?;
+                let mut file = open_file(&stage, Path::new(&name))?;
+                let identity = identify(&file)?;
+                let limit = if mime == "text/vtt" {
+                    8 * 1024 * 1024
+                } else if mime == "application/json" {
+                    128 * 1024
+                } else {
+                    VIDEO_LIMIT
+                };
+                let bytes = file.metadata()?.len();
+                if identity.links != 1 || !(12..=limit).contains(&bytes) {
+                    return Err("YouTube 暂存素材超限或身份不符".into());
+                }
+                total = total
+                    .checked_add(bytes)
+                    .filter(|total| *total <= remaining)
+                    .ok_or("本批达到 2 GiB 容量上限")?;
+                let mut prefix = [0; 16];
+                let prefix = &mut prefix[..bytes.min(16) as usize];
+                file.read_exact(prefix)?;
+                if !signature_matches(prefix, mime) {
+                    return Err("YouTube 素材格式与登记类型不符".into());
+                }
+                let mut hash = Sha256::new();
+                hash.update(&*prefix);
+                if std::io::copy(&mut file.take(bytes - prefix.len() as u64 + 1), &mut hash)?
+                    != bytes - prefix.len() as u64
+                {
+                    return Err("YouTube 素材在校验期间发生变化".into());
+                }
+                let proof = json!({"name":name,"mime":mime,"bytes":bytes,"sha256":format!("{:x}", hash.finalize())});
+                observed.push((name, identity, proof));
+            }
+            let mut moved = 0;
+            let publish = (|| -> Result<(), Box<dyn Error>> {
+                for (name, identity, _) in &observed {
+                    check()?;
+                    move_owned(&stage, name, &self.dir, name, identity)?;
+                    moved += 1;
+                }
+                check()
+            })();
+            if let Err(error) = publish {
+                for (name, identity, _) in observed[..moved].iter().rev() {
+                    move_owned(&self.dir, name, &stage, name, identity)?;
+                }
+                return Err(error);
+            }
+            Ok((
+                article,
+                observed.into_iter().map(|(_, _, proof)| proof).collect(),
+                total,
+            ))
+        })();
+        if !crate::file_identity::matches_directory(&temp, &identity) {
+            return Err("YouTube 暂存目录已发生变化，已保留现场".into());
+        }
+        if stage.remove_open_dir_all().is_err() {
+            eprintln!("YouTube 任务暂存目录清理未确认");
+        }
+        result
+    }
+
     pub(crate) fn save_download(
         &self,
         workspace: &Workspace,

@@ -27,6 +27,8 @@ mod research_batch;
 mod research_control;
 mod research_feedback;
 mod research_media;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod research_youtube;
 mod research_topics;
 mod knowledge;
 mod github;
@@ -1795,7 +1797,7 @@ async fn queue_research(backend: Arc<Backend>, project: String, input: Value) ->
             let work_control = Arc::clone(&control);
             let finished = tokio::task::spawn_blocking(move || {
                 if batch {
-                    research_batch::run(run, &worker.workspace, urls, &work_control).is_ok()
+                    research_batch::run(run, &worker.workspace, worker.engine.runtime.resources(), urls, &work_control).is_ok()
                 } else {
                     let result = public_web::research::collect(&urls[0], Arc::clone(&work_control));
                     if work_control.stopping() {
