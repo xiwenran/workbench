@@ -162,7 +162,7 @@ pub(crate) fn read(engine: &Engine, workspace: &crate::workspace::Workspace, id:
     let turns: Vec<_> = native_turns
         .iter()
         .map(|turn| {
-            let mut display = public_value(turn, 0);
+            let mut display = public_history_turn(turn);
             if let Some(link) = &link {
                 match crate::visual_output::adopt_turn(engine, workspace, link, &cwd, turn) {
                     Ok(Some(group)) => display["visualGroup"] = group,
@@ -214,6 +214,43 @@ pub(crate) fn valid_history_cursor(value: &str) -> bool {
     !value.is_empty() && value.len() <= 4096 && !value.chars().any(char::is_control)
 }
 
+fn public_history_turn(turn: &Value) -> Value {
+    let Some(fields) = turn.as_object() else {
+        return public_value(turn, 0);
+    };
+    Value::Object(
+        fields.iter().filter(|(key, _)| !private_field(key)).map(|(key, value)| {
+            let Some(items) = value.as_array().filter(|_| key == "items") else {
+                return (key.clone(), public_value(value, 1));
+            };
+            let display = items.iter().enumerate().filter_map(|(index, item)| {
+                let visible = matches!(item["type"].as_str(),
+                    Some("userMessage" | "agentMessage" | "exitedReviewMode" | "contextCompaction"));
+                (index < PUBLIC_ARRAY_LIMIT || visible).then(|| public_history_item(item))
+            }).collect();
+            (key.clone(), Value::Array(display))
+        }).collect(),
+    )
+}
+
+fn public_history_item(item: &Value) -> Value {
+    let (Some(fields), Some(content)) = (item.as_object(), item["content"].as_array()) else {
+        return public_value(item, 2);
+    };
+    if item["type"] != "userMessage" {
+        return public_value(item, 2);
+    }
+    let mut display = fields.iter().filter(|(key, _)| *key != "content" && !private_field(key))
+        .map(|(key, value)| (key.clone(), public_value(value, 3))).collect::<serde_json::Map<_, _>>();
+    display.insert("content".into(), Value::Array(content.iter().enumerate().filter_map(|(index, entry)| {
+        let visible = matches!(entry["type"].as_str(), Some("text" | "localImage"));
+        (index < PUBLIC_ARRAY_LIMIT || visible).then(|| public_value(entry, 4))
+    }).collect()));
+    Value::Object(display)
+}
+
+const PUBLIC_ARRAY_LIMIT: usize = 100;
+
 pub(crate) fn public_value(value: &Value, depth: u8) -> Value {
     if let Some(text) = value.as_str() {
         return public_text(text).into();
@@ -225,7 +262,7 @@ pub(crate) fn public_value(value: &Value, depth: u8) -> Value {
         Value::Array(items) => Value::Array(
             items
                 .iter()
-                .take(100)
+                .take(PUBLIC_ARRAY_LIMIT)
                 .map(|item| public_value(item, depth + 1))
                 .collect(),
         ),
@@ -483,5 +520,30 @@ mod tests {
         assert_eq!(result["content"][2]["url"], "[媒体内容已隐藏]");
         assert_eq!(result["content"][3]["summary"], "可见");
         assert!(!result.to_string().contains("private"));
+    }
+
+    #[test]
+    fn public_history_keeps_visible_messages_after_the_tool_output_limit() {
+        let mut items = vec![json!({"type":"commandExecution","output":"fixture"}); PUBLIC_ARRAY_LIMIT + 2];
+        let mut content = vec![json!({"type":"unknown","bytes":"private"}); PUBLIC_ARRAY_LIMIT + 2];
+        content.extend([
+            json!({"type":"text","text":"后续补充"}),
+            json!({"type":"localImage","path":"新附件.png","bytes":"private"}),
+        ]);
+        items.extend([
+            json!({"type":"userMessage","id":"follow-up","content":content}),
+            json!({"type":"agentMessage","id":"reply","text":"最终回复<workbench-lark>private</workbench-lark>","token":"private"}),
+            json!({"type":"exitedReviewMode","id":"review","review":"审查结果"}),
+            json!({"type":"contextCompaction","id":"compact"}),
+        ]);
+        let display = public_history_turn(&json!({"id":"fixture","items":items}));
+        let rows = display["items"].as_array().unwrap();
+        assert_eq!(rows.len(), PUBLIC_ARRAY_LIMIT + 4);
+        assert_eq!(rows[PUBLIC_ARRAY_LIMIT]["content"][PUBLIC_ARRAY_LIMIT]["text"], "后续补充");
+        assert_eq!(rows[PUBLIC_ARRAY_LIMIT]["content"][PUBLIC_ARRAY_LIMIT + 1]["path"], "新附件.png");
+        assert_eq!(rows[PUBLIC_ARRAY_LIMIT + 1]["text"], "最终回复");
+        assert_eq!(rows[PUBLIC_ARRAY_LIMIT + 2]["review"], "审查结果");
+        assert_eq!(rows.last().unwrap()["id"], "compact");
+        assert!(!display.to_string().contains("private"));
     }
 }
