@@ -739,6 +739,11 @@ upload({threadId:worktreeThread,turns:[historyTurn('earlier','更早记录'),...
   (p,l)=>wasm.receive(reads.at(-1)[1],200,p,l));
 assert.match(markup.get(4),/更早记录.*最新记录/);
 assert.equal(markup.get(4).match(/最新记录/g).length,1);
+upload({turnId:'earlier',itemId:'earlier-message'},wasm.save_history_reply);
+assert.deepEqual(writes.at(-1).slice(0,2),['/api/history/save-reply',{
+  threadId:worktreeThread,turnId:'earlier',itemId:'earlier-message',before:'cursor +/'
+}]);
+upload({error:'隔离回执'},(p,l)=>wasm.receive(writes.at(-1)[2],400,p,l));
 transferText(worktreeThread,wasm.open_thread);
 receiveHistory(worktreeThread,[...latestPage,historyTurn('new','刷新后的记录')],null,{nextCursor:'new-latest'});
 assert.match(markup.get(4),/更早记录.*最新记录.*刷新后的记录/);

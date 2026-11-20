@@ -1,11 +1,16 @@
 use super::{get, next_request, set_markup, transcript, COMPOSER, TRANSCRIPT};
 use serde_json::Value;
-use std::{cell::RefCell, collections::HashSet};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 #[derive(Default)]
 struct History {
     thread: String,
     turns: Vec<Value>,
+    before: HashMap<String, Rc<str>>,
     linked: bool,
     next: Option<String>,
     pending: Option<(u32, String)>,
@@ -38,7 +43,16 @@ pub(super) fn recent(thread: &str, data: &mut Value) {
         let keep = first
             .and_then(|first| state.turns.iter().position(|turn| turn["id"] == first))
             .unwrap_or(0);
-        state.turns.truncate(keep);
+        let History {
+            turns: existing,
+            before,
+            ..
+        } = &mut *state;
+        for turn in existing.drain(keep..) {
+            if let Some(id) = turn["id"].as_str() {
+                before.remove(id);
+            }
+        }
         state.turns.extend(turns);
         state.linked = data["link"].is_object();
         if keep == 0 {
@@ -51,6 +65,16 @@ pub(super) fn recent(thread: &str, data: &mut Value) {
         }
         state.render();
     });
+}
+
+pub(super) fn before_for_turn(thread: &str, turn: &str) -> Option<String> {
+    WINDOW.with(|state| {
+        let state = state.borrow();
+        if state.thread != thread {
+            return None;
+        }
+        state.before.get(turn).map(|cursor| cursor.to_string())
+    })
 }
 
 #[no_mangle]
@@ -102,6 +126,10 @@ pub(super) fn receive(request: u32, status: u32, value: Option<&Value>) -> bool 
                 .filter(|turn| turn["id"].as_str().is_some_and(|id| known.insert(id)))
                 .cloned()
                 .collect::<Vec<_>>();
+            let before = Rc::<str>::from(cursor);
+            for id in earlier.iter().filter_map(|turn| turn["id"].as_str()) {
+                state.before.insert(id.to_owned(), Rc::clone(&before));
+            }
             earlier.append(&mut state.turns);
             state.turns = earlier;
             state.next = page["nextCursor"].as_str().map(str::to_owned);

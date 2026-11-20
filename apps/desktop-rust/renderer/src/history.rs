@@ -195,9 +195,13 @@ pub unsafe extern "C" fn save_history_reply(ptr: *mut u8, len: usize) {
         return;
     }
     save_notice("正在保存这段文字…");
+    let mut input = json!({"threadId":thread,"turnId":turn,"itemId":item});
+    if let Some(before) = super::conversation_pages::before_for_turn(&thread, turn) {
+        input["before"] = before.into();
+    }
     request_post(
         "/api/history/save-reply",
-        &json!({"threadId":thread,"turnId":turn,"itemId":item}),
+        &input,
         request,
     );
 }

@@ -25,6 +25,7 @@ pub(crate) fn saved_reply(
     thread: &str,
     turn: &str,
     item: &str,
+    before: Option<&str>,
 ) -> Result<(String, Option<String>), String> {
     if !is_thread_id(thread)
         || [turn, item].into_iter().any(|id| id.is_empty() || id.len() > 512 || id.contains('\0'))
@@ -33,24 +34,58 @@ pub(crate) fn saved_reply(
     }
     let link = index::links(engine)?.remove(thread).ok_or("此会话尚未登记到工作台")?;
     let server = engine.server()?;
-    let data = server.request("thread/read", json!({"threadId":thread, "includeTurns":true}))?;
+    let data = server.request("thread/read", json!({"threadId":thread, "includeTurns":false}))?;
     if data["thread"]["id"] != thread || data["thread"]["cwd"] != link["cwd"] {
         return Err("原生会话归属不符".into());
     }
-    let text = data["thread"]["turns"].as_array().into_iter().flatten()
-        .find(|row| {
-            row["id"] == turn
-                && matches!(row["status"].as_str(), Some("completed" | "interrupted" | "failed" | "cancelled"))
-        })
-        .and_then(|row| row["items"].as_array())
-        .and_then(|rows| rows.iter().find(|row| row["id"] == item && row["type"] == "agentMessage"))
-        .and_then(|row| row["text"].as_str()).ok_or("回复尚未结束或无法读取正文")?;
-    let visible = crate::conversation_text::ProtocolFilter::default().push(text);
+    let text = find_reply(turn, item, before, |cursor| native_turn_page(&server, thread, cursor))?;
+    let visible = crate::conversation_text::ProtocolFilter::default().push(&text);
     let visible = public_text_with_limit(&visible, usize::MAX);
     if visible.trim().is_empty() {
         return Err("回复没有可保存的正文".into());
     }
     Ok((visible, link["projectId"].as_str().map(str::to_owned)))
+}
+
+fn find_reply(
+    turn: &str,
+    item: &str,
+    before: Option<&str>,
+    mut load: impl FnMut(Option<&str>) -> Result<TurnPage, String>,
+) -> Result<String, String> {
+    let at = |page: TurnPage| -> (Option<Result<String, String>>, Option<String>) {
+        let reply = page.turns.into_iter().find(|row| row["id"] == turn).map(|row| {
+            if !matches!(row["status"].as_str(), Some("completed" | "interrupted" | "failed" | "cancelled")) {
+                return Err("回复尚未结束或无法读取正文".into());
+            }
+            row["items"].as_array().into_iter().flatten()
+                .find(|row| row["id"] == item && row["type"] == "agentMessage")
+                .and_then(|row| row["text"].as_str()).map(str::to_owned)
+                .ok_or_else(|| "回复尚未结束或无法读取正文".into())
+        });
+        (reply, page.next)
+    };
+
+    if let Some(before) = before {
+        if let Ok(page) = load(Some(before)) {
+            if let (Some(reply), _) = at(page) {
+                return reply;
+            }
+        }
+    }
+    let mut cursor = None;
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        let (reply, next) = at(load(cursor.as_deref())?);
+        if let Some(reply) = reply {
+            return reply;
+        }
+        let next = next.ok_or("回复尚未结束或无法读取正文")?;
+        if !seen.insert(next.clone()) {
+            return Err("会话分页位置无效".into());
+        }
+        cursor = Some(next);
+    }
 }
 
 pub fn is_thread_id(id: &str) -> bool {
@@ -79,6 +114,26 @@ pub(crate) enum HistoryQuery {
     Older(String),
 }
 
+struct TurnPage {
+    turns: Vec<Value>,
+    next: Option<String>,
+}
+
+fn native_turn_page(server: &crate::codex::AppServer, id: &str, cursor: Option<&str>) -> Result<TurnPage, String> {
+    let mut page = match server.request("thread/turns/list", json!({"threadId":id,"cursor":cursor,"limit":20,"sortDirection":"desc","itemsView":"full"})) {
+        Ok(page) => page,
+        Err(message) if cursor.is_none() && message.starts_with(&format!("Codex -32600: thread {id} is not materialized yet;")) => json!({"data":[]}),
+        Err(message) => return Err(message),
+    };
+    let Value::Array(turns) = page["data"].take() else { return Err("会话分页格式无效".into()) };
+    let next = match page["nextCursor"].take() {
+        Value::Null => None,
+        Value::String(next) if valid_history_cursor(&next) && Some(next.as_str()) != cursor && !turns.is_empty() => Some(next),
+        _ => return Err("会话分页位置无效".into()),
+    };
+    Ok(TurnPage { turns, next })
+}
+
 pub(crate) fn read(engine: &Engine, workspace: &crate::workspace::Workspace, id: &str, query: HistoryQuery) -> Result<Value, String> {
     let server = engine.server()?;
     let full = matches!(query, HistoryQuery::Full);
@@ -93,22 +148,11 @@ pub(crate) fn read(engine: &Engine, workspace: &crate::workspace::Workspace, id:
     let (native_turns, next_cursor) = if full {
         let turns = thread.remove("turns").unwrap_or_else(|| json!([]));
         let Value::Array(turns) = turns else { return Err("会话回合格式无效".into()) };
-        (turns, Value::Null)
+        (turns, None)
     } else {
         thread.remove("turns");
         let cursor = match &query { HistoryQuery::Older(cursor) => Some(cursor.as_str()), _ => None };
-        let mut page = match server.request("thread/turns/list", json!({"threadId":id,"cursor":cursor,"limit":20,"sortDirection":"desc","itemsView":"full"})) {
-            Ok(page) => page,
-            Err(message) if cursor.is_none() && message.starts_with(&format!("Codex -32600: thread {id} is not materialized yet;")) => json!({"data":[]}),
-            Err(message) => return Err(message),
-        };
-        let Value::Array(mut turns) = page["data"].take() else { return Err("会话分页格式无效".into()) };
-        let next = page["nextCursor"].take();
-        if !next.is_null() && !next.as_str().is_some_and(|next| {
-            valid_history_cursor(next) && Some(next) != cursor && !turns.is_empty()
-        }) {
-            return Err("会话分页位置无效".into());
-        }
+        let TurnPage { mut turns, next } = native_turn_page(&server, id, cursor)?;
         turns.reverse();
         (turns, next)
     };
@@ -150,7 +194,7 @@ pub(crate) fn read(engine: &Engine, workspace: &crate::workspace::Workspace, id:
     }
     let mut result = json!({"thread":thread,"turns":turns});
     if !full {
-        result["nextCursor"] = next_cursor;
+        result["nextCursor"] = json!(next_cursor);
     }
     if let Some(link) = link {
         if link["cwd"] == cwd {
@@ -294,6 +338,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn saved_reply_uses_the_displayed_page_and_retries_an_expired_cursor_from_the_start() {
+        let target = json!({"id":"earlier","status":"completed","items":[{"type":"agentMessage","id":"reply","text":"旧回复正文"}]});
+        let mut calls = Vec::new();
+        let reply = find_reply("earlier", "reply", Some("page"), |cursor| {
+            calls.push(cursor.map(str::to_owned));
+            Ok(TurnPage { turns: vec![target.clone()], next: None })
+        });
+        assert_eq!(reply.unwrap(), "旧回复正文");
+        assert_eq!(calls, [Some("page".to_owned())]);
+
+        calls.clear();
+        let reply = find_reply("earlier", "reply", Some("expired"), |cursor| {
+            calls.push(cursor.map(str::to_owned));
+            match cursor {
+                Some("expired") => Err("游标已变化".into()),
+                None => Ok(TurnPage { turns: vec![json!({"id":"later"})], next: Some("older".into()) }),
+                Some("older") => Ok(TurnPage { turns: vec![target.clone()], next: None }),
+                _ => panic!("意外的分页请求"),
+            }
+        });
+        assert_eq!(reply.unwrap(), "旧回复正文");
+        assert_eq!(calls, [Some("expired".to_owned()), None, Some("older".to_owned())]);
+
+        let stale = find_reply("earlier", "reply", None, |_| {
+            let mut active = target.clone();
+            active["status"] = "inProgress".into();
+            Ok(TurnPage { turns: vec![active], next: None })
+        });
+        assert!(stale.is_err());
+    }
+
+    #[test]
     #[ignore = "requires the bundled runtime and an isolated legacy reply fixture"]
     fn saves_the_full_native_reply_and_confirms_the_legacy_record() {
         use crate::{codex::Runtime, profile::safe_subdir, workspace::{history, Workspace}};
@@ -321,7 +397,7 @@ mod tests {
             turn["items"].as_array()?.iter().find(|item| item["type"] == "agentMessage")
                 .map(|item| (turn["id"].as_str().unwrap(), item["id"].as_str().unwrap(), item["text"].as_str().unwrap()))
         }).expect("native reply in the fixture");
-        let (text, project) = saved_reply(&engine, thread, turn, message).unwrap();
+        let (text, project) = saved_reply(&engine, thread, turn, message, None).unwrap();
         assert_eq!(text, expected);
         let saved = history::save_reply(&workspace, project.as_deref(), thread, turn, message, &text).unwrap();
         let project_id = saved["item"]["projectId"].as_str().unwrap();

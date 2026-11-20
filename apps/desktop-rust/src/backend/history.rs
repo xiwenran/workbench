@@ -180,10 +180,13 @@ pub(super) async fn change(
                 .ok_or("缺少创作记录编号")
         };
         match action {
-            Change::SaveReply if fields.len() == 3 => {
+            Change::SaveReply if fields.len() == 3 || (fields.len() == 4 && fields.contains_key("before")) => {
                 let (thread, turn, item) = (read("threadId")?, read("turnId")?, read("itemId")?);
+                let before = fields.get("before").map(|cursor| {
+                    cursor.as_str().filter(|value| crate::conversations::valid_history_cursor(value)).ok_or("会话分页位置无效")
+                }).transpose()?;
                 let (text, project) =
-                    crate::conversations::saved_reply(&backend.engine, thread, turn, item)?;
+                    crate::conversations::saved_reply(&backend.engine, thread, turn, item, before)?;
                 history::save_reply(
                     &backend.workspace,
                     project.as_deref(),

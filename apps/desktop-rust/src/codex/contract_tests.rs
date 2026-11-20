@@ -433,6 +433,22 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
     let earlier: Value = serde_json::from_str(earlier.split_once("\r\n\r\n").unwrap().1).unwrap();
     assert_eq!(earlier["threadId"], new_thread);
     assert_eq!(earlier["turns"].as_array().unwrap().last().unwrap()["id"], queued_turn);
+    let native_reply = history["data"][0]["items"].as_array().unwrap().iter()
+        .find(|item| item["type"] == "agentMessage").unwrap();
+    let save = |before| post(&origin, "/api/history/save-reply", &session, &json!({
+        "threadId":new_thread,"turnId":queued_turn,"itemId":native_reply["id"],"before":before
+    }).to_string());
+    let saved = save(cursor);
+    assert!(saved.starts_with("HTTP/1.1 200"), "{saved}");
+    let saved: Value = serde_json::from_str(saved.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let retried = save("expired-fixture-cursor");
+    let retried: Value = serde_json::from_str(retried.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert!(saved["item"]["id"].is_string());
+    assert_eq!(saved["item"]["id"], retried["item"]["id"]);
+    let detail = format!("/api/history/detail?projectId={}&id={}", saved["item"]["projectId"].as_str().unwrap(), saved["item"]["id"].as_str().unwrap());
+    let saved_body = empty_request("GET", &origin, &detail, &session);
+    let saved_body: Value = serde_json::from_str(saved_body.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(saved_body["text"], native_reply["text"]);
     let continues = server.subscribe();
     let continued = post(&origin, &turns, &session, r#"{"text":"压缩后在同一个会话继续。","submissionId":"00000000-0000-4000-8000-000000000047"}"#);
     assert!(continued.starts_with("HTTP/1.1 201"), "{continued}");
