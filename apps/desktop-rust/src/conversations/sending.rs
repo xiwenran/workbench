@@ -20,7 +20,12 @@ pub const QUEUE_UNCONFIRMED: &str = "待发送消息的提交状态未确认，�
 pub const LEGACY_POLICY_CHANGED: &str = "旧会话权限选择已变化，请刷新会话后确认再发送";
 
 pub fn create(engine: &Engine, workspace: &Workspace, input: &Value) -> Result<Value, String> {
-    require_fields(input, &["cwd", "projectId"])?;
+    require_fields(input, &["cwd", "projectId", "access"])?;
+    let write = match input.get("access").map(Value::as_str) {
+        None | Some(Some("read-only")) => false,
+        Some(Some("workspace")) => true,
+        _ => return Err("会话访问范围无效".into()),
+    };
     let cwd = input["cwd"]
         .as_str()
         .filter(|path| Path::new(path).is_absolute())
@@ -61,7 +66,10 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value) -> Result<V
             return Err("请先登记工作目录".into());
         }
     }
-    create_resolved(engine, &cwd, input.get("projectId").and_then(Value::as_str), None, publishing)
+    if write && publishing {
+        return Err("业务会话使用已登记的权限".into());
+    }
+    create_resolved(engine, &cwd, input.get("projectId").and_then(Value::as_str), None, publishing, write)
 }
 
 pub(crate) fn continue_from_history(
@@ -126,17 +134,28 @@ pub(crate) fn open_project_workflow(
         let server = engine.server()?;
         Ok(json!({"thread":read_linked_thread(&server, thread, &link)?,"link":link}))
     } else {
-        create_resolved(engine, cwd, Some(project), Some(origin), false)
+        create_resolved(engine, cwd, Some(project), Some(origin), false, false)
     }
 }
 
-fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>, publishing: bool) -> Result<Value, String> {
+fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>, publishing: bool, write: bool) -> Result<Value, String> {
+    let workspace = write.then(|| {
+        let file = crate::file_identity::open_read_only(cwd).map_err(|_| "工作目录暂不可用")?;
+        let identity = crate::file_identity::identify(&file).map_err(|_| "无法确认工作目录身份")?;
+        if !crate::file_identity::matches_directory(cwd, &identity) {
+            return Err("工作目录已变化，请刷新后重试");
+        }
+        Ok(identity)
+    }).transpose()?;
     let mut records = index::records(engine)?;
     let server = engine.server()?;
     // Native goal continuations can start a turn outside the workbench's mutation lock.
     // Keep them disabled until interrupt can target a turn atomically across that boundary.
     let mut input = json!({"cwd":cwd,"approvalPolicy":"never","approvalsReviewer":"user",
         "sandbox":"read-only","historyMode":"legacy","config":{"features.goals":false}});
+    if write {
+        input["approvalPolicy"] = "on-request".into();
+    }
     let product_tool = history_source.as_ref().is_some_and(|source|
         matches!(source["productWorkspace"]["task"].as_str(),Some("drive"|"upload")));
     let mobile_tool = history_source.as_ref().and_then(mobile_note_id).is_some();
@@ -148,7 +167,7 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
         input["dynamicTools"] = json!([crate::backend::mobile_tool_spec()]);
     }
     let response = server.request("thread/start", input)?;
-    verify_policy(&response)?;
+    verify_thread_policy(&response, write)?;
     let thread = &response["thread"];
     let id = thread["id"]
         .as_str()
@@ -164,6 +183,13 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
         .map_err(|error| error.to_string())?;
     let mut link = json!({"threadId":id,"cwd":cwd,"provider":"openai","createdAt":created,"rustReadOnly":true,
         "rustConnection":server.connection_nonce()});
+    if let Some(identity) = workspace {
+        if !crate::file_identity::matches_directory(cwd, &identity) {
+            return Err("工作目录已变化，请刷新后重试".into());
+        }
+        link["rustReadOnly"] = false.into();
+        link["rustWorkspaceWrite"] = json!(identity);
+    }
     if let Some(project) = project {
         link["projectId"] = project.into();
     }
@@ -304,8 +330,9 @@ fn send_turn(
         || links.get(id).is_some_and(super::wechat::restricted));
     let link = links
         .get(id)
-        .filter(|link| (legacy.is_some() && link["chatAnalysis"].is_null()) || plain_read_only(link) || chat_analysis)
+        .filter(|link| (legacy.is_some() && link["chatAnalysis"].is_null()) || plain_managed(link) || chat_analysis)
         .ok_or("此会话的规则及权限尚未迁移，无法继续发送")?;
+    let writable = if legacy.is_none() { writable_directory(link)? } else { None };
     let mut digest = if attachments.is_empty() {
         format!("{:x}", Sha256::digest(text.as_bytes()))
     } else {
@@ -428,7 +455,7 @@ fn send_turn(
         } else if chat_analysis {
             super::wechat::prepare_followup(&server, id, link, &thread, legacy_wechat.as_ref())?;
         } else {
-            prepare_read_only(&server, id, link)?;
+            prepare_managed(&server, id, link, writable.is_some())?;
         }
         server
     };
@@ -473,6 +500,14 @@ fn send_turn(
     } else {
         let mut params = legacy_turn_params.unwrap_or_else(|| json!({
             "sandboxPolicy":{"type":"readOnly","networkAccess":false},"approvalPolicy":"never","approvalsReviewer":"user","environments":[]}));
+        if let Some(cwd) = &writable {
+            writable_directory(link)?;
+            params.as_object_mut().expect("turn params").remove("environments");
+            params["cwd"] = json!(cwd);
+            params["approvalPolicy"] = "on-request".into();
+            params["sandboxPolicy"] = json!({"type":"workspaceWrite","writableRoots":[cwd],
+                "networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true});
+        }
         params["threadId"] = id.into();
         params["input"] = native_input.into();
         if let Some(choice) = choice {
@@ -561,9 +596,9 @@ pub fn compact(engine: &Engine, workspace: &Workspace, id: &str, input: &Value) 
         .get(id)
         .filter(|link| {
             if expected_policy.is_some() {
-                link["rustReadOnly"] != true && link["chatAnalysis"].is_null()
+                link["rustReadOnly"] != true && link["rustWorkspaceWrite"].is_null() && link["chatAnalysis"].is_null()
             } else {
-                plain_read_only(link)
+                plain_managed(link)
             }
         })
         .ok_or("此会话的规则及权限尚未迁移，无法发起压缩")?;
@@ -584,14 +619,15 @@ pub fn compact(engine: &Engine, workspace: &Workspace, id: &str, input: &Value) 
         policy.prepare(engine, &server, &thread, link)?;
         verify_legacy_policy(engine, workspace, id, expected)?;
     } else {
-        prepare_read_only(&server, id, link)?;
+        let writable = writable_directory(link)?.is_some();
+        prepare_managed(&server, id, link, writable)?;
     }
     server.compact(id)?;
     Ok(json!({"ok":true}))
 }
 
-fn plain_read_only(link: &Value) -> bool {
-    link["rustReadOnly"] == true
+fn plain_managed(link: &Value) -> bool {
+    (link["rustReadOnly"] == true || link["rustWorkspaceWrite"].is_object())
         && [
             "controllerContinuation",
             "hostTask",
@@ -603,6 +639,22 @@ fn plain_read_only(link: &Value) -> bool {
         ]
         .iter()
         .all(|field| link[*field].is_null())
+}
+
+fn plain_read_only(link: &Value) -> bool {
+    link["rustReadOnly"] == true && plain_managed(link)
+}
+
+fn writable_directory(link: &Value) -> Result<Option<PathBuf>, String> {
+    if link["rustWorkspaceWrite"].is_null() {
+        return Ok(None);
+    }
+    let identity = serde_json::from_value(link["rustWorkspaceWrite"].clone()).map_err(|_| "工作目录身份无效")?;
+    let cwd = link["cwd"].as_str().map(PathBuf::from).ok_or("原会话工作目录无效")?;
+    if link["rustReadOnly"] == true || !crate::file_identity::matches_directory(&cwd, &identity) {
+        return Err("原会话的工作目录已变化，请重新选择目录".into());
+    }
+    Ok(Some(cwd))
 }
 
 pub(crate) fn publishing_tool_project(engine: &Engine, thread: &str) -> Result<Option<(String, PathBuf)>, String> {
@@ -652,11 +704,12 @@ pub(crate) fn mobile_tool_project(engine: &Engine, thread: &str) -> Result<Optio
     Ok(Some((project.into(), cwd, note.into(), run)))
 }
 
-fn prepare_read_only(server: &AppServer, id: &str, link: &Value) -> Result<(), String> {
+fn prepare_managed(server: &AppServer, id: &str, link: &Value, write: bool) -> Result<(), String> {
     if link["rustConnection"] != server.connection_nonce() {
-        let resumed = server.request("thread/resume", json!({"threadId":id,"excludeTurns":true,"sandbox":"read-only","approvalPolicy":"never","approvalsReviewer":"user","deferGoalContinuation":true,
+        let approval = if write { "on-request" } else { "never" };
+        let resumed = server.request("thread/resume", json!({"threadId":id,"excludeTurns":true,"sandbox":"read-only","approvalPolicy":approval,"approvalsReviewer":"user","deferGoalContinuation":true,
             "config":{"features.goals":false}}))?;
-        verify_policy(&resumed)?;
+        verify_thread_policy(&resumed, write)?;
         if resumed["thread"]["id"] != id || resumed["thread"]["cwd"] != link["cwd"] {
             return Err("恢复的原生会话归属不符".into());
         }
@@ -668,7 +721,7 @@ pub fn queue_target(engine: &Engine, id: &str, previous: &str) -> Result<Arc<App
     let links = index::links(engine)?;
     let link = links
         .get(id)
-        .filter(|link| link["rustReadOnly"] == true)
+        .filter(|link| link["rustReadOnly"] == true || link["rustWorkspaceWrite"].is_object())
         .ok_or("当前会话尚未接入排队")?;
     let (server, owned) = current_turn(engine, id, previous, link)?;
     if !owned.can_steer {
@@ -802,9 +855,14 @@ fn require_fields(input: &Value, allowed: &[&str]) -> Result<(), String> {
 }
 
 pub(super) fn verify_policy(response: &Value) -> Result<(), String> {
+    verify_thread_policy(response, false)
+}
+
+fn verify_thread_policy(response: &Value, write: bool) -> Result<(), String> {
+    let approval = if write { "on-request" } else { "never" };
     if response["sandbox"]["type"] != "readOnly"
         || response["sandbox"]["networkAccess"] != false
-        || response["approvalPolicy"] != "never"
+        || response["approvalPolicy"] != approval
         || response["approvalsReviewer"] != "user"
     {
         return Err("原生引擎返回的只读执行权限与请求不符".into());

@@ -5017,6 +5017,11 @@ try {
   });
   document.getElementById('register-directory').addEventListener('click', () => wasm.request_directory());
   document.getElementById('directory-list').addEventListener('click', event => {
+    const workspace = event.target.closest('button[data-create-workspace-cwd]');
+    if (workspace && event.isTrusted) {
+      transfer(workspace.dataset.createWorkspaceCwd, wasm.create_workspace_conversation);
+      return;
+    }
     const button = event.target.closest('button[data-create-cwd]');
     if (button) transfer(button.dataset.createCwd, (ptr, len) => wasm.create_conversation(ptr, len));
   });

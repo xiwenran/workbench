@@ -767,3 +767,18 @@ assert.match(markup.get(11),/查看地址并打开/);
 wasm.respond_to_approval(mcpGeneration,verificationKey,2);
 assert.deepEqual(writes.at(-1).slice(0,2),[`/api/conversations/${environmentThread}/approvals/fixture-verification`,
   {connectionNonce:'native-fixture',action:'decline'}]);
+transferText(cwdFixture,wasm.create_workspace_conversation);
+assert.deepEqual(writes.at(-1).slice(0,2),['/api/conversations',{cwd:cwdFixture,access:'workspace'}]);
+const writableThread = '00000000-0000-4000-8000-000000000103';
+const currentDirectoryLink = {cwd:cwdFixture,rustWorkspaceWrite:{device:1,inode:3,links:1}};
+upload({thread:{id:writableThread,cwd:cwdFixture},link:currentDirectoryLink},
+  (p,l)=>wasm.receive(writes.at(-1)[2],201,p,l));
+assert.equal(reads.at(-1)[0],`/api/conversations/${writableThread}?recent=1`);
+receiveHistory(writableThread,[],currentDirectoryLink,{status:{type:'idle'}});
+assert.equal(composer.enabled,true);
+assert.equal(composer.legacyPermissions,':workspace');
+transferText('写到项目目录',wasm.set_draft);
+send('00000000-0000-4000-8000-000000000104');
+assert.equal(writes.at(-1)[0],`/api/conversations/${writableThread}/turns`);
+assert.equal(writes.at(-1)[1].text,'写到项目目录');
+assert.equal(writes.at(-1)[1].legacyPolicy,undefined);

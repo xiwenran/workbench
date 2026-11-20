@@ -491,7 +491,7 @@ fn render_composer() {
         serde_json::json!({"enabled":draft.is_some_and(|draft| draft.enabled),"textOnly":draft.is_some_and(|draft| draft.text_only),"selection":composer.selection,"thread":current,"attachments":files,"storedDraftReady":composer.loaded,
             "projectLinked":draft.is_some_and(|draft| draft.project_linked),
             "execution":draft.and_then(|draft| composer.execution_state(draft)),
-            "legacyPermissions":draft.map(|draft| &draft.legacy_policy["permissions"]),"legacyNotice":draft.map(|draft| draft.legacy_notice.as_str()),
+            "legacyPermissions":draft.and_then(|draft| if draft.workspace_write { Some(":workspace") } else { draft.legacy_policy["permissions"].as_str() }),"legacyNotice":draft.map(|draft| draft.legacy_notice.as_str()),
             "disabled":draft.is_some_and(|draft| !draft.can_send()),
             "canCompact":draft.is_some_and(|draft| draft.can_compact()),
             "compacting":draft.is_some_and(|draft| draft.compacting()),
@@ -549,13 +549,15 @@ fn receive_composer(request: u32, status: u32, value: Option<&Value>) -> bool {
             return composer
                 .creating
                 .take()
-                .map(|pending| (pending.selection == composer.selection, pending.worktree));
+                .map(|pending| (pending.selection == composer.selection, pending.worktree, pending.writable));
         }
         None
     });
-    if let Some((select, worktree)) = created {
+    if let Some((select, worktree, writable)) = created {
         if let Some(value) =
-            value.filter(|value| status == 201 && value["link"]["rustReadOnly"] == true)
+            value.filter(|value| status == 201 && if writable {
+                value["link"]["rustWorkspaceWrite"].is_object()
+            } else { value["link"]["rustReadOnly"] == true })
         {
             if let Some(id) = value["thread"]["id"].as_str().filter(|id| thread_id(id)) {
                 COMPOSER.with(|composer| composer.borrow_mut().update(id, value));
@@ -659,6 +661,15 @@ fn acknowledge_restored_queues() {
 
 #[no_mangle]
 pub unsafe extern "C" fn create_conversation(ptr: *mut u8, len: usize) {
+    create_directory_conversation(ptr, len, false);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn create_workspace_conversation(ptr: *mut u8, len: usize) {
+    create_directory_conversation(ptr, len, true);
+}
+
+unsafe fn create_directory_conversation(ptr: *mut u8, len: usize, writable: bool) {
     let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
     let Ok(cwd) = std::str::from_utf8(&bytes) else {
         return;
@@ -666,7 +677,9 @@ pub unsafe extern "C" fn create_conversation(ptr: *mut u8, len: usize) {
     if cwd.is_empty() {
         return;
     }
-    request_conversation(serde_json::json!({"cwd":cwd}));
+    let mut input = serde_json::json!({"cwd":cwd});
+    if writable { input["access"] = "workspace".into(); }
+    request_conversation(input);
 }
 
 #[no_mangle]
@@ -681,12 +694,13 @@ pub unsafe extern "C" fn create_publishing_conversation(ptr: *mut u8, len: usize
 fn request_conversation(input: Value) -> bool {
     let request = next_request();
     let worktree = input.get("worktreeOf").is_some();
+    let writable = input["access"] == "workspace";
     let accepted = COMPOSER.with(|composer| {
         let mut composer = composer.borrow_mut();
         if composer.creating.is_some() {
             return false;
         }
-        composer.creating = Some(composer::CreateRequest { id: request, selection: composer.selection, worktree });
+        composer.creating = Some(composer::CreateRequest { id: request, selection: composer.selection, worktree, writable });
         true
     });
     if !accepted {
@@ -1053,6 +1067,7 @@ fn show_directories(data: &Value) {
         )
         .expect("string formatting");
         if directory["status"] == "available" && !title.is_empty() {
+            write!(list, " <button type=\"button\" data-create-workspace-cwd=\"{}\">新建会话（请求批准）</button>", transcript::escape(title)).unwrap();
             write!(
                 list,
                 " <button type=\"button\" data-create-cwd=\"{}\">新建只读会话</button>",

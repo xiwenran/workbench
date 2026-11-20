@@ -791,6 +791,40 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
         assert!(last["exitCode"].is_number());
         assert_eq!(fs::read_to_string(&hook_probe).unwrap(), "trusted fixture ran\n");
     }
+    let writable = crate::profile::safe_subdir(&home, "writable-fixture").unwrap();
+    let directory = json!({"cwd":writable});
+    assert!(post(&origin, "/api/conversations/directories", &session, &directory.to_string()).starts_with("HTTP/1.1 201"));
+    assert!(post(&origin, "/api/conversations", &session, &json!({"cwd":writable,"access":"full"}).to_string()).starts_with("HTTP/1.1 400"));
+    let opened = post(&origin, "/api/conversations", &session, &json!({"cwd":writable,"access":"workspace"}).to_string());
+    assert!(opened.starts_with("HTTP/1.1 201"), "{opened}");
+    let opened: Value = serde_json::from_str(opened.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let writable_thread = opened["thread"]["id"].as_str().unwrap();
+    assert!(opened["link"]["rustWorkspaceWrite"].is_object());
+    let events = server.subscribe();
+    let route = format!("/api/conversations/{writable_thread}/turns");
+    let response = post(&origin, &route, &session, r#"{"text":"普通项目会话写入样本"}"#);
+    assert!(response.starts_with("HTTP/1.1 201"), "{response}");
+    let outcome: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let turn = outcome["turnId"].as_str().unwrap();
+    assert_eq!(wait_turn(&test_runtime, events, turn)["params"]["turn"]["status"], "completed");
+    let native = server.request("thread/read", json!({"threadId":writable_thread,"includeTurns":false})).unwrap();
+    let raw = fs::read_to_string(native["thread"]["path"].as_str().unwrap()).unwrap();
+    let context = raw.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|row| row["type"] == "turn_context" && row["payload"]["turn_id"] == turn).unwrap();
+    assert_eq!(context["payload"]["approval_policy"], "on-request");
+    assert_eq!(context["payload"]["sandbox_policy"]["type"], "workspace-write");
+    assert_ne!(context["payload"]["sandbox_policy"]["network_access"], true);
+    assert!(raw.contains("workspace-write-fixture"));
+    if cfg!(target_os = "macos") && raw.contains("sandbox-exec: sandbox_apply: Operation not permitted") {
+        eprintln!("当前隔离环境拒绝启动内层沙盒，项目实际落盘留待联测");
+    } else {
+        assert_eq!(fs::read_to_string(writable.join("project-fixture.txt")).unwrap().trim(), "fixture");
+    }
+    fs::rename(&writable, home.join("moved-writable-fixture")).unwrap();
+    fs::create_dir(&writable).unwrap();
+    let changed = post(&origin, &route, &session, r#"{"text":"普通项目会话写入样本"}"#);
+    assert!(changed.starts_with("HTTP/1.1 400") && changed.contains("工作目录已变化"), "{changed}");
+    assert!(!writable.join("project-fixture.txt").exists());
     drop(http);
     drop(server);
     shutdown.send(()).unwrap();
@@ -1116,7 +1150,8 @@ fn serve_fixture(
                                     }
                                     let number = count.fetch_add(1, Ordering::SeqCst);
                                     let approval = latest.contains("旧会话确认权限后手动发送") && !text.contains("legacy-approval-fixture");
-                                    Response::new(Full::new(Bytes::from(provider_response(number, approval))))
+                                    let write = latest.contains("普通项目会话写入样本") && !text.contains("workspace-write-fixture");
+                                    Response::new(Full::new(Bytes::from(provider_response(number, approval, write))))
                                 } else {
                                     let mut result = Response::new(Full::new(Bytes::new()));
                                     *result.status_mut() = StatusCode::NOT_FOUND;
@@ -1151,9 +1186,12 @@ fn fixture_mcp_response(message: &Value) -> Response<Full<Bytes>> {
         .body(Full::new(Bytes::from(json!({"jsonrpc":"2.0","id":message["id"],"result":result}).to_string()))).unwrap()
 }
 
-fn provider_response(number: usize, legacy_approval: bool) -> String {
+fn provider_response(number: usize, legacy_approval: bool, workspace_write: bool) -> String {
     let id = format!("fixture-response-{number}");
-    let item = if number == 0 || legacy_approval {
+    let item = if workspace_write {
+        json!({"type":"function_call","call_id":"workspace-write-fixture","name":"exec_command",
+            "arguments":json!({"cmd":"echo fixture > project-fixture.txt"}).to_string()})
+    } else if number == 0 || legacy_approval {
         let args = json!({"cmd":"echo isolated-fixture","sandbox_permissions":"require_escalated","justification":"Isolated approval test"});
         json!({"type":"function_call","call_id":if legacy_approval { "legacy-approval-fixture" } else { "approval-fixture" },"name":"exec_command","arguments":args.to_string()})
     } else {

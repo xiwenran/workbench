@@ -310,7 +310,7 @@ fn reviewable_turn(row: &Value, thread: &Value, turn: &Value, link: &Value) -> b
 }
 
 pub(super) fn supported_legacy_link(link: &Value) -> bool {
-    link["rustReadOnly"] != true && link["hostTaskTools"].is_null()
+    link["rustReadOnly"] != true && link["rustWorkspaceWrite"].is_null() && link["hostTaskTools"].is_null()
 }
 
 pub(crate) fn recovery_config(

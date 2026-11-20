@@ -17,11 +17,13 @@ pub(super) struct CreateRequest {
     pub id: u32,
     pub selection: u32,
     pub worktree: bool,
+    pub writable: bool,
 }
 
 #[derive(Default)]
 pub struct Draft {
     pub enabled: bool,
+    pub workspace_write: bool,
     pub text_only: bool,
     pub project_linked: bool,
     pub legacy_policy: Value,
@@ -125,8 +127,9 @@ impl Composer {
             .as_str()
             .unwrap_or_default()
             .into();
-        draft.enabled =
-            history["link"]["rustReadOnly"] == true || history["legacyWechatTextOnly"] == true || draft.legacy_policy["key"].is_string();
+        draft.workspace_write = history["link"]["rustWorkspaceWrite"].is_object();
+        draft.enabled = history["link"]["rustReadOnly"] == true || draft.workspace_write
+            || history["legacyWechatTextOnly"] == true || draft.legacy_policy["key"].is_string();
         draft.project_linked = history["link"]["projectId"].as_str().is_some_and(crate::thread_id);
         let status = &history["thread"]["status"];
         draft.compacting = history["compacting"] == true;

@@ -1075,7 +1075,7 @@ async fn route(
                             Ok(_) => history["legacyWechatTextOnly"] = true.into(),
                             Err(message) => history["legacySendUnavailable"] = message.into(),
                         }
-                    } else if history["link"].is_object() && history["link"]["rustReadOnly"] != true {
+                    } else if history["link"].is_object() && history["link"]["rustReadOnly"] != true && history["link"]["rustWorkspaceWrite"].is_null() {
                         match crate::conversations::legacy_send::offer(&backend.engine, &backend.workspace, &history["thread"], &history["link"]) {
                             Ok(policy) => history["legacySendPolicy"] = policy.summary(),
                             Err(message) => history["legacySendUnavailable"] = message.into(),
@@ -1291,6 +1291,9 @@ async fn sending_request(
             .map_err(|_| "会话操作暂不可用")?;
         match action {
             SendingAction::Start(thread) => {
+                if backend.closing.load(Ordering::Acquire) {
+                    return Err("工作台正在关闭，消息尚未发送".into());
+                }
                 let mut response = if input.get("legacyPolicy").is_some() {
                     crate::conversations::sending::legacy_turn(&backend.engine, &backend.workspace, &thread, &input, &backend.closing)?
                 } else {
