@@ -209,6 +209,8 @@ const settingsNav = document.getElementById('settings-nav');
 const githubSettings = document.getElementById('github-settings');
 const wechatImportSettings = document.getElementById('wechat-import-settings');
 const sidebarSettings = document.getElementById('sidebar-settings');
+const workspaceEnvironmentButton = document.getElementById('workspace-environment-open');
+const workspaceEnvironmentDialog = document.getElementById('workspace-environment-dialog');
 const knowledgeLibraries = document.getElementById('knowledge-libraries');
 const knowledgeRoots = document.getElementById('knowledge-roots');
 const knowledgeOrder = document.getElementById('knowledge-order');
@@ -301,6 +303,7 @@ const elements = new Map([
   [90, githubSettings],
   [91, wechatImportSettings],
   [93, sidebarSettings],
+  [95, document.getElementById('workspace-environment-content')],
 ]);
 let wasm;
 let eventSource;
@@ -439,6 +442,13 @@ const dom = {
     renderAttachments(state.attachments, attachmentTools.disabled);
   },
   set_text(element, ptr, len) {
+    if (element === 94) {
+      workspaceEnvironmentButton.hidden = read(ptr, len) !== 'ready';
+      if (workspaceEnvironmentButton.hidden && workspaceEnvironmentDialog.open) {
+        workspaceEnvironmentDialog.close();
+      }
+      return;
+    }
     if (element === 92) {
       const hidden = new Set(JSON.parse(read(ptr, len)));
       for (const button of document.querySelectorAll('button[data-sidebar-module]')) {
@@ -5346,6 +5356,12 @@ try {
     event.preventDefault();
     githubAction('save');
   });
+  workspaceEnvironmentButton.addEventListener('click', () => {
+    if (wasm.load_workspace_environment() && !workspaceEnvironmentDialog.open) workspaceEnvironmentDialog.showModal();
+  });
+  document.getElementById('workspace-environment-refresh').addEventListener('click',
+    () => wasm.load_workspace_environment());
+  workspaceEnvironmentDialog.addEventListener('close', () => wasm.close_workspace_environment());
   sidebarSettings.addEventListener('change', event => {
     const control = event.target;
     if (!control.matches('input[data-sidebar-control]')) return;

@@ -36,7 +36,7 @@
         <p id="thread-notice" class="directory-notice" role="status"></p>
       </aside>
       <main class="main-stage">
-        <header class="main-stage__header"><h1 id="thread-title">AI 对话</h1><button id="stop-turn" type="button" hidden>停止</button><div class="account-area"><span id="account-notice" role="status"></span><span id="account-actions"></span></div></header>
+        <header class="main-stage__header"><h1 id="thread-title">AI 对话</h1><button id="workspace-environment-open" type="button" hidden>工作目录</button><button id="stop-turn" type="button" hidden>停止</button><div class="account-area"><span id="account-notice" role="status"></span><span id="account-actions"></span></div></header>
         <div id="account-action-error" class="directory-notice" role="status"></div>
         <div id="conversation-save-notice" class="directory-notice" role="status"></div>
         <div id="recovery-notice"></div>
@@ -760,6 +760,14 @@
       <p id="thread-action-description" hidden>归档当前会话及其原生子线程，之后可从归档记录恢复。</p>
       <label id="thread-name-field" hidden>会话名称 <input id="thread-name" maxlength="100000"></label>
       <div class="dialog-actions"><button value="cancel" formnovalidate>取消</button><button value="confirm">确认</button></div>
+    </form>
+  </dialog>
+  <dialog id="workspace-environment-dialog" aria-labelledby="workspace-environment-title">
+    <h2 id="workspace-environment-title">工作目录</h2>
+    <div id="workspace-environment-content"></div>
+    <form method="dialog" class="dialog-actions">
+      <button id="workspace-environment-refresh" type="button">刷新状态</button>
+      <button type="submit">关闭</button>
     </form>
   </dialog>
   <dialog id="yixiaoer-settings-dialog" aria-labelledby="yixiaoer-settings-title">

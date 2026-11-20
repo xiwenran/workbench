@@ -623,3 +623,24 @@ receiveHistory(legacyAnalysisThread, [], {chatAnalysis:{batchId:analysisThread}}
 assert.equal(composer.textOnly,true);
 assert.equal(composer.disabled,false);
 assert.equal(composer.canCompact,false);
+
+const environmentThread = '00000000-0000-4000-8000-000000000101';
+transferText(environmentThread,(p,l)=>wasm.open_thread(p,l));
+assert.equal(Boolean(wasm.load_workspace_environment()),false);
+const cwdFixture = '/fixture/工作目录';
+receiveHistory(environmentThread, [], {cwd:cwdFixture,rustReadOnly:true}, {status:{type:'idle'}});
+assert.equal(textByElement.get(94),'ready');
+assert.equal(Boolean(wasm.load_workspace_environment()),true);
+const envRequest = reads.at(-1);
+assert.equal(envRequest[0],'/api/workspace/environment?cwd='+encodeURIComponent(cwdFixture));
+const repoFixture={cwd:cwdFixture,git:true,branch:'测试<分支>',changedFiles:1,insertions:1,deletions:0,
+  files:[{path:'有空格.txt',status:'M'}],worktrees:[{path:cwdFixture,branch:'main',current:true}]};
+upload(repoFixture,(p,l)=>wasm.receive(envRequest[1],200,p,l));
+assert.match(markup.get(95),/测试&lt;分支&gt;/);
+assert.match(markup.get(95),/有空格\.txt/);
+assert.match(markup.get(95),/（当前）/);
+assert.equal(Boolean(wasm.load_workspace_environment()),true);
+const lateEnvironment = reads.at(-1)[1];
+wasm.close_workspace_environment();
+upload(repoFixture,(p,l)=>wasm.receive(lateEnvironment,200,p,l));
+assert.equal(markup.get(95),'');

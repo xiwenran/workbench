@@ -23,6 +23,17 @@ const NAMES: &[(&str, &str)] = &[
 ];
 
 impl Workspace {
+    pub(crate) fn registered_business_paths(&self) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+        let Some(raw) = read_json(&self.app_data.join("business-workspaces.json"))? else {
+            return Ok(Vec::new());
+        };
+        let (result, _, _) = validate(raw, None)?;
+        Ok(result.as_object().ok_or("业务资料登记格式有误")?.values()
+            .filter(|row| row["status"] == "active")
+            .filter_map(|row| row["path"].as_str().map(PathBuf::from))
+            .collect())
+    }
+
     pub(crate) fn registered_feedback_id(&self) -> Result<Option<String>, Box<dyn Error>> {
         self.registered_business_id("feedback")
     }

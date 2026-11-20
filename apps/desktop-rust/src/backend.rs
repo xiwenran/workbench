@@ -47,6 +47,7 @@ pub(crate) use publishing::conversation_tool_spec;
 mod rongjing;
 mod videos;
 mod wechat_chat_import;
+mod workspace_environment;
 
 const LAUNCH_TTL: Duration = Duration::from_secs(30);
 const CHECK_BOOTSTRAP: u8 = 1;
@@ -499,6 +500,8 @@ async fn route(
         publishing::handle_conversation_approval(backend.clone(), thread.to_owned(), method.clone(), request.into_body()).await
     } else if let Some(action) = github::route(method, path) {
         github::handle(backend.clone(), action, request).await
+    } else if workspace_environment::route(method, path) {
+        workspace_environment::handle(backend.clone(), request.uri()).await
     } else if method == Method::GET && path == "/api/wechat-chat-import/status" && request.uri().query().is_none() {
         state_json(backend.clone(), |backend| {
             let mut status = wechat_chat_import::status(&backend.engine.app_data, &backend.engine.home, backend.production)?;

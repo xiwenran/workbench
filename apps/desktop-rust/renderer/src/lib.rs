@@ -13,6 +13,7 @@ mod live;
 mod history;
 mod github;
 mod sidebar_settings;
+mod workspace_environment;
 mod wechat_chat_import;
 mod knowledge;
 mod knowledge_markdown;
@@ -174,6 +175,7 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
     if history::receive(request, status, result.as_ref().ok()) { return; }
     if github::receive(request, status, result.as_ref().ok()) { return; }
     if sidebar_settings::receive(request, status, result.as_ref().ok()) { return; }
+    if workspace_environment::receive(request, status, result.as_ref().ok()) { return; }
     if wechat_chat_import::receive(request, status, result.as_ref().ok()) { return; }
     if visual::receive(request, status, result.as_ref().ok()) { return; }
     if knowledge::receive(request, status, result.as_ref().ok()) { return; }
@@ -334,6 +336,7 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
             let html;
             match (status, result) {
                 (200, Ok(ref mut item)) if item["thread"]["id"] == id => {
+                    workspace_environment::context(item["link"]["cwd"].as_str().or_else(|| item["thread"]["cwd"].as_str()));
                     COMPOSER.with(|composer| composer.borrow_mut().update(&id, item));
                     acknowledge_restored_queues();
                     render_composer();
@@ -403,6 +406,7 @@ fn request_thread(id: &str) {
     unsafe {
         if changed {
             flush_drafts();
+            workspace_environment::context(None);
             history::save_notice("");
             COMPOSER.with(|composer| composer.borrow_mut().selection += 1);
             render_composer();
