@@ -89,6 +89,7 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
             crate::native_commands::workbench_confirm_github_backup,
             crate::native_commands::workbench_configure_wechat_receiver,
             crate::native_commands::workbench_workspace_git_action,
+            crate::native_commands::workbench_open_workspace_directory,
             crate::native_commands::workbench_select_conversation,
             crate::native_commands::workbench_restore_github_backup,
             crate::native_commands::workbench_import_rongjing_presentation,

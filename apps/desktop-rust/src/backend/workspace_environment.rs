@@ -24,6 +24,58 @@ const MAX_OUTPUT: u64 = 2 * 1024 * 1024;
 mod write;
 pub(crate) use write::{apply, prepare, MutationPlan};
 
+pub(super) fn open_directory(workspace: &Workspace, cwd: &str, target: &str) -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return Err("从工作台打开这些应用目前支持 macOS".into());
+    }
+    open_directory_with(workspace, cwd, target, |path, flag, app| {
+        let mut command = Command::new("/usr/bin/open");
+        command.current_dir("/").args([flag, app]).arg(path);
+        match run_command_with_timeout(command, Duration::from_secs(10)) {
+            Ok(result) if result.success => Ok(()),
+            _ => Err("未能打开目录，请确认相应应用已安装".into()),
+        }
+    })
+}
+
+fn open_directory_with(
+    workspace: &Workspace,
+    cwd: &str,
+    target: &str,
+    launch: impl FnOnce(&Path, &str, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let (flag, app) = match target {
+        "cursor" => ("-a", "Cursor"),
+        "vscode" => ("-a", "Visual Studio Code"),
+        "terminal" => ("-b", "com.apple.Terminal"),
+        "finder" => ("-b", "com.apple.finder"),
+        _ => return Err("打开方式无效".into()),
+    };
+    if cwd.len() > 4096 || cwd.chars().any(char::is_control) {
+        return Err("工作目录参数无效".into());
+    }
+    let directory = authorized_directory(workspace, Path::new(cwd))
+        .map_err(|_| "无法核对这个工作目录")?
+        .ok_or("请先登记这个工作目录")?;
+    let root = Dir::open_ambient_dir(&directory.cwd, ambient_authority())
+        .map_err(|_| "工作目录暂不可用")?;
+    let identity = identify(
+        &root
+            .try_clone()
+            .map_err(|_| "工作目录暂不可用")?
+            .into_std_file(),
+    )
+    .map_err(|_| "工作目录暂不可用")?;
+    if let Some(link) = directory.link.as_ref() {
+        linked_metadata(&root, &directory.cwd, link)
+            .map_err(|_| "关联工作树与主仓的记录已变化，请刷新")?;
+    }
+    if !crate::file_identity::matches_directory(&directory.cwd, &identity) {
+        return Err("工作目录已变化，请刷新".into());
+    }
+    launch(&directory.cwd, flag, app)
+}
+
 pub(super) fn route(method: &Method, path: &str) -> bool {
     method == Method::GET && path == STATUS_PATH
 }
@@ -242,7 +294,7 @@ fn snapshot(directory: &Directory) -> Result<Value, Box<dyn Error>> {
     let cwd = directory.cwd.as_path();
     let Some(scope) = repository_scope(directory)? else {
         return Ok(
-            json!({"cwd":cwd,"git":false,"changedFiles":0,"insertions":0,"deletions":0,
+            json!({"cwd":cwd,"git":false,"canOpenDirectory":cfg!(target_os = "macos"),"changedFiles":0,"insertions":0,"deletions":0,
             "files":[],"branch":"","detached":false,"upstream":"","ahead":0,"behind":0,"branches":[],"worktrees":[],"primaryWorktree":""}),
         );
     };
@@ -261,7 +313,7 @@ fn snapshot(directory: &Directory) -> Result<Value, Box<dyn Error>> {
     if !root.success {
         if root.stderr.contains("not a git repository") {
             return Ok(
-                json!({"cwd":cwd,"git":false,"changedFiles":0,"insertions":0,"deletions":0,
+                json!({"cwd":cwd,"git":false,"canOpenDirectory":cfg!(target_os = "macos"),"changedFiles":0,"insertions":0,"deletions":0,
                 "files":[],"branch":"","detached":false,"upstream":"","ahead":0,"behind":0,"branches":[],"worktrees":[],"primaryWorktree":""}),
             );
         }
@@ -360,6 +412,7 @@ fn snapshot(directory: &Directory) -> Result<Value, Box<dyn Error>> {
     view["worktrees"] = json!(worktrees);
     view["cwd"] = json!(cwd);
     view["git"] = true.into();
+    view["canOpenDirectory"] = cfg!(target_os = "macos").into();
     Ok(view)
 }
 
@@ -741,11 +794,24 @@ fn workspace_environment_reads_registered_git_status_with_exact_file_names_and_w
     fs::write(repo.join("未跟踪.txt"), b"fixture").unwrap();
     let workspace = Workspace::new(app.clone(), projects);
     assert!(authorized_directory(&workspace, &repo).unwrap().is_none());
+    assert!(
+        open_directory_with(&workspace, repo.to_str().unwrap(), "finder", |_, _, _| {
+            panic!("unregistered directory must stay closed")
+        })
+        .is_err()
+    );
     let input =
         crate::workspace::DirectoryInput::parse(&json!({"cwd":repo,"name":"样本"}), true).unwrap();
     workspace.update_directory(input, true).ok().unwrap();
     let registered = authorized_directory(&workspace, &repo).unwrap().unwrap();
     let data = snapshot(&registered).unwrap();
+    assert_eq!(data["canOpenDirectory"], true);
+    assert!(
+        open_directory_with(&workspace, repo.to_str().unwrap(), "-a", |_, _, _| {
+            panic!("unknown target must stay closed")
+        })
+        .is_err()
+    );
     assert_eq!(data["branch"], "main");
     assert_eq!(data["insertions"], 1);
     assert_eq!(data["changedFiles"], 2);
@@ -769,6 +835,17 @@ fn workspace_environment_reads_registered_git_status_with_exact_file_names_and_w
     let linked = authorized_directory(&workspace, &worktree)
         .unwrap()
         .unwrap();
+    open_directory_with(
+        &workspace,
+        worktree.to_str().unwrap(),
+        "terminal",
+        |path, flag, app| {
+            assert_eq!(path, worktree);
+            assert_eq!((flag, app), ("-b", "com.apple.Terminal"));
+            Ok(())
+        },
+    )
+    .unwrap();
     let status = snapshot(&linked).unwrap();
     assert_eq!(status["branch"], "feature");
     assert_eq!(status["primaryWorktree"], json!(repo));
@@ -787,6 +864,13 @@ fn workspace_environment_reads_registered_git_status_with_exact_file_names_and_w
     assert!(authorized_directory(&workspace, &worktree)
         .unwrap()
         .is_none());
+    assert!(open_directory_with(
+        &workspace,
+        worktree.to_str().unwrap(),
+        "finder",
+        |_, _, _| { panic!("broken worktree registration must stay closed") }
+    )
+    .is_err());
     let config = repo.join(".git/config");
     let before = fs::read_to_string(&config).unwrap();
     fs::write(

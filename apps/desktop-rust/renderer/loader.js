@@ -5376,6 +5376,23 @@ try {
     () => wasm.load_workspace_environment());
   workspaceEnvironmentDialog.addEventListener('close', () => wasm.close_workspace_environment());
   workspaceEnvironmentDialog.addEventListener('click', event => {
+    const launcher = event.target.closest('button[data-workspace-open]');
+    if (launcher) {
+      if (!event.isTrusted || launcher.disabled) return;
+      const group = launcher.closest('[data-workspace-open-directory]');
+      const status = group?.querySelector('[data-workspace-open-status]');
+      if (!group || !status) return;
+      launcher.disabled = true;
+      status.hidden = false;
+      status.textContent = '正在打开目录…';
+      const cwd = group.dataset.workspaceOpenDirectory;
+      const target = launcher.dataset.workspaceOpen;
+      void Promise.resolve().then(() => window.__TAURI_INTERNALS__.invoke('workbench_open_workspace_directory', {cwd, target}))
+        .then(() => { status.textContent = '已请求打开目录'; })
+        .catch(error => { status.textContent = String(error); })
+        .finally(() => { launcher.disabled = false; });
+      return;
+    }
     const remove = event.target.closest('button[data-worktree-remove]');
     if (remove && event.isTrusted) {
       transfer(JSON.stringify({action:'removeWorktree',target:remove.dataset.worktreeRemove}),

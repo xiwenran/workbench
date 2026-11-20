@@ -204,6 +204,12 @@ pub struct Server {
 }
 
 impl Server {
+    pub(crate) fn open_workspace_directory(&self, cwd: String, target: String)
+    -> impl FnOnce() -> Result<(), String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || workspace_environment::open_directory(&backend.workspace, &cwd, &target)
+    }
+
     pub(crate) fn prepare_workspace_git(&self, mut input: Value)
     -> impl FnOnce() -> Result<(workspace_environment::MutationPlan, Option<String>), String> + Send + 'static {
         let backend = Arc::clone(&self.backend);

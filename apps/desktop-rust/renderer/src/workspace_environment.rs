@@ -207,10 +207,28 @@ fn show(markup: &str) {
 }
 
 fn render(data: &Value, session_cwd: &str) -> String {
-    let mut html = format!(
-        "<p class=\"directory-notice\">{}</p>",
-        escape(data["cwd"].as_str().unwrap_or_default())
-    );
+    let cwd = escape(data["cwd"].as_str().unwrap_or_default());
+    let mut html = format!("<p class=\"directory-notice\">{cwd}</p>");
+    if data["canOpenDirectory"] == true && !cwd.is_empty() {
+        write!(
+            html,
+            "<div data-workspace-open-directory=\"{cwd}\"><div class=\"dialog-actions\">"
+        )
+        .unwrap();
+        for (target, label) in [
+            ("cursor", "Cursor"),
+            ("vscode", "VS Code"),
+            ("terminal", "终端"),
+            ("finder", "访达"),
+        ] {
+            write!(
+                html,
+                "<button type=\"button\" data-workspace-open=\"{target}\">{label}</button>"
+            )
+            .unwrap();
+        }
+        html.push_str("</div><p role=\"status\" data-workspace-open-status hidden></p></div>");
+    }
     if data["git"] != true {
         html.push_str("<p>此目录暂无 Git 仓库。</p>");
         return html;
