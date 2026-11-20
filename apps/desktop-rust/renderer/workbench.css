@@ -74,6 +74,19 @@ body { margin: 0; }
 .message--user { margin-left: auto; background: #ececec; }
 .message--assistant { background: #fff; }
 .message p { margin: 0; white-space: pre-wrap; }
+.message-prose { overflow-x: auto; }
+.message-prose p { margin: 0 0 8px; white-space: normal; }
+.message-prose :is(h1, h2, h3, h4, h5, h6) { margin: 6px 0; line-height: 1.35; }
+.message-prose :is(h1, h2) { font-size: 1.2em; }
+.message-prose :is(h3, h4, h5, h6) { font-size: 1.05em; }
+.message-prose :is(ul, ol) { margin: 6px 0; padding-left: 24px; }
+.message-prose table { border-collapse: collapse; margin: 8px 0; }
+.message-prose :is(th, td) { padding: 4px 8px; border: 1px solid rgb(0 0 0 / 12%); }
+.message-prose blockquote { margin: 8px 0; padding-left: 10px; border-left: 2px solid #dedede; }
+.message-code { margin: 8px 0; background: #f5f5f5; border-radius: 8px; }
+.message-code-tools { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; }
+.message-code pre { margin: 0; padding: 8px; overflow: auto; white-space: pre; }
+.message-link { padding: 0; border: 0; color: #355bce; background: transparent; font: inherit; text-decoration: underline; cursor: pointer; }
 .approval-panel:empty { display: none; }
 .approval-panel { max-height: 40vh; overflow: auto; }
 .approval-card { margin-top: 8px; padding: 10px 12px; background: #fff; border: 1px solid rgb(0 0 0 / 8%); border-radius: 9px; }

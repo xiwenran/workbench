@@ -75,6 +75,28 @@ pub(crate) async fn workbench_select_conversation(
 }
 
 #[tauri::command]
+pub(crate) async fn workbench_open_conversation_link(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    current: State<'_, WindowConversation>,
+    thread_id: String,
+    href: String,
+) -> Result<(), String> {
+    verify_origin(&window, &origin)?;
+    if href.len() > 8192 || href.chars().any(|ch| ch.is_control() || ch == '\\') {
+        return Err("链接地址无效".into());
+    }
+    let url = Url::parse(&href).ok().filter(|url| matches!(url.scheme(), "http" | "https") &&
+        url.has_host() && url.username().is_empty() && url.password().is_none())
+        .ok_or("链接须为有效的 HTTP 或 HTTPS 地址")?;
+    let current = current.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _selected = current.guard(&thread_id)?;
+        crate::account::open_in_browser(&url)
+    }).await.map_err(|_| "浏览器未能打开链接")?
+}
+
+#[tauri::command]
 pub(crate) async fn workbench_copy_reply(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,

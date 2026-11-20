@@ -20,6 +20,7 @@ mod message_dialog;
 mod wechat_chat_import;
 mod knowledge;
 mod knowledge_markdown;
+mod conversation_markdown;
 #[path = "../../src/model_choice.rs"]
 mod model_choice;
 mod publishing;

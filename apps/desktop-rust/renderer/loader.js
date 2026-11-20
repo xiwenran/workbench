@@ -455,7 +455,7 @@ const dom = {
     if (state.thread !== composerThread && sketchDialog.open) sketchDialog.close();
     if (state.thread !== composerThread && pendingReplyCopy) {
       pendingReplyCopy.button.disabled = false;
-      pendingReplyCopy.button.textContent = '复制回复';
+      pendingReplyCopy.button.textContent = pendingReplyCopy.label;
       pendingReplyCopy = undefined;
     }
     composer.hidden = !state.enabled;
@@ -6041,11 +6041,44 @@ try {
         (ptr, len) => wasm.open_visual_history(ptr, len));
     }
   });
-  transcriptScroll.addEventListener('click', event => {
+  transcriptScroll.addEventListener('click', async event => {
+    const link = event.target.closest('[data-conversation-url]');
+    if (link) {
+      if (!event.isTrusted || !composerThread || link.disabled) return;
+      const threadId = composerThread;
+      const href = link.dataset.conversationUrl;
+      const notice = document.getElementById('conversation-save-notice');
+      const bridge = window.__TAURI_INTERNALS__;
+      link.disabled = true;
+      try {
+        if (bridge) {
+          await workspaceSelection;
+          if (threadId !== composerThread) return;
+          await bridge.invoke('workbench_open_conversation_link', { threadId, href });
+        } else {
+          const url = new URL(href);
+          if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('链接地址无效');
+          window.open(url, '_blank', 'noopener,noreferrer');
+        }
+      } catch (error) {
+        if (threadId === composerThread) notice.textContent = error instanceof Error ? error.message : String(error);
+      } finally { link.disabled = false; }
+      return;
+    }
+    const code = event.target.closest('[data-copy-code]');
+    if (code) {
+      if (!event.isTrusted || !composerThread || pendingReplyCopy) return;
+      const text = code.closest('.message-code')?.querySelector('code')?.textContent ?? '';
+      pendingReplyCopy = { button: code, thread: composerThread, label: '复制代码' };
+      code.disabled = true;
+      code.textContent = '正在复制…';
+      await finishReplyCopy(pendingReplyCopy, text);
+      return;
+    }
     const copy = event.target.closest('[data-copy-reply]');
     if (copy) {
       if (!event.isTrusted || !composerThread || pendingReplyCopy || messageDialog.open) return;
-      pendingReplyCopy = { button: copy, thread: composerThread };
+      pendingReplyCopy = { button: copy, thread: composerThread, label: '复制回复' };
       copy.disabled = true;
       copy.textContent = '正在复制…';
       if (!transfer(JSON.stringify({turnId:copy.dataset.turn,itemId:copy.dataset.item,copy:true}), wasm.open_conversation_message)) {
