@@ -5,6 +5,8 @@ const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 const threadList = document.getElementById('thread-list');
 const archiveList = document.getElementById('archive-list');
+const threadMenu = document.getElementById('thread-menu');
+const threadMenuTrigger = document.getElementById('thread-menu-trigger');
 const transcriptScroll = document.querySelector('.transcript');
 const processDialog = document.getElementById('conversation-process-dialog');
 const processContent = document.getElementById('conversation-process-content');
@@ -509,9 +511,26 @@ function renderExecution(execution) {
   composerEffort.value = selected.effort;
 }
 
+let menuRow;
+let menuAnchor;
+function currentThreadMenuButton() {
+  return [...threadList.querySelectorAll('.session-row > button[data-thread]')]
+    .find(button => button.dataset.thread === composerThread);
+}
+
+function closeThreadMenu(restoreFocus = false) {
+  if (threadMenu.hidden) return;
+  threadMenu.hidden = true;
+  threadMenuTrigger.setAttribute('aria-expanded', 'false');
+  if (restoreFocus && menuAnchor?.isConnected) menuAnchor.focus({ preventScroll: true });
+  menuRow = undefined;
+  menuAnchor = undefined;
+}
+
 const dom = {
   set_composer(ptr, len) {
     const state = JSON.parse(read(ptr, len));
+    if (state.thread !== composerThread) closeThreadMenu();
     if (state.thread !== composerThread && processDialog.open) processDialog.close();
     if (state.thread !== composerThread && messageDialog.open) messageDialog.close();
     if (state.thread !== composerThread && filePreviewDialog.open) filePreviewDialog.close();
@@ -531,6 +550,7 @@ const dom = {
     legacySendPolicy.hidden = !legacySendPolicy.textContent;
     composerSelection = state.selection;
     composerThread = state.thread;
+    threadMenuTrigger.hidden = !currentThreadMenuButton();
     renderExecution(state.execution);
     draft.disabled = state.disabled;
     send.disabled = state.disabled || !state.storedDraftReady;
@@ -650,7 +670,10 @@ const dom = {
       return;
     }
     const target = element === 13 ? document.getElementById('recovery-error') : elements.get(element);
-    if (target) target.textContent = read(ptr, len);
+    if (target) {
+      target.textContent = read(ptr, len);
+      if (element === 5) target.title = target.textContent;
+    }
   },
   set_markup(element, ptr, len) {
     if (element === 97) {
@@ -691,6 +714,13 @@ const dom = {
     const retainedTarget = feedbackSelector ? target.value : '';
     const focusedSetting = target === githubSettings && target.contains(document.activeElement) ? document.activeElement.name : '';
     target.innerHTML = markup;
+    if (target === threadList) {
+      closeThreadMenu();
+      threadMenuTrigger.hidden = !currentThreadMenuButton();
+      for (const button of target.querySelectorAll('.session-row > button[data-thread]')) {
+        button.setAttribute('aria-haspopup', 'menu');
+      }
+    }
     if (focusedSetting) {
       target.querySelector(`select[name="${CSS.escape(focusedSetting)}"]:not(:disabled)`)?.focus({ preventScroll: true });
     }
@@ -5466,13 +5496,7 @@ try {
   const description = document.getElementById('thread-action-description');
   let pendingAction;
   const manageThread = input => transfer(JSON.stringify(input), (ptr, len) => wasm.manage_thread(ptr, len));
-  const clickThread = event => {
-    const target = event.target.closest('button[data-thread], button[data-action]');
-    if (!target) return;
-    if (target.dataset.thread) {
-      transfer(target.dataset.thread, (ptr, len) => wasm.open_thread(ptr, len));
-      return;
-    }
+  const runThreadAction = target => {
     const { id, action } = target.dataset;
     if (action === 'restore') { manageThread({ id, action }); return; }
     pendingAction = { id, action };
@@ -5486,7 +5510,77 @@ try {
     dialog.showModal();
     if (rename) name.select();
   };
+  const clickThread = event => {
+    const target = event.target.closest('button[data-thread], button[data-action]');
+    if (!target) return;
+    if (target.dataset.thread) {
+      transfer(target.dataset.thread, (ptr, len) => wasm.open_thread(ptr, len));
+      return;
+    }
+    runThreadAction(target);
+  };
+  const showThreadMenu = (row, anchor, x, y) => {
+    const actions = [...(row?.querySelectorAll('button[data-action]') ?? [])];
+    if (!actions.length) return;
+    closeThreadMenu();
+    menuRow = row;
+    menuAnchor = anchor;
+    threadMenu.replaceChildren(...actions.map(action => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.setAttribute('role', 'menuitem');
+      button.textContent = action.textContent;
+      button.addEventListener('click', () => {
+        if (menuRow !== row || !action.isConnected) { closeThreadMenu(); return; }
+        closeThreadMenu(true);
+        runThreadAction(action);
+      });
+      return button;
+    }));
+    threadMenu.hidden = false;
+    if (anchor === threadMenuTrigger) threadMenuTrigger.setAttribute('aria-expanded', 'true');
+    const { width, height } = threadMenu.getBoundingClientRect();
+    threadMenu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
+    threadMenu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
+    threadMenu.querySelector('button')?.focus({ preventScroll: true });
+  };
+  const showRowMenu = (event, keyboard) => {
+    const row = event.target.closest('.session-row');
+    if (!row || (keyboard && event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return;
+    const anchor = row.querySelector('button[data-thread]');
+    if (!anchor) return;
+    const box = anchor.getBoundingClientRect();
+    event.preventDefault();
+    showThreadMenu(row, anchor, keyboard ? box.left : event.clientX, keyboard ? box.bottom : event.clientY);
+  };
   threadList.addEventListener('click', clickThread);
+  threadList.addEventListener('contextmenu', event => showRowMenu(event, false));
+  threadList.addEventListener('keydown', event => showRowMenu(event, true));
+  threadMenuTrigger.addEventListener('click', () => {
+    if (!threadMenu.hidden && menuAnchor === threadMenuTrigger) { closeThreadMenu(true); return; }
+    const box = threadMenuTrigger.getBoundingClientRect();
+    showThreadMenu(currentThreadMenuButton()?.closest('.session-row'), threadMenuTrigger, box.right, box.bottom);
+  });
+  const closeMenuOutside = event => {
+    if (!threadMenu.contains(event.target) && !threadMenuTrigger.contains(event.target)) closeThreadMenu();
+  };
+  document.addEventListener('pointerdown', closeMenuOutside, true);
+  document.addEventListener('contextmenu', closeMenuOutside, true);
+  window.addEventListener('scroll', event => { if (event.target !== threadMenu) closeThreadMenu(); }, true);
+  window.addEventListener('resize', () => closeThreadMenu());
+  threadMenu.addEventListener('keydown', event => {
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      event.preventDefault();
+      closeThreadMenu(true);
+    } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+      const actions = [...threadMenu.querySelectorAll('button')];
+      const index = actions.indexOf(document.activeElement);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? actions.length - 1 :
+        (index + (event.key === 'ArrowDown' ? 1 : -1) + actions.length) % actions.length;
+      actions[next]?.focus({ preventScroll: true });
+    }
+  });
   archiveList.addEventListener('click', clickThread);
   recoveryNotice.addEventListener('click', event => {
     const button = event.target.closest('button');

@@ -36,7 +36,13 @@
         <p id="thread-notice" class="directory-notice" role="status"></p>
       </aside>
       <main class="main-stage">
-        <header class="main-stage__header"><h1 id="thread-title">AI 对话</h1><button id="workspace-environment-open" type="button" hidden>工作目录</button><button id="stop-turn" type="button" hidden>停止</button><div class="account-area"><span id="account-notice" role="status"></span><span id="account-actions"></span></div></header>
+        <header class="main-stage__header">
+          <h1 id="thread-title">AI 对话</h1>
+          <button id="workspace-environment-open" type="button" hidden>工作目录</button>
+          <button id="stop-turn" type="button" hidden>停止</button>
+          <div class="account-area"><span id="account-notice" role="status"></span><span id="account-actions"></span></div>
+          <button id="thread-menu-trigger" type="button" aria-label="当前会话的更多操作" title="更多操作" aria-haspopup="menu" aria-controls="thread-menu" aria-expanded="false" hidden>⋯</button>
+        </header>
         <div id="account-action-error" class="directory-notice" role="status"></div>
         <div id="conversation-save-notice" class="directory-notice" role="status"></div>
         <div id="recovery-notice"></div>
@@ -765,6 +771,7 @@
       <div class="dialog-actions"><button value="cancel" autofocus>取消</button><button id="history-trash-confirm" type="button" disabled>确认移入</button></div>
     </form>
   </dialog>
+  <div id="thread-menu" class="workbench-context-menu" role="menu" aria-label="会话操作" hidden></div>
   <dialog id="thread-action-dialog">
     <form method="dialog">
       <h2 id="thread-action-title"></h2>
