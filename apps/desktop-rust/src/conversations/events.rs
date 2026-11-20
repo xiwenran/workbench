@@ -1,4 +1,4 @@
-use super::public_value;
+use super::{public_history_item, public_value};
 use crate::conversation_text::ProtocolFilter;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -198,6 +198,9 @@ fn projection(event: &Value) -> Option<Value> {
     let mut display = event.clone();
     display["params"] = public_value(params, 0);
     project_approval_url(method, params, &mut display["params"]);
+    if params["item"]["type"] == "userMessage" {
+        display["params"]["item"] = public_history_item(&params["item"]);
+    }
     if params["item"]["type"] == "agentMessage" {
         if let Some(text) = display["params"]["item"]["text"].as_str() {
             display["params"]["item"]["text"] = ProtocolFilter::default().push(text).into();
@@ -289,6 +292,22 @@ fn frame(event: Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_user_message_hides_workbench_context() {
+        let context = format!(
+            "Echo 管线只读入口（当前回合，新旧聊天共用）：本人输入 SHA-256={}。内部参数",
+            "a".repeat(64),
+        );
+        let event = json!({"method":"item/started","params":{"item":{
+            "type":"userMessage","id":"input","content":[
+                {"type":"text","text":"补充信息"},
+                {"type":"text","text":context},
+            ],
+        }}});
+        let visible = projection(&event).unwrap();
+        assert_eq!(visible["params"]["item"]["content"], json!([{"type":"text","text":"补充信息"}]));
+    }
 
     #[test]
     fn mcp_verification_projects_the_host_for_live_and_restored_approval() {

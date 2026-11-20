@@ -113,8 +113,10 @@ fn visible_item_text(item: &Value, mode: MessageText) -> Option<String> {
         "agentMessage" => item["text"].as_str().map(scrub),
         "exitedReviewMode" if mode == MessageText::Visible => item.get("review").unwrap_or(&item["text"]).as_str().map(scrub),
         "userMessage" if mode == MessageText::Visible => {
-            let parts = item["content"].as_array()?.iter().filter(|part| part["type"] == "text")
-                .filter_map(|part| part["text"].as_str()).map(scrub).collect::<Vec<_>>();
+            let parts = item["content"].as_array()?.iter().enumerate().filter_map(|(index, part)| {
+                let text = part["text"].as_str().filter(|_| part["type"] == "text")?;
+                crate::conversation_text::visible_user_part(text, index)
+            }).map(scrub).collect::<Vec<_>>();
             Some(parts.join("\n\n"))
         }
         _ => None,
@@ -285,13 +287,22 @@ fn public_history_item(item: &Value) -> Value {
     }
     let mut display = fields.iter().filter(|(key, _)| *key != "content" && !private_field(key))
         .map(|(key, value)| (key.clone(), public_value(value, 3))).collect::<serde_json::Map<_, _>>();
-    let clipped = content.iter().filter(|part| part["type"] == "text")
-        .filter_map(|part| part["text"].as_str()).any(public_text_is_clipped);
-    display.insert("hasFullText".into(), clipped.into());
-    display.insert("content".into(), Value::Array(content.iter().enumerate().filter_map(|(index, entry)| {
+    let mut clipped = false;
+    let projected = content.iter().enumerate().filter_map(|(index, entry)| {
         let visible = matches!(entry["type"].as_str(), Some("text" | "localImage"));
-        (index < PUBLIC_ARRAY_LIMIT || visible).then(|| public_value(entry, 4))
-    }).collect()));
+        if index >= PUBLIC_ARRAY_LIMIT && !visible {
+            return None;
+        }
+        let mut entry_display = public_value(entry, 4);
+        if let Some(text) = entry["text"].as_str().filter(|_| entry["type"] == "text") {
+            let text = crate::conversation_text::visible_user_part(text, index)?;
+            clipped |= public_text_is_clipped(text);
+            entry_display["text"] = public_text(text).into();
+        }
+        Some(entry_display)
+    }).collect();
+    display.insert("hasFullText".into(), clipped.into());
+    display.insert("content".into(), Value::Array(projected));
     Value::Object(display)
 }
 
@@ -428,6 +439,27 @@ fn project_text(text: &str, limit: usize) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_history_and_full_text_hide_workbench_context() {
+        let context = format!(
+            "Echo 管线只读入口（当前回合，新旧聊天共用）：本人输入 SHA-256={}。{}",
+            "a".repeat(64), "内部命令".repeat(PUBLIC_TEXT_LIMIT),
+        );
+        let item = json!({"type":"userMessage","id":"input","content":[
+            {"type":"text","text":format!("原始消息{context}")},
+            {"type":"localImage","path":"附件.png"},
+            {"type":"text","text":context},
+        ]});
+        let projected = public_history_item(&item);
+        assert_eq!(projected["content"], json!([
+            {"type":"text","text":"原始消息"},
+            {"type":"localImage","path":"附件.png"},
+        ]));
+        assert_eq!(projected["hasFullText"], false);
+        assert_eq!(visible_item_text(&item, MessageText::Visible).as_deref(), Some("原始消息"));
+        assert_eq!(item["content"].as_array().unwrap().len(), 3);
+    }
 
     #[test]
     fn message_text_keeps_the_full_body_and_filters_separate_user_parts() {
