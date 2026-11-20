@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 
+#[path = "native_command_acl.rs"]
+mod native_command_acl;
+
 enum WindowMode {
     Interactive,
     ShareBackground,
@@ -102,26 +105,12 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
             crate::native_commands::workbench_register_knowledge
         ])
         .setup(move |app| {
-            let capability = tauri::ipc::CapabilityBuilder::new("workbench-files")
+            let mut capability = tauri::ipc::CapabilityBuilder::new("workbench-files")
                 .window("workbench")
-                .remote(format!("{}/*", origin_url.origin().ascii_serialization()))
-                .permission("allow-workbench-pick-directory")
-                .permission("allow-workbench-pick-attachments")
-                .permission("allow-workbench-pick-mobile-note")
-                .permission("allow-workbench-export-rongjing")
-                .permission("allow-workbench-export-document-pages")
-                .permission("allow-workbench-stop-document-run")
-                .permission("allow-workbench-confirm-github-backup")
-                .permission("allow-workbench-configure-wechat-receiver")
-                .permission("allow-workbench-workspace-git-action")
-                .permission("allow-workbench-restore-github-backup")
-                .permission("allow-workbench-import-rongjing-presentation")
-                .permission("allow-workbench-codex-login")
-                .permission("allow-workbench-feishu-settings")
-                .permission("allow-workbench-yixiaoer-settings")
-                .permission("allow-workbench-bitbrowser-settings")
-                .permission("allow-workbench-product-settings")
-                .permission("allow-workbench-register-knowledge");
+                .remote(format!("{}/*", origin_url.origin().ascii_serialization()));
+            for command in native_command_acl::COMMANDS {
+                capability = capability.permission(format!("allow-{}", command.replace('_', "-")));
+            }
             app.add_capability(capability)?;
             WebviewWindowBuilder::new(app, "workbench", WebviewUrl::External(launch))
                 .title("工作台")
