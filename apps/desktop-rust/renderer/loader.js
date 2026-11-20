@@ -3990,7 +3990,37 @@ function bindPublishingQueue() {
   const notice = document.getElementById('publishing-queue-notice');
   let cancelTarget;
 
-  publishingPage.addEventListener('click', event => {
+  async function queueRequest(path, input, fallback) {
+    const response = await fetch(path, {
+      method: 'POST', credentials: 'same-origin', redirect: 'error',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || fallback);
+    return result;
+  }
+
+  publishingPage.addEventListener('click', async event => {
+    const lookup = event.target.closest('[data-lookup-queue-receipt]');
+    if (lookup) {
+      if (!event.isTrusted || lookup.disabled) return;
+      const status = lookup.parentElement.querySelector('[data-queue-receipt-status]');
+      const { project: projectId, plan: id, record: recordId, platform } = lookup.dataset;
+      const request = { projectId, id, recordId, platform };
+      status.hidden = false;
+      status.textContent = '正在查询原回执…';
+      lookup.disabled = true;
+      try {
+        const fallback = '原发布结果未能核对，请重试。';
+        const receipt = await queueRequest('/api/publishing/preparations/receipt', request, fallback);
+        if (Object.keys(request).some(key => receipt[key] !== request[key])) throw new Error(fallback);
+        const labels = { published: '原作品已确认发布。', failed: '原发布尝试已确认失败。', pending: '平台仍在处理原任务。' };
+        status.textContent = labels[receipt.status] || (receipt.attemptId ? '原发布结果仍待核对。' : '还没有找到原发布尝试。');
+      } catch (error) {
+        status.textContent = error instanceof Error ? error.message : '原发布结果未能核对，请重试。';
+      } finally { lookup.disabled = false; }
+      return;
+    }
     const button = event.target.closest('[data-cancel-publishing-queue]');
     if (!event.isTrusted || !button || dialog.open) return;
     const { project, cancelPublishingQueue: id, title } = button.dataset;
@@ -4006,12 +4036,7 @@ function bindPublishingQueue() {
     confirm.disabled = back.disabled = true;
     notice.hidden = true;
     try {
-      const response = await fetch('/api/publishing/schedule/cancel', {
-        method: 'POST', credentials: 'same-origin', redirect: 'error',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(target),
-      });
-      const receipt = await response.json();
-      if (!response.ok) throw new Error(receipt.error || '排期取消未确认，请核对任务状态。');
+      const receipt = await queueRequest('/api/publishing/schedule/cancel', target, '排期取消未确认，请核对任务状态。');
       if (receipt.projectId !== target.projectId || receipt.id !== target.id || receipt.phase !== 'cancelled') {
         throw new Error('排期取消未确认，请核对任务状态。');
       }

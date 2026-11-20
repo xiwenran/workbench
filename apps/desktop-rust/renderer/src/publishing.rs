@@ -1483,6 +1483,15 @@ fn render_scheduled_jobs(html: &mut String, data: &Value, phases: &[&str], activ
                     escape(id), escape(project), text(job, "title", "未命名图文")).unwrap();
             }
         }
+        if matches!(job["phase"].as_str(), Some("following" | "review")) {
+            if let (Some(project), Some(plan), Some(record), Some(channel)) = (
+                data["projectId"].as_str(), job["preparationId"].as_str(),
+                job["recordId"].as_str(), job["platform"].as_str(),
+            ) {
+                write!(html, "<button type=\"button\" data-lookup-queue-receipt data-project=\"{}\" data-plan=\"{}\" data-record=\"{}\" data-platform=\"{}\">查原回执</button><small role=\"status\" data-queue-receipt-status hidden></small>",
+                    escape(project), escape(plan), escape(record), escape(channel)).unwrap();
+            }
+        }
         html.push_str("</li>");
     }
     html.push_str("</ul>");
