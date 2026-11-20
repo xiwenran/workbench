@@ -6,6 +6,7 @@ mod plugins;
 pub(crate) mod approval_preview;
 pub mod approvals;
 pub(crate) mod attachments;
+pub(crate) mod clipboard_file;
 mod echo_rules;
 mod echo_hooks;
 mod echo_hook_bundle;

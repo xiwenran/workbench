@@ -85,6 +85,7 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
         .invoke_handler(tauri::generate_handler![
             crate::native_commands::workbench_pick_directory,
             crate::native_commands::workbench_pick_attachments,
+            crate::native_commands::workbench_import_clipboard_attachment,
             crate::native_commands::workbench_pick_mobile_note,
             crate::native_commands::workbench_export_rongjing,
             crate::native_commands::workbench_export_document_pages,
@@ -114,6 +115,7 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
             }
             app.add_capability(capability)?;
             WebviewWindowBuilder::new(app, "workbench", WebviewUrl::External(launch))
+                .disable_drag_drop_handler()
                 .title("工作台")
                 .inner_size(1360.0, 900.0)
                 .min_inner_size(1000.0, 680.0)

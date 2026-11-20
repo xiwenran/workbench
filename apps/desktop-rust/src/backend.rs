@@ -148,6 +148,7 @@ struct Backend {
     credentials: Credentials,
     renderer: PathBuf,
     engine: Engine,
+    clipboard_root: Result<crate::conversations::clipboard_file::Root, String>,
     workspace: Workspace,
     production: bool,
     confirmed_requests: Arc<AtomicU8>,
@@ -215,6 +216,19 @@ impl McpVerification {
 }
 
 impl Server {
+    pub(crate) fn prepare_clipboard_attachment(&self, thread: String, name: String, mime: String, bytes: Vec<u8>)
+        -> impl FnOnce() -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || {
+            if backend.closing.load(Ordering::Acquire) {
+                return Err("工作台正在关闭，附件未加入草稿".into());
+            }
+            let root = backend.clipboard_root.as_ref().map_err(Clone::clone)?;
+            crate::conversations::clipboard_file::save(root, &backend.selected_images,
+                &thread, &name, &mime, bytes).map_err(|error| error.to_string())
+        }
+    }
+
     pub(crate) fn prepare_mcp_verification(&self, thread: String, request: String, nonce: String)
     -> impl FnOnce() -> Result<McpVerification, String> + Send + 'static {
         let backend = Arc::clone(&self.backend);
@@ -352,6 +366,8 @@ impl Server {
             },
             renderer,
             workspace: Workspace::new(engine.app_data.clone(), projects),
+            clipboard_root: crate::conversations::clipboard_file::Root::open(&engine.app_data)
+                .map_err(|error| format!("剪贴板附件目录暂不可用：{error}")),
             production,
             confirmed_requests: Arc::clone(&confirmed_requests),
             native_mutation: Mutex::new(()),

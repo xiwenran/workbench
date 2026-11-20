@@ -1,6 +1,7 @@
 pub const COMMANDS: &[&str] = &[
     "workbench_pick_directory",
     "workbench_pick_attachments",
+    "workbench_import_clipboard_attachment",
     "workbench_pick_mobile_note",
     "workbench_export_rongjing",
     "workbench_export_document_pages",

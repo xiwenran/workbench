@@ -755,6 +755,58 @@ function changeAttachments(selection, update) {
   transfer(JSON.stringify(update), (ptr, len) => wasm.change_attachments(selection, ptr, len));
 }
 
+async function importConversationAttachments(event) {
+  const data = event.clipboardData ?? event.dataTransfer;
+  if (!event.isTrusted || !data) return;
+  let files = Array.from(data.files || []);
+  if (!files.length) {
+    files = Array.from(data.items || []).filter(item => item.kind === 'file')
+      .map(item => item.getAsFile()).filter(Boolean);
+  }
+  if (!files.length) return;
+  event.preventDefault();
+  if (attachmentTools.disabled || !composerThread) return;
+  const selection = composerSelection;
+  const thread = composerThread;
+  const bridge = window.__TAURI_INTERNALS__;
+  if (!bridge) {
+    changeAttachments(selection, { error: '浏览器入口请使用「文件和图片」选择附件。' });
+    return;
+  }
+  if (attachmentPickerOpen || attachmentList.children.length + files.length > 16) {
+    changeAttachments(selection, { error: attachmentPickerOpen ? '请等本批附件处理完成。' : '一条消息最多可附加 16 项。' });
+    return;
+  }
+
+  attachmentPickerOpen = true;
+  const imported = [];
+  const stillCurrent = () => selection === composerSelection && thread === composerThread;
+  try {
+    await workspaceSelection;
+    for (const file of files) {
+      if (!stillCurrent()) return;
+      if (!file.size || file.size > 25 * 1024 * 1024) {
+        throw new Error('文件为空或超过 25 MiB，请用文件选择入口。');
+      }
+      const bytes = await file.arrayBuffer();
+      if (!stillCurrent()) return;
+      imported.push(await bridge.invoke('workbench_import_clipboard_attachment', bytes, { headers: {
+        'X-Workbench-Thread': thread,
+        'X-Workbench-Attachment-Name': encodeURIComponent(file.name || '导入文件'),
+        'X-Workbench-Attachment-Type': file.type,
+      } }));
+    }
+    if (stillCurrent()) changeAttachments(selection, { files: imported });
+  } catch (error) {
+    if (stillCurrent()) {
+      if (imported.length) changeAttachments(selection, { files: imported });
+      changeAttachments(selection, { error: error instanceof Error ? error.message : String(error) });
+    }
+  } finally {
+    attachmentPickerOpen = false;
+  }
+}
+
 function filterTrendAccounts() {
   if (!feedbackTrendAccount) return;
   const platform = document.getElementById('feedback-trend-platform').value;
@@ -6247,6 +6299,15 @@ try {
   setInterval(() => {
     if (!videoPage.hidden) wasm.poll_video_preview();
   }, 700);
+  draft.addEventListener('paste', importConversationAttachments);
+  const attachmentDropTarget = composer.closest('.main-stage');
+  attachmentDropTarget.addEventListener('dragover', event => {
+    if (event.isTrusted && Array.from(event.dataTransfer?.types || []).includes('Files')) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+    }
+  });
+  attachmentDropTarget.addEventListener('drop', importConversationAttachments);
   attachmentTools.addEventListener('click', async event => {
     const button = event.target.closest('button[data-pick-attachment]');
     if (!button || attachmentPickerOpen || !composerThread) return;
