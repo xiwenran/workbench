@@ -154,7 +154,7 @@ fn download_youtube(
     row["files"] = json!(files);
     row["status"] = json!("downloaded");
     let item = json!({"platform":"youtube","noteId":id,"url":row["url"],"title":article.title,
-        "author":article.author,"text":article.description,"kind":"video"});
+        "author":article.author,"text":article.description,"kind":"video","comments":[]});
     run.job["items"]
         .as_array_mut()
         .ok_or("批次作品记录不可用")?

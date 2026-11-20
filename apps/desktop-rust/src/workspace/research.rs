@@ -275,7 +275,14 @@ fn read_job(
     {
         return Err("采集记录格式或归属无效".into());
     }
+    let download_job = value["source"] == "downloads";
     for item in value["items"].as_array_mut().ok_or("采集内容格式无效")? {
+        // Earlier YouTube download records stored no comment field.
+        if download_job && item["platform"] == "youtube" && item.get("comments").is_none()
+            && item["noteId"].as_str().is_some_and(|id| downloads::works_id("youtube", id))
+        {
+            item["comments"] = json!([]);
+        }
         if !item.is_object() || !item["comments"].is_array() {
             return Err("采集内容格式无效".into());
         }
@@ -388,10 +395,13 @@ fn research_reads_legacy_records_from_the_bound_workspace() {
     let account = uuid::Uuid::new_v4().to_string();
     let collected = uuid::Uuid::new_v4().to_string();
     let damaged = uuid::Uuid::new_v4().to_string();
+    let downloaded = uuid::Uuid::new_v4().to_string();
     let path = directory.join("collections").join(&collected);
     let damaged_path = directory.join("collections").join(&damaged);
+    let downloaded_path = directory.join("collections").join(&downloaded);
     std::fs::create_dir_all(&path).unwrap();
     std::fs::create_dir(&damaged_path).unwrap();
+    std::fs::create_dir(&downloaded_path).unwrap();
     let write = |path, value: Value| std::fs::write(path, value.to_string()).unwrap();
     write(
         directory.join("accounts.json"),
@@ -402,6 +412,11 @@ fn research_reads_legacy_records_from_the_bound_workspace() {
         "createdAt":"2026-10-21T13:02:12.000Z","status":"running","title":"作品","message":"旧任务",
         "warnings":[],"items":[{"title":"作品","text":"原文","comments":[{"author":"读者","text":"评论样本"}]}]});
     write(path.join("job.json"), original.clone());
+    let download_record = json!({"id":downloaded,"projectId":id,"source":"downloads",
+        "target":"https://www.youtube.com/watch?v=0123456789A","createdAt":"2026-10-21T13:02:12Z",
+        "status":"complete","title":"批量下载","message":"已保存","warnings":[],
+        "items":[{"platform":"youtube","noteId":"0123456789A","title":"旧下载记录"}]});
+    write(downloaded_path.join("job.json"), download_record.clone());
     write(
         damaged_path.join("job.json"),
         json!({"id":damaged,"projectId":other}),
@@ -420,6 +435,9 @@ fn research_reads_legacy_records_from_the_bound_workspace() {
     let detail = read(&workspace, id, Read::Job(&collected)).unwrap();
     assert_eq!(detail["items"][0]["comments"][0]["text"], "评论样本");
     assert_eq!(detail["status"], "unknown");
+    let detail = read(&workspace, id, Read::Job(&downloaded)).unwrap();
+    assert_eq!(detail["items"][0]["comments"], json!([]));
+    assert_eq!(std::fs::read_to_string(downloaded_path.join("job.json")).unwrap(), download_record.to_string());
     assert!(read(&workspace, id, Read::Job(&damaged)).is_err());
     assert!(read(&workspace, other, Read::Accounts).is_err());
     assert_eq!(
