@@ -1405,13 +1405,17 @@ fn render_schedule(html: &mut String, data: &Value, activity: bool) {
         for plan in plans {
             write!(
                 html,
-                "<li><strong>{}</strong><span>{} · {} · {}</span></li>",
+                "<li><strong>{}</strong><span>{} · {} · {}</span>",
                 text(plan, "title", "草稿标题未读取"),
                 platform(plan),
                 text(plan, "account", "账号未读取"),
                 text(plan, "scheduledTime", "时间未知")
             )
             .unwrap();
+            if let (Some(project), Some(id)) = (data["projectId"].as_str(), plan["planId"].as_str()) {
+                write!(html, "<button type=\"button\" data-publishing-local-plan=\"{}\" data-project=\"{}\">查看计划</button>", escape(id), escape(project)).unwrap();
+            }
+            html.push_str("</li>");
         }
         html.push_str("</ul>");
     }

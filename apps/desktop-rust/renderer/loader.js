@@ -3940,6 +3940,7 @@ function bindLocalPublishing() {
   const planOpen = document.getElementById('publishing-plan-open');
   const planSave = document.getElementById('publishing-plan-save');
   const planPreview = document.getElementById('publishing-plan-preview');
+  const planBack = document.getElementById('publishing-plan-back');
   const field = (form, name) => form.querySelector(`[name="${name}"]`);
   let project, historyId, artifact, images = [], drafts = [], allDrafts = [], plans = [];
   let draftId = '', planId = '', entries = [], preview = null, busy = false;
@@ -4030,6 +4031,7 @@ function bindLocalPublishing() {
     showImages(data.coverIndex);
   }
   function showPlan() {
+    field(planForm, 'savedPlan').value = planId;
     entriesList.replaceChildren(...entries.map((entry, index) => {
       const row = document.createElement('li');
       const draft = allDrafts.find(item => item.id === entry.draftId);
@@ -4047,14 +4049,37 @@ function bindLocalPublishing() {
     updateButtons();
   }
 
+  function resetLocalPublishing(projectId, fromHistory) {
+    project = projectId;
+    draftForm.reset(); planForm.reset();
+    images = []; drafts = []; allDrafts = []; plans = []; entries = [];
+    draftId = ''; planId = ''; preview = null;
+    planBack.hidden = !fromHistory;
+  }
+
+  async function loadPlanChoices(openedPlan) {
+    if (openedPlan) {
+      const saved = await localRequest(`/local-plans/${encodeURIComponent(openedPlan)}`);
+      preview = saved;
+      entries = [...saved.entries];
+      planId = saved.id;
+      options(field(planForm, 'savedPlan'), [['', '选择计划'], [planId, '当前计划']], planId);
+      showPlan();
+    }
+    [allDrafts, plans] = await Promise.all([localRequest('/local-drafts'), localRequest('/local-plans')]);
+    const selected = allDrafts.some(item => item.id === draftId) ? draftId : '';
+    options(field(planForm, 'draftId'), [['', '选择已保存的草稿'],
+      ...allDrafts.map(item => [item.id, item.title || '未命名草稿'])], selected);
+    options(field(planForm, 'savedPlan'), [['', '选择计划'], ...plans.map(item => [item.id, `${item.entries.length} 条 · ${item.createdAt.slice(0, 10)}`])], planId);
+    show(true); showPlan();
+  }
+
   historyDetail.addEventListener('click', event => {
     const action = event.target.closest('[data-local-publishing-draft]');
     if (!action || dialog.open) return;
-    project = action.dataset.project;
+    resetLocalPublishing(action.dataset.project, true);
     historyId = action.dataset.artifact;
     artifact = historyId.startsWith('visual:') ? historyId.slice(7) : historyId;
-    draftForm.reset(); planForm.reset();
-    images = []; drafts = []; entries = []; draftId = ''; planId = ''; preview = null;
     showDraft({ images: [], title: '', body: '', coverIndex: 0 });
     show(false);
     dialog.showModal();
@@ -4066,6 +4091,16 @@ function bindLocalPublishing() {
       drafts = saved;
       showDraft(data);
     });
+  });
+  publishingPage.addEventListener('click', event => {
+    const action = event.target.closest('[data-publishing-local-plan]');
+    if (!event.isTrusted || !action || dialog.open) return;
+    resetLocalPublishing(action.dataset.project, false);
+    options(field(planForm, 'draftId'), [['', '选择已保存的草稿']], '');
+    options(field(planForm, 'savedPlan'), [['', '选择计划']], '');
+    show(true); showPlan();
+    dialog.showModal();
+    void run(() => loadPlanChoices(action.dataset.publishingLocalPlan));
   });
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   close.addEventListener('click', () => { if (!busy) dialog.close(); });
@@ -4091,15 +4126,8 @@ function bindLocalPublishing() {
       notice.textContent = '已保存本地草稿。';
     });
   });
-  planOpen.addEventListener('click', () => void run(async () => {
-    [allDrafts, plans] = await Promise.all([localRequest('/local-drafts'), localRequest('/local-plans')]);
-    const selected = allDrafts.some(item => item.id === draftId) ? draftId : '';
-    options(field(planForm, 'draftId'), [['', '选择已保存的草稿'],
-      ...allDrafts.map(item => [item.id, item.title || '未命名草稿'])], selected);
-    options(field(planForm, 'savedPlan'), [['', '选择计划'], ...plans.map(item => [item.id, `${item.entries.length} 条 · ${item.createdAt.slice(0, 10)}`])], planId);
-    show(true); showPlan();
-  }));
-  document.getElementById('publishing-plan-back').addEventListener('click', () => show(false));
+  planOpen.addEventListener('click', () => void run(() => loadPlanChoices()));
+  planBack.addEventListener('click', () => { if (!planBack.hidden) show(false); });
   field(planForm, 'savedPlan').addEventListener('change', event => {
     if (!event.target.value) return;
     void run(async () => {

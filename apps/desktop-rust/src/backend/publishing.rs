@@ -285,12 +285,13 @@ fn plan_view(plan: &Value, names: &HashMap<&str, &str>) -> Option<Value> {
     if plan["status"] != "local" {
         return None;
     }
+    let plan_id = plan["id"].as_str()?;
     let entries = plan["entries"].as_array()?.iter().map(|entry| {
         let draft = entry["draftId"].as_str()?;
         let time = entry["scheduledAt"].as_str()?;
         let account = &entry["account"];
         Some(json!({
-            "draftId":draft,"title":names.get(draft).copied(),"scheduledAt":time,"scheduledTime":display_time(time),
+            "planId":plan_id,"draftId":draft,"title":names.get(draft).copied(),"scheduledAt":time,"scheduledTime":display_time(time),
             "account":account["label"].as_str()?,"platform":platform(&account["platform"]),
         }))
     }).collect::<Option<Vec<_>>>()?;
