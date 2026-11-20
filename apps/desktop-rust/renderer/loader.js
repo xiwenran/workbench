@@ -656,6 +656,12 @@ const dom = {
       .then(receipt => deliver(id, receipt ? 202 : 204, encoder.encode(JSON.stringify(receipt))))
       .catch(error => deliver(id, 409, encoder.encode(JSON.stringify({ error: String(error) }))));
   },
+  workspace_git_action(body, size, id) {
+    const input = JSON.parse(read(body, size));
+    void Promise.resolve().then(() => window.__TAURI_INTERNALS__.invoke('workbench_workspace_git_action', { input }))
+      .then(result => deliver(id, result ? 200 : 204, encoder.encode(JSON.stringify(result))))
+      .catch(error => deliver(id, 409, encoder.encode(JSON.stringify({ error: String(error) }))));
+  },
   put(ptr, len, body, size, id) {
     request(read(ptr, len), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: read(body, size) }, id);
   },
@@ -5365,6 +5371,15 @@ try {
   workspaceEnvironmentDialog.addEventListener('click', event => {
     const button = event.target.closest('button[data-worktree-view]');
     if (button) transfer(button.dataset.worktreeView, (ptr,len) => wasm.inspect_workspace_worktree(ptr,len));
+  });
+  workspaceEnvironmentDialog.addEventListener('submit', event => {
+    const form = event.target;
+    if (!form.matches('form[data-workspace-git]')) return;
+    event.preventDefault();
+    if (!event.isTrusted) return;
+    const branch = String(new FormData(form).get('branch') ?? '');
+    transfer(JSON.stringify({action:form.dataset.workspaceGit,branch}),
+      (ptr,len) => wasm.request_workspace_git_action(ptr,len));
   });
   sidebarSettings.addEventListener('change', event => {
     const control = event.target;

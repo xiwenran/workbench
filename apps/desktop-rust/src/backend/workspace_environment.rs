@@ -6,6 +6,7 @@ use cap_fs_ext::DirExt;
 use cap_std::{ambient_authority, fs::Dir};
 use hyper::{header, Method, Response, StatusCode, Uri};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     error::Error,
@@ -19,6 +20,9 @@ use std::{
 const STATUS_PATH: &str = "/api/workspace/environment";
 const GIT_ERROR: &str = "Git 工作目录状态暂不可读取";
 const MAX_OUTPUT: u64 = 2 * 1024 * 1024;
+#[path = "workspace_git_write.rs"]
+mod write;
+pub(crate) use write::{apply, prepare, MutationPlan};
 
 pub(super) fn route(method: &Method, path: &str) -> bool {
     method == Method::GET && path == STATUS_PATH
@@ -137,11 +141,13 @@ fn authorized_directory(
     }))
 }
 
+#[derive(PartialEq, Eq)]
 struct Directory {
     cwd: PathBuf,
     link: Option<Linked>,
 }
 
+#[derive(PartialEq, Eq)]
 struct Linked {
     primary: PathBuf,
     name: String,
@@ -581,6 +587,7 @@ fn worktrees(output: &str, cwd: &Path) -> Vec<Value> {
 
 struct GitOutput {
     stdout: String,
+    stdout_digest: [u8; 32],
     stderr: String,
     success: bool,
     code: Option<i32>,
@@ -594,6 +601,47 @@ fn run(
 ) -> Result<GitOutput, Box<dyn Error>> {
     let mut stdout = tempfile::tempfile()?;
     let mut stderr = tempfile::tempfile()?;
+    let mut child = git_command(binary, cwd, args, flags)?
+        .stdin(Stdio::null())
+        .stdout(stdout.try_clone()?)
+        .stderr(stderr.try_clone()?)
+        .spawn()?;
+    let until = Instant::now() + Duration::from_secs(15);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let raw = limited(&mut stdout)?;
+                return Ok(GitOutput {
+                    stdout_digest: Sha256::digest(&raw).into(),
+                    stdout: String::from_utf8_lossy(&raw).into_owned(),
+                    stderr: String::from_utf8_lossy(&limited(&mut stderr)?).into_owned(),
+                    success: status.success(),
+                    code: status.code(),
+                });
+            }
+            Ok(None)
+                if Instant::now() < until
+                    && [&stdout, &stderr]
+                        .iter()
+                        .all(|file| file.metadata().is_ok_and(|meta| meta.len() <= MAX_OUTPUT)) =>
+            {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Git 读取超时或返回内容超过上限".into());
+            }
+        }
+    }
+}
+
+fn git_command(
+    binary: &Path,
+    cwd: &Path,
+    args: &[&str],
+    flags: &[String],
+) -> Result<Command, Box<dyn Error>> {
     let mut command = Command::new(binary);
     command.env_clear();
     if let Some(parent) = cwd.parent() {
@@ -609,7 +657,7 @@ fn run(
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
-    let mut child = command
+    command
         .current_dir(cwd)
         .args([
             "--no-pager",
@@ -630,47 +678,18 @@ fn run(
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_ALLOW_PROTOCOL", "")
-        .stdin(Stdio::null())
-        .stdout(stdout.try_clone()?)
-        .stderr(stderr.try_clone()?)
-        .spawn()?;
-    let until = Instant::now() + Duration::from_secs(15);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                return Ok(GitOutput {
-                    stdout: limited(&mut stdout)?,
-                    stderr: limited(&mut stderr)?,
-                    success: status.success(),
-                    code: status.code(),
-                })
-            }
-            Ok(None)
-                if Instant::now() < until
-                    && [&stdout, &stderr]
-                        .iter()
-                        .all(|file| file.metadata().is_ok_and(|meta| meta.len() <= MAX_OUTPUT)) =>
-            {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("Git 读取超时或返回内容超过上限".into());
-            }
-        }
-    }
+        .env("GIT_ALLOW_PROTOCOL", "");
+    Ok(command)
 }
 
-fn limited(file: &mut fs::File) -> Result<String, Box<dyn Error>> {
+fn limited(file: &mut fs::File) -> Result<Vec<u8>, Box<dyn Error>> {
     file.seek(SeekFrom::Start(0))?;
     let mut bytes = Vec::new();
     file.take(MAX_OUTPUT + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_OUTPUT {
         return Err("Git 读取结果超过上限".into());
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(bytes)
 }
 
 #[cfg(target_os = "macos")]

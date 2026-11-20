@@ -41,6 +41,7 @@ extern "C" {
     fn post(uri: *const u8, len: usize, body: *const u8, size: usize, request: u32);
     fn confirm_github_backup(body: *const u8, size: usize, request: u32);
     fn restore_github_backup(body: *const u8, size: usize, request: u32);
+    fn workspace_git_action(body: *const u8, size: usize, request: u32);
     fn put(uri: *const u8, len: usize, body: *const u8, size: usize, request: u32);
     fn patch(uri: *const u8, len: usize, body: *const u8, size: usize, request: u32);
     fn delete_request(uri: *const u8, len: usize, request: u32);

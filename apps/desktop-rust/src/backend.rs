@@ -170,6 +170,7 @@ struct Backend {
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
     knowledge_attachment_previews: Mutex<crate::workspace::knowledge::attachments::Previews>,
     github: Mutex<github::State>,
+    workspace_git_mutation: Mutex<()>,
     wechat_scan: Mutex<()>,
     wechat_scan_error: Mutex<Option<String>>,
     publishing_feishu: Mutex<publishing::FeishuConnection>,
@@ -203,6 +204,25 @@ pub struct Server {
 }
 
 impl Server {
+    pub(crate) fn prepare_workspace_git(&self, input: Value)
+    -> impl FnOnce() -> Result<workspace_environment::MutationPlan, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || {
+            let _lock = backend.workspace_git_mutation.try_lock().map_err(|_| "正在处理 Git 操作")?;
+            workspace_environment::prepare(&backend.workspace, &input).map_err(|error|error.to_string())
+        }
+    }
+
+    pub(crate) fn apply_workspace_git(&self, plan: workspace_environment::MutationPlan)
+    -> impl FnOnce() -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || {
+            let _lock = backend.workspace_git_mutation.try_lock().map_err(|_| "正在处理 Git 操作")?;
+            if backend.closing.load(Ordering::Acquire) { return Err("工作台正在关闭，Git 操作尚未开始".into()); }
+            workspace_environment::apply(&backend.workspace, plan).map_err(|error|error.to_string())
+        }
+    }
+
     pub(crate) fn wechat_receiver_action(&self, enabled: bool) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
         let backend = Arc::clone(&self.backend);
         move || {
@@ -287,6 +307,7 @@ impl Server {
             knowledge_editor: Mutex::new(Default::default()),
             knowledge_attachment_previews: Mutex::new(Default::default()),
             github: Mutex::new(Default::default()),
+            workspace_git_mutation: Mutex::new(()),
             wechat_scan: Mutex::new(()),
             wechat_scan_error: Mutex::new(None),
             publishing_feishu: Mutex::new(Default::default()),

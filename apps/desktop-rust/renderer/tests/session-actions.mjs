@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { strict as assert } from 'node:assert';
-const reads=[], writes=[], deletes=[], patches=[], subscriptions=[], backupConfirmations=[], restoreConfirmations=[], markup=new Map(), textByElement=new Map();
+const reads=[], writes=[], deletes=[], patches=[], subscriptions=[], backupConfirmations=[], restoreConfirmations=[], gitConfirmations=[], markup=new Map(), textByElement=new Map();
 let composer;
 let wasm;
 const read=(ptr,len)=>new TextDecoder().decode(new Uint8Array(wasm.memory.buffer,ptr,len));
@@ -19,6 +19,7 @@ wasm=(await WebAssembly.instantiate(await readFile(process.argv[2]),{workbench_d
   post(p,l,b,s,id){writes.push([read(p,l),JSON.parse(read(b,s)),id]);},
   confirm_github_backup(p,l,id){backupConfirmations.push([JSON.parse(read(p,l)),id]);},
   restore_github_backup(p,l,id){restoreConfirmations.push([JSON.parse(read(p,l)),id]);},
+  workspace_git_action(p,l,id){gitConfirmations.push([JSON.parse(read(p,l)),id]);},
   put(){},
   patch(p,l,b,s,id){patches.push([read(p,l),JSON.parse(read(b,s)),id]);},
   delete_request(p,l,id){deletes.push([read(p,l),id]);},
@@ -633,13 +634,23 @@ assert.equal(textByElement.get(94),'ready');
 assert.equal(Boolean(wasm.load_workspace_environment()),true);
 const envRequest = reads.at(-1);
 assert.equal(envRequest[0],'/api/workspace/environment?cwd='+encodeURIComponent(cwdFixture));
-const repoFixture={cwd:cwdFixture,git:true,branch:'测试<分支>',changedFiles:1,insertions:1,deletions:0,
+const repoFixture={cwd:cwdFixture,git:true,branch:'测试<分支>',branches:['main','feature'],changedFiles:1,insertions:1,deletions:0,
   files:[{path:'有空格.txt',status:'M'}],worktrees:[{path:cwdFixture,branch:'main',current:true},{path:'/fixture/关联',branch:'feature'}]};
 upload(repoFixture,(p,l)=>wasm.receive(envRequest[1],200,p,l));
 assert.match(markup.get(95),/测试&lt;分支&gt;/);
 assert.match(markup.get(95),/有空格\.txt/);
 assert.match(markup.get(95),/（当前）/);
 assert.match(markup.get(95),/查看状态/);
+assert.match(markup.get(95),/切换分支/);
+assert.match(markup.get(95),/创建工作树/);
+const gitAction=(action,branch)=>upload({action,branch},wasm.request_workspace_git_action);
+gitAction('switch','feature');
+gitAction('switch','feature');
+assert.equal(gitConfirmations.length,1);
+assert.deepEqual(gitConfirmations[0][0],{action:'switch',branch:'feature',cwd:cwdFixture});
+upload(null,(p,l)=>wasm.receive(gitConfirmations[0][1],204,p,l));
+assert.equal(reads.at(-1)[0],envRequest[0]);
+upload(repoFixture,(p,l)=>wasm.receive(reads.at(-1)[1],200,p,l));
 const workspaceRequests = reads.length;
 transferText('/unknown',(p,l)=>wasm.inspect_workspace_worktree(p,l));
 assert.equal(reads.length,workspaceRequests);

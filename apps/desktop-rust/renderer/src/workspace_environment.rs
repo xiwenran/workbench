@@ -1,4 +1,4 @@
-use super::{get, next_request, set_markup, set_text, transcript::escape};
+use super::{get, next_request, set_markup, set_text, transcript::escape, workspace_git_action};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde_json::Value;
 use std::{cell::RefCell, collections::HashSet, fmt::Write};
@@ -12,6 +12,7 @@ struct Panel {
     viewing: Option<String>,
     worktrees: HashSet<String>,
     pending: Option<u32>,
+    can_write: bool,
 }
 
 thread_local! {
@@ -27,6 +28,7 @@ pub(super) fn context(value: Option<&str>) {
             state.pending = None;
             state.viewing = None;
             state.worktrees.clear();
+            state.can_write = false;
         }
         let flag = if cwd.is_empty() { "" } else { "ready" };
         unsafe { set_text(CONTROL, flag.as_ptr(), flag.len()) };
@@ -52,6 +54,7 @@ pub extern "C" fn load_workspace_environment() -> bool {
         );
         let request = next_request();
         state.pending = Some(request);
+        state.can_write = false;
         show("<p role=\"status\">正在读取工作目录…</p>");
         unsafe { get(path.as_ptr(), path.len(), request) };
         true
@@ -65,6 +68,7 @@ pub extern "C" fn close_workspace_environment() {
         state.pending = None;
         state.viewing = None;
         state.worktrees.clear();
+        state.can_write = false;
     });
     show("");
 }
@@ -92,6 +96,46 @@ pub unsafe extern "C" fn inspect_workspace_worktree(ptr: *mut u8, len: usize) {
     }
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn request_workspace_git_action(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
+        return;
+    };
+    let Some(action) = input["action"]
+        .as_str()
+        .filter(|action| matches!(*action, "switch" | "createWorktree"))
+    else {
+        return;
+    };
+    let Some(branch) = input["branch"]
+        .as_str()
+        .filter(|branch| !branch.is_empty() && branch.len() <= 81)
+    else {
+        return;
+    };
+    if super::selected_thread().is_some_and(|id| {
+        super::COMPOSER.with(|composer| composer.borrow().get(&id).is_some_and(|draft| draft.busy))
+    }) {
+        show("<p role=\"status\">当前会话仍在运行，请在回合结束后操作。</p>");
+        return;
+    }
+    PANEL.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.pending.is_some() || !state.can_write {
+            return;
+        }
+        let body = serde_json::json!({"action":action,"branch":branch,
+            "cwd":state.viewing.as_deref().unwrap_or(&state.cwd)})
+        .to_string();
+        let request = next_request();
+        state.pending = Some(request);
+        state.can_write = false;
+        show("<p role=\"status\">正在确认 Git 工作目录操作…</p>");
+        workspace_git_action(body.as_ptr(), body.len(), request);
+    });
+}
+
 pub(super) fn receive(request: u32, status: u32, response: Option<&Value>) -> bool {
     PANEL.with(|state| {
         let mut state = state.borrow_mut();
@@ -99,6 +143,11 @@ pub(super) fn receive(request: u32, status: u32, response: Option<&Value>) -> bo
             return false;
         }
         state.pending = None;
+        if status == 204 {
+            drop(state);
+            load_workspace_environment();
+            return true;
+        }
         let mut markup =
             if let Some(data) = response.filter(|data| status == 200 && data["git"].is_boolean()) {
                 state.worktrees = data["worktrees"]
@@ -107,6 +156,7 @@ pub(super) fn receive(request: u32, status: u32, response: Option<&Value>) -> bo
                     .flatten()
                     .filter_map(|row| row["path"].as_str().map(str::to_owned))
                     .collect();
+                state.can_write = data["git"] == true;
                 render(data)
             } else {
                 let message = response
@@ -144,6 +194,9 @@ fn render(data: &Value) -> String {
     } else {
         data["branch"].as_str().unwrap_or_default()
     };
+    if let Some(notice) = data["workspaceNotice"].as_str() {
+        write!(html, "<p role=\"status\">{}</p>", escape(notice)).unwrap();
+    }
     write!(html, "<p>当前分支　<strong>{}</strong></p>", escape(branch)).unwrap();
     if let Some(upstream) = data["upstream"].as_str().filter(|value| !value.is_empty()) {
         write!(
@@ -191,6 +244,19 @@ fn render(data: &Value) -> String {
             write!(html, "<li>{}</li>", escape(branch)).unwrap();
         }
         html.push_str("</ul></details>");
+        let choices: Vec<_> = branches
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|name| *name != branch)
+            .collect();
+        if !choices.is_empty() {
+            html.push_str("<form class=\"dialog-actions\" data-workspace-git=\"switch\"><label>目标分支 <select name=\"branch\">");
+            for name in choices {
+                let label = escape(name);
+                write!(html, "<option value=\"{label}\">{label}</option>").unwrap();
+            }
+            html.push_str("</select></label><button type=\"submit\">切换分支</button></form>");
+        }
     }
     if let Some(trees) = data["worktrees"].as_array().filter(|rows| !rows.is_empty()) {
         html.push_str("<details><summary>工作树</summary><ul>");
@@ -219,5 +285,6 @@ fn render(data: &Value) -> String {
         }
         html.push_str("</ul></details>");
     }
+    html.push_str("<form class=\"dialog-actions\" data-workspace-git=\"createWorktree\"><label>新工作树名称 <input name=\"branch\" maxlength=\"64\" required></label><button type=\"submit\">创建工作树</button></form>");
     html
 }
