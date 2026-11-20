@@ -15,6 +15,15 @@ pub struct TrustedOrigin(pub Url);
 #[derive(Clone, Default)]
 pub(crate) struct WindowConversation(Arc<Mutex<Option<String>>>);
 
+#[derive(Clone, Default)]
+pub(crate) struct WindowSnapshot(Arc<Mutex<Option<SnapshotChoice>>>);
+
+struct SnapshotChoice {
+    thread: String,
+    id: String,
+    bytes: Vec<u8>,
+}
+
 impl WindowConversation {
     pub(crate) fn guard(&self, thread: &str) -> Result<std::sync::MutexGuard<'_, Option<String>>, String> {
         let current = self.0.lock().map_err(|_| "窗口会话状态不可用")?;
@@ -46,6 +55,7 @@ pub(crate) async fn workbench_select_conversation(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,
     current: State<'_, WindowConversation>,
+    snapshots: State<'_, WindowSnapshot>,
     thread_id: String,
 ) -> Result<(), String> {
     verify_origin(&window, &origin)?;
@@ -53,8 +63,13 @@ pub(crate) async fn workbench_select_conversation(
         return Err("会话编号无效".into());
     }
     let current = current.inner().clone();
+    let snapshots = snapshots.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        *current.0.lock().map_err(|_| "窗口会话状态不可用")? = Some(thread_id);
+        let mut selected = current.0.lock().map_err(|_| "窗口会话状态不可用")?;
+        if selected.as_deref() != Some(thread_id.as_str()) {
+            snapshots.0.lock().map_err(|_| "快照状态不可用")?.take();
+        }
+        *selected = Some(thread_id);
         Ok(())
     }).await.map_err(|_| "窗口会话状态不可用")?
 }
@@ -599,6 +614,88 @@ pub async fn workbench_pick_mobile_note(
     let run=host.lock().map_err(|_|"工作台服务暂不可用")?.as_ref()
         .ok_or("工作台服务已停止")?.accept_mobile_note(project,paths,directory);
     tauri::async_runtime::spawn_blocking(run).await.map_err(|_|"抖音草稿素材登记失败")?.map(Some)
+}
+
+#[tauri::command]
+pub(crate) async fn workbench_capture_snapshot(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    current: State<'_, WindowConversation>,
+    snapshots: State<'_, WindowSnapshot>,
+    thread: String,
+) -> Result<Option<Value>, String> {
+    verify_origin(&window, &origin)?;
+    current.require(&thread)?;
+    #[cfg(target_os = "macos")]
+    {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let bytes = tauri::async_runtime::spawn_blocking(|| {
+            crate::conversations::snapshot::capture().map_err(|error| error.to_string())
+        }).await.map_err(|_| "应用快照未完成")??;
+        let Some(bytes) = bytes else { return Ok(None); };
+        verify_origin(&window, &origin)?;
+        let _selected = current.guard(&thread)?;
+        let id = Uuid::new_v4().to_string();
+        let preview = json!({"id": id, "png": STANDARD.encode(&bytes)});
+        *snapshots.0.lock().map_err(|_| "快照状态不可用")? = Some(SnapshotChoice { thread, id, bytes });
+        Ok(Some(preview))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = snapshots;
+        Err("当前平台的应用快照暂不可用".into())
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn workbench_save_snapshot(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    current: State<'_, WindowConversation>,
+    images: State<'_, crate::conversations::preview::SelectedImages>,
+    snapshots: State<'_, WindowSnapshot>,
+    thread: String,
+    id: String,
+    discard: bool,
+) -> Result<Option<Value>, String> {
+    verify_origin(&window, &origin)?;
+    #[cfg(target_os = "macos")]
+    {
+        {
+            let _selected = current.guard(&thread)?;
+            let mut pending = snapshots.0.lock().map_err(|_| "快照状态不可用")?;
+            if pending.as_ref().is_none_or(|choice| choice.id != id || choice.thread != thread) {
+                return Err("应用快照已失效，请重新选择窗口".into());
+            }
+            if discard {
+                pending.take();
+                return Ok(None);
+            }
+        }
+        let path = rfd::AsyncFileDialog::new().set_parent(&window)
+            .set_title("保存图片并附加到会话").set_file_name("应用快照.png")
+            .add_filter("PNG 图片", &["png"]).save_file().await;
+        let Some(path) = path.map(|path| path.path().to_owned()) else { return Ok(None); };
+        verify_origin(&window, &origin)?;
+        let current = current.inner().clone();
+        let snapshots = snapshots.inner().clone();
+        let images = images.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _selected = current.guard(&thread)?;
+            let mut pending = snapshots.0.lock().map_err(|_| "快照状态不可用")?;
+            let choice = pending.as_ref().filter(|choice| choice.id == id && choice.thread == thread)
+                .ok_or("应用快照已失效，请重新选择窗口")?;
+            let attachment = crate::conversations::snapshot::save(&path, &choice.bytes, &thread, &images)
+                .map_err(|error| error.to_string())?;
+            pending.take();
+            Ok(Some(attachment))
+        }).await.map_err(|_| "快照未保存")?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (images, current, snapshots, thread, id, discard);
+        Err("当前平台的应用快照暂不可用".into())
+    }
 }
 
 #[tauri::command]

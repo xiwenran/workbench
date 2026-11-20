@@ -51,6 +51,7 @@
             <button type="button" data-pick-attachment="image">图片</button>
             <button type="button" data-pick-attachment="file">文件</button>
             <button type="button" data-pick-attachment="folder">目录</button>
+            <button type="button" id="capture-snapshot" hidden>应用快照</button>
             <button type="button" id="quote-project-text" data-pick-attachment="project-reference" hidden>引用项目正文</button>
             <button type="button" id="pick-skill">技能</button>
           </fieldset>
@@ -771,6 +772,15 @@
     <h2 id="conversation-message-title">消息全文</h2>
     <pre id="conversation-message-content" aria-label="消息正文"></pre>
     <form method="dialog" class="dialog-actions"><button type="submit">关闭</button></form>
+  </dialog>
+  <dialog id="conversation-snapshot-dialog" aria-labelledby="conversation-snapshot-title">
+    <h2 id="conversation-snapshot-title">应用快照</h2>
+    <img id="conversation-snapshot-image" alt="所选应用窗口的快照">
+    <p id="conversation-snapshot-status" class="directory-notice" role="status"></p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit">取消</button>
+      <button type="button" id="save-snapshot">保存并附加</button>
+    </form>
   </dialog>
   <dialog id="workspace-environment-dialog" aria-labelledby="workspace-environment-title">
     <h2 id="workspace-environment-title">工作目录</h2>

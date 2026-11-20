@@ -9,6 +9,11 @@ const transcriptScroll = document.querySelector('.transcript');
 const processDialog = document.getElementById('conversation-process-dialog');
 const processContent = document.getElementById('conversation-process-content');
 const messageDialog = document.getElementById('conversation-message-dialog');
+const snapshotDialog = document.getElementById('conversation-snapshot-dialog');
+const snapshotImage = document.getElementById('conversation-snapshot-image');
+const snapshotStatus = document.getElementById('conversation-snapshot-status');
+const snapshotOpen = document.getElementById('capture-snapshot');
+const snapshotSave = document.getElementById('save-snapshot');
 const approvalPanel = document.getElementById('approval-panel');
 const publishingConfirmation = document.getElementById('publishing-confirmation');
 let publishingConfirmationThread;
@@ -314,6 +319,7 @@ let eventSource;
 let workspaceSelection = Promise.resolve();
 let githubBackupPoll;
 let pendingReplyCopy;
+let snapshotSelection;
 
 function read(ptr, len) {
   return decoder.decode(new Uint8Array(wasm.memory.buffer, ptr, len));
@@ -444,6 +450,7 @@ const dom = {
     const state = JSON.parse(read(ptr, len));
     if (state.thread !== composerThread && processDialog.open) processDialog.close();
     if (state.thread !== composerThread && messageDialog.open) messageDialog.close();
+    if (state.thread !== composerThread && snapshotDialog.open) snapshotDialog.close();
     if (state.thread !== composerThread && pendingReplyCopy) {
       pendingReplyCopy.button.disabled = false;
       pendingReplyCopy.button.textContent = '复制回复';
@@ -753,6 +760,65 @@ const dom = {
 
 function changeAttachments(selection, update) {
   transfer(JSON.stringify(update), (ptr, len) => wasm.change_attachments(selection, ptr, len));
+}
+
+async function chooseSnapshot(event) {
+  if (!event.isTrusted || attachmentTools.disabled || attachmentPickerOpen || !composerThread) return;
+  const selection = composerSelection;
+  const thread = composerThread;
+  if (attachmentList.children.length >= 16) {
+    changeAttachments(selection, { error: '一条消息最多可附加 16 项。' });
+    return;
+  }
+  attachmentPickerOpen = true;
+  snapshotOpen.disabled = true;
+  try {
+    await workspaceSelection;
+    if (selection !== composerSelection) return;
+    const preview = await window.__TAURI_INTERNALS__.invoke('workbench_capture_snapshot', { thread });
+    if (!preview) return;
+    if (selection !== composerSelection || thread !== composerThread) {
+      discardSnapshot({ thread, id: preview.id });
+      return;
+    }
+    snapshotSelection = { selection, thread, id: preview.id };
+    snapshotImage.src = `data:image/png;base64,${preview.png}`;
+    snapshotStatus.textContent = '';
+    snapshotDialog.showModal();
+  } catch (error) {
+    if (selection === composerSelection) changeAttachments(selection, { error: String(error) });
+  } finally {
+    snapshotOpen.disabled = false;
+    attachmentPickerOpen = false;
+  }
+}
+
+async function saveSnapshot(event) {
+  const snapshot = snapshotSelection;
+  if (!event.isTrusted || !snapshot || snapshot.selection !== composerSelection || snapshotSave.disabled) return;
+  snapshotSave.disabled = true;
+  snapshotStatus.textContent = '';
+  try {
+    const attachment = await window.__TAURI_INTERNALS__.invoke('workbench_save_snapshot', {
+      thread: snapshot.thread, id: snapshot.id, discard: false,
+    });
+    if (attachment && snapshot === snapshotSelection && snapshot.selection === composerSelection) {
+      changeAttachments(snapshot.selection, { files: [attachment] });
+      snapshotSelection = undefined;
+      snapshotDialog.close();
+    }
+  } catch (error) {
+    if (snapshot === snapshotSelection) snapshotStatus.textContent = String(error);
+  } finally {
+    snapshotSave.disabled = false;
+  }
+}
+
+function discardSnapshot(snapshot) {
+  if (!snapshot) return;
+  void window.__TAURI_INTERNALS__.invoke('workbench_save_snapshot', {
+    thread: snapshot.thread, id: snapshot.id, discard: true,
+  }).catch(() => {});
 }
 
 async function importConversationAttachments(event) {
@@ -6299,6 +6365,14 @@ try {
   setInterval(() => {
     if (!videoPage.hidden) wasm.poll_video_preview();
   }, 700);
+  snapshotOpen.hidden = !(navigator.platform.startsWith('Mac') && window.__TAURI_INTERNALS__);
+  snapshotOpen.addEventListener('click', chooseSnapshot);
+  snapshotSave.addEventListener('click', saveSnapshot);
+  snapshotDialog.addEventListener('close', () => {
+    discardSnapshot(snapshotSelection);
+    snapshotSelection = undefined;
+    snapshotImage.removeAttribute('src');
+  });
   draft.addEventListener('paste', importConversationAttachments);
   const attachmentDropTarget = composer.closest('.main-stage');
   attachmentDropTarget.addEventListener('dragover', event => {

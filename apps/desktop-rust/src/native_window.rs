@@ -81,11 +81,14 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
         .manage(profile_lock)
         .manage(TrustedOrigin(origin_url.clone()))
         .manage(crate::native_commands::WindowConversation::default())
+        .manage(crate::native_commands::WindowSnapshot::default())
         .manage(crate::native_commands::DocumentRuns::default())
         .invoke_handler(tauri::generate_handler![
             crate::native_commands::workbench_pick_directory,
             crate::native_commands::workbench_pick_attachments,
             crate::native_commands::workbench_import_clipboard_attachment,
+            crate::native_commands::workbench_capture_snapshot,
+            crate::native_commands::workbench_save_snapshot,
             crate::native_commands::workbench_pick_mobile_note,
             crate::native_commands::workbench_export_rongjing,
             crate::native_commands::workbench_export_document_pages,
