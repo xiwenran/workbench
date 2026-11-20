@@ -87,7 +87,7 @@ impl Job {
 
     fn view(&self) -> Value {
         json!({"id":self.id,"preparationId":self.approval.id,"recordId":self.approval.record_id,
-            "projectId":self.approval.project_id,"account":self.account,"title":self.title,
+            "projectId":self.approval.project_id,"account":self.account,"title":self.title,"platform":self.approval.platform,
             "publishTimeMs":self.due_at,"nextCheckMs":self.next_at,"phase":self.phase,
             "message":self.message,"followupFailures":self.followup_failures})
     }

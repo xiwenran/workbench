@@ -1329,8 +1329,16 @@ fn render_status(html: &mut String, data: &Value) {
         _ if data["schedulerRunning"] == true => "运行中",
         _ => "本应用未启动调度",
     };
-    write!(html, "<h2>运行概况</h2><dl class=\"publishing-meta\"><dt>调度</dt><dd>{status}</dd><dt>本地排队</dt><dd>{} 条</dd><dt>本地草稿</dt><dd>{} 篇</dd></dl><h3>已登记账号</h3>",
-        tasks.iter().filter(|row| row["status"] == "queued").count(),
+    let queued = if data["scheduledQueueError"].is_string() {
+        "暂不可读".to_owned()
+    } else {
+        let count = match data["scheduledJobs"].as_array() {
+            Some(jobs) => jobs.iter().filter(|job| job["phase"] == "queued").count(),
+            None => tasks.iter().filter(|row| row["status"] == "queued").count(),
+        };
+        format!("{count} 条")
+    };
+    write!(html, "<h2>运行概况</h2><dl class=\"publishing-meta\"><dt>调度</dt><dd>{status}</dd><dt>已确认待发布</dt><dd>{queued}</dd><dt>本地草稿</dt><dd>{} 篇</dd></dl><h3>已登记账号</h3>",
         rows(&data["localDrafts"]).len()).unwrap();
     if accounts.is_empty() {
         html.push_str("<p>暂无本地账号登记。</p>");
@@ -1369,7 +1377,10 @@ fn render_current(html: &mut String, data: &Value) {
             )
         })
         .collect::<Vec<_>>();
-    render_tasks(html, &incomplete, "暂无待核对的准备或提交记录。", false);
+    let scheduled = render_scheduled_jobs(html, data, &["running", "following", "review"], false);
+    if !incomplete.is_empty() || !scheduled {
+        render_tasks(html, &incomplete, "暂无待核对的准备或提交记录。", false);
+    }
     html.push_str("<h3>本地草稿</h3>");
     let drafts = rows(&data["localDrafts"]);
     if drafts.is_empty() {
@@ -1394,7 +1405,10 @@ fn render_schedule(html: &mut String, data: &Value, activity: bool) {
     if activity {
         let mut entries: Vec<_> = tasks.iter().collect();
         entries.sort_by(|a, b| raw(b, "updatedAt").cmp(raw(a, "updatedAt")));
-        render_tasks(html, &entries, "暂无本地发布动态。", true);
+        let scheduled = render_scheduled_jobs(html, data, &["completed", "cancelled"], true);
+        if !entries.is_empty() || !scheduled {
+            render_tasks(html, &entries, "暂无本地发布动态。", true);
+        }
         return;
     }
     let mut queued: Vec<_> = tasks
@@ -1402,7 +1416,10 @@ fn render_schedule(html: &mut String, data: &Value, activity: bool) {
         .filter(|row| row["status"] == "queued")
         .collect();
     queued.sort_by(|a, b| raw(a, "scheduledAt").cmp(raw(b, "scheduledAt")));
-    render_tasks(html, &queued, "暂无本地已排队任务。", false);
+    let scheduled = render_scheduled_jobs(html, data, &["queued"], false);
+    if !queued.is_empty() || !scheduled {
+        render_tasks(html, &queued, "暂无本地已排队任务。", false);
+    }
     let plans = rows(&data["localSchedule"]);
     if !plans.is_empty() {
         html.push_str(
@@ -1425,6 +1442,45 @@ fn render_schedule(html: &mut String, data: &Value, activity: bool) {
         }
         html.push_str("</ul>");
     }
+}
+
+fn render_scheduled_jobs(html: &mut String, data: &Value, phases: &[&str], activity: bool) -> bool {
+    if let Some(error) = data["scheduledQueueError"].as_str() {
+        write!(html, "<p role=\"status\">已确认排期暂不可读。{}</p>", escape(error)).unwrap();
+        return true;
+    }
+    let mut jobs: Vec<_> = rows(&data["scheduledJobs"]).iter()
+        .filter(|job| job["phase"].as_str().is_some_and(|phase| phases.contains(&phase)))
+        .collect();
+    if jobs.is_empty() {
+        return false;
+    }
+    if activity {
+        jobs.sort_by_key(|job| std::cmp::Reverse(job["nextCheckMs"].as_i64()));
+    } else {
+        jobs.sort_by_key(|job| job["publishTimeMs"].as_i64());
+    }
+    html.push_str("<h3>已确认排期</h3><ul class=\"publishing-rows\">");
+    for job in jobs {
+        let phase = match job["phase"].as_str() {
+            Some("queued") => "已排队",
+            Some("running") => "执行中",
+            Some("following") => "核对回执中",
+            Some("review") => "结果待核对",
+            Some("completed") => "已处理",
+            Some("cancelled") => "已取消",
+            _ => "状态待确认",
+        };
+        write!(html, "<li><strong>{}</strong><span>{} · {} · {} · {phase}</span>",
+            text(job, "title", "未命名图文"), platform(job), text(job, "account", "账号未知"),
+            text(job, "scheduledTime", "时间未知")).unwrap();
+        if let Some(message) = job["message"].as_str().filter(|text| !text.is_empty()) {
+            write!(html, "<small>{}</small>", escape(message)).unwrap();
+        }
+        html.push_str("</li>");
+    }
+    html.push_str("</ul>");
+    true
 }
 
 fn render_tasks(html: &mut String, tasks: &[&Value], empty: &str, activity: bool) {

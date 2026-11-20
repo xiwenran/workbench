@@ -111,6 +111,20 @@ pub(super) async fn handle(backend: Arc<Backend>, project_id: String) -> Respons
         let state = schedule_scan::scheduler_state(&backend);
         view["schedulerState"] = json!(state);
         view["schedulerRunning"] = json!(state == "running");
+        match schedule_scan::list_scheduled_jobs(&backend, &project_id) {
+            Ok(mut response) => {
+                let mut jobs = response["jobs"].take();
+                for job in jobs.as_array_mut().into_iter().flatten() {
+                    job["scheduledTime"] = job["publishTimeMs"].as_i64()
+                        .and_then(|ms| OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000).ok())
+                        .and_then(|stamp| stamp.format(&Rfc3339).ok())
+                        .map(|stamp| json!(display_time(&stamp)))
+                        .unwrap_or(Value::Null);
+                }
+                view["scheduledJobs"] = jobs;
+            }
+            Err(error) => view["scheduledQueueError"] = json!(error),
+        }
         Ok(view)
     })
     .await;
