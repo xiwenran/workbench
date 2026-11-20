@@ -253,12 +253,12 @@ fn render(data: &Value, session_cwd: &str) -> String {
             "<div data-workspace-open-directory=\"{cwd}\"><div class=\"dialog-actions\">"
         )
         .unwrap();
-        for (target, label) in [
-            ("cursor", "Cursor"),
-            ("vscode", "VS Code"),
-            ("terminal", "终端"),
-            ("finder", "访达"),
-        ] {
+        let destinations: &[(&str, &str)] = if data["directoryOpenPlatform"] == "windows" {
+            &[("explorer", "文件资源管理器")]
+        } else {
+            &[("cursor", "Cursor"), ("vscode", "VS Code"), ("terminal", "终端"), ("finder", "访达")]
+        };
+        for (target, label) in destinations {
             write!(
                 html,
                 "<button type=\"button\" data-workspace-open=\"{target}\">{label}</button>"

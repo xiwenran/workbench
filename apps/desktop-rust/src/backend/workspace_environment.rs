@@ -20,6 +20,13 @@ use std::{
 const STATUS_PATH: &str = "/api/workspace/environment";
 const GIT_ERROR: &str = "Git 工作目录状态暂不可读取";
 const MAX_OUTPUT: u64 = 2 * 1024 * 1024;
+const DIRECTORY_OPEN_PLATFORM: Option<&str> = if cfg!(windows) {
+    Some("windows")
+} else if cfg!(target_os = "macos") {
+    Some("macos")
+} else {
+    None
+};
 #[path = "workspace_git_write.rs"]
 mod write;
 pub(crate) use write::{apply, prepare, MutationPlan};
@@ -98,19 +105,60 @@ pub(super) fn conversation_worktree(
 }
 
 pub(super) fn open_directory(workspace: &Workspace, cwd: &str, target: &str) -> Result<(), String> {
-    if !cfg!(target_os = "macos") {
-        return Err("从工作台打开这些应用目前支持 macOS".into());
+    #[cfg(windows)]
+    {
+        if target != "explorer" {
+            return Err("打开方式无效".into());
+        }
+        return open_verified_directory(workspace, cwd, open_in_explorer);
     }
-    open_directory_with(workspace, cwd, target, |path, flag, app| {
+    #[cfg(target_os = "macos")]
+    return open_directory_with(workspace, cwd, target, |path, flag, app| {
         let mut command = Command::new("/usr/bin/open");
         command.current_dir("/").args([flag, app]).arg(path);
         match run_command_with_timeout(command, Duration::from_secs(10)) {
             Ok(result) if result.success => Ok(()),
             _ => Err("未能打开目录，请确认相应应用已安装".into()),
         }
-    })
+    });
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (workspace, cwd, target);
+        Err("当前平台不支持从工作台打开目录".into())
+    }
 }
 
+#[cfg(windows)]
+fn open_in_explorer(path: &Path) -> Result<(), String> {
+    use std::{
+        os::windows::ffi::OsStrExt,
+        ptr::{null, null_mut},
+    };
+    use windows_sys::Win32::{
+        System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE},
+        UI::Shell::ShellExecuteW,
+    };
+    let folder: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let verb: Vec<u16> = "explore".encode_utf16().chain([0]).collect();
+    // Shell handlers may require an initialized COM apartment on the blocking worker.
+    let init = unsafe {
+        CoInitializeEx(null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32)
+    };
+    if init < 0 {
+        return Err("无法连接 Windows 文件资源管理器".into());
+    }
+    let result = unsafe {
+        let result = ShellExecuteW(null_mut(), verb.as_ptr(), folder.as_ptr(), null(), null(), 1);
+        CoUninitialize();
+        result
+    };
+    if result as isize <= 32 {
+        return Err("Windows 文件资源管理器未能打开此目录".into());
+    }
+    Ok(())
+}
+
+#[cfg(any(test, target_os = "macos"))]
 fn open_directory_with(
     workspace: &Workspace,
     cwd: &str,
@@ -124,6 +172,15 @@ fn open_directory_with(
         "finder" => ("-b", "com.apple.finder"),
         _ => return Err("打开方式无效".into()),
     };
+    open_verified_directory(workspace, cwd, |path| launch(path, flag, app))
+}
+
+#[cfg(any(test, windows, target_os = "macos"))]
+fn open_verified_directory(
+    workspace: &Workspace,
+    cwd: &str,
+    launch: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
     if cwd.len() > 4096 || cwd.chars().any(char::is_control) {
         return Err("工作目录参数无效".into());
     }
@@ -146,7 +203,7 @@ fn open_directory_with(
     if !crate::file_identity::matches_directory(&directory.cwd, &identity) {
         return Err("工作目录已变化，请刷新".into());
     }
-    launch(&directory.cwd, flag, app)
+    launch(&directory.cwd)
 }
 
 pub(super) fn route(method: &Method, path: &str) -> bool {
@@ -367,7 +424,7 @@ fn snapshot(directory: &Directory) -> Result<Value, Box<dyn Error>> {
     let cwd = directory.cwd.as_path();
     let Some(scope) = repository_scope(directory)? else {
         return Ok(
-            json!({"cwd":cwd,"git":false,"canOpenDirectory":cfg!(target_os = "macos"),"changedFiles":0,"insertions":0,"deletions":0,
+            json!({"cwd":cwd,"git":false,"canOpenDirectory":DIRECTORY_OPEN_PLATFORM.is_some(),"directoryOpenPlatform":DIRECTORY_OPEN_PLATFORM,"changedFiles":0,"insertions":0,"deletions":0,
             "files":[],"branch":"","detached":false,"upstream":"","ahead":0,"behind":0,"branches":[],"worktrees":[],"primaryWorktree":""}),
         );
     };
@@ -386,7 +443,7 @@ fn snapshot(directory: &Directory) -> Result<Value, Box<dyn Error>> {
     if !root.success {
         if root.stderr.contains("not a git repository") {
             return Ok(
-                json!({"cwd":cwd,"git":false,"canOpenDirectory":cfg!(target_os = "macos"),"changedFiles":0,"insertions":0,"deletions":0,
+                json!({"cwd":cwd,"git":false,"canOpenDirectory":DIRECTORY_OPEN_PLATFORM.is_some(),"directoryOpenPlatform":DIRECTORY_OPEN_PLATFORM,"changedFiles":0,"insertions":0,"deletions":0,
                 "files":[],"branch":"","detached":false,"upstream":"","ahead":0,"behind":0,"branches":[],"worktrees":[],"primaryWorktree":""}),
             );
         }
@@ -485,7 +542,8 @@ fn snapshot(directory: &Directory) -> Result<Value, Box<dyn Error>> {
     view["worktrees"] = json!(worktrees);
     view["cwd"] = json!(cwd);
     view["git"] = true.into();
-    view["canOpenDirectory"] = cfg!(target_os = "macos").into();
+    view["canOpenDirectory"] = DIRECTORY_OPEN_PLATFORM.is_some().into();
+    view["directoryOpenPlatform"] = json!(DIRECTORY_OPEN_PLATFORM);
     Ok(view)
 }
 
