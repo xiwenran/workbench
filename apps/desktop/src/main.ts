@@ -232,8 +232,10 @@ ipcMain.handle("tuyan:select-input", async (event, options: unknown) => {
   if (input.mode === "directory") {
     const directory = selected[0]!;
     await walk(directory, path.basename(directory), 0);
-    const grouped = listed.filter(item => path.dirname(item.path) !== directory);
-    if (grouped.length) listed = grouped;
+    if (slot !== "office-input") {
+      const grouped = listed.filter(item => path.dirname(item.path) !== directory);
+      if (grouped.length) listed = grouped;
+    }
   } else {
     for (const file of selected) listed.push({ name: path.basename(file), relativePath: path.basename(file), path: file });
   }
