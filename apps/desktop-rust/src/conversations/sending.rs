@@ -20,17 +20,39 @@ use std::{
 pub const QUEUE_UNCONFIRMED: &str = "待发送消息的提交状态未确认，请核对原会话";
 pub const LEGACY_POLICY_CHANGED: &str = "旧会话权限选择已变化，请刷新会话后确认再发送";
 
-pub(crate) fn writable_access(value: Option<&Value>) -> Result<bool, String> {
-    match value.map(Value::as_str) {
-        None | Some(Some("read-only")) => Ok(false),
-        Some(Some("workspace")) => Ok(true),
-        _ => Err("会话访问范围无效".into()),
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Access {
+    ReadOnly,
+    Request,
+    Auto,
+}
+
+impl Access {
+    fn approval(self) -> &'static str {
+        if self == Self::ReadOnly { "never" } else { "on-request" }
+    }
+
+    fn reviewer(self) -> &'static str {
+        if self == Self::Auto { "auto_review" } else { "user" }
+    }
+
+    fn verify_available(self, engine: &Engine) -> Result<(), String> {
+        if self == Self::Auto { super::actions::require_auto_review(engine) } else { Ok(()) }
+    }
+}
+
+pub(crate) fn requested_access(input: &Value) -> Result<Access, String> {
+    match (input.get("access").map(Value::as_str), input.get("approvalMode").map(Value::as_str)) {
+        (None | Some(Some("read-only")), None) => Ok(Access::ReadOnly),
+        (Some(Some("workspace")), None | Some(Some("request"))) => Ok(Access::Request),
+        (Some(Some("workspace")), Some(Some("auto"))) => Ok(Access::Auto),
+        _ => Err("会话访问范围或审批方式无效".into()),
     }
 }
 
 pub fn create(engine: &Engine, workspace: &Workspace, input: &Value, selected: Option<&Identity>) -> Result<Value, String> {
-    require_fields(input, &["cwd", "projectId", "access"])?;
-    let write = writable_access(input.get("access"))?;
+    require_fields(input, &["cwd", "projectId", "access", "approvalMode"])?;
+    let access = requested_access(input)?;
     let cwd = input["cwd"]
         .as_str()
         .filter(|path| Path::new(path).is_absolute())
@@ -71,10 +93,10 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value, selected: O
             return Err("请先登记工作目录".into());
         }
     }
-    if write && publishing {
+    if access != Access::ReadOnly && publishing {
         return Err("业务会话使用已登记的权限".into());
     }
-    create_resolved(engine, &cwd, input.get("projectId").and_then(Value::as_str), None, publishing, write, selected)
+    create_resolved(engine, &cwd, input.get("projectId").and_then(Value::as_str), None, publishing, access, selected)
 }
 
 pub(crate) fn continue_from_history(
@@ -139,11 +161,13 @@ pub(crate) fn open_project_workflow(
         let server = engine.server()?;
         Ok(json!({"thread":read_linked_thread(&server, thread, &link)?,"link":link}))
     } else {
-        create_resolved(engine, cwd, Some(project), Some(origin), false, false, None)
+        create_resolved(engine, cwd, Some(project), Some(origin), false, Access::ReadOnly, None)
     }
 }
 
-fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>, publishing: bool, write: bool, selected: Option<&Identity>) -> Result<Value, String> {
+fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>, publishing: bool, access: Access, selected: Option<&Identity>) -> Result<Value, String> {
+    let write = access != Access::ReadOnly;
+    access.verify_available(engine)?;
     let identity = match selected {
         Some(identity) => Some(identity.clone()),
         None if write => {
@@ -163,11 +187,8 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     let server = engine.server()?;
     // Native goal continuations can start a turn outside the workbench's mutation lock.
     // Keep them disabled until interrupt can target a turn atomically across that boundary.
-    let mut input = json!({"cwd":cwd,"approvalPolicy":"never","approvalsReviewer":"user",
+    let mut input = json!({"cwd":cwd,"approvalPolicy":access.approval(),"approvalsReviewer":access.reviewer(),
         "sandbox":"read-only","historyMode":"legacy","config":{"features.goals":false}});
-    if write {
-        input["approvalPolicy"] = "on-request".into();
-    }
     let product_tool = history_source.as_ref().is_some_and(|source|
         matches!(source["productWorkspace"]["task"].as_str(),Some("drive"|"upload")));
     let mobile_tool = history_source.as_ref().and_then(mobile_note_id).is_some();
@@ -180,7 +201,7 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     }
     verify_directory()?;
     let response = server.request("thread/start", input)?;
-    verify_thread_policy(&response, write)?;
+    verify_thread_policy(&response, access)?;
     let thread = &response["thread"];
     let id = thread["id"]
         .as_str()
@@ -200,6 +221,9 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     if write {
         link["rustReadOnly"] = false.into();
         link["rustWorkspaceWrite"] = json!(identity);
+    }
+    if access == Access::Auto {
+        link["rustApprovalMode"] = "auto".into();
     }
     if let Some(project) = project {
         link["projectId"] = project.into();
@@ -344,6 +368,8 @@ fn send_turn(
         .filter(|link| (legacy.is_some() && link["chatAnalysis"].is_null()) || plain_managed(link) || chat_analysis)
         .ok_or("此会话的规则及权限尚未迁移，无法继续发送")?;
     let writable = if legacy.is_none() { writable_directory(link)? } else { None };
+    let access = stored_access(link, writable.is_some())?;
+    access.verify_available(engine)?;
     let mut digest = if attachments.is_empty() {
         format!("{:x}", Sha256::digest(text.as_bytes()))
     } else {
@@ -466,7 +492,7 @@ fn send_turn(
         } else if chat_analysis {
             super::wechat::prepare_followup(&server, id, link, &thread, legacy_wechat.as_ref())?;
         } else {
-            prepare_managed(&server, id, link, writable.is_some())?;
+            prepare_managed(&server, id, link, access)?;
         }
         server
     };
@@ -516,6 +542,7 @@ fn send_turn(
             params.as_object_mut().expect("turn params").remove("environments");
             params["cwd"] = json!(cwd);
             params["approvalPolicy"] = "on-request".into();
+            params["approvalsReviewer"] = access.reviewer().into();
             params["sandboxPolicy"] = json!({"type":"workspaceWrite","writableRoots":[cwd],
                 "networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true});
         }
@@ -631,10 +658,21 @@ pub fn compact(engine: &Engine, workspace: &Workspace, id: &str, input: &Value) 
         verify_legacy_policy(engine, workspace, id, expected)?;
     } else {
         let writable = writable_directory(link)?.is_some();
-        prepare_managed(&server, id, link, writable)?;
+        let access = stored_access(link, writable)?;
+        access.verify_available(engine)?;
+        prepare_managed(&server, id, link, access)?;
     }
     server.compact(id)?;
     Ok(json!({"ok":true}))
+}
+
+fn stored_access(link: &Value, writable: bool) -> Result<Access, String> {
+    match (writable, link.get("rustApprovalMode").map(Value::as_str)) {
+        (false, None) => Ok(Access::ReadOnly),
+        (true, None) => Ok(Access::Request),
+        (true, Some(Some("auto"))) => Ok(Access::Auto),
+        _ => Err("会话的原审批方式无法确认".into()),
+    }
 }
 
 fn plain_managed(link: &Value) -> bool {
@@ -715,12 +753,11 @@ pub(crate) fn mobile_tool_project(engine: &Engine, thread: &str) -> Result<Optio
     Ok(Some((project.into(), cwd, note.into(), run)))
 }
 
-fn prepare_managed(server: &AppServer, id: &str, link: &Value, write: bool) -> Result<(), String> {
+fn prepare_managed(server: &AppServer, id: &str, link: &Value, access: Access) -> Result<(), String> {
     if link["rustConnection"] != server.connection_nonce() {
-        let approval = if write { "on-request" } else { "never" };
-        let resumed = server.request("thread/resume", json!({"threadId":id,"excludeTurns":true,"sandbox":"read-only","approvalPolicy":approval,"approvalsReviewer":"user","deferGoalContinuation":true,
+        let resumed = server.request("thread/resume", json!({"threadId":id,"excludeTurns":true,"sandbox":"read-only","approvalPolicy":access.approval(),"approvalsReviewer":access.reviewer(),"deferGoalContinuation":true,
             "config":{"features.goals":false}}))?;
-        verify_thread_policy(&resumed, write)?;
+        verify_thread_policy(&resumed, access)?;
         if resumed["thread"]["id"] != id || resumed["thread"]["cwd"] != link["cwd"] {
             return Err("恢复的原生会话归属不符".into());
         }
@@ -866,15 +903,15 @@ fn require_fields(input: &Value, allowed: &[&str]) -> Result<(), String> {
 }
 
 pub(super) fn verify_policy(response: &Value) -> Result<(), String> {
-    verify_thread_policy(response, false)
+    verify_thread_policy(response, Access::ReadOnly)
 }
 
-fn verify_thread_policy(response: &Value, write: bool) -> Result<(), String> {
-    let approval = if write { "on-request" } else { "never" };
+fn verify_thread_policy(response: &Value, access: Access) -> Result<(), String> {
+    let reviewer = &response["approvalsReviewer"];
     if response["sandbox"]["type"] != "readOnly"
         || response["sandbox"]["networkAccess"] != false
-        || response["approvalPolicy"] != approval
-        || response["approvalsReviewer"] != "user"
+        || response["approvalPolicy"] != access.approval()
+        || !(reviewer == access.reviewer() || access == Access::Auto && super::actions::reviewer_is_auto(reviewer))
     {
         return Err("原生引擎返回的只读执行权限与请求不符".into());
     }

@@ -1334,10 +1334,10 @@ async fn sending_request(
 }
 
 fn create_worktree_conversation(backend: &Backend, input: &Value) -> Result<Value, String> {
-    if !input.as_object().is_some_and(|fields| fields.keys().all(|key| matches!(key.as_str(), "cwd" | "worktreeOf" | "access"))) {
+    if !input.as_object().is_some_and(|fields| fields.keys().all(|key| matches!(key.as_str(), "cwd" | "worktreeOf" | "access" | "approvalMode"))) {
         return Err("工作树会话参数无效".into());
     }
-    let write = crate::conversations::sending::writable_access(input.get("access"))?;
+    let access = crate::conversations::sending::requested_access(input)?;
     let from = input["worktreeOf"].as_str().ok_or("来源工作目录无效")?;
     let selected = input["cwd"].as_str().ok_or("目标工作树路径无效")?;
     let _guard = backend.workspace_git_mutation.try_lock().map_err(|_| "正在处理 Git 操作")?;
@@ -1348,8 +1348,11 @@ fn create_worktree_conversation(backend: &Backend, input: &Value) -> Result<Valu
         DirectoryUpdateError::Invalid(message) => message,
         DirectoryUpdateError::Unavailable(error) => error.to_string(),
     })?;
-    if write {
+    if access != crate::conversations::sending::Access::ReadOnly {
         request["access"] = "workspace".into();
+    }
+    if access == crate::conversations::sending::Access::Auto {
+        request["approvalMode"] = "auto".into();
     }
     crate::conversations::sending::create(&backend.engine, &backend.workspace, &request, Some(worktree.identity()))
 }

@@ -873,6 +873,21 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
         assert!(!crate::file_identity::matches_directory(&main, &identity));
         let unrelated = json!({"cwd":linked,"worktreeOf":writable,"access":"workspace"}).to_string();
         assert!(post(&origin, "/api/conversations", &session, &unrelated).starts_with("HTTP/1.1 400"));
+        let invalid = json!({"cwd":linked,"worktreeOf":main,"access":"read-only","approvalMode":"auto"}).to_string();
+        assert!(post(&origin, "/api/conversations", &session, &invalid).starts_with("HTTP/1.1 400"));
+        let auto = json!({"cwd":linked,"worktreeOf":main,"access":"workspace","approvalMode":"auto"}).to_string();
+        let selected = post(&origin, "/api/conversations", &session, &auto);
+        assert!(selected.starts_with("HTTP/1.1 201"), "{selected}");
+        let selected: Value = serde_json::from_str(selected.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(selected["link"]["rustApprovalMode"], "auto");
+        assert_eq!(selected["thread"]["cwd"], json!(linked));
+        let thread = selected["thread"]["id"].as_str().unwrap();
+        let route = format!("/api/conversations/{thread}/turns");
+        let events = server.subscribe();
+        let response = post(&origin, &route, &session, r#"{"text":"新工作树自动审查模式"}"#);
+        assert!(response.starts_with("HTTP/1.1 201"), "{response}");
+        let response: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(wait_turn(&test_runtime, events, response["turnId"].as_str().unwrap())["params"]["turn"]["status"], "completed");
     }
     drop(http);
     drop(server);

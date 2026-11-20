@@ -445,6 +445,10 @@ const dom = {
     renderAttachments(state.attachments, attachmentTools.disabled);
   },
   set_text(element, ptr, len) {
+    if (element === 99) {
+      document.body.classList.toggle('auto-review-available', read(ptr, len) === 'true');
+      return;
+    }
     if (element === 94) {
       workspaceEnvironmentButton.hidden = read(ptr, len) !== 'ready';
       if (workspaceEnvironmentButton.hidden && workspaceEnvironmentDialog.open) {
@@ -5021,7 +5025,9 @@ try {
   document.getElementById('directory-list').addEventListener('click', event => {
     const workspace = event.target.closest('button[data-create-workspace-cwd]');
     if (workspace && event.isTrusted) {
-      transfer(workspace.dataset.createWorkspaceCwd, wasm.create_workspace_conversation);
+      const create = workspace.hasAttribute('data-auto-review')
+        ? wasm.create_auto_review_conversation : wasm.create_workspace_conversation;
+      transfer(workspace.dataset.createWorkspaceCwd, create);
       return;
     }
     const button = event.target.closest('button[data-create-cwd]');
@@ -5384,6 +5390,7 @@ try {
     githubAction('save');
   });
   workspaceEnvironmentButton.addEventListener('click', () => {
+    wasm.refresh_auto_review_requirements();
     if (wasm.load_workspace_environment() && !workspaceEnvironmentDialog.open) workspaceEnvironmentDialog.showModal();
   });
   document.getElementById('workspace-environment-refresh').addEventListener('click',
@@ -5392,8 +5399,9 @@ try {
   workspaceEnvironmentDialog.addEventListener('click', event => {
     const useWorktree = event.target.closest('button[data-worktree-conversation]');
     if (useWorktree) {
-      const open = useWorktree.hasAttribute('data-worktree-writable')
-        ? wasm.create_workspace_worktree_conversation : wasm.create_worktree_conversation;
+      const open = useWorktree.hasAttribute('data-auto-review') ? wasm.create_auto_review_worktree_conversation
+        : useWorktree.hasAttribute('data-worktree-writable') ? wasm.create_workspace_worktree_conversation
+          : wasm.create_worktree_conversation;
       if (event.isTrusted && transfer(useWorktree.dataset.worktreeConversation, open)) {
         workspaceEnvironmentDialog.close();
       }
@@ -6203,6 +6211,7 @@ try {
     transfer(JSON.stringify(fields), (ptr, len) => wasm.submit_approval_form(
       Number(form.dataset.generation), Number(form.dataset.approvalForm), ptr, len));
   });
+  window.addEventListener('focus', () => wasm.refresh_auto_review_requirements());
   wasm.start();
 } catch {
   accountNotice.textContent = '工作台启动失败，请重新打开。';

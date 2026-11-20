@@ -98,15 +98,23 @@ pub unsafe extern "C" fn inspect_workspace_worktree(ptr: *mut u8, len: usize) {
 
 #[no_mangle]
 pub unsafe extern "C" fn create_worktree_conversation(ptr: *mut u8, len: usize) -> bool {
-    open_worktree_conversation(ptr, len, false)
+    open_worktree_conversation(ptr, len, None)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn create_workspace_worktree_conversation(ptr: *mut u8, len: usize) -> bool {
-    open_worktree_conversation(ptr, len, true)
+    open_worktree_conversation(ptr, len, Some("request"))
 }
 
-unsafe fn open_worktree_conversation(ptr: *mut u8, len: usize, writable: bool) -> bool {
+#[no_mangle]
+pub unsafe extern "C" fn create_auto_review_worktree_conversation(
+    ptr: *mut u8,
+    len: usize,
+) -> bool {
+    open_worktree_conversation(ptr, len, Some("auto"))
+}
+
+unsafe fn open_worktree_conversation(ptr: *mut u8, len: usize, mode: Option<&str>) -> bool {
     let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
     let Ok(cwd) = std::str::from_utf8(&bytes) else {
         return false;
@@ -119,9 +127,7 @@ unsafe fn open_worktree_conversation(ptr: *mut u8, len: usize, writable: bool) -
             && state.worktrees.contains(cwd))
         .then(|| {
             let mut input = serde_json::json!({"cwd":cwd,"worktreeOf":state.cwd});
-            if writable {
-                input["access"] = "workspace".into();
-            }
+            super::select_workspace_access(&mut input, mode);
             input
         })
     });
@@ -367,6 +373,7 @@ fn render(data: &Value, session_cwd: &str) -> String {
             }
             if !path.is_empty() && directory != session_cwd {
                 write!(html, " <button type=\"button\" data-worktree-conversation=\"{path}\" data-worktree-writable>在此新建会话（请求批准）</button>").unwrap();
+                write!(html, " <button type=\"button\" data-worktree-conversation=\"{path}\" data-auto-review>在此新建会话（帮我批准）</button>").unwrap();
                 write!(html, " <button type=\"button\" data-worktree-conversation=\"{path}\">在此新建只读会话</button>").unwrap();
             }
             html.push_str("</li>");

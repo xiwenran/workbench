@@ -29,7 +29,20 @@ pub fn approval_requirements(engine: &Engine) -> Result<Value, String> {
     {
         return Err("原生审批要求格式无效".into());
     }
-    Ok(json!({"allowedApprovalPolicies":policies,"allowedApprovalsReviewers":reviewers}))
+    let auto = policies.as_array().is_none_or(|policies| policies.iter().any(|policy| policy == "on-request"))
+        && reviewers.as_array().is_none_or(|reviewers| reviewers.iter().any(reviewer_is_auto));
+    Ok(json!({"allowedApprovalPolicies":policies,"allowedApprovalsReviewers":reviewers,"canAutoReview":auto}))
+}
+
+pub(super) fn reviewer_is_auto(value: &Value) -> bool {
+    matches!(value.as_str(), Some("auto_review" | "guardian_subagent"))
+}
+
+pub(super) fn require_auto_review(engine: &Engine) -> Result<(), String> {
+    if approval_requirements(engine)?["canAutoReview"] != true {
+        return Err("当前原生引擎不允许使用「帮我批准」".into());
+    }
+    Ok(())
 }
 
 pub fn manage(engine: &Engine, id: &str, action: &str, input: Value) -> Result<Value, String> {

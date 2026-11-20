@@ -168,7 +168,7 @@ impl Policy {
             || resumed["approvalPolicy"] != "on-request"
             || !(resumed["approvalsReviewer"] == self.reviewer
                 || self.reviewer == "auto_review"
-                    && resumed["approvalsReviewer"] == "guardian_subagent")
+                    && super::actions::reviewer_is_auto(&resumed["approvalsReviewer"]))
         {
             return Err("原生引擎未确认旧会话的加载权限".into());
         }
@@ -190,24 +190,11 @@ impl Policy {
     }
 
     fn verify_reviewer(&self, engine: &Engine) -> Result<(), String> {
-        if self.reviewer == "user" {
-            return Ok(());
+        if self.reviewer == "auto_review" {
+            super::actions::require_auto_review(engine)
+        } else {
+            Ok(())
         }
-        let requirements = super::actions::approval_requirements(engine)?;
-        if requirements["allowedApprovalPolicies"]
-            .as_array()
-            .is_some_and(|policies| !policies.iter().any(|policy| policy == "on-request"))
-            || requirements["allowedApprovalsReviewers"]
-                .as_array()
-                .is_some_and(|reviewers| {
-                    !reviewers.iter().any(|reviewer| {
-                        matches!(reviewer.as_str(), Some("auto_review" | "guardian_subagent"))
-                    })
-                })
-        {
-            return Err("当前引擎配置禁止原会话使用「帮我批准」".into());
-        }
-        Ok(())
     }
 
     fn apply_execution(&self, engine: &Engine, params: &mut Value) -> Result<(), String> {

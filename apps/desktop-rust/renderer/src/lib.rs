@@ -60,6 +60,8 @@ const DRAFT_SNAPSHOT: u32 = 8;
 const RECOVERY: u32 = 9;
 const RECOVERY_DISMISS: u32 = 10;
 const RECOVERY_REVIEW: u32 = 11;
+const APPROVAL_REQUIREMENTS: u32 = 98;
+const AUTO_REVIEW_AVAILABILITY: u32 = 99;
 const ACCOUNT_NOTICE: u32 = 1;
 const WORKSPACE_TITLE: u32 = 2;
 const THREAD_LIST: u32 = 3;
@@ -87,11 +89,15 @@ thread_local! {
     static RECOVERY_TURN: RefCell<Option<String>> = const { RefCell::new(None) };
     static ACCOUNT_LOADING: Cell<bool> = const { Cell::new(false) };
     static ACCOUNT_LOGIN_PENDING: Cell<bool> = const { Cell::new(false) };
+    static CAN_AUTO_REVIEW: Cell<bool> = const { Cell::new(false) };
+    static CHECKING_AUTO_REVIEW: Cell<bool> = const { Cell::new(false) };
+    static REFRESH_AUTO_REVIEW_AGAIN: Cell<bool> = const { Cell::new(false) };
 }
 
 #[no_mangle]
 pub extern "C" fn start() {
     refresh_account();
+    refresh_auto_review_requirements();
     unsafe {
         for (path, id) in [
             ("/api/bootstrap", BOOTSTRAP),
@@ -103,6 +109,23 @@ pub extern "C" fn start() {
         }
     }
     load_recovery();
+}
+
+#[no_mangle]
+pub extern "C" fn refresh_auto_review_requirements() {
+    if CHECKING_AUTO_REVIEW.with(|checking| checking.replace(true)) {
+        REFRESH_AUTO_REVIEW_AGAIN.with(|again| again.set(true));
+        return;
+    }
+    update_auto_review_availability(false);
+    let path = "/api/conversations/approval-requirements";
+    unsafe { get(path.as_ptr(), path.len(), APPROVAL_REQUIREMENTS) };
+}
+
+fn update_auto_review_availability(allowed: bool) {
+    CAN_AUTO_REVIEW.with(|value| value.set(allowed));
+    let available = if allowed { "true" } else { "false" };
+    unsafe { set_text(AUTO_REVIEW_AVAILABILITY, available.as_ptr(), available.len()) };
 }
 
 #[no_mangle]
@@ -185,6 +208,15 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
     if publishing::receive(request, status, result.as_ref().ok()) { return; }
     if products::receive(request, status, result.as_ref().ok()) { return; }
     if research::receive(request, status, result.as_ref().ok()) { return; }
+    if request == APPROVAL_REQUIREMENTS {
+        CHECKING_AUTO_REVIEW.with(|checking| checking.set(false));
+        if REFRESH_AUTO_REVIEW_AGAIN.with(|again| again.replace(false)) {
+            refresh_auto_review_requirements();
+            return;
+        }
+        update_auto_review_availability(status == 200 && result.is_ok_and(|value| value["canAutoReview"] == true));
+        return;
+    }
     if request == RECOVERY_REVIEW {
         if let (201, Ok(ref reply)) = (status, &result) {
             if let (Some(thread), Some(turn)) = (reply["threadId"].as_str(), reply["turnId"].as_str()) {
@@ -492,7 +524,7 @@ fn render_composer() {
             "projectLinked":draft.is_some_and(|draft| draft.project_linked),
             "execution":draft.and_then(|draft| composer.execution_state(draft)),
             "legacyPermissions":draft.and_then(|draft| if draft.workspace_write { Some(":workspace") } else { draft.legacy_policy["permissions"].as_str() }),
-            "legacyApprovalMode":draft.and_then(|draft| draft.legacy_policy["approvalMode"].as_str()),"legacyNotice":draft.map(|draft| draft.legacy_notice.as_str()),
+            "legacyApprovalMode":draft.and_then(|draft| if draft.workspace_auto_review { Some("auto") } else { draft.legacy_policy["approvalMode"].as_str() }),"legacyNotice":draft.map(|draft| draft.legacy_notice.as_str()),
             "disabled":draft.is_some_and(|draft| !draft.can_send()),
             "canCompact":draft.is_some_and(|draft| draft.can_compact()),
             "compacting":draft.is_some_and(|draft| draft.compacting()),
@@ -550,14 +582,16 @@ fn receive_composer(request: u32, status: u32, value: Option<&Value>) -> bool {
             return composer
                 .creating
                 .take()
-                .map(|pending| (pending.selection == composer.selection, pending.worktree, pending.writable));
+                .map(|pending| (pending.selection == composer.selection, pending.worktree, pending.writable, pending.automatic));
         }
         None
     });
-    if let Some((select, worktree, writable)) = created {
+    if let Some((select, worktree, writable, automatic)) = created {
         if let Some(value) =
             value.filter(|value| status == 201 && if writable {
                 value["link"]["rustWorkspaceWrite"].is_object()
+                    && ((automatic && value["link"]["rustApprovalMode"] == "auto")
+                        || (!automatic && value["link"]["rustApprovalMode"].is_null()))
             } else { value["link"]["rustReadOnly"] == true })
         {
             if let Some(id) = value["thread"]["id"].as_str().filter(|id| thread_id(id)) {
@@ -579,6 +613,7 @@ fn receive_composer(request: u32, status: u32, value: Option<&Value>) -> bool {
         } else if select {
             show_thread_notice(message);
         }
+        if automatic { refresh_auto_review_requirements(); }
         return true;
     }
     let cancelled = value.filter(|value| status == 200 && value["cancelled"] == true);
@@ -662,15 +697,27 @@ fn acknowledge_restored_queues() {
 
 #[no_mangle]
 pub unsafe extern "C" fn create_conversation(ptr: *mut u8, len: usize) {
-    create_directory_conversation(ptr, len, false);
+    create_directory_conversation(ptr, len, None);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn create_workspace_conversation(ptr: *mut u8, len: usize) {
-    create_directory_conversation(ptr, len, true);
+    create_directory_conversation(ptr, len, Some("request"));
 }
 
-unsafe fn create_directory_conversation(ptr: *mut u8, len: usize, writable: bool) {
+#[no_mangle]
+pub unsafe extern "C" fn create_auto_review_conversation(ptr: *mut u8, len: usize) {
+    create_directory_conversation(ptr, len, Some("auto"));
+}
+
+fn select_workspace_access(input: &mut Value, mode: Option<&str>) {
+    if let Some(mode) = mode {
+        input["access"] = "workspace".into();
+        if mode == "auto" { input["approvalMode"] = "auto".into(); }
+    }
+}
+
+unsafe fn create_directory_conversation(ptr: *mut u8, len: usize, mode: Option<&str>) {
     let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
     let Ok(cwd) = std::str::from_utf8(&bytes) else {
         return;
@@ -679,7 +726,7 @@ unsafe fn create_directory_conversation(ptr: *mut u8, len: usize, writable: bool
         return;
     }
     let mut input = serde_json::json!({"cwd":cwd});
-    if writable { input["access"] = "workspace".into(); }
+    select_workspace_access(&mut input, mode);
     request_conversation(input);
 }
 
@@ -693,6 +740,8 @@ pub unsafe extern "C" fn create_publishing_conversation(ptr: *mut u8, len: usize
 }
 
 fn request_conversation(input: Value) -> bool {
+    let automatic = input["approvalMode"] == "auto";
+    if automatic && !CAN_AUTO_REVIEW.with(Cell::get) { return false; }
     let request = next_request();
     let worktree = input.get("worktreeOf").is_some();
     let writable = input["access"] == "workspace";
@@ -701,7 +750,7 @@ fn request_conversation(input: Value) -> bool {
         if composer.creating.is_some() {
             return false;
         }
-        composer.creating = Some(composer::CreateRequest { id: request, selection: composer.selection, worktree, writable });
+        composer.creating = Some(composer::CreateRequest { id: request, selection: composer.selection, worktree, writable, automatic });
         true
     });
     if !accepted {
@@ -1069,6 +1118,7 @@ fn show_directories(data: &Value) {
         .expect("string formatting");
         if directory["status"] == "available" && !title.is_empty() {
             write!(list, " <button type=\"button\" data-create-workspace-cwd=\"{}\">新建会话（请求批准）</button>", transcript::escape(title)).unwrap();
+            write!(list, " <button type=\"button\" data-create-workspace-cwd=\"{}\" data-auto-review>新建会话（帮我批准）</button>", transcript::escape(title)).unwrap();
             write!(
                 list,
                 " <button type=\"button\" data-create-cwd=\"{}\">新建只读会话</button>",
