@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stageWechatShare } from './stage-wechat-share.mjs';
 import { stageYouTubeRuntime } from './stage-youtube-runtime.mjs';
+import { stageLegacyEcho } from './stage-legacy-echo.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const desktop = path.join(root, 'apps/desktop-rust');
@@ -154,6 +155,7 @@ try {
   if (mac) {
     candidate.mobileDouyin = true;
     if (production) {
+      await stageLegacyEcho(mediaRoot, resources);
       candidate.wechatShare = await stageWechatShare({
         sourceRoot: root, work: path.join(stage, 'wechat-share-work'), bundle,
         bundleId: bundleIdentifier, revision: sourceCommit,

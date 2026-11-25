@@ -170,13 +170,17 @@ fn verify_runtime(engine: &Engine, package: &Value) -> Result<PathBuf, String> {
         ),
         _ => return Err(DEPENDENCIES.into()),
     };
-    let root = engine
-        .runtime
-        .resources()
-        .join("echo/runtime")
-        .join(platform);
+    let bound_python = package["pythonPath"].as_str().map(Path::new).ok_or(DEPENDENCIES)?;
+    let resources = engine.runtime.resources();
+    let root = resources.join("echo/runtime").join(platform);
+    #[cfg(target_os = "macos")]
+    let root = {
+        // Previously installed Mac packages recorded their real Python path under app/resources.
+        let legacy = resources.join("app/resources/echo/runtime").join(platform);
+        if bound_python.starts_with(&legacy) { legacy } else { root }
+    };
     let python = root.join(interpreter);
-    if package["pythonPath"].as_str().map(Path::new) != Some(python.as_path()) {
+    if bound_python != python && dunce::canonicalize(&python).ok().as_deref() != Some(bound_python) {
         return Err(DEPENDENCIES.into());
     }
     let bytes = read_scoped(&root, Path::new("manifest.json"), 4 * 1024 * 1024)
@@ -190,7 +194,7 @@ fn verify_runtime(engine: &Engine, package: &Value) -> Result<PathBuf, String> {
     }
     verify_runtime_files(&root, &manifest["files"], "manifest.json", true)?;
     #[cfg(unix)]
-    verify_executable(&python)?;
+    verify_executable(bound_python)?;
     #[cfg(windows)]
     {
         let git = engine.runtime.resources().join("git-runtime/win32-x64");
@@ -207,7 +211,7 @@ fn verify_runtime(engine: &Engine, package: &Value) -> Result<PathBuf, String> {
     if !package["bashPath"].is_null() {
         return Err(DEPENDENCIES.into());
     }
-    Ok(python)
+    Ok(bound_python.to_path_buf())
 }
 
 #[cfg(unix)]

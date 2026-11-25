@@ -18,6 +18,8 @@ cargo build --locked --release --target wasm32-unknown-unknown \
 
 用 `node apps/desktop-rust/prepare-candidate-runtime.mjs <darwin-arm64|win32-x64> <候选资源目录>` 准备固定的官方 Codex 0.169.1。在对应目标平台运行 `node apps/desktop-rust/stage-candidate.mjs <darwin-arm64|win32-x64> <Rust 可执行文件> <WASM> <引擎资源目录> <新候选目录> [媒体资源目录]` 组装开发候选。Mac 生成临时签名的 `.app`，Windows 生成便携目录。媒体可从已校验的同平台资源目录复用。组装时生成相同尺寸的模板参考图，有体积收益且符合无损转换条件时采用 WebP。回执记录样张数量、样张字节数、总文件大小和源码状态。`--check-bundle <隔离配置目录>` 通过同一随包布局检查窗口启动。
 
+Mac 正式包使用 `--production`，并从媒体资源目录复用固定版本的 Echo 审批运行环境。包内保留既有会话记录的解释器路径，启动时逐文件核对原版本。
+
 Windows x64 的手动构建工作流使用原生 x64 runner 编译工作台和 WASM，组装便携目录，并从包内启动一次 WebView2。产物和运行回执保存为 `workbench-windows-x64-candidate`。需要额外复查源码及原生协议时，打开 `full_regression`。
 
 Mac 媒体资源目录若提供已登记的 YouTube 下载组件，组装时校验固定清单，只随包放入便携 Python、`yt-dlp` 和许可证。`candidate.json` 中的 `youtubeRuntime` 记录组件文件和字节数。新任务的运行入口仍在迁移。
