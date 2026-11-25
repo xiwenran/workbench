@@ -26,6 +26,7 @@ pub struct Draft {
     pub enabled: bool,
     pub workspace_write: bool,
     pub workspace_auto_review: bool,
+    pub rust_read_only: bool,
     pub text_only: bool,
     pub project_linked: bool,
     pub legacy_policy: Value,
@@ -131,7 +132,8 @@ impl Composer {
             .into();
         draft.workspace_write = history["link"]["rustWorkspaceWrite"].is_object();
         draft.workspace_auto_review = draft.workspace_write && history["link"]["rustApprovalMode"] == "auto";
-        draft.enabled = history["link"]["rustReadOnly"] == true || draft.workspace_write
+        draft.rust_read_only = history["link"]["rustReadOnly"] == true;
+        draft.enabled = draft.rust_read_only || draft.workspace_write
             || history["legacyWechatTextOnly"] == true || draft.legacy_policy["key"].is_string();
         draft.project_linked = history["link"]["projectId"].as_str().is_some_and(crate::thread_id);
         let status = &history["thread"]["status"];

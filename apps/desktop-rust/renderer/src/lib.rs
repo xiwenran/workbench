@@ -536,7 +536,11 @@ fn render_composer() {
         serde_json::json!({"enabled":draft.is_some_and(|draft| draft.enabled),"textOnly":draft.is_some_and(|draft| draft.text_only),"selection":composer.selection,"thread":current,"attachments":files,"storedDraftReady":composer.loaded,
             "projectLinked":draft.is_some_and(|draft| draft.project_linked),
             "execution":draft.and_then(|draft| composer.execution_state(draft)),
-            "legacyPermissions":draft.and_then(|draft| if draft.workspace_write { Some(":workspace") } else { draft.legacy_policy["permissions"].as_str() }),
+            "legacyPermissions":draft.and_then(|draft| {
+                if draft.workspace_write { Some(":workspace") }
+                else if draft.rust_read_only { Some(":read-only") }
+                else { draft.legacy_policy["permissions"].as_str() }
+            }),
             "legacyApprovalMode":draft.and_then(|draft| if draft.workspace_auto_review { Some("auto") } else { draft.legacy_policy["approvalMode"].as_str() }),"legacyNotice":draft.map(|draft| draft.legacy_notice.as_str()),
             "disabled":draft.is_some_and(|draft| !draft.can_send()),
             "canCompact":draft.is_some_and(|draft| draft.can_compact()),
@@ -982,40 +986,42 @@ fn show_threads(data: &Value, archived: bool) {
     let Some(threads) = data["threads"].as_array() else {
         return;
     };
-    let mut list = String::new();
     let mut first = None;
+    let mut order: Vec<String> = Vec::new();
+    let mut groups: std::collections::HashMap<String, Vec<&Value>> = std::collections::HashMap::new();
     for thread in threads {
         let Some(id) = thread["id"].as_str().filter(|id| thread_id(id)) else {
             continue;
         };
         if !archived && generated_image_thread(thread) { continue; }
         first.get_or_insert(id);
-        write!(
-            list,
-            "<div class=\"session-row\"><button type=\"button\" class=\"session-item\" data-thread=\"{id}\">{}</button>",
-            transcript::escape(thread_title(thread))
-        )
-        .expect("string formatting");
-        if archived {
-            write!(
-                list,
-                "<button type=\"button\" data-action=\"restore\" data-id=\"{id}\">恢复</button>"
-            )
-            .unwrap();
-        } else {
-            write!(list, "<button type=\"button\" data-action=\"rename\" data-id=\"{id}\">重命名</button><button type=\"button\" data-action=\"archive\" data-id=\"{id}\">归档</button>").unwrap();
+        let cwd = thread["cwd"].as_str().unwrap_or("").to_owned();
+        if !groups.contains_key(&cwd) { order.push(cwd.clone()); }
+        groups.entry(cwd).or_default().push(thread);
+    }
+    let mut list = String::new();
+    for cwd in order {
+        let name = cwd.rsplit(|c: char| c == '/' || u32::from(c) == 92).find(|part| !part.is_empty()).unwrap_or("未归组");
+        write!(&mut list, "<section class='session-group'><h3 class='session-group__title'>{}</h3>", transcript::escape(name)).unwrap();
+        for thread in groups.get(&cwd).into_iter().flatten() {
+            let Some(id) = thread["id"].as_str().filter(|id| thread_id(id)) else {
+                continue;
+            };
+            write!(&mut list, "<div class='session-row'><button type='button' class='session-item' data-thread='{id}'>{}</button>", transcript::escape(thread_title(thread))).expect("string formatting");
+            if archived {
+                write!(&mut list, "<button type='button' data-action='restore' data-id='{id}'>恢复</button>").unwrap();
+            } else {
+                write!(&mut list, "<button type='button' data-action='rename' data-id='{id}'>重命名</button><button type='button' data-action='archive' data-id='{id}'>归档</button>").unwrap();
+            }
+            list.push_str("</div>");
         }
-        list.push_str("</div>");
+        list.push_str("</section>");
     }
     if list.is_empty() {
-        list = "<p class=\"empty-sessions\">暂无会话</p>".to_owned();
+        list = "<p class='empty-sessions'>暂无会话</p>".to_owned();
     }
     unsafe {
-        set_markup(
-            if archived { ARCHIVE_LIST } else { THREAD_LIST },
-            list.as_ptr(),
-            list.len(),
-        );
+        set_markup(if archived { ARCHIVE_LIST } else { THREAD_LIST }, list.as_ptr(), list.len());
     }
     if !archived && OPEN_THREAD.with(|open| open.borrow().is_none()) {
         if let Some(first) = first {
@@ -1132,22 +1138,19 @@ fn show_directories(data: &Value) {
         let title = directory["cwd"].as_str().unwrap_or("");
         write!(
             list,
-            "<div class=\"source-directory\" title=\"{}\"><strong>{}</strong>",
+            "<section class='project-card' title='{}'><div class='project-card__head'><strong>{}</strong></div>",
             transcript::escape(title),
             transcript::escape(name)
         )
         .expect("string formatting");
         if directory["status"] == "available" && !title.is_empty() {
-            write!(list, " <button type=\"button\" data-create-workspace-cwd=\"{}\">请求批准</button>", transcript::escape(title)).unwrap();
-            write!(list, " <button type=\"button\" data-create-workspace-cwd=\"{}\" data-auto-review>帮我批准</button>", transcript::escape(title)).unwrap();
-            write!(
-                list,
-                " <button type=\"button\" data-create-cwd=\"{}\">只读</button>",
-                transcript::escape(title)
-            )
-            .unwrap();
+            list.push_str("<div class='project-card__actions'>");
+            write!(list, "<button type='button' data-create-workspace-cwd='{}'>请求批准</button>", transcript::escape(title)).unwrap();
+            write!(list, "<button type='button' data-create-workspace-cwd='{}' data-auto-review>帮我批准</button>", transcript::escape(title)).unwrap();
+            write!(list, "<button type='button' data-create-cwd='{}'>只读</button>", transcript::escape(title)).unwrap();
+            list.push_str("</div>");
         }
-        list.push_str("</div>");
+        list.push_str("</section>");
     }
     unsafe {
         set_markup(DIRECTORY_LIST, list.as_ptr(), list.len());

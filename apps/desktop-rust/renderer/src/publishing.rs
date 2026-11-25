@@ -736,29 +736,81 @@ impl Page {
     }
 
     fn markup(&self) -> String {
+        let status_text = if self.pending.is_some() {
+            "正在读取…"
+        } else if let Some(data) = &self.data {
+            match data["schedulerState"].as_str() {
+                Some("running") => "调度运行中",
+                Some("disabled") => "本机未启用发布主机",
+                Some("unknown") => "状态待确认",
+                _ if data["schedulerRunning"] == true => "调度运行中",
+                _ => "本应用未启动调度",
+            }
+        } else if self.project.is_none() {
+            "发布工作区未登记"
+        } else {
+            "尚未读取"
+        };
+        let panel_title = match self.panel {
+            0 => "运行概况",
+            1 => "当前任务",
+            2 => "排期与动态",
+            6 => "飞书记录",
+            7 => "发布账号",
+            _ => "排期窗口",
+        };
         let mut html = String::from(
             "<aside class=\"publishing-overview\" aria-label=\"运行总览\"><h2>运行总览</h2>",
         );
-        for (panel, name) in ["运行概况", "当前任务", "排期与动态", "排期窗口"]
-            .into_iter()
-            .enumerate()
-        {
-            write!(html, "<button type=\"button\" data-publishing-panel=\"{panel}\" aria-pressed=\"{}\">{name}</button>",
-                u8::try_from(panel).ok() == Some(self.panel)).unwrap();
+        write!(
+            html,
+            "<p id=\"publishing-overview-status\" class=\"publishing-overview__status\" role=\"status\">{status_text}</p><div class=\"publishing-actions\"><button type=\"button\" data-publishing-refresh>刷新</button>"
+        )
+        .unwrap();
+        if let Some(project) = self.project.as_deref() {
+            let pid = escape(project);
+            write!(
+                html,
+                "<button type=\"button\" data-publishing-schedule-settings=\"{pid}\">发布设置</button>"
+            )
+            .unwrap();
         }
-        write!(html, "<button type=\"button\" data-publishing-panel=\"6\" aria-pressed=\"{}\">飞书记录</button>",
-            self.panel == 6).unwrap();
-        write!(html, "<button type=\"button\" data-publishing-panel=\"7\" aria-pressed=\"{}\">发布账号</button>",
-            self.panel == 7).unwrap();
-        html.push_str("</aside><section class=\"publishing-detail\" aria-label=\"发布记录\" aria-live=\"polite\">");
+        html.push_str("</div><nav class=\"publishing-menu\" aria-label=\"发布视图\">");
+        for (panel, name) in [
+            (0u8, "运行概况"),
+            (1u8, "当前任务"),
+            (2u8, "排期与动态"),
+            (3u8, "排期窗口"),
+            (6u8, "飞书记录"),
+            (7u8, "发布账号"),
+        ] {
+            let current = self.panel == panel;
+            let current_attr = if current { " aria-current=\"page\"" } else { "" };
+            write!(
+                html,
+                "<button type=\"button\" data-publishing-panel=\"{panel}\" aria-pressed=\"{current}\"{current_attr}>{name}</button>"
+            )
+            .unwrap();
+        }
+        html.push_str("</nav></aside><section class=\"publishing-main\"><header class=\"publishing-header\">");
+        write!(html, "<h1>发布排期 · {panel_title}</h1><div class=\"publishing-header__actions\">").unwrap();
+        if let Some(project) = self.project.as_deref() {
+            let pid = escape(project);
+            write!(
+                html,
+                "<button type=\"button\" data-yixiaoer-settings=\"{pid}\">发布账号设置</button><button type=\"button\" data-feishu-settings=\"{pid}\">飞书设置</button><button type=\"button\" data-publishing-schedule-settings=\"{pid}\">发布设置</button>"
+            )
+            .unwrap();
+        }
+        html.push_str("</div></header><div class=\"publishing-detail\" aria-label=\"发布记录\" aria-live=\"polite\">");
         if self.panel == 6 {
             render_feishu(&mut html, &self.feishu, self.project.as_deref());
-            html.push_str("</section>");
+            html.push_str("</div></section>");
             return html;
         }
         if self.panel == 7 {
             render_yixiaoer(&mut html, &self.yixiaoer, self.project.as_deref(), self.bitbrowser_publishing);
-            html.push_str("</section>");
+            html.push_str("</div></section>");
             return html;
         }
         if self.pending.is_some() {
@@ -796,7 +848,7 @@ impl Page {
         } else if self.project.is_none() {
             html.push_str("<p>发布工作区尚未登记，或原目录不可用。</p>");
         }
-        html.push_str("</section>");
+        html.push_str("</div></section>");
         html
     }
 }

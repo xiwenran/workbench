@@ -377,6 +377,12 @@ function showConversationInspector(tab) {
   }
   inspectorList.replaceChildren();
   if (tab === 'preview') return;
+  if (tab === 'usage') {
+    const usage = document.getElementById('composer-context-usage')?.textContent?.trim() || '暂未取得用量。';
+    const limits = document.getElementById('composer-rate-limits')?.textContent?.trim() || '';
+    inspectorList.textContent = '上下文用量：' + usage + (limits ? '；账号额度：' + limits : '');
+    return;
+  }
   const entries = new Map();
   const selector = tab === 'files' ? '[data-conversation-file]' : '[data-turn-process]';
   for (const entry of transcriptScroll.querySelectorAll(selector)) {
@@ -674,11 +680,13 @@ const dom = {
     }
     composer.hidden = false;
     const legacyScope = state.legacyPermissions === ':workspace' ? '当前项目权限' :
-      state.legacyPermissions === ':read-only' ? '只读权限' : '';
+      state.legacyPermissions === ':read-only' ? '只读权限' :
+      state.enabled ? '当前项目权限' : '';
     composerApprovalMode.hidden = !legacyScope;
     composerApprovalMode.textContent = state.legacyPermissions === ':read-only'
-      ? '只读' : state.legacyApprovalMode === 'auto' ? '帮我批准' : '请求批准';
-    composerApprovalMode.title = legacyScope;
+      ? '只读权限'
+      : `${legacyScope} · ${state.legacyApprovalMode === 'auto' ? '帮我批准' : '请求批准'}`;
+    composerApprovalMode.title = composerApprovalMode.textContent;
     legacySendPolicy.textContent = state.legacyNotice || '';
     legacySendPolicy.hidden = !legacySendPolicy.textContent;
     composerSelection = state.selection;
@@ -6082,6 +6090,9 @@ try {
     if (button.dataset.researchTab) {
       const tab = button.dataset.researchTab;
       researchPage.dataset.researchSection = tab;
+      const titleMap = { accounts: '账号库', jobs: '作品分析', topics: '热点与选题', feedback: '后台分析' };
+      const titleEl = document.getElementById('research-section-title');
+      if (titleEl && titleMap[tab]) titleEl.textContent = titleMap[tab];
       for (const item of researchPage.querySelectorAll('[data-research-tab]')) {
         item.setAttribute('aria-pressed', String(item.dataset.researchTab === tab));
       }
@@ -6464,6 +6475,15 @@ try {
     transfer(JSON.stringify(input), (ptr, len) => wasm.start_visual(ptr, len));
   });
   visualForm.addEventListener('click', event => {
+    const skillBtn = event.target.closest('[data-visual-skill]');
+    if (skillBtn) {
+      const select = visualForm.querySelector('[name="skillName"]');
+      if (select && select.value !== skillBtn.dataset.visualSkill) {
+        select.value = skillBtn.dataset.visualSkill;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      return;
+    }
     const sample = event.target.closest('[data-visual-preview]');
     if (!sample || visualPreview.open) return;
     const ready = transfer(sample.dataset.visualPreview, (ptr, len) => wasm.open_visual_preview(ptr, len));
@@ -6687,12 +6707,13 @@ try {
     if (id && productTrash.returnValue === 'confirm') updateProduct({action:'trash',id});
   });
   publishingNav.addEventListener('click', () => activateModule('publishing'));
-  document.getElementById('publishing-refresh').addEventListener('click', () => {
-    const remote = publishingPage.querySelector('[data-feishu-read], [data-yixiaoer-read]');
-    if (remote) remote.click();
-    else wasm.open_publishing();
-  });
   publishingPage.addEventListener('click', event => {
+    if (event.target.closest('[data-publishing-refresh]')) {
+      const remote = publishingPage.querySelector('[data-feishu-read], [data-yixiaoer-read]');
+      if (remote) remote.click();
+      else wasm.open_publishing();
+      return;
+    }
     const receipt = event.target.closest('[data-publishing-receipt]');
     if (receipt) {
       const {publishingReceipt, plan, record} = receipt.dataset;
@@ -6768,13 +6789,93 @@ try {
   });
   const pluginsList = document.getElementById('plugins-list');
   const pluginDialog = document.getElementById('plugin-dialog');
-  document.getElementById('plugins-toggle').addEventListener('click', event => {
-    const show = pluginsList.hidden;
-    pluginsList.hidden = !show;
-    document.getElementById('skills-list').hidden = show;
-    event.currentTarget.setAttribute('aria-pressed', String(show));
-    if (show) wasm.load_plugins(false);
-    else wasm.load_skills(false);
+  const skillsTabList = document.getElementById('skills-tab-list');
+  const pluginsToggle = document.getElementById('plugins-toggle');
+  const skillsSectionTitle = document.getElementById('skills-section-title');
+  const switchSkillsView = showPlugins => {
+    pluginsList.hidden = !showPlugins;
+    document.getElementById('skills-list').hidden = showPlugins;
+    pluginsToggle.setAttribute('aria-pressed', String(showPlugins));
+    if (showPlugins) {
+      pluginsToggle.setAttribute('aria-current', 'page');
+      skillsTabList?.removeAttribute('aria-current');
+      if (skillsSectionTitle) skillsSectionTitle.textContent = '本地插件';
+      wasm.load_plugins(false);
+    } else {
+      pluginsToggle.removeAttribute('aria-current');
+      skillsTabList?.setAttribute('aria-current', 'page');
+      if (skillsSectionTitle) skillsSectionTitle.textContent = '技能清单';
+      wasm.load_skills(false);
+    }
+  };
+  skillsTabList?.addEventListener('click', () => switchSkillsView(false));
+  pluginsToggle.addEventListener('click', () => switchSkillsView(true));
+  document.getElementById('settings-page')?.addEventListener('click', event => {
+    const jump = event.target.closest('[data-settings-jump]');
+    if (jump) {
+      activateModule(jump.dataset.settingsJump);
+      return;
+    }
+    if (event.target.closest('#settings-add-directory')) {
+      document.getElementById('register-directory')?.click();
+      return;
+    }
+    if (event.target.closest('#settings-account-action')) {
+      const btn = document.querySelector('#account-actions button');
+      if (btn) btn.click();
+      else wasm.start();
+      return;
+    }
+    const tab = event.target.closest('[data-settings-tab]');
+    if (!tab) return;
+    const section = tab.dataset.settingsTab;
+    const page = document.getElementById('settings-page');
+    page.dataset.settingsSection = section;
+    const titleEl = document.getElementById('settings-section-title');
+    if (titleEl) titleEl.textContent = tab.querySelector('strong')?.textContent || '设置';
+    for (const btn of page.querySelectorAll('[data-settings-tab]')) {
+      if (btn === tab) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    }
+  });
+  // 同步账号状态到设置页 + 小黑球吉祥物指针视线跟随
+  const settingsAccountStatus = document.getElementById('settings-account-status');
+  const accountNoticeEl = document.getElementById('account-notice');
+  if (settingsAccountStatus && accountNoticeEl) {
+    const syncAccount = () => {
+      settingsAccountStatus.textContent = accountNoticeEl.textContent || '正在检查…';
+    };
+    syncAccount();
+    new MutationObserver(syncAccount).observe(accountNoticeEl, { childList: true, characterData: true, subtree: true });
+  }
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    window.addEventListener('pointermove', event => {
+      const gaze = document.getElementById('mascot-gaze');
+      if (!gaze || !gaze.isConnected) return;
+      const svg = gaze.ownerSVGElement;
+      if (!svg) return;
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const dx = event.clientX - (rect.left + rect.width / 2);
+      const dy = event.clientY - (rect.top + rect.height / 2);
+      const dist = Math.hypot(dx, dy);
+      const reach = dist < 1 ? 0 : Math.min(1, dist / 240);
+      const gx = dist < 1 ? 0 : (dx / dist) * reach * 11;
+      const gy = dist < 1 ? 0 : (dy / dist) * reach * 9;
+      gaze.setAttribute('transform', `translate(${gx.toFixed(2)} ${gy.toFixed(2)})`);
+    }, { passive: true });
+  }
+  productsPage?.addEventListener('click', event => {
+    const tab = event.target.closest('[data-product-tab]');
+    if (!tab) return;
+    const section = tab.dataset.productTab;
+    productsPage.dataset.productSection = section;
+    const titleEl = document.getElementById('products-section-title');
+    if (titleEl) titleEl.textContent = tab.textContent || '商品管理';
+    for (const btn of productsPage.querySelectorAll('[data-product-tab]')) {
+      if (btn === tab) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    }
   });
   pluginsList.addEventListener('click', event => {
     if (event.target.closest('[data-plugins-refresh]')) wasm.load_plugins(true);
