@@ -1002,12 +1002,13 @@ fn show_threads(data: &Value, archived: bool) {
     let mut list = String::new();
     for cwd in order {
         let name = cwd.rsplit(|c: char| c == '/' || u32::from(c) == 92).find(|part| !part.is_empty()).unwrap_or("未归组");
-        write!(&mut list, "<section class='session-group'><h3 class='session-group__title'>{}</h3>", transcript::escape(name)).unwrap();
+        let cwd_attr = transcript::escape(&cwd);
+        write!(&mut list, "<section class='session-group' data-cwd='{cwd_attr}'><button type='button' class='session-group__title' data-toggle-group aria-expanded='true'><span class='session-group__arrow' aria-hidden='true'>⌄</span><span>{}</span></button><div class='session-group__items'>", transcript::escape(name)).unwrap();
         for thread in groups.get(&cwd).into_iter().flatten() {
             let Some(id) = thread["id"].as_str().filter(|id| thread_id(id)) else {
                 continue;
             };
-            write!(&mut list, "<div class='session-row'><button type='button' class='session-item' data-thread='{id}'>{}</button>", transcript::escape(thread_title(thread))).expect("string formatting");
+            write!(&mut list, "<div class='session-row' data-cwd='{cwd_attr}'><button type='button' class='session-item' data-thread='{id}'>{}</button>", transcript::escape(thread_title(thread))).expect("string formatting");
             if archived {
                 write!(&mut list, "<button type='button' data-action='restore' data-id='{id}'>恢复</button>").unwrap();
             } else {
@@ -1015,7 +1016,7 @@ fn show_threads(data: &Value, archived: bool) {
             }
             list.push_str("</div>");
         }
-        list.push_str("</section>");
+        list.push_str("</div></section>");
     }
     if list.is_empty() {
         list = "<p class='empty-sessions'>暂无会话</p>".to_owned();

@@ -14,6 +14,14 @@
       <nav>
         <button class="nav-current module-button" id="conversation-nav" type="button" aria-current="page"><span class="module-icon" style="--icon-bg:#3B82F6"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v10H9l-5 4z"/></svg></span>AI 对话</button>
         <button class="module-button" id="visual-nav" data-sidebar-module="content-creation" type="button"><span class="module-icon" style="--icon-bg:#F59E0B"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg></span>图片创作</button>
+        <div id="visual-subnav" class="visual-subnav" hidden>
+          <button type="button" data-rail-visual-skill="tuyan-cards">小红书卡片</button>
+          <button type="button" data-rail-visual-skill="tuyan-infographic">信息图</button>
+          <button type="button" data-rail-visual-skill="tuyan-cover">封面图</button>
+          <button type="button" data-rail-visual-skill="tuyan-comic">知识漫画</button>
+          <button type="button" data-rail-visual-skill="tuyan-illustration">文章配图</button>
+          <button type="button" data-rail-visual-skill="tuyan-slides">PPT 幻灯片</button>
+        </div>
         <button class="module-button" id="video-nav" data-sidebar-module="video" type="button"><span class="module-icon" style="--icon-bg:#EF4444"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/></svg></span>视频制作</button>
         <button class="module-button" id="rongjing-nav" data-sidebar-module="rongjing" type="button"><span class="module-icon" style="--icon-bg:#06B6D4"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>图文合成</button>
         <button class="module-button" id="publishing-nav" data-sidebar-module="zhifa" type="button"><span class="module-icon" style="--icon-bg:#7C6CF0"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span>发布排期</button>
@@ -40,6 +48,7 @@
             <p id="directory-notice" class="directory-notice" role="status"></p>
           </div>
         </details>
+        <div id="pinned-thread-list" hidden></div>
         <div id="thread-list"></div>
         <p id="thread-notice" class="directory-notice" role="status"></p>
       </aside>
@@ -71,7 +80,15 @@
             <button type="button" id="quote-project-text" data-pick-attachment="project-reference" hidden>引用项目正文</button>
             <button type="button" id="pick-skill">技能</button>
           </fieldset></details>
-          <span id="composer-approval-mode" class="composer-approval-mode" aria-label="审批方式" hidden></span>
+          <details id="composer-approval-menu" class="composer-approval-menu" hidden>
+            <summary id="composer-approval-mode" class="composer-approval-mode" aria-label="审批方式"></summary>
+            <div class="composer-approval-popover" role="menu">
+              <p class="composer-approval-popover__hint" id="composer-approval-hint">已有会话保持原权限；选择下方模式将在当前项目新建会话。</p>
+              <button type="button" data-quick-permission="workspace">当前项目权限 · 请求批准</button>
+              <button type="button" data-quick-permission="auto" data-auto-review>当前项目权限 · 帮我批准</button>
+              <button type="button" data-quick-permission="read-only">只读权限</button>
+            </div>
+          </details>
           <fieldset id="execution-fields" class="execution-fields" hidden>
             <label>模型 <select id="composer-model"></select></label>
             <label>思考强度 <select id="composer-effort"></select></label>
@@ -153,11 +170,11 @@
           <section class="settings-group" data-settings-group="projects">
             <div class="settings-section-label">项目管理</div>
             <section class="settings-card">
-              <h2>项目文件夹</h2>
-              <div class="settings-row">
-                <span>登记目录</span>
-                <div class="settings-inline-actions"><span>点击添加本机项目目录后，可在「＋ 新聊天」中直接发起会话。</span><button type="button" id="settings-add-directory">添加项目目录</button></div>
+              <div class="settings-card__head">
+                <h2>项目文件夹</h2>
+                <button type="button" id="settings-add-directory">添加项目目录</button>
               </div>
+              <div id="settings-project-list" class="settings-project-list"></div>
             </section>
           </section>
           <section class="settings-group" data-settings-group="sidebar">
@@ -167,14 +184,26 @@
           <section class="settings-group" data-settings-group="publishing">
             <div class="settings-section-label">发布与商品</div>
             <section class="settings-card">
-              <h2>发布渠道与排期设置</h2>
+              <h2>发布账号与排期</h2>
               <div class="settings-row">
-                <span>发布排期与主发布机</span>
-                <div class="settings-inline-actions"><span>设置本机是否作为发布主机及扫描时段。</span><button type="button" data-settings-jump="publishing">前往发布排期</button></div>
+                <span>蚁小二连接</span>
+                <div class="settings-inline-actions"><span>团队编号、客户端编号与 API 凭据</span><button type="button" id="settings-open-yixiaoer" data-yixiaoer-settings="">配置蚁小二</button></div>
+              </div>
+              <div class="settings-row">
+                <span>飞书发布表格</span>
+                <div class="settings-inline-actions"><span>多维表格应用 ID、文档链接与平台表 ID</span><button type="button" id="settings-open-feishu" data-feishu-settings="">配置飞书表格</button></div>
+              </div>
+              <div class="settings-row">
+                <span>比特浏览器</span>
+                <div class="settings-inline-actions"><span>本地接口地址、窗口绑定与账号核验</span><button type="button" id="settings-open-bitbrowser" data-bitbrowser-settings="">配置比特浏览器</button></div>
+              </div>
+              <div class="settings-row">
+                <span>发布定时与主发布机</span>
+                <div class="settings-inline-actions"><span>控制本机是否作为发布主机及扫描时段</span><button type="button" id="settings-open-schedule" data-publishing-schedule-settings="">发布设置</button></div>
               </div>
               <div class="settings-row">
                 <span>商品与网盘设置</span>
-                <div class="settings-inline-actions"><span>管理百度网盘、千帆店铺与飞书商品资料。</span><button type="button" data-settings-jump="products">前往商品管理</button></div>
+                <div class="settings-inline-actions"><span>百度网盘凭据、千帆店铺与飞书商品资料</span><button type="button" id="settings-open-products" data-product-settings="">商品设置</button></div>
               </div>
             </section>
           </section>

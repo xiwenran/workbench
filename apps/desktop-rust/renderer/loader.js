@@ -679,9 +679,11 @@ const dom = {
       pendingReplyCopy = undefined;
     }
     composer.hidden = false;
+    const approvalMenu = document.getElementById('composer-approval-menu');
     const legacyScope = state.legacyPermissions === ':workspace' ? '当前项目权限' :
       state.legacyPermissions === ':read-only' ? '只读权限' :
       state.enabled ? '当前项目权限' : '';
+    if (approvalMenu) approvalMenu.hidden = !legacyScope;
     composerApprovalMode.hidden = !legacyScope;
     composerApprovalMode.textContent = state.legacyPermissions === ':read-only'
       ? '只读权限'
@@ -1421,6 +1423,8 @@ function activateModule(module) {
   if (researchPage) researchPage.hidden = module !== 'research';
   skillsPage.hidden = module !== 'skills';
   settingsPage.hidden = module !== 'settings';
+  const visualSubnav = document.getElementById('visual-subnav');
+  if (visualSubnav && module !== 'visual') visualSubnav.hidden = true;
   document.querySelector('.conversation-layout').hidden = module !== 'conversation';
   for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [visualNav, 'visual'], [publishingNav, 'publishing'], [productsNav, 'products'], [mobileNav,'mobile'], [researchNav, 'research'], [knowledgeNav, 'knowledge'], [historyNav, 'history'], [skillsNav, 'skills'], [settingsNav, 'settings']]) {
     if (!button) continue;
@@ -2382,9 +2386,9 @@ function bindYixiaoerSettings() {
       controls();
     }
   }
-  publishingPage.addEventListener('click', event => {
+  document.addEventListener('click', event => {
     const button = event.target.closest('[data-yixiaoer-settings]');
-    if (!button || dialog.open) return;
+    if (!button || dialog.open || !button.dataset.yixiaoerSettings) return;
     project = button.dataset.yixiaoerSettings;
     loaded = false; fields.reset(); entry.reset(); restore.hidden = true; keyStatus.textContent = '';
     dialog.showModal();
@@ -2481,9 +2485,9 @@ function bindBitBrowserSettings() {
       controls();
     }
   }
-  publishingPage.addEventListener('click', event => {
+  document.addEventListener('click', event => {
     const button = event.target.closest('[data-bitbrowser-settings]');
-    if (!button || dialog.open) return;
+    if (!button || dialog.open || !button.dataset.bitbrowserSettings) return;
     project = button.dataset.bitbrowserSettings;
     revision = undefined;
     configured = false;
@@ -2557,9 +2561,9 @@ function bindPublishingScheduleSettings() {
       controls();
     }
   }
-  publishingPage.addEventListener('click', event => {
+  document.addEventListener('click', event => {
     const button = event.target.closest('[data-publishing-schedule-settings]');
-    if (!button || dialog.open) return;
+    if (!button || dialog.open || !button.dataset.publishingScheduleSettings) return;
     project = button.dataset.publishingScheduleSettings;
     revision = undefined;
     form.reset();
@@ -2702,9 +2706,9 @@ function bindFeishuSettings() {
     entries.append(row);
     controls.set(slot, { input, state, restore });
   }
-  publishingPage.addEventListener('click', event => {
+  document.addEventListener('click', event => {
     const button = event.target.closest('[data-feishu-settings]');
-    if (!button || dialog.open) return;
+    if (!button || dialog.open || !button.dataset.feishuSettings) return;
     project = button.dataset.feishuSettings;
     loaded = false;
     metadata.reset();
@@ -4122,9 +4126,9 @@ function bindProductSettings() {
     }
   }
 
-  productsPage.addEventListener('click', event => {
+  document.addEventListener('click', event => {
     const target = event.target.closest('[data-product-settings]');
-    if (!target || dialog.open) return;
+    if (!target || dialog.open || !target.dataset.productSettings) return;
     project = target.dataset.productSettings;
     revision = null;
     credentialStorage = false;
@@ -5679,11 +5683,26 @@ try {
   };
   const showThreadMenu = (row, anchor, x, y) => {
     const actions = [...(row?.querySelectorAll('button[data-action]') ?? [])];
-    if (!actions.length) return;
+    const threadBtn = row?.querySelector('button[data-thread]');
+    if (!actions.length && !threadBtn) return;
     closeThreadMenu();
     menuRow = row;
     menuAnchor = anchor;
-    threadMenu.replaceChildren(...actions.map(action => {
+    const items = [];
+    if (threadBtn?.dataset.thread && typeof window.__workbenchTogglePin === 'function') {
+      const tid = threadBtn.dataset.thread;
+      const isPinned = typeof window.__workbenchIsPinned === 'function' && window.__workbenchIsPinned(tid);
+      const pinBtn = document.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.setAttribute('role', 'menuitem');
+      pinBtn.textContent = isPinned ? '取消置顶' : '置顶会话';
+      pinBtn.addEventListener('click', () => {
+        closeThreadMenu(true);
+        void window.__workbenchTogglePin(tid, threadBtn.textContent || '新会话', row.dataset.cwd || '');
+      });
+      items.push(pinBtn);
+    }
+    for (const action of actions) {
       const button = document.createElement('button');
       button.type = 'button';
       button.setAttribute('role', 'menuitem');
@@ -5693,8 +5712,9 @@ try {
         closeThreadMenu(true);
         runThreadAction(action);
       });
-      return button;
-    }));
+      items.push(button);
+    }
+    threadMenu.replaceChildren(...items);
     threadMenu.hidden = false;
     if (anchor === threadMenuTrigger) threadMenuTrigger.setAttribute('aria-expanded', 'true');
     const { width, height } = threadMenu.getBoundingClientRect();
@@ -6157,8 +6177,32 @@ try {
   });
   videoNav.addEventListener('click', () => activateModule('video'));
   visualNav.addEventListener('click', () => {
+    const subnav = document.getElementById('visual-subnav');
+    if (!visualPage.hidden && subnav) {
+      subnav.hidden = !subnav.hidden;
+      return;
+    }
     if (wasm.open_visual_conversation()) activateModule('conversation');
-    else activateModule('visual');
+    else {
+      activateModule('visual');
+      if (subnav) subnav.hidden = false;
+    }
+  });
+  document.getElementById('visual-subnav')?.addEventListener('click', event => {
+    const btn = event.target.closest('[data-rail-visual-skill]');
+    if (!btn) return;
+    activateModule('visual');
+    const subnav = document.getElementById('visual-subnav');
+    if (subnav) subnav.hidden = false;
+    for (const item of subnav.querySelectorAll('[data-rail-visual-skill]')) {
+      if (item === btn) item.setAttribute('aria-current', 'page');
+      else item.removeAttribute('aria-current');
+    }
+    const select = visualForm.querySelector('[name="skillName"]');
+    if (select) {
+      select.value = btn.dataset.railVisualSkill;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    }
   });
   knowledgeNav.addEventListener('click', () => {
     if (wasm.open_knowledge_conversation()) activateModule('conversation');
@@ -6838,7 +6882,7 @@ try {
       else btn.removeAttribute('aria-current');
     }
   });
-  // 同步账号状态到设置页 + 小黑球吉祥物指针视线跟随
+  // 同步账号状态、项目文件夹列表与发布/商品设置弹窗 ID 到设置页
   const settingsAccountStatus = document.getElementById('settings-account-status');
   const accountNoticeEl = document.getElementById('account-notice');
   if (settingsAccountStatus && accountNoticeEl) {
@@ -6848,6 +6892,169 @@ try {
     syncAccount();
     new MutationObserver(syncAccount).observe(accountNoticeEl, { childList: true, characterData: true, subtree: true });
   }
+  const syncSettingsProjects = () => {
+    const target = document.getElementById('settings-project-list');
+    const source = document.getElementById('directory-list');
+    if (!target || !source) return;
+    const cards = [...source.querySelectorAll('.project-card')];
+    if (!cards.length) {
+      target.innerHTML = '<p class="empty-sessions">暂无已登记项目文件夹，点击右上角「添加项目目录」登记。</p>';
+      return;
+    }
+    target.replaceChildren(...cards.map(card => {
+      const row = document.createElement('div');
+      row.className = 'settings-project-row';
+      const info = document.createElement('div');
+      info.className = 'settings-project-row__info';
+      const title = document.createElement('strong');
+      title.textContent = card.querySelector('strong')?.textContent || '未命名项目';
+      const pathEl = document.createElement('small');
+      pathEl.textContent = card.getAttribute('title') || '';
+      info.append(title, pathEl);
+      const actions = document.createElement('div');
+      actions.className = 'settings-project-row__actions';
+      for (const btn of card.querySelectorAll('.project-card__actions button')) {
+        const clone = document.createElement('button');
+        clone.type = 'button';
+        clone.textContent = btn.textContent;
+        clone.addEventListener('click', () => {
+          activateModule('conversation');
+          btn.click();
+        });
+        actions.append(clone);
+      }
+      row.append(info, actions);
+      return row;
+    }));
+  };
+  const directoryListEl = document.getElementById('directory-list');
+  if (directoryListEl) {
+    syncSettingsProjects();
+    new MutationObserver(syncSettingsProjects).observe(directoryListEl, { childList: true, subtree: true });
+  }
+  void fetch('/api/bootstrap', { credentials: 'same-origin', cache: 'no-store' })
+    .then(reply => reply.ok ? reply.json() : null)
+    .then(data => {
+      const pubId = data?.businessWorkspaces?.publishing?.id || '';
+      const prodId = data?.businessWorkspaces?.products?.id || '';
+      for (const [id, attr, val] of [
+        ['settings-open-yixiaoer', 'yixiaoerSettings', pubId],
+        ['settings-open-feishu', 'feishuSettings', pubId],
+        ['settings-open-bitbrowser', 'bitbrowserSettings', pubId],
+        ['settings-open-schedule', 'publishingScheduleSettings', pubId],
+        ['settings-open-products', 'productSettings', prodId],
+      ]) {
+        const el = document.getElementById(id);
+        if (el) {
+          el.dataset[attr] = val;
+          el.disabled = !val;
+        }
+      }
+    }).catch(() => {});
+
+  // 会话置顶与项目分组折叠持久化（接入 /api/conversations/preferences）
+  let conversationPrefs = { pinnedThreads: [], collapsedCwds: [], hiddenCwds: [] };
+  const saveConversationPrefs = async next => {
+    conversationPrefs = next;
+    applyConversationPrefs();
+    try {
+      const reply = await fetch('/api/conversations/preferences', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(next),
+      });
+      if (reply.ok) conversationPrefs = await reply.json();
+    } catch {}
+    applyConversationPrefs();
+  };
+  const applyConversationPrefs = () => {
+    const pinnedContainer = document.getElementById('pinned-thread-list');
+    if (pinnedContainer) {
+      const pins = Array.isArray(conversationPrefs.pinnedThreads) ? conversationPrefs.pinnedThreads : [];
+      pinnedContainer.hidden = pins.length === 0;
+      if (pins.length) {
+        const section = document.createElement('section');
+        section.className = 'session-group session-group--pinned';
+        const heading = document.createElement('div');
+        heading.className = 'session-group__title session-group__title--static';
+        heading.textContent = '置顶';
+        section.append(heading);
+        for (const item of pins) {
+          const row = document.createElement('div');
+          row.className = 'session-row';
+          row.dataset.cwd = item.cwd || '';
+          const openBtn = document.createElement('button');
+          openBtn.type = 'button';
+          openBtn.className = 'session-item';
+          openBtn.dataset.thread = item.id;
+          if (item.id === composerThread) openBtn.setAttribute('aria-current', 'true');
+          openBtn.textContent = item.title || '置顶会话';
+          openBtn.addEventListener('click', () => transfer(item.id, (ptr, len) => wasm.open_thread(ptr, len)));
+          const unpinBtn = document.createElement('button');
+          unpinBtn.type = 'button';
+          unpinBtn.className = 'session-unpin';
+          unpinBtn.title = '取消置顶';
+          unpinBtn.setAttribute('aria-label', '取消置顶');
+          unpinBtn.textContent = '×';
+          unpinBtn.addEventListener('click', () => void window.__workbenchTogglePin(item.id, item.title, item.cwd));
+          row.append(openBtn, unpinBtn);
+          section.append(row);
+        }
+        pinnedContainer.replaceChildren(section);
+      } else {
+        pinnedContainer.replaceChildren();
+      }
+    }
+    const collapsed = new Set(Array.isArray(conversationPrefs.collapsedCwds) ? conversationPrefs.collapsedCwds : []);
+    for (const group of threadList.querySelectorAll('.session-group[data-cwd]')) {
+      const isCollapsed = collapsed.has(group.dataset.cwd);
+      group.classList.toggle('is-collapsed', isCollapsed);
+      const toggle = group.querySelector('[data-toggle-group]');
+      if (toggle) toggle.setAttribute('aria-expanded', String(!isCollapsed));
+    }
+  };
+  window.__workbenchIsPinned = id => (conversationPrefs.pinnedThreads || []).some(item => item.id === id);
+  window.__workbenchTogglePin = async (id, title, cwd) => {
+    const pins = Array.isArray(conversationPrefs.pinnedThreads) ? [...conversationPrefs.pinnedThreads] : [];
+    const idx = pins.findIndex(item => item.id === id);
+    if (idx >= 0) pins.splice(idx, 1);
+    else if (cwd) pins.unshift({ id, title: title || '新会话', cwd });
+    await saveConversationPrefs({ ...conversationPrefs, pinnedThreads: pins });
+  };
+  threadList.addEventListener('click', event => {
+    const toggle = event.target.closest('[data-toggle-group]');
+    if (!toggle) return;
+    const group = toggle.closest('.session-group[data-cwd]');
+    if (!group || !group.dataset.cwd) return;
+    const collapsed = new Set(Array.isArray(conversationPrefs.collapsedCwds) ? conversationPrefs.collapsedCwds : []);
+    if (collapsed.has(group.dataset.cwd)) collapsed.delete(group.dataset.cwd);
+    else collapsed.add(group.dataset.cwd);
+    void saveConversationPrefs({ ...conversationPrefs, collapsedCwds: [...collapsed] });
+  });
+  new MutationObserver(applyConversationPrefs).observe(threadList, { childList: true });
+  void fetch('/api/conversations/preferences', { credentials: 'same-origin', cache: 'no-store' })
+    .then(reply => reply.ok ? reply.json() : null)
+    .then(data => { if (data) { conversationPrefs = data; applyConversationPrefs(); } })
+    .catch(() => {});
+
+  // 输入区「当前项目权限」弹出菜单：按当前项目快速以所选权限开新会话
+  const approvalMenuEl = document.getElementById('composer-approval-menu');
+  approvalMenuEl?.addEventListener('click', event => {
+    const btn = event.target.closest('[data-quick-permission]');
+    if (!btn) return;
+    const currentRow = currentThreadMenuButton()?.closest('.session-row');
+    const cwd = currentRow?.dataset.cwd || document.querySelector('#directory-list .project-card')?.getAttribute('title') || '';
+    approvalMenuEl.open = false;
+    if (!cwd) return;
+    const mode = btn.dataset.quickPermission;
+    if (mode === 'auto') transfer(cwd, wasm.create_auto_review_conversation);
+    else if (mode === 'workspace') transfer(cwd, wasm.create_workspace_conversation);
+    else transfer(cwd, (ptr, len) => wasm.create_conversation(ptr, len));
+  });
+  document.addEventListener('click', event => {
+    if (approvalMenuEl?.open && !approvalMenuEl.contains(event.target)) approvalMenuEl.open = false;
+  });
   if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     window.addEventListener('pointermove', event => {
       const gaze = document.getElementById('mascot-gaze');

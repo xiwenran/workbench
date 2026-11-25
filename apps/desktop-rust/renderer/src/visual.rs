@@ -318,14 +318,7 @@ fn render() {
         let state = state.borrow();
         let settings = &state.settings;
         let Some(catalogue) = settings["skillName"].as_str().and_then(visual_catalog::find) else { return String::new(); };
-        let mut html = String::from("<aside class=\"visual-sidebar\" aria-label=\"图片创作类型\"><h2>图片创作</h2><nav>");
-        for tool in visual_catalog::catalogs() {
-            let skill = field(&tool["skillName"]);
-            let label = field(&tool["displayName"]);
-            let current = if tool["skillName"] == catalogue["skillName"] { " aria-current=\"page\"" } else { "" };
-            write!(html, "<button type=\"button\" data-visual-skill=\"{skill}\"{current}>{label}</button>").unwrap();
-        }
-        html.push_str("</nav></aside><div class=\"visual-stage\"><form id=\"visual-settings\"><div class=\"visual-options\"><label class=\"visually-hidden\">创作类型<select name=\"skillName\">");
+        let mut html = String::from("<div class=\"visual-stage\"><form id=\"visual-settings\"><div class=\"visual-options\"><label class=\"visually-hidden\">创作类型<select name=\"skillName\">");
         for tool in visual_catalog::catalogs() {
             option(&mut html, &tool["skillName"], &tool["displayName"], &catalogue["skillName"]);
         }
