@@ -327,6 +327,7 @@ test("多组商品模板完整绑定、去重，并支持追加到当前回合",
     const turn = fake.calls.find(call => call.method === "turn/start")!.params;
     for (const file of ["a-cover.png", "a-detail.png", "b-cover.png", "b-detail.png"]) assert.ok(JSON.stringify(turn.additionalContext).includes(file));
     assert.doesNotMatch(JSON.stringify(turn.input), /cover.png|detail.png/);
+    assert.ok((turn.input as Array<{ text?: string }>).some(item => item.text === '\n本轮商品参考模板：["a","b"]'));
     for (const invalid of [[], [""], ["a".repeat(121)], Array(33).fill("a")]) await assert.rejects(service.startTurn("thread-1", { text: "继续", skillPaths: [skill], productTemplateIds: invalid }), /商品模板绑定无效/);
     await service.steer("thread-1", { expectedTurnId: "turn-2", text: "补充另一组模板", skillPaths: [skill], productTemplateIds: ["b", "b"] });
     const steer = fake.calls.find(call => call.method === "turn/steer")!.params;

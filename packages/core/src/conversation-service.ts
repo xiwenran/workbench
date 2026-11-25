@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { ProductWorkspaceError } from "./xiaohongshu-product-workspace.js";
 import { RESEARCH_CONVERSATION_OPERATIONS } from "./social-research/workspace.js";
 import { conversationFilePreview } from './conversation-file-preview.js';
+import { productTemplateHint } from "./product-template-hint.js";
 import { ProviderConversationClient } from './provider-conversation-client.js';
 import { closeSync, constants as fsConstants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
@@ -3401,6 +3402,7 @@ export class ConversationService {
       const skills = preparation ? [{ name: preparation.rule.name, path: preparation.rule.path }] : input.skillPaths ?? [];
       if (!Array.isArray(skills)) throw new Error("Skill 列表格式无效");
       let productTemplateContext: string | undefined;
+      const productTemplateNames: string[] = [];
       if (input.productTemplateId !== undefined || input.productTemplateIds !== undefined) {
         if (preparation || !this.options.productWorkspace || !skills.some(skill => skill?.name === "xiaohongshu-product-upload") ||
             (input.productTemplateId !== undefined && input.productTemplateIds !== undefined)) throw new Error("商品模板绑定无效。");
@@ -3413,6 +3415,7 @@ export class ConversationService {
           if (!selected || typeof selected !== "object") throw new Error("商品模板无法读取。");
           const template = selected as { name?: unknown; referencePath?: unknown; referencePaths?: unknown; outputDirectory?: unknown };
           if (typeof template.name !== "string" || typeof template.referencePath !== "string" || typeof template.outputDirectory !== "string") throw new Error("商品模板信息不完整。");
+          productTemplateNames.push(template.name);
           const references = Array.isArray(template.referencePaths) && template.referencePaths.length && template.referencePaths.every(value => typeof value === "string") ? template.referencePaths : [template.referencePath];
           contexts.push(`模板组「${template.name}」；整组参考图片：${references.join("、")}；成品存入 ${template.outputDirectory}/商品名/批次/，按主图、详情图、规格图分类。`);
         }
@@ -3446,6 +3449,7 @@ export class ConversationService {
         materialText += input.text.slice(end);
       } else if (input.composerText !== undefined) materialText = input.text.slice(input.composerText.length);
       const nativeInput = [{ type: "text", text: directText || "（本轮仅附加资料）" },
+        ...(productTemplateNames.length ? [{ type: "text", text: productTemplateHint(productTemplateNames) }] : []),
         ...(materialText ? [{ type: "text", text: materialText }] : []), ...skills.map(({ name, path }) => ({ type: "skill", name, path })),
         ...attachments.map(({ type, path: filePath, name }) => type === "localImage" ? { type, path: filePath } : { type, path: filePath, name })];
       if (naturalContext) nativeInput.push({type:"text", text:naturalContext});

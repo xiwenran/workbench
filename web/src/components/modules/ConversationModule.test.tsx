@@ -13,6 +13,55 @@ import { knowledgeApi } from "../../lib/knowledge-api.js";
 import { codexAccountApi } from "../../lib/codex-account-api.js";
 import type { KnowledgeSaveHandoff } from "../KnowledgeSavePanel.js";
 
+test("结果列表切换本地图片时读取所点文件并清除旧预览", async context => {
+  const thread = { id: "preview-thread", cwd: "/work", name: "预览样本" };
+  context.mock.method(conversationApi, "preferences", async () => ({ pinnedThreads: [], collapsedCwds: [] }));
+  context.mock.method(conversationApi, "skills", async (cwd: string) => ({ cwd, skills: [], errors: [] }));
+  context.mock.method(conversationApi, "clientState", async () => ({}));
+  context.mock.method(conversationApi, "list", async () => ({ threads: [thread], nextCursor: null }));
+  context.mock.method(conversationApi, "events", () => () => {});
+  context.mock.method(conversationApi, "readPage", async () => ({ thread,
+    turns: [{ id: "turn", status: "completed", items: [{ id: "result", type: "commandExecution", paths: ["/work/第一.png", "/work/第二.jpg"] }] }],
+    nextCursor: null, eventCursor: 0, eventEpoch: "test", historyMode: "native" }));
+  const requests: string[] = [];
+  let finish!: (response: Response) => void;
+  const waiting = new Promise<Response>(resolve => { finish = resolve; });
+  context.mock.method(globalThis, "fetch", async (input) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname !== "/api/conversations/preview-thread/file-preview") return Response.json({ error: "当前用例只模拟文件预览" }, { status: 404 });
+    requests.push(url.searchParams.get("path")!);
+    return requests.length === 1 ? new Response("image", { headers: { "Content-Type": "image/png" } }) : waiting;
+  });
+  const { window } = parseHTML("<html><body></body></html>");
+  window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.defineProperty(window, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => {} } });
+  Object.assign(globalThis, { React, window, document: window.document, HTMLElement: window.HTMLElement,
+    HTMLTextAreaElement: window.HTMLTextAreaElement, HTMLInputElement: window.HTMLInputElement,
+    Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = document.createElement("div"); document.body.append(host);
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(host);
+  const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>(".conversation__preview button")].find(node => node.textContent === name)!;
+  try {
+    await act(async () => root.render(<ConversationModule bootstrap={{ settings: { projectRoot: "/work" }, projects: [] } as unknown as BootstrapState} selectedProjectId="" />));
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="预览样本"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="打开检查器"]')!.click());
+    await act(async () => button("第一.png").click());
+    assert.ok(host.querySelector('.conversation__preview img[alt="第一.png"]'));
+    await act(async () => button("第二.jpg").click());
+    assert.equal(host.querySelector('.conversation__preview img[alt="第一.png"]'), null);
+    assert.match(host.querySelector(".conversation__preview")?.textContent ?? "", /正在读取文件/);
+    await act(async () => finish(new Response("image", { headers: { "Content-Type": "image/jpeg" } })));
+    assert.ok(host.querySelector('.conversation__preview img[alt="第二.jpg"]'));
+    assert.deepEqual(requests, ["/work/第一.png", "/work/第二.jpg"]);
+  } finally {
+    finish(Response.json({}));
+    await act(async () => root.unmount());
+  }
+});
+
 test("历史向上滚动续读，保留阅读位置并拒绝重复请求", async context => {
   const thread = { id: "history", cwd: "/work", name: "长会话样本" };
   const calls: string[] = [];

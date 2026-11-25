@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CodexThread, CodexTurn, ConversationEvent, ConversationTurnInput } from "@core/conversation-types.js";
 import { conversationUserDisplayText, emptyLiveTimeline, timelineEntries, timelineItemText, type LiveTimeline, type TimelineEntry } from "./conversation-timeline.js";
 
-export type PendingTurn = { threadId: string; text: string; attachments?: ConversationTurnInput["attachments"]; turnId?: string };
+export type PendingTurn = { threadId: string; text: string; attachments?: ConversationTurnInput["attachments"]; productTemplateNames?: string[]; turnId?: string };
 export type SessionState = { threadId: string; activeTurn: PendingTurn | null; status: string; stopPending: boolean; turnStatuses: Record<string, { status: string; message?: string }>; failure: string };
 export const emptySession = (threadId = ""): SessionState => ({ threadId, activeTurn: null, status: "", stopPending: false, turnStatuses: {}, failure: "" });
 const terminal = new Set(["completed", "failed", "interrupted", "cancelled"]);
@@ -91,7 +91,7 @@ export function sessionMessages(threadId: string, turns: CodexTurn[], live: Live
   if (pending?.threadId === threadId && (!pending.turnId || !messages.some((entry) =>
     entry.turnId === pending.turnId && entry.item.type === "userMessage"))) {
     messages.push({ key: `ui-optimistic:${threadId}`, turnId: pending.turnId ?? "ui-pending", live: true,
-      item: { type: "userMessage", text: pending.text, content: pending.attachments, optimistic: true } });
+      item: { type: "userMessage", text: pending.text, content: pending.attachments, productTemplateNames: pending.productTemplateNames, optimistic: true } });
   }
   return messages;
 }

@@ -45,6 +45,7 @@
 .conversation__item small { color: var(--studio-text-muted); }
 .conversation__timeline-row { min-width: 0; max-width: 100%; }
 .conversation__timeline-row--user { align-self: flex-end; margin-left: auto; width: fit-content; max-width: 82%; border-radius: 16px 16px 4px 16px; background: var(--studio-accent-tint); padding: 11px 15px; }
+.conversation__message-template { display: block; margin-top: 6px; color: var(--l2); font-size: 12px; overflow-wrap: anywhere; }
 .conversation__timeline-row--agent { align-self: stretch; padding: 4px 0; }
 .conversation__timeline-row--event { align-self: stretch; }
 .conversation__timeline-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; border: 0; background: transparent; padding: 6px 2px; text-align: left; color: var(--studio-text-secondary); font: inherit; }

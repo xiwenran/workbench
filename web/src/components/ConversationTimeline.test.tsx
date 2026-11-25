@@ -6,6 +6,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ConversationTimeline, copyConversationText } from "./ConversationTimeline.js";
 import type { TimelineEntry } from "../lib/conversation-timeline.js";
 
+test("已发送消息在回读后显示所选商品参考模板", () => {
+  const doc = render([entry("user", "userMessage", { content: [
+    { type: "text", text: "请按参考制作" },
+    { type: "text", text: '\n本轮商品参考模板：["蓝白＋亮橙"]' },
+  ] })]);
+  const bubble = doc.querySelector(".conversation__timeline-row--user")!;
+  assert.match(bubble.textContent ?? "", /请按参考制作/);
+  assert.equal(bubble.querySelector(".conversation__message-template")?.textContent, "参考模板 「蓝白＋亮橙」");
+  assert.doesNotMatch(bubble.textContent ?? "", /\["蓝白/);
+});
+
 test("回合结束时区分过程更新和最终回复", () => {
   const status = "本轮已结束，未生成最终回复";
   const progress = entry("progress", "agentMessage", { phase: "commentary", text: "已生成一张详情图" });

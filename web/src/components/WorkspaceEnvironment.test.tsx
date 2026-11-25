@@ -53,14 +53,13 @@ test("环境信息展示变更、提交范围和工作树", async () => {
   } finally { await act(async () => ui.root.unmount()); }
 });
 
-test("检查器在文件、任务、预览和用量之间切换", async () => {
+test("检查器保留文件、任务和预览三个页签", async () => {
   const tabs: string[] = [];
-  const ui = await mount(<><InspectorTabs tab="preview" onTab={(tab) => tabs.push(tab)} /><ConversationInspector tab="usage" onTab={() => {}} onClose={() => {}} files={[]} onOpenFile={() => {}} task={null} usage={{ last: { totalTokens: 12 }, total: { totalTokens: 40 } }} busy={false} /></>);
+  const ui = await mount(<><InspectorTabs tab="preview" onTab={(tab) => tabs.push(tab)} /><ConversationInspector tab="tasks" onTab={() => {}} onClose={() => {}} files={[]} onOpenFile={() => {}} task={<p>任务样本</p>} busy={false} /></>);
   try {
-    assert.deepEqual([...ui.host.querySelectorAll('[role="tab"]')].map((node) => node.textContent), ["文件", "任务", "预览", "用量", "文件", "任务", "预览", "用量"]);
+    assert.deepEqual([...ui.host.querySelectorAll('[role="tab"]')].map((node) => node.textContent), ["文件", "任务", "预览", "文件", "任务", "预览"]);
     await act(async () => (ui.host.querySelector('[role="tab"]') as HTMLButtonElement).click());
     assert.deepEqual(tabs, ["files"]);
-    assert.match(ui.host.textContent!, /最近一轮 12 token/);
-    assert.match(ui.host.textContent!, /本会话累计 40 token/);
+    assert.match(ui.host.textContent!, /任务样本/);
   } finally { await act(async () => ui.root.unmount()); }
 });
