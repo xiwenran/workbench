@@ -1159,7 +1159,8 @@ async fn route(
                 })
                 .await
                 {
-                    Ok(Ok(crate::conversations::preview::Preview::Text(value))) => {
+                    Ok(Ok(crate::conversations::preview::Preview::Text(value)
+                        | crate::conversations::preview::Preview::Gallery(value))) => {
                         json_response(StatusCode::OK, value)
                     }
                     Ok(Ok(crate::conversations::preview::Preview::Image { mime, bytes })) => {

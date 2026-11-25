@@ -983,20 +983,13 @@ fn show_threads(data: &Value, archived: bool) {
         return;
     };
     let mut list = String::new();
-    let mut image_threads = String::new();
     let mut first = None;
-    let mut first_image = None;
     for thread in threads {
         let Some(id) = thread["id"].as_str().filter(|id| thread_id(id)) else {
             continue;
         };
-        let list = if !archived && generated_image_thread(thread) {
-            first_image.get_or_insert(id);
-            &mut image_threads
-        } else {
-            first.get_or_insert(id);
-            &mut list
-        };
+        if !archived && generated_image_thread(thread) { continue; }
+        first.get_or_insert(id);
         write!(
             list,
             "<div class=\"session-row\"><button type=\"button\" class=\"session-item\" data-thread=\"{id}\">{}</button>",
@@ -1014,9 +1007,6 @@ fn show_threads(data: &Value, archived: bool) {
         }
         list.push_str("</div>");
     }
-    if !image_threads.is_empty() {
-        write!(list, "<details class=\"session-generated\"><summary>图片生成记录</summary>{image_threads}</details>").unwrap();
-    }
     if list.is_empty() {
         list = "<p class=\"empty-sessions\">暂无会话</p>".to_owned();
     }
@@ -1028,7 +1018,7 @@ fn show_threads(data: &Value, archived: bool) {
         );
     }
     if !archived && OPEN_THREAD.with(|open| open.borrow().is_none()) {
-        if let Some(first) = first.or(first_image) {
+        if let Some(first) = first {
             request_thread(first);
         }
     }
@@ -1142,17 +1132,17 @@ fn show_directories(data: &Value) {
         let title = directory["cwd"].as_str().unwrap_or("");
         write!(
             list,
-            "<div class=\"source-directory\" title=\"{}\">{}",
+            "<div class=\"source-directory\" title=\"{}\"><strong>{}</strong>",
             transcript::escape(title),
             transcript::escape(name)
         )
         .expect("string formatting");
         if directory["status"] == "available" && !title.is_empty() {
-            write!(list, " <button type=\"button\" data-create-workspace-cwd=\"{}\">新建会话（请求批准）</button>", transcript::escape(title)).unwrap();
-            write!(list, " <button type=\"button\" data-create-workspace-cwd=\"{}\" data-auto-review>新建会话（帮我批准）</button>", transcript::escape(title)).unwrap();
+            write!(list, " <button type=\"button\" data-create-workspace-cwd=\"{}\">请求批准</button>", transcript::escape(title)).unwrap();
+            write!(list, " <button type=\"button\" data-create-workspace-cwd=\"{}\" data-auto-review>帮我批准</button>", transcript::escape(title)).unwrap();
             write!(
                 list,
-                " <button type=\"button\" data-create-cwd=\"{}\">新建只读会话</button>",
+                " <button type=\"button\" data-create-cwd=\"{}\">只读</button>",
                 transcript::escape(title)
             )
             .unwrap();

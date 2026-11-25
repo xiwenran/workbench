@@ -133,10 +133,7 @@ fn render_assistant(output: &mut String, turn: &Value, item: &Value, linked: boo
         {
             if let (Some(turn), Some(message)) = (turn["id"].as_str(), item["id"].as_str()) {
                 if !visible.trim().is_empty() {
-                    write!(output, "<button type=\"button\" data-copy-reply data-turn=\"{}\" data-item=\"{}\">复制回复</button>", escape(turn), escape(message)).unwrap();
-                }
-                if linked {
-                    write!(output, "<button type=\"button\" data-save-reply data-turn=\"{}\" data-item=\"{}\">保存这段文字</button>", escape(turn), escape(message)).unwrap();
+                    write!(output, "<div class=\"reply-actions\"><button type=\"button\" data-copy-reply data-turn=\"{}\" data-item=\"{}\">复制回复</button></div>", escape(turn), escape(message)).unwrap();
                 }
             }
         }

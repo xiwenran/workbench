@@ -30,12 +30,16 @@
       <aside class="sessions" aria-label="会话列表">
         <div class="sessions__heading">
           <label class="session-search"><span class="visually-hidden">搜索会话</span><input id="session-search" type="search" placeholder="搜索会话…" autocomplete="off"></label>
-          <button id="register-directory" class="directory-action" type="button" title="添加目录" aria-label="添加目录">+</button>
         </div>
-        <div id="directory-list"></div>
-        <p id="directory-notice" class="directory-notice" role="status"></p>
+        <details id="new-conversation-menu" class="new-conversation-menu">
+          <summary>新聊天</summary>
+          <div class="new-conversation-projects">
+            <div id="directory-list"></div>
+            <button id="register-directory" type="button">添加项目目录</button>
+            <p id="directory-notice" class="directory-notice" role="status"></p>
+          </div>
+        </details>
         <div id="thread-list"></div>
-        <details id="archives"><summary>归档会话</summary><div id="archive-list"></div></details>
         <p id="thread-notice" class="directory-notice" role="status"></p>
       </aside>
       <main class="main-stage">
@@ -66,6 +70,7 @@
             <button type="button" id="quote-project-text" data-pick-attachment="project-reference" hidden>引用项目正文</button>
             <button type="button" id="pick-skill">技能</button>
           </fieldset></details>
+          <span id="composer-approval-mode" class="composer-approval-mode" aria-label="审批方式" hidden></span>
           <fieldset id="execution-fields" class="execution-fields" hidden>
             <label>模型 <select id="composer-model"></select></label>
             <label>思考强度 <select id="composer-effort"></select></label>
@@ -73,7 +78,17 @@
           <div class="account-area"><span id="account-notice" role="status"></span><span id="account-actions"></span></div>
           <details id="composer-quota" class="composer-quota">
             <summary aria-label="额度与上下文" title="额度与上下文">◷</summary>
-            <div id="composer-quota-content" role="status"></div>
+            <div id="composer-quota-content">
+              <section aria-label="上下文用量">
+                <strong>上下文用量</strong>
+                <p id="composer-context-usage" role="status">暂未取得用量。</p>
+                <meter id="composer-context-meter" min="0" max="100" aria-label="当前会话上下文用量" hidden></meter>
+              </section>
+              <section aria-label="账号额度">
+                <strong>账号额度</strong>
+                <p id="composer-rate-limits" role="status"></p>
+              </section>
+            </div>
           </details>
           <button id="queue-turn" type="button" hidden>下一轮发送</button>
           <button id="compact-thread" type="button" hidden>压缩会话</button>
@@ -98,6 +113,7 @@
           <p id="conversation-file-status" role="status">选择会话中的文件查看。</p>
           <pre id="conversation-file-text" hidden></pre>
           <img id="conversation-file-image" alt="所选文件预览" hidden>
+          <div id="conversation-image-gallery" class="conversation-image-gallery" hidden></div>
         </section>
       </aside>
     </div>
@@ -108,6 +124,8 @@
         <div id="github-settings"></div>
         <div id="wechat-import-settings"></div>
         <div id="sidebar-settings"></div>
+        <div class="settings-section-label">会话数据</div>
+        <details id="archives" class="settings-card"><summary>归档会话</summary><div id="archive-list"></div></details>
       </div>
     </main>
     <main id="visual-page" class="rongjing-page" hidden>
@@ -549,7 +567,17 @@
       <section class="skills-list" id="skills-list" aria-label="技能清单" aria-live="polite"></section>
       <section class="skills-list" id="plugins-list" aria-label="本地插件" aria-live="polite" hidden></section>
     </main>
-    <main id="rongjing-page" class="rongjing-page" hidden>
+    <main id="rongjing-page" class="rongjing-page" data-rongjing-mode="templates" hidden>
+      <nav class="rongjing-module-nav" aria-label="图文合成功能">
+        <strong>图文合成</strong>
+        <button type="button" data-rongjing-mode="templates" aria-current="page">模板配置</button>
+        <button type="button" data-rongjing-mode="batch">批量导出</button>
+        <button type="button" data-rongjing-mode="documents">资料导出</button>
+        <button type="button" data-rongjing-mode="collage">拼图</button>
+        <button type="button" data-rongjing-mode="background">AI 背景</button>
+        <button type="button" data-rongjing-mode="clean">去水印</button>
+      </nav>
+      <div class="rongjing-tab-content">
       <header class="rongjing-header"><h1>融景</h1><div class="rongjing-source-controls"><button id="rongjing-new-template" type="button">新建模板</button><button id="rongjing-backup-start" type="button">导出模板备份</button><button id="rongjing-restore-start" type="button">预览恢复</button><button id="rongjing-cache-open" type="button">预览缓存</button></div></header>
       <div id="rongjing-backup-result" class="rongjing-source-controls" hidden><span id="rongjing-backup-notice" role="status"></span><a id="rongjing-backup-download" download hidden>下载 ZIP</a></div>
       <details class="rongjing-controls" id="rongjing-document-export">
@@ -686,6 +714,7 @@
           <div id="rongjing-actions"></div>
         </form>
         <section class="rongjing-results" aria-label="合成结果">
+          <div id="rongjing-template-editor"></div>
           <section id="rongjing-collage-panel" aria-label="拼图预览" hidden>
             <ul id="rongjing-collage-sources" aria-label="拼图图片"></ul>
             <div id="rongjing-collage-preview" aria-live="polite"></div>
@@ -702,6 +731,7 @@
           <div id="rongjing-output"></div>
           <details id="rongjing-history-panel"><summary>合成历史</summary><div id="rongjing-history"></div></details>
         </section>
+      </div>
       </div>
     </main>
     <section id="video-page" class="conversation-layout" hidden>
@@ -981,6 +1011,7 @@
   </dialog>
   <dialog id="rongjing-template-dialog" aria-labelledby="rongjing-template-title">
     <form id="rongjing-template-form">
+      <div class="rongjing-editor-settings">
       <h2 id="rongjing-template-title">新建融景模板</h2>
       <div class="rongjing-template-fields">
         <label>模板名称<input name="name" maxlength="180" required></label>
@@ -988,18 +1019,6 @@
         <label>类型<select name="templateType"><option value="screen">屏幕</option><option value="document_paper">纸张</option></select></label>
         <label>背景图<input name="background" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" required></label>
         <label>试样图<input name="previewSource" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff"></label>
-      </div>
-      <div class="rongjing-options" id="rongjing-template-views">
-        <button id="rongjing-view-corners" type="button" aria-pressed="true">标记四角</button>
-        <button id="rongjing-view-preview" type="button" aria-pressed="false" disabled>合成预览</button>
-      </div>
-      <div id="rongjing-template-picture" hidden>
-        <img id="rongjing-template-image" alt="点击背景图片标记四角">
-        <div id="rongjing-template-markers" aria-hidden="true"></div>
-      </div>
-      <div id="rongjing-template-preview" hidden>
-        <p class="directory-notice" id="rongjing-preview-notice" role="status"></p>
-        <img id="rongjing-preview-image" alt="使用当前四角生成的试样合成图" hidden>
       </div>
       <fieldset id="rongjing-template-points" disabled>
         <legend>点击标记四角，或输入像素坐标</legend>
@@ -1015,6 +1034,22 @@
       </fieldset>
       <p class="directory-notice" id="rongjing-template-notice" role="status"></p>
       <div class="dialog-actions"><button id="rongjing-template-trash" type="button" hidden>移入回收区</button><button id="rongjing-close-template" type="button">取消</button><button type="submit">保存模板</button></div>
+      </div>
+      <section class="rongjing-editor-canvas" aria-label="画布">
+        <div class="rongjing-options" id="rongjing-template-views">
+          <strong>画布</strong>
+          <button id="rongjing-view-corners" type="button" aria-pressed="true">标记四角</button>
+          <button id="rongjing-view-preview" type="button" aria-pressed="false" disabled>合成预览</button>
+        </div>
+        <div id="rongjing-template-picture" hidden>
+          <img id="rongjing-template-image" alt="点击背景图片标记四角">
+          <div id="rongjing-template-markers" aria-hidden="true"></div>
+        </div>
+        <div id="rongjing-template-preview" hidden>
+          <p class="directory-notice" id="rongjing-preview-notice" role="status"></p>
+          <img id="rongjing-preview-image" alt="使用当前四角生成的试样合成图" hidden>
+        </div>
+      </section>
     </form>
   </dialog>
   <dialog id="knowledge-editor-dialog" aria-label="知识页编辑">

@@ -222,6 +222,7 @@ pub extern "C" fn open_rongjing() {
         let mut page = page.borrow_mut();
         page.opened = true;
         if !page.catalogue_loaded {
+            markup_for(TEMPLATES, "<p>正在读取模板…</p>");
             page.read(Request::Templates, "/api/rongjing/templates");
         }
         page.history();
@@ -805,7 +806,11 @@ impl Page {
             write!(&mut markup,"<div class=\"rongjing-card\"><label><img src=\"/api/rongjing/templates/{url}/background\" alt=\"\" loading=\"lazy\"><span><input name=\"templateKeys\" type=\"checkbox\" value=\"{key_value}\">{name}</span><small>{category}</small></label><button type=\"button\" data-rongjing-edit=\"{key_value}\" aria-label=\"编辑 {name}\">编辑</button></div>").unwrap();
         }
         if self.templates.is_empty() {
-            markup.push_str("<p>当前没有可用的模板。</p>");
+            if let Some(count) = value["unreadableKeys"].as_array().map(Vec::len).filter(|count| *count > 0) {
+                write!(markup, "<p role=\"status\">有 {count} 个模板无法读取。</p>").unwrap();
+            } else {
+                markup.push_str("<p>暂无模板，请先在模板配置中创建。</p>");
+            }
         }
         markup_for(TEMPLATES, &markup);
         self.render_video_sources();

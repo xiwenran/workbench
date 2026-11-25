@@ -18,12 +18,18 @@ const filePreviewTitle = document.getElementById('conversation-file-title');
 const filePreviewStatus = document.getElementById('conversation-file-status');
 const filePreviewText = document.getElementById('conversation-file-text');
 const filePreviewImage = document.getElementById('conversation-file-image');
+const filePreviewGallery = document.getElementById('conversation-image-gallery');
 const inspectorToggle = document.getElementById('conversation-inspector-toggle');
 const inspectorList = document.getElementById('conversation-inspector-list');
 const inspectorPreview = document.getElementById('conversation-inspector-preview');
 const threadProject = document.getElementById('thread-project');
 const composerQuota = document.getElementById('composer-quota');
-const composerQuotaContent = document.getElementById('composer-quota-content');
+const composerRateLimits = document.getElementById('composer-rate-limits');
+const composerContextUsage = document.getElementById('composer-context-usage');
+const composerContextMeter = document.getElementById('composer-context-meter');
+const composerApprovalMode = document.getElementById('composer-approval-mode');
+const newConversationMenu = document.getElementById('new-conversation-menu');
+let contextUsage;
 const snapshotDialog = document.getElementById('conversation-snapshot-dialog');
 const snapshotImage = document.getElementById('conversation-snapshot-image');
 const snapshotStatus = document.getElementById('conversation-snapshot-status');
@@ -347,6 +353,8 @@ function clearLocalFilePreview() {
   if (localFilePreview?.objectUrl) URL.revokeObjectURL(localFilePreview.objectUrl);
   localFilePreview = undefined;
   filePreviewImage.removeAttribute('src');
+  filePreviewGallery.replaceChildren();
+  filePreviewGallery.hidden = true;
   filePreviewImage.hidden = filePreviewText.hidden = true;
   filePreviewText.textContent = '';
   filePreviewTitle.hidden = true;
@@ -400,15 +408,22 @@ function filterConversationList() {
     row.hidden = !!query && !button?.textContent.toLocaleLowerCase().includes(query);
     if (button) button.setAttribute('aria-current', String(button.dataset.thread === composerThread));
   }
-  const generated = threadList.querySelector('.session-generated');
-  if (generated) {
-    generated.hidden = !generated.querySelector('.session-row:not([hidden])');
-    if (query || generated.querySelector('[aria-current="true"]')) generated.open = true;
-  }
+}
+
+function renderComposerContext() {
+  const last = contextUsage?.last?.totalTokens;
+  const capacity = contextUsage?.modelContextWindow;
+  const percent = Number.isFinite(last) && Number.isFinite(capacity) && capacity > 0
+    ? Math.max(0, Math.min(100, Math.round(100 * last / capacity))) : null;
+  composerContextMeter.hidden = percent === null;
+  if (percent !== null) composerContextMeter.value = percent;
+  composerContextUsage.textContent = percent !== null ? `约 ${percent}% · ${last.toLocaleString()} / ${capacity.toLocaleString()} tokens`
+    : Number.isFinite(last) ? `${last.toLocaleString()} tokens · 暂未取得模型容量` : '暂未取得用量。';
 }
 
 async function refreshComposerQuota() {
-  const show = value => { composerQuotaContent.textContent = `${value}\n上下文用量尚未返回`; };
+  renderComposerContext();
+  const show = value => { composerRateLimits.textContent = value; };
   show('正在读取额度…');
   try {
     const response = await fetch('/api/codex/account/rate-limits', { credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
@@ -419,7 +434,9 @@ async function refreshComposerQuota() {
       if (!Number.isFinite(window?.usedPercent)) return [];
       const minutes = window.windowDurationMins;
       const period = minutes === 300 ? '5 小时额度' : minutes === 10080 ? '每周额度' : minutes ? `${minutes} 分钟额度` : '账户额度';
-      return [`${period}剩余 ${Math.max(0, Math.min(100, Math.round(100 - window.usedPercent)))}%`];
+      const resets = Number.isFinite(window.resetsAt) && window.resetsAt > 0 ? new Date(window.resetsAt * 1000) : null;
+      const resetLabel = resets && Number.isFinite(resets.valueOf()) ? ` · ${resets.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} 重置` : '';
+      return [`${period}剩余 ${Math.max(0, Math.min(100, Math.round(100 - window.usedPercent)))}%${resetLabel}`];
     });
     show(lines.join('\n') || '当前账户未返回额度');
   } catch {
@@ -457,7 +474,32 @@ async function openLocalFilePreview(path) {
     } else {
       const body = await response.json();
       if (!current()) return;
-      if (body.path !== path || typeof body.content !== 'string') throw new Error('此文件无法预览。');
+      if (body.path !== path) throw new Error('此文件无法预览。');
+      if (Array.isArray(body.images)) {
+        for (const item of body.images) {
+          if (typeof item?.name !== 'string' || typeof item?.path !== 'string') continue;
+          const figure = document.createElement('figure');
+          const image = document.createElement('img');
+          image.alt = item.name;
+          image.loading = 'lazy';
+          image.decoding = 'async';
+          image.src = `/api/conversations/${encodeURIComponent(request.thread)}/file-preview?${new URLSearchParams({ path: item.path })}`;
+          const caption = document.createElement('figcaption');
+          caption.textContent = item.name;
+          image.addEventListener('error', () => {
+            image.hidden = true;
+            caption.textContent = `${item.name} · 图片无法读取`;
+          }, { once: true });
+          figure.append(image, caption);
+          filePreviewGallery.append(figure);
+        }
+        const count = filePreviewGallery.childElementCount;
+        filePreviewGallery.hidden = !count;
+        filePreviewStatus.textContent = !count ? '这个文件夹里没有可预览的图片。'
+          : count < body.total ? `共 ${body.total} 张图片，显示前 ${count} 张。` : `${count} 张图片`;
+        return;
+      }
+      if (typeof body.content !== 'string') throw new Error('此文件无法预览。');
       filePreviewText.textContent = body.content;
       filePreviewText.hidden = false;
     }
@@ -614,6 +656,11 @@ function closeThreadMenu(restoreFocus = false) {
 const dom = {
   set_composer(ptr, len) {
     const state = JSON.parse(read(ptr, len));
+    if (state.thread !== composerThread) {
+      contextUsage = undefined;
+      composerQuota.open = false;
+      renderComposerContext();
+    }
     if (state.thread !== composerThread) closeThreadMenu();
     if (state.thread !== composerThread && processDialog.open) processDialog.close();
     if (state.thread !== composerThread && messageDialog.open) messageDialog.close();
@@ -628,9 +675,11 @@ const dom = {
     composer.hidden = false;
     const legacyScope = state.legacyPermissions === ':workspace' ? '当前项目权限' :
       state.legacyPermissions === ':read-only' ? '只读权限' : '';
-    legacySendPolicy.textContent = legacyScope
-      ? `${legacyScope} · ${state.legacyApprovalMode === 'auto' ? '帮我批准' : '请求本人批准'}`
-      : state.legacyNotice || '';
+    composerApprovalMode.hidden = !legacyScope;
+    composerApprovalMode.textContent = state.legacyPermissions === ':read-only'
+      ? '只读' : state.legacyApprovalMode === 'auto' ? '帮我批准' : '请求批准';
+    composerApprovalMode.title = legacyScope;
+    legacySendPolicy.textContent = state.legacyNotice || '';
     legacySendPolicy.hidden = !legacySendPolicy.textContent;
     composerSelection = state.selection;
     composerThread = state.thread;
@@ -905,7 +954,12 @@ const dom = {
       if (eventSource !== subscription) return;
       transfer(event.data, (ptr, len) => wasm.receive_event(generation, ptr, len));
       try {
-        if (JSON.parse(event.data).method === 'turn/completed') void refreshPublishingConfirmation(thread);
+        const update = JSON.parse(event.data);
+        if (update.method === 'turn/completed') void refreshPublishingConfirmation(thread);
+        if (update.method === 'thread/tokenUsage/updated' && update.params?.threadId === thread && composerThread === thread) {
+          contextUsage = update.params.tokenUsage;
+          renderComposerContext();
+        }
       } catch { /* Native event parsing is owned by the renderer. */ }
     };
     subscription.addEventListener('message', receive);
@@ -4726,6 +4780,7 @@ function bindHistoryTrash() {
 
 function bindRongjingTemplateEditor() {
   const dialog = document.getElementById('rongjing-template-dialog');
+  document.getElementById('rongjing-template-editor').append(dialog);
   const form = document.getElementById('rongjing-template-form');
   const title = document.getElementById('rongjing-template-title');
   const picture = document.getElementById('rongjing-template-picture');
@@ -4857,7 +4912,9 @@ function bindRongjingTemplateEditor() {
     field('background').disabled = Boolean(editing);
     field('background').required = !editing;
     submissionId = editing ? undefined : crypto.randomUUID();
-    dialog.showModal();
+    const templateMode = rongjingPage.querySelector('button[data-rongjing-mode="templates"]');
+    if (rongjingPage.dataset.rongjingMode !== 'templates') templateMode.click();
+    if (!dialog.open) dialog.show();
     return expected;
   };
   const showBackground = (data, url) => {
@@ -5676,7 +5733,10 @@ try {
       actions[next]?.focus({ preventScroll: true });
     }
   });
-  archiveList.addEventListener('click', clickThread);
+  archiveList.addEventListener('click', event => {
+    if (event.target.closest('button[data-thread]')) activateModule('conversation');
+    clickThread(event);
+  });
   recoveryNotice.addEventListener('click', event => {
     const button = event.target.closest('button');
     if (!button) return;
@@ -5711,10 +5771,14 @@ try {
       const create = workspace.hasAttribute('data-auto-review')
         ? wasm.create_auto_review_conversation : wasm.create_workspace_conversation;
       transfer(workspace.dataset.createWorkspaceCwd, create);
+      newConversationMenu.open = false;
       return;
     }
     const button = event.target.closest('button[data-create-cwd]');
-    if (button) transfer(button.dataset.createCwd, (ptr, len) => wasm.create_conversation(ptr, len));
+    if (button) {
+      transfer(button.dataset.createCwd, (ptr, len) => wasm.create_conversation(ptr, len));
+      newConversationMenu.open = false;
+    }
   });
   let draftTimer;
   draft.addEventListener('input', () => {
@@ -5767,6 +5831,19 @@ try {
   });
   cancelQueuedTurn.addEventListener('click', () => wasm.cancel_queued_turn());
   rongjingNav.addEventListener('click', () => activateModule('rongjing'));
+  rongjingPage.querySelector('.rongjing-module-nav').addEventListener('click', event => {
+    const button = event.target.closest('button[data-rongjing-mode]');
+    if (!button) return;
+    const mode = button.dataset.rongjingMode;
+    rongjingPage.dataset.rongjingMode = mode;
+    for (const item of button.parentElement.querySelectorAll('button')) {
+      if (item === button) item.setAttribute('aria-current', 'page');
+      else item.removeAttribute('aria-current');
+    }
+    const panel = {documents:'rongjing-document-export',collage:'rongjing-collage-settings',
+      background:'rongjing-ai-settings',clean:'rongjing-clean-settings'}[mode];
+    if (panel) document.getElementById(panel).open = true;
+  });
   bindRongjingTemplateEditor();
   bindRongjingBackup();
   bindRongjingCache();
@@ -6522,9 +6599,6 @@ try {
       wasm.load_older_conversation();
       return;
     }
-    const button = event.target.closest('[data-save-reply]');
-    if (button) transfer(JSON.stringify({ turnId: button.dataset.turn, itemId: button.dataset.item }),
-      (ptr, len) => wasm.save_history_reply(ptr, len));
   });
   transcriptScroll.addEventListener('scroll', () => {
     const top = transcriptScroll.scrollTop;

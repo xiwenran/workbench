@@ -1,6 +1,8 @@
 use super::index::links;
 use crate::backend::Engine;
-use crate::file_identity::{identify, open_read_only};
+use crate::file_identity::{identify, matches_directory, open_read_only};
+use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, OpenOptions};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::error::Error;
@@ -13,6 +15,8 @@ use std::{
 };
 
 const MAX_SELECTIONS: usize = 512;
+const MAX_GALLERY_IMAGES: usize = 100;
+const MAX_GALLERY_ENTRIES: usize = 2048;
 
 #[derive(Clone)]
 pub struct SelectedImages {
@@ -193,6 +197,7 @@ fn read_selected_image(
 pub enum Preview {
     Image { mime: &'static str, bytes: Vec<u8> },
     Text(Value),
+    Gallery(Value),
 }
 
 pub fn get(engine: &Engine, thread_id: &str, input: &str) -> Result<Preview, Box<dyn Error>> {
@@ -213,10 +218,14 @@ pub fn get(engine: &Engine, thread_id: &str, input: &str) -> Result<Preview, Box
     {
         return Err("会话目录归属不一致。".into());
     }
-    read(cwd, input)
+    read_preview(cwd, input, true)
 }
 
 fn read(cwd: &str, input: &str) -> Result<Preview, Box<dyn Error>> {
+    read_preview(cwd, input, false)
+}
+
+fn read_preview(cwd: &str, input: &str, allow_gallery: bool) -> Result<Preview, Box<dyn Error>> {
     if !Path::new(input).is_absolute()
         || input.encode_utf16().count() > 8192
         || input.chars().any(|value| (value as u32) < 32)
@@ -232,6 +241,16 @@ fn read(cwd: &str, input: &str) -> Result<Preview, Box<dyn Error>> {
     let mut file = open_read_only(&actual)?;
     let metadata = file.metadata()?;
     let identity = identify(&file)?;
+    if metadata.is_dir() && allow_gallery {
+        let directory = Dir::from_std_file(file);
+        let gallery = gallery(&directory, &actual, input)?;
+        if dunce::canonicalize(input)? != actual || dunce::canonicalize(cwd)? != root
+            || !matches_directory(&actual, &identity)
+        {
+            return Err("文件夹位置已变化，请重新选择。".into());
+        }
+        return Ok(Preview::Gallery(gallery));
+    }
     if !metadata.is_file() || identity.links != 1 {
         return Err("只支持普通文件。".into());
     }
@@ -283,6 +302,58 @@ fn read(cwd: &str, input: &str) -> Result<Preview, Box<dyn Error>> {
     Ok(Preview::Text(
         json!({"path":input,"content":content,"language":extension,"truncated":false}),
     ))
+}
+
+fn gallery(directory: &Dir, actual: &Path, input: &str) -> Result<Value, Box<dyn Error>> {
+    let mut images = Vec::new();
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    for (index, entry) in directory.entries()?.enumerate() {
+        if index >= MAX_GALLERY_ENTRIES {
+            return Err("文件夹里的文件太多，请选择更小的图片文件夹。".into());
+        }
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.starts_with('.') || name.chars().any(char::is_control) || denied(name)
+            || !entry.file_type()?.is_file()
+            || !matches!(
+                Path::new(name).extension().and_then(|value| value.to_str())
+                    .map(str::to_ascii_lowercase).as_deref(),
+                Some("png" | "jpg" | "jpeg" | "webp" | "gif")
+            )
+        {
+            continue;
+        }
+        let path = actual.join(name);
+        if path.to_str().is_none_or(|value| value.encode_utf16().count() > 8192)
+            || dunce::canonicalize(&path).ok().as_deref() != Some(path.as_path())
+        {
+            continue;
+        }
+        let Ok(file) = directory.open_with(name, &options).map(cap_std::fs::File::into_std) else { continue };
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata.len() > 50 * 1024 * 1024
+            || identify(&file)?.links != 1
+        {
+            continue;
+        }
+        let mut header = Vec::with_capacity(12);
+        file.take(12).read_to_end(&mut header)?;
+        if image_mime(&header).is_some() {
+            images.push((name.to_owned(), path));
+        }
+    }
+    images.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    let total = images.len();
+    let images: Vec<_> = images.into_iter().take(MAX_GALLERY_IMAGES)
+        .map(|(name, path)| json!({"name":name,"path":path})).collect();
+    Ok(json!({"path":input,"images":images,"total":total}))
 }
 
 pub(super) fn denied(path: &str) -> bool {
