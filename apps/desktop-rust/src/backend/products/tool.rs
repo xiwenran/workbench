@@ -89,6 +89,63 @@ pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(
     )
 }
 
+pub(in crate::backend) fn bind_legacy(
+    backend: &Arc<Backend>,
+    server: &crate::codex::AppServer,
+    thread: &str,
+    project: &str,
+    key: &str,
+    writable: bool,
+) -> Result<(), String> {
+    use crate::conversations::sending::verify_legacy_policy;
+    let (cwd, root) = project_directory(backend, project)?;
+    verify_legacy_policy(&backend.engine, &backend.workspace, thread, key)?;
+    let app = Arc::downgrade(backend);
+    let (original_thread, project, key) = (thread.to_owned(), project.to_owned(), key.to_owned());
+    server.bind_legacy_product(thread, Arc::new(move |input, active| {
+        let backend = app.upgrade().ok_or("原工作台已关闭")?;
+        let current = || {
+            if !active() || backend.closing.load(Ordering::Acquire) {
+                return Err("原商品会话已结束".into());
+            }
+            verify_legacy_policy(&backend.engine, &backend.workspace, &original_thread, &key)?;
+            product_scope(&backend, &project, &cwd, &root)
+        };
+        current()?;
+        if !input.as_object().is_some_and(|fields| fields.len() == 2 && fields.contains_key("arguments")) {
+            return Err("商品工具参数无效".into());
+        }
+        let result = match input["operation"].as_str() {
+            Some("workspace") => {
+                let _: Empty = serde_json::from_value(input["arguments"].clone()).map_err(|_| "商品工作区查询参数无效")?;
+                let templates = super::catalog(backend.engine.runtime.resources(), &backend.engine.app_data)?;
+                json!({"projectId":project,"outputDirectory":cwd.join("商品"),"templates":templates})
+            }
+            Some("create_batch") if writable => {
+                let request: LegacyBatch = serde_json::from_value(input["arguments"].clone()).map_err(|_| "商品批次参数无效")?;
+                super::create_batch(&cwd, &root, &request.product_name, current)?
+            }
+            Some("create_batch") => return Err("原会话是只读权限，请在商品管理中创建批次。".into()),
+            Some("netdisk_upload") if !writable => return Err("原会话是只读权限，请在商品管理中准备上传。".into()),
+            Some("mcp_call") if !writable && input["arguments"]["tool"] == netdisk::SHARE => {
+                return Err("原会话是只读权限，请在商品管理中准备分享。".into());
+            }
+            Some("mcp_call" | "check_connection" | "netdisk_upload") => run(
+                &backend, &original_thread, &project, &cwd, "drive", input, &current,
+            )?,
+            _ => return Err("此旧商品工具操作尚未迁移，请通过商品管理操作。".into()),
+        };
+        current()?;
+        Ok(json!({"summary":"商品工作区操作结果","artifactPaths":[],"result":result}))
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LegacyBatch {
+    product_name: String,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "operation", content = "arguments", deny_unknown_fields)]
 enum Query {

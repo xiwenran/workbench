@@ -259,14 +259,26 @@ pub(crate) fn workflow_turn(
     send_turn(engine,id,input,false,None,None,None,Some((server,closing)))
 }
 
+type BindLegacyProduct<'a> =
+    &'a dyn Fn(&AppServer, &str, &str, &str, bool) -> Result<(), String>;
+
+#[derive(Clone, Copy)]
+struct LegacySend<'a> {
+    workspace: &'a Workspace,
+    closing: &'a AtomicBool,
+    bind_product: BindLegacyProduct<'a>,
+}
+
 pub fn legacy_turn(
     engine: &Engine,
     workspace: &Workspace,
     id: &str,
     input: &Value,
     closing: &AtomicBool,
+    bind_product: BindLegacyProduct<'_>,
 ) -> Result<Value, String> {
-    send_turn(engine, id, input, false, Some(workspace), None, Some((workspace, closing)), None)
+    let legacy = LegacySend { workspace, closing, bind_product };
+    send_turn(engine, id, input, false, Some(workspace), None, Some(legacy), None)
 }
 
 pub fn queued_turn(
@@ -297,7 +309,7 @@ fn send_turn(
     steer: bool,
     workspace: Option<&Workspace>,
     after: Option<(&Arc<AppServer>, &str, &AtomicBool)>,
-    legacy: Option<(&Workspace, &AtomicBool)>,
+    legacy: Option<LegacySend<'_>>,
     workflow: Option<(&Arc<AppServer>, &AtomicBool)>,
 ) -> Result<Value, String> {
     require_fields(
@@ -442,6 +454,7 @@ fn send_turn(
         !matches!(item["type"].as_str(), Some("knowledgeReference" | "projectReference"))
     }).cloned());
     let mut legacy_turn_params = None;
+    let mut legacy_product = None;
     let server = if let Some(expected) = expected {
         let (server, owned) = current_turn(engine, id, expected, link)?;
         if !owned.can_steer {
@@ -482,13 +495,14 @@ fn send_turn(
                 return Err("原生回合已变化，待发送消息未自动执行".into());
             }
         }
-        if let Some((workspace, _)) = legacy {
-            let policy = legacy_send::policy(workspace, link).map_err(|_| LEGACY_POLICY_CHANGED)?;
+        if let Some(legacy) = legacy {
+            let policy = legacy_send::policy(legacy.workspace, link).map_err(|_| LEGACY_POLICY_CHANGED)?;
             if legacy_key != Some(policy.key()) {
                 return Err(LEGACY_POLICY_CHANGED.into());
             }
             legacy_turn_params = Some(policy.prepare(engine, &server, &thread, link)?);
-            verify_legacy_policy(engine, workspace, id, policy.key())?;
+            legacy_product = policy.product().map(|(project, writable)| (project.to_owned(), writable));
+            verify_legacy_policy(engine, legacy.workspace, id, policy.key())?;
         } else if chat_analysis {
             super::wechat::prepare_followup(&server, id, link, &thread, legacy_wechat.as_ref())?;
         } else {
@@ -502,7 +516,7 @@ fn send_turn(
     } else { None };
     let closing = after
         .map(|(_, _, closing)| closing)
-        .or_else(|| legacy.map(|(_, closing)| closing))
+        .or_else(|| legacy.map(|legacy| legacy.closing))
         .or_else(||workflow.map(|(_,closing)|closing));
     if closing.is_some_and(|closing| closing.load(Ordering::Acquire)) {
         return Err("工作台正在关闭，未发送消息".into());
@@ -555,8 +569,8 @@ fn send_turn(
         if let Some(submission) = submission {
             params["clientUserMessageId"] = submission.into();
         }
-        if let (Some((workspace, _)), Some(key)) = (legacy, legacy_key) {
-            if let Err(message) = verify_legacy_policy(engine, workspace, id, key) {
+        if let (Some(legacy), Some(key)) = (legacy, legacy_key) {
+            if let Err(message) = verify_legacy_policy(engine, legacy.workspace, id, key) {
                 if let Some(path) = &receipt {
                     write_json(path, &json!({"digest":digest,"unsent":true}))
                         .map_err(|error| error.to_string())?;
@@ -572,7 +586,19 @@ fn send_turn(
             }
             .into());
         }
+        if let (Some(legacy), Some(key), Some((project, writable))) = (legacy, legacy_key, &legacy_product) {
+            if let Err(message) = (legacy.bind_product)(&server, id, project, key, *writable) {
+                if let Some(path) = &receipt {
+                    write_json(path, &json!({"digest":digest,"unsent":true}))
+                        .map_err(|error| error.to_string())?;
+                }
+                return Err(message);
+            }
+        }
         let response = server.request("turn/start", params).map_err(|error| {
+            if legacy_product.is_some() {
+                server.discard_legacy_product(id);
+            }
             if after.is_some() {
                 QUEUE_UNCONFIRMED.into()
             } else {
@@ -586,7 +612,11 @@ fn send_turn(
                 QUEUE_UNCONFIRMED
             } else {
                 "原生引擎未返回有效回合编号"
-            })?;
+            });
+        if turn.is_err() && legacy_product.is_some() {
+            server.discard_legacy_product(id);
+        }
+        let turn = turn?;
         server.track_turn(id, turn, legacy.is_none() && !chat_analysis);
         turn.to_owned()
     };
@@ -602,7 +632,7 @@ fn send_turn(
     Ok(json!({"turnId":turn}))
 }
 
-fn verify_legacy_policy(
+pub(crate) fn verify_legacy_policy(
     engine: &Engine,
     workspace: &Workspace,
     id: &str,

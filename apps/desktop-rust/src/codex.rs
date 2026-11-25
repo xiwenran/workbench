@@ -271,6 +271,22 @@ impl AppServer {
         Ok(())
     }
 
+    pub(crate) fn bind_legacy_product(&self, thread: &str, handler: host_tools::Handler) -> Result<(), String> {
+        let mut state = self.state.lock().map_err(|_| "内置引擎连接状态无效")?;
+        if state.closed || !crate::conversations::is_thread_id(thread)
+            || !state.host_tools.bind_once(thread, PRODUCT_TOOL, handler)
+        {
+            return Err("原商品工具仍有回合在执行或连接已变化".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn discard_legacy_product(&self, thread: &str) {
+        if let Ok(mut state) = self.state.lock() {
+            state.host_tools.discard_once(thread);
+        }
+    }
+
     pub fn track_turn(&self, thread: &str, turn: &str, can_steer: bool) {
         if let Ok(mut state) = self.state.lock() {
             if !state.closed && !state.journal.completed(thread, turn) {
@@ -462,7 +478,7 @@ fn receive(
         let Ok(mut state) = state.lock() else { break };
         if let Some(method) = message["method"].as_str().map(str::to_owned) {
             let mut params = message.get_mut("params").map(Value::take).unwrap_or_else(|| json!({}));
-            if method == "item/tool/call" && matches!(params["tool"].as_str(),Some(PUBLISHING_TOOL|PRODUCT_TOOL|MOBILE_TOOL)) {
+            if method == "item/tool/call" {
                 dispatch.deliver(&state, message["id"].clone(), params);
                 continue;
             }

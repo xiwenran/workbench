@@ -2,9 +2,20 @@ use super::{echo_hooks, echo_rules, recovery};
 use crate::{backend::Engine, codex::AppServer, workspace::Workspace};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+
+const OLD_WORKBENCH_TOOLS: &[&str] = &[
+    "tuyan_list_contents", "tuyan_project_artifacts", "tuyan_generate_visual",
+    "tuyan_generate_image", "echo_pipeline_preview", "tuyan_product",
+    "tuyan_mobile_douyin", "tuyan_research", "tuyan_publishing", "tuyan_browser",
+    "knowledge_list", "knowledge_search", "knowledge_read", "github_list_repositories",
+    "github_project_mappings", "lark_connection_status", "lark_common_targets",
+    "tuyan_spawn_task", "tuyan_read_task", "tuyan_stop_task",
+];
 
 pub(crate) struct Policy {
     key: String,
+    product: Option<String>,
     permissions: &'static str,
     reviewer: &'static str,
     controls: Value,
@@ -12,8 +23,9 @@ pub(crate) struct Policy {
 }
 
 pub(crate) fn policy(workspace: &Workspace, link: &Value) -> Result<Policy, String> {
+    let product = product_workspace(workspace, link)?;
     if !recovery::ordinary_conversation(link)
-        || !recovery::supported_legacy_link(link)
+        || (!recovery::supported_legacy_link(link) && product.is_none())
         || recovery::has_unresolved_operations(link)
     {
         return Err("该旧会话的规则或业务记录需要先处理，暂不能发送".into());
@@ -68,6 +80,7 @@ pub(crate) fn policy(workspace: &Workspace, link: &Value) -> Result<Policy, Stri
                 id,
                 link["cwd"],
                 expected_provider,
+                product,
                 link["echo"],
                 link["echoHooks"],
                 controls,
@@ -78,11 +91,47 @@ pub(crate) fn policy(workspace: &Workspace, link: &Value) -> Result<Policy, Stri
     );
     Ok(Policy {
         key,
+        product,
         permissions,
         reviewer,
         controls: controls.clone(),
         model_preference,
     })
+}
+
+fn product_workspace(workspace: &Workspace, link: &Value) -> Result<Option<String>, String> {
+    if link["hostTaskTools"] != 1
+        || link["rustReadOnly"] == true
+        || !link["rustWorkspaceWrite"].is_null()
+        || !link["echo"].is_object()
+        || !link["echoHooks"].is_object()
+    {
+        return Ok(None);
+    }
+    let Some(project) = link["projectId"].as_str().filter(|id| super::is_thread_id(id)) else {
+        return Ok(None);
+    };
+    Ok(workspace.registered_business("products", project)
+        .map_err(|_| "原商品工作区无法核对")?
+        .filter(|registered| registered["path"].is_string() && registered["path"] == link["cwd"])
+        .map(|_| project.to_owned()))
+}
+
+fn verify_product_tools(tools: &Value) -> Result<(), String> {
+    let tools = tools.as_array().ok_or("原商品会话没有可核对的工具清单")?;
+    let mut names = HashSet::new();
+    for tool in tools {
+        let Some(name) = tool["name"].as_str().filter(|name| OLD_WORKBENCH_TOOLS.contains(name)) else {
+            return Err("原商品会话的工具清单包含尚未核对的来源".into());
+        };
+        if !tool["namespace"].is_null() || !names.insert(name) {
+            return Err("原商品会话的工具清单无法确认".into());
+        }
+    }
+    if !names.contains(crate::codex::PRODUCT_TOOL) {
+        return Err("原商品会话没有登记商品工具".into());
+    }
+    Ok(())
 }
 
 pub(crate) fn offer(
@@ -96,7 +145,7 @@ pub(crate) fn offer(
     }
     let policy = policy(workspace, link)?;
     policy.verify_reviewer(engine)?;
-    recovery::verify_history_tools(engine, thread, link)?;
+    policy.verify_tools(engine, thread, link)?;
     echo_rules::instructions(engine, link)?;
     echo_hooks::verify_binding(engine, &link["cwd"], &link["echoHooks"])?;
     Ok(policy)
@@ -104,11 +153,24 @@ pub(crate) fn offer(
 
 impl Policy {
     pub(crate) fn summary(&self) -> Value {
-        json!({"key":self.key,"permissions":self.permissions,"approvalMode":self.controls["approvalMode"]})
+        json!({"key":self.key,"permissions":self.permissions,"approvalMode":self.controls["approvalMode"],
+            "productTools":self.product.is_some()})
     }
 
     pub(super) fn key(&self) -> &str {
         &self.key
+    }
+
+    pub(super) fn product(&self) -> Option<(&str, bool)> {
+        self.product.as_deref().map(|project| (project, self.permissions == ":workspace"))
+    }
+
+    fn verify_tools(&self, engine: &Engine, thread: &Value, link: &Value) -> Result<(), String> {
+        if self.product.is_some() {
+            verify_product_tools(&recovery::history_tools(engine, thread, link)?)
+        } else {
+            recovery::verify_history_tools(engine, thread, link)
+        }
     }
 
     pub(super) fn prepare(
@@ -125,7 +187,7 @@ impl Policy {
         let id = thread["id"].as_str().ok_or("原会话编号无效")?;
         let cwd = thread["cwd"].as_str().ok_or("原会话工作目录无效")?;
         let instructions = echo_rules::instructions(engine, link)?;
-        recovery::verify_history_tools(engine, thread, link)?;
+        self.verify_tools(engine, thread, link)?;
         let profiles = server.request("permissionProfile/list", json!({"cwd":cwd}))?;
         if !profiles["data"].as_array().is_some_and(|data| {
             data.iter()
@@ -185,7 +247,7 @@ impl Policy {
         if let Some(instructions) = instructions {
             echo_rules::attach_turn_context(&mut turn, &instructions);
         }
-        recovery::verify_history_tools(engine, &resumed["thread"], link)?;
+        self.verify_tools(engine, &resumed["thread"], link)?;
         Ok(turn)
     }
 

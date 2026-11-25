@@ -125,12 +125,10 @@ impl Composer {
         draft.text_only = history["link"]["rustWechatAnalysis"] == true || history["legacyWechatTextOnly"] == true;
         draft.legacy_policy = history["legacySendPolicy"].clone();
         draft.legacy_refreshing = false;
-        draft.legacy_notice = match history["legacySendUnavailable"].as_str() {
-            Some(_) if history["link"]["hostTaskTools"] == 1 => {
-                "此会话绑定的工作台工具尚未接入重写版，可在上一版继续。".into()
-            }
-            reason => reason.unwrap_or_default().into(),
-        };
+        draft.legacy_notice = history["legacySendUnavailable"]
+            .as_str()
+            .unwrap_or_default()
+            .into();
         draft.workspace_write = history["link"]["rustWorkspaceWrite"].is_object();
         draft.workspace_auto_review = draft.workspace_write && history["link"]["rustApprovalMode"] == "auto";
         draft.enabled = history["link"]["rustReadOnly"] == true || draft.workspace_write

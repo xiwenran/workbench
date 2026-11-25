@@ -272,7 +272,16 @@ pub(super) fn verify_history_tools(
     thread: &Value,
     row: &Value,
 ) -> Result<(), String> {
-    let id = row["threadId"].as_str().unwrap();
+    let tools = history_tools(engine, thread, row)?;
+    if !tools.is_null() && !tools.as_array().is_some_and(Vec::is_empty) {
+        return Err("原会话注册了宿主工具，请打开原会话查看进度".into());
+    }
+    Ok(())
+}
+
+pub(super) fn history_tools(engine: &Engine, thread: &Value, row: &Value) -> Result<Value, String> {
+    let id = row["threadId"].as_str().ok_or("原会话编号无效")?;
+    let cwd = row["cwd"].as_str().ok_or("原会话目录无效")?;
     let path = thread["path"]
         .as_str()
         .map(Path::new)
@@ -282,16 +291,9 @@ pub(super) fn verify_history_tools(
         .map(|name| engine.codex_home.join(name))
         .find(|root| path.starts_with(root))
         .ok_or("原会话日志超出托管目录")?;
-    let payload = first_rollout_payload(&root, path, id, row["cwd"].as_str().unwrap())
+    let mut payload = first_rollout_payload(&root, path, id, cwd)
         .ok_or("原会话日志元数据无法核对")?;
-    if !payload["dynamic_tools"].is_null()
-        && !payload["dynamic_tools"]
-            .as_array()
-            .is_some_and(Vec::is_empty)
-    {
-        return Err("原会话注册了宿主工具，请打开原会话查看进度".into());
-    }
-    Ok(())
+    Ok(payload["dynamic_tools"].take())
 }
 
 fn reviewable_turn(row: &Value, thread: &Value, turn: &Value, link: &Value) -> bool {

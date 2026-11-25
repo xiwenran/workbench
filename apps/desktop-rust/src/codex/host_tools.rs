@@ -21,6 +21,7 @@ struct Bound {
     tool: &'static str,
     handler: Handler,
     turn: Option<String>,
+    once: bool,
 }
 
 impl Registry {
@@ -36,14 +37,33 @@ impl Registry {
                 tool,
                 handler,
                 turn,
+                once: false,
             },
         );
+    }
+
+    pub(super) fn bind_once(&mut self, thread: &str, tool: &'static str, handler: Handler) -> bool {
+        if self.bindings.get(thread).is_some_and(|bound| bound.turn.is_some()) {
+            return false;
+        }
+        self.bindings.insert(thread.into(), Bound { tool, handler, turn: None, once: true });
+        true
+    }
+
+    pub(super) fn discard_once(&mut self, thread: &str) {
+        if self.bindings.get(thread).is_some_and(|bound| bound.once) {
+            self.bindings.remove(thread);
+        }
     }
 
     pub(super) fn started(&mut self, thread: &str, turn: &str) {
         if crate::conversations::is_thread_id(turn) {
             if let Some(bound) = self.bindings.get_mut(thread) {
-                bound.turn = Some(turn.into());
+                if bound.once && bound.turn.as_deref().is_some_and(|prior| prior != turn) {
+                    self.bindings.remove(thread);
+                } else {
+                    bound.turn = Some(turn.into());
+                }
             }
         }
     }
@@ -51,7 +71,11 @@ impl Registry {
     pub(super) fn completed(&mut self, thread: &str, turn: &str) {
         if let Some(bound) = self.bindings.get_mut(thread) {
             if bound.turn.as_deref() == Some(turn) {
-                bound.turn = None;
+                if bound.once {
+                    self.bindings.remove(thread);
+                } else {
+                    bound.turn = None;
+                }
             }
         }
     }
@@ -128,6 +152,10 @@ impl Dispatch {
         let thread = params["threadId"].as_str().unwrap_or_default();
         let turn = params["turnId"].as_str().unwrap_or_default();
         let tool = params["tool"].as_str().unwrap_or_default();
+        if !matches!(tool, PUBLISHING | PRODUCT | MOBILE) {
+            reply(&self.writer, id, Err("这个工作台工具尚未接入重写版，未执行请求。".into()));
+            return;
+        }
         if !params["namespace"].is_null() || state.host_tools.handler(thread, turn, tool).is_none()
         {
             reply(

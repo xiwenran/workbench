@@ -1448,7 +1448,10 @@ async fn sending_request(
                     return Err("工作台正在关闭，消息尚未发送".into());
                 }
                 let mut response = if input.get("legacyPolicy").is_some() {
-                    crate::conversations::sending::legacy_turn(&backend.engine, &backend.workspace, &thread, &input, &backend.closing)?
+                    let bind = |server: &crate::codex::AppServer, id: &str, project: &str, key: &str, writable| {
+                        products::bind_legacy_conversation_tool(&backend, server, id, project, key, writable)
+                    };
+                    crate::conversations::sending::legacy_turn(&backend.engine, &backend.workspace, &thread, &input, &backend.closing, &bind)?
                 } else {
                     publishing::bind_conversation_tool(&backend, &thread)?;
                     products::bind_conversation_tool(&backend, &thread)?;
