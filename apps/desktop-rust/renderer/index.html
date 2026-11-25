@@ -28,7 +28,10 @@
     </aside>
     <div class="conversation-layout">
       <aside class="sessions" aria-label="会话列表">
-        <div class="sessions__heading"><h2>创作会话</h2><button id="register-directory" class="directory-action" type="button" title="添加目录" aria-label="添加目录">+</button></div>
+        <div class="sessions__heading">
+          <label class="session-search"><span class="visually-hidden">搜索会话</span><input id="session-search" type="search" placeholder="搜索会话…" autocomplete="off"></label>
+          <button id="register-directory" class="directory-action" type="button" title="添加目录" aria-label="添加目录">+</button>
+        </div>
         <div id="directory-list"></div>
         <p id="directory-notice" class="directory-notice" role="status"></p>
         <div id="thread-list"></div>
@@ -37,23 +40,24 @@
       </aside>
       <main class="main-stage">
         <header class="main-stage__header">
-          <h1 id="thread-title">AI 对话</h1>
-          <button id="workspace-environment-open" type="button" hidden>工作目录</button>
+          <div class="thread-breadcrumb"><span id="thread-project" hidden></span><h1 id="thread-title">AI 对话</h1></div>
+          <button id="workspace-environment-open" class="header-action" type="button" title="环境信息" aria-label="环境信息" hidden>☰</button>
           <button id="stop-turn" type="button" hidden>停止</button>
-          <div class="account-area"><span id="account-notice" role="status"></span><span id="account-actions"></span></div>
-          <button id="thread-menu-trigger" type="button" aria-label="当前会话的更多操作" title="更多操作" aria-haspopup="menu" aria-controls="thread-menu" aria-expanded="false" hidden>⋯</button>
+          <button id="conversation-inspector-toggle" class="header-action" type="button" aria-label="打开检查器" title="文件、任务和预览" aria-controls="conversation-file-dialog" aria-expanded="false">◫</button>
+          <button id="thread-menu-trigger" class="header-action" type="button" aria-label="当前会话的更多操作" title="更多操作" aria-haspopup="menu" aria-controls="thread-menu" aria-expanded="false" hidden>⋯</button>
         </header>
         <div id="account-action-error" class="directory-notice" role="status"></div>
         <div id="conversation-save-notice" class="directory-notice" role="status"></div>
         <div id="recovery-notice"></div>
         <div class="transcript" aria-live="polite"><div id="transcript"></div><div id="live-transcript"></div><div id="publishing-confirmation" hidden></div></div>
         <div class="approval-panel" id="approval-panel" aria-live="polite"></div>
-        <p id="legacy-send-policy" class="directory-notice" role="status" hidden></p>
         <form id="composer" class="composer" hidden>
-          <label for="composer-draft">消息</label>
-          <textarea id="composer-draft" rows="3" maxlength="250000"></textarea>
+          <p id="legacy-send-policy" class="directory-notice composer-policy" role="status" hidden></p>
+          <label for="composer-draft" class="visually-hidden">消息</label>
+          <textarea id="composer-draft" rows="3" maxlength="250000" placeholder="输入消息，或添加文件与技能…"></textarea>
           <div id="composer-attachments" class="composer-attachments"></div>
-          <fieldset id="attachment-tools" class="attachment-tools">
+          <div class="composer-toolbar">
+          <details class="composer-add"><summary aria-label="添加内容" title="添加内容">＋</summary><fieldset id="attachment-tools" class="attachment-tools">
             <button type="button" data-pick-attachment="image">图片</button>
             <button type="button" data-pick-attachment="file">文件</button>
             <button type="button" data-pick-attachment="folder">目录</button>
@@ -61,18 +65,41 @@
             <button type="button" id="capture-snapshot" hidden>应用快照</button>
             <button type="button" id="quote-project-text" data-pick-attachment="project-reference" hidden>引用项目正文</button>
             <button type="button" id="pick-skill">技能</button>
-          </fieldset>
+          </fieldset></details>
           <fieldset id="execution-fields" class="execution-fields" hidden>
             <label>模型 <select id="composer-model"></select></label>
             <label>思考强度 <select id="composer-effort"></select></label>
           </fieldset>
-          <p id="composer-error" class="directory-notice" role="status"></p>
-          <div id="turn-queue" hidden><span id="turn-queue-text"></span> <button id="cancel-queued-turn" type="button">取消并编辑</button></div>
+          <div class="account-area"><span id="account-notice" role="status"></span><span id="account-actions"></span></div>
+          <details id="composer-quota" class="composer-quota">
+            <summary aria-label="额度与上下文" title="额度与上下文">◷</summary>
+            <div id="composer-quota-content" role="status"></div>
+          </details>
           <button id="queue-turn" type="button" hidden>下一轮发送</button>
           <button id="compact-thread" type="button" hidden>压缩会话</button>
-          <button id="composer-send" type="submit">发送</button>
+          <button id="composer-send" class="composer-send" type="submit">发送</button>
+          </div>
+          <p id="composer-error" class="directory-notice" role="status"></p>
+          <div id="turn-queue" hidden><span id="turn-queue-text"></span> <button id="cancel-queued-turn" type="button">取消并编辑</button></div>
         </form>
       </main>
+      <aside id="conversation-file-dialog" class="conversation-inspector" aria-label="结果预览" hidden>
+        <header><strong>结果预览</strong>
+          <div class="conversation-inspector__tabs" aria-label="检查器">
+            <button type="button" data-inspector-tab="files" aria-pressed="false">文件</button>
+            <button type="button" data-inspector-tab="tasks" aria-pressed="false">任务</button>
+            <button type="button" data-inspector-tab="preview" aria-pressed="true">预览</button>
+          </div>
+          <button id="conversation-inspector-close" type="button" aria-label="关闭检查器">关闭</button>
+        </header>
+        <div id="conversation-inspector-list" class="inspector-result-list" hidden></div>
+        <section id="conversation-inspector-preview">
+          <h2 id="conversation-file-title" hidden></h2>
+          <p id="conversation-file-status" role="status">选择会话中的文件查看。</p>
+          <pre id="conversation-file-text" hidden></pre>
+          <img id="conversation-file-image" alt="所选文件预览" hidden>
+        </section>
+      </aside>
     </div>
     <main id="settings-page" class="rongjing-page" hidden>
       <header class="rongjing-header"><h1>设置</h1></header>
@@ -788,13 +815,6 @@
   <dialog id="conversation-message-dialog" aria-labelledby="conversation-message-title">
     <h2 id="conversation-message-title">消息全文</h2>
     <pre id="conversation-message-content" aria-label="消息正文"></pre>
-    <form method="dialog" class="dialog-actions"><button type="submit">关闭</button></form>
-  </dialog>
-  <dialog id="conversation-file-dialog" aria-labelledby="conversation-file-title">
-    <h2 id="conversation-file-title">文件预览</h2>
-    <p id="conversation-file-status" class="directory-notice" role="status"></p>
-    <pre id="conversation-file-text" hidden></pre>
-    <img id="conversation-file-image" alt="所选文件预览" hidden>
     <form method="dialog" class="dialog-actions"><button type="submit">关闭</button></form>
   </dialog>
   <dialog id="conversation-snapshot-dialog" aria-labelledby="conversation-snapshot-title">

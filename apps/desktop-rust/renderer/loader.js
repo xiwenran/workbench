@@ -4,6 +4,7 @@ const accountActionError = document.getElementById('account-action-error');
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 const threadList = document.getElementById('thread-list');
+const sessionSearch = document.getElementById('session-search');
 const archiveList = document.getElementById('archive-list');
 const threadMenu = document.getElementById('thread-menu');
 const threadMenuTrigger = document.getElementById('thread-menu-trigger');
@@ -17,6 +18,12 @@ const filePreviewTitle = document.getElementById('conversation-file-title');
 const filePreviewStatus = document.getElementById('conversation-file-status');
 const filePreviewText = document.getElementById('conversation-file-text');
 const filePreviewImage = document.getElementById('conversation-file-image');
+const inspectorToggle = document.getElementById('conversation-inspector-toggle');
+const inspectorList = document.getElementById('conversation-inspector-list');
+const inspectorPreview = document.getElementById('conversation-inspector-preview');
+const threadProject = document.getElementById('thread-project');
+const composerQuota = document.getElementById('composer-quota');
+const composerQuotaContent = document.getElementById('composer-quota-content');
 const snapshotDialog = document.getElementById('conversation-snapshot-dialog');
 const snapshotImage = document.getElementById('conversation-snapshot-image');
 const snapshotStatus = document.getElementById('conversation-snapshot-status');
@@ -342,7 +349,82 @@ function clearLocalFilePreview() {
   filePreviewImage.removeAttribute('src');
   filePreviewImage.hidden = filePreviewText.hidden = true;
   filePreviewText.textContent = '';
-  filePreviewStatus.textContent = '';
+  filePreviewTitle.hidden = true;
+  filePreviewStatus.textContent = '选择会话中的文件查看。';
+}
+
+function closeConversationInspector() {
+  filePreviewDialog.hidden = true;
+  inspectorToggle.setAttribute('aria-expanded', 'false');
+  clearLocalFilePreview();
+}
+
+function showConversationInspector(tab) {
+  filePreviewDialog.hidden = false;
+  inspectorToggle.setAttribute('aria-expanded', 'true');
+  inspectorPreview.hidden = tab !== 'preview';
+  inspectorList.hidden = tab === 'preview';
+  for (const button of filePreviewDialog.querySelectorAll('[data-inspector-tab]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.inspectorTab === tab));
+  }
+  inspectorList.replaceChildren();
+  if (tab === 'preview') return;
+  const entries = new Map();
+  const selector = tab === 'files' ? '[data-conversation-file]' : '[data-turn-process]';
+  for (const entry of transcriptScroll.querySelectorAll(selector)) {
+    const key = tab === 'files' ? entry.dataset.conversationFile : entry.dataset.turnProcess;
+    entries.set(key, (tab === 'files' ? key.split(/[\\/]/).at(-1) : entry.textContent.trim()) || '执行明细');
+  }
+  for (const [key, label] of [...entries].reverse()) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    if (tab === 'files') button.title = key;
+    button.addEventListener('click', event => {
+      if (!event.isTrusted) return;
+      if (tab === 'files') void openLocalFilePreview(key);
+      else if (transfer(key, wasm.open_conversation_process)) {
+        if (!processDialog.open) processDialog.showModal();
+        processContent.scrollTop = 0;
+      }
+    });
+    inspectorList.append(button);
+  }
+  if (!entries.size) inspectorList.textContent = tab === 'files' ? '当前会话还没有可预览的文件。' : '当前会话还没有执行明细。';
+}
+
+function filterConversationList() {
+  const query = sessionSearch.value.trim().toLocaleLowerCase();
+  for (const row of threadList.querySelectorAll('.session-row')) {
+    const button = row.querySelector('[data-thread]');
+    row.hidden = !!query && !button?.textContent.toLocaleLowerCase().includes(query);
+    if (button) button.setAttribute('aria-current', String(button.dataset.thread === composerThread));
+  }
+  const generated = threadList.querySelector('.session-generated');
+  if (generated) {
+    generated.hidden = !generated.querySelector('.session-row:not([hidden])');
+    if (query || generated.querySelector('[aria-current="true"]')) generated.open = true;
+  }
+}
+
+async function refreshComposerQuota() {
+  const show = value => { composerQuotaContent.textContent = `${value}\n上下文用量尚未返回`; };
+  show('正在读取额度…');
+  try {
+    const response = await fetch('/api/codex/account/rate-limits', { credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+    if (!response.ok) throw new Error();
+    const buckets = await response.json();
+    const bucket = buckets.find(entry => entry.limitId === 'codex') ?? buckets[0];
+    const lines = [bucket?.primary, bucket?.secondary].flatMap(window => {
+      if (!Number.isFinite(window?.usedPercent)) return [];
+      const minutes = window.windowDurationMins;
+      const period = minutes === 300 ? '5 小时额度' : minutes === 10080 ? '每周额度' : minutes ? `${minutes} 分钟额度` : '账户额度';
+      return [`${period}剩余 ${Math.max(0, Math.min(100, Math.round(100 - window.usedPercent)))}%`];
+    });
+    show(lines.join('\n') || '当前账户未返回额度');
+  } catch {
+    show('暂时无法读取账户额度');
+  }
 }
 
 async function openLocalFilePreview(path) {
@@ -352,8 +434,9 @@ async function openLocalFilePreview(path) {
   localFilePreview = request;
   const current = () => localFilePreview === request && composerThread === request.thread;
   filePreviewTitle.textContent = path.split(/[\\/]/).at(-1) || path;
+  filePreviewTitle.hidden = false;
   filePreviewStatus.textContent = '正在读取文件…';
-  if (!filePreviewDialog.open) filePreviewDialog.showModal();
+  showConversationInspector('preview');
   try {
     const query = new URLSearchParams({ path });
     const response = await fetch(`/api/conversations/${encodeURIComponent(request.thread)}/file-preview?${query}`, {
@@ -534,7 +617,7 @@ const dom = {
     if (state.thread !== composerThread) closeThreadMenu();
     if (state.thread !== composerThread && processDialog.open) processDialog.close();
     if (state.thread !== composerThread && messageDialog.open) messageDialog.close();
-    if (state.thread !== composerThread && filePreviewDialog.open) filePreviewDialog.close();
+    if (state.thread !== composerThread && !filePreviewDialog.hidden) closeConversationInspector();
     if (state.thread !== composerThread && snapshotDialog.open) snapshotDialog.close();
     if (state.thread !== composerThread && sketchDialog.open) sketchDialog.close();
     if (state.thread !== composerThread && pendingReplyCopy) {
@@ -542,7 +625,7 @@ const dom = {
       pendingReplyCopy.button.textContent = pendingReplyCopy.label;
       pendingReplyCopy = undefined;
     }
-    composer.hidden = !state.enabled;
+    composer.hidden = false;
     const legacyScope = state.legacyPermissions === ':workspace' ? '当前项目权限' :
       state.legacyPermissions === ':read-only' ? '只读权限' : '';
     legacySendPolicy.textContent = legacyScope
@@ -551,10 +634,12 @@ const dom = {
     legacySendPolicy.hidden = !legacySendPolicy.textContent;
     composerSelection = state.selection;
     composerThread = state.thread;
+    filterConversationList();
     threadMenuTrigger.hidden = !currentThreadMenuButton();
     renderExecution(state.execution);
-    draft.disabled = state.disabled;
-    send.disabled = state.disabled || !state.storedDraftReady;
+    draft.disabled = !state.enabled || state.disabled;
+    send.disabled = draft.disabled || !state.storedDraftReady;
+    composer.querySelector('.composer-add').hidden = !state.enabled;
     send.textContent = state.retrying ? '重试提交' : state.steering ? '追加要求' : '发送';
     stopTurn.hidden = !state.canStop && !state.stopping;
     stopTurn.disabled = state.stopping;
@@ -577,6 +662,11 @@ const dom = {
     renderAttachments(state.attachments, attachmentTools.disabled);
   },
   set_text(element, ptr, len) {
+    if (element === 101) {
+      threadProject.textContent = read(ptr, len);
+      threadProject.hidden = !threadProject.textContent;
+      return;
+    }
     if (element === 100) {
       const request = pendingReplyCopy;
       if (request) {
@@ -717,6 +807,7 @@ const dom = {
     target.innerHTML = markup;
     if (target === threadList) {
       closeThreadMenu();
+      filterConversationList();
       threadMenuTrigger.hidden = !currentThreadMenuButton();
       for (const button of target.querySelectorAll('.session-row > button[data-thread]')) {
         button.setAttribute('aria-haspopup', 'menu');
@@ -5556,6 +5647,8 @@ try {
     showThreadMenu(row, anchor, keyboard ? box.left : event.clientX, keyboard ? box.bottom : event.clientY);
   };
   threadList.addEventListener('click', clickThread);
+  sessionSearch.addEventListener('input', filterConversationList);
+  composerQuota.addEventListener('toggle', () => { if (composerQuota.open) void refreshComposerQuota(); });
   threadList.addEventListener('contextmenu', event => showRowMenu(event, false));
   threadList.addEventListener('keydown', event => showRowMenu(event, true));
   threadMenuTrigger.addEventListener('click', () => {
@@ -6445,7 +6538,15 @@ try {
   }, { passive: true });
   processDialog.addEventListener('close', () => wasm.close_conversation_process());
   messageDialog.addEventListener('close', () => wasm.close_conversation_message());
-  filePreviewDialog.addEventListener('close', () => { if (!filePreviewDialog.open) clearLocalFilePreview(); });
+  inspectorToggle.addEventListener('click', () => {
+    if (filePreviewDialog.hidden) showConversationInspector('preview');
+    else closeConversationInspector();
+  });
+  document.getElementById('conversation-inspector-close').addEventListener('click', closeConversationInspector);
+  filePreviewDialog.addEventListener('click', event => {
+    const tab = event.target.closest('[data-inspector-tab]');
+    if (tab) showConversationInspector(tab.dataset.inspectorTab);
+  });
   processContent.addEventListener('click', event => {
     if (event.target.closest('[data-process-next]')) wasm.load_conversation_process();
   });

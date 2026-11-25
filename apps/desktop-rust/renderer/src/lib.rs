@@ -81,6 +81,7 @@ const APPROVAL_PANEL: u32 = 11;
 const RECOVERY_NOTICE: u32 = 12;
 const RECOVERY_ERROR: u32 = 13;
 const ACCOUNT_ACTIONS: u32 = 23;
+const THREAD_PROJECT: u32 = 101;
 const DIRECTORY_PATH: &str = "/api/conversations/directories";
 const DRAFT_PATH: &str = "/api/conversations/client-state";
 
@@ -377,7 +378,10 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
         if let Some(id) = selected {
             match (status, result) {
                 (200, Ok(ref mut item)) if item["thread"]["id"] == id => {
-                    workspace_environment::context(item["link"]["cwd"].as_str().or_else(|| item["thread"]["cwd"].as_str()));
+                    let cwd = item["link"]["cwd"].as_str().or_else(|| item["thread"]["cwd"].as_str());
+                    workspace_environment::context(cwd);
+                    let project = cwd.and_then(|cwd| cwd.rsplit(['/', '\\']).find(|part| !part.is_empty())).unwrap_or_default();
+                    set_text(THREAD_PROJECT, project.as_ptr(), project.len());
                     COMPOSER.with(|composer| composer.borrow_mut().update(&id, item));
                     acknowledge_restored_queues();
                     render_composer();
@@ -979,28 +983,39 @@ fn show_threads(data: &Value, archived: bool) {
         return;
     };
     let mut list = String::new();
+    let mut image_threads = String::new();
     let mut first = None;
+    let mut first_image = None;
     for thread in threads {
         let Some(id) = thread["id"].as_str().filter(|id| thread_id(id)) else {
             continue;
         };
-        first.get_or_insert(id);
+        let list = if !archived && generated_image_thread(thread) {
+            first_image.get_or_insert(id);
+            &mut image_threads
+        } else {
+            first.get_or_insert(id);
+            &mut list
+        };
         write!(
-            &mut list,
+            list,
             "<div class=\"session-row\"><button type=\"button\" class=\"session-item\" data-thread=\"{id}\">{}</button>",
             transcript::escape(thread_title(thread))
         )
         .expect("string formatting");
         if archived {
             write!(
-                &mut list,
+                list,
                 "<button type=\"button\" data-action=\"restore\" data-id=\"{id}\">恢复</button>"
             )
             .unwrap();
         } else {
-            write!(&mut list, "<button type=\"button\" data-action=\"rename\" data-id=\"{id}\">重命名</button><button type=\"button\" data-action=\"archive\" data-id=\"{id}\">归档</button>").unwrap();
+            write!(list, "<button type=\"button\" data-action=\"rename\" data-id=\"{id}\">重命名</button><button type=\"button\" data-action=\"archive\" data-id=\"{id}\">归档</button>").unwrap();
         }
         list.push_str("</div>");
+    }
+    if !image_threads.is_empty() {
+        write!(list, "<details class=\"session-generated\"><summary>图片生成记录</summary>{image_threads}</details>").unwrap();
     }
     if list.is_empty() {
         list = "<p class=\"empty-sessions\">暂无会话</p>".to_owned();
@@ -1013,7 +1028,7 @@ fn show_threads(data: &Value, archived: bool) {
         );
     }
     if !archived && OPEN_THREAD.with(|open| open.borrow().is_none()) {
-        if let Some(first) = first {
+        if let Some(first) = first.or(first_image) {
             request_thread(first);
         }
     }
@@ -1061,15 +1076,22 @@ pub extern "C" fn load_archived_threads() {
 }
 
 fn thread_title(thread: &Value) -> &str {
-    ["name", "preview"]
-        .iter()
-        .find_map(|key| {
-            thread[*key]
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-        })
+    if let Some(name) = thread["name"].as_str().map(str::trim).filter(|name| !name.is_empty()) {
+        return name;
+    }
+    let preview = thread["preview"].as_str().unwrap_or_default().trim();
+    if generated_image_thread(thread) {
+        return "图片生成";
+    }
+    conversation_text::visible_user_part(preview, 1)
+        .and_then(|visible| visible.lines().find(|line| !line.trim().is_empty()))
+        .map(str::trim)
         .unwrap_or("新会话")
+}
+
+fn generated_image_thread(thread: &Value) -> bool {
+    thread["name"].as_str().is_none_or(|name| name.trim().is_empty())
+        && thread["preview"].as_str().is_some_and(|preview| preview.trim().starts_with("Use the native image generation tool to create the requested raster image."))
 }
 
 fn thread_id(id: &str) -> bool {
