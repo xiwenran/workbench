@@ -7,7 +7,6 @@ import { promisify } from "node:util";
 import { ProductWorkspaceError } from "./xiaohongshu-product-workspace.js";
 import { RESEARCH_CONVERSATION_OPERATIONS } from "./social-research/workspace.js";
 import { conversationFilePreview } from './conversation-file-preview.js';
-import { productTemplateHint } from "./product-template-hint.js";
 import { ProviderConversationClient } from './provider-conversation-client.js';
 import { closeSync, constants as fsConstants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
@@ -122,6 +121,23 @@ function publicValue(value: unknown, depth = 0, preserveLarkDelta = false): unkn
   return Object.fromEntries(Object.entries(value as Record<string, unknown>)
     .filter(([key]) => !isPrivateNativeField(key) && !["savedPath", "imagePath"].includes(key))
     .map(([key, part]) => [key, publicValue(part, depth + 1, preserveLarkDelta)]));
+}
+
+function productTemplateItems(turn: CodexTurn, link: ConversationLink | undefined): CodexTurn["items"] {
+  const uses = link?.productTemplateUses?.filter(use => use.turnId === turn.id);
+  if (!uses?.length) return turn.items;
+  const firstUser = turn.items?.findIndex(item => item.type === "userMessage");
+  return turn.items?.map((item, index) => {
+    if (item.type !== "userMessage") return item;
+    const parts = Array.isArray(item.content) ? item.content : [];
+    const textParts = parts.flatMap(part => part?.type === "text" && typeof part.text === "string" ? [part.text] : []);
+    const steerTextSha256 = index !== firstUser && textParts.length > 1
+      ? createHash("sha256").update(JSON.stringify(textParts)).digest("hex")
+      : undefined;
+    if (index !== firstUser && !steerTextSha256) return item;
+    const use = uses.find(entry => entry.steerTextSha256 === steerTextSha256);
+    return use ? { ...item, productTemplateNames: use.names } : item;
+  });
 }
 
 function readApprovalPreview(appDataDir: string, threadId: string, questionId: string, digest: string, full: boolean): string {
@@ -1730,6 +1746,14 @@ export class ConversationService {
     await this.#saving;
   }
 
+  async #recordProductTemplates(threadId: string, turnId: string, names: string[], steerTextSha256?: string): Promise<void> {
+    const link = this.#links.get(threadId);
+    if (!link || !turnId || !names.length) return;
+    const uses = (link.productTemplateUses ?? []).filter(use => use.turnId !== turnId || use.steerTextSha256 !== steerTextSha256);
+    link.productTemplateUses = [...uses, { turnId, names, ...(steerTextSha256 ? { steerTextSha256 } : {}) }];
+    await this.#saveLinks().catch(error => this.client.emit("diagnostic", `商品参考模板未保存：${String(error)}`));
+  }
+
   async list(cwd?: string, cursor?: string, scan = false, filter: { searchTerm?: string; archived?: boolean } = {}): Promise<ConversationListResult> {
     const key = JSON.stringify([cwd ?? null, cursor ?? null, scan, filter]);
     const existing = this.#listRequests.get(key);
@@ -2497,7 +2521,9 @@ export class ConversationService {
   async read(threadId: string): Promise<ConversationReadResult> {
     const response = await this.client.request<{ thread: CodexThread }>("thread/read", { threadId, includeTurns: true });
     await this.#loadLinks();
-    const turns = (await this.#fillImportedText(response.thread, response.thread.turns ?? [])).map((turn) => publicValue(turn) as CodexTurn);
+    const link = this.#links.get(threadId);
+    const turns = (await this.#fillImportedText(response.thread, response.thread.turns ?? [])).map(turn =>
+      publicValue({ ...turn, items: productTemplateItems(turn, link) }) as CodexTurn);
     const { turns: _nativeTurns, ...metadata } = response.thread;
     return { thread: { ...this.#hostMetadata(publicValue(metadata) as CodexThread), turns }, turns, link: this.#links.get(threadId) };
   }
@@ -2555,7 +2581,7 @@ export class ConversationService {
     await this.#loadLinks();
     const restored = await this.#fillImportedText(response.thread, page.data);
     const turns = await Promise.all(restored.slice().reverse().map(async (turn) => {
-      const items = await Promise.all((turn.items ?? []).map(async (item) => {
+      const items = await Promise.all((productTemplateItems(turn, this.#links.get(threadId)) ?? []).map(async (item) => {
         const safe = publicValue(item) as Record<string, unknown>;
         if (item.type === "userMessage" && typeof response.thread.cwd === "string") this.#registerMessageImages(threadId, item, response.thread.cwd, safe);
         if (item.type !== "imageGeneration" && item.type !== "imageView" && hasLongText(item) && typeof item.id === "string") {
@@ -3449,7 +3475,6 @@ export class ConversationService {
         materialText += input.text.slice(end);
       } else if (input.composerText !== undefined) materialText = input.text.slice(input.composerText.length);
       const nativeInput = [{ type: "text", text: directText || "（本轮仅附加资料）" },
-        ...(productTemplateNames.length ? [{ type: "text", text: productTemplateHint(productTemplateNames) }] : []),
         ...(materialText ? [{ type: "text", text: materialText }] : []), ...skills.map(({ name, path }) => ({ type: "skill", name, path })),
         ...attachments.map(({ type, path: filePath, name }) => type === "localImage" ? { type, path: filePath } : { type, path: filePath, name })];
       if (naturalContext) nativeInput.push({type:"text", text:naturalContext});
@@ -3572,6 +3597,11 @@ export class ConversationService {
           input: nativeInput
         });
         if (response.turnId !== expectedTurnId) throw new Error("原生追加要求返回的回合 ID 不匹配");
+        if (productTemplateContext) {
+          const textParts = nativeInput.flatMap(part => part.type === "text" && "text" in part ? [part.text] : []);
+          const digest = createHash("sha256").update(JSON.stringify(textParts)).digest("hex");
+          await this.#recordProductTemplates(threadId, response.turnId, productTemplateNames, digest);
+        }
         return response;
       }
       this.#startingTurns.add(threadId);
@@ -3650,6 +3680,7 @@ export class ConversationService {
           input: recoveryMode === "review" ? [{ type: "text", text: "请只依据本会话已保存的消息核对上次进度，说明已有结果、仍需核实的执行结果和下一步建议。对结果未知的写入、上传、发布或删除保留未知；本轮只回复核对结果，后续操作等待本人在新消息中确认。" }] : nativeInput
         });
         const turnId = response.turn.id;
+        if (recoveryMode !== "review") await this.#recordProductTemplates(threadId, turnId, productTemplateNames);
         if (permissions) this.#nativePermissionProfiles.set(threadId, permissions);
         if (recordId && typeof turnId === "string" && turnId) {
           const tracked = this.#trackedRecovery.get(threadId);

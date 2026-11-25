@@ -7,14 +7,15 @@ import { ConversationTimeline, copyConversationText } from "./ConversationTimeli
 import type { TimelineEntry } from "../lib/conversation-timeline.js";
 
 test("已发送消息在回读后显示所选商品参考模板", () => {
-  const doc = render([entry("user", "userMessage", { content: [
-    { type: "text", text: "请按参考制作" },
-    { type: "text", text: '\n本轮商品参考模板：["蓝白＋亮橙"]' },
-  ] })]);
+  const typedLine = '本轮商品参考模板：["正文"]';
+  const doc = render([entry("user", "userMessage", {
+    content: [{ type: "text", text: `请按参考制作\n${typedLine}` }],
+    productTemplateNames: ["蓝白＋亮橙"]
+  })]);
   const bubble = doc.querySelector(".conversation__timeline-row--user")!;
   assert.match(bubble.textContent ?? "", /请按参考制作/);
   assert.equal(bubble.querySelector(".conversation__message-template")?.textContent, "参考模板 「蓝白＋亮橙」");
-  assert.doesNotMatch(bubble.textContent ?? "", /\["蓝白/);
+  assert.ok(bubble.textContent?.includes(typedLine));
 });
 
 test("回合结束时区分过程更新和最终回复", () => {

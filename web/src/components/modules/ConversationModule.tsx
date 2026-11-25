@@ -1261,6 +1261,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       onClearProductTemplate?.();
 
       if (workflow) sentWorkflowByThread.current[id] = JSON.stringify(workflow);
+      if (action === "steer" && input.productTemplateIds?.length) await refresh(id);
     } catch (cause) {
       if (epoch === threadEpoch.current) {
         const reason = conversationError(cause);

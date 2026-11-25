@@ -315,19 +315,21 @@ test("多组商品模板完整绑定、去重，并支持追加到当前回合",
   const skill = { name: "xiaohongshu-product-upload", path: "/tmp/product/SKILL.md", description: "商品图片", enabled: true };
   fake.skillsResponse = { data: [{ cwd: "/tmp", skills: [skill], errors: [] }] };
   const ids: string[] = [];
-  const service = new ConversationService(path.join(os.tmpdir(), randomUUID()), fake as unknown as CodexConversationClient, undefined, {
+  const appData = path.join(os.tmpdir(), randomUUID());
+  const service = new ConversationService(appData, fake as unknown as CodexConversationClient, undefined, {
     productWorkspace: { execute: async (_cwd, _operation, args) => {
       const id = (args as { id: string }).id; ids.push(id);
       return { name: id, referencePath: `/tmp/${id}-cover.png`, referencePaths: [`/tmp/${id}-cover.png`, `/tmp/${id}-detail.png`], outputDirectory: "/tmp/商品" };
     } }
   });
   try {
+    await service.start({ cwd: "/tmp" });
     await service.startTurn("thread-1", { text: "分别制作", skillPaths: [skill], productTemplateIds: ["a", "b", "a"] });
     assert.deepEqual(ids, ["a", "b"]);
     const turn = fake.calls.find(call => call.method === "turn/start")!.params;
     for (const file of ["a-cover.png", "a-detail.png", "b-cover.png", "b-detail.png"]) assert.ok(JSON.stringify(turn.additionalContext).includes(file));
     assert.doesNotMatch(JSON.stringify(turn.input), /cover.png|detail.png/);
-    assert.ok((turn.input as Array<{ text?: string }>).some(item => item.text === '\n本轮商品参考模板：["a","b"]'));
+    assert.doesNotMatch(JSON.stringify(turn.input), /本轮商品参考模板/);
     for (const invalid of [[], [""], ["a".repeat(121)], Array(33).fill("a")]) await assert.rejects(service.startTurn("thread-1", { text: "继续", skillPaths: [skill], productTemplateIds: invalid }), /商品模板绑定无效/);
     await service.steer("thread-1", { expectedTurnId: "turn-2", text: "补充另一组模板", skillPaths: [skill], productTemplateIds: ["b", "b"] });
     const steer = fake.calls.find(call => call.method === "turn/steer")!.params;
@@ -335,6 +337,18 @@ test("多组商品模板完整绑定、去重，并支持追加到当前回合",
     assert.deepEqual((steer.input as Array<{ type: string; text?: string }>)[0], { type: "text", text: "补充另一组模板" });
     assert.match(JSON.stringify(steer.input), /b-cover.png.*b-detail.png/);
     assert.deepEqual(ids, ["a", "b", "b"]);
+    fake.pageTurns = [{ id: "turn-1", status: "completed", items: [] }, {
+      id: "turn-2", status: "completed", items: [
+        { id: "user-start", type: "userMessage", content: turn.input },
+        { id: "unrelated", type: "userMessage", content: [{ type: "text", text: '本轮商品参考模板：["无关"]' }] },
+        { id: "user-steer", type: "userMessage", content: steer.input },
+      ]
+    }];
+    const reopened = new ConversationService(appData, fake as unknown as CodexConversationClient);
+    try {
+      const page = await reopened.readPage("thread-1");
+      assert.deepEqual(page.turns[0]?.items?.map(item => item.productTemplateNames), [["a", "b"], undefined, ["b"]]);
+    } finally { await reopened.dispose(); }
   } finally { await service.dispose(); }
 });
 test("product dynamic tool roundtrip dispatches actual native cwd through existing result response", async () => {

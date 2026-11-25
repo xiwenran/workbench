@@ -9,7 +9,6 @@ import { conversationSubtasks, subtaskIds, subtaskStatus, type ConversationSubta
 import { foldKind, formatElapsed, needsAttention, nextProcessOpenOnCompleteChange, processSegments, processSummary, rememberProcessOpen,
   reportedFailure, resolveInitialProcessOpen, splitTurn, toolBatchTitle } from "../lib/conversation-turn-fold.js";
 import { WorkbenchMark } from "./WorkbenchMark.js";
-import { splitProductTemplateHint } from "@core/product-template-hint.js";
 
 const TEXT_PREVIEW = 2400;
 const OUTPUT_PREVIEW = 800;
@@ -197,17 +196,15 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
   const [detailError, setDetailError] = useState("");
   const displayItem = fullItem ?? item;
   const body = item.type === "hookRun" ? [timelineItemText(item), errorText(item.error), errorText(item.failure)].filter(Boolean).join("\n\n") : timelineItemText(item);
-  const rawBody = fullItem ? timelineItemText(fullItem) : body;
-  const template = item.type === "userMessage" ? splitProductTemplateHint(rawBody) : { body: rawBody, names: [] };
-  const messageBody = template.body;
+  const messageBody = fullItem ? timelineItemText(fullItem) : body;
   const configSeparator = "\n\n本轮内容要求与参考：\n";
   const configIndex = item.type === "userMessage" ? messageBody.lastIndexOf(configSeparator) : -1;
   const config = configIndex < 0 ? "" : messageBody.slice(configIndex + configSeparator.length);
   const isProductConfig = /^本轮已在工作台选用 \d+ 组成套商品图片模板。/.test(config);
   const hasWorkflowConfig = isProductConfig || /^(初始内容处理入口：|本轮显式调整的样式参考；)/.test(config);
-  const templateNames = item.type !== "userMessage" ? [] : template.names.length ? template.names : Array.isArray(item.productTemplateNames)
+  const templateNames = item.type === "userMessage" && Array.isArray(item.productTemplateNames)
     ? item.productTemplateNames.filter((name): name is string => typeof name === "string")
-    : isProductConfig ? [...config.matchAll(/^模板组「([^\r\n」]{1,120})」；整组参考图片：/gm)].map(match => match[1]!) : [];
+    : [];
   const output = item.type === "commandExecution" || item.type === "fileChange" || item.type.includes("ToolCall");
   const paths = [item.path, item.outputPath, item.filePath].filter((value): value is string => typeof value === "string" && value.startsWith("/"));
   const contentItems = Array.isArray(displayItem.contentItems) ? displayItem.contentItems : [];

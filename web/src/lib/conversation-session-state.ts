@@ -88,10 +88,16 @@ export function sessionMessages(threadId: string, turns: CodexTurn[], live: Live
   const messages = [...projection, ...streamed.filter((entry) =>
     !ids.has(identity(entry)) && !finishedKinds.get(entry.turnId)?.has(entry.item.type)
   ).map((entry) => ({ ...entry, key: identity(entry) }))];
-  if (pending?.threadId === threadId && (!pending.turnId || !messages.some((entry) =>
-    entry.turnId === pending.turnId && entry.item.type === "userMessage"))) {
-    messages.push({ key: `ui-optimistic:${threadId}`, turnId: pending.turnId ?? "ui-pending", live: true,
-      item: { type: "userMessage", text: pending.text, content: pending.attachments, productTemplateNames: pending.productTemplateNames, optimistic: true } });
+  if (pending?.threadId === threadId) {
+    const confirmed = pending.turnId && messages.find(entry => entry.turnId === pending.turnId && entry.item.type === "userMessage");
+    if (confirmed) {
+      if (pending.productTemplateNames?.length && !confirmed.item.productTemplateNames) {
+        messages[messages.indexOf(confirmed)] = { ...confirmed, item: { ...confirmed.item, productTemplateNames: pending.productTemplateNames } };
+      }
+    } else {
+      messages.push({ key: `ui-optimistic:${threadId}`, turnId: pending.turnId ?? "ui-pending", live: true,
+        item: { type: "userMessage", text: pending.text, content: pending.attachments, productTemplateNames: pending.productTemplateNames, optimistic: true } });
+    }
   }
   return messages;
 }
