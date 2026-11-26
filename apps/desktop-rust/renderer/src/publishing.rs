@@ -833,12 +833,14 @@ impl Page {
                 1 => render_current(&mut html, data),
                 2 => {
                     if !self.activity {
+                        html.push_str("<div class=\"publishing-toolbar\">");
+                        render_schedule_scan(&mut html, &self.scan, &self.preparations);
                         if let Some((project, cwd)) =
                             self.project.as_deref().zip(self.project_path.as_deref())
                         {
-                            write!(html, "<button type=\"button\" data-open-publishing-conversation=\"{}\" data-cwd=\"{}\">在 AI 对话中查询</button>", escape(project), escape(cwd)).unwrap();
+                            write!(html, "<button type=\"button\" class=\"publishing-chat-btn\" data-open-publishing-conversation=\"{}\" data-cwd=\"{}\">在 AI 对话中查询</button>", escape(project), escape(cwd)).unwrap();
                         }
-                        render_schedule_scan(&mut html, &self.scan, &self.preparations);
+                        html.push_str("</div>");
                         render_preparations(&mut html, &self.preparations);
                     }
                     render_schedule(&mut html, data, self.activity);

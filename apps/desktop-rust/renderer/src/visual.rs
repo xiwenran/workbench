@@ -318,7 +318,20 @@ fn render() {
         let state = state.borrow();
         let settings = &state.settings;
         let Some(catalogue) = settings["skillName"].as_str().and_then(visual_catalog::find) else { return String::new(); };
-        let mut html = String::from("<div class=\"visual-stage\"><form id=\"visual-settings\"><div class=\"visual-options\"><label class=\"visually-hidden\">创作类型<select name=\"skillName\">");
+        let mut html = String::from("<form id=\"visual-settings\" class=\"visual-workbench\"><aside class=\"visual-middle\" aria-label=\"风格参考与参数\">");
+        if let Some(options) = style_options(catalogue) {
+            let current_style = settings["dimensions"]["style"].as_str().unwrap_or("");
+            html.push_str("<section class=\"visual-gallery\"><h2>风格参考</h2><div class=\"visual-gallery__grid\">");
+            for item in options {
+                let Some((url, _)) = preview_page(item, 0) else { continue; };
+                let title = field(&item["label"]);
+                let style = field(&item["value"]);
+                let selected = if item["value"].as_str() == Some(current_style) { " aria-pressed=\"true\"" } else { "" };
+                write!(html, "<button type=\"button\" data-visual-preview=\"{style}\"{selected}><img src=\"{}\" alt=\"{title}\" loading=\"lazy\" decoding=\"async\"><span>{title}</span></button>", escape(url)).unwrap();
+            }
+            html.push_str("</div></section>");
+        }
+        html.push_str("<section class=\"visual-params\"><h2>做图设置</h2><div class=\"visual-options\"><label class=\"visually-hidden\">创作类型<select name=\"skillName\">");
         for tool in visual_catalog::catalogs() {
             option(&mut html, &tool["skillName"], &tool["displayName"], &catalogue["skillName"]);
         }
@@ -341,9 +354,9 @@ fn render() {
         html.push_str("</select></label><label>正文来源<select name=\"sourceMode\">");
         option(&mut html,&json!("project"),&json!("项目正文"),&settings["sourceMode"]);
         option(&mut html,&json!("paste"),&json!("粘贴正文"),&settings["sourceMode"]);
-        write!(html,"</select></label></div><label>参考正文<textarea name=\"sourceText\" rows=\"6\">{}</textarea></label><label>补充要求<textarea name=\"extraRequirements\" rows=\"3\">{}</textarea></label><button type=\"submit\">打开创作会话</button></form>",field(&settings["sourceText"]),field(&settings["extraRequirements"])).unwrap();
+        html.push_str("</select></label></div></section></aside><section class=\"visual-main\" aria-label=\"创作内容\">");
         if let Some(origin) = &state.origin {
-            write!(html,"<section class=\"visual-sources\"><h2>{}</h2>",field(&origin["projectName"])).unwrap();
+            write!(html,"<section class=\"visual-sources\"><h2>{}</h2><div class=\"visual-sources__grid\">",field(&origin["projectName"])).unwrap();
             let project = origin["projectId"].as_str().unwrap_or_default();
             let id = origin["id"].as_str().unwrap_or_default();
             for file in origin["files"].as_array().into_iter().flatten() {
@@ -353,19 +366,9 @@ fn render() {
                     write!(html,"<img src=\"{}\" alt=\"{}\" loading=\"lazy\">",escape(&url),escape(name)).unwrap();
                 }
             }
-            html.push_str("</section>");
-        }
-        if let Some(options) = style_options(catalogue) {
-            html.push_str("<section class=\"visual-gallery\"><h2>模板参考图</h2><div>");
-            for item in options {
-                let Some((url, _)) = preview_page(item, 0) else { continue; };
-                let title = field(&item["label"]);
-                let style = field(&item["value"]);
-                write!(html, "<button type=\"button\" data-visual-preview=\"{style}\"><img src=\"{}\" alt=\"{title}\" loading=\"lazy\" decoding=\"async\"><span>{title}</span></button>", escape(url)).unwrap();
-            }
             html.push_str("</div></section>");
         }
-        html.push_str("</div>");
+        write!(html,"<div class=\"visual-editor-card\"><label>参考正文<textarea name=\"sourceText\" rows=\"9\" placeholder=\"粘贴或导入要生成图片的正文内容…\">{}</textarea></label><label>补充要求<textarea name=\"extraRequirements\" rows=\"3\" placeholder=\"可选：补充字数、重点、配色或受众要求…\">{}</textarea></label><div class=\"visual-submit-row\"><button type=\"submit\">打开创作会话</button></div></div></section></form>",field(&settings["sourceText"]),field(&settings["extraRequirements"])).unwrap();
         html
     });
     form(&html);

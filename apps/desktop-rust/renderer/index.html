@@ -153,6 +153,7 @@
       <section class="module-stage">
         <header class="rongjing-header"><h1 id="settings-section-title">设置</h1></header>
         <div class="settings-main">
+          <div class="settings-main__inner">
           <section class="settings-group" data-settings-group="account">
             <div class="settings-section-label">账号与额度</div>
             <section class="settings-card">
@@ -224,6 +225,7 @@
               <div class="settings-row"><span>视觉基准</span><span>2026-11-05 黑白极简 + 左栏彩色图标</span></div>
             </section>
           </section>
+          </div>
         </div>
       </section>
     </main>
@@ -245,8 +247,8 @@
           <details class="knowledge-connection-list"><summary>连接管理</summary><div id="knowledge-connections"></div></details>
           <div id="knowledge-directory"></div>
         </aside>
-        <article id="knowledge-document" aria-label="知识页正文"></article>
-        <aside class="knowledge-contents" aria-label="本页目录"><h2>本页目录</h2><ul id="knowledge-contents"></ul></aside>
+        <article id="knowledge-document" aria-label="知识页正文"><div class="knowledge-empty"><strong>选择一篇知识页开始阅读</strong><p>在左侧目录浏览或搜索，打开后支持编辑、高亮批注与引用到对话。</p></div></article>
+        <aside class="knowledge-contents" aria-label="本页目录"><h2>本页目录</h2><ul id="knowledge-contents"><li class="knowledge-contents__empty">选择文章后显示大纲</li></ul></aside>
       </div>
     </main>
     <main id="research-page" class="rongjing-page module-shell" data-research-section="accounts" hidden>

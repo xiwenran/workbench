@@ -931,8 +931,8 @@ fn clear_page() {
         reader.reading = None;
         reader.reading_ack = false;
     });
-    markup(PAGE,"");
-    markup(CONTENTS,"");
+    markup(PAGE,"<div class=\"knowledge-empty\"><strong>选择一篇知识页开始阅读</strong><p>在左侧目录浏览或搜索，打开后支持编辑、高亮批注与引用到对话。</p></div>");
+    markup(CONTENTS,"<li class=\"knowledge-contents__empty\">选择文章后显示大纲</li>");
 }
 fn get_path(path: &str, id: u32) { unsafe { get(path.as_ptr(),path.len(),id) } }
 fn markup(element: u32, value: &str) { unsafe { set_markup(element,value.as_ptr(),value.len()) } }

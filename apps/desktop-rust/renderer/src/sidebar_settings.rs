@@ -4,11 +4,11 @@ use std::{cell::RefCell, collections::HashSet, fmt::Write};
 
 const MODULES: &[(&str, &str)] = &[
     ("content-creation", "图片创作"),
-    ("rongjing", "融景"),
     ("video", "视频制作"),
-    ("products", "商品管理"),
-    ("zhifa", "发布管理"),
+    ("rongjing", "图文合成"),
+    ("zhifa", "发布排期"),
     ("mobile-douyin", "抖音草稿"),
+    ("products", "商品管理"),
     ("research", "内容雷达"),
     ("knowledge", "知识库"),
     ("history", "创作记录"),
@@ -158,7 +158,7 @@ impl Sidebar {
                 hidden.push(id);
             }
             let checked = if visible { " checked" } else { "" };
-            write!(html,"<label class=\"settings-row\"><span>{label}</span><input type=\"checkbox\" data-sidebar-control=\"{id}\"{checked}{disabled}></label>").unwrap();
+            write!(html,"<label class=\"settings-row settings-row--switch\"><span>{label}</span><input type=\"checkbox\" class=\"sc-switch-input\" data-sidebar-control=\"{id}\"{checked}{disabled}></label>").unwrap();
         }
         html.push_str("</section>");
         let data = serde_json::to_string(&hidden).unwrap();

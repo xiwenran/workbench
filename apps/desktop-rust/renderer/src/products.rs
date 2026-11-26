@@ -339,30 +339,39 @@ impl Page {
             write!(html, "<p role=\"alert\">{}</p>", escape(&self.error)).unwrap();
         }
         if let Some(data) = &self.workspace {
-            if let Some((id, _)) = &self.project {
-                write!(html, "<button type=\"button\" data-product-settings=\"{}\">商品设置</button>", escape(id)).unwrap();
-                write!(html, " <button type=\"button\" data-product-file-upload=\"{}\">上传网盘文件</button>", escape(id)).unwrap();
-                write!(html, " <button type=\"button\" data-product-directory-upload=\"{}\">上传整目录</button>", escape(id)).unwrap();
-                write!(html, " <button type=\"button\" data-product-share=\"{}\">网盘分享</button>", escape(id)).unwrap();
-                write!(html, " <button type=\"button\" data-product-qianfan=\"{}\">读取千帆商品</button>", escape(id)).unwrap();
-            }
-            if let Some(path) = data["outputDirectory"].as_str() {
-                write!(
-                    html,
-                    "<p class=\"product-output\">商品保存位置 <span>{}</span></p>",
-                    escape(path)
-                )
-                .unwrap();
-            }
             let disabled = if self.pending.is_some() {
                 " disabled"
             } else {
                 ""
             };
-            write!(html, "<div class=\"product-conversations\"><button type=\"button\" data-product-conversation=\"templates\"{disabled}>模板生成</button><button type=\"button\" data-product-conversation=\"drive\"{disabled}>网盘资料</button><button type=\"button\" data-product-conversation=\"upload\"{disabled}>商品上传</button><button type=\"button\" data-product-history{disabled}>会话记录</button></div>").unwrap();
+            html.push_str("<div class=\"product-action-bar\">");
+            html.push_str("<div class=\"product-action-group\" data-product-for=\"templates\">");
+            write!(html, "<button type=\"button\" class=\"btn-primary\" data-product-conversation=\"templates\"{disabled}>开始模板生成对话</button>").unwrap();
+            html.push_str("</div>");
+            html.push_str("<div class=\"product-action-group\" data-product-for=\"drive\">");
+            write!(html, "<button type=\"button\" class=\"btn-primary\" data-product-conversation=\"drive\"{disabled}>开始网盘资料对话</button>").unwrap();
+            if let Some((id, _)) = &self.project {
+                let pid = escape(id);
+                write!(html, "<button type=\"button\" data-product-file-upload=\"{pid}\">上传网盘文件</button>").unwrap();
+                write!(html, "<button type=\"button\" data-product-directory-upload=\"{pid}\">上传整目录</button>").unwrap();
+                write!(html, "<button type=\"button\" data-product-share=\"{pid}\">网盘分享</button>").unwrap();
+            }
+            html.push_str("</div>");
+            html.push_str("<div class=\"product-action-group\" data-product-for=\"upload\">");
+            write!(html, "<button type=\"button\" class=\"btn-primary\" data-product-conversation=\"upload\"{disabled}>开始商品上传对话</button>").unwrap();
+            if let Some((id, _)) = &self.project {
+                write!(html, "<button type=\"button\" data-product-qianfan=\"{}\">读取千帆商品</button>", escape(id)).unwrap();
+            }
+            html.push_str("</div>");
+            html.push_str("<div class=\"product-action-group product-action-group--common\">");
+            write!(html, "<button type=\"button\" data-product-history{disabled}>会话记录</button>").unwrap();
+            if let Some((id, _)) = &self.project {
+                write!(html, "<button type=\"button\" data-product-settings=\"{}\">商品设置</button>", escape(id)).unwrap();
+            }
+            html.push_str("</div></div>");
             if let Some(threads) = &self.threads {
                 html.push_str(
-                    "<section aria-label=\"商品会话记录\"><ul class=\"publishing-rows\">",
+                    "<section class=\"product-history-card\" aria-label=\"商品会话记录\"><h3>会话记录</h3><ul class=\"publishing-rows\">",
                 );
                 for thread in threads {
                     let id = thread["id"].as_str().unwrap_or_default();
@@ -387,7 +396,8 @@ impl Page {
                 }
                 html.push_str("</section>");
             }
-            html.push_str("<div class=\"product-templates\">");
+            let _ = data;
+            html.push_str("<section class=\"product-templates-section\" data-product-for=\"templates\"><h3>参考模板</h3><div class=\"product-templates\">");
             for group in self.templates() {
                 let Some(id) = group["id"].as_str().filter(|id| safe_id(id)) else {
                     continue;
@@ -396,20 +406,20 @@ impl Page {
                     continue;
                 };
                 let title = group["name"].as_str().unwrap_or_default();
-                write!(html, "<article><button type=\"button\" class=\"product-template\" data-product-preview=\"{id}\"><img src=\"{}\" loading=\"lazy\" alt=\"\"><span>{}</span><small>{} 张</small></button>",
-                    escape(url), escape(title), images(group).len()).unwrap();
                 let checked = if self.selected.iter().any(|choice| choice == id) {
                     " checked"
                 } else {
                     ""
                 };
-                write!(html, "<label class=\"product-template-choice\"><input type=\"checkbox\" data-product-template-choice=\"{id}\"{checked}{disabled}>用于模板生成</label>").unwrap();
+                write!(html, "<article class=\"product-template-card\"><button type=\"button\" class=\"product-template\" data-product-preview=\"{id}\"><img src=\"{}\" loading=\"lazy\" alt=\"\"><span class=\"product-template__title\">{}</span><small>{} 张</small></button>",
+                    escape(url), escape(title), images(group).len()).unwrap();
+                write!(html, "<div class=\"product-template-card__foot\"><label class=\"product-template-choice\"><input type=\"checkbox\" data-product-template-choice=\"{id}\"{checked}{disabled}>用于模板生成</label>").unwrap();
                 if group["custom"] == true && images(group).len() == 1 {
                     trash_button(&mut html, group, self.pending.is_some());
                 }
-                html.push_str("</article>");
+                html.push_str("</div></article>");
             }
-            html.push_str("</div>");
+            html.push_str("</div></section>");
         }
         unsafe { set_markup(CONTENT, html.as_ptr(), html.len()) };
     }
