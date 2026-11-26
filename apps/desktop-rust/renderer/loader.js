@@ -1425,7 +1425,9 @@ function activateModule(module) {
   settingsPage.hidden = module !== 'settings';
   const visualSubnav = document.getElementById('visual-subnav');
   if (visualSubnav && module !== 'visual') visualSubnav.hidden = true;
-  document.querySelector('.conversation-layout').hidden = module !== 'conversation';
+  const appShell = document.querySelector('.app-shell-v2');
+  if (appShell) appShell.dataset.visualChat = module === 'visual' ? '1' : '';
+  document.querySelector('.conversation-layout').hidden = module !== 'conversation' && module !== 'visual';
   for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [visualNav, 'visual'], [publishingNav, 'publishing'], [productsNav, 'products'], [mobileNav,'mobile'], [researchNav, 'research'], [knowledgeNav, 'knowledge'], [historyNav, 'history'], [skillsNav, 'skills'], [settingsNav, 'settings']]) {
     if (!button) continue;
     const selected = module === name;
@@ -6775,6 +6777,24 @@ try {
     if (event.target.closest('[data-schedule-scan]')) {
       const platform = Number(publishingPage.querySelector('[data-schedule-scan-platform]').value);
       wasm.scan_publishing_schedule(platform);
+      return;
+    }
+    const schedulerButton = event.target.closest('[data-publishing-scheduler]');
+    if (schedulerButton) {
+      const action = schedulerButton.dataset.publishingScheduler;
+      if (action === 'start' || action === 'stop' || action === 'dispatch') {
+        schedulerButton.disabled = true;
+        const statusEl = document.getElementById('publishing-overview-status');
+        if (statusEl) statusEl.textContent = action === 'start' ? '正在启动调度…' : action === 'stop' ? '正在停止调度…' : '正在触发补发检查…';
+        fetch('/api/publishing/schedule/' + action, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        })
+          .then(res => res.json().catch(() => ({})))
+          .then(() => { wasm.open_publishing(); })
+          .catch(() => { wasm.open_publishing(); });
+      }
       return;
     }
     if (event.target.closest('[data-yixiaoer-read]')) {

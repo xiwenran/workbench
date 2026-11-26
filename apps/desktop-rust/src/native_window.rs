@@ -122,7 +122,7 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
                 capability = capability.permission(format!("allow-{}", command.replace('_', "-")));
             }
             app.add_capability(capability)?;
-            WebviewWindowBuilder::new(app, "workbench", WebviewUrl::External(launch))
+            let builder = WebviewWindowBuilder::new(app, "workbench", WebviewUrl::External(launch))
                 .disable_drag_drop_handler()
                 .title("工作台")
                 .inner_size(1360.0, 900.0)
@@ -130,7 +130,12 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
                 .visible(!share_background)
                 .focused(!share_background)
                 .incognito(true)
-                .data_directory(webview)
+                .data_directory(webview);
+            #[cfg(target_os = "macos")]
+            let builder = builder
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true);
+            builder
                 .on_navigation(move |url| url.origin() == origin)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_page_load(move |_window, page| {

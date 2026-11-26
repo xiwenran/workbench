@@ -41,6 +41,9 @@ pub(in crate::backend) enum ScheduleAction {
     Queue,
     List,
     Cancel,
+    Start,
+    Stop,
+    Dispatch,
 }
 
 #[derive(Deserialize)]
@@ -118,6 +121,15 @@ pub(in crate::backend) async fn handle(
         };
         return respond("发布排期未加入队列", move || {
             enqueue(&backend, request, &|| Ok(()))
+        })
+        .await;
+    }
+    if matches!(
+        action,
+        ScheduleAction::Start | ScheduleAction::Stop | ScheduleAction::Dispatch
+    ) {
+        return respond("发布调度操作失败", move || {
+            control_scheduler(&backend, action)
         })
         .await;
     }
@@ -306,6 +318,64 @@ pub(in crate::backend::publishing) fn state(backend: &Backend) -> &'static str {
         Ok(false) => "disabled",
         Err(_) => "unknown",
     }
+}
+
+fn control_scheduler(backend: &Backend, action: ScheduleAction) -> Result<Value, String> {
+    if backend.closing.load(Ordering::Acquire) {
+        return Err("工作台正在关闭".into());
+    }
+    if matches!(action, ScheduleAction::Start | ScheduleAction::Stop) {
+        let enabled = action == ScheduleAction::Start;
+        let app_data = &backend.engine.app_data;
+        let (mut settings, _) = read_settings_root(app_data)?;
+        if !settings.is_object() {
+            settings = json!({});
+        }
+        let integrations = settings
+            .as_object_mut()
+            .unwrap()
+            .entry("integrations")
+            .or_insert_with(|| json!({}));
+        if !integrations.is_object() {
+            *integrations = json!({});
+        }
+        let zhifa = integrations
+            .as_object_mut()
+            .unwrap()
+            .entry("zhifa")
+            .or_insert_with(|| json!({}));
+        if !zhifa.is_object() {
+            *zhifa = json!({});
+        }
+        let schedule = zhifa
+            .as_object_mut()
+            .unwrap()
+            .entry("schedule")
+            .or_insert_with(|| json!({}));
+        if !schedule.is_object() {
+            *schedule = json!({});
+        }
+        schedule
+            .as_object_mut()
+            .unwrap()
+            .insert("isMasterPublisher".into(), json!(enabled));
+        write_json(&app_data.join("settings.json"), &settings)
+            .map_err(|err| format!("保存发布调度设置失败：{err}"))?;
+    }
+    if matches!(action, ScheduleAction::Start | ScheduleAction::Dispatch) {
+        if let Some(worker) = backend.publishing_scheduler.get() {
+            worker.thread().unpark();
+        }
+        if action == ScheduleAction::Dispatch && backend.engine.app_data.join(QUEUE).exists() {
+            let _ = tick(backend);
+        }
+    }
+    let current = state(backend);
+    Ok(json!({
+        "ok": true,
+        "schedulerState": current,
+        "schedulerRunning": current == "running"
+    }))
 }
 
 fn tick(backend: &Backend) -> Result<(), String> {

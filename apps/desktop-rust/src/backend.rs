@@ -786,10 +786,13 @@ async fn route(
         publishing::handle_job(backend.clone(), id, request.uri()).await
     } else if method == Method::POST && path == "/api/publishing/schedule/scan" {
         publishing::scan_schedule(backend.clone(), request.into_body()).await
-    } else if method == Method::POST && matches!(path, "/api/publishing/schedule/queue" | "/api/publishing/schedule/jobs" | "/api/publishing/schedule/cancel") {
+    } else if method == Method::POST && matches!(path, "/api/publishing/schedule/queue" | "/api/publishing/schedule/jobs" | "/api/publishing/schedule/cancel" | "/api/publishing/schedule/start" | "/api/publishing/schedule/stop" | "/api/publishing/schedule/dispatch") {
         let action = match path {
             "/api/publishing/schedule/queue" => publishing::ScheduleAction::Queue,
             "/api/publishing/schedule/cancel" => publishing::ScheduleAction::Cancel,
+            "/api/publishing/schedule/start" => publishing::ScheduleAction::Start,
+            "/api/publishing/schedule/stop" => publishing::ScheduleAction::Stop,
+            "/api/publishing/schedule/dispatch" => publishing::ScheduleAction::Dispatch,
             _ => publishing::ScheduleAction::List,
         };
         publishing::manage_schedule(backend.clone(), request.into_body(), action).await

@@ -1566,3 +1566,95 @@ body:not(.auto-review-available) [data-auto-review] { display: none; }
   color: rgba(28, 28, 30, 0.42);
   padding: 4px 0;
 }
+
+/* 7. macOS 红绿灯内嵌无独立标题栏：顶栏安全拖动区 */
+.workspace-brand {
+  padding-top: 38px;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.main-stage__header,
+.rongjing-header {
+  -webkit-app-region: drag;
+}
+.main-stage__header button,
+.main-stage__header select,
+.main-stage__header input,
+.rongjing-header button,
+.rongjing-header select,
+.rongjing-header input {
+  -webkit-app-region: no-drag;
+}
+
+/* 8. 图片创作三栏模式：左导航 128px | 中栏风格参考与做图设置 348px | 右侧直接内嵌完整 AI 对话 */
+.app-shell-v2[data-visual-chat="1"] {
+  grid-template-columns: 128px 348px minmax(0, 1fr);
+}
+.app-shell-v2[data-visual-chat="1"] #visual-page {
+  grid-column: 2;
+  grid-row: 1;
+  border-right: 1px solid rgba(28, 28, 30, 0.08);
+  background: #f5f5f5;
+}
+.app-shell-v2[data-visual-chat="1"] .conversation-layout {
+  grid-column: 3;
+  grid-row: 1;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.app-shell-v2[data-visual-chat="1"] .conversation-layout > .sessions {
+  display: none;
+}
+.app-shell-v2[data-visual-chat="1"] .visual-workbench {
+  grid-template-columns: minmax(0, 1fr);
+}
+.app-shell-v2[data-visual-chat="1"] .visual-middle {
+  border-right: 0;
+}
+.visual-brief-details {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(28, 28, 30, 0.06);
+}
+.visual-brief-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(28, 28, 30, 0.66);
+  user-select: none;
+}
+.visual-brief-fields {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.visual-brief-fields label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: rgba(28, 28, 30, 0.68);
+}
+.visual-brief-fields textarea {
+  width: 100%;
+  padding: 6px 8px;
+  font-size: 12px;
+  resize: vertical;
+}
+.visual-params .visual-submit-row {
+  margin-top: 10px;
+}
+.visual-params .visual-submit-row button[type="submit"] {
+  width: 100%;
+  height: 34px;
+  border-radius: 9px;
+}
+
+/* 9. 发布排期左栏 2×2 调度控制按钮 */
+.publishing-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.publishing-actions button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}

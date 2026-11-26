@@ -759,22 +759,21 @@ impl Page {
             7 => "发布账号",
             _ => "排期窗口",
         };
+        let is_running = self.data.as_ref().is_some_and(|data| {
+            data["schedulerState"].as_str() == Some("running") || data["schedulerRunning"] == true
+        });
+        let busy = self.pending.is_some();
+        let start_disabled = if busy || is_running { " disabled" } else { "" };
+        let stop_disabled = if busy || !is_running { " disabled" } else { "" };
+        let dispatch_disabled = if busy { " disabled" } else { "" };
         let mut html = String::from(
             "<aside class=\"publishing-overview\" aria-label=\"运行总览\"><h2>运行总览</h2>",
         );
         write!(
             html,
-            "<p id=\"publishing-overview-status\" class=\"publishing-overview__status\" role=\"status\">{status_text}</p><div class=\"publishing-actions\"><button type=\"button\" data-publishing-refresh>刷新</button>"
+            "<p id=\"publishing-overview-status\" class=\"publishing-overview__status\" role=\"status\">{status_text}</p><div class=\"publishing-actions\"><button type=\"button\" data-publishing-refresh{dispatch_disabled}>刷新</button><button type=\"button\" data-publishing-scheduler=\"start\"{start_disabled}>启动</button><button type=\"button\" data-publishing-scheduler=\"stop\"{stop_disabled}>停止</button><button type=\"button\" class=\"btn-primary\" data-publishing-scheduler=\"dispatch\"{dispatch_disabled}>立即补发</button>"
         )
         .unwrap();
-        if let Some(project) = self.project.as_deref() {
-            let pid = escape(project);
-            write!(
-                html,
-                "<button type=\"button\" data-publishing-schedule-settings=\"{pid}\">发布设置</button>"
-            )
-            .unwrap();
-        }
         html.push_str("</div><nav class=\"publishing-menu\" aria-label=\"发布视图\">");
         for (panel, name) in [
             (0u8, "运行概况"),

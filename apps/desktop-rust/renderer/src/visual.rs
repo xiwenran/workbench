@@ -354,21 +354,8 @@ fn render() {
         html.push_str("</select></label><label>正文来源<select name=\"sourceMode\">");
         option(&mut html,&json!("project"),&json!("项目正文"),&settings["sourceMode"]);
         option(&mut html,&json!("paste"),&json!("粘贴正文"),&settings["sourceMode"]);
-        html.push_str("</select></label></div></section></aside><section class=\"visual-main\" aria-label=\"创作内容\">");
-        if let Some(origin) = &state.origin {
-            write!(html,"<section class=\"visual-sources\"><h2>{}</h2><div class=\"visual-sources__grid\">",field(&origin["projectName"])).unwrap();
-            let project = origin["projectId"].as_str().unwrap_or_default();
-            let id = origin["id"].as_str().unwrap_or_default();
-            for file in origin["files"].as_array().into_iter().flatten() {
-                let Some(name) = file["name"].as_str() else { continue; };
-                if file["image"] == true {
-                    let url = format!("/api/history/file?projectId={}&id={}&name={}",url_value(project),url_value(id),url_value(name));
-                    write!(html,"<img src=\"{}\" alt=\"{}\" loading=\"lazy\">",escape(&url),escape(name)).unwrap();
-                }
-            }
-            html.push_str("</div></section>");
-        }
-        write!(html,"<div class=\"visual-editor-card\"><label>参考正文<textarea name=\"sourceText\" rows=\"9\" placeholder=\"粘贴或导入要生成图片的正文内容…\">{}</textarea></label><label>补充要求<textarea name=\"extraRequirements\" rows=\"3\" placeholder=\"可选：补充字数、重点、配色或受众要求…\">{}</textarea></label><div class=\"visual-submit-row\"><button type=\"submit\">打开创作会话</button></div></div></section></form>",field(&settings["sourceText"]),field(&settings["extraRequirements"])).unwrap();
+        html.push_str("</select></label></div><details class=\"visual-brief-details\"><summary>参考正文与补充要求</summary><div class=\"visual-brief-fields\">");
+        write!(html,"<label>参考正文<textarea name=\"sourceText\" rows=\"4\" placeholder=\"粘贴或导入要生成图片的正文内容…\">{}</textarea></label><label>补充要求<textarea name=\"extraRequirements\" rows=\"2\" placeholder=\"可选：补充字数、重点、配色或受众要求…\">{}</textarea></label></div></details><div class=\"visual-submit-row\"><button type=\"submit\">按当前配置发起创作</button></div></section></aside></form>",field(&settings["sourceText"]),field(&settings["extraRequirements"])).unwrap();
         html
     });
     form(&html);
