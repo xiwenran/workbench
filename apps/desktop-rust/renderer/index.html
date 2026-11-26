@@ -280,10 +280,10 @@
         <p id="research-notice" class="directory-notice" role="status"></p>
       <form id="research-account-form" aria-label="登记关注账号">
         <fieldset id="research-account-fields">
-          <label>账号名称<input name="name" maxlength="80" required></label>
-          <label>平台<select name="platform"><option value="xhs">小红书</option><option value="douyin">抖音</option></select></label>
-          <label>主页链接或分享文字<input name="url" maxlength="8000" required></label>
-          <button type="submit">登记账号</button>
+          <label><span class="visually-hidden">账号名称</span><input name="name" maxlength="80" placeholder="例如：重点关注的语文资料账号" required></label>
+          <label><span class="visually-hidden">平台</span><select name="platform" aria-label="平台"><option value="xhs">小红书</option><option value="douyin">抖音</option></select></label>
+          <label><span class="visually-hidden">主页链接或分享文字</span><input name="url" maxlength="8000" placeholder="粘贴账号主页链接或完整分享文字" required></label>
+          <button type="submit">收集账号</button>
         </fieldset>
       </form>
       <form id="research-link-form" aria-label="采集作品链接">
@@ -476,7 +476,7 @@
         <section class="product-workspace">
         <div class="product-tools">
           <details>
-            <summary>添加参考模板</summary>
+            <summary>＋ 添加参考模板</summary>
             <form data-product-action="add">
               <label>模板名称<input name="name" maxlength="80" required></label>
               <label>商品工作区中的图片路径<input name="referencePath" required></label>
@@ -484,7 +484,7 @@
             </form>
           </details>
           <details>
-            <summary>新建商品批次</summary>
+            <summary>＋ 新建商品批次</summary>
             <form data-product-action="batch">
               <label>商品名称<input name="productName" maxlength="100" required></label>
               <button type="submit">创建批次</button>

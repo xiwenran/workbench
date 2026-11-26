@@ -70,24 +70,32 @@ select:hover { border-color: rgba(28, 28, 30, 0.24); }
 select:focus-visible { outline: none; border-color: #1C1C1E; box-shadow: 0 0 0 2px rgba(28, 28, 30, 0.08); }
 
 textarea,
+input:not([type]),
 input[type="text"],
 input[type="search"],
 input[type="url"],
 input[type="number"],
-input[type="password"] {
+input[type="password"],
+input[type="date"],
+input[type="datetime-local"] {
   border: 1px solid rgba(28, 28, 30, 0.12);
-  border-radius: 8px;
+  border-radius: 9px;
   background: #ffffff;
   color: rgba(28, 28, 30, 0.9);
+  padding: 0 12px;
   box-sizing: border-box;
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
+textarea { padding: 8px 12px; }
 textarea:focus,
+input:not([type]):focus,
 input[type="text"]:focus,
 input[type="search"]:focus,
 input[type="url"]:focus,
 input[type="number"]:focus,
-input[type="password"]:focus {
+input[type="password"]:focus,
+input[type="date"]:focus,
+input[type="datetime-local"]:focus {
   outline: none;
   border-color: rgba(28, 28, 30, 0.36);
   box-shadow: 0 0 0 2px rgba(28, 28, 30, 0.06);
@@ -1968,32 +1976,92 @@ body:not(.auto-review-available) [data-auto-review] { display: none; }
   padding-right: 6px;
 }
 
-/* 内容雷达：横排单行添加账号表单 */
+/* 内容雷达：与旧版一致的单行无外置标签表单，严格等高对齐 */
 #research-account-fields {
   display: grid;
-  grid-template-columns: 1.2fr 120px 2fr auto;
+  grid-template-columns: 1.15fr 116px 2.1fr auto;
   gap: 10px;
-  align-items: end;
+  align-items: center;
   border: 0;
   padding: 0;
-  margin: 0 0 18px;
+  margin: 0 0 20px;
 }
 #research-account-fields label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  color: rgba(28, 28, 30, 0.56);
+  display: block;
+  margin: 0;
 }
 #research-account-fields input,
 #research-account-fields select {
-  height: 36px;
+  width: 100%;
+  height: 38px;
+  border: 1px solid rgba(28, 28, 30, 0.10);
   border-radius: 10px;
+  font-size: 13px;
+}
+#research-account-fields input::placeholder {
+  color: rgba(28, 28, 30, 0.34);
 }
 #research-account-fields button[type="submit"] {
-  height: 36px;
-  padding: 0 18px;
+  height: 38px;
+  padding: 0 20px;
   border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* 商品管理：严格左对齐顶部分段栏（去掉多余 padding 与原生黑三角） */
+#products-page .product-workspace {
+  padding: 6px 0 0 !important;
+  margin: 0;
+}
+#products-page .product-tools {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 16px;
+}
+#products-page .product-tools details {
+  padding: 0;
+  border: 1px solid rgba(28, 28, 30, 0.10);
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+#products-page .product-tools details[open] {
+  padding: 12px 14px;
+}
+#products-page .product-tools summary {
+  list-style: none;
+  padding: 7px 14px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(28, 28, 30, 0.86);
+  user-select: none;
+}
+#products-page .product-tools details[open] > summary {
+  padding: 0 0 10px;
+}
+#products-page .product-tools summary::-webkit-details-marker { display: none; }
+
+/* 知识库 & 创作记录 & 图文合成细节对齐 */
+.knowledge-connection-list summary {
+  list-style: none;
+  font-size: 12px;
+  color: rgba(28, 28, 30, 0.52);
+  cursor: pointer;
+  padding: 4px 2px;
+}
+.knowledge-connection-list summary::-webkit-details-marker { display: none; }
+.knowledge-connection-list summary::after { content: " ▾"; font-size: 10px; }
+#rongjing-page .rongjing-controls {
+  background: #ffffff !important;
+  border-right: 1px solid rgba(28, 28, 30, 0.06);
+  padding: 4px 16px 12px 0 !important;
+}
+.history-list-col #history-list {
+  background: #ffffff !important;
 }
 
 /* 创作记录：无顶部长条灰框，直接纯净两栏 */
