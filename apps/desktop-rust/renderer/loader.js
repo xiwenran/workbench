@@ -1430,8 +1430,13 @@ function activateModule(module) {
   const visualSubnav = document.getElementById('visual-subnav');
   if (visualSubnav && module !== 'visual') visualSubnav.hidden = true;
   const appShell = document.querySelector('.app-shell-v2');
-  if (appShell) appShell.dataset.visualChat = module === 'visual' ? '1' : '';
-  document.querySelector('.conversation-layout').hidden = module !== 'conversation' && module !== 'visual';
+  if (appShell) {
+    appShell.dataset.visualChat = module === 'visual' ? '1' : '';
+    appShell.dataset.mobileChat = module === 'mobile' ? '1' : '';
+    appShell.dataset.productsChat = module === 'products' ? '1' : '';
+  }
+  document.querySelector('.conversation-layout').hidden =
+    module !== 'conversation' && module !== 'visual' && module !== 'mobile' && module !== 'products';
   for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [visualNav, 'visual'], [publishingNav, 'publishing'], [productsNav, 'products'], [mobileNav,'mobile'], [researchNav, 'research'], [knowledgeNav, 'knowledge'], [historyNav, 'history'], [skillsNav, 'skills'], [settingsNav, 'settings']]) {
     if (!button) continue;
     const selected = module === name;
@@ -7083,6 +7088,17 @@ try {
     const currentRow = currentThreadMenuButton()?.closest('.session-row');
     const cwd = currentRow?.dataset.cwd || document.querySelector('#directory-list .project-card')?.getAttribute('title') || '';
     if (cwd) transfer(cwd, wasm.create_auto_review_conversation);
+  });
+  document.querySelectorAll('[data-history-range-btn]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const value = btn.dataset.historyRangeBtn;
+      const sel = document.getElementById('history-range');
+      if (!sel || !value) return;
+      sel.value = value;
+      document.querySelectorAll('[data-history-range-btn]').forEach(b =>
+        b.setAttribute('aria-pressed', String(b === btn)));
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
   });
   if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     window.addEventListener('pointermove', event => {

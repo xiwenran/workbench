@@ -2064,6 +2064,121 @@ body:not(.auto-review-available) [data-auto-review] { display: none; }
   background: #ffffff !important;
 }
 
+/* 13. 创作记录：旧版三段胶囊时间筛选（全部 | 今天 | 本周）+ 工具下拉 */
+.history-filters--v2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.history-range-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 10px;
+  background: #F4F4F6;
+  gap: 2px;
+}
+.history-range-segmented button {
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(28, 28, 30, 0.62);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.history-range-segmented button[aria-pressed="true"] {
+  background: #ffffff;
+  color: #1C1C1E;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.history-filters--v2 select {
+  flex: 1;
+  min-width: 96px;
+  height: 34px;
+  border-radius: 10px;
+}
+
+/* 14. 抖音草稿 & 商品管理：复刻旧版内嵌实时 AI 对话三栏结构 */
+.app-shell-v2[data-mobile-chat="1"] {
+  grid-template-columns: 128px 256px minmax(0, 1fr);
+}
+.app-shell-v2[data-mobile-chat="1"] #mobile-page {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex !important;
+  flex-direction: column;
+  height: 100%;
+  border-right: 1px solid rgba(28, 28, 30, 0.08);
+  background: #F5F5F5;
+}
+.app-shell-v2[data-mobile-chat="1"] .conversation-layout,
+.app-shell-v2[data-products-chat="1"] .conversation-layout {
+  grid-column: 3;
+  grid-row: 1;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.app-shell-v2[data-mobile-chat="1"] .conversation-layout > .sessions,
+.app-shell-v2[data-products-chat="1"] .conversation-layout > .sessions {
+  display: none;
+}
+.mobile-v2 .mobile-sidebar {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 18px 14px 14px;
+  gap: 14px;
+  background: #F5F5F5;
+}
+.mobile-v2 .mobile-sidebar__head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.mobile-add-music summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgba(28, 28, 30, 0.08);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  font-size: 13px;
+  font-weight: 500;
+  color: #1C1C1E;
+  cursor: pointer;
+}
+.mobile-add-music summary::-webkit-details-marker { display: none; }
+.mobile-notes-section { flex: 1; min-height: 0; overflow: auto; }
+.mobile-footnote {
+  margin: auto 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: rgba(28, 28, 30, 0.44);
+}
+.app-shell-v2[data-products-chat="1"] {
+  grid-template-columns: 128px 340px minmax(0, 1fr);
+}
+.app-shell-v2[data-products-chat="1"] #products-page {
+  grid-column: 2;
+  grid-row: 1;
+  border-right: 1px solid rgba(28, 28, 30, 0.08);
+  background: #FAFAFA !important;
+}
+.app-shell-v2[data-products-chat="1"] #products-page .top-tabs-bar {
+  padding: 14px 14px 8px;
+  background: #FAFAFA;
+}
+.app-shell-v2[data-products-chat="1"] #products-page .top-tabs-stage {
+  padding: 6px 14px 18px;
+  background: #FAFAFA;
+}
+
 /* 创作记录：无顶部长条灰框，直接纯净两栏 */
 .history-v2 {
   background: #ffffff !important;

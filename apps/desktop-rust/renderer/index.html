@@ -388,8 +388,13 @@
         <section class="history-list-col" aria-label="创作记录列表">
           <header class="history-col-head">
             <h1>创作记录</h1>
-            <div class="history-filters">
-              <select id="history-range" aria-label="按时间筛选">
+            <div class="history-filters history-filters--v2">
+              <div class="history-range-segmented" role="group" aria-label="按时间筛选">
+                <button type="button" data-history-range-btn="all" aria-pressed="true">全部</button>
+                <button type="button" data-history-range-btn="today" aria-pressed="false">今天</button>
+                <button type="button" data-history-range-btn="week" aria-pressed="false">本周</button>
+              </div>
+              <select id="history-range" aria-label="按时间筛选" hidden>
                 <option value="all">全部</option><option value="today">今天</option><option value="week">本周</option>
               </select>
               <select id="history-tools" aria-label="按工具筛选"><option value="">全部工具</option></select>
@@ -404,35 +409,34 @@
         </section>
       </div>
     </main>
-    <main id="mobile-page" class="rongjing-page module-shell mobile-shell" hidden>
-      <aside class="module-subnav mobile-sidebar" aria-label="抖音草稿配置">
-        <div class="mobile-sidebar__head">
-          <h2>抖音草稿</h2>
-          <button type="button" id="mobile-refresh">刷新</button>
-        </div>
-        <p id="mobile-notice" class="directory-notice" role="status"></p>
-        <section class="mobile-card">
-          <h3>常用音乐</h3>
-          <label class="mobile-field">默认音乐<select id="mobile-default-music"></select></label>
-          <details class="mobile-details"><summary>添加常用音乐</summary>
+    <main id="mobile-page" class="rongjing-page mobile-v2" hidden>
+      <aside class="mobile-sidebar" aria-label="抖音草稿配置">
+        <section class="mobile-section">
+          <div class="mobile-sidebar__head">
+            <h2>常用音乐</h2>
+            <button type="button" id="mobile-refresh" class="text-action">刷新</button>
+          </div>
+          <p id="mobile-notice" class="directory-notice" role="status"></p>
+          <details class="mobile-add-music"><summary>＋ 添加常用音乐</summary>
             <form id="mobile-music-form" class="mobile-music-form">
               <label>歌名<input name="name" maxlength="100" required></label>
-              <label>作者<input name="artist" maxlength="100"></label>
-              <label>版本<input name="version" maxlength="100"></label>
-              <button type="submit">保存并设为默认</button>
+              <label>作者<input name="artist" maxlength="100" placeholder="选填"></label>
+              <label>版本<input name="version" maxlength="100" placeholder="选填"></label>
+              <button type="submit" class="btn-primary">保存并设为默认</button>
             </form>
           </details>
+          <label class="mobile-field" style="margin-top:8px"><span class="visually-hidden">默认音乐</span><select id="mobile-default-music" aria-label="默认音乐"></select></label>
         </section>
-        <section class="mobile-card">
-          <h3>本次笔记</h3>
+        <section class="mobile-section mobile-notes-section">
           <div class="mobile-pick-actions">
             <button type="button" id="mobile-pick-images">选图片</button>
-            <button type="button" id="mobile-pick-folder">选编号套图目录</button>
+            <button type="button" id="mobile-pick-folder">选目录</button>
           </div>
           <div id="mobile-notes" aria-live="polite"></div>
         </section>
+        <p class="mobile-footnote">存入草稿并验收后，本次图片统一移入废纸篓。</p>
       </aside>
-      <section class="module-stage">
+      <section class="module-stage" hidden>
         <header class="rongjing-header"><h1>抖音草稿 · 本次任务</h1></header>
         <section class="product-workspace">
           <section id="mobile-task" hidden>
@@ -474,7 +478,7 @@
       </header>
       <section class="module-stage top-tabs-stage">
         <section class="product-workspace">
-        <div class="product-tools">
+        <div class="product-tools" hidden>
           <details>
             <summary>＋ 添加参考模板</summary>
             <form data-product-action="add">
