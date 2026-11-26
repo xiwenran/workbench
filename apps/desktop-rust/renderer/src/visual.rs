@@ -318,43 +318,84 @@ fn render() {
         let state = state.borrow();
         let settings = &state.settings;
         let Some(catalogue) = settings["skillName"].as_str().and_then(visual_catalog::find) else { return String::new(); };
-        let mut html = String::from("<form id=\"visual-settings\" class=\"visual-workbench\"><aside class=\"visual-middle\" aria-label=\"风格参考与参数\">");
-        if let Some(options) = style_options(catalogue) {
-            let current_style = settings["dimensions"]["style"].as_str().unwrap_or("");
-            html.push_str("<section class=\"visual-gallery\"><h2>风格参考</h2><div class=\"visual-gallery__grid\">");
-            for item in options {
-                let Some((url, _)) = preview_page(item, 0) else { continue; };
-                let title = field(&item["label"]);
-                let style = field(&item["value"]);
-                let selected = if item["value"].as_str() == Some(current_style) { " aria-pressed=\"true\"" } else { "" };
-                write!(html, "<button type=\"button\" data-visual-preview=\"{style}\"{selected}><img src=\"{}\" alt=\"{title}\" loading=\"lazy\" decoding=\"async\"><span>{title}</span></button>", escape(url)).unwrap();
-            }
-            html.push_str("</div></section>");
-        }
-        html.push_str("<section class=\"visual-params\"><h2>做图设置</h2><div class=\"visual-options\"><label class=\"visually-hidden\">创作类型<select name=\"skillName\">");
+        let display_name = field(&catalogue["displayName"]);
+        let mut html = String::from("<form id=\"visual-settings\" class=\"visual-workbench\"><aside class=\"visual-middle\" aria-label=\"风格参考与参数\"><div class=\"visual-controls-top\">");
+        html.push_str("<div class=\"visual-field-group\"><div class=\"visual-field-title\">用途</div><select name=\"skillName\" class=\"visual-purpose-select\" aria-label=\"用途\">");
         for tool in visual_catalog::catalogs() {
             option(&mut html, &tool["skillName"], &tool["displayName"], &catalogue["skillName"]);
         }
-        html.push_str("</select></label>");
-        for dimension in catalogue["dimensions"].as_array().into_iter().flatten() {
-            let Some(key) = dimension["key"].as_str() else { continue; };
-            let configured = &settings["dimensions"][key];
-            if matches!(key, "count" | "slides") && configured.is_null() { continue; }
-            let selected = if configured.is_null() { &dimension["default"] } else { configured };
-            write!(html,"<label>{}<select data-visual-dimension=\"{}\">",field(&dimension["label"]),escape(key)).unwrap();
-            for choice in dimension["options"].as_array().into_iter().flatten() {
-                option(&mut html, &choice["value"], &choice["label"], selected);
-            }
-            html.push_str("</select></label>");
-        }
-        html.push_str("<label>画幅<select name=\"aspectRatio\">");
+        html.push_str("</select></div>");
+        html.push_str("<div class=\"visual-field-group\"><div class=\"visual-field-title\">画幅</div><select name=\"aspectRatio\" class=\"visually-hidden\" aria-label=\"画幅\">");
         for ratio in catalogue["aspectRatios"].as_array().into_iter().flatten() {
             option(&mut html, &ratio["value"], &ratio["label"], &settings["aspectRatio"]);
         }
-        html.push_str("</select></label><label>正文来源<select name=\"sourceMode\">");
+        html.push_str("</select><div class=\"visual-seg\" role=\"group\" aria-label=\"画幅\">");
+        let cur_ratio = settings["aspectRatio"].as_str().unwrap_or("");
+        for ratio in catalogue["aspectRatios"].as_array().into_iter().flatten() {
+            let val = ratio["value"].as_str().unwrap_or("");
+            let pressed = if val == cur_ratio { "true" } else { "false" };
+            write!(html, "<button type=\"button\" data-visual-ratio=\"{}\" aria-pressed=\"{pressed}\">{}</button>", escape(val), escape(val)).unwrap();
+        }
+        html.push_str("</div></div>");
+        for dimension in catalogue["dimensions"].as_array().into_iter().flatten() {
+            let Some(key) = dimension["key"].as_str() else { continue; };
+            if key == "style" {
+                let configured = &settings["dimensions"]["style"];
+                let selected = if configured.is_null() { &dimension["default"] } else { configured };
+                write!(html, "<select data-visual-dimension=\"style\" class=\"visually-hidden\" aria-label=\"风格\">").unwrap();
+                for choice in dimension["options"].as_array().into_iter().flatten() {
+                    option(&mut html, &choice["value"], &choice["label"], selected);
+                }
+                html.push_str("</select>");
+                continue;
+            }
+            let configured = &settings["dimensions"][key];
+            if matches!(key, "count" | "slides") && configured.is_null() { continue; }
+            let selected = if configured.is_null() { &dimension["default"] } else { configured };
+            let choices = dimension["options"].as_array();
+            let dim_label = field(&dimension["label"]);
+            write!(html, "<div class=\"visual-field-group\"><div class=\"visual-field-title\">{dim_label}</div>").unwrap();
+            let use_seg = choices.is_some_and(|list| list.len() <= 4);
+            let select_cls = if use_seg { " class=\"visually-hidden\"" } else { "" };
+            write!(html, "<select data-visual-dimension=\"{}\"{select_cls} aria-label=\"{dim_label}\">", escape(key)).unwrap();
+            for choice in choices.into_iter().flatten() {
+                option(&mut html, &choice["value"], &choice["label"], selected);
+            }
+            html.push_str("</select>");
+            if use_seg {
+                write!(html, "<div class=\"visual-seg\" role=\"group\" aria-label=\"{dim_label}\">").unwrap();
+                for choice in choices.into_iter().flatten() {
+                    let val = choice["value"].as_str().unwrap_or("");
+                    let lbl = field(&choice["label"]);
+                    let pressed = if &choice["value"] == selected { "true" } else { "false" };
+                    write!(html, "<button type=\"button\" data-visual-dim-key=\"{}\" data-visual-dim-val=\"{}\" aria-pressed=\"{pressed}\">{lbl}</button>", escape(key), escape(val)).unwrap();
+                }
+                html.push_str("</div>");
+            }
+            html.push_str("</div>");
+        }
+        html.push_str("<select name=\"sourceMode\" class=\"visually-hidden\" aria-label=\"正文来源\">");
         option(&mut html,&json!("project"),&json!("项目正文"),&settings["sourceMode"]);
         option(&mut html,&json!("paste"),&json!("粘贴正文"),&settings["sourceMode"]);
-        html.push_str("</select></label></div></section></aside><section class=\"visual-main\" aria-label=\"创作内容\">");
+        html.push_str("</select></div>");
+        if let Some(options) = style_options(catalogue) {
+            let default_style = catalogue["dimensions"].as_array().into_iter().flatten()
+                .find(|d| d["key"] == "style").and_then(|d| d["default"].as_str()).unwrap_or("");
+            let current_style = settings["dimensions"]["style"].as_str().filter(|s| !s.is_empty()).unwrap_or(default_style);
+            html.push_str("<section class=\"visual-gallery\" aria-label=\"风格参考\"><div class=\"visual-gallery__list\">");
+            for item in options {
+                let Some((url, _)) = preview_page(item, 0) else { continue; };
+                let title = field(&item["label"]);
+                let desc = field(&item["description"]);
+                let style = field(&item["value"]);
+                let is_sel = item["value"].as_str() == Some(current_style);
+                let sel_attr = if is_sel { " data-selected=\"true\"" } else { "" };
+                let check = if is_sel { "<span class=\"visual-style-card__check\" aria-label=\"已选中\">✓</span>" } else { "" };
+                write!(html, "<article class=\"visual-style-card\" data-visual-pick-style=\"{style}\"{sel_attr}><img class=\"visual-style-card__thumb\" src=\"{}\" alt=\"{title}\" loading=\"lazy\" decoding=\"async\"><div class=\"visual-style-card__body\"><div class=\"visual-style-card__head\"><strong>{title}</strong>{check}</div><p class=\"visual-style-card__desc\">{desc}</p><button type=\"button\" class=\"visual-style-card__more\" data-visual-preview=\"{style}\">查看整套</button></div></article>", escape(url)).unwrap();
+            }
+            html.push_str("</div></section>");
+        }
+        html.push_str("</aside><section class=\"visual-main\" aria-label=\"创作内容\"><div class=\"visual-stage-body\">");
         if let Some(origin) = &state.origin {
             write!(html,"<section class=\"visual-sources\"><h2>{}</h2><div class=\"visual-sources__grid\">",field(&origin["projectName"])).unwrap();
             let project = origin["projectId"].as_str().unwrap_or_default();
@@ -367,8 +408,10 @@ fn render() {
                 }
             }
             html.push_str("</div></section>");
+        } else {
+            html.push_str("<div class=\"visual-hero\"><span class=\"workbench-mascot\" aria-hidden=\"true\"><svg viewBox=\"0 0 100 100\" focusable=\"false\"><circle class=\"workbench-mascot__body\" cx=\"50\" cy=\"52\" r=\"46\"/><path class=\"workbench-mascot__shine\" d=\"M7.93 53.47A42.1 42.1 0 0 1 51.47 9.93A48 48 0 0 0 7.93 53.47Z\"/><g class=\"workbench-mascot__gaze\"><rect class=\"workbench-mascot__eye\" x=\"33\" y=\"32\" width=\"10\" height=\"28\" rx=\"5\"/><rect class=\"workbench-mascot__eye\" x=\"57\" y=\"32\" width=\"10\" height=\"28\" rx=\"5\"/></g></svg></span><h2>把材料变成成套图片</h2><p>拖入 Word 或正文，说说张数、风格和要求。</p></div>");
         }
-        write!(html,"<div class=\"visual-editor-card\"><label>参考正文<textarea name=\"sourceText\" rows=\"10\" placeholder=\"粘贴或导入要生成图片的正文内容…\">{}</textarea></label><label>补充要求<textarea name=\"extraRequirements\" rows=\"4\" placeholder=\"可选：补充字数、重点、配色或受众要求…\">{}</textarea></label><div class=\"visual-submit-row\"><button type=\"submit\">按当前配置发起创作</button></div></div></section></form>",field(&settings["sourceText"]),field(&settings["extraRequirements"])).unwrap();
+        write!(html,"</div><div class=\"visual-composer-card\"><div class=\"visual-composer-card__top\"><span class=\"composer-project-pill\"><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M2.2 4.3A1.3 1.3 0 0 1 3.5 3h3l1.2 1.4h4.8A1.3 1.3 0 0 1 13.8 5.7v6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3z\"/></svg><span>内容创作</span></span><div class=\"visual-composer-card__actions\"><button type=\"button\" data-visual-trigger-ingest>导入正文</button><button type=\"button\" data-visual-trigger-reset>新建</button></div></div><textarea name=\"sourceText\" rows=\"3\" placeholder=\"添加内容或文件，描述{display_name}的主题和制作要求…\">{}</textarea><details class=\"visual-extra-details\"><summary>补充要求（可选）</summary><textarea name=\"extraRequirements\" rows=\"2\" placeholder=\"可选：补充字数、重点、配色或受众要求…\">{}</textarea></details><div class=\"visual-composer-card__foot\"><span class=\"visual-composer-hint\">按左侧已选用途、画幅与风格发起创作</span><button type=\"submit\" class=\"composer-send composer-send--circle\" aria-label=\"发起图片创作\" title=\"发起图片创作\"><svg viewBox=\"0 0 20 20\" aria-hidden=\"true\"><path d=\"M10 15V5M5.5 9.5L10 5l4.5 4.5\"/></svg></button></div></div></section></form>",field(&settings["sourceText"]),field(&settings["extraRequirements"])).unwrap();
         html
     });
     form(&html);

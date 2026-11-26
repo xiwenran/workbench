@@ -1003,7 +1003,7 @@ fn show_threads(data: &Value, archived: bool) {
     for cwd in order {
         let name = cwd.rsplit(|c: char| c == '/' || u32::from(c) == 92).find(|part| !part.is_empty()).unwrap_or("未归组");
         let cwd_attr = transcript::escape(&cwd);
-        write!(&mut list, "<section class='session-group' data-cwd='{cwd_attr}'><button type='button' class='session-group__title' data-toggle-group aria-expanded='true'><span class='session-group__arrow' aria-hidden='true'>⌄</span><span>{}</span></button><div class='session-group__items'>", transcript::escape(name)).unwrap();
+        write!(&mut list, "<section class='session-group' data-cwd='{cwd_attr}'><button type='button' class='session-group__title' data-toggle-group aria-expanded='true'><span class='session-group__arrow' aria-hidden='true'>⌄</span><span class='session-group__folder' aria-hidden='true'><svg viewBox='0 0 16 16'><path d='M2 4.3A1.3 1.3 0 0 1 3.3 3h2.9l1.2 1.4h5.3A1.3 1.3 0 0 1 14 5.7v6A1.3 1.3 0 0 1 12.7 13H3.3A1.3 1.3 0 0 1 2 11.7z'/></svg></span><span>{}</span></button><div class='session-group__items'>", transcript::escape(name)).unwrap();
         for thread in groups.get(&cwd).into_iter().flatten() {
             let Some(id) = thread["id"].as_str().filter(|id| thread_id(id)) else {
                 continue;

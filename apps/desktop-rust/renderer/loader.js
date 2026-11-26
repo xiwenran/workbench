@@ -43,7 +43,7 @@ let publishingConfirmationVersion = 0;
 
 function renderPublishingConfirmation(thread, ticket, message = '') {
   publishingConfirmation.replaceChildren();
-  publishingConfirmation.hidden = !ticket || ticket.status === 'dismissed';
+  publishingConfirmation.hidden = !ticket || !ticket.id || ticket.status === 'dismissed';
   if (publishingConfirmation.hidden) return;
   const card = document.createElement('section');
   card.className = 'approval-card';
@@ -687,8 +687,10 @@ const dom = {
     composerApprovalMode.hidden = !legacyScope;
     composerApprovalMode.textContent = state.legacyPermissions === ':read-only'
       ? '只读权限'
+      : state.legacyApprovalMode === 'auto' ? '帮我批准' : '请求批准';
+    composerApprovalMode.title = state.legacyPermissions === ':read-only'
+      ? '只读权限'
       : `${legacyScope} · ${state.legacyApprovalMode === 'auto' ? '帮我批准' : '请求批准'}`;
-    composerApprovalMode.title = composerApprovalMode.textContent;
     legacySendPolicy.textContent = state.legacyNotice || '';
     legacySendPolicy.hidden = !legacySendPolicy.textContent;
     const legacyPolicyBar = document.getElementById('legacy-policy-bar');
@@ -701,7 +703,9 @@ const dom = {
     draft.disabled = !state.enabled || state.disabled;
     send.disabled = draft.disabled || !state.storedDraftReady;
     composer.querySelector('.composer-add').hidden = !state.enabled;
-    send.textContent = state.retrying ? '重试提交' : state.steering ? '追加要求' : '发送';
+    const sendLabel = state.retrying ? '重试提交' : state.steering ? '追加要求' : '发送';
+    send.title = sendLabel;
+    send.setAttribute('aria-label', sendLabel);
     stopTurn.hidden = !state.canStop && !state.stopping;
     stopTurn.disabled = state.stopping;
     stopTurn.textContent = state.stopping ? '正在停止…' : '停止';
@@ -726,8 +730,15 @@ const dom = {
   },
   set_text(element, ptr, len) {
     if (element === 101) {
-      threadProject.textContent = read(ptr, len);
-      threadProject.hidden = !threadProject.textContent;
+      const name = read(ptr, len);
+      threadProject.textContent = name;
+      threadProject.hidden = !name;
+      const pill = document.getElementById('composer-project-pill');
+      const pillName = document.getElementById('composer-project-name');
+      if (pill && pillName) {
+        pillName.textContent = name;
+        pill.hidden = !name;
+      }
       return;
     }
     if (element === 100) {
@@ -6195,16 +6206,8 @@ try {
   });
   videoNav.addEventListener('click', () => activateModule('video'));
   visualNav.addEventListener('click', () => {
-    const subnav = document.getElementById('visual-subnav');
-    if (!visualPage.hidden && subnav) {
-      subnav.hidden = !subnav.hidden;
-      return;
-    }
     if (wasm.open_visual_conversation()) activateModule('conversation');
-    else {
-      activateModule('visual');
-      if (subnav) subnav.hidden = false;
-    }
+    else activateModule('visual');
   });
   document.getElementById('visual-subnav')?.addEventListener('click', event => {
     const btn = event.target.closest('[data-rail-visual-skill]');
@@ -6537,6 +6540,32 @@ try {
     transfer(JSON.stringify(input), (ptr, len) => wasm.start_visual(ptr, len));
   });
   visualForm.addEventListener('click', event => {
+    if (event.target.closest('[data-visual-trigger-ingest]')) {
+      document.getElementById('visual-ingest-open')?.click();
+      return;
+    }
+    if (event.target.closest('[data-visual-trigger-reset]')) {
+      document.getElementById('visual-reset')?.click();
+      return;
+    }
+    const ratioBtn = event.target.closest('[data-visual-ratio]');
+    if (ratioBtn) {
+      const sel = visualForm.querySelector('[name="aspectRatio"]');
+      if (sel) sel.value = ratioBtn.dataset.visualRatio;
+      ratioBtn.parentElement?.querySelectorAll('[data-visual-ratio]').forEach(b =>
+        b.setAttribute('aria-pressed', String(b === ratioBtn)));
+      return;
+    }
+    const dimBtn = event.target.closest('[data-visual-dim-key]');
+    if (dimBtn) {
+      const key = dimBtn.dataset.visualDimKey;
+      const val = dimBtn.dataset.visualDimVal;
+      const sel = visualForm.querySelector(`[data-visual-dimension="${key}"]`);
+      if (sel) sel.value = val;
+      dimBtn.parentElement?.querySelectorAll('[data-visual-dim-key]').forEach(b =>
+        b.setAttribute('aria-pressed', String(b === dimBtn)));
+      return;
+    }
     const skillBtn = event.target.closest('[data-visual-skill]');
     if (skillBtn) {
       const select = visualForm.querySelector('[name="skillName"]');
@@ -6547,9 +6576,34 @@ try {
       return;
     }
     const sample = event.target.closest('[data-visual-preview]');
-    if (!sample || visualPreview.open) return;
-    const ready = transfer(sample.dataset.visualPreview, (ptr, len) => wasm.open_visual_preview(ptr, len));
-    if (ready) visualPreview.showModal();
+    if (sample) {
+      if (visualPreview.open) return;
+      const ready = transfer(sample.dataset.visualPreview, (ptr, len) => wasm.open_visual_preview(ptr, len));
+      if (ready) visualPreview.showModal();
+      return;
+    }
+    const styleCard = event.target.closest('[data-visual-pick-style]');
+    if (styleCard) {
+      const style = styleCard.dataset.visualPickStyle;
+      const sel = visualForm.querySelector('[data-visual-dimension="style"]');
+      if (sel && style) sel.value = style;
+      visualForm.querySelectorAll('[data-visual-pick-style]').forEach(card => {
+        const picked = card === styleCard;
+        if (picked) card.dataset.selected = 'true';
+        else delete card.dataset.selected;
+        const head = card.querySelector('.visual-style-card__head');
+        const oldCheck = head?.querySelector('.visual-style-card__check');
+        if (picked && head && !oldCheck) {
+          const check = document.createElement('span');
+          check.className = 'visual-style-card__check';
+          check.setAttribute('aria-label', '已选中');
+          check.textContent = '✓';
+          head.append(check);
+        } else if (!picked && oldCheck) {
+          oldCheck.remove();
+        }
+      });
+    }
   });
   visualPreview.addEventListener('click', event => {
     const step = event.target.closest('[data-preview-step]');
@@ -6918,12 +6972,20 @@ try {
       else btn.removeAttribute('aria-current');
     }
   });
-  // 同步账号状态、项目文件夹列表与发布/商品设置弹窗 ID 到设置页
+  // 同步账号状态、项目文件夹列表与发布/商品设置弹窗 ID 到设置页与左栏底部状态
   const settingsAccountStatus = document.getElementById('settings-account-status');
+  const railAiStatus = document.getElementById('rail-ai-status');
+  const railAiStatusText = document.getElementById('rail-ai-status-text');
   const accountNoticeEl = document.getElementById('account-notice');
-  if (settingsAccountStatus && accountNoticeEl) {
+  if (accountNoticeEl) {
     const syncAccount = () => {
-      settingsAccountStatus.textContent = accountNoticeEl.textContent || '正在检查…';
+      const text = (accountNoticeEl.textContent || '').trim();
+      if (settingsAccountStatus) settingsAccountStatus.textContent = text || '正在检查…';
+      if (railAiStatus && railAiStatusText) {
+        const connected = text.includes('已连接');
+        railAiStatus.dataset.state = connected ? 'ready' : text ? 'offline' : 'checking';
+        railAiStatusText.textContent = connected ? 'AI 已连接' : (text || 'AI 检查中');
+      }
     };
     syncAccount();
     new MutationObserver(syncAccount).observe(accountNoticeEl, { childList: true, characterData: true, subtree: true });
@@ -7125,6 +7187,14 @@ try {
     }, { passive: true });
   }
   productsPage?.addEventListener('click', event => {
+    if (event.target.closest('[data-product-toggle-create]')) {
+      const tools = productsPage.querySelector('.product-tools');
+      if (tools) {
+        tools.hidden = !tools.hidden;
+        if (!tools.hidden) tools.querySelector('details')?.setAttribute('open', '');
+      }
+      return;
+    }
     const tab = event.target.closest('[data-product-tab]');
     if (!tab) return;
     const section = tab.dataset.productTab;

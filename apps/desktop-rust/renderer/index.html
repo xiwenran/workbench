@@ -10,7 +10,7 @@
 <body>
   <div class="app-shell-v2">
     <aside class="module-rail" aria-label="模块导航">
-      <span class="workspace-brand" id="workspace-title">工作台</span>
+      <div class="rail-drag-spacer" aria-hidden="true"><span class="workspace-brand visually-hidden" id="workspace-title">工作台</span></div>
       <nav>
         <button class="nav-current module-button" id="conversation-nav" type="button" aria-current="page"><span class="module-icon" style="--icon-bg:#3B82F6"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v10H9l-5 4z"/></svg></span>AI 对话</button>
         <button class="module-button" id="visual-nav" data-sidebar-module="content-creation" type="button"><span class="module-icon" style="--icon-bg:#F59E0B"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg></span>图片创作</button>
@@ -32,13 +32,13 @@
         <button class="module-button" id="history-nav" data-sidebar-module="history" type="button"><span class="module-icon" style="--icon-bg:#EAB308"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l5 5v13H6z"/><path d="M15 3v5h5"/></svg></span>创作记录</button>
         <button class="module-button" id="skills-nav" data-sidebar-module="skills" type="button"><span class="module-icon" style="--icon-bg:#64748B"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.5 5.5L20 11l-5.5 2.5L12 19l-2.5-5.5L4 11l5.5-2.5z"/></svg></span>扩展技能</button>
       </nav>
-      
+      <div class="rail-status" id="rail-ai-status" data-state="checking"><span class="rail-status__dot" aria-hidden="true"></span><span class="rail-status__text" id="rail-ai-status-text">AI 检查中</span></div>
       <button class="module-button" id="settings-nav" type="button"><span class="module-icon" style="--icon-bg:#6B7280"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></span>设置</button>
     </aside>
     <div class="conversation-layout conversation-layout--chat">
       <aside class="sessions" aria-label="会话列表">
         <div class="sessions__heading">
-          <label class="session-search"><span class="visually-hidden">搜索会话</span><input id="session-search" type="search" placeholder="搜索会话…" autocomplete="off"></label>
+          <label class="session-search"><span class="visually-hidden">搜索会话</span><span class="session-search__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.5"/><path d="M13.5 13.5L17 17"/></svg></span><input id="session-search" type="search" placeholder="搜索会话…" autocomplete="off"></label>
         </div>
         <details id="new-conversation-menu" class="new-conversation-menu">
           <summary><span class="new-chat-plus" aria-hidden="true">＋</span>新聊天</summary>
@@ -49,12 +49,13 @@
           </div>
         </details>
         <div id="pinned-thread-list" hidden></div>
+        <div class="sessions-section-label">项目</div>
         <div id="thread-list"></div>
         <p id="thread-notice" class="directory-notice" role="status"></p>
       </aside>
       <main class="main-stage">
         <header class="main-stage__header">
-          <div class="thread-breadcrumb"><span id="thread-project" hidden></span><h1 id="thread-title">AI 对话</h1></div>
+          <div class="thread-breadcrumb"><span id="thread-project" hidden></span><h1 id="thread-title">新会话</h1></div>
           <button id="workspace-environment-open" class="header-action" type="button" title="环境信息" aria-label="环境信息" hidden>☰</button>
           <button id="stop-turn" type="button" hidden>停止</button>
           <button id="conversation-inspector-toggle" class="header-action" type="button" aria-label="打开检查器" title="文件、任务和预览" aria-controls="conversation-file-dialog" aria-expanded="false">◫</button>
@@ -63,12 +64,13 @@
         <div id="account-action-error" class="directory-notice" role="status"></div>
         <div id="conversation-save-notice" class="directory-notice" role="status"></div>
         <div id="recovery-notice"></div>
-        <div class="transcript" aria-live="polite"><div id="transcript"><div class="conversation-empty" id="conversation-empty"><span class="workbench-mascot" aria-hidden="true"><svg viewBox="0 0 100 100" focusable="false"><circle class="workbench-mascot__body" cx="50" cy="52" r="46"/><path class="workbench-mascot__shine" d="M7.93 53.47A42.1 42.1 0 0 1 51.47 9.93A48 48 0 0 0 7.93 53.47Z"/><g class="workbench-mascot__gaze" id="mascot-gaze"><rect class="workbench-mascot__eye" x="33" y="32" width="10" height="28" rx="5"/><rect class="workbench-mascot__eye" x="57" y="32" width="10" height="28" rx="5"/></g></svg></span><p class="conversation-empty__title">今天想做点什么？</p><p class="conversation-empty__hint">从左侧选择已有会话，或点击「＋ 新聊天」在项目目录开始新对话。</p></div></div><div id="live-transcript"></div><div id="publishing-confirmation" hidden></div></div>
+        <div class="transcript" aria-live="polite"><div id="transcript"><div class="conversation-empty" id="conversation-empty"><span class="workbench-mascot" aria-hidden="true"><svg viewBox="0 0 100 100" focusable="false"><circle class="workbench-mascot__body" cx="50" cy="52" r="46"/><path class="workbench-mascot__shine" d="M7.93 53.47A42.1 42.1 0 0 1 51.47 9.93A48 48 0 0 0 7.93 53.47Z"/><g class="workbench-mascot__gaze" id="mascot-gaze"><rect class="workbench-mascot__eye" x="33" y="32" width="10" height="28" rx="5"/><rect class="workbench-mascot__eye" x="57" y="32" width="10" height="28" rx="5"/></g></svg></span><p class="conversation-empty__hint">选择项目，描述创作或处理要求。</p></div></div><div id="live-transcript"></div><div id="publishing-confirmation" hidden></div></div>
         <div class="approval-panel" id="approval-panel" aria-live="polite"></div>
         <form id="composer" class="composer" hidden>
+          <div class="composer-top-row" id="composer-top-row"><span class="composer-project-pill" id="composer-project-pill" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 4.3A1.3 1.3 0 0 1 3.5 3h3l1.2 1.4h4.8A1.3 1.3 0 0 1 13.8 5.7v6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3z"/></svg><span id="composer-project-name"></span></span></div>
           <div id="legacy-policy-bar" class="composer-policy-bar" hidden><p id="legacy-send-policy" class="composer-policy" role="status"></p><button id="legacy-reopen-thread" type="button" class="composer-policy-action">同项目新开</button></div>
           <label for="composer-draft" class="visually-hidden">消息</label>
-          <textarea id="composer-draft" rows="3" maxlength="250000" placeholder="输入消息，或添加文件与技能…"></textarea>
+          <textarea id="composer-draft" rows="2" maxlength="250000" placeholder="输入消息，或输入 / 选择操作与技能…"></textarea>
           <div id="composer-attachments" class="composer-attachments"></div>
           <div class="composer-toolbar">
           <details class="composer-add"><summary aria-label="添加内容" title="添加内容">＋</summary><fieldset id="attachment-tools" class="attachment-tools">
@@ -89,13 +91,10 @@
               <button type="button" data-quick-permission="read-only">只读权限</button>
             </div>
           </details>
-          <fieldset id="execution-fields" class="execution-fields" hidden>
-            <label>模型 <select id="composer-model"></select></label>
-            <label>思考强度 <select id="composer-effort"></select></label>
-          </fieldset>
+          <div class="composer-toolbar__spacer"></div>
           <div class="account-area"><span id="account-notice" role="status"></span><span id="account-actions"></span></div>
           <details id="composer-quota" class="composer-quota">
-            <summary aria-label="额度与上下文" title="额度与上下文">◷</summary>
+            <summary aria-label="额度与上下文" title="额度与上下文"><svg class="quota-ring" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="6.5"/></svg></summary>
             <div id="composer-quota-content">
               <section aria-label="上下文用量">
                 <strong>上下文用量</strong>
@@ -109,8 +108,12 @@
               </section>
             </div>
           </details>
+          <fieldset id="execution-fields" class="execution-fields" hidden>
+            <label><span class="execution-bolt" aria-hidden="true">⚡</span><select id="composer-model" aria-label="选择模型"></select></label>
+            <label><span class="visually-hidden">思考强度</span><select id="composer-effort" aria-label="思考强度"></select></label>
+          </fieldset>
           <button id="queue-turn" type="button" hidden>下一轮发送</button>
-          <button id="composer-send" class="composer-send" type="submit">发送</button>
+          <button id="composer-send" class="composer-send composer-send--circle" type="submit" aria-label="发送" title="发送"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V5M5.5 9.5L10 5l4.5 4.5"/></svg></button>
           </div>
           <p id="composer-error" class="directory-notice" role="status"></p>
           <div id="turn-queue" hidden><span id="turn-queue-text"></span> <button id="cancel-queued-turn" type="button">取消并编辑</button></div>
@@ -138,20 +141,19 @@
     </div>
     <main id="settings-page" class="rongjing-page settings-shell" data-settings-section="all" hidden>
       <aside class="module-subnav settings-nav" aria-label="设置分区">
-        <h2>设置</h2>
         <nav>
-          <button type="button" data-settings-tab="all" aria-current="page"><strong>全部设置</strong><small>账号、项目、发布与连接</small></button>
-          <button type="button" data-settings-tab="account"><strong>账号与额度</strong><small>AI 引擎连接与账号状态</small></button>
-          <button type="button" data-settings-tab="projects"><strong>项目管理</strong><small>登记与管理项目目录</small></button>
-          <button type="button" data-settings-tab="sidebar"><strong>侧栏导航</strong><small>显示或隐藏左栏入口</small></button>
-          <button type="button" data-settings-tab="publishing"><strong>发布与商品</strong><small>发布账号、飞书与店铺设置</small></button>
-          <button type="button" data-settings-tab="connections"><strong>外部连接</strong><small>GitHub 与微信接收</small></button>
-          <button type="button" data-settings-tab="data"><strong>会话与数据</strong><small>归档会话与恢复</small></button>
-          <button type="button" data-settings-tab="about"><strong>关于工作台</strong><small>架构、引擎与版本信息</small></button>
+          <button type="button" data-settings-tab="all" aria-current="page"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg></span><span class="settings-nav__text"><strong>全部设置</strong><small>账号、项目、发布与连接</small></span></button>
+          <button type="button" data-settings-tab="account"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="4" y="6" width="12" height="9" rx="2.5"/><path d="M10 3v3M7.5 10.5h.01M12.5 10.5h.01"/></svg></span><span class="settings-nav__text"><strong>账号与额度</strong><small>AI 引擎连接与账号状态</small></span></button>
+          <button type="button" data-settings-tab="projects"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3.5l1.4 1.6H16A1.5 1.5 0 0 1 17.5 7v7.5A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5z"/></svg></span><span class="settings-nav__text"><strong>项目管理</strong><small>登记与管理项目目录</small></span></button>
+          <button type="button" data-settings-tab="sidebar"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7.5 4v12"/></svg></span><span class="settings-nav__text"><strong>侧栏导航</strong><small>显示或隐藏左栏入口</small></span></button>
+          <button type="button" data-settings-tab="publishing"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M16.5 3.5L9 11M16.5 3.5l-4.5 13-3-5.5-5.5-3z"/></svg></span><span class="settings-nav__text"><strong>发布与商品</strong><small>发布账号、飞书与店铺设置</small></span></button>
+          <button type="button" data-settings-tab="connections"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M8.5 11.5l3-3M7 13l-1.5 1.5a2.5 2.5 0 0 1-3.5-3.5L3.5 9.5M13 7l1.5-1.5a2.5 2.5 0 0 1 3.5 3.5L16.5 10.5"/></svg></span><span class="settings-nav__text"><strong>外部连接</strong><small>GitHub 与微信接收</small></span></button>
+          <button type="button" data-settings-tab="data"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="5.5" rx="6" ry="2.2"/><path d="M4 5.5v9c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2v-9M4 10c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2"/></svg></span><span class="settings-nav__text"><strong>会话与数据</strong><small>归档会话与恢复</small></span></button>
+          <button type="button" data-settings-tab="about"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M10 9v4.5M10 6.5h.01"/></svg></span><span class="settings-nav__text"><strong>关于工作台</strong><small>架构、引擎与版本信息</small></span></button>
         </nav>
       </aside>
       <section class="module-stage">
-        <header class="rongjing-header"><h1 id="settings-section-title">设置</h1></header>
+        <header class="rongjing-header settings-stage-header"><h1 id="settings-section-title">全部设置</h1></header>
         <div class="settings-main">
           <div class="settings-main__inner">
           <section class="settings-group" data-settings-group="account">
@@ -173,7 +175,7 @@
             <section class="settings-card">
               <div class="settings-card__head">
                 <h2>项目文件夹</h2>
-                <button type="button" id="settings-add-directory">添加项目目录</button>
+                <button type="button" id="settings-add-directory" class="btn-primary">添加项目目录</button>
               </div>
               <div id="settings-project-list" class="settings-project-list"></div>
             </section>
@@ -222,15 +224,16 @@
             <section class="settings-card">
               <h2>工作台</h2>
               <div class="settings-row"><span>版本</span><span id="settings-app-version">v1.1.0 (Tauri 2 + Rust/WASM)</span></div>
-              <div class="settings-row"><span>视觉基准</span><span>2026-11-05 黑白极简 + 左栏彩色图标</span></div>
+              <div class="settings-row"><span>视觉基准</span><span>2026-11-18 黑白极简 + 左栏彩色图标</span></div>
             </section>
           </section>
           </div>
         </div>
+        <footer class="settings-version-bar">v1.1.0 (Tauri 2 + Rust/WASM)</footer>
       </section>
     </main>
-    <main id="visual-page" class="rongjing-page" hidden>
-      <header class="rongjing-header"><h1>图片创作</h1><div class="rongjing-source-controls"><button type="button" id="visual-ingest-open">导入正文</button><button type="button" id="visual-reset">新建</button></div></header>
+    <main id="visual-page" class="rongjing-page visual-v2" hidden>
+      <div class="visually-hidden"><button type="button" id="visual-ingest-open">导入正文</button><button type="button" id="visual-reset">新建</button></div>
       <p id="visual-ingest-result" class="directory-notice" role="status"></p>
       <p id="visual-notice" class="directory-notice" role="status"></p>
       <div id="visual-form" class="visual-form"></div>

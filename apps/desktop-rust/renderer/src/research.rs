@@ -466,13 +466,22 @@ fn label(status: &Value) -> &str {
 fn list(state: &Research) -> String {
     if state.records.is_empty() {
         return if state.jobs {
-            "<p>暂无采集记录。</p>"
+            "<p class=\"empty-sessions\">暂无采集记录。</p>"
         } else {
-            "<p>账号库暂无记录。</p>"
+            "<p class=\"empty-sessions\">账号库暂无记录。</p>"
         }
         .into();
     }
-    let mut html = String::from("<ul>");
+    let mut html = String::new();
+    if !state.jobs {
+        write!(
+            html,
+            "<div class=\"research-accounts-head\"><strong>关注账号</strong><span>{}</span></div>",
+            state.records.len()
+        )
+        .unwrap();
+    }
+    html.push_str("<ul>");
     for (index, row) in state.records.iter().enumerate() {
         if state.jobs {
             let title = field(row, "title", "采集记录");
@@ -482,14 +491,21 @@ fn list(state: &Research) -> String {
             let date = date.split('T').next().unwrap_or_default();
             write!(html, "<li><button type=\"button\" data-research-job=\"{index}\" aria-pressed=\"{selected}\"><strong>{title}</strong><small>{date} · {status}</small></button></li>").unwrap();
         } else {
-            let name = field(row, "name", "未命名账号");
+            let raw_name = row["name"].as_str().unwrap_or("未命名账号");
+            let initial = raw_name.chars().next().map(|c| c.to_string()).unwrap_or_else(|| "账".to_owned());
+            let name = escape(raw_name);
             let platform = if row["platform"] == "xhs" {
                 "小红书"
             } else {
                 "抖音"
             };
             let url = field(row, "url", "");
-            write!(html, "<li class=\"research-account\"><div><strong>{name}</strong><small>{platform}</small></div><code>{url}</code></li>").unwrap();
+            write!(
+                html,
+                "<li class=\"research-account\" title=\"{url}\"><span class=\"research-account__avatar\" aria-hidden=\"true\">{}</span><div class=\"research-account__meta\"><strong>{name}</strong><small>{platform}</small></div></li>",
+                escape(&initial)
+            )
+            .unwrap();
         }
     }
     html.push_str("</ul>");

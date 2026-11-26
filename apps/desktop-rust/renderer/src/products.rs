@@ -344,31 +344,51 @@ impl Page {
             } else {
                 ""
             };
-            html.push_str("<div class=\"product-action-bar\">");
-            html.push_str("<div class=\"product-action-group\" data-product-for=\"templates\">");
-            write!(html, "<button type=\"button\" class=\"btn-primary\" data-product-conversation=\"templates\"{disabled}>开始模板生成对话</button>").unwrap();
-            html.push_str("</div>");
-            html.push_str("<div class=\"product-action-group\" data-product-for=\"drive\">");
-            write!(html, "<button type=\"button\" class=\"btn-primary\" data-product-conversation=\"drive\"{disabled}>开始网盘资料对话</button>").unwrap();
-            if let Some((id, _)) = &self.project {
-                let pid = escape(id);
-                write!(html, "<button type=\"button\" data-product-file-upload=\"{pid}\">上传网盘文件</button>").unwrap();
-                write!(html, "<button type=\"button\" data-product-directory-upload=\"{pid}\">上传整目录</button>").unwrap();
-                write!(html, "<button type=\"button\" data-product-share=\"{pid}\">网盘分享</button>").unwrap();
+            let _ = data;
+            // 模板生成双栏（对齐旧版真机图 11：左侧商品模板单列竖卡 + 右侧纯白主区与底部操作输入卡）
+            html.push_str("<div class=\"products-templates-split\" data-product-for=\"templates\"><aside class=\"products-tpl-rail\" aria-label=\"商品模板\"><div class=\"products-tpl-rail__head\"><h3>商品模板</h3><button type=\"button\" class=\"products-tpl-create\" data-product-toggle-create>＋ 创建</button></div><div class=\"product-templates-list\">");
+            for group in self.templates() {
+                let Some(id) = group["id"].as_str().filter(|id| safe_id(id)) else {
+                    continue;
+                };
+                let Some(url) = preview_url(group) else {
+                    continue;
+                };
+                let title = group["name"].as_str().unwrap_or_default();
+                let is_checked = self.selected.iter().any(|choice| choice == id);
+                let checked = if is_checked { " checked" } else { "" };
+                let sel_attr = if is_checked { " data-selected=\"true\"" } else { "" };
+                let kind_label = if group["custom"] == true { "自建模板" } else { "商品参考" };
+                write!(html, "<article class=\"product-tpl-row\"{sel_attr}><button type=\"button\" class=\"product-tpl-row__preview\" data-product-preview=\"{id}\" title=\"点击预览模板\"><img src=\"{}\" loading=\"lazy\" alt=\"\"></button><div class=\"product-tpl-row__info\"><div class=\"product-tpl-row__title-row\"><strong class=\"product-template__title\">{}</strong><input type=\"checkbox\" class=\"product-tpl-check\" data-product-template-choice=\"{id}\"{checked}{disabled} aria-label=\"选用 {}\"></div><small>{} 张 · {kind_label}</small>",
+                    escape(url), escape(title), escape(title), images(group).len()).unwrap();
+                if group["custom"] == true && images(group).len() == 1 {
+                    trash_button(&mut html, group, self.pending.is_some());
+                }
+                html.push_str("</div></article>");
             }
-            html.push_str("</div>");
-            html.push_str("<div class=\"product-action-group\" data-product-for=\"upload\">");
-            write!(html, "<button type=\"button\" class=\"btn-primary\" data-product-conversation=\"upload\"{disabled}>开始商品上传对话</button>").unwrap();
-            if let Some((id, _)) = &self.project {
-                write!(html, "<button type=\"button\" data-product-qianfan=\"{}\">读取千帆商品</button>", escape(id)).unwrap();
+            if self.templates().is_empty() {
+                html.push_str("<p class=\"empty-sessions\">暂无商品模板</p>");
             }
-            html.push_str("</div>");
-            html.push_str("<div class=\"product-action-group product-action-group--common\">");
+            html.push_str("</div></aside><section class=\"products-stage-main\"><div class=\"products-stage-hero\"><span class=\"workbench-mascot\" aria-hidden=\"true\"><svg viewBox=\"0 0 100 100\" focusable=\"false\"><circle class=\"workbench-mascot__body\" cx=\"50\" cy=\"52\" r=\"46\"/><path class=\"workbench-mascot__shine\" d=\"M7.93 53.47A42.1 42.1 0 0 1 51.47 9.93A48 48 0 0 0 7.93 53.47Z\"/><g class=\"workbench-mascot__gaze\"><rect class=\"workbench-mascot__eye\" x=\"33\" y=\"32\" width=\"10\" height=\"28\" rx=\"5\"/><rect class=\"workbench-mascot__eye\" x=\"57\" y=\"32\" width=\"10\" height=\"28\" rx=\"5\"/></g></svg></span><p class=\"conversation-empty__hint\">选择左侧模板，描述要制作的商品图片或处理要求。</p></div><div class=\"products-composer-bar\"><div class=\"products-composer-bar__top\"><span class=\"composer-project-pill\"><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M2.2 4.3A1.3 1.3 0 0 1 3.5 3h3l1.2 1.4h4.8A1.3 1.3 0 0 1 13.8 5.7v6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3z\"/></svg><span>商品管理</span></span><div class=\"products-composer-bar__actions\">");
             write!(html, "<button type=\"button\" data-product-history{disabled}>会话记录</button>").unwrap();
             if let Some((id, _)) = &self.project {
                 write!(html, "<button type=\"button\" data-product-settings=\"{}\">商品设置</button>", escape(id)).unwrap();
             }
-            html.push_str("</div></div>");
+            write!(html, "</div></div><div class=\"products-composer-bar__foot\"><span class=\"products-composer-bar__hint\">已选 {} 个模板，点击发起商品模板生成会话</span><button type=\"button\" class=\"btn-primary\" data-product-conversation=\"templates\"{disabled}>开始模板生成对话</button></div></div>", self.selected.len()).unwrap();
+            html.push_str("</section></div>");
+            // 网盘资料 / 商品上传全宽主区
+            html.push_str("<div class=\"products-full-stage\" data-product-for=\"drive\"><div class=\"products-stage-hero\"><span class=\"workbench-mascot\" aria-hidden=\"true\"><svg viewBox=\"0 0 100 100\" focusable=\"false\"><circle class=\"workbench-mascot__body\" cx=\"50\" cy=\"52\" r=\"46\"/><path class=\"workbench-mascot__shine\" d=\"M7.93 53.47A42.1 42.1 0 0 1 51.47 9.93A48 48 0 0 0 7.93 53.47Z\"/><g class=\"workbench-mascot__gaze\"><rect class=\"workbench-mascot__eye\" x=\"33\" y=\"32\" width=\"10\" height=\"28\" rx=\"5\"/><rect class=\"workbench-mascot__eye\" x=\"57\" y=\"32\" width=\"10\" height=\"28\" rx=\"5\"/></g></svg></span><p class=\"conversation-empty__hint\">选择网盘资料操作，或在对话中上传、整理与分享资料。</p></div><div class=\"products-composer-bar\"><div class=\"products-composer-bar__top\"><span class=\"composer-project-pill\"><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M2.2 4.3A1.3 1.3 0 0 1 3.5 3h3l1.2 1.4h4.8A1.3 1.3 0 0 1 13.8 5.7v6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3z\"/></svg><span>商品管理 · 网盘资料</span></span><div class=\"products-composer-bar__actions\">");
+            if let Some((id, _)) = &self.project {
+                let pid = escape(id);
+                write!(html, "<button type=\"button\" data-product-file-upload=\"{pid}\">上传网盘文件</button><button type=\"button\" data-product-directory-upload=\"{pid}\">上传整目录</button><button type=\"button\" data-product-share=\"{pid}\">网盘分享</button><button type=\"button\" data-product-history{disabled}>会话记录</button><button type=\"button\" data-product-settings=\"{pid}\">商品设置</button>").unwrap();
+            }
+            write!(html, "</div></div><div class=\"products-composer-bar__foot\"><span class=\"products-composer-bar__hint\">告诉我需要上传、整理或分享哪些资料…</span><button type=\"button\" class=\"btn-primary\" data-product-conversation=\"drive\"{disabled}>开始网盘资料对话</button></div></div></div>").unwrap();
+            html.push_str("<div class=\"products-full-stage\" data-product-for=\"upload\"><div class=\"products-stage-hero\"><span class=\"workbench-mascot\" aria-hidden=\"true\"><svg viewBox=\"0 0 100 100\" focusable=\"false\"><circle class=\"workbench-mascot__body\" cx=\"50\" cy=\"52\" r=\"46\"/><path class=\"workbench-mascot__shine\" d=\"M7.93 53.47A42.1 42.1 0 0 1 51.47 9.93A48 48 0 0 0 7.93 53.47Z\"/><g class=\"workbench-mascot__gaze\"><rect class=\"workbench-mascot__eye\" x=\"33\" y=\"32\" width=\"10\" height=\"28\" rx=\"5\"/><rect class=\"workbench-mascot__eye\" x=\"57\" y=\"32\" width=\"10\" height=\"28\" rx=\"5\"/></g></svg></span><p class=\"conversation-empty__hint\">核对飞书商品资料、读取千帆商品或在对话中推进上架。</p></div><div class=\"products-composer-bar\"><div class=\"products-composer-bar__top\"><span class=\"composer-project-pill\"><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M2.2 4.3A1.3 1.3 0 0 1 3.5 3h3l1.2 1.4h4.8A1.3 1.3 0 0 1 13.8 5.7v6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3z\"/></svg><span>商品管理 · 商品上传</span></span><div class=\"products-composer-bar__actions\">");
+            if let Some((id, _)) = &self.project {
+                let pid = escape(id);
+                write!(html, "<button type=\"button\" data-product-qianfan=\"{pid}\">读取千帆商品</button><button type=\"button\" data-product-history{disabled}>会话记录</button><button type=\"button\" data-product-settings=\"{pid}\">商品设置</button>").unwrap();
+            }
+            write!(html, "</div></div><div class=\"products-composer-bar__foot\"><span class=\"products-composer-bar__hint\">描述要上架的商品、规格或价格核对任务…</span><button type=\"button\" class=\"btn-primary\" data-product-conversation=\"upload\"{disabled}>开始商品上传对话</button></div></div></div>").unwrap();
             if let Some(threads) = &self.threads {
                 html.push_str(
                     "<section class=\"product-history-card\" aria-label=\"商品会话记录\"><h3>会话记录</h3><ul class=\"publishing-rows\">",
@@ -396,30 +416,6 @@ impl Page {
                 }
                 html.push_str("</section>");
             }
-            let _ = data;
-            html.push_str("<section class=\"product-templates-section\" data-product-for=\"templates\"><h3>参考模板</h3><div class=\"product-templates\">");
-            for group in self.templates() {
-                let Some(id) = group["id"].as_str().filter(|id| safe_id(id)) else {
-                    continue;
-                };
-                let Some(url) = preview_url(group) else {
-                    continue;
-                };
-                let title = group["name"].as_str().unwrap_or_default();
-                let checked = if self.selected.iter().any(|choice| choice == id) {
-                    " checked"
-                } else {
-                    ""
-                };
-                write!(html, "<article class=\"product-template-card\"><button type=\"button\" class=\"product-template\" data-product-preview=\"{id}\"><img src=\"{}\" loading=\"lazy\" alt=\"\"><span class=\"product-template__title\">{}</span><small>{} 张</small></button>",
-                    escape(url), escape(title), images(group).len()).unwrap();
-                write!(html, "<div class=\"product-template-card__foot\"><label class=\"product-template-choice\"><input type=\"checkbox\" data-product-template-choice=\"{id}\"{checked}{disabled}>用于模板生成</label>").unwrap();
-                if group["custom"] == true && images(group).len() == 1 {
-                    trash_button(&mut html, group, self.pending.is_some());
-                }
-                html.push_str("</div></article>");
-            }
-            html.push_str("</div></section>");
         }
         unsafe { set_markup(CONTENT, html.as_ptr(), html.len()) };
     }

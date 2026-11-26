@@ -762,6 +762,29 @@ impl Page {
         let is_running = self.data.as_ref().is_some_and(|data| {
             data["schedulerState"].as_str() == Some("running") || data["schedulerRunning"] == true
         });
+        let queued_count = self.data.as_ref().map_or(0usize, |data| {
+            match data["scheduledJobs"].as_array() {
+                Some(jobs) => jobs.iter().filter(|job| job["phase"] == "queued").count(),
+                None => rows(&data["tasks"]).iter().filter(|row| row["status"] == "queued").count(),
+            }
+        });
+        let active_count = self.data.as_ref().map_or(0usize, |data| {
+            rows(&data["tasks"]).iter().filter(|row| {
+                matches!(row["status"].as_str(), Some("preparing" | "submitting" | "unknown"))
+            }).count()
+        });
+        let state_short = if self.pending.is_some() {
+            "读取中"
+        } else if is_running {
+            "运行中"
+        } else {
+            "已停止"
+        };
+        let state_class = if is_running { "is-running" } else { "is-stopped" };
+        let next_check = self.data.as_ref()
+            .and_then(|data| data["nextCheckAt"].as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("—");
         let busy = self.pending.is_some();
         let start_disabled = if busy || is_running { " disabled" } else { "" };
         let stop_disabled = if busy || !is_running { " disabled" } else { "" };
@@ -771,28 +794,33 @@ impl Page {
         );
         write!(
             html,
-            "<p id=\"publishing-overview-status\" class=\"publishing-overview__status\" role=\"status\">{status_text}</p><div class=\"publishing-actions\"><button type=\"button\" data-publishing-refresh{dispatch_disabled}>刷新</button><button type=\"button\" data-publishing-scheduler=\"start\"{start_disabled}>启动</button><button type=\"button\" data-publishing-scheduler=\"stop\"{stop_disabled}>停止</button><button type=\"button\" class=\"btn-primary\" data-publishing-scheduler=\"dispatch\"{dispatch_disabled}>立即补发</button>"
+            "<div class=\"publishing-summary\" id=\"publishing-overview-status\" role=\"status\"><div class=\"publishing-summary__row\"><span class=\"publishing-summary__state {state_class}\">蚁小二 {state_short}</span><span class=\"publishing-summary__num\">排队 <b>{queued_count}</b></span></div><div class=\"publishing-summary__row\"><span>下次检查</span><span>{}</span></div></div><div class=\"publishing-actions\"><button type=\"button\" data-publishing-refresh{dispatch_disabled}>刷新</button><button type=\"button\" data-publishing-scheduler=\"start\"{start_disabled}>启动</button><button type=\"button\" data-publishing-scheduler=\"stop\"{stop_disabled}>停止</button><button type=\"button\" class=\"btn-primary\" data-publishing-scheduler=\"dispatch\"{dispatch_disabled}>立即补发</button>",
+            escape(next_check)
         )
         .unwrap();
+        let current_badge = if active_count > 0 { format!("{active_count} 个进行中") } else { "暂无任务".to_owned() };
+        let queue_badge = format!("{queued_count} 条待发布");
         html.push_str("</div><nav class=\"publishing-menu\" aria-label=\"发布视图\">");
-        for (panel, name) in [
-            (0u8, "运行概况"),
-            (1u8, "当前任务"),
-            (2u8, "排期与动态"),
-            (3u8, "排期窗口"),
-            (6u8, "飞书记录"),
-            (7u8, "发布账号"),
+        for (panel, name, badge) in [
+            (0u8, "运行概况", state_short.to_owned()),
+            (1u8, "当前任务", current_badge),
+            (2u8, "排期与动态", queue_badge),
+            (3u8, "扫描窗口", "查看设置".to_owned()),
+            (6u8, "飞书记录", "查看".to_owned()),
+            (7u8, "发布账号", "查看".to_owned()),
         ] {
             let current = self.panel == panel;
             let current_attr = if current { " aria-current=\"page\"" } else { "" };
             write!(
                 html,
-                "<button type=\"button\" data-publishing-panel=\"{panel}\" aria-pressed=\"{current}\"{current_attr}>{name}</button>"
+                "<button type=\"button\" data-publishing-panel=\"{panel}\" aria-pressed=\"{current}\"{current_attr}><span>{name}</span><small>{}</small></button>",
+                escape(&badge)
             )
             .unwrap();
         }
+        let _ = (status_text, panel_title);
         html.push_str("</nav></aside><section class=\"publishing-main\"><header class=\"publishing-header\">");
-        write!(html, "<h1>发布排期 · {panel_title}</h1><div class=\"publishing-header__actions\">").unwrap();
+        html.push_str("<h1>发布排期</h1><div class=\"publishing-header__actions\">");
         if let Some(project) = self.project.as_deref() {
             let pid = escape(project);
             write!(
