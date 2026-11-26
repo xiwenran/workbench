@@ -201,7 +201,8 @@ def main():
         f"[1:a]aloop=loop=-1:size=4000000,atrim=0:{duration},asetpts=PTS-STARTPTS,"
         f"volume=0.17,afade=t=in:st=0:d=0.6,afade=t=out:st={fade_out_st}:d=1.4[bgm];"
         f"[bgm][vo_sc]sidechaincompress=threshold=0.024:ratio=6:attack=18:release=260[bgm_d];"
-        f"[vo][bgm_d][2:a]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.92[out]"
+        f"[vo][bgm_d][2:a]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,"
+        f"loudnorm=I=-16:TP=-1.5:LRA=9[out]"
     )
     subprocess.run(
         [

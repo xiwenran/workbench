@@ -16,17 +16,31 @@ import sys
 from pathlib import Path
 
 VALID_LAYOUTS = {
-    "split-50-50",       # 满屏 50/50 黑白撞色分割
-    "frameless-typo",    # 无框满幅大字排印
-    "big-number-hero",   # 超大数字指标冲击
-    "tilt-3d-window",    # 3D 倾斜透视仿真软件窗口
-    "fullbleed-visual",  # 满幅/左图右文插画镜
-    "timeline-rail",     # 横向流光轨道
-    "exploded-layers",   # 中心多层爆炸拆解
-    "bento-asymmetric",  # 苹果经典不对称便当盒
+    # 基础结构与动效（8 套）
+    "split-50-50",              # 满屏 50/50 黑白撞色分割
+    "frameless-typo",           # 无框满幅大字排印
+    "big-number-hero",          # 超大数字指标冲击
+    "tilt-3d-window",           # 3D 倾斜透视仿真软件窗口
+    "fullbleed-visual",         # 左图右文插画镜
+    "timeline-rail",            # 横向流光轨道
+    "exploded-layers",          # 中心多层爆炸拆解
+    "bento-asymmetric",         # 苹果经典不对称便当盒
+    # 图文 / 官网素材 / 视频承载（8 套）
+    "device-mockup-video",      # 苹果极简设备框嵌官网视频/产品图
+    "fullbleed-cinema-overlay", # 满幅生成图/官网大图＋暗角排印
+    "gallery-stagger-3",        # 3 张官网/生成素材错位画廊
+    "pip-explain",              # 官网演示视频主画面＋侧边拆解浮窗
+    "split-photo-quote",        # 半屏满边大图＋半屏极简金句
+    "before-after-media",       # 双图/双界面中轴滑动对比
+    "zoom-callout",             # 官网全景图＋局部高清放大镜弹出
+    "floating-badges-hero",     # 中心 3D 产品/生成主体＋四周悬浮短标签
 }
 CARD_HEAVY_LAYOUTS = {"bento-asymmetric"}
-BREATH_LAYOUTS = {"split-50-50", "frameless-typo", "big-number-hero", "fullbleed-visual", "tilt-3d-window"}
+BREATH_LAYOUTS = {
+    "split-50-50", "frameless-typo", "big-number-hero", "fullbleed-visual", "tilt-3d-window",
+    "device-mockup-video", "fullbleed-cinema-overlay", "gallery-stagger-3", "pip-explain",
+    "split-photo-quote", "before-after-media", "zoom-callout", "floating-badges-hero",
+}
 VALID_SFX = {
     "key_tap", "data_tick", "ui_pop", "switch_toggle", "slider_glide",
     "shimmer_sweep", "toast_ding", "sub_impact", "whoosh_deep", "whoosh_crisp",

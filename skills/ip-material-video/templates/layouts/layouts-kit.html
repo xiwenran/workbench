@@ -152,6 +152,124 @@
   .ba-subgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
   .ba-cell h3 { font-size: 38px; font-weight: 800; line-height: 1.25; }
   .ba-cell p { font-size: 25px; opacity: 0.75; line-height: 1.55; margin-top: 14px; }
+
+  /* ============ 9. device-mockup-video：苹果极简设备框嵌官网视频/高清产品图 ============ */
+  #ly-device-mockup-video { background: radial-gradient(circle at 75% 50%, #151C26 0%, #090B10 70%); color: #FFFFFF; }
+  .dmv-grid { position: absolute; inset: 0; display: grid; grid-template-columns: 0.78fr 1.22fr; align-items: center; padding: 0 100px; gap: 64px; }
+  .dmv-copy h2 { font-size: 62px; font-weight: 800; line-height: 1.18; }
+  .dmv-copy p { font-size: 27px; color: rgba(226,232,240,0.74); line-height: 1.6; margin-top: 24px; }
+  .dmv-frame {
+    height: 660px; border-radius: 26px; background: #14171F; padding: 14px;
+    border: 1px solid rgba(255,255,255,0.18); box-shadow: 0 42px 100px rgba(0,0,0,0.65);
+    display: flex; flex-direction: column;
+  }
+  .dmv-screen {
+    flex: 1; border-radius: 16px; overflow: hidden;
+    background: linear-gradient(135deg, #1E293B 0%, #0F172A 100%);
+    display: flex; align-items: center; justify-content: center; font-size: 28px; color: rgba(255,255,255,0.82); font-weight: 600;
+  }
+
+  /* ============ 10. fullbleed-cinema-overlay：满幅生成图/官网大图＋暗角排印 ============ */
+  #ly-fullbleed-cinema-overlay { background: #090B10; color: #FFFFFF; }
+  .fco-bg {
+    position: absolute; inset: 0;
+    background: radial-gradient(circle at 70% 35%, #243447 0%, #0E131A 58%, #07090D 100%);
+  }
+  .fco-scrim {
+    position: absolute; inset: 0;
+    background: linear-gradient(90deg, rgba(7,9,13,0.90) 0%, rgba(7,9,13,0.52) 48%, rgba(7,9,13,0.12) 100%);
+  }
+  .fco-copy { position: absolute; left: 110px; top: 50%; transform: translateY(-50%); max-width: 820px; z-index: 5; }
+  .fco-copy h1 { font-size: 84px; font-weight: 800; line-height: 1.15; }
+  .fco-copy p { font-size: 30px; color: rgba(226,232,240,0.78); line-height: 1.6; margin-top: 26px; }
+
+  /* ============ 11. gallery-stagger-3：3 张官网/生成素材错位画廊 ============ */
+  #ly-gallery-stagger-3 { background: #090B10; color: #FFFFFF; }
+  .gs3-head { position: absolute; top: 108px; left: 0; right: 0; text-align: center; font-size: 56px; font-weight: 800; }
+  .gs3-stage { position: absolute; top: 230px; left: 100px; right: 100px; height: 640px; display: flex; align-items: center; justify-content: center; }
+  .gs3-card {
+    position: absolute; width: 640px; height: 470px; border-radius: 26px; overflow: hidden;
+    background: #181D27; border: 1px solid rgba(255,255,255,0.14);
+    box-shadow: 0 36px 80px rgba(0,0,0,0.60); display: flex; flex-direction: column; justify-content: flex-end; padding: 34px;
+  }
+  .gs3-c1 { left: 40px; transform: scale(0.86) rotate(-3deg); opacity: 0.45; }
+  .gs3-c2 { z-index: 5; border-color: rgba(110,231,183,0.45); background: linear-gradient(150deg, #1E293B, #0F172A); }
+  .gs3-c3 { right: 40px; transform: scale(0.86) rotate(3deg); opacity: 0.45; }
+  .gs3-card h3 { font-size: 32px; font-weight: 800; }
+  .gs3-card p { font-size: 22px; color: rgba(226,232,240,0.72); margin-top: 10px; }
+
+  /* ============ 12. pip-explain：官网演示视频主画面＋侧边毛玻璃拆解浮窗 ============ */
+  #ly-pip-explain { background: #0B0E14; color: #FFFFFF; }
+  .pip-video {
+    position: absolute; top: 96px; left: 88px; width: 1240px; height: 760px; border-radius: 26px;
+    background: linear-gradient(135deg, #1A2230, #0F141D); border: 1px solid rgba(255,255,255,0.12);
+    display: flex; align-items: center; justify-content: center; font-size: 30px; color: rgba(255,255,255,0.75);
+  }
+  .pip-panel {
+    position: absolute; top: 150px; right: 88px; width: 520px; padding: 40px; border-radius: 28px;
+    background: rgba(22, 26, 36, 0.86); backdrop-filter: blur(28px);
+    border: 1px solid rgba(255,255,255,0.16); box-shadow: 0 32px 80px rgba(0,0,0,0.55);
+    display: flex; flex-direction: column; gap: 22px; z-index: 10;
+  }
+  .pip-panel h3 { font-size: 36px; font-weight: 800; }
+  .pip-step { padding: 18px 22px; border-radius: 16px; background: rgba(255,255,255,0.06); font-size: 24px; color: rgba(226,232,240,0.85); }
+  .pip-step.on { background: rgba(16,185,129,0.16); border: 1px solid rgba(110,231,183,0.45); color: #FFFFFF; font-weight: 700; }
+
+  /* ============ 13. split-photo-quote：半屏满边大图＋半屏极简金句引文 ============ */
+  #ly-split-photo-quote { background: #FFFFFF; color: #111318; }
+  .spq-grid { display: grid; grid-template-columns: 1fr 1fr; width: 1920px; height: 1080px; }
+  .spq-photo { background: linear-gradient(145deg, #1E242E, #0B0D12); display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,0.78); font-size: 28px; }
+  .spq-quote { padding: 140px 110px; display: flex; flex-direction: column; justify-content: center; gap: 28px; }
+  .spq-bar { width: 6px; height: 72px; background: #111318; border-radius: 3px; }
+  .spq-quote h2 { font-size: 62px; font-weight: 800; line-height: 1.24; }
+  .spq-quote p { font-size: 28px; color: #525866; line-height: 1.6; }
+
+  /* ============ 14. before-after-media：双图/双官网界面中轴滑动对比 ============ */
+  #ly-before-after-media { background: #F4F5F7; color: #111318; }
+  .bam-head { position: absolute; top: 88px; left: 0; right: 0; text-align: center; font-size: 54px; font-weight: 800; }
+  .bam-box {
+    position: absolute; top: 196px; left: 160px; width: 1600px; height: 670px; border-radius: 30px; overflow: hidden;
+    box-shadow: 0 36px 90px rgba(17,19,24,0.14); background: #FFFFFF;
+  }
+  .bam-left { position: absolute; inset: 0; width: 50%; background: #14171F; color: #9CA3AF; padding: 52px; display: flex; flex-direction: column; justify-content: space-between; }
+  .bam-right { position: absolute; inset: 0; left: 50%; background: #FFFFFF; color: #111318; padding: 52px; display: flex; flex-direction: column; justify-content: space-between; }
+  .bam-line { position: absolute; top: 0; bottom: 0; left: 50%; width: 4px; background: #FFFFFF; box-shadow: 0 0 24px rgba(0,0,0,0.3); }
+  .bam-knob { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 68px; height: 68px; border-radius: 50%; background: #111318; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-size: 26px; box-shadow: 0 0 0 4px #FFFFFF; }
+
+  /* ============ 15. zoom-callout：官网全景图＋局部高清放大镜弹出 ============ */
+  #ly-zoom-callout { background: #0C0F16; color: #FFFFFF; }
+  .zc-bg {
+    position: absolute; top: 120px; left: 110px; width: 1320px; height: 740px; border-radius: 26px;
+    background: #171C26; border: 1px solid rgba(255,255,255,0.10); opacity: 0.55;
+    display: flex; align-items: center; justify-content: center; font-size: 28px; color: rgba(255,255,255,0.5);
+  }
+  .zc-loupe {
+    position: absolute; right: 110px; top: 230px; width: 760px; padding: 44px; border-radius: 28px;
+    background: #FFFFFF; color: #111318; box-shadow: 0 40px 100px rgba(0,0,0,0.65), 0 0 0 2px #059669;
+  }
+  .zc-loupe .tag { font-size: 20px; font-weight: 700; color: #059669; letter-spacing: 1px; }
+  .zc-loupe h3 { font-size: 40px; font-weight: 800; margin-top: 12px; }
+  .zc-loupe p { font-size: 26px; color: #4B5563; line-height: 1.6; margin-top: 16px; }
+
+  /* ============ 16. floating-badges-hero：中心 3D 产品/生成主体图＋四周悬浮短标签 ============ */
+  #ly-floating-badges-hero { background: radial-gradient(circle at 50% 50%, #151C28 0%, #090B10 72%); color: #FFFFFF; }
+  .fbh-center {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+    width: 460px; height: 460px; border-radius: 42px;
+    background: linear-gradient(145deg, rgba(255,255,255,0.12), rgba(255,255,255,0.03));
+    border: 1px solid rgba(255,255,255,0.18); box-shadow: 0 40px 100px rgba(0,0,0,0.6);
+    display: flex; align-items: center; justify-content: center; font-size: 32px; font-weight: 800; text-align: center; padding: 30px;
+  }
+  .fbh-badge {
+    position: absolute; padding: 20px 30px; border-radius: 20px;
+    background: rgba(24, 29, 40, 0.88); border: 1px solid rgba(255,255,255,0.16);
+    backdrop-filter: blur(20px); font-size: 26px; font-weight: 700;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.45);
+  }
+  .fbh-b1 { top: 210px; left: 210px; }
+  .fbh-b2 { top: 210px; right: 210px; border-color: rgba(110,231,183,0.45); color: #6EE7B7; }
+  .fbh-b3 { bottom: 210px; left: 210px; }
+  .fbh-b4 { bottom: 210px; right: 210px; }
 </style>
 </head>
 <body>
@@ -262,6 +380,93 @@
         <div class="ba-cell"><div><h3>0 误差</h3><p>单一事件源同步</p></div></div>
       </div>
     </div>
+  </section>
+
+  <!-- 9. device-mockup-video -->
+  <section id="ly-device-mockup-video" class="layout-scene">
+    <div class="kicker dark">07 / 官方演示</div>
+    <div class="dmv-grid">
+      <div class="dmv-copy">
+        <h2>官网演示<br/>直接进画面</h2>
+        <p>把官方产品视频或高清界面直接放进极简设备框，一侧只留 2 行核心结论。</p>
+      </div>
+      <div class="dmv-frame"><div class="dmv-screen">此处嵌入官网演示 MP4 / 高清产品图</div></div>
+    </div>
+  </section>
+
+  <!-- 10. fullbleed-cinema-overlay -->
+  <section id="ly-fullbleed-cinema-overlay" class="layout-scene">
+    <div class="fco-bg"></div><div class="fco-scrim"></div>
+    <div class="fco-copy">
+      <h1>满幅概念大图<br/>电影感暗角排印</h1>
+      <p>16:9 生成插图或官网 Hero 大图直接铺满整屏，零卡片边框，靠柔和暗角突出核心大字。</p>
+    </div>
+  </section>
+
+  <!-- 11. gallery-stagger-3 -->
+  <section id="ly-gallery-stagger-3" class="layout-scene">
+    <div class="kicker dark">08 / 三图画廊</div>
+    <h2 class="gs3-head">3 个核心能力依次聚焦</h2>
+    <div class="gs3-stage">
+      <div class="gs3-card gs3-c1"><h3>能力一</h3><p>前序参考图（退淡）</p></div>
+      <div class="gs3-card gs3-c2"><h3>能力二 · 当前焦点</h3><p>官网功能图 / 定制插图主视觉高亮</p></div>
+      <div class="gs3-card gs3-c3"><h3>能力三</h3><p>后续预告图（退淡）</p></div>
+    </div>
+  </section>
+
+  <!-- 12. pip-explain -->
+  <section id="ly-pip-explain" class="layout-scene">
+    <div class="kicker dark">09 / 实操拆解</div>
+    <div class="pip-video">75% 主画幅：官网演示视频 / 真实软件画面</div>
+    <div class="pip-panel">
+      <h3>关键步骤拆解</h3>
+      <div class="pip-step">01 打开目标入口</div>
+      <div class="pip-step on">02 触发核心自动化动作</div>
+      <div class="pip-step">03 直接核对产出结果</div>
+    </div>
+  </section>
+
+  <!-- 13. split-photo-quote -->
+  <section id="ly-split-photo-quote" class="layout-scene">
+    <div class="spq-grid">
+      <div class="spq-photo">半屏满边 AI 概念图 / 官网实拍图</div>
+      <div class="spq-quote">
+        <div class="spq-bar"></div>
+        <h2>先教明白怎么说话，比换更贵的模型管用</h2>
+        <p>杂志大片感留白，彻底脱离软件后台界面味。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 14. before-after-media -->
+  <section id="ly-before-after-media" class="layout-scene">
+    <h2 class="bam-head">双图 / 双界面中轴对比</h2>
+    <div class="bam-box">
+      <div class="bam-left"><span>BEFORE · 改前图/旧界面</span><div style="font-size:30px;">左侧放置旧版画面或原图</div></div>
+      <div class="bam-right"><span>AFTER · 改后图/新界面</span><div style="font-size:30px;">右侧放置新版成图或官方效果</div></div>
+      <div class="bam-line"></div><div class="bam-knob">⇄</div>
+    </div>
+  </section>
+
+  <!-- 15. zoom-callout -->
+  <section id="ly-zoom-callout" class="layout-scene">
+    <div class="kicker dark">10 / 细节放大</div>
+    <div class="zc-bg">背景压暗：官网全景图 / 完整界面截图</div>
+    <div class="zc-loupe">
+      <div class="tag">DETAIL FOCUS</div>
+      <h3>局部高清放大镜</h3>
+      <p>把最容易漏掉的按钮或表单字段单独放大弹出，观众一眼看清操作位置。</p>
+    </div>
+  </section>
+
+  <!-- 16. floating-badges-hero -->
+  <section id="ly-floating-badges-hero" class="layout-scene">
+    <div class="kicker dark">11 / 能力总览</div>
+    <div class="fbh-center">中心 3D 产品图<br/>或概念主体</div>
+    <div class="fbh-badge fbh-b1">① 读写本地目录</div>
+    <div class="fbh-badge fbh-b2">② 固定 Skill 模板</div>
+    <div class="fbh-badge fbh-b3">③ 自动浏览器跑腿</div>
+    <div class="fbh-badge fbh-b4">④ 多步自我验收</div>
   </section>
 
 <script>
