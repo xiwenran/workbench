@@ -4033,3 +4033,309 @@ body:not(.auto-review-available) [data-auto-review] { display: none; }
   background: #F4F4F6 !important;
   border-color: rgba(28, 28, 30, 0.18) !important;
 }
+
+
+/* =========================================================
+   第四轮：图文合成 6 子页 + 内容雷达后台分析 1:1 精修（2026-11-27）
+   ========================================================= */
+
+/* 1. 图文合成顶栏：仅「模板配置」展示右侧模板管理按钮，非拼图模式隐藏拼图提示 */
+#rongjing-page:not([data-rongjing-mode="templates"]) .top-tabs-bar__actions {
+  display: none !important;
+}
+#rongjing-page:not([data-rongjing-mode="collage"]) #rongjing-collage-panel {
+  display: none !important;
+}
+#rongjing-page:not([data-rongjing-mode="clean"]) #rongjing-clean-preview {
+  display: none !important;
+}
+
+/* 图文合成左参数列：彻底修复数字框截断、下拉箭头消失、控件不齐 */
+#rongjing-page .rongjing-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 6px 16px 20px 2px !important;
+}
+#rongjing-page .rongjing-source-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+#rongjing-page .rongjing-file-choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid rgba(28, 28, 30, 0.10);
+  border-radius: 9px;
+  background: #FFFFFF;
+  color: #1C1C1E;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  transition: background 120ms ease;
+}
+#rongjing-page .rongjing-file-choice:hover { background: #F4F4F6; }
+#rongjing-page .rongjing-file-choice input[type="file"] { display: none; }
+#rongjing-page .rongjing-controls fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+#rongjing-page .rongjing-controls fieldset legend {
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1C1C1E;
+}
+#rongjing-page .rongjing-controls details {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+#rongjing-page .rongjing-controls details > summary {
+  list-style: none;
+  padding: 6px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1C1C1E;
+  cursor: pointer;
+  user-select: none;
+}
+#rongjing-page .rongjing-controls details > summary::-webkit-details-marker { display: none; }
+#rongjing-page .rongjing-options {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 8px;
+  margin-bottom: 10px;
+  align-items: end;
+}
+#rongjing-page .rongjing-options > label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: rgba(28, 28, 30, 0.56);
+}
+#rongjing-page .rongjing-options > label:has(input[type="checkbox"]) {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: rgba(28, 28, 30, 0.86);
+}
+#rongjing-page .rongjing-options > label:has(input[type="range"]) {
+  grid-column: 1 / -1;
+}
+#rongjing-page .rongjing-options select {
+  width: 100% !important;
+  min-width: 0;
+  height: 32px !important;
+  padding: 0 26px 0 10px !important;
+  border: 1px solid rgba(28, 28, 30, 0.10) !important;
+  border-radius: 9px !important;
+  background-color: #FFFFFF !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%236E6E73' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 8px center !important;
+  font-size: 12.5px !important;
+}
+#rongjing-page .rongjing-options input[type="number"],
+#rongjing-page .rongjing-options input[type="text"],
+#rongjing-page .rongjing-options input:not([type]) {
+  width: 100% !important;
+  min-width: 64px;
+  height: 32px !important;
+  padding: 0 10px !important;
+  border: 1px solid rgba(28, 28, 30, 0.10) !important;
+  border-radius: 9px !important;
+  background: #FFFFFF !important;
+  font-size: 12.5px !important;
+}
+#rongjing-page .rongjing-options input[type="color"] {
+  width: 100%;
+  height: 32px;
+  padding: 2px 4px;
+  border: 1px solid rgba(28, 28, 30, 0.10);
+  border-radius: 9px;
+  background: #FFFFFF;
+  cursor: pointer;
+}
+#rongjing-page .rongjing-collage-text-label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 10px;
+  font-size: 11.5px;
+  color: rgba(28, 28, 30, 0.56);
+}
+#rongjing-page .rongjing-collage-text-label textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid rgba(28, 28, 30, 0.10);
+  border-radius: 9px;
+  font-size: 12.5px;
+  resize: none;
+}
+#rongjing-page .rongjing-collage-hint {
+  margin: -4px 0 10px;
+  font-size: 11.5px;
+  color: rgba(28, 28, 30, 0.44);
+}
+#rongjing-page #rongjing-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(28, 28, 30, 0.06);
+}
+#rongjing-page #rongjing-actions button {
+  width: 100%;
+  height: 36px !important;
+  border-radius: 10px !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+}
+#rongjing-page #rongjing-actions button:first-child,
+#rongjing-page #rongjing-actions button[value="collage"],
+#rongjing-page #rongjing-actions button[value="ai-background"],
+#rongjing-page #rongjing-actions button[value="dewatermark"] {
+  background: #1C1C1E !important;
+  border-color: #1C1C1E !important;
+  color: #FFFFFF !important;
+}
+#rongjing-page #rongjing-actions button:first-child:hover {
+  background: #2C2C2E !important;
+}
+#rongjing-page #rongjing-history-panel summary {
+  list-style: none;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: rgba(28, 28, 30, 0.56);
+  cursor: pointer;
+}
+#rongjing-page #rongjing-history-panel summary::-webkit-details-marker { display: none; }
+
+/* 资料导出：改为与真机图 5 一致的左 296px 参数列 + 右侧浅灰画布视觉 */
+#rongjing-page[data-rongjing-mode="documents"] #rongjing-document-export {
+  flex: 1;
+  min-height: 0;
+  display: grid !important;
+  grid-template-columns: 296px minmax(0, 1fr);
+  gap: 20px;
+  padding: 6px 0 0 !important;
+  border: 0 !important;
+}
+#rongjing-page[data-rongjing-mode="documents"] #rongjing-document-export > summary {
+  display: none;
+}
+#rongjing-page[data-rongjing-mode="documents"] #rongjing-document-export > form.rongjing-options {
+  grid-column: 1;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 12px;
+  padding-right: 16px;
+  border-right: 1px solid rgba(28, 28, 30, 0.06);
+}
+#rongjing-page[data-rongjing-mode="documents"] #rongjing-document-export > form.rongjing-options button[type="submit"] {
+  width: 100%;
+  height: 36px !important;
+  border-radius: 10px !important;
+}
+#rongjing-page[data-rongjing-mode="documents"] #rongjing-document-notice {
+  grid-column: 2;
+  grid-row: 1;
+  border-radius: 14px;
+  background: #F7F7F8;
+  padding: 20px;
+  color: rgba(28, 28, 30, 0.56);
+}
+
+/* 2. 内容雷达后台分析：单行等高筛选条 + 胶囊折叠工具 + 极简黑白指标卡 */
+#research-feedback-pane {
+  padding: 4px 0 24px !important;
+}
+#research-feedback-pane .research-feedback-tools {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+#research-feedback-pane .research-feedback-tools label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  color: rgba(28, 28, 30, 0.50);
+}
+#research-feedback-pane .research-feedback-tools input,
+#research-feedback-pane .research-feedback-tools select,
+#research-feedback-pane .research-feedback-tools button {
+  height: 34px !important;
+  border-radius: 10px !important;
+  font-size: 12.5px !important;
+}
+#research-feedback-pane .research-feedback-tools input[type="search"] {
+  min-width: 180px;
+  padding: 0 11px !important;
+}
+#research-feedback-pane > details {
+  display: inline-block;
+  margin: 0 8px 12px 0 !important;
+  vertical-align: top;
+}
+#research-feedback-pane > details[open] {
+  display: block;
+  padding: 14px 16px;
+  border: 1px solid rgba(28, 28, 30, 0.08);
+  border-radius: 12px;
+  background: #FAFAFA;
+  margin: 0 0 14px 0 !important;
+}
+#research-feedback-pane > details > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 13px;
+  border: 1px solid rgba(28, 28, 30, 0.10);
+  border-radius: 999px;
+  background: #FFFFFF;
+  color: rgba(28, 28, 30, 0.80);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+#research-feedback-pane > details > summary::-webkit-details-marker { display: none; }
+#research-feedback-pane > details > summary:hover { background: #F4F4F6; }
+#research-feedback-pane > details[open] > summary {
+  margin-bottom: 10px;
+  background: #1C1C1E;
+  border-color: #1C1C1E;
+  color: #FFFFFF;
+}
+#research-feedback-content {
+  margin-top: 8px;
+}
+#research-feedback-content table th {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(28, 28, 30, 0.48);
+  border-bottom: 1px solid rgba(28, 28, 30, 0.08);
+}
+#research-feedback-content table td {
+  font-size: 13px;
+  color: rgba(28, 28, 30, 0.88);
+  border-bottom: 1px solid rgba(28, 28, 30, 0.05);
+}
