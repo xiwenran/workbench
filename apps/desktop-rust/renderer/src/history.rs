@@ -426,7 +426,18 @@ fn render_list() {
                 } else {
                     "<span class=\"history-badge\">草稿</span>"
                 };
-                write!(html, "<li><button type=\"button\" data-history-index=\"{index}\" aria-pressed=\"{selected}\"><span class=\"history-row__head\"><strong>{display_title}</strong>{badge}</span><small>{project}</small></button></li>").unwrap();
+                let thumb = item_query(item)
+                    .and_then(|q| {
+                        item["files"]
+                            .as_array()?
+                            .iter()
+                            .find(|f| f["image"] == true)
+                            .and_then(|f| f["name"].as_str())
+                            .map(|name| format!("/api/history/file?{q}&name={}", url_value(name)))
+                    })
+                    .map(|src| format!("<span class=\"history-row__thumb\"><img src=\"{}\" alt=\"\" loading=\"lazy\"></span>", escape(&src)))
+                    .unwrap_or_else(|| "<span class=\"history-row__thumb history-row__thumb--icon\">📄</span>".to_owned());
+                write!(html, "<li><button type=\"button\" class=\"history-row-btn\" data-history-index=\"{index}\" aria-pressed=\"{selected}\">{thumb}<span class=\"history-row__main\"><span class=\"history-row__head\"><strong>{display_title}</strong>{badge}</span><small>{project}</small></span></button></li>").unwrap();
             }
             html.push_str("</ul>");
         }
@@ -466,43 +477,22 @@ fn render_detail(data: &Value) {
     let raw_title = item["title"].as_str().unwrap_or_default();
     let title = escape(tool_label(raw_title));
     let tool = escape(tool_label(item["tool"].as_str().unwrap_or_default()));
+    let project = text(item, "projectName");
     let timestamp = item["timestamp"].as_u64().unwrap_or_default();
-    let mut content = format!("<header class=\"history-detail__header\"><div><h2>{title}</h2><p>{tool} · <time data-history-date=\"{timestamp}\"></time></p></div><div class=\"history-detail__actions\">");
-    if item["id"]
-        .as_str()
-        .is_some_and(|id| !id.starts_with("visual:"))
-    {
-        content.push_str("<button type=\"button\" class=\"btn-primary\" data-continue-history>继续编辑</button>");
-    } else if item["tool"]
-        .as_str()
-        .and_then(super::visual_catalog::find)
-        .is_some()
-    {
-        write!(content, "<button type=\"button\" class=\"btn-primary\" data-visual-history data-project=\"{}\" data-item=\"{}\">继续编辑</button>",
-            text(item, "projectId"), text(item, "id")).unwrap();
-    }
-    if item["status"] != "confirmed" {
-        content.push_str("<button type=\"button\" class=\"btn-primary\" data-confirm-history>确认成品</button>");
-    }
-    if item["files"].as_array().is_some_and(|files| files.iter().any(|file| file["image"] == true))
-        && item["id"].as_str().is_some_and(|id| id.starts_with("visual:") || id.starts_with("text-tool::"))
-    {
-        write!(content, "<button type=\"button\" data-local-publishing-draft data-project=\"{}\" data-artifact=\"{}\">整理本地草稿</button>",
-            text(item, "projectId"), text(item, "id")).unwrap();
-    }
-    if item["id"] != "normalized" {
-        write!(content, "<button type=\"button\" class=\"btn-danger\" data-history-trash data-project=\"{}\" data-item=\"{}\">移入废纸篓</button>",
-            text(item, "projectId"), text(item, "id")).unwrap();
-    }
-    content.push_str("</div></header>");
+    let confirmed = item["status"] == "confirmed";
+    let status_text = if confirmed { "已确认成品" } else { "草稿" };
+    let files = item["files"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let image_count = files.iter().filter(|f| f["image"] == true).count();
+
+    let mut content = String::from("<div class=\"history-preview-grid\"><div class=\"history-preview-media\">");
     if let Some(body) = data["text"].as_str() {
-        write!(content, "<pre>{}</pre>", escape(body)).unwrap();
+        write!(content, "<pre class=\"history-preview-text\">{}</pre>", escape(body)).unwrap();
     }
     if let Some(message) = data["previewError"].as_str() {
         write!(content, "<p role=\"status\">{}</p>", escape(message)).unwrap();
     }
     content.push_str("<p data-history-reveal-status role=\"status\" hidden></p>");
-    for file in item["files"].as_array().into_iter().flatten() {
+    for file in files {
         let Some(name) = file["name"].as_str() else {
             continue;
         };
@@ -518,11 +508,46 @@ fn render_detail(data: &Value) {
         } else {
             write!(
                 content,
-                "<p><a href=\"{path}&amp;download=1\" download>下载 {name}</a> {reveal}</p>"
+                "<p class=\"history-file-row\"><a href=\"{path}&amp;download=1\" download>下载 {name}</a> {reveal}</p>"
             )
             .unwrap();
         }
     }
+    content.push_str("</div><section class=\"history-info\"><div class=\"history-info__head\">");
+    write!(content, "<div><h3>{title}</h3><p class=\"history-info__meta\">{tool} · <time data-history-date=\"{timestamp}\"></time> · {status_text}</p></div><div class=\"history-detail__actions\">").unwrap();
+    if item["id"]
+        .as_str()
+        .is_some_and(|id| !id.starts_with("visual:"))
+    {
+        content.push_str("<button type=\"button\" class=\"btn-primary\" data-continue-history>继续编辑</button>");
+    } else if item["tool"]
+        .as_str()
+        .and_then(super::visual_catalog::find)
+        .is_some()
+    {
+        write!(content, "<button type=\"button\" class=\"btn-primary\" data-visual-history data-project=\"{}\" data-item=\"{}\">继续编辑</button>",
+            text(item, "projectId"), text(item, "id")).unwrap();
+    }
+    if item["id"] != "normalized" {
+        write!(content, "<button type=\"button\" class=\"btn-danger\" data-history-trash data-project=\"{}\" data-item=\"{}\">移入废纸篓</button>",
+            text(item, "projectId"), text(item, "id")).unwrap();
+    }
+    content.push_str("</div></div><section class=\"history-facts-card\"><h4>生成说明</h4><dl class=\"history-facts\">");
+    write!(content, "<div><dt>工具</dt><dd>{tool}</dd></div><div><dt>项目</dt><dd>{project}</dd></div><div><dt>状态</dt><dd>{status_text}</dd></div>").unwrap();
+    if image_count > 0 {
+        write!(content, "<div><dt>张数</dt><dd>{image_count} 张</dd></div>").unwrap();
+    }
+    content.push_str("</dl><div class=\"history-detail__actions history-facts-card__actions\">");
+    if !confirmed {
+        content.push_str("<button type=\"button\" data-confirm-history>确认成品</button>");
+    }
+    if image_count > 0
+        && item["id"].as_str().is_some_and(|id| id.starts_with("visual:") || id.starts_with("text-tool::"))
+    {
+        write!(content, "<button type=\"button\" data-local-publishing-draft data-project=\"{}\" data-artifact=\"{}\">整理本地草稿</button>",
+            text(item, "projectId"), text(item, "id")).unwrap();
+    }
+    content.push_str("</div></section></section></div>");
     markup(DETAIL, &content);
 }
 

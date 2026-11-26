@@ -2183,6 +2183,98 @@ body:not(.auto-review-available) [data-auto-review] { display: none; }
   white-space: nowrap;
   padding: 0 10px;
 }
+
+/* 15. 创作记录：旧版列表行缩略图 + 右侧左图右信息卡 */
+#history-list li button.history-row-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.history-row__thumb {
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #F4F4F6;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+}
+.history-row__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.history-row__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.history-preview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(240px, 0.85fr);
+  gap: 22px;
+  align-items: start;
+}
+.history-info {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.history-info__head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.history-info__head h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #1C1C1E;
+}
+.history-info__meta {
+  margin: 0;
+  font-size: 12px;
+  color: rgba(28, 28, 30, 0.52);
+}
+.history-facts-card {
+  padding: 14px 16px;
+  border: 1px solid rgba(28, 28, 30, 0.08);
+  border-radius: 12px;
+  background: #FAFAFA;
+}
+.history-facts-card h4 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1C1C1E;
+}
+.history-facts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.history-facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+}
+.history-facts dt { color: rgba(28, 28, 30, 0.52); }
+.history-facts dd { margin: 0; color: rgba(28, 28, 30, 0.88); font-weight: 500; }
+.history-facts-card__actions {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(28, 28, 30, 0.06);
+}
+@media (max-width: 960px) {
+  .history-preview-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .app-shell-v2[data-products-chat="1"] #products-page .top-tabs-stage {
   padding: 6px 14px 18px;
   background: #FAFAFA;
