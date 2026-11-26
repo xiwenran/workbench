@@ -133,6 +133,13 @@ try {
     await copy(path.join(desktop, 'renderer', name), path.join(resources, 'renderer', name));
   }
   await copy(wasm, path.join(resources, 'renderer/workbench.wasm'));
+  for (const rel of [
+    'animation-effects/runtime.js',
+    'animation-effects/catalog.json',
+    ...['camera', 'lp', 'motion', 'motion2', 'photo', 'ui'].map(pack => `animation-effects/packs/${pack}/pack.js`),
+  ]) {
+    await copy(path.join(desktop, 'renderer', rel), path.join(resources, 'renderer', rel));
+  }
   const previews = path.join(resources, 'renderer/workflow-previews');
   execFileSync(path.resolve(executable), ['--prepare-visual-previews', path.join(root, 'web/public/workflow-previews'), previews]);
   candidate.previewCount = (await readdir(previews)).length;
