@@ -691,6 +691,8 @@ const dom = {
     composerApprovalMode.title = composerApprovalMode.textContent;
     legacySendPolicy.textContent = state.legacyNotice || '';
     legacySendPolicy.hidden = !legacySendPolicy.textContent;
+    const legacyPolicyBar = document.getElementById('legacy-policy-bar');
+    if (legacyPolicyBar) legacyPolicyBar.hidden = !legacySendPolicy.textContent;
     composerSelection = state.selection;
     composerThread = state.thread;
     filterConversationList();
@@ -708,6 +710,8 @@ const dom = {
     compactThread.hidden = !state.canCompact && !state.compacting;
     compactThread.disabled = state.compacting;
     compactThread.textContent = state.compacting ? '正在压缩…' : '压缩会话';
+    const quotaDetails = document.getElementById('composer-quota');
+    if (quotaDetails) quotaDetails.dataset.compacting = state.compacting ? '1' : '';
     turnQueue.hidden = !state.queue && !state.cancelledQueue;
     cancelQueuedTurn.disabled = state.cancelling || (state.cancelledQueue && !state.canRestoreQueue);
     cancelQueuedTurn.textContent = state.cancelledQueue ? '取回原稿' : '取消并编辑';
@@ -7074,6 +7078,11 @@ try {
   });
   document.addEventListener('click', event => {
     if (approvalMenuEl?.open && !approvalMenuEl.contains(event.target)) approvalMenuEl.open = false;
+  });
+  document.getElementById('legacy-reopen-thread')?.addEventListener('click', () => {
+    const currentRow = currentThreadMenuButton()?.closest('.session-row');
+    const cwd = currentRow?.dataset.cwd || document.querySelector('#directory-list .project-card')?.getAttribute('title') || '';
+    if (cwd) transfer(cwd, wasm.create_auto_review_conversation);
   });
   if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     window.addEventListener('pointermove', event => {

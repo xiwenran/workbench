@@ -1658,3 +1658,189 @@ body:not(.auto-review-available) [data-auto-review] { display: none; }
   opacity: 0.42;
   cursor: not-allowed;
 }
+
+/* 10. 会话内方案 A：极简无框时间线（严格左对齐 + 复制靠右下角） */
+.conversation-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0 8px;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.conversation-reply--empty {
+  padding: 0;
+  gap: 0;
+}
+.conversation-reply__status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  margin: 0;
+  border: 0 !important;
+  background: transparent !important;
+  font-size: 12px;
+  color: rgba(28, 28, 30, 0.48);
+}
+.conversation-reply__status b {
+  font-weight: 500;
+  color: rgba(28, 28, 30, 0.58);
+}
+.conversation-reply__status b.conversation-reply__complete {
+  color: rgba(28, 28, 30, 0.58);
+}
+.conversation-reply__status b.conversation-reply__complete::before {
+  content: "✓ ";
+  color: #248A3D;
+  font-weight: 700;
+}
+.conversation-reply--empty .conversation-reply__status b::before {
+  content: "• ";
+  color: #D93025;
+}
+.conversation-reply__status span {
+  font-size: 12px;
+  color: rgba(28, 28, 30, 0.44);
+}
+.conversation-reply__status button[data-turn-process] {
+  margin-left: auto;
+  height: auto;
+  padding: 2px 6px;
+  border: 0 !important;
+  border-radius: 6px;
+  background: transparent !important;
+  color: rgba(28, 28, 30, 0.44);
+  font-size: 12px;
+  font-weight: 450;
+  cursor: pointer;
+}
+.conversation-reply__status button[data-turn-process]:hover {
+  background: rgba(28, 28, 30, 0.06) !important;
+  color: rgba(28, 28, 30, 0.82);
+}
+.conversation-reply__updates {
+  margin: 0;
+  padding: 0;
+  border: 0 !important;
+  background: transparent !important;
+}
+.conversation-reply__updates > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  font-size: 12px;
+  color: rgba(28, 28, 30, 0.46);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+.conversation-reply__updates > summary::-webkit-details-marker { display: none; }
+.conversation-reply__updates > summary::after {
+  content: " ▸";
+  font-size: 11px;
+}
+.conversation-reply__updates[open] > summary::after {
+  content: " ▾";
+}
+.conversation-reply__updates[open] > .message--assistant {
+  margin: 4px 0 6px 0;
+  padding: 2px 0 2px 12px;
+  border-left: 1.5px solid rgba(28, 28, 30, 0.12);
+  font-size: 12.5px;
+  color: rgba(28, 28, 30, 0.62);
+}
+.conversation-reply > .message--assistant {
+  margin: 0;
+  padding: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  text-align: left;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: rgba(28, 28, 30, 0.92);
+}
+.conversation-reply > .message--assistant > p:first-child { margin-top: 0; }
+.reply-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.reply-actions button[data-copy-reply] {
+  height: auto;
+  padding: 3px 8px;
+  border: 0 !important;
+  border-radius: 6px;
+  background: transparent !important;
+  color: rgba(28, 28, 30, 0.42);
+  font-size: 12px;
+  cursor: pointer;
+}
+.reply-actions button[data-copy-reply]:hover {
+  background: rgba(28, 28, 30, 0.06) !important;
+  color: rgba(28, 28, 30, 0.85);
+}
+
+/* 11. 压缩会话收纳进额度圆环弹窗 + 旧会话检查包极轻单行条 */
+#composer-quota[data-compacting="1"] > summary {
+  border-color: #1C1C1E;
+  animation: quota-pulse 1.2s ease-in-out infinite;
+}
+@keyframes quota-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+#composer-quota-content #compact-thread {
+  width: 100%;
+  margin-top: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid rgba(28, 28, 30, 0.12);
+  border-radius: 8px;
+  background: #F5F5F7;
+  color: #1C1C1E;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+#composer-quota-content #compact-thread:hover:not(:disabled) {
+  background: #EBEBED;
+}
+.composer-policy-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: #F5F5F7;
+  font-size: 11.5px;
+  color: rgba(28, 28, 30, 0.56);
+}
+.composer-policy-bar .composer-policy {
+  margin: 0;
+  color: inherit;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-policy-action {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #1C1C1E;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.composer-policy-action:hover {
+  background: rgba(28, 28, 30, 0.08);
+}

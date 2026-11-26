@@ -96,7 +96,12 @@ fn render_reply(output: &mut String, turn: &Value, items: &[Value], linked: bool
             _ => "已处理",
         };
         let completion = if status == "已处理" { " class=\"conversation-reply__complete\"" } else { "" };
-        write!(output, "<section class=\"conversation-reply\"><header class=\"conversation-reply__status\"><b{completion}>{status}</b>").unwrap();
+        let reply_class = if replies.is_empty() {
+            "conversation-reply conversation-reply--empty"
+        } else {
+            "conversation-reply"
+        };
+        write!(output, "<section class=\"{reply_class}\"><header class=\"conversation-reply__status\"><b{completion}>{status}</b>").unwrap();
         let segments = [(thinking, "段思考"), (replies.len(), "段文字"), (tools, "个工具")];
         let summary = segments.into_iter().filter(|(count, _)| *count > 0).map(|(count, name)| format!("{count} {name}")).collect::<Vec<_>>().join(" · ");
         if !summary.is_empty() {
