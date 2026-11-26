@@ -139,62 +139,58 @@
         </section>
       </aside>
     </div>
-    <main id="settings-page" class="rongjing-page settings-shell" data-settings-section="all" hidden>
+    <main id="settings-page" class="rongjing-page settings-shell" data-settings-section="projects" hidden>
       <aside class="module-subnav settings-nav" aria-label="设置分区">
         <nav>
-          <button type="button" data-settings-tab="all" aria-current="page"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg></span><span class="settings-nav__text"><strong>全部设置</strong><small>账号、项目、发布与连接</small></span></button>
-          <button type="button" data-settings-tab="account"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="4" y="6" width="12" height="9" rx="2.5"/><path d="M10 3v3M7.5 10.5h.01M12.5 10.5h.01"/></svg></span><span class="settings-nav__text"><strong>账号与额度</strong><small>AI 引擎连接与账号状态</small></span></button>
-          <button type="button" data-settings-tab="projects"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3.5l1.4 1.6H16A1.5 1.5 0 0 1 17.5 7v7.5A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5z"/></svg></span><span class="settings-nav__text"><strong>项目管理</strong><small>登记与管理项目目录</small></span></button>
+          <button type="button" data-settings-tab="account"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="4" y="6" width="12" height="9" rx="2.5"/><path d="M10 3v3M7.5 10.5h.01M12.5 10.5h.01"/></svg></span><span class="settings-nav__text"><strong>账号与额度</strong><small id="settings-nav-account-desc">AI 引擎连接与额度</small></span><span class="settings-nav__dot" id="settings-nav-account-dot" aria-hidden="true"></span></button>
+          <button type="button" data-settings-tab="projects" aria-current="page"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3.5l1.4 1.6H16A1.5 1.5 0 0 1 17.5 7v7.5A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5z"/></svg></span><span class="settings-nav__text"><strong>项目管理</strong><small id="settings-nav-project-desc">登记与管理项目目录</small></span></button>
           <button type="button" data-settings-tab="sidebar"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7.5 4v12"/></svg></span><span class="settings-nav__text"><strong>侧栏导航</strong><small>显示或隐藏左栏入口</small></span></button>
-          <button type="button" data-settings-tab="publishing"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M16.5 3.5L9 11M16.5 3.5l-4.5 13-3-5.5-5.5-3z"/></svg></span><span class="settings-nav__text"><strong>发布与商品</strong><small>发布账号、飞书与店铺设置</small></span></button>
-          <button type="button" data-settings-tab="connections"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M8.5 11.5l3-3M7 13l-1.5 1.5a2.5 2.5 0 0 1-3.5-3.5L3.5 9.5M13 7l1.5-1.5a2.5 2.5 0 0 1 3.5 3.5L16.5 10.5"/></svg></span><span class="settings-nav__text"><strong>外部连接</strong><small>GitHub 与微信接收</small></span></button>
-          <button type="button" data-settings-tab="data"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="5.5" rx="6" ry="2.2"/><path d="M4 5.5v9c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2v-9M4 10c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2"/></svg></span><span class="settings-nav__text"><strong>会话与数据</strong><small>归档会话与恢复</small></span></button>
-          <button type="button" data-settings-tab="about"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M10 9v4.5M10 6.5h.01"/></svg></span><span class="settings-nav__text"><strong>关于工作台</strong><small>架构、引擎与版本信息</small></span></button>
+          <button type="button" data-settings-tab="data"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="5.5" rx="6" ry="2.2"/><path d="M4 5.5v9c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2v-9M4 10c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2"/></svg></span><span class="settings-nav__text"><strong>会话与数据</strong><small>归档、导入与存储</small></span></button>
+          <button type="button" data-settings-tab="publishing"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M16.5 3.5L9 11M16.5 3.5l-4.5 13-3-5.5-5.5-3z"/></svg></span><span class="settings-nav__text"><strong>发布账号</strong><small>账号、发布渠道与商品店铺</small></span></button>
+          <button type="button" data-settings-tab="connections"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M8.5 11.5l3-3M7 13l-1.5 1.5a2.5 2.5 0 0 1-3.5-3.5L3.5 9.5M13 7l1.5-1.5a2.5 2.5 0 0 1 3.5 3.5L16.5 10.5"/></svg></span><span class="settings-nav__text"><strong>外部连接</strong><small>GitHub、飞书、网盘与蚁小二</small></span></button>
+          <button type="button" data-settings-tab="wechat"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3.5 9.2c0-2.9 2.8-5.2 6.3-5.2s6.3 2.3 6.3 5.2-2.8 5.2-6.3 5.2c-.8 0-1.6-.1-2.3-.4L4.2 15.5l.8-2.4c-.9-.9-1.5-2.3-1.5-3.9z"/></svg></span><span class="settings-nav__text"><strong>微信</strong><small>绑定与会话</small></span></button>
+          <button type="button" data-settings-tab="about"><span class="settings-nav__icon" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M10 9v4.5M10 6.5h.01"/></svg></span><span class="settings-nav__text"><strong>关于工作台</strong><small>名称、保存位置与版本</small></span></button>
         </nav>
       </aside>
       <section class="module-stage">
-        <header class="rongjing-header settings-stage-header"><h1 id="settings-section-title">全部设置</h1></header>
+        <header class="rongjing-header settings-stage-header"><h1 id="settings-section-title">项目管理</h1></header>
         <div class="settings-main">
           <div class="settings-main__inner">
           <section class="settings-group" data-settings-group="account">
-            <div class="settings-section-label">账号与额度</div>
             <section class="settings-card">
-              <h2>内置 AI 引擎</h2>
+              <h2>OpenAI 连接</h2>
               <div class="settings-row">
                 <span>连接状态</span>
-                <div class="settings-inline-actions"><span id="settings-account-status">正在检查…</span><button type="button" id="settings-account-action">检查连接</button></div>
+                <div class="settings-inline-actions"><span id="settings-account-status">正在检查…</span><button type="button" id="settings-account-action">刷新状态</button></div>
               </div>
-              <div class="settings-row">
-                <span>账号额度</span>
-                <span id="settings-rate-limits">在对话输入区右侧点击额度图标查看实时窗口。</span>
+              <div class="settings-row" id="settings-account-email-row" hidden>
+                <span>登录账号</span>
+                <span id="settings-account-email"></span>
+              </div>
+              <div class="settings-quota-block">
+                <h3 class="settings-quota-block__title">账号额度</h3>
+                <div id="settings-quota-list" class="settings-quota-list"><p class="empty-sessions">正在读取账号额度…</p></div>
               </div>
             </section>
           </section>
           <section class="settings-group" data-settings-group="projects">
-            <div class="settings-section-label">项目管理</div>
             <section class="settings-card">
               <div class="settings-card__head">
                 <h2>项目文件夹</h2>
-                <button type="button" id="settings-add-directory" class="btn-primary">添加项目目录</button>
+                <button type="button" id="settings-add-directory" class="btn-primary">登记已有文件夹</button>
               </div>
               <div id="settings-project-list" class="settings-project-list"></div>
             </section>
           </section>
           <section class="settings-group" data-settings-group="sidebar">
-            <div class="settings-section-label">侧栏导航</div>
             <div id="sidebar-settings"></div>
           </section>
           <section class="settings-group" data-settings-group="publishing">
-            <div class="settings-section-label">发布与商品</div>
             <section class="settings-card">
               <h2>发布账号与排期</h2>
               <div class="settings-row">
                 <span>蚁小二连接</span>
                 <div class="settings-inline-actions"><span>团队编号、客户端编号与 API 凭据</span><button type="button" id="settings-open-yixiaoer" data-yixiaoer-settings="">配置蚁小二</button></div>
-              </div>
-              <div class="settings-row">
-                <span>飞书发布表格</span>
-                <div class="settings-inline-actions"><span>多维表格应用 ID、文档链接与平台表 ID</span><button type="button" id="settings-open-feishu" data-feishu-settings="">配置飞书表格</button></div>
               </div>
               <div class="settings-row">
                 <span>比特浏览器</span>
@@ -211,20 +207,26 @@
             </section>
           </section>
           <section class="settings-group" data-settings-group="connections">
-            <div class="settings-section-label">外部连接</div>
             <div id="github-settings"></div>
+            <section class="settings-card">
+              <h2>飞书发布表格</h2>
+              <div class="settings-row">
+                <span>多维表格连接</span>
+                <div class="settings-inline-actions"><span>应用 ID、文档链接与平台表 ID</span><button type="button" id="settings-open-feishu" data-feishu-settings="">配置飞书表格</button></div>
+              </div>
+            </section>
+          </section>
+          <section class="settings-group" data-settings-group="wechat">
             <div id="wechat-import-settings"></div>
           </section>
           <section class="settings-group" data-settings-group="data">
-            <div class="settings-section-label">会话与数据</div>
             <details id="archives" class="settings-card" open><summary>归档会话</summary><div id="archive-list"></div></details>
           </section>
           <section class="settings-group" data-settings-group="about">
-            <div class="settings-section-label">关于工作台</div>
             <section class="settings-card">
-              <h2>工作台</h2>
+              <h2>关于工作台</h2>
               <div class="settings-row"><span>版本</span><span id="settings-app-version">v1.1.0 (Tauri 2 + Rust/WASM)</span></div>
-              <div class="settings-row"><span>视觉基准</span><span>2026-11-18 黑白极简 + 左栏彩色图标</span></div>
+              <div class="settings-row"><span>架构</span><span>Tauri 2 桌面宿主 + Rust/WASM 渲染器</span></div>
             </section>
           </section>
           </div>
@@ -417,7 +419,7 @@
         <section class="mobile-section">
           <div class="mobile-sidebar__head">
             <h2>常用音乐</h2>
-            <button type="button" id="mobile-refresh" class="text-action">刷新</button>
+            <button type="button" id="mobile-refresh" class="visually-hidden">刷新</button>
           </div>
           <p id="mobile-notice" class="directory-notice" role="status"></p>
           <details class="mobile-add-music"><summary>＋ 添加常用音乐</summary>
@@ -428,21 +430,22 @@
               <button type="submit" class="btn-primary">保存并设为默认</button>
             </form>
           </details>
-          <label class="mobile-field" style="margin-top:8px"><span class="visually-hidden">默认音乐</span><select id="mobile-default-music" aria-label="默认音乐"></select></label>
+          <select id="mobile-default-music" class="visually-hidden" aria-label="默认音乐"></select>
+          <div id="mobile-music-cards" class="mobile-music-cards"></div>
         </section>
-        <section class="mobile-section mobile-notes-section">
-          <div class="mobile-pick-actions">
-            <button type="button" id="mobile-pick-images">选图片</button>
-            <button type="button" id="mobile-pick-folder">选目录</button>
-          </div>
+        <section class="mobile-section mobile-notes-section" aria-label="本次笔记">
           <div id="mobile-notes" aria-live="polite"></div>
         </section>
         <p class="mobile-footnote">存入草稿并验收后，本次图片统一移入废纸篓。</p>
       </aside>
-      <section class="module-stage">
-        <header class="rongjing-header"><h1>抖音草稿 · 本次任务</h1></header>
-        <section class="product-workspace">
-          <section id="mobile-task" hidden>
+      <section class="module-stage mobile-main-stage">
+        <div class="mobile-stage-body">
+          <div class="visual-hero" id="mobile-empty-hero">
+            <span class="workbench-mascot" aria-hidden="true"><svg viewBox="0 0 100 100" focusable="false"><circle class="workbench-mascot__body" cx="50" cy="52" r="46"/><path class="workbench-mascot__shine" d="M7.93 53.47A42.1 42.1 0 0 1 51.47 9.93A48 48 0 0 0 7.93 53.47Z"/><g class="workbench-mascot__gaze"><rect class="workbench-mascot__eye" x="33" y="32" width="10" height="28" rx="5"/><rect class="workbench-mascot__eye" x="57" y="32" width="10" height="28" rx="5"/></g></svg></span>
+            <h2>抖音草稿</h2>
+            <p>拖入素材或描述要求，制作完成后我会存入手机草稿。</p>
+          </div>
+          <section id="mobile-task" class="mobile-task-card" hidden>
             <div class="mobile-task-bar">
               <label>本次笔记<select id="mobile-task-note"></select></label>
               <button type="button" id="mobile-open-conversation">带入会话</button>
@@ -451,7 +454,7 @@
               <label>标题<input name="title" maxlength="100" required></label>
               <label>五个话题（以空格分隔）<input name="tags" required></label>
               <label>封面课题<input name="coverText" maxlength="100" required></label>
-              <button type="submit">存入手机草稿</button>
+              <button type="submit" class="btn-primary">存入手机草稿</button>
             </form>
             <div class="mobile-task-actions">
               <button type="button" id="mobile-task-resume" hidden>继续原手机任务</button>
@@ -464,7 +467,21 @@
               <button type="button" id="mobile-review-approve" disabled>确认验收并移动原图</button>
             </section>
           </section>
-        </section>
+        </div>
+        <div class="products-composer-bar mobile-composer-bar">
+          <div class="products-composer-bar__top">
+            <span class="composer-project-pill"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 4.3A1.3 1.3 0 0 1 3.5 3h3l1.2 1.4h4.8A1.3 1.3 0 0 1 13.8 5.7v6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3z"/></svg><span>抖音草稿</span></span>
+            <div class="products-composer-bar__actions">
+              <button type="button" id="mobile-pick-images">添加图片</button>
+              <button type="button" id="mobile-pick-folder">添加目录</button>
+            </div>
+          </div>
+          <textarea class="products-composer-input" id="mobile-draft-input" rows="2" placeholder="拖入或粘贴素材，或描述笔记制作要求；成品会加入本次笔记…"></textarea>
+          <div class="products-composer-bar__foot">
+            <div class="products-composer-bar__left"><span class="composer-static-plus" aria-hidden="true">＋</span><span class="composer-static-approval">帮我批准</span></div>
+            <div class="products-composer-bar__right"><span class="composer-static-quota" aria-hidden="true"><svg class="quota-ring" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.5"/></svg></span><button type="button" id="mobile-send-btn" class="composer-send composer-send--circle" aria-label="开始抖音草稿对话" title="开始抖音草稿对话"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V5M5.5 9.5L10 5l4.5 4.5"/></svg></button></div>
+          </div>
+        </div>
       </section>
     </main>
     <main id="products-page" class="rongjing-page top-tabs-page" data-product-section="templates" hidden>
@@ -721,18 +738,52 @@
         </form>
       </dialog>
     </main>
-    <main id="skills-page" class="rongjing-page top-tabs-page" hidden>
+    <main id="skills-page" class="rongjing-page top-tabs-page skills-v2" data-skills-tab="animation" hidden>
       <header class="top-tabs-bar">
-        <nav class="top-segmented" aria-label="扩展技能视图">
-          <button type="button" id="skills-tab-list" aria-current="page">技能清单</button>
-          <button type="button" id="plugins-toggle" aria-pressed="false">本地插件</button>
+        <nav class="top-segmented" aria-label="技能分类">
+          <button type="button" data-skills-cat="animation" aria-current="page">动画效果</button>
+          <button type="button" data-skills-cat="绘图技能">绘图技能</button>
+          <button type="button" data-skills-cat="视频技能">视频技能</button>
+          <button type="button" data-skills-cat="文案技能">文案技能</button>
+          <button type="button" data-skills-cat="其他技能">其他技能</button>
         </nav>
-        <span id="skills-section-title" class="visually-hidden">技能清单</span>
+        <div class="top-tabs-bar__actions">
+          <button type="button" id="skills-tab-list" class="visually-hidden">技能清单</button>
+          <button type="button" id="plugins-toggle" class="skills-plugins-tab" aria-pressed="false">插件</button>
+        </div>
+        <span id="skills-section-title" class="visually-hidden">动画效果</span>
       </header>
-      <section class="module-stage top-tabs-stage">
-        <section class="skills-list" id="skills-list" aria-label="技能清单" aria-live="polite"></section>
+      <section class="module-stage top-tabs-stage skills-stage-v2">
+        <div id="skills-animation-pane" class="skills-animation-pane">
+          <div class="animation-toolbar">
+            <div id="animation-pack-tabs" class="animation-pack-tabs" role="group" aria-label="动效分类"></div>
+            <input id="animation-search" type="search" placeholder="搜索名称或编号" aria-label="搜索动画效果">
+          </div>
+          <div id="animation-scroll" class="animation-scroll">
+            <div id="animation-cards-grid" class="animation-cards-grid"></div>
+          </div>
+          <div class="products-composer-bar skills-composer-bar">
+            <div class="products-composer-bar__top">
+              <span class="composer-project-pill"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 4.3A1.3 1.3 0 0 1 3.5 3h3l1.2 1.4h4.8A1.3 1.3 0 0 1 13.8 5.7v6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3z"/></svg><span>内容创作</span></span>
+              <div class="products-composer-bar__actions"><button type="button" id="skills-new-chat">新会话</button><button type="button" id="skills-chat-history">会话记录 ⌄</button></div>
+            </div>
+            <textarea class="products-composer-input" id="animation-draft-input" rows="2" placeholder="从上方预览卡挑选效果，选中的编号会带入会话。描述要制作或修改的画面…"></textarea>
+            <div class="products-composer-bar__foot">
+              <div class="products-composer-bar__left"><span class="composer-static-plus" aria-hidden="true">＋</span><span class="composer-static-approval">帮我批准</span></div>
+              <div class="products-composer-bar__right"><span class="composer-static-quota" aria-hidden="true"><svg class="quota-ring" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.5"/></svg></span><button type="button" id="animation-send-btn" class="composer-send composer-send--circle" aria-label="带入对话制作画面" title="带入对话制作画面"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V5M5.5 9.5L10 5l4.5 4.5"/></svg></button></div>
+            </div>
+          </div>
+        </div>
+        <div id="skills-category-split" class="skills-category-split" hidden>
+          <div id="skills-category-list" class="skills-category-list"></div>
+          <div id="skills-category-detail" class="skills-category-detail"></div>
+        </div>
+        <section class="skills-list visually-hidden" id="skills-list" aria-label="技能清单" aria-live="polite"></section>
         <section class="skills-list" id="plugins-list" aria-label="本地插件" aria-live="polite" hidden></section>
       </section>
+      <dialog id="animation-detail-dialog" aria-label="动画效果详情">
+        <div id="animation-detail-body"></div>
+      </dialog>
     </main>
     <main id="rongjing-page" class="rongjing-page top-tabs-page" data-rongjing-mode="templates" hidden>
       <header class="top-tabs-bar">

@@ -3557,3 +3557,479 @@ body:not(.auto-review-available) [data-auto-review] { display: none; }
   border-color: rgba(28, 28, 30, 0.14) !important;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.07) !important;
 }
+
+
+/* =========================================================
+   第三轮 5 项红框精准复刻样式（2026-11-27）
+   ========================================================= */
+
+/* 1. 图片创作：彻底覆盖 553 行 .visual-gallery img 的 120px/contain 灰边问题 */
+.visual-gallery .visual-style-card__thumb {
+  width: 66px !important;
+  height: 88px !important;
+  object-fit: cover !important;
+  object-position: center !important;
+  border-radius: 8px !important;
+  background: transparent !important;
+}
+.visual-style-card__head strong {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  line-height: 1.35;
+}
+.visual-style-card__desc {
+  -webkit-line-clamp: 3 !important;
+}
+.visual-style-card__more {
+  border-radius: 7px !important;
+  padding: 0 11px !important;
+  height: 25px !important;
+  border-color: rgba(28, 28, 30, 0.08) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+/* 2. 商品管理 / 抖音草稿 / 扩展技能：共用大圆角浮动输入框 + 圆形向上箭头发送键 */
+.products-composer-input {
+  width: 100%;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 4px 2px !important;
+  font-size: 13.5px !important;
+  line-height: 1.55;
+  resize: none !important;
+  background: transparent !important;
+}
+.products-composer-input::placeholder {
+  color: rgba(28, 28, 30, 0.36);
+}
+.products-composer-bar__left,
+.products-composer-bar__right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.composer-static-plus {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  font-size: 18px;
+  color: rgba(28, 28, 30, 0.56);
+}
+.composer-static-approval {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: rgba(28, 28, 30, 0.56);
+}
+.composer-static-approval::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.7'%3E%3Cpath d='M10 2.5L4 5v5c0 4 2.6 6.7 6 7.8 3.4-1.1 6-3.8 6-7.8V5l-6-2.5z'/%3E%3Cpath d='M7.5 10l1.8 1.8 3.4-3.6'/%3E%3C/svg%3E") center/contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.7'%3E%3Cpath d='M10 2.5L4 5v5c0 4 2.6 6.7 6 7.8 3.4-1.1 6-3.8 6-7.8V5l-6-2.5z'/%3E%3Cpath d='M7.5 10l1.8 1.8 3.4-3.6'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+.composer-static-approval::after {
+  content: "⌄";
+  font-size: 12px;
+  opacity: 0.56;
+  margin-top: -3px;
+}
+.composer-static-quota {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+}
+
+/* 3. 扩展技能：1:1 还原 144 个实时 Canvas 动效 5 列网格 + 4 分类双栏 + 右侧插件按钮 */
+.skills-plugins-tab {
+  height: 30px !important;
+  padding: 0 14px !important;
+  border: 0 !important;
+  border-radius: 9px !important;
+  background: transparent !important;
+  color: rgba(28, 28, 30, 0.58) !important;
+  font-size: 13px !important;
+}
+.skills-plugins-tab[aria-current="page"] {
+  background: #F3F3F5 !important;
+  color: #1C1C1E !important;
+  font-weight: 600 !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.skills-stage-v2 {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 24px 16px !important;
+  overflow: hidden !important;
+}
+.skills-animation-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+.animation-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.animation-pack-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.animation-pack-tabs button {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(28, 28, 30, 0.58);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.animation-pack-tabs button:hover {
+  color: #1C1C1E;
+}
+.animation-pack-tabs button.is-active {
+  background: #FFFFFF;
+  color: #1C1C1E;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+#animation-search {
+  flex: 0 0 180px;
+  height: 32px;
+  border-radius: 9px;
+  font-size: 12px;
+}
+.animation-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 2px 10px;
+}
+.animation-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 1180px) {
+  .animation-cards-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.anim-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid rgba(28, 28, 30, 0.06);
+  border-radius: 12px;
+  background: #FFFFFF;
+  overflow: hidden;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+.anim-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+.anim-card__canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #0F172A;
+  overflow: hidden;
+}
+.anim-card__canvas canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.anim-card__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px 9px;
+}
+.anim-card__text strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1C1C1E;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.anim-card__text small {
+  font-size: 11.5px;
+  color: rgba(28, 28, 30, 0.50);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.skills-composer-bar {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+.skills-category-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  gap: 16px;
+  overflow: hidden;
+  padding-top: 6px;
+}
+.skills-category-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  padding: 2px 4px 12px 2px;
+}
+.skills-cat-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 11px 13px;
+  border: 1px solid rgba(28, 28, 30, 0.06);
+  border-radius: 11px;
+  background: #FAFAFA;
+  text-align: left;
+  cursor: pointer;
+}
+.skills-cat-item.is-active {
+  background: #FFFFFF;
+  border-color: rgba(28, 28, 30, 0.10);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+.skills-cat-item strong { font-size: 13px; font-weight: 600; color: #1C1C1E; }
+.skills-cat-item small { font-size: 11.5px; color: rgba(28, 28, 30, 0.48); }
+.skill-detail-card {
+  padding: 20px 22px;
+  border: 1px solid rgba(28, 28, 30, 0.07);
+  border-radius: 14px;
+  background: #FFFFFF;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+}
+.skill-detail-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.skill-detail-card__head h2 { margin: 0 0 3px; font-size: 16px; font-weight: 600; }
+.skill-detail-card__head small { font-size: 12px; color: rgba(28, 28, 30, 0.48); }
+.skill-detail-card__desc { margin: 0; font-size: 13.5px; line-height: 1.75; color: rgba(28, 28, 30, 0.72); }
+#animation-detail-dialog {
+  width: min(460px, 90vw);
+  border: 1px solid rgba(28, 28, 30, 0.10);
+  border-radius: 14px;
+  padding: 20px 22px;
+}
+#animation-detail-dialog::backdrop { background: rgba(0, 0, 0, 0.24); }
+#animation-detail-dialog h2 { margin: 0 0 10px; font-size: 16px; }
+
+/* 4. 设置页：单分区精准展示 + 真实额度条 + 旧版轻文字项目管理操作 */
+#settings-page[data-settings-section="account"] .settings-group:not([data-settings-group="account"]),
+#settings-page[data-settings-section="projects"] .settings-group:not([data-settings-group="projects"]),
+#settings-page[data-settings-section="sidebar"] .settings-group:not([data-settings-group="sidebar"]),
+#settings-page[data-settings-section="data"] .settings-group:not([data-settings-group="data"]),
+#settings-page[data-settings-section="publishing"] .settings-group:not([data-settings-group="publishing"]),
+#settings-page[data-settings-section="connections"] .settings-group:not([data-settings-group="connections"]),
+#settings-page[data-settings-section="wechat"] .settings-group:not([data-settings-group="wechat"]),
+#settings-page[data-settings-section="about"] .settings-group:not([data-settings-group="about"]) {
+  display: none !important;
+}
+.settings-nav__dot {
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(28, 28, 30, 0.22);
+  flex: 0 0 auto;
+}
+.settings-nav__dot[data-ready="1"] { background: #22C55E; }
+.settings-quota-block {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(28, 28, 30, 0.06);
+}
+.settings-quota-block__title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(28, 28, 30, 0.72);
+}
+.settings-quota-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sc-quota {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #F7F7F8;
+}
+.sc-quota strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1C1C1E;
+}
+.sc-quota__line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 12px;
+  color: rgba(28, 28, 30, 0.68);
+}
+.sc-quota__bar {
+  display: inline-block;
+  width: 110px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(28, 28, 30, 0.10);
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+.sc-quota__bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #1C1C1E;
+}
+.settings-project-row__links {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+.settings-project-badge {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #F0F0F2;
+  color: rgba(28, 28, 30, 0.76);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.settings-link-btn {
+  border: 0 !important;
+  background: transparent !important;
+  padding: 2px 4px !important;
+  height: auto !important;
+  color: rgba(28, 28, 30, 0.62) !important;
+  font-size: 12.5px !important;
+  font-weight: 450;
+  cursor: pointer;
+}
+.settings-link-btn:hover {
+  color: #1C1C1E !important;
+  text-decoration: underline;
+}
+
+/* 5. 抖音草稿：左栏卡片式常用音乐 + 右侧纯白主区与底部大圆角输入卡 */
+.mobile-music-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.mobile-song-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 11px;
+  border: 1px solid rgba(28, 28, 30, 0.06);
+  border-radius: 10px;
+  background: #FFFFFF;
+}
+.mobile-song-card.is-default {
+  border-color: rgba(28, 28, 30, 0.18);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.05);
+}
+.mobile-song-card__text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mobile-song-card__text strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1C1C1E;
+}
+.mobile-song-card__text small {
+  font-size: 11px;
+  color: rgba(28, 28, 30, 0.48);
+}
+.mobile-song-card__star {
+  border: 0 !important;
+  background: transparent !important;
+  padding: 2px 4px !important;
+  font-size: 15px;
+  color: rgba(28, 28, 30, 0.28);
+  cursor: pointer;
+}
+.mobile-song-card__star.is-default {
+  color: #1C1C1E;
+}
+.mobile-main-stage {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 20px 28px !important;
+  background: #FFFFFF !important;
+}
+.mobile-stage-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+}
+.mobile-task-card {
+  width: min(100%, 680px);
+  padding: 16px 18px;
+  border: 1px solid rgba(28, 28, 30, 0.08);
+  border-radius: 14px;
+  background: #FFFFFF;
+}
+
+/* 统一所有复用 .products-composer-bar 的右上轻白胶囊按钮外观（扩展技能 / 抖音草稿 / 商品管理） */
+.products-composer-bar__actions button {
+  height: 28px !important;
+  padding: 0 11px !important;
+  border: 1px solid rgba(28, 28, 30, 0.10) !important;
+  border-radius: 999px !important;
+  background: #FFFFFF !important;
+  color: rgba(28, 28, 30, 0.80) !important;
+  font-size: 12px !important;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+.products-composer-bar__actions button:hover {
+  background: #F4F4F6 !important;
+  border-color: rgba(28, 28, 30, 0.18) !important;
+}

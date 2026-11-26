@@ -1232,6 +1232,23 @@ async fn route(
             (&Method::GET, "/workbench.css") => {
                 asset(&backend, "workbench.css", "text/css; charset=utf-8")
             }
+            (&Method::GET, "/animation-effects/runtime.js") => {
+                asset(&backend, "animation-effects/runtime.js", "text/javascript; charset=utf-8")
+            }
+            (&Method::GET, "/animation-effects/catalog.json") => {
+                asset(&backend, "animation-effects/catalog.json", "application/json; charset=utf-8")
+            }
+            (&Method::GET, path)
+                if path.starts_with("/animation-effects/packs/")
+                    && path.ends_with("/pack.js")
+                    && path.split('/').count() == 5
+                    && path
+                        .split('/')
+                        .nth(3)
+                        .is_some_and(|pack| !pack.is_empty() && pack.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')) =>
+            {
+                asset(&backend, &path[1..], "text/javascript; charset=utf-8")
+            }
             (&Method::GET, path) if crate::visual_catalog::preview_file(path).is_some() => {
                 visual_preview(&backend, &path[1..])
             }

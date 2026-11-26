@@ -1473,8 +1473,7 @@ function activateModule(module) {
     wasm.load_wechat_import_status();
   }
   if (module === 'skills') {
-    if (document.getElementById('plugins-list').hidden) wasm.load_skills(false);
-    else wasm.load_plugins(false);
+    window.__workbenchOpenSkills?.();
   }
   if (module === 'visual') wasm.open_visual();
   if (module === 'knowledge') afterKnowledgeReading(() => wasm.open_knowledge());
@@ -1523,6 +1522,8 @@ function bindMobileNotes() {
   function syncTask() {
     const note = picked();
     task.hidden = !note;
+    const emptyHero = document.getElementById('mobile-empty-hero');
+    if (emptyHero) emptyHero.hidden = Boolean(note);
     const reviewable = ['content_verified','verified'].includes(note?.phase) && note.status !== 'running' && !note.cleanup;
     taskForm.hidden = !note || Boolean(note.runId);
     inspect.hidden = !reviewable;
@@ -1544,13 +1545,40 @@ function bindMobileNotes() {
   }
   function setMusic(data) {
     music.replaceChildren();
-    for (const song of data.music) {
+    const list = Array.isArray(data?.music) ? data.music : [];
+    const cardsHost = document.getElementById('mobile-music-cards');
+    if (cardsHost) cardsHost.replaceChildren();
+    for (const song of list) {
       const option = document.createElement('option');
       option.value = song.id;
-      option.textContent = [song.name,song.artist,song.version,song.seconds && song.seconds + ' 秒'].filter(Boolean).join(' · ');
+      const meta = [song.artist, song.version, song.seconds && song.seconds + '秒'].filter(Boolean).join(' · ') || '未指定作者与版本';
+      option.textContent = `${song.name} · ${meta}`;
       music.append(option);
+      if (cardsHost) {
+        const isDef = data.selectedMusicId === song.id;
+        const card = document.createElement('div');
+        card.className = `mobile-song-card${isDef ? ' is-default' : ''}`;
+        const text = document.createElement('div');
+        text.className = 'mobile-song-card__text';
+        const strong = document.createElement('strong');
+        strong.textContent = song.name || '未命名音乐';
+        const small = document.createElement('small');
+        small.textContent = meta;
+        text.append(strong, small);
+        const star = document.createElement('button');
+        star.type = 'button';
+        star.className = `mobile-song-card__star${isDef ? ' is-default' : ''}`;
+        star.title = isDef ? '默认音乐' : '设为默认音乐';
+        star.textContent = isDef ? '★' : '☆';
+        star.addEventListener('click', () => {
+          music.value = song.id;
+          music.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        card.append(text, star);
+        cardsHost.append(card);
+      }
     }
-    music.value = data.selectedMusicId;
+    if (data?.selectedMusicId) music.value = data.selectedMusicId;
   }
   function render(data) {
     setMusic(data);
@@ -6923,27 +6951,397 @@ try {
   });
   const pluginsList = document.getElementById('plugins-list');
   const pluginDialog = document.getElementById('plugin-dialog');
-  const skillsTabList = document.getElementById('skills-tab-list');
+  const skillsListEl = document.getElementById('skills-list');
   const pluginsToggle = document.getElementById('plugins-toggle');
   const skillsSectionTitle = document.getElementById('skills-section-title');
-  const switchSkillsView = showPlugins => {
-    pluginsList.hidden = !showPlugins;
-    document.getElementById('skills-list').hidden = showPlugins;
-    pluginsToggle.setAttribute('aria-pressed', String(showPlugins));
-    if (showPlugins) {
-      pluginsToggle.setAttribute('aria-current', 'page');
-      skillsTabList?.removeAttribute('aria-current');
-      if (skillsSectionTitle) skillsSectionTitle.textContent = '本地插件';
-      wasm.load_plugins(false);
-    } else {
-      pluginsToggle.removeAttribute('aria-current');
-      skillsTabList?.setAttribute('aria-current', 'page');
-      if (skillsSectionTitle) skillsSectionTitle.textContent = '技能清单';
-      wasm.load_skills(false);
+  const skillsAnimPane = document.getElementById('skills-animation-pane');
+  const skillsCatSplit = document.getElementById('skills-category-split');
+  const skillsCatList = document.getElementById('skills-category-list');
+  const skillsCatDetail = document.getElementById('skills-category-detail');
+  const animPackTabs = document.getElementById('animation-pack-tabs');
+  const animSearch = document.getElementById('animation-search');
+  const animGrid = document.getElementById('animation-cards-grid');
+  const animDetailDialog = document.getElementById('animation-detail-dialog');
+  const animDetailBody = document.getElementById('animation-detail-body');
+  const animDraftInput = document.getElementById('animation-draft-input');
+
+  let activeSkillsTab = 'animation';
+  let activeSkillIndex = 0;
+  let animCatalog = null;
+  let animScriptsReady = false;
+  let animPack = 'all';
+  let animQuery = '';
+  let animObserver = null;
+  const animRafs = new Map();
+
+  const classifySkill = (name, desc) => {
+    if (/^(lark-|obsidian-|vercel-|team-feishu|skill-|session-|subagent-)|review|crawler|analysis|deploy/i.test(name)) return '其他技能';
+    if (/video|rongjing|bgm|music|clip/i.test(name)) return '视频技能';
+    if (/image|imagegen|draw|canvas|poster|cover|art|design|baby-book|material-export|ppt-redesign/i.test(name)) return '绘图技能';
+    if (/writ|copy|note|memo|script|article|mail|style|beikegao|jiaoan|doc-coauthor/i.test(name)) return '文案技能';
+    if (/视频(?!会议)|剪辑|配乐|口播/.test(desc)) return '视频技能';
+    if (/生图|出图|画图|插画|海报|封面图|配图/.test(desc)) return '绘图技能';
+    if (/文案|写作|逐字稿|讲稿|教案|备课稿|公众号文章/.test(desc)) return '文案技能';
+    return '其他技能';
+  };
+
+  const renderCategorizedSkills = () => {
+    if (!skillsCatList || !skillsCatDetail || !skillsListEl) return;
+    if (activeSkillsTab === 'animation' || activeSkillsTab === 'plugins') return;
+    const rawItems = [...skillsListEl.querySelectorAll('article')].map((art, idx) => {
+      const name = art.querySelector('h2')?.textContent?.trim() || '';
+      const desc = art.querySelector('p')?.textContent?.trim() || '';
+      const meta = art.querySelector('small')?.textContent?.trim() || '';
+      const toggleBtn = art.querySelector('button[data-skill-toggle]');
+      return {
+        idx,
+        name,
+        desc,
+        meta,
+        cat: classifySkill(name, desc),
+        toggleIdx: toggleBtn ? Number(toggleBtn.dataset.skillToggle) : null,
+        enabled: meta.includes('已启用'),
+      };
+    });
+    const inTab = rawItems.filter(item => item.cat === activeSkillsTab);
+    skillsCatList.replaceChildren();
+    skillsCatDetail.replaceChildren();
+    if (!inTab.length) {
+      const statusText = skillsListEl.querySelector('[role="status"], [role="alert"]')?.textContent || '这个分类暂时没有技能。';
+      const p = document.createElement('p');
+      p.className = 'empty-sessions';
+      p.textContent = statusText;
+      skillsCatList.append(p);
+      return;
+    }
+    if (activeSkillIndex >= inTab.length) activeSkillIndex = 0;
+    inTab.forEach((item, pos) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `skills-cat-item${pos === activeSkillIndex ? ' is-active' : ''}`;
+      const strong = document.createElement('strong');
+      strong.textContent = item.name;
+      const small = document.createElement('small');
+      small.textContent = item.meta;
+      btn.append(strong, small);
+      btn.addEventListener('click', () => {
+        activeSkillIndex = pos;
+        renderCategorizedSkills();
+      });
+      skillsCatList.append(btn);
+    });
+    const cur = inTab[activeSkillIndex];
+    if (cur) {
+      const card = document.createElement('div');
+      card.className = 'skill-detail-card';
+      const head = document.createElement('div');
+      head.className = 'skill-detail-card__head';
+      const titleBox = document.createElement('div');
+      const h2 = document.createElement('h2');
+      h2.textContent = cur.name;
+      const sm = document.createElement('small');
+      sm.textContent = cur.meta;
+      titleBox.append(h2, sm);
+      head.append(titleBox);
+      if (cur.toggleIdx !== null) {
+        const sw = document.createElement('input');
+        sw.type = 'checkbox';
+        sw.className = 'sc-switch-input';
+        sw.checked = cur.enabled;
+        sw.setAttribute('aria-label', `${cur.enabled ? '停用' : '启用'} ${cur.name}`);
+        sw.addEventListener('change', () => wasm.toggle_skill(cur.toggleIdx));
+        head.append(sw);
+      }
+      const body = document.createElement('p');
+      body.className = 'skill-detail-card__desc';
+      body.textContent = cur.desc || '暂无技能说明。';
+      card.append(head, body);
+      skillsCatDetail.append(card);
     }
   };
-  skillsTabList?.addEventListener('click', () => switchSkillsView(false));
-  pluginsToggle.addEventListener('click', () => switchSkillsView(true));
+  if (skillsListEl) {
+    new MutationObserver(renderCategorizedSkills).observe(skillsListEl, { childList: true, subtree: true });
+  }
+
+  const loadScriptOnce = src => new Promise((resolve, reject) => {
+    if (document.querySelector(`script[data-ae-src="${src}"]`)) { resolve(); return; }
+    const s = document.createElement('script');
+    s.src = src;
+    s.dataset.aeSrc = src;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error(src));
+    document.head.append(s);
+  });
+
+  const stopAnimCanvases = () => {
+    for (const id of animRafs.values()) cancelAnimationFrame(id);
+    animRafs.clear();
+    if (animObserver) { animObserver.disconnect(); animObserver = null; }
+  };
+
+  const renderAnimationGallery = () => {
+    if (!animCatalog || !animPackTabs || !animGrid) return;
+    stopAnimCanvases();
+    animPackTabs.replaceChildren();
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = animPack === 'all' ? 'is-active' : '';
+    allBtn.textContent = animPack === 'all' ? '✓ 全部' : '全部';
+    allBtn.addEventListener('click', () => { animPack = 'all'; renderAnimationGallery(); });
+    animPackTabs.append(allBtn);
+    for (const p of animCatalog.packs || []) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = animPack === p.pack ? 'is-active' : '';
+      b.textContent = p.title?.['zh-Hans'] || p.pack;
+      b.addEventListener('click', () => { animPack = p.pack; renderAnimationGallery(); });
+      animPackTabs.append(b);
+    }
+    const term = animQuery.trim().toLowerCase();
+    const list = (animCatalog.elements || []).filter(el => {
+      if (animPack !== 'all' && el.pack !== animPack) return false;
+      if (!term) return true;
+      return [el.id, el.name?.['zh-Hans'], el.name?.en, el.meaning?.['zh-Hans'], ...(el.tags || [])]
+        .some(v => String(v || '').toLowerCase().includes(term));
+    });
+    animGrid.replaceChildren();
+    if (!list.length) {
+      const empty = document.createElement('p');
+      empty.className = 'empty-sessions';
+      empty.textContent = '没有匹配的效果，试试其他名称或编号。';
+      animGrid.append(empty);
+      return;
+    }
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    animObserver = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const canvas = entry.target;
+        const old = animRafs.get(canvas);
+        if (old) { cancelAnimationFrame(old); animRafs.delete(canvas); }
+        if (!entry.isIntersecting || !animScriptsReady) continue;
+        const pack = canvas.dataset.pack;
+        const no = Number(canvas.dataset.no);
+        const cycle = Number(canvas.dataset.cycle) || 2.4;
+        const cell = window.MotionPrompt?.packs?.[pack]?.cells?.[no - 1];
+        const ctx = canvas.getContext('2d');
+        if (!cell || !ctx) continue;
+        const start = performance.now();
+        const paint = now => {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.save();
+          try { cell(ctx, canvas.width, canvas.height, reduced ? cycle * 0.4 : ((now - start) / 1000) % cycle); } catch {}
+          ctx.restore();
+          if (!reduced && animRafs.has(canvas)) {
+            animRafs.set(canvas, requestAnimationFrame(paint));
+          }
+        };
+        animRafs.set(canvas, requestAnimationFrame(paint));
+      }
+    }, { threshold: 0.05 });
+
+    for (const el of list) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'anim-card';
+      const wrap = document.createElement('span');
+      wrap.className = 'anim-card__canvas';
+      const canvas = document.createElement('canvas');
+      canvas.width = el.width || 320;
+      canvas.height = el.height || 180;
+      canvas.dataset.pack = el.pack;
+      canvas.dataset.no = el.no;
+      canvas.dataset.cycle = String(el.cycle || 2.4);
+      wrap.append(canvas);
+      const text = document.createElement('span');
+      text.className = 'anim-card__text';
+      const title = document.createElement('strong');
+      title.textContent = `#${el.id}  ${el.name?.['zh-Hans'] || el.name?.en || ''}`;
+      const mean = document.createElement('small');
+      mean.textContent = el.meaning?.['zh-Hans'] || '';
+      text.append(title, mean);
+      card.append(wrap, text);
+      card.addEventListener('click', () => {
+        if (!animDetailDialog || !animDetailBody) return;
+        animDetailBody.replaceChildren();
+        const h2 = document.createElement('h2');
+        h2.textContent = `#${el.id} ${el.name?.['zh-Hans'] || ''}`;
+        const p1 = document.createElement('p');
+        p1.textContent = el.summary?.['zh-Hans'] || el.meaning?.['zh-Hans'] || '';
+        const p2 = document.createElement('p');
+        p2.textContent = `适用场景：${el.use?.['zh-Hans'] || '视频与交互动效'}`;
+        const actions = document.createElement('div');
+        actions.className = 'dialog-actions';
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.textContent = '关闭';
+        closeBtn.addEventListener('click', () => animDetailDialog.close());
+        const useBtn = document.createElement('button');
+        useBtn.type = 'button';
+        useBtn.className = 'btn-primary';
+        useBtn.textContent = `选用 #${el.id}`;
+        useBtn.addEventListener('click', () => {
+          if (animDraftInput) {
+            animDraftInput.value = `请使用动画效果 #${el.id}「${el.name?.['zh-Hans'] || ''}」制作或修改画面：`;
+            animDraftInput.focus();
+          }
+          animDetailDialog.close();
+        });
+        actions.append(closeBtn, useBtn);
+        animDetailBody.append(h2, p1, p2, actions);
+        animDetailDialog.showModal();
+      });
+      animGrid.append(card);
+      animObserver.observe(canvas);
+    }
+  };
+
+  let animLoadPromise = null;
+  const ensureAnimationGallery = async () => {
+    if (!animCatalog) {
+      try {
+        const res = await fetch('/animation-effects/catalog.json', { credentials: 'same-origin' });
+        if (res.ok) animCatalog = await res.json();
+      } catch {}
+    }
+    if (!animCatalog) return;
+    if (!animScriptsReady && !animLoadPromise) {
+      animLoadPromise = loadScriptOnce('/animation-effects/runtime.js')
+        .then(() => Promise.all((animCatalog.packs || []).map(p => loadScriptOnce(`/animation-effects/packs/${p.pack}/pack.js`))))
+        .then(() => { animScriptsReady = true; })
+        .catch(() => { animLoadPromise = null; });
+    }
+    if (animLoadPromise) await animLoadPromise;
+    renderAnimationGallery();
+  };
+
+  animSearch?.addEventListener('input', () => {
+    animQuery = animSearch.value || '';
+    renderAnimationGallery();
+  });
+
+  const switchSkillsTab = tab => {
+    activeSkillsTab = tab;
+    activeSkillIndex = 0;
+    skillsPage.dataset.skillsTab = tab;
+    if (skillsSectionTitle) skillsSectionTitle.textContent = tab === 'animation' ? '动画效果' : tab === 'plugins' ? '插件' : tab;
+    for (const btn of skillsPage.querySelectorAll('[data-skills-cat]')) {
+      if (btn.dataset.skillsCat === tab) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    }
+    pluginsToggle.setAttribute('aria-pressed', String(tab === 'plugins'));
+    if (tab === 'plugins') pluginsToggle.setAttribute('aria-current', 'page');
+    else pluginsToggle.removeAttribute('aria-current');
+    if (skillsAnimPane) skillsAnimPane.hidden = tab !== 'animation';
+    if (skillsCatSplit) skillsCatSplit.hidden = tab === 'animation' || tab === 'plugins';
+    pluginsList.hidden = tab !== 'plugins';
+    if (tab === 'animation') {
+      void ensureAnimationGallery();
+    } else if (tab === 'plugins') {
+      stopAnimCanvases();
+      wasm.load_plugins(false);
+    } else {
+      stopAnimCanvases();
+      wasm.load_skills(false);
+      renderCategorizedSkills();
+    }
+  };
+  window.__workbenchOpenSkills = () => switchSkillsTab(activeSkillsTab);
+  skillsPage.addEventListener('click', event => {
+    const catBtn = event.target.closest('[data-skills-cat]');
+    if (catBtn) { switchSkillsTab(catBtn.dataset.skillsCat); return; }
+  });
+  pluginsToggle.addEventListener('click', () => switchSkillsTab('plugins'));
+  document.getElementById('animation-send-btn')?.addEventListener('click', () => {
+    const text = (animDraftInput?.value || '').trim();
+    activateModule('conversation');
+    if (text && draft) {
+      draft.value = text;
+      draft.dispatchEvent(new Event('input', { bubbles: true }));
+      draft.focus();
+    }
+  });
+  document.getElementById('skills-new-chat')?.addEventListener('click', () => activateModule('conversation'));
+  document.getElementById('skills-chat-history')?.addEventListener('click', () => activateModule('conversation'));
+  document.getElementById('mobile-send-btn')?.addEventListener('click', () => {
+    const inp = document.getElementById('mobile-draft-input');
+    const text = (inp?.value || '').trim();
+    activateModule('conversation');
+    if (text && draft) {
+      draft.value = text;
+      draft.dispatchEvent(new Event('input', { bubbles: true }));
+      draft.focus();
+    }
+  });
+
+  // 设置页：账号真实额度渲染 + 旧版轻文字项目管理操作
+  const formatRateLimitReset = resetsAt => {
+    if (!resetsAt) return '';
+    const ms = typeof resetsAt === 'number' ? (resetsAt < 1e12 ? resetsAt * 1000 : resetsAt) : Date.parse(resetsAt);
+    if (!Number.isFinite(ms)) return '';
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} 重置`;
+  };
+  const renderSettingsAccountQuota = async () => {
+    const quotaEl = document.getElementById('settings-quota-list');
+    const emailRow = document.getElementById('settings-account-email-row');
+    const emailEl = document.getElementById('settings-account-email');
+    const navDesc = document.getElementById('settings-nav-account-desc');
+    const navDot = document.getElementById('settings-nav-account-dot');
+    try {
+      const reply = await fetch('/api/codex/account/status', { credentials: 'same-origin', cache: 'no-store' });
+      if (!reply.ok) return;
+      const data = await reply.json();
+      const ready = data?.state === 'ready';
+      if (navDot) navDot.dataset.ready = ready ? '1' : '0';
+      if (navDesc) navDesc.textContent = ready ? '文字 已连接 · 内置出图 可用' : 'AI 连接未就绪';
+      if (emailRow && emailEl) {
+        const email = data?.account?.email || '';
+        const plan = data?.account?.planType || '';
+        emailEl.textContent = email ? `${email}${plan ? ` · ${plan}` : ''}` : '';
+        emailRow.hidden = !email;
+      }
+      if (!quotaEl) return;
+      const buckets = Array.isArray(data?.rateLimits) ? data.rateLimits : [];
+      if (!buckets.length) {
+        quotaEl.innerHTML = '<p class="empty-sessions">当前账号额度窗口暂未返回，点击上方「刷新状态」重试。</p>';
+        return;
+      }
+      quotaEl.replaceChildren(...buckets.map(bucket => {
+        const art = document.createElement('article');
+        art.className = 'sc-quota';
+        const title = document.createElement('strong');
+        title.textContent = bucket.limitName || '账号额度';
+        art.append(title);
+        for (const [idx, win] of [bucket.primary, bucket.secondary].entries()) {
+          if (!win) continue;
+          const used = Number(win.usedPercent);
+          const rem = Number.isFinite(used) ? Math.max(0, Math.min(100, Math.round(100 - used))) : null;
+          const mins = Number(win.windowDurationMins);
+          const period = Number.isFinite(mins) && mins > 0
+            ? (mins >= 1440 ? `${Math.round(mins / 1440)} 天额度` : `${Math.round(mins / 60)} 小时额度`)
+            : (idx === 0 ? '5 小时额度' : '7 天额度');
+          const reset = formatRateLimitReset(win.resetsAt);
+          const p = document.createElement('p');
+          p.className = 'sc-quota__line';
+          if (rem !== null) {
+            const bar = document.createElement('span');
+            bar.className = 'sc-quota__bar';
+            const fill = document.createElement('i');
+            fill.style.width = `${rem}%`;
+            bar.append(fill);
+            p.append(bar);
+          }
+          const txt = document.createElement('span');
+          txt.textContent = `${period}${rem !== null ? ` · 剩余 ${rem}%` : ''}${reset ? ` · ${reset}` : ''}`;
+          p.append(txt);
+          art.append(p);
+        }
+        return art;
+      }));
+    } catch {}
+  };
+
   document.getElementById('settings-page')?.addEventListener('click', event => {
     const jump = event.target.closest('[data-settings-jump]');
     if (jump) {
@@ -6957,7 +7355,8 @@ try {
     if (event.target.closest('#settings-account-action')) {
       const btn = document.querySelector('#account-actions button');
       if (btn) btn.click();
-      else wasm.start();
+      else wasm.refresh_account();
+      void renderSettingsAccountQuota();
       return;
     }
     const tab = event.target.closest('[data-settings-tab]');
@@ -6971,6 +7370,7 @@ try {
       if (btn === tab) btn.setAttribute('aria-current', 'page');
       else btn.removeAttribute('aria-current');
     }
+    if (section === 'account') void renderSettingsAccountQuota();
   });
   // 同步账号状态、项目文件夹列表与发布/商品设置弹窗 ID 到设置页与左栏底部状态
   const settingsAccountStatus = document.getElementById('settings-account-status');
@@ -6986,6 +7386,7 @@ try {
         railAiStatus.dataset.state = connected ? 'ready' : text ? 'offline' : 'checking';
         railAiStatusText.textContent = connected ? 'AI 已连接' : (text || 'AI 检查中');
       }
+      void renderSettingsAccountQuota();
     };
     syncAccount();
     new MutationObserver(syncAccount).observe(accountNoticeEl, { childList: true, characterData: true, subtree: true });
@@ -6993,34 +7394,64 @@ try {
   const syncSettingsProjects = () => {
     const target = document.getElementById('settings-project-list');
     const source = document.getElementById('directory-list');
+    const projNavDesc = document.getElementById('settings-nav-project-desc');
     if (!target || !source) return;
     const cards = [...source.querySelectorAll('.project-card')];
+    if (projNavDesc) projNavDesc.textContent = cards[0]?.querySelector('strong')?.textContent || '登记与管理项目目录';
     if (!cards.length) {
-      target.innerHTML = '<p class="empty-sessions">暂无已登记项目文件夹，点击右上角「添加项目目录」登记。</p>';
+      target.innerHTML = '<p class="empty-sessions">暂无已登记项目文件夹，点击右上角「登记已有文件夹」添加。</p>';
       return;
     }
-    target.replaceChildren(...cards.map(card => {
+    const activeProjectName = document.getElementById('thread-project')?.textContent?.trim() || '';
+    target.replaceChildren(...cards.map((card, idx) => {
       const row = document.createElement('div');
       row.className = 'settings-project-row';
       const info = document.createElement('div');
       info.className = 'settings-project-row__info';
+      const name = card.querySelector('strong')?.textContent || '未命名项目';
+      const cwd = card.getAttribute('title') || '';
       const title = document.createElement('strong');
-      title.textContent = card.querySelector('strong')?.textContent || '未命名项目';
+      title.textContent = name;
       const pathEl = document.createElement('small');
-      pathEl.textContent = card.getAttribute('title') || '';
+      pathEl.textContent = cwd;
       info.append(title, pathEl);
       const actions = document.createElement('div');
-      actions.className = 'settings-project-row__actions';
-      for (const btn of card.querySelectorAll('.project-card__actions button')) {
-        const clone = document.createElement('button');
-        clone.type = 'button';
-        clone.textContent = btn.textContent;
-        clone.addEventListener('click', () => {
-          activateModule('conversation');
-          btn.click();
-        });
-        actions.append(clone);
+      actions.className = 'settings-project-row__links';
+      if ((activeProjectName && activeProjectName === name) || (!activeProjectName && idx === 0)) {
+        const badge = document.createElement('span');
+        badge.className = 'settings-project-badge';
+        badge.textContent = '当前';
+        actions.append(badge);
       }
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'settings-link-btn';
+      openBtn.textContent = '打开对话';
+      openBtn.addEventListener('click', () => {
+        activateModule('conversation');
+        const autoBtn = card.querySelector('[data-auto-review]') || card.querySelector('.project-card__actions button');
+        if (autoBtn) autoBtn.click();
+      });
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'settings-link-btn';
+      removeBtn.textContent = '移出列表';
+      removeBtn.addEventListener('click', async () => {
+        if (!cwd) return;
+        removeBtn.disabled = true;
+        try {
+          const res = await fetch('/api/conversations/directories', {
+            method: 'DELETE',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ cwd }),
+          });
+          if (res.ok) wasm.start();
+        } finally {
+          removeBtn.disabled = false;
+        }
+      });
+      actions.append(openBtn, removeBtn);
       row.append(info, actions);
       return row;
     }));
