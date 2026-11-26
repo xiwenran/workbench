@@ -1105,9 +1105,9 @@ body:not(.auto-review-available) [data-auto-review] { display: none; }
   color: rgba(28, 28, 30, 0.56);
   letter-spacing: 0.02em;
 }
-.visual-gallery__grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.visual-middle .visual-gallery__grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   gap: 10px;
 }
 .visual-gallery__grid button {
@@ -2102,35 +2102,22 @@ body:not(.auto-review-available) [data-auto-review] { display: none; }
   border-radius: 10px;
 }
 
-/* 14. 抖音草稿 & 商品管理：复刻旧版内嵌实时 AI 对话三栏结构 */
-.app-shell-v2[data-mobile-chat="1"] {
-  grid-template-columns: 128px 256px minmax(0, 1fr);
-}
-.app-shell-v2[data-mobile-chat="1"] #mobile-page {
-  grid-column: 2;
-  grid-row: 1;
-  display: flex !important;
-  flex-direction: column;
+/* 14. 抖音草稿独立双栏（不串 AI 对话）与图片创作稳定宽度 */
+.mobile-v2:not([hidden]) {
+  display: grid !important;
+  grid-template-columns: 268px minmax(0, 1fr);
   height: 100%;
-  border-right: 1px solid rgba(28, 28, 30, 0.08);
-  background: #F5F5F5;
-}
-.app-shell-v2[data-mobile-chat="1"] .conversation-layout,
-.app-shell-v2[data-products-chat="1"] .conversation-layout {
-  grid-column: 3;
-  grid-row: 1;
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-.app-shell-v2[data-mobile-chat="1"] .conversation-layout > .sessions,
-.app-shell-v2[data-products-chat="1"] .conversation-layout > .sessions {
-  display: none;
+  min-height: 0;
+  background: #ffffff;
 }
 .mobile-v2 .mobile-sidebar {
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
   padding: 18px 14px 14px;
   gap: 14px;
+  border-right: 1px solid rgba(28, 28, 30, 0.08);
   background: #F5F5F5;
 }
 .mobile-v2 .mobile-sidebar__head h2 {
@@ -2161,27 +2148,20 @@ body:not(.auto-review-available) [data-auto-review] { display: none; }
   line-height: 1.5;
   color: rgba(28, 28, 30, 0.44);
 }
-.app-shell-v2[data-products-chat="1"] {
-  grid-template-columns: 128px 340px minmax(0, 1fr);
+#visual-page .visual-workbench {
+  display: grid;
+  grid-template-columns: 360px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
 }
-.app-shell-v2[data-products-chat="1"] #products-page {
-  grid-column: 2;
-  grid-row: 1;
-  border-right: 1px solid rgba(28, 28, 30, 0.08);
-  background: #FAFAFA !important;
+#visual-page .visual-params .visual-options select {
+  width: 100%;
+  min-width: 0;
 }
-.app-shell-v2[data-products-chat="1"] #products-page .top-tabs-bar {
-  padding: 14px 12px 8px;
-  gap: 8px;
-  background: #FAFAFA;
-}
-.app-shell-v2[data-products-chat="1"] #products-page .top-segmented button {
-  padding: 0 10px !important;
-  font-size: 12.5px !important;
-}
-.app-shell-v2[data-products-chat="1"] #products-page .top-tabs-bar__actions button {
-  white-space: nowrap;
-  padding: 0 10px;
+#visual-page .visual-editor-card {
+  margin: 0 auto;
 }
 
 /* 15. 创作记录：旧版列表行缩略图 + 右侧左图右信息卡 */

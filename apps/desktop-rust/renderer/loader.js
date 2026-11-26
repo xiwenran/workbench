@@ -1431,12 +1431,19 @@ function activateModule(module) {
   if (visualSubnav && module !== 'visual') visualSubnav.hidden = true;
   const appShell = document.querySelector('.app-shell-v2');
   if (appShell) {
-    appShell.dataset.visualChat = module === 'visual' ? '1' : '';
-    appShell.dataset.mobileChat = module === 'mobile' ? '1' : '';
-    appShell.dataset.productsChat = module === 'products' ? '1' : '';
+    appShell.dataset.visualChat = '';
+    appShell.dataset.mobileChat = '';
+    appShell.dataset.productsChat = '';
   }
-  document.querySelector('.conversation-layout').hidden =
-    module !== 'conversation' && module !== 'visual' && module !== 'mobile' && module !== 'products';
+  document.querySelector('.conversation-layout').hidden = module !== 'conversation';
+  if (module !== 'conversation') {
+    const inspector = document.getElementById('conversation-file-dialog');
+    if (inspector && !inspector.hidden) {
+      inspector.hidden = true;
+      const toggle = document.getElementById('conversation-inspector-toggle');
+      if (toggle) toggle.setAttribute('aria-expanded', 'false');
+    }
+  }
   for (const [button, name] of [[rongjingNav, 'rongjing'], [conversationNav, 'conversation'], [videoNav, 'video'], [visualNav, 'visual'], [publishingNav, 'publishing'], [productsNav, 'products'], [mobileNav,'mobile'], [researchNav, 'research'], [knowledgeNav, 'knowledge'], [historyNav, 'history'], [skillsNav, 'skills'], [settingsNav, 'settings']]) {
     if (!button) continue;
     const selected = module === name;
