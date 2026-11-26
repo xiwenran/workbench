@@ -1844,3 +1844,265 @@ body:not(.auto-review-available) [data-auto-review] { display: none; }
 .composer-policy-action:hover {
   background: rgba(28, 28, 30, 0.08);
 }
+
+/* 12. 旧版真实架构还原：顶部分段胶囊栏（图文合成、商品管理、内容雷达、扩展技能） */
+[hidden] { display: none !important; }
+.top-tabs-page:not([hidden]) {
+  display: flex !important;
+  flex-direction: column !important;
+  grid-template-columns: none !important;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #ffffff !important;
+}
+.top-tabs-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 24px 10px;
+  background: #ffffff;
+  -webkit-app-region: drag;
+}
+.top-tabs-bar button,
+.top-tabs-bar nav {
+  -webkit-app-region: no-drag;
+}
+.top-segmented {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #F4F4F6;
+  border: 0 !important;
+  width: auto !important;
+  height: auto !important;
+}
+.top-segmented button {
+  height: 30px;
+  padding: 0 14px !important;
+  border: 0 !important;
+  border-radius: 9px !important;
+  background: transparent !important;
+  color: rgba(28, 28, 30, 0.62) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: none !important;
+  transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+.top-segmented button:hover {
+  color: rgba(28, 28, 30, 0.9) !important;
+}
+.top-segmented button[aria-current="page"],
+.top-segmented button[aria-pressed="true"] {
+  background: #ffffff !important;
+  color: #1C1C1E !important;
+  font-weight: 600 !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 1px rgba(0, 0, 0, 0.04) !important;
+}
+.top-tabs-bar__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.top-tabs-bar__actions button {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid rgba(28, 28, 30, 0.12);
+  border-radius: 999px;
+  background: #ffffff;
+  color: rgba(28, 28, 30, 0.84);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.top-tabs-bar__actions button:hover { background: #F4F4F6; }
+.top-tabs-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 24px 28px;
+  background: #ffffff;
+}
+.top-tabs-stage__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 4px 0 14px;
+}
+.top-tabs-stage__head h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: #1C1C1E;
+}
+
+/* 图文合成：取消旧左竖栏，恢复纯净左右画布 */
+#rongjing-page .rongjing-tab-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 6px 24px 20px;
+  background: #ffffff;
+}
+#rongjing-page .rongjing-work {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 296px minmax(0, 1fr);
+  gap: 20px;
+  overflow: hidden;
+}
+#rongjing-page .rongjing-controls {
+  overflow: auto;
+  padding-right: 6px;
+}
+
+/* 内容雷达：横排单行添加账号表单 */
+#research-account-fields {
+  display: grid;
+  grid-template-columns: 1.2fr 120px 2fr auto;
+  gap: 10px;
+  align-items: end;
+  border: 0;
+  padding: 0;
+  margin: 0 0 18px;
+}
+#research-account-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: rgba(28, 28, 30, 0.56);
+}
+#research-account-fields input,
+#research-account-fields select {
+  height: 36px;
+  border-radius: 10px;
+}
+#research-account-fields button[type="submit"] {
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 10px;
+}
+
+/* 创作记录：无顶部长条灰框，直接纯净两栏 */
+.history-v2 {
+  background: #ffffff !important;
+}
+.history-panes--v2 {
+  display: grid !important;
+  grid-template-columns: 320px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.history-list-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 18px 16px 16px 22px;
+  border-right: 1px solid rgba(28, 28, 30, 0.06);
+  background: #ffffff;
+}
+.history-preview-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 28px 28px;
+  background: #ffffff;
+}
+.history-col-head {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.history-col-head h1,
+.history-col-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #1C1C1E;
+}
+.history-list-col #history-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* 知识库：清爽单行搜索＋库选择，去掉杂乱三层大下拉 */
+.knowledge-v2 .knowledge-panes {
+  height: 100%;
+}
+.knowledge-sidebar__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 2px 4px;
+}
+.knowledge-sidebar__head h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #1C1C1E;
+}
+.knowledge-sidebar__tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.knowledge-sidebar__tools .text-action {
+  border: 0 !important;
+  background: transparent !important;
+  padding: 2px 4px !important;
+  height: auto !important;
+  font-size: 12px !important;
+  color: rgba(28, 28, 30, 0.56) !important;
+  cursor: pointer;
+}
+.knowledge-sidebar__tools .text-action:hover {
+  color: #1C1C1E !important;
+}
+.knowledge-search-row {
+  display: grid;
+  grid-template-columns: 1fr 96px;
+  gap: 6px;
+  align-items: center;
+}
+.knowledge-search-row #knowledge-search {
+  display: block;
+}
+.knowledge-search-row #knowledge-search input {
+  width: 100%;
+  height: 32px;
+  border-radius: 9px;
+}
+.knowledge-search-row select {
+  width: 100%;
+  height: 32px;
+  border-radius: 9px;
+  font-size: 12px;
+}
+.knowledge-more-filters {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+}
+.knowledge-more-filters label {
+  display: grid;
+  gap: 4px;
+  font-size: 11.5px;
+  color: rgba(28, 28, 30, 0.56);
+}

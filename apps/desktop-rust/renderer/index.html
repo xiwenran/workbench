@@ -235,39 +235,48 @@
       <p id="visual-notice" class="directory-notice" role="status"></p>
       <div id="visual-form" class="visual-form"></div>
     </main>
-    <main id="knowledge-page" class="rongjing-page" hidden>
-      <header class="rongjing-header"><h1>知识库</h1><div class="knowledge-header-actions"><button id="knowledge-register" type="button">登记目录</button><button id="knowledge-refresh" type="button">刷新</button></div></header>
-      <p id="knowledge-status" class="directory-notice" role="status"></p>
+    <main id="knowledge-page" class="rongjing-page knowledge-v2" hidden>
       <div class="knowledge-panes">
         <aside class="knowledge-sidebar" aria-label="知识库目录">
-          <label>知识库<select id="knowledge-libraries"></select></label>
-          <label>许可目录<select id="knowledge-roots"></select></label>
-          <label>排序<select id="knowledge-order"><option value="name">名称</option><option value="modified">最近修改</option></select></label>
-          <form id="knowledge-search"><input name="query" type="search" maxlength="200" placeholder="搜索知识页" aria-label="搜索知识页"><button type="submit">搜索</button></form>
-          <details class="knowledge-connection-list"><summary>连接管理</summary><div id="knowledge-connections"></div></details>
+          <div class="knowledge-sidebar__head">
+            <h1>知识库</h1>
+            <div class="knowledge-sidebar__tools">
+              <button id="knowledge-register" type="button" class="text-action">登记</button>
+              <button id="knowledge-refresh" type="button" class="text-action">刷新</button>
+            </div>
+          </div>
+          <p id="knowledge-status" class="directory-notice" role="status"></p>
+          <div class="knowledge-search-row">
+            <form id="knowledge-search"><input name="query" type="search" maxlength="200" placeholder="搜索" aria-label="搜索知识页"><button type="submit" hidden>搜索</button></form>
+            <select id="knowledge-libraries" aria-label="选择知识库"></select>
+          </div>
+          <details class="knowledge-connection-list"><summary>筛选与连接管理</summary>
+            <div class="knowledge-more-filters">
+              <label>许可目录<select id="knowledge-roots"></select></label>
+              <label>排序<select id="knowledge-order"><option value="name">名称</option><option value="modified">最近修改</option></select></label>
+              <div id="knowledge-connections"></div>
+            </div>
+          </details>
           <div id="knowledge-directory"></div>
         </aside>
-        <article id="knowledge-document" aria-label="知识页正文"><div class="knowledge-empty"><strong>选择一篇知识页开始阅读</strong><p>在左侧目录浏览或搜索，打开后支持编辑、高亮批注与引用到对话。</p></div></article>
+        <article id="knowledge-document" aria-label="知识页正文"><div class="knowledge-empty"><strong>知识库阅读</strong><p>在左侧展开真实目录，选择一篇知识页开始阅读。</p></div></article>
         <aside class="knowledge-contents" aria-label="本页目录"><h2>本页目录</h2><ul id="knowledge-contents"><li class="knowledge-contents__empty">选择文章后显示大纲</li></ul></aside>
       </div>
     </main>
-    <main id="research-page" class="rongjing-page module-shell" data-research-section="accounts" hidden>
-      <aside class="module-subnav" aria-label="内容雷达视图">
-        <h2>内容雷达</h2>
-        <nav role="group" aria-label="内容雷达视图">
+    <main id="research-page" class="rongjing-page top-tabs-page" data-research-section="accounts" hidden>
+      <header class="top-tabs-bar">
+        <nav class="top-segmented" role="group" aria-label="内容雷达视图">
           <button type="button" data-research-tab="accounts" aria-pressed="true">账号库</button>
           <button type="button" data-research-tab="jobs" aria-pressed="false">作品分析</button>
           <button type="button" data-research-tab="topics" aria-pressed="false">热点与选题</button>
           <button type="button" data-research-tab="feedback" aria-pressed="false">后台分析</button>
         </nav>
-      </aside>
-      <section class="module-stage">
-        <header class="rongjing-header">
-          <h1 id="research-section-title">账号库</h1>
-          <div class="history-filters">
-            <button type="button" id="research-refresh">刷新</button>
-          </div>
-        </header>
+        <div class="top-tabs-bar__actions">
+          <button type="button" id="research-refresh">刷新</button>
+        </div>
+      </header>
+      <section class="module-stage top-tabs-stage">
+        <div class="top-tabs-stage__head"><h1 id="research-section-title">账号库</h1></div>
         <p id="research-notice" class="directory-notice" role="status"></p>
       <form id="research-account-form" aria-label="登记关注账号">
         <fieldset id="research-account-fields">
@@ -374,18 +383,25 @@
       <div id="research-copy-content" hidden></div>
       </section>
     </main>
-    <main id="history-page" class="rongjing-page" hidden>
-      <header class="rongjing-header"><h1>创作记录</h1>
-        <div class="history-filters">
-          <select id="history-range" aria-label="按时间筛选">
-            <option value="all">全部时间</option><option value="today">今天</option><option value="week">本周</option>
-          </select>
-          <select id="history-tools" aria-label="按工具筛选"><option value="">全部工具</option></select>
-        </div>
-      </header>
-      <div class="history-panes">
-        <section id="history-list" aria-label="创作记录列表" aria-live="polite"></section>
-        <section id="history-preview" aria-label="成品预览"><div id="history-trash-result" role="status"></div><div id="history-detail" aria-live="polite"></div></section>
+    <main id="history-page" class="rongjing-page history-v2" hidden>
+      <div class="history-panes history-panes--v2">
+        <section class="history-list-col" aria-label="创作记录列表">
+          <header class="history-col-head">
+            <h1>创作记录</h1>
+            <div class="history-filters">
+              <select id="history-range" aria-label="按时间筛选">
+                <option value="all">全部</option><option value="today">今天</option><option value="week">本周</option>
+              </select>
+              <select id="history-tools" aria-label="按工具筛选"><option value="">全部工具</option></select>
+            </div>
+          </header>
+          <div id="history-list" aria-live="polite"></div>
+        </section>
+        <section id="history-preview" class="history-preview-col" aria-label="成品预览">
+          <header class="history-col-head"><h2>内容预览</h2></header>
+          <div id="history-trash-result" role="status"></div>
+          <div id="history-detail" aria-live="polite"></div>
+        </section>
       </div>
     </main>
     <main id="mobile-page" class="rongjing-page module-shell mobile-shell" hidden>
@@ -444,17 +460,19 @@
         </section>
       </section>
     </main>
-    <main id="products-page" class="rongjing-page module-shell" data-product-section="templates" hidden>
-      <aside class="module-subnav" aria-label="商品管理功能">
-        <h2>商品管理</h2>
-        <nav>
+    <main id="products-page" class="rongjing-page top-tabs-page" data-product-section="templates" hidden>
+      <header class="top-tabs-bar">
+        <nav class="top-segmented" aria-label="商品管理功能">
           <button type="button" data-product-tab="templates" aria-current="page">模板生成</button>
           <button type="button" data-product-tab="drive">网盘资料</button>
           <button type="button" data-product-tab="upload">商品上传</button>
         </nav>
-      </aside>
-      <section class="module-stage">
-        <header class="rongjing-header"><h1 id="products-section-title">模板生成</h1><button id="products-refresh" type="button">刷新</button></header>
+        <div class="top-tabs-bar__actions">
+          <span id="products-section-title" class="visually-hidden">模板生成</span>
+          <button id="products-refresh" type="button">刷新</button>
+        </div>
+      </header>
+      <section class="module-stage top-tabs-stage">
         <section class="product-workspace">
         <div class="product-tools">
           <details>
@@ -696,32 +714,37 @@
         </form>
       </dialog>
     </main>
-    <main id="skills-page" class="rongjing-page module-shell" hidden>
-      <aside class="module-subnav" aria-label="扩展技能视图">
-        <h2>扩展技能</h2>
-        <nav>
+    <main id="skills-page" class="rongjing-page top-tabs-page" hidden>
+      <header class="top-tabs-bar">
+        <nav class="top-segmented" aria-label="扩展技能视图">
           <button type="button" id="skills-tab-list" aria-current="page">技能清单</button>
           <button type="button" id="plugins-toggle" aria-pressed="false">本地插件</button>
         </nav>
-      </aside>
-      <section class="module-stage">
-        <header class="rongjing-header"><h1 id="skills-section-title">技能清单</h1></header>
+        <span id="skills-section-title" class="visually-hidden">技能清单</span>
+      </header>
+      <section class="module-stage top-tabs-stage">
         <section class="skills-list" id="skills-list" aria-label="技能清单" aria-live="polite"></section>
         <section class="skills-list" id="plugins-list" aria-label="本地插件" aria-live="polite" hidden></section>
       </section>
     </main>
-    <main id="rongjing-page" class="rongjing-page" data-rongjing-mode="templates" hidden>
-      <nav class="rongjing-module-nav" aria-label="图文合成功能">
-        <strong>图文合成</strong>
-        <button type="button" data-rongjing-mode="templates" aria-current="page">模板配置</button>
-        <button type="button" data-rongjing-mode="batch">批量导出</button>
-        <button type="button" data-rongjing-mode="documents">资料导出</button>
-        <button type="button" data-rongjing-mode="collage">拼图</button>
-        <button type="button" data-rongjing-mode="background">AI 背景</button>
-        <button type="button" data-rongjing-mode="clean">去水印</button>
-      </nav>
+    <main id="rongjing-page" class="rongjing-page top-tabs-page" data-rongjing-mode="templates" hidden>
+      <header class="top-tabs-bar">
+        <nav class="rongjing-module-nav top-segmented" aria-label="图文合成功能">
+          <button type="button" data-rongjing-mode="templates" aria-current="page">模板配置</button>
+          <button type="button" data-rongjing-mode="batch">批量导出</button>
+          <button type="button" data-rongjing-mode="documents">资料导出</button>
+          <button type="button" data-rongjing-mode="collage">拼图</button>
+          <button type="button" data-rongjing-mode="background">AI 背景</button>
+          <button type="button" data-rongjing-mode="clean">去水印</button>
+        </nav>
+        <div class="rongjing-source-controls top-tabs-bar__actions">
+          <button id="rongjing-new-template" type="button">新建模板</button>
+          <button id="rongjing-backup-start" type="button">导出备份</button>
+          <button id="rongjing-restore-start" type="button">预览恢复</button>
+          <button id="rongjing-cache-open" type="button">预览缓存</button>
+        </div>
+      </header>
       <div class="rongjing-tab-content">
-      <header class="rongjing-header"><h1>图文合成</h1><div class="rongjing-source-controls"><button id="rongjing-new-template" type="button">新建模板</button><button id="rongjing-backup-start" type="button">导出模板备份</button><button id="rongjing-restore-start" type="button">预览恢复</button><button id="rongjing-cache-open" type="button">预览缓存</button></div></header>
       <div id="rongjing-backup-result" class="rongjing-source-controls" hidden><span id="rongjing-backup-notice" role="status"></span><a id="rongjing-backup-download" download hidden>下载 ZIP</a></div>
       <details class="rongjing-controls" id="rongjing-document-export">
         <summary>资料导出</summary>
