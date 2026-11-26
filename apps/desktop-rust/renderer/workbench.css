@@ -2148,9 +2148,18 @@ body:not(.auto-review-available) [data-auto-review] { display: none; }
   line-height: 1.5;
   color: rgba(28, 28, 30, 0.44);
 }
-#visual-page .visual-workbench {
-  display: grid;
-  grid-template-columns: 360px minmax(0, 1fr);
+#visual-page .visual-form {
+  display: flex !important;
+  flex-direction: column !important;
+  width: 100%;
+  padding: 0 !important;
+  gap: 0 !important;
+}
+#visual-settings.visual-workbench {
+  display: grid !important;
+  grid-template-columns: 360px minmax(0, 1fr) !important;
+  gap: 0 !important;
+  width: 100%;
   flex: 1;
   min-height: 0;
   height: 100%;
@@ -2159,8 +2168,11 @@ body:not(.auto-review-available) [data-auto-review] { display: none; }
 #visual-page .visual-params .visual-options select {
   width: 100%;
   min-width: 0;
+  padding: 0 28px 0 10px !important;
 }
 #visual-page .visual-editor-card {
+  width: 100%;
+  max-width: 780px;
   margin: 0 auto;
 }
 
