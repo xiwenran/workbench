@@ -124,15 +124,15 @@ fn checked_account_id(
         .next()
         .filter(|_| matching.next().is_none())
         .ok_or("请填写唯一匹配的已连接小红书账号昵称")?;
-    let account_id = account["id"]
-        .as_str()
+    let account_id = super::json_id(&account["id"])
         .filter(|value| card_id(value))
         .ok_or("蚁小二发布账号编号无效")?;
     let status = account
         .get("status")
         .filter(|status| !status.is_null())
         .unwrap_or(&account["loginStatus"]);
-    if status != 1
+    let status_ok = *status == 1 || *status == "1";
+    if !status_ok
         || account["isFreeze"] == true
         || account["frozen"] == true
         || account["isOperate"] == false

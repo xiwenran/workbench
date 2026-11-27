@@ -92,7 +92,7 @@ impl Sender {
         let author = validate_account(&rows, self.platform, &self.account_id, alias)?;
         guard()?;
         self.current(backend)?;
-        Ok(author.to_owned())
+        Ok(author)
     }
 
     pub(in crate::backend::publishing) fn upload(
@@ -173,15 +173,15 @@ fn master_client(app_data: &Path) -> Result<Option<String>, String> {
     }
 }
 
-fn validate_account<'a>(
-    rows: &'a [Value],
+fn validate_account(
+    rows: &[Value],
     platform: Platform,
     account_id: &str,
     alias: &str,
-) -> Result<&'a str, String> {
+) -> Result<String, String> {
     let original = rows
         .iter()
-        .find(|row| row["id"] == account_id)
+        .find(|row| super::json_id(&row["id"]).as_deref() == Some(account_id))
         .ok_or("当前蚁小二团队未包含原发布账号")?;
     let projected = account(original, account_id);
     if !projected["platformName"]
@@ -193,7 +193,8 @@ fn validate_account<'a>(
     {
         return Err("蚁小二平台账号与准备清单不一致".into());
     }
-    if projected["loginStatus"] != 1
+    let login_ok = projected["loginStatus"] == 1 || projected["loginStatus"] == "1";
+    if !login_ok
         || projected["frozen"] == true
         || ["operable", "authenticated"]
             .iter()
@@ -204,9 +205,7 @@ fn validate_account<'a>(
     {
         return Err("蚁小二原账号未登录或不可发布".into());
     }
-    original["platformAuthorId"]
-        .as_str()
-        .filter(|author| id(author))
+    super::json_id(&original["platformAuthorId"])
         .ok_or_else(|| "蚁小二缺少原平台账号身份".into())
 }
 

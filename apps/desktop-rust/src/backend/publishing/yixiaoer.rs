@@ -210,6 +210,17 @@ pub(in crate::backend) fn apply_settings(
     Ok(json!({"teamId":config_id("teamId"),"clientId":config_id("clientId"),"entry":state}))
 }
 
+pub(super) fn json_id(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) if id(text) => Some(text.clone()),
+        Value::Number(num) => {
+            let text = num.to_string();
+            id(&text).then_some(text)
+        }
+        _ => None,
+    }
+}
+
 fn verify_team(
     profile: &Connection,
     request: &impl Fn(&Url, &str) -> Result<Reply, String>,
@@ -219,12 +230,7 @@ fn verify_team(
     let teams = items(data).ok_or("蚁小二团队列表格式无效")?;
     let teams = teams
         .iter()
-        .map(|team| {
-            team["id"]
-                .as_str()
-                .filter(|value| id(value))
-                .ok_or("蚁小二团队列表缺少有效编号")
-        })
+        .map(|team| json_id(&team["id"]).ok_or("蚁小二团队列表缺少有效编号"))
         .collect::<Result<HashSet<_>, _>>()?;
     if teams.contains(profile.team.as_str()) {
         Ok(teams.len() == 1)
@@ -239,7 +245,10 @@ fn read_accounts(
 ) -> Result<Vec<Value>, String> {
     Ok(read_account_rows(profile, request)?
         .iter()
-        .map(|row| account(row, row["id"].as_str().unwrap_or_default()))
+        .map(|row| {
+            let row_id = json_id(&row["id"]).unwrap_or_default();
+            account(row, &row_id)
+        })
         .collect())
 }
 
@@ -247,7 +256,7 @@ fn read_account_rows(
     profile: &Connection,
     request: impl Fn(&Url, &str) -> Result<Reply, String>,
 ) -> Result<Vec<Value>, String> {
-    let one_team = verify_team(profile, &request)?;
+    let _one_team = verify_team(profile, &request)?;
     let mut route = "/api/v2/platform/accounts";
     let mut found = Vec::new();
     let mut ids = HashSet::new();
@@ -266,7 +275,7 @@ fn read_account_rows(
             response = fetch(route)?;
         }
         let data = body(response)?;
-        if let Some(observed) = number(&data["page"]) {
+        if let Some(observed) = number(&data["page"]).filter(|value| *value > 0) {
             if observed != page {
                 return Err("蚁小二账号分页返回了不同的页码".into());
             }
@@ -278,18 +287,16 @@ fn read_account_rows(
         let rows = items(data).ok_or("蚁小二账号列表格式无效")?;
         let size = rows.len();
         for row in rows {
-            let account_id = row["id"]
-                .as_str()
-                .filter(|value| id(value))
-                .ok_or("蚁小二账号编号无效")?;
-            if !ids.insert(account_id.to_owned()) {
+            let account_id = json_id(&row["id"]).ok_or("蚁小二账号编号无效")?;
+            if !ids.insert(account_id) {
                 return Err("蚁小二账号列表出现重复记录".into());
             }
-            match &row["teamId"] {
-                Value::String(team) if id(team) && *team == profile.team => (),
-                Value::String(team) if id(team) && !one_team => continue,
-                Value::Null if one_team => (),
-                _ => return Err("无法确认蚁小二账号的团队归属".into()),
+            // 与原版 Node 逻辑一致：若接口返回了 teamId（兼容字符串或数字）则按所选团队过滤；
+            // 若接口本身不返回 teamId 字段（Null/缺失），在已通过 /api/teams 校验的前提下正常接收。
+            if let Some(team) = json_id(&row["teamId"]) {
+                if team != profile.team {
+                    continue;
+                }
             }
             found.push(row);
         }
@@ -466,9 +473,9 @@ fn yixiaoer_account_read_checks_team_pages_and_preserves_legacy_authorization() 
     let directory =
         cap_std::fs::Dir::open_ambient_dir(root.path(), cap_std::ambient_authority()).unwrap();
     assert_eq!(authorization::snapshot(&directory).unwrap().0, legacy);
-    for (teams, expected) in [
-        (json!([{"id":"team-ok"}]), true),
-        (json!([{"id":"team-ok"},{"id":"team-other"}]), false),
+    for teams in [
+        json!([{"id":"team-ok"}]),
+        json!([{"id":"team-ok"},{"id":"team-other"}]),
     ] {
         let loaded = read_accounts(&profile, |url, _| {
             let data = if url.path().ends_with("/teams") {
@@ -478,7 +485,8 @@ fn yixiaoer_account_read_checks_team_pages_and_preserves_legacy_authorization() 
             };
             Ok(Reply { status: 200, data })
         });
-        assert_eq!(loaded.is_ok(), expected);
+        assert!(loaded.is_ok());
+        assert_eq!(loaded.unwrap().len(), 1);
     }
     let wrong = Connection {
         team: "not-authorized".into(),

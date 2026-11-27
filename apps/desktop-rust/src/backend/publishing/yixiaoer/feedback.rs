@@ -118,8 +118,16 @@ fn fetch(
         }
         let mut signatures = Vec::new();
         for row in data {
-            if row["platformAccountId"] != account {
-                return Err("蚁小二返回的作品账号与所选账号不符".into());
+            let row_account = match &row["platformAccountId"] {
+                Value::Null => None,
+                Value::String(text) => Some(text.as_str().to_owned()),
+                Value::Number(num) => Some(num.to_string()),
+                _ => Some(String::new()),
+            };
+            if let Some(observed) = row_account {
+                if observed != account {
+                    return Err("蚁小二返回的作品账号与所选账号不符".into());
+                }
             }
             let object = row.as_object().ok_or("蚁小二作品字段无效")?;
             let mut flat = Map::new();

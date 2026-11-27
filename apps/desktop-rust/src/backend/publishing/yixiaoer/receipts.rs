@@ -128,12 +128,20 @@ fn read_task(
     Ok(Status::Unknown)
 }
 
+fn json_id_matches(value: &Value, expected: &str) -> bool {
+    match value {
+        Value::String(text) => text == expected,
+        Value::Number(num) => num.to_string() == expected,
+        _ => false,
+    }
+}
+
 fn task_status(task: &Value, account_id: &str, team: &str) -> Result<Status, String> {
     let account = &task["platformAccountId"];
     if task
         .get("teamId")
-        .is_some_and(|value| !value.is_null() && value != team)
-        || (!account.is_null() && account != account_id)
+        .is_some_and(|value| !value.is_null() && !json_id_matches(value, team))
+        || (!account.is_null() && !json_id_matches(account, account_id))
     {
         return Err("蚁小二任务归属与原发布回执不一致".into());
     }
@@ -141,7 +149,7 @@ fn task_status(task: &Value, account_id: &str, team: &str) -> Result<Status, Str
         let forms = forms.as_array().ok_or("蚁小二任务账号格式无效")?;
         if !forms
             .iter()
-            .any(|form| form["platformAccountId"] == account_id)
+            .any(|form| json_id_matches(&form["platformAccountId"], account_id))
         {
             return Err("蚁小二任务归属与原发布回执不一致".into());
         }
