@@ -20,6 +20,8 @@ use time::{
 };
 
 mod account_safety;
+pub(super) mod backup;
+pub(super) use backup::{handle as handle_zhifa_backup, route as zhifa_backup_route, ZhifaBackupPreviews};
 mod local;
 mod sources;
 mod import_schedule;

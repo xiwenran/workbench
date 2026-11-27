@@ -159,7 +159,21 @@
         <header class="rongjing-header settings-stage-header"><h1 id="settings-section-title">项目管理</h1></header>
         <div class="settings-main">
           <div class="settings-main__inner">
-          <section class="settings-group" data-settings-group="account">
+          <section class="settings-group" data-settings-group="account" data-account-provider="openai">
+            <div class="settings-conn-bar">
+              <div class="top-segmented" role="tablist" aria-label="AI 服务商">
+                <button type="button" data-account-provider-btn="openai" aria-pressed="true">OpenAI</button>
+                <button type="button" data-account-provider-btn="deepseek" aria-pressed="false">DeepSeek</button>
+              </div>
+              <div class="settings-default-provider-inline">
+                <label for="settings-default-provider">新聊天默认服务</label>
+                <select id="settings-default-provider" aria-label="新聊天默认服务">
+                  <option value="openai">OpenAI（ChatGPT / Codex）</option>
+                  <option value="deepseek">DeepSeek API</option>
+                </select>
+              </div>
+            </div>
+            <div class="settings-provider-pane" data-account-provider-pane="openai">
             <section class="settings-card">
               <h2>OpenAI 连接</h2>
               <div class="settings-row">
@@ -170,6 +184,7 @@
                     <button type="button" id="settings-codex-login" class="btn-primary">登录 ChatGPT</button>
                     <button type="button" id="settings-codex-cancel" hidden>取消登录</button>
                     <button type="button" id="settings-account-action">刷新状态</button>
+                    <button type="button" id="settings-codex-logout" class="btn-danger-ghost" hidden>退出账号</button>
                   </div>
                 </div>
               </div>
@@ -177,6 +192,13 @@
                 <span>登录账号</span>
                 <span id="settings-account-email"></span>
               </div>
+              <details class="settings-apikey-fold">
+                <summary>使用 OpenAI API 密钥连接</summary>
+                <form id="settings-openai-apikey-form" class="settings-apikey-form">
+                  <input type="password" name="apiKey" autocomplete="off" maxlength="8192" placeholder="输入 OpenAI API Key（sk-...）" required>
+                  <button type="submit">连接 API 密钥</button>
+                </form>
+              </details>
               <p id="settings-account-message" class="directory-notice" role="status"></p>
               <div class="settings-quota-block">
                 <h3 class="settings-quota-block__title">账号额度</h3>
@@ -201,6 +223,51 @@
                 </div>
               </div>
             </section>
+            </div>
+            <div class="settings-provider-pane" data-account-provider-pane="deepseek" hidden>
+            <section class="settings-card">
+              <h2>DeepSeek API 连接</h2>
+              <div class="settings-row">
+                <span>连接状态</span>
+                <div class="settings-inline-actions">
+                  <span id="settings-deepseek-status">未配置</span>
+                  <div class="settings-btn-group">
+                    <button type="button" id="settings-deepseek-test">测试连接</button>
+                    <button type="button" id="settings-deepseek-disconnect" class="btn-danger-ghost" hidden>断开连接</button>
+                  </div>
+                </div>
+              </div>
+              <form id="settings-deepseek-key-form" class="settings-deepseek-form">
+                <div class="settings-row">
+                  <label for="settings-deepseek-key">API 密钥</label>
+                  <input type="password" id="settings-deepseek-key" name="apiKey" autocomplete="off" maxlength="8192" placeholder="输入 DeepSeek API Key">
+                </div>
+                <div class="settings-row">
+                  <label class="settings-check-inline"><input type="checkbox" id="settings-deepseek-remember" name="remember" checked>记住密钥到本机加密目录</label>
+                  <button type="submit" class="btn-primary">保存密钥</button>
+                </div>
+              </form>
+              <p id="settings-deepseek-message" class="directory-notice" role="status"></p>
+            </section>
+            <section class="settings-card">
+              <h2>DeepSeek 默认模型与思考强度</h2>
+              <div class="settings-row">
+                <label for="settings-deepseek-model">默认模型</label>
+                <select id="settings-deepseek-model" aria-label="DeepSeek 默认模型"></select>
+              </div>
+              <div class="settings-row">
+                <label for="settings-deepseek-effort">思考强度</label>
+                <select id="settings-deepseek-effort" aria-label="DeepSeek 思考强度"></select>
+              </div>
+              <div class="settings-row">
+                <span>保存 DeepSeek 配置</span>
+                <div class="settings-inline-actions">
+                  <span id="settings-deepseek-pref-status" class="settings-row__hint">切换默认服务为 DeepSeek 时使用</span>
+                  <button type="button" id="settings-deepseek-save-pref" class="btn-primary">保存模型选择</button>
+                </div>
+              </div>
+            </section>
+            </div>
             <section class="settings-card">
               <h2>默认行为与反馈</h2>
               <div class="settings-row">
@@ -1473,6 +1540,19 @@
       <p><strong>百度网盘：</strong>用于商品资料上传、目录分发与创建分享链接。点击「配置百度网盘」填写资料连接地址、上传应用 ID 与连接凭据即可核对账号。</p>
     </div>
     <form method="dialog" class="dialog-actions"><button type="submit" class="btn-primary">我知道了</button></form>
+  </dialog>
+  <dialog id="zhifa-restore-dialog" aria-labelledby="zhifa-restore-title">
+    <h2 id="zhifa-restore-title">导入排期与草稿备份</h2>
+    <p id="zhifa-restore-notice" class="directory-notice" role="status"></p>
+    <div class="rongjing-source-controls">
+      <label class="rongjing-file-choice">选择备份 JSON<input id="zhifa-restore-file" type="file" accept=".json,application/json"></label>
+    </div>
+    <div id="zhifa-restore-summary" class="zhifa-restore-summary" hidden></div>
+    <label id="zhifa-restore-confirm-row" class="settings-check-inline" hidden><input type="checkbox" id="zhifa-restore-confirm">我已核对备份文件数量，确认覆盖恢复当前发布工作区的同名记录</label>
+    <div class="dialog-actions">
+      <button type="button" id="zhifa-restore-close">关闭</button>
+      <button type="button" id="zhifa-restore-apply" class="btn-primary" hidden disabled>确认恢复</button>
+    </div>
   </dialog>
 </body>
 </html>

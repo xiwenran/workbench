@@ -20,6 +20,8 @@ use subtle::ConstantTimeEq;
 use tokio::sync::oneshot;
 
 mod turn_queue;
+mod ai_providers;
+mod lark_status;
 mod history;
 mod text_tools;
 mod public_web;
@@ -186,6 +188,8 @@ struct Backend {
     publishing_scheduler: OnceLock<JoinHandle<()>>,
     source_uploads: tokio::sync::Semaphore,
     rongjing: rongjing::State,
+    ai_providers: ai_providers::AiProviderState,
+    zhifa_backups: publishing::ZhifaBackupPreviews,
     login: crate::account::LoginState,
     closing: Arc<AtomicBool>,
 }
@@ -471,6 +475,8 @@ impl Server {
             publishing_scheduler: OnceLock::new(),
             source_uploads: tokio::sync::Semaphore::new(2),
             rongjing: Default::default(),
+            ai_providers: Default::default(),
+            zhifa_backups: Default::default(),
             login: Default::default(),
             closing: Arc::clone(&closing),
             engine,
@@ -703,6 +709,25 @@ async fn route(
         error(StatusCode::UNAUTHORIZED, "工作台会话未授权")
     } else if let Some(thread) = publishing::approval_route(method, path) {
         publishing::handle_conversation_approval(backend.clone(), thread.to_owned(), method.clone(), request.into_body()).await
+    } else if ai_providers::route(method, path) {
+        ai_providers::handle(backend.clone(), method.clone(), path.to_owned(), request.into_body()).await
+    } else if publishing::zhifa_backup_route(method, path) {
+        let query = request.uri().query().map(str::to_owned);
+        publishing::handle_zhifa_backup(backend.clone(), method.clone(), path.to_owned(), query, request.into_body()).await
+    } else if method == Method::GET && path == "/api/lark/status" {
+        lark_status::handle_status().await
+    } else if method == Method::GET
+        && path.starts_with("/api/conversations/")
+        && path.ends_with("/context-usage")
+    {
+        let thread = path
+            .trim_start_matches("/api/conversations/")
+            .trim_end_matches("/context-usage")
+            .to_owned();
+        native_state(backend.clone(), move |engine| {
+            crate::conversations::latest_context_usage(engine, &thread)
+        })
+        .await
     } else if let Some(action) = github::route(method, path) {
         github::handle(backend.clone(), action, request).await
     } else if workspace_environment::route(method, path) {
@@ -950,6 +975,10 @@ async fn route(
                 }
             }
             (&Method::GET, "/api/codex/account/status") => account_status(backend.clone()).await,
+            (&Method::POST, "/api/codex/account/logout") => account_logout_request(backend.clone()).await,
+            (&Method::POST, "/api/codex/account/api-key") => {
+                account_api_key_request(backend.clone(), request.into_body()).await
+            }
             (&Method::GET, "/api/codex/account/rate-limits") => {
                 native_state(backend.clone(), crate::account::rate_limits).await
             }
@@ -2151,6 +2180,43 @@ async fn account_status(backend: Arc<Backend>) -> Response<Body> {
     match result {
         Ok(Ok(status)) => json_response(StatusCode::OK, status),
         _ => error(StatusCode::BAD_GATEWAY, "原生账户连接失败，请重试"),
+    }
+}
+
+async fn account_logout_request(backend: Arc<Backend>) -> Response<Body> {
+    let result = tokio::task::spawn_blocking(move || {
+        let server = backend.engine.server()?;
+        backend.login.logout(server)?;
+        Ok::<_, String>(json!({"ok": true}))
+    })
+    .await;
+    match result {
+        Ok(Ok(data)) => json_response(StatusCode::OK, data),
+        Ok(Err(msg)) => error(StatusCode::BAD_GATEWAY, &msg),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "退出登录失败"),
+    }
+}
+
+async fn account_api_key_request(backend: Arc<Backend>, body: Incoming) -> Response<Body> {
+    let bytes = match Limited::new(body, 64 * 1024).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "请求体过大"),
+    };
+    let input: Value = match serde_json::from_slice(&bytes) {
+        Ok(v) => v,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "请求体必须是有效 JSON"),
+    };
+    let api_key = input["apiKey"].as_str().unwrap_or("").to_string();
+    let result = tokio::task::spawn_blocking(move || {
+        let server = backend.engine.server()?;
+        backend.login.login_api_key(server, &api_key)?;
+        Ok::<_, String>(json!({"ok": true}))
+    })
+    .await;
+    match result {
+        Ok(Ok(data)) => json_response(StatusCode::OK, data),
+        Ok(Err(msg)) => error(StatusCode::BAD_REQUEST, &msg),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "API 密钥登录失败"),
     }
 }
 

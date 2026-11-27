@@ -5283,3 +5283,134 @@ body:not(.auto-review-available) [data-auto-review] { display: none; }
   color: rgba(28, 28, 30, 0.84);
   margin: 0 0 10px;
 }
+
+/* 6. Step 4 后端补齐配套样式：AI 服务商切换、API Key 表单、DeepSeek 与排期备份恢复弹窗 */
+.settings-default-provider-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: rgba(28, 28, 30, 0.70);
+}
+.settings-default-provider-inline select {
+  height: 30px;
+  padding: 0 26px 0 10px;
+  border: 1px solid rgba(28, 28, 30, 0.14);
+  border-radius: 8px;
+  background-color: #FFFFFF;
+  font-size: 12.5px;
+}
+.settings-provider-pane[hidden] {
+  display: none !important;
+}
+.settings-apikey-fold {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(28, 28, 30, 0.06);
+}
+.settings-apikey-fold > summary {
+  font-size: 12.5px;
+  color: rgba(28, 28, 30, 0.72);
+  cursor: pointer;
+}
+.settings-apikey-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.settings-apikey-form input,
+.settings-deepseek-form input[type="password"] {
+  flex: 1 1 auto;
+  min-width: 200px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid rgba(28, 28, 30, 0.14);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.settings-check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: rgba(28, 28, 30, 0.78);
+  cursor: pointer;
+}
+#zhifa-restore-dialog {
+  width: min(480px, 92vw);
+}
+.zhifa-restore-summary {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #F6F6F8;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #1C1C1E;
+}
+
+/* 7. 目视验收微调：按钮比例、单行顶栏操作与弹窗圆角细边 */
+#settings-deepseek-key-form button[type="submit"] {
+  justify-self: end;
+  width: auto !important;
+  height: 34px;
+  padding: 0 18px;
+}
+#settings-conn-guide-open {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid rgba(28, 28, 30, 0.14);
+  border-radius: 8px;
+  background: #FFFFFF;
+  color: #1C1C1E;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+#settings-conn-guide-open:hover {
+  background: #F2F2F4;
+}
+#rongjing-page .top-tabs-bar__actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap !important;
+  gap: 6px;
+}
+#rongjing-page .top-tabs-bar__actions button {
+  white-space: nowrap;
+}
+#skill-register-dialog,
+#connections-guide-dialog,
+#zhifa-restore-dialog {
+  border: 1px solid rgba(28, 28, 30, 0.10) !important;
+  border-radius: 16px !important;
+  padding: 20px 22px !important;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.16) !important;
+  background: #FFFFFF;
+}
+#skill-register-dialog::backdrop,
+#connections-guide-dialog::backdrop,
+#zhifa-restore-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.28);
+}
+#skill-register-dialog button,
+#connections-guide-dialog button,
+#zhifa-restore-dialog button {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid rgba(28, 28, 30, 0.14);
+  border-radius: 8px;
+  background: #FFFFFF;
+  color: #1C1C1E;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+#skill-register-dialog button.btn-primary,
+#connections-guide-dialog button.btn-primary,
+#zhifa-restore-dialog button.btn-primary {
+  background: #1C1C1E;
+  border-color: #1C1C1E;
+  color: #FFFFFF;
+}
