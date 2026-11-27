@@ -187,8 +187,16 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     let server = engine.server()?;
     // Native goal continuations can start a turn outside the workbench's mutation lock.
     // Keep them disabled until interrupt can target a turn atomically across that boundary.
-    let mut input = json!({"cwd":cwd,"approvalPolicy":access.approval(),"approvalsReviewer":access.reviewer(),
-        "sandbox":"read-only","historyMode":"legacy","config":{"features.goals":false}});
+    let use_deepseek = crate::backend::ai_providers::active_default_deepseek(&engine.app_data);
+    let mut input = if let Some((ref ds_model, ref ds_effort)) = use_deepseek {
+        let mut cfg = crate::backend::ai_providers::deepseek_thread_config(&engine.app_data)?;
+        cfg["model_reasoning_effort"] = json!(ds_effort);
+        json!({"cwd":cwd,"approvalPolicy":access.approval(),"approvalsReviewer":access.reviewer(),
+            "sandbox":"read-only","historyMode":"legacy","modelProvider":"deepseek","model":ds_model,"config":cfg})
+    } else {
+        json!({"cwd":cwd,"approvalPolicy":access.approval(),"approvalsReviewer":access.reviewer(),
+            "sandbox":"read-only","historyMode":"legacy","config":{"features.goals":false}})
+    };
     let product_tool = history_source.as_ref().is_some_and(|source|
         matches!(source["productWorkspace"]["task"].as_str(),Some("drive"|"upload")));
     let mobile_tool = history_source.as_ref().and_then(mobile_note_id).is_some();
@@ -215,7 +223,8 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     let created = time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(|error| error.to_string())?;
-    let mut link = json!({"threadId":id,"cwd":cwd,"provider":"openai","createdAt":created,"rustReadOnly":true,
+    let provider = if use_deepseek.is_some() { "deepseek" } else { "openai" };
+    let mut link = json!({"threadId":id,"cwd":cwd,"provider":provider,"createdAt":created,"rustReadOnly":true,
         "rustConnection":server.connection_nonce()});
     verify_directory()?;
     if write {
@@ -506,13 +515,25 @@ fn send_turn(
         } else if chat_analysis {
             super::wechat::prepare_followup(&server, id, link, &thread, legacy_wechat.as_ref())?;
         } else {
-            prepare_managed(&server, id, link, access)?;
+            prepare_managed(&server, &engine.app_data, id, link, access)?;
         }
         server
     };
     super::skills::verify_selected(&server, link, &native_input)?;
+    let is_deepseek_turn = link["provider"].as_str() == Some("deepseek")
+        || execution
+            .as_ref()
+            .and_then(|e| e["model"].as_str())
+            .is_some_and(crate::backend::ai_providers::is_deepseek_model);
     let choice = if expected.is_none() && legacy.is_none() {
-        crate::account::turn_execution(&server, &engine.app_data, execution.as_ref())?
+        if is_deepseek_turn {
+            Some(crate::backend::ai_providers::resolve_deepseek_execution(
+                &engine.app_data,
+                execution.as_ref(),
+            )?)
+        } else {
+            crate::account::turn_execution(&server, &engine.app_data, execution.as_ref())?
+        }
     } else { None };
     let closing = after
         .map(|(_, _, closing)| closing)
@@ -690,7 +711,7 @@ pub fn compact(engine: &Engine, workspace: &Workspace, id: &str, input: &Value) 
         let writable = writable_directory(link)?.is_some();
         let access = stored_access(link, writable)?;
         access.verify_available(engine)?;
-        prepare_managed(&server, id, link, access)?;
+        prepare_managed(&server, &engine.app_data, id, link, access)?;
     }
     server.compact(id)?;
     Ok(json!({"ok":true}))
@@ -783,10 +804,16 @@ pub(crate) fn mobile_tool_project(engine: &Engine, thread: &str) -> Result<Optio
     Ok(Some((project.into(), cwd, note.into(), run)))
 }
 
-fn prepare_managed(server: &AppServer, id: &str, link: &Value, access: Access) -> Result<(), String> {
+fn prepare_managed(server: &AppServer, app_data: &Path, id: &str, link: &Value, access: Access) -> Result<(), String> {
     if link["rustConnection"] != server.connection_nonce() {
-        let resumed = server.request("thread/resume", json!({"threadId":id,"excludeTurns":true,"sandbox":"read-only","approvalPolicy":access.approval(),"approvalsReviewer":access.reviewer(),"deferGoalContinuation":true,
-            "config":{"features.goals":false}}))?;
+        let mut params = json!({"threadId":id,"excludeTurns":true,"sandbox":"read-only","approvalPolicy":access.approval(),"approvalsReviewer":access.reviewer(),"deferGoalContinuation":true,
+            "config":{"features.goals":false}});
+        if link["provider"].as_str() == Some("deepseek") {
+            let cfg = crate::backend::ai_providers::deepseek_thread_config(app_data)?;
+            params["modelProvider"] = json!("deepseek");
+            params["config"] = cfg;
+        }
+        let resumed = server.request("thread/resume", params)?;
         verify_thread_policy(&resumed, access)?;
         if resumed["thread"]["id"] != id || resumed["thread"]["cwd"] != link["cwd"] {
             return Err("恢复的原生会话归属不符".into());

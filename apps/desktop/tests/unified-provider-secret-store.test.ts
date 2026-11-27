@@ -57,17 +57,17 @@ test("所有新槽本机记住；状态与业务读取均不调用系统接口",
 
 test("仅本次使用与刷新保存在内存，重启不会复活旧明文或旧加密值", async () => {
   const dir = await root(), encryption = fixture();
-  await plaintext(dir, "workbuddySession");
-  await new ProviderSecretStore(dir, encryption, "workbuddySession").write("synthetic-old-encrypted");
-  const vault = new UnifiedProviderSecretStore(dir, encryption, "workbuddySession");
+  await plaintext(dir, "aiApiKey");
+  await new ProviderSecretStore(dir, encryption, "aiApiKey").write("synthetic-old-encrypted");
+  const vault = new UnifiedProviderSecretStore(dir, encryption, "aiApiKey");
   await vault.write("synthetic-session", false);
   await vault.write("synthetic-refresh");
   assert.equal(await vault.read(), "synthetic-refresh");
   assert.equal(await vault.has(), true);
   assert.equal(await vault.remembered(), false);
   assert.equal(await vault.migrationStatus(), "session");
-  assert.equal((await fs.readFile(secureFile(dir, "workbuddySession"))).includes("synthetic"), false);
-  const reopened = new UnifiedProviderSecretStore(dir, encryption, "workbuddySession");
+  assert.equal((await fs.readFile(secureFile(dir, "aiApiKey"))).includes("synthetic"), false);
+  const reopened = new UnifiedProviderSecretStore(dir, encryption, "aiApiKey");
   assert.equal(await reopened.read(), null);
   assert.equal(await reopened.has(), false);
   assert.equal(await reopened.migrateLegacy(), "session");
@@ -255,9 +255,9 @@ test("首次保存和迁移入口可安全创建缺失的 appData，别名父路
 test("跨槽复制的本机记录拒绝读取", async () => {
   const dir = await root(), encryption = fixture();
   await new UnifiedProviderSecretStore(dir, encryption).write("synthetic-provider", true);
-  const target = new UnifiedProviderSecretStore(dir, encryption, "workbuddySession");
-  await target.write("synthetic-workbuddy", true);
-  await fs.copyFile(secureFile(dir), secureFile(dir, "workbuddySession"));
+  const target = new UnifiedProviderSecretStore(dir, encryption, "aiApiKey");
+  await target.write("synthetic-other", true);
+  await fs.copyFile(secureFile(dir), secureFile(dir, "aiApiKey"));
   await assert.rejects(target.has(), { code: "STORAGE_INVALID_DATA" });
   await assert.rejects(target.read(), { code: "STORAGE_INVALID_DATA" });
 });

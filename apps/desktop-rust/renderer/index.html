@@ -64,7 +64,10 @@
         <div id="account-action-error" class="directory-notice" role="status"></div>
         <div id="conversation-save-notice" class="directory-notice" role="status"></div>
         <div id="recovery-notice"></div>
-        <div class="transcript" aria-live="polite"><div id="transcript"><div class="conversation-empty" id="conversation-empty"><span class="workbench-mascot" aria-hidden="true"><svg viewBox="0 0 100 100" focusable="false"><circle class="workbench-mascot__body" cx="50" cy="52" r="46"/><path class="workbench-mascot__shine" d="M7.93 53.47A42.1 42.1 0 0 1 51.47 9.93A48 48 0 0 0 7.93 53.47Z"/><g class="workbench-mascot__gaze" id="mascot-gaze"><rect class="workbench-mascot__eye" x="33" y="32" width="10" height="28" rx="5"/><rect class="workbench-mascot__eye" x="57" y="32" width="10" height="28" rx="5"/></g></svg></span><p class="conversation-empty__hint">选择项目，描述创作或处理要求。</p></div></div><div id="live-transcript"></div><div id="publishing-confirmation" hidden></div></div>
+        <div class="transcript-wrap">
+          <div class="transcript" aria-live="polite"><div id="transcript"><div class="conversation-empty" id="conversation-empty"><span class="workbench-mascot" aria-hidden="true"><svg viewBox="0 0 100 100" focusable="false"><circle class="workbench-mascot__body" cx="50" cy="52" r="46"/><path class="workbench-mascot__shine" d="M7.93 53.47A42.1 42.1 0 0 1 51.47 9.93A48 48 0 0 0 7.93 53.47Z"/><g class="workbench-mascot__gaze" id="mascot-gaze"><rect class="workbench-mascot__eye" x="33" y="32" width="10" height="28" rx="5"/><rect class="workbench-mascot__eye" x="57" y="32" width="10" height="28" rx="5"/></g></svg></span><p class="conversation-empty__hint">选择项目，描述创作或处理要求。</p></div></div><div id="live-transcript"></div><div id="publishing-confirmation" hidden></div></div>
+          <button id="transcript-scroll-bottom" class="transcript-scroll-bottom" type="button" hidden>查看最新消息 ↓</button>
+        </div>
         <div class="approval-panel" id="approval-panel" aria-live="polite"></div>
         <form id="composer" class="composer" hidden>
           <div class="composer-top-row" id="composer-top-row"><span class="composer-project-pill" id="composer-project-pill" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 4.3A1.3 1.3 0 0 1 3.5 3h3l1.2 1.4h4.8A1.3 1.3 0 0 1 13.8 5.7v6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3z"/></svg><span id="composer-project-name"></span></span></div>
@@ -156,7 +159,21 @@
         <header class="rongjing-header settings-stage-header"><h1 id="settings-section-title">项目管理</h1></header>
         <div class="settings-main">
           <div class="settings-main__inner">
-          <section class="settings-group" data-settings-group="account">
+          <section class="settings-group" data-settings-group="account" data-account-provider="openai">
+            <div class="settings-conn-bar">
+              <div class="top-segmented" role="tablist" aria-label="AI 服务商">
+                <button type="button" data-account-provider-btn="openai" aria-pressed="true">OpenAI</button>
+                <button type="button" data-account-provider-btn="deepseek" aria-pressed="false">DeepSeek</button>
+              </div>
+              <div class="settings-default-provider-inline">
+                <label for="settings-default-provider">新聊天默认服务</label>
+                <select id="settings-default-provider" aria-label="新聊天默认服务">
+                  <option value="openai">OpenAI（ChatGPT / Codex）</option>
+                  <option value="deepseek">DeepSeek API</option>
+                </select>
+              </div>
+            </div>
+            <div class="settings-provider-pane" data-account-provider-pane="openai">
             <section class="settings-card">
               <h2>OpenAI 连接</h2>
               <div class="settings-row">
@@ -167,6 +184,7 @@
                     <button type="button" id="settings-codex-login" class="btn-primary">登录 ChatGPT</button>
                     <button type="button" id="settings-codex-cancel" hidden>取消登录</button>
                     <button type="button" id="settings-account-action">刷新状态</button>
+                    <button type="button" id="settings-codex-logout" class="btn-danger-ghost" hidden>退出账号</button>
                   </div>
                 </div>
               </div>
@@ -174,6 +192,13 @@
                 <span>登录账号</span>
                 <span id="settings-account-email"></span>
               </div>
+              <details class="settings-apikey-fold">
+                <summary>使用 OpenAI API 密钥连接</summary>
+                <form id="settings-openai-apikey-form" class="settings-apikey-form">
+                  <input type="password" name="apiKey" autocomplete="off" maxlength="8192" placeholder="输入 OpenAI API Key" required>
+                  <button type="submit">连接 API 密钥</button>
+                </form>
+              </details>
               <p id="settings-account-message" class="directory-notice" role="status"></p>
               <div class="settings-quota-block">
                 <h3 class="settings-quota-block__title">账号额度</h3>
@@ -198,6 +223,51 @@
                 </div>
               </div>
             </section>
+            </div>
+            <div class="settings-provider-pane" data-account-provider-pane="deepseek" hidden>
+            <section class="settings-card">
+              <h2>DeepSeek API 连接</h2>
+              <div class="settings-row">
+                <span>连接状态</span>
+                <div class="settings-inline-actions">
+                  <span id="settings-deepseek-status">未配置</span>
+                  <div class="settings-btn-group">
+                    <button type="button" id="settings-deepseek-test">测试连接</button>
+                    <button type="button" id="settings-deepseek-disconnect" class="btn-danger-ghost" hidden>断开连接</button>
+                  </div>
+                </div>
+              </div>
+              <form id="settings-deepseek-key-form" class="settings-deepseek-form">
+                <div class="settings-row">
+                  <label for="settings-deepseek-key">API 密钥</label>
+                  <input type="password" id="settings-deepseek-key" name="apiKey" autocomplete="off" maxlength="8192" placeholder="输入 DeepSeek API Key">
+                </div>
+                <div class="settings-row">
+                  <label class="settings-check-inline"><input type="checkbox" id="settings-deepseek-remember" name="remember" checked>记住密钥到本机加密目录</label>
+                  <button type="submit" class="btn-primary">保存密钥</button>
+                </div>
+              </form>
+              <p id="settings-deepseek-message" class="directory-notice" role="status"></p>
+            </section>
+            <section class="settings-card">
+              <h2>DeepSeek 默认模型与思考强度</h2>
+              <div class="settings-row">
+                <label for="settings-deepseek-model">默认模型</label>
+                <select id="settings-deepseek-model" aria-label="DeepSeek 默认模型"></select>
+              </div>
+              <div class="settings-row">
+                <label for="settings-deepseek-effort">思考强度</label>
+                <select id="settings-deepseek-effort" aria-label="DeepSeek 思考强度"></select>
+              </div>
+              <div class="settings-row">
+                <span>保存 DeepSeek 配置</span>
+                <div class="settings-inline-actions">
+                  <span id="settings-deepseek-pref-status" class="settings-row__hint">切换默认服务为 DeepSeek 时使用</span>
+                  <button type="button" id="settings-deepseek-save-pref" class="btn-primary">保存模型选择</button>
+                </div>
+              </div>
+            </section>
+            </div>
             <section class="settings-card">
               <h2>默认行为与反馈</h2>
               <div class="settings-row">
@@ -251,27 +321,111 @@
               </div>
             </section>
           </section>
-          <section class="settings-group" data-settings-group="connections">
-            <div id="github-settings"></div>
-            <section class="settings-card">
-              <h2>飞书发布表格</h2>
-              <div class="settings-row">
-                <span>多维表格连接</span>
-                <div class="settings-inline-actions"><span>应用 ID、文档链接与平台表 ID</span><button type="button" id="settings-open-feishu" data-feishu-settings="">配置飞书表格</button></div>
+          <section class="settings-group" data-settings-group="connections" data-conn-tab="github">
+            <div class="settings-conn-bar">
+              <div class="top-segmented" role="tablist" aria-label="外部连接分类">
+                <button type="button" data-conn-tab-btn="github" aria-pressed="true">GitHub</button>
+                <button type="button" data-conn-tab-btn="feishu" aria-pressed="false">飞书</button>
+                <button type="button" data-conn-tab-btn="baidu" aria-pressed="false">百度网盘</button>
               </div>
-            </section>
+              <button type="button" id="settings-conn-guide-open">设置指南</button>
+            </div>
+            <div class="settings-conn-pane" data-conn-pane="github">
+              <div id="github-settings"></div>
+            </div>
+            <div class="settings-conn-pane" data-conn-pane="feishu" hidden>
+              <section class="settings-card" id="feishu-account-card">
+                <div class="settings-card__head">
+                  <h2>飞书账号授权</h2>
+                  <button type="button" id="settings-lark-refresh">刷新状态</button>
+                </div>
+                <div class="settings-row">
+                  <span>授权状态</span>
+                  <span id="settings-lark-status">正在检查…</span>
+                </div>
+                <div class="settings-row" id="settings-lark-account-row" hidden>
+                  <span>当前身份</span>
+                  <span id="settings-lark-account"></span>
+                </div>
+                <p id="settings-lark-detail" class="directory-notice" role="status"></p>
+              </section>
+              <section class="settings-card">
+                <h2>飞书发布表格</h2>
+                <div class="settings-row">
+                  <span>多维表格连接</span>
+                  <div class="settings-inline-actions"><span>应用 ID、文档链接与平台表 ID</span><button type="button" id="settings-open-feishu" data-feishu-settings="">配置飞书表格</button></div>
+                </div>
+              </section>
+              <section class="settings-card" id="feishu-targets-card">
+                <h2>飞书常用目标</h2>
+                <p class="settings-card__sub">保存常用飞书文档、知识库或文件夹链接，便于工作流直接引用。</p>
+                <form id="settings-lark-target-form" class="settings-target-form">
+                  <input name="name" maxlength="100" placeholder="名称（如：内容知识库）" required>
+                  <input name="url" type="url" maxlength="2048" placeholder="https://xxx.feishu.cn/wiki/..." required>
+                  <button type="submit" class="btn-primary">添加目标</button>
+                </form>
+                <p id="settings-lark-target-notice" class="directory-notice" role="status"></p>
+                <div id="settings-lark-targets-list" class="settings-targets-list"></div>
+              </section>
+            </div>
+            <div class="settings-conn-pane" data-conn-pane="baidu" hidden>
+              <section class="settings-card">
+                <h2>百度网盘连接</h2>
+                <div class="settings-row">
+                  <span>资料连接与上传凭据</span>
+                  <div class="settings-inline-actions"><span>管理网盘资料连接地址、上传应用 ID 与凭据</span><button type="button" id="settings-conn-open-baidu">配置百度网盘</button></div>
+                </div>
+                <div class="settings-row">
+                  <span>商品与网盘工作区</span>
+                  <div class="settings-inline-actions"><span>在商品管理模块执行网盘上传、目录分发与分享</span><button type="button" data-settings-jump="products">前往商品管理</button></div>
+                </div>
+              </section>
+            </div>
           </section>
           <section class="settings-group" data-settings-group="wechat">
             <div id="wechat-import-settings"></div>
           </section>
           <section class="settings-group" data-settings-group="data">
+            <section class="settings-card">
+              <h2>数据备份与恢复</h2>
+              <div class="settings-row">
+                <span>融景模板与配置备份</span>
+                <div class="settings-inline-actions">
+                  <span>导出或恢复融景实拍模板、拼图模板与参数</span>
+                  <div class="settings-btn-group">
+                    <button type="button" id="settings-data-rongjing-export">导出融景备份</button>
+                    <button type="button" id="settings-data-rongjing-restore">预览恢复</button>
+                  </div>
+                </div>
+              </div>
+              <div class="settings-row">
+                <span>发布排期与草稿备份</span>
+                <div class="settings-inline-actions">
+                  <span>导出或导入本地排期任务、草稿与账号绑定记录</span>
+                  <div class="settings-btn-group">
+                    <button type="button" id="settings-data-zhifa-export">导出排期备份</button>
+                    <button type="button" id="settings-data-zhifa-restore">导入排期备份</button>
+                  </div>
+                </div>
+              </div>
+              <p id="settings-data-backup-notice" class="directory-notice" role="status"></p>
+            </section>
+            <section class="settings-card">
+              <h2>本地缓存与清理</h2>
+              <div class="settings-row">
+                <span>预览缓存管理</span>
+                <div class="settings-inline-actions"><span>查看过期预览占用空间，并按保留天数清理</span><button type="button" id="settings-data-cache-clean">管理预览缓存</button></div>
+              </div>
+            </section>
             <details id="archives" class="settings-card" open><summary>归档会话</summary><div id="archive-list"></div></details>
           </section>
           <section class="settings-group" data-settings-group="about">
             <section class="settings-card">
               <h2>关于工作台</h2>
+              <div class="settings-row"><span>应用名称</span><span>工作台</span></div>
               <div class="settings-row"><span>版本</span><span id="settings-app-version">v1.1.0 (Tauri 2 + Rust/WASM)</span></div>
-              <div class="settings-row"><span>架构</span><span>Tauri 2 桌面宿主 + Rust/WASM 渲染器</span></div>
+              <div class="settings-row"><span>数据保存位置</span><span id="settings-app-datadir" class="settings-mono">正在读取…</span></div>
+              <div class="settings-row"><span>内置引擎与架构</span><span id="settings-app-arch">Tauri 2 桌面宿主 + Rust/WASM 渲染器</span></div>
             </section>
           </section>
           </div>
@@ -309,7 +463,23 @@
           </details>
           <div id="knowledge-directory"></div>
         </aside>
-        <article id="knowledge-document" aria-label="知识页正文"><div class="knowledge-empty"><strong>知识库阅读</strong><p>在左侧展开真实目录，选择一篇知识页开始阅读。</p></div></article>
+        <div class="knowledge-main-col">
+          <article id="knowledge-document" aria-label="知识页正文"><div class="knowledge-empty"><strong>知识库阅读</strong><p>在左侧展开真实目录，选择一篇知识页开始阅读。</p></div></article>
+          <div class="products-composer-bar knowledge-composer-bar">
+            <div class="products-composer-bar__top">
+              <span class="composer-project-pill"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 4.3A1.3 1.3 0 0 1 3.5 3h3l1.2 1.4h4.8A1.3 1.3 0 0 1 13.8 5.7v6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3z"/></svg><span id="knowledge-chat-doc-label">知识库阅读</span></span>
+              <div class="products-composer-bar__actions">
+                <button type="button" id="knowledge-new-chat">新会话</button>
+                <button type="button" id="knowledge-chat-history">会话记录 ⌄</button>
+              </div>
+            </div>
+            <textarea class="products-composer-input" id="knowledge-chat-input" rows="2" placeholder="针对当前文章或选文提问，让 AI 帮我总结、提炼要点或扩展写作…"></textarea>
+            <div class="products-composer-bar__foot">
+              <div class="products-composer-bar__left"><span class="composer-static-plus" aria-hidden="true">＋</span><span class="composer-static-approval">帮我批准</span><span id="knowledge-chat-selection-hint" class="products-composer-bar__hint" hidden>已附带选中段落</span></div>
+              <div class="products-composer-bar__right"><span class="composer-static-quota" aria-hidden="true"><svg class="quota-ring" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.5"/></svg></span><button type="button" id="knowledge-chat-send" class="composer-send composer-send--circle" aria-label="带着文章内容提问" title="带着文章内容提问"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V5M5.5 9.5L10 5l4.5 4.5"/></svg></button></div>
+            </div>
+          </div>
+        </div>
         <aside class="knowledge-contents" aria-label="本页目录"><h2>本页目录</h2><ul id="knowledge-contents"><li class="knowledge-contents__empty">选择文章后显示大纲</li></ul></aside>
       </div>
     </main>
@@ -801,6 +971,8 @@
         </nav>
         <div class="top-tabs-bar__actions">
           <button type="button" id="skills-tab-list" class="visually-hidden">技能清单</button>
+          <button type="button" id="skills-register-open">＋ 登记技能</button>
+          <button type="button" id="skills-refresh-btn">刷新</button>
           <button type="button" id="plugins-toggle" class="skills-plugins-tab" aria-pressed="false">插件</button>
         </div>
         <span id="skills-section-title" class="visually-hidden">动画效果</span>
@@ -876,7 +1048,7 @@
             <label class="rongjing-file-choice">选择文件夹<input id="rongjing-folder" type="file" webkitdirectory multiple></label>
           </div>
           <div id="rongjing-sources" aria-live="polite"></div>
-          <fieldset><legend>模板</legend><div id="rongjing-templates" class="rongjing-templates"></div><div id="rongjing-template-result" role="status"></div></fieldset>
+          <fieldset><legend>模板</legend><div class="rongjing-tpl-actions"><button type="button" id="rongjing-tpl-select-all">全选模板</button><button type="button" id="rongjing-tpl-select-none">全不选</button></div><div id="rongjing-templates" class="rongjing-templates"></div><div id="rongjing-template-result" role="status"></div></fieldset>
           <div class="rongjing-options">
             <label>适配<select name="fit"><option value="cover">居中裁切</option><option value="contain">完整页面</option><option value="stretch">拉伸</option></select></label>
             <label>格式<select name="format"><option value="PNG">PNG</option><option value="JPEG">JPEG</option></select></label>
@@ -1352,6 +1524,46 @@
   </dialog>
   <dialog id="plugin-dialog" aria-label="插件说明与确认">
     <div id="plugin-dialog-body" aria-live="polite"></div>
+  </dialog>
+  <dialog id="skill-register-dialog" aria-labelledby="skill-register-title">
+    <h2 id="skill-register-title">登记本地技能</h2>
+    <p id="skill-register-notice" class="directory-notice" role="status"></p>
+    <form id="skill-register-form">
+      <label>技能名称<input name="name" maxlength="160" placeholder="例如：my-custom-skill" required></label>
+      <label>本地 SKILL.md 绝对路径<input name="path" maxlength="4096" placeholder="输入 SKILL.md 文件的完整路径" required></label>
+      <label>来源说明或仓库链接<input name="source" maxlength="2048" placeholder="本地自建 或 https://github.com/..." required></label>
+      <label>版本（选填）<input name="version" maxlength="160" placeholder="例如：1.0.0"></label>
+      <div class="dialog-actions">
+        <button type="button" id="skill-register-close">关闭</button>
+        <button type="submit" class="btn-primary">保存登记</button>
+      </div>
+    </form>
+    <section class="skill-registrations-section">
+      <h3>已登记的个人技能</h3>
+      <div id="skill-registrations-list"></div>
+    </section>
+  </dialog>
+  <dialog id="connections-guide-dialog" aria-labelledby="connections-guide-title">
+    <h2 id="connections-guide-title">外部连接设置指南</h2>
+    <div class="connections-guide-body">
+      <p><strong>GitHub：</strong>用于关联项目仓库、查看变更状态与受控项目备份。请先在 GitHub 分页点击「连接 GitHub」完成授权，再绑定对应项目仓库。</p>
+      <p><strong>飞书：</strong>分为「飞书账号授权」（用于文档与知识库交互）与「飞书发布表格」（用于发布排期和商品资料表读写）。表格凭据可在「配置飞书表格」中填写 App ID、文档链接与各平台表 ID。</p>
+      <p><strong>百度网盘：</strong>用于商品资料上传、目录分发与创建分享链接。点击「配置百度网盘」填写资料连接地址、上传应用 ID 与连接凭据即可核对账号。</p>
+    </div>
+    <form method="dialog" class="dialog-actions"><button type="submit" class="btn-primary">我知道了</button></form>
+  </dialog>
+  <dialog id="zhifa-restore-dialog" aria-labelledby="zhifa-restore-title">
+    <h2 id="zhifa-restore-title">导入排期与草稿备份</h2>
+    <p id="zhifa-restore-notice" class="directory-notice" role="status"></p>
+    <div class="rongjing-source-controls">
+      <label class="rongjing-file-choice">选择备份 JSON<input id="zhifa-restore-file" type="file" accept=".json,application/json"></label>
+    </div>
+    <div id="zhifa-restore-summary" class="zhifa-restore-summary" hidden></div>
+    <label id="zhifa-restore-confirm-row" class="settings-check-inline" hidden><input type="checkbox" id="zhifa-restore-confirm">我已核对备份文件数量，确认覆盖恢复当前发布工作区的同名记录</label>
+    <div class="dialog-actions">
+      <button type="button" id="zhifa-restore-close">关闭</button>
+      <button type="button" id="zhifa-restore-apply" class="btn-primary" hidden disabled>确认恢复</button>
+    </div>
   </dialog>
 </body>
 </html>

@@ -20,6 +20,8 @@ use subtle::ConstantTimeEq;
 use tokio::sync::oneshot;
 
 mod turn_queue;
+pub(crate) mod ai_providers;
+mod lark_status;
 mod history;
 mod text_tools;
 mod public_web;
@@ -134,13 +136,24 @@ impl Engine {
     pub(crate) fn server(&self) -> Result<Arc<AppServer>, String> {
         let mut connection = self.connection.lock().map_err(|_| "内置引擎连接状态无效")?;
         if connection.as_ref().is_none_or(|server| !server.connected()) {
+            let ds_key = ai_providers::read_runtime_key(&self.app_data);
+            let extra_env: Vec<(&str, &str)> = match ds_key.as_deref() {
+                Some(key) => vec![("DEEPSEEK_API_KEY", key)],
+                None => Vec::new(),
+            };
             *connection = Some(Arc::new(
                 self.runtime
-                    .connect(&self.codex_home, &self.home)
+                    .connect_with_env(&self.codex_home, &self.home, &extra_env)
                     .map_err(|error| error.to_string())?,
             ));
         }
         Ok(Arc::clone(connection.as_ref().expect("opened connection")))
+    }
+
+    pub(crate) fn reset_connection(&self) {
+        if let Ok(mut connection) = self.connection.lock() {
+            *connection = None;
+        }
     }
 }
 
@@ -186,6 +199,8 @@ struct Backend {
     publishing_scheduler: OnceLock<JoinHandle<()>>,
     source_uploads: tokio::sync::Semaphore,
     rongjing: rongjing::State,
+    ai_providers: ai_providers::AiProviderState,
+    zhifa_backups: publishing::ZhifaBackupPreviews,
     login: crate::account::LoginState,
     closing: Arc<AtomicBool>,
 }
@@ -471,6 +486,8 @@ impl Server {
             publishing_scheduler: OnceLock::new(),
             source_uploads: tokio::sync::Semaphore::new(2),
             rongjing: Default::default(),
+            ai_providers: Default::default(),
+            zhifa_backups: Default::default(),
             login: Default::default(),
             closing: Arc::clone(&closing),
             engine,
@@ -703,6 +720,27 @@ async fn route(
         error(StatusCode::UNAUTHORIZED, "工作台会话未授权")
     } else if let Some(thread) = publishing::approval_route(method, path) {
         publishing::handle_conversation_approval(backend.clone(), thread.to_owned(), method.clone(), request.into_body()).await
+    } else if ai_providers::route(method, path) {
+        ai_providers::handle(backend.clone(), method.clone(), path.to_owned(), request.into_body()).await
+    } else if publishing::zhifa_backup_route(method, path) {
+        let query = request.uri().query().map(str::to_owned);
+        publishing::handle_zhifa_backup(backend.clone(), method.clone(), path.to_owned(), query, request.into_body()).await
+    } else if method == Method::GET && path == "/api/lark/status" {
+        lark_status::handle_status().await
+    } else if path == "/api/lark/targets" && matches!(method, &Method::GET | &Method::PUT | &Method::DELETE) {
+        lark_status::handle_targets(backend.clone(), method.clone(), request.into_body()).await
+    } else if method == Method::GET
+        && path.starts_with("/api/conversations/")
+        && path.ends_with("/context-usage")
+    {
+        let thread = path
+            .trim_start_matches("/api/conversations/")
+            .trim_end_matches("/context-usage")
+            .to_owned();
+        native_state(backend.clone(), move |engine| {
+            crate::conversations::latest_context_usage(engine, &thread)
+        })
+        .await
     } else if let Some(action) = github::route(method, path) {
         github::handle(backend.clone(), action, request).await
     } else if workspace_environment::route(method, path) {
@@ -950,6 +988,10 @@ async fn route(
                 }
             }
             (&Method::GET, "/api/codex/account/status") => account_status(backend.clone()).await,
+            (&Method::POST, "/api/codex/account/logout") => account_logout_request(backend.clone()).await,
+            (&Method::POST, "/api/codex/account/api-key") => {
+                account_api_key_request(backend.clone(), request.into_body()).await
+            }
             (&Method::GET, "/api/codex/account/rate-limits") => {
                 native_state(backend.clone(), crate::account::rate_limits).await
             }
@@ -2130,8 +2172,41 @@ async fn account_status(backend: Arc<Backend>) -> Response<Body> {
         let details = if let Some(kind) = kind {
             json!({"type":kind,"email":details["email"].as_str(),"planType":details["planType"].as_str()})
         } else { Value::Null };
-        let preference = backend.workspace.model_preference().map_err(|error| error.to_string())?;
-        let models = if state == "ready" { crate::account::models(&backend.engine)? } else { json!([]) };
+        let mut preference = backend.workspace.model_preference().map_err(|error| error.to_string())?;
+        let mut models = if state == "ready" {
+            crate::account::models(&backend.engine)?
+        } else {
+            json!([])
+        };
+        let has_deepseek_key = ai_providers::read_runtime_key(&backend.engine.app_data).is_some();
+        let default_deepseek = ai_providers::active_default_deepseek(&backend.engine.app_data);
+        let mut effective_state = state;
+        if has_deepseek_key {
+            let ds_models = ai_providers::deepseek_models();
+            let mut merged = Vec::new();
+            if default_deepseek.is_some() {
+                if let Some(arr) = ds_models.as_array() {
+                    merged.extend(arr.iter().cloned());
+                }
+                if let Some(arr) = models.as_array() {
+                    merged.extend(arr.iter().cloned());
+                }
+            } else {
+                if let Some(arr) = models.as_array() {
+                    merged.extend(arr.iter().cloned());
+                }
+                if let Some(arr) = ds_models.as_array() {
+                    merged.extend(arr.iter().cloned());
+                }
+            }
+            models = Value::Array(merged);
+            if let Some((ds_model, ds_effort)) = default_deepseek {
+                preference = json!({"model": ds_model, "effort": ds_effort});
+                if effective_state == "signed-out" {
+                    effective_state = "ready";
+                }
+            }
+        }
         let (rate_limits, quota_error) = if kind == Some("chatgpt") {
             match crate::account::rate_limits(&backend.engine) {
                 Ok(limits) => (limits, None),
@@ -2140,7 +2215,7 @@ async fn account_status(backend: Arc<Backend>) -> Response<Body> {
         } else { (json!([]), None) };
         let mut status = json!({
             "engine":{"managed":true,"available":true,"source":"bundled","runtimeVersion":backend.engine.runtime.version(),"platform":platform,"arch":arch},
-            "state":state,"account":details,"requiresOpenaiAuth":account["requiresOpenaiAuth"].as_bool(),
+            "state":effective_state,"account":details,"requiresOpenaiAuth":account["requiresOpenaiAuth"].as_bool(),
             "models":models,"preference":preference,"rateLimits":rate_limits,"retainedLogins":[],"imageGeneration":"unverified",
         });
         if let Some(message) = quota_error.or(login_error.filter(|_| kind.is_none())) {
@@ -2151,6 +2226,43 @@ async fn account_status(backend: Arc<Backend>) -> Response<Body> {
     match result {
         Ok(Ok(status)) => json_response(StatusCode::OK, status),
         _ => error(StatusCode::BAD_GATEWAY, "原生账户连接失败，请重试"),
+    }
+}
+
+async fn account_logout_request(backend: Arc<Backend>) -> Response<Body> {
+    let result = tokio::task::spawn_blocking(move || {
+        let server = backend.engine.server()?;
+        backend.login.logout(server)?;
+        Ok::<_, String>(json!({"ok": true}))
+    })
+    .await;
+    match result {
+        Ok(Ok(data)) => json_response(StatusCode::OK, data),
+        Ok(Err(msg)) => error(StatusCode::BAD_GATEWAY, &msg),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "退出登录失败"),
+    }
+}
+
+async fn account_api_key_request(backend: Arc<Backend>, body: Incoming) -> Response<Body> {
+    let bytes = match Limited::new(body, 64 * 1024).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "请求体过大"),
+    };
+    let input: Value = match serde_json::from_slice(&bytes) {
+        Ok(v) => v,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "请求体必须是有效 JSON"),
+    };
+    let api_key = input["apiKey"].as_str().unwrap_or("").to_string();
+    let result = tokio::task::spawn_blocking(move || {
+        let server = backend.engine.server()?;
+        backend.login.login_api_key(server, &api_key)?;
+        Ok::<_, String>(json!({"ok": true}))
+    })
+    .await;
+    match result {
+        Ok(Ok(data)) => json_response(StatusCode::OK, data),
+        Ok(Err(msg)) => error(StatusCode::BAD_REQUEST, &msg),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "API 密钥登录失败"),
     }
 }
 

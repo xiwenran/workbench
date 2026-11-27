@@ -1043,6 +1043,15 @@ const dom = {
     publishingConfirmationThread = thread;
     renderPublishingConfirmation(thread, null);
     void refreshPublishingConfirmation(thread);
+    void fetch(`/api/conversations/${encodeURIComponent(thread)}/context-usage`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    }).then(r => r.ok ? r.json() : null).then(data => {
+      if (data?.tokenUsage && composerThread === thread) {
+        contextUsage = data.tokenUsage;
+        renderComposerContext();
+      }
+    }).catch(() => {});
     const receive = event => {
       if (eventSource !== subscription) return;
       transfer(event.data, (ptr, len) => wasm.receive_event(generation, ptr, len));
@@ -6832,10 +6841,20 @@ try {
       return;
     }
   });
+  const scrollBottomBtn = document.getElementById('transcript-scroll-bottom');
+  const syncTranscriptScrollBtn = () => {
+    if (!scrollBottomBtn) return;
+    const distance = transcriptScroll.scrollHeight - transcriptScroll.scrollTop - transcriptScroll.clientHeight;
+    scrollBottomBtn.hidden = distance < 140;
+  };
+  scrollBottomBtn?.addEventListener('click', () => {
+    transcriptScroll.scrollTo({ top: transcriptScroll.scrollHeight, behavior: 'smooth' });
+  });
   transcriptScroll.addEventListener('scroll', () => {
     const top = transcriptScroll.scrollTop;
     const movingUp = top < lastTranscriptTop;
     lastTranscriptTop = top;
+    syncTranscriptScrollBtn();
     if (!movingUp || top > 64) return;
     const more = transcriptScroll.querySelector('button[data-older-conversation]:enabled');
     if (more && !more.nextElementSibling?.matches('[role="alert"]')) {
@@ -7066,6 +7085,8 @@ try {
         name,
         desc,
         meta,
+        path: art.dataset.skillPath || '',
+        scope: art.dataset.skillScope || '',
         cat: classifySkill(name, desc),
         toggleIdx: toggleBtn ? Number(toggleBtn.dataset.skillToggle) : null,
         enabled: meta.includes('已启用'),
@@ -7124,6 +7145,36 @@ try {
       body.className = 'skill-detail-card__desc';
       body.textContent = cur.desc || '暂无技能说明。';
       card.append(head, body);
+      if (cur.path) {
+        const pathEl = document.createElement('p');
+        pathEl.className = 'skill-detail-card__path';
+        pathEl.textContent = cur.path;
+        card.append(pathEl);
+      }
+      if (cur.path && cur.scope === 'user') {
+        const foot = document.createElement('div');
+        foot.className = 'skill-detail-card__foot';
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-danger-ghost';
+        delBtn.textContent = '移出技能登记';
+        delBtn.addEventListener('click', async () => {
+          delBtn.disabled = true;
+          try {
+            const res = await fetch('/api/conversations/skill-registrations', {
+              method: 'DELETE',
+              credentials: 'same-origin',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ path: cur.path }),
+            });
+            if (res.ok) wasm.load_skills(false);
+          } finally {
+            delBtn.disabled = false;
+          }
+        });
+        foot.append(delBtn);
+        card.append(foot);
+      }
       skillsCatDetail.append(card);
     }
   };
@@ -7320,6 +7371,154 @@ try {
     if (catBtn) { switchSkillsTab(catBtn.dataset.skillsCat); return; }
   });
   pluginsToggle.addEventListener('click', () => switchSkillsTab('plugins'));
+  document.getElementById('skills-refresh-btn')?.addEventListener('click', () => {
+    if (activeSkillsTab === 'plugins') wasm.load_plugins(true);
+    else if (activeSkillsTab === 'animation') void ensureAnimationGallery();
+    else wasm.load_skills(false);
+  });
+  const skillRegDialog = document.getElementById('skill-register-dialog');
+  const skillRegForm = document.getElementById('skill-register-form');
+  const skillRegList = document.getElementById('skill-registrations-list');
+  const skillRegNotice = document.getElementById('skill-register-notice');
+  const refreshSkillRegistrations = async () => {
+    if (!skillRegList) return;
+    skillRegList.innerHTML = '<p class="empty-sessions">正在读取已登记技能…</p>';
+    try {
+      const res = await fetch('/api/conversations/skill-registrations', { credentials: 'same-origin', cache: 'no-store' });
+      const data = await res.json();
+      const rows = Array.isArray(data?.registrations) ? data.registrations : [];
+      if (!rows.length) {
+        skillRegList.innerHTML = '<p class="empty-sessions">暂无手动登记的个人技能。</p>';
+        return;
+      }
+      skillRegList.replaceChildren(...rows.map(row => {
+        const item = document.createElement('div');
+        item.className = 'skill-reg-row';
+        const info = document.createElement('div');
+        info.className = 'skill-reg-row__info';
+        const strong = document.createElement('strong');
+        strong.textContent = `${row.name}${row.version ? ` · v${row.version}` : ''}`;
+        const small = document.createElement('small');
+        small.textContent = row.path;
+        info.append(strong, small);
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.textContent = '移出';
+        rm.addEventListener('click', async () => {
+          rm.disabled = true;
+          try {
+            const del = await fetch('/api/conversations/skill-registrations', {
+              method: 'DELETE',
+              credentials: 'same-origin',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ path: row.path }),
+            });
+            if (!del.ok) {
+              const err = await del.json().catch(() => ({}));
+              throw new Error(err?.error || '移出失败');
+            }
+            if (skillRegNotice) skillRegNotice.textContent = `已移出「${row.name}」。`;
+            await refreshSkillRegistrations();
+            wasm.load_skills(false);
+          } catch (error) {
+            if (skillRegNotice) skillRegNotice.textContent = error instanceof Error ? error.message : '移出失败';
+          } finally {
+            rm.disabled = false;
+          }
+        });
+        item.append(info, rm);
+        return item;
+      }));
+    } catch {
+      skillRegList.innerHTML = '<p class="empty-sessions">暂时无法读取登记清单。</p>';
+    }
+  };
+  document.getElementById('skills-register-open')?.addEventListener('click', () => {
+    if (!skillRegDialog) return;
+    if (skillRegNotice) skillRegNotice.textContent = '';
+    if (!skillRegDialog.open) skillRegDialog.showModal();
+    void refreshSkillRegistrations();
+  });
+  document.getElementById('skill-register-close')?.addEventListener('click', () => skillRegDialog?.close());
+  skillRegForm?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(skillRegForm));
+    const payload = {
+      name: String(fields.name || '').trim(),
+      path: String(fields.path || '').trim(),
+      source: String(fields.source || '').trim(),
+    };
+    const ver = String(fields.version || '').trim();
+    if (ver) payload.version = ver;
+    if (skillRegNotice) skillRegNotice.textContent = '正在保存技能登记…';
+    try {
+      const res = await fetch('/api/conversations/skill-registrations', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || '技能登记失败');
+      skillRegForm.reset();
+      if (skillRegNotice) skillRegNotice.textContent = `已登记「${payload.name}」。`;
+      await refreshSkillRegistrations();
+      wasm.load_skills(false);
+    } catch (error) {
+      if (skillRegNotice) skillRegNotice.textContent = error instanceof Error ? error.message : '技能登记失败';
+    }
+  });
+
+  // 知识库底部内嵌 AI 对话框：同步当前文档标题与选文状态，发送自动带入对话
+  const syncKnowledgeChatLabel = () => {
+    const label = document.getElementById('knowledge-chat-doc-label');
+    if (label) {
+      const docTitle = knowledgeDocument.querySelector('.knowledge-title h2')?.textContent?.trim();
+      label.textContent = docTitle || '知识库阅读';
+    }
+    const hint = document.getElementById('knowledge-chat-selection-hint');
+    if (hint) hint.hidden = !selectedKnowledgeText;
+  };
+  if (knowledgeDocument) {
+    new MutationObserver(syncKnowledgeChatLabel).observe(knowledgeDocument, { childList: true, subtree: true });
+    document.addEventListener('selectionchange', syncKnowledgeChatLabel);
+  }
+  const sendKnowledgeChat = () => {
+    const input = document.getElementById('knowledge-chat-input');
+    const question = (input?.value || '').trim();
+    const docTitle = knowledgeDocument.querySelector('.knowledge-title h2')?.textContent?.trim() || '';
+    const quote = selectedKnowledgeText ? `引用段落：\n> ${selectedKnowledgeText.slice(0, 1200).replace(/\n/g, '\n> ')}\n\n` : '';
+    const header = docTitle ? `结合知识库文章《${docTitle}》：\n` : '';
+    const composed = `${header}${quote}${question || '请帮我总结这篇知识库文章的核心要点。'}`.trim();
+    if (input) input.value = '';
+    activateModule('conversation');
+    if (draft) {
+      draft.value = composed;
+      draft.dispatchEvent(new Event('input', { bubbles: true }));
+      draft.focus();
+    }
+  };
+  document.getElementById('knowledge-chat-send')?.addEventListener('click', sendKnowledgeChat);
+  document.getElementById('knowledge-chat-input')?.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      sendKnowledgeChat();
+    }
+  });
+  document.getElementById('knowledge-new-chat')?.addEventListener('click', () => activateModule('conversation'));
+  document.getElementById('knowledge-chat-history')?.addEventListener('click', () => activateModule('conversation'));
+
+  // 图文合成：模板全选 / 全不选
+  document.getElementById('rongjing-tpl-select-all')?.addEventListener('click', () => {
+    const boxes = document.querySelectorAll('#rongjing-templates input[name="templateKeys"]');
+    boxes.forEach(box => { box.checked = true; });
+    boxes[0]?.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  document.getElementById('rongjing-tpl-select-none')?.addEventListener('click', () => {
+    const boxes = document.querySelectorAll('#rongjing-templates input[name="templateKeys"]');
+    boxes.forEach(box => { box.checked = false; });
+    boxes[0]?.dispatchEvent(new Event('change', { bubbles: true }));
+  });
   document.getElementById('animation-send-btn')?.addEventListener('click', () => {
     const text = (animDraftInput?.value || '').trim();
     activateModule('conversation');
@@ -7396,6 +7595,8 @@ try {
         loginBtn.disabled = waiting;
       }
       if (cancelBtn) cancelBtn.hidden = !waiting;
+      const logoutBtn = document.getElementById('settings-codex-logout');
+      if (logoutBtn) logoutBtn.hidden = !ready;
       if (emailRow && emailEl) {
         const email = data?.account?.email || '';
         const plan = data?.account?.planType || '';
@@ -7486,6 +7687,365 @@ try {
     syncEffortSelect(event.currentTarget.value, '');
   });
 
+  // AI 服务商（OpenAI API Key / DeepSeek）+ 飞书独立授权状态 + 知发排期备份导出/恢复
+  let deepseekModelsCache = [];
+  const syncDeepseekEffortSelect = (modelId, preferredEffort) => {
+    const effortSelect = document.getElementById('settings-deepseek-effort');
+    if (!effortSelect) return;
+    const entry = deepseekModelsCache.find(m => m.model === modelId || m.id === modelId);
+    const values = Array.isArray(entry?.supportedReasoningEfforts) ? entry.supportedReasoningEfforts : [];
+    effortSelect.replaceChildren();
+    for (const v of values) {
+      const opt = document.createElement('option');
+      opt.value = v;
+      opt.textContent = EFFORT_LABELS[v] || v;
+      effortSelect.append(opt);
+    }
+    const chosen = values.includes(preferredEffort) ? preferredEffort
+      : (values.includes(entry?.defaultReasoningEffort) ? entry.defaultReasoningEffort : values[0]);
+    if (chosen) effortSelect.value = chosen;
+  };
+  const applyAiProvidersSnapshot = data => {
+    if (!data || typeof data !== 'object') return;
+    const defSel = document.getElementById('settings-default-provider');
+    if (defSel && data.defaultProvider) defSel.value = data.defaultProvider;
+    const ds = data.providers?.deepseek;
+    if (!ds) return;
+    const statusEl = document.getElementById('settings-deepseek-status');
+    const disBtn = document.getElementById('settings-deepseek-disconnect');
+    const remBox = document.getElementById('settings-deepseek-remember');
+    if (statusEl) {
+      statusEl.textContent = ds.state === 'ready' ? '已连接并通过验证'
+        : ds.hasKey ? (ds.remembered ? '已保存密钥（待测试连接）' : '本次会话已填入密钥')
+        : '未配置';
+    }
+    if (disBtn) disBtn.hidden = !ds.hasKey;
+    if (remBox && typeof ds.remembered === 'boolean' && ds.hasKey) remBox.checked = ds.remembered;
+    const models = Array.isArray(ds.models) ? ds.models : [];
+    deepseekModelsCache = models;
+    const mSel = document.getElementById('settings-deepseek-model');
+    if (mSel && models.length) {
+      mSel.replaceChildren();
+      for (const m of models) {
+        const opt = document.createElement('option');
+        opt.value = m.model || m.id;
+        opt.textContent = m.displayName || m.model;
+        mSel.append(opt);
+      }
+      const prefModel = ds.preference?.model || models[0].model;
+      mSel.value = prefModel;
+      syncDeepseekEffortSelect(prefModel, ds.preference?.effort || '');
+    }
+  };
+  const refreshAiProviders = async () => {
+    try {
+      const res = await fetch('/api/ai/providers', { credentials: 'same-origin', cache: 'no-store' });
+      if (res.ok) applyAiProvidersSnapshot(await res.json());
+    } catch {}
+  };
+  document.getElementById('settings-deepseek-model')?.addEventListener('change', event => {
+    syncDeepseekEffortSelect(event.currentTarget.value, '');
+  });
+  document.getElementById('settings-default-provider')?.addEventListener('change', event => {
+    const provider = event.currentTarget.value;
+    void fetch('/api/ai/providers/default', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ provider }),
+    }).then(r => r.ok ? r.json() : null).then(d => {
+      if (d) {
+        applyAiProvidersSnapshot(d);
+        wasm.refresh_account();
+      }
+    }).catch(() => {});
+  });
+  document.getElementById('settings-openai-apikey-form')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const apiKey = String(new FormData(form).get('apiKey') || '').trim();
+    const msg = document.getElementById('settings-account-message');
+    if (!apiKey) return;
+    if (msg) msg.textContent = '正在验证并连接 OpenAI API 密钥…';
+    try {
+      const res = await fetch('/api/codex/account/api-key', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ apiKey }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || 'API 密钥连接失败');
+      form.reset();
+      if (msg) msg.textContent = '已切换为 OpenAI API 密钥连接。';
+      wasm.refresh_account();
+      void renderSettingsAccountQuota();
+    } catch (error) {
+      if (msg) msg.textContent = error instanceof Error ? error.message : 'API 密钥连接失败';
+    }
+  });
+  document.getElementById('settings-deepseek-key-form')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fd = new FormData(form);
+    const apiKey = String(fd.get('apiKey') || '').trim();
+    const remember = document.getElementById('settings-deepseek-remember')?.checked ?? true;
+    const msg = document.getElementById('settings-deepseek-message');
+    if (!apiKey) {
+      if (msg) msg.textContent = '请输入 DeepSeek API 密钥。';
+      return;
+    }
+    if (msg) msg.textContent = '正在保存 DeepSeek 密钥…';
+    try {
+      const res = await fetch('/api/ai/providers/deepseek/key', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ apiKey, remember }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || '保存密钥失败');
+      const keyInput = document.getElementById('settings-deepseek-key');
+      if (keyInput) keyInput.value = '';
+      if (msg) msg.textContent = '已保存 DeepSeek API 密钥，可点击「测试连接」验证。';
+      applyAiProvidersSnapshot(data);
+      wasm.refresh_account();
+    } catch (error) {
+      if (msg) msg.textContent = error instanceof Error ? error.message : '保存密钥失败';
+    }
+  });
+  void refreshAiProviders();
+
+  window.__workbenchRefreshLarkStatus = async () => {
+    const statusEl = document.getElementById('settings-lark-status');
+    const rowEl = document.getElementById('settings-lark-account-row');
+    const accEl = document.getElementById('settings-lark-account');
+    const detailEl = document.getElementById('settings-lark-detail');
+    if (statusEl) statusEl.textContent = '正在检查…';
+    if (detailEl) detailEl.textContent = '';
+    try {
+      const res = await fetch('/api/lark/status', { credentials: 'same-origin', cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || '无法读取飞书授权状态');
+      const auth = data.userAuthState;
+      if (statusEl) {
+        statusEl.textContent = !data.toolAvailable ? '未安装 lark-cli'
+          : auth === 'authorized' ? `已授权${data.version ? `（${data.version}）` : ''}`
+          : auth === 'unauthorized' ? '未登录授权'
+          : '状态未知';
+      }
+      if (rowEl && accEl) {
+        const who = data.identity || '';
+        const scopeCount = Array.isArray(data.scopes) ? data.scopes.length : 0;
+        accEl.textContent = who ? `${who}${scopeCount ? ` · ${scopeCount} 项权限` : ''}` : '';
+        rowEl.hidden = !who;
+      }
+      if (detailEl) detailEl.textContent = data.error || data.rawSummary || '';
+    } catch (error) {
+      if (statusEl) statusEl.textContent = '检查失败';
+      if (detailEl) detailEl.textContent = error instanceof Error ? error.message : '飞书授权状态检查失败';
+    }
+    void refreshLarkTargets();
+  };
+
+  const LARK_KIND_LABELS = { docx: '文档', docs: '文档', wiki: '知识库', folder: '文件夹' };
+  const renderLarkTargets = targets => {
+    const listEl = document.getElementById('settings-lark-targets-list');
+    if (!listEl) return;
+    if (!Array.isArray(targets) || !targets.length) {
+      listEl.innerHTML = '<p class="empty-sessions">暂无已保存的飞书常用目标。</p>';
+      return;
+    }
+    listEl.replaceChildren(...targets.map(item => {
+      const row = document.createElement('div');
+      row.className = 'settings-target-row';
+      const info = document.createElement('div');
+      info.className = 'settings-target-row__info';
+      const titleLine = document.createElement('div');
+      titleLine.className = 'settings-target-row__title';
+      const strong = document.createElement('strong');
+      strong.textContent = item.name || '未命名目标';
+      const tag = document.createElement('span');
+      tag.className = 'settings-target-badge';
+      tag.textContent = LARK_KIND_LABELS[item.kind] || '链接';
+      titleLine.append(strong, tag);
+      const urlEl = document.createElement('small');
+      urlEl.textContent = item.url || '';
+      info.append(titleLine, urlEl);
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'settings-link-btn';
+      rmBtn.textContent = '删除';
+      rmBtn.addEventListener('click', async () => {
+        rmBtn.disabled = true;
+        const notice = document.getElementById('settings-lark-target-notice');
+        try {
+          const res = await fetch('/api/lark/targets', {
+            method: 'DELETE',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ id: item.id }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data?.error || '删除失败');
+          if (notice) notice.textContent = `已删除常用目标「${item.name}」。`;
+          renderLarkTargets(data.targets || []);
+        } catch (error) {
+          if (notice) notice.textContent = error instanceof Error ? error.message : '删除失败';
+        } finally {
+          rmBtn.disabled = false;
+        }
+      });
+      row.append(info, rmBtn);
+      return row;
+    }));
+  };
+  const refreshLarkTargets = async () => {
+    try {
+      const res = await fetch('/api/lark/targets', { credentials: 'same-origin', cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        renderLarkTargets(data.targets || []);
+      }
+    } catch {}
+  };
+  document.getElementById('settings-lark-target-form')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fd = new FormData(form);
+    const name = String(fd.get('name') || '').trim();
+    const url = String(fd.get('url') || '').trim();
+    const notice = document.getElementById('settings-lark-target-notice');
+    if (!name || !url) return;
+    if (notice) notice.textContent = '正在保存常用目标…';
+    try {
+      const res = await fetch('/api/lark/targets', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name, url }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || '保存常用目标失败');
+      form.reset();
+      if (notice) notice.textContent = `已保存「${name}」。`;
+      renderLarkTargets(data.targets || []);
+    } catch (error) {
+      if (notice) notice.textContent = error instanceof Error ? error.message : '保存常用目标失败';
+    }
+  });
+
+  // 知发排期与草稿备份导出 / 导入恢复
+  let zhifaPreviewId = '';
+  const getPublishingWorkspaceId = () => document.getElementById('settings-open-feishu')?.dataset.feishuSettings || '';
+  document.getElementById('settings-data-zhifa-export')?.addEventListener('click', async () => {
+    const notice = document.getElementById('settings-data-backup-notice');
+    const projectId = getPublishingWorkspaceId();
+    if (!projectId) {
+      if (notice) notice.textContent = '当前尚未登记发布工作区，请先进入发布排期模块初始化。';
+      return;
+    }
+    if (notice) notice.textContent = '正在导出排期与草稿备份…';
+    try {
+      const res = await fetch('/api/zhifa/backups/export?projectId=' + encodeURIComponent(projectId), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || '导出排期备份失败');
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `zhifa-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      if (notice) notice.textContent = `已导出排期与草稿备份（共 ${data.fileCount ?? 0} 个配置文件）。`;
+    } catch (error) {
+      if (notice) notice.textContent = error instanceof Error ? error.message : '导出排期备份失败';
+    }
+  });
+  const zhifaRestoreDlg = document.getElementById('zhifa-restore-dialog');
+  const zhifaRestoreFile = document.getElementById('zhifa-restore-file');
+  const zhifaRestoreNotice = document.getElementById('zhifa-restore-notice');
+  const zhifaRestoreSummary = document.getElementById('zhifa-restore-summary');
+  const zhifaRestoreConfirmRow = document.getElementById('zhifa-restore-confirm-row');
+  const zhifaRestoreConfirm = document.getElementById('zhifa-restore-confirm');
+  const zhifaRestoreApply = document.getElementById('zhifa-restore-apply');
+  document.getElementById('settings-data-zhifa-restore')?.addEventListener('click', () => {
+    if (!zhifaRestoreDlg) return;
+    zhifaPreviewId = '';
+    if (zhifaRestoreFile) zhifaRestoreFile.value = '';
+    if (zhifaRestoreNotice) zhifaRestoreNotice.textContent = '';
+    if (zhifaRestoreSummary) { zhifaRestoreSummary.hidden = true; zhifaRestoreSummary.textContent = ''; }
+    if (zhifaRestoreConfirmRow) zhifaRestoreConfirmRow.hidden = true;
+    if (zhifaRestoreConfirm) zhifaRestoreConfirm.checked = false;
+    if (zhifaRestoreApply) { zhifaRestoreApply.hidden = true; zhifaRestoreApply.disabled = true; }
+    if (!zhifaRestoreDlg.open) zhifaRestoreDlg.showModal();
+  });
+  document.getElementById('zhifa-restore-close')?.addEventListener('click', () => zhifaRestoreDlg?.close());
+  zhifaRestoreConfirm?.addEventListener('change', () => {
+    if (zhifaRestoreApply) zhifaRestoreApply.disabled = !zhifaRestoreConfirm.checked || !zhifaPreviewId;
+  });
+  zhifaRestoreFile?.addEventListener('change', async () => {
+    const file = zhifaRestoreFile.files?.[0];
+    if (!file) return;
+    const projectId = getPublishingWorkspaceId();
+    if (!projectId) {
+      if (zhifaRestoreNotice) zhifaRestoreNotice.textContent = '发布工作区未初始化，无法预览恢复。';
+      return;
+    }
+    if (zhifaRestoreNotice) zhifaRestoreNotice.textContent = '正在校验备份文件…';
+    try {
+      const backup = JSON.parse(await file.text());
+      const res = await fetch('/api/zhifa/backups/preview', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ projectId, backup }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || '备份文件校验失败');
+      zhifaPreviewId = data.previewId || '';
+      if (zhifaRestoreNotice) zhifaRestoreNotice.textContent = '校验通过，请核对以下内容后确认恢复。';
+      if (zhifaRestoreSummary) {
+        zhifaRestoreSummary.textContent = `共包含 ${data.files ?? 0} 个文件（草稿 ${data.drafts ?? 0} 份，排期计划 ${data.plans ?? 0} 份）。${(data.warnings || []).join(' ')}`;
+        zhifaRestoreSummary.hidden = false;
+      }
+      if (zhifaRestoreConfirmRow) zhifaRestoreConfirmRow.hidden = false;
+      if (zhifaRestoreConfirm) zhifaRestoreConfirm.checked = false;
+      if (zhifaRestoreApply) { zhifaRestoreApply.hidden = false; zhifaRestoreApply.disabled = true; }
+    } catch (error) {
+      zhifaPreviewId = '';
+      if (zhifaRestoreNotice) zhifaRestoreNotice.textContent = error instanceof Error ? error.message : '备份文件解析失败';
+    }
+  });
+  zhifaRestoreApply?.addEventListener('click', async () => {
+    const projectId = getPublishingWorkspaceId();
+    if (!projectId || !zhifaPreviewId || !zhifaRestoreConfirm?.checked) return;
+    zhifaRestoreApply.disabled = true;
+    if (zhifaRestoreNotice) zhifaRestoreNotice.textContent = '正在恢复排期与草稿数据…';
+    try {
+      const res = await fetch('/api/zhifa/backups/restore', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ projectId, previewId: zhifaPreviewId, confirmed: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || '恢复失败');
+      zhifaPreviewId = '';
+      const mainNotice = document.getElementById('settings-data-backup-notice');
+      if (mainNotice) mainNotice.textContent = `已完成排期与草稿恢复（写入 ${data.restoredFiles ?? 0} 个文件）。`;
+      zhifaRestoreDlg?.close();
+    } catch (error) {
+      if (zhifaRestoreNotice) zhifaRestoreNotice.textContent = error instanceof Error ? error.message : '恢复失败';
+      zhifaRestoreApply.disabled = false;
+    }
+  });
+
   document.getElementById('settings-page')?.addEventListener('click', event => {
     const jump = event.target.closest('[data-settings-jump]');
     if (jump) {
@@ -7550,6 +8110,136 @@ try {
     if (event.target.closest('#settings-account-action')) {
       wasm.refresh_account();
       void renderSettingsAccountQuota();
+      void refreshAiProviders();
+      return;
+    }
+    if (event.target.closest('#settings-codex-logout')) {
+      const msg = document.getElementById('settings-account-message');
+      if (msg) msg.textContent = '正在退出账号…';
+      void fetch('/api/codex/account/logout', { method: 'POST', credentials: 'same-origin' })
+        .then(async res => {
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(d?.error || '退出账号失败');
+          if (msg) msg.textContent = '已退出当前 OpenAI 账号。';
+          cachedRateLimitBuckets = null;
+          wasm.refresh_account();
+          void renderSettingsAccountQuota();
+        }).catch(err => {
+          if (msg) msg.textContent = err instanceof Error ? err.message : '退出账号失败';
+        });
+      return;
+    }
+    const provBtn = event.target.closest('[data-account-provider-btn]');
+    if (provBtn) {
+      const prov = provBtn.dataset.accountProviderBtn;
+      const group = provBtn.closest('[data-settings-group="account"]');
+      if (group && prov) {
+        group.dataset.accountProvider = prov;
+        for (const b of group.querySelectorAll('[data-account-provider-btn]')) {
+          b.setAttribute('aria-pressed', String(b === provBtn));
+        }
+        for (const pane of group.querySelectorAll('[data-account-provider-pane]')) {
+          pane.hidden = pane.dataset.accountProviderPane !== prov;
+        }
+        if (prov === 'deepseek') void refreshAiProviders();
+      }
+      return;
+    }
+    if (event.target.closest('#settings-deepseek-test')) {
+      const msg = document.getElementById('settings-deepseek-message');
+      if (msg) msg.textContent = '正在测试 DeepSeek 接口连接…';
+      void fetch('/api/ai/providers/deepseek/test', { method: 'POST', credentials: 'same-origin' })
+        .then(async res => {
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(d?.error || '连接测试失败');
+          if (msg) msg.textContent = 'DeepSeek 接口连接测试通过。';
+          applyAiProvidersSnapshot(d);
+        }).catch(err => {
+          if (msg) msg.textContent = err instanceof Error ? err.message : '连接测试失败';
+          void refreshAiProviders();
+        });
+      return;
+    }
+    if (event.target.closest('#settings-deepseek-disconnect')) {
+      const msg = document.getElementById('settings-deepseek-message');
+      if (msg) msg.textContent = '正在断开 DeepSeek 连接…';
+      void fetch('/api/ai/providers/deepseek', { method: 'DELETE', credentials: 'same-origin' })
+        .then(async res => {
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(d?.error || '断开失败');
+          if (msg) msg.textContent = '已清除 DeepSeek API 密钥并断开连接。';
+          const keyInput = document.getElementById('settings-deepseek-key');
+          if (keyInput) keyInput.value = '';
+          applyAiProvidersSnapshot(d);
+          wasm.refresh_account();
+        }).catch(err => {
+          if (msg) msg.textContent = err instanceof Error ? err.message : '断开失败';
+        });
+      return;
+    }
+    if (event.target.closest('#settings-deepseek-save-pref')) {
+      const model = document.getElementById('settings-deepseek-model')?.value || '';
+      const effort = document.getElementById('settings-deepseek-effort')?.value || '';
+      const status = document.getElementById('settings-deepseek-pref-status');
+      if (!model) return;
+      if (status) status.textContent = '正在保存…';
+      void fetch('/api/ai/providers/deepseek/preference', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model, effort }),
+      }).then(async res => {
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d?.error || '保存失败');
+        if (status) status.textContent = '已保存 DeepSeek 默认模型配置。';
+        applyAiProvidersSnapshot(d);
+        wasm.refresh_account();
+      }).catch(err => {
+        if (status) status.textContent = err instanceof Error ? err.message : '保存失败';
+      });
+      return;
+    }
+    const connBtn = event.target.closest('[data-conn-tab-btn]');
+    if (connBtn) {
+      const connTab = connBtn.dataset.connTabBtn;
+      const group = connBtn.closest('[data-settings-group="connections"]');
+      if (group && connTab) {
+        group.dataset.connTab = connTab;
+        for (const b of group.querySelectorAll('[data-conn-tab-btn]')) {
+          b.setAttribute('aria-pressed', String(b === connBtn));
+        }
+        for (const pane of group.querySelectorAll('[data-conn-pane]')) {
+          pane.hidden = pane.dataset.connPane !== connTab;
+        }
+        if (connTab === 'feishu') void window.__workbenchRefreshLarkStatus?.();
+      }
+      return;
+    }
+    if (event.target.closest('#settings-conn-guide-open')) {
+      const dlg = document.getElementById('connections-guide-dialog');
+      if (dlg && !dlg.open) dlg.showModal();
+      return;
+    }
+    if (event.target.closest('#settings-conn-open-baidu')) {
+      document.getElementById('settings-open-products')?.click();
+      return;
+    }
+    if (event.target.closest('#settings-lark-refresh')) {
+      void window.__workbenchRefreshLarkStatus?.();
+      return;
+    }
+    if (event.target.closest('#settings-data-rongjing-export')) {
+      const notice = document.getElementById('settings-data-backup-notice');
+      if (notice) notice.textContent = '正在启动融景备份导出…';
+      document.getElementById('rongjing-backup-start')?.click();
+      return;
+    }
+    if (event.target.closest('#settings-data-rongjing-restore')) {
+      document.getElementById('rongjing-restore-start')?.click();
+      return;
+    }
+    if (event.target.closest('#settings-data-cache-clean')) {
+      document.getElementById('rongjing-cache-open')?.click();
       return;
     }
     const tab = event.target.closest('[data-settings-tab]');
@@ -7649,6 +8339,28 @@ try {
       return row;
     }));
   };
+  const rongjingBackupNotice = document.getElementById('rongjing-backup-notice');
+  const rongjingBackupDownload = document.getElementById('rongjing-backup-download');
+  const settingsDataBackupNotice = document.getElementById('settings-data-backup-notice');
+  if (rongjingBackupNotice && settingsDataBackupNotice) {
+    const syncBackupNotice = () => {
+      const txt = (rongjingBackupNotice.textContent || '').trim();
+      if (!txt) return;
+      settingsDataBackupNotice.replaceChildren(document.createTextNode(txt));
+      if (rongjingBackupDownload && !rongjingBackupDownload.hidden && rongjingBackupDownload.href) {
+        const sep = document.createTextNode(' · ');
+        const link = document.createElement('a');
+        link.href = rongjingBackupDownload.href;
+        link.download = rongjingBackupDownload.download || 'rongjing-backup.zip';
+        link.textContent = '下载 ZIP';
+        settingsDataBackupNotice.append(sep, link);
+      }
+    };
+    new MutationObserver(syncBackupNotice).observe(rongjingBackupNotice, { childList: true, characterData: true, subtree: true });
+    if (rongjingBackupDownload) {
+      new MutationObserver(syncBackupNotice).observe(rongjingBackupDownload, { attributes: true, attributeFilter: ['hidden', 'href'] });
+    }
+  }
   const directoryListEl = document.getElementById('directory-list');
   if (directoryListEl) {
     syncSettingsProjects();
@@ -7671,6 +8383,17 @@ try {
           el.dataset[attr] = val;
           el.disabled = !val;
         }
+      }
+      const dataDirEl = document.getElementById('settings-app-datadir');
+      if (dataDirEl) {
+        dataDirEl.textContent = data?.settings?.projectRoot || data?.environment?.projectsRoot || '默认本地工作区目录';
+      }
+      const verEl = document.getElementById('settings-app-version');
+      const footerVer = document.querySelector('.settings-version-bar');
+      const ver = data?.environment?.appVersion || data?.version || '';
+      if (ver) {
+        if (verEl) verEl.textContent = ver;
+        if (footerVer) footerVer.textContent = ver;
       }
     }).catch(() => {});
 

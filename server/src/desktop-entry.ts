@@ -19,7 +19,7 @@ let startup: Promise<Awaited<ReturnType<typeof startLocalService>>> | undefined;
 let stopping = false;
 let runtimeComponents: Awaited<ReturnType<typeof createRuntimeComponentClient>>;
 const vaultRequests = new Map<string,{resolve:(value:any)=>void;reject:(error:Error)=>void;timer:NodeJS.Timeout}>();
-function vaultRequest(action:'read'|'write'|'has'|'remembered',key?:string|null,workbuddy=false,remember?:boolean):Promise<any>{const id=randomUUID();return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{vaultRequests.delete(id);reject(new ProviderStorageError('STORAGE_TIMEOUT'));},10000);vaultRequests.set(id,{resolve,reject,timer});parentPort!.postMessage({type:workbuddy?'workbuddy-secret':'ai-provider-secret',id,action,...(action==='write'?{key,remember}:{})});});}
+function vaultRequest(action:'read'|'write'|'has'|'remembered',key?:string|null,remember?:boolean):Promise<any>{const id=randomUUID();return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{vaultRequests.delete(id);reject(new ProviderStorageError('STORAGE_TIMEOUT'));},10000);vaultRequests.set(id,{resolve,reject,timer});parentPort!.postMessage({type:'ai-provider-secret',id,action,...(action==='write'?{key,remember}:{})});});}
 function integrationRequest(action: "available" | "has" | "write", name?: string, key?: string | null, remember?: boolean, purpose?: IntegrationRuntimePurpose): Promise<any> {
   const id = randomUUID();
   return new Promise((resolve, reject) => {
@@ -88,15 +88,9 @@ try {
       } catch { /* Diagnostics never interrupt the service. */ }
     },
     runtimeComponents: runtimeComponents?.host,
-    workbuddyVault: {
-      read: () => vaultRequest('read', undefined, true),
-      has: () => vaultRequest('has', undefined, true),
-      remembered: () => vaultRequest('remembered', undefined, true),
-      write: (key, remember) => vaultRequest('write', key, true, remember)
-    },
     providerVault: {
       read: () => vaultRequest('read'), has: () => vaultRequest('has'),
-      write: (key, remember) => vaultRequest('write', key, false, remember)
+      write: (key, remember) => vaultRequest('write', key, remember)
     },
     integrationVault: {
       available: purpose => integrationRequest("available", undefined, undefined, undefined, purpose),

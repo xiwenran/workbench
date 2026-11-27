@@ -69,7 +69,7 @@ export class CodexConversationClient extends EventEmitter {
     try { this.performance?.(event); }
     catch { /* Diagnostics never affect RPC handling. */ }
   }
-  constructor(public runtime?: CodexRuntimeDescription, readonly launchOptions: { getDeepSeekKey?: () => Promise<string | null>; deepseekCatalogPath?:string; beforeConnect?:()=>Promise<void>; resolveRuntime?:()=>Promise<CodexRuntimeDescription>; beforeRequest?:(method:string)=>Promise<void>; getWorkBuddyRuntime?:()=>Promise<{id:string;baseUrl:string;apiKey:string;catalogPath:string}> } = {}) { super(); }
+  constructor(public runtime?: CodexRuntimeDescription, readonly launchOptions: { getDeepSeekKey?: () => Promise<string | null>; deepseekCatalogPath?:string; beforeConnect?:()=>Promise<void>; resolveRuntime?:()=>Promise<CodexRuntimeDescription>; beforeRequest?:(method:string)=>Promise<void> } = {}) { super(); }
   get connectionNonce(): string | undefined { return this.#connectionNonce; }
   get nativeProcessId(): number | undefined { return this.#child?.pid; }
   #child?: ChildProcessWithoutNullStreams;
@@ -100,10 +100,9 @@ export class CodexConversationClient extends EventEmitter {
     const childEnv = { ...process.env };
     delete childEnv["TUYAN_SESSION_TOKEN"];
     const deepseekApiKey = await this.launchOptions.getDeepSeekKey?.();
-    const workbuddy = await this.launchOptions.getWorkBuddyRuntime?.();
     // 前面的等待期间可能已调用 dispose：此时不再启动新进程，避免关闭后残留引擎。
     if (this.#disposed) throw new Error("Codex 会话客户端已关闭");
-    const child = this.runtime ? spawnBundledCodexAppServer(this.runtime, { ...(workbuddy ? { workbuddy } : {}), ...(deepseekApiKey ? { deepseekApiKey } : {}), ...(this.launchOptions.deepseekCatalogPath?{deepseekCatalogPath:this.launchOptions.deepseekCatalogPath}:{}) }) : spawn(resolveCodexBin(), ["app-server", "--stdio"], {
+    const child = this.runtime ? spawnBundledCodexAppServer(this.runtime, { ...(deepseekApiKey ? { deepseekApiKey } : {}), ...(this.launchOptions.deepseekCatalogPath?{deepseekCatalogPath:this.launchOptions.deepseekCatalogPath}:{}) }) : spawn(resolveCodexBin(), ["app-server", "--stdio"], {
       stdio: ["pipe", "pipe", "pipe"], env: childEnv, detached: process.platform !== "win32", windowsHide: true
     });
     this.#owned.add(child);

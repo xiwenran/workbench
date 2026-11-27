@@ -253,6 +253,80 @@ pub(crate) fn valid_history_cursor(value: &str) -> bool {
     !value.is_empty() && value.len() <= 4096 && !value.chars().any(char::is_control)
 }
 
+pub(crate) fn parse_latest_context_usage_jsonl(content: &str) -> Option<Value> {
+    for line in content.lines().rev() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || !trimmed.contains("token") {
+            continue;
+        }
+        let Ok(entry) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        let payload = entry.get("payload").unwrap_or(&entry);
+        let info = payload.get("info").or_else(|| entry.get("info"));
+        if let Some(info) = info {
+            let last_total = info["last_token_usage"]["total_tokens"]
+                .as_u64()
+                .or_else(|| info["lastTokenUsage"]["totalTokens"].as_u64())
+                .or_else(|| info["total_token_usage"]["total_tokens"].as_u64());
+            let capacity = info["model_context_window"]
+                .as_u64()
+                .or_else(|| info["modelContextWindow"].as_u64());
+            if let Some(total) = last_total {
+                return Some(json!({
+                    "last": { "totalTokens": total },
+                    "modelContextWindow": capacity,
+                }));
+            }
+        }
+        if let Some(usage) = payload.get("tokenUsage").or_else(|| entry.get("tokenUsage")) {
+            let last_total = usage["last"]["totalTokens"].as_u64();
+            let capacity = usage["modelContextWindow"].as_u64();
+            if let Some(total) = last_total {
+                return Some(json!({
+                    "last": { "totalTokens": total },
+                    "modelContextWindow": capacity,
+                }));
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn latest_context_usage(engine: &Engine, id: &str) -> Result<Value, String> {
+    if !is_thread_id(id) {
+        return Err("会话编号无效".into());
+    }
+    let server = engine.server()?;
+    let response = server.request("thread/read", json!({"threadId":id,"includeTurns":false}))?;
+    if response["thread"]["id"].as_str() != Some(id) {
+        return Err("会话身份不匹配".into());
+    }
+    if let Some(usage) = response["thread"].get("tokenUsage").filter(|v| !v.is_null()) {
+        return Ok(json!({"tokenUsage": usage}));
+    }
+    let Some(path) = response["thread"]["path"].as_str() else {
+        return Ok(json!({"tokenUsage": null}));
+    };
+    let candidate = std::path::Path::new(path);
+    if !candidate.is_absolute() || !candidate.is_file() {
+        return Ok(json!({"tokenUsage": null}));
+    }
+    let canon_home = dunce::canonicalize(&engine.codex_home).ok();
+    let canon_file = dunce::canonicalize(candidate).ok();
+    if let (Some(home), Some(file)) = (canon_home, canon_file) {
+        if !file.starts_with(&home) {
+            return Ok(json!({"tokenUsage": null}));
+        }
+        if let Ok(content) = std::fs::read_to_string(&file) {
+            if let Some(found) = parse_latest_context_usage_jsonl(&content) {
+                return Ok(json!({"tokenUsage": found}));
+            }
+        }
+    }
+    Ok(json!({"tokenUsage": null}))
+}
+
 fn public_history_turn(turn: &Value) -> Value {
     let Some(fields) = turn.as_object() else {
         return public_value(turn, 0);
@@ -652,5 +726,14 @@ mod tests {
         assert_eq!(rows[PUBLIC_ARRAY_LIMIT + 2]["review"], "审查结果");
         assert_eq!(rows.last().unwrap()["id"], "compact");
         assert!(!display.to_string().contains("private"));
+    }
+
+    #[test]
+    fn parses_latest_context_usage_from_rollout_jsonl() {
+        let jsonl = r#"{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":1200},"model_context_window":200000}}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":45678},"model_context_window":258000}}}"#;
+        let usage = parse_latest_context_usage_jsonl(jsonl).unwrap();
+        assert_eq!(usage["last"]["totalTokens"], 45678);
+        assert_eq!(usage["modelContextWindow"], 258000);
     }
 }

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-export type Role = 'main' | 'renderer' | 'gpu' | 'utility' | 'other-electron' | 'codex' | 'deepseek' | 'workbuddy';
+export type Role = 'main' | 'renderer' | 'gpu' | 'utility' | 'other-electron' | 'codex' | 'deepseek';
 export type Category = 'application' | 'service' | 'renderer' | 'turn' | 'process' | 'growth';
 export type Status = 'start' | 'end' | 'failed' | 'unavailable';
 export interface ProcessSample {
@@ -14,7 +14,7 @@ export interface ProcessSample {
     cpuPercent?: number;
     cpuSource?: 'electron-interval' | 'ps-percent' | 'unavailable';
 }
-const roles: Role[] = ['main', 'renderer', 'gpu', 'utility', 'other-electron', 'codex', 'deepseek', 'workbuddy'];
+const roles: Role[] = ['main', 'renderer', 'gpu', 'utility', 'other-electron', 'codex', 'deepseek'];
 const uuid = /^[a-f0-9-]{36}$/;
 const owned = /^performance-\d{13}-[a-f0-9-]{36}\.jsonl$/;
 const LIMIT = 20 * 1024 * 1024;

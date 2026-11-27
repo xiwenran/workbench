@@ -5047,3 +5047,439 @@ body:not(.auto-review-available) [data-auto-review] { display: none; }
   animation-duration: 0.001ms !important;
   transition-duration: 0.001ms !important;
 }
+
+/* =========================================================
+   全应用 12 模块入口补齐样式（2026-11-27 Step 3）
+   ========================================================= */
+
+/* 1. AI 对话：消息区外层容器 + 悬浮「查看最新消息 ↓」按钮 */
+.transcript-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.transcript-wrap > .transcript {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.transcript-scroll-bottom {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 12;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid rgba(28, 28, 30, 0.14);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.96);
+  color: #1C1C1E;
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+}
+.transcript-scroll-bottom:hover {
+  background: #1C1C1E;
+  border-color: #1C1C1E;
+  color: #FFFFFF;
+}
+.transcript-scroll-bottom[hidden] {
+  display: none !important;
+}
+
+/* 2. 知识库：中间主列纵向布局 + 底部固定内嵌 AI 对话框 + 顶栏操作胶囊 */
+.knowledge-main-col {
+  display: flex !important;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden !important;
+  padding: 0 !important;
+  background: #FFFFFF;
+}
+.knowledge-main-col > #knowledge-document {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.knowledge-composer-bar {
+  flex: 0 0 auto;
+  margin: 0 20px 14px;
+  border: 1px solid rgba(28, 28, 30, 0.10);
+  border-radius: 14px;
+  background: #FFFFFF;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.05);
+}
+#knowledge-document .knowledge-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid rgba(28, 28, 30, 0.08);
+}
+#knowledge-document .knowledge-title > div {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#knowledge-document .knowledge-title button {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid rgba(28, 28, 30, 0.12);
+  border-radius: 999px;
+  background: #FFFFFF;
+  color: #1C1C1E;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+#knowledge-document .knowledge-title button:hover:not(:disabled) {
+  background: #F3F3F5;
+}
+#knowledge-document .knowledge-title button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+/* 3. 图文合成：模板全选 / 全不选工具条 */
+.rongjing-tpl-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.rongjing-tpl-actions button {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid rgba(28, 28, 30, 0.12);
+  border-radius: 7px;
+  background: #FFFFFF;
+  color: #1C1C1E;
+  font-size: 12px;
+  cursor: pointer;
+}
+.rongjing-tpl-actions button:hover {
+  background: #F2F2F4;
+}
+
+/* 4. 扩展技能：详情路径、个人登记删除按钮与登记弹窗 */
+.skill-detail-card__path {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #F6F6F8;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: rgba(28, 28, 30, 0.62);
+  word-break: break-all;
+}
+.skill-detail-card__foot {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(28, 28, 30, 0.06);
+  display: flex;
+  justify-content: flex-end;
+}
+.btn-danger-ghost {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid rgba(220, 38, 38, 0.30);
+  border-radius: 8px;
+  background: #FFFFFF;
+  color: #DC2626;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.btn-danger-ghost:hover {
+  background: rgba(220, 38, 38, 0.06);
+}
+#skill-register-dialog {
+  width: min(520px, 92vw);
+}
+#skill-register-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+#skill-register-form label {
+  display: grid;
+  gap: 5px;
+  font-size: 12.5px;
+  color: rgba(28, 28, 30, 0.78);
+}
+#skill-register-form input {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid rgba(28, 28, 30, 0.14);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.skill-registrations-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(28, 28, 30, 0.08);
+}
+.skill-registrations-section h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1C1C1E;
+}
+.skill-reg-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(28, 28, 30, 0.06);
+}
+.skill-reg-row__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.skill-reg-row__info strong {
+  font-size: 13px;
+  color: #1C1C1E;
+}
+.skill-reg-row__info small {
+  font-size: 11.5px;
+  color: rgba(28, 28, 30, 0.50);
+  word-break: break-all;
+}
+
+/* 5. 设置页：外部连接 3 标签条、设置指南弹窗、关于工作台等宽路径 */
+.settings-conn-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.settings-conn-pane[hidden] {
+  display: none !important;
+}
+.settings-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: rgba(28, 28, 30, 0.72);
+  word-break: break-all;
+}
+#connections-guide-dialog {
+  width: min(500px, 90vw);
+}
+.connections-guide-body p {
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: rgba(28, 28, 30, 0.84);
+  margin: 0 0 10px;
+}
+
+/* 6. Step 4 后端补齐配套样式：AI 服务商切换、API Key 表单、DeepSeek 与排期备份恢复弹窗 */
+.settings-default-provider-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: rgba(28, 28, 30, 0.70);
+}
+.settings-default-provider-inline select {
+  height: 30px;
+  padding: 0 26px 0 10px;
+  border: 1px solid rgba(28, 28, 30, 0.14);
+  border-radius: 8px;
+  background-color: #FFFFFF;
+  font-size: 12.5px;
+}
+.settings-provider-pane[hidden] {
+  display: none !important;
+}
+.settings-apikey-fold {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(28, 28, 30, 0.06);
+}
+.settings-apikey-fold > summary {
+  font-size: 12.5px;
+  color: rgba(28, 28, 30, 0.72);
+  cursor: pointer;
+}
+.settings-apikey-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.settings-apikey-form input,
+.settings-deepseek-form input[type="password"] {
+  flex: 1 1 auto;
+  min-width: 200px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid rgba(28, 28, 30, 0.14);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.settings-check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: rgba(28, 28, 30, 0.78);
+  cursor: pointer;
+}
+#zhifa-restore-dialog {
+  width: min(480px, 92vw);
+}
+.zhifa-restore-summary {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #F6F6F8;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #1C1C1E;
+}
+
+/* 7. 目视验收微调：按钮比例、单行顶栏操作与弹窗圆角细边 */
+#settings-deepseek-key-form button[type="submit"] {
+  justify-self: end;
+  width: auto !important;
+  height: 34px;
+  padding: 0 18px;
+}
+#settings-conn-guide-open {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid rgba(28, 28, 30, 0.14);
+  border-radius: 8px;
+  background: #FFFFFF;
+  color: #1C1C1E;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+#settings-conn-guide-open:hover {
+  background: #F2F2F4;
+}
+#rongjing-page .top-tabs-bar__actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap !important;
+  gap: 6px;
+}
+#rongjing-page .top-tabs-bar__actions button {
+  white-space: nowrap;
+}
+#skill-register-dialog,
+#connections-guide-dialog,
+#zhifa-restore-dialog {
+  border: 1px solid rgba(28, 28, 30, 0.10) !important;
+  border-radius: 16px !important;
+  padding: 20px 22px !important;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.16) !important;
+  background: #FFFFFF;
+}
+#skill-register-dialog::backdrop,
+#connections-guide-dialog::backdrop,
+#zhifa-restore-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.28);
+}
+#skill-register-dialog button,
+#connections-guide-dialog button,
+#zhifa-restore-dialog button {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid rgba(28, 28, 30, 0.14);
+  border-radius: 8px;
+  background: #FFFFFF;
+  color: #1C1C1E;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+#skill-register-dialog button.btn-primary,
+#connections-guide-dialog button.btn-primary,
+#zhifa-restore-dialog button.btn-primary {
+  background: #1C1C1E;
+  border-color: #1C1C1E;
+  color: #FFFFFF;
+}
+
+/* 8. 飞书常用目标卡片样式 */
+.settings-card__sub {
+  margin: -4px 0 12px;
+  font-size: 12.5px;
+  color: rgba(28, 28, 30, 0.54);
+}
+.settings-target-form {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.settings-target-form input {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid rgba(28, 28, 30, 0.14);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.settings-target-form button {
+  height: 34px;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+.settings-targets-list {
+  display: flex;
+  flex-direction: column;
+}
+.settings-target-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid rgba(28, 28, 30, 0.06);
+}
+.settings-target-row__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.settings-target-row__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.settings-target-row__title strong {
+  font-size: 13.5px;
+  font-weight: 550;
+  color: #1C1C1E;
+}
+.settings-target-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #F2F2F4;
+  font-size: 11px;
+  color: rgba(28, 28, 30, 0.65);
+}
+.settings-target-row__info small {
+  font-size: 11.5px;
+  color: rgba(28, 28, 30, 0.50);
+  word-break: break-all;
+}

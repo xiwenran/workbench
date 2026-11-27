@@ -105,6 +105,38 @@ impl LoginState {
         Ok(())
     }
 
+    pub(crate) fn logout(&self, server: Arc<AppServer>) -> Result<(), String> {
+        let mut state = self.inner.lock().map_err(|_| "登录状态暂不可用")?;
+        if let Some(pending) = state.pending.take() {
+            if pending.server.connected() {
+                let _ = Self::cancel_pending(&pending);
+            }
+        }
+        state.error = None;
+        server
+            .request("account/logout", json!({}))
+            .map_err(|error| format!("退出登录失败：{error}"))?;
+        Ok(())
+    }
+
+    pub(crate) fn login_api_key(&self, server: Arc<AppServer>, api_key: &str) -> Result<(), String> {
+        let key = api_key.trim();
+        if key.is_empty() || key.len() > 8192 || key.chars().any(char::is_control) {
+            return Err("API 密钥格式无效".into());
+        }
+        let mut state = self.inner.lock().map_err(|_| "登录状态暂不可用")?;
+        if let Some(pending) = state.pending.take() {
+            if pending.server.connected() {
+                let _ = Self::cancel_pending(&pending);
+            }
+        }
+        state.error = None;
+        server
+            .request("account/login/start", json!({"type":"apiKey","apiKey":key}))
+            .map_err(|error| format!("使用 API 密钥连接失败：{error}"))?;
+        Ok(())
+    }
+
     fn cancel_pending(pending: &Pending) -> Result<(), String> {
         let response = pending
             .server

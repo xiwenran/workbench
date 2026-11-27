@@ -29,11 +29,6 @@ export const aiProviderApi = {
   disconnect: () => request("POST", "/deepseek/disconnect"),
   test: () => request("POST", "/deepseek/test"),
   preference: (provider: AiProviderId, model: string, effort: string) => request("PUT", `/${provider}/preference`, { model, effort }),
-  workbuddyLogin: (region: string, remember = true) => request<{loginId:string;authUrl:string}>("POST", "/workbuddy/login", {region,remember}),
-  workbuddyCancel: () => request("POST", "/workbuddy/cancel"),
-  workbuddyDisconnect: () => request("POST", "/workbuddy/disconnect"),
-  workbuddyModels: () => request("POST", "/workbuddy/models"),
-  workbuddyTest: () => request("POST", "/workbuddy/test"),
   subscribe(onStatus: (snapshot: AiProvidersSnapshot) => void, onError: () => void) {
     const subscriber = { onStatus, onError }; subscribers.add(subscriber);
     if (!statusSource) {

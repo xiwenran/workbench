@@ -160,9 +160,6 @@ await prepareVideoRuntime({sourceRoot:root,resourceRoot,platform:codexPlatform,a
 await prepareMaterialVideo({sourceRoot:root,mediaRoot:repositoryRoot,resourceRoot});
 }
 await copyRuntimeDirectory(mode.isolatedMode ? path.join(mode.work, "web-dist") : path.join(root, "web/dist"), path.join(runtime, "resources/web/dist"));
-const workbuddyNotices=path.join(runtime,"resources/web/dist/licenses/workbuddy2api");
-await fs.mkdir(workbuddyNotices,{recursive:true});
-for(const name of ["LICENSE","source.json"])await fs.copyFile(path.join(root,"tools/workbuddy2api",name),path.join(workbuddyNotices,name));
 const codexDestination = path.join(resourceRoot, "vendor/codex", `${codexPlatform}-${codexArch}`);
 if (!mode.lightMode) {
 await copyRuntimeDirectory(codexSource, codexDestination);
