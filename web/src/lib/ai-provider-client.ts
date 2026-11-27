@@ -6,6 +6,55 @@ const subscribers = new Set<{ onStatus: (snapshot: AiProvidersSnapshot) => void;
 let statusSource: EventSource | undefined;
 let pollTimer: number | undefined;
 
+function normalizeSnapshot(raw: unknown): AiProvidersSnapshot {
+  const obj = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const defaultProvider: AiProviderId = obj.defaultProvider === "deepseek" ? "deepseek" : "openai";
+  const rawProviders = obj.providers;
+  if (Array.isArray(rawProviders)) {
+    return { defaultProvider, providers: rawProviders as AiProviderStatus[] };
+  }
+  const map = (rawProviders && typeof rawProviders === "object" ? rawProviders : {}) as Record<string, Record<string, unknown>>;
+  const openai = map.openai ?? {};
+  const deepseek = map.deepseek ?? {};
+  const dsHasKey = Boolean(deepseek.hasKey ?? deepseek.configured);
+  const dsStateRaw = typeof deepseek.state === "string" ? deepseek.state : "unconfigured";
+  const dsState: AiProviderStatus["state"] =
+    dsStateRaw === "ready" || dsStateRaw === "error" || dsStateRaw === "logging-in" || dsStateRaw === "unavailable"
+      ? dsStateRaw
+      : dsHasKey ? "ready" : "unconfigured";
+  const dsPref = deepseek.preference && typeof deepseek.preference === "object"
+    ? deepseek.preference as { model?: string; effort?: string }
+    : null;
+  const providers: AiProviderStatus[] = [
+    {
+      id: "openai",
+      label: "ChatGPT",
+      state: typeof openai.state === "string" ? (openai.state as AiProviderStatus["state"]) : "ready",
+      configured: openai.configured !== false,
+      models: Array.isArray(openai.models) ? (openai.models as AiProviderStatus["models"]) : [],
+      preference: openai.preference && typeof openai.preference === "object"
+        ? { provider: "openai", model: String((openai.preference as Record<string, unknown>).model ?? ""), effort: String((openai.preference as Record<string, unknown>).effort ?? "") }
+        : null,
+      quota: { state: "available" },
+      capabilities: { imageGeneration: true, realtime: true, webSearch: true },
+      region: "international"
+    },
+    {
+      id: "deepseek",
+      label: "DeepSeek",
+      state: dsState,
+      configured: dsHasKey,
+      models: Array.isArray(deepseek.models) ? (deepseek.models as AiProviderStatus["models"]) : [],
+      preference: dsPref?.model ? { provider: "deepseek", model: String(dsPref.model), effort: String(dsPref.effort ?? "none") } : null,
+      quota: { state: "unsupported" },
+      capabilities: { imageGeneration: false, realtime: false, webSearch: false },
+      region: "domestic",
+      ...(typeof deepseek.error === "string" && deepseek.error ? { error: deepseek.error } : {})
+    }
+  ];
+  return { defaultProvider, providers };
+}
+
 async function request<T = AiProvidersSnapshot>(method: string, action = "", body?: unknown): Promise<T> {
   const response = await fetch(`/api/ai/providers${action}`, {
     method, credentials: "same-origin", cache: "no-store",
@@ -22,7 +71,8 @@ async function request<T = AiProvidersSnapshot>(method: string, action = "", bod
     }
     throw new Error(response.status === 409 ? "请先结束此服务正在执行的任务。" : "AI 服务操作失败，请检查连接后重试。");
   }
-  return response.json() as Promise<T>;
+  const data = await response.json();
+  return normalizeSnapshot(data) as T;
 }
 export const aiProviderApi = {
   status: () => request("GET"),

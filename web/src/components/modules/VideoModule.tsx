@@ -62,11 +62,11 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
   const lock = useRef(false), mutationEpoch = useRef(0), alive = useRef(true), loadSequence = useRef(0), searchSequence = useRef(0);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
-  const video = selected ? drafts[selected] ?? workspace?.videos.find(item => item.id === selected) : undefined;
+  const video = selected ? drafts[selected] ?? (workspace?.videos ?? []).find(item => item.id === selected) : undefined;
   const referenceKey = video?.id ?? '';
   const pendingReferences = referenceDrafts[referenceKey] ?? [];
-  const templates = workspace?.templates.filter(template => template.id !== 'characters' || video?.template === 'characters') ?? [];
-  const unsaved = !!dirty[selected], working = running(video), disabled = busy || working || !!video?.jobs.some(job=>job.state==='unknown');
+  const templates = (workspace?.templates ?? []).filter(template => template.id !== 'characters' || video?.template === 'characters');
+  const unsaved = !!dirty[selected], working = running(video), disabled = busy || working || !!(video?.jobs ?? []).some(job=>job.state==='unknown');
   const currentVoiceContext=useRef({id:selected,revision:video?.revision,active});
   currentVoiceContext.current={id:selected,revision:video?.revision,active};
   useEffect(()=>{setVoiceQuote(null);},[selected,video?.revision,active,voiceEmotion]);
@@ -92,7 +92,7 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
         }
         return next;
       });
-      setSelected(previous => previous || (newVideoIntent.current ? '' : result.videos[0]?.id) || ''); setError('');
+      setSelected(previous => previous || (newVideoIntent.current ? '' : result?.videos?.[0]?.id) || ''); setError('');
     } catch (failure) { if (alive.current && sequence === loadSequence.current) setError(message(failure)); }
   }
   useEffect(() => { if (active) void load(); }, [active, projectId]);

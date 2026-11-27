@@ -1,4 +1,5 @@
 import type { KnowledgeRadarConfig, KnowledgeRadarRun } from "@core/knowledge-radar-types.js";
+import { isTauriRuntime } from "./tauri-bridge.js";
 import { beforeKnowledgeConnectionChange } from "./knowledge-connection-guard.js";
 import type { KnowledgeConnection, KnowledgeEntry } from "@core/knowledge-library.js";
 import type { KnowledgeReaderState } from '@core/knowledge-reader-store.js';
@@ -134,7 +135,23 @@ export const knowledgeApi = {
   activateLibrary: async (id: string) => { await beforeKnowledgeConnectionChange(); return request<KnowledgeStatus>('POST', 'libraries/activate', { id }); },
   removeLibrary: async (id: string) => { await beforeKnowledgeConnectionChange(); return request<KnowledgeStatus>('POST', 'libraries/remove', { id }); },
   referenceDocument: (input: { libraryId: string; authorizationRevision: string; path: string }) => request<KnowledgeDocument & { sha256: string }>('POST', 'reference', input),
-  status: (signal?: AbortSignal) => request<KnowledgeStatus>("GET", "status", undefined, signal),
+  status: async (signal?: AbortSignal): Promise<KnowledgeStatus> => {
+    if (isTauriRuntime()) {
+      try {
+        const data = await request<{ libraries?: Array<KnowledgeConnection & { active?: boolean }>; activeLibraryId?: string | null }>("GET", "libraries", undefined, signal);
+        const list = Array.isArray(data?.libraries) ? data.libraries : [];
+        const active = list.find(item => item.id === data?.activeLibraryId) ?? list.find(item => item.enabled) ?? list[0] ?? null;
+        return {
+          configured: list.length > 0,
+          connection: active,
+          health: active ? { ok: true } : { ok: false, error: "当前尚未启用知识库，请点击下方连接或选择知识库。" }
+        };
+      } catch (err) {
+        return { configured: false, connection: null, health: { ok: false, error: err instanceof Error ? err.message : "知识库状态读取失败" } };
+      }
+    }
+    return request<KnowledgeStatus>("GET", "status", undefined, signal);
+  },
   register: async (connection: KnowledgeConnection) => { await beforeKnowledgeConnectionChange(); return request<KnowledgeStatus>("PUT", "register", connection); },
   remove: async () => { await beforeKnowledgeConnectionChange(); return request<KnowledgeStatus>("DELETE", "remove"); },
   listPage: (directory: string, order: import('@core/knowledge-sort.js').KnowledgeSort, cursor?: string, activationNonce?: string, signal?: AbortSignal) => {

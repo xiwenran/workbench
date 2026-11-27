@@ -75,8 +75,10 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
       {loginChoiceShown === "chatgpt" && (!connected || switching) && <button className={retained.has("chatgpt") ? "ghost-button" : "primary-button"} disabled={loginDisabled}
         onClick={() => void act("登录", async () => {
           const result = await codexAccountApi.login(); loginId.current = result.loginId;
-          try { await workbenchApi.openExternal(result.authUrl); }
-          catch { throw new Error("系统浏览器未能打开，请取消本次登录后重试。"); }
+          if (result.authUrl) {
+            try { await workbenchApi.openExternal(result.authUrl); }
+            catch { throw new Error("系统浏览器未能打开，请取消本次登录后重试。"); }
+          }
         })}>{pending === "登录" ? "正在打开浏览器…" : retained.has("chatgpt") ? "重新登录" : "登录 ChatGPT"}</button>}
       {loginChoiceShown === "apiKey" && (!connected || switching) && retained.has("apiKey") && <button className="primary-button" disabled={loginDisabled}
         onClick={() => void act("切换", () => codexAccountApi.activate("apiKey"))}>{pending === "切换" ? "正在切换…" : "使用已保存的 API 密钥"}</button>}

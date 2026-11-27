@@ -204,10 +204,12 @@ export const workbenchApi = {
     return api<{ imagePath: string; artifactId: string }>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/compose`, input, signal);
   },
   async listWorkspaceDirectories(): Promise<WorkspaceDirectory[]> {
-    return (await api<{ directories: WorkspaceDirectory[] }>("GET", "/api/conversations/directories")).directories;
+    const res = await api<{ directories?: WorkspaceDirectory[] } | WorkspaceDirectory[]>("GET", "/api/conversations/directories");
+    return Array.isArray(res) ? res : (Array.isArray(res?.directories) ? res.directories : []);
   },
   async addWorkspaceDirectory(input: { cwd: string; name?: string }): Promise<WorkspaceDirectory[]> {
-    return (await api<{ directories: WorkspaceDirectory[] }>("POST", "/api/conversations/directories", input)).directories;
+    const res = await api<{ directories?: WorkspaceDirectory[] } | WorkspaceDirectory[]>("POST", "/api/conversations/directories", input);
+    return Array.isArray(res) ? res : (Array.isArray(res?.directories) ? res.directories : []);
   },
   async removeWorkspaceDirectory(input: { cwd: string }): Promise<WorkspaceDirectory[]> {
     return (await api<{ directories: WorkspaceDirectory[] }>("DELETE", "/api/conversations/directories", input)).directories;

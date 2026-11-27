@@ -11,7 +11,7 @@ export function WechatChatImportNotice({ onOpen }: { onOpen: (threadId: string, 
     let active = true, reading = false;
     const refresh = async () => {
       if (reading) return; reading = true;
-      try { const s = await api.status(); if (active) { setTasks(s.tasks); setError(s.tasks.length ? s.error ?? '' : ''); } }
+      try { const s = await api.status(); if (active) { const list = Array.isArray(s?.tasks) ? s.tasks : []; setTasks(list); setError(list.length ? s.error ?? '' : ''); } }
       catch (e) { if (active) setError(current => current || '聊天导入连接暂不可用，请在设置中查看'); }
       finally { reading = false; }
     };

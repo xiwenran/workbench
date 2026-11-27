@@ -74,7 +74,7 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
     };
     void codexAccountApi.status().then((status) => { if (active) { setAccount(status); setError(status.error ?? ""); } })
       .catch((cause) => { if (active) setError(`模型目录读取失败：${String(cause)}`); });
-    void conversationApi.modes().then((result) => { if (active) { setModes(result.data); setModeError(""); } })
+    void conversationApi.modes().then((result) => { if (active) { setModes(Array.isArray(result?.data) ? result.data : []); setModeError(""); } })
       .catch((cause) => directoryError(cause, '模式目录读取失败', setModeError));
     void conversationApi.native("global", "permissions").then((result) => { if (active && Array.isArray(result.data)) setProfiles(result.data as typeof profiles); })
       .catch((cause) => directoryError(cause, '权限目录不可用', setModeError));

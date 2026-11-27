@@ -160,10 +160,10 @@ export function SettingsModule(props: {
   }
 
   const currentProjectName = props.selectedCwd
-    ? props.bootstrap?.projects.find((project) => project.path === props.selectedCwd)?.name
-      ?? props.workspaceDirectories.find((directory) => directory.cwd === props.selectedCwd)?.name
+    ? (props.bootstrap?.projects ?? []).find((project) => project.path === props.selectedCwd)?.name
+      ?? (props.workspaceDirectories ?? []).find((directory) => directory.cwd === props.selectedCwd)?.name
       ?? props.selectedCwd.split(/[\\/]/).filter(Boolean).at(-1) ?? ""
-    : props.bootstrap?.projects.find((project) => project.id === props.selectedProjectId)?.name ?? "";
+    : (props.bootstrap?.projects ?? []).find((project) => project.id === props.selectedProjectId)?.name ?? "";
   const managed = props.bootstrap?.managedCodex === true;
   const draftLlmReady = managed ? props.accountStatus?.state === "ready" && !props.accountDisconnected && validPreference(props.accountStatus ?? null) : providerReady(props.settingsDraft.providers[0] ?? null);
   const draftImageReady = managed ? props.accountStatus?.state === "ready" && !props.accountDisconnected && props.accountStatus.imageGeneration === "available" : imageProviderReady(props.selectedImageProvider);
