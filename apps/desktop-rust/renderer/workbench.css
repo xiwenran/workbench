@@ -7097,14 +7097,65 @@ dialog:not(#rongjing-template-dialog) fieldset > legend {
   display: none !important;
 }
 
-/* 12.2 内容雷达底部聊天栏通栏对齐内容主区 */
+/* 12.2 内容雷达 / 知识库 / 扩展技能：统一原版悬浮内嵌聊天框 + 上方内容通底可滚 */
+#research-page .research-stage-shell {
+  position: relative !important;
+}
 #research-page .research-scroll-area {
-  border-bottom: 1px solid rgba(28, 28, 30, 0.06);
+  border-bottom: 0 !important;
+  padding-bottom: 184px !important;
 }
 #research-page .research-composer-bar {
-  width: calc(100% - 48px) !important;
-  max-width: none !important;
-  margin: 12px 24px 14px !important;
+  position: absolute !important;
+  left: 50% !important;
+  bottom: 16px !important;
+  transform: translateX(-50%) !important;
+  width: min(calc(100% - 48px), 680px) !important;
+  max-width: 680px !important;
+  margin: 0 !important;
+  z-index: 12 !important;
+  background: rgba(255, 255, 255, 0.96) !important;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.05) !important;
+}
+#knowledge-page .knowledge-main-col {
+  position: relative !important;
+}
+#knowledge-page .knowledge-main-col > #knowledge-document {
+  padding-bottom: 184px !important;
+}
+#knowledge-page .knowledge-composer-bar {
+  position: absolute !important;
+  left: 50% !important;
+  bottom: 16px !important;
+  transform: translateX(-50%) !important;
+  width: min(calc(100% - 48px), 760px) !important;
+  margin: 0 !important;
+  z-index: 12 !important;
+  background: rgba(255, 255, 255, 0.96) !important;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.05) !important;
+}
+#skills-page .skills-animation-pane {
+  position: relative !important;
+}
+#skills-page #animation-scroll {
+  padding-bottom: 184px !important;
+}
+#skills-page .skills-composer-bar {
+  position: absolute !important;
+  left: 50% !important;
+  bottom: 16px !important;
+  transform: translateX(-50%) !important;
+  width: min(calc(100% - 48px), 680px) !important;
+  margin: 0 !important;
+  z-index: 12 !important;
+  background: rgba(255, 255, 255, 0.96) !important;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.05) !important;
 }
 
 /* 12.3 内容雷达动态监控：左侧记录卡片化 + 顶栏控件精致化 */
