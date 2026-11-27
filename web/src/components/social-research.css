@@ -195,3 +195,48 @@
 .ops-feedback__bounded-table th { position:sticky; top:0; z-index:1; background:var(--t-bg-raised); }
 .ops-feedback__pagination { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin:12px 0; color:var(--t-text-secondary); }
 .ops-feedback__pagination > div { display:flex; gap:8px; }
+
+/* 内容雷达底部内嵌聊天框：精巧居中悬浮 + 上方内容通底可滚不被遮挡 */
+.research-main { position: relative; }
+.research-main .research-workspace { padding-bottom: 0 !important; }
+.research-main .research-workspace > .research-history,
+.research-main .research-workspace > .research-result-pane,
+.research-main .research-workspace > .research-form { padding-bottom: 184px; }
+.research-main > .research-conversation {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  width: min(calc(100% - 48px), 680px);
+  max-width: 680px;
+  margin-inline: 0 !important;
+  border-top: 0 !important;
+  z-index: 12;
+  background: transparent;
+  pointer-events: none;
+}
+.research-main > .research-conversation > .conversation {
+  width: 100%;
+  --conversation-gutter: 0px;
+  --conversation-reading-width: 100%;
+  pointer-events: auto;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-radius: 18px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+.research-main > .research-conversation .conversation__composer {
+  margin-bottom: 0;
+}
+
+/* 后台分析顶部筛选区紧凑化：减少冗余高度、刷新按钮单行不折行 */
+.ops-feedback { padding: 12px 20px 28px; gap: 12px; }
+.ops-feedback__analytics { padding: 12px 16px 20px; }
+.ops-feedback__filters { margin: 4px 0 10px; gap: 8px 10px; align-items: end; }
+.ops-feedback__filters label,
+.ops-feedback__account-field { gap: 4px; font-size: var(--t-font-12); }
+.ops-feedback__account-field > span { font-size: var(--t-font-12); text-align: left; }
+.ops-feedback__refresh { white-space: nowrap; height: 34px; padding: 0 14px; flex-shrink: 0; }
+.ops-feedback .ops-feedback__filters { grid-template-columns: repeat(5, minmax(0, 1fr)) auto; }
+

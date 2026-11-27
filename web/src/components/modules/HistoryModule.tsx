@@ -5,6 +5,7 @@ import type { ProjectArtifactEntry } from "../../lib/workbench-api.js";
 import { toFileUrl } from "../../lib/helpers.js";
 import { getWorkbenchApi } from "../../lib/workbench-api.js";
 import { projectContentApi, type ProjectContentItem } from "../../lib/project-content-api.js";
+import { isTauriRuntime } from "../../lib/tauri-bridge.js";
 import { CONTENT_CREATION_TOOLS } from "./ContentCreationModule.js";
 import { TEXT_TOOLS } from "./TextToolsModule.js";
 import { ConfirmDialog } from "../ConfirmDialog.js";
@@ -79,6 +80,19 @@ export function HistoryModule(props: HistoryModuleProps) {
     let active = true;
     setLoading(true);
     setLoadErrors([]);
+    if (isTauriRuntime()) {
+      void projectContentApi.listAll().then(({ items: contents, errors }) => {
+        if (!active) return;
+        const sorted = [...contents].sort((a, b) => b.timestamp - a.timestamp);
+        setItems(sorted);
+        setArtifacts([]);
+        setLoadErrors(errors);
+        setSelectedId(current => sorted.some(item => contentKey(item) === current) ? current : sorted[0] ? contentKey(sorted[0]) : "");
+        setFilter("all");
+      }).catch((error) => { if (active) props.onError(error instanceof Error ? error.message : String(error)); })
+        .finally(() => { if (active) setLoading(false); });
+      return () => { active = false; };
+    }
     void Promise.all(sources.map(async project => {
       try {
         const [contents, artifactList] = await Promise.all([projectContentApi.list(project.id), getWorkbenchApi().listProjectArtifacts(project.id)]);
@@ -141,11 +155,16 @@ export function HistoryModule(props: HistoryModuleProps) {
       } else {
         props.onShowToast("已删除，文件已移到废纸篓");
       }
-      const [contents, artifactList] = await Promise.all([
-        projectContentApi.list(sourceProjectId), getWorkbenchApi().listProjectArtifacts(sourceProjectId)
-      ]);
-      setItems(current => [...current.filter(entry => entry.projectId !== sourceProjectId), ...contents.map(item => ({ ...item, projectId: sourceProjectId }))].sort((a, b) => b.timestamp - a.timestamp));
-      setArtifacts(current => [...current.filter(entry => entry.projectId !== sourceProjectId), ...artifactList.map(item => ({ ...item, projectId: sourceProjectId }))]);
+      if (isTauriRuntime()) {
+        const { items: nextItems } = await projectContentApi.listAll();
+        setItems([...nextItems].sort((a, b) => b.timestamp - a.timestamp));
+      } else {
+        const [contents, artifactList] = await Promise.all([
+          projectContentApi.list(sourceProjectId), getWorkbenchApi().listProjectArtifacts(sourceProjectId)
+        ]);
+        setItems(current => [...current.filter(entry => entry.projectId !== sourceProjectId), ...contents.map(item => ({ ...item, projectId: sourceProjectId }))].sort((a, b) => b.timestamp - a.timestamp));
+        setArtifacts(current => [...current.filter(entry => entry.projectId !== sourceProjectId), ...artifactList.map(item => ({ ...item, projectId: sourceProjectId }))]);
+      }
     } catch (error) {
       props.onError(error instanceof Error ? error.message : String(error));
     } finally { setBusy(false); setPendingDelete(null); }
@@ -153,7 +172,8 @@ export function HistoryModule(props: HistoryModuleProps) {
 
   const artifact = artifacts.find((entry) => entry.projectId === selected?.projectId && entry.id === selected?.artifactId);
   const visual = artifact?.kind === "visual" ? artifact : undefined;
-  const canDelete = Boolean(artifact) || selected?.tool === "创作会话";
+  const canDelete = isTauriRuntime() ? Boolean(selected) : (Boolean(artifact) || selected?.tool === "创作会话");
+  const previewSrc = (p?: string) => !p ? "" : p.startsWith("/api/") ? p : toFileUrl(p);
 
   return <div className="history-shell history-workspace">
     {loadErrors.map(error => <p key={error} role="alert">读取记录失败：{error}</p>)}
@@ -166,7 +186,7 @@ export function HistoryModule(props: HistoryModuleProps) {
         </div>
         <ul className="history-list">{visible.map((item) => <li key={contentKey(item)} className={`history-row${selected && contentKey(selected) === contentKey(item) ? " is-selected" : ""}`}>
           <button type="button" className="history-row__select" onClick={() => setSelectedId(contentKey(item))} aria-label={`查看 ${item.title}`}>
-            <span className="history-row__thumb">{item.preview ? <img src={toFileUrl(item.preview)} alt="" /> : <span className="history-row__thumb-icon">{item.kind === "pptx" ? "📊" : item.kind === "image" ? "🖼" : "📄"}</span>}</span>
+            <span className="history-row__thumb">{item.preview ? <img src={previewSrc(item.preview)} alt="" /> : <span className="history-row__thumb-icon">{item.kind === "pptx" ? "📊" : item.kind === "image" ? "🖼" : "📄"}</span>}</span>
             <span className="history-row__body"><span className="history-row__tool">{toolName(item)} · {item.title}</span><span className="history-row__time">{formatTime(item.timestamp)}</span></span>
             <span className="history-row__status">{item.status === "confirmed" ? "已确认" : "草稿"}</span>
           </button>
@@ -178,7 +198,7 @@ export function HistoryModule(props: HistoryModuleProps) {
         <div className="history-preview-grid">
         <div className={`history-workspace__preview-body${selected.kind === "text" ? " is-text" : selected.preview ? "" : " is-file"}`}>
           {selected.kind === "text" ? <pre>{selectedText || "正在读取正文…"}</pre>
-            : selected.preview ? <img src={toFileUrl(selected.preview)} alt={selected.title} />
+            : selected.preview ? <img src={previewSrc(selected.preview)} alt={selected.title} />
               : <div className="history-workspace__file">{selected.kind === "pptx" ? "PPT 文件已保存，暂无页图预览" : "图片文件已保存"}<small>{selected.path}</small></div>}
         </div>
           <section className="history-info">

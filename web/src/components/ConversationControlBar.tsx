@@ -9,6 +9,7 @@ import { WorkbenchSelect, requestShortPopup, SHORT_POPUP_EVENT, type ShortPopupR
 import { ConversationVoice } from "./ConversationVoice.js";
 import { allowedApprovalMode, approvalPresets, type ApprovalMode, type ApprovalRequirements } from "@core/conversation-permissions.js";
 import { aiProviderApi, providerPreference } from "../lib/ai-provider-client.js";
+import { isTauriRuntime } from "../lib/tauri-bridge.js";
 import type { AiProviderId, AiProvidersSnapshot } from "@core/ai-provider-types.js";
 
 export function ConversationControlBar({ value, onChange, runtime, busy, locked, onCompact, providerLocked=false, addActions, sendAction }: {
@@ -76,8 +77,10 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
       .catch((cause) => { if (active) setError(`模型目录读取失败：${String(cause)}`); });
     void conversationApi.modes().then((result) => { if (active) { setModes(Array.isArray(result?.data) ? result.data : []); setModeError(""); } })
       .catch((cause) => directoryError(cause, '模式目录读取失败', setModeError));
-    void conversationApi.native("global", "permissions").then((result) => { if (active && Array.isArray(result.data)) setProfiles(result.data as typeof profiles); })
-      .catch((cause) => directoryError(cause, '权限目录不可用', setModeError));
+    if (!isTauriRuntime()) {
+      void conversationApi.native("global", "permissions").then((result) => { if (active && Array.isArray(result.data)) setProfiles(result.data as typeof profiles); })
+        .catch((cause) => directoryError(cause, '权限目录不可用', setModeError));
+    }
     void conversationApi.approvalRequirements().then((result) => { if (active) { setRequirements(result); setApprovalError(""); } })
       .catch((cause) => { if (active) setRequirements(null); directoryError(cause, '审批方式不可用', setApprovalError); });
     const unsubscribe = codexAccountApi.subscribe((status) => { if (active) { setAccount(status); setError(status.error ?? ""); } }, () => { if (active) setError("账号连接中断，可刷新目录重试。"); });

@@ -116,3 +116,33 @@
 
 :root .skill-detail__actions { display: flex; justify-content: flex-end; }
 :root .skill-detail .skill-detail__delete.ghost-button { min-width: 88px; height: 30px; justify-content: center; color: var(--c-danger); }
+
+/* 扩展技能动画效果页：动效列表通底可滚 + 空会话聊天框居中磨砂悬浮，滚到最后一行完整可见 */
+:root .skills-page .third-party-skills__body { position: relative; }
+:root .skills-page .animation-gallery__scroll { padding-bottom: 184px; }
+:root .skills-page .third-party-skills__conversation:has(.conversation__empty) {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  width: min(calc(100% - 48px), 680px);
+  max-width: 680px;
+  z-index: 12;
+  background: transparent;
+  pointer-events: none;
+}
+:root .skills-page .third-party-skills__conversation:has(.conversation__empty) .conversation {
+  width: 100%;
+  --conversation-gutter: 0px;
+  --conversation-reading-width: 100%;
+  pointer-events: auto;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-radius: 18px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+:root .skills-page .third-party-skills__conversation:has(.conversation__empty) .conversation__composer {
+  margin-bottom: 0;
+}
+

@@ -93,3 +93,32 @@
 @media(max-width:1000px) { .knowledge-page__outline { width:170px; }.knowledge-page:has(.knowledge-page__outline[open]) .knowledge-page__columns { margin-right:170px; }.knowledge-reader__main:has(.knowledge-notes) { --knowledge-notes-width:190px; } }
 @media(max-width:720px) { .knowledge-reader { --knowledge-reading-gutter:20px; }.knowledge-reader__nav { width:155px; padding:14px 7px; }.knowledge-notes { position:absolute; right:0; top:58px; bottom:0; background:white; box-shadow:-4px 0 12px #0001; z-index:2; }.knowledge-reader__article { padding-block:20px; }.knowledge-page__toolbar { padding:8px; flex-wrap:wrap; height:auto; }.knowledge-save-preview { grid-template-columns:1fr; } }
 @media(max-width:720px) { .knowledge-reader__main:has(.knowledge-notes) { --knowledge-notes-width:0px; } }
+
+/* 知识库底部内嵌聊天框：与正文居中对齐的磨砂悬浮框 + 正文通底可滚 */
+.knowledge-reader__article { padding-bottom: 184px; }
+.knowledge-reader__chat-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  width: min(calc(100% - 48px), 760px);
+  max-width: 760px;
+  padding: 0;
+  z-index: 12;
+  background: transparent !important;
+  pointer-events: none;
+}
+.knowledge-reader__chat-dock .knowledge-reader__chat {
+  pointer-events: auto;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-radius: 18px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+.knowledge-reader__chat .conversation {
+  --conversation-gutter: 0px;
+  --conversation-reading-width: 100%;
+}
+.knowledge-reader__chat .conversation__composer { margin-bottom: 0; }
+
