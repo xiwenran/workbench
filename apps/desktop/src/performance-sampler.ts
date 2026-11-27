@@ -64,7 +64,7 @@ export class PerformanceSampler {
             if (!raw || typeof raw !== 'object')
                 return;
             const v = raw as Record<string, unknown>;
-            if (v.type !== 'performance' || !['codex', 'deepseek', 'workbuddy'].includes(String(v.role)) || typeof v.id !== 'string' || !/^[a-f0-9-]{36}$/.test(v.id))
+            if (v.type !== 'performance' || !['codex', 'deepseek'].includes(String(v.role)) || typeof v.id !== 'string' || !/^[a-f0-9-]{36}$/.test(v.id))
                 return;
             if (v.action === 'register' && Number.isSafeInteger(v.pid) && Number(v.pid) > 0 && typeof v.spawned === 'number' && Math.abs(this.now() - v.spawned) < 30000 && this.#registered.size < 16) {
                 this.#registered.set(v.id, { pid: Number(v.pid), owner, role: v.role as Role, spawned: v.spawned });

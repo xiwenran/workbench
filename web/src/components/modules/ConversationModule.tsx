@@ -826,7 +826,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         if (seq === readSeq.current && usageSequence === usageEventSeq.current && !controller.signal.aborted) setRuntime((state) => state.threadId === id ? { ...state, usageError: conversationError(cause) } : state);
       });
       if (result.turns.at(-1) && turnIsTerminal(result.turns.at(-1)!)) setRuntime((state) => state.turnId === result.turns.at(-1)!.id ? { ...state, busy: false } : state);
-      setControlsByThread(current => ({ ...current, [id]: { ...(current[id] ?? (typeof result.thread.model === "string" && typeof result.thread.reasoningEffort === "string" ? { model: result.thread.model, effort: result.thread.reasoningEffort } : {})), provider: result.thread.modelProvider === "workbuddy" ? "workbuddy" : result.thread.modelProvider === "deepseek" ? "deepseek" : "openai" } }));
+      setControlsByThread(current => ({ ...current, [id]: { ...(current[id] ?? (typeof result.thread.model === "string" && typeof result.thread.reasoningEffort === "string" ? { model: result.thread.model, effort: result.thread.reasoningEffort } : {})), provider: result.thread.modelProvider === "deepseek" ? "deepseek" : "openai" } }));
       taskTurnRef.current = currentTaskTurnId(session.ref.current.activeTurn, result.turns.at(-1)?.id ?? "");
       if (!session.ref.current.activeTurn && result.turns.some(turnIsTerminal)) freshThreadIds.current.delete(id);
       return true;

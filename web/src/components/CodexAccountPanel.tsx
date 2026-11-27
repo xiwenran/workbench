@@ -1,4 +1,3 @@
-import { WorkBuddyPanel } from "./WorkBuddyPanel.js";
 import { readDefaultApproval, readUiPreference, writeDefaultApproval, writeUiPreference, type DefaultApproval } from "../lib/ui-preferences.js";
 import { useEffect, useRef, useState } from "react";
 import type { CodexAccountStatus } from "@core/codex-account-types.js";
@@ -42,7 +41,7 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
       finally { locked.current = false; setPending(""); }
     }
   }
-  const [account, setAccount] = useState<"openai" | "deepseek" | "workbuddy">("openai");
+  const [account, setAccount] = useState<"openai" | "deepseek">("openai");
   const selected = status?.models.find((item) => item.model === model);
   const connected = !disconnected && status?.state === "ready";
   const waiting = status?.state === "logging-in";
@@ -53,11 +52,10 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
   const switching = connected && activeLogin !== loginChoiceShown;
   useEffect(() => { setLoginChoice(null); }, [status?.account?.type]);
   return <><div className="settings-account-switch" role="tablist" aria-label="选择要设置的账号">
-    {([["openai", "ChatGPT"], ["workbuddy", "WorkBuddy"], ["deepseek", "DeepSeek"]] as const).map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={account === id} className={account === id ? "is-active" : ""} onClick={() => { setAccount(id); if (id !== "openai") setApiKey(""); }}>{name}</button>)}
+    {([["openai", "ChatGPT"], ["deepseek", "DeepSeek"]] as const).map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={account === id} className={account === id ? "is-active" : ""} onClick={() => { setAccount(id); if (id !== "openai") setApiKey(""); }}>{name}</button>)}
   </div>
   <AiProviderPanel section="default" />
   {account === "deepseek" && <AiProviderPanel section="deepseek" />}
-  {account === "workbuddy" && <WorkBuddyPanel />}
   {account === "openai" && <SettingsCard title="OpenAI 连接">
     <SettingsStatus tone={disconnected || status?.state === "unavailable" || status?.state === "unsupported-account" ? "warn" : connected ? "ok" : "off"}>{connected ? activeLogin === "apiKey" ? "当前使用 OpenAI API" : "当前使用 ChatGPT 账号" : disconnected ? "账户连接中断，请刷新状态。" : status ? STATE_LABEL[status.state] : "正在读取账号状态…"}</SettingsStatus>
     {status?.account?.email && <SettingsRow label="登录账号"><span className="sc-row__value">{status.account.email}{status.account.planType ? ` · ${status.account.planType}` : ""}</span></SettingsRow>}
@@ -147,7 +145,7 @@ function AiProviderPanel({ section }: { section: "default" | "deepseek" }) {
   const tone: SettingsTone = status?.state === "ready" ? "ok" : status?.state === "error" || status?.state === "unavailable" ? "warn" : "off";
   return <>
     {section === "default" && <SettingsCard title="新聊天默认服务" label="AI 服务" description="已有会话继续使用原服务。生成图片统一使用 GPT 内置出图。">
-      <SettingsRow label="默认服务"><WorkbenchSelect label="新聊天默认服务" value={snapshot?.defaultProvider ?? "openai"} disabled={pending || !snapshot} options={[{ value: "openai", label: "ChatGPT" }, { value: "deepseek", label: "DeepSeek" }, { value: "workbuddy", label: "WorkBuddy" }]} onChange={value => void act(() => aiProviderApi.setDefault(value as "openai" | "deepseek" | "workbuddy"))} /></SettingsRow>
+      <SettingsRow label="默认服务"><WorkbenchSelect label="新聊天默认服务" value={snapshot?.defaultProvider ?? "openai"} disabled={pending || !snapshot} options={[{ value: "openai", label: "ChatGPT" }, { value: "deepseek", label: "DeepSeek" }]} onChange={value => void act(() => aiProviderApi.setDefault(value as "openai" | "deepseek"))} /></SettingsRow>
     </SettingsCard>}
     {section === "deepseek" && <SettingsCard title="DeepSeek" description="按 API 用量计费，与 ChatGPT 套餐额度分开。">
       <SettingsStatus tone={tone}>{providerStateLabel(status)}</SettingsStatus>

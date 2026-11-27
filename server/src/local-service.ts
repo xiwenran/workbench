@@ -9,7 +9,6 @@ import { KnowledgeRelationsService } from "../../packages/core/src/knowledge-rel
 import { EchoPipelineReviewService } from "../../packages/core/src/echo-pipeline-review.js";
 import { AuxWorkerService } from "../../packages/core/src/aux-worker-service.js";
 import { KnowledgeAttachmentService } from '../../packages/core/src/knowledge-attachments.js';
-import { WorkBuddyService } from "../../packages/core/src/workbuddy-service.js";
 import { bodyLimit } from "hono/body-limit";
 import { XiaohongshuProductWorkspaceService, ProductWorkspaceError } from "../../packages/core/src/xiaohongshu-product-workspace.js";
 import { BaiduNetdiskUploadService } from "../../packages/core/src/baidu-netdisk-upload.js";
@@ -127,7 +126,7 @@ import { createRuntimeComponentsRouter } from './routes/runtime-components.js';
 import { verifyVideoRuntime } from '../../packages/core/src/video-runtime.js';
 
 export interface LocalServiceOptions {
-  performance?:(event:import('../../packages/core/src/codex-conversation-client.js').CodexPerformanceEvent & {role:'codex'|'deepseek'|'workbuddy'})=>void;
+  performance?:(event:import('../../packages/core/src/codex-conversation-client.js').CodexPerformanceEvent & {role:'codex'|'deepseek'})=>void;
   applicationRoot: string;
   webRoot: string;
   appDataDir: string;
@@ -143,7 +142,6 @@ export interface LocalServiceOptions {
   wechatChatImportAvailable?: boolean;
   runtimeComponents?: RuntimeComponentHost;
   providerVault?: ProviderKeyVault;
-  workbuddyVault?: ProviderKeyVault;
   integrationVault?: IntegrationKeyVault;
 }
 
@@ -168,7 +166,6 @@ export async function startLocalService(options: LocalServiceOptions) {
   let account: CodexAccountService | undefined;
   let nativeWorkflow: CodexNativeWorkflow | undefined;
   let aiProviders: AiProviderService | undefined;
-  let workbuddy: WorkBuddyService | undefined;
   let conversations!: ConversationService;
   let knowledgeIngest!: KnowledgeIngestService;
   let knowledgeIntake!: KnowledgeIntakeService;
@@ -255,12 +252,8 @@ export async function startLocalService(options: LocalServiceOptions) {
       client = new CodexConversationClient(runtime, { resolveRuntime, beforeRequest });
       const deepseek = new CodexConversationClient(runtime,{deepseekCatalogPath:deepseekCatalogPath(options.appDataDir),
         resolveRuntime, beforeRequest, beforeConnect:async()=>{await client!.connect();await aiProviders!.prepare();},getDeepSeekKey:()=>options.providerVault?.read()??Promise.resolve(null)});
-      let workbuddyClient:CodexConversationClient;
-      workbuddy = new WorkBuddyService({appDataDir:options.appDataDir,vault:options.workbuddyVault,
-        busy:()=>Boolean(conversations?.hasActiveWork()||nativeWorkflow?.hasActiveWork()),restart:()=>workbuddyClient.restart()});
-      workbuddyClient = new CodexConversationClient(runtime,{resolveRuntime,beforeRequest,getWorkBuddyRuntime:()=>workbuddy!.launch(),beforeConnect:()=>client!.connect()});
-      conversationClient = new ProviderConversationClient(client,deepseek,workbuddyClient,{identity:()=>workbuddy!.identity(),assertThread:id=>workbuddy!.assertThread(id),recordThread:(id,identity)=>workbuddy!.recordThread(id,identity)});
-      for (const [engine, role] of [[client, 'codex'], [deepseek, 'deepseek'], [workbuddyClient, 'workbuddy']] as const) {
+      conversationClient = new ProviderConversationClient(client,deepseek);
+      for (const [engine, role] of [[client, 'codex'], [deepseek, 'deepseek']] as const) {
         engine.performance = event => {
           try { options.performance?.({ ...event, role }); }
           catch { /* Diagnostics must not interrupt client events. */ }
@@ -270,7 +263,7 @@ export async function startLocalService(options: LocalServiceOptions) {
         getImageCapability: () => nativeWorkflow?.imageCapability ?? "unverified"
       });
       runtimeAvailable = true;
-      aiProviders = new AiProviderService({ appDataDir: options.appDataDir, client:deepseek, account, workbuddy, vault: options.providerVault,
+      aiProviders = new AiProviderService({ appDataDir: options.appDataDir, client:deepseek, account, vault: options.providerVault,
         busy: () => Boolean(conversations?.hasActiveWork() || nativeWorkflow?.hasActiveWork()) });
     } catch {
       // 明确失败客户端确保任何 managed 工作流都不会落到 PATH 旧 CLI。
@@ -851,7 +844,6 @@ export async function startLocalService(options: LocalServiceOptions) {
     account?.dispose();
     await conversations.dispose();
     await (conversationClient??client)?.dispose();
-    await workbuddy?.dispose();
     await svc.dispose();
     throw error;
   }
@@ -899,7 +891,6 @@ export async function startLocalService(options: LocalServiceOptions) {
         account?.dispose();
         await conversations.dispose();
         await (conversationClient??client)?.dispose();
-    await workbuddy?.dispose();
         await closed;
         await svc.dispose();
       })();

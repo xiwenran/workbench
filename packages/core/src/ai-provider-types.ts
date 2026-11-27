@@ -1,10 +1,10 @@
 import type { CodexModelOption } from "./codex-account-types.js";
 
-export type AiProviderId = "openai" | "deepseek" | "workbuddy";
+export type AiProviderId = "openai" | "deepseek";
 export interface AiExecution { provider: AiProviderId; model: string; effort: string }
 export interface AiProviderStatus {
   id: AiProviderId;
-  label: "ChatGPT" | "DeepSeek" | "WorkBuddy";
+  label: "ChatGPT" | "DeepSeek";
   state: "unavailable" | "unconfigured" | "ready" | "error" | "logging-in";
   configured: boolean;
   models: CodexModelOption[];

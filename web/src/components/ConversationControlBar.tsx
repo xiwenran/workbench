@@ -105,13 +105,13 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
   const contextRatio = usage && capacity && capacity > 0 ? Math.min(1, Math.max(0, usage.last.totalTokens / capacity)) : null;
   const percent = contextRatio === null ? null : Math.round(contextRatio * 100);
   const compacting = runtime.compaction === "running" || runtime.compaction === "requested";
-  const quotaDescription = provider === "deepseek" ? "DeepSeek API 按量计费" : provider === "workbuddy" ? "请在 WorkBuddy 查看额度"
+  const quotaDescription = provider === "deepseek" ? "DeepSeek API 按量计费"
     : usesOpenAiApi ? "OpenAI API 按量计费" : "暂未读取到套餐额度";
   const effortNames: Record<string,string> = { none:'由服务决定',minimal:'极简',low:'轻量',medium:'标准',high:'深入',xhigh:'更深入',max:'最高',ultra:'Ultra' };
-  const modelChoices = (['openai','deepseek','workbuddy'] as const).flatMap(id => {
+  const modelChoices = (['openai','deepseek'] as const).flatMap(id => {
     const state = providers?.providers.find(entry => entry.id === id);
     const entries = id === 'openai' ? account?.models ?? [] : state?.models ?? [];
-    return entries.map(entry => ({value:`${id}:${entry.model}`,label:entry.displayName,group:id==='openai'?(usesOpenAiApi?'OpenAI API':'ChatGPT'):id==='deepseek'?'DeepSeek':'WorkBuddy',disabled:(id!==provider && (providerLocked||locked||Boolean(runtime.threadId))) || id!=='openai'&&!state?.configured,description:id!==provider&&(providerLocked||runtime.threadId)?'切换服务请新建聊天':id!=='openai'&&!state?.configured?'请先在设置中连接':undefined}));
+    return entries.map(entry => ({value:`${id}:${entry.model}`,label:entry.displayName,group:id==='openai'?(usesOpenAiApi?'OpenAI API':'ChatGPT'):'DeepSeek',disabled:(id!==provider && (providerLocked||locked||Boolean(runtime.threadId))) || id!=='openai'&&!state?.configured,description:id!==provider&&(providerLocked||runtime.threadId)?'切换服务请新建聊天':id!=='openai'&&!state?.configured?'请先在设置中连接':undefined}));
   });
   return <div className="conversation__controls" aria-label="会话控制">
     <details ref={add} className="conversation__input-menu"><summary aria-label="添加内容与操作" title="添加内容与操作" onClick={event=>{event.preventDefault();toggleDetails(add.current);}}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></summary><div onClick={event=>{if((event.target as HTMLElement).closest('button:not(:disabled)'))requestShortPopup(null);}}>

@@ -9,7 +9,7 @@ export interface Encryption { isEncryptionAvailable():boolean; getSelectedStorag
 export class ProviderSecretStore {
   #queue:Promise<unknown>=Promise.resolve();
   constructor(readonly directory:string,readonly encryption:Encryption, private slot?: CredentialSlot){
-    if (slot !== undefined && !["workbuddySession", ...integrationNames].includes(slot)) throw new Error("凭据名称无效。");
+    if (slot !== undefined && !integrationNames.includes(slot)) throw new Error("凭据名称无效。");
   }
   #available(){if(!this.encryption.isEncryptionAvailable()||this.encryption.getSelectedStorageBackend?.()==='basic_text')throw new ProviderStorageError('STORAGE_UNAVAILABLE');}
   async #file(){await fs.mkdir(this.directory,{recursive:true,mode:0o700});const root=await fs.realpath(this.directory);return path.join(root,this.slot ? `integration-${this.slot}.bin` : 'ai-provider-vault.bin');}
@@ -46,7 +46,7 @@ export class ProviderSecretStore {
   write(key:string|null,_remember?:boolean){const action=this.#queue.then(async()=>{this.#available();if(key!==null&&(typeof key!=='string'||!key.trim()||key.length>8192))throw new Error('密钥格式无效。');try{const file=await this.#file();const temp=`${file}.${randomUUID()}.tmp`;await fs.writeFile(temp,this.encryption.encryptString(JSON.stringify({key})),{flag:'wx',mode:0o600});await fs.rename(temp,file);}catch{throw new ProviderStorageError('STORAGE_WRITE_FAILED');}});this.#queue=action.catch(()=>undefined);return action;}
 }
 
-type CredentialSlot = "workbuddySession" | typeof integrationNames[number];
+type CredentialSlot = typeof integrationNames[number];
 type LocalRecord = { version: 1; mode: "remember" | "session"; key: string | null };
 
 /** Legacy plaintext reader. New writes must use UnifiedProviderSecretStore. */
@@ -55,7 +55,7 @@ export class LocalProviderSecretStore {
   #value: string | null = null;
   #mode: LocalRecord["mode"] = "remember";
   constructor(readonly directory: string, _legacy?: ProviderSecretStore, private slot?: CredentialSlot) {
-    if (slot !== undefined && !integrationNames.includes(slot as typeof integrationNames[number]) && slot !== "workbuddySession") throw new Error("凭据名称无效。");
+    if (slot !== undefined && !integrationNames.includes(slot as typeof integrationNames[number])) throw new Error("凭据名称无效。");
   }
   async #root() {
     try {
@@ -110,7 +110,7 @@ export class UnifiedProviderSecretStore {
   #session: { record: AccountRecord; value: string | null } | undefined;
   readonly #name: string;
   constructor(readonly directory: string, readonly encryption: Encryption, private slot?: CredentialSlot) {
-    if (slot !== undefined && slot !== "workbuddySession" && !integrationNames.includes(slot as typeof integrationNames[number])) throw new Error("凭据名称无效。");
+    if (slot !== undefined && !integrationNames.includes(slot as typeof integrationNames[number])) throw new Error("凭据名称无效。");
     this.#name = slot ?? "deepseek";
   }
   #available() {

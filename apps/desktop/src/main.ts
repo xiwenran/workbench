@@ -427,11 +427,9 @@ async function start(): Promise<void> {
     await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${kind === "accessibility" ? "Privacy_Accessibility" : "Privacy_ScreenCapture"}`);
   });
   const providerVault = new UnifiedProviderSecretStore(appData, legacyEncryption);
-  const workbuddyVault = new UnifiedProviderSecretStore(appData, legacyEncryption, 'workbuddySession');
   const integrationVault = new IntegrationSecretStore(appData, legacyEncryption);
   const migration = new CredentialMigration([
     { id: 'deepseek', label: 'DeepSeek', status: () => providerVault.migrationStatus(), migrate: () => providerVault.migrateLegacy() },
-    { id: 'workbuddySession', label: 'WorkBuddy', status: () => workbuddyVault.migrationStatus(), migrate: () => workbuddyVault.migrateLegacy() },
     ...Object.entries({ aiApiKey: '融景图片服务', feishuAppSecret: '知发飞书应用', feishuAppToken: '知发飞书表格', xiaohongshuAppToken: '知发小红书表格', douyinAppToken: '知发抖音表格', aiWritingApiKey: '知发写作服务', yixiaoerApiKey: '知发发布服务', productMcpToken: '商品资料连接', productBaiduAccessToken: '商品网盘上传', productFeishuAppSecret: '商品飞书应用' })
       .map(([id, label]) => ({ id, label, status: () => integrationVault.migrationStatus(id), migrate: () => integrationVault.migrateLegacy(id) })),
   ]);
@@ -554,9 +552,9 @@ async function start(): Promise<void> {
       void action.then(result => { if (child && child === service && !serviceExited) child.postMessage({ type: "integration-secret-result", id: value.id, value: result }); }, (error) => { if (child && child === service && !serviceExited) child.postMessage({ type: "integration-secret-result", id: value.id, error: true, errorCode: storageError(error).code }); });
       return;
     }
-    if ((value?.type === 'ai-provider-secret' || value?.type === 'workbuddy-secret') && typeof value.id === 'string' && /^[a-f0-9-]{36}$/.test(value.id)) {
+    if (value?.type === 'ai-provider-secret' && typeof value.id === 'string' && /^[a-f0-9-]{36}$/.test(value.id)) {
       const child = service;
-      const store = value.type === 'workbuddy-secret' ? workbuddyVault : providerVault;
+      const store = providerVault;
       const action = value.action === 'read' ? store.read() : value.action === 'has' ? store.has()
         : value.action === 'remembered' ? store.remembered()
         : value.action === 'write' && (value.key === null || typeof value.key === 'string' && value.key.length <= 8192) && (value.remember === undefined || typeof value.remember === 'boolean') ? store.write(value.key, value.remember) : Promise.reject(new Error('凭据操作无效'));

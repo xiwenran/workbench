@@ -2910,12 +2910,6 @@ test("整理协议必须唯一且属于host本轮intent和动作",()=>{
  assert.throws(()=>parseCollaborationSuggestion(text+text,'own','create'));
  assert.throws(()=>parseCollaborationSuggestion(text.replace('"contract":{}','"confirmed":true'),'own','create'));
 });
-test("Hy4适配器保留原生文字上下文，不依赖未穿透的additionalContext",async()=>{
- const {responsesToChat}=await import('../../../tools/workbuddy2api/protocol.js');
- const result=responsesToChat({model:'hy4-preview',input:[{role:'user',content:[{type:'input_text',text:'用户原文'},{type:'input_text',text:'host范围整理 intent-123'}]}],additionalContext:{marker:'unverified-only'}});
- assert.equal(result.messages[0].content[1].text,'host范围整理 intent-123');assert.equal(JSON.stringify(result).includes('unverified-only'),false);
-});
-
 test("明确创建请求的目标示例、引号名称和只读限制不抵消发起意图",()=>{
  for(const raw of ["请新建一个会话，整理三个标题示例","请新建一个独立会话，名称为“入口验收”，只读检查","你帮我新开一个会话，不需要修改文件","请新建一个会话整理三个标题示例","请新建一个会话，汇总修改建议，不用写文件","请新建一个会话，只读分析引用内容","请新建一个会话，解释昨天失败的示例"]){assert.equal(naturalCollaborationAction(raw),"create",raw);}
 });

@@ -25,7 +25,7 @@ pub fn list(engine: &Engine, query: &HashMap<String, String>) -> Result<Value, S
             return Err("会话分页返回重复游标，请刷新列表".into());
         }
         let mut params = json!({"limit":30-threads.len(),"sortKey":"recency_at",
-            "sourceKinds":["cli","vscode","appServer"],"modelProviders":["openai","deepseek","workbuddy"],
+            "sourceKinds":["cli","vscode","appServer"],"modelProviders":["openai","deepseek"],
             "useStateDbOnly":query.get("scan").is_none_or(|value| value!="1")});
         if let Some(cursor) = &cursor {
             params["cursor"] = cursor.as_str().into();
