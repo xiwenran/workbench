@@ -195,7 +195,7 @@
               <details class="settings-apikey-fold">
                 <summary>使用 OpenAI API 密钥连接</summary>
                 <form id="settings-openai-apikey-form" class="settings-apikey-form">
-                  <input type="password" name="apiKey" autocomplete="off" maxlength="8192" placeholder="输入 OpenAI API Key（sk-...）" required>
+                  <input type="password" name="apiKey" autocomplete="off" maxlength="8192" placeholder="输入 OpenAI API Key" required>
                   <button type="submit">连接 API 密钥</button>
                 </form>
               </details>
@@ -1519,7 +1519,7 @@
     <p id="skill-register-notice" class="directory-notice" role="status"></p>
     <form id="skill-register-form">
       <label>技能名称<input name="name" maxlength="160" placeholder="例如：my-custom-skill" required></label>
-      <label>本地 SKILL.md 绝对路径<input name="path" maxlength="4096" placeholder="/Users/.../SKILL.md" required></label>
+      <label>本地 SKILL.md 绝对路径<input name="path" maxlength="4096" placeholder="输入 SKILL.md 文件的完整路径" required></label>
       <label>来源说明或仓库链接<input name="source" maxlength="2048" placeholder="本地自建 或 https://github.com/..." required></label>
       <label>版本（选填）<input name="version" maxlength="160" placeholder="例如：1.0.0"></label>
       <div class="dialog-actions">
