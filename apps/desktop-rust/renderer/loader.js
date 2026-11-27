@@ -424,29 +424,97 @@ function renderComposerContext() {
   composerContextMeter.hidden = percent === null;
   if (percent !== null) composerContextMeter.value = percent;
   composerContextUsage.textContent = percent !== null ? `约 ${percent}% · ${last.toLocaleString()} / ${capacity.toLocaleString()} tokens`
-    : Number.isFinite(last) ? `${last.toLocaleString()} tokens · 暂未取得模型容量` : '暂未取得用量。';
+    : Number.isFinite(last) ? `${last.toLocaleString()} tokens · 暂未取得模型容量` : '发送本轮对话后显示当前上下文用量';
+}
+
+let cachedRateLimitBuckets = null;
+
+function formatRateLimitResetTime(resetsAt) {
+  if (!resetsAt) return '';
+  const ms = typeof resetsAt === 'number' ? (resetsAt < 1e12 ? resetsAt * 1000 : resetsAt) : Date.parse(resetsAt);
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  const d = new Date(ms);
+  return `${d.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} 重置`;
+}
+
+function buildRateLimitNodes(buckets) {
+  if (!Array.isArray(buckets) || !buckets.length) return [];
+  const primaryBucket = buckets.find(entry => entry?.limitId === 'codex') ?? buckets[0];
+  const ordered = [primaryBucket, ...buckets.filter(entry => entry !== primaryBucket)].filter(Boolean);
+  const nodes = [];
+  for (const bucket of ordered) {
+    const windows = [bucket.primary, bucket.secondary]
+      .map((win, idx) => ({ win, idx }))
+      .filter(({ win }) => win && Number.isFinite(Number(win.usedPercent)));
+    if (!windows.length) continue;
+    const art = document.createElement('article');
+    art.className = 'sc-quota';
+    if (ordered.length > 1) {
+      const title = document.createElement('strong');
+      title.className = 'sc-quota__title';
+      title.textContent = bucket.limitName || bucket.limitId || '账号额度';
+      art.append(title);
+    }
+    for (const { win, idx } of windows) {
+      const used = Number(win.usedPercent);
+      const rem = Math.max(0, Math.min(100, Math.round(100 - used)));
+      const mins = Number(win.windowDurationMins);
+      const period = mins === 300 ? '5 小时额度'
+        : mins === 10080 ? '每周额度'
+        : Number.isFinite(mins) && mins >= 1440 ? `${Math.round(mins / 1440)} 天额度`
+        : Number.isFinite(mins) && mins > 0 ? `${Math.round(mins / 60)} 小时额度`
+        : (idx === 0 ? '5 小时额度' : '每周额度');
+      const reset = formatRateLimitResetTime(win.resetsAt);
+      const row = document.createElement('div');
+      row.className = 'sc-quota__item';
+      const head = document.createElement('div');
+      head.className = 'sc-quota__head';
+      const left = document.createElement('span');
+      left.textContent = `${period} · 剩余 ${rem}%`;
+      const right = document.createElement('span');
+      right.className = 'sc-quota__reset';
+      right.textContent = reset;
+      head.append(left, right);
+      const bar = document.createElement('span');
+      bar.className = 'sc-quota__bar';
+      const fill = document.createElement('i');
+      fill.style.width = `${rem}%`;
+      bar.append(fill);
+      row.append(head, bar);
+      art.append(row);
+    }
+    nodes.push(art);
+  }
+  return nodes;
+}
+
+function renderQuotaInto(container, buckets, emptyText) {
+  if (!container) return;
+  const nodes = buildRateLimitNodes(buckets);
+  if (nodes.length) {
+    container.replaceChildren(...nodes);
+  } else {
+    container.textContent = emptyText;
+  }
 }
 
 async function refreshComposerQuota() {
   renderComposerContext();
-  const show = value => { composerRateLimits.textContent = value; };
-  show('正在读取额度…');
+  if (cachedRateLimitBuckets?.length) {
+    renderQuotaInto(composerRateLimits, cachedRateLimitBuckets, '当前账户未返回额度');
+  } else {
+    composerRateLimits.textContent = '正在读取额度…';
+  }
   try {
     const response = await fetch('/api/codex/account/rate-limits', { credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
     if (!response.ok) throw new Error();
     const buckets = await response.json();
-    const bucket = buckets.find(entry => entry.limitId === 'codex') ?? buckets[0];
-    const lines = [bucket?.primary, bucket?.secondary].flatMap(window => {
-      if (!Number.isFinite(window?.usedPercent)) return [];
-      const minutes = window.windowDurationMins;
-      const period = minutes === 300 ? '5 小时额度' : minutes === 10080 ? '每周额度' : minutes ? `${minutes} 分钟额度` : '账户额度';
-      const resets = Number.isFinite(window.resetsAt) && window.resetsAt > 0 ? new Date(window.resetsAt * 1000) : null;
-      const resetLabel = resets && Number.isFinite(resets.valueOf()) ? ` · ${resets.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} 重置` : '';
-      return [`${period}剩余 ${Math.max(0, Math.min(100, Math.round(100 - window.usedPercent)))}%${resetLabel}`];
-    });
-    show(lines.join('\n') || '当前账户未返回额度');
+    cachedRateLimitBuckets = Array.isArray(buckets) ? buckets : [];
+    renderQuotaInto(composerRateLimits, cachedRateLimitBuckets, '当前账户未返回额度');
   } catch {
-    show('暂时无法读取账户额度');
+    if (!cachedRateLimitBuckets?.length) {
+      composerRateLimits.textContent = '暂时无法读取账户额度';
+    }
   }
 }
 
@@ -7274,13 +7342,37 @@ try {
     }
   });
 
-  // 设置页：账号真实额度渲染 + 旧版轻文字项目管理操作
-  const formatRateLimitReset = resetsAt => {
-    if (!resetsAt) return '';
-    const ms = typeof resetsAt === 'number' ? (resetsAt < 1e12 ? resetsAt * 1000 : resetsAt) : Date.parse(resetsAt);
-    if (!Number.isFinite(ms)) return '';
-    const d = new Date(ms);
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} 重置`;
+  // 设置页：账号完整连接状态 + 登录/取消 + 实时额度双进度条 + 默认模型与思考强度 + 本地偏好
+  const EFFORT_LABELS = { none: '关闭', minimal: '极简', low: '轻量', medium: '标准', high: '深入', xhigh: '最高', max: '最高' };
+  let settingsModelsCache = [];
+  const syncEffortSelect = (modelId, preferredEffort) => {
+    const effortSelect = document.getElementById('settings-default-effort');
+    if (!effortSelect) return;
+    const entry = settingsModelsCache.find(m => m.model === modelId || m.id === modelId);
+    const list = Array.isArray(entry?.supportedReasoningEfforts) && entry.supportedReasoningEfforts.length
+      ? entry.supportedReasoningEfforts
+      : (Array.isArray(entry?.reasoningEfforts) ? entry.reasoningEfforts : []);
+    effortSelect.replaceChildren();
+    if (!list.length) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = '默认强度';
+      effortSelect.append(opt);
+      effortSelect.disabled = true;
+      return;
+    }
+    effortSelect.disabled = false;
+    const norm = item => typeof item === 'string' ? item : (item?.effort || item?.value || '');
+    const values = list.map(norm).filter(Boolean);
+    for (const v of values) {
+      const opt = document.createElement('option');
+      opt.value = v;
+      opt.textContent = EFFORT_LABELS[v] || v;
+      effortSelect.append(opt);
+    }
+    const chosen = values.includes(preferredEffort) ? preferredEffort
+      : (values.includes(entry?.defaultReasoningEffort) ? entry.defaultReasoningEffort : values[0]);
+    if (chosen) effortSelect.value = chosen;
   };
   const renderSettingsAccountQuota = async () => {
     const quotaEl = document.getElementById('settings-quota-list');
@@ -7288,59 +7380,111 @@ try {
     const emailEl = document.getElementById('settings-account-email');
     const navDesc = document.getElementById('settings-nav-account-desc');
     const navDot = document.getElementById('settings-nav-account-dot');
+    const loginBtn = document.getElementById('settings-codex-login');
+    const cancelBtn = document.getElementById('settings-codex-cancel');
+    const modelSelect = document.getElementById('settings-default-model');
     try {
       const reply = await fetch('/api/codex/account/status', { credentials: 'same-origin', cache: 'no-store' });
       if (!reply.ok) return;
       const data = await reply.json();
       const ready = data?.state === 'ready';
+      const waiting = data?.state === 'logging-in';
       if (navDot) navDot.dataset.ready = ready ? '1' : '0';
-      if (navDesc) navDesc.textContent = ready ? '文字 已连接 · 内置出图 可用' : 'AI 连接未就绪';
+      if (navDesc) navDesc.textContent = ready ? '文字 已连接 · 内置出图 可用' : waiting ? '等待浏览器完成登录' : 'AI 连接未就绪';
+      if (loginBtn) {
+        loginBtn.textContent = ready ? '重新登录 ChatGPT' : waiting ? '正在等待登录…' : '登录 ChatGPT';
+        loginBtn.disabled = waiting;
+      }
+      if (cancelBtn) cancelBtn.hidden = !waiting;
       if (emailRow && emailEl) {
         const email = data?.account?.email || '';
         const plan = data?.account?.planType || '';
         emailEl.textContent = email ? `${email}${plan ? ` · ${plan}` : ''}` : '';
         emailRow.hidden = !email;
       }
-      if (!quotaEl) return;
-      const buckets = Array.isArray(data?.rateLimits) ? data.rateLimits : [];
-      if (!buckets.length) {
-        quotaEl.innerHTML = '<p class="empty-sessions">当前账号额度窗口暂未返回，点击上方「刷新状态」重试。</p>';
-        return;
-      }
-      quotaEl.replaceChildren(...buckets.map(bucket => {
-        const art = document.createElement('article');
-        art.className = 'sc-quota';
-        const title = document.createElement('strong');
-        title.textContent = bucket.limitName || '账号额度';
-        art.append(title);
-        for (const [idx, win] of [bucket.primary, bucket.secondary].entries()) {
-          if (!win) continue;
-          const used = Number(win.usedPercent);
-          const rem = Number.isFinite(used) ? Math.max(0, Math.min(100, Math.round(100 - used))) : null;
-          const mins = Number(win.windowDurationMins);
-          const period = Number.isFinite(mins) && mins > 0
-            ? (mins >= 1440 ? `${Math.round(mins / 1440)} 天额度` : `${Math.round(mins / 60)} 小时额度`)
-            : (idx === 0 ? '5 小时额度' : '7 天额度');
-          const reset = formatRateLimitReset(win.resetsAt);
-          const p = document.createElement('p');
-          p.className = 'sc-quota__line';
-          if (rem !== null) {
-            const bar = document.createElement('span');
-            bar.className = 'sc-quota__bar';
-            const fill = document.createElement('i');
-            fill.style.width = `${rem}%`;
-            bar.append(fill);
-            p.append(bar);
-          }
-          const txt = document.createElement('span');
-          txt.textContent = `${period}${rem !== null ? ` · 剩余 ${rem}%` : ''}${reset ? ` · ${reset}` : ''}`;
-          p.append(txt);
-          art.append(p);
+      // 同步默认模型与思考强度列表
+      if (modelSelect) {
+        let models = Array.isArray(data?.models) ? data.models : [];
+        if (!models.length && ready) {
+          try {
+            const mr = await fetch('/api/codex/account/models', { credentials: 'same-origin', cache: 'no-store' });
+            if (mr.ok) {
+              const md = await mr.json();
+              models = Array.isArray(md) ? md : (Array.isArray(md?.models) ? md.models : []);
+            }
+          } catch {}
         }
-        return art;
-      }));
+        settingsModelsCache = models;
+        if (models.length) {
+          modelSelect.replaceChildren();
+          for (const m of models) {
+            const id = m.model || m.id || '';
+            if (!id) continue;
+            const opt = document.createElement('option');
+            opt.value = id;
+            opt.textContent = m.displayName || id;
+            modelSelect.append(opt);
+          }
+          modelSelect.disabled = false;
+          const prefModel = data?.preference?.model || models[0]?.model || models[0]?.id || '';
+          if (prefModel) modelSelect.value = prefModel;
+          syncEffortSelect(modelSelect.value, data?.preference?.effort || '');
+        }
+      }
+      if (!quotaEl) return;
+      let buckets = Array.isArray(data?.rateLimits) ? data.rateLimits : [];
+      if (!buckets.length && ready) {
+        try {
+          const rl = await fetch('/api/codex/account/rate-limits', { credentials: 'same-origin', cache: 'no-store' });
+          if (rl.ok) {
+            const live = await rl.json();
+            if (Array.isArray(live)) buckets = live;
+          }
+        } catch {}
+      }
+      if (buckets.length) cachedRateLimitBuckets = buckets;
+      const nodes = buildRateLimitNodes(buckets);
+      if (nodes.length) {
+        quotaEl.replaceChildren(...nodes);
+      } else {
+        quotaEl.innerHTML = '<p class="empty-sessions">当前账号额度窗口暂未返回，点击上方「刷新状态」重试。</p>';
+      }
     } catch {}
   };
+
+  // 本地偏好恢复（默认审批方式 / 完成时提醒 / 减少动态效果）
+  const approvalSelect = document.getElementById('settings-default-approval');
+  const notifyCheck = document.getElementById('settings-pref-notify');
+  const reduceMotionCheck = document.getElementById('settings-pref-reduce-motion');
+  try {
+    if (approvalSelect) {
+      const savedApproval = localStorage.getItem('workbench.defaultApproval');
+      if (savedApproval && ['request', 'auto', 'full'].includes(savedApproval)) approvalSelect.value = savedApproval;
+      approvalSelect.addEventListener('change', () => {
+        try { localStorage.setItem('workbench.defaultApproval', approvalSelect.value); } catch {}
+      });
+    }
+    if (notifyCheck) {
+      const savedNotify = localStorage.getItem('workbench.pref.notify');
+      if (savedNotify !== null) notifyCheck.checked = savedNotify !== '0';
+      notifyCheck.addEventListener('change', () => {
+        try { localStorage.setItem('workbench.pref.notify', notifyCheck.checked ? '1' : '0'); } catch {}
+      });
+    }
+    if (reduceMotionCheck) {
+      const savedReduce = localStorage.getItem('workbench.pref.reduceMotion');
+      reduceMotionCheck.checked = savedReduce === '1';
+      document.documentElement.classList.toggle('reduce-motion', reduceMotionCheck.checked);
+      reduceMotionCheck.addEventListener('change', () => {
+        document.documentElement.classList.toggle('reduce-motion', reduceMotionCheck.checked);
+        try { localStorage.setItem('workbench.pref.reduceMotion', reduceMotionCheck.checked ? '1' : '0'); } catch {}
+      });
+    }
+  } catch {}
+
+  document.getElementById('settings-default-model')?.addEventListener('change', event => {
+    syncEffortSelect(event.currentTarget.value, '');
+  });
 
   document.getElementById('settings-page')?.addEventListener('click', event => {
     const jump = event.target.closest('[data-settings-jump]');
@@ -7352,10 +7496,59 @@ try {
       document.getElementById('register-directory')?.click();
       return;
     }
+    if (event.target.closest('#settings-codex-login')) {
+      const msg = document.getElementById('settings-account-message');
+      const bridge = window.__TAURI__?.core;
+      if (bridge?.invoke) {
+        if (msg) msg.textContent = '正在打开浏览器登录 ChatGPT…';
+        void bridge.invoke('workbench_codex_login', { cancel: false }).then(() => {
+          if (msg) msg.textContent = '请在系统浏览器中完成登录，完成后点「刷新状态」。';
+          wasm.refresh_account();
+          void renderSettingsAccountQuota();
+        }).catch(err => {
+          if (msg) msg.textContent = err instanceof Error ? err.message : String(err || '无法启动登录');
+        });
+      } else {
+        const btn = document.querySelector('#account-actions [data-codex-login]');
+        if (btn) btn.click();
+      }
+      return;
+    }
+    if (event.target.closest('#settings-codex-cancel')) {
+      const bridge = window.__TAURI__?.core;
+      if (bridge?.invoke) {
+        void bridge.invoke('workbench_codex_login', { cancel: true }).finally(() => {
+          wasm.refresh_account();
+          void renderSettingsAccountQuota();
+        });
+      }
+      return;
+    }
+    if (event.target.closest('#settings-save-model')) {
+      const model = document.getElementById('settings-default-model')?.value || '';
+      const effort = document.getElementById('settings-default-effort')?.value || '';
+      const status = document.getElementById('settings-model-status');
+      if (!model) return;
+      if (status) status.textContent = '正在保存…';
+      void fetch('/api/codex/account/preferences', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model, effort: effort || undefined }),
+      }).then(async res => {
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err?.error || '保存失败，请重试');
+        }
+        if (status) status.textContent = '已保存为默认模型。';
+        wasm.refresh_account();
+      }).catch(err => {
+        if (status) status.textContent = err instanceof Error ? err.message : '保存失败';
+      });
+      return;
+    }
     if (event.target.closest('#settings-account-action')) {
-      const btn = document.querySelector('#account-actions button');
-      if (btn) btn.click();
-      else wasm.refresh_account();
+      wasm.refresh_account();
       void renderSettingsAccountQuota();
       return;
     }

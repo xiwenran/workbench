@@ -74,13 +74,13 @@
           <div id="composer-attachments" class="composer-attachments"></div>
           <div class="composer-toolbar">
           <details class="composer-add"><summary aria-label="添加内容" title="添加内容">＋</summary><fieldset id="attachment-tools" class="attachment-tools">
-            <button type="button" data-pick-attachment="image">图片</button>
-            <button type="button" data-pick-attachment="file">文件</button>
-            <button type="button" data-pick-attachment="folder">目录</button>
-            <button type="button" id="open-sketch" hidden>绘图</button>
-            <button type="button" id="capture-snapshot" hidden>应用快照</button>
-            <button type="button" id="quote-project-text" data-pick-attachment="project-reference" hidden>引用项目正文</button>
-            <button type="button" id="pick-skill">技能</button>
+            <button type="button" data-pick-attachment="image"><svg class="attach-ico" viewBox="0 0 18 18" aria-hidden="true"><rect x="2.5" y="3.5" width="13" height="11" rx="2"/><circle cx="6.5" cy="7.2" r="1.2"/><path d="M3 13l3.6-3.4 2.7 2.5 2.2-2 3.5 3.1"/></svg><span>图片</span></button>
+            <button type="button" data-pick-attachment="file"><svg class="attach-ico" viewBox="0 0 18 18" aria-hidden="true"><path d="M5 2.5h5.5L14 6v9.5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1z"/><path d="M10.5 2.5V6H14"/></svg><span>文件</span></button>
+            <button type="button" data-pick-attachment="folder"><svg class="attach-ico" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5A1.5 1.5 0 0 1 4 3.5h3.2l1.4 1.5H14A1.5 1.5 0 0 1 15.5 6.5v7A1.5 1.5 0 0 1 14 15H4a1.5 1.5 0 0 1-1.5-1.5z"/></svg><span>目录</span></button>
+            <button type="button" id="open-sketch" hidden><svg class="attach-ico" viewBox="0 0 18 18" aria-hidden="true"><path d="M12.5 3.5l2 2-7.8 7.8-2.7.7.7-2.7z"/></svg><span>绘图</span></button>
+            <button type="button" id="capture-snapshot" hidden><svg class="attach-ico" viewBox="0 0 18 18" aria-hidden="true"><rect x="2.5" y="4" width="13" height="10" rx="2"/><circle cx="9" cy="9" r="2.3"/></svg><span>应用快照</span></button>
+            <button type="button" id="quote-project-text" data-pick-attachment="project-reference" hidden><svg class="attach-ico" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 5h10M4 9h10M4 13h6"/></svg><span>引用项目正文</span></button>
+            <button type="button" id="pick-skill"><svg class="attach-ico" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.5l1.8 4.2L15 8.5l-4.2 1.8L9 14.5l-1.8-4.2L3 8.5l4.2-1.8z"/></svg><span>技能</span></button>
           </fieldset></details>
           <details id="composer-approval-menu" class="composer-approval-menu" hidden>
             <summary id="composer-approval-mode" class="composer-approval-mode" aria-label="审批方式"></summary>
@@ -120,14 +120,14 @@
         </form>
       </main>
       <aside id="conversation-file-dialog" class="conversation-inspector" aria-label="结果预览" hidden>
-        <header><strong>结果预览</strong>
-          <div class="conversation-inspector__tabs" aria-label="检查器">
+        <header>
+          <div class="conversation-inspector__tabs" role="tablist" aria-label="检查器">
             <button type="button" data-inspector-tab="files" aria-pressed="false">文件</button>
             <button type="button" data-inspector-tab="tasks" aria-pressed="false">任务</button>
             <button type="button" data-inspector-tab="preview" aria-pressed="true">预览</button>
             <button type="button" data-inspector-tab="usage" aria-pressed="false">用量</button>
           </div>
-          <button id="conversation-inspector-close" type="button" aria-label="关闭检查器">关闭</button>
+          <button id="conversation-inspector-close" type="button" aria-label="关闭检查器" title="关闭">✕</button>
         </header>
         <div id="conversation-inspector-list" class="inspector-result-list" hidden></div>
         <section id="conversation-inspector-preview">
@@ -161,15 +161,60 @@
               <h2>OpenAI 连接</h2>
               <div class="settings-row">
                 <span>连接状态</span>
-                <div class="settings-inline-actions"><span id="settings-account-status">正在检查…</span><button type="button" id="settings-account-action">刷新状态</button></div>
+                <div class="settings-inline-actions">
+                  <span id="settings-account-status">正在检查…</span>
+                  <div class="settings-btn-group">
+                    <button type="button" id="settings-codex-login" class="btn-primary">登录 ChatGPT</button>
+                    <button type="button" id="settings-codex-cancel" hidden>取消登录</button>
+                    <button type="button" id="settings-account-action">刷新状态</button>
+                  </div>
+                </div>
               </div>
               <div class="settings-row" id="settings-account-email-row" hidden>
                 <span>登录账号</span>
                 <span id="settings-account-email"></span>
               </div>
+              <p id="settings-account-message" class="directory-notice" role="status"></p>
               <div class="settings-quota-block">
                 <h3 class="settings-quota-block__title">账号额度</h3>
                 <div id="settings-quota-list" class="settings-quota-list"><p class="empty-sessions">正在读取账号额度…</p></div>
+              </div>
+            </section>
+            <section class="settings-card">
+              <h2>默认模型与思考强度</h2>
+              <div class="settings-row">
+                <label for="settings-default-model">默认模型</label>
+                <select id="settings-default-model" aria-label="默认模型"><option value="">正在读取可用模型…</option></select>
+              </div>
+              <div class="settings-row">
+                <label for="settings-default-effort">思考强度</label>
+                <select id="settings-default-effort" aria-label="思考强度"><option value="">请先选择模型</option></select>
+              </div>
+              <div class="settings-row">
+                <span>保存默认配置</span>
+                <div class="settings-inline-actions">
+                  <span id="settings-model-status" class="settings-row__hint">新建会话将默认使用所选模型与强度</span>
+                  <button type="button" id="settings-save-model" class="btn-primary">保存模型选择</button>
+                </div>
+              </div>
+            </section>
+            <section class="settings-card">
+              <h2>默认行为与反馈</h2>
+              <div class="settings-row">
+                <label for="settings-default-approval">默认审批方式</label>
+                <select id="settings-default-approval" aria-label="默认审批方式">
+                  <option value="request">请求批准</option>
+                  <option value="auto">帮我批准</option>
+                  <option value="full">完全访问权限</option>
+                </select>
+              </div>
+              <div class="settings-row settings-row--switch">
+                <span>完成时提醒</span>
+                <label class="ui-switch"><input type="checkbox" id="settings-pref-notify" checked><span class="ui-switch__track"></span></label>
+              </div>
+              <div class="settings-row settings-row--switch">
+                <span>减少动态效果</span>
+                <label class="ui-switch"><input type="checkbox" id="settings-pref-reduce-motion"><span class="ui-switch__track"></span></label>
               </div>
             </section>
           </section>

@@ -1094,7 +1094,7 @@ fn render_yixiaoer(html: &mut String, state: &Accounts, project: Option<&str>, b
         ""
     };
     let project_id = escape(project);
-    write!(html, "<div class=\"publishing-tabs\"><button type=\"button\" data-yixiaoer-read{disabled}>读取账号</button><button type=\"button\" data-yixiaoer-settings=\"{project_id}\"{disabled}>连接设置</button>").unwrap();
+    write!(html, "<div class=\"publishing-actions\"><button type=\"button\" class=\"publishing-btn-primary\" data-yixiaoer-read{disabled}>读取账号</button><button type=\"button\" data-yixiaoer-settings=\"{project_id}\"{disabled}>连接设置</button>").unwrap();
     if bitbrowser_publishing {
         write!(html, "<button type=\"button\" data-bitbrowser-settings=\"{project_id}\">比特浏览器</button>").unwrap();
     }
