@@ -3298,7 +3298,7 @@ fn read_file(root: &Path, file: &Path, limit: usize) -> Result<Vec<u8>, String> 
     let source = open_read_only(file).map_err(|_| "素材无法读取")?;
     let metadata = source.metadata().map_err(|_| "素材无法读取")?;
     let identity = identify(&source).map_err(|_| "素材身份无法核对")?;
-    if !metadata.is_file() || identity.links != 1 || metadata.len() > limit as u64 {
+    if !metadata.is_file() || identity.links == 0 || metadata.len() > limit as u64 {
         return Err("素材类型或大小无效".into());
     }
     let mut data = Vec::new();
@@ -3407,4 +3407,21 @@ fn write_new_file(file: &Path, bytes: &[u8]) -> Result<fs::File, String> {
         .sync_all()
         .map_err(|error| error.to_string())?;
     temporary.persist_noclobber(file).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod hardlink_tests {
+    use super::*;
+
+    #[test]
+    fn read_file_accepts_hardlinked_template_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let file = root.join("tpl.json");
+        let link = root.join("tpl-link.json");
+        fs::write(&file, b"{\"name\":\"ok\"}").unwrap();
+        fs::hard_link(&file, &link).unwrap();
+        let bytes = read_file(&root, &file, 1024).unwrap();
+        assert_eq!(bytes, b"{\"name\":\"ok\"}");
+    }
 }

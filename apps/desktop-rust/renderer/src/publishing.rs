@@ -859,20 +859,15 @@ impl Page {
                 0 => render_status(&mut html, data),
                 1 => render_current(&mut html, data),
                 2 => {
-                    if !self.activity {
-                        html.push_str("<div class=\"publishing-toolbar\">");
-                        render_schedule_scan(&mut html, &self.scan, &self.preparations);
-                        if let Some((project, cwd)) =
-                            self.project.as_deref().zip(self.project_path.as_deref())
-                        {
-                            write!(html, "<button type=\"button\" class=\"publishing-chat-btn\" data-open-publishing-conversation=\"{}\" data-cwd=\"{}\">在 AI 对话中查询</button>", escape(project), escape(cwd)).unwrap();
-                        }
-                        html.push_str("</div>");
-                        render_preparations(&mut html, &self.preparations);
-                    }
+                    render_preparations(&mut html, &self.preparations);
                     render_schedule(&mut html, data, self.activity);
                 }
-                _ => render_windows(&mut html, data),
+                _ => {
+                    render_windows(&mut html, data);
+                    html.push_str("<div class=\"publishing-toolbar\">");
+                    render_schedule_scan(&mut html, &self.scan, &self.preparations);
+                    html.push_str("</div>");
+                }
             }
         } else if self.project.is_none() {
             html.push_str("<p>发布工作区尚未登记，或原目录不可用。</p>");
@@ -1492,14 +1487,24 @@ fn render_schedule(html: &mut String, data: &Value, activity: bool) {
         }
         return;
     }
+    let scheduled = render_scheduled_jobs(html, data, &["queued"], false);
+    if !scheduled {
+        html.push_str("<p class=\"empty-sessions\">当前没有排队中的定时任务。</p>");
+    }
     let mut queued: Vec<_> = tasks
         .iter()
         .filter(|row| row["status"] == "queued")
         .collect();
     queued.sort_by(|a, b| raw(a, "scheduledAt").cmp(raw(b, "scheduledAt")));
-    let scheduled = render_scheduled_jobs(html, data, &["queued"], false);
-    if !queued.is_empty() || !scheduled {
+    if !queued.is_empty() {
+        write!(
+            html,
+            "<details class=\"publishing-legacy-fold\"><summary>历史本地队列记录（{} 条）</summary>",
+            queued.len()
+        )
+        .unwrap();
         render_tasks(html, &queued, "暂无本地已排队任务。", false);
+        html.push_str("</details>");
     }
     let plans = rows(&data["localSchedule"]);
     if !plans.is_empty() {
