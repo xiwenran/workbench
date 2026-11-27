@@ -10,8 +10,10 @@ import "./ui-controls.css";
 import "./components/modules/knowledge-reader.css";
 import "./motion.css";
 import { installMotion } from "./lib/motion.js";
+import { installTauriBridge } from "./lib/tauri-bridge.js";
 import { initializeBrowserSession } from "./lib/browser-session.js";
 
+installTauriBridge();
 const rootEl = document.getElementById("root");
 if (!rootEl) throw new Error("Root element not found");
 document.documentElement.dataset.desktopPlatform = window.tuyanDesktop?.platform ?? "";

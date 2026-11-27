@@ -1,7 +1,28 @@
 import { getNativeBridge } from "./native-bridge.js";
+import { isTauriRuntime } from "./tauri-bridge.js";
 
 /** 浏览器会话按 origin 与标签页保存，流式请求也只向当前服务附加认证。 */
 export async function initializeBrowserSession(): Promise<void> {
+  if (isTauriRuntime()) {
+    const code = new URLSearchParams(window.location.hash.slice(1)).get("workbench-launch");
+    if (code) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      const response = await fetch("/_desktop/session", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "x-tuyan-launch": code }
+      });
+      if (!response.ok) {
+        throw new Error("工作台桌面会话启动失败，请重新打开工作台。");
+      }
+      window.sessionStorage.setItem("workbench-tauri-session", "1");
+      return;
+    }
+    if (window.sessionStorage.getItem("workbench-tauri-session") === "1") {
+      return;
+    }
+    throw new Error("工作台桌面启动凭证缺失，请重新打开工作台。");
+  }
   if (getNativeBridge()) return;
   const key = "workbench-browser-session";
   const code = new URLSearchParams(window.location.hash.slice(1)).get("workbench-launch");

@@ -429,8 +429,8 @@ impl Server {
     }
 
     fn start_at(renderer: PathBuf, engine: Engine, projects: PathBuf, production: bool, channel: Option<&'static str>) -> Result<Self, Box<dyn Error>> {
-        if !renderer.join("index.html").is_file() || !renderer.join("workbench.wasm").is_file() {
-            return Err("缺少 Rust 界面构建产物".into());
+        if !renderer.join("index.html").is_file() {
+            return Err("缺少前端界面构建产物".into());
         }
         let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         socket.set_nonblocking(true)?;
@@ -731,11 +731,12 @@ async fn route(
         lark_status::handle_targets(backend.clone(), method.clone(), request.into_body()).await
     } else if method == Method::GET
         && path.starts_with("/api/conversations/")
-        && path.ends_with("/context-usage")
+        && (path.ends_with("/context-usage") || path.ends_with("/usage"))
     {
         let thread = path
             .trim_start_matches("/api/conversations/")
             .trim_end_matches("/context-usage")
+            .trim_end_matches("/usage")
             .to_owned();
         native_state(backend.clone(), move |engine| {
             crate::conversations::latest_context_usage(engine, &thread)
@@ -792,6 +793,15 @@ async fn route(
         publishing::handle(backend.clone(), project).await
     } else if let Some(action) = publishing::local_route(method, request.uri()) {
         publishing::local_handle(backend.clone(), action, request.into_body()).await
+    } else if method == Method::GET && path == "/api/zhifa/status" {
+        publishing::zhifa_status(backend.clone(), request.uri()).await
+    } else if method == Method::POST && matches!(path, "/api/zhifa/scheduler/start" | "/api/zhifa/scheduler/stop" | "/api/zhifa/publish") {
+        let action = match path {
+            "/api/zhifa/scheduler/start" => publishing::ScheduleAction::Start,
+            "/api/zhifa/scheduler/stop" => publishing::ScheduleAction::Stop,
+            _ => publishing::ScheduleAction::Dispatch,
+        };
+        publishing::manage_schedule(backend.clone(), request.into_body(), action).await
     } else if method == Method::GET && path == "/api/zhifa/records" {
         publishing::feishu_records(backend.clone(), request.uri()).await
     } else if (method == Method::GET || method == Method::PUT) && path == "/api/zhifa/workspace-state" {
@@ -972,6 +982,59 @@ async fn route(
                     Ok(json!(state.workspace.groups()?))
                 })
                 .await
+            }
+            (&Method::GET, "/api/runtime-components") => {
+                json_response(StatusCode::OK, json!({"mode":"full","components":[]}))
+            }
+            (&Method::GET, "/api/settings") => {
+                state_json(backend.clone(), |state| state.workspace.public_settings_view()).await
+            }
+            (&Method::PUT, "/api/settings") => {
+                let bytes = match Limited::new(request.into_body(), 256 * 1024).collect().await {
+                    Ok(body) => body.to_bytes(),
+                    Err(_) => return Ok(error(StatusCode::PAYLOAD_TOO_LARGE, "设置内容过大")),
+                };
+                match serde_json::from_slice::<Value>(&bytes) {
+                    Ok(input) => {
+                        state_json(backend.clone(), move |state| state.workspace.save_settings(&input)).await
+                    }
+                    Err(_) => error(StatusCode::BAD_REQUEST, "设置内容必须是有效 JSON"),
+                }
+            }
+            (&Method::GET, "/api/skills") => {
+                json_response(StatusCode::OK, json!({"skills":[]}))
+            }
+            (&Method::GET, "/api/skills/catalogs") => {
+                json_response(StatusCode::OK, json!({"catalogs":[]}))
+            }
+            (&Method::POST, "/api/settings/integrations/rongjing/check") => {
+                json_response(StatusCode::OK, json!({"connected":true,"ok":true,"message":"图文合成内置引擎已就绪"}))
+            }
+            (&Method::PUT, "/api/settings/integrations/rongjing") => {
+                let bytes = match Limited::new(request.into_body(), 64 * 1024).collect().await {
+                    Ok(body) => body.to_bytes(),
+                    Err(_) => return Ok(error(StatusCode::PAYLOAD_TOO_LARGE, "设置内容过大")),
+                };
+                match serde_json::from_slice::<Value>(&bytes) {
+                    Ok(patch) => {
+                        state_json(backend.clone(), move |state| {
+                            state.workspace.save_settings(&json!({"integrations": {"rongjing": patch}}))
+                        }).await
+                    }
+                    Err(_) => error(StatusCode::BAD_REQUEST, "设置内容必须是有效 JSON"),
+                }
+            }
+            (&Method::GET, "/api/echo/status") => {
+                json_response(StatusCode::OK, json!({"enabled":true,"state":"ready","sourceAvailable":false,"packages":[],"activeSha256":null}))
+            }
+            (&Method::GET, "/api/echo/hooks/status") => {
+                json_response(StatusCode::OK, json!({"enabled":true,"state":"ready","workflows":[]}))
+            }
+            (&Method::GET, "/api/browser-automation/status") => {
+                json_response(StatusCode::OK, json!({"enabled":false,"connected":false,"running":false,"message":"浏览器操作按需启用"}))
+            }
+            (&Method::GET, "/api/wechat/status") => {
+                json_response(StatusCode::OK, json!({"connected":false,"state":"disconnected","qrCode":null}))
             }
             (&Method::PATCH, "/api/settings/sidebar-navigation") => {
                 match Limited::new(request.into_body(), 1024).collect().await {
@@ -1293,6 +1356,9 @@ async fn route(
             }
             (&Method::GET, path) if crate::visual_catalog::preview_file(path).is_some() => {
                 visual_preview(&backend, &path[1..])
+            }
+            (&Method::GET, path) if !path.starts_with("/api/") && path != "/api" => {
+                static_asset(&backend, path)
             }
             _ => error(StatusCode::NOT_FOUND, "请求的功能不可用"),
         }
@@ -2298,6 +2364,47 @@ async fn model_preference_request(backend: Arc<Backend>, body: Incoming) -> Resp
 fn asset(backend: &Backend, file: &str, content_type: &'static str) -> Response<Body> {
     match std::fs::read(backend.renderer.join(file)) {
         Ok(bytes) => response(StatusCode::OK, content_type, bytes),
+        Err(_) => error(StatusCode::NOT_FOUND, "界面资源不可用"),
+    }
+}
+
+fn static_asset(backend: &Backend, path: &str) -> Response<Body> {
+    let relative = path.trim_start_matches('/');
+    if relative.is_empty()
+        || relative.split('/').any(|part| {
+            part.is_empty() || part == "." || part == ".." || part.contains('\\') || part.contains(':') || part.contains('\0')
+        })
+    {
+        return error(StatusCode::NOT_FOUND, "请求的功能不可用");
+    }
+    let root = match dunce::canonicalize(&backend.renderer) {
+        Ok(path) => path,
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "界面目录不可用"),
+    };
+    let candidate = root.join(relative);
+    let resolved = match dunce::canonicalize(&candidate) {
+        Ok(path) if path.starts_with(&root) && path.is_file() => path,
+        _ => return error(StatusCode::NOT_FOUND, "界面资源不可用"),
+    };
+    let mime = match resolved.extension().and_then(|ext| ext.to_str()).unwrap_or("") {
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "html" => "text/html; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "ttf" => "font/ttf",
+        "wasm" => "application/wasm",
+        _ => return error(StatusCode::NOT_FOUND, "不支持的静态资源类型"),
+    };
+    match std::fs::read(resolved) {
+        Ok(bytes) => response(StatusCode::OK, mime, bytes),
         Err(_) => error(StatusCode::NOT_FOUND, "界面资源不可用"),
     }
 }

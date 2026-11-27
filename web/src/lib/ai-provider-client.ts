@@ -1,8 +1,10 @@
 import { ProviderStorageError, storageCode } from '@core/provider-storage-error.js';
 import { aiProviderActionErrors, type AiProviderId, type AiProvidersSnapshot, type AiProviderStatus } from "@core/ai-provider-types.js";
+import { isTauriRuntime } from "./tauri-bridge.js";
 
 const subscribers = new Set<{ onStatus: (snapshot: AiProvidersSnapshot) => void; onError: () => void }>();
 let statusSource: EventSource | undefined;
+let pollTimer: number | undefined;
 
 async function request<T = AiProvidersSnapshot>(method: string, action = "", body?: unknown): Promise<T> {
   const response = await fetch(`/api/ai/providers${action}`, {
@@ -31,6 +33,22 @@ export const aiProviderApi = {
   preference: (provider: AiProviderId, model: string, effort: string) => request("PUT", `/${provider}/preference`, { model, effort }),
   subscribe(onStatus: (snapshot: AiProvidersSnapshot) => void, onError: () => void) {
     const subscriber = { onStatus, onError }; subscribers.add(subscriber);
+    if (isTauriRuntime()) {
+      if (pollTimer === undefined) {
+        pollTimer = window.setInterval(() => {
+          void aiProviderApi.status().then(snapshot => {
+            for (const listener of subscribers) listener.onStatus(snapshot);
+          }).catch(() => {});
+        }, 8000);
+      }
+      return () => {
+        subscribers.delete(subscriber);
+        if (!subscribers.size && pollTimer !== undefined) {
+          window.clearInterval(pollTimer);
+          pollTimer = undefined;
+        }
+      };
+    }
     if (!statusSource) {
       statusSource = new EventSource("/api/ai/providers/events");
       statusSource.addEventListener("status", event => {

@@ -465,8 +465,10 @@ pub(super) fn route(method: &Method, path: &str) -> bool {
             | (&Method::PUT, "/api/ai/providers/default")
             | (&Method::PUT, "/api/ai/providers/deepseek/key")
             | (&Method::POST, "/api/ai/providers/deepseek/test")
+            | (&Method::POST, "/api/ai/providers/deepseek/disconnect")
             | (&Method::DELETE, "/api/ai/providers/deepseek")
             | (&Method::PUT, "/api/ai/providers/deepseek/preference")
+            | (&Method::PUT, "/api/ai/providers/codex/preference")
     )
 }
 
@@ -532,7 +534,8 @@ pub(super) async fn handle(
                 Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "连接测试失败"),
             }
         }
-        (Method::DELETE, "/api/ai/providers/deepseek") => {
+        (Method::DELETE, "/api/ai/providers/deepseek")
+        | (Method::POST, "/api/ai/providers/deepseek/disconnect") => {
             match tokio::task::spawn_blocking(move || {
                 let snap = backend.ai_providers.disconnect_deepseek(&app_data)?;
                 backend.engine.reset_connection();
@@ -542,6 +545,21 @@ pub(super) async fn handle(
                 Ok(Ok(data)) => json_response(StatusCode::OK, data),
                 Ok(Err(msg)) => error(StatusCode::INTERNAL_SERVER_ERROR, &msg),
                 Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "断开 DeepSeek 失败"),
+            }
+        }
+        (Method::PUT, "/api/ai/providers/codex/preference") => {
+            let input = match read_json(body).await {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            };
+            match tokio::task::spawn_blocking(move || {
+                backend.workspace.save_model_preference(input).map_err(|e| e.to_string())?;
+                backend.ai_providers.snapshot(&app_data)
+            })
+            .await {
+                Ok(Ok(data)) => json_response(StatusCode::OK, data),
+                Ok(Err(msg)) => error(StatusCode::BAD_REQUEST, &msg),
+                Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "保存 Codex 模型偏好失败"),
             }
         }
         (Method::PUT, "/api/ai/providers/deepseek/preference") => {

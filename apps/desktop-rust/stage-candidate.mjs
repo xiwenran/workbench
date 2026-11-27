@@ -37,7 +37,7 @@ if (mac && (process.platform !== 'darwin' || !destination.endsWith('.app'))) {
 }
 const sourceCommit = execFileSync('git', ['rev-parse', '--short=8', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 const sourceModified = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal', '--',
-  'apps/desktop-rust', 'vendor/codex/manifest.json', 'web/public/branding',
+  'apps/desktop-rust', 'web/src', 'web/index.html', 'web/vite.config.ts', 'vendor/codex/manifest.json', 'web/public/branding',
   'resources/product-workspace/skills/xiaohongshu-product-upload/assets/product-marketing',
   'resources/mobile-douyin', 'apps/wechat-share',
   'scripts/prepare-wechat-chat-share.mjs',
@@ -98,7 +98,14 @@ if (mac) {
     throw new Error('需要 Windows x64 Rust 可执行文件');
   }
 }
-if (!(await header(wasm, 8)).equals(Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]))) {
+const frontendStat = await lstat(wasm);
+const reactFrontendDir = frontendStat.isDirectory() ? path.resolve(wasm) : null;
+if (reactFrontendDir) {
+  const indexCheck = await lstat(path.join(reactFrontendDir, 'index.html')).catch(() => null);
+  if (!indexCheck?.isFile()) {
+    throw new Error('React 前端构建目录缺少 index.html');
+  }
+} else if (!(await header(wasm, 8)).equals(Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]))) {
   throw new Error('Rust/WASM 界面文件无效');
 }
 if (await lstat(destination).then(() => true, error => {
@@ -125,27 +132,48 @@ async function logicalSize(directory) {
   return bytes;
 }
 
+async function copyTree(fromDir, toDir) {
+  await mkdir(toDir, { recursive: true });
+  for (const entry of await readdir(fromDir, { withFileTypes: true })) {
+    const src = path.join(fromDir, entry.name);
+    const dst = path.join(toDir, entry.name);
+    if (entry.isDirectory()) {
+      await copyTree(src, dst);
+    } else if (entry.isFile()) {
+      await copy(src, dst);
+    }
+  }
+}
+
 try {
   const resources = mac ? path.join(bundle, 'Contents/Resources') : path.join(bundle, 'resources');
   const exe = mac ? path.join(bundle, 'Contents/MacOS/workbench-desktop') : path.join(bundle, 'workbench-desktop.exe');
   await copy(executable, exe);
-  for (const name of ['loader.js', 'workbench.css']) {
-    await copy(path.join(desktop, 'renderer', name), path.join(resources, 'renderer', name));
-  }
-  const indexHtml = (await readFile(path.join(desktop, 'renderer/index.html'), 'utf8'))
-    .replaceAll('__WORKBENCH_VERSION__', version);
-  await mkdir(path.join(resources, 'renderer'), { recursive: true });
-  await writeFile(path.join(resources, 'renderer/index.html'), indexHtml, { flag: 'wx' });
-  await copy(wasm, path.join(resources, 'renderer/workbench.wasm'));
-  for (const rel of [
-    'animation-effects/runtime.js',
-    'animation-effects/catalog.json',
-    ...['camera', 'lp', 'motion', 'motion2', 'photo', 'ui'].map(pack => `animation-effects/packs/${pack}/pack.js`),
-  ]) {
-    await copy(path.join(desktop, 'renderer', rel), path.join(resources, 'renderer', rel));
+  if (reactFrontendDir) {
+    await copyTree(reactFrontendDir, path.join(resources, 'renderer'));
+    candidate.frontend = 'react';
+  } else {
+    for (const name of ['loader.js', 'workbench.css']) {
+      await copy(path.join(desktop, 'renderer', name), path.join(resources, 'renderer', name));
+    }
+    const indexHtml = (await readFile(path.join(desktop, 'renderer/index.html'), 'utf8'))
+      .replaceAll('__WORKBENCH_VERSION__', version);
+    await mkdir(path.join(resources, 'renderer'), { recursive: true });
+    await writeFile(path.join(resources, 'renderer/index.html'), indexHtml, { flag: 'wx' });
+    await copy(wasm, path.join(resources, 'renderer/workbench.wasm'));
+    for (const rel of [
+      'animation-effects/runtime.js',
+      'animation-effects/catalog.json',
+      ...['camera', 'lp', 'motion', 'motion2', 'photo', 'ui'].map(pack => `animation-effects/packs/${pack}/pack.js`),
+    ]) {
+      await copy(path.join(desktop, 'renderer', rel), path.join(resources, 'renderer', rel));
+    }
+    candidate.frontend = 'wasm';
   }
   const previews = path.join(resources, 'renderer/workflow-previews');
-  execFileSync(path.resolve(executable), ['--prepare-visual-previews', path.join(root, 'web/public/workflow-previews'), previews]);
+  if (!reactFrontendDir) {
+    execFileSync(path.resolve(executable), ['--prepare-visual-previews', path.join(root, 'web/public/workflow-previews'), previews]);
+  }
   candidate.previewCount = (await readdir(previews)).length;
   candidate.previewBytes = await logicalSize(previews);
   const productTemplates = path.join(resources, 'product-templates');

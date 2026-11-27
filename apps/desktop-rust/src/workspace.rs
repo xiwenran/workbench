@@ -87,6 +87,30 @@ impl Workspace {
             .unwrap_or_else(|| self.projects_root.clone()))
     }
 
+    pub fn public_settings_view(&self) -> Result<Value, Box<dyn Error>> {
+        let settings = self.load_settings()?;
+        Ok(public_settings(&settings))
+    }
+
+    pub fn save_settings(&self, input: &Value) -> Result<Value, Box<dyn Error>> {
+        let Some(patch) = input.as_object() else {
+            return Err("工作台设置格式无效".into());
+        };
+        let _guard = self
+            .settings_guard
+            .lock()
+            .map_err(|_| "工作台设置暂不可写")?;
+        let mut settings = self.load_settings()?;
+        if let Some(target) = settings.as_object_mut() {
+            for (key, value) in patch {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+        let state = crate::profile::safe_subdir(&self.app_data, "state")?;
+        write_json(&state.join(PERSISTENCE_FILE), &settings)?;
+        Ok(public_settings(&settings))
+    }
+
     pub fn sidebar(&self, input: &Value) -> Result<Value, Box<dyn Error>> {
         let module = input["module"]
             .as_str()

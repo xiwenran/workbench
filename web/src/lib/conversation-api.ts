@@ -2,6 +2,7 @@ import type { AuxJob, AuxStatus, AuxWorker } from "@core/aux-worker-types.js";
 import type { ConversationService } from "@core/conversation-service.js";
 import type { RecoveryCandidate } from "@core/conversation-recovery.js";
 import { getNativeBridge } from "./native-bridge.js";
+import { isTauriRuntime, setActiveTauriThread } from "./tauri-bridge.js";
 import type {
   CodexThread, ConversationApprovalInput, ConversationEvent, ConversationListResult,
   ConversationPageResult, ConversationReadResult, ConversationStartInput, ConversationTurnInput,
@@ -121,10 +122,13 @@ export const conversationApi = {
     if (filter.archived !== undefined) query.set("archived", filter.archived ? "1" : "0");
     return request<ConversationListResult>(query.size ? `${base}?${query}` : base);
   },
-  start(input: ConversationStartInput) {
-    return request<{ thread: CodexThread; link?: ConversationLink }>(base, "POST", input);
+  async start(input: ConversationStartInput) {
+    const result = await request<{ thread: CodexThread; link?: ConversationLink }>(base, "POST", input);
+    if (result?.thread?.id) setActiveTauriThread(result.thread.id);
+    return result;
   },
   read(id: string) {
+    setActiveTauriThread(id);
     return request<ConversationReadResult>(`${base}/${encodeURIComponent(id)}`);
   },
   readCaptureSuggestion(id: string, input: { turnId: string; itemId: string; expectedTextSha256: string }) {
@@ -146,7 +150,24 @@ export const conversationApi = {
   syncAudit(id: string, signal?: AbortSignal) {
     return request<import("@core/echo-sync-audit.js").EchoSyncAudit | null>(`${base}/${encodeURIComponent(id)}/sync-audit`, "GET", undefined, signal);
   },
-  readPage(id: string, options: { cursor?: string; signal?: AbortSignal } = {}) {
+  async readPage(id: string, options: { cursor?: string; signal?: AbortSignal } = {}): Promise<ConversationPageResult> {
+    setActiveTauriThread(id);
+    if (isTauriRuntime()) {
+      const query = options.cursor ? `?before=${encodeURIComponent(options.cursor)}` : "?recent=1";
+      const data = await request<ConversationReadResult & Partial<ConversationPageResult> & { olderCursor?: string | null }>(
+        `${base}/${encodeURIComponent(id)}${query}`,
+        "GET",
+        undefined,
+        options.signal
+      );
+      return {
+        ...data,
+        nextCursor: data.nextCursor ?? data.olderCursor ?? null,
+        historyMode: data.historyMode ?? "native",
+        eventCursor: typeof data.eventCursor === "number" ? data.eventCursor : 0,
+        eventEpoch: typeof data.eventEpoch === "string" ? data.eventEpoch : "tauri"
+      };
+    }
     const url = `${base}/${encodeURIComponent(id)}/page${options.cursor ? `?cursor=${encodeURIComponent(options.cursor)}` : ""}`;
     return request<ConversationPageResult>(url, "GET", undefined, options.signal);
   },

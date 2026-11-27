@@ -105,6 +105,70 @@ pub(super) fn cli_status(backend: &Backend, project: &str) -> Result<Value, Stri
         "scheduler":{"state":"not_exposed_by_cli"}}))
 }
 
+pub(super) async fn zhifa_status(backend: Arc<Backend>, uri: &hyper::Uri) -> Response<Body> {
+    let project_id = tauri::Url::parse(&format!("http://localhost{uri}"))
+        .ok()
+        .and_then(|url| {
+            url.query_pairs()
+                .find(|(k, _)| k == "projectId")
+                .map(|(_, v)| v.into_owned())
+        })
+        .unwrap_or_default();
+    let result = tokio::task::spawn_blocking(move || {
+        let feishu_ok = feishu::cli_configured(&backend);
+        let yixiaoer_ok = yixiaoer::cli_configured(&backend);
+        let state = schedule_scan::scheduler_state(&backend);
+        let running = state == "running";
+        let mut scheduled_tasks = Vec::new();
+        if is_thread_id(&project_id) {
+            if let Ok(resp) = schedule_scan::list_scheduled_jobs(&backend, &project_id) {
+                if let Some(jobs) = resp["jobs"].as_array() {
+                    let now_ms = OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000;
+                    for job in jobs {
+                        let publish_ms = job["publishTimeMs"].as_i64().unwrap_or(0);
+                        scheduled_tasks.push(json!({
+                            "recordId": job["recordId"].as_str().or_else(|| job["id"].as_str()).unwrap_or(""),
+                            "title": job["title"].as_str().unwrap_or(""),
+                            "publishTime": publish_ms,
+                            "remainingMs": (publish_ms - now_ms as i64).max(0)
+                        }));
+                    }
+                }
+            }
+        }
+        let scheduled_count = scheduled_tasks.len();
+        json!({
+            "capabilities": {
+                "sourceScan": true,
+                "remoteAccounts": true,
+                "remoteRecords": true,
+                "import": true,
+                "publisherControl": true,
+                "musicValidation": true,
+                "schedulerPlatforms": ["xiaohongshu", "douyin"]
+            },
+            "configured": { "feishu": feishu_ok, "yixiaoer": yixiaoer_ok },
+            "scheduler": {
+                "running": running,
+                "activePlatforms": if running { json!(["xiaohongshu", "douyin"]) } else { json!([]) },
+                "nextCheck": Value::Null,
+                "scheduledCount": scheduled_count,
+                "scheduledTasks": scheduled_tasks,
+                "recoveryRequired": [],
+                "schedule": Value::Null,
+                "recentLogs": [],
+                "currentProgress": Value::Null
+            },
+            "imports": []
+        })
+    })
+    .await;
+    match result {
+        Ok(data) => json_response(StatusCode::OK, data),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "发布状态暂不可读取"),
+    }
+}
+
 pub(super) async fn handle(backend: Arc<Backend>, project_id: String) -> Response<Body> {
     let result = tokio::task::spawn_blocking(move || {
         let root = publishing_root(&backend, &project_id)?;

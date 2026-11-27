@@ -76,7 +76,7 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
       const image = (preview.images ?? [preview])[index];
       return image.custom && <button type="button" className="ghost-button sc__danger" onClick={() => { setPreview(null); setPendingDelete(image); }}>删除这张模板</button>;
     }} />}
-    {pendingDelete && <ConfirmDialog open title="删除商品模板" message={`将「${pendingDelete.name}」移入模板回收区，已生成的商品图片保留。`}
+    {pendingDelete && <ConfirmDialog open title="删除商品模板" message={`确认删除商品模板「${pendingDelete.name}」？已生成的商品图片保留。`}
       variant="danger" busy={deleting} confirmLabel="删除" onCancel={() => setPendingDelete(null)} onConfirm={() => { setDeleting(true); void xiaohongshuProductApi.trashTemplate(pendingDelete.id).then(() => { setSelected(previous => previous.filter(id => id !== pendingDelete.id)); setPendingDelete(null); setRevision(value => value + 1); }).catch(reason => setError(reason instanceof Error ? reason.message : String(reason))).finally(() => setDeleting(false)); }} />}
   </div>;
 }
