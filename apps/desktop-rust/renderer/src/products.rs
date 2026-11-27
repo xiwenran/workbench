@@ -277,7 +277,7 @@ pub(super) fn receive(request: u32, status: u32, result: Option<&Value>) -> bool
                     return true;
                 }
                 Action::Trash if result["trashed"] == true => {
-                    page.notice = "模板已移入回收区。".into();
+                    page.notice = "模板已删除。".into();
                     page.load();
                     return true;
                 }
@@ -444,6 +444,6 @@ fn trash_button(html: &mut String, template: &Value, busy: bool) {
     if let Some(id) = template["id"].as_str().filter(|id| safe_id(id)) {
         let name = escape(template["name"].as_str().unwrap_or_default());
         let disabled = if busy { " disabled" } else { "" };
-        write!(html, "<button type=\"button\" data-product-trash=\"{id}\" data-product-name=\"{name}\"{disabled}>移入回收区</button>").unwrap();
+        write!(html, "<button type=\"button\" data-product-trash=\"{id}\" data-product-name=\"{name}\"{disabled}>删除</button>").unwrap();
     }
 }

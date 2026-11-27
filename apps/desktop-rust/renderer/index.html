@@ -997,11 +997,11 @@
         <div id="product-preview-content"></div>
       </dialog>
       <dialog id="product-trash" aria-labelledby="product-trash-title">
-        <h2 id="product-trash-title">移入模板回收区</h2>
+        <h2 id="product-trash-title">删除模板</h2>
         <p id="product-trash-message"></p>
         <form method="dialog" class="dialog-actions">
           <button value="cancel" autofocus type="submit">取消</button>
-          <button value="confirm" type="submit">移入回收区</button>
+          <button value="confirm" type="submit">确认删除</button>
         </form>
       </dialog>
       <dialog id="product-settings-dialog" aria-labelledby="product-settings-title">
@@ -1266,7 +1266,7 @@
                 <label class="rj-inline-field"><span>模板名称</span><input name="collageName" maxlength="100"></label>
                 <div class="rj-btn-row">
                   <button type="button" id="rongjing-collage-template-save">保存模板</button>
-                  <button type="button" id="rongjing-collage-template-trash" disabled>移入回收区</button>
+                  <button type="button" id="rongjing-collage-template-trash" disabled>删除模板</button>
                 </div>
               </div>
               <div id="rongjing-collage-template-notice" role="status"></div>
@@ -1474,16 +1474,16 @@
   </dialog>
   <dialog id="rongjing-collage-template-dialog" aria-labelledby="rongjing-collage-template-dialog-title">
     <form method="dialog">
-      <h2 id="rongjing-collage-template-dialog-title">移入模板回收区</h2>
+      <h2 id="rongjing-collage-template-dialog-title">删除拼图模板</h2>
       <p id="rongjing-collage-template-dialog-message"></p>
-      <div class="dialog-actions"><button value="cancel">取消</button><button value="confirm">确认移入</button></div>
+      <div class="dialog-actions"><button value="cancel">取消</button><button value="confirm">确认删除</button></div>
     </form>
   </dialog>
   <dialog id="rongjing-template-trash-dialog" aria-labelledby="rongjing-template-trash-title">
     <form method="dialog">
-      <h2 id="rongjing-template-trash-title">移入模板回收区</h2>
+      <h2 id="rongjing-template-trash-title">删除模板</h2>
       <p id="rongjing-template-trash-message"></p>
-      <div class="dialog-actions"><button value="cancel" autofocus>取消</button><button value="confirm">确认移入</button></div>
+      <div class="dialog-actions"><button value="cancel" autofocus>取消</button><button value="confirm">确认删除</button></div>
     </form>
   </dialog>
   <dialog id="visual-ingest-dialog" aria-labelledby="visual-ingest-title">
@@ -1747,7 +1747,7 @@
         </div>
       </div>
       <p class="directory-notice" id="rongjing-template-notice" role="status"></p>
-      <div class="dialog-actions"><button id="rongjing-template-trash" type="button" class="visually-hidden" hidden>移入回收区</button><button id="rongjing-close-template" type="button" class="visually-hidden">取消</button><button type="submit" class="btn-primary">保存模板</button></div>
+      <div class="dialog-actions"><button id="rongjing-template-trash" type="button" class="visually-hidden" hidden>删除模板</button><button id="rongjing-close-template" type="button" class="visually-hidden">取消</button><button type="submit" class="btn-primary">保存模板</button></div>
       </div>
       <section class="rongjing-editor-canvas" aria-label="画布">
         <div class="rongjing-options" id="rongjing-template-views">

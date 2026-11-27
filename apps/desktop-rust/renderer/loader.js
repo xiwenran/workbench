@@ -2492,7 +2492,7 @@ function bindCollageTemplates(details) {
     if (!templates.has(select.value) || dialog.open) return;
     dialog.dataset.template = select.value;
     dialog.returnValue = '';
-    document.getElementById('rongjing-collage-template-dialog-message').textContent = '将「' + templates.get(select.value).name + '」移入回收区。';
+    document.getElementById('rongjing-collage-template-dialog-message').textContent = '确认删除拼图模板「' + templates.get(select.value).name + '」？';
     dialog.showModal();
   });
   dialog.addEventListener('close', () => {
@@ -2502,7 +2502,7 @@ function bindCollageTemplates(details) {
     void perform(async () => {
       await api('/' + encodeURIComponent(name) + '/trash', 'POST', {confirm:true, expectedKey:name});
       await reload('');
-      notice.textContent = '模板已移入回收区';
+      notice.textContent = '拼图模板已删除';
     });
   });
 }
@@ -5128,7 +5128,7 @@ function bindRongjingTemplateEditor() {
     if (editing && expectedRevision && !trash.hidden) {
       trash.click();
     } else {
-      notice.textContent = '请先在模板库点击要删除的模板，再点移入回收区。';
+      notice.textContent = '请先在模板库点击要删除的模板，再点删除。';
     }
   });
   if (!dialog.open) showEditor(null);
@@ -5202,7 +5202,7 @@ function bindRongjingTemplateEditor() {
   trash.addEventListener('click', () => {
     if (!editing || !expectedRevision || save.disabled || removing || trashDialog.open) return;
     pendingTrash = { key: editing, revision: expectedRevision, generation };
-    trashMessage.textContent = '将「' + originalName + '」移入回收区。';
+    trashMessage.textContent = '确认删除模板「' + originalName + '」？';
     trashDialog.returnValue = '';
     trashDialog.showModal();
   });
@@ -5212,7 +5212,7 @@ function bindRongjingTemplateEditor() {
     if (trashDialog.returnValue !== 'confirm' || !selection || !dialog.open
         || selection.generation !== generation || removing) return;
     removing = close.disabled = save.disabled = trash.disabled = true;
-    notice.textContent = '正在移入回收区…';
+    notice.textContent = '正在删除模板…';
     try {
       const response = await fetch('/api/rongjing/templates/' + encodeURIComponent(selection.key) + '/trash', {
         method: 'POST', credentials: 'same-origin', redirect: 'error',
@@ -5221,15 +5221,15 @@ function bindRongjingTemplateEditor() {
       });
       const data = await response.json();
       if (!response.ok || data.ok !== true) {
-        notice.textContent = data.error || '模板未能移入回收区';
+        notice.textContent = data.error || '模板删除失败';
         return;
       }
       wasm.refresh_rongjing_templates();
       dialog.close();
-      resultNotice.textContent = '模板已移入回收区。';
+      resultNotice.textContent = '模板已删除。';
     } catch {
       wasm.refresh_rongjing_templates();
-      notice.textContent = '未收到移入确认，请核对模板列表。';
+      notice.textContent = '未收到删除确认，请核对模板列表。';
     } finally {
       removing = close.disabled = save.disabled = trash.disabled = false;
     }
@@ -7011,7 +7011,7 @@ try {
       if (productPreview.open) productPreview.close();
       productTrash.returnValue = '';
       productTrash.dataset.templateId = remove.dataset.productTrash;
-      document.getElementById('product-trash-message').textContent = '将「' + remove.dataset.productName + '」移入模板回收区。';
+      document.getElementById('product-trash-message').textContent = '确认删除商品模板「' + remove.dataset.productName + '」？';
       productTrash.showModal();
     }
   });
