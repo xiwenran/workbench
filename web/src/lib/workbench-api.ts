@@ -30,6 +30,7 @@ import type { TextToolArtifactItem } from "@core/artifact-store.js";
 import type { SkillCatalog } from "@core/skill-catalog-types.js";
 import type { WorkbenchSkill, SkillRunProgress } from "@core/skill-types.js";
 import { getNativeBridge, installNativeExternalLinks } from "./native-bridge.js";
+import { isTauriRuntime, tauriInvoke } from "./tauri-bridge.js";
 
 installNativeExternalLinks();
 import type {
@@ -91,6 +92,159 @@ function emitProgress(progress: SkillRunProgress) {
 
 // ── 导出的 API 对象（匹配 WorkbenchApi 接口） ─────────────────────────
 
+let cachedPublishingProjectId = "";
+let cachedScheduleRevision = "";
+
+async function resolvePublishingProjectId(explicitId?: string): Promise<string> {
+  if (explicitId) {
+    cachedPublishingProjectId = explicitId;
+    return explicitId;
+  }
+  if (cachedPublishingProjectId) return cachedPublishingProjectId;
+  const boot = await api<BootstrapState>("GET", "/api/bootstrap");
+  const id = boot?.businessWorkspaces?.publishing?.id || "";
+  if (id) cachedPublishingProjectId = id;
+  return cachedPublishingProjectId;
+}
+
+function defaultZhifaSettings(): ZhifaSettings {
+  return {
+    yixiaoer: { teamId: "", clientId: "", apiKeyConfigured: false },
+    feishu: {
+      appId: "",
+      tableId: "",
+      wikiUrl: "",
+      appSecretConfigured: false,
+      appTokenConfigured: false,
+      tables: {
+        xiaohongshu: { tableId: "", appTokenConfigured: false },
+        douyin: { tableId: "", appTokenConfigured: false }
+      }
+    },
+    schedule: { periods: [{ startTime: "09:00", endTime: "21:00", intervalMinutes: 30 }], isMasterPublisher: false },
+    defaultMusic: null,
+    aiWriting: { enabled: false, provider: "openai", apiBaseUrl: "", model: "", apiKeyConfigured: false },
+    capabilities: {
+      secretStorage: isTauriRuntime(),
+      publisherControl: true,
+      remoteAccounts: true,
+      musicValidation: false,
+      backup: false,
+      agentInstall: false
+    }
+  };
+}
+
+async function readTauriZhifaSettings(projectId?: string): Promise<ZhifaSettings> {
+  const project = await resolvePublishingProjectId(projectId);
+  if (!project) return defaultZhifaSettings();
+  const [yixiaoerRes, scheduleRes, feishuRes] = await Promise.all([
+    tauriInvoke<{ teamId?: string; clientId?: string; entry?: string }>("workbench_yixiaoer_settings", { project, action: { type: "read" } }).catch(() => null),
+    tauriInvoke<{ schedule?: { periods?: ZhifaSettings["schedule"]["periods"]; isMasterPublisher?: boolean }; revision?: string }>("workbench_yixiaoer_settings", { project, action: { type: "readSchedule" } }).catch(() => null),
+    tauriInvoke<{ appId?: string; tableId?: string; xiaohongshuTableId?: string; douyinTableId?: string; wikiUrl?: string; entries?: Record<string, string> }>("workbench_feishu_settings", { project, action: { type: "read" } }).catch(() => null)
+  ]);
+  if (typeof scheduleRes?.revision === "string") cachedScheduleRevision = scheduleRes.revision;
+  const isSet = (state?: string) => state === "saved" || state === "session";
+  const base = defaultZhifaSettings();
+  return {
+    ...base,
+    yixiaoer: {
+      teamId: yixiaoerRes?.teamId ?? "",
+      clientId: yixiaoerRes?.clientId ?? "",
+      apiKeyConfigured: isSet(yixiaoerRes?.entry)
+    },
+    feishu: {
+      appId: feishuRes?.appId ?? "",
+      tableId: feishuRes?.tableId ?? "",
+      wikiUrl: feishuRes?.wikiUrl ?? "",
+      appSecretConfigured: isSet(feishuRes?.entries?.feishuAppSecret),
+      appTokenConfigured: isSet(feishuRes?.entries?.feishuAppToken),
+      tables: {
+        xiaohongshu: {
+          tableId: feishuRes?.xiaohongshuTableId ?? "",
+          appTokenConfigured: isSet(feishuRes?.entries?.xiaohongshuAppToken)
+        },
+        douyin: {
+          tableId: feishuRes?.douyinTableId ?? "",
+          appTokenConfigured: isSet(feishuRes?.entries?.douyinAppToken)
+        }
+      }
+    },
+    schedule: {
+      periods: Array.isArray(scheduleRes?.schedule?.periods) && scheduleRes.schedule.periods.length
+        ? scheduleRes.schedule.periods
+        : base.schedule.periods,
+      isMasterPublisher: Boolean(scheduleRes?.schedule?.isMasterPublisher)
+    }
+  };
+}
+
+async function updateTauriZhifaSettings(patch: ZhifaSettingsPatch): Promise<ZhifaSettings> {
+  const project = await resolvePublishingProjectId();
+  if (!project) throw new Error("发布工作区尚未准备好，请重新打开设置。");
+  if (patch.yixiaoer) {
+    const current = await readTauriZhifaSettings(project);
+    await tauriInvoke("workbench_yixiaoer_settings", {
+      project,
+      action: {
+        type: "saveFields",
+        teamId: patch.yixiaoer.teamId ?? current.yixiaoer.teamId,
+        clientId: patch.yixiaoer.clientId ?? current.yixiaoer.clientId
+      }
+    });
+  }
+  if (patch.feishu) {
+    const current = await readTauriZhifaSettings(project);
+    await tauriInvoke("workbench_feishu_settings", {
+      project,
+      action: {
+        type: "saveFields",
+        fields: {
+          appId: patch.feishu.appId ?? current.feishu.appId,
+          tableId: patch.feishu.tableId ?? current.feishu.tableId,
+          wikiUrl: patch.feishu.wikiUrl ?? current.feishu.wikiUrl,
+          xiaohongshuTableId: patch.feishu.tables?.xiaohongshu?.tableId ?? current.feishu.tables.xiaohongshu.tableId,
+          douyinTableId: patch.feishu.tables?.douyin?.tableId ?? current.feishu.tables.douyin.tableId
+        }
+      }
+    });
+  }
+  if (patch.schedule) {
+    const current = await readTauriZhifaSettings(project);
+    await tauriInvoke("workbench_yixiaoer_settings", {
+      project,
+      action: {
+        type: "saveSchedule",
+        schedule: {
+          periods: patch.schedule.periods ?? current.schedule.periods,
+          isMasterPublisher: patch.schedule.isMasterPublisher ?? current.schedule.isMasterPublisher
+        },
+        expectedRevision: cachedScheduleRevision
+      }
+    });
+  }
+  return readTauriZhifaSettings(project);
+}
+
+async function setTauriZhifaSecret(name: IntegrationSecretName, value: string | null, remember = true): Promise<ZhifaSettings> {
+  const project = await resolvePublishingProjectId();
+  if (!project) throw new Error("发布工作区尚未准备好，请重新打开设置。");
+  if (name === "yixiaoerApiKey") {
+    await tauriInvoke("workbench_yixiaoer_settings", {
+      project,
+      action: value && value.trim() ? { type: "setKey", input: value, remember } : { type: "restoreSaved" }
+    });
+  } else if (name === "feishuAppSecret" || name === "feishuAppToken" || name === "xiaohongshuAppToken" || name === "douyinAppToken") {
+    await tauriInvoke("workbench_feishu_settings", {
+      project,
+      action: value && value.trim() ? { type: "setEntry", slot: name, input: value, remember } : { type: "restoreSaved", slot: name }
+    });
+  } else {
+    throw new Error("当前版本暂不支持修改该密钥字段。");
+  }
+  return readTauriZhifaSettings(project);
+}
+
 export const workbenchApi = {
   runtimeComponents: () => api<import("@core/runtime-component-types.js").RuntimeComponentsSnapshot>("GET", "/api/runtime-components"),
   prepareRuntimeComponent: (id: import("@core/runtime-component-types.js").RuntimeComponentId) => api<import("@core/runtime-component-types.js").RuntimeComponentSnapshot>("POST", `/api/runtime-components/${encodeURIComponent(id)}/prepare`),
@@ -118,7 +272,24 @@ export const workbenchApi = {
     const params = new URLSearchParams({ projectId }); for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
     return api<ZhifaRecordPage>("GET", `/api/zhifa/records?${params}`);
   },
-  testZhifaConnection: (projectId: string, target: "feishu" | "yixiaoer") => api<{ connected: true }>("POST", "/api/zhifa/connection/test", { projectId, target }),
+  testZhifaConnection: async (projectId: string, target: "feishu" | "yixiaoer"): Promise<{ connected: true }> => {
+    if (isTauriRuntime()) {
+      const project = await resolvePublishingProjectId(projectId);
+      if (target === "yixiaoer") {
+        return tauriInvoke<{ connected: true }>("workbench_yixiaoer_settings", { project, action: { type: "check" } });
+      }
+      try {
+        return await tauriInvoke<{ connected: true }>("workbench_feishu_settings", { project, action: { type: "check", platform: "xiaohongshu" } });
+      } catch (firstErr) {
+        try {
+          return await tauriInvoke<{ connected: true }>("workbench_feishu_settings", { project, action: { type: "check", platform: "douyin" } });
+        } catch {
+          throw firstErr;
+        }
+      }
+    }
+    return api<{ connected: true }>("POST", "/api/zhifa/connection/test", { projectId, target });
+  },
   validateZhifaSchedule: (projectId: string, input: Parameters<ZhifaIntegrationService["validateSchedule"]>[1]) => api<ZhifaScheduleValidation>("POST", "/api/zhifa/schedule/validate", { ...input, projectId }),
   previewZhifaImport: (projectId: string, records: ZhifaImportInput[]) => api<ZhifaImportPreview>("POST", "/api/zhifa/import/preview", { projectId, records }),
   confirmZhifaImport: (projectId: string, previewId: string) => api<{ jobId: string }>("POST", "/api/zhifa/import/confirm", { projectId, previewId }),
@@ -162,11 +333,22 @@ export const workbenchApi = {
   startRongjingJob: (projectId: string, input: RongjingBatchInput) => api<RongjingJob>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs`, input),
   getRongjingJob: (projectId: string, jobId: string) => api<RongjingJob>("GET", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs/${encodeURIComponent(jobId)}`),
   cancelRongjingJob: (projectId: string, jobId: string) => api<RongjingJob>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs/${encodeURIComponent(jobId)}/cancel`),
-  setIntegrationSecret: <K extends "rongjing" | "zhifa">(kind: K, name: IntegrationSecretName, value: string | null, remember?: boolean) => api<K extends "rongjing" ? RongjingSettings : ZhifaSettings>("POST", `/api/settings/integrations/${kind}/secret`, { name, value, ...(remember === undefined ? {} : { remember }) }),
+  setIntegrationSecret: async <K extends "rongjing" | "zhifa">(kind: K, name: IntegrationSecretName, value: string | null, remember?: boolean): Promise<K extends "rongjing" ? RongjingSettings : ZhifaSettings> => {
+    if (kind === "zhifa" && isTauriRuntime()) {
+      return await setTauriZhifaSecret(name, value, remember ?? true) as K extends "rongjing" ? RongjingSettings : ZhifaSettings;
+    }
+    return api<K extends "rongjing" ? RongjingSettings : ZhifaSettings>("POST", `/api/settings/integrations/${kind}/secret`, { name, value, ...(remember === undefined ? {} : { remember }) });
+  },
   getRongjingSettings: () => api<RongjingSettings>("GET", "/api/settings/integrations/rongjing"),
   updateRongjingSettings: (patch: RongjingSettingsPatch) => api<RongjingSettings>("PATCH", "/api/settings/integrations/rongjing", patch),
-  getZhifaSettings: () => api<ZhifaSettings>("GET", "/api/settings/integrations/zhifa"),
-  updateZhifaSettings: (patch: ZhifaSettingsPatch) => api<ZhifaSettings>("PATCH", "/api/settings/integrations/zhifa", patch),
+  getZhifaSettings: async (): Promise<ZhifaSettings> => {
+    if (isTauriRuntime()) return readTauriZhifaSettings();
+    return api<ZhifaSettings>("GET", "/api/settings/integrations/zhifa");
+  },
+  updateZhifaSettings: async (patch: ZhifaSettingsPatch): Promise<ZhifaSettings> => {
+    if (isTauriRuntime()) return updateTauriZhifaSettings(patch);
+    return api<ZhifaSettings>("PATCH", "/api/settings/integrations/zhifa", patch);
+  },
   previewLocalPlan(projectId: string, input: PlanInput) {
     return api<PlanPreview>("POST", `/api/projects/${encodeURIComponent(projectId)}/local-plans/preview`, input);
   },

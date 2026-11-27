@@ -22,7 +22,11 @@ export function KnowledgeSettings() {
     {tab === "connect" && <>
       <div className="zf-seg knowledge-settings__source" role="tablist" aria-label="知识库来源"><button type="button" role="tab" aria-pressed={source === "obsidian"} aria-selected={source === "obsidian"} onClick={() => setSource("obsidian")}>Obsidian 知识库</button><button type="button" role="tab" aria-pressed={source === "feishu"} aria-selected={source === "feishu"} onClick={() => setSource("feishu")}>飞书知识库</button></div>
       {source === "obsidian" ? <SettingsCard title="Obsidian 知识库">
-        {libraries.map((library) => <SettingsRow key={library.id ?? library.root} label={library.root.split(/[\\/]/).filter(Boolean).at(-1) ?? library.root}><span className="sc-row__value" title={library.root}>{library.root}</span>{library.id && library.id === registry?.activeId && <span className="zf-tag is-ok">当前</span>}</SettingsRow>)}
+        {libraries.map((library) => {
+          const rootLabel = typeof library.root === "string" && library.root ? library.root : (library as { name?: string }).name || library.id || "知识库";
+          const shortName = rootLabel.split(/[\\/]/).filter(Boolean).at(-1) ?? rootLabel;
+          return <SettingsRow key={library.id ?? rootLabel} label={shortName}><span className="sc-row__value" title={rootLabel}>{rootLabel}</span>{library.id && library.id === registry?.activeId && <span className="zf-tag is-ok">当前</span>}</SettingsRow>;
+        })}
         {registry && !libraries.length && <SettingsRow label="已登记"><span className="sc-row__value">尚未登记</span></SettingsRow>}
         {loadError && <p className="sc__alert" role="alert">{loadError}</p>}
         <SettingsActions><button className="primary-button" onClick={() => setDialog("connect")}>连接已有知识库</button><button className="ghost-button" onClick={() => setDialog("create")}>新建知识库</button></SettingsActions>

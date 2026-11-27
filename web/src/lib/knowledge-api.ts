@@ -60,6 +60,81 @@ async function request<T>(method: string, action: string, body?: unknown, signal
     throw error;
   }
 }
+type KnowledgeRegistryResult = Awaited<ReturnType<import('@core/knowledge-library.js').KnowledgeLibrary['libraries']>>;
+type NormalizedLibrary = KnowledgeRegistryResult["libraries"][number] & { scope?: string; name?: string };
+type RawRustLibrary = Partial<KnowledgeConnection> & {
+  id?: string;
+  name?: string;
+  root?: string;
+  enabled?: boolean;
+  scope?: string;
+  directories?: string[];
+  allowedDirectories?: string[];
+  health?: KnowledgeStatus["health"];
+};
+
+let rustKnowledgeState: {
+  detected: boolean;
+  activeId: string | null;
+  sortOrder: "name" | "modified";
+  libraries: NormalizedLibrary[];
+} = { detected: false, activeId: null, sortOrder: "name", libraries: [] };
+
+function normalizeRustLibrary(item: RawRustLibrary): NormalizedLibrary {
+  const root = typeof item.root === "string" && item.root ? item.root : (item.name || item.id || "知识库");
+  const allowedDirectories = Array.isArray(item.allowedDirectories)
+    ? item.allowedDirectories
+    : Array.isArray(item.directories)
+      ? item.directories
+      : ["."];
+  const scope = typeof item.scope === "string" ? item.scope : undefined;
+  return {
+    id: item.id ?? root,
+    root,
+    name: item.name ?? (root.split(/[\\/]/).filter(Boolean).at(-1) || root),
+    enabled: Boolean(item.enabled),
+    readonly: true,
+    allowedDirectories,
+    activationNonce: item.activationNonce ?? scope,
+    authorizationRevision: item.authorizationRevision ?? scope,
+    scope,
+    health: item.health ?? { ok: true }
+  };
+}
+
+async function fetchNormalizedLibraries(signal?: AbortSignal): Promise<KnowledgeRegistryResult & { sortOrder?: "name" | "modified"; libraries: NormalizedLibrary[] }> {
+  const raw = await request<{
+    activeId?: string | null;
+    activeLibraryId?: string | null;
+    libraries?: RawRustLibrary[];
+    sortOrder?: string;
+  }>("GET", "libraries", undefined, signal);
+  const rawList = Array.isArray(raw?.libraries) ? raw.libraries : [];
+  const isRustPayload = typeof raw?.sortOrder === "string" || rawList.some(item => typeof item?.scope === "string");
+  const libraries = rawList.map(normalizeRustLibrary);
+  const activeId = raw?.activeId ?? raw?.activeLibraryId ?? libraries.find(item => item.enabled)?.id ?? libraries[0]?.id ?? null;
+  const sortOrder: "name" | "modified" = raw?.sortOrder === "modified" ? "modified" : "name";
+  rustKnowledgeState = { detected: isRustPayload, activeId, sortOrder, libraries };
+  return { activeId, libraries, sortOrder };
+}
+
+async function resolveActiveRustLibrary(signal?: AbortSignal): Promise<NormalizedLibrary> {
+  if (!rustKnowledgeState.libraries.length) {
+    await fetchNormalizedLibraries(signal);
+  }
+  const active = rustKnowledgeState.libraries.find(item => item.id === rustKnowledgeState.activeId)
+    ?? rustKnowledgeState.libraries.find(item => item.enabled)
+    ?? rustKnowledgeState.libraries[0];
+  if (!active || !active.id || !active.scope) {
+    throw new KnowledgeApiError("当前尚未启用知识库，请先在设置中连接知识库。");
+  }
+  return active;
+}
+
+function useRustKnowledgeEndpoints(): boolean {
+  return rustKnowledgeState.detected;
+}
+
 export const knowledgeApi = {
   radarStatus: () => request<{scope: string; configSha256: string; config: KnowledgeRadarConfig; configured: boolean}>('GET', 'radar/status'),
   radarSave: (input: {expectedScope: string; config: KnowledgeRadarConfig}) => request<Awaited<ReturnType<typeof knowledgeApi.radarStatus>>>('PUT', 'radar/config', input),
@@ -91,15 +166,65 @@ export const knowledgeApi = {
   compositeConfirm: (input: import('@core/knowledge-composite-save.js').KnowledgeCompositeConfirmation) => request<import('@core/knowledge-composite-save.js').KnowledgeCompositeStatus>('POST', 'composite/confirm', input),
   compositePending: (input: import('@core/knowledge-composite-save.js').KnowledgeCompositePendingInput) => request<import('@core/knowledge-composite-save.js').KnowledgeCompositeStatus | null>('POST', 'composite/pending', input),
   compositeStatus: (previewId: string) => request<import('@core/knowledge-composite-save.js').KnowledgeCompositeStatus>('GET', `composite/status?previewId=${encodeURIComponent(previewId)}`),
-  readerDocument: (path: string) => request<{ document: { path: string; name: string; content: string; sha256: string }; state: KnowledgeReaderState; editingAvailable: boolean; compositeAvailable?: boolean; libraryRoot: string; scopeKey: string; connectionId?: string; authorizationRevision?: string }>('GET', `reader/document?path=${encodeURIComponent(path)}`),
+  readerDocument: async (path: string) => {
+    if (useRustKnowledgeEndpoints()) {
+      const lib = await resolveActiveRustLibrary();
+      const query = new URLSearchParams({ libraryId: lib.id!, scope: lib.scope!, path });
+      const data = await request<{
+        path: string;
+        content: string;
+        sha256: string;
+        annotations?: import('@core/knowledge-reader-store.js').KnowledgeAnnotation[];
+        annotationsVersion?: number;
+        reading?: { archived?: boolean; offset?: number; readingOffset?: number };
+      }>('GET', `read?${query}`);
+      const name = path.split('/').pop() || path;
+      return {
+        document: { path: data.path || path, name, content: data.content ?? '', sha256: data.sha256 ?? '' },
+        state: {
+          documentId: data.path || path,
+          libraryId: lib.id!,
+          path: data.path || path,
+          revision: typeof data.annotationsVersion === 'number' ? data.annotationsVersion : 0,
+          archived: Boolean(data.reading?.archived),
+          annotations: Array.isArray(data.annotations) ? data.annotations : [],
+          readingOffset: typeof data.reading?.readingOffset === 'number' ? data.reading.readingOffset : (typeof data.reading?.offset === 'number' ? data.reading.offset : 0)
+        } as KnowledgeReaderState,
+        editingAvailable: false,
+        compositeAvailable: false,
+        libraryRoot: lib.root,
+        scopeKey: lib.scope!,
+        connectionId: lib.id,
+        authorizationRevision: lib.authorizationRevision
+      };
+    }
+    return request<{ document: { path: string; name: string; content: string; sha256: string }; state: KnowledgeReaderState; editingAvailable: boolean; compositeAvailable?: boolean; libraryRoot: string; scopeKey: string; connectionId?: string; authorizationRevision?: string }>('GET', `reader/document?path=${encodeURIComponent(path)}`);
+  },
   readerState: (input: { path: string; expectedRevision: number; expectedDocumentId: string; expectedLibraryId: string; action: 'annotation' | 'remove-annotation' | 'draft' | 'clear-draft' | 'archive' | 'location'; value?: unknown }) => request<KnowledgeReaderState>('POST', 'reader/state', input),
   editPreview: (input: { path: string; expectedSourceSha256: string; expectedDocumentId: string; expectedLibraryId: string }) => request<import('@core/knowledge-page-editor.js').KnowledgeEditPreview>('POST', 'editor/preview', input),
   editConfirm: (input: { previewId: string; expectedPreviewHash: string; confirmed: true }) => request<{ status: 'saved'; path: string; sha256: string; recoveryId: string; warning?: string }>('POST', 'editor/confirm', input),
   syncRoutes: () => request<EchoSyncRoutes>("GET", "sync/routes"),
   syncPreview: (input: { projectId: string; contentId: string; routeId: string }) => request<EchoSyncPreview>("POST", "sync/preview", input),
   syncConfirm: (input: KnowledgeSaveConfirmInput) => request<KnowledgeSaveResult>("POST", "sync/confirm", input),
-  sortPreference: () => request<{ order: 'name' | 'modified' }>('GET', 'sort-preference'),
-  saveSortPreference: (order: 'name' | 'modified') => request<{ order: 'name' | 'modified' }>('PUT', 'sort-preference', { order }),
+  sortPreference: async () => {
+    if (useRustKnowledgeEndpoints()) {
+      const data = await fetchNormalizedLibraries();
+      return { order: data.sortOrder ?? "name" };
+    }
+    try {
+      return await request<{ order: 'name' | 'modified' }>('GET', 'sort-preference');
+    } catch {
+      const data = await fetchNormalizedLibraries();
+      return { order: data.sortOrder ?? "name" };
+    }
+  },
+  saveSortPreference: (order: 'name' | 'modified') => {
+    if (useRustKnowledgeEndpoints()) {
+      rustKnowledgeState.sortOrder = order;
+      return request<{ order: 'name' | 'modified' }>('POST', 'sort-preference', { order });
+    }
+    return request<{ order: 'name' | 'modified' }>('PUT', 'sort-preference', { order });
+  },
   usageRules: (source: "obsidian" | "feishu" = "obsidian") => request<{ rules: string }>("GET", `usage-rules?source=${source}`),
   saveUsageRules: (rules: string, source: "obsidian" | "feishu" = "obsidian") => request<{ rules: string }>("PUT", "usage-rules", { rules, source }),
   intakeSnapshot: (input: KnowledgeIntakeSnapshotInput) => request<KnowledgeIntakeRun>("POST", "intake/snapshot", input),
@@ -130,17 +255,33 @@ export const knowledgeApi = {
   createInitialization: (input: KnowledgeInitializerCreateInput) => request<KnowledgeInitializationResult>("POST", "initialize/create", input),
   workflowRules: () => request<{ rules: KnowledgeWorkflowRule[]; companion: KnowledgeRuleCompanion }>("GET", "workflow-rules"),
   workflowRule: (id: KnowledgeWorkflowId) => request<KnowledgeWorkflowDocument>("GET", `workflow-rules/${encodeURIComponent(id)}`),
-  libraries: () => request<Awaited<ReturnType<import('@core/knowledge-library.js').KnowledgeLibrary['libraries']>>>('GET', 'libraries'),
+  libraries: () => fetchNormalizedLibraries(),
   registerLibrary: async (connection: KnowledgeConnection) => { await beforeKnowledgeConnectionChange(); return request<KnowledgeStatus>('POST', 'libraries/register', connection); },
-  activateLibrary: async (id: string) => { await beforeKnowledgeConnectionChange(); return request<KnowledgeStatus>('POST', 'libraries/activate', { id }); },
-  removeLibrary: async (id: string) => { await beforeKnowledgeConnectionChange(); return request<KnowledgeStatus>('POST', 'libraries/remove', { id }); },
+  activateLibrary: async (id: string) => {
+    await beforeKnowledgeConnectionChange();
+    if (useRustKnowledgeEndpoints()) {
+      const target = rustKnowledgeState.libraries.find(item => item.id === id);
+      await request<unknown>('POST', 'libraries/activate', { id, ...(target?.scope ? { scope: target.scope } : {}) });
+      return knowledgeApi.status();
+    }
+    return request<KnowledgeStatus>('POST', 'libraries/activate', { id });
+  },
+  removeLibrary: async (id: string) => {
+    await beforeKnowledgeConnectionChange();
+    if (useRustKnowledgeEndpoints()) {
+      const target = rustKnowledgeState.libraries.find(item => item.id === id);
+      await request<unknown>('POST', 'libraries/remove', { id, ...(target?.scope ? { scope: target.scope } : {}) });
+      return knowledgeApi.status();
+    }
+    return request<KnowledgeStatus>('POST', 'libraries/remove', { id });
+  },
   referenceDocument: (input: { libraryId: string; authorizationRevision: string; path: string }) => request<KnowledgeDocument & { sha256: string }>('POST', 'reference', input),
   status: async (signal?: AbortSignal): Promise<KnowledgeStatus> => {
-    if (isTauriRuntime()) {
+    if (useRustKnowledgeEndpoints()) {
       try {
-        const data = await request<{ libraries?: Array<KnowledgeConnection & { active?: boolean }>; activeLibraryId?: string | null }>("GET", "libraries", undefined, signal);
-        const list = Array.isArray(data?.libraries) ? data.libraries : [];
-        const active = list.find(item => item.id === data?.activeLibraryId) ?? list.find(item => item.enabled) ?? list[0] ?? null;
+        const data = await fetchNormalizedLibraries(signal);
+        const list = data.libraries;
+        const active = list.find(item => item.id === data.activeId) ?? list.find(item => item.enabled) ?? list[0] ?? null;
         return {
           configured: list.length > 0,
           connection: active,
@@ -150,17 +291,48 @@ export const knowledgeApi = {
         return { configured: false, connection: null, health: { ok: false, error: err instanceof Error ? err.message : "知识库状态读取失败" } };
       }
     }
-    return request<KnowledgeStatus>("GET", "status", undefined, signal);
+    try {
+      return await request<KnowledgeStatus>("GET", "status", undefined, signal);
+    } catch {
+      const data = await fetchNormalizedLibraries(signal);
+      const list = data.libraries;
+      const active = list.find(item => item.id === data.activeId) ?? list.find(item => item.enabled) ?? list[0] ?? null;
+      return {
+        configured: list.length > 0,
+        connection: active,
+        health: active ? { ok: true } : { ok: false, error: "当前尚未启用知识库，请点击下方连接或选择知识库。" }
+      };
+    }
   },
   register: async (connection: KnowledgeConnection) => { await beforeKnowledgeConnectionChange(); return request<KnowledgeStatus>("PUT", "register", connection); },
   remove: async () => { await beforeKnowledgeConnectionChange(); return request<KnowledgeStatus>("DELETE", "remove"); },
-  listPage: (directory: string, order: import('@core/knowledge-sort.js').KnowledgeSort, cursor?: string, activationNonce?: string, signal?: AbortSignal) => {
+  listPage: async (directory: string, order: import('@core/knowledge-sort.js').KnowledgeSort, cursor?: string, activationNonce?: string, signal?: AbortSignal) => {
+    if (useRustKnowledgeEndpoints()) {
+      const lib = await resolveActiveRustLibrary(signal);
+      const query = new URLSearchParams({ libraryId: lib.id!, scope: lib.scope!, path: directory || ".", order });
+      if (cursor !== undefined) query.set('cursor', cursor);
+      return request<Awaited<ReturnType<import('@core/knowledge-library.js').KnowledgeLibrary['listPage']>>>('GET', `directory?${query}`, undefined, signal);
+    }
     const query = new URLSearchParams({ directory, order });
     if (cursor !== undefined) query.set('cursor', cursor);
     if (activationNonce !== undefined) query.set('activationNonce', activationNonce);
     return request<Awaited<ReturnType<import('@core/knowledge-library.js').KnowledgeLibrary['listPage']>>>('GET', `directory?${query}`, undefined, signal);
   },
   list: (directory: string) => request<KnowledgeList>("GET", `list?directory=${encodeURIComponent(directory)}`),
-  search: (query: string) => request<KnowledgeSearch>("GET", `search?q=${encodeURIComponent(query)}`),
-  read: (path: string) => request<KnowledgeDocument>("GET", `read?path=${encodeURIComponent(path)}`)
+  search: async (queryText: string) => {
+    if (useRustKnowledgeEndpoints()) {
+      const lib = await resolveActiveRustLibrary();
+      const params = new URLSearchParams({ libraryId: lib.id!, scope: lib.scope!, q: queryText });
+      return request<KnowledgeSearch>("GET", `search?${params}`);
+    }
+    return request<KnowledgeSearch>("GET", `search?q=${encodeURIComponent(queryText)}`);
+  },
+  read: async (path: string) => {
+    if (useRustKnowledgeEndpoints()) {
+      const lib = await resolveActiveRustLibrary();
+      const params = new URLSearchParams({ libraryId: lib.id!, scope: lib.scope!, path });
+      return request<KnowledgeDocument>("GET", `read?${params}`);
+    }
+    return request<KnowledgeDocument>("GET", `read?path=${encodeURIComponent(path)}`);
+  }
 };

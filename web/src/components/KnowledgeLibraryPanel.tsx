@@ -25,7 +25,7 @@ export function KnowledgeLibraryPanel({ registryApi, onConnectionChange }: Knowl
   function applyStatus(next: KnowledgeStatus) {
     setStatus(next);
     setConfirmWholeLibrary(false);
-    setDraft({ root: next.connection?.root ?? "", directories: next.connection?.allowedDirectories.join("\n") ?? "", enabled: next.connection?.enabled ?? false });
+    setDraft({ root: next.connection?.root ?? "", directories: (next.connection?.allowedDirectories ?? []).join("\n"), enabled: next.connection?.enabled ?? false });
   }
   async function refreshRegistry() { if (registryApi) setRegistry(await registryApi.list()); }
   async function changed(next: KnowledgeStatus) { applyStatus(next); await refreshRegistry(); onConnectionChange?.(next); }
@@ -52,12 +52,17 @@ export function KnowledgeLibraryPanel({ registryApi, onConnectionChange }: Knowl
     <details><summary>了解读取范围</summary></details>
     <p role="status">{status ? !status.configured ? "尚未连接知识库" : status.connection?.enabled ? "已开启只读连接" : "连接已保存，尚未开启" : error ? "连接状态未读取" : "正在读取连接状态…"}</p>
     {status?.configured && <p className="muted">连接检查：{status.health.ok ? "可读取" : status.health.error || "当前不可读取"}</p>}
-    {registryApi && <div aria-label="已登记知识库"><h5>已登记知识库</h5><ul>{registry?.libraries.map(connection => <li key={connection.id}>
-      <span>{connection.root} {connection.id === registry.activeId ? "（当前激活）" : "（未激活）"} · {connection.enabled ? "只读已启用" : "只读未启用"} · {connection.health.ok ? "可读取" : connection.health.error || "不可读取"}</span>
-      <button type="button" className="ghost-button" disabled={busy} onClick={() => { setDraft({ root: connection.root, directories: connection.allowedDirectories.join("\n"), enabled: connection.enabled }); setConfirmWholeLibrary(false); }}>编辑读取范围</button>
-      <button type="button" className="ghost-button" disabled={busy || !connection.health.ok || connection.id === registry.activeId} onClick={() => void run(async () => { await changed(await registryApi.activate(connection.id!)); setNotice("当前知识库已切换。"); })}>设为当前知识库</button>
+    {registryApi && <div aria-label="已登记知识库"><h5>已登记知识库</h5><ul>{registry?.libraries.map(connection => {
+      const ok = connection.health?.ok ?? true;
+      const rootLabel = connection.root || (connection as { name?: string }).name || connection.id || "知识库";
+      const dirs = connection.allowedDirectories ?? [];
+      return <li key={connection.id ?? rootLabel}>
+      <span>{rootLabel} {connection.id === registry.activeId ? "（当前激活）" : "（未激活）"} · {connection.enabled ? "只读已启用" : "只读未启用"} · {ok ? "可读取" : connection.health?.error || "不可读取"}</span>
+      <button type="button" className="ghost-button" disabled={busy} onClick={() => { setDraft({ root: rootLabel, directories: dirs.join("\n"), enabled: connection.enabled }); setConfirmWholeLibrary(false); }}>编辑读取范围</button>
+      <button type="button" className="ghost-button" disabled={busy || !ok || connection.id === registry.activeId} onClick={() => void run(async () => { await changed(await registryApi.activate(connection.id!)); setNotice("当前知识库已切换。"); })}>设为当前知识库</button>
       <button type="button" className="ghost-button" disabled={busy} onClick={() => void run(async () => { await changed(await registryApi.remove(connection.id!)); setNotice("已撤销该库连接，原库文件保持原样。"); })}>撤销此库连接</button>
-    </li>)}</ul></div>}
+    </li>;
+    })}</ul></div>}
     <form className="knowledge-library-panel__form" onSubmit={(event) => {
       event.preventDefault();
       if (!draft.root.trim() || !allowedDirectories.length) return;

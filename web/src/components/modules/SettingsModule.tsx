@@ -38,7 +38,7 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "sidebar", name: "侧栏导航", desc: "显示或隐藏左栏入口" },
   { id: "data", name: "会话与数据", desc: "归档、导入与存储" },
   { id: "knowledge", name: "知识库", desc: "连接、授权与规则来源" },
-  { id: "publishing", name: "发布账号", desc: "账号、发布渠道与商品店铺" },
+  { id: "publishing", name: "发布账号", desc: "蚁小二账号与商品店铺" },
   { id: "connections", name: "外部连接", desc: "GitHub、飞书、网盘、蚁小二" },
   { id: "wechat", name: "微信", desc: "绑定与会话" },
   { id: "rongjing", name: "合成与排期", desc: "合成默认值、模板与扫描间隔" },
