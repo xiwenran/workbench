@@ -5057,8 +5057,12 @@ function bindRongjingTemplateEditor() {
   const draw = () => {
     markers.replaceChildren();
     refreshPreview();
+    const pts = points();
+    document.querySelectorAll('#rj-corners-pills [data-corner-pill]').forEach((pill, i) => {
+      pill.classList.toggle('is-set', Boolean(pts[i]));
+    });
     if (!background) return;
-    points().forEach((point, index) => {
+    pts.forEach((point, index) => {
       if (!point) return;
       const [x, y] = point;
       if (!(x >= 0 && y >= 0 && x < background.width && y < background.height)) return;
@@ -6306,8 +6310,14 @@ try {
     const notice = document.getElementById('research-notice');
     notice.textContent = '';
     if (button.id === 'research-quick-collect') {
-      researchPage.querySelector('[data-research-tab="collect"]')?.click();
-      document.querySelector('#research-link-form textarea')?.focus();
+      const linkForm = document.getElementById('research-link-form');
+      if (linkForm) {
+        linkForm.hidden = !linkForm.hidden;
+        if (!linkForm.hidden) {
+          wasm.select_research_tab(1);
+          linkForm.querySelector('textarea')?.focus();
+        }
+      }
       return;
     }
     if (button.dataset.researchTab) {
@@ -6316,8 +6326,6 @@ try {
       const titleMap = {
         accounts: '账号库',
         monitor: '动态监控',
-        jobs: '作品分析',
-        collect: '采集与下载',
         topics: '热点与选题',
         feedback: '后台分析',
       };
@@ -6327,10 +6335,15 @@ try {
         item.setAttribute('aria-pressed', String(item.dataset.researchTab === tab));
       }
       const linkForm = document.getElementById('research-link-form');
-      if (linkForm) linkForm.hidden = tab !== 'collect';
+      if (linkForm) linkForm.hidden = true;
+      const monitorBar = document.getElementById('research-monitor-bar');
+      if (monitorBar) monitorBar.hidden = tab !== 'monitor';
+      const composerBar = document.getElementById('research-composer-bar');
+      if (composerBar) composerBar.hidden = tab === 'feedback';
       if (tab === 'topics') wasm.open_research_topics(0);
       else if (tab === 'feedback') wasm.open_research_feedback();
-      else wasm.select_research_tab(Number(tab === 'jobs' || tab === 'collect'));
+      else if (tab === 'monitor') wasm.select_research_tab(1);
+      else wasm.select_research_tab(0);
     } else if (button.id === 'feedback-fetch-remote') {
       if (feedbackRemoteTarget?.reportValidity()) submitFeedback(5,{
         accountId:feedbackRemoteTarget.value, source:feedbackRemoteForm.elements.namedItem('source').value
@@ -9194,6 +9207,167 @@ try {
         aiEmpty.hidden = rjOut.innerHTML.trim().length > 0;
       }).observe(rjOut, { childList: true, subtree: true });
     }
+    // 8. 模板配置：输出尺寸下拉 & 预览文件名中文回显
+    const sizeMode = document.getElementById('rj-output-size-mode');
+    const sizeCustom = document.getElementById('rj-output-size-custom');
+    const tplForm = document.getElementById('rongjing-template-form');
+    sizeMode?.addEventListener('change', () => {
+      const custom = sizeMode.value === 'custom';
+      if (sizeCustom) sizeCustom.hidden = !custom;
+      if (!custom && tplForm) {
+        const w = tplForm.querySelector('[name="outputWidth"]');
+        const h = tplForm.querySelector('[name="outputHeight"]');
+        if (w) w.value = '';
+        if (h) h.value = '';
+      }
+    });
+    const previewFileInput = tplForm?.querySelector('input[name="previewSource"]');
+    const previewFilename = document.getElementById('rj-preview-filename');
+    previewFileInput?.addEventListener('change', () => {
+      const name = previewFileInput.files?.[0]?.name || '选择一张预览图';
+      if (previewFilename) {
+        previewFilename.textContent = name;
+        previewFilename.classList.toggle('is-set', Boolean(previewFileInput.files?.[0]));
+      }
+    });
+
+    // 9. 内容雷达：点击账号查看笔记数据与分析 + 动态监控联动 + 底部内嵌 AI 聊天栏
+    let researchProjectId = '';
+    let selectedResearchAccount = null;
+    void fetch('/api/bootstrap', { credentials: 'same-origin', cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { researchProjectId = d?.businessWorkspaces?.research?.id || ''; })
+      .catch(() => {});
+    const analyticsBody = document.getElementById('research-account-analytics-body');
+    const monitorSelect = document.getElementById('research-monitor-account');
+    const researchListEl = document.getElementById('research-list');
+    const chatContextLabel = document.getElementById('research-chat-context-label');
+    const syncMonitorAccounts = () => {
+      if (!monitorSelect || !researchListEl) return;
+      const items = [...researchListEl.querySelectorAll('.research-account')];
+      if (!items.length) return;
+      const cur = monitorSelect.value;
+      monitorSelect.replaceChildren(...items.map(li => {
+        const opt = document.createElement('option');
+        opt.value = li.dataset.researchAccountId || li.dataset.accountName || '';
+        opt.textContent = `${li.dataset.accountName || '未命名账号'} · ${li.dataset.accountPlatform || ''}`;
+        return opt;
+      }));
+      if (cur) monitorSelect.value = cur;
+    };
+    const renderAccountAnalytics = async account => {
+      if (!analyticsBody) return;
+      selectedResearchAccount = account;
+      if (chatContextLabel) chatContextLabel.textContent = `内容雷达 · ${account.name}（${account.platform}）`;
+      analyticsBody.innerHTML = `<div class="research-analytics-head"><div><h3>${account.name}</h3><p class="rj-muted-hint">${account.platform}${account.url ? ` · ${account.url}` : ''}</p></div><div class="research-analytics-actions"><button type="button" data-ra-collect>采集作品链接</button><button type="button" class="btn-primary" data-ra-ask>让 AI 分析该账号</button></div></div><p class="rj-muted-hint">正在读取已采集的笔记与互动数据…</p>`;
+      let jobs = [];
+      if (researchProjectId) {
+        try {
+          const res = await fetch(`/api/research/projects/${encodeURIComponent(researchProjectId)}/jobs`, { credentials: 'same-origin' });
+          if (res.ok) jobs = await res.json();
+        } catch {}
+      }
+      const rows = Array.isArray(jobs) ? jobs : [];
+      const matched = rows.filter(j => {
+        const hay = `${j.title || ''} ${j.input || ''} ${j.message || ''}`.toLowerCase();
+        return hay.includes((account.name || '').toLowerCase()) || (account.url && hay.includes(account.url.toLowerCase()));
+      });
+      const listToShow = matched.length ? matched : rows.slice(0, 12);
+      const heading = matched.length ? `已关联该账号的采集记录（${matched.length} 条）` : `内容雷达近期作品分析记录（${listToShow.length} 条）`;
+      const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const totalItems = listToShow.reduce((acc, j) => acc + (Array.isArray(j.items) ? j.items.length : (j.itemCount || 0)), 0);
+      const tableRows = listToShow.map(j => {
+        const date = String(j.createdAt || '').split('T')[0] || '—';
+        const statusMap = { complete: '已完成', running: '采集中', partial: '部分完成', failed: '未完成', blocked: '待处理', cancelled: '已停止' };
+        const st = statusMap[j.status] || '已记录';
+        return `<tr data-ra-job-id="${esc(j.id || '')}"><td><strong>${esc(j.title || '采集作品')}</strong></td><td>${esc(date)}</td><td><span class="research-status-pill">${esc(st)}</span></td><td><button type="button" class="rj-link-btn" data-ra-open-job="${esc(j.id || '')}">查看笔记明细</button></td></tr>`;
+      }).join('');
+      analyticsBody.innerHTML = `<div class="research-analytics-head"><div><h3>${esc(account.name)}</h3><p class="rj-muted-hint">${esc(account.platform)}${account.url ? ` · ${esc(account.url)}` : ''}</p></div><div class="research-analytics-actions"><button type="button" data-ra-collect>单条采集 / 下载</button><button type="button" class="btn-primary" data-ra-ask>带入 AI 分析</button></div></div>
+        <div class="research-kpi-grid"><div class="research-kpi"><span>相关采集任务</span><strong>${matched.length}</strong></div><div class="research-kpi"><span>可分析作品</span><strong>${totalItems || listToShow.length}</strong></div><div class="research-kpi"><span>平台</span><strong>${esc(account.platform)}</strong></div></div>
+        <div class="research-analytics-section"><h4>${heading}</h4>${listToShow.length ? `<div class="research-table-wrap"><table class="research-data-table"><thead><tr><th>作品 / 采集记录</th><th>日期</th><th>状态</th><th>操作</th></tr></thead><tbody>${tableRows}</tbody></table></div>` : `<p class="rj-muted-hint">还没有该账号的作品采集记录。点击右上角「单条采集 / 下载」粘贴作品分享链接，或在下方聊天框直接让 AI 帮你采集与分析。</p>`}</div>`;
+    };
+    researchListEl?.addEventListener('click', event => {
+      const btn = event.target.closest('[data-research-account-pick]');
+      if (!btn) return;
+      const li = btn.closest('.research-account');
+      if (!li) return;
+      for (const row of researchListEl.querySelectorAll('.research-account')) {
+        row.classList.toggle('is-selected', row === li);
+      }
+      void renderAccountAnalytics({
+        id: li.dataset.researchAccountId || '',
+        name: li.dataset.accountName || '未命名账号',
+        platform: li.dataset.accountPlatform || '小红书',
+        url: li.dataset.accountUrl || '',
+      });
+    });
+    analyticsBody?.addEventListener('click', async event => {
+      if (event.target.closest('[data-ra-collect]')) {
+        document.getElementById('research-quick-collect')?.click();
+        return;
+      }
+      if (event.target.closest('[data-ra-ask]')) {
+        const input = document.getElementById('research-chat-input');
+        if (input && selectedResearchAccount) {
+          input.value = `请结合内容雷达数据，帮我分析「${selectedResearchAccount.name}」（${selectedResearchAccount.platform}）的近期笔记表现、爆款共性与可借鉴选题。`;
+          input.focus();
+        }
+        return;
+      }
+      const openJob = event.target.closest('[data-ra-open-job]');
+      if (openJob && researchProjectId) {
+        const jid = openJob.dataset.raOpenJob;
+        const detailEl = document.getElementById('research-detail');
+        if (!jid || !detailEl) return;
+        detailEl.hidden = false;
+        detailEl.innerHTML = '<p class="rj-muted-hint">正在读取笔记明细与互动指标…</p>';
+        try {
+          const res = await fetch(`/api/research/projects/${encodeURIComponent(researchProjectId)}/jobs/${encodeURIComponent(jid)}`, { credentials: 'same-origin' });
+          const data = await res.json();
+          const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+          const items = Array.isArray(data.items) ? data.items : [];
+          if (!items.length) {
+            detailEl.innerHTML = `<div class="research-detail-card"><h4>${esc(data.title || '采集详情')}</h4><p class="rj-muted-hint">${esc(data.message || '暂无结构化笔记明细。')}</p></div>`;
+          } else {
+            detailEl.innerHTML = `<div class="research-detail-card"><h4>${esc(data.title || '作品数据明细')}</h4><table class="research-data-table"><thead><tr><th>笔记标题</th><th>点赞</th><th>收藏</th><th>评论</th></tr></thead><tbody>${items.map(it => `<tr><td>${esc(it.title || '未命名笔记')}</td><td>${esc(it.likesRaw ?? '—')}</td><td>${esc(it.savesRaw ?? '—')}</td><td>${esc(it.commentsRaw ?? '—')}</td></tr>`).join('')}</tbody></table></div>`;
+          }
+        } catch {
+          detailEl.innerHTML = '<p class="rj-muted-hint">作品明细读取失败。</p>';
+        }
+      }
+    });
+    if (researchListEl) new MutationObserver(syncMonitorAccounts).observe(researchListEl, { childList: true, subtree: true });
+    document.getElementById('research-monitor-check')?.addEventListener('click', () => {
+      wasm.select_research_tab(1);
+    });
+    const sendResearchChat = () => {
+      const input = document.getElementById('research-chat-input');
+      const prompt = (input?.value || '').trim();
+      if (!prompt) return;
+      const prefix = selectedResearchAccount
+        ? `【内容雷达 · 关注账号：${selectedResearchAccount.name}（${selectedResearchAccount.platform}）】\n`
+        : '【内容雷达】\n';
+      input.value = '';
+      activateModule('conversation');
+      const draftEl = document.getElementById('composer-draft');
+      if (draftEl) {
+        draftEl.value = prefix + prompt;
+        draftEl.dispatchEvent(new Event('input', { bubbles: true }));
+        draftEl.focus();
+      }
+    };
+    document.getElementById('research-chat-send')?.addEventListener('click', sendResearchChat);
+    document.getElementById('research-chat-input')?.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        sendResearchChat();
+      }
+    });
+    document.getElementById('research-new-chat')?.addEventListener('click', () => {
+      activateModule('conversation');
+      document.getElementById('new-thread-button')?.click();
+    });
+    document.getElementById('research-chat-history')?.addEventListener('click', () => activateModule('conversation'));
   })();
 
   window.addEventListener('focus', () => wasm.refresh_auto_review_requirements());

@@ -560,17 +560,16 @@
         <nav class="top-segmented" role="group" aria-label="内容雷达视图">
           <button type="button" data-research-tab="accounts" aria-pressed="true">账号库</button>
           <button type="button" data-research-tab="monitor" aria-pressed="false">动态监控</button>
-          <button type="button" data-research-tab="jobs" aria-pressed="false">作品分析</button>
-          <button type="button" data-research-tab="collect" aria-pressed="false">采集与下载</button>
           <button type="button" data-research-tab="feedback" aria-pressed="false">后台分析</button>
           <button type="button" data-research-tab="topics" aria-pressed="false">热点与选题</button>
         </nav>
         <div class="top-tabs-bar__actions">
-          <button type="button" id="research-quick-collect">采集单条内容</button>
-          <button type="button" id="research-refresh" class="visually-hidden">刷新</button>
+          <button type="button" id="research-quick-collect">采集 / 下载</button>
+          <button type="button" id="research-refresh">刷新</button>
         </div>
       </header>
-      <section class="module-stage top-tabs-stage">
+      <section class="module-stage top-tabs-stage research-stage-shell">
+        <div class="research-scroll-area">
         <div class="top-tabs-stage__head"><h1 id="research-section-title">账号库</h1></div>
         <p id="research-notice" class="directory-notice" role="status"></p>
       <form id="research-account-form" aria-label="登记关注账号">
@@ -581,16 +580,27 @@
           <button type="submit">收集账号</button>
         </fieldset>
       </form>
+      <div id="research-monitor-bar" class="research-monitor-bar" hidden>
+        <label>关注账号<select id="research-monitor-account"><option value="">选择关注账号…</option></select></label>
+        <label>读取范围<select id="research-monitor-pages"><option value="1">第一页</option><option value="2">最多 2 页</option><option value="3">最多 3 页</option></select></label>
+        <button type="button" id="research-monitor-check" class="btn-primary">检查更新与作品</button>
+      </div>
       <form id="research-link-form" aria-label="采集作品链接" hidden>
         <fieldset id="research-link-fields">
           <label>操作<select name="source"><option value="link">单条采集</option><option value="downloads">批量下载</option></select></label>
-          <label>作品链接或分享文字<textarea name="input" rows="2" maxlength="8000" required></textarea></label>
-          <button type="submit">开始</button>
+          <label>作品链接或分享文字<textarea name="input" rows="2" maxlength="8000" placeholder="粘贴小红书 / 抖音作品分享链接或文字…" required></textarea></label>
+          <button type="submit" class="btn-primary">开始采集</button>
         </fieldset>
       </form>
-      <div class="history-panes">
+      <div class="history-panes research-split-panes">
         <section id="research-list" aria-label="雷达记录" aria-live="polite"></section>
-        <section id="research-detail" aria-label="作品详情" aria-live="polite" hidden></section>
+        <section id="research-account-analytics" class="research-account-analytics" aria-label="账号笔记与数据分析">
+          <div id="research-account-analytics-body" class="research-analytics-empty">
+            <strong>选择左侧关注账号查看笔记数据</strong>
+            <p>点击任一关注账号，可查看该账号已采集的作品指标对比、热门笔记、评论样本，并支持一键采集或带入下方 AI 对话分析。</p>
+          </div>
+          <section id="research-detail" aria-label="作品详情" aria-live="polite" hidden></section>
+        </section>
       </div>
       <div id="research-topics-pane">
         <div class="research-topics-tools">
@@ -684,6 +694,21 @@
         <section id="research-feedback-content" aria-label="运营反馈"></section>
       </div>
       <div id="research-copy-content" hidden></div>
+        </div>
+        <div class="products-composer-bar research-composer-bar" id="research-composer-bar">
+          <div class="products-composer-bar__top">
+            <span class="composer-project-pill"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 4.3A1.3 1.3 0 0 1 3.5 3h3l1.2 1.4h4.8A1.3 1.3 0 0 1 13.8 5.7v6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3z"/></svg><span id="research-chat-context-label">选题采集 · 内容雷达</span></span>
+            <div class="products-composer-bar__actions">
+              <button type="button" id="research-new-chat">新会话</button>
+              <button type="button" id="research-chat-history">会话记录 ⌄</button>
+            </div>
+          </div>
+          <textarea class="products-composer-input" id="research-chat-input" rows="2" placeholder="粘贴作品分享链接，采集下载或让 AI 分析已保存的账号笔记数据…"></textarea>
+          <div class="products-composer-bar__foot">
+            <div class="products-composer-bar__left"><span class="composer-static-plus" aria-hidden="true">＋</span><span class="composer-static-approval">帮我批准</span></div>
+            <div class="products-composer-bar__right"><span class="composer-static-quota" aria-hidden="true"><svg class="quota-ring" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.5"/></svg></span><button type="button" id="research-chat-send" class="composer-send composer-send--circle" aria-label="发送给 AI 分析" title="发送给 AI 分析"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15V5M5.5 9.5L10 5l4.5 4.5"/></svg></button></div>
+          </div>
+        </div>
       </section>
     </main>
     <main id="history-page" class="rongjing-page history-v2" hidden>
@@ -1215,34 +1240,37 @@
               <input type="hidden" name="collageBackgroundId">
             </div>
             <div id="rongjing-collage-background-notice" role="status"></div>
-            <details class="rj-collage-more">
-              <summary>高级尺寸、文字与模板</summary>
+            <div class="rj-collage-more-flat">
+              <h4 class="rj-sub-title">尺寸与文字</h4>
               <div class="rongjing-options">
-                <label>模板<select id="rongjing-collage-template"><option value="">当前设置</option></select></label>
-                <label>模板名称<input name="collageName" maxlength="100"></label>
-                <button type="button" id="rongjing-collage-template-save">保存模板</button>
-                <button type="button" id="rongjing-collage-template-trash" disabled>移入回收区</button>
-              </div>
-              <div id="rongjing-collage-template-notice" role="status"></div>
-              <div class="rongjing-options">
-                <label>宽度<input name="collageWidth" type="number" value="1200" min="100" max="8000" required></label>
-                <label>高度<input name="collageHeight" type="number" value="1600" min="0" max="8000" required></label>
-                <label>单格比例<input name="collageRatio" type="number" value="0" min="0" max="10" step="any" required></label>
-                <label>拆分张数<input name="collageCount" type="number" value="0" min="0" max="100" required></label>
-                <label>差异化<select name="collageDiversify"><option value="none">关闭</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label>
+                <label class="rj-inline-field"><span>宽度</span><input name="collageWidth" type="number" value="1200" min="100" max="8000" required></label>
+                <label class="rj-inline-field"><span>高度</span><input name="collageHeight" type="number" value="1600" min="0" max="8000" required></label>
+                <label class="rj-inline-field"><span>单格比例</span><input name="collageRatio" type="number" value="0" min="0" max="10" step="any" required></label>
+                <label class="rj-inline-field"><span>拆分张数</span><input name="collageCount" type="number" value="0" min="0" max="100" required></label>
+                <label class="rj-inline-field"><span>差异化</span><select name="collageDiversify"><option value="none">关闭</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label>
               </div>
               <p class="rongjing-collage-hint">高度、单格比例和拆分张数填 0 时自动计算。</p>
               <div class="rongjing-options">
-                <label>常用文字<select id="rongjing-collage-saved-text"><option value="">选择文字</option></select></label>
-                <button type="button" id="rongjing-collage-save-text">保存为常用文字</button>
+                <label class="rj-inline-field"><span>常用文字</span><select id="rongjing-collage-saved-text"><option value="">选择文字</option></select></label>
+                <button type="button" id="rongjing-collage-save-text" class="rj-secondary-btn">保存为常用文字</button>
               </div>
               <label class="rongjing-collage-text-label">拼图文字<textarea name="collageText" rows="2" maxlength="200"></textarea></label>
               <div class="rongjing-options">
-                <label>字号<input name="collageTextSize" type="number" min="12" max="160" value="72"></label>
-                <label>字色<input name="collageTextColor" type="color" value="#ffffff"></label>
+                <label class="rj-inline-field"><span>字号</span><input name="collageTextSize" type="number" min="12" max="160" value="72"></label>
+                <label class="rj-inline-field"><span>字色</span><input name="collageTextColor" type="color" value="#ffffff"></label>
               </div>
               <div id="rongjing-collage-text-notice" role="status"></div>
-            </details>
+              <h4 class="rj-sub-title">拼图模板</h4>
+              <div class="rongjing-options">
+                <label class="rj-inline-field"><span>模板</span><select id="rongjing-collage-template"><option value="">当前设置</option></select></label>
+                <label class="rj-inline-field"><span>模板名称</span><input name="collageName" maxlength="100"></label>
+                <div class="rj-btn-row">
+                  <button type="button" id="rongjing-collage-template-save">保存模板</button>
+                  <button type="button" id="rongjing-collage-template-trash" disabled>移入回收区</button>
+                </div>
+              </div>
+              <div id="rongjing-collage-template-notice" role="status"></div>
+            </div>
           </details>
           <details id="rongjing-clean-settings">
             <summary>去水印强度</summary>
@@ -1677,29 +1705,46 @@
         <label><span>模板分类</span><input name="category" list="rj-category-presets" maxlength="80" placeholder="教室场景 / 笔记本室内…"></label>
         <datalist id="rj-category-presets"><option value="教室场景"><option value="台式机电脑"><option value="笔记本室内"><option value="文档纸张"><option value="自定义场景"></datalist>
         <label><span>模板类型</span><select name="templateType"><option value="screen">屏幕</option><option value="document_paper">文档纸张</option></select></label>
-        <label><span>背景图</span><input name="background" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" required></label>
+        <div class="rj-custom-file-row">
+          <span>背景图</span>
+          <div class="rj-custom-file-ctrl">
+            <label class="rj-custom-file-btn">选择文件<input name="background" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" required class="visually-hidden"></label>
+            <button id="rongjing-detect-template" type="button" class="rj-custom-file-btn">自动识别</button>
+          </div>
+        </div>
       </div>
       <fieldset id="rongjing-template-points" disabled>
-        <legend>屏幕角点</legend>
-        <div class="rj-points-head">
-          <button id="rongjing-detect-template" type="button">自动识别</button>
-          <button id="rongjing-clear-points" type="button">清除</button>
-        </div>
-        <details class="rj-points-detail">
-          <summary>坐标与输出尺寸</summary>
-          <div class="rongjing-template-fields rj-points-coords">
-            <label>左上 X<input name="x1" type="number" min="0" step="any" required></label><label>左上 Y<input name="y1" type="number" min="0" step="any" required></label>
-            <label>右上 X<input name="x2" type="number" min="0" step="any" required></label><label>右上 Y<input name="y2" type="number" min="0" step="any" required></label>
-            <label>右下 X<input name="x3" type="number" min="0" step="any" required></label><label>右下 Y<input name="y3" type="number" min="0" step="any" required></label>
-            <label>左下 X<input name="x4" type="number" min="0" step="any" required></label><label>左下 Y<input name="y4" type="number" min="0" step="any" required></label>
-            <label>输出宽度<input name="outputWidth" type="number" min="0" max="10000" step="1" placeholder="跟随背景图"></label>
-            <label>输出高度<input name="outputHeight" type="number" min="0" max="10000" step="1" placeholder="跟随背景图"></label>
+        <div class="rj-custom-file-row">
+          <span>屏幕角点</span>
+          <div class="rj-corners-bar" id="rj-corners-pills">
+            <span data-corner-pill="0">左上</span>
+            <span data-corner-pill="1">右上</span>
+            <span data-corner-pill="2">右下</span>
+            <span data-corner-pill="3">左下</span>
+            <button id="rongjing-clear-points" type="button">清除</button>
           </div>
-        </details>
+        </div>
+        <div class="rj-custom-file-row rj-size-row">
+          <span>输出尺寸</span>
+          <select id="rj-output-size-mode"><option value="auto">跟随背景图</option><option value="custom">自定义…</option></select>
+        </div>
+        <div id="rj-output-size-custom" class="rj-size-custom-grid" hidden>
+          <label><span>宽</span><input name="outputWidth" type="number" min="0" max="10000" step="1" placeholder="1080"></label>
+          <label><span>高</span><input name="outputHeight" type="number" min="0" max="10000" step="1" placeholder="1920"></label>
+        </div>
+        <div class="visually-hidden">
+          <input name="x1" type="number" min="0" step="any" required><input name="y1" type="number" min="0" step="any" required>
+          <input name="x2" type="number" min="0" step="any" required><input name="y2" type="number" min="0" step="any" required>
+          <input name="x3" type="number" min="0" step="any" required><input name="y3" type="number" min="0" step="any" required>
+          <input name="x4" type="number" min="0" step="any" required><input name="y4" type="number" min="0" step="any" required>
+        </div>
       </fieldset>
       <div class="rj-preview-pick-block">
         <h3>预览效果（可选）</h3>
-        <label class="rj-preview-file-label"><span>选择一张预览图</span><input name="previewSource" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff"></label>
+        <div class="rj-preview-pick-bar">
+          <span id="rj-preview-filename" class="rj-preview-filename">选择一张预览图</span>
+          <label class="rj-custom-file-btn">选择<input name="previewSource" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" class="visually-hidden"></label>
+        </div>
       </div>
       <p class="directory-notice" id="rongjing-template-notice" role="status"></p>
       <div class="dialog-actions"><button id="rongjing-template-trash" type="button" hidden>移入回收区</button><button id="rongjing-close-template" type="button" class="visually-hidden">取消</button><button type="submit" class="btn-primary">保存模板</button></div>

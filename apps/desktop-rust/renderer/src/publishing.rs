@@ -1398,32 +1398,20 @@ fn render_status(html: &mut String, data: &Value) {
         };
         format!("{count} 条")
     };
-    write!(html, "<h2>运行概况</h2><dl class=\"publishing-meta\"><dt>调度</dt><dd>{status}</dd><dt>已确认待发布</dt><dd>{queued}</dd><dt>本地草稿</dt><dd>{} 篇</dd></dl><h3>已登记账号</h3>",
-        rows(&data["localDrafts"]).len()).unwrap();
-    if accounts.is_empty() {
-        html.push_str("<p>暂无本地账号登记。</p>");
-        return;
-    }
-    html.push_str("<ul class=\"publishing-rows\">");
-    for account in accounts {
-        let state = match account["enabled"].as_bool() {
-            Some(false) => "已停用",
-            Some(true) => "已启用",
-            None => "排期设置",
-        };
-        let name = text(account, "name", "未命名账号");
-        let platform = platform(account);
-        write!(
-            html,
-            "<li><strong>{name}</strong><span>{platform} · {state}</span>"
-        )
-        .unwrap();
-        if let Some(time) = account["lastVerified"].as_str() {
-            write!(html, "<small>上次核对 {}</small>", escape(time)).unwrap();
-        }
-        html.push_str("</li>");
-    }
-    html.push_str("</ul>");
+    let next_check = data["nextCheckAt"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("—");
+    let enabled_accounts = accounts
+        .iter()
+        .filter(|a| a["enabled"].as_bool() != Some(false))
+        .count();
+    write!(
+        html,
+        "<section class=\"publishing-pair__card publishing-status-card\"><h3>运行概况</h3><dl class=\"publishing-meta\"><dt>服务</dt><dd>{status}</dd><dt>已排队任务</dt><dd>{queued}</dd><dt>下次检查</dt><dd>{}</dd><dt>已接入账号</dt><dd>{enabled_accounts} 个</dd></dl></section>",
+        escape(next_check)
+    )
+    .unwrap();
 }
 
 fn render_current(html: &mut String, data: &Value) {

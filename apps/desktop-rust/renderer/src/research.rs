@@ -494,15 +494,17 @@ fn list(state: &Research) -> String {
             let raw_name = row["name"].as_str().unwrap_or("未命名账号");
             let initial = raw_name.chars().next().map(|c| c.to_string()).unwrap_or_else(|| "账".to_owned());
             let name = escape(raw_name);
-            let platform = if row["platform"] == "xhs" {
+            let platform_code = row["platform"].as_str().unwrap_or("xhs");
+            let platform = if platform_code == "xhs" {
                 "小红书"
             } else {
                 "抖音"
             };
             let url = field(row, "url", "");
+            let id = field(row, "id", "");
             write!(
                 html,
-                "<li class=\"research-account\" title=\"{url}\"><span class=\"research-account__avatar\" aria-hidden=\"true\">{}</span><div class=\"research-account__meta\"><strong>{name}</strong><small>{platform}</small></div></li>",
+                "<li class=\"research-account\" data-research-account-id=\"{id}\" data-account-name=\"{name}\" data-account-platform=\"{platform}\" data-account-url=\"{url}\" title=\"{url}\"><button type=\"button\" class=\"research-account__btn\" data-research-account-pick=\"{index}\"><span class=\"research-account__avatar\" aria-hidden=\"true\">{}</span><div class=\"research-account__meta\"><strong>{name}</strong><small>{platform}</small></div><span class=\"research-account__cta\">查看数据 ›</span></button></li>",
                 escape(&initial)
             )
             .unwrap();
