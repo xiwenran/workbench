@@ -7753,7 +7753,12 @@ try {
       credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ provider }),
-    }).then(r => r.ok ? r.json() : null).then(d => { if (d) applyAiProvidersSnapshot(d); }).catch(() => {});
+    }).then(r => r.ok ? r.json() : null).then(d => {
+      if (d) {
+        applyAiProvidersSnapshot(d);
+        wasm.refresh_account();
+      }
+    }).catch(() => {});
   });
   document.getElementById('settings-openai-apikey-form')?.addEventListener('submit', async event => {
     event.preventDefault();
@@ -7804,6 +7809,7 @@ try {
       if (keyInput) keyInput.value = '';
       if (msg) msg.textContent = '已保存 DeepSeek API 密钥，可点击「测试连接」验证。';
       applyAiProvidersSnapshot(data);
+      wasm.refresh_account();
     } catch (error) {
       if (msg) msg.textContent = error instanceof Error ? error.message : '保存密钥失败';
     }
@@ -7839,7 +7845,95 @@ try {
       if (statusEl) statusEl.textContent = '检查失败';
       if (detailEl) detailEl.textContent = error instanceof Error ? error.message : '飞书授权状态检查失败';
     }
+    void refreshLarkTargets();
   };
+
+  const LARK_KIND_LABELS = { docx: '文档', docs: '文档', wiki: '知识库', folder: '文件夹' };
+  const renderLarkTargets = targets => {
+    const listEl = document.getElementById('settings-lark-targets-list');
+    if (!listEl) return;
+    if (!Array.isArray(targets) || !targets.length) {
+      listEl.innerHTML = '<p class="empty-sessions">暂无已保存的飞书常用目标。</p>';
+      return;
+    }
+    listEl.replaceChildren(...targets.map(item => {
+      const row = document.createElement('div');
+      row.className = 'settings-target-row';
+      const info = document.createElement('div');
+      info.className = 'settings-target-row__info';
+      const titleLine = document.createElement('div');
+      titleLine.className = 'settings-target-row__title';
+      const strong = document.createElement('strong');
+      strong.textContent = item.name || '未命名目标';
+      const tag = document.createElement('span');
+      tag.className = 'settings-target-badge';
+      tag.textContent = LARK_KIND_LABELS[item.kind] || '链接';
+      titleLine.append(strong, tag);
+      const urlEl = document.createElement('small');
+      urlEl.textContent = item.url || '';
+      info.append(titleLine, urlEl);
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'settings-link-btn';
+      rmBtn.textContent = '删除';
+      rmBtn.addEventListener('click', async () => {
+        rmBtn.disabled = true;
+        const notice = document.getElementById('settings-lark-target-notice');
+        try {
+          const res = await fetch('/api/lark/targets', {
+            method: 'DELETE',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ id: item.id }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data?.error || '删除失败');
+          if (notice) notice.textContent = `已删除常用目标「${item.name}」。`;
+          renderLarkTargets(data.targets || []);
+        } catch (error) {
+          if (notice) notice.textContent = error instanceof Error ? error.message : '删除失败';
+        } finally {
+          rmBtn.disabled = false;
+        }
+      });
+      row.append(info, rmBtn);
+      return row;
+    }));
+  };
+  const refreshLarkTargets = async () => {
+    try {
+      const res = await fetch('/api/lark/targets', { credentials: 'same-origin', cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        renderLarkTargets(data.targets || []);
+      }
+    } catch {}
+  };
+  document.getElementById('settings-lark-target-form')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fd = new FormData(form);
+    const name = String(fd.get('name') || '').trim();
+    const url = String(fd.get('url') || '').trim();
+    const notice = document.getElementById('settings-lark-target-notice');
+    if (!name || !url) return;
+    if (notice) notice.textContent = '正在保存常用目标…';
+    try {
+      const res = await fetch('/api/lark/targets', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name, url }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || '保存常用目标失败');
+      form.reset();
+      if (notice) notice.textContent = `已保存「${name}」。`;
+      renderLarkTargets(data.targets || []);
+    } catch (error) {
+      if (notice) notice.textContent = error instanceof Error ? error.message : '保存常用目标失败';
+    }
+  });
 
   // 知发排期与草稿备份导出 / 导入恢复
   let zhifaPreviewId = '';
@@ -8077,6 +8171,7 @@ try {
           const keyInput = document.getElementById('settings-deepseek-key');
           if (keyInput) keyInput.value = '';
           applyAiProvidersSnapshot(d);
+          wasm.refresh_account();
         }).catch(err => {
           if (msg) msg.textContent = err instanceof Error ? err.message : '断开失败';
         });
@@ -8098,6 +8193,7 @@ try {
         if (!res.ok) throw new Error(d?.error || '保存失败');
         if (status) status.textContent = '已保存 DeepSeek 默认模型配置。';
         applyAiProvidersSnapshot(d);
+        wasm.refresh_account();
       }).catch(err => {
         if (status) status.textContent = err instanceof Error ? err.message : '保存失败';
       });

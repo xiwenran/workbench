@@ -356,6 +356,17 @@
                   <div class="settings-inline-actions"><span>应用 ID、文档链接与平台表 ID</span><button type="button" id="settings-open-feishu" data-feishu-settings="">配置飞书表格</button></div>
                 </div>
               </section>
+              <section class="settings-card" id="feishu-targets-card">
+                <h2>飞书常用目标</h2>
+                <p class="settings-card__sub">保存常用飞书文档、知识库或文件夹链接，便于工作流直接引用。</p>
+                <form id="settings-lark-target-form" class="settings-target-form">
+                  <input name="name" maxlength="100" placeholder="名称（如：内容知识库）" required>
+                  <input name="url" type="url" maxlength="2048" placeholder="https://xxx.feishu.cn/wiki/..." required>
+                  <button type="submit" class="btn-primary">添加目标</button>
+                </form>
+                <p id="settings-lark-target-notice" class="directory-notice" role="status"></p>
+                <div id="settings-lark-targets-list" class="settings-targets-list"></div>
+              </section>
             </div>
             <div class="settings-conn-pane" data-conn-pane="baidu" hidden>
               <section class="settings-card">

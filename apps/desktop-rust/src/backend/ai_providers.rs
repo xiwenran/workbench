@@ -10,7 +10,117 @@ use std::sync::{Arc, Mutex};
 
 const PREFS_FILE: &str = "ai-provider-preferences.json";
 const KEY_FILE: &str = "deepseek-api.key";
+const CATALOG_FILE: &str = "deepseek-models.json";
+const DEEPSEEK_CATALOG_JSON: &str = include_str!("deepseek-model-catalog.json");
 const MAX_BODY_BYTES: usize = 64 * 1024;
+
+static LIVE_DEEPSEEK_KEY: std::sync::OnceLock<Mutex<Option<String>>> = std::sync::OnceLock::new();
+
+fn live_key_slot() -> &'static Mutex<Option<String>> {
+    LIVE_DEEPSEEK_KEY.get_or_init(|| Mutex::new(None))
+}
+
+fn set_live_key(key: Option<String>) {
+    if let Ok(mut guard) = live_key_slot().lock() {
+        *guard = key;
+    }
+}
+
+pub(crate) fn read_runtime_key(app_data: &Path) -> Option<String> {
+    if let Ok(guard) = live_key_slot().lock() {
+        if let Some(ref k) = *guard {
+            if !k.trim().is_empty() {
+                return Some(k.clone());
+            }
+        }
+    }
+    fs::read_to_string(key_file_path(app_data))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub(crate) fn ensure_catalog_file(app_data: &Path) -> Result<PathBuf, String> {
+    let target = app_data.join(CATALOG_FILE);
+    if let Ok(existing) = fs::read_to_string(&target) {
+        if existing == DEEPSEEK_CATALOG_JSON {
+            return Ok(target);
+        }
+    }
+    write_private_file(&target, DEEPSEEK_CATALOG_JSON.as_bytes())?;
+    Ok(target)
+}
+
+pub(crate) fn deepseek_thread_config(app_data: &Path) -> Result<Value, String> {
+    let catalog_path = ensure_catalog_file(app_data)?;
+    Ok(json!({
+        "features.goals": false,
+        "model_catalog_json": catalog_path.to_string_lossy(),
+        "model_providers": {
+            "deepseek": {
+                "name": "DeepSeek",
+                "base_url": "https://api.deepseek.com/",
+                "wire_api": "responses",
+                "env_key": "DEEPSEEK_API_KEY",
+                "requires_openai_auth": false,
+                "supports_websockets": false
+            }
+        },
+        "web_search": "disabled"
+    }))
+}
+
+pub(crate) fn is_deepseek_model(model: &str) -> bool {
+    deepseek_models()
+        .as_array()
+        .is_some_and(|list| list.iter().any(|item| item["model"].as_str() == Some(model)))
+}
+
+pub(crate) fn active_default_deepseek(app_data: &Path) -> Option<(String, String)> {
+    read_runtime_key(app_data)?;
+    let bytes = fs::read(prefs_file_path(app_data)).ok()?;
+    let value = serde_json::from_slice::<Value>(&bytes).ok()?;
+    if value["defaultProvider"].as_str() != Some("deepseek") {
+        return None;
+    }
+    let model = value["preference"]["model"]
+        .as_str()
+        .unwrap_or("deepseek-flash");
+    let effort = value["preference"]["effort"].as_str().unwrap_or("high");
+    validate_deepseek_preference(model, effort).ok()
+}
+
+pub(crate) fn resolve_deepseek_execution(
+    app_data: &Path,
+    requested: Option<&Value>,
+) -> Result<Value, String> {
+    if read_runtime_key(app_data).is_none() {
+        return Err("请先在设置中配置并保存 DeepSeek API 密钥".into());
+    }
+    if let Some(req) = requested {
+        let model = req["model"].as_str().unwrap_or("deepseek-flash");
+        let effort = req["effort"].as_str().unwrap_or("");
+        let (vm, ve) = validate_deepseek_preference(model, effort)?;
+        return Ok(json!({"model": vm, "effort": ve}));
+    }
+    if let Some((vm, ve)) = active_default_deepseek(app_data) {
+        return Ok(json!({"model": vm, "effort": ve}));
+    }
+    let bytes = fs::read(prefs_file_path(app_data)).ok();
+    let parsed = bytes
+        .as_deref()
+        .and_then(|b| serde_json::from_slice::<Value>(b).ok());
+    let model = parsed
+        .as_ref()
+        .and_then(|v| v["preference"]["model"].as_str())
+        .unwrap_or("deepseek-flash");
+    let effort = parsed
+        .as_ref()
+        .and_then(|v| v["preference"]["effort"].as_str())
+        .unwrap_or("high");
+    let (vm, ve) = validate_deepseek_preference(model, effort)?;
+    Ok(json!({"model": vm, "effort": ve}))
+}
 
 #[derive(Default)]
 pub(crate) struct AiProviderState {
@@ -246,9 +356,11 @@ impl AiProviderState {
                 let _ = fs::remove_file(key_file_path(app_data));
             }
             inner.memory_key = Some(key.into());
+            set_live_key(Some(key.into()));
             inner.remembered = remember;
             inner.verified = false;
             inner.last_error = None;
+            let _ = ensure_catalog_file(app_data);
             self.persist_prefs(app_data, &inner)?;
         }
         self.snapshot(app_data)
@@ -260,6 +372,7 @@ impl AiProviderState {
             self.ensure_loaded(app_data, &mut inner);
             let _ = fs::remove_file(key_file_path(app_data));
             inner.memory_key = None;
+            set_live_key(None);
             inner.remembered = false;
             inner.verified = false;
             inner.last_error = None;
@@ -401,7 +514,9 @@ pub(super) async fn handle(
             let key = input["apiKey"].as_str().unwrap_or("").to_string();
             let remember = input["remember"].as_bool().unwrap_or(true);
             match tokio::task::spawn_blocking(move || {
-                backend.ai_providers.save_deepseek_key(&app_data, &key, remember)
+                let snap = backend.ai_providers.save_deepseek_key(&app_data, &key, remember)?;
+                backend.engine.reset_connection();
+                Ok::<_, String>(snap)
             })
             .await
             {
@@ -418,7 +533,12 @@ pub(super) async fn handle(
             }
         }
         (Method::DELETE, "/api/ai/providers/deepseek") => {
-            match tokio::task::spawn_blocking(move || backend.ai_providers.disconnect_deepseek(&app_data)).await {
+            match tokio::task::spawn_blocking(move || {
+                let snap = backend.ai_providers.disconnect_deepseek(&app_data)?;
+                backend.engine.reset_connection();
+                Ok::<_, String>(snap)
+            })
+            .await {
                 Ok(Ok(data)) => json_response(StatusCode::OK, data),
                 Ok(Err(msg)) => error(StatusCode::INTERNAL_SERVER_ERROR, &msg),
                 Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "断开 DeepSeek 失败"),
@@ -481,5 +601,27 @@ mod tests {
         assert_eq!(disconnected["defaultProvider"], "openai");
         assert_eq!(disconnected["providers"]["deepseek"]["hasKey"], false);
         assert!(!key_file_path(dir.path()).exists());
+    }
+
+    #[test]
+    fn deepseek_thread_config_and_execution_routing() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AiProviderState::default();
+        state.save_deepseek_key(dir.path(), "test-key-routing", true).unwrap();
+        state.set_default(dir.path(), "deepseek").unwrap();
+        let cfg = deepseek_thread_config(dir.path()).unwrap();
+        assert_eq!(cfg["model_providers"]["deepseek"]["base_url"], "https://api.deepseek.com/");
+        assert!(Path::new(cfg["model_catalog_json"].as_str().unwrap()).is_file());
+        let exec = resolve_deepseek_execution(dir.path(), None).unwrap();
+        assert_eq!(exec["model"], "deepseek-flash");
+        assert_eq!(exec["effort"], "high");
+        let override_exec = resolve_deepseek_execution(
+            dir.path(),
+            Some(&json!({"model": "deepseek-reasoner", "effort": "medium"})),
+        )
+        .unwrap();
+        assert_eq!(override_exec["model"], "deepseek-reasoner");
+        assert_eq!(override_exec["effort"], "medium");
+        let _ = state.disconnect_deepseek(dir.path());
     }
 }

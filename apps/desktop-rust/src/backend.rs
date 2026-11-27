@@ -20,7 +20,7 @@ use subtle::ConstantTimeEq;
 use tokio::sync::oneshot;
 
 mod turn_queue;
-mod ai_providers;
+pub(crate) mod ai_providers;
 mod lark_status;
 mod history;
 mod text_tools;
@@ -136,13 +136,24 @@ impl Engine {
     pub(crate) fn server(&self) -> Result<Arc<AppServer>, String> {
         let mut connection = self.connection.lock().map_err(|_| "内置引擎连接状态无效")?;
         if connection.as_ref().is_none_or(|server| !server.connected()) {
+            let ds_key = ai_providers::read_runtime_key(&self.app_data);
+            let extra_env: Vec<(&str, &str)> = match ds_key.as_deref() {
+                Some(key) => vec![("DEEPSEEK_API_KEY", key)],
+                None => Vec::new(),
+            };
             *connection = Some(Arc::new(
                 self.runtime
-                    .connect(&self.codex_home, &self.home)
+                    .connect_with_env(&self.codex_home, &self.home, &extra_env)
                     .map_err(|error| error.to_string())?,
             ));
         }
         Ok(Arc::clone(connection.as_ref().expect("opened connection")))
+    }
+
+    pub(crate) fn reset_connection(&self) {
+        if let Ok(mut connection) = self.connection.lock() {
+            *connection = None;
+        }
     }
 }
 
@@ -716,6 +727,8 @@ async fn route(
         publishing::handle_zhifa_backup(backend.clone(), method.clone(), path.to_owned(), query, request.into_body()).await
     } else if method == Method::GET && path == "/api/lark/status" {
         lark_status::handle_status().await
+    } else if path == "/api/lark/targets" && matches!(method, &Method::GET | &Method::PUT | &Method::DELETE) {
+        lark_status::handle_targets(backend.clone(), method.clone(), request.into_body()).await
     } else if method == Method::GET
         && path.starts_with("/api/conversations/")
         && path.ends_with("/context-usage")
@@ -2159,8 +2172,41 @@ async fn account_status(backend: Arc<Backend>) -> Response<Body> {
         let details = if let Some(kind) = kind {
             json!({"type":kind,"email":details["email"].as_str(),"planType":details["planType"].as_str()})
         } else { Value::Null };
-        let preference = backend.workspace.model_preference().map_err(|error| error.to_string())?;
-        let models = if state == "ready" { crate::account::models(&backend.engine)? } else { json!([]) };
+        let mut preference = backend.workspace.model_preference().map_err(|error| error.to_string())?;
+        let mut models = if state == "ready" {
+            crate::account::models(&backend.engine)?
+        } else {
+            json!([])
+        };
+        let has_deepseek_key = ai_providers::read_runtime_key(&backend.engine.app_data).is_some();
+        let default_deepseek = ai_providers::active_default_deepseek(&backend.engine.app_data);
+        let mut effective_state = state;
+        if has_deepseek_key {
+            let ds_models = ai_providers::deepseek_models();
+            let mut merged = Vec::new();
+            if default_deepseek.is_some() {
+                if let Some(arr) = ds_models.as_array() {
+                    merged.extend(arr.iter().cloned());
+                }
+                if let Some(arr) = models.as_array() {
+                    merged.extend(arr.iter().cloned());
+                }
+            } else {
+                if let Some(arr) = models.as_array() {
+                    merged.extend(arr.iter().cloned());
+                }
+                if let Some(arr) = ds_models.as_array() {
+                    merged.extend(arr.iter().cloned());
+                }
+            }
+            models = Value::Array(merged);
+            if let Some((ds_model, ds_effort)) = default_deepseek {
+                preference = json!({"model": ds_model, "effort": ds_effort});
+                if effective_state == "signed-out" {
+                    effective_state = "ready";
+                }
+            }
+        }
         let (rate_limits, quota_error) = if kind == Some("chatgpt") {
             match crate::account::rate_limits(&backend.engine) {
                 Ok(limits) => (limits, None),
@@ -2169,7 +2215,7 @@ async fn account_status(backend: Arc<Backend>) -> Response<Body> {
         } else { (json!([]), None) };
         let mut status = json!({
             "engine":{"managed":true,"available":true,"source":"bundled","runtimeVersion":backend.engine.runtime.version(),"platform":platform,"arch":arch},
-            "state":state,"account":details,"requiresOpenaiAuth":account["requiresOpenaiAuth"].as_bool(),
+            "state":effective_state,"account":details,"requiresOpenaiAuth":account["requiresOpenaiAuth"].as_bool(),
             "models":models,"preference":preference,"rateLimits":rate_limits,"retainedLogins":[],"imageGeneration":"unverified",
         });
         if let Some(message) = quota_error.or(login_error.filter(|_| kind.is_none())) {

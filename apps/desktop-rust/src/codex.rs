@@ -99,12 +99,26 @@ impl Runtime {
     pub(crate) fn resources(&self) -> &Path { &self.resources }
 
     pub fn connect(&self, codex_home: &Path, home: &Path) -> Result<AppServer, Box<dyn Error>> {
+        self.connect_with_env(codex_home, home, &[])
+    }
+
+    pub fn connect_with_env(
+        &self,
+        codex_home: &Path,
+        home: &Path,
+        extra_env: &[(&str, &str)],
+    ) -> Result<AppServer, Box<dyn Error>> {
         let mut process = self.command(codex_home, home)?;
+        for (k, v) in extra_env {
+            process.env(k, v);
+        }
         process.args([
             "-c",
             "model_provider=\"openai\"",
             "-c",
             "cli_auth_credentials_store=\"file\"",
+            "-c",
+            "shell_environment_policy.set.DEEPSEEK_API_KEY=\"\"",
             "-c",
             "features.remote_plugin=false",
             "app-server",

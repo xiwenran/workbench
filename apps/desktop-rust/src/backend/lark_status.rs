@@ -1,8 +1,22 @@
-use super::{json_response, Body};
-use hyper::{Response, StatusCode};
+use super::{error, json_response, Backend, Body};
+use http_body_util::{BodyExt, Limited};
+use hyper::{body::Incoming, Method, Response, StatusCode};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
+
+const TARGETS_FILE: &str = "lark-targets.json";
+const MAX_TARGETS: usize = 500;
+const MAX_BODY_BYTES: usize = 64 * 1024;
+
+static TARGETS_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn targets_guard() -> &'static Mutex<()> {
+    TARGETS_LOCK.get_or_init(|| Mutex::new(()))
+}
 
 fn find_lark_cli() -> Option<String> {
     for candidate in [
@@ -31,24 +45,36 @@ fn find_lark_cli() -> Option<String> {
 fn parse_auth_status(output: &str) -> Value {
     let trimmed = output.trim();
     if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
-        let logged_in = parsed["loggedIn"].as_bool()
+        let logged_in = parsed["loggedIn"]
+            .as_bool()
             .or_else(|| parsed["authenticated"].as_bool())
             .or_else(|| parsed["user"]["loggedIn"].as_bool())
+            .or_else(|| {
+                Some(
+                    parsed["tokenStatus"].as_str() == Some("valid")
+                        && parsed["identity"].as_str() == Some("user"),
+                )
+            })
             .unwrap_or(false);
-        let identity = parsed["identity"].as_str()
-            .or_else(|| parsed["user"]["name"].as_str())
+        let identity = parsed["user"]["name"]
+            .as_str()
             .or_else(|| parsed["user"]["openId"].as_str())
             .or_else(|| parsed["account"].as_str())
+            .or_else(|| parsed["identity"].as_str())
             .map(str::to_owned);
-        let scopes = parsed["scopes"]
-            .as_array()
-            .map(|list| {
-                list.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+        let scopes = if let Some(arr) = parsed["scopes"].as_array() {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        } else if let Some(scope_str) = parsed["scope"].as_str() {
+            scope_str
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         return json!({
             "userAuthState": if logged_in { "authorized" } else { "unauthorized" },
             "identity": identity,
@@ -104,7 +130,11 @@ pub(crate) fn probe_lark_status() -> Value {
         .filter(|o| o.status.success())
         .and_then(|o| {
             let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            if text.is_empty() { None } else { Some(text) }
+            if text.is_empty() {
+                None
+            } else {
+                Some(text)
+            }
         });
     let auth_out = Command::new(&cli)
         .args(["auth", "status"])
@@ -151,18 +181,294 @@ pub(super) async fn handle_status() -> Response<Body> {
     json_response(StatusCode::OK, data)
 }
 
+fn targets_path(app_data: &Path) -> PathBuf {
+    app_data.join(TARGETS_FILE)
+}
+
+fn valid_lark_host(host: &str) -> bool {
+    let lower = host.to_ascii_lowercase();
+    if lower != "feishu.cn"
+        && lower != "larksuite.com"
+        && !lower.ends_with(".feishu.cn")
+        && !lower.ends_with(".larksuite.com")
+    {
+        return false;
+    }
+    lower.split('.').all(|label| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    })
+}
+
+fn normalize_target(input: &Value) -> Result<(Option<String>, String, String, String), String> {
+    let obj = input
+        .as_object()
+        .ok_or_else(|| "常用目标参数必须是对象".to_string())?;
+    for key in obj.keys() {
+        if !matches!(key.as_str(), "id" | "name" | "url") {
+            return Err("常用目标包含不支持的字段".into());
+        }
+    }
+    let id = match obj.get("id") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if !s.trim().is_empty() && s.len() <= 64 => Some(s.trim().to_string()),
+        _ => return Err("常用目标编号无效".into()),
+    };
+    let name = obj
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().count() <= 100 && !s.chars().any(char::is_control))
+        .ok_or_else(|| "请输入有效的常用目标名称（1–100 字）".to_string())?
+        .to_string();
+    let raw_url = obj
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 2048)
+        .ok_or_else(|| "请输入有效的飞书链接".to_string())?;
+    let mut parsed =
+        tauri::Url::parse(raw_url).map_err(|_| "请输入有效的飞书 HTTPS 链接".to_string())?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+    {
+        return Err("仅支持飞书文档、知识库或文件夹的 HTTPS 链接".into());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "飞书链接域名无效".to_string())?;
+    if !valid_lark_host(host) {
+        return Err("仅支持 feishu.cn 或 larksuite.com 域名链接".into());
+    }
+    let trimmed_path = parsed.path().trim_end_matches('/');
+    let (prefix, token, kind) = if let Some(rest) = trimmed_path.strip_prefix("/docx/") {
+        ("/docx/", rest, "docx")
+    } else if let Some(rest) = trimmed_path.strip_prefix("/docs/") {
+        ("/docs/", rest, "docs")
+    } else if let Some(rest) = trimmed_path.strip_prefix("/wiki/") {
+        ("/wiki/", rest, "wiki")
+    } else if let Some(rest) = trimmed_path.strip_prefix("/drive/folder/") {
+        ("/drive/folder/", rest, "folder")
+    } else {
+        return Err("仅支持飞书文档（/docx/、/docs/）、知识库（/wiki/）或文件夹（/drive/folder/）链接".into());
+    };
+    if token.is_empty()
+        || token.len() > 200
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err("飞书链接中的文档或节点编号无效".into());
+    }
+    let clean_path = format!("{prefix}{token}");
+    parsed.set_query(None);
+    parsed.set_fragment(None);
+    parsed.set_path(&clean_path);
+    Ok((id, name, parsed.to_string(), kind.into()))
+}
+
+fn read_targets_file(app_data: &Path) -> Result<Vec<Value>, String> {
+    let path = targets_path(app_data);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let bytes = fs::read(&path).map_err(|e| format!("无法读取飞书常用目标：{e}"))?;
+    let parsed: Value =
+        serde_json::from_slice(&bytes).map_err(|_| "飞书常用目标文件格式错误".to_string())?;
+    Ok(parsed.as_array().cloned().unwrap_or_default())
+}
+
+fn write_targets_file(app_data: &Path, items: &[Value]) -> Result<(), String> {
+    let path = targets_path(app_data);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("无法创建配置目录：{e}"))?;
+    }
+    let tmp = path.with_extension("tmp");
+    let bytes = serde_json::to_vec_pretty(items).map_err(|e| e.to_string())?;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts
+        .open(&tmp)
+        .map_err(|e| format!("无法写入飞书常用目标：{e}"))?;
+    file.write_all(&bytes)
+        .map_err(|e| format!("写入飞书常用目标失败：{e}"))?;
+    let _ = file.sync_all();
+    drop(file);
+    fs::rename(&tmp, &path).map_err(|e| format!("保存飞书常用目标失败：{e}"))?;
+    Ok(())
+}
+
+pub(crate) fn list_targets(app_data: &Path) -> Result<Value, String> {
+    let _guard = targets_guard().lock().map_err(|_| "常用目标锁不可用")?;
+    Ok(json!({"targets": read_targets_file(app_data)?}))
+}
+
+pub(crate) fn upsert_target(app_data: &Path, input: &Value) -> Result<Value, String> {
+    let (id, name, url, kind) = normalize_target(input)?;
+    let _guard = targets_guard().lock().map_err(|_| "常用目标锁不可用")?;
+    let mut targets = read_targets_file(app_data)?;
+    let now = time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default();
+    if let Some(target_id) = id {
+        let Some(slot) = targets
+            .iter_mut()
+            .find(|row| row["id"].as_str() == Some(target_id.as_str()))
+        else {
+            return Err("要修改的常用目标不存在".into());
+        };
+        *slot = json!({
+            "id": target_id,
+            "name": name,
+            "url": url,
+            "kind": kind,
+            "updatedAt": now,
+        });
+    } else {
+        if targets.len() >= MAX_TARGETS {
+            return Err("常用目标数量已达上限（500 条）".into());
+        }
+        targets.push(json!({
+            "id": uuid::Uuid::new_v4().to_string(),
+            "name": name,
+            "url": url,
+            "kind": kind,
+            "updatedAt": now,
+        }));
+    }
+    write_targets_file(app_data, &targets)?;
+    Ok(json!({"targets": targets}))
+}
+
+pub(crate) fn remove_target(app_data: &Path, id: &str) -> Result<Value, String> {
+    let id = id.trim();
+    if id.is_empty() {
+        return Err("缺少常用目标编号".into());
+    }
+    let _guard = targets_guard().lock().map_err(|_| "常用目标锁不可用")?;
+    let mut targets = read_targets_file(app_data)?;
+    let before = targets.len();
+    targets.retain(|row| row["id"].as_str() != Some(id));
+    if targets.len() == before {
+        return Err("未找到对应的常用目标".into());
+    }
+    write_targets_file(app_data, &targets)?;
+    Ok(json!({"targets": targets}))
+}
+
+pub(super) async fn handle_targets(
+    backend: Arc<Backend>,
+    method: Method,
+    body: Incoming,
+) -> Response<Body> {
+    let app_data = backend.engine.app_data.clone();
+    match method {
+        Method::GET => {
+            match tokio::task::spawn_blocking(move || list_targets(&app_data)).await {
+                Ok(Ok(data)) => json_response(StatusCode::OK, data),
+                Ok(Err(msg)) => error(StatusCode::INTERNAL_SERVER_ERROR, &msg),
+                Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "读取飞书常用目标失败"),
+            }
+        }
+        Method::PUT => {
+            let bytes = match Limited::new(body, MAX_BODY_BYTES).collect().await {
+                Ok(b) => b.to_bytes(),
+                Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "请求体过大"),
+            };
+            let input: Value = match serde_json::from_slice(&bytes) {
+                Ok(v) => v,
+                Err(_) => return error(StatusCode::BAD_REQUEST, "常用目标参数必须是有效 JSON"),
+            };
+            match tokio::task::spawn_blocking(move || upsert_target(&app_data, &input)).await {
+                Ok(Ok(data)) => json_response(StatusCode::OK, data),
+                Ok(Err(msg)) => error(StatusCode::BAD_REQUEST, &msg),
+                Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "保存飞书常用目标失败"),
+            }
+        }
+        Method::DELETE => {
+            let bytes = match Limited::new(body, MAX_BODY_BYTES).collect().await {
+                Ok(b) => b.to_bytes(),
+                Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "请求体过大"),
+            };
+            let input: Value = match serde_json::from_slice(&bytes) {
+                Ok(v) => v,
+                Err(_) => return error(StatusCode::BAD_REQUEST, "请求体必须是有效 JSON"),
+            };
+            let id = input["id"].as_str().unwrap_or("").to_string();
+            match tokio::task::spawn_blocking(move || remove_target(&app_data, &id)).await {
+                Ok(Ok(data)) => json_response(StatusCode::OK, data),
+                Ok(Err(msg)) => error(StatusCode::BAD_REQUEST, &msg),
+                Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "删除飞书常用目标失败"),
+            }
+        }
+        _ => error(StatusCode::METHOD_NOT_ALLOWED, "不支持的请求方式"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn parses_json_and_text_lark_auth_status() {
-        let parsed = parse_auth_status(r#"{"loggedIn":true,"user":{"name":"西里"},"scopes":["docx:read"]}"#);
+        let parsed = parse_auth_status(
+            r#"{"loggedIn":true,"user":{"name":"西里"},"scopes":["docx:read"]}"#,
+        );
         assert_eq!(parsed["userAuthState"], "authorized");
         assert_eq!(parsed["identity"], "西里");
         assert_eq!(parsed["scopes"][0], "docx:read");
 
         let text = parse_auth_status("Status: not logged in");
         assert_eq!(text["userAuthState"], "unauthorized");
+    }
+
+    #[test]
+    fn lark_common_targets_crud_and_url_validation() {
+        let dir = tempfile::tempdir().unwrap();
+        let created = upsert_target(
+            dir.path(),
+            &json!({
+                "name": "选题知识库",
+                "url": "https://example.feishu.cn/wiki/Abc123_xyz?from=share#top"
+            }),
+        )
+        .unwrap();
+        let rows = created["targets"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["kind"], "wiki");
+        assert_eq!(rows[0]["url"], "https://example.feishu.cn/wiki/Abc123_xyz");
+
+        let id = rows[0]["id"].as_str().unwrap().to_string();
+        let updated = upsert_target(
+            dir.path(),
+            &json!({
+                "id": id,
+                "name": "主文档目录",
+                "url": "https://docs.feishu.cn/drive/folder/Fld999"
+            }),
+        )
+        .unwrap();
+        assert_eq!(updated["targets"][0]["kind"], "folder");
+        assert_eq!(updated["targets"][0]["name"], "主文档目录");
+
+        assert!(upsert_target(
+            dir.path(),
+            &json!({"name": "非法域名", "url": "https://evil.example.com/wiki/123"})
+        )
+        .is_err());
+
+        let after_del = remove_target(dir.path(), &id).unwrap();
+        assert!(after_del["targets"].as_array().unwrap().is_empty());
     }
 }
