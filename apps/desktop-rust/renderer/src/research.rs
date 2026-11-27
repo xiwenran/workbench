@@ -603,16 +603,6 @@ fn render_detail(record: &Value) -> String {
             html.push_str("</article>");
         }
     }
-    if let Some(warnings) = record["warnings"]
-        .as_array()
-        .filter(|rows| !rows.is_empty())
-    {
-        html.push_str("<details><summary>采集范围与限制</summary><ul>");
-        for warning in warnings.iter().filter_map(Value::as_str) {
-            write!(html, "<li>{}</li>", escape(warning)).unwrap();
-        }
-        html.push_str("</ul></details>");
-    }
     html
 }
 

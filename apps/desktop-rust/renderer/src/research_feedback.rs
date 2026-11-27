@@ -198,8 +198,9 @@ fn render(state: &Feedback) {
         (state.platform.is_empty() || account["platform"] == state.platform)
             && (state.account.is_empty() || account["id"] == state.account)
     };
-    let mut html =
-        String::from("<label>账号<select name=\"account\"><option value=\"\">全部账号</option>");
+    let mut html = String::from(
+        "<div class=\"feedback-inline-filters\"><label><span class=\"visually-hidden\">账号</span><select name=\"account\" aria-label=\"账号\"><option value=\"\">全部账号</option>",
+    );
     for account in accounts
         .iter()
         .filter(|account| state.platform.is_empty() || account["platform"] == state.platform)
@@ -225,22 +226,32 @@ fn render(state: &Feedback) {
         &by_id,
         &state.analysis.topic,
     ));
-    html.push_str("<h2>账号累计概览</h2><table><thead><tr><th>账号</th><th>作品</th><th>浏览／播放量</th><th>有数据作品／总数</th><th>最近采集</th></tr></thead><tbody>");
+    let mut latest_observed = String::new();
+    let mut summary_count = 0usize;
     for summary in rows(&state.view, "summaries")
         .iter()
         .filter(|summary| includes_account(&summary["account"]))
     {
-        let account = &summary["account"];
-        let name = label(&account["name"], "账号");
-        let site = platform(&account["platform"]);
-        let count = summary["publicationCount"].as_u64().unwrap_or(0);
-        let view = &summary["metrics"]["views"];
-        let views = metric(view);
-        let known = view["known"].as_u64().unwrap_or(0);
-        let observed = local_time(&summary["latestObservedAt"]);
-        write!(html, "<tr><td>{site} · {name}</td><td>{count}</td><td>{views}</td><td>{known}／{count}</td><td>{observed}</td></tr>").unwrap();
+        summary_count += 1;
+        if let Some(obs) = summary["latestObservedAt"].as_str() {
+            if obs > latest_observed.as_str() {
+                latest_observed = obs.to_owned();
+            }
+        }
     }
-    html.push_str("</tbody></table>");
+    if summary_count > 0 {
+        let latest = if latest_observed.is_empty() {
+            "—".into()
+        } else {
+            local_time(&Value::String(latest_observed))
+        };
+        write!(
+            html,
+            "<span class=\"feedback-inline-summary\">已关联 {summary_count} 个账号 · 最近采集 {latest}</span>"
+        )
+        .unwrap();
+    }
+    html.push_str("</div>");
     if !state.analysis.from.is_empty()
         && !state.analysis.to.is_empty()
         && state.analysis.from > state.analysis.to
@@ -257,7 +268,7 @@ fn render(state: &Feedback) {
         if excluded > 0 {
             write!(
                 html,
-                "<p>日期筛选排除了 {excluded} 篇发布时间未知的作品。</p>"
+                "<p class=\"feedback-subtle-note\">日期筛选排除了 {excluded} 篇发布时间未知的作品。</p>"
             )
             .unwrap();
         }
@@ -266,7 +277,7 @@ fn render(state: &Feedback) {
     }
     let plans = rows(&state.view, "collectionPlans");
     if !plans.is_empty() {
-        html.push_str("<h2>回收计划</h2><table><thead><tr><th>账号</th><th>回收设置</th><th>进度</th><th>下次回收</th><th>最近成功</th></tr></thead><tbody>");
+        html.push_str("<details class=\"feedback-plans-fold\"><summary>定时回收计划</summary><table><thead><tr><th>账号</th><th>回收设置</th><th>进度</th><th>下次回收</th><th>最近成功</th></tr></thead><tbody>");
         for plan in plans {
             let Some(owner) = plan["accountId"]
                 .as_str()
@@ -323,7 +334,7 @@ fn render(state: &Feedback) {
             )
             .unwrap();
         }
-        html.push_str("</tbody></table>");
+        html.push_str("</tbody></table></details>");
     }
     markup(OUTPUT, &html);
 }

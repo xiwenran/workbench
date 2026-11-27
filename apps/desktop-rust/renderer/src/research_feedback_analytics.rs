@@ -13,7 +13,7 @@ pub(super) const METRICS: &[(&str, &str)] = &[
     ("shares", "分享"),
     ("followersGained", "涨粉"),
 ];
-pub(super) const GROUPS: &[&str] = &["account", "topic", "date", "hour", "platform"];
+pub(super) const GROUPS: &[&str] = &["all", "account", "topic", "date", "hour", "platform"];
 pub(super) const PAGE_SIZE: usize = 30;
 
 pub(super) struct Filter {
@@ -30,7 +30,7 @@ impl Default for Filter {
     fn default() -> Self {
         Self {
             metric: "views".into(),
-            group: "account".into(),
+            group: "all".into(),
             order: "desc".into(),
             topic: String::new(),
             from: String::new(),
@@ -53,7 +53,7 @@ impl Filter {
             .iter()
             .find(|group| **group == key("group"))
             .copied()
-            .unwrap_or("account")
+            .unwrap_or("all")
             .into();
         self.order = if key("order") == "asc" { "asc" } else { "desc" }.into();
         self.topic = key("topic").to_owned();
@@ -211,8 +211,9 @@ pub(super) fn topics_options(
         })
         .map(topic)
         .collect();
-    let mut html =
-        String::from("<label>选题<select name=\"topic\"><option value=\"\">全部选题</option>");
+    let mut html = String::from(
+        "<label><span class=\"visually-hidden\">选题</span><select name=\"topic\" aria-label=\"选题\"><option value=\"\">全部选题</option>",
+    );
     for value in values {
         let key = if value.is_empty() {
             "__untagged__"
@@ -307,15 +308,51 @@ fn stats<'a>(data: impl Iterator<Item = &'a Row<'a>>, metric: &str) -> String {
     )
 }
 
-pub(super) fn render_groups(html: &mut String, items: &[Row<'_>], filter: &Filter) {
-    if items.is_empty() {
-        return;
+fn render_metric_strip(html: &mut String, items: &[Row<'_>]) {
+    let total = items.len();
+    html.push_str("<section class=\"feedback-kpi-strip\" aria-label=\"核心指标与覆盖统计\">");
+    write!(
+        html,
+        "<div class=\"feedback-kpi-card\"><span class=\"feedback-kpi-card__label\">已记录作品</span><strong class=\"feedback-kpi-card__value\">{total}</strong><small class=\"feedback-kpi-card__meta\">当前筛选样本</small></div>"
+    )
+    .unwrap();
+    for (key, name) in METRICS {
+        let mut count = 0usize;
+        let mut exact = true;
+        let mut sum = 0.0;
+        for row in items {
+            if let Some((value, is_exact)) = available(&row.publication["latest"]["metrics"][*key]) {
+                count += 1;
+                sum += value;
+                exact &= is_exact;
+            }
+        }
+        let val = if count == 0 {
+            "—".to_owned()
+        } else if exact {
+            number(sum)
+        } else {
+            format!("约 {}", number(sum))
+        };
+        write!(
+            html,
+            "<div class=\"feedback-kpi-card\"><span class=\"feedback-kpi-card__label\">{name}</span><strong class=\"feedback-kpi-card__value\">{val}</strong><small class=\"feedback-kpi-card__meta\">{count}／{total} 篇有数</small></div>"
+        )
+        .unwrap();
     }
+    html.push_str("</section>");
+}
+
+fn render_group_card(html: &mut String, title: &str, mode: &str, items: &[Row<'_>], filter: &Filter) {
     let metric = escape(filter.metric_label(""));
-    write!(html,"<details open><summary>分组比较 · {metric}</summary><table><thead><tr><th>分组</th><th>平台</th><th>已知合计</th><th>已知／样本</th><th>平均值</th><th>中位数</th></tr></thead><tbody>").unwrap();
+    write!(
+        html,
+        "<section class=\"feedback-compare-card\"><header class=\"feedback-compare-card__head\"><h3>{title}</h3><span>{metric}</span></header><div class=\"feedback-table-wrap\"><table><thead><tr><th>分组</th><th>平台</th><th>合计</th><th>覆盖</th><th>均值</th><th>中位</th></tr></thead><tbody>"
+    )
+    .unwrap();
     let mut groups: BTreeMap<(usize, String), (String, Vec<&Row<'_>>)> = BTreeMap::new();
     for row in items {
-        let title = match filter.group.as_str() {
+        let name = match mode {
             "topic" => label(&row.publication["topic"], "未标记选题"),
             "date" => label(&row.publication["analysis"]["publishDate"], "未知发布时间"),
             "hour" => row.publication["analysis"]["publishHour"]
@@ -328,19 +365,38 @@ pub(super) fn render_groups(html: &mut String, items: &[Row<'_>], filter: &Filte
             "platform" => platform(&row.account["platform"]).into(),
             _ => label(&row.account["name"], "账号"),
         };
-        let key = if filter.group == "account" {
+        let key = if mode == "account" {
             row.account["id"].as_str().unwrap_or("").to_owned()
         } else {
-            title.clone()
+            name.clone()
         };
         groups
             .entry((platform_rank(row.account), key))
-            .or_insert_with(|| (title, Vec::new()))
+            .or_insert_with(|| (name, Vec::new()))
             .1
             .push(row);
     }
-    for (_, (name, rows)) in groups {
-        let site = platform(&rows[0].account["platform"]);
+    let mut ordered: Vec<(String, &'static str, Vec<&Row<'_>>, f64)> = groups
+        .into_values()
+        .map(|(name, rows)| {
+            let site = platform(&rows[0].account["platform"]);
+            let sum: f64 = rows
+                .iter()
+                .filter_map(|row| available(&row.publication["latest"]["metrics"][&filter.metric]).map(|(v, _)| v))
+                .sum();
+            (name, site, rows, sum)
+        })
+        .collect();
+    if mode == "account" || mode == "topic" {
+        ordered.sort_by(|a, b| {
+            if filter.order == "asc" {
+                a.3.total_cmp(&b.3)
+            } else {
+                b.3.total_cmp(&a.3)
+            }
+        });
+    }
+    for (name, site, rows, _) in ordered {
         write!(
             html,
             "<tr><td>{name}</td><td>{site}</td>{}</tr>",
@@ -348,32 +404,31 @@ pub(super) fn render_groups(html: &mut String, items: &[Row<'_>], filter: &Filte
         )
         .unwrap();
     }
-    html.push_str("</tbody></table></details><details><summary>各指标覆盖</summary><table><thead><tr><th>平台</th><th>指标</th><th>已知合计</th><th>已知／样本</th><th>平均值</th><th>中位数</th></tr></thead><tbody>");
-    for rank in 0..3 {
-        let matching = || {
-            items
-                .iter()
-                .filter(|row| platform_rank(row.account) == rank)
-        };
-        let Some(first) = matching().next() else {
-            continue;
-        };
-        let site = platform(&first.account["platform"]);
-        for (key, name) in METRICS {
-            let name = match (*key, rank) {
-                ("views", 0) => "浏览量",
-                ("views", 1) => "播放量",
-                _ => name,
-            };
-            write!(
-                html,
-                "<tr><td>{site}</td><td>{name}</td>{}</tr>",
-                stats(matching(), key)
-            )
-            .unwrap();
-        }
+    html.push_str("</tbody></table></div></section>");
+}
+
+pub(super) fn render_groups(html: &mut String, items: &[Row<'_>], filter: &Filter) {
+    if items.is_empty() {
+        return;
     }
-    html.push_str("</tbody></table></details>");
+    render_metric_strip(html, items);
+    if filter.group == "all" {
+        html.push_str("<div class=\"feedback-compare-grid\">");
+        render_group_card(html, "按账号对比", "account", items, filter);
+        render_group_card(html, "按选题对比", "topic", items, filter);
+        html.push_str("</div>");
+    } else {
+        let heading = match filter.group.as_str() {
+            "topic" => "按选题对比",
+            "date" => "按发布日期对比",
+            "hour" => "按发布时段对比",
+            "platform" => "按平台对比",
+            _ => "按账号对比",
+        };
+        html.push_str("<div class=\"feedback-compare-single\">");
+        render_group_card(html, heading, &filter.group, items, filter);
+        html.push_str("</div>");
+    }
 }
 
 pub(super) fn history<'a>(publication: &'a Value, basis: &str) -> Vec<&'a Value> {
