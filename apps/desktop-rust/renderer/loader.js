@@ -6832,10 +6832,20 @@ try {
       return;
     }
   });
+  const scrollBottomBtn = document.getElementById('transcript-scroll-bottom');
+  const syncTranscriptScrollBtn = () => {
+    if (!scrollBottomBtn) return;
+    const distance = transcriptScroll.scrollHeight - transcriptScroll.scrollTop - transcriptScroll.clientHeight;
+    scrollBottomBtn.hidden = distance < 140;
+  };
+  scrollBottomBtn?.addEventListener('click', () => {
+    transcriptScroll.scrollTo({ top: transcriptScroll.scrollHeight, behavior: 'smooth' });
+  });
   transcriptScroll.addEventListener('scroll', () => {
     const top = transcriptScroll.scrollTop;
     const movingUp = top < lastTranscriptTop;
     lastTranscriptTop = top;
+    syncTranscriptScrollBtn();
     if (!movingUp || top > 64) return;
     const more = transcriptScroll.querySelector('button[data-older-conversation]:enabled');
     if (more && !more.nextElementSibling?.matches('[role="alert"]')) {
@@ -7066,6 +7076,8 @@ try {
         name,
         desc,
         meta,
+        path: art.dataset.skillPath || '',
+        scope: art.dataset.skillScope || '',
         cat: classifySkill(name, desc),
         toggleIdx: toggleBtn ? Number(toggleBtn.dataset.skillToggle) : null,
         enabled: meta.includes('已启用'),
@@ -7124,6 +7136,36 @@ try {
       body.className = 'skill-detail-card__desc';
       body.textContent = cur.desc || '暂无技能说明。';
       card.append(head, body);
+      if (cur.path) {
+        const pathEl = document.createElement('p');
+        pathEl.className = 'skill-detail-card__path';
+        pathEl.textContent = cur.path;
+        card.append(pathEl);
+      }
+      if (cur.path && cur.scope === 'user') {
+        const foot = document.createElement('div');
+        foot.className = 'skill-detail-card__foot';
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-danger-ghost';
+        delBtn.textContent = '移出技能登记';
+        delBtn.addEventListener('click', async () => {
+          delBtn.disabled = true;
+          try {
+            const res = await fetch('/api/conversations/skill-registrations', {
+              method: 'DELETE',
+              credentials: 'same-origin',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ path: cur.path }),
+            });
+            if (res.ok) wasm.load_skills(false);
+          } finally {
+            delBtn.disabled = false;
+          }
+        });
+        foot.append(delBtn);
+        card.append(foot);
+      }
       skillsCatDetail.append(card);
     }
   };
@@ -7320,6 +7362,154 @@ try {
     if (catBtn) { switchSkillsTab(catBtn.dataset.skillsCat); return; }
   });
   pluginsToggle.addEventListener('click', () => switchSkillsTab('plugins'));
+  document.getElementById('skills-refresh-btn')?.addEventListener('click', () => {
+    if (activeSkillsTab === 'plugins') wasm.load_plugins(true);
+    else if (activeSkillsTab === 'animation') void ensureAnimationGallery();
+    else wasm.load_skills(false);
+  });
+  const skillRegDialog = document.getElementById('skill-register-dialog');
+  const skillRegForm = document.getElementById('skill-register-form');
+  const skillRegList = document.getElementById('skill-registrations-list');
+  const skillRegNotice = document.getElementById('skill-register-notice');
+  const refreshSkillRegistrations = async () => {
+    if (!skillRegList) return;
+    skillRegList.innerHTML = '<p class="empty-sessions">正在读取已登记技能…</p>';
+    try {
+      const res = await fetch('/api/conversations/skill-registrations', { credentials: 'same-origin', cache: 'no-store' });
+      const data = await res.json();
+      const rows = Array.isArray(data?.registrations) ? data.registrations : [];
+      if (!rows.length) {
+        skillRegList.innerHTML = '<p class="empty-sessions">暂无手动登记的个人技能。</p>';
+        return;
+      }
+      skillRegList.replaceChildren(...rows.map(row => {
+        const item = document.createElement('div');
+        item.className = 'skill-reg-row';
+        const info = document.createElement('div');
+        info.className = 'skill-reg-row__info';
+        const strong = document.createElement('strong');
+        strong.textContent = `${row.name}${row.version ? ` · v${row.version}` : ''}`;
+        const small = document.createElement('small');
+        small.textContent = row.path;
+        info.append(strong, small);
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.textContent = '移出';
+        rm.addEventListener('click', async () => {
+          rm.disabled = true;
+          try {
+            const del = await fetch('/api/conversations/skill-registrations', {
+              method: 'DELETE',
+              credentials: 'same-origin',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ path: row.path }),
+            });
+            if (!del.ok) {
+              const err = await del.json().catch(() => ({}));
+              throw new Error(err?.error || '移出失败');
+            }
+            if (skillRegNotice) skillRegNotice.textContent = `已移出「${row.name}」。`;
+            await refreshSkillRegistrations();
+            wasm.load_skills(false);
+          } catch (error) {
+            if (skillRegNotice) skillRegNotice.textContent = error instanceof Error ? error.message : '移出失败';
+          } finally {
+            rm.disabled = false;
+          }
+        });
+        item.append(info, rm);
+        return item;
+      }));
+    } catch {
+      skillRegList.innerHTML = '<p class="empty-sessions">暂时无法读取登记清单。</p>';
+    }
+  };
+  document.getElementById('skills-register-open')?.addEventListener('click', () => {
+    if (!skillRegDialog) return;
+    if (skillRegNotice) skillRegNotice.textContent = '';
+    if (!skillRegDialog.open) skillRegDialog.showModal();
+    void refreshSkillRegistrations();
+  });
+  document.getElementById('skill-register-close')?.addEventListener('click', () => skillRegDialog?.close());
+  skillRegForm?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(skillRegForm));
+    const payload = {
+      name: String(fields.name || '').trim(),
+      path: String(fields.path || '').trim(),
+      source: String(fields.source || '').trim(),
+    };
+    const ver = String(fields.version || '').trim();
+    if (ver) payload.version = ver;
+    if (skillRegNotice) skillRegNotice.textContent = '正在保存技能登记…';
+    try {
+      const res = await fetch('/api/conversations/skill-registrations', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || '技能登记失败');
+      skillRegForm.reset();
+      if (skillRegNotice) skillRegNotice.textContent = `已登记「${payload.name}」。`;
+      await refreshSkillRegistrations();
+      wasm.load_skills(false);
+    } catch (error) {
+      if (skillRegNotice) skillRegNotice.textContent = error instanceof Error ? error.message : '技能登记失败';
+    }
+  });
+
+  // 知识库底部内嵌 AI 对话框：同步当前文档标题与选文状态，发送自动带入对话
+  const syncKnowledgeChatLabel = () => {
+    const label = document.getElementById('knowledge-chat-doc-label');
+    if (label) {
+      const docTitle = knowledgeDocument.querySelector('.knowledge-title h2')?.textContent?.trim();
+      label.textContent = docTitle || '知识库阅读';
+    }
+    const hint = document.getElementById('knowledge-chat-selection-hint');
+    if (hint) hint.hidden = !selectedKnowledgeText;
+  };
+  if (knowledgeDocument) {
+    new MutationObserver(syncKnowledgeChatLabel).observe(knowledgeDocument, { childList: true, subtree: true });
+    document.addEventListener('selectionchange', syncKnowledgeChatLabel);
+  }
+  const sendKnowledgeChat = () => {
+    const input = document.getElementById('knowledge-chat-input');
+    const question = (input?.value || '').trim();
+    const docTitle = knowledgeDocument.querySelector('.knowledge-title h2')?.textContent?.trim() || '';
+    const quote = selectedKnowledgeText ? `引用段落：\n> ${selectedKnowledgeText.slice(0, 1200).replace(/\n/g, '\n> ')}\n\n` : '';
+    const header = docTitle ? `结合知识库文章《${docTitle}》：\n` : '';
+    const composed = `${header}${quote}${question || '请帮我总结这篇知识库文章的核心要点。'}`.trim();
+    if (input) input.value = '';
+    activateModule('conversation');
+    if (draft) {
+      draft.value = composed;
+      draft.dispatchEvent(new Event('input', { bubbles: true }));
+      draft.focus();
+    }
+  };
+  document.getElementById('knowledge-chat-send')?.addEventListener('click', sendKnowledgeChat);
+  document.getElementById('knowledge-chat-input')?.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      sendKnowledgeChat();
+    }
+  });
+  document.getElementById('knowledge-new-chat')?.addEventListener('click', () => activateModule('conversation'));
+  document.getElementById('knowledge-chat-history')?.addEventListener('click', () => activateModule('conversation'));
+
+  // 图文合成：模板全选 / 全不选
+  document.getElementById('rongjing-tpl-select-all')?.addEventListener('click', () => {
+    const boxes = document.querySelectorAll('#rongjing-templates input[name="templateKeys"]');
+    boxes.forEach(box => { box.checked = true; });
+    boxes[0]?.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  document.getElementById('rongjing-tpl-select-none')?.addEventListener('click', () => {
+    const boxes = document.querySelectorAll('#rongjing-templates input[name="templateKeys"]');
+    boxes.forEach(box => { box.checked = false; });
+    boxes[0]?.dispatchEvent(new Event('change', { bubbles: true }));
+  });
   document.getElementById('animation-send-btn')?.addEventListener('click', () => {
     const text = (animDraftInput?.value || '').trim();
     activateModule('conversation');
@@ -7552,6 +7742,49 @@ try {
       void renderSettingsAccountQuota();
       return;
     }
+    const connBtn = event.target.closest('[data-conn-tab-btn]');
+    if (connBtn) {
+      const connTab = connBtn.dataset.connTabBtn;
+      const group = connBtn.closest('[data-settings-group="connections"]');
+      if (group && connTab) {
+        group.dataset.connTab = connTab;
+        for (const b of group.querySelectorAll('[data-conn-tab-btn]')) {
+          b.setAttribute('aria-pressed', String(b === connBtn));
+        }
+        for (const pane of group.querySelectorAll('[data-conn-pane]')) {
+          pane.hidden = pane.dataset.connPane !== connTab;
+        }
+        if (connTab === 'feishu') void window.__workbenchRefreshLarkStatus?.();
+      }
+      return;
+    }
+    if (event.target.closest('#settings-conn-guide-open')) {
+      const dlg = document.getElementById('connections-guide-dialog');
+      if (dlg && !dlg.open) dlg.showModal();
+      return;
+    }
+    if (event.target.closest('#settings-conn-open-baidu')) {
+      document.getElementById('settings-open-products')?.click();
+      return;
+    }
+    if (event.target.closest('#settings-lark-refresh')) {
+      void window.__workbenchRefreshLarkStatus?.();
+      return;
+    }
+    if (event.target.closest('#settings-data-rongjing-export')) {
+      const notice = document.getElementById('settings-data-backup-notice');
+      if (notice) notice.textContent = '正在启动融景备份导出…';
+      document.getElementById('rongjing-backup-start')?.click();
+      return;
+    }
+    if (event.target.closest('#settings-data-rongjing-restore')) {
+      document.getElementById('rongjing-restore-start')?.click();
+      return;
+    }
+    if (event.target.closest('#settings-data-cache-clean')) {
+      document.getElementById('rongjing-cache-open')?.click();
+      return;
+    }
     const tab = event.target.closest('[data-settings-tab]');
     if (!tab) return;
     const section = tab.dataset.settingsTab;
@@ -7649,6 +7882,28 @@ try {
       return row;
     }));
   };
+  const rongjingBackupNotice = document.getElementById('rongjing-backup-notice');
+  const rongjingBackupDownload = document.getElementById('rongjing-backup-download');
+  const settingsDataBackupNotice = document.getElementById('settings-data-backup-notice');
+  if (rongjingBackupNotice && settingsDataBackupNotice) {
+    const syncBackupNotice = () => {
+      const txt = (rongjingBackupNotice.textContent || '').trim();
+      if (!txt) return;
+      settingsDataBackupNotice.replaceChildren(document.createTextNode(txt));
+      if (rongjingBackupDownload && !rongjingBackupDownload.hidden && rongjingBackupDownload.href) {
+        const sep = document.createTextNode(' · ');
+        const link = document.createElement('a');
+        link.href = rongjingBackupDownload.href;
+        link.download = rongjingBackupDownload.download || 'rongjing-backup.zip';
+        link.textContent = '下载 ZIP';
+        settingsDataBackupNotice.append(sep, link);
+      }
+    };
+    new MutationObserver(syncBackupNotice).observe(rongjingBackupNotice, { childList: true, characterData: true, subtree: true });
+    if (rongjingBackupDownload) {
+      new MutationObserver(syncBackupNotice).observe(rongjingBackupDownload, { attributes: true, attributeFilter: ['hidden', 'href'] });
+    }
+  }
   const directoryListEl = document.getElementById('directory-list');
   if (directoryListEl) {
     syncSettingsProjects();
@@ -7671,6 +7926,17 @@ try {
           el.dataset[attr] = val;
           el.disabled = !val;
         }
+      }
+      const dataDirEl = document.getElementById('settings-app-datadir');
+      if (dataDirEl) {
+        dataDirEl.textContent = data?.settings?.projectRoot || data?.environment?.projectsRoot || '默认本地工作区目录';
+      }
+      const verEl = document.getElementById('settings-app-version');
+      const footerVer = document.querySelector('.settings-version-bar');
+      const ver = data?.environment?.appVersion || data?.version || '';
+      if (ver) {
+        if (verEl) verEl.textContent = ver;
+        if (footerVer) footerVer.textContent = ver;
       }
     }).catch(() => {});
 

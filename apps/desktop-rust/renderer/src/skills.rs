@@ -138,7 +138,9 @@ pub(super) fn receive(request: u32, status: u32, result: Option<&Value>) -> bool
                         Some(false) => "已停用",
                         None => "状态未知",
                     };
-                    write!(markup, "<article><div><h2>{name}</h2><p>{description}</p><small>{source} · {status}</small></div>").unwrap();
+                    let scope_raw = skill["scope"].as_str().unwrap_or("");
+                    let path_raw = escape(skill["path"].as_str().unwrap_or_default());
+                    write!(markup, "<article data-skill-path=\"{path_raw}\" data-skill-scope=\"{}\"><div><h2>{name}</h2><p>{description}</p><small>{source} · {status}</small></div>", escape(scope_raw)).unwrap();
                     if skill["configWritable"] == true {
                         if let Some(enabled) = skill["enabled"].as_bool() {
                             let label = if enabled { "停用" } else { "启用" };
