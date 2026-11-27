@@ -763,14 +763,11 @@ impl Page {
             data["schedulerState"].as_str() == Some("running") || data["schedulerRunning"] == true
         });
         let queued_count = self.data.as_ref().map_or(0usize, |data| {
-            match data["scheduledJobs"].as_array() {
-                Some(jobs) => jobs.iter().filter(|job| job["phase"] == "queued").count(),
-                None => rows(&data["tasks"]).iter().filter(|row| row["status"] == "queued").count(),
-            }
+            rows(&data["scheduledJobs"]).iter().filter(|job| job["phase"] == "queued").count()
         });
         let active_count = self.data.as_ref().map_or(0usize, |data| {
-            rows(&data["tasks"]).iter().filter(|row| {
-                matches!(row["status"].as_str(), Some("preparing" | "submitting" | "unknown"))
+            rows(&data["scheduledJobs"]).iter().filter(|job| {
+                matches!(job["phase"].as_str(), Some("running" | "following" | "review"))
             }).count()
         });
         let state_short = if self.pending.is_some() {
@@ -806,8 +803,6 @@ impl Page {
             (1u8, "当前任务", current_badge),
             (2u8, "排期与动态", queue_badge),
             (3u8, "扫描窗口", "查看设置".to_owned()),
-            (6u8, "飞书记录", "查看".to_owned()),
-            (7u8, "发布账号", "查看".to_owned()),
         ] {
             let current = self.panel == panel;
             let current_attr = if current { " aria-current=\"page\"" } else { "" };
@@ -825,7 +820,7 @@ impl Page {
             let pid = escape(project);
             write!(
                 html,
-                "<button type=\"button\" data-yixiaoer-settings=\"{pid}\">发布账号设置</button><button type=\"button\" data-feishu-settings=\"{pid}\">飞书设置</button><button type=\"button\" data-publishing-schedule-settings=\"{pid}\">发布设置</button>"
+                "<button type=\"button\" data-yixiaoer-settings=\"{pid}\">发布账号设置</button><button type=\"button\" data-publishing-schedule-settings=\"{pid}\">发布设置</button>"
             )
             .unwrap();
         }
@@ -847,14 +842,6 @@ impl Page {
             write!(html, "<p role=\"alert\">{}</p>", escape(&self.error)).unwrap();
         }
         if let Some(data) = &self.data {
-            let unreadable = data["unreadableLocalRecords"].as_u64().unwrap_or(0);
-            if unreadable > 0 {
-                write!(
-                    html,
-                    "<p role=\"status\">有 {unreadable} 条旧草稿或计划无法读取。</p>"
-                )
-                .unwrap();
-            }
             match self.panel {
                 0 => render_status(&mut html, data),
                 1 => render_current(&mut html, data),
@@ -864,9 +851,6 @@ impl Page {
                 }
                 _ => {
                     render_windows(&mut html, data);
-                    html.push_str("<div class=\"publishing-toolbar\">");
-                    render_schedule_scan(&mut html, &self.scan, &self.preparations);
-                    html.push_str("</div>");
                 }
             }
         } else if self.project.is_none() {
@@ -1444,90 +1428,26 @@ fn render_status(html: &mut String, data: &Value) {
 
 fn render_current(html: &mut String, data: &Value) {
     html.push_str("<h2>当前任务</h2>");
-    let incomplete = rows(&data["tasks"])
-        .iter()
-        .filter(|row| {
-            matches!(
-                row["status"].as_str(),
-                Some("preparing" | "submitting" | "unknown")
-            )
-        })
-        .collect::<Vec<_>>();
     let scheduled = render_scheduled_jobs(html, data, &["running", "following", "review"], false);
-    if !incomplete.is_empty() || !scheduled {
-        render_tasks(html, &incomplete, "暂无待核对的准备或提交记录。", false);
-    }
-    html.push_str("<h3>本地草稿</h3>");
-    let drafts = rows(&data["localDrafts"]);
-    if drafts.is_empty() {
-        html.push_str("<p>暂无本地草稿。</p>");
-    }
-    for draft in drafts {
-        let title = text(draft, "title", "未命名草稿");
-        let created = text(draft, "createdTime", "时间未知");
-        let body = text(draft, "body", "");
-        let images = draft["imageCount"].as_u64().unwrap_or(0);
-        write!(html, "<details class=\"publishing-draft\"><summary>{title}</summary><small>{created} · {images} 张图</small><p>{body}</p>").unwrap();
-        if let (Some(project), Some(id)) = (data["projectId"].as_str(), draft["id"].as_str()) {
-            write!(html, "<button type=\"button\" data-publishing-local-draft=\"{}\" data-project=\"{}\">打开草稿</button>", escape(id), escape(project)).unwrap();
-        }
-        html.push_str("</details>");
+    if !scheduled {
+        html.push_str("<p class=\"empty-sessions\">当前没有进行中的发布任务。</p>");
     }
 }
 
-fn render_schedule(html: &mut String, data: &Value, activity: bool) {
-    write!(html, "<h2>排期与动态</h2><div class=\"publishing-tabs\" role=\"group\" aria-label=\"排期与动态\"><button type=\"button\" data-publishing-panel=\"4\" aria-pressed=\"{}\">即将发布</button><button type=\"button\" data-publishing-panel=\"5\" aria-pressed=\"{activity}\">最近动态</button></div>", !activity).unwrap();
-    let tasks = rows(&data["tasks"]);
-    if activity {
-        let mut entries: Vec<_> = tasks.iter().collect();
-        entries.sort_by(|a, b| raw(b, "updatedAt").cmp(raw(a, "updatedAt")));
-        let scheduled = render_scheduled_jobs(html, data, &["completed", "cancelled"], true);
-        if !entries.is_empty() || !scheduled {
-            render_tasks(html, &entries, "暂无本地发布动态。", true);
-        }
-        return;
-    }
-    let scheduled = render_scheduled_jobs(html, data, &["queued"], false);
-    if !scheduled {
+fn render_schedule(html: &mut String, data: &Value, _activity: bool) {
+    let queued_count = rows(&data["scheduledJobs"]).iter().filter(|job| job["phase"] == "queued").count();
+    html.push_str("<div class=\"publishing-pair\"><section class=\"publishing-pair__card\"><h3>即将发布</h3>");
+    write!(html, "<p class=\"publishing-pair__summary\">已排队：{queued_count} 条。</p>").unwrap();
+    let has_queued = render_scheduled_jobs(html, data, &["queued"], false);
+    if !has_queued {
         html.push_str("<p class=\"empty-sessions\">当前没有排队中的定时任务。</p>");
     }
-    let mut queued: Vec<_> = tasks
-        .iter()
-        .filter(|row| row["status"] == "queued")
-        .collect();
-    queued.sort_by(|a, b| raw(a, "scheduledAt").cmp(raw(b, "scheduledAt")));
-    if !queued.is_empty() {
-        write!(
-            html,
-            "<details class=\"publishing-legacy-fold\"><summary>历史本地队列记录（{} 条）</summary>",
-            queued.len()
-        )
-        .unwrap();
-        render_tasks(html, &queued, "暂无本地已排队任务。", false);
-        html.push_str("</details>");
+    html.push_str("</section><section class=\"publishing-pair__card\"><h3>最近动态</h3>");
+    let has_recent = render_scheduled_jobs(html, data, &["completed", "cancelled"], true);
+    if !has_recent {
+        html.push_str("<p class=\"empty-sessions\">暂无运行日志。</p>");
     }
-    let plans = rows(&data["localSchedule"]);
-    if !plans.is_empty() {
-        html.push_str(
-            "<h3>本地计划</h3><p>这些时间来自保存的排期草稿。</p><ul class=\"publishing-rows\">",
-        );
-        for plan in plans {
-            write!(
-                html,
-                "<li><strong>{}</strong><span>{} · {} · {}</span>",
-                text(plan, "title", "草稿标题未读取"),
-                platform(plan),
-                text(plan, "account", "账号未读取"),
-                text(plan, "scheduledTime", "时间未知")
-            )
-            .unwrap();
-            if let (Some(project), Some(id)) = (data["projectId"].as_str(), plan["planId"].as_str()) {
-                write!(html, "<button type=\"button\" data-publishing-local-plan=\"{}\" data-project=\"{}\">查看计划</button>", escape(id), escape(project)).unwrap();
-            }
-            html.push_str("</li>");
-        }
-        html.push_str("</ul>");
-    }
+    html.push_str("</section></div>");
 }
 
 fn render_scheduled_jobs(html: &mut String, data: &Value, phases: &[&str], activity: bool) -> bool {

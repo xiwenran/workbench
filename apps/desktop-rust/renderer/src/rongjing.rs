@@ -780,6 +780,7 @@ impl Page {
         self.templates.clear();
         self.screen_templates.clear();
         self.catalogue_loaded = true;
+        let mut grouped: Vec<(String, Vec<(String, String, String, String)>)> = Vec::new();
         for template in value["templates"]
             .as_array()
             .into_iter()
@@ -801,15 +802,31 @@ impl Page {
             }
             let key_value = escape(key);
             let url = url_value(key);
-            let name = escape(name);
-            let category = escape(template["category"].as_str().unwrap_or_default());
-            write!(&mut markup,"<div class=\"rongjing-card\"><label><img src=\"/api/rongjing/templates/{url}/background\" alt=\"\" loading=\"lazy\"><span><input name=\"templateKeys\" type=\"checkbox\" value=\"{key_value}\">{name}</span><small>{category}</small></label><button type=\"button\" data-rongjing-edit=\"{key_value}\" aria-label=\"编辑 {name}\">编辑</button></div>").unwrap();
+            let name_escaped = escape(name);
+            let cat_raw = template["category"].as_str().unwrap_or("未分类").trim();
+            let cat = if cat_raw.is_empty() { "未分类" } else { cat_raw };
+            if let Some((_, list)) = grouped.iter_mut().find(|(c, _)| c == cat) {
+                list.push((key_value, url, name_escaped, escape(cat)));
+            } else {
+                grouped.push((cat.to_owned(), vec![(key_value, url, name_escaped, escape(cat))]));
+            }
+        }
+        for (cat, items) in &grouped {
+            write!(markup, "<div class=\"rj-tpl-group\"><h4 class=\"rj-tpl-group__title\">{}</h4>", escape(cat)).unwrap();
+            for (key_value, url, name_escaped, cat_escaped) in items {
+                write!(
+                    &mut markup,
+                    "<div class=\"rongjing-card\" data-rongjing-card=\"{key_value}\"><label class=\"rongjing-card__pick\"><input name=\"templateKeys\" type=\"checkbox\" value=\"{key_value}\"></label><button type=\"button\" class=\"rongjing-card__open\" data-rongjing-edit=\"{key_value}\" aria-label=\"编辑 {name_escaped}\" title=\"{name_escaped}\"><img src=\"/api/rongjing/templates/{url}/background\" alt=\"\" loading=\"lazy\"><span class=\"rongjing-card__name\">{name_escaped}</span><small class=\"rongjing-card__cat\">{cat_escaped}</small></button></div>"
+                )
+                .unwrap();
+            }
+            markup.push_str("</div>");
         }
         if self.templates.is_empty() {
             if let Some(count) = value["unreadableKeys"].as_array().map(Vec::len).filter(|count| *count > 0) {
                 write!(markup, "<p role=\"status\">有 {count} 个模板无法读取。</p>").unwrap();
             } else {
-                markup.push_str("<p>暂无模板，请先在模板配置中创建。</p>");
+                markup.push_str("<p class=\"empty-sessions\">暂无模板</p>");
             }
         }
         markup_for(TEMPLATES, &markup);
@@ -873,7 +890,7 @@ impl Page {
         let clean = if self.can_start() { "" } else { " disabled" };
         let background = if self.can_submit() { "" } else { " disabled" };
         let embed=if self.can_submit()&&!self.videos.is_empty()&&!self.screen_templates.is_empty(){""}else{" disabled"};
-        let mut output = format!("<div class=\"rongjing-actions\"><input type=\"hidden\" name=\"project\" value=\"{project}\"><button type=\"submit\" value=\"batch\" formnovalidate{batch}>合成图片</button><button type=\"submit\" value=\"collage\"{collage}>生成拼图</button><button type=\"submit\" value=\"dewatermark\" formnovalidate{clean}>去水印导出</button><button type=\"submit\" value=\"ai-background\" formnovalidate{background}>生成背景</button><button type=\"submit\" value=\"page-video\" formnovalidate{batch}>导出翻页视频</button><button type=\"submit\" value=\"video\" formnovalidate{embed}>导出套模板视频</button>");
+        let mut output = format!("<div class=\"rongjing-actions\"><input type=\"hidden\" name=\"project\" value=\"{project}\"><button type=\"submit\" value=\"batch\" class=\"btn-primary\" formnovalidate{batch}>开始合成</button><button type=\"submit\" value=\"collage\" class=\"btn-primary\"{collage}>开始导出</button><button type=\"submit\" value=\"dewatermark\" class=\"btn-primary\" formnovalidate{clean}>开始处理</button><button type=\"submit\" value=\"ai-background\" class=\"btn-primary\" formnovalidate{background}>开始生成</button><button type=\"submit\" value=\"page-video\" class=\"btn-primary\" formnovalidate{batch}>导出翻页视频</button><button type=\"submit\" value=\"video\" class=\"btn-primary\" formnovalidate{embed}>导出套模板视频</button>");
         if self.running() {
             let dis = if self.pending(Request::Cancel) {
                 " disabled"

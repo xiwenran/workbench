@@ -129,9 +129,13 @@ try {
   const resources = mac ? path.join(bundle, 'Contents/Resources') : path.join(bundle, 'resources');
   const exe = mac ? path.join(bundle, 'Contents/MacOS/workbench-desktop') : path.join(bundle, 'workbench-desktop.exe');
   await copy(executable, exe);
-  for (const name of ['index.html', 'loader.js', 'workbench.css']) {
+  for (const name of ['loader.js', 'workbench.css']) {
     await copy(path.join(desktop, 'renderer', name), path.join(resources, 'renderer', name));
   }
+  const indexHtml = (await readFile(path.join(desktop, 'renderer/index.html'), 'utf8'))
+    .replaceAll('__WORKBENCH_VERSION__', version);
+  await mkdir(path.join(resources, 'renderer'), { recursive: true });
+  await writeFile(path.join(resources, 'renderer/index.html'), indexHtml, { flag: 'wx' });
   await copy(wasm, path.join(resources, 'renderer/workbench.wasm'));
   for (const rel of [
     'animation-effects/runtime.js',

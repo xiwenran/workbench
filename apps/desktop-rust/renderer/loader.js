@@ -2091,6 +2091,19 @@ function bindRongjingBackgroundSettings() {
     文档纸张:[['A4 竖版纸','A4 横版纸'],['木质桌面','暖光书桌','冷白办公桌','浅色桌面'],['自然光','柔光','冷白光']],
     自定义场景:[['屏幕区域','纸张区域'],['教师办公桌','家里书桌','校园办公室','木质桌面'],['暖色灯光','自然光','冷白光','柔光','偏暗氛围']],
   };
+  const renderChipGroup = (containerId, fieldName, list, selected) => {
+    const box = document.getElementById(containerId);
+    if (!box) return;
+    box.replaceChildren(...list.map((value, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.aiVal = value;
+      btn.textContent = value;
+      if (list.length % 2 === 1 && idx === list.length - 1) btn.className = 'rj-chip-full';
+      btn.setAttribute('aria-pressed', String(value === selected));
+      return btn;
+    }));
+  };
   function fill(reset) {
     const target = field('aiTarget').value;
     const options = scenes[target] || scenes.自定义场景;
@@ -2099,10 +2112,34 @@ function bindRongjingBackgroundSettings() {
       document.getElementById('rongjing-ai-' + id).replaceChildren(...[...options, decor][index].map(value => new Option(value,value)));
     });
     if (reset) {
-      for (const name of ['aiDevice','aiScene','aiLight','aiDecor']) field(name).value = '';
+      field('aiDevice').value = options[0]?.[0] || '';
+      field('aiScene').value = options[1]?.[0] || '';
+      field('aiLight').value = options[2]?.[0] || '';
+      field('aiDecor').value = '';
       if (target === '笔记本室内') field('aiRatio').value = '3:4';
+    } else {
+      if (!field('aiDevice').value && options[0]?.[0]) field('aiDevice').value = options[0][0];
+      if (!field('aiScene').value && options[1]?.[0]) field('aiScene').value = options[1][0];
+      if (!field('aiLight').value && options[2]?.[0]) field('aiLight').value = options[2][0];
     }
+    renderChipGroup('rj-ai-chips-device', 'aiDevice', options[0] || [], field('aiDevice').value);
+    renderChipGroup('rj-ai-chips-scene', 'aiScene', options[1] || [], field('aiScene').value);
+    renderChipGroup('rj-ai-chips-light', 'aiLight', options[2] || [], field('aiLight').value);
   }
+  const chipsContainer = document.getElementById('rj-ai-chips-container');
+  chipsContainer?.addEventListener('click', event => {
+    const btn = event.target.closest('button[data-ai-val]');
+    const group = btn?.closest('[data-ai-field]');
+    if (!btn || !group) return;
+    const fname = group.dataset.aiField;
+    const val = btn.dataset.aiVal;
+    const input = field(fname);
+    if (input) input.value = val;
+    for (const item of group.querySelectorAll('button[data-ai-val]')) {
+      item.setAttribute('aria-pressed', String(item === btn));
+    }
+    if (fname === 'aiTarget') fill(true);
+  });
   settings.addEventListener('change', event => {
     if (event.target.name === 'aiTarget') fill(true);
   });
@@ -4962,10 +4999,13 @@ function bindRongjingTemplateEditor() {
   const points = () => axes.map(pair => pair.every(input => input.value !== '') ? pair.map(input => Number(input.value)) : null);
   const backgroundRef = selected => selected.backgroundId
     ? { backgroundId: selected.backgroundId } : { templateKey: editing, expectedRevision };
+  const canvasEmptyHint = document.getElementById('rj-canvas-empty-hint');
+  const clearPointsBtn = document.getElementById('rongjing-clear-points');
   const switchView = preview => {
     showPreview = preview;
     picture.hidden = !background || preview;
     previewPane.hidden = !preview;
+    if (canvasEmptyHint) canvasEmptyHint.hidden = Boolean(background) || preview;
     viewCorners.setAttribute('aria-pressed', String(!preview));
     viewPreview.setAttribute('aria-pressed', String(preview));
   };
@@ -5046,7 +5086,7 @@ function bindRongjingTemplateEditor() {
     originalName = '';
     trash.hidden = true;
     resultNotice.textContent = '';
-    title.textContent = editing ? '编辑融景模板' : '新建融景模板';
+    title.textContent = '模板信息';
     form.reset();
     sample = null;
     sampleRevision++;
@@ -5058,6 +5098,9 @@ function bindRongjingTemplateEditor() {
     field('background').disabled = Boolean(editing);
     field('background').required = !editing;
     submissionId = editing ? undefined : crypto.randomUUID();
+    for (const card of document.querySelectorAll('#rongjing-templates .rongjing-card')) {
+      card.classList.toggle('is-selected', Boolean(key && card.dataset.rongjingCard === key));
+    }
     const templateMode = rongjingPage.querySelector('button[data-rongjing-mode="templates"]');
     if (rongjingPage.dataset.rongjingMode !== 'templates') templateMode.click();
     if (!dialog.open) dialog.show();
@@ -5072,6 +5115,19 @@ function bindRongjingTemplateEditor() {
     draw();
   };
   document.getElementById('rongjing-new-template').addEventListener('click', () => showEditor(null));
+  document.getElementById('rj-tpl-create-btn')?.addEventListener('click', () => showEditor(null));
+  clearPointsBtn?.addEventListener('click', () => {
+    for (const pair of axes) for (const inp of pair) inp.value = '';
+    draw();
+  });
+  document.getElementById('rj-tpl-batch-trash-btn')?.addEventListener('click', () => {
+    if (editing && expectedRevision && !trash.hidden) {
+      trash.click();
+    } else {
+      notice.textContent = '请先在模板库点击要删除的模板，再点移入回收区。';
+    }
+  });
+  if (!dialog.open) showEditor(null);
   document.getElementById('rongjing-output').addEventListener('click', async event => {
     const button = event.target.closest('[data-rongjing-use-background]');
     if (!button || dialog.open) return;
@@ -6005,6 +6061,14 @@ try {
     const panel = {documents:'rongjing-document-export',collage:'rongjing-collage-settings',
       background:'rongjing-ai-settings',clean:'rongjing-clean-settings'}[mode];
     if (panel) document.getElementById(panel).open = true;
+    const collagePanel = document.getElementById('rongjing-collage-panel');
+    if (collagePanel) collagePanel.hidden = mode !== 'collage';
+    const cleanPanel = document.getElementById('rongjing-clean-preview');
+    if (cleanPanel) cleanPanel.hidden = mode !== 'clean';
+    if (mode === 'templates') {
+      const dlg = document.getElementById('rongjing-template-dialog');
+      if (dlg && !dlg.open) dlg.show();
+    }
   });
   bindRongjingTemplateEditor();
   bindRongjingBackup();
@@ -6241,18 +6305,32 @@ try {
     if (!button) return;
     const notice = document.getElementById('research-notice');
     notice.textContent = '';
+    if (button.id === 'research-quick-collect') {
+      researchPage.querySelector('[data-research-tab="collect"]')?.click();
+      document.querySelector('#research-link-form textarea')?.focus();
+      return;
+    }
     if (button.dataset.researchTab) {
       const tab = button.dataset.researchTab;
       researchPage.dataset.researchSection = tab;
-      const titleMap = { accounts: '账号库', jobs: '作品分析', topics: '热点与选题', feedback: '后台分析' };
+      const titleMap = {
+        accounts: '账号库',
+        monitor: '动态监控',
+        jobs: '作品分析',
+        collect: '采集与下载',
+        topics: '热点与选题',
+        feedback: '后台分析',
+      };
       const titleEl = document.getElementById('research-section-title');
       if (titleEl && titleMap[tab]) titleEl.textContent = titleMap[tab];
       for (const item of researchPage.querySelectorAll('[data-research-tab]')) {
         item.setAttribute('aria-pressed', String(item.dataset.researchTab === tab));
       }
+      const linkForm = document.getElementById('research-link-form');
+      if (linkForm) linkForm.hidden = tab !== 'collect';
       if (tab === 'topics') wasm.open_research_topics(0);
       else if (tab === 'feedback') wasm.open_research_feedback();
-      else wasm.select_research_tab(Number(tab === 'jobs'));
+      else wasm.select_research_tab(Number(tab === 'jobs' || tab === 'collect'));
     } else if (button.id === 'feedback-fetch-remote') {
       if (feedbackRemoteTarget?.reportValidity()) submitFeedback(5,{
         accountId:feedbackRemoteTarget.value, source:feedbackRemoteForm.elements.namedItem('source').value
@@ -8234,12 +8312,24 @@ try {
       document.getElementById('rongjing-backup-start')?.click();
       return;
     }
-    if (event.target.closest('#settings-data-rongjing-restore')) {
+    if (event.target.closest('#settings-data-rongjing-restore') || event.target.closest('#settings-rj-restore-btn')) {
       document.getElementById('rongjing-restore-start')?.click();
       return;
     }
-    if (event.target.closest('#settings-data-cache-clean')) {
+    if (event.target.closest('#settings-rj-export-btn')) {
+      document.getElementById('rongjing-backup-start')?.click();
+      return;
+    }
+    if (event.target.closest('#settings-data-cache-clean') || event.target.closest('#settings-rj-cache-btn')) {
       document.getElementById('rongjing-cache-open')?.click();
+      return;
+    }
+    if (event.target.closest('#settings-knowledge-register')) {
+      document.getElementById('knowledge-register')?.click();
+      return;
+    }
+    if (event.target.closest('#settings-rj-schedule-btn')) {
+      document.getElementById('settings-open-schedule')?.click();
       return;
     }
     const tab = event.target.closest('[data-settings-tab]');
@@ -8898,6 +8988,214 @@ try {
     transfer(JSON.stringify(fields), (ptr, len) => wasm.submit_approval_form(
       Number(form.dataset.generation), Number(form.dataset.approvalForm), ptr, len));
   });
+  // 图文合成 6 子页原貌交互联动
+  (() => {
+    const rjPage = document.getElementById('rongjing-page');
+    const rjForm = document.getElementById('rongjing-form');
+    if (!rjPage || !rjForm) return;
+    // 1. 批量导出：处理模式分段（图片文件夹 / 图片批量 / 视频文件）
+    const batchModeSeg = document.getElementById('rj-batch-mode-seg');
+    batchModeSeg?.addEventListener('click', event => {
+      const btn = event.target.closest('button[data-batch-submode]');
+      if (!btn) return;
+      const sub = btn.dataset.batchSubmode;
+      rjPage.dataset.batchMode = sub;
+      for (const item of batchModeSeg.querySelectorAll('button[data-batch-submode]')) {
+        item.setAttribute('aria-pressed', String(item === btn));
+      }
+      const embedBox = document.getElementById('rongjing-embed-video-settings');
+      const pageVidBox = document.getElementById('rongjing-page-video-settings');
+      if (embedBox) embedBox.open = sub === 'video';
+      if (pageVidBox) pageVidBox.open = sub === 'video';
+    });
+    // 2. 批量导出：批次差异化分段 & 实拍强度数值
+    const divSeg = document.getElementById('rj-diversify-seg');
+    const divSel = rjForm.elements.namedItem('batchDiversify');
+    divSeg?.addEventListener('click', event => {
+      const btn = event.target.closest('button[data-diversify]');
+      if (!btn) return;
+      if (divSel) divSel.value = btn.dataset.diversify;
+      for (const item of divSeg.querySelectorAll('button[data-diversify]')) {
+        item.setAttribute('aria-pressed', String(item === btn));
+      }
+    });
+    const realismRange = rjForm.elements.namedItem('realismStrength');
+    const realismVal = document.getElementById('rj-realism-val');
+    realismRange?.addEventListener('input', () => {
+      if (realismVal) realismVal.textContent = String(realismRange.value);
+    });
+    // 3. 批量导出：统一选模板弹窗与分组清单同步
+    const pickerDialog = document.getElementById('rj-tpl-picker-dialog');
+    const pickerList = document.getElementById('rj-tpl-picker-list');
+    const pickerSearch = document.getElementById('rj-tpl-picker-search');
+    const pickerCount = document.getElementById('rj-tpl-picker-count');
+    const pickedSummary = document.getElementById('rj-batch-picked-summary');
+    const groupRowsEl = document.getElementById('rj-batch-group-rows');
+    const sourcesEl = document.getElementById('rongjing-sources');
+    const getAllTemplates = () => [...document.querySelectorAll('#rongjing-templates .rongjing-card')].map(card => ({
+      key: card.dataset.rongjingCard || card.querySelector('input[name="templateKeys"]')?.value || '',
+      name: card.querySelector('.rongjing-card__name')?.textContent || '',
+      cat: card.querySelector('.rongjing-card__cat')?.textContent || '未分类',
+      checked: Boolean(card.querySelector('input[name="templateKeys"]')?.checked),
+    })).filter(t => t.key);
+    const syncBatchStage = () => {
+      const all = getAllTemplates();
+      const picked = all.filter(t => t.checked);
+      if (pickedSummary) {
+        pickedSummary.textContent = picked.length
+          ? `已选 ${picked.length} 个模板（${picked.slice(0, 3).map(t => t.name).join('、')}${picked.length > 3 ? '…' : ''}）`
+          : `未选择模板（共 ${all.length} 个可用）`;
+      }
+      if (!groupRowsEl) return;
+      const srcText = (sourcesEl?.textContent || '').trim();
+      const m = srcText.match(/已导入\s*(\d+)\s*张/);
+      if (!m) {
+        groupRowsEl.innerHTML = '<p class="rj-muted-hint">从左侧选择图片，分组清单将显示在这里。</p>';
+        return;
+      }
+      const count = m[1];
+      const tplLabel = picked.length ? `已选 ${picked.length} 个模板` : '点击选择模板…';
+      groupRowsEl.innerHTML = `<div class="rj-batch-table__row"><span>当前导入图片组</span><span>${count} 张</span><button type="button" class="rj-link-btn" data-open-tpl-picker>${tplLabel}</button><span class="rj-muted-hint">就绪</span></div>`;
+    };
+    const renderPickerList = () => {
+      if (!pickerList) return;
+      const kw = (pickerSearch?.value || '').trim().toLowerCase();
+      const all = getAllTemplates();
+      const filtered = kw ? all.filter(t => t.name.toLowerCase().includes(kw) || t.cat.toLowerCase().includes(kw)) : all;
+      const groups = new Map();
+      for (const item of filtered) {
+        if (!groups.has(item.cat)) groups.set(item.cat, []);
+        groups.get(item.cat).push(item);
+      }
+      const frag = document.createDocumentFragment();
+      for (const [cat, items] of groups) {
+        const sec = document.createElement('div');
+        sec.className = 'rj-picker-group';
+        const h4 = document.createElement('h4');
+        h4.textContent = `${cat}（${items.length}）`;
+        sec.append(h4);
+        const grid = document.createElement('div');
+        grid.className = 'rj-picker-grid';
+        for (const item of items) {
+          const lb = document.createElement('label');
+          lb.className = 'rj-picker-item';
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.value = item.key;
+          cb.checked = item.checked;
+          const sp = document.createElement('span');
+          sp.textContent = item.name;
+          lb.append(cb, sp);
+          grid.append(lb);
+        }
+        sec.append(grid);
+        frag.append(sec);
+      }
+      if (!filtered.length) {
+        const p = document.createElement('p');
+        p.className = 'rj-muted-hint';
+        p.textContent = '没有匹配的模板。';
+        frag.append(p);
+      }
+      pickerList.replaceChildren(frag);
+      if (pickerCount) pickerCount.textContent = `已选 ${pickerList.querySelectorAll('input:checked').length} 个`;
+    };
+    const openPicker = () => {
+      if (!pickerDialog) return;
+      if (pickerSearch) pickerSearch.value = '';
+      renderPickerList();
+      if (!pickerDialog.open) pickerDialog.showModal();
+    };
+    document.getElementById('rj-batch-pick-templates')?.addEventListener('click', openPicker);
+    groupRowsEl?.addEventListener('click', event => {
+      if (event.target.closest('[data-open-tpl-picker]')) openPicker();
+    });
+    pickerSearch?.addEventListener('input', renderPickerList);
+    pickerList?.addEventListener('change', () => {
+      if (pickerCount) pickerCount.textContent = `已选 ${pickerList.querySelectorAll('input:checked').length} 个`;
+    });
+    document.getElementById('rj-tpl-picker-all')?.addEventListener('click', () => {
+      pickerList?.querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = true; });
+      if (pickerCount) pickerCount.textContent = `已选 ${pickerList?.querySelectorAll('input:checked').length || 0} 个`;
+    });
+    document.getElementById('rj-tpl-picker-none')?.addEventListener('click', () => {
+      pickerList?.querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = false; });
+      if (pickerCount) pickerCount.textContent = '已选 0 个';
+    });
+    document.getElementById('rj-tpl-picker-cancel')?.addEventListener('click', () => pickerDialog?.close());
+    document.getElementById('rj-tpl-picker-confirm')?.addEventListener('click', () => {
+      const checkedKeys = new Set([...(pickerList?.querySelectorAll('input:checked') || [])].map(el => el.value));
+      document.querySelectorAll('#rongjing-templates input[name="templateKeys"]').forEach(cb => {
+        cb.checked = checkedKeys.has(cb.value);
+      });
+      syncBatchStage();
+      pickerDialog?.close();
+    });
+    const templatesContainer = document.getElementById('rongjing-templates');
+    if (templatesContainer) new MutationObserver(syncBatchStage).observe(templatesContainer, { childList: true, subtree: true });
+    if (sourcesEl) new MutationObserver(syncBatchStage).observe(sourcesEl, { childList: true, characterData: true, subtree: true });
+    syncBatchStage();
+    // 4. 资料导出：PPT/Word/PDF 分段按钮双向同步 & 状态徽标
+    const docSeg = document.getElementById('rj-doc-format-seg');
+    const docSelect = document.querySelector('#rongjing-document-export select[name="format"]');
+    docSeg?.addEventListener('click', event => {
+      const btn = event.target.closest('button[data-doc-format]');
+      if (!btn) return;
+      if (docSelect) {
+        docSelect.value = btn.dataset.docFormat;
+        docSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      for (const item of docSeg.querySelectorAll('button[data-doc-format]')) {
+        item.setAttribute('aria-pressed', String(item === btn));
+      }
+    });
+    // 5. 拼图：快捷预设 2x1 ~ 4x2 / 自动适配
+    document.getElementById('rj-collage-presets')?.addEventListener('click', event => {
+      const btn = event.target.closest('button[data-preset]');
+      if (!btn) return;
+      const preset = btn.dataset.preset;
+      const rowsInput = rjForm.elements.namedItem('collageRows');
+      const colsInput = rjForm.elements.namedItem('collageCols');
+      const layoutSel = rjForm.elements.namedItem('collageLayout');
+      if (preset === 'auto') {
+        if (layoutSel) layoutSel.value = 'grid';
+        if (rowsInput) rowsInput.value = '2';
+        if (colsInput) colsInput.value = '2';
+      } else {
+        const [c, r] = preset.split('x');
+        if (layoutSel) layoutSel.value = 'grid';
+        if (rowsInput) rowsInput.value = r;
+        if (colsInput) colsInput.value = c;
+      }
+      for (const item of document.querySelectorAll('#rj-collage-presets button[data-preset]')) {
+        item.setAttribute('aria-pressed', String(item === btn));
+      }
+      rowsInput?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    // 6. 去水印：轻 / 中 / 强分段同步
+    const cleanSeg = document.getElementById('rj-clean-strength-seg');
+    const cleanSel = rjForm.elements.namedItem('cleanStrength');
+    cleanSeg?.addEventListener('click', event => {
+      const btn = event.target.closest('button[data-clean-strength]');
+      if (!btn) return;
+      if (cleanSel) {
+        cleanSel.value = btn.dataset.cleanStrength;
+        cleanSel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      for (const item of cleanSeg.querySelectorAll('button[data-clean-strength]')) {
+        item.setAttribute('aria-pressed', String(item === btn));
+      }
+    });
+    // 7. AI 背景生成结果显隐空态提示
+    const rjOut = document.getElementById('rongjing-output');
+    const aiEmpty = document.getElementById('rj-ai-empty-hint');
+    if (rjOut && aiEmpty) {
+      new MutationObserver(() => {
+        aiEmpty.hidden = rjOut.innerHTML.trim().length > 0;
+      }).observe(rjOut, { childList: true, subtree: true });
+    }
+  })();
+
   window.addEventListener('focus', () => wasm.refresh_auto_review_requirements());
   wasm.start();
 } catch {
