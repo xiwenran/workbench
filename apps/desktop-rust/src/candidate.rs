@@ -23,10 +23,12 @@ fn launch_bundle(check_profile: Option<PathBuf>, share_background: bool) -> Resu
     let exe = std::env::current_exe()?;
     let resources = bundled_resources(&exe, cfg!(target_os = "macos"))?;
     let renderer = resources.join("renderer");
-    for file in ["index.html", "loader.js", "workbench.css", "workbench.wasm"] {
-        if !renderer.join(file).is_file() {
-            return Err("候选应用的界面文件不完整".into());
-        }
+    let is_react = renderer.join("index.html").is_file() && renderer.join("assets").is_dir();
+    let is_wasm = ["index.html", "loader.js", "workbench.css", "workbench.wasm"]
+        .iter()
+        .all(|file| renderer.join(file).is_file());
+    if !is_react && !is_wasm {
+        return Err("候选应用的界面文件不完整".into());
     }
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     if check_profile.is_some() {
