@@ -7125,6 +7125,10 @@ dialog:not(#rongjing-template-dialog) fieldset > legend {
 #knowledge-page .knowledge-main-col > #knowledge-document {
   padding-bottom: 184px !important;
 }
+#knowledge-page #knowledge-document > * {
+  max-width: 760px !important;
+  margin-inline: auto !important;
+}
 #knowledge-page .knowledge-composer-bar {
   position: absolute !important;
   left: 50% !important;
