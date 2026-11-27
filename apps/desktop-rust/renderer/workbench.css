@@ -7085,3 +7085,246 @@ dialog:not(#rongjing-template-dialog) fieldset > legend {
   border-top: 1px solid rgba(28, 28, 30, 0.08);
 }
 .research-detail-card h4 { margin: 0 0 10px; font-size: 14px; }
+
+/* =========================================================
+   12. 细节精修（2026-11-27）：
+       模板配置隐藏多余移入回收区、内容雷达通栏底部聊天、
+       动态监控列表卡片化、设置页 GitHub/动态卡片按钮与规范统一
+   ========================================================= */
+
+/* 12.1 模板配置左下角不显示「移入回收区」（删除走顶部「批量删除」转发） */
+#rongjing-template-trash {
+  display: none !important;
+}
+
+/* 12.2 内容雷达底部聊天栏通栏对齐内容主区 */
+#research-page .research-scroll-area {
+  border-bottom: 1px solid rgba(28, 28, 30, 0.06);
+}
+#research-page .research-composer-bar {
+  width: calc(100% - 48px) !important;
+  max-width: none !important;
+  margin: 12px 24px 14px !important;
+}
+
+/* 12.3 内容雷达动态监控：左侧记录卡片化 + 顶栏控件精致化 */
+#research-page .research-monitor-bar {
+  background: #FFFFFF;
+  border: 1px solid rgba(28, 28, 30, 0.08);
+  border-radius: 12px;
+  padding: 12px 16px;
+  gap: 14px;
+}
+#research-page .research-monitor-bar label {
+  font-size: 12.5px;
+  color: rgba(28, 28, 30, 0.68);
+  font-weight: 500;
+}
+#research-page .research-monitor-bar select {
+  height: 34px;
+  padding: 0 28px 0 12px;
+  border: 1px solid rgba(28, 28, 30, 0.12);
+  border-radius: 9px;
+  background-color: #FFFFFF;
+  color: #1C1C1E;
+  font-size: 13px;
+}
+#research-page .research-monitor-bar .btn-primary {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+#research-page[data-research-section="monitor"] #research-list {
+  border-right: 0 !important;
+  padding: 0 !important;
+}
+#research-page[data-research-section="monitor"] #research-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#research-page[data-research-section="monitor"] #research-list ul li {
+  margin: 0;
+  padding: 0;
+}
+#research-page[data-research-section="monitor"] #research-list button[data-research-job] {
+  width: 100% !important;
+  height: auto !important;
+  padding: 12px 14px !important;
+  border: 1px solid rgba(28, 28, 30, 0.08) !important;
+  border-radius: 10px !important;
+  background: #FFFFFF !important;
+  box-shadow: none !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  gap: 4px !important;
+  text-align: left !important;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+#research-page[data-research-section="monitor"] #research-list button[data-research-job]:hover {
+  background: #F8F8FA !important;
+  border-color: rgba(28, 28, 30, 0.14) !important;
+}
+#research-page[data-research-section="monitor"] #research-list button[data-research-job][aria-pressed="true"] {
+  border-color: rgba(90, 124, 255, 0.45) !important;
+  background: rgba(90, 124, 255, 0.06) !important;
+}
+#research-page[data-research-section="monitor"] #research-list button[data-research-job] strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1C1C1E;
+  line-height: 1.4;
+}
+#research-page[data-research-section="monitor"] #research-list button[data-research-job] small {
+  font-size: 12px;
+  color: rgba(28, 28, 30, 0.52);
+}
+#research-page[data-research-section="monitor"] #research-detail h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #1C1C1E;
+}
+#research-page[data-research-section="monitor"] #research-detail > p {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: rgba(28, 28, 30, 0.60);
+  line-height: 1.6;
+}
+#research-page[data-research-section="monitor"] #research-detail button {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid rgba(28, 28, 30, 0.14);
+  border-radius: 9px;
+  background: #FFFFFF;
+  color: #1C1C1E;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* 12.4 设置页全部分区动态卡片（GitHub / 微信 / 侧栏 / 归档）统一视觉规范 */
+#settings-page .settings-card + .settings-card,
+#github-settings .settings-card + .settings-card {
+  margin-top: 16px;
+}
+#settings-page .settings-card .settings-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 16px !important;
+  min-height: 44px;
+  padding: 10px 0 !important;
+  border-bottom: 1px solid rgba(28, 28, 30, 0.06);
+}
+#settings-page .settings-card .settings-row:last-of-type {
+  border-bottom: 0;
+}
+#settings-page .settings-card .settings-row > span:first-child,
+#settings-page .settings-card .settings-row > label:first-child {
+  font-size: 13.5px;
+  color: #1C1C1E;
+  font-weight: 450;
+}
+#settings-page .settings-card a {
+  color: #5A7CFF !important;
+  text-decoration: none !important;
+  font-weight: 500;
+  margin-left: 6px;
+}
+#settings-page .settings-card a:hover {
+  text-decoration: underline !important;
+}
+#settings-page .settings-card details {
+  margin: 8px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid rgba(28, 28, 30, 0.07);
+  border-radius: 10px;
+  background: #FAFAFB;
+}
+#settings-page .settings-card details > summary {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: rgba(28, 28, 30, 0.72);
+  cursor: pointer;
+}
+#settings-page .settings-card details > p {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: rgba(28, 28, 30, 0.62);
+}
+#settings-page .settings-card .dialog-actions {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 8px !important;
+  margin-top: 14px !important;
+  padding-top: 12px;
+  border-top: 1px solid rgba(28, 28, 30, 0.06);
+}
+#settings-page .settings-card button:not(.settings-link-btn):not(.ui-switch) {
+  height: 32px !important;
+  padding: 0 14px !important;
+  border: 1px solid rgba(28, 28, 30, 0.14) !important;
+  border-radius: 9px !important;
+  background: #FFFFFF !important;
+  color: #1C1C1E !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+#settings-page .settings-card button:not(.settings-link-btn):not(.ui-switch):hover:not(:disabled) {
+  background: #F4F5F7 !important;
+}
+#settings-page .settings-card button.settings-primary,
+#settings-page .settings-card button.btn-primary {
+  background: #1C1C1E !important;
+  border-color: #1C1C1E !important;
+  color: #FFFFFF !important;
+}
+#settings-page .settings-card button.settings-primary:hover:not(:disabled),
+#settings-page .settings-card button.btn-primary:hover:not(:disabled) {
+  background: #2C2C2E !important;
+}
+#settings-page .settings-card button.btn-danger-ghost {
+  border-color: rgba(220, 38, 38, 0.30) !important;
+  color: #DC2626 !important;
+}
+#settings-page .settings-card button:disabled {
+  opacity: 0.45 !important;
+  cursor: default !important;
+}
+#github-settings .settings-card > label {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 16px;
+  padding: 8px 0;
+  font-size: 13.5px;
+  color: #1C1C1E;
+  white-space: nowrap;
+}
+#github-settings .settings-card select {
+  width: 280px;
+  max-width: 60%;
+  flex: 0 0 auto;
+  height: 34px;
+  padding: 0 28px 0 12px;
+  border: 1px solid rgba(28, 28, 30, 0.14);
+  border-radius: 9px;
+  background-color: #FFFFFF;
+  font-size: 13px;
+}
+#github-settings .settings-card > p {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: rgba(28, 28, 30, 0.54);
+}
