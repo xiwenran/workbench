@@ -48,7 +48,7 @@ export function ZhifaModule(props: { projectId: string | null; onOpenSettings: (
   const [scheduleDetail, setScheduleDetail] = useState<(typeof scheduleDetails)[number]["key"]>("upcoming");
   const detailId = useId();
   const openScheduleSettings = props.onOpenLegacySettings || props.onOpenSettings;
-  const remote = useZhifaRemoteWorkspace({ projectId: props.projectId, tab: "overview", workspace, onOpenSettings: openScheduleSettings, onSelectRemote: () => undefined });
+  const remote = useZhifaRemoteWorkspace({ projectId: props.projectId, tab: "overview", workspace, onOpenSettings: openScheduleSettings, onSelectRemote: () => undefined, active: props.conversation?.active });
   const rows: { key: Overview; label: string; value: string }[] = [
     { key: "status", label: "运行概况", value: remote.status ? remote.status.scheduler.running ? "运行中" : "已停止" : "尚未读取" },
     { key: "task", label: "当前任务", value: remote.stageLabel },

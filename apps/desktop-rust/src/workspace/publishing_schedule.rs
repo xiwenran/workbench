@@ -131,6 +131,40 @@ impl Workspace {
         before_write: impl FnOnce() -> Result<(), String>,
     ) -> Result<Value, String> {
         proposed.validate()?;
+        self.update_publishing_schedule(
+            Some(proposed.is_master_publisher),
+            Some(proposed.periods),
+            expected_revision,
+            before_write,
+        )
+    }
+
+    pub(crate) fn set_publishing_host(
+        &self,
+        enabled: bool,
+        expected_revision: &str,
+        before_write: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Value, String> {
+        self.update_publishing_schedule(Some(enabled), None, expected_revision, before_write)
+    }
+
+    pub(crate) fn save_publishing_periods(
+        &self,
+        periods: Value,
+        expected_revision: &str,
+        before_write: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Value, String> {
+        let periods = serde_json::from_value(periods).map_err(|_| "发布时段格式无效")?;
+        self.update_publishing_schedule(None, Some(periods), expected_revision, before_write)
+    }
+
+    fn update_publishing_schedule(
+        &self,
+        master: Option<bool>,
+        periods: Option<Vec<PublishingPeriod>>,
+        expected_revision: &str,
+        before_write: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Value, String> {
         let _lease = self
             .settings_guard
             .lock()
@@ -153,11 +187,12 @@ impl Workspace {
             *entry = json!({});
         }
         let current = entry.as_object_mut().ok_or("发布排期设置格式无效")?;
-        current.insert(
-            "isMasterPublisher".into(),
-            json!(proposed.is_master_publisher),
-        );
-        current.insert("periods".into(), json!(proposed.periods));
+        if let Some(master) = master {
+            current.insert("isMasterPublisher".into(), json!(master));
+        }
+        if let Some(periods) = periods {
+            current.insert("periods".into(), json!(periods));
+        }
         zhifa.insert(
             "scheduleRevision".into(),
             json!(uuid::Uuid::new_v4().to_string()),
@@ -220,4 +255,28 @@ fn publishing_schedule_defaults_off_and_rejects_stale_reenable() {
         "fixture-app"
     );
     assert_eq!(saved["hiddenSidebarModules"], json!(["research"]));
+}
+
+#[cfg(test)]
+#[test]
+fn publishing_host_and_period_changes_preserve_each_others_fields() {
+    let temporary = tempfile::tempdir().unwrap();
+    let path = dunce::canonicalize(temporary.path()).unwrap();
+    let workspace = Workspace::new(path.clone(), path.join("projects"));
+    let initial = workspace.publishing_schedule().unwrap();
+    let initial_revision = initial["revision"].as_str().unwrap();
+    let periods = json!([{"startTime":"08:20","endTime":"23:04","intervalMinutes":10}]);
+    let edited = workspace.save_publishing_periods(periods.clone(), initial_revision, || Ok(())).unwrap();
+    assert_eq!(edited["schedule"]["isMasterPublisher"], false);
+    assert!(workspace.set_publishing_host(true, initial_revision, || Ok(())).is_err());
+    let enabled = workspace
+        .set_publishing_host(true, edited["revision"].as_str().unwrap(), || Ok(()))
+        .unwrap();
+    assert_eq!(enabled["schedule"]["periods"], periods);
+    assert_eq!(enabled["schedule"]["isMasterPublisher"], true);
+    let edited_again = workspace
+        .save_publishing_periods(json!([]), enabled["revision"].as_str().unwrap(), || Ok(()))
+        .unwrap();
+    assert_eq!(edited_again["schedule"]["isMasterPublisher"], true);
+    assert_eq!(edited_again["schedule"]["periods"], json!([]));
 }

@@ -22,7 +22,7 @@ import type { IntegrationConnectionResult, IntegrationSecretName, RongjingSettin
 import type { ZhifaBackup, ZhifaBackupPreview } from "@core/zhifa-backup.js";
 import type { RongjingWorkspace, RongjingTemplateInput, RongjingBatchInput, RongjingJob, RongjingOperationInput, RongjingAsset, RongjingCollageTemplate, RongjingPreviewInput, RongjingPreviewJob } from "@core/rongjing-workspace.js";
 import type { RongjingBackupResult, RongjingRestorePlan, RongjingRestoreResult, RongjingRestoreCommitInput, RongjingCacheStats, RongjingCachePlan, RongjingCacheResult } from "@core/rongjing-backup.js";
-import type { ZhifaPlatform, ZhifaSource, ZhifaScanResult, ZhifaAccounts, ZhifaRecordPage, ZhifaImportInput, ZhifaImportPreview, ZhifaImportJob, ZhifaIntegrationStatus, ZhifaWorkspaceState, ZhifaWorkspaceSnapshot, ZhifaUploadSession, ZhifaMusicItem, ZhifaMusicLibrary, ZhifaMusicValidation, ZhifaScheduleValidation } from "@core/zhifa-integration-types.js";
+import type { ZhifaPlatform, ZhifaSource, ZhifaScanResult, ZhifaAccounts, ZhifaRecordPage, ZhifaImportInput, ZhifaImportPreview, ZhifaImportJob, ZhifaIntegrationStatus, ZhifaWorkspaceState, ZhifaWorkspaceSnapshot, ZhifaUploadSession, ZhifaMusicItem, ZhifaMusicLibrary, ZhifaMusicValidation, ZhifaScheduleValidation, ZhifaSchedulerStatus } from "@core/zhifa-integration-types.js";
 import type { ZhifaIntegrationService } from "@core/zhifa-integration.js";
 import type { DraftInput, LocalDraft, DraftImage } from "@core/zhifa-preparation.js";
 import type { LocalPlan, PlanInput, PlanPreview } from "@core/zhifa-planning.js";
@@ -93,7 +93,18 @@ function emitProgress(progress: SkillRunProgress) {
 // ── 导出的 API 对象（匹配 WorkbenchApi 接口） ─────────────────────────
 
 let cachedPublishingProjectId = "";
-let cachedScheduleRevision = "";
+
+type ZhifaSettingsView = ZhifaSettings & { scheduleRevision?: string; scheduleReadError?: string };
+export type WorkbenchZhifaScheduler = ZhifaSchedulerStatus & { scheduleRevision?: string };
+type NativeZhifaSchedule = { schedule: ZhifaSettings["schedule"]; revision: string };
+type NativeScheduleChange = { type: "setPublishingHost"; enabled: boolean } | { type: "saveSchedulePeriods"; periods: ZhifaSettings["schedule"]["periods"] };
+
+function requireNativeZhifaSchedule(value: NativeZhifaSchedule): NativeZhifaSchedule {
+  if (!value?.revision || typeof value.revision !== "string" || typeof value.schedule?.isMasterPublisher !== "boolean" || !Array.isArray(value.schedule.periods)) {
+    throw new Error("无法核对发布排期设置，请重新读取。");
+  }
+  return value;
+}
 
 async function resolvePublishingProjectId(explicitId?: string): Promise<string> {
   if (explicitId) {
@@ -135,15 +146,15 @@ function defaultZhifaSettings(): ZhifaSettings {
   };
 }
 
-async function readTauriZhifaSettings(projectId?: string): Promise<ZhifaSettings> {
+async function readTauriZhifaSettings(projectId?: string): Promise<ZhifaSettingsView> {
   const project = await resolvePublishingProjectId(projectId);
-  if (!project) return defaultZhifaSettings();
+  if (!project) throw new Error("发布工作区尚未准备好，请重新打开设置。");
   const [yixiaoerRes, scheduleRes, feishuRes] = await Promise.all([
     tauriInvoke<{ teamId?: string; clientId?: string; entry?: string }>("workbench_yixiaoer_settings", { project, action: { type: "read" } }).catch(() => null),
-    tauriInvoke<{ schedule?: { periods?: ZhifaSettings["schedule"]["periods"]; isMasterPublisher?: boolean }; revision?: string }>("workbench_yixiaoer_settings", { project, action: { type: "readSchedule" } }).catch(() => null),
+    tauriInvoke<NativeZhifaSchedule>("workbench_yixiaoer_settings", { project, action: { type: "readSchedule" } })
+      .then(requireNativeZhifaSchedule).catch(cause => ({ error: cause instanceof Error ? cause.message : String(cause) })),
     tauriInvoke<{ appId?: string; tableId?: string; xiaohongshuTableId?: string; douyinTableId?: string; wikiUrl?: string; entries?: Record<string, string> }>("workbench_feishu_settings", { project, action: { type: "read" } }).catch(() => null)
   ]);
-  if (typeof scheduleRes?.revision === "string") cachedScheduleRevision = scheduleRes.revision;
   const isSet = (state?: string) => state === "saved" || state === "session";
   const base = defaultZhifaSettings();
   return {
@@ -170,12 +181,7 @@ async function readTauriZhifaSettings(projectId?: string): Promise<ZhifaSettings
         }
       }
     },
-    schedule: {
-      periods: Array.isArray(scheduleRes?.schedule?.periods) && scheduleRes.schedule.periods.length
-        ? scheduleRes.schedule.periods
-        : base.schedule.periods,
-      isMasterPublisher: Boolean(scheduleRes?.schedule?.isMasterPublisher)
-    }
+    ...("error" in scheduleRes ? { scheduleReadError: scheduleRes.error } : { schedule: scheduleRes.schedule, scheduleRevision: scheduleRes.revision })
   };
 }
 
@@ -206,20 +212,6 @@ async function updateTauriZhifaSettings(patch: ZhifaSettingsPatch): Promise<Zhif
           xiaohongshuTableId: patch.feishu.tables?.xiaohongshu?.tableId ?? current.feishu.tables.xiaohongshu.tableId,
           douyinTableId: patch.feishu.tables?.douyin?.tableId ?? current.feishu.tables.douyin.tableId
         }
-      }
-    });
-  }
-  if (patch.schedule) {
-    const current = await readTauriZhifaSettings(project);
-    await tauriInvoke("workbench_yixiaoer_settings", {
-      project,
-      action: {
-        type: "saveSchedule",
-        schedule: {
-          periods: patch.schedule.periods ?? current.schedule.periods,
-          isMasterPublisher: patch.schedule.isMasterPublisher ?? current.schedule.isMasterPublisher
-        },
-        expectedRevision: cachedScheduleRevision
       }
     });
   }
@@ -263,7 +255,7 @@ export const workbenchApi = {
   getZhifaMusicCategories: (projectId: string, accountId: string, signal?: AbortSignal) => api<ZhifaMusicItem[]>("GET", `/api/zhifa/music/categories?${new URLSearchParams({ projectId, accountId })}`, undefined, signal),
   getZhifaMusicLibrary: (projectId: string, accountId: string, input: { keyword?: string; nextPage?: string; categoryId?: string; categoryName?: string } = {}, signal?: AbortSignal) => api<ZhifaMusicLibrary>("POST", "/api/zhifa/music/library", { ...input, projectId, accountId }, signal),
   validateZhifaMusic: (projectId: string, accountId: string, music: { id: string; text: string }, signal?: AbortSignal) => api<ZhifaMusicValidation>("POST", "/api/zhifa/music/validate", { projectId, accountId, music }, signal),
-  getZhifaStatus: (projectId: string) => api<ZhifaIntegrationStatus>("GET", `/api/zhifa/status?projectId=${encodeURIComponent(projectId)}`),
+  getZhifaStatus: (projectId: string) => api<ZhifaIntegrationStatus & { scheduler: WorkbenchZhifaScheduler }>("GET", `/api/zhifa/status?projectId=${encodeURIComponent(projectId)}`),
   registerZhifaSource: (projectId: string, relativePath: string) => api<ZhifaSource>("POST", "/api/zhifa/sources", { projectId, relativePath }),
   scanZhifaSources: (projectId: string, sourceIds: string[]) => api<ZhifaScanResult>("POST", "/api/zhifa/scan", { projectId, sourceIds }),
   listZhifaAccounts: (projectId: string) => api<ZhifaAccounts>("GET", `/api/zhifa/accounts?projectId=${encodeURIComponent(projectId)}`),
@@ -294,8 +286,8 @@ export const workbenchApi = {
   previewZhifaImport: (projectId: string, records: ZhifaImportInput[]) => api<ZhifaImportPreview>("POST", "/api/zhifa/import/preview", { projectId, records }),
   confirmZhifaImport: (projectId: string, previewId: string) => api<{ jobId: string }>("POST", "/api/zhifa/import/confirm", { projectId, previewId }),
   getZhifaImportJob: (projectId: string, jobId: string) => api<ZhifaImportJob>("GET", `/api/zhifa/import/jobs/${encodeURIComponent(jobId)}?projectId=${encodeURIComponent(projectId)}`),
-  startZhifaScheduler: (projectId: string, platforms: ZhifaPlatform[]) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/start", { projectId, platforms }),
-  stopZhifaScheduler: (projectId: string) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/stop", { projectId }),
+  startZhifaScheduler: (projectId: string, platforms: ZhifaPlatform[], expectedRevision?: string) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/start", { projectId, platforms, expectedRevision }),
+  stopZhifaScheduler: (projectId: string, expectedRevision?: string) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/stop", { projectId, expectedRevision }),
   publishZhifaRecord: (projectId: string, recordId?: string, recovery?: import("@core/zhifa-integration-types.js").ZhifaRecoveryConfirmation, platform?: ZhifaPlatform) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/publish", { projectId, recordId, recovery, platform }),
   createRongjingBackup: () => api<RongjingBackupResult>("POST", "/api/rongjing/backups"),
   uploadRongjingRestoreArchive: (file: Blob, signal?: AbortSignal) => api<{ archiveId: string; bytes: number; sha256: string }>("POST", "/api/rongjing/restore-uploads", file, signal, "application/zip"),
@@ -346,12 +338,21 @@ export const workbenchApi = {
   },
   getRongjingSettings: () => api<RongjingSettings>("GET", "/api/settings/integrations/rongjing"),
   updateRongjingSettings: (patch: RongjingSettingsPatch) => api<RongjingSettings>("PATCH", "/api/settings/integrations/rongjing", patch),
-  getZhifaSettings: async (): Promise<ZhifaSettings> => {
-    if (isTauriRuntime()) return readTauriZhifaSettings();
+  getZhifaSettings: async (projectId?: string): Promise<ZhifaSettingsView> => {
+    if (isTauriRuntime()) return readTauriZhifaSettings(projectId);
     return api<ZhifaSettings>("GET", "/api/settings/integrations/zhifa");
   },
+  async saveNativeZhifaSchedule(projectId: string, change: NativeScheduleChange, expectedRevision: string) {
+    if (!expectedRevision) throw new Error("无法核对发布排期设置，请重新读取。");
+    return requireNativeZhifaSchedule(await tauriInvoke<NativeZhifaSchedule>("workbench_yixiaoer_settings", {
+      project: projectId, action: { ...change, expectedRevision }
+    }));
+  },
   updateZhifaSettings: async (patch: ZhifaSettingsPatch): Promise<ZhifaSettings> => {
-    if (isTauriRuntime()) return updateTauriZhifaSettings(patch);
+    if (isTauriRuntime()) {
+      if (patch.schedule) throw new Error("请在发布设置中重新读取后保存排期。");
+      return updateTauriZhifaSettings(patch);
+    }
     return api<ZhifaSettings>("PATCH", "/api/settings/integrations/zhifa", patch);
   },
   previewLocalPlan(projectId: string, input: PlanInput) {

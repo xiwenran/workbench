@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { ZhifaAccount, ZhifaAccounts, ZhifaImportInput, ZhifaImportJob, ZhifaImportPreview, ZhifaIntegrationStatus, ZhifaPlatform, ZhifaRecord, ZhifaScanResult, ZhifaScheduleValidation, ZhifaRecoveryConfirmation, ZhifaSchedulerStatus } from "@core/zhifa-integration-types.js";
-import { getWorkbenchApi } from "../../lib/workbench-api.js";
+import { getWorkbenchApi, type WorkbenchZhifaScheduler } from "../../lib/workbench-api.js";
+import { isTauriRuntime } from "../../lib/tauri-bridge.js";
 import { WorkbenchSelect } from "../WorkbenchSelect.js";
 import { WorkbenchFileField } from "../WorkbenchFileField.js";
 import { WorkbenchModal } from "../WorkbenchModal.js";
 import { ConfirmDialog } from "../ConfirmDialog.js";
 import type { useZhifaWorkspaceState } from "./zhifa-workspace-types.js";
+import { schedulerConfirmation } from "./scheduler-confirmation.js";
 
 const platformOf = (account: ZhifaAccount): ZhifaPlatform | null => /抖音|douyin/i.test(account.platformName) ? "douyin" : /小红书|xiaohongshu|xhs/i.test(account.platformName) ? "xiaohongshu" : null;
 const platformOfRecord = (record: ZhifaRecord): ZhifaPlatform | undefined => {
@@ -20,9 +22,10 @@ function scheduleLabels(schedule: unknown): string[] {
 }
 
 /** 原工作台的业务片段，嵌入同一总览／发布／导入布局；不创建第二套应用导航。 */
-export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSettings, onSelectRemote }: { projectId: string | null; tab: "overview" | "publish" | "import"; workspace: ReturnType<typeof useZhifaWorkspaceState>; onOpenSettings: () => void; onSelectRemote: () => void }) {
+export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSettings, onSelectRemote, active = true }: { projectId: string | null; tab: "overview" | "publish" | "import"; workspace: ReturnType<typeof useZhifaWorkspaceState>; onOpenSettings: () => void; onSelectRemote: () => void; active?: boolean }) {
   const api = getWorkbenchApi();
-  const [status, setStatus] = useState<ZhifaIntegrationStatus>();
+  const tauri = isTauriRuntime();
+  const [status, setStatus] = useState<ZhifaIntegrationStatus & { scheduler: WorkbenchZhifaScheduler }>();
   const [accounts, setAccounts] = useState<ZhifaAccounts>();
   const [scan, setScan] = useState<ZhifaScanResult>();
   const [records, setRecords] = useState<ZhifaRecord[]>([]);
@@ -50,6 +53,7 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
   const activeProject = useRef(projectId);
   activeProject.current = projectId;
   const recordsRequest = useRef(0);
+  const statusRequest = useRef(0);
   const statusProject = useRef<string | null>(null);
   const notes = scan?.topics.flatMap((topic) => topic.notes) ?? [];
   const selectedNote = notes.find((note) => note.noteKey === workspace.state.selectedNoteKey);
@@ -61,7 +65,20 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
     const key = `${record.xiaohongshuAccount ? `小红书：${record.xiaohongshuAccount}` : ""}${record.douyinAccount ? ` 抖音：${record.douyinAccount}` : ""}`.trim() || "未设置账号";
     recordGroups.set(key, [...recordGroups.get(key) ?? [], record]);
   }
-  async function refreshStatus() { if (!projectId || activeProject.current !== projectId) return; const version = epoch.current; const value = await api.getZhifaStatus(projectId); if (version === epoch.current && activeProject.current === projectId) { statusProject.current = projectId; setStatus(value); } }
+  async function refreshStatus() {
+    if (!projectId || activeProject.current !== projectId) return;
+    const version = epoch.current, request = ++statusRequest.current;
+    const current = () => version === epoch.current && activeProject.current === projectId && (!tauri || request === statusRequest.current);
+    try {
+      const value = await api.getZhifaStatus(projectId);
+      if (tauri && !value.scheduler.scheduleRevision) throw new Error("无法核对定时服务状态，请刷新后重试。");
+      if (current()) { statusProject.current = projectId; setStatus(value); }
+    } catch (cause) {
+      if (!current()) return;
+      if (tauri) { statusProject.current = null; setStatus(undefined); }
+      throw cause;
+    }
+  }
   async function action(run: () => Promise<void>) {
     const version = epoch.current; setBusy(true); setError(""); setNotice("");
     try { await run(); } catch (cause) { if (version === epoch.current) setError(message(cause)); }
@@ -83,9 +100,17 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
     ++epoch.current;
     statusProject.current = null;
     setStatus(undefined); setAccounts(undefined); setScan(undefined); setRecords([]); setCursor(null); setHasMore(false); setPreview(undefined); setJob(undefined); setError(""); setNotice(""); setConfirm(undefined); setRecoveryOpen(false); setRecordGroup(""); setSourcePath(""); setImage(0); setBusy(false);
-    if (projectId) void action(refreshStatus);
+    if (projectId && !tauri) void action(refreshStatus);
     return () => { ++epoch.current; };
   }, [projectId]);
+  useEffect(() => {
+    if (!tauri || !active || !projectId) return;
+    statusProject.current = null;
+    setStatus(undefined);
+    setConfirm(undefined);
+    void action(refreshStatus);
+    return () => { ++statusRequest.current; };
+  }, [tauri, active, projectId]);
   useEffect(() => {
     if (tab !== "import" || !projectId || !workspace.ready || !workspace.state.sourceIds.length) return;
     const version = epoch.current; let live = true;
@@ -101,10 +126,10 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
     setJob(status.imports.find((task) => task.state === "running") ?? status.imports.at(-1));
   }, [status?.imports, job?.id]);
   useEffect(() => {
-    if (!projectId || !status?.scheduler.running) return;
+    if (!projectId || !status?.scheduler.running || (tauri && !active)) return;
     const timer = window.setInterval(() => { if (!document.hidden) void refreshStatus().catch((cause) => setError(message(cause))); }, 10000);
     return () => window.clearInterval(timer);
-  }, [projectId, status?.scheduler.running]);
+  }, [projectId, status?.scheduler.running, tauri ? active : true]);
   useEffect(() => {
     if (!projectId || !job || job.state !== "running") return;
     const version = epoch.current; let stopped = false; let timer: ReturnType<typeof setTimeout>;
@@ -207,7 +232,41 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
   const channels = status?.scheduler.channels;
   const yixiaoerRunning = channels?.yixiaoer.running ?? status?.scheduler.running;
   const scheduledCount = channels?.yixiaoer.scheduledCount ?? status?.scheduler.scheduledCount;
-  const controls = <div className="zf-workspace-controls"><div className="zf-toolbar-status"><span data-running={yixiaoerRunning === undefined ? undefined : String(yixiaoerRunning)}>{status ? `蚁小二 ${yixiaoerRunning ? "运行中" : "已停止"}` : "尚未读取"}</span><span>排队 <b>{scheduledCount ?? "—"}</b></span><span className="zf-next-check">下次检查 <b>{status?.scheduler.nextCheck ? dateLabel(status.scheduler.nextCheck) : "—"}</b></span></div><div className="zf-toolbar-actions"><button type="button" disabled={busy || !projectId} onClick={() => void action(async () => { await refreshStatus(); if (tab === "publish" && status?.configured.feishu) await loadRecords(); })}>刷新</button><button type="button" disabled={busy || !configured || yixiaoerRunning} onClick={() => projectId && setConfirm({ label: "确认启动小红书定时服务", actionLabel: "启动服务", description: "启动后会处理已到时间且获准发布的小红书记录。抖音自动调度暂不支持。", run: async () => { await api.startZhifaScheduler(projectId, ["xiaohongshu"]); await refreshStatus(); } })}>启动</button><button type="button" disabled={busy || !status?.scheduler.running} onClick={() => projectId && void action(async () => { await api.stopZhifaScheduler(projectId); await refreshStatus(); })}>停止</button><button type="button" className="zf-primary" disabled={busy || !configured} onClick={() => requestPublish()}>立即补发</button></div>{status && !configured && <div className="zf-setup-hint"><span>{[!status.configured.feishu && "飞书", !status.configured.yixiaoer && "发布账号"].filter(Boolean).join("、")}未连接</span><button type="button" onClick={onOpenSettings}>去设置</button></div>}</div>;
+  const schedule = status?.scheduler.schedule;
+  const hostEnabled = schedule && typeof schedule === "object" && "isMasterPublisher" in schedule && typeof schedule.isMasterPublisher === "boolean"
+    ? schedule.isMasterPublisher : undefined;
+  const schedulerRevision = status?.scheduler.scheduleRevision;
+  const supportedPlatforms = status?.capabilities.schedulerPlatforms ?? [];
+  function requestScheduler(enabled: boolean) {
+    if (!projectId) return;
+    if (!tauri) {
+      if (enabled) setConfirm({ label: "确认启动小红书定时服务", actionLabel: "启动服务", description: "启动后会处理已到时间且获准发布的小红书记录。抖音自动调度暂不支持。", run: async () => { await api.startZhifaScheduler(projectId, ["xiaohongshu"]); await refreshStatus(); } });
+      else void action(async () => { await api.stopZhifaScheduler(projectId); await refreshStatus(); });
+      return;
+    }
+    if (!schedulerRevision || hostEnabled === undefined || enabled && !supportedPlatforms.length) return;
+    const prompt = schedulerConfirmation(enabled, supportedPlatforms);
+    setConfirm({ label: prompt.title, actionLabel: prompt.confirmLabel, description: prompt.message, run: async () => {
+      const version = epoch.current;
+      try {
+        const scheduler: WorkbenchZhifaScheduler = enabled
+          ? await api.startZhifaScheduler(projectId, supportedPlatforms, schedulerRevision)
+          : await api.stopZhifaScheduler(projectId, schedulerRevision);
+        if (!scheduler.scheduleRevision) throw new Error("无法核对定时服务状态，请刷新后核对结果。");
+        if (version !== epoch.current) return;
+        ++statusRequest.current;
+        setStatus(previous => previous ? { ...previous, scheduler } : previous);
+      } catch (cause) {
+        if (version === epoch.current) { ++statusRequest.current; statusProject.current = null; setStatus(undefined); }
+        throw cause;
+      }
+    } });
+  }
+  const startBlocked = tauri
+    ? !schedulerRevision || hostEnabled !== false || !supportedPlatforms.length || !status?.capabilities.publisherControl
+    : !configured || yixiaoerRunning;
+  const stopBlocked = tauri ? !schedulerRevision || hostEnabled !== true : !status?.scheduler.running;
+  const controls = <div className="zf-workspace-controls"><div className="zf-toolbar-status"><span data-running={yixiaoerRunning === undefined ? undefined : String(yixiaoerRunning)}>{status ? `蚁小二 ${yixiaoerRunning ? "运行中" : "已停止"}` : "尚未读取"}</span><span>排队 <b>{scheduledCount ?? "—"}</b></span><span className="zf-next-check">下次检查 <b>{status?.scheduler.nextCheck ? dateLabel(status.scheduler.nextCheck) : "—"}</b></span></div><div className="zf-toolbar-actions"><button type="button" disabled={busy || !projectId} onClick={() => void action(async () => { await refreshStatus(); if (tab === "publish" && status?.configured.feishu) await loadRecords(); })}>刷新</button><button type="button" disabled={busy || startBlocked} onClick={() => requestScheduler(true)}>启动</button><button type="button" disabled={busy || stopBlocked} onClick={() => requestScheduler(false)}>停止</button><button type="button" className="zf-primary" disabled={busy || !configured} onClick={() => requestPublish()}>立即补发</button></div>{status && !configured && <div className="zf-setup-hint"><span>{[!status.configured.feishu && "飞书", !status.configured.yixiaoer && "发布账号"].filter(Boolean).join("、")}未连接</span><button type="button" onClick={onOpenSettings}>去设置</button></div>}</div>;
   const recoveryItem = status?.scheduler.recoveryRequired?.[0];
   const feedback = <>{error && <p className="zf-feedback zf-error" role="alert">{error}<button type="button" onClick={onOpenSettings}>检查设置</button></p>}{notice && <p className="zf-feedback" role="status">{notice}</p>}<ConfirmDialog open={Boolean(confirm)} title={confirm?.label ?? ""} message={confirm?.description ?? ""}
     confirmLabel={confirm?.actionLabel} busy={busy} onCancel={() => setConfirm(undefined)}

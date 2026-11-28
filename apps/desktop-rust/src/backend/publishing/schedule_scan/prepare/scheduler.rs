@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     backend::{
-        publishing::{feishu::read_settings_root, optional_json},
+        publishing::{optional_json, yixiaoer},
         Backend, Body,
     },
     workspace::write_json,
@@ -35,6 +35,7 @@ mod policy;
 const QUEUE: &str = "publishing-scheduled-approvals.json";
 const FOLLOWUP_MS: i64 = 60_000;
 const MAX_FOLLOWUP_FAILURES: u8 = 3;
+const AUTOMATIC_PLATFORMS: [&str; 2] = ["xiaohongshu", "douyin"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::backend) enum ScheduleAction {
@@ -45,6 +46,16 @@ pub(in crate::backend) enum ScheduleAction {
     Stop,
     Dispatch,
     ZhifaPublish,
+    ZhifaStart,
+    ZhifaStop,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ZhifaControl {
+    project_id: String,
+    platforms: Option<Vec<String>>,
+    expected_revision: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -149,6 +160,16 @@ pub(in crate::backend) async fn handle(
     body: Incoming,
     action: ScheduleAction,
 ) -> Response<Body> {
+    if matches!(action, ScheduleAction::ZhifaStart | ScheduleAction::ZhifaStop) {
+        let request = match body_json::<ZhifaControl>(body).await {
+            Ok(request) => request,
+            Err(reply) => return reply,
+        };
+        return respond("发布调度操作失败", move || {
+            control_zhifa(&backend, request, action == ScheduleAction::ZhifaStart)
+        })
+        .await;
+    }
     if action == ScheduleAction::ZhifaPublish {
         let request = match body_json::<ZhifaPublish>(body).await {
             Ok(request) => request,
@@ -353,9 +374,7 @@ pub(in crate::backend) fn start(backend: &Arc<Backend>) -> std::io::Result<std::
 }
 
 pub(in crate::backend::publishing) fn state(backend: &Backend) -> &'static str {
-    if backend.closing.load(Ordering::Acquire)
-        || backend.publishing_scheduler.get().is_none_or(|worker| worker.is_finished())
-    {
+    if !worker_available(backend) {
         return "stopped";
     }
     match policy::active(backend) {
@@ -365,53 +384,72 @@ pub(in crate::backend::publishing) fn state(backend: &Backend) -> &'static str {
     }
 }
 
+fn worker_available(backend: &Backend) -> bool {
+    !backend.closing.load(Ordering::Acquire)
+        && backend.publishing_scheduler.get().is_some_and(|worker| !worker.is_finished())
+}
+
+fn set_host(
+    backend: &Backend,
+    project: &str,
+    enabled: bool,
+    expected_revision: Option<String>,
+) -> Result<Value, String> {
+    let revision = match expected_revision {
+        Some(revision) => revision,
+        None => backend.workspace.publishing_schedule()?["revision"]
+            .as_str()
+            .ok_or("发布设置版本无法读取")?
+            .to_owned(),
+    };
+    yixiaoer::apply_settings(
+        backend,
+        project,
+        yixiaoer::SettingsAction::SetPublishingHost { enabled, expected_revision: revision },
+    )
+}
+
+fn control_zhifa(backend: &Backend, request: ZhifaControl, enabled: bool) -> Result<Value, String> {
+    let project = &request.project_id;
+    if !super::is_thread_id(project) {
+        return Err("发布项目编号无效".into());
+    }
+    if let Some(platforms) = request.platforms {
+        if platforms.is_empty() || platforms.len() > AUTOMATIC_PLATFORMS.len() {
+            return Err("请提供有效的发布平台".into());
+        }
+        for platform in &platforms {
+            super::platform(platform)?;
+        }
+        if enabled && AUTOMATIC_PLATFORMS.iter().any(|supported| {
+            !platforms.iter().any(|platform| platform.as_str() == *supported)
+        }) {
+            return Err("发布主机统一管理小红书和抖音，请刷新后确认完整平台范围".into());
+        }
+    }
+    let settings = set_host(backend, project, enabled, request.expected_revision)?;
+    let queue = read_queue(&backend.engine.app_data);
+    let (queue, warning) = match &queue {
+        Ok((_, queue)) => (Some(queue), Value::Null),
+        Err(message) => (None, json!({"stage":"review","detail":message})),
+    };
+    Ok(zhifa_scheduler_view(backend, queue, project, warning, &settings))
+}
+
 fn control_scheduler(backend: &Backend, action: ScheduleAction) -> Result<Value, String> {
     if backend.closing.load(Ordering::Acquire) {
         return Err("工作台正在关闭".into());
     }
     if matches!(action, ScheduleAction::Start | ScheduleAction::Stop) {
-        let enabled = action == ScheduleAction::Start;
-        let app_data = &backend.engine.app_data;
-        let (mut settings, _) = read_settings_root(app_data)?;
-        if !settings.is_object() {
-            settings = json!({});
-        }
-        let integrations = settings
-            .as_object_mut()
-            .unwrap()
-            .entry("integrations")
-            .or_insert_with(|| json!({}));
-        if !integrations.is_object() {
-            *integrations = json!({});
-        }
-        let zhifa = integrations
-            .as_object_mut()
-            .unwrap()
-            .entry("zhifa")
-            .or_insert_with(|| json!({}));
-        if !zhifa.is_object() {
-            *zhifa = json!({});
-        }
-        let schedule = zhifa
-            .as_object_mut()
-            .unwrap()
-            .entry("schedule")
-            .or_insert_with(|| json!({}));
-        if !schedule.is_object() {
-            *schedule = json!({});
-        }
-        schedule
-            .as_object_mut()
-            .unwrap()
-            .insert("isMasterPublisher".into(), json!(enabled));
-        write_json(&app_data.join("settings.json"), &settings)
-            .map_err(|err| format!("保存发布调度设置失败：{err}"))?;
-    }
-    if matches!(action, ScheduleAction::Start | ScheduleAction::Dispatch) {
+        let project = backend.workspace.registered_business_id("publishing")
+            .map_err(|_| "发布工作区归属无法核对")?
+            .ok_or("发布工作区未登记")?;
+        set_host(backend, &project, action == ScheduleAction::Start, None)?;
+    } else if action == ScheduleAction::Dispatch {
         if let Some(worker) = backend.publishing_scheduler.get() {
             worker.thread().unpark();
         }
-        if action == ScheduleAction::Dispatch && backend.engine.app_data.join(QUEUE).exists() {
+        if backend.engine.app_data.join(QUEUE).exists() {
             let _ = tick(backend);
         }
     }
@@ -474,19 +512,19 @@ fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, Str
         } else {
             "当前不在配置的发布时段"
         };
-        return Ok(zhifa_scheduler_view(backend, Some(&queue), project, json!({
+        return zhifa_view(backend, Some(&queue), project, json!({
             "stage": "idle",
             "detail": detail
-        })));
+        }));
     };
     if !job.waiting(now) {
-        return Ok(zhifa_scheduler_view(backend, Some(&queue), project, job.progress()));
+        return zhifa_view(backend, Some(&queue), project, job.progress());
     }
     execute_job(backend, &dir, job, now, &current)?;
     let (_, queue) = read_queue(app_data)?;
     current()?;
     let job = queue.jobs.get(&job.id).ok_or("原排期记录已变化，请核对回执")?;
-    Ok(zhifa_scheduler_view(backend, Some(&queue), project, job.progress()))
+    zhifa_view(backend, Some(&queue), project, job.progress())
 }
 
 fn zhifa_job<'a>(
@@ -522,16 +560,27 @@ fn zhifa_job<'a>(
 
 pub(in crate::backend::publishing) fn zhifa_status(backend: &Backend, project: &str) -> Result<Value, String> {
     if project.is_empty() {
-        return Ok(zhifa_scheduler_view(backend, None, project, Value::Null));
+        return zhifa_view(backend, None, project, Value::Null);
     }
     let anchor = ProjectAnchor::open(backend, project).map_err(|(_, message)| message)?;
     let (_, queue) = read_queue(&backend.engine.app_data)?;
     super::verify_scope(backend, &anchor, project)?;
-    Ok(zhifa_scheduler_view(backend, Some(&queue), project, Value::Null))
+    zhifa_view(backend, Some(&queue), project, Value::Null)
 }
 
-fn zhifa_scheduler_view(backend: &Backend, queue: Option<&Queue>, project: &str, progress: Value) -> Value {
-    let running = state(backend) == "running";
+fn zhifa_view(backend: &Backend, queue: Option<&Queue>, project: &str, progress: Value) -> Result<Value, String> {
+    let settings = backend.workspace.publishing_schedule()?;
+    Ok(zhifa_scheduler_view(backend, queue, project, progress, &settings))
+}
+
+fn zhifa_scheduler_view(
+    backend: &Backend,
+    queue: Option<&Queue>,
+    project: &str,
+    progress: Value,
+    settings: &Value,
+) -> Value {
+    let running = worker_available(backend) && settings["schedule"]["isMasterPublisher"] == true;
     let now = now_ms();
     let mut queued = queue.into_iter()
         .flat_map(|queue| queue.jobs.values())
@@ -546,12 +595,13 @@ fn zhifa_scheduler_view(backend: &Backend, queue: Option<&Queue>, project: &str,
     })).collect::<Vec<_>>();
     json!({
         "running": running,
-        "activePlatforms": if running { json!(["xiaohongshu", "douyin"]) } else { json!([]) },
+        "activePlatforms": if running { json!(AUTOMATIC_PLATFORMS) } else { json!([]) },
         "nextCheck": Value::Null,
         "scheduledCount": scheduled_tasks.len(),
         "scheduledTasks": scheduled_tasks,
         "recoveryRequired": [],
-        "schedule": Value::Null,
+        "schedule": settings["schedule"],
+        "scheduleRevision": settings["revision"],
         "recentLogs": [],
         "currentProgress": progress
     })

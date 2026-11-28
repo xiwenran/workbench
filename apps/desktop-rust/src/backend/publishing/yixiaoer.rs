@@ -48,6 +48,8 @@ pub(crate) enum SettingsAction {
     Check,
     ReadSchedule,
     SaveSchedule { schedule: PublishingSchedule, expected_revision: String },
+    SetPublishingHost { enabled: bool, expected_revision: String },
+    SaveSchedulePeriods { periods: Value, expected_revision: String },
 }
 
 #[derive(PartialEq, Eq)]
@@ -185,8 +187,15 @@ pub(in crate::backend) fn apply_settings(
         SettingsAction::ReadSchedule => return backend.workspace.publishing_schedule(),
         SettingsAction::SaveSchedule { schedule, expected_revision } => {
             let saved = backend.workspace.save_publishing_schedule(schedule, &expected_revision, current)?;
-            settings.change_generation();
-            return Ok(saved);
+            return Ok(schedule_saved(backend, &mut settings, saved));
+        }
+        SettingsAction::SetPublishingHost { enabled, expected_revision } => {
+            let saved = backend.workspace.set_publishing_host(enabled, &expected_revision, current)?;
+            return Ok(schedule_saved(backend, &mut settings, saved));
+        }
+        SettingsAction::SaveSchedulePeriods { periods, expected_revision } => {
+            let saved = backend.workspace.save_publishing_periods(periods, &expected_revision, current)?;
+            return Ok(schedule_saved(backend, &mut settings, saved));
         }
         SettingsAction::Check => unreachable!(),
     }
@@ -208,6 +217,14 @@ pub(in crate::backend) fn apply_settings(
         }
     };
     Ok(json!({"teamId":config_id("teamId"),"clientId":config_id("clientId"),"entry":state}))
+}
+
+fn schedule_saved(backend: &Backend, connection: &mut super::feishu::ConnectionState, saved: Value) -> Value {
+    connection.change_generation();
+    if let Some(worker) = backend.publishing_scheduler.get() {
+        worker.thread().unpark();
+    }
+    saved
 }
 
 pub(super) fn json_id(value: &Value) -> Option<String> {

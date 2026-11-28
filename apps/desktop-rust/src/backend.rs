@@ -820,8 +820,8 @@ async fn route(
         publishing::manage_schedule(backend.clone(), request.into_body(), publishing::ScheduleAction::ZhifaPublish).await
     } else if method == Method::POST && matches!(path, "/api/zhifa/scheduler/start" | "/api/zhifa/scheduler/stop") {
         let action = match path {
-            "/api/zhifa/scheduler/start" => publishing::ScheduleAction::Start,
-            _ => publishing::ScheduleAction::Stop,
+            "/api/zhifa/scheduler/start" => publishing::ScheduleAction::ZhifaStart,
+            _ => publishing::ScheduleAction::ZhifaStop,
         };
         publishing::manage_schedule(backend.clone(), request.into_body(), action).await
     } else if method == Method::GET && path == "/api/zhifa/records" {
@@ -2668,8 +2668,72 @@ mod tests {
             let data = root.join("appData");
             let (mut settings, _) = publishing::read_settings_root(&data).unwrap();
             settings["integrations"]["zhifa"]["schedule"] =
-                json!({"isMasterPublisher": true, "periods": []});
+                json!({"isMasterPublisher": false, "periods": [], "retainedField": true});
             crate::workspace::write_json(&data.join("state/settings.json"), &settings).unwrap();
+            let status_path = format!("/api/zhifa/status?projectId={project}");
+            let decode = |response: String| -> Value {
+                assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+                serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+            };
+            let status = || decode(call("GET", &status_path, &headers, ""))["scheduler"].clone();
+            let control = |action, input: Value| call(
+                "POST", &format!("/api/zhifa/scheduler/{action}"), &headers, &input.to_string(),
+            );
+            let native_settings = |action: Value| server.yixiaoer_settings_action(
+                project.to_owned(), serde_json::from_value(action).unwrap()
+            )();
+
+            let initial = status();
+            assert_eq!(initial["running"], false);
+            assert_eq!(initial["schedule"]["isMasterPublisher"], false);
+            assert!(initial["scheduleRevision"].as_str().is_some_and(|value| value.len() == 64));
+            let unregistered_start = control("start", json!({"projectId":foreign_project}));
+            assert!(unregistered_start.starts_with("HTTP/1.1 409"), "{unregistered_start}");
+            assert_eq!(status()["scheduleRevision"], initial["scheduleRevision"]);
+            let xhs_only = control("start", json!({"projectId":project,"platforms":["xiaohongshu"]}));
+            assert!(xhs_only.starts_with("HTTP/1.1 409") && xhs_only.contains("完整平台范围"), "{xhs_only}");
+            assert_eq!(status()["scheduleRevision"], initial["scheduleRevision"]);
+            let started = decode(control("start", json!({
+                "projectId":project,
+                "platforms":["xiaohongshu","douyin"],
+                "expectedRevision":initial["scheduleRevision"]
+            })));
+            assert_eq!(started["running"], true);
+            assert_eq!(started["schedule"]["isMasterPublisher"], true);
+            assert_eq!(started["schedule"]["periods"], json!([]));
+            let read_from_settings = native_settings(json!({"type":"readSchedule"})).unwrap();
+            assert_eq!(read_from_settings["schedule"], started["schedule"]);
+            assert_eq!(read_from_settings["revision"], started["scheduleRevision"]);
+            assert!(native_settings(json!({
+                "type":"saveSchedulePeriods", "periods":[], "expectedRevision":initial["scheduleRevision"]
+            })).is_err());
+            let settings_stop = native_settings(json!({
+                "type":"setPublishingHost", "enabled":false, "expectedRevision":started["scheduleRevision"]
+            })).unwrap();
+            assert_eq!(status()["running"], false);
+            assert_eq!(status()["scheduleRevision"], settings_stop["revision"]);
+            let stale_start = control("start", json!({
+                "projectId":project,"expectedRevision":started["scheduleRevision"]
+            }));
+            assert!(stale_start.starts_with("HTTP/1.1 409"), "{stale_start}");
+            assert_eq!(status()["schedule"]["isMasterPublisher"], false);
+            let settings_start = native_settings(json!({
+                "type":"setPublishingHost", "enabled":true, "expectedRevision":settings_stop["revision"]
+            })).unwrap();
+            assert_eq!(status()["running"], true);
+            let stopped = decode(control("stop", json!({
+                "projectId":project,"expectedRevision":settings_start["revision"]
+            })));
+            assert_eq!(stopped["running"], false);
+            assert_eq!(stopped["schedule"]["isMasterPublisher"], false);
+            let disabled_publish = call("POST", "/api/zhifa/publish", &headers, &json!({"projectId":project}).to_string());
+            assert!(disabled_publish.starts_with("HTTP/1.1 409") && disabled_publish.contains("未启用发布主机"), "{disabled_publish}");
+            let legacy_start = decode(call("POST", "/api/publishing/schedule/start", &headers, "{}"));
+            assert_eq!(legacy_start["schedulerRunning"], true);
+            assert!(!data.join("settings.json").exists());
+            let saved = publishing::read_settings_root(&data).unwrap().0;
+            assert_eq!(saved["integrations"]["zhifa"]["schedule"]["retainedField"], true);
+
             let job = |project, record, due, phase| json!({
                 "approval": {"projectId": project, "id":"608a1a78-d65a-41f3-a313-83ac5522c165", "recordId":record,
                     "platform":"xiaohongshu","confirmed":true,"dispatchFingerprint":"a".repeat(64)},
@@ -2715,6 +2779,8 @@ mod tests {
                 assert_eq!(body["scheduledTasks"][0]["recordId"], "future-record");
                 assert_eq!(body["currentProgress"]["stage"], stage);
             }
+            let legacy_stop = decode(call("POST", "/api/publishing/schedule/stop", &headers, "{}"));
+            assert_eq!(legacy_stop["schedulerRunning"], false);
             assert_eq!(std::fs::read(&queue).unwrap(), original_queue);
             assert!(!data.join("zhifa/publish-facts/publish-attempts").exists());
         }
