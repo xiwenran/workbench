@@ -1783,6 +1783,69 @@ pub(super) fn start_notes(
     start(backend, &backend.engine.app_data.join("rongjing"), project, &Value::Object(input), delivery)
 }
 
+pub(super) fn select_batch_output(backend: &Backend, path: &Path) -> Result<PathBuf, String> {
+    let target = ExportTarget::open(path)?;
+    backend.workspace.authorize_rongjing_batch_output(target.display_path(), &target.identity)
+        .map_err(|error| error.to_string())?;
+    Ok(target.path)
+}
+
+fn authorized_batch_target(workspace: &crate::workspace::Workspace) -> Result<Option<ExportTarget>, String> {
+    let Some((path, identity)) = workspace.authorized_rongjing_batch_output().map_err(|error| error.to_string())?
+        else { return Ok(None); };
+    let changed = "导出文件夹已移动或替换，请重新选择。";
+    let target = ExportTarget::open(&path).map_err(|_| changed)?;
+    if target.path != path || (target.identity.device, target.identity.inode) != (identity.device, identity.inode) {
+        return Err(changed.into());
+    }
+    Ok(Some(target))
+}
+
+pub(super) fn batch_output(backend: &Backend) -> Result<Option<PathBuf>, String> {
+    Ok(authorized_batch_target(&backend.workspace)?.map(|target| target.path))
+}
+
+#[test]
+fn native_rongjing_batch_output_reopens_only_the_authorized_directory() {
+    use crate::workspace::{RongjingOutputSlot, Workspace};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(fixture.path()).unwrap();
+    let path = root.join("selected");
+    fs::create_dir(&path).unwrap();
+    let reopen = || Workspace::new(root.clone(), root.join("projects"));
+    let target = ExportTarget::open(&path).unwrap();
+    reopen().authorize_rongjing_batch_output(&path, &target.identity).unwrap();
+    reopen().remember_rongjing_output_directory(RongjingOutputSlot::Office, &path).unwrap();
+    assert_eq!(authorized_batch_target(&reopen()).unwrap().unwrap().path, path);
+
+    fs::rename(&path, root.join("previous")).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(authorized_batch_target(&reopen()).is_err());
+    let target = ExportTarget::open(&path).unwrap();
+    reopen().authorize_rongjing_batch_output(&path, &target.identity).unwrap();
+    assert_eq!(authorized_batch_target(&reopen()).unwrap().unwrap().path, path);
+
+    reopen().remember_rongjing_output_directory(RongjingOutputSlot::Batch, &path).unwrap();
+    assert!(authorized_batch_target(&reopen()).unwrap().is_none());
+    assert_eq!(reopen().rongjing_output_directory(RongjingOutputSlot::Batch).unwrap(), Some(path));
+}
+
+pub(super) fn start_desktop_batch(backend: &Arc<Backend>, project: &str, mut input: Value, directory: &Path) -> Result<Value, String> {
+    if !is_thread_id(project) { return Err("融景项目编号无效".into()); }
+    if input.to_string().len() > 2 * 1024 * 1024 { return Err("任务参数过大".into()); }
+    let fields = input.as_object_mut().ok_or("任务参数无效")?;
+    if fields.contains_key("kind") || fields.contains_key("outputDirectory") {
+        return Err("批量图片任务参数无效".into());
+    }
+    let target = authorized_batch_target(&backend.workspace)?
+        .filter(|target| target.display_path() == directory)
+        .ok_or("请在工作台选择本批导出文件夹。")?;
+    if !target.current() { return Err("导出文件夹已移动或替换，请重新选择。".into()); }
+    fields.insert("submissionId".into(), json!(Uuid::new_v4()));
+    start(backend, &backend.engine.app_data.join("rongjing"), project, &input, Some(target))
+}
+
 fn load_batch(
     backend: &Backend,
     root: &Path,

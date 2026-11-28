@@ -534,6 +534,51 @@ fn remember_rongjing_output(
 }
 
 #[tauri::command]
+pub async fn workbench_pick_rongjing_batch_output(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    verify_origin(&window, &origin)?;
+    let Some(folder) = rongjing_output_dialog(&window, &host, RongjingOutputSlot::Batch, "选择导出文件夹")?
+        .pick_folder().await else { return Ok(None); };
+    verify_origin(&window, &origin)?;
+    let select = host.lock().map_err(|_| "工作台服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?.rongjing_batch_output_picker();
+    let path = folder.path().to_owned();
+    tauri::async_runtime::spawn_blocking(move || select(path)).await
+        .map_err(|_| "未能登记导出文件夹")?.map(Some)
+}
+
+#[tauri::command]
+pub async fn workbench_rongjing_batch_output(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    verify_origin(&window, &origin)?;
+    let read = host.lock().map_err(|_| "工作台服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?.rongjing_batch_output_reader();
+    tauri::async_runtime::spawn_blocking(read).await.map_err(|_| "导出文件夹无法读取")?
+}
+
+#[tauri::command]
+pub async fn workbench_start_rongjing_batch(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    project: String,
+    input: Value,
+    directory: std::path::PathBuf,
+) -> Result<Value, String> {
+    verify_origin(&window, &origin)?;
+    let start = host.lock().map_err(|_| "工作台服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?.rongjing_batch_starter();
+    tauri::async_runtime::spawn_blocking(move || start(project, input, directory)).await
+        .map_err(|_| "批量合成未能启动")?
+}
+
+#[tauri::command]
 pub async fn workbench_export_rongjing(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,
@@ -905,7 +950,9 @@ pub async fn workbench_pick_attachments(
     images: State<'_, crate::conversations::preview::SelectedImages>,
 ) -> Result<Vec<Value>, String> {
     verify_origin(&window, &origin)?;
-    if !crate::conversations::is_thread_id(&thread) {
+    // A folder is a path reference. A new draft can pick it before its thread exists.
+    let draft_folder = thread.is_empty() && kind == "folder";
+    if !draft_folder && !crate::conversations::is_thread_id(&thread) {
         return Err("附件会话编号无效".into());
     }
     let dialog = rfd::AsyncFileDialog::new().set_parent(&window);

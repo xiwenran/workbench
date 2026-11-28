@@ -33,7 +33,7 @@ pub(in crate::backend) use materials::handle as download_materials;
 pub(in crate::backend) use receipts::{handle as check_receipt, ReceiptAction};
 pub(in crate::backend) use scheduler::{handle as manage_schedule, start as start_schedule, ScheduleAction};
 pub(in crate::backend::publishing) use scheduler::list_scheduled_jobs;
-pub(in crate::backend::publishing) use scheduler::state as scheduler_state;
+pub(in crate::backend::publishing) use scheduler::{state as scheduler_state, zhifa_status as zhifa_scheduler_status};
 pub(in crate::backend::publishing) use scheduler::conversation_enqueue;
 pub(in crate::backend::publishing) use submission::{conversation_preview, Submit as ChatSchedule};
 pub(in crate::backend::publishing) use materials::conversation_download;

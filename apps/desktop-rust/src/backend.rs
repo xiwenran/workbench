@@ -576,6 +576,27 @@ impl Server {
         move |project, job, directory| rongjing::export(&backend, project, job, directory)
     }
 
+    pub(crate) fn rongjing_batch_output_picker(
+        &self,
+    ) -> impl FnOnce(PathBuf) -> Result<PathBuf, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move |path| rongjing::select_batch_output(&backend, &path)
+    }
+
+    pub(crate) fn rongjing_batch_output_reader(
+        &self,
+    ) -> impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || rongjing::batch_output(&backend)
+    }
+
+    pub(crate) fn rongjing_batch_starter(
+        &self,
+    ) -> impl FnOnce(String, Value, PathBuf) -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move |project, input, directory| rongjing::start_desktop_batch(&backend, &project, input, &directory)
+    }
+
     pub(crate) fn rongjing_presentation_importer(
         &self,
         project: String,
@@ -795,11 +816,12 @@ async fn route(
         publishing::local_handle(backend.clone(), action, request.into_body()).await
     } else if method == Method::GET && path == "/api/zhifa/status" {
         publishing::zhifa_status(backend.clone(), request.uri()).await
-    } else if method == Method::POST && matches!(path, "/api/zhifa/scheduler/start" | "/api/zhifa/scheduler/stop" | "/api/zhifa/publish") {
+    } else if method == Method::POST && path == "/api/zhifa/publish" {
+        publishing::manage_schedule(backend.clone(), request.into_body(), publishing::ScheduleAction::ZhifaPublish).await
+    } else if method == Method::POST && matches!(path, "/api/zhifa/scheduler/start" | "/api/zhifa/scheduler/stop") {
         let action = match path {
             "/api/zhifa/scheduler/start" => publishing::ScheduleAction::Start,
-            "/api/zhifa/scheduler/stop" => publishing::ScheduleAction::Stop,
-            _ => publishing::ScheduleAction::Dispatch,
+            _ => publishing::ScheduleAction::Stop,
         };
         publishing::manage_schedule(backend.clone(), request.into_body(), action).await
     } else if method == Method::GET && path == "/api/zhifa/records" {
@@ -2470,6 +2492,76 @@ mod tests {
         assert!(!credentials.verify_session(&headers));
     }
 
+    fn check_native_rongjing_batch_output(server: &Server, root: &std::path::Path, project: &str,
+        headers: &str, call: &impl Fn(&str, &str, &str, &str) -> String) {
+        use base64::Engine as _;
+
+        let selected = root.join("native-batch-selected");
+        let other = root.join("native-batch-other");
+        for directory in [&selected, &other] {
+            std::fs::create_dir(directory).unwrap();
+        }
+        let media = root.join("appData/rongjing");
+        std::fs::create_dir_all(media.join("templates")).unwrap();
+        std::fs::create_dir_all(media.join("backgrounds")).unwrap();
+        let background = media.join("backgrounds/native-batch.png");
+        image::RgbImage::from_pixel(64, 48, image::Rgb([20, 42, 65])).save(&background).unwrap();
+        let template = json!({"name":"原生批量测试","category":"教室","background_path":background,
+            "template_type":"screen","screen_points":[[6,6],[54,6],[54,40],[6,40]]});
+        std::fs::write(media.join("templates/native-batch.json"), template.to_string()).unwrap();
+        let source = json!({"name":"原生批量图片.png","data":format!("data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(std::fs::read(&background).unwrap()))});
+        let api = format!("/api/projects/{project}/rongjing");
+        let uploaded = call("POST", &format!("{api}/sources"), headers, &source.to_string());
+        assert!(uploaded.starts_with("HTTP/1.1 201"), "{uploaded}");
+        let source: Value = serde_json::from_str(uploaded.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let input = json!({"groups":[{"id":"fixture","name":"课件","sources":[{"sourceId":source["sourceId"]}],"templateKeys":["native-batch"]}],
+            "format":"PNG","fit":"cover","maxWidth":0,"realismEnabled":false,"realismStrength":0});
+
+        let start = |directory: &std::path::Path| {
+            let start = server.rongjing_batch_starter();
+            let (project, input, directory) = (project.to_owned(), input.clone(), directory.to_owned());
+            tauri::async_runtime::block_on(async move {
+                tauri::async_runtime::spawn_blocking(move || start(project, input, directory)).await.unwrap()
+            })
+        };
+        server.remember_rongjing_output_directory(crate::workspace::RongjingOutputSlot::Batch, &selected).unwrap();
+        assert_eq!(server.rongjing_batch_output_reader()().unwrap(), None);
+        assert!(start(&selected).unwrap_err().contains("选择本批"));
+        assert_eq!(server.rongjing_batch_output_picker()(selected.clone()).unwrap(), selected);
+        assert_eq!(server.rongjing_batch_output_reader()().unwrap().as_ref(), Some(&selected));
+        assert!(start(&other).unwrap_err().contains("选择本批"));
+        server.rongjing_batch_output_picker()(other.clone()).unwrap();
+        assert!(start(&selected).unwrap_err().contains("选择本批"));
+        std::fs::rename(&other, root.join("native-batch-moved")).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        assert!(server.rongjing_batch_output_reader()().unwrap_err().contains("移动或替换"));
+        assert!(start(&other).unwrap_err().contains("移动或替换"));
+        server.rongjing_batch_output_picker()(selected.clone()).unwrap();
+
+        let mut forged = input.clone();
+        forged["outputDirectory"] = json!(selected);
+        let rejected = call("POST", &format!("{api}/jobs"), headers, &forged.to_string());
+        assert!(rejected.starts_with("HTTP/1.1 400") && rejected.contains("先在项目内生成"), "{rejected}");
+        let started = start(&selected).unwrap();
+        let id = started["id"].as_str().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let completed = loop {
+            let response = call("GET", &format!("{api}/jobs/{id}"), headers, "");
+            assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+            let row: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+            if row["status"] != "running" || Instant::now() >= deadline { break row; }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(completed["status"], "completed", "{completed}");
+        let output = PathBuf::from(completed["outputDirectory"].as_str().unwrap());
+        assert_eq!(output.parent(), Some(selected.as_path()));
+        let exported = output.join(completed["results"][0]["imagePath"].as_str().unwrap());
+        assert_eq!(image::open(exported).unwrap().into_rgb8().dimensions(), (64, 48));
+        assert_eq!(std::fs::read_dir(&other).unwrap().count(), 0);
+        println!("融景本机批量导出回验通过：未选择、旧选择、同路径替换和 HTTP 路径均拒绝，所选目录成品可解码");
+    }
+
     #[test]
     #[ignore = "requires the pinned Codex resources"]
     fn authenticated_workspace_routes_round_trip_an_isolated_project() {
@@ -2570,6 +2662,62 @@ mod tests {
         assert!(PathBuf::from(created["project"]["path"].as_str().unwrap())
             .join("project.json")
             .is_file());
+        {
+            let project = fetched["businessWorkspaces"]["publishing"]["id"].as_str().unwrap();
+            let foreign_project = created["project"]["id"].as_str().unwrap();
+            let data = root.join("appData");
+            let (mut settings, _) = publishing::read_settings_root(&data).unwrap();
+            settings["integrations"]["zhifa"]["schedule"] =
+                json!({"isMasterPublisher": true, "periods": []});
+            crate::workspace::write_json(&data.join("state/settings.json"), &settings).unwrap();
+            let job = |project, record, due, phase| json!({
+                "approval": {"projectId": project, "id":"608a1a78-d65a-41f3-a313-83ac5522c165", "recordId":record,
+                    "platform":"xiaohongshu","confirmed":true,"dispatchFingerprint":"a".repeat(64)},
+                "account":"测试账号","title":"隔离排期","dueAt":due,"nextAt":due,"phase":phase,"message":""
+            });
+            let mut jobs = serde_json::Map::new();
+            for mut entry in [
+                job(project, "future-record", 4_000_000_000_000_i64, "queued"),
+                job(project, "original-receipt", 1_i64, "review"),
+                job(foreign_project, "other-project-record", 1_i64, "queued"),
+            ] {
+                let id = uuid::Uuid::new_v4().to_string();
+                entry["id"] = json!(id);
+                jobs.insert(id, entry);
+            }
+            let queue = data.join("publishing-scheduled-approvals.json");
+            crate::workspace::write_json(&queue, &json!({"version": 1, "jobs": jobs})).unwrap();
+            let original_queue = std::fs::read(&queue).unwrap();
+            let publish = |input: Value| call("POST", "/api/zhifa/publish", &headers, &input.to_string());
+            for (record, expected) in [
+                ("future-record", "尚未到发布时间"),
+                ("other-project-record", "没有该记录已确认的发布排期"),
+                ("unapproved-record", "没有该记录已确认的发布排期"),
+            ] {
+                let response = publish(json!({"projectId":project,"recordId":record,"platform":"xiaohongshu"}));
+                assert!(response.starts_with("HTTP/1.1 409") && response.contains(expected), "{response}");
+            }
+            let invalid = publish(json!({"projectId":project,"recordId":null}));
+            assert!(invalid.starts_with("HTTP/1.1 400"), "{invalid}");
+            let unregistered = publish(json!({"projectId":foreign_project}));
+            assert!(unregistered.starts_with("HTTP/1.1 409"), "{unregistered}");
+            let legacy_recovery = publish(json!({"projectId":project,"recordId":"original-receipt","recovery":{"token":"test"}}));
+            assert!(legacy_recovery.starts_with("HTTP/1.1 409") && legacy_recovery.contains("旧版恢复确认"), "{legacy_recovery}");
+            for (input, stage) in [
+                (json!({"projectId":project,"recordId":"original-receipt","platform":"xiaohongshu"}), "review"),
+                (json!({"projectId":project}), "idle"),
+            ] {
+                let response = publish(input);
+                assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+                let body: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+                assert!(body["running"].is_boolean());
+                assert_eq!(body["scheduledCount"], 1);
+                assert_eq!(body["scheduledTasks"][0]["recordId"], "future-record");
+                assert_eq!(body["currentProgress"]["stage"], stage);
+            }
+            assert_eq!(std::fs::read(&queue).unwrap(), original_queue);
+            assert!(!data.join("zhifa/publish-facts/publish-attempts").exists());
+        }
         if let Some(fixture) = std::env::var_os("WORKBENCH_TEST_VIDEO_FIXTURE") {
             videos::tests::check_workspace(
                 &call_bytes,
@@ -2867,6 +3015,7 @@ mod tests {
                 if paper { assert!(visuals.join("课件_2/纸张回验/1.png").is_file()); }
             }
         }
+        check_native_rongjing_batch_output(&server, &root, created["project"]["id"].as_str().unwrap(), &headers, &call);
         let prefs = json!({"pinnedThreads":[{"id":"fixture-thread","title":"课堂测试","cwd":created["project"]["path"]}],
             "collapsedCwds":[created["project"]["path"],created["project"]["path"]]});
         let saved = call(

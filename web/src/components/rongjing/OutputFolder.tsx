@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { RongjingJob } from "@core/rongjing-workspace.js";
 import { getNativeBridge } from "../../lib/native-bridge.js";
+import { isTauriRuntime } from "../../lib/tauri-bridge.js";
 import { WorkbenchSelect } from "../WorkbenchSelect.js";
 import { rememberPath } from "./path-memory.js";
 
@@ -30,6 +31,7 @@ function DesktopOutputFolder({ scope, slot, job, disabled, active = true, onDire
   const [picking, setPicking] = useState(false);
   const picked = useRef(false);
   const lastKey = `tuyan.rongjing.output.${scope}`;
+  const nativeBatch = slot === "batch-output" && isTauriRuntime();
 
   useEffect(() => {
     if (!active || picked.current) return;
@@ -40,7 +42,7 @@ function DesktopOutputFolder({ scope, slot, job, disabled, active = true, onDire
     const bridge = getNativeBridge();
     async function restore() {
       try {
-        const last = (await bridge?.rongjingExportDirectory?.(slot)) || read(lastKey);
+        const last = (await bridge?.rongjingExportDirectory?.(slot)) || (nativeBatch ? null : read(lastKey));
         if (!last) return;
         const available = bridge?.pathExists ? await bridge.pathExists(last, true) : true;
         if (!current || picked.current) return;
@@ -56,7 +58,7 @@ function DesktopOutputFolder({ scope, slot, job, disabled, active = true, onDire
     }
     void restore();
     return () => { current = false; };
-  }, [active, lastKey, onDirectoryChange, slot]);
+  }, [active, lastKey, nativeBatch, onDirectoryChange, slot]);
 
   async function pick() {
     setPicking(true);
@@ -66,7 +68,7 @@ function DesktopOutputFolder({ scope, slot, job, disabled, active = true, onDire
       picked.current = true;
       setFolder(value);
       setError("");
-      write(lastKey, value);
+      if (!nativeBatch) write(lastKey, value);
       onDirectoryChange(value);
     } catch {
       setError("无法选择或记住导出文件夹，请重试。");

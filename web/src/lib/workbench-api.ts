@@ -296,7 +296,7 @@ export const workbenchApi = {
   getZhifaImportJob: (projectId: string, jobId: string) => api<ZhifaImportJob>("GET", `/api/zhifa/import/jobs/${encodeURIComponent(jobId)}?projectId=${encodeURIComponent(projectId)}`),
   startZhifaScheduler: (projectId: string, platforms: ZhifaPlatform[]) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/start", { projectId, platforms }),
   stopZhifaScheduler: (projectId: string) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/stop", { projectId }),
-  publishZhifaRecord: (projectId: string, recordId?: string, recovery?: import("@core/zhifa-integration-types.js").ZhifaRecoveryConfirmation) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/publish", { projectId, recordId, recovery }),
+  publishZhifaRecord: (projectId: string, recordId?: string, recovery?: import("@core/zhifa-integration-types.js").ZhifaRecoveryConfirmation, platform?: ZhifaPlatform) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/publish", { projectId, recordId, recovery, platform }),
   createRongjingBackup: () => api<RongjingBackupResult>("POST", "/api/rongjing/backups"),
   uploadRongjingRestoreArchive: (file: Blob, signal?: AbortSignal) => api<{ archiveId: string; bytes: number; sha256: string }>("POST", "/api/rongjing/restore-uploads", file, signal, "application/zip"),
   previewRongjingRestore: (input: { archiveId: string; mode: "merge" | "replace" }, signal?: AbortSignal) => api<RongjingRestorePlan>("POST", "/api/rongjing/restores/preview", input, signal),
@@ -330,7 +330,12 @@ export const workbenchApi = {
   uploadRongjingSource: (projectId: string, data: string | Blob, name?: string) => api<Awaited<ReturnType<RongjingWorkspace["uploadSource"]>>>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/sources${name && typeof data !== "string" ? `?name=${encodeURIComponent(name)}` : ""}`, typeof data === "string" ? { data, name } : data, undefined, typeof data !== "string"),
   getRongjingCommonTexts: () => api<{texts:string[]}>("GET", "/api/rongjing/common-texts"),
   saveRongjingCommonTexts: (texts:string[]) => api<{texts:string[]}>("PUT", "/api/rongjing/common-texts", {texts}),
-  startRongjingJob: (projectId: string, input: RongjingBatchInput) => api<RongjingJob>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs`, input),
+  async startRongjingJob(projectId: string, input: RongjingBatchInput) {
+    if (!isTauriRuntime()) return api<RongjingJob>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs`, input);
+    const { outputDirectory, ...batch } = input;
+    if (!outputDirectory) throw new Error("请选择导出文件夹。");
+    return tauriInvoke<RongjingJob>("workbench_start_rongjing_batch", { project: projectId, input: batch, directory: outputDirectory });
+  },
   getRongjingJob: (projectId: string, jobId: string) => api<RongjingJob>("GET", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs/${encodeURIComponent(jobId)}`),
   cancelRongjingJob: (projectId: string, jobId: string) => api<RongjingJob>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/jobs/${encodeURIComponent(jobId)}/cancel`),
   setIntegrationSecret: async <K extends "rongjing" | "zhifa">(kind: K, name: IntegrationSecretName, value: string | null, remember?: boolean): Promise<K extends "rongjing" ? RongjingSettings : ZhifaSettings> => {

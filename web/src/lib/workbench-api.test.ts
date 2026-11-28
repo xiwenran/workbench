@@ -111,6 +111,30 @@ test("浏览器与 Swift 无桥入口保留网页打开和目录输入", async (
   }
 });
 
+test("Tauri 批量合成提交给原生入口，网页留在项目接口", async () => {
+  const calls: unknown[] = [];
+  const restoreWindow = installWindow({
+    __TAURI_INTERNALS__: { invoke: async (command: string, args: unknown) => {
+      calls.push([command, args]);
+      return { id: "desktop-job" };
+    } }
+  });
+  const fetchMock = mock.method(globalThis, "fetch", async () => new Response('{"id":"web-job"}'));
+  const batch = { groups: [], format: "PNG" as const, fit: "cover" as const, realismEnabled: false, realismStrength: 0 };
+  try {
+    await assert.rejects(workbenchApi.startRongjingJob("project", batch), /请选择导出文件夹/);
+    assert.deepEqual(await workbenchApi.startRongjingJob("project", { ...batch, outputDirectory: "/导出" }), { id: "desktop-job" });
+    assert.deepEqual(calls, [["workbench_start_rongjing_batch", { project: "project", input: batch, directory: "/导出" }]]);
+    assert.equal(fetchMock.mock.calls.length, 0);
+    restoreWindow();
+    assert.deepEqual(await workbenchApi.startRongjingJob("project", batch), { id: "web-job" });
+    assert.equal(fetchMock.mock.calls[0]?.arguments[0], "/api/projects/project/rongjing/jobs");
+  } finally {
+    restoreWindow();
+    fetchMock.mock.restore();
+  }
+});
+
 test("外部网页上的同名桥不会触发宿主能力", async () => {
   const opened: string[] = [];
   const restoreWindow = installWindow({

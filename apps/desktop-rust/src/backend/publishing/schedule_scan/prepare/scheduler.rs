@@ -44,6 +44,21 @@ pub(in crate::backend) enum ScheduleAction {
     Start,
     Stop,
     Dispatch,
+    ZhifaPublish,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase", deny_unknown_fields)]
+enum ZhifaPublish {
+    Record {
+        project_id: String,
+        record_id: String,
+        platform: Option<String>,
+        recovery: Option<Value>,
+    },
+    Project {
+        project_id: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -101,6 +116,26 @@ impl Job {
             Phase::Queued | Phase::Running | Phase::Following
         ) && self.next_at <= now
     }
+
+    fn progress(&self) -> Value {
+        let (stage, fallback) = match self.phase {
+            Phase::Queued => ("queued", "原任务正在排队"),
+            Phase::Running => ("publishing", "正在核验原发布尝试"),
+            Phase::Following => ("checking", "正在跟踪原发布任务"),
+            Phase::Completed => ("completed", "原任务已处理"),
+            Phase::Review => ("review", "请核对原发布回执"),
+            Phase::Cancelled => ("idle", "原排期已取消"),
+        };
+        json!({
+            "stage": stage,
+            "active": matches!(self.phase, Phase::Running | Phase::Following),
+            "detail": if self.message.is_empty() { fallback } else { &self.message },
+            "title": self.title,
+            "recordId": self.approval.record_id,
+            "platform": self.approval.platform,
+            "account": self.account
+        })
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -114,6 +149,16 @@ pub(in crate::backend) async fn handle(
     body: Incoming,
     action: ScheduleAction,
 ) -> Response<Body> {
+    if action == ScheduleAction::ZhifaPublish {
+        let request = match body_json::<ZhifaPublish>(body).await {
+            Ok(request) => request,
+            Err(reply) => return reply,
+        };
+        return respond("补发检查失败，请核对原任务", move || {
+            dispatch_zhifa(&backend, request)
+        })
+        .await;
+    }
     if action == ScheduleAction::Queue {
         let request = match body_json::<Submit>(body).await {
             Ok(request) => request,
@@ -389,11 +434,143 @@ fn tick(backend: &Backend) -> Result<(), String> {
     let (_, queue) = read_queue(app_data)?;
     let job = next_job(&queue, now, policy::window(backend)?);
     let Some(job) = job else { return Ok(()) };
+    execute_job(backend, &dir, job, now, &|| Ok(()))
+}
+
+fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, String> {
+    let (project, target) = match &request {
+        ZhifaPublish::Project { project_id } => (project_id.as_str(), None),
+        ZhifaPublish::Record { project_id, record_id, platform, recovery } => {
+            if recovery.is_some() {
+                return Err("此入口不接受旧版恢复确认，请在原发布任务中核对回执".into());
+            }
+            if !super::valid_record_id(record_id) {
+                return Err("发布记录编号无效".into());
+            }
+            if let Some(platform) = platform {
+                super::platform(platform)?;
+            }
+            (project_id.as_str(), Some((record_id.as_str(), platform.as_deref())))
+        }
+    };
+    if !super::is_thread_id(project) {
+        return Err("发布项目编号无效".into());
+    }
+    let anchor = ProjectAnchor::open(backend, project).map_err(|(_, message)| message)?;
+    let current = || super::verify_scope(backend, &anchor, project);
+    current()?;
+    policy::enabled(backend)?;
+
+    let app_data = &backend.engine.app_data;
+    let (dir, _) = read_queue(app_data)?;
+    let _worker = lock(&dir, ".publishing-schedule-worker.lock")?;
+    let (_, queue) = read_queue(app_data)?;
+    current()?;
+    let now = now_ms();
+    let (window_open, _) = policy::window(backend)?;
+    let Some(job) = zhifa_job(&queue, project, target, now, window_open)? else {
+        let detail = if window_open {
+            "本项目暂无可处理的到期排期"
+        } else {
+            "当前不在配置的发布时段"
+        };
+        return Ok(zhifa_scheduler_view(backend, Some(&queue), project, json!({
+            "stage": "idle",
+            "detail": detail
+        })));
+    };
+    if !job.waiting(now) {
+        return Ok(zhifa_scheduler_view(backend, Some(&queue), project, job.progress()));
+    }
+    execute_job(backend, &dir, job, now, &current)?;
+    let (_, queue) = read_queue(app_data)?;
+    current()?;
+    let job = queue.jobs.get(&job.id).ok_or("原排期记录已变化，请核对回执")?;
+    Ok(zhifa_scheduler_view(backend, Some(&queue), project, job.progress()))
+}
+
+fn zhifa_job<'a>(
+    queue: &'a Queue,
+    project: &str,
+    target: Option<(&str, Option<&str>)>,
+    now: i64,
+    window_open: bool,
+) -> Result<Option<&'a Job>, String> {
+    let candidates = queue.jobs.values().filter(|job| job.approval.project_id == project);
+    let Some((record, platform)) = target else {
+        return Ok(candidates
+            .filter(|job| job.due_at <= now && job.waiting(now) && (job.phase != Phase::Queued || window_open))
+            .min_by_key(|job| (job.next_at, job.due_at)));
+    };
+    let mut matches = candidates.filter(|job| {
+        job.approval.record_id == record
+            && platform.is_none_or(|platform| job.approval.platform == platform)
+            && job.phase != Phase::Cancelled
+    });
+    let job = matches.next().ok_or("本项目没有该记录已确认的发布排期")?;
+    if matches.next().is_some() {
+        return Err("该记录对应多条原排期，请核对发布平台与原任务".into());
+    }
+    if job.due_at > now {
+        return Err("该记录尚未到发布时间".into());
+    }
+    if job.phase == Phase::Queued && job.waiting(now) && !window_open {
+        return Err("当前不在配置的发布时段".into());
+    }
+    Ok(Some(job))
+}
+
+pub(in crate::backend::publishing) fn zhifa_status(backend: &Backend, project: &str) -> Result<Value, String> {
+    if project.is_empty() {
+        return Ok(zhifa_scheduler_view(backend, None, project, Value::Null));
+    }
+    let anchor = ProjectAnchor::open(backend, project).map_err(|(_, message)| message)?;
+    let (_, queue) = read_queue(&backend.engine.app_data)?;
+    super::verify_scope(backend, &anchor, project)?;
+    Ok(zhifa_scheduler_view(backend, Some(&queue), project, Value::Null))
+}
+
+fn zhifa_scheduler_view(backend: &Backend, queue: Option<&Queue>, project: &str, progress: Value) -> Value {
+    let running = state(backend) == "running";
+    let now = now_ms();
+    let mut queued = queue.into_iter()
+        .flat_map(|queue| queue.jobs.values())
+        .filter(|job| job.approval.project_id == project && job.phase == Phase::Queued)
+        .collect::<Vec<_>>();
+    queued.sort_by(|left, right| (left.due_at, &left.id).cmp(&(right.due_at, &right.id)));
+    let scheduled_tasks = queued.iter().map(|job| json!({
+        "recordId": job.approval.record_id,
+        "title": job.title,
+        "publishTime": job.due_at,
+        "remainingMs": job.due_at.saturating_sub(now).max(0)
+    })).collect::<Vec<_>>();
+    json!({
+        "running": running,
+        "activePlatforms": if running { json!(["xiaohongshu", "douyin"]) } else { json!([]) },
+        "nextCheck": Value::Null,
+        "scheduledCount": scheduled_tasks.len(),
+        "scheduledTasks": scheduled_tasks,
+        "recoveryRequired": [],
+        "schedule": Value::Null,
+        "recentLogs": [],
+        "currentProgress": progress
+    })
+}
+
+fn execute_job(
+    backend: &Backend,
+    dir: &Dir,
+    job: &Job,
+    now: i64,
+    scope_is_current: &impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    scope_is_current()?;
+    let app_data = &backend.engine.app_data;
     if job.phase != Phase::Queued {
-        return follow(backend, job);
+        return follow(backend, job, scope_is_current);
     }
     let reservation = if job.approval.platform == "xiaohongshu" {
-        match cadence::reserve(app_data, &dir, &job.account, now)? {
+        match cadence::reserve(app_data, dir, &job.account, now)? {
             cadence::Decision::Wait(until) => {
                 return transition(app_data, job, Phase::Queued, until, "等待账号发布间隔");
             }
@@ -404,7 +581,7 @@ fn tick(backend: &Backend) -> Result<(), String> {
     };
     if let Err(error) = transition(app_data, job, Phase::Running, now, "正在执行原排期") {
         if let Some(reservation) = reservation {
-            reservation.finish(app_data, &dir, false, now_ms())?;
+            reservation.finish(app_data, dir, false, now_ms())?;
         }
         return Err(error);
     }
@@ -412,9 +589,10 @@ fn tick(backend: &Backend) -> Result<(), String> {
     running.phase = Phase::Running;
     let current =
         || {
+            scope_is_current()?;
             policy::open_now(backend)?;
             if let Some(reservation) = &reservation {
-                reservation.current(&dir)?;
+                reservation.current(dir)?;
             }
             let (_, latest) = read_queue(app_data)?;
             if !latest.jobs.get(&running.id).is_some_and(|live| {
@@ -430,7 +608,7 @@ fn tick(backend: &Backend) -> Result<(), String> {
         Err(_) => true,
     };
     if let Some(reservation) = reservation {
-        reservation.finish(app_data, &dir, may_have_sent, now_ms())?;
+        reservation.finish(app_data, dir, may_have_sent, now_ms())?;
     }
     match result {
         Ok(response) if response["receipt"]["state"] == "accepted" => transition(
@@ -447,7 +625,7 @@ fn tick(backend: &Backend) -> Result<(), String> {
             now_ms(),
             "请核对原发布尝试",
         ),
-        Err(_) => follow(backend, &running),
+        Err(_) => follow(backend, &running, scope_is_current),
     }
 }
 
@@ -464,8 +642,13 @@ fn next_job(queue: &Queue, now: i64, (window_open, periodic_check): (bool, bool)
         .min_by_key(|job| (job.next_at, job.due_at))
 }
 
-fn follow(backend: &Backend, job: &Job) -> Result<(), String> {
+fn follow(
+    backend: &Backend,
+    job: &Job,
+    scope_is_current: &impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
     let app_data = &backend.engine.app_data;
+    scope_is_current()?;
     policy::enabled(backend)?;
     let check = |action| {
         scheduled_receipt(
@@ -475,10 +658,14 @@ fn follow(backend: &Backend, job: &Job) -> Result<(), String> {
             &job.approval.record_id,
             &job.approval.platform,
             action,
-            &|| policy::enabled(backend),
+            &|| {
+                scope_is_current()?;
+                policy::enabled(backend)
+            },
         )
     };
     let outcome = check(ReceiptAction::Reconcile);
+    scope_is_current()?;
     match outcome {
         Ok(reply) if reply["status"] == "pending" => transition(
             app_data,
@@ -653,6 +840,67 @@ fn epoch_ms(time: OffsetDateTime) -> i64 {
 
 fn now_ms() -> i64 {
     epoch_ms(OffsetDateTime::now_utc())
+}
+
+#[cfg(test)]
+#[test]
+fn zhifa_dispatch_selects_only_the_project_record_and_platform() {
+    let now = 1_780_000_000_000;
+    let this_project = Uuid::new_v4().to_string();
+    let other_project = Uuid::new_v4().to_string();
+    let job = |project: &str, record: &str, platform: &str, due, next, phase| Job {
+        id: Uuid::new_v4().to_string(),
+        approval: Submit {
+            project_id: project.into(),
+            id: Uuid::new_v4().to_string(),
+            record_id: record.into(),
+            platform: platform.into(),
+            dispatch_fingerprint: Some("a".repeat(64)),
+            confirmed: Some(true),
+            approved_music: None,
+        },
+        account: "测试账号".into(),
+        title: "隔离排期".into(),
+        due_at: due,
+        next_at: next,
+        phase,
+        message: String::new(),
+        followup_failures: 0,
+    };
+    let queue = Queue {
+        version: 1,
+        jobs: [
+            job(&other_project, "foreign", "xiaohongshu", now - 100, now - 100, Phase::Queued),
+            job(&this_project, "same", "xiaohongshu", now - 30, now - 30, Phase::Queued),
+            job(&this_project, "same", "douyin", now - 10, now - 10, Phase::Queued),
+            job(&this_project, "future", "xiaohongshu", now + 1, now + 1, Phase::Queued),
+            job(&this_project, "following", "xiaohongshu", now - 1, now + 1, Phase::Following),
+            job(&this_project, "done", "xiaohongshu", now - 2, now - 2, Phase::Completed),
+            job(&this_project, "cancelled", "xiaohongshu", now - 3, now - 3, Phase::Cancelled),
+        ]
+        .into_iter()
+        .map(|job| (job.id.clone(), job))
+        .collect(),
+    };
+    let select = |target, window_open| zhifa_job(&queue, &this_project, target, now, window_open);
+    assert_eq!(next_job(&queue, now, (true, true)).unwrap().approval.record_id, "foreign");
+    let general = select(None, true).unwrap().unwrap();
+    assert_eq!(general.approval.record_id, "same");
+    assert_eq!(general.approval.platform, "xiaohongshu");
+    let target = select(Some(("same", Some("douyin"))), true).unwrap().unwrap();
+    assert_eq!(target.approval.project_id, this_project);
+    assert_eq!(target.approval.platform, "douyin");
+    assert!(select(Some(("same", None)), true).is_err());
+    assert!(select(Some(("foreign", None)), true).is_err());
+    assert!(select(Some(("future", None)), true).is_err());
+    assert!(select(Some(("cancelled", None)), true).is_err());
+    assert!(select(Some(("same", Some("douyin"))), false).is_err());
+    let following = select(Some(("following", None)), false).unwrap().unwrap();
+    assert!(!following.waiting(now));
+    assert_eq!(following.progress()["stage"], "checking");
+    let done = select(Some(("done", None)), true).unwrap().unwrap();
+    assert!(!done.waiting(now));
+    assert_eq!(done.progress()["stage"], "completed");
 }
 
 #[cfg(test)]

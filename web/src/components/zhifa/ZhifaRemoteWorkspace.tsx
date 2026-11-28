@@ -8,6 +8,10 @@ import { ConfirmDialog } from "../ConfirmDialog.js";
 import type { useZhifaWorkspaceState } from "./zhifa-workspace-types.js";
 
 const platformOf = (account: ZhifaAccount): ZhifaPlatform | null => /抖音|douyin/i.test(account.platformName) ? "douyin" : /小红书|xiaohongshu|xhs/i.test(account.platformName) ? "xiaohongshu" : null;
+const platformOfRecord = (record: ZhifaRecord): ZhifaPlatform | undefined => {
+  if (record.platform === "小红书" || record.platform === "xiaohongshu") return "xiaohongshu";
+  if (record.platform === "抖音" || record.platform === "douyin") return "douyin";
+};
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 const dateLabel = (value: string | number | Date | null) => value ? new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "未安排";
 function scheduleLabels(schedule: unknown): string[] {
@@ -89,7 +93,7 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
     return () => { live = false; };
   }, [projectId, tab, workspace.ready]);
   useEffect(() => { if (!workspace.ready) { setScan(undefined); setPreview(undefined); setConfirm(undefined); } }, [workspace.ready]);
-  useEffect(() => { if (statusProject.current === projectId && status?.configured.feishu && tab === "publish") void action(() => loadRecords()); }, [projectId, tab, platform, recordStatus, status]);
+  useEffect(() => { if (statusProject.current === projectId && status?.configured.feishu && tab === "publish") void action(() => loadRecords()); }, [projectId, tab, platform, recordStatus, status?.configured.feishu]);
   useEffect(() => { if (statusProject.current === projectId && status?.configured.yixiaoer && tab === "import" && !accounts) void action(loadAccounts); }, [projectId, tab, status]);
   useEffect(() => { setPreview(undefined); }, [workspace.state.assignments, workspace.state.noteDrafts, workspace.state.topicOverrides, workspace.state.sourceIds]);
   useEffect(() => {
@@ -165,11 +169,11 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
     const value = await api.previewZhifaImport(projectId, list);
     if (version === epoch.current) { setPreview(value); setNotice("预览完成，尚未上传或写入飞书。编辑、跳过或调整安排后需重新预览。"); }
   }
-  async function publishAndRefresh(recordId?: string, recovery?: ZhifaRecoveryConfirmation) {
-    if (!projectId) return;
+  async function publishAndRefresh(recordId?: string, recovery?: ZhifaRecoveryConfirmation, recordPlatform?: ZhifaPlatform) {
+    if (!projectId || activeProject.current !== projectId) return;
     const version = epoch.current;
-    const result: ZhifaSchedulerStatus = await api.publishZhifaRecord(projectId, recordId, recovery);
-    if (version !== epoch.current) return;
+    const result: ZhifaSchedulerStatus = await api.publishZhifaRecord(projectId, recordId, recovery, recordPlatform);
+    if (version !== epoch.current || activeProject.current !== projectId) return;
     setStatus(previous => previous ? { ...previous, scheduler: result } : previous);
     setRecoveryOpen(Boolean(result.recoveryRequired?.length));
     setRecoveryTaskId("");
@@ -177,9 +181,20 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
     else setNotice(result.currentProgress?.detail || "补发操作已返回，请核对实际平台状态。");
     if (tab === "publish") await loadRecords();
   }
-  function requestPublish(record?: ZhifaRecord) {
+  function requestPublish(record?: ZhifaRecord, recordPlatform?: ZhifaPlatform) {
     if (!projectId) return;
-    setConfirm({ label: record ? "确认发布该记录" : "确认立即补发", actionLabel: record ? "立即发布" : "立即补发", description: record ? `将先核验「${record.title || record.recordId}」的原任务，再恢复可确认的异常并按原安排补发。此操作可能向公开平台提交内容。` : "将核验已到时间的待发布记录，恢复可确认的异常并补发；已接收的任务继续跟踪。此操作可能向公开平台提交内容。", run: () => publishAndRefresh(record?.recordId) });
+    if (record && !recordPlatform) {
+      setError("记录平台无法核对，请刷新后重试。");
+      return;
+    }
+    setConfirm({
+      label: record ? "确认发布该记录" : "确认立即补发",
+      actionLabel: record ? "立即发布" : "立即补发",
+      description: record
+        ? `将检查${recordPlatform === "xiaohongshu" ? "小红书" : "抖音"}记录「${record.title || record.recordId}」的原排期。已确认且到期的任务可能向公开平台提交，已有提交的任务将按原回执核对。`
+        : "将检查本项目已到期的原排期。已确认的任务可能向公开平台提交，已有提交的任务将按原回执核对。",
+      run: () => publishAndRefresh(record?.recordId, undefined, recordPlatform),
+    });
   }
   const configured = Boolean(status?.configured.feishu && status.configured.yixiaoer && status.capabilities.publisherControl);
   const stage = status?.scheduler.currentProgress?.stage;
@@ -187,6 +202,7 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
     preparing: "准备中", downloading: "下载素材", "downloading-cover": "下载封面",
     publishing: "发布中", failed: "执行失败", "manual-checking": "手动检查",
     checking: "检查中", scanning: "扫描中", stopping: "停止中",
+    queued: "已排队", review: "待核对", completed: "已处理",
   } as Record<string, string>)[stage] || "未知阶段";
   const channels = status?.scheduler.channels;
   const yixiaoerRunning = channels?.yixiaoer.running ?? status?.scheduler.running;
@@ -217,7 +233,11 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
     <span>{log.message}</span>
   </li>)}</ul> : <p className="zf-intro">暂无运行日志。</p> : section === "upcoming" ? <><p>已排队：{status?.scheduler.scheduledCount ?? "—"} 条。</p><ol className="zf-queue-list">{status?.scheduler.scheduledTasks ? status.scheduler.scheduledTasks.length ? status.scheduler.scheduledTasks.map((task) => <li className="zf-queue-item" key={`${task.recordId}:${task.publishTime}`}><div className="zf-queue-title">{task.title || task.recordId}</div><div className="zf-queue-meta"><span>{dateLabel(task.publishTime)}</span><span>{task.remainingMs > 0 ? `${Math.ceil(task.remainingMs / 60000)} 分钟后` : "等待处理"}</span></div></li>) : <li>当前没有排队中的定时任务。</li> : <li className="zf-intro">尚未取得逐条队列明细。</li>}</ol></> : <><div>{scheduleLabels(status?.scheduler.schedule).length ? scheduleLabels(status?.scheduler.schedule).map((label) => <p key={label}>{label}</p>) : <p>尚未取得扫描窗口。</p>}</div><button type="button" onClick={onOpenSettings}>编辑扫描窗口</button></>;
   const recordsMain = <section className="zf-remote-records"><h3>飞书发布记录</h3><div className="zf-actions"><WorkbenchSelect label="记录平台" value={platform} options={[{ value: "xiaohongshu", label: "小红书" }, { value: "douyin", label: "抖音" }]} onChange={(value) => setPlatform(value as ZhifaPlatform)} /><WorkbenchSelect label="记录状态" value={recordStatus} options={[{ value: "", label: "全部状态" }, ...["待发布", "发布中", "发布失败", "已发布"].map((value) => ({ value, label: value }))]} onChange={setRecordStatus} /><button type="button" disabled={busy || !status?.configured.feishu} onClick={() => void action(() => loadRecords())}>刷新飞书记录</button></div><label className="zf-field">搜索记录标题<input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索标题…" /></label><p className="zf-intro">{status?.configured.feishu ? `当前已读 ${records.length} 条` : "请先完成飞书接入，再读取已有记录。"}</p><div className="zf-nav-list">{[...recordGroups].map(([key, group]) => <button type="button" key={key} className={recordGroup === key ? "selected" : ""} onClick={() => setRecordGroup(recordGroup === key ? "" : key)}><span>{key}</span><span>{group.length} 条</span></button>)}</div><div className="zf-actions"><button type="button" disabled={!hasMore || busy} onClick={() => void action(() => loadRecords(true))}>显示更多</button><button type="button" onClick={() => setShowCompleted(!showCompleted)}>{showCompleted ? "收起已发布" : "展开已发布"}</button></div></section>;
-  const recordsPreview = recordGroup && recordGroups.has(recordGroup) ? <section><h3>{recordGroup}</h3>{recordGroups.get(recordGroup)!.map((record) => <section key={`${record.platform}:${record.recordId}`} className="zf-preview-block"><dl className="zf-meta"><dt>标题</dt><dd>{record.title || "无标题"}</dd><dt>发布时间</dt><dd>{dateLabel(record.publishTime)}</dd><dt>内容类型</dt><dd>{record.contentType}</dd><dt>素材数量</dt><dd>{record.attachments.length}</dd><dt>小红书</dt><dd>{record.xiaohongshuStatus || "未设置"}</dd><dt>抖音</dt><dd>{record.douyinStatus || "未设置"}</dd></dl><p className="zf-text-body">{record.description}</p><p>{record.tags.join(" ")}</p>{record.note && <p>{record.note}</p>}<button type="button" disabled={busy || !configured || !(record.xiaohongshuStatus === "待发布" || record.douyinStatus === "待发布")} onClick={() => requestPublish(record)}>立即发布</button></section>)}</section> : null;
+  const recordsPreview = recordGroup && recordGroups.has(recordGroup) ? <section><h3>{recordGroup}</h3>{recordGroups.get(recordGroup)!.map((record) => {
+    const recordPlatform = platformOfRecord(record);
+    const recordState = recordPlatform === "xiaohongshu" ? record.xiaohongshuStatus : record.douyinStatus;
+    return <section key={`${record.platform}:${record.recordId}`} className="zf-preview-block"><dl className="zf-meta"><dt>标题</dt><dd>{record.title || "无标题"}</dd><dt>发布时间</dt><dd>{dateLabel(record.publishTime)}</dd><dt>内容类型</dt><dd>{record.contentType}</dd><dt>素材数量</dt><dd>{record.attachments.length}</dd><dt>小红书</dt><dd>{record.xiaohongshuStatus || "未设置"}</dd><dt>抖音</dt><dd>{record.douyinStatus || "未设置"}</dd></dl><p className="zf-text-body">{record.description}</p><p>{record.tags.join(" ")}</p>{record.note && <p>{record.note}</p>}{!recordPlatform && <p>记录平台无法核对，请刷新后重试。</p>}<button type="button" disabled={busy || !configured || !recordPlatform || recordState !== "待发布"} onClick={() => requestPublish(record, recordPlatform)}>立即发布</button></section>;
+  })}</section> : null;
   const sourceControls = <section className="zf-source-controls"><details open={!scan}><summary>选择素材来源</summary><div className="zf-source-path"><label className="zf-field">项目内目录<input value={sourcePath} disabled={busy} placeholder="例如 materials/notes" onChange={(event) => setSourcePath(event.target.value)} /></label><button type="button" disabled={busy || !projectId || !sourcePath.trim() || !workspace.ready} onClick={() => projectId && void action(async () => { const version = epoch.current; const source = await api.registerZhifaSource(projectId, sourcePath.trim()); if (version !== epoch.current) return; await scanSources([...new Set([...workspace.state.sourceIds, source.sourceId])]); setSourcePath(""); })}>扫描目录</button></div><WorkbenchFileField label="电脑文件夹" buttonText="选择文件夹" multiple directory disabled={busy || !projectId || !workspace.ready} onFiles={(files) => { if (!files.length || !projectId) return; void action(async () => { await uploadFiles(files); }); }} /></details><div className="zf-tags">{scan?.sources.map((source) => <span key={source.sourceId}>{source.label}</span>)}</div>{workspace.state.sourceIds.length > 0 && <button type="button" disabled={busy} onClick={() => void action(() => scanSources(workspace.state.sourceIds))}>重新扫描已有来源</button>}
     <button type="button" onClick={onOpenSettings}>导入排期设置</button>
     <button type="button" disabled={busy || !status?.configured.yixiaoer} onClick={() => void action(loadAccounts)}>刷新发布账号</button>

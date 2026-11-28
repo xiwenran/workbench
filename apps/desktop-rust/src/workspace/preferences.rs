@@ -1,4 +1,5 @@
 use super::{exists_as_scoped_file, write_json, Workspace};
+use crate::file_identity::Identity;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::error::Error;
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 const FILE: &str = "codex-managed-conversation-preferences.json";
 const MODEL_FILE: &str = "codex-managed-model-preference.json";
 const RONGJING_DIRECTORIES: &str = "rongjing-directories.json";
+const BATCH_OUTPUT_IDENTITY: &str = "batch-output-identity";
 const LIMIT: usize = 500;
 
 #[derive(Clone, Copy)]
@@ -43,12 +45,39 @@ impl Workspace {
         slot: RongjingOutputSlot,
         directory: &Path,
     ) -> Result<(), Box<dyn Error>> {
+        self.save_rongjing_output_directory(slot, directory, None)
+    }
+
+    pub(crate) fn authorized_rongjing_batch_output(&self) -> Result<Option<(PathBuf, Identity)>, Box<dyn Error>> {
+        let _guard = self.settings_guard.lock().map_err(|_| "导出目录暂不可读取")?;
+        let values = read_rongjing_directories(&self.app_data.join(RONGJING_DIRECTORIES))?;
+        let Some(identity) = values.get(BATCH_OUTPUT_IDENTITY) else { return Ok(None); };
+        let path = values.get(RongjingOutputSlot::Batch.key()).and_then(Value::as_str)
+            .filter(|value| valid_rongjing_directory(value)).ok_or("登记的导出目录无效")?;
+        let identity = serde_json::from_value(identity.clone()).map_err(|_| "导出目录身份记录无效")?;
+        Ok(Some((PathBuf::from(path), identity)))
+    }
+
+    pub(crate) fn authorize_rongjing_batch_output(&self, directory: &Path, identity: &Identity) -> Result<(), Box<dyn Error>> {
+        self.save_rongjing_output_directory(RongjingOutputSlot::Batch, directory, Some(identity))
+    }
+
+    fn save_rongjing_output_directory(
+        &self, slot: RongjingOutputSlot, directory: &Path, identity: Option<&Identity>,
+    ) -> Result<(), Box<dyn Error>> {
         let value = directory.to_str().filter(|value| valid_rongjing_directory(value))
             .ok_or("所选目录路径无效")?;
         let _guard = self.settings_guard.lock().map_err(|_| "导出目录暂不可保存")?;
         let path = self.app_data.join(RONGJING_DIRECTORIES);
         let mut values = read_rongjing_directories(&path)?;
         values.insert(slot.key().into(), value.into());
+        if matches!(slot, RongjingOutputSlot::Batch) {
+            if let Some(identity) = identity {
+                values.insert(BATCH_OUTPUT_IDENTITY.into(), serde_json::to_value(identity)?);
+            } else {
+                values.remove(BATCH_OUTPUT_IDENTITY);
+            }
+        }
         write_json(&path, &Value::Object(values))
     }
 
