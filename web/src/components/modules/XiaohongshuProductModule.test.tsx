@@ -10,14 +10,14 @@ import { conversationApi } from "../../lib/conversation-api.js";
 import { codexAccountApi } from "../../lib/codex-account-api.js";
 import type { BootstrapState } from "../../shared/contracts.js";
 
-const workspace: ProductWorkspace = {
+const workspace = {
   templates: [{ id: "one", name: "方形参考", previewUrl: "/reference-preview", referencePath: "/project/references/one.png", custom: false }],
   bindings: {
     templates: { name: "xiaohongshu-product-upload", path: "/runtime/skills/product/SKILL.md" },
     drive: { name: "baidu-netdisk", path: "/runtime/skills/drive/SKILL.md" },
     upload: { name: "xiaohongshu-product-upload", path: "/runtime/skills/product/SKILL.md" }
   }, outputDirectory: "/project/商品", configPath: "/project/.workbench/products.json"
-};
+} satisfies ProductWorkspace;
 const settings: ProductSettings = {
   mcp: { url: "https://example.test/mcp", tokenConfigured: true },
   upload: { clientId: "client", accessTokenConfigured: true },
@@ -155,6 +155,96 @@ test("进入商品管理回到未结束会话，任务完成后再次进入默�
     assert.equal(readPage.mock.calls.at(-1)?.arguments[0], "original");
     assert.equal(input().value, "");
     assert.equal(send.mock.callCount() + start.mock.callCount() + resume.mock.callCount(), 0);
+  } finally { await act(async () => root.unmount()); }
+});
+
+test("Rust 商品工作区预览模板组，按用途建会话并在回执丢失时复用发送编号", async context => {
+  const { host, root } = await mount();
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke: async () => undefined } });
+  const workspaceResponse = { projectId: "p", templates: [{ id: "college", name: "蓝黄学院", custom: false,
+    previewUrl: "/api/xiaohongshu-products/templates/college/preview", referencePath: "/resources/product-templates/college.png",
+    images: ["college", "college-note"].map(id => ({ id, name: id, custom: false,
+      previewUrl: `/api/xiaohongshu-products/templates/${id}/preview`, referencePath: `/resources/product-templates/${id}.png` })) }], outputDirectory: "/project/商品" };
+  const calls: Array<{ task: string; requestId: string; templateIds: string[] }> = [];
+  const turns: Array<{ path: string; body: Record<string, unknown> }> = [];
+  context.mock.method(globalThis, "fetch", async (resource, options) => {
+    const path = String(resource);
+    if (path === "/api/xiaohongshu-products/workspace?projectId=p") return Response.json(workspaceResponse);
+    if (path === "/api/xiaohongshu-products/conversations") {
+      const body = JSON.parse(String(options?.body)); calls.push(body);
+      const id = `thread-${body.task}`;
+      const name = body.task === "drive" ? "baidu-netdisk" : "xiaohongshu-product-upload";
+      const images = body.templateIds.length ? workspaceResponse.templates[0]!.images.map(image => ({ type: "localImage", name: image.name, path: image.referencePath })) : [];
+      return Response.json({ thread: { id, cwd: "/project", name: id }, link: { threadId: id, cwd: "/project", projectId: "p", historySource: { projectId: "p", productWorkspace: { task: body.task } } },
+        draftState: { attachments: [...images, { type: "skill", name, path: `/actual/skills/${name}/SKILL.md` }] } });
+    }
+    if (/^\/api\/conversations\/thread-\w+\/turns$/.test(path)) {
+      turns.push({ path, body: JSON.parse(String(options?.body)) });
+      return turns.length === 1 ? Response.json({ error: "模拟回执中断" }, { status: 502 }) : Response.json({ turnId: `turn-${turns.length}` });
+    }
+    if (path === "/api/codex/account/status") return Response.json({ models: [], rateLimits: [] });
+    if (path.endsWith("/queue")) return Response.json({ queued: null });
+    return Response.json({ error: "隔离样本未连接该服务" }, { status: 404 });
+  });
+  context.mock.method(codexAccountApi, "subscribe", () => () => {});
+  context.mock.method(conversationApi, "clientState", async () => ({}));
+  context.mock.method(conversationApi, "saveClientState", async () => ({}));
+  context.mock.method(conversationApi, "events", () => () => {});
+  const bootstrap = { settings: { projectRoot: "/project" }, projects: [{ id: "p", path: "/project", name: "商品项目", status: "available" }] } as unknown as BootstrapState;
+  const click = (label: string) => act(async () => ([...host.querySelectorAll("button")].find(button => button.textContent?.includes(label)) as HTMLButtonElement).click());
+  const composer = () => host.querySelector(".xhs-product__conversation:not([hidden])")!;
+  const send = () => act(async () => (composer().querySelector(".conversation__send") as HTMLButtonElement).click());
+  async function type(text: string) {
+    const input = composer().querySelector("textarea")!;
+    await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(input, text); input.dispatchEvent(new window.Event("input", { bubbles: true })); });
+  }
+  try {
+    await act(async () => root.render(<XiaohongshuProductModule bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="p" onSelectProject={() => {}} onOpenSettings={() => {}} />));
+    assert.ok(composer().querySelector("textarea"));
+    assert.equal(host.querySelector(".xhs-product__template-preview img")?.getAttribute("src"), workspaceResponse.templates[0]!.previewUrl);
+    await act(async () => (host.querySelector(".xhs-product__template-preview") as HTMLButtonElement).click());
+    assert.equal(document.querySelector('[aria-label="图片预览"] img')?.getAttribute("src"), workspaceResponse.templates[0]!.previewUrl);
+    await act(async () => (document.querySelector('[aria-label="关闭弹窗"]') as HTMLButtonElement).click());
+    await click("蓝黄学院"); await send();
+    assert.match(host.textContent!, /模拟回执中断/);
+    await send();
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0]?.templateIds, ["college"]);
+    assert.deepEqual(turns[1], turns[0]);
+    assert.equal(typeof turns[0]?.body.submissionId, "string");
+    assert.deepEqual((turns[0]?.body.attachments as Array<{ path: string }>).map(file => file.path), [
+      "/resources/product-templates/college.png", "/resources/product-templates/college-note.png", "/actual/skills/xiaohongshu-product-upload/SKILL.md"
+    ]);
+
+    await click("网盘资料"); await type("资料查询");
+    await click("商品上传"); await type("核对商品"); await send();
+    await click("网盘资料");
+    assert.equal(composer().querySelector("textarea")?.value, "资料查询");
+    await send();
+    assert.deepEqual(calls.map(call => call.task), ["templates", "upload", "drive"]);
+    assert.deepEqual(turns.slice(2).map(turn => turn.path), ["/api/conversations/thread-upload/turns", "/api/conversations/thread-drive/turns"]);
+    assert.equal((turns.at(-1)?.body.attachments as Array<{ name: string }>)[0]?.name, "baidu-netdisk");
+  } finally {
+    await act(async () => root.unmount());
+    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  }
+});
+
+test("商品工作区异常保留导航并支持重试，不启用缺绑定或目录的入口", async context => {
+  const { host, root } = await mount();
+  const bootstrap = { settings: { projectRoot: "/project" }, projects: [{ id: "p", path: "/project", name: "商品项目", status: "available" }] } as unknown as BootstrapState;
+  let response: unknown = { projectId: "wrong", templates: [] };
+  context.mock.method(globalThis, "fetch", async () => Response.json(response));
+  try {
+    await act(async () => root.render(<XiaohongshuProductModule bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="p" onSelectProject={() => {}} onOpenSettings={() => {}} />));
+    assert.equal(host.querySelectorAll('nav[aria-label="商品功能"] button').length, 3);
+    assert.match(host.querySelector('[role="alert"]')!.textContent!, /商品工作区资料不完整/);
+    response = { templates: [], bindings: { templates: { name: "xiaohongshu-product-upload", path: "fake/SKILL.md" } } };
+    await act(async () => (host.querySelector('[role="alert"] button') as HTMLButtonElement).click());
+    assert.match(host.textContent!, /保存位置未返回/);
+    assert.match(host.textContent!, /会话入口尚未就绪/);
+    assert.equal(host.querySelector<HTMLButtonElement>(".xhs-product__link")?.disabled, true);
+    assert.equal(host.querySelector(".conversation__composer"), null);
   } finally { await act(async () => root.unmount()); }
 });
 

@@ -3,6 +3,7 @@ import type { ConversationService } from "@core/conversation-service.js";
 import type { RecoveryCandidate } from "@core/conversation-recovery.js";
 import { getNativeBridge } from "./native-bridge.js";
 import { isTauriRuntime, setActiveTauriThread } from "./tauri-bridge.js";
+import type { nativeProductTurn, ProductAttachment } from "./xiaohongshu-product-api.js";
 import type {
   CodexThread, ConversationApprovalInput, ConversationEvent, ConversationListResult,
   ConversationPageResult, ConversationReadResult, ConversationStartInput, ConversationTurnInput,
@@ -17,6 +18,7 @@ export type KnowledgePreparationHandoff = {
 };
 
 const base = "/api/conversations";
+type NativeProductTurn = ReturnType<typeof nativeProductTurn>;
 export type ConversationPreferences = {
   pinnedThreads: Array<{ id: string; title: string; cwd: string }>;
   collapsedCwds: string[];
@@ -150,8 +152,8 @@ export const conversationApi = {
   syncAudit(id: string, signal?: AbortSignal) {
     return request<import("@core/echo-sync-audit.js").EchoSyncAudit | null>(`${base}/${encodeURIComponent(id)}/sync-audit`, "GET", undefined, signal);
   },
-  async readPage(id: string, options: { cursor?: string; signal?: AbortSignal } = {}): Promise<ConversationPageResult> {
-    setActiveTauriThread(id);
+  async readPage(id: string, options: { cursor?: string; signal?: AbortSignal; activate?: boolean } = {}): Promise<ConversationPageResult> {
+    if (options.activate !== false) setActiveTauriThread(id);
     if (isTauriRuntime()) {
       const query = options.cursor ? `?before=${encodeURIComponent(options.cursor)}` : "?recent=1";
       const data = await request<ConversationReadResult & Partial<ConversationPageResult> & { olderCursor?: string | null }>(
@@ -180,10 +182,19 @@ export const conversationApi = {
     continued(id, result.turnId);
     return result;
   },
+  async sendProduct(id: string, input: NativeProductTurn, submissionId?: string) {
+    const result = await request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", { ...input, submissionId });
+    continued(id, result.turnId);
+    return result;
+  },
   async steer(id: string, input: ConversationTurnInput & { expectedTurnId: string }) {
     const result = await request<{ turnId: string }>(`${base}/${encodeURIComponent(id)}/steer`, "POST", input);
     continued(id, result.turnId);
     return result;
+  },
+  async followProduct(id: string, expectedTurnId: string, input: NativeProductTurn, steer: boolean) {
+    const url = `${base}/${encodeURIComponent(id)}/${steer ? "steer" : "queue"}`;
+    return request(url, "POST", steer ? { ...input, expectedTurnId } : { expectedTurnId, input });
   },
   compact(id: string) { return request<{ ok: true }>(`${base}/${encodeURIComponent(id)}/compact`, "POST"); },
   realtime(id: string, action: "start" | "stop", sdp?: string) { return request(`${base}/${encodeURIComponent(id)}/realtime/${action}`, "POST", { sdp }); },
@@ -194,6 +205,7 @@ export const conversationApi = {
   nativeCapabilities() { return request<{ actions: import("@core/conversation-native-actions.js").NativeAction[] }>(`${base}/native-capabilities`); },
   clientState() { return request<Record<string, { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }> }>>(`${base}/client-state`); },
   saveClientState(key: string, value: { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }> }) { return request(`${base}/client-state`, "PUT", { key, value }); },
+  saveProductDraft(key: string, value: { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments: ProductAttachment[] }) { return request(`${base}/client-state`, "PUT", { key, value }); },
   queue(id: string, expectedTurnId: string, input: ConversationTurnInput) { return request(`${base}/${encodeURIComponent(id)}/queue`, "POST", { expectedTurnId, input }); },
   queued(id: string) { return request<{ queued: { expectedTurnId: string; input: ConversationTurnInput } | null }>(`${base}/${encodeURIComponent(id)}/queue`); },
   cancelQueue(id: string) { return request(`${base}/${encodeURIComponent(id)}/queue`, "DELETE"); },

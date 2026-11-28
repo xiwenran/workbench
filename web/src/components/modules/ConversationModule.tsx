@@ -9,6 +9,8 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Mous
 import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink, ConversationTurnInput, NativeSkill } from "@core/conversation-types.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { conversationApi, type ConversationPreferences, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
+import { nativeProductTurn, ownsProductConversation, xiaohongshuProductApi, type ProductAttachment, type ProductEntry, type ProductTemplate } from "../../lib/xiaohongshu-product-api.js";
+import { setActiveTauriThread } from "../../lib/tauri-bridge.js";
 import { groupSkills } from "../../lib/skill-groups.js";
 import { toFileUrl } from "../../lib/helpers.js";
 import { ConversationCollaboration, useCollaboration, collaborationExecutor } from "../ConversationCollaboration.js";
@@ -138,12 +140,13 @@ export function composerSource(source:ComposerDraftSource): import("@core/conver
   return {text:source.text,userRanges};
 }
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onCaptureOutcome, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, onReviewPipelineTopic, onKnowledgeRequest, embedded = false, reopenUnfinishedOnEntry = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, emptyTitle, emptyMessage, productTemplates = [], onClearProductTemplate, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope, controlledWorkflow }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onCaptureOutcome, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, onReviewPipelineTopic, onKnowledgeRequest, embedded = false, reopenUnfinishedOnEntry = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, emptyTitle, emptyMessage, productTemplates = [], onClearProductTemplate, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope, controlledWorkflow, productConversation }: {
   controlledWorkflow?: { threadId:string;disabled:boolean;start?:(text:string)=>Promise<void>;send:(text:string)=>Promise<{turnId:string}>;stop:()=>Promise<unknown>;formatEntries?:(entries:import('../../lib/conversation-timeline.js').TimelineEntry[])=>import('../../lib/conversation-timeline.js').TimelineEntry[];results?:ReactNode;attachmentPreview?:ReactNode;attachFiles?:(files:File[])=>void };
   bootstrap: BootstrapState | null;
   embedded?: boolean;
   reopenUnfinishedOnEntry?: boolean;
   pinnedSkill?: { name: string; path?: string };
+  productConversation?: { projectId: string; task: ProductEntry; templates: ProductTemplate[] };
   insertTextRequest?: { requestId: string; text: string; threadId?: string; cwd?: string } | null;
   composerPlaceholder?: string;
   emptyTitle?: string;
@@ -300,7 +303,19 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [lastExecution, setLastExecution] = useState<NonNullable<import("@core/conversation-types.js").ConversationTurnResult["execution"]> | null>(null);
   const [clientStateLoaded, setClientStateLoaded] = useState(false);
   const draftCache = useRef<Record<string, { draft: string; controls?: ConversationControls; attachments?: NonNullable<ConversationTurnInput["attachments"]> }>>({});
-  const draftKey = threadId || `new:${workflow ? workflow.kind + ":" + workflow.tool + ":" : draftScope ? draftScope + ':' : ""}${cwd}`;
+  const productDraftScope = productConversation ? `product:${productConversation.task}:` : "";
+  const draftKey = threadId || `new:${productDraftScope}${workflow ? workflow.kind + ":" + workflow.tool + ":" : draftScope ? draftScope + ':' : ""}${cwd}`;
+  const productLaunch = useRef<{ key: string; requestId: string } | null>(null);
+  const productSubmission = useRef<{ key: string; submissionId: string } | null>(null);
+  const productMaterials = useRef<{ threadId: string; files: ProductAttachment[] } | null>(null);
+  const productHistoryRequest = useRef(0);
+  useEffect(() => { if (active && productConversation) setActiveTauriThread(threadId); }, [active, productConversation?.task, threadId]);
+  function persistDraft(key: string, value: Parameters<typeof conversationApi.saveClientState>[1]) {
+    const native = productMaterials.current;
+    if (native?.threadId !== key) return conversationApi.saveClientState(key, value);
+    const { attachments } = nativeProductTurn({ text: value.draft, attachments: value.attachments }, native.files);
+    return conversationApi.saveProductDraft(key, { ...value, attachments });
+  }
   const newChatCwd=useRef(cwd);
   useEffect(()=>{if(!threadId)newChatCwd.current=cwd;},[threadId,cwd]);
   const [draftOwner, setDraftOwner] = useState(draftKey);
@@ -544,13 +559,13 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const value = { draft, controls, attachments };
     if(draftSource.current.text===draft)sourceCache.current.set(draftKey,draftSource.current);
     draftCache.current[draftKey] = value;
-    const timer = setTimeout(() => { void conversationApi.saveClientState(draftKey, value).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`)); }, 400);
+    const timer = setTimeout(() => { void persistDraft(draftKey, value).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`)); }, 400);
     return () => clearTimeout(timer);
   }, [draftKey, draftOwner, draft, controls, attachments, clientStateLoaded, working]);
   useEffect(() => {
     if (!clientStateLoaded || draftOwner === draftKey) return;
     const previous = draftCache.current[draftOwner];
-    if (previous) void conversationApi.saveClientState(draftOwner, previous).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`));
+    if (previous) void persistDraft(draftOwner, previous).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`));
     restoreDraft(draftCache.current[draftKey]?.draft ?? "",draftKey);
     setAttachments(draftCache.current[draftKey]?.attachments ?? []);
     setSelectedSkills([]);
@@ -680,7 +695,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       draftCache.current[nextKey] = value;
       setControlsByThread(old => ({ ...old, [nextKey]: controls }));
       setDraftOwner(nextKey);
-      if (clientStateLoaded) void conversationApi.saveClientState(draftKey, draftCache.current[draftKey]).catch(cause => setError(`草稿未保存：${conversationError(cause)}`));
+      if (clientStateLoaded) void persistDraft(draftKey, draftCache.current[draftKey]).catch(cause => setError(`草稿未保存：${conversationError(cause)}`));
     } else if (moveDraft && !threadId && (draft || attachments.length) && (destination?.draft || destination?.attachments?.length)) {
       setNotice("已恢复目标项目原有草稿，正在编辑的内容仍保留在原项目。");
     }
@@ -790,9 +805,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     setThreadLoading(true);
     setThreadError("");
     try {
-      const result = await conversationApi.readPage(id, { signal: controller.signal });
+      const result = await conversationApi.readPage(id, { signal: controller.signal, ...(productConversation ? { activate: false } : {}) });
       if (seq !== readSeq.current) return false;
       if (embedded && result.thread.cwd !== cwd) throw new Error("会话不属于当前模块的保存位置。");
+      if (productConversation && !ownsProductConversation(result.link, productConversation.projectId, productConversation.task)) throw new Error("会话不属于当前商品功能。");
       if (typeof result.thread.cwd === "string") setCwd(result.thread.cwd);
       setTurns((current) => {
         if (replace) return result.turns;
@@ -849,7 +865,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     setOlderLoading(true);
     setOlderError("");
     try {
-      const result = await conversationApi.readPage(id, { cursor, signal: controller.signal });
+      const result = await conversationApi.readPage(id, { cursor, signal: controller.signal, ...(productConversation ? { activate: false } : {}) });
       if (epoch !== threadEpoch.current || controller.signal.aborted) return;
       if (result.nextCursor === cursor) throw new Error("历史分页返回了相同位置，请重试。");
       const viewport = messagesRef.current;
@@ -972,15 +988,30 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
   async function chooseThread(id: string) {
     entryLookup.current?.abort();
+    if (productConversation) {
+      const request = ++productHistoryRequest.current;
+      if (id && id !== threadId) {
+        try {
+          const result = await conversationApi.readPage(id, { activate: false });
+          if (request !== productHistoryRequest.current) return;
+          if (result.thread.cwd !== cwd || !ownsProductConversation(result.link, productConversation.projectId, productConversation.task)) {
+            throw new Error("该会话属于其他用途，请在对应商品功能打开。");
+          }
+        } catch (cause) {
+          if (request === productHistoryRequest.current) setError(conversationError(cause));
+          return;
+        }
+      }
+    }
     setVisualInput(null);
     const targetCwd=!id&&!preparation?newChatCwd.current:cwd;
-    const targetKey=id||`new:${workflow?workflow.kind+':'+workflow.tool+':':''}${targetCwd}`;
+    const targetKey=id||`new:${productDraftScope}${workflow?workflow.kind+':'+workflow.tool+':':''}${targetCwd}`;
     if(!threadId&&id)newChatCwd.current=cwd;
     if (id !== threadId || !id&&targetCwd!==cwd) {
       if (draftOwner === draftKey) {
         const value = { draft, controls, attachments };
         draftCache.current[draftOwner] = value;
-        if(clientStateLoaded)void conversationApi.saveClientState(draftOwner, value).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`));
+        if(clientStateLoaded)void persistDraft(draftOwner, value).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`));
       }
       restoreDraft(draftCache.current[targetKey]?.draft ?? "",targetKey); setAttachments(draftCache.current[targetKey]?.attachments ?? []);
       setDraftOwner(targetKey);
@@ -1067,6 +1098,13 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     return { text: `${text}\n\n本轮内容要求与参考：\n${context.text}`, attachments: [...attachments, ...context.referenceFiles.filter((file) => !attachments.some((entry) => entry.path === file.path))] };
   }
 
+  function productFiles(id: string): ProductAttachment[] {
+    return [
+      ...(productMaterials.current?.threadId === id ? productMaterials.current.files : []),
+      ...(productConversation?.templates.flatMap(template => (template.images ?? [template]).map(image => ({ name: image.name, path: image.referencePath, type: "localImage" as const }))) ?? [])
+    ];
+  }
+
   function clearDraftForSend(sent: ComposerDraftSource, epoch: number) {
     setDraft("");
     return (owner: string) => {
@@ -1086,7 +1124,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         const restored = restore(value?.draft ?? "", sourceCache.current.get(owner));
         sourceCache.current.set(owner, restored);
         draftCache.current[owner] = { ...value, draft: restored.text };
-        void conversationApi.saveClientState(owner, draftCache.current[owner]).catch(cause => setError(`草稿未保存：${conversationError(cause)}`));
+        void persistDraft(owner, draftCache.current[owner]).catch(cause => setError(`草稿未保存：${conversationError(cause)}`));
       }
     };
   }
@@ -1096,6 +1134,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (controllerUnavailable) { setError("本会话已交出主控或交接仍待核实，请打开接续会话。"); return; }
     if (controllerContinuation && (attachments.length || effectiveSkills.length || override?.attachments?.length || override?.skillPaths?.length || productTemplate)) { setError("接续主控保持既定权限，请用文字补充当前任务。"); return; }
     if (independentExecutor || (threadId && threadLoading)) { setError("请通过协作任务卡补充本任务要求。"); return; }
+    if (productConversation && threadId && !ownsProductConversation(threadLink, productConversation.projectId, productConversation.task)) { setError("商品会话归属未核对，请重新打开。"); return; }
     const referenceSnapshot = messageReference;
     const draftSnapshot = draft;
     const text = override?.text ?? (draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ") || (productTemplate ? "请使用已选商品模板制作图片。" : attachments.length ? "请查看所附文件。" : ""));
@@ -1142,7 +1181,22 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       let id = threadId;
       if (!id) {
         const associatedProject = projects.find((entry) => entry.path === cwd && entry.status !== "missing");
-        const result = await conversationApi.start({ cwd, provider: controls.provider, ...(controls.model && controls.effort ? {model:controls.model,effort:controls.effort}:{}), ...(associatedProject ? { projectId: associatedProject.id } : {}) });
+        let result: { thread: CodexThread };
+        if (productConversation) {
+          const { projectId, task } = productConversation;
+          const ids = productConversation.templates.map(template => template.id);
+          const key = JSON.stringify([projectId, task, ids]);
+          if (productLaunch.current?.key !== key) productLaunch.current = { key, requestId: crypto.randomUUID() };
+          const opened = await xiaohongshuProductApi.startConversation(projectId, task, cwd, productLaunch.current.requestId, ids);
+          if (epoch !== threadEpoch.current) return;
+          productLaunch.current = null;
+          productMaterials.current = { threadId: opened.thread.id, files: opened.draftState.attachments };
+          setThreadLink(opened.link);
+          if (opened.notice) setNotice(opened.notice);
+          result = opened;
+        } else {
+          result = await conversationApi.start({ cwd, provider: controls.provider, ...(controls.model && controls.effort ? {model:controls.model,effort:controls.effort}:{}), ...(associatedProject ? { projectId: associatedProject.id } : {}) });
+        }
         if (epoch !== threadEpoch.current) return;
         setLinkedProjectId(associatedProject?.id ?? null);
         id = result.thread.id;
@@ -1167,13 +1221,22 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       input.text = messageWithKnowledgeReference(input.text, referenceSnapshot);
       const sentThreadId = id;
       const sentPending = pending;
+      const productInput = productConversation ? nativeProductTurn(input, productFiles(id)) : undefined;
+      let submissionId = controlledWorkflow ? undefined : globalThis.crypto?.randomUUID?.();
+      if (productInput && submissionId) {
+        const key = JSON.stringify([id, productInput.text, productInput.attachments, productInput.execution]);
+        if (productSubmission.current?.key !== key) productSubmission.current = { key, submissionId };
+        submissionId = productSubmission.current.submissionId;
+      }
       const accept = (turnId: string) => {
         if (accepted) return;
         accepted = true;
+        if (productSubmission.current?.submissionId === submissionId) productSubmission.current = null;
+        if (productMaterials.current?.threadId === sentThreadId) productMaterials.current = null;
         if (!threadId) {
           const value = { draft: "", controls, attachments: [] };
           draftCache.current[draftKey] = value;
-          void conversationApi.saveClientState(draftKey, value).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`));
+          void persistDraft(draftKey, value).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`));
         }
         if (epoch !== threadEpoch.current) return;
         session.dispatch({ type: "started", threadId: sentThreadId, pending: sentPending, turnId });
@@ -1186,9 +1249,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         setSelectedSource("");
         onClearProductTemplate?.();
       };
-      const submissionId = controlledWorkflow ? undefined : globalThis.crypto?.randomUUID?.();
       if (submissionId) pendingSubmission.current = { id: submissionId, threadId: id, accept };
-      const started = controlledWorkflow ? await controlledWorkflow.send(input.text) : await conversationApi.send(id, controllerContinuation || chatAnalysis ? { text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : input, submissionId);
+      const started = controlledWorkflow ? await controlledWorkflow.send(input.text)
+        : productInput ? await conversationApi.sendProduct(id, productInput, submissionId)
+        : await conversationApi.send(id, controllerContinuation || chatAnalysis ? { text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : input, submissionId);
       accept(started.turnId);
       if (epoch !== threadEpoch.current) return;
       if (started.execution) setLastExecution(started.execution);
@@ -1219,6 +1283,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (controllerUnavailable) { setError("本会话已交出主控或交接仍待核实，请打开接续会话。"); return; }
     if (controllerContinuation && (attachments.length || effectiveSkills.length || productTemplate)) { setError("接续主控保持既定权限，请用文字补充当前任务。"); return; }
     if (independentExecutor || (threadId && threadLoading)) { setError("请通过协作任务卡补充本任务要求。"); return; }
+    if (productConversation && threadId && !ownsProductConversation(threadLink, productConversation.projectId, productConversation.task)) { setError("商品会话归属未核对，请重新打开。"); return; }
     if (!running && session.ref.current.activeTurn?.threadId !== threadId) { await send(); return; }
     const id = threadId;
     const turnId = session.ref.current.activeTurn?.turnId || runtime.turnId || lastTurn?.id;
@@ -1242,12 +1307,16 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         await onValidateReference(referenceSnapshot);
         input.text = messageWithKnowledgeReference(input.text, referenceSnapshot);
       }
-      if (action === "steer") await conversationApi.steer(id, controllerContinuation || chatAnalysis ? { expectedTurnId: turnId, text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : {
+      if (action === "steer") {
+        if (productConversation) await conversationApi.followProduct(id, turnId, nativeProductTurn(input, productFiles(id), true), true);
+        else await conversationApi.steer(id, controllerContinuation || chatAnalysis ? { expectedTurnId: turnId, text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : {
         expectedTurnId: turnId, text: input.text, composerSource: input.composerSource, skillPaths: input.skillPaths,
         attachments: input.attachments, ...(input.productTemplateIds ? { productTemplateIds: input.productTemplateIds } : {})
-      });
+        });
+      }
       else {
-        await conversationApi.queue(id, turnId, controllerContinuation || chatAnalysis ? { text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : input);
+        if (productConversation) await conversationApi.followProduct(id, turnId, nativeProductTurn(input, productFiles(id)), false);
+        else await conversationApi.queue(id, turnId, controllerContinuation || chatAnalysis ? { text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : input);
         if (epoch === threadEpoch.current) setQueuedMessage(input);
         if (action === "switch") {
           try { await conversationApi.interrupt(id, turnId); }

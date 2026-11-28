@@ -1,12 +1,75 @@
 import { isTauriRuntime, tauriInvoke } from "./tauri-bridge.js";
+import type { CodexThread, ConversationLink, ConversationTurnInput } from "@core/conversation-types.js";
 
 export type ProductEntry = "templates" | "drive" | "upload";
 export interface ProductTemplate { id: string; name: string; previewUrl: string; referencePath: string; custom: boolean; images?: Omit<ProductTemplate, "images">[] }
 export interface ProductWorkspace {
   templates: ProductTemplate[];
-  bindings: Record<ProductEntry, { name: string; path: string }>;
-  outputDirectory: string;
-  configPath: string;
+  bindings: Partial<Record<ProductEntry, { name: string; path: string }>>;
+  outputDirectory?: string;
+  configPath?: string;
+  nativeConversations?: boolean;
+}
+export type ProductAttachment = NonNullable<ConversationTurnInput["attachments"]>[number] | { type: "skill"; name: string; path: string };
+type ProductConversation = { thread: CodexThread; link: ConversationLink; draftState: { attachments: ProductAttachment[] }; notice?: string };
+
+const skillNames = { templates: "xiaohongshu-product-upload", drive: "baidu-netdisk", upload: "xiaohongshu-product-upload" } as const;
+const object = (value: unknown): Record<string, unknown> | undefined => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+const pathIsAbsolute = (value: unknown): value is string => typeof value === "string" && /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(value) && !value.includes("\0");
+
+function readTemplate(value: unknown): Omit<ProductTemplate, "images"> {
+  const item = object(value);
+  if (!item || typeof item.id !== "string" || !item.id || typeof item.name !== "string" || !item.name.trim()
+    || typeof item.custom !== "boolean" || !pathIsAbsolute(item.referencePath)
+    || item.previewUrl !== `/api/xiaohongshu-products/templates/${encodeURIComponent(item.id)}/preview`) {
+    throw new Error("商品模板资料不完整，请重新读取。");
+  }
+  return { id: item.id, name: item.name, custom: item.custom, referencePath: item.referencePath, previewUrl: item.previewUrl };
+}
+
+function readWorkspace(value: unknown, projectId: string): ProductWorkspace {
+  const data = object(value);
+  if (!data || !Array.isArray(data.templates) || ("projectId" in data && data.projectId !== projectId)) {
+    throw new Error("商品工作区资料不完整，请重新读取。");
+  }
+  const templates = data.templates.map((group) => {
+    const template = readTemplate(group);
+    if (!("images" in group)) return template;
+    if (!Array.isArray(group.images) || !group.images.length) throw new Error("商品模板组没有可核对的图片，请重新读取。");
+    return { ...template, images: group.images.map(readTemplate) };
+  });
+  const supplied = object(data.bindings);
+  const bindings: ProductWorkspace["bindings"] = {};
+  for (const entry of ["templates", "drive", "upload"] as const) {
+    const binding = object(supplied?.[entry]);
+    if (binding?.name === skillNames[entry] && pathIsAbsolute(binding.path) && /[\\/]SKILL\.md$/.test(binding.path)) {
+      bindings[entry] = { name: skillNames[entry], path: binding.path };
+    }
+  }
+  return {
+    templates, bindings,
+    ...(pathIsAbsolute(data.outputDirectory) ? { outputDirectory: data.outputDirectory } : {}),
+    ...(pathIsAbsolute(data.configPath) ? { configPath: data.configPath } : {}),
+    nativeConversations: isTauriRuntime() && data.projectId === projectId && pathIsAbsolute(data.outputDirectory)
+  };
+}
+
+export function ownsProductConversation(link: unknown, projectId: string, task: ProductEntry): boolean {
+  const record = object(link);
+  const source = object(record?.historySource);
+  return record?.projectId === projectId && source?.projectId === projectId && object(source?.productWorkspace)?.task === task;
+}
+
+export function nativeProductTurn(input: ConversationTurnInput, supplied: ProductAttachment[] = [], steering = false) {
+  const files: ProductAttachment[] = [...supplied, ...(input.attachments ?? []), ...(input.skillPaths ?? []).map((skill) => ({ ...skill, type: "skill" as const }))];
+  const source = input.composerSource;
+  const direct = source?.text === input.text && source.userRanges.length === 1 && source.userRanges[0]?.start === 0 && source.userRanges[0]?.end === input.text.length;
+  return {
+    text: input.text,
+    ...(direct ? { composerText: input.text } : {}),
+    ...(!steering && input.model && input.effort ? { execution: { model: input.model, effort: input.effort } } : {}),
+    attachments: [...new Map(files.map(file => [`${file.type}:${file.path}`, file])).values()]
+  };
 }
 export interface ProductSettings {
   mcp: { url: string; tokenConfigured: boolean };
@@ -53,9 +116,16 @@ async function tauriProductSettings(action: Record<string, unknown>): Promise<Re
 }
 
 export const xiaohongshuProductApi = {
-  workspace: (projectId: string, signal?: AbortSignal) => {
+  workspace: async (projectId: string, signal?: AbortSignal) => {
     activeProductProjectId = projectId;
-    return request<ProductWorkspace>("GET", `workspace?projectId=${encodeURIComponent(projectId)}`, undefined, signal);
+    return readWorkspace(await request<unknown>("GET", `workspace?projectId=${encodeURIComponent(projectId)}`, undefined, signal), projectId);
+  },
+  async startConversation(projectId: string, task: ProductEntry, cwd: string, requestId: string, templateIds: string[]) {
+    const reply = await request<ProductConversation>("POST", "conversations", { projectId, task, requestId, templateIds });
+    if (!reply.thread?.id || reply.thread.cwd !== cwd || !ownsProductConversation(reply.link, projectId, task) || !Array.isArray(reply.draftState?.attachments)) {
+      throw new Error("商品会话归属或参考资料无法核对，请重试原请求。");
+    }
+    return reply;
   },
   settings: async () => {
     if (isTauriRuntime()) {
