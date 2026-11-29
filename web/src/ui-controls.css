@@ -1808,3 +1808,50 @@ html body .app-shell-v2 {
 :root .nav-rail .module-icon--skills       { --rail-icon-bg: #64748B; }
 :root .nav-rail .module-icon--settings     { --rail-icon-bg: #6B7280; }
 :root .nav-rail .module-icon--text         { --rail-icon-bg: #FF3B30; }
+
+/* ===== 2026-11-29 修复中栏会话列表横向滚动条与左侧/右侧裁切，统一左右 10px 对齐 ===== */
+:root .conversation__nav {
+  overflow-x: hidden !important;
+  overflow-y: auto;
+  padding-inline: 10px !important;
+  box-sizing: border-box;
+}
+:root .conversation__nav .conversation__search,
+:root .conversation__nav .conversation__new-chat,
+:root .conversation__nav .conversation__nav-project,
+:root .conversation__nav .conversation__nav-project-toggle,
+:root .conversation__nav .conversation__nav-project-threads,
+:root .conversation__nav .conversation__nav-thread,
+:root .conversation__nav .conversation__more {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+:root .conversation__nav .conversation__search,
+:root .conversation__nav .conversation__new-chat {
+  width: 100% !important;
+  margin-inline: 0 !important;
+}
+:root .conversation__nav .conversation__nav-heading {
+  margin-inline: 6px !important;
+}
+:root .conversation__nav .conversation__nav-project-toggle {
+  width: 100% !important;
+  margin-inline: 0 !important;
+  padding-inline: 6px !important;
+}
+:root .conversation__nav .conversation__nav-project-threads {
+  padding-left: 0 !important;
+  margin: 0 !important;
+}
+:root .conversation__nav .conversation__nav-thread {
+  width: 100% !important;
+  margin: 0 0 6px 0 !important;
+}
+:root .conversation__nav .conversation__more {
+  display: block;
+  width: 100% !important;
+  margin: 6px 0 !important;
+  padding: 6px 8px !important;
+  text-align: left;
+}
