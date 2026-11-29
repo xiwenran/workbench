@@ -273,8 +273,15 @@ fn read_account_rows(
     profile: &Connection,
     request: impl Fn(&Url, &str) -> Result<Reply, String>,
 ) -> Result<Vec<Value>, String> {
+    read_account_rows_from(profile, "/api/v2/platform/accounts", request)
+}
+
+fn read_account_rows_from(
+    profile: &Connection,
+    mut route: &str,
+    request: impl Fn(&Url, &str) -> Result<Reply, String>,
+) -> Result<Vec<Value>, String> {
     let _one_team = verify_team(profile, &request)?;
-    let mut route = "/api/v2/platform/accounts";
     let mut found = Vec::new();
     let mut ids = HashSet::new();
     let mut page = 1usize;
@@ -287,7 +294,7 @@ fn read_account_rows(
             request(&url, &profile.key)
         };
         let mut response = fetch(route)?;
-        if page == 1 && response.status == 404 {
+        if page == 1 && response.status == 404 && route == "/api/v2/platform/accounts" {
             route = "/api/platform-accounts";
             response = fetch(route)?;
         }
