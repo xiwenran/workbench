@@ -47,6 +47,35 @@ export function onConversationContinued(listener: (threadId: string) => void) {
 function continued(threadId: string, turnId: unknown) {
   if (typeof turnId === "string" && turnId) for (const listener of continuedListeners) listener(threadId);
 }
+function toTauriStartInput(input: ConversationStartInput): Record<string, unknown> {
+  const result: Record<string, unknown> = { cwd: input.cwd };
+  if (input.projectId) result.projectId = input.projectId;
+  if (input.access) result.access = input.access;
+  if (input.approvalMode) result.approvalMode = input.approvalMode;
+  return result;
+}
+
+function toTauriTurnInput(
+  input: ConversationTurnInput,
+  options: { submissionId?: string; expectedTurnId?: string; steering?: boolean } = {}
+): Record<string, unknown> {
+  const source = input.composerSource;
+  const direct = source?.text === input.text && source.userRanges.length === 1 && source.userRanges[0]?.start === 0 && source.userRanges[0]?.end === input.text.length;
+  const rawFiles = [
+    ...(input.attachments ?? []),
+    ...(input.skillPaths ?? []).map((skill) => ({ ...skill, type: "skill" as const }))
+  ];
+  const attachments = [...new Map(rawFiles.map((file) => [`${file.type}:${file.path}`, file])).values()];
+  return {
+    text: input.text,
+    ...(direct ? { composerText: input.text } : {}),
+    ...(options.submissionId ? { submissionId: options.submissionId } : {}),
+    ...(options.expectedTurnId ? { expectedTurnId: options.expectedTurnId } : {}),
+    ...(!options.steering && input.model && input.effort ? { execution: { model: input.model, effort: input.effort } } : {}),
+    ...(attachments.length ? { attachments } : {})
+  };
+}
+
 export const conversationApi = {
   publishingImportPreview: (id: string, signal?: AbortSignal) => request<import('@core/zhifa-integration-types.js').ZhifaImportPreview | null>(`${base}/${encodeURIComponent(id)}/publishing-preview`, 'GET', undefined, signal),
   confirmPublishingImport: (id: string, previewId: string) => request<{ jobId: string }>(`${base}/${encodeURIComponent(id)}/publishing-preview/confirm`, 'POST', { previewId, confirmed: true }),
@@ -125,7 +154,8 @@ export const conversationApi = {
     return request<ConversationListResult>(query.size ? `${base}?${query}` : base);
   },
   async start(input: ConversationStartInput) {
-    const result = await request<{ thread: CodexThread; link?: ConversationLink }>(base, "POST", input);
+    const payload = isTauriRuntime() ? toTauriStartInput(input) : input;
+    const result = await request<{ thread: CodexThread; link?: ConversationLink }>(base, "POST", payload);
     if (result?.thread?.id) setActiveTauriThread(result.thread.id);
     return result;
   },
@@ -178,17 +208,23 @@ export const conversationApi = {
     return request<{ text: string; nextOffset: number | null; detailMode: "nativeTurnPage" | "fullThreadRead" }>(url);
   },
   async send(id: string, input: ConversationTurnInput, submissionId?: string) {
-    const result = await request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", submissionId ? { ...input, submissionId } : input);
+    const payload = isTauriRuntime()
+      ? toTauriTurnInput(input, { submissionId })
+      : (submissionId ? { ...input, submissionId } : input);
+    const result = await request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", payload);
     continued(id, result.turnId);
     return result;
   },
   async sendProduct(id: string, input: NativeProductTurn, submissionId?: string) {
-    const result = await request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", { ...input, submissionId });
+    const result = await request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", submissionId ? { ...input, submissionId } : input);
     continued(id, result.turnId);
     return result;
   },
   async steer(id: string, input: ConversationTurnInput & { expectedTurnId: string }) {
-    const result = await request<{ turnId: string }>(`${base}/${encodeURIComponent(id)}/steer`, "POST", input);
+    const payload = isTauriRuntime()
+      ? toTauriTurnInput(input, { expectedTurnId: input.expectedTurnId, steering: true })
+      : input;
+    const result = await request<{ turnId: string }>(`${base}/${encodeURIComponent(id)}/steer`, "POST", payload);
     continued(id, result.turnId);
     return result;
   },
@@ -206,7 +242,10 @@ export const conversationApi = {
   clientState() { return request<Record<string, { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }> }>>(`${base}/client-state`); },
   saveClientState(key: string, value: { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }> }) { return request(`${base}/client-state`, "PUT", { key, value }); },
   saveProductDraft(key: string, value: { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments: ProductAttachment[] }) { return request(`${base}/client-state`, "PUT", { key, value }); },
-  queue(id: string, expectedTurnId: string, input: ConversationTurnInput) { return request(`${base}/${encodeURIComponent(id)}/queue`, "POST", { expectedTurnId, input }); },
+  queue(id: string, expectedTurnId: string, input: ConversationTurnInput) {
+    const payload = isTauriRuntime() ? toTauriTurnInput(input) : input;
+    return request(`${base}/${encodeURIComponent(id)}/queue`, "POST", { expectedTurnId, input: payload });
+  },
   queued(id: string) { return request<{ queued: { expectedTurnId: string; input: ConversationTurnInput } | null }>(`${base}/${encodeURIComponent(id)}/queue`); },
   cancelQueue(id: string) { return request(`${base}/${encodeURIComponent(id)}/queue`, "DELETE"); },
   review(id: string, target: Record<string, unknown>) { return request<{ turn: { id: string }; reviewThreadId: string }>(`${base}/${encodeURIComponent(id)}/review`, "POST", target); },
