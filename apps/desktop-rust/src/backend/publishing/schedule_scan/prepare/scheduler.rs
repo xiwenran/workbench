@@ -30,7 +30,7 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
 
 mod cadence;
-mod discovery;
+pub(super) mod discovery;
 mod policy;
 
 const QUEUE: &str = "publishing-scheduled-approvals.json";
@@ -154,6 +154,37 @@ impl Job {
 struct Queue {
     version: u8,
     jobs: BTreeMap<String, Job>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    logs: Vec<ScheduleLog>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ScheduleLog {
+    project: String,
+    level: String,
+    time: String,
+    message: String,
+}
+
+impl Queue {
+    fn log(&mut self, project: &str, level: &str, message: String) {
+        self.logs.push(ScheduleLog {
+            project: project.into(),
+            level: level.into(),
+            time: OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default(),
+            message,
+        });
+        if self.logs.len() > 100 {
+            self.logs.drain(..self.logs.len() - 100);
+        }
+    }
+}
+
+fn schedule_log(app_data: &Path, project: &str, level: &str, message: String) -> Result<(), String> {
+    edit_queue(app_data, |queue| {
+        queue.log(project, level, message);
+        Ok(((), true))
+    })
 }
 
 pub(in crate::backend) async fn handle(
@@ -215,6 +246,20 @@ fn enqueue(
     approval: Submit,
     guard: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
+    enqueue_checked(backend, approval, None, guard)
+}
+
+struct Discovered<'a> {
+    due: i64,
+    replaces: Option<&'a Job>,
+}
+
+fn enqueue_checked(
+    backend: &Backend,
+    approval: Submit,
+    discovery: Option<Discovered<'_>>,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
     guard()?;
     let digest = approval
         .dispatch_fingerprint
@@ -242,44 +287,72 @@ fn enqueue(
         .and_then(|raw| OffsetDateTime::parse(raw, &Rfc3339).ok())
         .map(epoch_ms)
         .ok_or("原任务缺少有效发布时间")?;
-    if due <= now_ms() {
+    if let Some(scan) = &discovery {
+        if scan.due != due {
+            return Err("飞书排期再次变化，等待重新扫描".into());
+        }
+    } else if due <= now_ms() {
         return Err("自动排期需要未来的原发布时间".into());
     }
     let app_data = &backend.engine.app_data;
+    let job = Job {
+        id: Uuid::new_v4().to_string(),
+        approval,
+        account: checked["account"].as_str().ok_or("原发布账号不可读取")?.to_owned(),
+        title: checked["title"].as_str().ok_or("原发布标题不可读取")?.to_owned(),
+        due_at: due,
+        next_at: due.max(now_ms()),
+        phase: Phase::Queued,
+        message: String::new(),
+        followup_failures: 0,
+    };
     edit_queue(app_data, |queue| {
         guard()?;
         policy::enabled(backend)?;
-        if let Some(existing) = queue
-            .jobs
-            .values()
-            .find(|job| job.matches_original(&approval) && job.phase != Phase::Cancelled)
-        {
-            if existing.approval.dispatch_fingerprint != approval.dispatch_fingerprint {
-                return Err("该原任务已有排期，请检查现有记录".into());
-            }
-            return Ok((existing.view(), false));
-        }
-        let job = Job {
-            id: Uuid::new_v4().to_string(),
-            approval,
-            account: checked["account"]
-                .as_str()
-                .ok_or("原发布账号不可读取")?
-                .to_owned(),
-            title: checked["title"]
-                .as_str()
-                .ok_or("原发布标题不可读取")?
-                .to_owned(),
-            due_at: due,
-            next_at: due,
-            phase: Phase::Queued,
-            message: String::new(),
-            followup_failures: 0,
-        };
-        let view = job.view();
-        queue.jobs.insert(job.id.clone(), job);
-        Ok((view, true))
+        store_job(queue, job, discovery)
     })
+}
+
+fn store_job(queue: &mut Queue, mut job: Job, discovery: Option<Discovered<'_>>) -> Result<(Value, bool), String> {
+    let mut action = "已进入排期";
+    if let Some(scan) = discovery {
+        verify_discovery_slot(queue, &job.approval, scan.replaces)?;
+        if let Some(old) = scan.replaces {
+            job.id = old.id.clone();
+            action = "飞书改期，已更新原队列";
+            job.message = action.into();
+        }
+    } else if let Some(existing) = queue.jobs.values().find(|existing| {
+        existing.matches_original(&job.approval) && existing.phase != Phase::Cancelled
+    }) {
+        if existing.approval.dispatch_fingerprint != job.approval.dispatch_fingerprint {
+            return Err("该原任务已有排期，请检查现有记录".into());
+        }
+        return Ok((existing.view(), false));
+    }
+    let view = job.view();
+    queue.log(&job.approval.project_id, "info", format!("{} · {}", job.title, action));
+    queue.jobs.insert(job.id.clone(), job);
+    Ok((view, true))
+}
+
+fn verify_discovery_slot(
+    queue: &Queue,
+    approval: &Submit,
+    expected: Option<&Job>,
+) -> Result<(), String> {
+    let matching = queue.jobs.values().filter(|other| {
+        other.approval.project_id == approval.project_id
+            && other.approval.record_id == approval.record_id
+            && other.approval.platform == approval.platform
+    }).collect::<Vec<_>>();
+    match (matching.as_slice(), expected) {
+        ([], None) => Ok(()),
+        ([live], Some(old))
+            if live.id == old.id && live.phase == Phase::Queued
+                && live.approval == old.approval && live.due_at == old.due_at => Ok(()),
+        _ => Err("原排期已更新、取消或提交，保留原回执".into()),
+    }
 }
 
 pub(in crate::backend::publishing) fn conversation_enqueue(
@@ -345,7 +418,12 @@ fn query(backend: &Backend, input: Filter, action: ScheduleAction) -> Result<Val
             job.next_at = now_ms();
             job.message = "已取消排期".into();
         }
-        Ok((job.view(), changed))
+        let view = job.view();
+        if changed {
+            let message = format!("《{}》已取消排期", job.title);
+            queue.log(&input.project_id, "info", message);
+        }
+        Ok((view, changed))
     })
 }
 
@@ -595,16 +673,26 @@ fn zhifa_scheduler_view(
         "publishTime": job.due_at,
         "remainingMs": job.due_at.saturating_sub(now).max(0)
     })).collect::<Vec<_>>();
+    let recent_logs = queue.into_iter().flat_map(|queue| queue.logs.iter().rev())
+        .filter(|entry| entry.project == project).take(25).collect::<Vec<_>>();
+    let progress = if progress.is_null() {
+        queue.into_iter().flat_map(|queue| queue.jobs.values())
+            .filter(|job| job.approval.project_id == project)
+            .find(|job| job.phase == Phase::Running)
+            .or_else(|| queue.into_iter().flat_map(|queue| queue.jobs.values())
+                .find(|job| job.approval.project_id == project && job.phase == Phase::Following))
+            .map_or(Value::Null, Job::progress)
+    } else { progress };
     json!({
         "running": running,
         "activePlatforms": if running { json!(AUTOMATIC_PLATFORMS) } else { json!([]) },
-        "nextCheck": Value::Null,
+        "nextCheck": if running { policy::next_check(&settings["schedule"], now) } else { None },
         "scheduledCount": scheduled_tasks.len(),
         "scheduledTasks": scheduled_tasks,
         "recoveryRequired": [],
         "schedule": settings["schedule"],
         "scheduleRevision": settings["revision"],
-        "recentLogs": [],
+        "recentLogs": recent_logs,
         "currentProgress": progress
     })
 }
@@ -620,6 +708,13 @@ fn execute_job(
     let app_data = &backend.engine.app_data;
     if job.phase != Phase::Queued {
         return follow(backend, job, scope_is_current);
+    }
+    match discovery::changed(backend, job) {
+        Ok(false) => {}
+        Ok(true) => return transition(app_data, job, Phase::Queued, now + FOLLOWUP_MS,
+            "飞书发布时间已变更，等待按新时间重排"),
+        Err(error) => return transition(app_data, job, Phase::Queued, now + FOLLOWUP_MS,
+            &format!("原排期暂无法核对：{error}")),
     }
     let reservation = if job.approval.platform == "xiaohongshu" {
         match cadence::reserve(app_data, dir, &job.account, now)? {
@@ -655,9 +750,12 @@ fn execute_job(
             Ok(())
         };
     let result = submit(backend, job.approval.clone(), true, &current);
+    // Feishu may change after the initial read, including while preparing the upload.
+    // Do not put a submitted or uncertain attempt back into the dispatch queue.
+    let verified_change = result.is_err() && discovery::changed(backend, &running) == Ok(true);
     let may_have_sent = match &result {
         Ok(response) => response["receipt"]["state"] != "failed_confirmed",
-        Err(_) => true,
+        Err(_) => !verified_change,
     };
     if let Some(reservation) = reservation {
         reservation.finish(app_data, dir, may_have_sent, now_ms())?;
@@ -677,7 +775,18 @@ fn execute_job(
             now_ms(),
             "请核对原发布尝试",
         ),
-        Err(_) => follow(backend, &running, scope_is_current),
+        Err(_) if verified_change => transition(
+            app_data, &running, Phase::Queued, now_ms() + FOLLOWUP_MS,
+            "飞书发布时间已变更，等待按新时间重排",
+        ),
+        Err(error) => {
+            if let Err(log_error) = schedule_log(app_data, &job.approval.project_id, "warn",
+                format!("《{}》提交状态待核对：{error}", job.title))
+            {
+                eprintln!("排期日志暂无法保存：{log_error}");
+            }
+            follow(backend, &running, scope_is_current)
+        }
     }
 }
 
@@ -797,7 +906,14 @@ fn update_job(
                 current.phase == original.phase && current.approval == original.approval
             })
             .ok_or("排期已被更新")?;
+        let before = (current.phase, current.message.clone());
         update(current);
+        if before != (current.phase, current.message.clone()) {
+            let level = if current.phase == Phase::Review || current.message.contains("失败")
+                || current.message.contains("暂无法") { "warn" } else { "info" };
+            let message = format!("《{}》{}", current.title, current.message);
+            queue.log(&original.approval.project_id, level, message);
+        }
         Ok(((), true))
     })
 }
@@ -817,6 +933,7 @@ fn read_queue(app_data: &Path) -> Result<(Dir, Queue), String> {
         None => Queue {
             version: 1,
             jobs: BTreeMap::new(),
+            logs: Vec::new(),
         },
     };
     if !export_directory_is_current(app_data, &identity)
@@ -921,6 +1038,7 @@ fn zhifa_dispatch_selects_only_the_project_record_and_platform() {
     };
     let queue = Queue {
         version: 1,
+        logs: Vec::new(),
         jobs: [
             job(&other_project, "foreign", "xiaohongshu", now - 100, now - 100, Phase::Queued),
             job(&this_project, "same", "xiaohongshu", now - 30, now - 30, Phase::Queued),
@@ -1023,4 +1141,55 @@ fn scheduled_queue_reopens_without_resubmitting_a_running_job() {
             .phase,
         Phase::Following
     );
+}
+
+#[cfg(test)]
+#[test]
+fn feishu_reschedule_replaces_only_the_unsubmitted_original_and_persists_logs() {
+    let fixture = tempfile::tempdir().unwrap();
+    let path = dunce::canonicalize(fixture.path()).unwrap();
+    let due = 1_780_000_000_000;
+    let original = Job {
+        id: Uuid::new_v4().to_string(),
+        approval: Submit {
+            project_id: Uuid::new_v4().to_string(),
+            id: Uuid::new_v4().to_string(),
+            record_id: "original-record".into(),
+            platform: "xiaohongshu".into(),
+            dispatch_fingerprint: Some("a".repeat(64)),
+            confirmed: Some(true),
+            approved_music: None,
+        },
+        account: "已授权账号".into(),
+        title: "原笔记".into(),
+        due_at: due,
+        next_at: due,
+        phase: Phase::Queued,
+        message: String::new(),
+        followup_failures: 0,
+    };
+    edit_queue(&path, |queue| store_job(queue, original.clone(), Some(Discovered { due, replaces: None }))).unwrap();
+    let mut replacement = original.clone();
+    replacement.id = Uuid::new_v4().to_string();
+    replacement.approval.id = Uuid::new_v4().to_string();
+    replacement.approval.dispatch_fingerprint = Some("b".repeat(64));
+    replacement.due_at += 3_600_000;
+    replacement.next_at = replacement.due_at;
+    let changed = || Discovered { due: replacement.due_at, replaces: Some(&original) };
+    edit_queue(&path, |queue| store_job(queue, replacement.clone(), Some(changed()))).unwrap();
+    let (_, reopened) = read_queue(&path).unwrap();
+    assert_eq!(reopened.jobs.len(), 1);
+    assert!(next_job(&reopened, due, (true, true)).is_none());
+    let current = next_job(&reopened, replacement.due_at, (true, true)).unwrap();
+    assert_eq!(current.id, original.id);
+    assert!(current.approval == replacement.approval);
+    assert!(reopened.logs.last().unwrap().message.contains("飞书改期"));
+    assert!(transition(&path, &original, Phase::Running, due, "旧排期").is_err());
+    for phase in [Phase::Running, Phase::Following, Phase::Completed, Phase::Review, Phase::Cancelled] {
+        let mut blocked = original.clone();
+        blocked.phase = phase;
+        let mut queue = Queue { version: 1, jobs: BTreeMap::from([(blocked.id.clone(), blocked)]), logs: Vec::new() };
+        assert!(store_job(&mut queue, replacement.clone(), Some(changed())).is_err());
+        assert_eq!(queue.jobs[&original.id].phase, phase);
+    }
 }

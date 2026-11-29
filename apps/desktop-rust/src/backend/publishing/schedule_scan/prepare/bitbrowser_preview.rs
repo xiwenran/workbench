@@ -336,6 +336,7 @@ fn prepare(
                 },
                 Some(&browser_origin),
                 &account_current,
+                || Ok(()),
                 || {
                     account_current()?;
                     let latest =

@@ -1,9 +1,10 @@
 use super::super::{
-    materials::conversation_download, plan_file, prepare, submission::conversation_preview, Create,
-    Key, ProjectAnchor, Store,
+    feishu, materials::conversation_download, plan_file, platform, prepare,
+    submission::schedule_preview, Create, Facts, Key, Plan, ProjectAnchor, Store,
 };
 use super::{
-    enqueue, epoch_ms, now_ms, policy, read_queue, Backend, Ordering, AUTOMATIC_PLATFORMS,
+    enqueue_checked, epoch_ms, now_ms, policy, read_queue, schedule_log, Backend, Discovered, Job,
+    Ordering, Phase, AUTOMATIC_PLATFORMS,
 };
 use crate::backend::publishing::schedule_scan::{scan_for_preparation, Stored};
 use serde_json::Value;
@@ -75,9 +76,21 @@ fn discover(backend: &Backend) -> Result<(), String> {
         }
     }
     if errors.is_empty() {
-        Ok(())
+        schedule_log(
+            &backend.engine.app_data,
+            &project,
+            "info",
+            "飞书排期扫描完成".into(),
+        )
     } else {
-        Err(errors.join("；"))
+        let error = errors.join("；");
+        schedule_log(
+            &backend.engine.app_data,
+            &project,
+            "warn",
+            format!("飞书排期暂无法入队：{error}"),
+        )?;
+        Err(error)
     }
 }
 
@@ -108,19 +121,51 @@ fn prepare_future(backend: &Backend, scan: &Stored) -> Result<(), String> {
     let mut errors = Vec::new();
     for row in rows {
         guard()?;
-        let Some(record) = future_record(row, now_ms()) else {
+        let Some((record, due)) = candidate(row, now_ms()) else {
             continue;
         };
-        // A cancelled job remains a hold on this record. Only manual approval can reopen it.
-        if queue.jobs.values().any(|job| {
-            job.approval.project_id == *project
-                && job.approval.record_id == record.record_id
-                && job.approval.platform == record.platform
-        }) {
-            continue;
-        }
+        let matching = queue
+            .jobs
+            .values()
+            .filter(|job| {
+                job.approval.project_id == *project
+                    && job.approval.record_id == record.record_id
+                    && job.approval.platform == record.platform
+            })
+            .collect::<Vec<_>>();
         let result = (|| {
-            let id = preparation_id(project, &record, row);
+            let id = preparation_id(
+                project,
+                &record,
+                row["scopeHash"].as_str().ok_or("飞书记录归属不可读取")?,
+                row["recordFingerprint"]
+                    .as_str()
+                    .ok_or("飞书记录版本不可读取")?,
+            );
+            let mut previous_account = None;
+            let replaces = match matching.as_slice() {
+                [] if row["status"] == "waiting" => None,
+                [job] if job.phase == Phase::Queued && job.due_at != due => {
+                    let store = Store::open(&directory, false)?.ok_or("原准备目录不存在")?;
+                    let old = plan_file(&store.dir, project, &job.approval.id)?
+                        .ok_or("原排期准备不存在")?;
+                    let [entry] = old.rows.as_slice() else {
+                        return Ok(());
+                    };
+                    if old.phase == super::super::Phase::Cancelled
+                        || !is_automatic(&old)
+                        || entry.key != record
+                        || row["scopeHash"] != entry.scope_hash
+                        || row["account"] != entry.account
+                        || time_ms(&old.created_at).is_none_or(|created| due <= created)
+                    {
+                        return Ok(());
+                    }
+                    previous_account = Some(entry.account_id.clone());
+                    Some(*job)
+                }
+                _ => return Ok(()),
+            };
             let existing = match Store::open(&directory, false)? {
                 Some(store) => plan_file(&store.dir, project, &id)?,
                 None => None,
@@ -132,7 +177,8 @@ fn prepare_future(backend: &Backend, scan: &Stored) -> Result<(), String> {
                 if !matches!(plan.rows.as_slice(), [entry] if entry.key == record
                     && row["scopeHash"] == entry.scope_hash
                     && row["recordFingerprint"] == entry.fingerprint
-                    && entry.channel == "蚁小二")
+                    && entry.channel == "蚁小二"
+                    && is_automatic(&plan))
                 {
                     return Err("原排期准备与飞书记录不一致".into());
                 }
@@ -146,19 +192,34 @@ fn prepare_future(backend: &Backend, scan: &Stored) -> Result<(), String> {
                         records: vec![record.clone()],
                     },
                     Some(scan.clone()),
+                    true,
                     &guard,
                 )?;
             }
+            if let Some(original_account) = previous_account {
+                let store = Store::open(&directory, false)?.ok_or("原准备目录不存在")?;
+                let plan = plan_file(&store.dir, project, &id)?.ok_or("新排期准备不存在")?;
+                if !matches!(plan.rows.as_slice(), [row] if row.account_id == original_account) {
+                    return Err("改期后的账号绑定已变化，请重新确认".into());
+                }
+            }
             conversation_download(backend, project, &id, &guard)?;
-            let (_, approval) = conversation_preview(
+            let (_, approval) = schedule_preview(
                 backend,
                 project,
                 &id,
                 &record.record_id,
                 &record.platform,
+                false,
                 &guard,
             )?;
-            enqueue(backend, approval, &guard).map(|_| ())
+            enqueue_checked(
+                backend,
+                approval,
+                Some(Discovered { due, replaces }),
+                &guard,
+            )
+            .map(|_| ())
         })();
         if let Err(error) = result {
             errors.push(format!("{}：{error}", record.record_id));
@@ -171,32 +232,73 @@ fn prepare_future(backend: &Backend, scan: &Stored) -> Result<(), String> {
     }
 }
 
-fn future_record(row: &Value, now: i64) -> Option<Key> {
-    if row["status"] != "waiting" || row["contentType"] != "图文" || row["channel"] != "蚁小二"
+fn candidate(row: &Value, now: i64) -> Option<(Key, i64)> {
+    if !matches!(row["status"].as_str(), Some("waiting" | "due"))
+        || row["contentType"] != "图文"
+        || row["channel"] != "蚁小二"
     {
         return None;
     }
-    let time = OffsetDateTime::parse(row["publishTime"].as_str()?, &Rfc3339).ok()?;
-    let due = epoch_ms(time);
-    if due <= now || due > now.saturating_add(SCHEDULE_WINDOW_MS) {
+    let due = time_ms(row["publishTime"].as_str()?)?;
+    if due > now.saturating_add(SCHEDULE_WINDOW_MS) {
         return None;
     }
-    Some(Key {
-        record_id: row["recordId"].as_str()?.into(),
-        platform: row["platform"].as_str()?.into(),
-    })
+    Some((
+        Key {
+            record_id: row["recordId"].as_str()?.into(),
+            platform: row["platform"].as_str()?.into(),
+        },
+        due,
+    ))
 }
 
-fn preparation_id(project: &str, key: &Key, row: &Value) -> String {
+fn time_ms(raw: &str) -> Option<i64> {
+    OffsetDateTime::parse(raw, &Rfc3339).ok().map(epoch_ms)
+}
+
+pub(in crate::backend::publishing::schedule_scan::prepare) fn is_automatic(plan: &Plan) -> bool {
+    matches!(plan.rows.as_slice(), [row] if preparation_id(&plan.project_id, &row.key, &row.scope_hash, &row.fingerprint) == plan.id)
+}
+
+pub(super) fn changed(backend: &Backend, job: &Job) -> Result<bool, String> {
+    let approval = &job.approval;
+    let scope = ProjectAnchor::open(backend, &approval.project_id).map_err(|(_, error)| error)?;
+    let root = scope.open_directory()?;
+    let store = Store::open(&root, false)?.ok_or("原排期准备目录不存在")?;
+    let plan =
+        plan_file(&store.dir, &approval.project_id, &approval.id)?.ok_or("原排期准备不存在")?;
+    if !is_automatic(&plan) {
+        return Ok(false);
+    }
+    let row = &plan.rows[0];
+    if row.key.platform != approval.platform || row.key.record_id != approval.record_id {
+        return Err("发布队列和原飞书记录不一致".into());
+    }
+    let source = feishu::selected_records(
+        backend,
+        platform(&approval.platform)?,
+        std::slice::from_ref(&approval.record_id),
+    )?;
+    if source.scope_hash(&approval.record_id)? != row.scope_hash {
+        return Err("飞书原数据表已变化".into());
+    }
+    let remote = source.records.first().ok_or("飞书原记录已不存在")?;
+    if remote["recordId"] != approval.record_id {
+        return Err("飞书回读的记录与原排期不一致".into());
+    }
+    if remote["publishTime"].as_str().and_then(time_ms) == Some(job.due_at) {
+        return Ok(false);
+    }
+    // Every provider request is preceded by a durable attempt. An accepted, unknown or
+    // in-flight attempt, or any unreadable ledger, cannot be cleared by a new Feishu date.
+    let facts = Facts::open(&backend.engine.app_data, &root, &approval.project_id)?;
+    Ok(facts.record(&source, &approval.record_id)?.is_none())
+}
+
+fn preparation_id(project: &str, key: &Key, scope: &str, fingerprint: &str) -> String {
     let mut digest = Sha256::new();
     digest.update(b"feishu-scheduled-v1\0");
-    for part in [
-        project,
-        &key.platform,
-        &key.record_id,
-        row["scopeHash"].as_str().unwrap_or_default(),
-        row["recordFingerprint"].as_str().unwrap_or_default(),
-    ] {
+    for part in [project, &key.platform, &key.record_id, scope, fingerprint] {
         digest.update(part.as_bytes());
         digest.update(b"\0");
     }
@@ -206,29 +308,26 @@ fn preparation_id(project: &str, key: &Key, row: &Value) -> String {
 
 #[cfg(test)]
 #[test]
-fn discovery_skips_overdue_uncertain_and_unsupported_records() {
+fn discovery_parses_approved_candidates_within_the_existing_scan_horizon() {
     use serde_json::json;
     let row = json!({"recordId":"recOne","platform":"xiaohongshu","publishTime":"2026-11-29T10:16:00+08:00",
         "status":"waiting","contentType":"图文","channel":"蚁小二","scopeHash":"scope","recordFingerprint":"first"});
     let due =
         epoch_ms(OffsetDateTime::parse(row["publishTime"].as_str().unwrap(), &Rfc3339).unwrap());
-    let key = future_record(&row, due - 1).unwrap();
-    assert!(future_record(&row, due).is_none());
-    assert!(future_record(&row, due - SCHEDULE_WINDOW_MS).is_some());
-    assert!(future_record(&row, due - SCHEDULE_WINDOW_MS - 1).is_none());
+    let (key, parsed) = candidate(&row, due - 1).unwrap();
+    assert_eq!(due, parsed);
+    assert!(candidate(&row, due - SCHEDULE_WINDOW_MS).is_some());
+    assert!(candidate(&row, due - SCHEDULE_WINDOW_MS - 1).is_none());
     for (field, value) in [
-        ("status", "due"),
         ("status", "review"),
         ("contentType", "视频"),
         ("channel", "比特浏览器"),
     ] {
         let mut changed = row.clone();
         changed[field] = json!(value);
-        assert!(future_record(&changed, due - 1).is_none());
+        assert!(candidate(&changed, due - 1).is_none());
     }
-    let id = preparation_id("project", &key, &row);
-    assert_eq!(id, preparation_id("project", &key, &row));
-    let mut changed = row;
-    changed["recordFingerprint"] = json!("second");
-    assert_ne!(id, preparation_id("project", &key, &changed));
+    let id = preparation_id("project", &key, "scope", "first");
+    assert_eq!(id, preparation_id("project", &key, "scope", "first"));
+    assert_ne!(id, preparation_id("project", &key, "scope", "second"));
 }

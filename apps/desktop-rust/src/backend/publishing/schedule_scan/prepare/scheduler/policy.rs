@@ -38,6 +38,15 @@ fn configured(backend: &Backend) -> Result<PublishingSchedule, String> {
     PublishingSchedule::from_stored(&settings["integrations"]["zhifa"]["schedule"])
 }
 
+pub(super) fn next_check(schedule: &serde_json::Value, now_ms: i64) -> Option<String> {
+    let schedule = PublishingSchedule::from_stored(schedule).ok()?;
+    let minute = local_minute().ok()?;
+    let ahead = (1..=1440).find(|offset| schedule.dispatch_window((minute + offset) % 1440).1)?;
+    let unix = (now_ms.div_euclid(60_000) + i64::from(ahead)) * 60;
+    time::OffsetDateTime::from_unix_timestamp(unix).ok()?
+        .format(&time::format_description::well_known::Rfc3339).ok()
+}
+
 #[cfg(unix)]
 fn local_minute() -> Result<u16, String> {
     let mut raw = std::mem::MaybeUninit::<libc::tm>::uninit();
