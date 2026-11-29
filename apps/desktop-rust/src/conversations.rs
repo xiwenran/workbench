@@ -11,7 +11,7 @@ pub(crate) mod clipboard_file;
 pub(crate) mod snapshot;
 mod echo_rules;
 mod echo_hooks;
-mod echo_hook_bundle;
+pub(crate) mod echo_hook_bundle;
 pub mod events;
 pub(crate) mod legacy_send;
 mod index;
@@ -325,6 +325,81 @@ pub(crate) fn latest_context_usage(engine: &Engine, id: &str) -> Result<Value, S
         }
     }
     Ok(json!({"tokenUsage": null}))
+}
+
+pub(crate) fn video_thread_usage(engine: &Engine, id: &str, cwd: &std::path::Path) -> Result<Option<Value>, String> {
+    use std::io::Read;
+    const MAX: u64 = 32 * 1024 * 1024;
+    if !is_thread_id(id) { return Err("会话编号无效".into()); }
+    let server = engine.server()?;
+    let response = server.request("thread/read", json!({"threadId":id,"includeTurns":false}))?;
+    let thread = &response["thread"];
+    if thread["id"] != id || thread["cwd"] != json!(cwd) {
+        return Err("视频原生会话归属不一致".into());
+    }
+    let Some(candidate) = thread["path"].as_str().map(std::path::Path::new) else { return Ok(None) };
+    let home = dunce::canonicalize(&engine.codex_home).map_err(|_| "会话目录不可读")?;
+    let path = dunce::canonicalize(candidate).map_err(|_| "用量记录路径无法确认")?;
+    if path != candidate || !(path.starts_with(home.join("sessions")) || path.starts_with(home.join("archived_sessions")))
+        || path.extension().and_then(|ext| ext.to_str()) != Some("jsonl")
+    {
+        return Err("用量记录不属于工作台独立运行目录".into());
+    }
+    let input = crate::file_identity::open_read_only(&path).map_err(|_| "用量记录无法读取")?;
+    let previous = input.metadata().map_err(|_| "用量记录无法读取")?;
+    let identity = crate::file_identity::identify(&input).map_err(|_| "用量记录无法核对")?;
+    if !previous.is_file() || previous.len() > MAX { return Err("用量记录类型或大小异常".into()); }
+    let mut text = String::new();
+    (&input).take(MAX+1).read_to_string(&mut text).map_err(|_| "用量记录不是有效 UTF-8")?;
+    let after = input.metadata().map_err(|_| "用量记录无法核对")?;
+    let current = crate::file_identity::open_read_only(&path).and_then(|file| crate::file_identity::identify(&file))
+        .map_err(|_| "用量记录无法核对")?;
+    if current != identity || previous.len() != after.len() || previous.modified().ok() != after.modified().ok()
+        || text.len() as u64 != after.len() { return Err("用量记录读取期间发生变化".into()); }
+    parse_video_usage(&text, id)
+}
+
+fn parse_video_usage(text: &str, id: &str) -> Result<Option<Value>, String> {
+    fn counts(raw: &Value) -> Option<Value> {
+        let read = |field: &str| raw[field].as_u64().filter(|n| *n <= 9_007_199_254_740_991);
+        Some(json!({"totalTokens":read("total_tokens")?,"inputTokens":read("input_tokens")?,
+            "cachedInputTokens":read("cached_input_tokens")?,"outputTokens":read("output_tokens")?,
+            "reasoningOutputTokens":read("reasoning_output_tokens")?}))
+    }
+    let mut bound = false;
+    let mut result = None;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let row: Value = serde_json::from_str(line).map_err(|_| "用量记录尚未完整，请刷新")?;
+        let event = &row["payload"];
+        if row["type"] == "session_meta" {
+            if bound || event["id"] != id { return Err("用量记录与当前会话归属不一致".into()); }
+            bound = true;
+        }
+        if row["type"] == "event_msg" && event["type"] == "token_count" && !event["info"].is_null() {
+            let info = &event["info"];
+            result = Some(json!({"last":counts(&info["last_token_usage"]).ok_or("原生用量记录不完整")?,
+                "total":counts(&info["total_token_usage"]).ok_or("原生用量记录不完整")?,
+                "modelContextWindow":info["model_context_window"].as_u64().filter(|size| *size > 0)}));
+        }
+    }
+    if !bound { return Err("用量记录缺少会话归属".into()); }
+    Ok(result)
+}
+
+#[cfg(test)]
+#[test]
+fn video_usage_requires_original_thread_and_complete_native_counts() {
+    let counts = json!({"total_tokens":19,"input_tokens":11,"cached_input_tokens":3,"output_tokens":8,"reasoning_output_tokens":2});
+    let text = format!("{}\n{}", json!({"type":"session_meta","payload":{"id":"original"}}),
+        json!({"type":"event_msg","payload":{"type":"token_count","info":{
+            "model_context_window":32000,"last_token_usage":counts,"total_token_usage":counts
+        }}}));
+    let value = parse_video_usage(&text, "original").unwrap().unwrap();
+    assert_eq!(value["total"]["cachedInputTokens"], 3);
+    assert_eq!(value["modelContextWindow"], 32000);
+    assert!(parse_video_usage(&text, "other").is_err());
+    let damaged = text.replace("\"output_tokens\":8,", "");
+    assert!(parse_video_usage(&damaged, "original").is_err());
 }
 
 fn public_history_turn(turn: &Value) -> Value {

@@ -3,6 +3,9 @@ use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+
+#[path = "knowledge_lint_input.rs"]
+pub(crate) mod lint_input;
 use std::{cmp::Ordering, collections::{HashSet, VecDeque}, fs, io::{self, Read}, path::{Component, Path, PathBuf}, time::UNIX_EPOCH};
 
 #[path = "knowledge_registration.rs"]

@@ -33,6 +33,7 @@ mod research_media;
 mod research_youtube;
 mod research_topics;
 mod knowledge;
+mod knowledge_lint;
 mod project_initialization;
 mod github;
 mod products;
@@ -859,6 +860,8 @@ async fn route(
         publishing::handle_sources(backend.clone(), action, request.into_body()).await
     } else if method == Method::GET && path == "/api/zhifa/accounts" {
         publishing::yixiaoer_accounts(backend.clone(), request.uri()).await
+    } else if let Some(action) = publishing::settings_routes::route(method, path) {
+        publishing::settings_routes::handle(backend.clone(), action, request).await
     } else if method == Method::GET && path == "/api/zhifa/yixiaoer/product-cards" {
         publishing::yixiaoer_product_cards(backend.clone(), request.uri()).await
     } else if method == Method::POST && path == "/api/zhifa/accounts/authorize" {
@@ -911,6 +914,8 @@ async fn route(
         knowledge::handle(backend.clone(), request.uri()).await
     } else if method == Method::PUT && path == "/api/knowledge/usage-rules" {
         knowledge::update(backend.clone(), knowledge::Update::UsageRules, request.into_body()).await
+    } else if method == Method::POST && path == "/api/knowledge/lint" && request.uri().query().is_none() {
+        knowledge_lint::handle(backend.clone(), request.into_body()).await
     } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference" | "/api/knowledge/editor/preview" | "/api/knowledge/editor/confirm" | "/api/knowledge/editor/draft" | "/api/knowledge/annotations" | "/api/knowledge/reading-state" | "/api/knowledge/attachments/browse" | "/api/knowledge/attachments/preview" | "/api/knowledge/attachments/confirm" | "/api/knowledge/attachments/reconcile") {
         let operation = match path {
             "/api/knowledge/libraries/activate" => knowledge::Update::Activate,
@@ -2587,7 +2592,7 @@ mod tests {
         let resources = PathBuf::from(
             std::env::var_os("WORKBENCH_TEST_CODEX_RESOURCES").expect("pinned resources required"),
         );
-        let profile = tempfile::tempdir().unwrap();
+        let profile = tempfile::Builder::new().prefix("workbench-fixture-").tempdir().unwrap();
         let root = dunce::canonicalize(profile.path()).unwrap();
         let app_data = crate::profile::safe_subdir(&root, "appData").unwrap();
         let renderer = crate::profile::safe_subdir(&root, "renderer").unwrap();
@@ -2741,10 +2746,10 @@ mod tests {
             crate::workspace::write_json(&collection.join("job.json"), &json!({
                 "id":radar_job,"projectId":radar["id"],"source":"link","target":"https://www.douyin.com/video/123",
                 "title":"离线选题","createdAt":"2026-11-29T01:00:00Z","status":"complete","message":"测试资料",
-                "warnings":[],"items":[{"title":"可用选题","text":"隔离样本正文","author":"样本作者"}]
+                "warnings":[],"items":[{"title":"可用选题","text":"隔离样本正文","author":"样本作者","comments":[]}]
             })).unwrap();
             let topics = decode(call("GET", &format!("/api/videos/topics?projectId={video_project}"), &headers, ""));
-            assert_eq!(topics["items"][0]["title"], "可用选题");
+            assert_eq!(topics["items"][0]["title"], "可用选题", "{topics}");
             assert_eq!(topics["items"][0]["hasText"], true);
             let response = call("POST", "/api/videos", &headers, &json!({"projectId":video_project,"title":"离线视频"}).to_string());
             assert!(response.starts_with("HTTP/1.1 201"), "{response}");
@@ -2760,6 +2765,32 @@ mod tests {
             assert_eq!(decode(call("PUT", "/api/knowledge/usage-rules", &headers, &rule.to_string()))["rules"], rule["rules"]);
             assert_eq!(decode(call("GET", usage_rules, &headers, ""))["rules"], rule["rules"]);
             assert_eq!(decode(call("GET", "/api/knowledge/usage-rules?source=feishu", &headers, ""))["rules"], "");
+            let vault = root.join("fixture-knowledge");
+            std::fs::create_dir_all(vault.join("已授权")).unwrap();
+            std::fs::create_dir_all(vault.join("其他")).unwrap();
+            std::fs::write(vault.join("已授权/甲.md"), "# 甲\n[[乙]]").unwrap();
+            std::fs::write(vault.join("已授权/乙.md"), "# 乙").unwrap();
+            std::fs::write(vault.join("其他/越界.md"), "独立文档").unwrap();
+            let identity = crate::file_identity::identify(&crate::file_identity::open_read_only(&vault).unwrap()).unwrap();
+            #[allow(unused_mut)]
+            let mut binding = json!({"dev":identity.device,"ino":identity.inode});
+            #[cfg(windows)]
+            { binding["win32"] = json!([identity.device.to_string(),identity.inode.to_string()]); }
+            crate::workspace::write_json(&data.join("knowledge-library.json"), &json!({
+                "version":2,"activeId":"lint-fixture","activationNonce":"fixture",
+                "libraries":[{"id":"lint-fixture","root":vault,"enabled":true,"readonly":true,
+                    "allowedDirectories":["已授权"],"rootIdentity":binding,"authorizationRevision":"fixture"}]
+            })).unwrap();
+            assert!(call("POST", "/api/knowledge/lint", &headers, r#"{"path":"其他"}"#).starts_with("HTTP/1.1 400"));
+            if std::env::var_os("WORKBENCH_TEST_PACKAGED_ECHO").is_some() {
+                let lint = decode(call("POST", "/api/knowledge/lint", &headers, "{}"));
+                assert_eq!(lint["scope"], json!(["已授权"]));
+                assert_eq!(lint["documentsRead"], 2);
+                assert_eq!(lint["summary"]["link_count"], 1);
+                assert!(!lint.to_string().contains("越界"));
+            }
+            let usage_path = format!("/api/videos/{}/usage?projectId={video_project}", draft["id"].as_str().unwrap());
+            assert_eq!(decode(call("GET", &usage_path, &headers, ""))["threads"], json!([]));
             let control = |action, input: Value| call(
                 "POST", &format!("/api/zhifa/scheduler/{action}"), &headers, &input.to_string(),
             );

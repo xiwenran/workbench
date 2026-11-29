@@ -37,6 +37,7 @@ pub(super) enum Action {
     Workspace,
     Topics,
     AddTopic(String),
+    Usage(String),
     Document(String),
     Asset(String, String),
     Output(String, usize, &'static str),
@@ -58,6 +59,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
     match (method, route.as_slice()) {
         (&Method::GET, ["workspace"]) => Some(Action::Workspace),
         (&Method::GET, ["topics"]) => Some(Action::Topics),
+        (&Method::GET, [id, "usage"]) if is_thread_id(id) => Some(Action::Usage((*id).into())),
         (&Method::GET, [id]) if is_thread_id(id) => Some(Action::Document((*id).into())),
         (&Method::PATCH, [id]) if is_thread_id(id) => Some(Action::Update((*id).into())),
         (&Method::POST, [id, "captions"]) if is_thread_id(id) => {
@@ -176,6 +178,11 @@ fn prepare(
         }
         Action::Workspace => return list(&root, project).map(Reply::Json),
         Action::Document(id) => return document(&root.join(&id), project, &id).map(Reply::Json),
+        Action::Usage(id) => {
+            let folder = root.join(&id);
+            document(&folder, project, &id)?;
+            return video_usage(backend, project, &id, &folder).map(Reply::Json);
+        }
         Action::Asset(id, asset) => (id, Selection::Asset(asset)),
         Action::Output(id, index, kind) => (id, Selection::Output(index, kind)),
     };
@@ -207,6 +214,42 @@ fn prepare(
     let mime = content_type(kind, relative).ok_or(UNSAFE)?;
     let file = open_file(&root, relative)?;
     Media::prepare(file, mime, range).map(Reply::Media)
+}
+
+fn video_usage(backend: &Backend, project: &str, id: &str, folder: &Path) -> Result<Value, Failure> {
+    use sha2::{Digest, Sha256};
+    let directory = backend.engine.app_data.join("video-model-sessions");
+    if !directory.exists() {
+        return Ok(json!({"threads":[],"reason":"尚未取得可核对的模型线程记录。"}));
+    }
+    open_directory(&directory)?;
+    let scope = format!("{project}:{id}");
+    let mut threads = Vec::new();
+    for purpose in ["creation", "image"] {
+        let identity = format!("{:x}", Sha256::digest(json!([scope,purpose]).to_string()));
+        let file = match open_file(&directory, &format!("{identity}.json")) {
+            Err(MISSING) => continue,
+            result => result?,
+        };
+        let value: Value = serde_json::from_reader(io::BufReader::new(file.take(MAX_DOCUMENT))).map_err(|_| INVALID)?;
+        if value["version"] != 1 || value["executor"] != "workbench-codex" || value["projectId"] != scope
+            || value["purpose"] != purpose || value["cwd"] != json!(folder)
+        {
+            return Err((StatusCode::CONFLICT, "视频模型登记归属不符"));
+        }
+        let Some(thread) = value["threadId"].as_str().filter(|thread| is_thread_id(thread)) else { continue };
+        let mut entry = json!({"threadId":thread,"purpose":purpose,"model":value["model"],
+            "effort":value["effort"],"requests":value["requests"].as_array().ok_or(INVALID)?.len(),"usage":null});
+        match crate::conversations::video_thread_usage(&backend.engine, thread, folder) {
+            Ok(Some(usage)) => entry["usage"] = usage,
+            Ok(None) => entry["reason"] = json!("尚无原生用量记录"),
+            Err(_) => entry["reason"] = json!("原生用量记录暂无法核对，请刷新"),
+        }
+        threads.push(entry);
+    }
+    Ok(if threads.is_empty() {
+        json!({"threads":[],"reason":"尚未取得可核对的模型线程记录。"})
+    } else { json!({"threads":threads}) })
 }
 
 fn research_project(backend: &Backend) -> Result<String, Failure> {

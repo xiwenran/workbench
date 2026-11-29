@@ -156,6 +156,27 @@ fn checks(version: u64) -> Value {
     json!(checks)
 }
 
+pub(crate) fn bundled_python(engine: &Engine) -> Result<(PathBuf, PathBuf), String> {
+    let resources = engine.runtime.resources();
+    let (root, path, bash) = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => {
+            let bundled = resources.join("echo/runtime/darwin-arm64");
+            let legacy = resources.join("app/resources/echo/runtime/darwin-arm64");
+            let root = if bundled.join("manifest.json").is_file() { bundled } else { legacy };
+            let path = root.join("python/bin/python3");
+            (root, path, None)
+        }
+        ("windows", "x86_64") => {
+            let root = resources.join("echo/runtime/win32-x64");
+            let path = root.join("python/python.exe");
+            (root, path, Some(resources.join("git-runtime/win32-x64/usr/bin/bash.exe")))
+        }
+        _ => return Err(DEPENDENCIES.into()),
+    };
+    let checked = verify_runtime(engine, &json!({"pythonPath":path,"bashPath":bash}))?;
+    Ok((root, checked))
+}
+
 fn verify_runtime(engine: &Engine, package: &Value) -> Result<PathBuf, String> {
     let (platform, pin, interpreter) = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => (
