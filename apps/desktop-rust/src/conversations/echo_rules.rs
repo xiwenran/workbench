@@ -1,6 +1,6 @@
 use crate::{
     backend::Engine,
-    file_identity::{identify, open_read_only},
+    file_identity::{identify, matches_directory, open_read_only},
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -19,6 +19,8 @@ const BUNDLED_RULE_BYTES: &[u8] =
 const KERNEL: &str = "# 一、通用核（双端共用）";
 const MECHANISM: &str = "# 二、Codex 端机制层";
 const INVALID: &str = "Echo 绑定的版本包缺失、损坏或来源未登记";
+const RULE_SETTINGS: &str = "echo-rule-settings.json";
+const SOURCE_CONNECTION: &str = "echo-maintenance/connection.json";
 
 // Match the existing Echo adapters byte for byte so retaining a binding does not rewrite it.
 const KERNEL_PREFIX: &str = "工作台运行环境仅提供实际引擎工具；本版本包只加载通用核。桌面专属 UI、接单与 Hook 不代表工作台能力；项目 AGENTS 仍由引擎原生读取。\n\n";
@@ -96,6 +98,78 @@ fn verified_package(engine: &Engine, hash: &str) -> Result<(Value, usize, usize)
     Ok((package, kernel, mechanism))
 }
 
+pub(crate) fn read_package(engine: &Engine, hash: &str) -> Result<Value, String> {
+    let (mut package, _, _) = verified_package(engine, hash)?;
+    package.as_object_mut().ok_or(INVALID)?.retain(|key, _| matches!(
+        key.as_str(), "adapterVersion" | "scope" | "sourcePath" | "sha256" | "bytes"
+            | "readAt" | "sections" | "content" | "commonKernel"
+    ));
+    Ok(package)
+}
+
+fn optional_profile_json(engine: &Engine, relative: &str) -> Result<Value, String> {
+    match read_scoped(&engine.app_data, Path::new(relative), MAX_RULES) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| "已保存的 Echo 设置无法读取".into()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Value::Null),
+        Err(_) => Err("已保存的 Echo 设置无法读取".into()),
+    }
+}
+
+pub(crate) fn check_source(engine: &Engine) -> Result<Value, String> {
+    let connection = optional_profile_json(engine, SOURCE_CONNECTION)?;
+    let (source, hash, bytes) = if connection.is_null() {
+        let hash = digest(BUNDLED_RULE_BYTES);
+        verify_bundled_source(&hash)?;
+        (BUNDLED.to_owned(), hash, BUNDLED_RULE_BYTES.len())
+    } else {
+        let invalid = "Echo 来源目录或文件不可读取";
+        let root = connection.as_object().filter(|data| data.len() == 1)
+            .and_then(|data| data.get("root")).and_then(Value::as_str)
+            .map(Path::new).filter(|root| valid_source_root(root)).ok_or(invalid)?;
+        let identity = identify(&open_read_only(root).map_err(|_| invalid)?).map_err(|_| invalid)?;
+        if !matches_directory(root, &identity) {
+            return Err(invalid.into());
+        }
+        let relative = Path::new("config/AGENTS.md");
+        let bytes = read_scoped(root, relative, MAX_RULES).map_err(|_| invalid)?;
+        for relative in ["config/CLAUDE.md", "docs/obsidian-sync-map.yml"] {
+            read_scoped(root, Path::new(relative), 1024 * 1024).map_err(|_| invalid)?;
+        }
+        if !matches_directory(root, &identity)
+            || optional_profile_json(engine, SOURCE_CONNECTION)? != connection
+        {
+            return Err("Echo 来源连接在核对时变化，请重试".into());
+        }
+        let source = root.join(relative);
+        (source.to_str().ok_or(invalid)?.to_owned(), digest(&bytes), bytes.len())
+    };
+    let settings = optional_profile_json(engine, RULE_SETTINGS)?;
+    if !settings.is_null() && !settings["enabled"].is_boolean() {
+        return Err("Echo 配置损坏，无法确认已选版本".into());
+    }
+    let saved = match settings.get("snapshotSha256") {
+        Some(Value::String(value)) if valid_hash(value) => Some(value),
+        Some(Value::Null) => None,
+        None if settings.is_null() => None,
+        _ => return Err("Echo 配置损坏，无法确认已选版本".into()),
+    };
+    Ok(json!({"sourcePath":source,"sha256":hash,"bytes":bytes,
+        "changed":saved != Some(&hash),"snapshotSha256":saved}))
+}
+
+fn valid_source_root(root: &Path) -> bool {
+    root.is_absolute() && root.components().all(|part| match part {
+        Component::Normal(name) => name.to_str().is_some_and(|name| {
+            let lower = name.to_ascii_lowercase();
+            !name.starts_with('.') && !lower.contains("credentials") && !lower.contains("secrets")
+                && !lower.ends_with(".key") && !lower.ends_with(".pem")
+        }),
+        Component::Prefix(prefix) => matches!(prefix.kind(), std::path::Prefix::Disk(_)),
+        Component::RootDir => true,
+        _ => false,
+    }) && dunce::canonicalize(root).ok().as_deref() == Some(root)
+}
+
 pub(crate) fn status(engine: &Engine) -> Value {
     let fail = |enabled, message: &str| {
         json!({"enabled":enabled,"sourcePath":BUNDLED,"snapshot":null,"error":message})
@@ -103,7 +177,7 @@ pub(crate) fn status(engine: &Engine) -> Value {
     let invalid = "Echo 配置损坏，无法确认已选版本";
     let settings: Value = match read_scoped(
         &engine.app_data,
-        Path::new("echo-rule-settings.json"),
+        Path::new(RULE_SETTINGS),
         MAX_RULES,
     ) {
         Ok(bytes) => match serde_json::from_slice(&bytes) {

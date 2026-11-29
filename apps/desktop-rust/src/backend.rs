@@ -754,6 +754,19 @@ async fn route(
         publishing::handle_conversation_approval(backend.clone(), thread.to_owned(), method.clone(), request.into_body()).await
     } else if ai_providers::route(method, path) {
         ai_providers::handle(backend.clone(), method.clone(), path.to_owned(), request.into_body()).await
+    } else if let (&Method::GET, Some(hash)) = (method, path.strip_prefix("/api/echo/package/")) {
+        let hash = hash.to_owned();
+        native_state(backend.clone(), move |engine| crate::conversations::echo_rules::read_package(engine, &hash)).await
+    } else if method == Method::POST && path == "/api/echo/check-source" && request.uri().query().is_none() {
+        let empty = match Limited::new(request.into_body(), 4096).collect().await {
+            Ok(body) => serde_json::from_slice::<Value>(&body.to_bytes()).is_ok_and(|body| body == json!({})),
+            Err(_) => false,
+        };
+        if empty {
+            native_state(backend.clone(), crate::conversations::echo_rules::check_source).await
+        } else {
+            error(StatusCode::BAD_REQUEST, "规则核对只接受空请求对象")
+        }
     } else if publishing::zhifa_backup_route(method, path) {
         let query = request.uri().query().map(str::to_owned);
         publishing::handle_zhifa_backup(backend.clone(), method.clone(), path.to_owned(), query, request.into_body()).await
@@ -2711,6 +2724,28 @@ mod tests {
             assert_eq!(applied_rules["scope"], "codex-rules");
             assert_eq!(applied_rules["snapshot"]["sha256"], rule_hash);
             assert!(applied_rules["snapshot"].get("content").is_none());
+            let rule_source = decode(call("POST", "/api/echo/check-source", &headers, "{}"));
+            assert_eq!(rule_source["changed"], false);
+            assert_eq!(rule_source["sha256"], rule_hash);
+            let configured_source = std::fs::create_dir(root.join("echo-source-fixture"))
+                .map(|()| root.join("echo-source-fixture")).unwrap();
+            std::fs::create_dir(configured_source.join("config")).unwrap();
+            std::fs::create_dir(configured_source.join("docs")).unwrap();
+            std::fs::create_dir(data.join("echo-maintenance")).unwrap();
+            std::fs::write(configured_source.join("config/AGENTS.md"), "隔离规则新版本").unwrap();
+            std::fs::write(configured_source.join("config/CLAUDE.md"), "旧来源").unwrap();
+            std::fs::write(configured_source.join("docs/obsidian-sync-map.yml"), "{}").unwrap();
+            let source_connection = data.join("echo-maintenance/connection.json");
+            crate::workspace::write_json(&source_connection, &json!({"root":configured_source})).unwrap();
+            let changed_rules = decode(call("POST", "/api/echo/check-source", &headers, "{}"));
+            assert_eq!(changed_rules["changed"], true);
+            assert_eq!(changed_rules["snapshotSha256"], rule_hash);
+            assert_eq!(changed_rules["sourcePath"], json!(configured_source.join("config/AGENTS.md")));
+            crate::workspace::write_json(&source_connection, &Value::Null).unwrap();
+            let rule_package = format!("/api/echo/package/{rule_hash}");
+            assert_eq!(decode(call("GET", &rule_package, &headers, ""))["sha256"], rule_hash);
+            assert!(call("GET", &rule_package, "", "").starts_with("HTTP/1.1 401"));
+            assert!(call("POST", "/api/echo/check-source", &headers, r#"{"path":"/tmp"}"#).starts_with("HTTP/1.1 400"));
             std::fs::write(data.join("echo-rule-packages").join(format!("{rule_hash}.json")), "{}").unwrap();
             let damaged_rules = rule_status();
             assert!(damaged_rules["snapshot"].is_null());
