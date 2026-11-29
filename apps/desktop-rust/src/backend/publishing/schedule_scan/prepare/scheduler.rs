@@ -30,6 +30,7 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
 
 mod cadence;
+mod discovery;
 mod policy;
 
 const QUEUE: &str = "publishing-scheduled-approvals.json";
@@ -349,6 +350,7 @@ fn query(backend: &Backend, input: Filter, action: ScheduleAction) -> Result<Val
 }
 
 pub(in crate::backend) fn start(backend: &Arc<Backend>) -> std::io::Result<std::thread::JoinHandle<()>> {
+    discovery::start(Arc::downgrade(backend))?;
     let app = Arc::downgrade(backend);
     std::thread::Builder::new()
         .name("publishing-scheduler".into())

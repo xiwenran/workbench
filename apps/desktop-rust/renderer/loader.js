@@ -7921,8 +7921,8 @@ try {
       const auth = data.userAuthState;
       if (statusEl) {
         statusEl.textContent = !data.toolAvailable ? '未安装 lark-cli'
-          : auth === 'authorized' ? `已授权${data.version ? `（${data.version}）` : ''}`
-          : auth === 'unauthorized' ? '未登录授权'
+          : auth === 'ready' ? `已授权${data.version ? `（${data.version}）` : ''}`
+          : auth === 'needsAuthorization' ? '未登录授权'
           : '状态未知';
       }
       if (rowEl && accEl) {

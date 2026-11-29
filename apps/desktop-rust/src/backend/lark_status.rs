@@ -76,7 +76,7 @@ fn parse_auth_status(output: &str) -> Value {
             Vec::new()
         };
         return json!({
-            "userAuthState": if logged_in { "authorized" } else { "unauthorized" },
+            "userAuthState": if logged_in { "ready" } else { "needsAuthorization" },
             "identity": identity,
             "scopes": scopes,
         });
@@ -103,7 +103,7 @@ fn parse_auth_status(output: &str) -> Value {
         None
     });
     json!({
-        "userAuthState": if authorized { "authorized" } else { "unauthorized" },
+        "userAuthState": if authorized { "ready" } else { "needsAuthorization" },
         "identity": identity,
         "scopes": [],
         "rawSummary": trimmed.lines().take(4).collect::<Vec<_>>().join(" · "),
@@ -115,7 +115,7 @@ pub(crate) fn probe_lark_status() -> Value {
         return json!({
             "toolAvailable": false,
             "version": null,
-            "userAuthState": "unavailable",
+            "userAuthState": "unknown",
             "identity": null,
             "scopes": [],
             "error": "未检测到本机飞书命令行工具（lark-cli），可继续使用下方「飞书发布表格」连接。"
@@ -150,7 +150,7 @@ pub(crate) fn probe_lark_status() -> Value {
             let mut parsed = parse_auth_status(&combined);
             parsed["toolAvailable"] = json!(true);
             parsed["version"] = json!(version);
-            if !out.status.success() && parsed["userAuthState"] != "authorized" {
+            if !out.status.success() && parsed["userAuthState"] != "ready" {
                 parsed["error"] = json!("尚未完成飞书个人授权，可在终端运行 lark-cli auth login 后点刷新。");
             }
             parsed
@@ -425,12 +425,12 @@ mod tests {
         let parsed = parse_auth_status(
             r#"{"loggedIn":true,"user":{"name":"西里"},"scopes":["docx:read"]}"#,
         );
-        assert_eq!(parsed["userAuthState"], "authorized");
+        assert_eq!(parsed["userAuthState"], "ready");
         assert_eq!(parsed["identity"], "西里");
         assert_eq!(parsed["scopes"][0], "docx:read");
 
         let text = parse_auth_status("Status: not logged in");
-        assert_eq!(text["userAuthState"], "unauthorized");
+        assert_eq!(text["userAuthState"], "needsAuthorization");
     }
 
     #[test]
