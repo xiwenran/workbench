@@ -47,6 +47,17 @@ export function onConversationContinued(listener: (threadId: string) => void) {
 function continued(threadId: string, turnId: unknown) {
   if (typeof turnId === "string" && turnId) for (const listener of continuedListeners) listener(threadId);
 }
+const legacyPolicyByThread = new Map<string, string>();
+
+function recordLegacyPolicy(id: string, payload: unknown): void {
+  const key = (payload as { legacySendPolicy?: { key?: unknown } } | null)?.legacySendPolicy?.key;
+  if (typeof key === "string" && /^[a-f0-9]{64}$/i.test(key)) {
+    legacyPolicyByThread.set(id, key);
+  } else {
+    legacyPolicyByThread.delete(id);
+  }
+}
+
 function toTauriStartInput(input: ConversationStartInput): Record<string, unknown> {
   const result: Record<string, unknown> = { cwd: input.cwd };
   if (input.projectId) result.projectId = input.projectId;
@@ -57,7 +68,7 @@ function toTauriStartInput(input: ConversationStartInput): Record<string, unknow
 
 function toTauriTurnInput(
   input: ConversationTurnInput,
-  options: { submissionId?: string; expectedTurnId?: string; steering?: boolean } = {}
+  options: { submissionId?: string; expectedTurnId?: string; steering?: boolean; legacyPolicy?: string } = {}
 ): Record<string, unknown> {
   const source = input.composerSource;
   const direct = source?.text === input.text && source.userRanges.length === 1 && source.userRanges[0]?.start === 0 && source.userRanges[0]?.end === input.text.length;
@@ -66,6 +77,15 @@ function toTauriTurnInput(
     ...(input.skillPaths ?? []).map((skill) => ({ ...skill, type: "skill" as const }))
   ];
   const attachments = [...new Map(rawFiles.map((file) => [`${file.type}:${file.path}`, file])).values()];
+  if (options.legacyPolicy) {
+    return {
+      text: input.text,
+      ...(direct ? { composerText: input.text } : {}),
+      ...(options.submissionId ? { submissionId: options.submissionId } : {}),
+      ...(attachments.length ? { attachments } : {}),
+      legacyPolicy: options.legacyPolicy
+    };
+  }
   return {
     text: input.text,
     ...(direct ? { composerText: input.text } : {}),
@@ -159,9 +179,11 @@ export const conversationApi = {
     if (result?.thread?.id) setActiveTauriThread(result.thread.id);
     return result;
   },
-  read(id: string) {
+  async read(id: string) {
     setActiveTauriThread(id);
-    return request<ConversationReadResult>(`${base}/${encodeURIComponent(id)}`);
+    const result = await request<ConversationReadResult>(`${base}/${encodeURIComponent(id)}`);
+    if (isTauriRuntime()) recordLegacyPolicy(id, result);
+    return result;
   },
   readCaptureSuggestion(id: string, input: { turnId: string; itemId: string; expectedTextSha256: string }) {
     return request<{ suggestion: import("@core/conversation-types.js").CaptureRecordSuggestion | null }>(`${base}/${encodeURIComponent(id)}/capture-suggestion?${new URLSearchParams(input)}`);
@@ -192,6 +214,7 @@ export const conversationApi = {
         undefined,
         options.signal
       );
+      if (!options.cursor) recordLegacyPolicy(id, data);
       return {
         ...data,
         nextCursor: data.nextCursor ?? data.olderCursor ?? null,
@@ -208,15 +231,26 @@ export const conversationApi = {
     return request<{ text: string; nextOffset: number | null; detailMode: "nativeTurnPage" | "fullThreadRead" }>(url);
   },
   async send(id: string, input: ConversationTurnInput, submissionId?: string) {
+    const legacyPolicy = isTauriRuntime() ? legacyPolicyByThread.get(id) : undefined;
     const payload = isTauriRuntime()
-      ? toTauriTurnInput(input, { submissionId })
+      ? toTauriTurnInput(input, { submissionId, legacyPolicy })
       : (submissionId ? { ...input, submissionId } : input);
     const result = await request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", payload);
     continued(id, result.turnId);
     return result;
   },
   async sendProduct(id: string, input: NativeProductTurn, submissionId?: string) {
-    const result = await request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", submissionId ? { ...input, submissionId } : input);
+    const legacyPolicy = isTauriRuntime() ? legacyPolicyByThread.get(id) : undefined;
+    const payload = legacyPolicy
+      ? {
+          text: input.text,
+          ...(input.composerText ? { composerText: input.composerText } : {}),
+          ...(submissionId ? { submissionId } : {}),
+          ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+          legacyPolicy
+        }
+      : (submissionId ? { ...input, submissionId } : input);
+    const result = await request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", payload);
     continued(id, result.turnId);
     return result;
   },
@@ -232,7 +266,10 @@ export const conversationApi = {
     const url = `${base}/${encodeURIComponent(id)}/${steer ? "steer" : "queue"}`;
     return request(url, "POST", steer ? { ...input, expectedTurnId } : { expectedTurnId, input });
   },
-  compact(id: string) { return request<{ ok: true }>(`${base}/${encodeURIComponent(id)}/compact`, "POST"); },
+  compact(id: string) {
+    const legacyPolicy = isTauriRuntime() ? legacyPolicyByThread.get(id) : undefined;
+    return request<{ ok: true }>(`${base}/${encodeURIComponent(id)}/compact`, "POST", legacyPolicy ? { legacyPolicy } : undefined);
+  },
   realtime(id: string, action: "start" | "stop", sdp?: string) { return request(`${base}/${encodeURIComponent(id)}/realtime/${action}`, "POST", { sdp }); },
   native(id: string, action: string, input: Record<string, unknown> = {}) {
     return request<Record<string, unknown>>(`${base}/${encodeURIComponent(id)}/native/${encodeURIComponent(action)}`, "POST", input);
