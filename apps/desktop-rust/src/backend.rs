@@ -33,6 +33,7 @@ mod research_media;
 mod research_youtube;
 mod research_topics;
 mod knowledge;
+mod project_initialization;
 mod github;
 mod products;
 pub(crate) mod mobile_douyin;
@@ -176,6 +177,7 @@ struct Backend {
     selected_images: crate::conversations::preview::SelectedImages,
     queues: turn_queue::Queues,
     visual_pending: Mutex<std::collections::HashSet<(String, String)>>,
+    video_tasks: Mutex<std::collections::HashMap<(String, String), Arc<AtomicBool>>>,
     research_pending: Mutex<Option<ActiveResearch>>,
     feedback_previews: Mutex<research_feedback::Pending>,
     feedback_remote: Mutex<research_feedback::RemotePending>,
@@ -184,6 +186,7 @@ struct Backend {
     yixiaoer_connection_gate: Mutex<()>,
     topics_refresh: Mutex<()>,
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
+    project_initializations: Mutex<project_initialization::Previews>,
     knowledge_attachment_previews: Mutex<crate::workspace::knowledge::attachments::Previews>,
     github: Mutex<github::State>,
     workspace_git_mutation: Mutex<()>,
@@ -336,7 +339,12 @@ impl Server {
     pub(crate) fn open_workspace_directory(&self, cwd: String, target: String)
     -> impl FnOnce() -> Result<(), String> + Send + 'static {
         let backend = Arc::clone(&self.backend);
-        move || workspace_environment::open_directory(&backend.workspace, &cwd, &target)
+        move || {
+            if target == "reveal" {
+                return workspace_environment::reveal_path(&backend.workspace, &cwd);
+            }
+            workspace_environment::open_directory(&backend.workspace, &cwd, &target)
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -453,6 +461,7 @@ impl Server {
             production,
             confirmed_requests: Arc::clone(&confirmed_requests),
             native_mutation: Mutex::new(()),
+            video_tasks: Default::default(),
             product_settings: Mutex::new(()),
             mobile_notes: Mutex::new(()),
             mobile_run: Mutex::new(None),
@@ -471,6 +480,7 @@ impl Server {
             yixiaoer_connection_gate: Mutex::new(()),
             topics_refresh: Mutex::new(()),
             knowledge_editor: Mutex::new(Default::default()),
+            project_initializations: Default::default(),
             knowledge_attachment_previews: Mutex::new(Default::default()),
             github: Mutex::new(Default::default()),
             workspace_git_mutation: Mutex::new(()),
@@ -748,6 +758,11 @@ async fn route(
         publishing::handle_zhifa_backup(backend.clone(), method.clone(), path.to_owned(), query, request.into_body()).await
     } else if method == Method::GET && path == "/api/lark/status" {
         lark_status::handle_status().await
+    } else if let (&Method::GET, Some(thread)) = (method, path.strip_prefix("/api/lark/documents/")) {
+        let thread = thread.to_owned();
+        state_json(backend.clone(), move |backend| {
+            Ok(lark_status::document_messages(&backend.engine.app_data, &thread)?)
+        }).await
     } else if path == "/api/lark/targets" && matches!(method, &Method::GET | &Method::PUT | &Method::DELETE) {
         lark_status::handle_targets(backend.clone(), method.clone(), request.into_body()).await
     } else if method == Method::GET
@@ -765,6 +780,8 @@ async fn route(
         .await
     } else if let Some(action) = github::route(method, path) {
         github::handle(backend.clone(), action, request).await
+    } else if let Some((project, action)) = project_initialization::route(method, path) {
+        project_initialization::handle(backend.clone(), project.to_owned(), action, request.into_body()).await
     } else if workspace_environment::route(method, path) {
         workspace_environment::handle(backend.clone(), request.uri()).await
     } else if method == Method::GET && path == "/api/wechat-chat-import/status" && request.uri().query().is_none() {
@@ -890,8 +907,10 @@ async fn route(
         products::handle(backend.clone(), action, request).await
     } else if let Some(action) = mobile_douyin::route(method,request.uri()) {
         mobile_douyin::handle(backend.clone(),action,request).await
-    } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/search" | "/api/knowledge/resolve" | "/api/knowledge/asset" | "/api/knowledge/editor/draft" | "/api/knowledge/attachments/download") {
+    } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/usage-rules" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/search" | "/api/knowledge/resolve" | "/api/knowledge/asset" | "/api/knowledge/editor/draft" | "/api/knowledge/attachments/download") {
         knowledge::handle(backend.clone(), request.uri()).await
+    } else if method == Method::PUT && path == "/api/knowledge/usage-rules" {
+        knowledge::update(backend.clone(), knowledge::Update::UsageRules, request.into_body()).await
     } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference" | "/api/knowledge/editor/preview" | "/api/knowledge/editor/confirm" | "/api/knowledge/editor/draft" | "/api/knowledge/annotations" | "/api/knowledge/reading-state" | "/api/knowledge/attachments/browse" | "/api/knowledge/attachments/preview" | "/api/knowledge/attachments/confirm" | "/api/knowledge/attachments/reconcile") {
         let operation = match path {
             "/api/knowledge/libraries/activate" => knowledge::Update::Activate,
@@ -2675,7 +2694,72 @@ mod tests {
                 assert!(response.starts_with("HTTP/1.1 200"), "{response}");
                 serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap()
             };
+            let initialization = format!("/api/projects/{foreign_project}/initialization");
+            assert_eq!(decode(call("GET", &format!("{initialization}/receipt"), &headers, "")), Value::Null);
+            let project_files = PathBuf::from(created["project"]["path"].as_str().unwrap());
+            std::fs::write(project_files.join("CLAUDE.md"), "已有项目规范").unwrap();
+            let preview = decode(call("POST", &format!("{initialization}/preview"), &headers, "{}"));
+            assert_eq!(preview["files"][0]["action"], "preserve");
+            assert_eq!(preview["files"][1]["action"], "create");
+            assert!(!project_files.join("AGENTS.md").exists());
+            let input = json!({"previewId":preview["id"],"confirm":true}).to_string();
+            let receipt = decode(call("POST", &format!("{initialization}/confirm"), &headers, &input));
+            assert_eq!(receipt["status"], "completed");
+            assert_eq!(std::fs::read_to_string(project_files.join("CLAUDE.md")).unwrap(), "已有项目规范");
+            assert_eq!(decode(call("GET", &format!("{initialization}/receipt"), &headers, ""))["verified"], true);
+            assert!(call("POST", &format!("{initialization}/confirm"), &headers, &input).starts_with("HTTP/1.1 409"));
             let status = || decode(call("GET", &status_path, &headers, ""))["scheduler"].clone();
+            // Older queues lacked a journal. The original Recent activity panel still requests
+            // the same status route and receives saved events for its own project.
+            crate::workspace::write_json(&data.join("publishing-scheduled-approvals.json"), &json!({
+                "version":1,"jobs":{}, "logs":[
+                    {"project":project,"time":"2026-11-29T01:00:00Z","level":"info","message":"飞书改期，已更新原队列"},
+                    {"project":foreign_project,"time":"2026-11-29T01:01:00Z","level":"info","message":"另一个项目"}
+                ]
+            })).unwrap();
+            assert_eq!(status()["recentLogs"].as_array().unwrap().len(), 1);
+            assert_eq!(status()["recentLogs"][0]["message"], "飞书改期，已更新原队列");
+            let lark_path = format!("/api/lark/documents/{project}");
+            assert_eq!(decode(call("GET", &lark_path, &headers, "")), json!([]));
+            use sha2::{Digest, Sha256};
+            let body = "历史飞书参考正文";
+            let digest = format!("{:x}", Sha256::digest(body.as_bytes()));
+            let sources = json!({
+                (project): {"kind":"feishu_document","originalUrl":"https://sample.feishu.cn/docx/doc",
+                    "documentId":"doc","trust":"external_reference","body":body,"sha256":digest}
+            });
+            crate::workspace::write_json(&data.join("lark-document-sources.json"), &sources).unwrap();
+            assert_eq!(decode(call("GET", &lark_path, &headers, ""))[0]["source"]["body"], body);
+            assert_eq!(decode(call("GET", &format!("/api/lark/documents/{foreign_project}"), &headers, "")), json!([]));
+            let radar = &fetched["businessWorkspaces"]["research"];
+            let video = &fetched["businessWorkspaces"]["video"];
+            let video_project = video["id"].as_str().unwrap();
+            let radar_job = uuid::Uuid::new_v4().to_string();
+            let collection = PathBuf::from(radar["path"].as_str().unwrap())
+                .join("research/collections").join(&radar_job);
+            std::fs::create_dir_all(&collection).unwrap();
+            crate::workspace::write_json(&collection.join("job.json"), &json!({
+                "id":radar_job,"projectId":radar["id"],"source":"link","target":"https://www.douyin.com/video/123",
+                "title":"离线选题","createdAt":"2026-11-29T01:00:00Z","status":"complete","message":"测试资料",
+                "warnings":[],"items":[{"title":"可用选题","text":"隔离样本正文","author":"样本作者"}]
+            })).unwrap();
+            let topics = decode(call("GET", &format!("/api/videos/topics?projectId={video_project}"), &headers, ""));
+            assert_eq!(topics["items"][0]["title"], "可用选题");
+            assert_eq!(topics["items"][0]["hasText"], true);
+            let response = call("POST", "/api/videos", &headers, &json!({"projectId":video_project,"title":"离线视频"}).to_string());
+            assert!(response.starts_with("HTTP/1.1 201"), "{response}");
+            let draft: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+            let add_source = format!("/api/videos/{}/topic", draft["id"].as_str().unwrap());
+            let input = json!({"projectId":video_project,"revision":draft["revision"],"jobId":radar_job,"index":0}).to_string();
+            let updated = decode(call("POST", &add_source, &headers, &input));
+            assert!(updated["sources"][0]["text"].as_str().unwrap().ends_with("隔离样本正文"));
+            assert!(call("POST", &add_source, &headers, &input).starts_with("HTTP/1.1 409"));
+            let usage_rules = "/api/knowledge/usage-rules?source=obsidian";
+            assert_eq!(decode(call("GET", usage_rules, &headers, ""))["rules"], "");
+            let rule = json!({"source":"obsidian","rules":"隔离样本知识库使用说明"});
+            assert_eq!(decode(call("PUT", "/api/knowledge/usage-rules", &headers, &rule.to_string()))["rules"], rule["rules"]);
+            assert_eq!(decode(call("GET", usage_rules, &headers, ""))["rules"], rule["rules"]);
+            assert_eq!(decode(call("GET", "/api/knowledge/usage-rules?source=feishu", &headers, ""))["rules"], "");
             let control = |action, input: Value| call(
                 "POST", &format!("/api/zhifa/scheduler/{action}"), &headers, &input.to_string(),
             );

@@ -158,6 +158,67 @@ fn open_in_explorer(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn reveal_path(workspace: &Workspace, raw: &str) -> Result<(), String> {
+    #[cfg(any(windows, target_os = "macos"))]
+    return reveal_path_with(workspace, raw, |path| {
+        #[cfg(target_os = "macos")]
+        let mut command = {
+            let mut command = Command::new("/usr/bin/open");
+            command.arg("-R").arg(path);
+            command
+        };
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = Command::new("explorer.exe");
+            command.arg(format!("/select,{}", path.display()));
+            command
+        };
+        #[cfg(target_os = "macos")]
+        command.current_dir("/");
+        match run_command_with_timeout(command, Duration::from_secs(10)) {
+            Ok(result) if result.success => Ok(()),
+            _ => Err("文件管理器未能定位此项目".into()),
+        }
+    });
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (workspace, raw);
+        Err("当前平台不支持定位文件或文件夹".into())
+    }
+}
+
+#[cfg(any(test, windows, target_os = "macos"))]
+fn reveal_path_with(
+    workspace: &Workspace,
+    raw: &str,
+    reveal: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let requested = Path::new(raw);
+    if !requested.is_absolute() || raw.len() > 4096 || raw.chars().any(char::is_control) {
+        return Err("文件路径无效".into());
+    }
+    let path = dunce::canonicalize(requested).map_err(|_| "找不到要定位的文件或文件夹")?;
+    let file = crate::file_identity::open_read_only(&path).map_err(|_| "无法核对要定位的路径")?;
+    let original = identify(&file).map_err(|_| "无法核对要定位的路径")?;
+    let mut approved_root = None;
+    for root in path.ancestors().filter(|path| path.is_dir()) {
+        if authorized_directory(workspace, root).map_err(|_| "无法核对项目目录")?.is_some() {
+            approved_root = Some(root);
+            break;
+        }
+    }
+    let root = approved_root.ok_or("只能定位已登记工作目录中的文件或文件夹")?;
+    open_verified_directory(workspace, root.to_str().ok_or("工作目录格式无效")?, |current| {
+        if !path.starts_with(current)
+            || !crate::file_identity::open_read_only(&path).and_then(|file| identify(&file))
+                .is_ok_and(|observed| observed == original)
+        {
+            return Err("要定位的路径已变化，请重新选择".into());
+        }
+        reveal(&path)
+    })
+}
+
 #[cfg(any(test, target_os = "macos"))]
 fn open_directory_with(
     workspace: &Workspace,
@@ -934,6 +995,15 @@ fn workspace_environment_reads_registered_git_status_with_exact_file_names_and_w
     let input =
         crate::workspace::DirectoryInput::parse(&json!({"cwd":repo,"name":"样本"}), true).unwrap();
     workspace.update_directory(input, true).ok().unwrap();
+    reveal_path_with(&workspace, repo.join("notes file.txt").to_str().unwrap(), |path| {
+        assert_eq!(path, repo.join("notes file.txt"));
+        Ok(())
+    }).unwrap();
+    let outside = root.join("outside.txt");
+    fs::write(&outside, b"other fixture").unwrap();
+    assert!(reveal_path_with(&workspace, outside.to_str().unwrap(), |_| {
+        panic!("unregistered file must stay out of scope")
+    }).is_err());
     let registered = authorized_directory(&workspace, &repo).unwrap().unwrap();
     let data = snapshot(&registered).unwrap();
     assert_eq!(data["canOpenDirectory"], true);

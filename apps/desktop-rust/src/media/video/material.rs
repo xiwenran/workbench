@@ -2,7 +2,6 @@ use super::*;
 use image::{ImageDecoder, ImageReader, Limits, Rgb, RgbImage, RgbaImage};
 use std::collections::BTreeMap;
 use std::io::{BufReader, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
@@ -169,7 +168,7 @@ pub(crate) fn render(
     document: &Value,
     destination: &Path,
     full: bool,
-    closing: &AtomicBool,
+    stopping: &dyn Fn() -> bool,
 ) -> Result<(), Box<dyn Error>> {
     let tools = &input.tools;
     let (voice, voice_path) = input.get_asset(&document["audioAssetId"])?;
@@ -266,8 +265,8 @@ pub(crate) fn render(
     }
     let filters = text_filters(folder, &scenes, &cues, boundary)?;
     let picture = folder.join("picture.mp4");
-    encode(tools, folder, &picture, &filters, &scenes, frames, closing)?;
-    if closing.load(Ordering::Acquire) {
+    encode(tools, folder, &picture, &filters, &scenes, frames, stopping)?;
+    if stopping() {
         return Err("视频任务已停止".into());
     }
     assemble(
@@ -388,7 +387,7 @@ fn encode(
     filters: &str,
     scenes: &[Scene],
     frames: usize,
-    closing: &AtomicBool,
+    stopping: &dyn Fn() -> bool,
 ) -> Result<(), Box<dyn Error>> {
     let diagnostics = tempfile::tempfile()?;
     let mut command = tools.command(&tools.ffmpeg);
@@ -437,7 +436,7 @@ fn encode(
                 .collect::<Result<Vec<_>, _>>()?;
             let mut last_progress = None;
             while written < end {
-                if closing.load(Ordering::Acquire) {
+                if stopping() {
                     return Err("视频任务已停止".into());
                 }
                 let sec = written as f64 / FPS as f64 - scene.start;

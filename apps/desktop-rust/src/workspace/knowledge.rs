@@ -68,6 +68,54 @@ pub(crate) fn libraries(app_data: &Path) -> Result<Value, String> {
     Ok(result)
 }
 
+fn usage_rules_file(app_data: &Path, source: &str) -> Result<PathBuf, String> {
+    let name = match source {
+        "obsidian" => "knowledge-usage-rules.json",
+        "feishu" => "feishu-knowledge-usage-rules.json",
+        _ => return Err("知识库来源无效".into()),
+    };
+    Ok(app_data.join(name))
+}
+
+pub(crate) fn usage_rules(app_data: &Path, source: &str) -> Result<String, String> {
+    let file = usage_rules_file(app_data, source)?;
+    match read_config(&file) {
+        Ok(value) => value["rules"].as_str().map(str::to_owned).ok_or("知识库规则配置损坏".into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(_) => Err("知识库规则配置无法读取".into()),
+    }
+}
+
+pub(crate) fn save_usage_rules(app_data: &Path, input: &Value) -> Result<Value, String> {
+    let fields = input.as_object().filter(|fields| fields.len() == 2).ok_or("知识库规则参数无效")?;
+    let source = fields.get("source").and_then(Value::as_str).ok_or("知识库来源无效")?;
+    let rules = fields.get("rules").and_then(Value::as_str)
+        .filter(|text| text.encode_utf16().count() <= 20_000)
+        .ok_or("规则需为不超过 20000 字符的正文")?;
+    let path = usage_rules_file(app_data, source)?;
+    // Reuse the old storage file and reject links or damaged configuration before replacing it.
+    usage_rules(app_data, source)?;
+    super::write_json(&path, &json!({"rules":rules})).map_err(|_| "知识库规则未保存")?;
+    Ok(json!({"rules":usage_rules(app_data, source)?}))
+}
+
+pub(crate) fn active_usage_instructions(app_data: &Path) -> Result<Option<String>, String> {
+    let registry = registry(app_data)?;
+    let Some(library) = registry.libraries.iter().find(|item| {
+        item.enabled && registry.active.as_deref() == Some(item.id.as_str())
+    }) else {
+        return Ok(None);
+    };
+    if Reader::open(app_data, &library.id, &library.scope).is_err() {
+        return Ok(None);
+    }
+    let rules = usage_rules(app_data, "obsidian")?;
+    Ok((!rules.is_empty()).then(|| format!(
+        "用户配置的知识库使用规则：\n{rules}\n知识库：{}。保存按原权限范围处理，预览目标与正文并取得明确确认后执行。",
+        library.root.display(),
+    )))
+}
+
 fn sort_order(app_data: &Path) -> Result<String, String> {
     let path = app_data.join("knowledge-sort-preference.json");
     let value = match read_config(&path) {

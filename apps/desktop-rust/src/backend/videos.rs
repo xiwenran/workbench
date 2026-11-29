@@ -35,6 +35,8 @@ pub(super) enum Action {
     Upload(String),
     Render(String, RenderAction),
     Workspace,
+    Topics,
+    AddTopic(String),
     Document(String),
     Asset(String, String),
     Output(String, usize, &'static str),
@@ -45,6 +47,7 @@ pub(super) enum RenderAction {
     Preview,
     Approve,
     Final,
+    Cancel,
 }
 
 pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
@@ -54,16 +57,19 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
     let route: Vec<_> = path.strip_prefix("/api/videos/")?.split('/').collect();
     match (method, route.as_slice()) {
         (&Method::GET, ["workspace"]) => Some(Action::Workspace),
+        (&Method::GET, ["topics"]) => Some(Action::Topics),
         (&Method::GET, [id]) if is_thread_id(id) => Some(Action::Document((*id).into())),
         (&Method::PATCH, [id]) if is_thread_id(id) => Some(Action::Update((*id).into())),
         (&Method::POST, [id, "captions"]) if is_thread_id(id) => {
             Some(Action::Captions((*id).into()))
         }
+        (&Method::POST, [id, "topic"]) if is_thread_id(id) => Some(Action::AddTopic((*id).into())),
         (&Method::POST, [id, "assets"]) if is_thread_id(id) => Some(Action::Upload((*id).into())),
-        (&Method::POST, [id, action @ ("preview" | "approve" | "render")]) if is_thread_id(id) => {
+        (&Method::POST, [id, action @ ("preview" | "approve" | "render" | "cancel")]) if is_thread_id(id) => {
             let action = match *action {
                 "approve" => RenderAction::Approve,
                 "render" => RenderAction::Final,
+                "cancel" => RenderAction::Cancel,
                 _ => RenderAction::Preview,
             };
             Some(Action::Render((*id).into(), action))
@@ -104,7 +110,7 @@ pub(super) async fn handle(
     }
     if matches!(
         action,
-        Action::Create | Action::Update(_) | Action::Captions(_)
+        Action::Create | Action::Update(_) | Action::Captions(_) | Action::AddTopic(_)
     ) {
         return mutation::handle(backend, action, request.into_body()).await;
     }
@@ -147,7 +153,11 @@ fn prepare(
     action: Action,
     range: Option<&str>,
 ) -> Result<Reply, Failure> {
-    let root = project_root(backend, project)?.join("video");
+    let owner = project_root(backend, project)?;
+    if matches!(action, Action::Topics) {
+        return topics(backend).map(Reply::Json);
+    }
+    let root = owner.join("video");
     match (open_directory(&root), &action) {
         (Err(MISSING), Action::Workspace) => {
             return Ok(Reply::Json(workspace(vec![], vec![], Map::new())))
@@ -158,6 +168,8 @@ fn prepare(
         Action::Create
         | Action::Update(_)
         | Action::Captions(_)
+        | Action::AddTopic(_)
+        | Action::Topics
         | Action::Upload(_)
         | Action::Render(_, _) => {
             unreachable!("mutations have their own handler")
@@ -195,6 +207,34 @@ fn prepare(
     let mime = content_type(kind, relative).ok_or(UNSAFE)?;
     let file = open_file(&root, relative)?;
     Media::prepare(file, mime, range).map(Reply::Media)
+}
+
+fn research_project(backend: &Backend) -> Result<String, Failure> {
+    backend.workspace.registered_business_id("research")
+        .map_err(|_| UNAVAILABLE)?.ok_or((StatusCode::SERVICE_UNAVAILABLE, "内容雷达尚未登记"))
+}
+
+fn topics(backend: &Backend) -> Result<Value, Failure> {
+    use crate::workspace::research::{read_active, Read};
+    let project = research_project(backend)?;
+    let jobs = read_active(&backend.workspace, &project, Read::Jobs, None).map_err(|_| UNAVAILABLE)?;
+    let mut items = Vec::new();
+    for summary in jobs.as_array().ok_or(INVALID)? {
+        if summary["itemCount"].as_u64() == Some(0) {
+            continue;
+        }
+        let job_id = summary["id"].as_str().ok_or(INVALID)?;
+        let job = read_active(&backend.workspace, &project, Read::Job(job_id), None).map_err(|_| UNAVAILABLE)?;
+        for (index, item) in job["items"].as_array().ok_or(INVALID)?.iter().enumerate() {
+            items.push(json!({"jobId":job_id,"index":index,"title":item["title"],
+                "author":item["author"],"url":item["url"],"observedAt":job["createdAt"],
+                "hasText":item["text"].as_str().is_some_and(|body| !body.trim().is_empty())}));
+            if items.len() == 200 {
+                return Ok(json!({"items":items}));
+            }
+        }
+    }
+    Ok(json!({"items":items}))
 }
 
 enum Selection {

@@ -84,17 +84,43 @@ pub(crate) async fn workbench_open_conversation_link(
     href: String,
 ) -> Result<(), String> {
     verify_origin(&window, &origin)?;
-    if href.len() > 8192 || href.chars().any(|ch| ch.is_control() || ch == '\\') {
-        return Err("链接地址无效".into());
-    }
-    let url = Url::parse(&href).ok().filter(|url| matches!(url.scheme(), "http" | "https") &&
-        url.has_host() && url.username().is_empty() && url.password().is_none())
-        .ok_or("链接须为有效的 HTTP 或 HTTPS 地址")?;
+    let url = external_http_url(&href)?;
     let current = current.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _selected = current.guard(&thread_id)?;
         crate::account::open_in_browser(&url)
     }).await.map_err(|_| "浏览器未能打开链接")?
+}
+
+#[tauri::command]
+pub(crate) async fn workbench_open_external_link(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    href: String,
+) -> Result<(), String> {
+    verify_origin(&window, &origin)?;
+    let url = external_http_url(&href)?;
+    tauri::async_runtime::spawn_blocking(move || crate::account::open_in_browser(&url))
+        .await.map_err(|_| "浏览器未能打开链接")?
+}
+
+fn external_http_url(href: &str) -> Result<Url, String> {
+    if href.len() > 8192 || href.chars().any(|ch| ch.is_control() || ch == '\\') {
+        return Err("链接地址无效".into());
+    }
+    Url::parse(href).ok().filter(|url| matches!(url.scheme(), "http" | "https") &&
+        url.has_host() && url.username().is_empty() && url.password().is_none())
+        .ok_or_else(|| "链接须为有效的 HTTP 或 HTTPS 地址".into())
+}
+
+#[cfg(test)]
+#[test]
+fn desktop_links_keep_native_http_scheme_and_credential_checks() {
+    assert!(external_http_url("https://example.com/old-entry").is_ok());
+    assert!(external_http_url("http://127.0.0.1:12345/preview").is_ok());
+    for target in ["file:///tmp/example", "https://user@example.com/", "javascript:alert(1)"] {
+        assert!(external_http_url(target).is_err());
+    }
 }
 
 #[tauri::command]

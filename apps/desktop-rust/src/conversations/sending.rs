@@ -207,6 +207,9 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     } else if mobile_tool {
         input["dynamicTools"] = json!([crate::backend::mobile_tool_spec()]);
     }
+    if let Some(instructions) = crate::workspace::knowledge::active_usage_instructions(&engine.app_data)? {
+        input["developerInstructions"] = instructions.into();
+    }
     verify_directory()?;
     let response = server.request("thread/start", input)?;
     verify_thread_policy(&response, access)?;

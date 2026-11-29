@@ -83,10 +83,10 @@ export function installTauriBridge(): void {
         await tauriInvoke("workbench_open_conversation_link", { threadId: activeThreadId, href: url });
         return;
       }
-      window.open(url, "_blank", "noopener,noreferrer");
+      await tauriInvoke("workbench_open_external_link", { href: url });
     },
     async revealPath(filePath: string): Promise<void> {
-      await tauriInvoke("workbench_open_workspace_directory", { cwd: filePath, target: "finder" });
+      await tauriInvoke("workbench_open_workspace_directory", { cwd: filePath, target: "reveal" });
     }
   };
 

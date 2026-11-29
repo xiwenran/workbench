@@ -41,6 +41,9 @@ pub(in crate::backend::videos) async fn render(
         if action == RenderAction::Approve {
             return approve(&backend, &project, &id, revision);
         }
+        if action == RenderAction::Cancel {
+            return cancel(&backend, &project, &id, revision);
+        }
         let task = prepare(
             &backend,
             &project,
@@ -48,6 +51,8 @@ pub(in crate::backend::videos) async fn render(
             revision,
             action == RenderAction::Final,
         )?;
+        backend.video_tasks.lock().map_err(|_| BUSY)?
+            .insert((project, id), Arc::clone(&task.cancelled));
         let started = task.started.clone();
         runtime.spawn_blocking(move || task.run(&backend));
         Ok::<_, Failure>(started)
@@ -72,7 +77,25 @@ struct Task {
     started: Value,
     inputs: material::Inputs,
     final_export: bool,
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
     _execution: locking::OwnedLock,
+}
+
+fn cancel(backend: &Backend, project: &str, id: &str, expected: u64) -> Result<Value, Failure> {
+    let (owner, _) = writable_project(backend, project)?;
+    let root = owner.join("video").join(id);
+    let _lock = locking::acquire(&root)?;
+    let saved = document(&root, project, id)?;
+    if saved["revision"] != expected { return Err(REVISION); }
+    let active = backend.video_tasks.lock().map_err(|_| BUSY)?;
+    let task = active.get(&(project.into(), id.into())).ok_or((
+        StatusCode::CONFLICT, "当前任务不在本执行端运行，请核对原执行端状态",
+    ))?;
+    if !saved["jobs"].as_array().ok_or(INVALID)?.iter().any(|job| job["state"] == "running") {
+        return Err((StatusCode::CONFLICT, "视频任务已经结束"));
+    }
+    task.store(true, Ordering::Release);
+    Ok(saved)
 }
 
 fn prepare(
@@ -165,6 +188,7 @@ fn prepare(
         started,
         inputs,
         final_export,
+        cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         _execution: execution,
     })
 }
@@ -289,11 +313,15 @@ impl Task {
         if let Err(error) = self.finish(backend, &result, changed) {
             eprintln!("视频任务无法写入终态：{}", error.1);
         }
+        if let Ok(mut active) = backend.video_tasks.lock() {
+            active.remove(&(self.project.clone(), self.id.clone()));
+        }
     }
 
     fn render(&self, backend: &Backend) -> Result<Value, Box<dyn Error>> {
         let _queue = RENDER.lock().map_err(|_| "视频资源队列不可用")?;
-        if backend.closing.load(Ordering::Acquire) {
+        let stopping = || backend.closing.load(Ordering::Acquire) || self.cancelled.load(Ordering::Acquire);
+        if stopping() {
             return Err("视频任务已停止".into());
         }
         self.verify(backend).map_err(|(_, message)| message)?;
@@ -311,7 +339,7 @@ impl Task {
             &self.started,
             &parent.join(&self.job),
             self.final_export,
-            &backend.closing,
+            &stopping,
         )?;
         let relative = format!("render/{}", self.job);
         Ok(
@@ -382,8 +410,9 @@ impl Task {
             ]
             .iter()
             .any(|key| saved[*key] != self.started[*key]);
+        let cancelled = backend.closing.load(Ordering::Acquire) || self.cancelled.load(Ordering::Acquire);
         match result {
-            Ok(output) if !changed => {
+            Ok(output) if !changed && !cancelled => {
                 saved["jobs"][index]["state"] = json!("complete");
                 saved["outputs"]
                     .as_array_mut()
@@ -399,7 +428,6 @@ impl Task {
                 });
             }
             _ => {
-                let cancelled = backend.closing.load(Ordering::Acquire);
                 let message = if changed {
                     saved.as_object_mut().ok_or(INVALID)?.remove("approval");
                     CHANGED.1
