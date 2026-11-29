@@ -10,7 +10,7 @@ import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEve
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { conversationApi, type ConversationPreferences, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
 import { nativeProductTurn, ownsProductConversation, xiaohongshuProductApi, type ProductAttachment, type ProductEntry, type ProductTemplate } from "../../lib/xiaohongshu-product-api.js";
-import { setActiveTauriThread } from "../../lib/tauri-bridge.js";
+import { isTauriRuntime, setActiveTauriThread } from "../../lib/tauri-bridge.js";
 import { groupSkills } from "../../lib/skill-groups.js";
 import { toFileUrl } from "../../lib/helpers.js";
 import { ConversationCollaboration, useCollaboration, collaborationExecutor } from "../ConversationCollaboration.js";
@@ -236,7 +236,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const ordinaryHostTask = threadLink?.threadId === threadId && Boolean(threadLink.hostTask);
   const controllerContinuation = threadLink?.threadId === threadId ? threadLink.controllerContinuation : undefined;
   const controllerUnavailable = Boolean(controllerContinuation && controllerContinuation.state !== "active");
-  const collaboration = useCollaboration(threadId, !preparation && !chatAnalysis && !ordinaryHostTask, collaborationRevision);
+  const collaborationSupported = !isTauriRuntime();
+  const collaboration = useCollaboration(threadId, collaborationSupported && !preparation && !chatAnalysis && !ordinaryHostTask, collaborationRevision);
   const independentExecutor = Boolean((threadLink?.threadId === threadId && threadLink.collaboration?.role === "executor") || collaborationExecutor(collaboration.snapshot.tasks, threadId));
   const consumedPreparations = useRef(new Set<string>());
   const [turns, setTurns] = useState<CodexTurn[]>([]);
@@ -271,7 +272,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [larkMessages, setLarkMessages] = useState<import("@core/lark-document-types.js").LarkDocumentMessage[]>([]);
   useEffect(()=>{
     let active=true;setLarkMessages([]);
-    if(threadId) void larkApi.documentMessages(threadId).then(messages=>{if(active)setLarkMessages(current=>[...messages.filter(message=>!current.some(value=>value.request?.id === message.request?.id)),...current]);}).catch(cause=>{if(active)setLarkMessages([{kind:"result",message:cause instanceof Error?cause.message:"飞书记录未能读取，请稍后刷新"}]);});
+    if(threadId && !isTauriRuntime()) void larkApi.documentMessages(threadId).then(messages=>{if(active)setLarkMessages(current=>[...messages.filter(message=>!current.some(value=>value.request?.id === message.request?.id)),...current]);}).catch(cause=>{if(active)setLarkMessages([{kind:"result",message:cause instanceof Error?cause.message:"飞书记录未能读取，请稍后刷新"}]);});
     return ()=>{active=false;};
   },[threadId]);
   const [researchAuthorizationMessage, setResearchAuthorizationMessage] = useState("");
@@ -1731,7 +1732,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {larkMessages.map((message, index) => <LarkDocumentMessage key={message.request?.id ?? index} value={message} threadId={threadId ?? ""} />)}
         {researchAuthorizationMessage && <div className="conversation__notice" role="status" aria-label="内容雷达操作确认">{researchAuthorizationMessage}</div>}
         {approvals.filter(approval => approval.method !== "item/tool/requestUserInput").map((approval) => <ConversationApproval key={`${approval.connectionNonce}:${approval.requestId}`} approval={approval} onRespond={(input) => respond(approval, input)} />)}
-        {threadId && !preparation && !chatAnalysis && !ordinaryHostTask && <ConversationCollaboration key={`collaboration:${threadId}`} active={active} threadId={threadId} snapshot={collaboration.snapshot} loading={collaboration.loading} error={collaboration.error} executor={independentExecutor} onCaptureOutcome={onCaptureOutcome} onRefresh={collaboration.refresh} onOpen={(id, directory) => selectDirectoryThread(directory, id)} />}
+        {collaborationSupported && threadId && !preparation && !chatAnalysis && !ordinaryHostTask && <ConversationCollaboration key={`collaboration:${threadId}`} active={active} threadId={threadId} snapshot={collaboration.snapshot} loading={collaboration.loading} error={collaboration.error} executor={independentExecutor} onCaptureOutcome={onCaptureOutcome} onRefresh={collaboration.refresh} onOpen={(id, directory) => selectDirectoryThread(directory, id)} />}
         {(timelineRunning ? !items.length : !!status) && <div className="conversation__running" role="status"><WorkbenchMark size={16} mood={timelineRunning ? "busy" : "still"} />{status || "正在处理"}</div>}
       </div>
       </div>
