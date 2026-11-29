@@ -56,6 +56,21 @@ pub(super) fn instructions(engine: &Engine, link: &Value) -> Result<Option<Strin
         .as_str()
         .filter(|hash| valid_hash(hash))
         .ok_or(INVALID)?;
+    let (package, kernel, mechanism) = verified_package(engine, hash)?;
+    let content = package["content"].as_str().ok_or(INVALID)?;
+    let instructions = if scope == Some("common-kernel") {
+        format!("{KERNEL_PREFIX}{}", &content[kernel..mechanism])
+    } else {
+        let language = if version == Some(3) { RULES_LANGUAGE } else { "" };
+        format!("{RULES_PREFIX}{content}{RULES_ENVIRONMENT}{language}")
+    };
+    Ok(Some(instructions))
+}
+
+fn verified_package(engine: &Engine, hash: &str) -> Result<(Value, usize, usize), String> {
+    if !valid_hash(hash) {
+        return Err(INVALID.into());
+    }
     let relative = format!("echo-rule-packages/{hash}.json");
     let bytes =
         read_scoped(&engine.app_data, Path::new(&relative), MAX_RULES * 8).map_err(|_| INVALID)?;
@@ -78,17 +93,69 @@ pub(super) fn instructions(engine: &Engine, link: &Value) -> Result<Option<Strin
         return Err(INVALID.into());
     }
     verify_source(engine, package["sourcePath"].as_str().ok_or(INVALID)?, hash)?;
-    let instructions = if scope == Some("common-kernel") {
-        format!("{KERNEL_PREFIX}{}", &content[kernel..mechanism])
-    } else {
-        let language = if version == Some(3) {
-            RULES_LANGUAGE
-        } else {
-            ""
-        };
-        format!("{RULES_PREFIX}{content}{RULES_ENVIRONMENT}{language}")
+    Ok((package, kernel, mechanism))
+}
+
+pub(crate) fn status(engine: &Engine) -> Value {
+    let fail = |enabled, message: &str| {
+        json!({"enabled":enabled,"sourcePath":BUNDLED,"snapshot":null,"error":message})
     };
-    Ok(Some(instructions))
+    let invalid = "Echo 配置损坏，无法确认已选版本";
+    let settings: Value = match read_scoped(
+        &engine.app_data,
+        Path::new("echo-rule-settings.json"),
+        MAX_RULES,
+    ) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(value) => value,
+            Err(_) => return fail(false, invalid),
+        },
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return json!({"enabled":false,"sourcePath":BUNDLED,"snapshot":null});
+        }
+        Err(_) => return fail(false, invalid),
+    };
+    let Some(enabled) = settings["enabled"].as_bool() else {
+        return fail(false, invalid);
+    };
+    let scope = match settings.get("ruleScope") {
+        None => "common-kernel",
+        Some(value) if value == "codex-rules" => "codex-rules",
+        _ => return fail(enabled, invalid),
+    };
+    let snapshot = match settings.get("snapshotSha256") {
+        Some(Value::Null) => Value::Null,
+        Some(Value::String(hash)) => match verified_package(engine, hash) {
+            Ok((package, _, _)) => json!({
+                "adapterVersion":package["adapterVersion"],"scope":package["scope"],
+                "sourcePath":package["sourcePath"],"sha256":package["sha256"],
+                "bytes":package["bytes"],"readAt":package["readAt"],"sections":package["sections"]
+            }),
+            Err(message) => return fail(enabled, &message),
+        },
+        _ => return fail(enabled, invalid),
+    };
+    json!({"enabled":enabled,"sourcePath":BUNDLED,"scope":scope,"snapshot":snapshot})
+}
+
+#[cfg(test)]
+pub(crate) fn stage_status_fixture(engine: &Engine) -> String {
+    let hash = digest(BUNDLED_RULE_BYTES);
+    let content = std::str::from_utf8(BUNDLED_RULE_BYTES).unwrap();
+    let (kernel, mechanism) = sections(content).unwrap();
+    let packages = engine.app_data.join("echo-rule-packages");
+    std::fs::create_dir_all(&packages).unwrap();
+    let selected = json!({"adapterVersion":1,"scope":"common-kernel","sourcePath":BUNDLED,
+        "sha256":hash,"bytes":content.len(),"readAt":"2026-11-29T00:00:00Z",
+        "sections":{"commonKernel":{"startByte":kernel,"endByte":mechanism},
+            "desktopMechanism":{"startByte":mechanism,"endByte":content.len()}},
+        "content":content,"commonKernel":&content[kernel..mechanism]});
+    crate::workspace::write_json(&packages.join(format!("{hash}.json")), &selected).unwrap();
+    crate::workspace::write_json(
+        &engine.app_data.join("echo-rule-settings.json"),
+        &json!({"enabled":true,"snapshotSha256":hash,"ruleScope":"codex-rules"}),
+    ).unwrap();
+    hash
 }
 
 pub(super) fn attach_turn_context(turn: &mut Value, instructions: &str) {

@@ -1071,7 +1071,11 @@ async fn route(
                 }
             }
             (&Method::GET, "/api/echo/status") => {
-                json_response(StatusCode::OK, json!({"enabled":true,"state":"ready","sourceAvailable":false,"packages":[],"activeSha256":null}))
+                let backend = backend.clone();
+                match tokio::task::spawn_blocking(move || crate::conversations::echo_rules::status(&backend.engine)).await {
+                    Ok(status) => json_response(StatusCode::OK, status),
+                    Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "任务规则状态无法读取"),
+                }
             }
             (&Method::GET, "/api/echo/hooks/status") => {
                 json_response(StatusCode::OK, json!({"enabled":true,"state":"ready","workflows":[]}))
@@ -2699,6 +2703,18 @@ mod tests {
                 assert!(response.starts_with("HTTP/1.1 200"), "{response}");
                 serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap()
             };
+            let rule_status = || decode(call("GET", "/api/echo/status", &headers, ""));
+            assert_eq!(rule_status()["enabled"], false);
+            let rule_hash = crate::conversations::echo_rules::stage_status_fixture(&server.backend.engine);
+            let applied_rules = rule_status();
+            assert_eq!(applied_rules["enabled"], true);
+            assert_eq!(applied_rules["scope"], "codex-rules");
+            assert_eq!(applied_rules["snapshot"]["sha256"], rule_hash);
+            assert!(applied_rules["snapshot"].get("content").is_none());
+            std::fs::write(data.join("echo-rule-packages").join(format!("{rule_hash}.json")), "{}").unwrap();
+            let damaged_rules = rule_status();
+            assert!(damaged_rules["snapshot"].is_null());
+            assert!(damaged_rules["error"].is_string());
             let initialization = format!("/api/projects/{foreign_project}/initialization");
             assert_eq!(decode(call("GET", &format!("{initialization}/receipt"), &headers, "")), Value::Null);
             let project_files = PathBuf::from(created["project"]["path"].as_str().unwrap());

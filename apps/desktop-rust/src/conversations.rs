@@ -9,7 +9,7 @@ pub(crate) mod attachments;
 pub(crate) mod clipboard_file;
 #[cfg(target_os = "macos")]
 pub(crate) mod snapshot;
-mod echo_rules;
+pub(crate) mod echo_rules;
 mod echo_hooks;
 pub(crate) mod echo_hook_bundle;
 pub mod events;
