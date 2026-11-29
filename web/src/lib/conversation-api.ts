@@ -48,6 +48,7 @@ function continued(threadId: string, turnId: unknown) {
   if (typeof turnId === "string" && turnId) for (const listener of continuedListeners) listener(threadId);
 }
 const legacyPolicyByThread = new Map<string, string>();
+const pendingClientStateSaves = new Map<string, Promise<unknown>>();
 
 function recordLegacyPolicy(id: string, payload: unknown): void {
   const key = (payload as { legacySendPolicy?: { key?: unknown } } | null)?.legacySendPolicy?.key;
@@ -56,6 +57,29 @@ function recordLegacyPolicy(id: string, payload: unknown): void {
   } else {
     legacyPolicyByThread.delete(id);
   }
+}
+
+function trackClientStateSave<T>(key: string, promise: Promise<T>): Promise<T> {
+  const tracked = promise.finally(() => {
+    if (pendingClientStateSaves.get(key) === tracked) pendingClientStateSaves.delete(key);
+  });
+  pendingClientStateSaves.set(key, tracked);
+  return tracked;
+}
+
+async function refreshLegacyPolicy(id: string): Promise<string | undefined> {
+  const pending = pendingClientStateSaves.get(id);
+  if (pending) await pending.catch(() => undefined);
+  const data = await request<ConversationReadResult>(`${base}/${encodeURIComponent(id)}?recent=1`);
+  recordLegacyPolicy(id, data);
+  return legacyPolicyByThread.get(id);
+}
+
+function isLegacyPolicyChangedError(cause: unknown): boolean {
+  if (!cause || typeof cause !== "object") return false;
+  const { status, code, message } = cause as { status?: unknown; code?: unknown; message?: unknown };
+  if (code === "legacyPolicyChanged") return true;
+  return status === 409 && typeof message === "string" && message.includes("旧会话权限选择已变化");
 }
 
 function toTauriStartInput(input: ConversationStartInput): Record<string, unknown> {
@@ -97,19 +121,20 @@ function toTauriTurnInput(
 }
 
 export const conversationApi = {
-  publishingImportPreview: (id: string, signal?: AbortSignal) => request<import('@core/zhifa-integration-types.js').ZhifaImportPreview | null>(`${base}/${encodeURIComponent(id)}/publishing-preview`, 'GET', undefined, signal),
+  publishingImportPreview: (id: string, signal?: AbortSignal) => isTauriRuntime() ? Promise.resolve(null) : request<import('@core/zhifa-integration-types.js').ZhifaImportPreview | null>(`${base}/${encodeURIComponent(id)}/publishing-preview`, 'GET', undefined, signal),
   confirmPublishingImport: (id: string, previewId: string) => request<{ jobId: string }>(`${base}/${encodeURIComponent(id)}/publishing-preview/confirm`, 'POST', { previewId, confirmed: true }),
   recoveryCandidates: (signal?: AbortSignal) => request<RecoveryCandidate[]>(`${base}/recovery`, "GET", undefined, signal),
   resumeRecovery: (id: string) => request<{ turnId: string }>(`${base}/recovery/${encodeURIComponent(id)}`, "POST", { confirmed: true }),
   dismissRecovery: (ids: string[]) => request<{ dismissed: string[] }>(`${base}/recovery/dismiss`, "POST", { ids, confirmed: true }),
-  auxWorkerStatus: () => request<AuxStatus[]>(`${base}/aux-workers/status`),
+  auxWorkerStatus: () => isTauriRuntime() ? Promise.resolve([] as AuxStatus[]) : request<AuxStatus[]>(`${base}/aux-workers/status`),
   connectAuxWorker: (worker: AuxWorker, executorPath: string) => request<AuxStatus[]>(`${base}/aux-workers/connection`, "PUT", {worker, executorPath}),
   prepareAuxWorker: (id: string, input: {turnId: string}) => request<AuxJob>(`${base}/${encodeURIComponent(id)}/aux-workers/prepare`, "POST", input),
-  auxWorkerJobs: (id: string, turnId = "") => request<{jobs: AuxJob[]; request: {turnId: string} | null}>(`${base}/${encodeURIComponent(id)}/aux-workers?turnId=${encodeURIComponent(turnId)}`),
+  auxWorkerJobs: (id: string, turnId = "") => isTauriRuntime() ? Promise.resolve({ jobs: [] as AuxJob[], request: null as { turnId: string } | null }) : request<{jobs: AuxJob[]; request: {turnId: string} | null}>(`${base}/${encodeURIComponent(id)}/aux-workers?turnId=${encodeURIComponent(turnId)}`),
   confirmAuxWorker: (id: string, runId: string) => request<AuxJob>(`${base}/${encodeURIComponent(id)}/aux-workers/${encodeURIComponent(runId)}/confirm`, "POST", {confirmRunId: runId, nonSensitive: true}),
   collectAuxWorker: (id: string, runId: string) => request<AuxJob>(`${base}/${encodeURIComponent(id)}/aux-workers/${encodeURIComponent(runId)}/collect`, "POST", {}),
   stopAuxWorker: (id: string, runId: string) => request<AuxJob>(`${base}/${encodeURIComponent(id)}/aux-workers/${encodeURIComponent(runId)}/stop`, "POST", {}),
   listCollaborationOutcomes(id: string) {
+    if (isTauriRuntime()) return Promise.resolve({ outcomes: [] } as unknown as Awaited<ReturnType<ConversationService["listCollaborationOutcomes"]>>);
     return request<Awaited<ReturnType<ConversationService["listCollaborationOutcomes"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/outcomes`, "GET");
   },
   prepareCollaborationOutcome(id: string, taskId: string, input: Parameters<ConversationService["prepareCollaborationOutcome"]>[2]) {
@@ -136,6 +161,7 @@ export const conversationApi = {
     return request<{cancelled:true}>(`${base}/${encodeURIComponent(id)}/collaboration/cancel-preview`, "POST", {previewId});
   },
   readCollaboration(id: string, signal?: AbortSignal) {
+    if (isTauriRuntime()) return Promise.resolve({ tasks: [], questions: [], outcomes: [], pendingPreviews: [] } as unknown as Awaited<ReturnType<ConversationService["readCollaboration"]>>);
     return request<Awaited<ReturnType<ConversationService["readCollaboration"]>>>(`${base}/${encodeURIComponent(id)}/collaboration`, "GET", undefined, signal);
   },
   sendCollaboration(id: string, taskId: string, input: Parameters<ConversationService["sendCollaboration"]>[2]) {
@@ -186,9 +212,11 @@ export const conversationApi = {
     return result;
   },
   readCaptureSuggestion(id: string, input: { turnId: string; itemId: string; expectedTextSha256: string }) {
+    if (isTauriRuntime()) return Promise.resolve({ suggestion: null as import("@core/conversation-types.js").CaptureRecordSuggestion | null });
     return request<{ suggestion: import("@core/conversation-types.js").CaptureRecordSuggestion | null }>(`${base}/${encodeURIComponent(id)}/capture-suggestion?${new URLSearchParams(input)}`);
   },
   readMaintenanceSuggestion(id: string, input: { turnId: string; itemId: string; expectedTextSha256: string }) {
+    if (isTauriRuntime()) return Promise.resolve({ suggestion: null as { workflow: "publication" | "profile"; preview: import("./knowledge-maintenance-api.js").MaintenancePreview } | null });
     return request<{ suggestion: { workflow: "publication" | "profile"; preview: import("./knowledge-maintenance-api.js").MaintenancePreview } | null }>(`${base}/${encodeURIComponent(id)}/maintenance-suggestion?${new URLSearchParams(input)}`);
   },
   prepareCapturePlan(id: string, input: { projectId: string; turnId: string; itemId: string; expectedTextSha256: string; recordType: string; title: string; candidatePaths: string[]; planCategory?: string; concepts?: { name: string; reason: string }[] }) {
@@ -199,9 +227,11 @@ export const conversationApi = {
     return request<import("../components/KnowledgeSavePanel.js").KnowledgeSaveHandoff>(`${base}/${encodeURIComponent(id)}/capture-draft`, "POST", input);
   },
   usage(id: string, signal?: AbortSignal) {
+    if (isTauriRuntime()) return Promise.resolve({ threadId: id, usage: null, reason: undefined } as unknown as import("@core/conversation-usage.js").ConversationUsageSnapshot);
     return request<import("@core/conversation-usage.js").ConversationUsageSnapshot>(`${base}/${encodeURIComponent(id)}/usage`, "GET", undefined, signal);
   },
   syncAudit(id: string, signal?: AbortSignal) {
+    if (isTauriRuntime()) return Promise.resolve(null);
     return request<import("@core/echo-sync-audit.js").EchoSyncAudit | null>(`${base}/${encodeURIComponent(id)}/sync-audit`, "GET", undefined, signal);
   },
   async readPage(id: string, options: { cursor?: string; signal?: AbortSignal; activate?: boolean } = {}): Promise<ConversationPageResult> {
@@ -231,17 +261,29 @@ export const conversationApi = {
     return request<{ text: string; nextOffset: number | null; detailMode: "nativeTurnPage" | "fullThreadRead" }>(url);
   },
   async send(id: string, input: ConversationTurnInput, submissionId?: string) {
-    const legacyPolicy = isTauriRuntime() ? legacyPolicyByThread.get(id) : undefined;
-    const payload = isTauriRuntime()
+    const tauri = isTauriRuntime();
+    const buildPayload = (legacyPolicy?: string) => tauri
       ? toTauriTurnInput(input, { submissionId, legacyPolicy })
       : (submissionId ? { ...input, submissionId } : input);
-    const result = await request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", payload);
+    const dispatch = (legacyPolicy?: string) =>
+      request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", buildPayload(legacyPolicy));
+    let legacyPolicy = tauri && legacyPolicyByThread.has(id)
+      ? await refreshLegacyPolicy(id).catch(() => legacyPolicyByThread.get(id))
+      : undefined;
+    let result: { turnId: string; execution?: { model: string; effort: string } };
+    try {
+      result = await dispatch(legacyPolicy);
+    } catch (cause) {
+      if (!tauri || !isLegacyPolicyChangedError(cause)) throw cause;
+      legacyPolicy = await refreshLegacyPolicy(id);
+      result = await dispatch(legacyPolicy);
+    }
     continued(id, result.turnId);
     return result;
   },
   async sendProduct(id: string, input: NativeProductTurn, submissionId?: string) {
-    const legacyPolicy = isTauriRuntime() ? legacyPolicyByThread.get(id) : undefined;
-    const payload = legacyPolicy
+    const tauri = isTauriRuntime();
+    const buildPayload = (legacyPolicy?: string) => legacyPolicy
       ? {
           text: input.text,
           ...(input.composerText ? { composerText: input.composerText } : {}),
@@ -250,7 +292,19 @@ export const conversationApi = {
           legacyPolicy
         }
       : (submissionId ? { ...input, submissionId } : input);
-    const result = await request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", payload);
+    const dispatch = (legacyPolicy?: string) =>
+      request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", buildPayload(legacyPolicy));
+    let legacyPolicy = tauri && legacyPolicyByThread.has(id)
+      ? await refreshLegacyPolicy(id).catch(() => legacyPolicyByThread.get(id))
+      : undefined;
+    let result: { turnId: string; execution?: { model: string; effort: string } };
+    try {
+      result = await dispatch(legacyPolicy);
+    } catch (cause) {
+      if (!tauri || !isLegacyPolicyChangedError(cause)) throw cause;
+      legacyPolicy = await refreshLegacyPolicy(id);
+      result = await dispatch(legacyPolicy);
+    }
     continued(id, result.turnId);
     return result;
   },
@@ -266,9 +320,18 @@ export const conversationApi = {
     const url = `${base}/${encodeURIComponent(id)}/${steer ? "steer" : "queue"}`;
     return request(url, "POST", steer ? { ...input, expectedTurnId } : { expectedTurnId, input });
   },
-  compact(id: string) {
-    const legacyPolicy = isTauriRuntime() ? legacyPolicyByThread.get(id) : undefined;
-    return request<{ ok: true }>(`${base}/${encodeURIComponent(id)}/compact`, "POST", legacyPolicy ? { legacyPolicy } : undefined);
+  async compact(id: string) {
+    const tauri = isTauriRuntime();
+    let legacyPolicy = tauri && legacyPolicyByThread.has(id)
+      ? await refreshLegacyPolicy(id).catch(() => legacyPolicyByThread.get(id))
+      : undefined;
+    try {
+      return await request<{ ok: true }>(`${base}/${encodeURIComponent(id)}/compact`, "POST", legacyPolicy ? { legacyPolicy } : undefined);
+    } catch (cause) {
+      if (!tauri || !isLegacyPolicyChangedError(cause)) throw cause;
+      legacyPolicy = await refreshLegacyPolicy(id);
+      return request<{ ok: true }>(`${base}/${encodeURIComponent(id)}/compact`, "POST", legacyPolicy ? { legacyPolicy } : undefined);
+    }
   },
   realtime(id: string, action: "start" | "stop", sdp?: string) { return request(`${base}/${encodeURIComponent(id)}/realtime/${action}`, "POST", { sdp }); },
   native(id: string, action: string, input: Record<string, unknown> = {}) {
@@ -277,8 +340,8 @@ export const conversationApi = {
   modes() { return request<{ data: Array<{ name: string; mode?: "default" | "plan" | null }> }>(`${base}/modes`); },
   nativeCapabilities() { return request<{ actions: import("@core/conversation-native-actions.js").NativeAction[] }>(`${base}/native-capabilities`); },
   clientState() { return request<Record<string, { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }> }>>(`${base}/client-state`); },
-  saveClientState(key: string, value: { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }> }) { return request(`${base}/client-state`, "PUT", { key, value }); },
-  saveProductDraft(key: string, value: { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments: ProductAttachment[] }) { return request(`${base}/client-state`, "PUT", { key, value }); },
+  saveClientState(key: string, value: { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }> }) { return trackClientStateSave(key, request(`${base}/client-state`, "PUT", { key, value })); },
+  saveProductDraft(key: string, value: { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments: ProductAttachment[] }) { return trackClientStateSave(key, request(`${base}/client-state`, "PUT", { key, value })); },
   queue(id: string, expectedTurnId: string, input: ConversationTurnInput) {
     const payload = isTauriRuntime() ? toTauriTurnInput(input) : input;
     return request(`${base}/${encodeURIComponent(id)}/queue`, "POST", { expectedTurnId, input: payload });
