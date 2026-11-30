@@ -29,6 +29,46 @@ async function rjFeatureDOM() {
 }
 const rjDataSettings = () => ({ ai: { baseUrl: "https://fixture.example/v1", model: "fixture-image", apiKeyConfigured: false }, cache: { autoCleanup: false, retentionDays: 30 }, capabilities: { secretStorage: false, cacheCleanup: false, backup: true, restore: true, cacheStats: true, manualCacheCleanup: true, clearData: false, skillInstall: false } });
 
+test("Rust 桌面版仅清理分区读取缓存设置，读取失败时备份和导入仍可用", async () => {
+  const dom = await rjFeatureDOM();
+  window.__TAURI_INTERNALS__ = { invoke: async () => { throw new Error("未使用原生命令"); } };
+  const originalFetch = globalThis.fetch;
+  const calls: [string, string][] = [];
+  const cache = { autoCleanup: false, retentionDays: 17 };
+  globalThis.fetch = async (url, init) => {
+    const request: [string, string] = [String(url), init?.method ?? "GET"];
+    calls.push(request);
+    if (request[0] !== "/api/rongjing/cache/preferences") return new Response("{}", { status: 404 });
+    if (calls.length === 1) return new Response("{}", { status: 500 });
+    if (request[1] === "POST") assert.deepEqual(JSON.parse(String(init?.body)), cache);
+    return Response.json(cache);
+  };
+  try {
+    await act(async () => dom.root.render(<>
+      <RongjingSettings slot="export" />
+      <RongjingSettings slot="cleanup" />
+      <RongjingSettings slot="import" />
+    </>));
+    assert.equal(dom.host.querySelectorAll('[role="alert"]').length, 1);
+    const buttons = () => [...dom.host.querySelectorAll("button")].filter(button => !button.disabled).map(button => button.textContent);
+    assert.ok(buttons().includes("导出"));
+    assert.ok(buttons().includes("选择备份"));
+    await dom.click("重新读取");
+    assert.equal(dom.host.querySelector<HTMLInputElement>('[aria-label="保留最近（天）"]')?.value, "17");
+    await dom.click("保存");
+    assert.deepEqual(calls, [
+      ["/api/rongjing/cache/preferences", "GET"],
+      ["/api/rongjing/cache/preferences", "GET"],
+      ["/api/rongjing/cache/preferences", "POST"]
+    ]);
+    assert.match(dom.host.textContent ?? "", /已保存/);
+  } finally {
+    await act(async () => dom.root.unmount());
+    delete window.__TAURI_INTERNALS__;
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("桌面资料导出只选文件夹，筛选 PPT 并重开复用目标目录", async context => {
   const original = { ...workbenchApi };
   const { root, host, window, click } = await rjFeatureDOM();

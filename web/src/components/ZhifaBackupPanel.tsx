@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { ZhifaBackupPreview } from "@core/zhifa-backup.js";
 import { getWorkbenchApi } from "../lib/workbench-api.js";
+import { isTauriRuntime } from "../lib/tauri-bridge.js";
 import { WorkbenchModal } from "./WorkbenchModal.js";
 import { WorkbenchFileField } from "./WorkbenchFileField.js";
 import { SettingsRow } from "./SettingsKit.js";
@@ -43,6 +44,10 @@ export function ZhifaBackupPanel({ projectId, onRestored, slot }: { projectId?: 
       } finally { setPlan(undefined); setClosed(false); }
     });
   }
+  // The native snapshot does not implement the migration backup contract.
+  if (isTauriRuntime()) return slot
+    ? <SettingsRow label="发布排期"><span className="sc__hint">当前桌面版暂不支持排期迁移备份</span></SettingsRow>
+    : <div className="settings-card zf-settings-card"><h3>发布排期备份</h3><p className="sc__hint">当前桌面版暂不支持排期迁移备份</p></div>;
   if (slot) return <>
     <SettingsRow label="发布排期">{slot === "export" ? <button type="button" className="ghost-button" disabled={busy || !projectId} onClick={() => void exportBackup()}>导出</button> : <WorkbenchFileField compact ariaLabel="导入发布排期备份" buttonText="选择备份" selection="" accept=".json,application/json" disabled={busy || !projectId} onFiles={files => { const file = files[0]; if (file) void preview(file); }} />}</SettingsRow>
     {busy && <p className="sc__hint" role="status">正在处理备份，请勿关闭…</p>}{error && <p className="sc__alert" role="alert">{error}</p>}{notice && <p className="sc__hint" role="status">{notice}</p>}

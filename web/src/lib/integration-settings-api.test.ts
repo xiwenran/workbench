@@ -2,6 +2,28 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { workbenchApi } from "./workbench-api.js";
 
+test("通用设置保存区分 Rust 桌面版和原网页服务的方法", async () => {
+  const originalFetch = globalThis.fetch;
+  const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const calls: [string, string, unknown][] = [];
+  const settings = { projectRoot: "/fixture", extensions: [] } as Parameters<typeof workbenchApi.saveSettings>[0];
+  globalThis.fetch = async (url, init) => {
+    calls.push([String(url), init?.method ?? "GET", JSON.parse(String(init?.body))]);
+    return Response.json(settings);
+  };
+  try {
+    Object.defineProperty(globalThis, "window", { configurable: true, value: { __TAURI_INTERNALS__: { invoke() {} } } });
+    await workbenchApi.saveSettings(settings);
+    Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
+    await workbenchApi.saveSettings(settings);
+    assert.deepEqual(calls, [["/api/settings", "PUT", settings], ["/api/settings", "POST", settings]]);
+  } finally {
+    if (windowDescriptor) Object.defineProperty(globalThis, "window", windowDescriptor);
+    else Reflect.deleteProperty(globalThis, "window");
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("热门榜沿用音乐接口，保留分类与不透明分页并传递取消信号", async () => {
   const original = globalThis.fetch; const controller = new AbortController();
   const calls: { url: string; body: unknown; signal: AbortSignal | null | undefined }[] = [];

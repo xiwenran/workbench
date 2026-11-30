@@ -6,6 +6,24 @@ import { parseHTML } from "linkedom";
 import { ZhifaBackupPanel } from "./ZhifaBackupPanel.js";
 import { workbenchApi } from "../lib/workbench-api.js";
 
+test("Rust 桌面版说明迁移备份状态，没有指向不兼容接口的操作", async () => {
+  const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
+  Object.assign(window, { __TAURI_INTERNALS__: { invoke: async () => { throw new Error("未使用原生命令"); } } });
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
+  const root = createRoot(document.getElementById("root")!);
+  try {
+    await act(async () => root.render(<>
+      <ZhifaBackupPanel slot="export" projectId="p" onRestored={async () => {}} />
+      <ZhifaBackupPanel slot="import" projectId="p" onRestored={async () => {}} />
+    </>));
+    assert.match(document.body.textContent ?? "", /暂不支持排期迁移备份/);
+    assert.equal(document.querySelectorAll("button, input").length, 0);
+  } finally {
+    await act(async () => root.unmount());
+    delete window.__TAURI_INTERNALS__;
+  }
+});
+
 test("迁移入口先预览、明确关闭其他实例后恢复，成功才刷新", async () => {
   const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
