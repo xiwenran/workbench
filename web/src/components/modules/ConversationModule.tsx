@@ -1539,8 +1539,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (!threadId || independentExecutor || threadLoading) return;
     const id = threadId;
     const epoch = threadEpoch.current;
+    const expectedTurnId = (activeTurn?.threadId === id ? activeTurn.turnId : undefined)
+      || (session.ref.current.activeTurn?.threadId === id ? session.ref.current.activeTurn.turnId : undefined)
+      || (runtime.threadId === id ? runtime.turnId : undefined)
+      || undefined;
     session.dispatch({ type: "stop", threadId: id });
-    void (controlledWorkflow?controlledWorkflow.stop():conversationApi.interrupt(id)).then(() => {
+    void (controlledWorkflow?controlledWorkflow.stop():conversationApi.interrupt(id, expectedTurnId)).then(() => {
       if (epoch !== threadEpoch.current) return;
       if (freshThreadIds.current.has(id)) session.dispatch({ type: "stopAccepted", threadId: id });
       else void refresh(id);

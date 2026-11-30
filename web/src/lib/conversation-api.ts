@@ -349,8 +349,20 @@ export const conversationApi = {
   queued(id: string) { return request<{ queued: { expectedTurnId: string; input: ConversationTurnInput } | null }>(`${base}/${encodeURIComponent(id)}/queue`); },
   cancelQueue(id: string) { return request(`${base}/${encodeURIComponent(id)}/queue`, "DELETE"); },
   review(id: string, target: Record<string, unknown>) { return request<{ turn: { id: string }; reviewThreadId: string }>(`${base}/${encodeURIComponent(id)}/review`, "POST", target); },
-  interrupt(id: string, expectedTurnId?: string) {
-    return request<{ ok: true }>(`${base}/${encodeURIComponent(id)}/interrupt`, "POST", expectedTurnId ? { expectedTurnId } : undefined);
+  async interrupt(id: string, expectedTurnId?: string) {
+    let targetTurnId = expectedTurnId;
+    if (isTauriRuntime() && !targetTurnId) {
+      const latest = await request<ConversationReadResult>(`${base}/${encodeURIComponent(id)}?recent=1`).catch(() => null);
+      const runningTurn = latest?.turns?.slice().reverse().find((turn) =>
+        turn.status !== "completed" && turn.status !== "failed" && turn.status !== "interrupted"
+      );
+      if (runningTurn?.id) {
+        targetTurnId = runningTurn.id;
+      } else if (latest) {
+        return { ok: true as const };
+      }
+    }
+    return request<{ ok: true }>(`${base}/${encodeURIComponent(id)}/interrupt`, "POST", targetTurnId ? { expectedTurnId: targetTurnId } : {});
   },
   skills(cwd: string, forceReload = false, threadId?: string) {
     return request<NativeSkillsResult>(
