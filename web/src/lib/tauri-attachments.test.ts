@@ -33,7 +33,7 @@ test("草稿与已有会话均通过原生目录选择器添加参考文件夹",
   }
 });
 
-test("粘贴文件通过 Tauri 原生入口传原始字节，并保持新草稿与当前会话的归属", async () => {
+test("粘贴文件使用 WebKit 兼容的 Tauri 请求，并保持新草稿与当前会话的归属", async () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
   const calls: [string, unknown, unknown][] = [];
   const invoke = async (command: string, args: unknown, options?: unknown) => {
@@ -53,7 +53,7 @@ test("粘贴文件通过 Tauri 原生入口传原始字节，并保持新草稿�
       assert.deepEqual(await add(file, id), { path: "/fixture/image.png", name: "截图.png", type: "localImage" });
       const [command, bytes, options] = calls.at(-1)!;
       assert.equal(command, "workbench_import_clipboard_attachment");
-      assert.deepEqual([...new Uint8Array(bytes as ArrayBuffer)], [1, 2, 3]);
+      assert.deepEqual(bytes, { base64: "AQID" });
       assert.deepEqual(options, { headers: { "X-Workbench-Thread": id, "X-Workbench-Attachment-Name": encodeURIComponent(file.name), "X-Workbench-Attachment-Type": file.type } });
     }
     await assert.rejects(add(file, ""), /会话已切换/);

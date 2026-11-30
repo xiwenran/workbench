@@ -951,14 +951,9 @@ pub async fn workbench_import_clipboard_attachment(
         .ok_or("附件文件名无效")?;
     let name = percent_encoding::percent_decode_str(name).decode_utf8().map_err(|_| "附件文件名无效")?.into_owned();
     let mime = header("x-workbench-attachment-type").unwrap_or_default().to_owned();
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("剪贴板附件格式无效".into());
-    };
-    if bytes.is_empty() || bytes.len() > crate::conversations::clipboard_file::MAX_BYTES {
-        return Err("剪贴板文件为空或超过 25 MiB".into());
-    }
+    let bytes = clipboard_attachment_bytes(request.body())?;
     let prepare = host.lock().map_err(|_| "工作台服务暂不可用")?.as_ref().ok_or("工作台服务已停止")?
-        .prepare_clipboard_attachment(thread.clone(), name, mime, bytes.clone());
+        .prepare_clipboard_attachment(thread.clone(), name, mime, bytes);
     let current = current.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let selected = current.0.lock().map_err(|_| "窗口会话状态不可用")?;
@@ -967,6 +962,34 @@ pub async fn workbench_import_clipboard_attachment(
         }
         prepare()
     }).await.map_err(|_| "剪贴板附件未保存")?
+}
+
+fn clipboard_attachment_bytes(body: &tauri::ipc::InvokeBody) -> Result<Vec<u8>, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use tauri::ipc::InvokeBody;
+    let maximum = crate::conversations::clipboard_file::MAX_BYTES;
+    let too_large = "剪贴板文件为空或超过 25 MiB";
+    let bytes = match body {
+        InvokeBody::Raw(bytes) if (1..=maximum).contains(&bytes.len()) => bytes.clone(),
+        InvokeBody::Raw(_) => return Err(too_large.into()),
+        InvokeBody::Json(input) => {
+            let encoded = input.as_object().filter(|object| object.len() == 1)
+                .and_then(|object| object.get("base64")).and_then(Value::as_str)
+                .ok_or("剪贴板附件格式无效")?;
+            if !(1..=maximum.div_ceil(3) * 4).contains(&encoded.len()) { return Err(too_large.into()); }
+            STANDARD.decode(encoded).map_err(|_| "剪贴板附件格式无效")?
+        }
+    };
+    if (1..=maximum).contains(&bytes.len()) { Ok(bytes) } else { Err(too_large.into()) }
+}
+
+#[test]
+fn clipboard_accepts_raw_and_bounded_webkit_ipc_data() {
+    use tauri::ipc::InvokeBody;
+    assert_eq!(clipboard_attachment_bytes(&InvokeBody::Raw(vec![1, 2, 3])).unwrap(), [1, 2, 3]);
+    assert_eq!(clipboard_attachment_bytes(&InvokeBody::Json(json!({"base64":"AQID"}))).unwrap(), [1, 2, 3]);
+    assert!(clipboard_attachment_bytes(&InvokeBody::Json(json!({"base64":"AQ!D"}))).is_err());
+    assert!(clipboard_attachment_bytes(&InvokeBody::Json(json!({"base64":"AQID","path":"/tmp"}))).is_err());
 }
 
 #[tauri::command]

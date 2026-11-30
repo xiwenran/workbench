@@ -87,11 +87,17 @@ export function installTauriBridge(): void {
       if (!file.size || file.size > MAX_PASTED_FILE_BYTES) {
         throw new Error(`剪贴板文件「${name}」为空或超过 25 MB，请改用「文件和图片」选择本机文件。`);
       }
-      const bytes = await file.arrayBuffer();
+      const bytes = new Uint8Array(await file.arrayBuffer());
       await selectedConversation;
       if (threadId !== activeThreadId) throw new Error("会话已切换，请返回原会话重新粘贴。");
+      // WebKit can fall back to JSON IPC. Base64 keeps the fallback bounded.
+      const chunks: string[] = [];
+      const chunkSize = 24 * 1024;
+      for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+        chunks.push(btoa(String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))));
+      }
       const result = await tauriInvoke<{ path: string; name: string; type: "localImage" | "mention" }>(
-        "workbench_import_clipboard_attachment", bytes, { headers: {
+        "workbench_import_clipboard_attachment", { base64: chunks.join("") }, { headers: {
           "X-Workbench-Thread": threadId,
           "X-Workbench-Attachment-Name": encodeURIComponent(name),
           "X-Workbench-Attachment-Type": file.type,

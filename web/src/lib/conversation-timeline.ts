@@ -189,7 +189,8 @@ export function timelineEntries(turns: CodexTurn[], live: LiveTimeline, liveTurn
       const currentFinal = item.type === "agentMessage" && current?.turnId === turn.id
         && hasFinalAgentText(current) && !hasFinalAgentText(item) ? current : undefined;
       entries.push({ key, turnId: turn.id, turnStatus: turn.status, ...(typeof turn.durationMs === "number" ? { turnDurationMs: turn.durationMs } : {}), item: currentHost ?? currentFinal ?? (item.type === "contextCompaction"
-        ? { ...item, status: item.status ?? (["completed", "failed", "interrupted", "cancelled"].includes(turn.status ?? "") ? turn.status : "inProgress") } : item) });
+        ? { ...item, status: item.status ?? (/^item-\d+$/.test(item.id ?? "") ? "completed"
+          : ["completed", "failed", "interrupted", "cancelled"].includes(turn.status ?? "") ? turn.status : "inProgress") } : item) });
     });
     if (Array.isArray(turn.plan)) {
       storedIds.add(`${turn.id}:turn/plan/updated`);
