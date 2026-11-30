@@ -107,7 +107,8 @@ export function applyTimelineEvent(state: LiveTimeline, event: ConversationEvent
     const turnId = string(turn.id) || string(event.params.turnId);
     const turnStatus = string(turn.status);
     const items = Object.fromEntries(Object.entries(base.items).map(([id, item]) => [id,
-      item.type === "contextCompaction" && item.turnId === turnId && ["failed", "interrupted"].includes(turnStatus)
+      item.type === "contextCompaction" && item.turnId === turnId && item.status === "inProgress"
+        && ["completed", "failed", "interrupted", "cancelled"].includes(turnStatus)
         ? { ...item, status: turnStatus } : item]));
     return { ...base, items, seenEvents, lastSequence, epoch: epoch || base.epoch };
   }
@@ -157,7 +158,10 @@ export function applyTimelineEvent(state: LiveTimeline, event: ConversationEvent
   if (!next) return key || sequence !== null ? { ...base, seenEvents, lastSequence, completed, epoch: epoch || base.epoch } : base;
   const updated = {
     order: previous ? base.order : [...base.order, id],
-    items: { ...base.items, [id]: { ...next, uiEventSequence: lastSequence } }, completed, seenEvents, lastSequence, epoch: epoch || base.epoch,
+    items: { ...base.items, [id]: { ...next, uiEventSequence: lastSequence,
+      uiFirstEventSequence: previous?.uiFirstEventSequence ?? lastSequence,
+      timelineReplayIndex: event.params.timelineReplayIndex ?? previous?.timelineReplayIndex } },
+    completed, seenEvents, lastSequence, epoch: epoch || base.epoch,
     nextHookInstance: base.nextHookInstance + (next.type === "hookRun" && !previous ? 1 : 0)
   };
   return next.type === "hookRun" ? boundLiveChecks(updated) : updated;
@@ -185,7 +189,7 @@ export function timelineEntries(turns: CodexTurn[], live: LiveTimeline, liveTurn
       const currentFinal = item.type === "agentMessage" && current?.turnId === turn.id
         && hasFinalAgentText(current) && !hasFinalAgentText(item) ? current : undefined;
       entries.push({ key, turnId: turn.id, turnStatus: turn.status, ...(typeof turn.durationMs === "number" ? { turnDurationMs: turn.durationMs } : {}), item: currentHost ?? currentFinal ?? (item.type === "contextCompaction"
-        ? { ...item, status: ["failed", "interrupted"].includes(turn.status ?? "") ? turn.status : turn.status === "completed" ? "completed" : "inProgress" } : item) });
+        ? { ...item, status: item.status ?? (["completed", "failed", "interrupted", "cancelled"].includes(turn.status ?? "") ? turn.status : "inProgress") } : item) });
     });
     if (Array.isArray(turn.plan)) {
       storedIds.add(`${turn.id}:turn/plan/updated`);

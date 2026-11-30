@@ -70,23 +70,50 @@ export function useConversationSession() {
 }
 
 /** UI projection only: never writes synthetic placeholders into native turns. */
-export function sessionMessages(threadId: string, turns: CodexTurn[], live: LiveTimeline, pending: PendingTurn | null, snapshotCursor = -1): TimelineEntry[] {
+export function sessionMessages(threadId: string, turns: CodexTurn[], live: LiveTimeline, pending: PendingTurn | null, snapshotCursor = -1, snapshotEpoch = ""): TimelineEntry[] {
   const stored = timelineEntries(turns, emptyLiveTimeline());
   const identity = (entry: TimelineEntry) => `${entry.turnId}:${entry.item.id ?? (entry.item.type === "turnPlan"
     ? `${entry.turnId}:turn/plan/updated` : entry.item.type === "turnDiff" ? `${entry.turnId}:turn/diff/updated` : entry.key)}`;
   const streamed = timelineEntries([], live, pending?.turnId ?? "live");
   const latest = new Map(streamed.map((entry) => [identity(entry), entry]));
+  const ids = new Set(stored.map(identity));
+  const replayKind = (entry: TimelineEntry) => entry.item.type === "contextCompaction" ? "compact"
+    : entry.item.type === "agentMessage" && entry.item.phase === "commentary" ? "commentary" : "";
+  const replayed = new Map<string, TimelineEntry[]>();
+  for (const entry of stored) {
+    const kind = replayKind(entry);
+    if (!kind) continue;
+    const key = JSON.stringify([entry.turnId, kind]);
+    const matches = replayed.get(key) ?? [];
+    matches.push(entry);
+    replayed.set(key, matches);
+  }
+  const aliases = new Set<string>();
+  for (const entry of streamed) {
+    const id = identity(entry);
+    const sequence = Number((entry.item.type === "contextCompaction" ? entry.item.uiFirstEventSequence : entry.item.uiEventSequence) ?? -1);
+    const index = entry.item.timelineReplayIndex;
+    const kind = replayKind(entry);
+    if (ids.has(id) || !snapshotEpoch || live.epoch !== snapshotEpoch || sequence < 0 || sequence > snapshotCursor
+      || !kind || typeof index !== "number" || !Number.isInteger(index) || index < 0) continue;
+    const matched = replayed.get(JSON.stringify([entry.turnId, kind]))?.[index];
+    if (!matched || !/^item-\d+$/.test(matched.item.id ?? "") || latest.has(identity(matched))
+      || kind === "commentary" && timelineItemText(matched.item).trim() !== timelineItemText(entry.item).trim()) continue;
+    latest.set(identity(matched), entry);
+    aliases.add(id);
+  }
   // Native history can assign new item IDs when rebuilding a finished turn from its rollout.
   const finishedKinds = new Map(turns.filter(turnIsTerminal).map(turn =>
     [turn.id, new Set((turn.items ?? []).map(item => item.type))]));
   const projection = stored.map((entry) => {
     const update = latest.get(identity(entry));
-    return entry.turnStatus === "inProgress" && update && Number(update.item.uiEventSequence ?? -1) > snapshotCursor
-      ? { ...entry, item: { ...entry.item, ...update.item }, live: true } : entry;
+    const finishedCompaction = entry.item.type === "contextCompaction"
+      && update?.item.status === "completed" && entry.item.status === "inProgress";
+    return entry.turnStatus === "inProgress" && update && (finishedCompaction || Number(update.item.uiEventSequence ?? -1) > snapshotCursor)
+      ? { ...entry, item: { ...entry.item, ...update.item, id: entry.item.id }, live: true } : entry;
   });
-  const ids = new Set(stored.map(identity));
   const messages = [...projection, ...streamed.filter((entry) =>
-    !ids.has(identity(entry)) && !finishedKinds.get(entry.turnId)?.has(entry.item.type)
+    !ids.has(identity(entry)) && !aliases.has(identity(entry)) && !finishedKinds.get(entry.turnId)?.has(entry.item.type)
   ).map((entry) => ({ ...entry, key: identity(entry) }))];
   if (pending?.threadId === threadId) {
     const confirmed = pending.turnId && messages.find(entry => entry.turnId === pending.turnId && entry.item.type === "userMessage");

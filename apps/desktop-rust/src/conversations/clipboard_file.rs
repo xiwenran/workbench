@@ -39,6 +39,28 @@ impl Root {
         }
         Ok(())
     }
+
+    pub(crate) fn preview(&self, filename: &str) -> Result<super::preview::Preview, Box<dyn Error>> {
+        let (id, extension) = filename.split_once('.').ok_or("剪贴板图片编号无效")?;
+        if uuid::Uuid::parse_str(id).ok().map(|id| id.to_string()).as_deref() != Some(id)
+            || !matches!(extension, "png" | "jpg" | "jpeg" | "webp" | "gif") {
+            return Err("剪贴板图片编号无效".into());
+        }
+        self.check()?;
+        let folder = self.path.join("conversation-clipboard");
+        let directory = self.dir.open_dir_nofollow("conversation-clipboard")?;
+        let folder_identity = identify(&directory.try_clone()?.into_std_file())?;
+        if !matches_directory(&folder, &folder_identity) {
+            return Err("会话剪贴板目录已变化".into());
+        }
+        let mut options = OpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No);
+        let identity = identify(&directory.open_with(filename, &options)?.into_std())?;
+        let preview = super::preview::read_selected_image(&folder.join(filename), &identity)?;
+        self.check()?;
+        if !matches_directory(&folder, &folder_identity) { return Err("会话剪贴板目录已变化".into()); }
+        Ok(preview)
+    }
 }
 
 pub(crate) fn save(
@@ -199,6 +221,30 @@ fn clipboard_import_uses_safe_file_names_and_uses_the_real_image_signature() {
     );
     let (extension, image, _) = content("截图", "", b"\x89PNG\r\n\x1a\n").unwrap();
     assert_eq!((extension.as_str(), image), ("png", true));
+}
+
+#[test]
+fn imported_draft_image_can_be_previewed_again_without_access_to_other_files() {
+    let fixture = tempfile::tempdir().unwrap();
+    let directory = dunce::canonicalize(fixture.path()).unwrap();
+    let images = SelectedImages::open(&directory);
+    let mut png = Cursor::new(Vec::new());
+    image::RgbaImage::new(1, 1).write_to(&mut png, ImageFormat::Png).unwrap();
+    let png = png.into_inner();
+    let root = Root::open(&directory).unwrap();
+    let imported = save(&root, &images, "", "草稿.png", "image/png", png.clone()).unwrap();
+    assert!(imported.get("previewToken").is_none());
+    let filename = Path::new(imported["path"].as_str().unwrap()).file_name().unwrap().to_str().unwrap();
+    let reopened = Root::open(&directory).unwrap();
+    assert!(matches!(reopened.preview(filename).unwrap(), super::preview::Preview::Image { bytes, .. } if bytes == png));
+    assert!(reopened.preview("../草稿.png").is_err());
+    assert!(reopened.preview("ordinary.png").is_err());
+    #[cfg(unix)]
+    {
+        let link = format!("{}.png", uuid::Uuid::new_v4());
+        std::os::unix::fs::symlink(imported["path"].as_str().unwrap(), directory.join("conversation-clipboard").join(&link)).unwrap();
+        assert!(reopened.preview(&link).is_err());
+    }
 }
 
 #[test]

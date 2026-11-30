@@ -1,6 +1,7 @@
 import type { TuyanDesktopBridge } from "./native-bridge.js";
+import { MAX_PASTED_FILE_BYTES } from "./clipboard-attachments.js";
 
-type TauriInvoke = <T = unknown>(command: string, args?: Record<string, unknown>) => Promise<T>;
+type TauriInvoke = <T = unknown>(command: string, args?: Record<string, unknown> | ArrayBuffer, options?: { headers: Record<string, string> }) => Promise<T>;
 
 interface TauriInternals {
   invoke?: TauriInvoke;
@@ -14,11 +15,13 @@ declare global {
 }
 
 let activeThreadId = "";
+let selectedConversation: Promise<unknown> = Promise.resolve();
 
 export function setActiveTauriThread(threadId: string): void {
   activeThreadId = threadId;
-  if (isTauriRuntime() && threadId) {
-    void tauriInvoke("workbench_select_conversation", { threadId }).catch(() => {});
+  if (isTauriRuntime()) {
+    selectedConversation = selectedConversation.catch(() => {}).then(() => tauriInvoke("workbench_select_conversation", { threadId }));
+    void selectedConversation.catch(() => {});
   }
 }
 
@@ -32,13 +35,14 @@ export function isTauriRuntime(): boolean {
 
 export async function tauriInvoke<T = unknown>(
   command: string,
-  args: Record<string, unknown> = {}
+  args: Record<string, unknown> | ArrayBuffer = {},
+  options?: { headers: Record<string, string> }
 ): Promise<T> {
   const invoke = window.__TAURI_INTERNALS__?.invoke ?? window.__TAURI__?.core?.invoke;
   if (typeof invoke !== "function") {
     throw new Error("当前不在桌面原生环境中。");
   }
-  return invoke<T>(command, args);
+  return options ? invoke<T>(command, args, options) : invoke<T>(command, args);
 }
 
 export function installTauriBridge(): void {
@@ -77,6 +81,23 @@ export function installTauriBridge(): void {
       return Array.isArray(rows)
         ? rows.map(row => row?.path).filter((item): item is string => typeof item === "string" && item.length > 0)
         : [];
+    },
+    async importClipboardAttachment(file, threadId) {
+      const name = file.name || "粘贴文件";
+      if (!file.size || file.size > MAX_PASTED_FILE_BYTES) {
+        throw new Error(`剪贴板文件「${name}」为空或超过 25 MB，请改用「文件和图片」选择本机文件。`);
+      }
+      const bytes = await file.arrayBuffer();
+      await selectedConversation;
+      if (threadId !== activeThreadId) throw new Error("会话已切换，请返回原会话重新粘贴。");
+      const result = await tauriInvoke<{ path: string; name: string; type: "localImage" | "mention" }>(
+        "workbench_import_clipboard_attachment", bytes, { headers: {
+          "X-Workbench-Thread": threadId,
+          "X-Workbench-Attachment-Name": encodeURIComponent(name),
+          "X-Workbench-Attachment-Type": file.type,
+        } },
+      );
+      return { path: result.path, name: result.name, type: result.type };
     },
     async openExternal(url: string): Promise<void> {
       if (activeThreadId) {

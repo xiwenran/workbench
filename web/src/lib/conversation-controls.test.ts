@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { emptyRuntime, runtimeEvent, contextLabel } from "./conversation-controls.js";
+import { emptyRuntime, runtimeEvent, runtimeTerminalTurn, contextLabel } from "./conversation-controls.js";
 import { applyTimelineEvent, emptyLiveTimeline, timelineItemText } from "./conversation-timeline.js";
 import { sessionMessages } from "./conversation-session-state.js";
 
@@ -27,4 +27,22 @@ test("usage and compaction come from native events, with isolated identities and
   assert.equal(state.compaction, "running");
   state = runtimeEvent(state, { method: "turn/completed", params: { threadId: "a", turn: { id: "compact", status: "failed" } } });
   assert.equal(state.compaction, "failed");
+});
+test("自动压缩完本轮可继续运行，终态回读会清除漏收事件造成的忙碌", () => {
+  let state = emptyRuntime("thread");
+  const params = { threadId: "thread", turnId: "turn", item: { type: "contextCompaction" } };
+  state = runtimeEvent(state, { method: "turn/started", params: { ...params, turn: { id: "turn" } } });
+  state = runtimeEvent(state, { method: "item/started", params });
+  state = runtimeEvent(state, { method: "item/completed", params });
+  assert.equal(state.compaction, "completed");
+  assert.equal(state.busy, true);
+  state = runtimeTerminalTurn(state, { id: "turn", status: "completed" });
+  assert.equal(state.busy, false);
+  assert.equal(state.compaction, "completed");
+  const missed = runtimeEvent(state, { method: "item/started", params });
+  assert.equal(runtimeTerminalTurn(missed, { id: "other", status: "completed" }), missed);
+  assert.equal(runtimeTerminalTurn(missed, { id: "turn", status: "completed" }).compaction, "completed");
+  const next = runtimeEvent(state, { method: "turn/started", params: { threadId: "thread", turn: { id: "next" } } });
+  assert.equal(runtimeEvent(next, { method: "item/started", params }), next);
+  assert.equal(runtimeTerminalTurn(next, { id: "turn", status: "completed" }).busy, true);
 });

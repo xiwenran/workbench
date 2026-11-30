@@ -72,3 +72,26 @@ test("原生历史使用新条目编号时只显示一份本轮回复，保留�
   assert.equal(visible.filter(entry => entry.item.type === "hookRun").length, 1);
   assert.deepEqual(visible[0]?.item.content, finished.items[0]?.content);
 });
+
+test("未结束的同一回合只合并历史重建过的进度与压缩，保留其他回合原文", () => {
+  const progress = { type: "agentMessage", phase: "commentary", text: "进度已核对。" };
+  const turns = [
+    { id: "older", status: "completed", items: [{ ...progress, id: "item-14" }] },
+    { id: "running", status: "inProgress", items: [{ ...progress, id: "item-82" }, { id: "item-83", type: "contextCompaction" }] },
+  ];
+  let live = emptyLiveTimeline();
+  for (const [sequence, turnId, timelineReplayIndex, item] of [
+    [2, "running", 0, { ...progress, id: "live-82" }],
+    [3, "running", 0, { id: "live-83", type: "contextCompaction" }],
+    [5, "running", 1, { ...progress, id: "later-84" }],
+    [6, "separate", 0, { ...progress, id: "next-85" }],
+  ] as const) {
+    live = applyTimelineEvent(live, { method: "item/completed", sequence, epoch: "native", eventId: `native:${sequence}`, params: { turnId, timelineReplayIndex, item } });
+  }
+  const messages = sessionMessages("thread", turns, live, null, 4, "native");
+  assert.deepEqual(messages.map(entry => entry.item.id), ["item-14", "item-82", "item-83", "later-84", "next-85"]);
+  assert.equal(messages.find(entry => entry.item.type === "contextCompaction")?.item.status, "completed");
+  const afterReconnect = applyTimelineEvent(emptyLiveTimeline(), { method: "item/completed", sequence: 7, epoch: "native", eventId: "native:7",
+    params: { turnId: "running", timelineReplayIndex: 1, item: { ...progress, id: "after-reconnect" } } });
+  assert.ok(sessionMessages("thread", turns, afterReconnect, null, 8, "native").some(entry => entry.item.id === "after-reconnect"));
+});

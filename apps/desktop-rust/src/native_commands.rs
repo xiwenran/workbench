@@ -60,7 +60,7 @@ pub(crate) async fn workbench_select_conversation(
     thread_id: String,
 ) -> Result<(), String> {
     verify_origin(&window, &origin)?;
-    if !crate::conversations::is_thread_id(&thread_id) {
+    if !thread_id.is_empty() && !crate::conversations::is_thread_id(&thread_id) {
         return Err("会话编号无效".into());
     }
     let current = current.inner().clone();
@@ -70,7 +70,7 @@ pub(crate) async fn workbench_select_conversation(
         if selected.as_deref() != Some(thread_id.as_str()) {
             snapshots.0.lock().map_err(|_| "快照状态不可用")?.take();
         }
-        *selected = Some(thread_id);
+        *selected = (!thread_id.is_empty()).then_some(thread_id);
         Ok(())
     }).await.map_err(|_| "窗口会话状态不可用")?
 }
@@ -945,9 +945,8 @@ pub async fn workbench_import_clipboard_attachment(
 ) -> Result<Value, String> {
     verify_origin(&window, &origin)?;
     let header = |key| request.headers().get(key).and_then(|value| value.to_str().ok());
-    let thread = header("x-workbench-thread").filter(|thread| crate::conversations::is_thread_id(thread))
+    let thread = header("x-workbench-thread").filter(|thread| thread.is_empty() || crate::conversations::is_thread_id(thread))
         .ok_or("附件会话编号无效")?.to_owned();
-    current.require(&thread)?;
     let name = header("x-workbench-attachment-name").filter(|name| name.len() <= 2160)
         .ok_or("附件文件名无效")?;
     let name = percent_encoding::percent_decode_str(name).decode_utf8().map_err(|_| "附件文件名无效")?.into_owned();
@@ -962,7 +961,10 @@ pub async fn workbench_import_clipboard_attachment(
         .prepare_clipboard_attachment(thread.clone(), name, mime, bytes.clone());
     let current = current.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let _selected = current.guard(&thread)?;
+        let selected = current.0.lock().map_err(|_| "窗口会话状态不可用")?;
+        if selected.as_deref() != (!thread.is_empty()).then_some(thread.as_str()) {
+            return Err("窗口当前会话已变化，请重新粘贴".into());
+        }
         prepare()
     }).await.map_err(|_| "剪贴板附件未保存")?
 }

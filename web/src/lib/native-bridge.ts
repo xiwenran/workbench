@@ -16,6 +16,7 @@ export interface TuyanDesktopBridge {
   selectConversationFiles?(kind?: "files" | "folders"): Promise<string[]>;
   clipboardFilePath?(file: File): string;
   saveClipboardFile?(name: string, mime: string, data: Uint8Array): Promise<string>;
+  importClipboardAttachment?(file: File, threadId: string): Promise<{ path: string; name: string; type: "localImage" | "mention" }>;
   saveConversationImage?(dataUrl: string, kind: "sketch" | "snapshot"): Promise<string | null>;
   listSnapshotWindows?(): Promise<Array<{ token: string; name: string }>>;
   captureSnapshotWindow?(token: string): Promise<string>;

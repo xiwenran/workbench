@@ -175,7 +175,7 @@ pub fn get_with_selection(
     images.read_path(thread, path)?.ok_or(scoped_error)
 }
 
-fn read_selected_image(
+pub(super) fn read_selected_image(
     path: &Path,
     expected: &crate::file_identity::Identity,
 ) -> Result<Preview, Box<dyn Error>> {

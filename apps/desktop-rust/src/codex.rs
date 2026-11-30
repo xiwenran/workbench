@@ -364,6 +364,11 @@ impl AppServer {
         }
     }
 
+    pub fn conversation_event_cursor(&self) -> Result<(&str, u64), String> {
+        let state = self.state.lock().map_err(|_| "内置引擎连接状态无效")?;
+        Ok((&self.connection_nonce, state.journal.sequence()))
+    }
+
     pub fn conversation_events(
         &self,
         app_data: &Path,

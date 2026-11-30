@@ -172,6 +172,7 @@ fn native_turn_page(server: &crate::codex::AppServer, id: &str, cursor: Option<&
 pub(crate) fn read(engine: &Engine, workspace: &crate::workspace::Workspace, id: &str, query: HistoryQuery) -> Result<Value, String> {
     let server = engine.server()?;
     let full = matches!(query, HistoryQuery::Full);
+    let (event_epoch, event_cursor) = server.conversation_event_cursor()?;
     let mut response = server.request("thread/read", json!({"threadId":id,"includeTurns":full}))?;
     if response["thread"]["id"].as_str() != Some(id) {
         return Err("会话身份不匹配".into());
@@ -231,7 +232,7 @@ pub(crate) fn read(engine: &Engine, workspace: &crate::workspace::Workspace, id:
     if full {
         thread["turns"] = json!(turns);
     }
-    let mut result = json!({"thread":thread,"turns":turns});
+    let mut result = json!({"thread":thread,"turns":turns,"eventEpoch":event_epoch,"eventCursor":event_cursor});
     if !full {
         result["nextCursor"] = json!(next_cursor);
     }

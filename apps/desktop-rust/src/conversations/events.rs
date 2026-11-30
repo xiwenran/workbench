@@ -13,6 +13,14 @@ pub struct Journal {
     evicted: u64,
     events: VecDeque<Value>,
     text_filters: HashMap<(String, String, String), ProtocolFilter>,
+    replay_turns: HashMap<String, ReplayOrder>,
+}
+
+#[derive(Default)]
+struct ReplayOrder {
+    turn: String,
+    progress: Vec<String>,
+    compactions: Vec<String>,
 }
 
 pub struct Subscription {
@@ -23,6 +31,10 @@ pub struct Subscription {
 }
 
 impl Journal {
+    pub fn sequence(&self) -> u64 {
+        self.sequence
+    }
+
     pub fn completed(&self, thread: &str, turn: &str) -> bool {
         self.events.iter().rev().any(|event| event["method"] == "turn/completed"
             && event["params"]["threadId"] == thread && event["params"]["turn"]["id"] == turn)
@@ -33,6 +45,7 @@ impl Journal {
             return;
         }
         self.filter_text(event);
+        self.index_replay_item(event);
         let Some(public) = projection(event) else {
             return;
         };
@@ -56,6 +69,46 @@ impl Journal {
                 .unwrap_or(self.evicted);
         }
         self.events.push_back(public);
+    }
+
+    fn index_replay_item(&mut self, event: &mut Value) {
+        let params = &event["params"];
+        let (Some(thread), Some(turn)) = (params["threadId"].as_str(),
+            params["turnId"].as_str().or_else(|| params["turn"]["id"].as_str())) else { return; };
+        match event["method"].as_str() {
+            Some("turn/started") => {
+                if self.replay_turns.len() < 256 || self.replay_turns.contains_key(thread) {
+                    let order = self.replay_turns.entry(thread.to_owned()).or_default();
+                    if order.turn != turn { *order = ReplayOrder { turn: turn.to_owned(), ..ReplayOrder::default() }; }
+                }
+                return;
+            }
+            Some("turn/completed") => {
+                if self.replay_turns.get(thread).is_some_and(|order| order.turn == turn) {
+                    self.replay_turns.remove(thread);
+                }
+                return;
+            }
+            Some("item/started" | "item/completed") => {},
+            _ => return,
+        }
+        let Some(order) = self.replay_turns.get_mut(thread).filter(|order| order.turn == turn) else { return; };
+        let item = &params["item"];
+        let list = match item["type"].as_str() {
+            Some("agentMessage") if item["phase"] == "commentary" && event["method"] == "item/completed" => &mut order.progress,
+            Some("contextCompaction") => &mut order.compactions,
+            _ => return,
+        };
+        let Some(id) = item["id"].as_str().filter(|id| !id.is_empty() && id.len() <= 512) else { return; };
+        let index = if let Some(index) = list.iter().position(|known| known == id) {
+            index
+        } else if list.len() < 1024 {
+            list.push(id.to_owned());
+            list.len() - 1
+        } else {
+            return;
+        };
+        event["params"]["timelineReplayIndex"] = index.into();
     }
 
     fn filter_text(&mut self, event: &mut Value) {
@@ -156,6 +209,24 @@ impl Journal {
             app_data,
         }
     }
+}
+
+#[test]
+fn replay_order_survives_eviction_without_aliasing_a_later_item() {
+    let mut log = Journal::default();
+    let mut start = json!({"method":"turn/started","params":{"threadId":"thread","turn":{"id":"turn"}}});
+    log.record(&mut start, "clock");
+    let item = |id| json!({"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"id":id,"type":"agentMessage","phase":"commentary","text":"同一句话"}}});
+    let mut first = item("first");
+    log.record(&mut first, "clock");
+    for _ in 0..=LIMIT {
+        log.record(&mut json!({"method":"thread/tokenUsage/updated","params":{"threadId":"thread"}}), "clock");
+    }
+    assert!(!log.events.iter().any(|row| row["method"] == "turn/started"));
+    let mut second = item("second");
+    log.record(&mut second, "clock");
+    assert_eq!(first["params"]["timelineReplayIndex"], 0);
+    assert_eq!(second["params"]["timelineReplayIndex"], 1);
 }
 
 impl Subscription {
