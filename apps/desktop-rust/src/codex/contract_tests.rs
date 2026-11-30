@@ -793,7 +793,7 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
         fs::write(&settings_file, missing.to_string()).unwrap();
         let unavailable = empty_request("GET", &origin, &history_path, &session);
         assert!(unavailable.contains("Echo 检查登记无法核对") && !unavailable.contains("legacySendPolicy"), "{unavailable}");
-        fs::write(settings_file, settings.to_string()).unwrap();
+        fs::write(&settings_file, settings.to_string()).unwrap();
         let extra = draft_file.parent().unwrap().join("echo-hook-packages").join(binding["sha256"].as_str().unwrap()).join("bin/unregistered-fixture");
         fs::write(&extra, "未登记文件").unwrap();
         let unavailable = empty_request("GET", &origin, &history_path, &session);
@@ -813,7 +813,9 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
         assert_eq!(hook["params"]["run"]["eventName"], "userPromptSubmit");
         assert_eq!(hook["params"]["run"]["status"], "completed", "{hook}");
         assert_eq!(wait_turn(&test_runtime, events, reply["turnId"].as_str().unwrap())["params"]["turn"]["status"], "completed");
-        let audit = draft_file.parent().unwrap().join("echo-hook-state").join(binding["sha256"].as_str().unwrap())
+        let original = binding["sha256"].as_str().unwrap();
+        let active = settings["workdirAdapters"][original].as_str().unwrap_or(original);
+        let audit = draft_file.parent().unwrap().join("echo-hook-state").join(active)
             .join(recovery_thread).join("audit/closeout.jsonl");
         let audit = fs::read_to_string(audit).unwrap();
         let last: Value = serde_json::from_str(audit.lines().last().unwrap()).unwrap();
@@ -918,24 +920,41 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
 #[cfg(unix)]
 fn stage_bound_hook_fixture(source: &Path, codex: &Path, app_data: &Path) -> (Value, PathBuf, Value) {
     let source = dunce::canonicalize(source).unwrap();
-    let sha = source.file_name().unwrap().to_str().unwrap();
-    let old_data = source.parent().unwrap().parent().unwrap();
-    let root = app_data.join("echo-hook-packages").join(sha);
-    fs::create_dir_all(&root).unwrap();
-    let manifest = fs::read(source.join("manifest.json")).unwrap();
-    fs::write(root.join("manifest.json"), &manifest).unwrap();
-    let manifest: Value = serde_json::from_slice(&manifest).unwrap();
-    for relative in manifest["files"].as_object().unwrap().keys() {
-        let target = root.join(relative);
-        fs::create_dir_all(target.parent().unwrap()).unwrap();
-        fs::copy(source.join(relative), target).unwrap();
-    }
+    let original = source.file_name().unwrap().to_str().unwrap();
+    let packages = source.parent().unwrap();
+    let old_data = packages.parent().unwrap();
+    let manifest: Value = serde_json::from_slice(&fs::read(source.join("manifest.json")).unwrap()).unwrap();
     let old_settings: Value = serde_json::from_slice(&fs::read(old_data.join("echo-hook-settings.json")).unwrap()).unwrap();
     let previous: Value = serde_json::from_slice(&fs::read(old_data.join("codex/hooks.json")).unwrap()).unwrap();
     let hooks_file = codex.join("hooks.json");
     let mut hooks: Value = serde_json::from_slice(&fs::read(&hooks_file).unwrap()).unwrap();
     let settings_file = app_data.join("echo-hook-settings.json");
     let mut settings: Value = serde_json::from_slice(&fs::read(&settings_file).unwrap()).unwrap();
+    let adapter = old_settings["workdirAdapters"][original].as_str();
+    if let Some(adapter) = adapter {
+        settings["workdirAdapters"] = json!({(original):adapter});
+    }
+    for sha in std::iter::once(original).chain(adapter) {
+        let source = packages.join(sha);
+        let root = app_data.join("echo-hook-packages").join(sha);
+        fs::create_dir_all(&root).unwrap();
+        let manifest_bytes = fs::read(source.join("manifest.json")).unwrap();
+        fs::write(root.join("manifest.json"), &manifest_bytes).unwrap();
+        let active: Value = serde_json::from_slice(&manifest_bytes).unwrap();
+        for relative in active["files"].as_object().unwrap().keys() {
+            let target = root.join(relative);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::copy(source.join(relative), target).unwrap();
+        }
+        register_bound_fixture(&old_settings, &previous, &mut settings, &mut hooks, sha, &source, &root);
+    }
+    fs::write(hooks_file, hooks.to_string()).unwrap();
+    fs::write(&settings_file, settings.to_string()).unwrap();
+    (json!({"sha256":original,"engineVersion":manifest["engineVersion"],"adapterVersion":manifest["adapterVersion"]}), settings_file, settings)
+}
+
+#[cfg(unix)]
+fn register_bound_fixture(old_settings: &Value, previous: &Value, settings: &mut Value, hooks: &mut Value, sha: &str, source: &Path, root: &Path) {
     for row in old_settings["owned"].as_array().unwrap().iter().filter(|row| row["sha256"] == sha) {
         let event = row["event"].as_str().unwrap();
         let mut group = previous["hooks"][event][row["index"].as_u64().unwrap() as usize].clone();
@@ -952,9 +971,6 @@ fn stage_bound_hook_fixture(source: &Path, codex: &Path, app_data: &Path) -> (Va
         settings["owned"].as_array_mut().unwrap().push(json!({"sha256":sha,"event":event,"index":index,
             "definitionSha256":format!("{:x}",Sha256::digest(raw.as_bytes())),"command":command}));
     }
-    fs::write(hooks_file, hooks.to_string()).unwrap();
-    fs::write(&settings_file, settings.to_string()).unwrap();
-    (json!({"sha256":sha,"engineVersion":manifest["engineVersion"],"adapterVersion":manifest["adapterVersion"]}), settings_file, settings)
 }
 
 fn echo_fixture_rules(label: &str) -> String {

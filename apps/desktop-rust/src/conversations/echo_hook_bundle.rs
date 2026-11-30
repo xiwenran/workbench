@@ -10,6 +10,8 @@ use std::{
 
 const INVALID: &str = "旧会话的 Echo 执行检查包缺失、已变化或与当前引擎不兼容";
 const DEPENDENCIES: &str = "原 Echo 执行检查的随包依赖已移动或校验失败，须迁移后再运行";
+const WORKDIR_RUNNER: &str = include_str!("../../../../packages/core/src/echo-hook-runner.py");
+const CROSS_PROJECT_CHECK: &str = "adapted/scripts/shared/pretool-cross-project-check.sh";
 
 pub(super) struct Bundle {
     pub hash: String,
@@ -21,7 +23,7 @@ pub(super) struct Registration {
     pub group: Value,
 }
 
-pub(super) fn load(engine: &Engine, binding: &Value) -> Result<Option<Bundle>, String> {
+pub(super) fn load(engine: &Engine, binding: &Value, workdir_adapters: &Value) -> Result<Option<Bundle>, String> {
     if binding.is_null() {
         return Ok(None);
     }
@@ -36,8 +38,21 @@ pub(super) fn load(engine: &Engine, binding: &Value) -> Result<Option<Bundle>, S
     if binding["engineVersion"] != engine.runtime.version() {
         return Err(INVALID.into());
     }
-    let root = engine.app_data.join("echo-hook-packages").join(hash);
+    let packages = engine.app_data.join("echo-hook-packages");
+    let root = packages.join(hash);
     let manifest = load_manifest(&root, hash, version, engine.runtime.version())?;
+    let (root, hash, manifest) = if let Some(adapter) = workdir_adapters.get(hash) {
+        let adapter = adapter.as_str().filter(|value| valid_hash(value)).ok_or(INVALID)?;
+        if adapter == hash || version != 2 || engine.runtime.version() != "0.169.1" {
+            return Err(INVALID.into());
+        }
+        let serving_root = packages.join(adapter);
+        let serving = load_manifest(&serving_root, adapter, version, engine.runtime.version())?;
+        verify_workdir_adapter(&root, hash, &manifest, &serving)?;
+        (serving_root, adapter, serving)
+    } else {
+        (root, hash, manifest)
+    };
     #[cfg(unix)]
     verify_executable(&root.join("bin/python3"))?;
     let python = verify_runtime(engine, &manifest)?;
@@ -45,6 +60,36 @@ pub(super) fn load(engine: &Engine, binding: &Value) -> Result<Option<Bundle>, S
         hash: hash.into(),
         checks: registrations(&manifest, &root, hash, &python)?,
     }))
+}
+
+fn verify_workdir_adapter(root: &Path, original: &str, parent: &Value, adapter: &Value) -> Result<(), String> {
+    let mut expected = parent.clone();
+    expected["derivedFrom"] = json!(original);
+    let runner = WORKDIR_RUNNER.replace(
+        r#"binding.get("sha256") != sha"#,
+        &format!(r#"binding.get("sha256") not in (sha, "{original}")"#),
+    );
+    expected["files"]["runner.py"] = json!(digest(runner.as_bytes()));
+    let source = read_scoped(root, Path::new(CROSS_PROJECT_CHECK), 1024 * 1024).map_err(|_| INVALID)?;
+    if parent["files"][CROSS_PROJECT_CHECK] != digest(&source) {
+        return Err(INVALID.into());
+    }
+    let source = std::str::from_utf8(&source).map_err(|_| INVALID)?;
+    let project_root = "project_root = get_project_root(cwd) if cwd is not None else None";
+    let wiki_write = "        if is_relative_to(_wt, PERSONALWIKI_ROOT):";
+    let relative_write = "        elif not raw.startswith(\"/\"):\n            continue";
+    if [project_root, wiki_write, relative_write].iter().any(|line| source.matches(*line).count() != 1) {
+        return Err(INVALID.into());
+    }
+    let source = source
+        .replace(project_root, "session_cwd = Path(os.environ[\"ECHO_CONVERSATION_CWD\"]) if \"ECHO_CONVERSATION_CWD\" in os.environ else cwd\nproject_root = get_project_root(session_cwd) if session_cwd is not None else None")
+        .replace(wiki_write, &format!("{wiki_write}\n            if \"ECHO_CONVERSATION_CWD\" in os.environ:\n                block(\"切换工作目录时须通过受控入口写入 PersonalWiki。\")"))
+        .replace(relative_write, "        elif not raw.startswith(\"/\") and \"ECHO_CONVERSATION_CWD\" not in os.environ:\n            continue");
+    expected["files"][CROSS_PROJECT_CHECK] = json!(digest(source.as_bytes()));
+    if *adapter != expected {
+        return Err(INVALID.into());
+    }
+    Ok(())
 }
 
 fn load_manifest(root: &Path, hash: &str, version: u64, engine: &str) -> Result<Value, String> {

@@ -30,17 +30,17 @@ pub(super) fn configure(
     config: &mut Value,
     binding: &Value,
 ) -> Result<(), String> {
-    let bundle = echo_hook_bundle::load(engine, binding)?;
     let bytes = match read_scoped(
         &engine.app_data,
         Path::new("echo-hook-settings.json"),
         2 * 1024 * 1024,
     ) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound && bundle.is_none() => return Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound && binding.is_null() => return Ok(()),
         Err(_) => return Err(INVALID.into()),
     };
     let settings: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+    let bundle = echo_hook_bundle::load(engine, binding, &settings["workdirAdapters"])?;
     let owned = settings["owned"]
         .as_array()
         .filter(|_| settings["enabled"].is_boolean())

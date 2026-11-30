@@ -264,9 +264,14 @@ def managed_execution_context(app_data, event, rows, sha, engine_version):
         provider = link.get("provider", "openai")
         if provider not in ("openai", "deepseek") or native.get("model_provider", "openai") != provider:
             raise ValueError("conversation provider mismatch")
-        if not event.get("turn_id") or context.get("turn_id") != event["turn_id"] or link.get("cwd") != str(Path(event["cwd"]).resolve()) or context.get("cwd") != link.get("cwd"):
+        session_cwd = link.get("cwd")
+        tool_cwd = str(Path(event["cwd"]).resolve())
+        shell_workdir = engine_version == "0.169.1" and event.get("hook_event_name") == "PreToolUse" and event.get("tool_name") == "Bash"
+        same_turn = event.get("turn_id") and context.get("turn_id") == event["turn_id"]
+        same_session_cwd = isinstance(session_cwd, str) and Path(session_cwd).is_absolute() and context.get("cwd") == session_cwd
+        if not same_turn or not same_session_cwd or (tool_cwd != session_cwd and not shell_workdir):
             raise ValueError("conversation native identity mismatch")
-        return {"kind": "tuyan-conversation", "validated": True, "turnId": event["turn_id"]}
+        return {"kind": "tuyan-conversation", "validated": True, "turnId": event["turn_id"], "cwd": session_cwd}
     task = link["hostTask"]
     if not isinstance(task, dict):
         raise ValueError("host task contract invalid")
@@ -371,6 +376,7 @@ def main():
             raise ValueError("native tool outside bound check coverage")
     if check["event"] == "UserPromptSubmit" and not isinstance(event.get("prompt"), str):
         raise ValueError("native prompt required")
+    session_cwd = None
     if check["event"] != "UserPromptSubmit":
         transcript = Path(event.get("transcript_path", ""))
         sessions = root.parent.parent / "codex" / "sessions"
@@ -379,13 +385,21 @@ def main():
         rows = transcript_identity(transcript, deadline)
         if not any(row.get("type") == "session_meta" and row.get("payload", {}).get("id") == sid for row in rows):
             raise ValueError("transcript session_meta mismatch")
-        if manifest.get("adapterVersion") == 2 and check_id in ("self-claim", "skill-entry"):
+        session_workdir_changed = engine_version == "0.169.1" and check_id == "cross-project" and name == "Bash" and any(
+            row.get("type") == "turn_context" and isinstance(row["payload"].get("cwd"), str)
+            and row["payload"]["cwd"] != str(cwd.resolve()) for row in rows
+        )
+        if manifest.get("adapterVersion") == 2 and (check_id in ("self-claim", "skill-entry") or session_workdir_changed):
             host = managed_execution_context(root.parent.parent, event, rows, sha, engine_version)
             if host:
                 if event.get("tool_name") in ("spawn_agent", "Agent", "collaborationspawn_agent"):
                     sys.stdout.write('{"decision":"block","reason":"工作台受控执行末端不能再次派发任务。"}\n')
                     return 2
                 event["tuyan_execution_context"] = host
+            if session_workdir_changed:
+                if not host or host["kind"] != "tuyan-conversation":
+                    raise ValueError("conversation workdir scope unavailable")
+                session_cwd = host["cwd"]
         if check["event"] == "Stop" and not event.get("turn_id"):
             # A native turn_context record is evidence, unlike fixture active.turnId.
             turns = [r.get("payload", {}).get("turn_id") for r in rows if r.get("type") == "turn_context"]
@@ -402,6 +416,11 @@ def main():
         target.mkdir(parents=True, exist_ok=True, mode=0o700)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ECHO_", "PRETOOL_", "STOP_", "CROSS_PROJECT_", "LANG_DRIFT_", "BASH_FUNC_", "PYTHON")) and k not in ("BASH_ENV", "ENV", "CDPATH", "SHELLOPTS", "BASHOPTS", "DEEPSEEK_API_KEY")}
     env.update(CODEX="1", PWD=str(cwd), TMPDIR=str(state / "tmp"), ECHO_RUNTIME_STATE_ROOT=str(state), ECHO_WRITE_AUTH_DIR=str(state / "auth"), ECHO_CORRECTION_STATE_DIR=str(state / "correction-log"), ECHO_SOURCE_DEDUPE_DIR=str(state / "source-dedupe"), STOP_CLOSEOUT_DEDUPE_DIR=str(state / "closeout-dedupe"), ECHO_AUDIT_ROOT=str(state / "audit"), ECHO_ACTIVE_CHECK=check_id, ECHO_NATIVE_SKILL_ROOT=str(root.parent.parent / "codex" / "skills"))
+    script = root / "adapted" / check["script"]
+    if session_cwd is not None:
+        if b'ECHO_CONVERSATION_CWD' not in checked_file(script):
+            raise ValueError("conversation workdir scope adapter unavailable")
+        env["ECHO_CONVERSATION_CWD"] = session_cwd
     runtime_paths = [str(root / "bin")]
     if os.name == "nt":
         bash = manifest.get("bashPath")
@@ -421,7 +440,7 @@ def main():
     env["PATH"] = os.pathsep.join(runtime_paths + [env.get("PATH", "")])
     if not bash or (os.name != "nt" and not shutil.which("python3")):
         raise ValueError("Bash/Python dependency unavailable")
-    result = subprocess.run([bash, (root / "adapted" / check["script"]).as_posix()], input=json.dumps(event, ensure_ascii=False), text=True, encoding="utf-8", capture_output=True, cwd=cwd, env=env, timeout=remaining_budget(deadline, "execution"))
+    result = subprocess.run([bash, script.as_posix()], input=json.dumps(event, ensure_ascii=False), text=True, encoding="utf-8", capture_output=True, cwd=cwd, env=env, timeout=remaining_budget(deadline, "execution"))
     if len(result.stdout) + len(result.stderr) > 1_000_000:
         raise ValueError("hook output size exceeded")
     if check["event"] == "Stop":
