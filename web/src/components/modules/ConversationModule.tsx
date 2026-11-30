@@ -1539,8 +1539,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (!threadId || independentExecutor || threadLoading) return;
     const id = threadId;
     const epoch = threadEpoch.current;
+    const expectedTurnId = (activeTurn?.threadId === id ? activeTurn.turnId : undefined)
+      || (session.ref.current.activeTurn?.threadId === id ? session.ref.current.activeTurn.turnId : undefined)
+      || (runtime.threadId === id ? runtime.turnId : undefined)
+      || undefined;
     session.dispatch({ type: "stop", threadId: id });
-    void (controlledWorkflow?controlledWorkflow.stop():conversationApi.interrupt(id)).then(() => {
+    void (controlledWorkflow?controlledWorkflow.stop():conversationApi.interrupt(id, expectedTurnId)).then(() => {
       if (epoch !== threadEpoch.current) return;
       if (freshThreadIds.current.has(id)) session.dispatch({ type: "stopAccepted", threadId: id });
       else void refresh(id);
@@ -1699,7 +1703,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {olderError && <p className="conversation__load-state conversation__load-state--error" role="alert">较早记录读取失败：{olderError}<button onClick={() => void loadOlder()}>重试</button></p>}
         {!items.length && !threadId && !controlledWorkflow?.results && emptyMessage && <div className="conversation__empty-message"><WorkbenchMascot />{emptyTitle && <h2>{emptyTitle}</h2>}<p>{emptyMessage}</p></div>}{!items.length && !threadId && !controlledWorkflow?.results && !emptyMessage && (workflow ? <div className="conversation__empty"><WorkbenchMascot /><h2 className={workflow?.kind === "visual" ? "conversation__empty-title--gradient" : undefined}>{workflow ? workflow.kind === "visual" ? "把材料变成成套图片" : "开始处理内容" : workspaceName}</h2><p>{workflow ? workflow.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕。此入口仅支持 YouTube。" : workflow.kind === "visual" ? "拖入 Word 或正文，说说张数、风格和要求。" : "添加内容或文件，说明处理要求。" : "选择项目，描述创作或处理要求。"}</p></div> : <div className="conversation__empty"><WorkbenchMascot /><p>选择项目，描述创作或处理要求。</p></div>)}
         {turns.some((turn) => (turn.historyWarnings?.length ?? 0) > 0) && <p className="conversation__load-state" role="status">导入历史只展示公开文字，旧工具和图片记录尚未完整还原；过长文字会标为摘录。</p>}
-        {threadId && <AuxWorkerTaskPanel key={`aux:${threadId}`} threadId={threadId} turnId={lastTurn?.id ?? ""} turnStatus={lastTurn?.status} onHandoff={text => setDraft(current => current.trim() ? `${current.trimEnd()}\n\n${text}` : text)} />}
+        {!isTauriRuntime() && threadId && <AuxWorkerTaskPanel key={`aux:${threadId}`} threadId={threadId} turnId={lastTurn?.id ?? ""} turnStatus={lastTurn?.status} onHandoff={text => setDraft(current => current.trim() ? `${current.trimEnd()}\n\n${text}` : text)} />}
         <ConversationTimeline key={threadId} entries={controlledWorkflow?.formatEntries?controlledWorkflow.formatEntries(items):items} taskTurnId={taskTurnId} focusedEntryKey={taskDetailFocus.key} focusRequest={taskDetailFocus.request} afterTurn={workflow?.kind === "visual" ? (turnId) => {
           const generated = items.filter((entry) => entry.turnId === turnId && entry.item.type === "imageGeneration" && entry.item.status === "completed").filter((entry) => conversationMediaUrl(entry.item.mediaUrl) || artifactPaths(entry.item).some(isImage));
           if (!generated.length) return null;
@@ -1718,7 +1722,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
         }} />
         {followupSendingThread && followupSendingThread === threadId && <p className="conversation__process-waiting" role="status">发送中</p>}
-        {!preparation && threadId && lastTurn?.status === "completed" && !running && !activeTurn &&
+        {!isTauriRuntime() && !preparation && threadId && lastTurn?.status === "completed" && !running && !activeTurn &&
           <ConversationPublishingPreview key={`publishing:${threadId}:${lastTurn.id}`} threadId={threadId} />}
         {!preparation && threadId && !running && !activeTurn && <section aria-label="管线结果入口">{items.filter(({ item }) => item.id && (item.type === 'dynamicToolCall' && item.tool === 'echo_pipeline_preview' || item.type === 'commandExecution' && String(item.command ?? '').includes('bridge.py') && String(item.command ?? '').includes('--bound-context'))).map(entry => <button className="ghost-button" key={entry.key} onClick={() => { setPipelineNotice(''); setPipelineSource({ threadId, turnId: entry.turnId, itemId: String(entry.item.id) }); }}>审阅管线成品</button>)}</section>}
         {controlledWorkflow?.results}
