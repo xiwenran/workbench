@@ -3,6 +3,8 @@ pub const COMMANDS: &[&str] = &[
     "workbench_pick_attachments",
     "workbench_import_clipboard_attachment",
     "workbench_capture_snapshot",
+    "workbench_list_snapshot_windows",
+    "workbench_cancel_snapshot_selection",
     "workbench_save_snapshot",
     "workbench_save_sketch",
     "workbench_pick_mobile_note",

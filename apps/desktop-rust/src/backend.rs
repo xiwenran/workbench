@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::convert::Infallible;
 use std::error::Error;
 use std::net::{Ipv4Addr, TcpListener};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
@@ -1281,6 +1281,32 @@ async fn route(
                 })
                 .await
             }
+            (&Method::GET | &Method::DELETE, "/api/conversations/draft/file-preview") => {
+                let query = request.uri().query().and_then(|query| tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok());
+                let params = query.as_ref().map(|url| url.query_pairs().into_owned().collect::<Vec<_>>()).unwrap_or_default();
+                match params.as_slice() {
+                    [(key, owner), (name, token)] if key == "owner" && name == "selected" => {
+                        let (owner, token) = (owner.clone(), token.clone());
+                        let images = backend.selected_images.clone();
+                        if method == Method::DELETE {
+                            match tokio::task::spawn_blocking(move || images.discard_draft(&owner, &token).map_err(|error| error.to_string())).await {
+                                Ok(Ok(())) => json_response(StatusCode::OK, json!({"ok":true})),
+                                _ => error(StatusCode::BAD_REQUEST, "草稿照片选择未能撤销"),
+                            }
+                        } else {
+                            match tokio::task::spawn_blocking(move || images.read_draft(&owner, &token).map_err(|error| error.to_string())).await {
+                                Ok(Ok(crate::conversations::preview::Preview::Image { mime, bytes })) => {
+                                    let mut result = response(StatusCode::OK, mime, bytes);
+                                    result.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; sandbox"));
+                                    result
+                                }
+                                _ => error(StatusCode::NOT_FOUND, "草稿图片暂不可预览"),
+                            }
+                        }
+                    }
+                    _ => error(StatusCode::BAD_REQUEST, "草稿图片选择无效"),
+                }
+            }
             (&Method::GET, "/api/conversations/clipboard-preview") => {
                 let name = request.uri().query()
                     .and_then(|query| query.strip_prefix("name="))
@@ -1671,6 +1697,15 @@ async fn sending_request(
                 };
                 if input["submissionId"].as_str().is_some_and(|id| backend.queues.confirm_submission(&thread, id).is_err()) {
                     response["warning"] = "消息已发送，排队回执未能更新".into();
+                }
+                for attachment in input["attachments"].as_array().into_iter().flatten()
+                    .filter(|attachment| attachment["type"] == "localImage") {
+                    if let (Some(path), Some(owner), Some(token)) = (attachment["path"].as_str(),
+                        attachment["previewGrant"]["owner"].as_str(), attachment["previewGrant"]["token"].as_str()) {
+                        if backend.selected_images.adopt_sent_draft_image(&thread, owner, token, Path::new(path)).is_err() {
+                            response["warning"] = "消息已发送，所选图片的预览未能保留".into();
+                        }
+                    }
                 }
                 history::watch_visual_turn(&backend, &thread, &response["turnId"]);
                 Ok(response)

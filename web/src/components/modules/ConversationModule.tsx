@@ -1360,25 +1360,41 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     return true;
   }
   function removeAttachment(filePath: string) {
+    const removed = attachmentsRef.current.find(file => file.path === filePath);
     const next = attachmentsRef.current.filter((file) => file.path !== filePath);
     attachmentsRef.current = next;
     setAttachments(next);
+    if (removed?.previewGrant) {
+      const url = draftPreviewUrl(removed.previewGrant);
+      void fetch(url, { method: "DELETE" }).catch(() => {});
+    }
   }
-  function attachmentUrl(path: string) {
+  function draftPreviewUrl(grant: { owner: string; token: string }) {
+    return `/api/conversations/draft/file-preview?owner=${encodeURIComponent(grant.owner)}&selected=${encodeURIComponent(grant.token)}`;
+  }
+  function attachmentUrl(file: NonNullable<ConversationTurnInput["attachments"]>[number]) {
+    const { path, previewGrant } = file;
     if (!isTauriRuntime()) return toFileUrl(path);
     const clipboard = path.match(/(?:^|[\\/])conversation-clipboard[\\/]([\da-f-]{36}\.(?:png|jpe?g|webp|gif))$/i);
     if (clipboard) return `/api/conversations/clipboard-preview?name=${encodeURIComponent(clipboard[1])}`;
+    if (previewGrant) return draftPreviewUrl(previewGrant);
     return threadId ? `/api/conversations/${encodeURIComponent(threadId)}/file-preview?path=${encodeURIComponent(path)}` : toFileUrl(path);
   }
   async function chooseAttachments(kind: "files" | "folders" = "files") {
     if (chatAnalysis) { setError("微信聊天分析仅接受文字补充。"); return; }
-    const epoch = threadEpoch.current;
+    const epoch = threadEpoch.current, owner = currentDraftKey.current;
     try {
       const bridge = getNativeBridge();
       if (!bridge?.selectConversationFiles) throw new Error("当前入口没有本机文件选择能力，可在消息中明确引用文件路径。");
-      const files = await bridge.selectConversationFiles(kind);
-      if (epoch !== threadEpoch.current) return;
-      addAttachments(files.map((file) => ({ path: file, name: file.split(/[\\/]/).at(-1) || file, type: kind === "files" && /\.(png|jpe?g|webp|gif)$/i.test(file) ? "localImage" as const : "mention" as const })));
+      const files = !threadId && bridge.selectDraftAttachments
+        ? await bridge.selectDraftAttachments(kind, owner)
+        : (await bridge.selectConversationFiles(kind)).map(path => ({ path, previewToken: undefined }));
+      if (epoch !== threadEpoch.current || owner !== currentDraftKey.current) return;
+      addAttachments(files.map(({ path, previewToken }) => ({
+        path, name: path.split(/[\\/]/).at(-1) || path,
+        type: kind === "files" && /\.(png|jpe?g|webp|gif)$/i.test(path) ? "localImage" as const : "mention" as const,
+        ...(previewToken ? { previewGrant: { owner, token: previewToken } } : {}),
+      })));
     } catch (cause) { setError(conversationError(cause)); }
   }
   async function attachPastedFiles(event: ClipboardEvent<HTMLTextAreaElement>) {
@@ -1432,13 +1448,18 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
   async function attachVisual(dataUrl: string, kind: "sketch" | "snapshot", isActive: () => boolean) {
     if (chatAnalysis) throw new Error("微信聊天分析仅接受文字补充。");
-    const epoch = threadEpoch.current;
+    const epoch = threadEpoch.current, owner = currentDraftKey.current;
     if (preparation) throw new Error("只读准备会话保持原资料入口。");
     const bridge = getNativeBridge(); if (!bridge?.saveConversationImage) throw new Error("当前入口无法保存草图或快照，请使用桌面版。");
-    const file = await bridge.saveConversationImage(dataUrl, kind);
+    if (epoch !== threadEpoch.current || owner !== currentDraftKey.current) return false;
+    const draft = !threadId && bridge.saveDraftConversationImage
+      ? await bridge.saveDraftConversationImage(dataUrl, kind, owner)
+      : undefined;
+    const file = draft !== undefined ? draft?.path : await bridge.saveConversationImage(dataUrl, kind);
     if (!file) return false;
-    if (epoch !== threadEpoch.current || !isActive()) { setNotice("图片已保存，操作已取消或会话已切换，未自动附加。可在对应会话中选择该图片。"); return false; }
-    return addAttachments([{ path: file, name: file.split(/[\\/]/).at(-1) || file, type: "localImage" }]);
+    if (epoch !== threadEpoch.current || owner !== currentDraftKey.current || !isActive()) { setNotice("图片已保存，操作已取消或会话已切换，未自动附加。可在对应会话中选择该图片。"); return false; }
+    return addAttachments([{ path: file, name: file.split(/[\\/]/).at(-1) || file, type: "localImage",
+      ...(draft?.previewToken ? { previewGrant: { owner, token: draft.previewToken } } : {}) }]);
   }
   async function compactContext() {
     if (!threadId || running || working) return;
@@ -1778,7 +1799,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         </div>
         {lastExecution && <small className="conversation__execution-config">本轮已发送：{lastExecution.model} · {lastExecution.effort}{lastExecution.approvalMode && ` · ${{ request: "请求批准", auto: "帮我批准", full: "完全访问权限" }[lastExecution.approvalMode]}`}{lastExecution.permissions && ` · ${({ ":workspace": "当前项目", ":read-only": "只读", ":danger-full-access": "完全访问" } as Record<string, string>)[lastExecution.permissions] ?? lastExecution.permissions}`}</small>}
         {pasteBusy && <p role="status">正在附加剪贴板文件…</p>}
-        {composerAttachments.length > 0 && <div className="conversation__skill-chips">{composerAttachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.type === "localImage" ? <button type="button" className="conversation__attachment-preview" aria-label={`预览附件${file.name}`} onClick={() => { const images = composerAttachments.filter(value => value.type === "localImage").map(value => ({ src: attachmentUrl(value.path), name: value.name })); setAttachmentPreview({ images, index: images.findIndex(value => value.src === attachmentUrl(file.path)) }); }}><img src={attachmentUrl(file.path)} alt="" />{file.name}</button> : file.name}<button aria-label={`移除附件${file.name}`} onClick={() => removeAttachment(file.path)}>×</button></span>)}</div>}
+        {composerAttachments.length > 0 && <div className="conversation__skill-chips">{composerAttachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.type === "localImage" ? <button type="button" className="conversation__attachment-preview" aria-label={`预览附件${file.name}`} onClick={() => { const images = composerAttachments.filter(value => value.type === "localImage").map(value => ({ src: attachmentUrl(value), name: value.name })); setAttachmentPreview({ images, index: images.findIndex(value => value.src === attachmentUrl(file)) }); }}><img src={attachmentUrl(file)} alt="" />{file.name}</button> : file.name}<button aria-label={`移除附件${file.name}`} onClick={() => removeAttachment(file.path)}>×</button></span>)}</div>}
         {queuedMessage && <div className="conversation__queued"><span>待发送：{queuedMessage.text.slice(0, 120)}</span><button type="button" className="ghost-button" onClick={() => { void conversationApi.cancelQueue(threadId).then(() => { setDraft(queuedMessage.text); setAttachments(queuedMessage.attachments ?? []); setQueuedMessage(null); }).catch((cause) => setError(conversationError(cause))); }}>取消并编辑</button></div>}
         {skillSelectionNotice && <p role="status">{skillSelectionNotice}</p>}
         {selectedSkills.length > 0 && <div className="conversation__skill-chips">{selectedSkills.map((selected) => <span className="conversation__skill-chip" key={`${selected.name}:${selected.path}`} title={selected.path}>{selected.name}<small> · {selected.path}</small><button aria-label={`移除技能${selected.name}`} title="移除技能" onClick={() => setSelectedSkills((current) => current.filter((item) => item.name !== selected.name || item.path !== selected.path))}>×</button></span>)}</div>}

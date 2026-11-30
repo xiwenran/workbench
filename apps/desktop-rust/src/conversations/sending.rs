@@ -387,9 +387,14 @@ fn send_turn(
         .and_then(|link| super::wechat::legacy_proof(&engine.app_data, link, id).ok());
     let chat_analysis = text_reply && (legacy_wechat.is_some()
         || links.get(id).is_some_and(super::wechat::restricted));
+    // Steering reuses the currently owned native turn. An old eligible link
+    // does not need to reopen the turn or replace its already bound policy.
+    let legacy_steer = |link: &Value| steer && legacy.is_none()
+        && workspace.is_some_and(|workspace| legacy_send::policy(workspace, link)
+            .is_ok_and(|policy| policy.product().is_some()));
     let link = links
         .get(id)
-        .filter(|link| (legacy.is_some() && link["chatAnalysis"].is_null()) || plain_managed(link) || chat_analysis)
+        .filter(|link| (legacy.is_some() && link["chatAnalysis"].is_null()) || plain_managed(link) || chat_analysis || legacy_steer(link))
         .ok_or("此会话的规则及权限尚未迁移，无法继续发送")?;
     let writable = if legacy.is_none() { writable_directory(link)? } else { None };
     let access = stored_access(link, writable.is_some())?;
@@ -641,7 +646,7 @@ fn send_turn(
             server.discard_legacy_product(id);
         }
         let turn = turn?;
-        server.track_turn(id, turn, legacy.is_none() && !chat_analysis);
+        server.track_turn(id, turn, (legacy.is_none() || legacy_product.is_some()) && !chat_analysis);
         turn.to_owned()
     };
     if let Some(path) = &receipt {
