@@ -36,7 +36,12 @@ pub(super) fn configure(
         2 * 1024 * 1024,
     ) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound && binding.is_null() => return Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return match echo_hook_bundle::load(engine, binding, &Value::Null)? {
+                None => Ok(()),
+                Some(_) => Err(INVALID.into()),
+            };
+        }
         Err(_) => return Err(INVALID.into()),
     };
     let settings: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
