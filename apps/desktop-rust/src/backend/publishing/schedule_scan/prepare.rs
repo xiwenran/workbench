@@ -31,7 +31,7 @@ mod scheduler;
 mod submission;
 pub(in crate::backend) use materials::handle as download_materials;
 pub(in crate::backend) use receipts::{handle as check_receipt, ReceiptAction};
-pub(in crate::backend) use scheduler::{handle as manage_schedule, start as start_schedule, ScheduleAction};
+pub(in crate::backend) use scheduler::{handle as manage_schedule, recover_records, start as start_schedule, ScheduleAction};
 pub(in crate::backend::publishing) use scheduler::list_scheduled_jobs;
 pub(in crate::backend::publishing) use scheduler::{state as scheduler_state, zhifa_status as zhifa_scheduler_status};
 pub(in crate::backend::publishing) use scheduler::conversation_enqueue;

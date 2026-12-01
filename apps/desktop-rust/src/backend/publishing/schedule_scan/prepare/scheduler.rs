@@ -2,7 +2,7 @@ use super::{
     body_json,
     receipts::{scheduled_receipt, ReceiptAction},
     respond,
-    submission::{submit, Submit},
+    submission::{retry_original, submit, Submit},
     ProjectAnchor,
 };
 use crate::{
@@ -85,6 +85,7 @@ struct Filter {
 #[serde(rename_all = "snake_case")]
 enum Phase {
     Queued,
+    RetryQueued,
     Running,
     Following,
     Completed,
@@ -125,13 +126,14 @@ impl Job {
     fn waiting(&self, now: i64) -> bool {
         matches!(
             self.phase,
-            Phase::Queued | Phase::Running | Phase::Following
+            Phase::Queued | Phase::RetryQueued | Phase::Running | Phase::Following
         ) && self.next_at <= now
     }
 
     fn progress(&self) -> Value {
         let (stage, fallback) = match self.phase {
             Phase::Queued => ("queued", "原任务正在排队"),
+            Phase::RetryQueued => ("checking", "已安排核对蚁小二原任务"),
             Phase::Running => ("publishing", "正在核验原发布尝试"),
             Phase::Following => ("checking", "正在跟踪原发布任务"),
             Phase::Completed => ("completed", "原任务已处理"),
@@ -295,6 +297,8 @@ fn enqueue_checked(
         return Err("自动排期需要未来的原发布时间".into());
     }
     let app_data = &backend.engine.app_data;
+    let check_original = discovery.as_ref().is_some_and(|scan| scan.replaces.is_none()
+        && scan.due <= now_ms() && approval.platform == "xiaohongshu");
     let job = Job {
         id: Uuid::new_v4().to_string(),
         approval,
@@ -302,7 +306,7 @@ fn enqueue_checked(
         title: checked["title"].as_str().ok_or("原发布标题不可读取")?.to_owned(),
         due_at: due,
         next_at: due.max(now_ms()),
-        phase: Phase::Queued,
+        phase: if check_original { Phase::RetryQueued } else { Phase::Queued },
         message: String::new(),
         followup_failures: 0,
     };
@@ -580,13 +584,41 @@ fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, Str
     policy::enabled(backend)?;
 
     let app_data = &backend.engine.app_data;
-    let (dir, _) = read_queue(app_data)?;
-    let _worker = lock(&dir, ".publishing-schedule-worker.lock")?;
-    let (_, queue) = read_queue(app_data)?;
+    let (dir, mut queue) = read_queue(app_data)?;
+    let (window_open, _) = policy::window(backend)?;
+    let discover = window_open && target.is_none_or(|(record, platform)| {
+        platform.is_none_or(|value| value == "xiaohongshu") && !queue.jobs.values().any(|job|
+            job.approval.project_id == project && job.approval.record_id == record)
+    });
+    let mut discovery_error = None;
+    if discover {
+        if let Err(error) = discovery::discover_overdue(backend, project, target.map(|(record, _)| record)) {
+            schedule_log(app_data, project, "warn", format!("读取飞书到期排期时出错：{error}"))?;
+            discovery_error = Some(error);
+        }
+        queue = read_queue(app_data)?.1;
+    }
     current()?;
     let now = now_ms();
-    let (window_open, _) = policy::window(backend)?;
+    let picked = if target.is_some() {
+        zhifa_job(&queue, project, target, now, window_open)?.map(|job| job.id.as_str())
+    } else {
+        None
+    };
+    let queued = edit_queue(app_data, |queue| {
+        current()?;
+        let count = request_recovery(queue, project, now, |job| picked.is_none_or(|id| id == job.id));
+        Ok((count, count > 0))
+    })?;
+    if queued > 0 {
+        if let Some(worker) = backend.publishing_scheduler.get() { worker.thread().unpark(); }
+        let (_, latest) = read_queue(app_data)?;
+        return zhifa_view(backend, Some(&latest), project, json!({
+            "stage":"checking","detail":format!("已安排核对 {queued} 条原排期；已发布的同步飞书，确认未发布的按原账号补发。")
+        }));
+    }
     let Some(job) = zhifa_job(&queue, project, target, now, window_open)? else {
+        if let Some(error) = discovery_error { return Err(error); }
         let detail = if window_open {
             "本项目暂无可处理的到期排期"
         } else {
@@ -597,14 +629,56 @@ fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, Str
             "detail": detail
         }));
     };
-    if !job.waiting(now) {
+    if !job.waiting(now) || (job.phase == Phase::RetryQueued && !window_open) {
         return zhifa_view(backend, Some(&queue), project, job.progress());
     }
-    execute_job(backend, &dir, job, now, &current)?;
+    let _worker = lock(&dir, ".publishing-schedule-worker.lock")?;
+    let (_, locked) = read_queue(app_data)?;
+    let live = locked.jobs.get(&job.id).ok_or("原排期已变更")?;
+    if live.waiting(now) && (live.phase != Phase::RetryQueued || window_open) {
+        execute_job(backend, &dir, live, now, &current)?;
+    }
     let (_, queue) = read_queue(app_data)?;
     current()?;
     let job = queue.jobs.get(&job.id).ok_or("原排期记录已变化，请核对回执")?;
     zhifa_view(backend, Some(&queue), project, job.progress())
+}
+
+fn request_recovery(queue: &mut Queue, project: &str, now: i64, selected: impl Fn(&Job) -> bool) -> usize {
+    let mut count = 0;
+    for job in queue.jobs.values_mut() {
+        let eligible = matches!(job.phase, Phase::Queued | Phase::Review)
+            || (job.phase == Phase::Completed && job.message == "发布失败，飞书已同步");
+        if eligible && job.due_at <= now && job.approval.project_id == project
+            && job.approval.platform == "xiaohongshu" && selected(job) {
+            job.phase = Phase::RetryQueued;
+            job.next_at = now;
+            job.followup_failures = 0;
+            job.message = "已安排核对原发布任务".into();
+            count += 1;
+        }
+    }
+    if count > 0 { queue.log(project, "info", format!("已安排核对 {count} 条到期原排期")); }
+    count
+}
+
+pub(in crate::backend) fn recover_records(backend: &Backend, project: &str, ids: &[String]) -> Result<Value, String> {
+    if ids.is_empty() || ids.len() > 100 || ids.iter().any(|id| !super::valid_record_id(id)) {
+        return Err("请选择 1 至 100 条原飞书记录".into());
+    }
+    policy::enabled(backend)?;
+    let anchor = ProjectAnchor::open(backend, project).map_err(|(_, msg)| msg)?;
+    let count = edit_queue(&backend.engine.app_data, |queue| {
+        super::verify_scope(backend, &anchor, project)?;
+        let now = now_ms();
+        for id in ids {
+            zhifa_job(queue, project, Some((id.as_str(), Some("xiaohongshu"))), now, true)?;
+        }
+        let count = request_recovery(queue, project, now, |job| ids.contains(&job.approval.record_id));
+        Ok((count, count > 0))
+    })?;
+    if let Some(worker) = backend.publishing_scheduler.get() { worker.thread().unpark(); }
+    Ok(json!({"projectId":project,"queuedForRecovery":count}))
 }
 
 fn zhifa_job<'a>(
@@ -664,7 +738,7 @@ fn zhifa_scheduler_view(
     let now = now_ms();
     let mut queued = queue.into_iter()
         .flat_map(|queue| queue.jobs.values())
-        .filter(|job| job.approval.project_id == project && job.phase == Phase::Queued)
+        .filter(|job| job.approval.project_id == project && matches!(job.phase, Phase::Queued | Phase::RetryQueued))
         .collect::<Vec<_>>();
     queued.sort_by(|left, right| (left.due_at, &left.id).cmp(&(right.due_at, &right.id)));
     let scheduled_tasks = queued.iter().map(|job| json!({
@@ -706,6 +780,9 @@ fn execute_job(
 ) -> Result<(), String> {
     scope_is_current()?;
     let app_data = &backend.engine.app_data;
+    if job.phase == Phase::RetryQueued {
+        return recover_job(backend, dir, job, scope_is_current);
+    }
     if job.phase != Phase::Queued {
         return follow(backend, job, scope_is_current);
     }
@@ -761,20 +838,7 @@ fn execute_job(
         reservation.finish(app_data, dir, may_have_sent, now_ms())?;
     }
     match result {
-        Ok(response) if response["receipt"]["state"] == "accepted" => transition(
-            app_data,
-            &running,
-            Phase::Following,
-            now_ms() + FOLLOWUP_MS,
-            "已受理，等待原任务结果",
-        ),
-        Ok(_) => transition(
-            app_data,
-            &running,
-            Phase::Review,
-            now_ms(),
-            "请核对原发布尝试",
-        ),
+        Ok(response) => handle_receipt(backend, &running, &response["receipt"], scope_is_current),
         Err(_) if verified_change => transition(
             app_data, &running, Phase::Queued, now_ms() + FOLLOWUP_MS,
             "飞书发布时间已变更，等待按新时间重排",
@@ -785,8 +849,66 @@ fn execute_job(
             {
                 eprintln!("排期日志暂无法保存：{log_error}");
             }
-            follow(backend, &running, scope_is_current)
+            transition(app_data, &running, Phase::Review, now_ms(), &error)
         }
+    }
+}
+
+fn recover_job(backend: &Backend, dir: &Dir, job: &Job, guard: &impl Fn() -> Result<(), String>) -> Result<(), String> {
+    use std::cell::{Cell, RefCell};
+    let app = &backend.engine.app_data;
+    transition(app, job, Phase::Running, now_ms(), "正在核对蚁小二原任务")?;
+    let mut running = job.clone();
+    running.phase = Phase::Running;
+    let reservation = RefCell::new(None::<cadence::Reservation>);
+    let delayed = Cell::new(None);
+    let current = || {
+        guard()?;
+        policy::enabled(backend)?;
+        if let Some(lease) = reservation.borrow().as_ref() {
+            policy::open_now(backend)?;
+            lease.current(dir)?;
+        }
+        let (_, queue) = read_queue(app)?;
+        if !queue.jobs.get(&job.id).is_some_and(|row| row.phase == Phase::Running && row.approval == job.approval) {
+            return Err("原排期已变化".into());
+        }
+        Ok(())
+    };
+    let result = retry_original(backend, job.approval.clone(), &current, || {
+        policy::open_now(backend)?;
+        match cadence::reserve(app, dir, &job.account, now_ms())? {
+            cadence::Decision::Reserved(lease) => { reservation.replace(Some(lease)); Ok(()) }
+            cadence::Decision::Wait(until) => { delayed.set(Some(until)); Err("等待账号发布间隔".into()) }
+        }
+    });
+    if let Some(lease) = reservation.into_inner() {
+        let may_have_sent = result.as_ref().map_or(true, |reply| reply["receipt"]["state"] != "failed_confirmed");
+        lease.finish(app, dir, may_have_sent, now_ms())?;
+    }
+    if let Some(until) = delayed.get() {
+        return transition(app, &running, Phase::RetryQueued, until, "等待账号发布间隔后核对原任务");
+    }
+    match result {
+        Ok(reply) => handle_receipt(backend, &running, &reply["receipt"], guard),
+        Err(error) => transition(app, &running, Phase::Review, now_ms(), &error),
+    }
+}
+
+fn handle_receipt(backend: &Backend, job: &Job, receipt: &Value, guard: &impl Fn() -> Result<(), String>) -> Result<(), String> {
+    let app = &backend.engine.app_data;
+    match receipt["state"].as_str() {
+        Some("accepted") => {
+            let synced = scheduled_receipt(backend, &job.approval.project_id, &job.approval.id, &job.approval.record_id,
+                &job.approval.platform, ReceiptAction::SyncFeishu, guard);
+            let message = match synced {
+                Ok(_) => "已受理，飞书已同步发布中，等待原任务结果".into(),
+                Err(error) => format!("已受理，飞书发布中待同步：{error}"),
+            };
+            transition(app, job, Phase::Following, now_ms() + FOLLOWUP_MS, &message)
+        }
+        Some("published" | "failed_confirmed") => follow(backend, job, guard),
+        _ => transition(app, job, Phase::Review, now_ms(), receipt["reason"].as_str().unwrap_or("蚁小二提交结果待核对")),
     }
 }
 
@@ -797,8 +919,11 @@ fn next_job(queue: &Queue, now: i64, (window_open, periodic_check): (bool, bool)
         .filter(|job| job.waiting(now))
         .filter(|job| {
             // Start on time while the app is running. Recover overdue jobs at a configured check.
-            job.phase != Phase::Queued
-                || (window_open && (periodic_check || now.saturating_sub(job.next_at) < 60_000))
+            match job.phase {
+                Phase::Queued => window_open && (periodic_check || now.saturating_sub(job.next_at) < 60_000),
+                Phase::RetryQueued => window_open,
+                _ => true,
+            }
         })
         .min_by_key(|job| (job.next_at, job.due_at))
 }
@@ -835,7 +960,7 @@ fn follow(
             now_ms() + FOLLOWUP_MS,
             "原任务仍在处理",
         ),
-        Ok(reply) if reply["recorded"] == true && reply["taskId"].is_string() => {
+        Ok(reply) if reply["recorded"] == true && matches!(reply["status"].as_str(), Some("published" | "failed")) => {
             let synced = check(ReceiptAction::SyncFeishu);
             match synced {
                 Ok(_) => transition(
@@ -1036,7 +1161,7 @@ fn zhifa_dispatch_selects_only_the_project_record_and_platform() {
         message: String::new(),
         followup_failures: 0,
     };
-    let queue = Queue {
+    let mut queue = Queue {
         version: 1,
         logs: Vec::new(),
         jobs: [
@@ -1071,6 +1196,16 @@ fn zhifa_dispatch_selects_only_the_project_record_and_platform() {
     let done = select(Some(("done", None)), true).unwrap().unwrap();
     assert!(!done.waiting(now));
     assert_eq!(done.progress()["stage"], "completed");
+    let mut failed = done.clone();
+    failed.id = Uuid::new_v4().to_string();
+    failed.approval.record_id = "failed".into();
+    failed.message = "发布失败，飞书已同步".into();
+    queue.jobs.insert(failed.id.clone(), failed);
+    assert_eq!(request_recovery(&mut queue, &this_project, now, |_| true), 2);
+    assert_eq!(request_recovery(&mut queue, &this_project, now, |_| true), 0);
+    let recovered: Vec<_> = queue.jobs.values().filter(|job| job.phase == Phase::RetryQueued)
+        .map(|job| job.approval.record_id.as_str()).collect();
+    assert!(recovered.contains(&"same") && recovered.contains(&"failed"));
 }
 
 #[cfg(test)]

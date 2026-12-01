@@ -95,7 +95,7 @@ fn check(
         return Err("准备任务或发布平台无效".into());
     }
     if action == ReceiptAction::SyncFeishu && input.confirmed != Some(true) {
-        return Err("请确认向飞书原发布记录写回终态".into());
+        return Err("请确认向飞书原发布记录同步渠道状态".into());
     }
     let platform = super::platform(&input.platform)?;
     let anchor = ProjectAnchor::open(backend, &input.project_id).map_err(|(_, error)| error)?;
@@ -174,7 +174,7 @@ fn check(
         Ok::<_, String>(receipt)
     };
     current()?;
-    let receipt = saved()?;
+    let mut receipt = saved()?;
     if action == ReceiptAction::SyncFeishu {
         let original = receipt.as_ref().ok_or("未找到原发布尝试")?;
         if browser.is_some() && original.state != "published" {
@@ -194,6 +194,22 @@ fn check(
             "platform":input.platform,"attemptId":original.attempt_id,"taskId":original.task_id,
             "synced":true,"status":original.state}),
         );
+    }
+    if action == ReceiptAction::Reconcile && browser.is_none() {
+        if let Some(original) = receipt.as_ref().filter(|item| {
+            item.state == "accepted" && item.sync["feishuWrite"]["target"] == "发布中"
+        }) {
+            let _prevent_cancel = store.lock()?;
+            facts()?.sync_final_outcome(
+                &backend.engine.app_data,
+                &row.scope_hash,
+                original,
+                |basis, mark_write| {
+                    sync::synchronize(backend, platform, row, basis, &current, mark_write)
+                },
+            )?;
+            receipt = saved()?;
+        }
     }
     let (status, source) = match &receipt {
         Some(receipt) => match receipt.state.as_str() {
@@ -233,6 +249,17 @@ fn check(
         return Err("原发布回执已变化，请重新核对".into());
     }
     current()?;
+    if action == ReceiptAction::Reconcile && status == Status::Pending && browser.is_none() {
+        if let Some(original) = receipt.as_ref().filter(|item| {
+            item.state == "accepted" && item.sync["expectedStatus"] != "发布中"
+        }) {
+            let _prevent_cancel = store.lock()?;
+            facts()?.sync_final_outcome(
+                &backend.engine.app_data, &row.scope_hash, original,
+                |basis, mark_write| sync::synchronize(backend, platform, row, basis, &current, mark_write),
+            )?;
+        }
+    }
     let outcome = match status {
         Status::Published => Some(FinalOutcome::Published),
         Status::Failed => Some(FinalOutcome::Failed),
@@ -250,12 +277,15 @@ fn check(
                 outcome,
                 current,
             )?;
+            receipt = saved()?;
             recorded = true;
         }
     }
     Ok(
         json!({"projectId":input.project_id,"id":input.id,"recordId":input.record_id,
         "platform":input.platform,"status":status,"source":source,"recorded":recorded,
+        "receiptState":receipt.as_ref().map(|item| &item.state),
+        "reason":receipt.as_ref().and_then(|item| item.reason.as_deref()),
         "attemptId":receipt.as_ref().map(|item| &item.attempt_id),
         "taskId":receipt.and_then(|item| item.task_id)}),
     )

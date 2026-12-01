@@ -12,6 +12,7 @@ use tauri::Url;
 use uuid::Uuid;
 
 mod music;
+pub(in crate::backend::publishing) use super::products::{approved_card, ApprovedCard};
 pub(in crate::backend::publishing) use music::Choice as MusicChoice;
 
 pub(in crate::backend::publishing) struct Sender {
@@ -20,6 +21,17 @@ pub(in crate::backend::publishing) struct Sender {
     account_id: String,
     author_id: String,
     platform: Platform,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::backend::publishing) enum SubmissionReceipt {
+    Accepted(String),
+    Rejected {
+        http_status: u16,
+        code: &'static str,
+        reason: String,
+    },
+    Unknown(String),
 }
 
 #[derive(Serialize)]
@@ -75,6 +87,41 @@ impl Sender {
         if self.read_author(backend, alias, guard)? != self.author_id {
             return Err("原平台账号身份已变化，请重新核对".into());
         }
+        Ok(())
+    }
+
+    pub(in crate::backend::publishing) fn resolve_product_card(
+        &self,
+        backend: &Backend,
+        account: &str,
+        approved: &ApprovedCard,
+        guard: &impl Fn() -> Result<(), String>,
+    ) -> Result<Value, String> {
+        if self.platform != Platform::Xiaohongshu {
+            return Err("商品卡仅适用于小红书图文".into());
+        }
+        let get = |url: &Url, key: &str| {
+            guard()?;
+            self.current(backend)?;
+            get_yixiaoer(url, key)
+        };
+        let product =
+            super::products::resolve_for_submission(&self.profile, account, approved, get)?;
+        guard()?;
+        self.current(backend)?;
+        Ok(product)
+    }
+
+    pub(in crate::backend::publishing) fn attach_product_card(
+        &self,
+        payload: &mut Value,
+        product: Value,
+    ) -> Result<(), String> {
+        let form = &mut payload["publishArgs"]["accountForms"][0];
+        if self.platform != Platform::Xiaohongshu || form["platformAccountId"] != self.account_id {
+            return Err("商品卡发布目标与原小红书账号不一致".into());
+        }
+        form["contentPublishForm"]["shopping_cart"] = json!([product]);
         Ok(())
     }
 
@@ -154,9 +201,10 @@ impl Sender {
         })
     }
 
-    pub(in crate::backend::publishing) fn post_once(&self, payload: &Value) -> Option<String> {
-        let url = address("/api/taskSets/v2").ok()?;
-        remote_task_id(submit_yixiaoer(&url, &self.profile.key, payload).ok()?)
+    pub(in crate::backend::publishing) fn post_once(&self, payload: &Value) -> SubmissionReceipt {
+        let reply = address("/api/taskSets/v2")
+            .and_then(|url| submit_yixiaoer(&url, &self.profile.key, payload));
+        submission_receipt(reply)
     }
 
     pub(in crate::backend::publishing) fn payload(
@@ -229,11 +277,15 @@ fn validate_account<'a>(
     Ok(original)
 }
 
+fn response_ok(reply: &Reply) -> bool {
+    (200..300).contains(&reply.status)
+        && ["statusCode", "code"]
+            .iter()
+            .all(|key| reply.data.get(*key).is_none_or(|code| code == 0))
+}
+
 fn response(reply: Reply) -> Result<Value, String> {
-    if !(200..300).contains(&reply.status)
-        || reply.data.get("statusCode").is_some_and(|code| code != 0)
-        || reply.data.get("code").is_some_and(|code| code != 0)
-    {
+    if !response_ok(&reply) {
         return Err("蚁小二未确认本次请求".into());
     }
     Ok(match reply.data {
@@ -264,17 +316,90 @@ fn upload_ticket(reply: Reply) -> Result<(Url, String), String> {
     Ok((url, key.to_owned()))
 }
 
-fn remote_task_id(reply: Reply) -> Option<String> {
-    let result = response(reply).ok()?;
-    if let Some(task_id) = result.as_str().filter(|value| id(value)) {
-        return Some(task_id.into());
+fn remote_task_id(reply: &Reply) -> Option<String> {
+    if !response_ok(reply) {
+        return None;
+    }
+    let result = reply.data.get("data").unwrap_or(&reply.data);
+    if let Some(task_id) = result
+        .as_str()
+        .filter(|value| id(value) && Uuid::parse_str(value).is_ok())
+    {
+        return Some(task_id.to_owned());
     }
     ["taskSetId", "taskId", "id"].into_iter().find_map(|key| {
-        result[key]
-            .as_str()
-            .filter(|value| id(value))
-            .map(str::to_owned)
+        super::json_id(&result[key]).or_else(|| super::json_id(&result["data"][key]))
     })
+}
+
+fn submission_receipt(reply: Result<Reply, String>) -> SubmissionReceipt {
+    let reply = match reply {
+        Ok(reply) => reply,
+        Err(error) => return SubmissionReceipt::Unknown(transport_reason(&error)),
+    };
+    if reply.status == 403 && reply.data["statusCode"] == 403 {
+        if let Some(
+            reason @ ("检测客户端设备未连接,请稍后再试" | "检测客户端设备未连接，请稍后再试"),
+        ) = reply.data["message"].as_str()
+        {
+            return SubmissionReceipt::Rejected {
+                http_status: 403,
+                code: "CLIENT_OFFLINE",
+                reason: reason.into(),
+            };
+        }
+    }
+    remote_task_id(&reply).map_or_else(
+        || SubmissionReceipt::Unknown(unconfirmed_reply_reason(&reply)),
+        SubmissionReceipt::Accepted,
+    )
+}
+
+fn transport_reason(error: &str) -> String {
+    match error {
+        "蚁小二连接地址无效"
+        | "蚁小二请求参数无效"
+        | "无法准备蚁小二查询"
+        | "无法准备蚁小二请求"
+        | "系统 HTTPS 客户端路径无效"
+        | "Windows 系统目录无法读取"
+        | "系统 HTTPS 客户端无法启动"
+        | "无法准备连接请求"
+        | "连接响应无法读取"
+        | "响应超出单页读取范围"
+        | "HTTPS 连接进程未完成"
+        | "无法建立 HTTPS 连接，请检查网络"
+        | "HTTPS 连接未返回状态"
+        | "HTTPS 连接状态无效"
+        | "服务返回了无法读取的响应" => error.to_owned(),
+        _ => "蚁小二提交连接未返回可核对的响应".into(),
+    }
+}
+
+fn unconfirmed_reply_reason(reply: &Reply) -> String {
+    let status = reply.status;
+    let mut codes = ["statusCode", "code"]
+        .iter()
+        .filter_map(|key| {
+            let value = reply.data.get(*key)?;
+            let code = value
+                .as_i64()
+                .and_then(|code| i32::try_from(code).ok())
+                .or_else(|| value.as_str()?.parse::<i32>().ok())?;
+            (code != 0).then(|| code.to_string())
+        })
+        .collect::<Vec<_>>();
+    codes.dedup();
+    if !codes.is_empty() {
+        return format!(
+            "蚁小二提交结果待核对（HTTP {status}，业务错误码 {}）",
+            codes.join("、")
+        );
+    }
+    if response_ok(reply) {
+        return format!("蚁小二响应缺少可核对的任务编号（HTTP {status}）");
+    }
+    format!("蚁小二提交结果待核对（HTTP {status}）")
 }
 
 pub(in crate::backend::publishing) fn selected_tags<'a>(
@@ -389,7 +514,7 @@ fn picture_submission_keeps_account_cover_topics_and_exact_provider_receipt() {
             height: 1440,
         },
     ];
-    let payload = build_payload(
+    let mut payload = build_payload(
         Platform::Xiaohongshu,
         "exact-account",
         Some("local-machine"),
@@ -412,15 +537,35 @@ fn picture_submission_keeps_account_cover_topics_and_exact_provider_receipt() {
     assert_eq!(account["images"][1]["key"], "body-image");
     assert_eq!(account["contentPublishForm"]["description"],
         "<p>第一段&lt;&amp;</p><p>第二段</p><p><topic text=\"课件\">#课件</topic><topic text=\"课堂\">#课堂</topic><topic text=\"&quot;引号&quot;\">#\"引号\"</topic></p>");
+    assert!(account["contentPublishForm"].get("shopping_cart").is_none());
+    let sender = Sender {
+        profile: Connection {
+            team: "fixture-team".into(),
+            key: "fixture-key".into(),
+            generation: 1,
+        },
+        client: None,
+        account_id: "exact-account".into(),
+        author_id: "author-1".into(),
+        platform: Platform::Xiaohongshu,
+    };
+    let item = json!({"yixiaoerId":"sku-2","yixiaoerName":"样例商品","providerOnly":"preserved"});
+    sender
+        .attach_product_card(&mut payload, item.clone())
+        .unwrap();
     assert_eq!(
-        remote_task_id(Reply {
+        payload["publishArgs"]["accountForms"][0]["contentPublishForm"]["shopping_cart"],
+        json!([item])
+    );
+    assert_eq!(
+        remote_task_id(&Reply {
             status: 200,
             data: json!({"statusCode":0,"data":{"taskSetId":"accepted-1"}})
         }),
         Some("accepted-1".into())
     );
     assert_eq!(
-        remote_task_id(Reply {
+        remote_task_id(&Reply {
             status: 500,
             data: json!({"data":"not-accepted"})
         }),
@@ -458,4 +603,70 @@ fn picture_submission_keeps_account_cover_topics_and_exact_provider_receipt() {
     .is_ok());
     profile["isFreeze"] = Value::Bool(true);
     assert!(validate_account(&[profile], Platform::Douyin, "exact-account", "原发布账号").is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_matching_structured_business_rejection_confirms_offline() {
+    let reason = "检测客户端设备未连接，请稍后再试";
+    let receipt = |status, data| submission_receipt(Ok(Reply { status, data }));
+    assert_eq!(
+        receipt(403, json!({"statusCode":403,"message":reason})),
+        SubmissionReceipt::Rejected {
+            http_status: 403,
+            code: "CLIENT_OFFLINE",
+            reason: reason.into()
+        },
+    );
+    assert_eq!(
+        receipt(200, json!({"statusCode":0,"data":{"taskSetId":203}})),
+        SubmissionReceipt::Accepted("203".into()),
+    );
+    for (status, data) in [
+        (403, json!({"statusCode":403,"message":"其他权限异常"})),
+        (403, json!({"message":reason})),
+        (500, json!({"statusCode":403,"message":reason})),
+        (200, json!({"statusCode":403,"message":reason})),
+        (200, json!({"statusCode":0,"data":"success"})),
+    ] {
+        assert!(matches!(
+            receipt(status, data),
+            SubmissionReceipt::Unknown(_)
+        ));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn unknown_submission_exposes_only_safe_diagnostics() {
+    let reason = |status, data| match submission_receipt(Ok(Reply { status, data })) {
+        SubmissionReceipt::Unknown(reason) => reason,
+        other => panic!("expected unknown result, got {other:?}"),
+    };
+    assert_eq!(
+        reason(
+            502,
+            json!({"statusCode":502,"code":"30201","message":"响应不透明标记"})
+        ),
+        "蚁小二提交结果待核对（HTTP 502，业务错误码 502、30201）",
+    );
+    assert_eq!(
+        reason(
+            200,
+            json!({"statusCode":0,"data":{},"message":"响应不透明标记"})
+        ),
+        "蚁小二响应缺少可核对的任务编号（HTTP 200）",
+    );
+    assert_eq!(
+        reason(403, json!({"code":"响应不透明标记"})),
+        "蚁小二提交结果待核对（HTTP 403）"
+    );
+    assert_eq!(
+        submission_receipt(Err("无法建立 HTTPS 连接，请检查网络".into())),
+        SubmissionReceipt::Unknown("无法建立 HTTPS 连接，请检查网络".into()),
+    );
+    assert_eq!(
+        submission_receipt(Err("传输不透明标记".into())),
+        SubmissionReceipt::Unknown("蚁小二提交连接未返回可核对的响应".into()),
+    );
 }

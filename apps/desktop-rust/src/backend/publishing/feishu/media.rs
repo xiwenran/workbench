@@ -26,10 +26,11 @@ pub(in crate::backend::publishing) struct MediaBatch {
 }
 
 impl MediaBatch {
-    pub(in crate::backend::publishing) fn write_status_once(
+    pub(in crate::backend::publishing) fn write_status_once_with_note(
         &self,
         record_id: &str,
         status: &str,
+        note: Option<&str>,
     ) -> Result<(), String> {
         if self.source.records.len() != 1 || self.source.records[0]["recordId"] != record_id {
             return Err("飞书回写目标与原记录不一致".into());
@@ -43,7 +44,10 @@ impl MediaBatch {
             Platform::Xiaohongshu => "小红书发布状态",
             Platform::Douyin => "抖音发布状态",
         };
-        let payload = serde_json::json!({"fields":{(field):status}});
+        let mut payload = serde_json::json!({"fields":{(field):status}});
+        if let Some(note) = note {
+            payload["fields"]["备注"] = note.into();
+        }
         let reply = transport::put_status(&url, &self.access, &payload)?;
         super::ensure_success(&reply, "飞书状态回写未获确认")
     }

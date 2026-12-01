@@ -22,6 +22,7 @@ const ATTEMPTS: &str = "publish-attempts";
 const LOCK: &str = "mutation.lock";
 
 mod outcome;
+pub(super) use outcome::recovery::{check_retry_basis, RetryEvidence, RetryRound};
 pub(super) use outcome::{FinalOutcome, SyncBasis};
 
 #[derive(Serialize)]
@@ -42,6 +43,7 @@ pub(super) enum State {
     Accepted,
     Unknown,
     FailedConfirmed,
+    Published,
 }
 
 #[derive(Serialize)]
@@ -50,6 +52,8 @@ pub(super) struct Receipt {
     attempt_id: String,
     state: State,
     task_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -59,7 +63,31 @@ pub(super) struct SavedReceipt {
     pub(super) task_id: Option<String>,
     pub(super) created_at: Option<i64>,
     pub(super) browser_origin: Option<BrowserOrigin>,
+    pub(super) snapshot: Value,
+    pub(super) sync: Value,
+    pub(super) reason: Option<String>,
     revision: String,
+}
+
+impl SavedReceipt {
+    pub(super) fn view(&self) -> Value {
+        json!({"attemptId":self.attempt_id,"state":self.state,"taskId":self.task_id,"reason":self.reason})
+    }
+}
+
+pub(super) enum WireReceipt {
+    Accepted(String),
+    Rejected {
+        http_status: u16,
+        code: &'static str,
+        reason: String,
+    },
+    Unknown,
+    UnknownWithReason(String),
+    Found {
+        task_id: String,
+        state: State,
+    },
 }
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
@@ -146,6 +174,9 @@ impl Facts {
                 .get("browserOrigin")
                 .map(|value| serde_json::from_value(value.clone()).map_err(|_| INVALID.to_owned()))
                 .transpose()?,
+            snapshot: attempt["snapshot"].clone(),
+            sync: attempt["sync"].clone(),
+            reason: receipt_reason(attempt),
             revision: digest(raw.get().as_bytes()),
         }))
     }
@@ -236,6 +267,7 @@ fn encode(
 
 /// The caller supplies fresh project, account and source checks and a bounded,
 /// single-request POST. The shared lock spans the durable claim and receipt.
+#[cfg(test)]
 pub(super) fn submit_once(
     app_data: &Path,
     project: &Dir,
@@ -275,6 +307,34 @@ pub(super) fn submit_observed(
     before_wire: impl FnOnce() -> Result<(), String>,
     post: impl FnOnce() -> Result<Option<String>, String>,
 ) -> Result<Receipt, String> {
+    submit_receipted(
+        app_data,
+        project,
+        project_id,
+        source,
+        record_id,
+        snapshot,
+        browser_origin,
+        preflight,
+        before_claim,
+        before_wire,
+        || post().map(|id| id.map_or(WireReceipt::Unknown, WireReceipt::Accepted)),
+    )
+}
+
+pub(super) fn submit_receipted(
+    app_data: &Path,
+    project: &Dir,
+    project_id: &str,
+    source: &ScanSource,
+    record_id: &str,
+    snapshot: Snapshot<'_>,
+    browser_origin: Option<&BrowserOrigin>,
+    preflight: impl Fn() -> Result<(), String>,
+    before_claim: impl FnOnce() -> Result<(), String>,
+    before_wire: impl FnOnce() -> Result<(), String>,
+    post: impl FnOnce() -> Result<WireReceipt, String>,
+) -> Result<Receipt, String> {
     let now = now_ms();
     if snapshot.status != "待发布"
         || !(1..=now).contains(&snapshot.publish_time_ms)
@@ -299,6 +359,7 @@ pub(super) fn submit_observed(
         attempt_id: Uuid::new_v4().to_string(),
         state: State::Submitting,
         task_id: None,
+        reason: None,
     };
     let mut events = vec![json!({"state": receipt.state, "at": now})];
     let initial = encode(
@@ -338,29 +399,7 @@ pub(super) fn submit_observed(
         return Err(WRITE.into());
     }
     let outcome = before_wire().and_then(|_| preflight()).and_then(|_| post());
-    let task_id = outcome
-        .as_ref()
-        .ok()
-        .and_then(|id| id.clone())
-        .filter(|id| {
-            !id.is_empty()
-                && id.len() <= 512
-                && !id.chars().any(char::is_whitespace)
-                && !id.chars().any(char::is_control)
-        });
-    if let Some(id) = &task_id {
-        if !existing_attempt(&root, |_, attempt| attempt["taskId"] == *id)? {
-            receipt.task_id = task_id;
-        }
-    }
-    receipt.state = if outcome.is_err() {
-        State::FailedConfirmed
-    } else if receipt.task_id.is_some() {
-        State::Accepted
-    } else {
-        State::Unknown
-    };
-    events.push(json!({"state": receipt.state, "at": now_ms(), "taskId": receipt.task_id}));
+    events.push(wire_event(&root, &mut receipt, &outcome)?);
     let updated = encode(
         &scope,
         &permit_id,
@@ -381,6 +420,90 @@ pub(super) fn submit_observed(
     )?;
     release(&root, &retired, &lock)?;
     outcome.map(|_| receipt)
+}
+
+fn checked_task(root: &Dir, id: &str) -> Result<bool, String> {
+    Ok(!id.is_empty()
+        && id.len() <= 512
+        && !id.chars().any(char::is_whitespace)
+        && !id.chars().any(char::is_control)
+        && !existing_attempt(root, |_, attempt| attempt["taskId"] == id)?)
+}
+
+const FAILED_TASK: &str = "蚁小二确认原任务发布失败";
+const SUBMISSION_DIAGNOSTIC: &str = "yixiaoer-submit-diagnostic";
+
+fn receipt_reason(attempt: &Value) -> Option<String> {
+    attempt["preflightFailure"]["reason"]
+        .as_str()
+        .or_else(|| {
+            attempt["events"]
+                .as_array()?
+                .iter()
+                .rev()
+                .find_map(|event| {
+                    if event["state"] == "failed_confirmed" {
+                        return event["rejection"]["message"]
+                            .as_str()
+                            .or_else(|| event["reason"].as_str());
+                    }
+                    // Older unknown events can contain raw provider errors.
+                    if attempt["state"] == "unknown"
+                        && event["state"] == "unknown"
+                        && event["reasonSource"] == SUBMISSION_DIAGNOSTIC
+                    {
+                        return event["reason"].as_str();
+                    }
+                    None
+                })
+        })
+        .filter(|reason| !reason.is_empty())
+        .map(str::to_owned)
+}
+
+fn wire_event(
+    root: &Dir,
+    receipt: &mut Receipt,
+    outcome: &Result<WireReceipt, String>,
+) -> Result<Value, String> {
+    let mut event = json!({"at":now_ms()});
+    receipt.state = match outcome {
+        Ok(WireReceipt::Accepted(id)) if checked_task(root, id)? => {
+            receipt.task_id = Some(id.clone());
+            State::Accepted
+        }
+        Ok(WireReceipt::Found { task_id, state }) if checked_task(root, task_id)? => {
+            receipt.task_id = Some(task_id.clone());
+            if *state == State::FailedConfirmed {
+                event["reason"] = json!(FAILED_TASK);
+            }
+            *state
+        }
+        Ok(WireReceipt::Rejected {
+            http_status,
+            code,
+            reason,
+        }) => {
+            event["rejectionCode"] = json!(code);
+            event["rejection"] = json!({"source":"provider-rejection","httpStatus":http_status,"code":code,"message":reason});
+            event["reason"] = json!(reason);
+            State::FailedConfirmed
+        }
+        Ok(WireReceipt::UnknownWithReason(reason)) => {
+            event["reason"] = json!(reason);
+            event["reasonSource"] = json!(SUBMISSION_DIAGNOSTIC);
+            State::Unknown
+        }
+        Err(error) => {
+            event["reason"] = json!(error);
+            State::FailedConfirmed
+        }
+        _ => State::Unknown,
+    };
+    event["state"] = json!(receipt.state);
+    event["taskId"] = json!(receipt.task_id);
+    receipt.reason = event["reason"].as_str().map(str::to_owned);
+    Ok(event)
 }
 
 fn now_ms() -> i64 {
@@ -648,6 +771,162 @@ pub(super) fn validated_attempts(state: &Value) -> Result<&serde_json::Map<Strin
 
 #[cfg(test)]
 #[test]
+fn original_task_recovery_and_retry_preserve_history_and_fence_replays() {
+    use std::cell::Cell;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let path = dunce::canonicalize(fixture.path()).unwrap();
+    let data = path.join("data");
+    let project_path = path.join("project");
+    std::fs::create_dir(&data).unwrap();
+    std::fs::create_dir(&project_path).unwrap();
+    let project = Dir::open_ambient_dir(&project_path, cap_std::ambient_authority()).unwrap();
+    let source = ScanSource::fixture();
+    let record_id = "original";
+    let scope = source.scope_hash(record_id).unwrap();
+    let content = digest(b"original note");
+    let time = now_ms() - 360_000;
+    let snapshot = |status, version| Snapshot {
+        status,
+        publish_time_ms: time,
+        account_id: "account",
+        account_name: "原账号",
+        content_hash: &content,
+        observed_version: Some(version),
+    };
+    let no_response = "无法建立 HTTPS 连接，请检查网络";
+    let initial = submit_receipted(
+        &data,
+        &project,
+        "fixture-project",
+        &source,
+        record_id,
+        snapshot("待发布", 100),
+        None,
+        || Ok(()),
+        || Ok(()),
+        || Ok(()),
+        || Ok(WireReceipt::UnknownWithReason(no_response.into())),
+    )
+    .unwrap();
+    let facts = Facts::open(&data, &project, "fixture-project").unwrap();
+    let saved = || {
+        facts
+            .saved_receipt(&scope, "xiaohongshu", record_id, "account", "原账号")
+            .unwrap()
+            .unwrap()
+    };
+    let unknown = saved();
+    assert_eq!(unknown.state, "unknown");
+    assert!(initial.state == State::Unknown);
+    assert_eq!(initial.reason.as_deref(), Some(no_response));
+    assert_eq!(unknown.reason.as_deref(), Some(no_response));
+    assert_eq!(
+        receipt_reason(&json!({"state":"unknown","events":[
+            {"state":"unknown","reason":"旧记录未经筛选的服务原文"}
+        ]})),
+        None
+    );
+    let attempt_post = || panic!("不应重复提交原任务");
+    assert!(facts
+        .submit_retry(
+            &data,
+            &scope,
+            RetryRound {
+                expected: &unknown,
+                evidence: RetryEvidence::Absent {
+                    task_list_hash: digest(b"fixture pages"),
+                    checked_at: now_ms()
+                },
+                snapshot: snapshot("待发布", 100),
+            },
+            || Ok(()),
+            || Ok(()),
+            attempt_post,
+        )
+        .is_err());
+    facts
+        .recover_task(&data, &scope, &unknown, "old-task", State::Accepted, || {
+            Ok(())
+        })
+        .unwrap();
+    let accepted = saved();
+    assert_eq!(accepted.attempt_id, initial.attempt_id);
+    assert_eq!(accepted.task_id.as_deref(), Some("old-task"));
+    assert_eq!(accepted.reason, None);
+    facts
+        .sync_final_outcome(&data, &scope, &accepted, |basis, mark| {
+            assert_eq!(
+                (basis.status.as_str(), basis.target, basis.version),
+                ("待发布", "发布中", 100)
+            );
+            mark()?;
+            Ok(101)
+        })
+        .unwrap();
+    facts
+        .record_final_outcome(&data, &scope, &saved(), FinalOutcome::Failed, || Ok(()))
+        .unwrap();
+    facts
+        .sync_final_outcome(&data, &scope, &saved(), |basis, mark| {
+            assert_eq!(
+                (basis.status.as_str(), basis.target, basis.version),
+                ("发布中", "发布失败", 101)
+            );
+            assert!(basis.failure_note.as_deref().unwrap().contains(FAILED_TASK));
+            mark()?;
+            Ok(102)
+        })
+        .unwrap();
+    let failed = saved();
+    let state_path = data
+        .join("zhifa/publish-facts/publish-attempts")
+        .join(&scope)
+        .join("state.json");
+    let parse = || serde_json::from_slice::<Value>(&std::fs::read(&state_path).unwrap()).unwrap();
+    let before = parse();
+    let calls = Cell::new(0);
+    let retry = || {
+        facts.submit_retry(
+            &data,
+            &scope,
+            RetryRound {
+                expected: &failed,
+                evidence: RetryEvidence::ConfirmedFailure,
+                snapshot: snapshot("发布失败", 102),
+            },
+            || Ok(()),
+            || Ok(()),
+            || {
+                calls.set(calls.get() + 1);
+                let current = parse();
+                let attempt_id = current["permits"][current["currentPermitId"].as_str().unwrap()]
+                    ["attemptId"]
+                    .as_str()
+                    .unwrap();
+                assert_eq!(current["attempts"][attempt_id]["state"], "submitting");
+                WireReceipt::Accepted("new-task".into())
+            },
+        )
+    };
+    let recovered = retry().unwrap();
+    assert!(retry().is_err());
+    assert_eq!(calls.get(), 1);
+    let after = parse();
+    assert_eq!(
+        before["attempts"][&failed.attempt_id],
+        after["attempts"][&failed.attempt_id]
+    );
+    assert_ne!(failed.attempt_id, recovered.attempt_id);
+    assert_eq!(
+        after["permits"][after["currentPermitId"].as_str().unwrap()]["previousAttemptId"],
+        failed.attempt_id
+    );
+    assert_eq!(saved().task_id.as_deref(), Some("new-task"));
+}
+
+#[cfg(test)]
+#[test]
 fn publish_once_records_attempt_before_post_and_freezes_ambiguous_result() {
     use super::Gate;
     use std::{cell::Cell, fs};
@@ -718,16 +997,24 @@ fn publish_once_records_attempt_before_post_and_freezes_ambiguous_result() {
     let moved = "time-changed-before-wire";
     let new_content = digest(b"rescheduled sample");
     assert!(submit_once(
-        &data, &project, "fixture-project", &source, moved,
+        &data,
+        &project,
+        "fixture-project",
+        &source,
+        moved,
         Snapshot {
-            status: "待发布", publish_time_ms: now_ms() - 1,
-            account_id: "sample-account", account_name: "示例号",
-            content_hash: &new_content, observed_version: Some(100),
+            status: "待发布",
+            publish_time_ms: now_ms() - 1,
+            account_id: "sample-account",
+            account_name: "示例号",
+            content_hash: &new_content,
+            observed_version: Some(100),
         },
         || Ok(()),
         || Err("飞书发布时间变化".into()),
         || panic!("改期后不能调用原提交"),
-    ).is_err());
+    )
+    .is_err());
     let scope = source.scope_hash(moved).unwrap();
     assert!(!attempts.join(scope).join("state.json").exists());
     assert!(submit(moved, &new_content, Some("provider-2")).is_ok());

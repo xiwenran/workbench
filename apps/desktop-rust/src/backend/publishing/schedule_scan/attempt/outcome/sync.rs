@@ -10,6 +10,7 @@ pub(in crate::backend::publishing::schedule_scan) struct SyncBasis {
     pub(in crate::backend::publishing::schedule_scan) content_hash: String,
     pub(in crate::backend::publishing::schedule_scan) publish_time_ms: i64,
     pub(in crate::backend::publishing::schedule_scan) write_pending: bool,
+    pub(in crate::backend::publishing::schedule_scan) failure_note: Option<String>,
 }
 
 fn valid_version(version: i64) -> bool {
@@ -28,11 +29,12 @@ impl Facts {
         ) -> Result<i64, String>,
     ) -> Result<(), String> {
         let target = match expected.state.as_str() {
+            "accepted" => "发布中",
             "published" => "已发布",
             "failed_confirmed" => "发布失败",
             _ => return Err("渠道结果未确认，暂不能回写飞书".into()),
         };
-        if expected.task_id.is_none() {
+        if expected.task_id.is_none() && expected.state != "failed_confirmed" {
             return Err("原尝试缺少渠道任务号".into());
         }
         self.edit_current_receipt(app_data, scope_hash, expected, |raw, checkpoint| {
@@ -45,6 +47,16 @@ impl Facts {
             if prior["state"] == "record_deleted" {
                 return Err("飞书原记录已被标记为删除".into());
             }
+            let account = snapshot["accountName"].as_str().ok_or(INVALID)?;
+            let failure_note = (expected.state == "failed_confirmed").then(|| {
+                let reason = expected.reason.clone().unwrap_or_else(|| {
+                    expected.task_id.as_ref().map_or_else(
+                        || "发布失败，原因待核查".into(),
+                        |id| format!("蚁小二确认任务 {id} 发布失败"),
+                    )
+                });
+                format!("【{account}发布失败】{reason}")
+            });
             let basis = SyncBasis {
                 status: prior["expectedStatus"]
                     .as_str()
@@ -58,13 +70,14 @@ impl Facts {
                     .filter(|version| valid_version(*version))
                     .ok_or("原尝试缺少可核对的飞书记录版本")?,
                 target,
-                account: snapshot["accountName"].as_str().ok_or(INVALID)?.into(),
+                account: account.into(),
                 content_hash: snapshot["contentHash"].as_str().ok_or(INVALID)?.into(),
                 publish_time_ms: snapshot["publishTimeMs"]
                     .as_i64()
                     .filter(|value| valid_version(*value))
                     .ok_or(INVALID)?,
                 write_pending: !prior["feishuWrite"].is_null(),
+                failure_note,
             };
             if basis.write_pending
                 && (prior["feishuWrite"]["target"] != target
