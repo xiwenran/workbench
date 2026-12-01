@@ -1,4 +1,5 @@
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fmt::Write;
 
 pub fn escape(content: &str) -> String {
@@ -16,7 +17,7 @@ pub fn escape(content: &str) -> String {
     result
 }
 
-fn url_value(value: &str) -> String {
+pub(super) fn url_value(value: &str) -> String {
     let mut encoded = String::new();
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
@@ -28,45 +29,115 @@ fn url_value(value: &str) -> String {
     encoded
 }
 
-pub fn render(thread: &str, data: &Value) -> String {
+pub fn image_url(thread: &str, path: &str, tokens: Option<&HashMap<String, String>>) -> String {
+    if let Some(token) = tokens.and_then(|tokens| tokens.get(path)) {
+        format!(
+            "/api/conversations/{thread}/file-preview?selected={}",
+            url_value(token)
+        )
+    } else {
+        format!(
+            "/api/conversations/{thread}/file-preview?path={}",
+            url_value(path)
+        )
+    }
+}
+
+pub fn render(thread: &str, data: &Value, tokens: Option<&HashMap<String, String>>) -> String {
     let mut result = String::new();
     let mut first_image = true;
-    let items = data["turns"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|turn| turn["items"].as_array().into_iter().flatten());
-    for item in items {
-        match item["type"].as_str() {
-            Some("userMessage") => {
-                result.push_str("<article class=\"message message--user\">");
-                for content in item["content"].as_array().into_iter().flatten() {
-                    match content["type"].as_str() {
-                        Some("text") => text(&mut result, &content["text"]),
-                        Some("localImage") => {
-                            if let Some(path) = content["path"].as_str() {
-                                let loading = if std::mem::take(&mut first_image) {
-                                    "eager"
-                                } else {
-                                    "lazy"
-                                };
-                                write!(result,"<img class=\"message-image\" src=\"/api/conversations/{thread}/file-preview?path={}\" alt=\"图片附件\" loading=\"{loading}\">",url_value(path)).expect("string formatting");
+    for turn in data["turns"].as_array().into_iter().flatten() {
+        for item in turn["items"].as_array().into_iter().flatten() {
+            match item["type"].as_str() {
+                Some("userMessage") => {
+                    result.push_str("<article class=\"message message--user\">");
+                    for content in item["content"].as_array().into_iter().flatten() {
+                        match content["type"].as_str() {
+                            Some("text") => text(&mut result, &content["text"]),
+                            Some("localImage") => {
+                                if let Some(path) = content["path"].as_str() {
+                                    let loading = if std::mem::take(&mut first_image) {
+                                        "eager"
+                                    } else {
+                                        "lazy"
+                                    };
+                                    write!(result,"<img class=\"message-image\" src=\"{}\" alt=\"图片附件\" loading=\"{loading}\">",image_url(thread,path,tokens)).expect("string formatting");
+                                }
                             }
+                            _ => (),
                         }
-                        _ => (),
                     }
+                    result.push_str("</article>");
                 }
-                result.push_str("</article>");
+                Some("agentMessage" | "exitedReviewMode") => {
+                    result.push_str("<article class=\"message message--assistant\">");
+                    if let Some(content) = item.get("review").unwrap_or(&item["text"]).as_str() {
+                        let visible =
+                            crate::conversation_text::ProtocolFilter::default().push(content);
+                        text(&mut result, &Value::String(visible));
+                    }
+                    if data["link"].is_object()
+                        && item["type"] == "agentMessage"
+                        && matches!(
+                            turn["status"].as_str(),
+                            Some("completed" | "interrupted" | "failed" | "cancelled")
+                        )
+                    {
+                        if let (Some(turn), Some(message)) =
+                            (turn["id"].as_str(), item["id"].as_str())
+                        {
+                            write!(result, "<button type=\"button\" data-save-reply data-turn=\"{}\" data-item=\"{}\">保存这段文字</button>", escape(turn), escape(message)).unwrap();
+                        }
+                    }
+                    result.push_str("</article>");
+                }
+                Some("contextCompaction") => {
+                    result.push_str("<p class=\"directory-notice\">已压缩会话上下文</p>");
+                }
+                _ => (),
             }
-            Some("agentMessage" | "exitedReviewMode") => {
-                result.push_str("<article class=\"message message--assistant\">");
-                text(&mut result, item.get("review").unwrap_or(&item["text"]));
-                result.push_str("</article>");
-            }
-            _ => (),
         }
+        visual_results(&mut result, turn);
     }
     result
+}
+
+fn visual_results(output: &mut String, turn: &Value) {
+    if let Some(error) = turn["visualImportError"].as_str() {
+        write!(
+            output,
+            "<p class=\"directory-notice\" role=\"status\">图片保存失败：{}</p>",
+            escape(error)
+        )
+        .unwrap();
+    }
+    let group = &turn["visualGroup"];
+    let (Some(project), Some(id), Some(files)) = (
+        group["projectId"].as_str(),
+        group["id"].as_str(),
+        group["files"].as_array(),
+    ) else {
+        return;
+    };
+    if files.is_empty() {
+        output.push_str("<p class=\"directory-notice\">已保存的图片文件不可用。</p>");
+        return;
+    }
+    let start = format!(
+        "/api/history/file?projectId={}&id={}",
+        url_value(project),
+        url_value(id)
+    );
+    output.push_str("<section class=\"message message--assistant turn-visual-result\" aria-label=\"本轮图片成品\">");
+    write!(output, "<p>已保存 {} 张图片到创作记录</p>", files.len()).unwrap();
+    for item in files {
+        let Some(name) = item["name"].as_str() else {
+            continue;
+        };
+        let url = escape(&format!("{start}&name={}", url_value(name)));
+        write!(output, "<figure><img class=\"message-image\" src=\"{url}\" alt=\"{}\" loading=\"lazy\"><figcaption><a href=\"{url}&amp;download=1\" download>下载图片</a></figcaption></figure>", escape(name)).unwrap();
+    }
+    output.push_str("</section>");
 }
 
 fn text(output: &mut String, value: &Value) {

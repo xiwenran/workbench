@@ -7,7 +7,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 mod business;
+mod directories;
+mod drafts;
+pub(crate) mod history;
+pub(crate) mod knowledge;
+mod preferences;
 mod projects;
+mod publishing_schedule;
+pub(crate) use publishing_schedule::PublishingSchedule;
+pub(crate) use projects::now as timestamp;
+pub use directories::{DirectoryInput, DirectoryUpdateError};
+pub use drafts::draft_input;
+pub use preferences::{model_preference, normalize_preferences};
+pub(crate) use preferences::model_preference_at;
 
 const PERSISTENCE_FILE: &str = "settings.json";
 const DATABASE: &str = "content-workbench.sqlite";
@@ -58,6 +70,15 @@ impl Workspace {
         Ok(output)
     }
 
+    pub(crate) fn skill_directory(&self) -> Result<PathBuf, Box<dyn Error>> {
+        let settings = self.load_settings()?;
+        Ok(settings["projectRoot"]
+            .as_str()
+            .filter(|path| Path::new(path).is_absolute())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.projects_root.clone()))
+    }
+
     pub fn sidebar(&self, input: &Value) -> Result<Value, Box<dyn Error>> {
         let module = input["module"]
             .as_str()
@@ -86,6 +107,44 @@ impl Workspace {
             .as_str()
             .is_some_and(|module| SIDEBAR.contains(&module))
             && input["visible"].is_boolean()
+    }
+
+    pub(crate) fn save_publishing_feishu_fields(&self, fields: &Value) -> Result<(), Box<dyn Error>> {
+        let _guard = self.settings_guard.lock().map_err(|_| "工作台设置暂不可写")?;
+        let mut settings = self.load_settings()?;
+        let mut section = &mut settings;
+        for key in ["integrations", "zhifa", "feishu"] {
+            let map = section.as_object_mut().ok_or("工作台设置格式无效")?;
+            section = map.entry(key).or_insert_with(|| json!({}));
+        }
+        let feishu = section.as_object_mut().ok_or("飞书设置格式无效")?;
+        for key in ["appId", "tableId", "wikiUrl"] {
+            feishu.insert(key.into(), fields[key].clone());
+        }
+        let tables = feishu.entry("tables").or_insert_with(|| json!({}))
+            .as_object_mut().ok_or("飞书分表设置格式无效")?;
+        for platform in ["xiaohongshu", "douyin"] {
+            let table = tables.entry(platform).or_insert_with(|| json!({}))
+                .as_object_mut().ok_or("飞书分表设置格式无效")?;
+            table.insert("tableId".into(), fields["tables"][platform]["tableId"].clone());
+        }
+        let state = crate::profile::safe_subdir(&self.app_data, "state")?;
+        write_json(&state.join(PERSISTENCE_FILE), &settings)
+    }
+
+    pub(crate) fn save_publishing_yixiaoer_fields(&self, team: &str, client: &str) -> Result<(), Box<dyn Error>> {
+        let _guard = self.settings_guard.lock().map_err(|_| "工作台设置暂不可写")?;
+        let mut settings = self.load_settings()?;
+        let mut section = &mut settings;
+        for key in ["integrations", "zhifa", "yixiaoer"] {
+            let map = section.as_object_mut().ok_or("工作台设置格式无效")?;
+            section = map.entry(key).or_insert_with(|| json!({}));
+        }
+        let fields = section.as_object_mut().ok_or("蚁小二设置格式无效")?;
+        fields.insert("teamId".into(), team.into());
+        fields.insert("clientId".into(), client.into());
+        let state = crate::profile::safe_subdir(&self.app_data, "state")?;
+        write_json(&state.join(PERSISTENCE_FILE), &settings)
     }
 
     fn load_settings(&self) -> Result<Value, Box<dyn Error>> {
@@ -125,7 +184,7 @@ impl Workspace {
         Ok(Some(db))
     }
 
-    fn projects(&self) -> Result<Vec<Value>, Box<dyn Error>> {
+    pub(crate) fn projects(&self) -> Result<Vec<Value>, Box<dyn Error>> {
         let Some(db) = self.database()? else {
             return Ok(Vec::new());
         };
@@ -234,7 +293,7 @@ fn exists_as_scoped_file(path: &Path) -> Result<bool, Box<dyn Error>> {
     }
 }
 
-fn write_json(path: &Path, value: &Value) -> Result<(), Box<dyn Error>> {
+pub(crate) fn write_json(path: &Path, value: &Value) -> Result<(), Box<dyn Error>> {
     let parent = path.parent().ok_or("工作台状态目录缺失")?;
     exists_as_scoped_file(path)?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;

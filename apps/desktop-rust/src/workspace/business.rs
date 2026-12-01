@@ -21,6 +21,25 @@ const NAMES: &[(&str, &str)] = &[
 ];
 
 impl Workspace {
+    pub(crate) fn registered_rongjing(&self, id: &str) -> Result<Option<Value>, Box<dyn Error>> {
+        self.registered_business("rongjing", id)
+    }
+
+    pub(crate) fn registered_business(
+        &self,
+        key: &str,
+        id: &str,
+    ) -> Result<Option<Value>, Box<dyn Error>> {
+        let Some(raw) = read_json(&self.app_data.join("business-workspaces.json"))? else {
+            return Ok(None);
+        };
+        if raw["bindings"][key]["project"]["id"] != id {
+            return Ok(None);
+        }
+        let (workspaces, _) = validate(raw)?;
+        Ok(Some(workspaces[key].clone()))
+    }
+
     pub(super) fn business(&self, projects: &[Value]) -> Result<Value, Box<dyn Error>> {
         let _guard = self
             .settings_guard

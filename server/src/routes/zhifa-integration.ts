@@ -36,6 +36,10 @@ export function createZhifaIntegrationRouter(service: ZhifaIntegrationService, o
   app.post("/zhifa/scan", async c => { const b = await c.req.json(); return c.json(await service.scan(b.projectId, b.sourceIds)); });
   app.get("/zhifa/media", async c => { const result = await service.media(c.req.query("projectId") || "", c.req.query("sourceId") || "", c.req.query("noteKey") || "", c.req.query("kind") || "image", Number(c.req.query("index"))); return new Response(Readable.toWeb(result.stream) as ReadableStream<Uint8Array>, { headers: { "content-type": result.contentType, "cache-control": "private, no-store", "x-content-type-options": "nosniff" } }); });
   app.get("/zhifa/accounts", async c => c.json(await service.accounts(c.req.query("projectId") || "")));
+  app.get("/zhifa/yixiaoer/product-cards", async c => c.json(
+    await service.yixiaoerProductOptions(c.req.query("projectId") || "", c.req.query()),
+    200, { "Cache-Control": "private, no-store" },
+  ));
   app.post("/zhifa/accounts/authorize", async c => { const b = await c.req.json(); return c.json(await service.authorize(b.projectId, b.platform, b.accountNames)); });
   app.post("/zhifa/connection/test", async c => { const b = await c.req.json(); return c.json(await service.testConnection(b.projectId, b.target)); });
   app.get("/zhifa/records", async c => c.json(await service.records(c.req.query("projectId") || "", c.req.query("platform"), c.req.query("cursor") || "", Number(c.req.query("limit") || "80"), c.req.query("status") || "")));

@@ -59,6 +59,7 @@ export class BaiduNetdiskUploadService {
   }
   async upload(input: unknown) {
     const data = requestObject(input);
+    if (data.mode !== undefined && data.mode !== 'single') throw new ProductWorkspaceError('整目录任务请使用已接入的目录上传服务，不能按单文件执行。');
     if (data.confirmed !== true) throw new ProductWorkspaceError("上传前须确认本次项目文件与网盘目标目录。");
     const projectId = requiredText(data.projectId, "项目");
     const source = await projectFile(this.options.getProjectRoot, projectId, requiredText(data.sourcePath, "文件"));

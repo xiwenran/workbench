@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { SocialResearchWorkspace } from './workspace.js';
@@ -37,6 +37,25 @@ test('单篇与批量下载按所选页数调用采集器，失败项重试保�
   assert.deepEqual(calls,[2,3,3,1]);
   await assert.rejects(f.service.start('owned',{source:'downloads',input:url,maxPages:4}),/读取范围/);
   assert.deepEqual(calls,[2,3,3,1]);
+});
+test('旧 YouTube 下载记录缺少评论字段时可原样回读', async t => {
+  const f = await fixture({ environment, collect: async () => { throw new Error('不应访问平台'); } });
+  t.after(() => rm(f.project, { recursive: true }));
+  const id = randomUUID();
+  const directory = path.join(f.project, 'research', 'collections', id);
+  await mkdir(directory, { recursive: true });
+  const file = path.join(directory, 'job.json');
+  const url = 'https://www.youtube.com/watch?v=0123456789A';
+  const item = { platform: 'youtube', noteId: '0123456789A', title: '旧下载', url };
+  const job = { id, projectId: 'owned', source: 'downloads', createdAt: '2026-10-21T13:02:12Z',
+    status: 'complete', title: '批量下载', message: '已保存', target: url, warnings: [], items: [item] };
+  const original = JSON.stringify(job);
+  await writeFile(file, original);
+  const stored = await f.service.get('owned', id);
+  assert.deepEqual(stored.items[0]?.comments, []);
+  assert.equal(await readFile(file, 'utf8'), original);
+  await writeFile(file, JSON.stringify({ ...job, items: [{ ...item, comments: null }] }));
+  await assert.rejects(f.service.get('owned', id), /采集内容格式无效/);
 });
 test('部分评论覆盖与停止原因经任务保存和重开保留',async()=>{
   const coverage={main:{pages:[{added:1}],requests:1,stopReason:'page_limit'},replies:[{parentId:'main',pages:[{added:1}],requests:2,stopReason:'http_error'}],replyParentsSkipped:1};

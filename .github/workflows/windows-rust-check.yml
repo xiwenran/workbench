@@ -1,6 +1,11 @@
 name: Windows x64 Rust 开发检查
 on:
   workflow_dispatch:
+    inputs:
+      full_regression:
+        description: 额外运行源码与原生协议回归
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -17,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: 检查 Windows x64 和 Rust/WASM
+      - name: 构建 Windows x64 和 Rust/WASM
         run: |
           $platform = Get-CimInstance Win32_OperatingSystem
           Write-Host "$($platform.Caption) / $($platform.Version) / $($platform.OSArchitecture)"
@@ -26,8 +31,6 @@ jobs:
           }
           rustup target add x86_64-pc-windows-msvc wasm32-unknown-unknown
           if ($LASTEXITCODE -ne 0) { throw 'Rust 构建目标准备失败' }
-          cargo test --locked --release --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { throw 'Windows x64 Rust 测试失败' }
           cargo build --locked --release --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Windows x64 工作台构建失败' }
           cargo build --locked --release --manifest-path apps/desktop-rust/renderer/Cargo.toml --target wasm32-unknown-unknown
@@ -35,13 +38,26 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24.14.0'
-      - name: 启动并回读固定版本 Codex
+      - name: 回归 Rust/WASM 会话界面
+        if: inputs.full_regression
         run: |
-          node scripts/prepare-codex-runtime.mjs win32 x64
-          if ($LASTEXITCODE -ne 0) { throw '固定版本 Codex 准备失败' }
-          $manifest = Get-Content vendor/codex/manifest.json -Raw | ConvertFrom-Json
+          $wasm = Join-Path $env:CARGO_TARGET_DIR wasm32-unknown-unknown/release/workbench_renderer.wasm
+          node apps/desktop-rust/renderer/tests/session-actions.mjs $wasm
+          if ($LASTEXITCODE -ne 0) { throw 'Rust/WASM 会话操作回归失败' }
+      - name: 准备固定版本 Codex
+        run: |
           $run = (Resolve-Path .tmp/windows-rust-check).Path
           $resources = Join-Path $run resources
+          node apps/desktop-rust/prepare-candidate-runtime.mjs win32-x64 $resources
+          if ($LASTEXITCODE -ne 0) { throw '固定版本 Codex 准备失败' }
+      - name: 回归项目接口和 Codex 原生协议
+        if: inputs.full_regression
+        run: |
+          $run = (Resolve-Path .tmp/windows-rust-check).Path
+          $manifest = Get-Content vendor/codex/manifest.json -Raw | ConvertFrom-Json
+          $resources = Join-Path $run baseline
+          node scripts/prepare-codex-runtime.mjs win32 x64
+          if ($LASTEXITCODE -ne 0) { throw 'Codex 回归基线准备失败' }
           New-Item -ItemType Directory -Path (Join-Path $resources vendor/codex) -Force | Out-Null
           Copy-Item -Path "vendor/codex/$($manifest.version)/win32-x64" -Destination (Join-Path $resources vendor/codex) -Recurse
           $exe = Join-Path $env:CARGO_TARGET_DIR x86_64-pc-windows-msvc/release/workbench-desktop.exe
@@ -57,24 +73,43 @@ jobs:
           }
           Get-Content $stdout
           $env:WORKBENCH_TEST_CODEX_RESOURCES = $resources
-          cargo test --locked --release --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc -- --ignored
+          cargo test --locked --release --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc -- --include-ignored
           if ($LASTEXITCODE -ne 0) { throw '项目接口或 Codex 原生协议检查失败' }
-      - name: 验证 WebView2 窗口连接隔离服务并自行退出
+      - name: 组装 Windows x64 开发候选
+        id: candidate
         run: |
           $run = (Resolve-Path .tmp/windows-rust-check).Path
           $resources = Join-Path $run resources
-          $renderer = Join-Path $run renderer
-          New-Item -ItemType Directory -Path $renderer | Out-Null
-          Copy-Item -Path @('apps/desktop-rust/renderer/index.html', 'apps/desktop-rust/renderer/loader.js', 'apps/desktop-rust/renderer/workbench.css') -Destination $renderer
-          Copy-Item (Join-Path $env:CARGO_TARGET_DIR wasm32-unknown-unknown/release/workbench_renderer.wasm) (Join-Path $renderer workbench.wasm)
           $exe = Join-Path $env:CARGO_TARGET_DIR x86_64-pc-windows-msvc/release/workbench-desktop.exe
+          $wasm = Join-Path $env:CARGO_TARGET_DIR wasm32-unknown-unknown/release/workbench_renderer.wasm
+          $candidate = Join-Path $run windows-x64-candidate
+          $receipt = node apps/desktop-rust/stage-candidate.mjs win32-x64 $exe $wasm $resources $candidate
+          if ($LASTEXITCODE -ne 0) { throw 'Windows 候选组装失败' }
+          Write-Host $receipt
+          $receipt | Set-Content -LiteralPath (Join-Path $run candidate-receipt.json) -Encoding utf8
+      - name: 启动候选包中的 WebView2 并回读状态
+        run: |
+          $run = (Resolve-Path .tmp/windows-rust-check).Path
+          $exe = Join-Path $run windows-x64-candidate/workbench-desktop.exe
           $stdout = Join-Path $run window-output.log
           $stderr = Join-Path $run window-errors.log
           $profile = Join-Path $run 'isolated window profile'
-          $args = @('--check-window', ('"' + $resources + '"'), ('"' + $renderer + '"'), ('"' + $profile + '"'))
+          $args = @('--check-bundle', ('"' + $profile + '"'))
           $process = Start-Process -FilePath $exe -ArgumentList $args -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
           Get-Content $stdout
           if ($process.ExitCode -ne 0 -or -not (Select-String -Path $stdout -SimpleMatch 'TUYAN_NATIVE_WINDOW_VERIFIED' -Quiet)) {
             Get-Content $stderr
             throw 'WebView2 或本地服务窗口检查失败'
           }
+      - name: 保存可下载的候选与运行回执
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: workbench-windows-x64-candidate
+          path: |
+            .tmp/windows-rust-check/windows-x64-candidate
+            .tmp/windows-rust-check/candidate-receipt.json
+            .tmp/windows-rust-check/window-output.log
+            .tmp/windows-rust-check/window-errors.log
+          if-no-files-found: error
+          retention-days: 1

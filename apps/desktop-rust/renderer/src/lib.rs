@@ -2,53 +2,282 @@ use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::fmt::Write;
 
+mod approval_forms;
+#[path = "../../src/codex/approval.rs"]
+mod approval_validation;
+mod approvals;
+mod composer;
+#[path = "../../src/conversation_text.rs"]
+mod conversation_text;
+mod live;
+mod history;
+mod knowledge;
+mod knowledge_markdown;
+#[path = "../../src/model_choice.rs"]
+mod model_choice;
+mod publishing;
+mod rongjing;
+mod skills;
 mod transcript;
+mod video;
+mod visual;
+#[path = "../../src/visual_catalog.rs"]
+mod visual_catalog;
 
 #[link(wasm_import_module = "workbench_dom")]
 extern "C" {
     fn set_text(element: u32, bytes: *const u8, len: usize);
     fn set_markup(element: u32, bytes: *const u8, len: usize);
     fn get(uri: *const u8, len: usize, request: u32);
+    fn subscribe_events(uri: *const u8, len: usize, generation: u32);
+    fn set_composer(state: *const u8, len: usize);
+    fn post(uri: *const u8, len: usize, body: *const u8, size: usize, request: u32);
+    fn patch(uri: *const u8, len: usize, body: *const u8, size: usize, request: u32);
+    fn delete_request(uri: *const u8, len: usize, request: u32);
+    fn pick_directory();
 }
 
 const ACCOUNT: u32 = 1;
 const BOOTSTRAP: u32 = 2;
 const THREADS: u32 = 3;
 const THREAD_SCAN: u32 = 4;
+const DIRECTORIES: u32 = 5;
+const ARCHIVED_THREADS: u32 = 6;
+const THREAD_ACTION: u32 = 7;
+const DRAFT_SNAPSHOT: u32 = 8;
+const RECOVERY: u32 = 9;
+const RECOVERY_DISMISS: u32 = 10;
+const RECOVERY_REVIEW: u32 = 11;
 const ACCOUNT_NOTICE: u32 = 1;
 const WORKSPACE_TITLE: u32 = 2;
 const THREAD_LIST: u32 = 3;
 const TRANSCRIPT: u32 = 4;
 const THREAD_TITLE: u32 = 5;
+const DIRECTORY_LIST: u32 = 6;
+const DIRECTORY_NOTICE: u32 = 7;
+const ARCHIVE_LIST: u32 = 8;
+const THREAD_NOTICE: u32 = 9;
+const LIVE_TRANSCRIPT: u32 = 10;
+const APPROVAL_PANEL: u32 = 11;
+const RECOVERY_NOTICE: u32 = 12;
+const RECOVERY_ERROR: u32 = 13;
+const ACCOUNT_ACTIONS: u32 = 23;
+const DIRECTORY_PATH: &str = "/api/conversations/directories";
+const DRAFT_PATH: &str = "/api/conversations/client-state";
 
 thread_local! {
     static NEXT_REQUEST: Cell<u32> = const { Cell::new(100) };
     static OPEN_THREAD: RefCell<Option<(u32, String)>> = const { RefCell::new(None) };
+    static LIVE: RefCell<live::Timeline> = RefCell::new(live::Timeline::default());
+    static APPROVALS: RefCell<approvals::Approvals> = RefCell::new(approvals::Approvals::default());
+    static COMPOSER: RefCell<composer::Composer> = RefCell::new(composer::Composer::default());
+    static RECOVERY_PENDING: Cell<bool> = const { Cell::new(false) };
+    static RECOVERY_TURN: RefCell<Option<String>> = const { RefCell::new(None) };
+    static ACCOUNT_LOADING: Cell<bool> = const { Cell::new(false) };
+    static ACCOUNT_LOGIN_PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
 #[no_mangle]
 pub extern "C" fn start() {
+    refresh_account();
     unsafe {
         for (path, id) in [
-            ("/api/codex/account/status", ACCOUNT),
             ("/api/bootstrap", BOOTSTRAP),
             ("/api/conversations", THREADS),
+            (DIRECTORY_PATH, DIRECTORIES),
+            (DRAFT_PATH, DRAFT_SNAPSHOT),
         ] {
             get(path.as_ptr(), path.len(), id);
         }
     }
+    load_recovery();
+}
+
+#[no_mangle]
+pub extern "C" fn refresh_account() {
+    if !ACCOUNT_LOADING.with(|loading| loading.replace(true)) {
+        let path = "/api/codex/account/status";
+        unsafe { get(path.as_ptr(), path.len(), ACCOUNT) };
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn poll_account_login() {
+    if ACCOUNT_LOGIN_PENDING.with(|pending| pending.get()) {
+        refresh_account();
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn load_recovery() {
+    let path = "/api/conversations/recovery";
+    unsafe { get(path.as_ptr(), path.len(), RECOVERY) };
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn dismiss_recovery(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(ids) = serde_json::from_slice::<Vec<String>>(&bytes) else { return };
+    if ids.is_empty() || RECOVERY_PENDING.with(|pending| pending.replace(true)) {
+        return;
+    }
+    set_text(RECOVERY_ERROR, "".as_ptr(), 0);
+    let path = "/api/conversations/recovery/dismiss";
+    let body = serde_json::json!({"ids":ids,"confirmed":true}).to_string();
+    post(path.as_ptr(), path.len(), body.as_ptr(), body.len(), RECOVERY_DISMISS);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn review_recovery(ptr: *mut u8, len: usize) {
+    submit_recovery(ptr, len, "review", "正在发起进度核对…");
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn continue_recovery(ptr: *mut u8, len: usize) {
+    submit_recovery(ptr, len, "continue", "正在继续原会话…");
+}
+
+unsafe fn submit_recovery(ptr: *mut u8, len: usize, mode: &str, message: &str) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(id) = std::str::from_utf8(&bytes) else { return };
+    if !recovery_id(id) || RECOVERY_PENDING.with(|pending| pending.replace(true)) {
+        return;
+    }
+    set_text(RECOVERY_ERROR, message.as_ptr(), message.len());
+    let path = format!("/api/conversations/recovery/{id}");
+    let body = serde_json::json!({"confirmed":true,"mode":mode}).to_string();
+    post(path.as_ptr(), path.len(), body.as_ptr(), body.len(), RECOVERY_REVIEW);
 }
 
 #[no_mangle]
 pub extern "C" fn allocate(len: usize) -> *mut u8 {
-    Box::into_raw(vec![0; len].into_boxed_slice()) as *mut u8
+    Box::into_raw(vec![0u8; len].into_boxed_slice()).cast::<u8>()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: usize) {
     let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
     let result = serde_json::from_slice::<Value>(&bytes);
-    if request == THREADS || request == THREAD_SCAN {
+    if rongjing::receive(request, status, result.as_ref().ok()) { return; }
+    if video::receive(request, status, result.as_ref().ok()) { return; }
+    if skills::receive(request, status, result.as_ref().ok()) { return; }
+    if history::receive(request, status, result.as_ref().ok()) { return; }
+    if visual::receive(request, status, result.as_ref().ok()) { return; }
+    if knowledge::receive(request, status, result.as_ref().ok()) { return; }
+    if publishing::receive(request, status, result.as_ref().ok()) { return; }
+    if request == RECOVERY_REVIEW {
+        if let (201, Ok(ref reply)) = (status, &result) {
+            if let (Some(thread), Some(turn)) = (reply["threadId"].as_str(), reply["turnId"].as_str()) {
+                RECOVERY_TURN.with(|current| current.replace(Some(turn.to_owned())));
+                request_thread(thread);
+                load_recovery();
+                return;
+            }
+        }
+        RECOVERY_PENDING.with(|pending| pending.set(false));
+        let message = result.as_ref().ok().and_then(|data| data["error"].as_str())
+            .unwrap_or("核对回合未确认，请打开原会话查看。");
+        set_text(RECOVERY_ERROR, message.as_ptr(), message.len());
+        return;
+    }
+    if request == RECOVERY_DISMISS {
+        if !RECOVERY_PENDING.with(|pending| pending.get()) {
+            return;
+        }
+        if status == 200 && result.as_ref().is_ok_and(|value| value["dismissed"].is_array()) {
+            load_recovery();
+        } else {
+            RECOVERY_PENDING.with(|pending| pending.set(false));
+            let message = "提醒未确认忽略，请重试。";
+            set_text(RECOVERY_ERROR, message.as_ptr(), message.len());
+        }
+        return;
+    }
+    if request == RECOVERY {
+        RECOVERY_PENDING.with(|pending| pending.set(false));
+        let rows = result.as_ref().ok().and_then(Value::as_array);
+        let html = match (status, rows) {
+            (200, Some(rows)) => recovery_notice(rows),
+            _ => "<p role=\"status\">无法检查上次会话。 <button type=\"button\" data-recheck-recovery>重新检查</button></p>".into(),
+        };
+        set_markup(RECOVERY_NOTICE, html.as_ptr(), html.len());
+        return;
+    }
+    if request == DRAFT_SNAPSHOT {
+        COMPOSER.with(|composer| {
+            let mut composer = composer.borrow_mut();
+            match result {
+                Ok(ref value) if status == 200 => composer.restore(value),
+                _ => composer.load_failed = true,
+            }
+        });
+        render_composer();
+        flush_drafts();
+        return;
+    }
+    let saved = status == 200 && result.as_ref().is_ok_and(|value| value["saved"] == true);
+    let error = result
+        .as_ref()
+        .ok()
+        .and_then(|value| value["error"].as_str())
+        .unwrap_or("草稿未保存，当前输入仍保留。");
+    if COMPOSER.with(|composer| composer.borrow_mut().finish_save(request, saved, error)) {
+        render_composer();
+        if saved {
+            flush_drafts();
+        }
+        return;
+    }
+    if receive_composer(request, status, result.as_ref().ok()) {
+        return;
+    }
+    let error = result
+        .as_ref()
+        .ok()
+        .and_then(|data| data["error"].as_str())
+        .unwrap_or("审批提交失败，请核对原请求后重试。");
+    let approved_response = status == 200 && result.as_ref().is_ok_and(|data| data["ok"] == true);
+    if APPROVALS.with(|approvals| {
+        approvals
+            .borrow_mut()
+            .finish(request, approved_response, error)
+    }) {
+        render_approvals();
+        return;
+    }
+    if request == THREAD_ACTION {
+        match (status, result) {
+            (200, Ok(_)) => {
+                show_thread_notice("");
+                let selected =
+                    OPEN_THREAD.with(|open| open.borrow().as_ref().map(|(_, id)| id.clone()));
+                if let Some(id) = selected {
+                    request_thread(&id);
+                }
+                for (path, id) in [
+                    ("/api/conversations?scan=1", THREAD_SCAN),
+                    ("/api/conversations?archived=1&scan=1", ARCHIVED_THREADS),
+                ] {
+                    get(path.as_ptr(), path.len(), id);
+                }
+            }
+            (_, Ok(data)) => show_thread_notice(data["error"].as_str().unwrap_or("会话操作失败")),
+            _ => show_thread_notice("会话操作失败"),
+        }
+        return;
+    }
+    if request == DIRECTORIES {
+        match (status, result) {
+            (200 | 201, Ok(data)) => show_directories(&data),
+            (_, Ok(data)) => {
+                show_directory_notice(data["error"].as_str().unwrap_or("目录登记未保存"))
+            }
+            _ => show_directory_notice("目录登记暂不可用"),
+        }
+        return;
+    }
+    if [THREADS, THREAD_SCAN, ARCHIVED_THREADS].contains(&request) {
+        let archived = request == ARCHIVED_THREADS;
         match (status, result) {
             (200, Ok(data))
                 if request == THREADS && data["threads"].as_array().is_some_and(Vec::is_empty) =>
@@ -56,9 +285,9 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
                 let path = "/api/conversations?scan=1";
                 get(path.as_ptr(), path.len(), THREAD_SCAN);
             }
-            (200, Ok(data)) => show_threads(&data),
+            (200, Ok(data)) => show_threads(&data, archived),
             _ => set_text(
-                THREAD_LIST,
+                if archived { ARCHIVE_LIST } else { THREAD_LIST },
                 "会话列表读取失败".as_ptr(),
                 "会话列表读取失败".len(),
             ),
@@ -67,6 +296,9 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
     }
     if request == BOOTSTRAP {
         if let (200, Ok(state)) = (status, result) {
+            rongjing::workspace(&state);
+            video::workspace(&state);
+            publishing::workspace(&state);
             if let Some(name) = state["settings"]["workspaceName"].as_str() {
                 set_text(WORKSPACE_TITLE, name.as_ptr(), name.len());
             }
@@ -84,26 +316,50 @@ pub unsafe extern "C" fn receive(request: u32, status: u32, ptr: *mut u8, len: u
             let html;
             match (status, result) {
                 (200, Ok(ref item)) if item["thread"]["id"] == id => {
+                    COMPOSER.with(|composer| composer.borrow_mut().update(&id, item));
+                    acknowledge_restored_queues();
+                    render_composer();
                     let title = thread_title(&item["thread"]);
-                    html = transcript::render(&id, item);
+                    LIVE.with(|live| live.borrow_mut().apply_history(item));
+                    html = COMPOSER.with(|composer| {
+                        let composer = composer.borrow();
+                        transcript::render(
+                            &id,
+                            item,
+                            composer.get(&id).map(|draft| &draft.preview_tokens),
+                        )
+                    });
                     set_text(THREAD_TITLE, title.as_ptr(), title.len());
+                }
+                _ if LIVE.with(|live| live.borrow().ready()) => {
+                    show_thread_notice("会话记录刷新失败");
+                    return;
                 }
                 _ => html = "<p role=\"status\">会话记录读取失败。</p>".to_owned(),
             }
             set_markup(TRANSCRIPT, html.as_ptr(), html.len());
+            render_live();
         }
         return;
     }
-    let notice = match (status, result) {
-        (200, Ok(status)) => match status["state"].as_str() {
-            Some("ready") => "已连接 AI",
-            Some("signed-out") => "连接 AI",
-            Some("unsupported-account") => "当前账号类型不可用",
-            _ => "内置 Codex 引擎不可用",
-        },
-        _ => "原生账户连接失败，请重试",
+    ACCOUNT_LOADING.with(|loading| loading.set(false));
+    let (notice, actions) = match (status, result.as_ref()) {
+        (200, Ok(status)) => {
+            COMPOSER.with(|composer| composer.borrow_mut().update_models(&status));
+            render_composer();
+            ACCOUNT_LOGIN_PENDING.with(|pending| pending.set(status["state"] == "logging-in"));
+            match status["state"].as_str() {
+                Some("ready") => ("已连接 AI", ""),
+                Some("signed-out") => (status["error"].as_str().unwrap_or(""), "<button type=\"button\" data-codex-login>连接 AI</button>"),
+                Some("logging-in") => ("请在浏览器完成登录", "<button type=\"button\" data-codex-login-cancel>取消登录</button>"),
+                Some("unsupported-account") => ("当前账号类型不可用", ""),
+                _ => ("内置 Codex 引擎不可用", ""),
+            }
+        }
+        _ => ("原生账户连接失败", "<button type=\"button\" data-codex-account-retry>重试</button>"),
     };
     set_text(ACCOUNT_NOTICE, notice.as_ptr(), notice.len());
+    set_markup(ACCOUNT_ACTIONS, actions.as_ptr(), actions.len());
 }
 
 #[no_mangle]
@@ -118,19 +374,489 @@ fn request_thread(id: &str) {
     if !thread_id(id) {
         return;
     }
-    let request = NEXT_REQUEST.with(|next| {
-        let request = next.get();
-        next.set(request.checked_add(1).unwrap_or(100));
-        request
+    let request = next_request();
+    let changed = OPEN_THREAD.with(|open| {
+        open.borrow()
+            .as_ref()
+            .is_none_or(|(_, current)| current != id)
     });
     OPEN_THREAD.with(|open| open.replace(Some((request, id.to_owned()))));
     let path = format!("/api/conversations/{id}");
     unsafe {
+        if changed {
+            flush_drafts();
+            history::save_notice("");
+            COMPOSER.with(|composer| composer.borrow_mut().selection += 1);
+            render_composer();
+            LIVE.with(|timeline| timeline.replace(live::Timeline::new(request)));
+            APPROVALS.with(|approvals| approvals.replace(approvals::Approvals::new(request)));
+            render_approvals();
+            set_markup(TRANSCRIPT, "".as_ptr(), 0);
+            render_live();
+            let events = format!("{path}/events");
+            subscribe_events(events.as_ptr(), events.len(), request);
+        }
         get(path.as_ptr(), path.len(), request);
     }
 }
 
-fn show_threads(data: &Value) {
+#[no_mangle]
+pub unsafe extern "C" fn receive_event(generation: u32, ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(event) = serde_json::from_slice::<Value>(&bytes) else {
+        return;
+    };
+    let Some(thread) = OPEN_THREAD.with(|open| open.borrow().as_ref().map(|(_, id)| id.clone()))
+    else {
+        return;
+    };
+    if event["params"]["threadId"] != thread {
+        return;
+    }
+    let accepted = LIVE.with(|live| live.borrow().accepts(generation, &event));
+    if accepted
+        && COMPOSER.with(|composer| composer.borrow_mut().event(&thread, &event))
+    {
+        render_composer();
+    }
+    if APPROVALS.with(|approvals| approvals.borrow_mut().receive(generation, &event)) {
+        render_approvals();
+    }
+    let refresh_compact = accepted && event["method"] == "turn/started"
+        && COMPOSER.with(|composer| composer.borrow().get(&thread).is_some_and(|draft| draft.compacting()));
+    let refresh = LIVE.with(|live| live.borrow_mut().receive(generation, &event)) || refresh_compact;
+    render_live();
+    if refresh {
+        request_thread(&thread);
+        if event["method"] == "turn/completed" && RECOVERY_TURN.with(|current| {
+            let mut current = current.borrow_mut();
+            if current.as_deref().is_some_and(|turn| event["params"]["turn"]["id"] == turn) {
+                current.take();
+                true
+            } else {
+                false
+            }
+        }) {
+            load_recovery();
+        }
+    }
+}
+
+fn render_live() {
+    let markup = LIVE.with(|live| live.borrow().render());
+    unsafe {
+        set_markup(LIVE_TRANSCRIPT, markup.as_ptr(), markup.len());
+    }
+}
+
+fn selected_thread() -> Option<String> {
+    OPEN_THREAD.with(|open| open.borrow().as_ref().map(|(_, id)| id.clone()))
+}
+
+fn render_composer() {
+    let current = selected_thread();
+    let state = COMPOSER
+        .with(|composer| {
+            let composer = composer.borrow();
+            let draft = current.as_deref().and_then(|id| composer.get(id));
+        let files: Vec<_> = draft.into_iter().flat_map(|draft| draft.attachments.iter().map(|item| {
+            let path = item["path"].as_str().unwrap_or_default();
+            let preview = if item["type"] == "localImage" {
+                current.as_ref().map(|id| transcript::image_url(id,path,Some(&draft.preview_tokens)))
+            } else { None };
+            serde_json::json!({"name":item["name"],"preview":preview,"skill":item["type"] == "skill",
+                "knowledgeReference":item["type"] == "knowledgeReference"})
+        })).collect();
+        serde_json::json!({"enabled":draft.is_some_and(|draft| draft.enabled),"selection":composer.selection,"thread":current,"attachments":files,"storedDraftReady":composer.loaded,
+            "execution":draft.and_then(|draft| composer.execution_state(draft)),
+            "legacyPermissions":draft.map(|draft| &draft.legacy_policy["permissions"]),"legacyNotice":draft.map(|draft| draft.legacy_notice.as_str()),
+            "disabled":draft.is_some_and(|draft| !draft.can_send()),
+            "canCompact":draft.is_some_and(|draft| draft.can_compact()),
+            "compacting":draft.is_some_and(|draft| draft.compacting()),
+            "steering":draft.is_some_and(|draft| draft.steering()),
+            "retrying":draft.is_some_and(|draft| draft.retrying()),
+            "canQueue":draft.is_some_and(|draft| draft.can_queue()),
+            "queue":draft.map(|draft| draft.queue_item()),
+            "queueError":draft.map(|draft| draft.queue_error()),
+            "cancelledQueue":draft.and_then(|draft| draft.cancelled_queue()),
+            "canRestoreQueue":draft.is_some_and(|draft| draft.can_restore_cancelled()),
+            "cancelling":draft.is_some_and(|draft| draft.cancelling()),
+            "canStop":draft.is_some_and(|draft| draft.can_stop()),
+            "stopping":draft.is_some_and(|draft| draft.stopping()),
+            "text":draft.map(|draft| draft.text.as_str()).unwrap_or_default(),
+            "error":draft.map(|draft| {
+                if !draft.error.is_empty() { draft.error.as_str() }
+                else if !draft.save_error.is_empty() { draft.save_error.as_str() }
+                else if composer.load_failed { "草稿记录暂不可读，当前输入仍保留。" }
+                else { "" }
+            }).unwrap_or_default()})
+        })
+        .to_string();
+    unsafe {
+        set_composer(state.as_ptr(), state.len());
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn change_attachments(selection: u32, ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let (Some(id), Ok(action)) = (selected_thread(), serde_json::from_slice(&bytes)) else {
+        return;
+    };
+    COMPOSER.with(|composer| {
+        let mut composer = composer.borrow_mut();
+        if composer.selection == selection {
+            composer.change_attachments(&id, &action);
+        }
+    });
+    render_composer();
+    flush_drafts();
+}
+
+fn receive_composer(request: u32, status: u32, value: Option<&Value>) -> bool {
+    let message = value
+        .and_then(|value| value["error"].as_str())
+        .unwrap_or("提交结果未确认，请查看会话记录后重试。");
+    let created = COMPOSER.with(|composer| {
+        let mut composer = composer.borrow_mut();
+        if composer
+            .creating
+            .is_some_and(|(pending, _)| pending == request)
+        {
+            return composer
+                .creating
+                .take()
+                .map(|(_, selection)| selection == composer.selection);
+        }
+        None
+    });
+    if let Some(select) = created {
+        if let Some(value) =
+            value.filter(|value| status == 201 && value["link"]["rustReadOnly"] == true)
+        {
+            if let Some(id) = value["thread"]["id"].as_str().filter(|id| thread_id(id)) {
+                COMPOSER.with(|composer| composer.borrow_mut().update(id, value));
+                show_directory_notice("");
+                if select {
+                    request_thread(id);
+                }
+                return true;
+            }
+        }
+        show_directory_notice(message);
+        return true;
+    }
+    let cancelled = value.filter(|value| status == 200 && value["cancelled"] == true);
+    if let Some(owner) = COMPOSER.with(|composer| composer.borrow_mut().finish_cancel_queue(request, cancelled, status == 0, message)) {
+        if selected_thread().as_deref() == Some(owner.as_str()) {
+            render_composer();
+            request_thread(&owner);
+        }
+        flush_drafts();
+        return true;
+    }
+    let stopped = status == 200 && value.is_some_and(|value| value["ok"] == true);
+    if let Some(owner) = COMPOSER.with(|composer| composer.borrow_mut().finish_compact(request, stopped, message)) {
+        if selected_thread().as_deref() == Some(owner.as_str()) {
+            render_composer();
+            request_thread(&owner);
+        }
+        return true;
+    }
+    if let Some(owner) = COMPOSER.with(|composer| composer.borrow_mut().finish_stop(request, stopped)) {
+        if selected_thread().as_deref() == Some(owner.as_str()) {
+            let warning = value.and_then(|value| value["warning"].as_str()).unwrap_or_default();
+            show_thread_notice(if stopped { warning } else { message });
+            render_composer();
+            request_thread(&owner);
+        }
+        return true;
+    }
+    let sent = matches!(status, 200 | 201) && value.is_some_and(|value| value["turnId"].is_string());
+    let queued = status == 200 && value.is_some_and(|value| value["queued"] == true);
+    let policy_changed = status == 409 && value.is_some_and(|value| value["code"] == "legacyPolicyChanged");
+    if let Some(owner) =
+        COMPOSER.with(|composer| composer.borrow_mut().finish(request, sent || queued, message, policy_changed))
+    {
+        if selected_thread().as_deref() == Some(owner.as_str()) {
+            render_composer();
+            if let Some(warning) = value.and_then(|value| value["warning"].as_str()) {
+                show_thread_notice(warning);
+            }
+            if sent || queued || policy_changed {
+                request_thread(&owner);
+            }
+        }
+        flush_drafts();
+        if sent {
+            let list = "/api/conversations?scan=1";
+            unsafe {
+                get(list.as_ptr(), list.len(), THREAD_SCAN);
+            }
+        }
+        return true;
+    }
+    false
+}
+
+#[no_mangle]
+pub extern "C" fn flush_drafts() {
+    acknowledge_restored_queues();
+    let saves = COMPOSER.with(|composer| composer.borrow_mut().saves());
+    for (request, value) in saves {
+        let body = value.to_string();
+        unsafe {
+            patch(
+                DRAFT_PATH.as_ptr(),
+                DRAFT_PATH.len(),
+                body.as_ptr(),
+                body.len(),
+                request,
+            );
+        }
+    }
+}
+
+fn acknowledge_restored_queues() {
+    let restored = COMPOSER.with(|composer| composer.borrow_mut().restored_queue_acks());
+    for (thread, queue) in restored {
+        let path = format!("/api/conversations/{thread}/queue?id={queue}&restored=1");
+        unsafe { delete_request(path.as_ptr(), path.len(), next_request()) };
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn create_conversation(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(cwd) = std::str::from_utf8(&bytes) else {
+        return;
+    };
+    if cwd.is_empty() {
+        return;
+    }
+    request_conversation(serde_json::json!({"cwd":cwd}));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn create_publishing_conversation(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else { return };
+    if input["projectId"].as_str().is_some_and(thread_id) && input["cwd"].as_str().is_some() {
+        request_conversation(input);
+    }
+}
+
+fn request_conversation(input: Value) {
+    let request = next_request();
+    let accepted = COMPOSER.with(|composer| {
+        let mut composer = composer.borrow_mut();
+        if composer.creating.is_some() {
+            return false;
+        }
+        composer.creating = Some((request, composer.selection));
+        true
+    });
+    if !accepted {
+        return;
+    }
+    show_directory_notice("正在新建会话…");
+    send_approval(
+        "/api/conversations",
+        &input.to_string(),
+        request,
+    );
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn set_draft(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    if let (Some(id), Ok(text)) = (selected_thread(), std::str::from_utf8(&bytes)) {
+        let updating_queue = COMPOSER.with(|composer| {
+            let mut composer = composer.borrow_mut();
+            composer.set_text(&id, text);
+            composer.get(&id).is_some_and(|draft| draft.cancelled_queue().is_some())
+        });
+        if updating_queue { render_composer(); }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn select_execution(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let (Some(id), Ok(value)) = (selected_thread(), serde_json::from_slice::<Value>(&bytes)) else { return; };
+    COMPOSER.with(|composer| composer.borrow_mut().select_execution(&id, &value));
+    render_composer();
+    flush_drafts();
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn send_draft(ptr: *mut u8, len: usize) {
+    submit_draft(ptr, len, false);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn queue_draft(ptr: *mut u8, len: usize) {
+    submit_draft(ptr, len, true);
+}
+
+unsafe fn submit_draft(ptr: *mut u8, len: usize, queue: bool) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let (Some(id), Ok(submission)) = (selected_thread(), std::str::from_utf8(&bytes)) else {
+        return;
+    };
+    if !thread_id(submission) {
+        return;
+    }
+    let request = next_request();
+    if let Some((action, body)) =
+        COMPOSER.with(|composer| composer.borrow_mut().send(&id, submission, request, queue))
+    {
+        render_composer();
+        send_approval(
+            &format!("/api/conversations/{id}/{action}"),
+            &body.to_string(),
+            request,
+        );
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn cancel_queued_turn() {
+    let Some(id) = selected_thread() else { return; };
+    if COMPOSER.with(|composer| composer.borrow_mut().restore_cancelled_queue(&id)) {
+        render_composer();
+        flush_drafts();
+        return;
+    }
+    let request = next_request();
+    if let Some(queue) = COMPOSER.with(|composer| composer.borrow_mut().cancel_queue(&id, request)) {
+        render_composer();
+        let path = format!("/api/conversations/{id}/queue?id={queue}");
+        unsafe { delete_request(path.as_ptr(), path.len(), request) };
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn stop_turn() {
+    let Some(id) = selected_thread() else { return; };
+    let request = next_request();
+    if let Some(turn) = COMPOSER.with(|composer| composer.borrow_mut().stop(&id, request)) {
+        render_composer();
+        send_approval(&format!("/api/conversations/{id}/interrupt"),
+            &serde_json::json!({"expectedTurnId":turn}).to_string(), request);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn compact_thread() {
+    let Some(id) = selected_thread() else { return; };
+    let request = next_request();
+    if COMPOSER.with(|composer| composer.borrow_mut().compact(&id, request)) {
+        render_composer();
+        send_approval(&format!("/api/conversations/{id}/compact"), "{}", request);
+    }
+}
+
+fn next_request() -> u32 {
+    NEXT_REQUEST.with(|next| {
+        let request = next.get();
+        next.set(request.checked_add(1).unwrap_or(100));
+        request
+    })
+}
+
+fn render_approvals() {
+    let markup = APPROVALS.with(|approvals| approvals.borrow().render());
+    unsafe {
+        set_markup(APPROVAL_PANEL, markup.as_ptr(), markup.len());
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn respond_to_approval(generation: u32, key: u32, accept: bool) {
+    let Some(thread) = OPEN_THREAD.with(|open| open.borrow().as_ref().map(|(_, id)| id.clone()))
+    else {
+        return;
+    };
+    let request = next_request();
+    let Some((path, body)) = APPROVALS.with(|approvals| {
+        approvals
+            .borrow_mut()
+            .submit(&thread, generation, key, accept, request)
+    }) else {
+        return;
+    };
+    render_approvals();
+    send_approval(&path, &body, request);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn submit_approval_form(generation: u32, key: u32, ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(fields) = serde_json::from_slice::<Value>(&bytes) else {
+        return;
+    };
+    let Some(thread) = OPEN_THREAD.with(|open| open.borrow().as_ref().map(|(_, id)| id.clone()))
+    else {
+        return;
+    };
+    let request = next_request();
+    let reply = APPROVALS.with(|approvals| {
+        approvals
+            .borrow_mut()
+            .submit_form(&thread, generation, key, &fields, request)
+    });
+    render_approvals();
+    if let Some((path, body)) = reply {
+        send_approval(&path, &body, request);
+    }
+}
+
+fn send_approval(path: &str, body: &str, request: u32) {
+    unsafe {
+        post(
+            path.as_ptr(),
+            path.len(),
+            body.as_ptr(),
+            body.len(),
+            request,
+        );
+    }
+}
+
+fn recovery_id(id: &str) -> bool {
+    (1..=128).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+fn recovery_notice(rows: &[Value]) -> String {
+    let mut list = String::new();
+    let mut count = 0;
+    for row in rows {
+        let Some(id) = row["threadId"].as_str().filter(|id| thread_id(id)) else {
+            continue;
+        };
+        let title = transcript::escape(row["title"].as_str().unwrap_or("会话"));
+        let reason = transcript::escape(row["reason"].as_str().unwrap_or("请查看原会话。"));
+        write!(&mut list, "<li><button type=\"button\" class=\"session-item\" data-thread=\"{id}\">{title}</button> <span>{reason}</span>").unwrap();
+        if let Some(id) = row["id"].as_str().filter(|id| recovery_id(id)) {
+            if row["canReview"] == true {
+                let (action, label) = if row["state"] == "ready" {
+                    ("continue", "继续任务")
+                } else { ("review", "核对进度") };
+                write!(&mut list, " <button type=\"button\" data-{action}-recovery=\"{id}\">{label}</button>").unwrap();
+            }
+            write!(&mut list, " <button type=\"button\" data-dismiss-recovery=\"{id}\" aria-label=\"忽略 {title}\">忽略</button>").unwrap();
+        }
+        list.push_str("</li>");
+        count += 1;
+    }
+    if count == 0 {
+        return String::new();
+    }
+    format!("<details><summary>查看待恢复会话（{count}）</summary><ul>{list}</ul><button type=\"button\" data-dismiss-all-recovery>全部忽略</button><p id=\"recovery-error\" role=\"status\"></p></details>")
+}
+
+fn show_threads(data: &Value, archived: bool) {
     let Some(threads) = data["threads"].as_array() else {
         return;
     };
@@ -143,21 +869,76 @@ fn show_threads(data: &Value) {
         first.get_or_insert(id);
         write!(
             &mut list,
-            "<button type=\"button\" class=\"session-item\" data-thread=\"{id}\">{}</button>",
+            "<div class=\"session-row\"><button type=\"button\" class=\"session-item\" data-thread=\"{id}\">{}</button>",
             transcript::escape(thread_title(thread))
         )
         .expect("string formatting");
+        if archived {
+            write!(
+                &mut list,
+                "<button type=\"button\" data-action=\"restore\" data-id=\"{id}\">恢复</button>"
+            )
+            .unwrap();
+        } else {
+            write!(&mut list, "<button type=\"button\" data-action=\"rename\" data-id=\"{id}\">重命名</button><button type=\"button\" data-action=\"archive\" data-id=\"{id}\">归档</button>").unwrap();
+        }
+        list.push_str("</div>");
     }
     if list.is_empty() {
         list = "<p class=\"empty-sessions\">暂无会话</p>".to_owned();
     }
     unsafe {
-        set_markup(THREAD_LIST, list.as_ptr(), list.len());
+        set_markup(
+            if archived { ARCHIVE_LIST } else { THREAD_LIST },
+            list.as_ptr(),
+            list.len(),
+        );
     }
-    if OPEN_THREAD.with(|open| open.borrow().is_none()) {
+    if !archived && OPEN_THREAD.with(|open| open.borrow().is_none()) {
         if let Some(first) = first {
             request_thread(first);
         }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn manage_thread(ptr: *mut u8, len: usize) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
+        return;
+    };
+    let Some(id) = input["id"].as_str().filter(|id| thread_id(id)) else {
+        return;
+    };
+    let action = input["action"].as_str().unwrap_or_default();
+    let body = match action {
+        "rename" => serde_json::json!({"name":input["name"]}),
+        "archive" => serde_json::json!({"confirmed":input["confirmed"]}),
+        "restore" => serde_json::json!({}),
+        _ => return,
+    }
+    .to_string();
+    let path = format!("/api/conversations/{id}/native/{action}");
+    post(
+        path.as_ptr(),
+        path.len(),
+        body.as_ptr(),
+        body.len(),
+        THREAD_ACTION,
+    );
+}
+
+fn show_thread_notice(text: &str) {
+    unsafe {
+        set_text(THREAD_NOTICE, text.as_ptr(), text.len());
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn load_archived_threads() {
+    let path = "/api/conversations?archived=1&scan=1";
+    unsafe {
+        get(path.as_ptr(), path.len(), ARCHIVED_THREADS);
     }
 }
 
@@ -182,4 +963,68 @@ fn thread_id(id: &str) -> bool {
                 value.is_ascii_hexdigit()
             }
         })
+}
+
+#[no_mangle]
+pub extern "C" fn request_directory() {
+    unsafe {
+        pick_directory();
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn directory_picked(ptr: *mut u8, len: usize, success: bool) {
+    let bytes = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    if !success {
+        show_directory_notice("无法打开项目目录选择器");
+        return;
+    }
+    if let Ok(path) = std::str::from_utf8(&bytes) {
+        if !path.is_empty() {
+            let data = serde_json::json!({"cwd":path}).to_string();
+            post(
+                DIRECTORY_PATH.as_ptr(),
+                DIRECTORY_PATH.len(),
+                data.as_ptr(),
+                data.len(),
+                DIRECTORIES,
+            );
+        }
+    }
+}
+
+fn show_directories(data: &Value) {
+    let mut list = String::new();
+    for directory in data["directories"].as_array().into_iter().flatten() {
+        let Some(name) = directory["name"].as_str() else {
+            continue;
+        };
+        let title = directory["cwd"].as_str().unwrap_or("");
+        write!(
+            list,
+            "<div class=\"source-directory\" title=\"{}\">{}",
+            transcript::escape(title),
+            transcript::escape(name)
+        )
+        .expect("string formatting");
+        if directory["status"] == "available" && !title.is_empty() {
+            write!(
+                list,
+                " <button type=\"button\" data-create-cwd=\"{}\">新建只读会话</button>",
+                transcript::escape(title)
+            )
+            .unwrap();
+        }
+        list.push_str("</div>");
+    }
+    unsafe {
+        set_markup(DIRECTORY_LIST, list.as_ptr(), list.len());
+    }
+    show_directory_notice("");
+}
+
+fn show_directory_notice(text: &str) {
+    unsafe {
+        set_text(DIRECTORY_NOTICE, text.as_ptr(), text.len());
+    }
 }
