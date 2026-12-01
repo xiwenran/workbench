@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { KnowledgeApiError, knowledgeApi, type KnowledgeSavePreview, type KnowledgeSaveResult, type KnowledgeMocPreview, type EchoSyncRoutes, type EchoSyncPreview } from "../lib/knowledge-api.js";
 import { projectContentApi, type ProjectContentItem } from "../lib/project-content-api.js";
+import { isTauriRuntime } from "../lib/tauri-bridge.js";
+import type { KnowledgePreparationHandoff } from "../lib/conversation-api.js";
 
 export interface KnowledgeSaveHandoff { requestId: string; projectId: string; contentId: string; createdAt: number; suggestedDirectory?: string; suggestedName?: string; directorySuggestion?: string; hostSyncRouteId?: string }
-export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { projectId: string; handoff?: KnowledgeSaveHandoff | null; onHandoffConsumed?: (requestId: string) => void }) {
+export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed, onPreparation }: { projectId: string; handoff?: KnowledgeSaveHandoff | null; onHandoffConsumed?: (requestId: string) => void; onPreparation?: (value: KnowledgePreparationHandoff) => void }) {
   const [contents, setContents] = useState<ProjectContentItem[]>([]);
   const [pipelineConstraint, setPipelineConstraint] = useState<{ targetPath: string; layer: string } | null>(null);
   const [pipelineChecking, setPipelineChecking] = useState(false);
@@ -22,7 +24,7 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
   const [anchors, setAnchors] = useState<string[]>([]); const [anchor, setAnchor] = useState("");
   const [name, setName] = useState("");
   const [preview, setPreview] = useState<KnowledgeSavePreview | null>(null);
-  const [result, setResult] = useState<KnowledgeSaveResult | null>(null);
+  const [result, setResult] = useState<(KnowledgeSaveResult & { backupPath?: string; receiptPath?: string }) | null>(null);
   const [mocPaths, setMocPaths] = useState<string[] | null>(null);
   const [mocPath, setMocPath] = useState("");
   const [mocPreview, setMocPreview] = useState<Extract<KnowledgeMocPreview, { status: "preview" }> | null>(null);
@@ -56,6 +58,8 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
   }
   const current = (id: number) => mounted.current && id === revision.current;
   const sectionMode = operation === "pitfall" || operation === "standard";
+  const boundRoute = contents.find(item => item.id === contentId)?.source?.hostSyncContext?.routeId;
+  const allowedSyncRoutes = syncRoutes?.routes.filter(route => !boundRoute || route.routeId === boundRoute) ?? [];
   async function readSections(target: string, type: "pitfall" | "standard", id: number) {
     setAnchors([]); setAnchor("");
     if (!directories.some(dir => dir === "." || target.startsWith(dir + "/"))) throw new Error(`目标 ${target} 不在已授权目录内，本次不会读取或写入；请先在设置中明确授权对应目录。`);
@@ -135,19 +139,29 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
   return <section className="knowledge-library-panel" aria-label="草稿确认入库">
     <h4>把项目草稿存为知识页</h4>
     
-    <p className="muted">{operation === "sync" ? "本次只写入固定映射所指定的知识区，区外内容保持。来源规则、映射、稿件或知识页变化后需要重新预览。" : sectionMode ? "本次在已有知识页的选定章节末尾补充。原记录流程可能统一行尾格式，请核对完整原文、新增内容、最终正文与差异；原文变化后需要重新预览。" : operation === "replace_zone" ? "本次只更新选中页面已有的当前状态区，区外内容保持。原文变化后需要重新预览；页面缺少当前状态区时无法更新。" : operation === "append" ? "本次只在选中的已有知识页末尾追加，原文保留。其他程序修改页面后需要重新预览；若写入期间出现变化，会提示核对文件。" : "本次新建这一篇，不改变知识库只读连接。"} 保存成功后可另行确认加入已有项目导航页。此处用于手动保存草稿；收件箱条目可通过沉淀入口逐条审阅确认。</p>
+    <p className="muted">{operation === "sync" ? "核对原规则、完整草稿和固定同步区后确认写入。来源规则、映射、稿件或知识页变化后需要重新预览。" : sectionMode ? "本次在已有知识页的选定章节末尾补充。原记录流程可能统一行尾格式，请核对完整原文、新增内容、最终正文与差异；原文变化后需要重新预览。" : operation === "replace_zone" ? "本次只更新选中页面已有的当前状态区，区外内容保持。原文变化后需要重新预览；页面缺少当前状态区时无法更新。" : operation === "append" ? "本次只在选中的已有知识页末尾追加，原文保留。其他程序修改页面后需要重新预览；若写入期间出现变化，会提示核对文件。" : "本次新建这一篇，不改变知识库只读连接。"}{operation !== "sync" && " 保存成功后可另行确认加入已有项目导航页。此处用于手动保存草稿；收件箱条目可通过沉淀入口逐条审阅确认。"}</p>
     {pipelineConstraint && <p role="status">此管线稿件用于新建记录，允许目标：{pipelineConstraint.targetPath}。</p>}
     {connectionNotice && <p className="muted" role="status">{connectionNotice}</p>}
     {!projectId ? <p>请先选择一个工作台项目，再读取已保存的草稿。</p> : <>
       <button className="ghost-button" disabled={busy} onClick={() => void run(refresh)}>刷新项目草稿与目录</button>
       <label className="field-label">保存方式<WorkbenchSelect label="知识页保存方式" value={operation} disabled={busy || pipelineChecking || !!pipelineConstraint} onChange={(value) => { clear(); setOperation(value as typeof operation); setExistingPath(""); setAnchors([]); setAnchor(""); setRouteId(""); setSyncRoutes(null); if (value === "sync") void run(async id => { const routes = await knowledgeApi.syncRoutes(); if (current(id)) setSyncRoutes(routes); }); if (value === "standard") { setExistingPath("规范/内容系统总规范.md"); void run(id => readSections("规范/内容系统总规范.md", "standard", id)); } }} options={[{ value: "create_only", label: "新建一篇知识页" }, { value: "append", label: "追加到已有知识页" }, { value: "replace_zone", label: "更新当前状态区" }, { value: "pitfall", label: "记录项目踩坑" }, { value: "standard", label: "补充内容规范" }, { value: "sync", label: "同步规则对应的知识区" }]} /></label>
-      <label className="field-label">项目草稿<WorkbenchSelect label="入库项目草稿" value={contentId} disabled={busy} onChange={(value) => { clear(); setContentId(value); }} options={[{ value: "", label: "选择已保存的文字草稿" }, ...contents.map(item => ({ value: item.id, label: item.title }))]} /></label>
+      <label className="field-label">项目草稿<WorkbenchSelect label="入库项目草稿" value={contentId} disabled={busy} onChange={(value) => { clear(); setContentId(value); const bound = contents.find(item => item.id === value)?.source?.hostSyncContext?.routeId; if (bound) { setOperation("sync"); setRouteId(bound); void run(async id => { const routes = await knowledgeApi.syncRoutes(); if (current(id)) setSyncRoutes(routes); }); } }} options={[{ value: "", label: "选择已保存的文字草稿" }, ...contents.map(item => ({ value: item.id, label: item.title }))]} /></label>
       {!busy && !connectionNotice && !contents.length && <p>当前项目没有已保存的会话文字草稿。</p>}
       {operation === "sync" ? <>
         
         {syncRoutes && <p role="status">{syncRoutes.reason}</p>}
-        <label className="field-label">固定同步关系<WorkbenchSelect label="固定同步关系" value={routeId} disabled={busy || !syncRoutes?.routes.length} onChange={value => { clear(); setRouteId(value); }} options={[{ value: "", label: "选择已授权的规则来源与知识区" }, ...(syncRoutes?.routes ?? []).map(route => ({ value: route.routeId, label: `${route.sourceFile} · ${route.section} → ${route.article} · ${route.zone}` }))]} /></label>
-        <button className="ghost-button" disabled={busy || !contentId || !routeId} onClick={() => void run(async id => {
+        {isTauriRuntime() && syncRoutes?.sourceConfigured === false && <button className="ghost-button" disabled={busy} onClick={() => void run(async id => {
+          if (!await knowledgeApi.pickSyncSource() || !current(id)) return;
+          setRouteId(""); setPreview(null); setSyncPreview(null); setResult(null);
+          const routes = await knowledgeApi.syncRoutes();
+          if (current(id)) setSyncRoutes(routes);
+        })}>选择规则维护项目目录</button>}
+        <label className="field-label">固定同步关系<WorkbenchSelect label="固定同步关系" value={routeId} disabled={busy || !allowedSyncRoutes.length} onChange={value => { clear(); setRouteId(value); }} options={[{ value: "", label: "选择已授权的规则来源与知识区" }, ...allowedSyncRoutes.map(route => ({ value: route.routeId, label: `${route.sourceFile} · ${route.section} → ${route.article} · ${route.zone}` }))]} /></label>
+        {isTauriRuntime() && onPreparation && <button className="ghost-button" disabled={busy || !allowedSyncRoutes.some(route => route.routeId === routeId)} onClick={() => void run(async id => {
+          const value = await knowledgeApi.startSyncDraft({ projectId, routeId });
+          if (current(id)) onPreparation(value);
+        })}>打开会话整理同步稿</button>}
+        <button className="ghost-button" disabled={busy || !contentId || !allowedSyncRoutes.some(route => route.routeId === routeId)} onClick={() => void run(async id => {
           setPreview(null); setSyncPreview(null); setResult(null); setRelationshipChecked(false); clearMoc();
           const value = await knowledgeApi.syncPreview({ projectId, contentId, routeId });
           if (current(id)) { setSyncPreview(value); setPreview(value); }
@@ -171,6 +185,8 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
     {busy && <p role="status">正在处理知识页…</p>}
     {error && <p role="alert">{saveFailure?.stage === "update_unverified" ? "知识页更新结果待核对：" : "知识页保存未完成："}{error}</p>}
     {saveFailure?.stage === "update_unverified" && <p role="alert">更新结果尚未核实，请核对文件，本次不会自动重试。</p>}
+    {saveFailure?.backupPath && <p>原文恢复副本：{saveFailure.backupPath}</p>}
+    {saveFailure?.receiptPath && <p>写入回执：{saveFailure.receiptPath}</p>}
     {saveFailure?.target && <div role="alert"><p>本次目标：{saveFailure.target}</p>{saveFailure.stage !== "update_unverified" && <p>{saveFailure.stage === "not_written" ? "本次未写入，请重新预览。" : saveFailure.stage === "append_partial" ? "可能已追加部分内容，请核对文件后再决定后续处理。" : saveFailure.stage === "appended_unverified" ? "追加已经执行，最终结果尚未核实，请核对文件。" : "保存结果尚未核实，请核对文件。"}</p>}</div>}
     {!!partial.length && <div role="alert"><p>本次创建曾到达以下目标；文件可能未完整写入或路径已变化，请核对后再决定后续处理：</p><ul>{partial.map((entry) => <li key={entry}>{entry}</li>)}</ul></div>}
     {preview && <section className="knowledge-library-panel__preview" aria-label="单篇知识页保存预览">
@@ -181,11 +197,11 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
         <p>会话来源：{syncPreview.draftSource?.threadId ?? "未记录会话标识"}；回合：{syncPreview.draftSource?.turnId ?? "未记录回合标识"}</p>
         <pre aria-label="同步稿件完整正文"><code>{syncPreview.draftContent}</code></pre>
         <p>目标知识页：{syncPreview.route.article}；固定同步区：{syncPreview.route.zone}</p>
-        <label><input type="checkbox" checked={relationshipChecked} disabled={busy} onChange={event => setRelationshipChecked(event.target.checked)} />我已核对稿件与这段来源规则的关系，并确认面向本人阅读的内容适合这个知识区。</label>
+        <label className="field-label checkbox-field"><input type="checkbox" checked={relationshipChecked} disabled={busy} onChange={event => setRelationshipChecked(event.target.checked)} />我已核对稿件与这段来源规则的关系，并确认面向本人阅读的内容适合这个知识区。</label>
       </div>}
       <p>本次仅{syncPreview ? "更新上述固定同步区" : preview.operation === "section_append" ? "补充选定章节" : preview.operation === "replace_zone" ? "更新当前状态区" : preview.operation === "append" ? "追加到" : "新建"}：{preview.target}</p>
       {preview.operation === "section_append" && <><p>目标章节：{preview.anchor}</p><p>更新前完整原文：</p><pre aria-label="章节追加前原文"><code>{preview.originalContent}</code></pre><p>本次新增内容：</p><pre aria-label="本次新增内容"><code>{preview.addedContent}</code></pre><p>最终完整正文（{preview.bytes} 字节）：</p><pre aria-label="保存后完整正文"><code>{preview.content}</code></pre><details><summary>查看章节追加差异</summary><pre aria-label="章节追加差异"><code>{preview.diff}</code></pre></details></>}
-      {preview.operation === "replace_zone" && <><p>更新前完整原文：</p><pre aria-label="更新前完整原文"><code>{preview.originalContent}</code></pre><p>更新后完整正文（{preview.bytes} 字节）：</p><pre aria-label="保存后完整正文"><code>{preview.content}</code></pre><details><summary>查看当前状态区更新差异</summary><pre aria-label="当前状态区更新差异"><code>{preview.diff}</code></pre></details></>}
+      {preview.operation === "replace_zone" && <><p>更新前完整原文：</p><pre aria-label="更新前完整原文"><code>{preview.originalContent}</code></pre><p>更新后完整正文（{preview.bytes} 字节）：</p><pre aria-label="保存后完整正文"><code>{preview.content}</code></pre><details><summary>{syncPreview ? "查看固定同步区差异" : "查看当前状态区更新差异"}</summary><pre aria-label={syncPreview ? "固定同步区差异" : "当前状态区更新差异"}><code>{preview.diff}</code></pre></details></>}
       {preview.operation === "append" && <><p>已有原文（完整保留）：</p><pre aria-label="追加前原文"><code>{preview.originalContent}</code></pre><p>本次新增内容：</p><pre aria-label="本次新增内容"><code>{preview.addedContent}</code></pre></>}
       {preview.operation === "append" ? <><details><summary>查看保存后完整正文（{preview.bytes} 字节）</summary><pre aria-label="保存后完整正文"><code>{preview.content}</code></pre></details><details><summary>查看追加差异</summary><pre aria-label="追加差异"><code>{preview.diff}</code></pre></details></> : preview.operation === "create_only" && <><p>完整正文（{preview.bytes} 字节）：</p><pre aria-label="保存后完整正文"><code>{preview.content}</code></pre><details><summary>查看新建差异</summary><pre><code>{preview.diff}</code></pre><p>正文摘要：{preview.sha256}</p></details></>}
       <button className="ghost-button" disabled={busy || (!!syncPreview && !relationshipChecked)} onClick={() => void run(async (id) => {
@@ -196,8 +212,8 @@ export function KnowledgeSavePanel({ projectId, handoff, onHandoffConsumed }: { 
       })}>{syncPreview ? "确认只写入这个固定同步区" : preview.operation === "section_append" ? "确认补充这一章节" : preview.operation === "replace_zone" ? "确认只更新当前状态区" : preview.operation === "append" ? "确认只追加这一篇知识页" : "确认新建这一篇知识页"}</button>
       <button className="ghost-button" disabled={busy} onClick={clear}>取消本次入库</button>
     </section>}
-    {result && <section className="knowledge-library-panel__preview" aria-label="单篇知识页读回结果"><p role="status">知识页已{result.operation === "section_append" ? "补充选定章节" : result.operation === "replace_zone" ? "更新当前状态区" : result.operation === "append" ? "追加" : "新建"}并读回核对：{result.target}</p><pre><code>{result.content}</code></pre><p className="muted">{result.bytes} 字节 · SHA-256：{result.sha256}</p></section>}
-    {result && <section className="knowledge-library-panel__preview" aria-label="可选项目导航补链">
+    {result && <section className="knowledge-library-panel__preview" aria-label="单篇知识页读回结果"><p role="status">知识页已{result.backupPath || operation === "sync" ? "更新固定同步区" : result.operation === "section_append" ? "补充选定章节" : result.operation === "replace_zone" ? "更新当前状态区" : result.operation === "append" ? "追加" : "新建"}并读回核对：{result.target}</p><pre><code>{result.content}</code></pre><p className="muted">{result.bytes} 字节 · SHA-256：{result.sha256}</p>{result.backupPath && <p>原文恢复副本：{result.backupPath}</p>}{result.receiptPath && <p>写入回执：{result.receiptPath}</p>}</section>}
+    {result && operation !== "sync" && <section className="knowledge-library-panel__preview" aria-label="可选项目导航补链">
       <h4>加入已有项目导航页（可跳过）</h4>
       <p>知识页已保存。本步仅在同项目已有 MOC.md 的末尾补一条链接，预览后再确认。</p>
       <p className="muted">来源：{result.path}</p>

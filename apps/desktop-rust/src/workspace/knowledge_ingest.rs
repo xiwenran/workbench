@@ -172,7 +172,7 @@ impl Library {
     }
 
     pub(crate) fn edit(&self, app: &Path, target: &Target, content: &str) -> Result<Edit, String> {
-        self.prepare_edit(app, target, content, false)
+        self.prepare_edit(app, target, content, None)
     }
 
     pub(crate) fn edit_current(
@@ -181,7 +181,17 @@ impl Library {
         target: &Target,
         content: &str,
     ) -> Result<Edit, String> {
-        self.prepare_edit(app, target, content, true)
+        self.edit_zone(app, target, content, "current")
+    }
+
+    pub(crate) fn edit_zone(
+        &self,
+        app: &Path,
+        target: &Target,
+        content: &str,
+        zone: &str,
+    ) -> Result<Edit, String> {
+        self.prepare_edit(app, target, content, Some(zone))
     }
 
     fn prepare_edit(
@@ -189,7 +199,7 @@ impl Library {
         app: &Path,
         target: &Target,
         content: &str,
-        current_only: bool,
+        zone: Option<&str>,
     ) -> Result<Edit, String> {
         let Some(identity) = &target.identity else {
             return Err("目标正文不存在".into());
@@ -197,8 +207,8 @@ impl Library {
         let mut editor = edit::Editor::default();
         let request = json!({"libraryId":self.0.library.id,"scope":self.scope(),
             "path":target.path,"expectedSourceSha256":target.sha(),"content":content});
-        let preview = if current_only {
-            editor.preview_current(app, &request)?
+        let preview = if let Some(zone) = zone {
+            editor.preview_zone(app, &request, zone)?
         } else {
             editor.preview_exact(app, &request)?
         };
@@ -243,6 +253,11 @@ pub(crate) struct Target {
 }
 
 impl Target {
+    pub(crate) fn zone(&self, name: &str) -> Result<&str, String> {
+        let range = edit::zone_bounds(&self.contents, name)?;
+        Ok(&self.contents[range])
+    }
+
     pub(crate) fn stamp(&self) -> Value {
         let mut value = self.identity.as_ref().map_or(json!({}), legacy_id);
         value["parent"] = legacy_id(&self.parent);

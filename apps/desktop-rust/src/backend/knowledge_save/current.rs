@@ -46,7 +46,7 @@ const SOURCES: &[(&str, &str)] = &[
     ),
 ];
 
-pub(super) fn anchors(content: &str) -> Vec<&str> {
+pub(in crate::backend) fn anchors(content: &str) -> Vec<&str> {
     let mut offset = 0;
     let mut lines = BTreeMap::new();
     let mut counts = HashMap::<&str, usize>::new();
@@ -130,6 +130,25 @@ pub(super) fn compute(
         &target.sha(),
         draft,
         section,
+        "current",
+    )
+}
+
+pub(in crate::backend) fn compute_zone(
+    python: &Path,
+    target: &Target,
+    draft: &str,
+    zone: &str,
+) -> Result<(String, String), String> {
+    let name = target.path.rsplit('/').next().ok_or("目标文件名无效")?;
+    compute_with_python(
+        python,
+        name,
+        &target.contents,
+        &target.sha(),
+        draft,
+        None,
+        zone,
     )
 }
 
@@ -140,6 +159,7 @@ fn compute_with_python(
     original_sha: &str,
     draft: &str,
     section: Option<(&str, &str)>,
+    zone: &str,
 ) -> Result<(String, String), String> {
     let case = tempfile::tempdir().map_err(|_| "记录流程临时目录无法创建")?;
     let prepare = || -> std::io::Result<()> {
@@ -152,7 +172,7 @@ fn compute_with_python(
         fs::create_dir(&mirror)?;
         fs::write(mirror.join(name), original)?;
         fs::write(case.path().join("draft.md"), draft)?;
-        let (capture_type, anchor) = section.unwrap_or(("project-current", "current"));
+        let (capture_type, anchor) = section.unwrap_or(("project-current", zone));
         let route = match capture_type {
             "pitfall" => "project-pitfall",
             "standard" => "standard",
@@ -176,18 +196,26 @@ fn compute_with_python(
     };
     prepare().map_err(|_| "记录流程隔离副本无法准备")?;
 
+    let value = run_adapter(python, case.path(), include_str!("current_adapter.py"))?;
+    if let Some(message) = value["blocked"].as_str() {
+        return Err(format!("原记录流程拒绝此次预览：{message}"));
+    }
+    match (value["content"].as_str(), value["diff"].as_str()) {
+        (Some(content), Some(diff)) => Ok((content.into(), diff.into())),
+        _ => Err("原记录流程结果格式无效".into()),
+    }
+}
+
+pub(in crate::backend) fn run_adapter(
+    python: &Path,
+    cwd: &Path,
+    script: &str,
+) -> Result<Value, String> {
     let mut output = tempfile::tempfile().map_err(|_| "记录流程临时结果无法创建")?;
     let child_output = output.try_clone().map_err(|_| "记录流程临时结果无法读取")?;
     let mut child = Command::new(python)
-        .args([
-            "-I",
-            "-B",
-            "-X",
-            "utf8",
-            "-c",
-            include_str!("current_adapter.py"),
-        ])
-        .current_dir(case.path())
+        .args(["-I", "-B", "-X", "utf8", "-c", script])
+        .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::from(child_output))
         .stderr(Stdio::null())
@@ -222,14 +250,7 @@ fn compute_with_python(
     if raw.len() as u64 > OUTPUT_LIMIT {
         return Err("记录流程输出超过上限".into());
     }
-    let value: Value = serde_json::from_slice(&raw).map_err(|_| "原记录流程结果格式无效")?;
-    if let Some(message) = value["blocked"].as_str() {
-        return Err(format!("原记录流程拒绝此次预览：{message}"));
-    }
-    match (value["content"].as_str(), value["diff"].as_str()) {
-        (Some(content), Some(diff)) => Ok((content.into(), diff.into())),
-        _ => Err("原记录流程结果格式无效".into()),
-    }
+    serde_json::from_slice(&raw).map_err(|_| "原记录流程结果格式无效".into())
 }
 
 #[cfg(test)]

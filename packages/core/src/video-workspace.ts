@@ -19,6 +19,9 @@ import { VIDEO_TEMPLATES, type VideoTemplate, type VideoDocument, type VideoCrea
 
 const execute = promisify(execFile);
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
+function videoImagePrompt(d: VideoDocument, shot: VideoDocument['shots'][number]) {
+  return `生成视频分镜插画，画幅${d.ratio}。${d.drawingStyle ? '使用当前视频登记的本人 IP 参考，保持人物身份、灰墨线条、琥珀色眼镜、格纹外套与白衬衫；人物、道具和关系构成完整同图情境，适合连续描线。' : d.template === 'handdraw' ? '自然彩色平涂与连续闭合墨线，人物肤色、衣物及当前讲解的关键道具用可区分的颜色，适合逐笔描线后填色。' : d.template === 'characters' ? '使用参考图中的草地牛和水豚噜噜，保持角色外形；简洁深灰手绘轮廓与少量平涂，按分镜生成完整角色或完整情境的姿态素材板，每一格都保留完整头颈和四肢、明确物体归属与自然接触；保持各姿态角色身份与站位一致，按完整姿态切换组织表演。关键词由后期文字层添加。' : '以黑白场景、蓝紫重点和清晰物件表现当前案例，主体位置与留白服务镜头。生成图用于场景与物件，实际软件页面使用用户提供的截图，关键词由后期排版。'}画面：${shot.imagePrompt}。旁白供理解：${shot.narration}。字幕后期添加。`
+}
 const idPattern = /^[a-f0-9-]{36}$/;
 const protectedName = /^(?:\.env.*|\.git|\.ssh|auth\.json|.*credentials.*|.*secrets.*)$/i;
 const within = (root: string, file: string) => { const r = path.relative(root, file); return !!r && !path.isAbsolute(r) && r !== '..' && !r.startsWith(`..${path.sep}`); };
@@ -151,7 +154,8 @@ export class VideoWorkspaceService {
     if (!within(root, resolved)) return fail('素材路径越界。', 403);
     let parent = root;
     for (const segment of relative.split('/')) { parent = path.join(parent, segment); if ((await fs.lstat(parent)).isSymbolicLink()) return fail('素材不能是符号链接。', 403); }
-    if (!(await fs.stat(resolved)).isFile()) return fail('素材不是普通文件。');
+    const file = await fs.stat(resolved);
+    if (!file.isFile() || file.nlink !== 1) return fail('素材必须是归属当前视频的普通文件。', 403);
     return resolved;
   }
   async #read(root: string, projectId: string, id: string): Promise<VideoDocument> {
@@ -547,14 +551,55 @@ export class VideoWorkspaceService {
     if(!layers?.length||layers.some(layer=>layer.type==='image'&&layer.assetId!=='shot'))return fail('实际角色素材未能形成有效独立图层，请补齐所需构件。');
     return {characterLayers:layers};
   }
-  async images(projectId: string, id: string, revision: number, shotId?: string) {
+  async imageQuote(projectId: string, id: string, revision: number, shotId?: string) {
+    const root = await this.#root(projectId, id);
+    const d = await this.#read(root, projectId, id);
+    this.#check(d, revision);
+    return this.#imageQuote(d, root, shotId);
+  }
+  async #imageQuote(d: VideoDocument, root: string, shotId?: string) {
+    if (!d.shots.length || shotId && !d.shots.some(shot => shot.id === shotId)) return fail('请先生成或选择有效分镜。');
+    const shots = d.shots.flatMap((shot, index) => {
+      const asset = d.assets.find(item => item.id === shot.imageAssetId);
+      const generate = !!shotId || !asset;
+      const calibrate = d.template === 'handdraw' && shot.drawingImageSha256 !== asset?.sha256
+        || d.template === 'characters' && shot.characterImageSha256 !== asset?.sha256;
+      if (shotId ? shot.id !== shotId : d.template === 'material' && !videoShotNeedsImage(d.template, shot) || !generate && !calibrate) return [];
+      return [{ id: shot.id, number: index + 1, generate, prompt: generate ? videoImagePrompt(d, shot) : `按当前旁白校准实际成图。旁白：${shot.narration}`,
+        imageSha256: asset?.sha256 }];
+    });
+    const referenceHashes = await Promise.all(d.referenceAssetIds.map(async id => {
+      const asset = d.assets.find(item => item.id === id && item.kind === 'image');
+      if (!asset) return fail('找不到已登记的参考图，请重新添加。');
+      const file = await this.#file(root, asset.path);
+      const actual = digest(await fs.readFile(file));
+      if (actual !== asset.sha256) return fail('登记的参考图已变化，请重新导入。', 409);
+      return actual;
+    }));
+    let fallbackReference: { title: string; url: string; sha256: string } | undefined;
+    if (!referenceHashes.length && shots.some(shot => shot.generate)) {
+      if (d.drawingStyle) return fail('请先在当前视频导入本人 IP 参考图，再生成统一手绘画面。');
+      if (d.template === 'characters') {
+        const descriptor = JSON.parse(await fs.readFile(path.join(this.options.runtimeRoot ?? process.cwd(), 'vendor/video/character-references.json'), 'utf8'));
+        fallbackReference = { title: descriptor.label, url: descriptor.page, sha256: descriptor.sha256 };
+        referenceHashes.push(descriptor.sha256);
+      }
+    }
+    const quote = { projectId: d.projectId, videoId: d.id, revision: d.revision, ratio: d.ratio, shots, referenceHashes, fallbackReference };
+    return { ...quote, id: digest(JSON.stringify(quote)) };
+  }
+  async images(projectId: string, id: string, revision: number, shotId?: string, confirmation?: string) {
+    const approved = await this.imageQuote(projectId, id, revision, shotId);
+    if (confirmation !== undefined && confirmation !== approved.id) return fail('请先核对并确认当前版本的画面生成内容。', 409);
+    if (!approved.shots.length) return this.get(projectId, id);
     await this.options.ensureRuntime?.();
     if (!this.options.sessions) return fail('请先连接工作台内置出图服务。');
-    const initial = await this.get(projectId, id); if (!initial.shots.length || shotId && !initial.shots.some(s => s.id === shotId)) return fail('请先生成或选择有效分镜。');
     return this.#start(projectId, id, revision, 'image', async (d, root, job, signal) => {
-      if(d.drawingStyle&&!d.referenceAssetIds.length)return fail('请先在当前视频导入本人 IP 参考图，再生成统一手绘画面。');
-      if(d.template==='characters'&&!d.referenceAssetIds.length){
+      const quote = await this.#imageQuote(d, root, shotId);
+      if (quote.id !== approved.id) return fail('确认的分镜或参考图已变化，请重新确认。', 409);
+      if(quote.fallbackReference){
         const descriptor=JSON.parse(await fs.readFile(path.join(this.options.runtimeRoot??process.cwd(),'vendor/video/character-references.json'),'utf8'));
+        if (descriptor.sha256 !== quote.fallbackReference.sha256 || descriptor.page !== quote.fallbackReference.url) return fail('公开参考图的登记已变化。',409);
         const url=new URL(descriptor.image);if(url.protocol!=='https:'||url.hostname!=='imgs.qiubiaoqing.com'||url.username||url.password||!/^[a-f0-9]{64}$/.test(descriptor.sha256))return fail('公开角色参考登记无效。');
         const response=await fetch(url,{redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(20000)])});
         if(!response.ok||!response.body)return fail('公开角色参考暂时无法读取，可稍后重试或导入参考图。');
@@ -567,15 +612,16 @@ export class VideoWorkspaceService {
       }
       const refs = await this.#modelReferenceImages(d, root);
       const generated:Array<{shotId:string;asset:VideoAsset}>=[];
-      job.shotIds = d.shots.filter(s => shotId ? s.id === shotId : (d.template!=='material'||videoShotNeedsImage(d.template,s))&&(!s.imageAssetId || d.template==='handdraw'&&s.drawingImageSha256!==d.assets.find(a=>a.id===s.imageAssetId)?.sha256 || d.template==='characters'&&s.characterImageSha256!==d.assets.find(a=>a.id===s.imageAssetId)?.sha256)).map(s => s.id);
+      job.shotIds = quote.shots.map(shot => shot.id);
       job.completedShotIds = [];
-      for (const shot of d.shots.filter(s => job.shotIds!.includes(s.id))) {
+      for (const selected of quote.shots) {
+        const shot = d.shots.find(row => row.id === selected.id)!;
         signal.throwIfAborted(); job.submitted = true;job.modelCompleted=false; job.shotId = shot.id; delete job.turnId;delete job.stage;
         await this.#checkpoint(projectId, id, job);
         let asset=d.assets.find(a=>a.id===shot.imageAssetId);
-        if(!asset||shotId){
+        if(selected.generate){
         const result = await this.options.sessions!.image({ projectId: `${projectId}:${id}`, purpose: 'image', cwd: root, taskId: id, requestId: `${job.id}:${shot.id}`, referenceImagePaths: refs, signal,
-          prompt: `生成视频分镜插画，画幅${d.ratio}。${d.drawingStyle ? '使用当前视频登记的本人 IP 参考，保持人物身份、灰墨线条、琥珀色眼镜、格纹外套与白衬衫；人物、道具和关系构成完整同图情境，适合连续描线。' : d.template === 'handdraw' ? '自然彩色平涂与连续闭合墨线，人物肤色、衣物及当前讲解的关键道具用可区分的颜色，适合逐笔描线后填色。' : d.template === 'characters' ? '使用参考图中的草地牛和水豚噜噜，保持角色外形；简洁深灰手绘轮廓与少量平涂，按分镜生成完整角色或完整情境的姿态素材板，每一格都保留完整头颈和四肢、明确物体归属与自然接触；保持各姿态角色身份与站位一致，按完整姿态切换组织表演。关键词由后期文字层添加。' : '以黑白场景、蓝紫重点和清晰物件表现当前案例，主体位置与留白服务镜头。生成图用于场景与物件，实际软件页面使用用户提供的截图，关键词由后期排版。'}画面：${shot.imagePrompt}。旁白供理解：${shot.narration}。字幕后期添加。` });
+          prompt: selected.prompt });
         job.threadId = result.threadId; job.turnId = result.turnId;job.modelCompleted=true;
         asset = await this.#storeAsset(root, 'image', `.${result.value.extension}`, Buffer.from(result.value.binary)); asset.threadId = result.threadId; asset.turnId = result.turnId;
         generated.push({shotId:shot.id,asset});
@@ -584,6 +630,7 @@ export class VideoWorkspaceService {
         const stored=asset;
         await this.#change(projectId, id, current => {this.#check(current,revision,false);if(current.jobs.find(j=>j.id===job.id)?.state!=='running')return fail('原任务状态已变化，生成素材已单独保存。',409); current.assets.push(stored); current.shots.find(s => s.id === shot.id)!.imageAssetId = stored.id; Object.assign(current.jobs.find(j => j.id === job.id)!, job); });
         }else job.completedShotIds.push(shot.id);
+        if (!asset) return fail('原分镜素材不存在。');
         if(d.template==='handdraw'||d.template==='characters'){
           job.stage=d.template==='handdraw'?'drawing-parts':'character-layers';job.modelCompleted=false;delete job.threadId;delete job.turnId;
           await this.#checkpoint(projectId,id,job);
@@ -794,22 +841,29 @@ export class VideoWorkspaceService {
     }));
     return {...common,style:'B1',shots,...(d.sfx?.length?{sfx:d.sfx}:{})};
   }
+  async prepareLocalRender(d: VideoDocument, root: string) {
+    const manifest = await this.#manifest(d, root);
+    const renderer = {characters:'autopilot',handdraw:'handdraw',material:'material'}[d.template] as VideoRenderInput['renderer'];
+    const boundary = d.shots.reduce((sum,s)=>sum+s.seconds!,0);
+    const candidates = d.template==='handdraw'&&d.drawingActions?.length
+      ? [...new Set(d.drawingActions.map(a=>a.sceneEnd))].sort((a,b)=>a-b)
+      : d.shots.reduce<number[]>((ends,s)=>[...ends,(ends.at(-1)??0)+s.seconds!],[]);
+    const ends = candidates.filter(t=>!d.drawingActions?.some(a=>a.start<t&&a.sceneEnd>t)
+      && !d.drawingLabels?.some(label=>label.start<t&&label.end>t)
+      && !d.drawingOverlays?.some(layer=>layer.start<t&&layer.end>t));
+    const previewSeconds = ends.find(t=>t>=20&&t<=60)??ends.filter(t=>t<=60).at(-1)??ends[0]??boundary;
+    return { manifest, renderer, ...(boundary>previewSeconds?{previewSeconds}:{}) };
+  }
   async preview(projectId:string,id:string,revision:number,final=false) {
     const d=await this.get(projectId,id);this.#check(d,revision);
     if(final&&(!d.approval||d.approval.revision!==revision))return fail('请先查看并确认当前版本的短样。',409);
     return this.#start(projectId,id,revision,'render',async(snapshot,dir,job,signal)=>{
-      const manifest=await this.#manifest(snapshot,dir).catch(async error=>{if(final)await this.#change(projectId,id,d=>{if(d.revision===revision)delete d.approval;});throw error;});
+      const { manifest, renderer, previewSeconds }=await this.prepareLocalRender(snapshot,dir).catch(async error=>{if(final)await this.#change(projectId,id,d=>{if(d.revision===revision)delete d.approval;});throw error;});
       const manifestPath=path.join(dir,`render-${job.id}.json`);await fs.writeFile(manifestPath,JSON.stringify(manifest,null,2),{flag:'wx'});
-      const renderer = {characters:'autopilot',handdraw:'handdraw',material:'material'}[snapshot.template] as VideoRenderInput['renderer'];
       const input = {projectRoot:dir,manifestPath,runtimeRoot:this.options.runtimeRoot,renderer};
       const fingerprint=await validateVideoRenderInput(input);
       if(final&&snapshot.approval?.fingerprint!==fingerprint){await this.#change(projectId,id,d=>{if(d.revision===revision)delete d.approval;});return fail('短样确认后的素材或渲染资源已变化，请重新预览。',409);}
-      const boundary=snapshot.shots.reduce((sum,s)=>sum+s.seconds!,0);
-      const candidates=snapshot.template==='handdraw'&&snapshot.drawingActions?.length?[...new Set(snapshot.drawingActions.map(a=>a.sceneEnd))].sort((a,b)=>a-b):snapshot.shots.reduce<number[]>((ends,s)=>[...ends,(ends.at(-1)??0)+s.seconds!],[]);
-      // A preview ends only after every action/label begun on that page is complete.
-      const ends=candidates.filter(t=>!snapshot.drawingActions?.some(a=>a.start<t&&a.sceneEnd>t)&&!snapshot.drawingLabels?.some(label=>label.start<t&&label.end>t)&&!snapshot.drawingOverlays?.some(layer=>layer.start<t&&layer.end>t));
-      const previewSeconds=ends.find(t=>t>=20&&t<=60)??ends.filter(t=>t<=60).at(-1)??ends[0]??boundary;
-      const result=await(this.options.render??renderVideo)({...input,runId:job.id,expectedInputFingerprint:fingerprint,...(!final&&boundary>previewSeconds?{previewSeconds}:{})},signal);
+      const result=await(this.options.render??renderVideo)({...input,runId:job.id,expectedInputFingerprint:fingerprint,...(!final&&previewSeconds?{previewSeconds}:{})},signal);
       if(fingerprint!==await validateVideoRenderInput(input))return fail('合成期间素材发生变化，请重新预览。',409);
       return current=>{if(current.approval?.fingerprint!==fingerprint)delete current.approval;current.outputs.push({kind:final?'final':'preview',revision,video:path.relative(dir,result.videoPath),cover:path.relative(dir,result.coverPath),subtitles:path.relative(dir,result.subtitlePath),report:path.relative(dir,result.reportPath),fingerprint,createdAt:new Date().toISOString()});current.status=final?'complete':'preview_ready';};
     });

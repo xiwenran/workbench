@@ -4,11 +4,9 @@ use std::error::Error;
 use std::sync::{atomic::Ordering, Mutex};
 use std::time::Duration;
 
+mod legacy;
+
 static RENDER: Mutex<()> = Mutex::new(());
-const UNSUPPORTED: Failure = (
-    StatusCode::BAD_REQUEST,
-    "请选择已绑定图片的画面、局部聚焦或双图对照分镜",
-);
 const NEED_APPROVAL: Failure = (StatusCode::CONFLICT, "请先查看并确认当前版本的短样");
 const CHANGED: Failure = (StatusCode::CONFLICT, "短样或渲染素材已变化，请重新预览");
 const INVALID_INPUTS: Failure = (StatusCode::BAD_REQUEST, "视频素材或渲染组件无法通过校验");
@@ -51,7 +49,10 @@ pub(in crate::backend::videos) async fn render(
             revision,
             action == RenderAction::Final,
         )?;
-        backend.video_tasks.lock().map_err(|_| BUSY)?
+        backend
+            .video_tasks
+            .lock()
+            .map_err(|_| BUSY)?
             .insert((project, id), Arc::clone(&task.cancelled));
         let started = task.started.clone();
         runtime.spawn_blocking(move || task.run(&backend));
@@ -75,10 +76,47 @@ struct Task {
     video_identity: Identity,
     revision: u64,
     started: Value,
-    inputs: material::Inputs,
+    inputs: Inputs,
     final_export: bool,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     _execution: locking::OwnedLock,
+}
+
+enum Inputs {
+    Material(material::Inputs),
+    Legacy(legacy::Inputs),
+}
+
+impl Inputs {
+    fn load(resources: &Path, root: &Path, saved: &Value) -> Result<Self, Box<dyn Error>> {
+        if material::supports(saved) {
+            return Ok(Self::Material(material::Inputs::load(
+                resources, root, saved,
+            )?));
+        }
+        Ok(Self::Legacy(legacy::Inputs::load(resources, root, saved)?))
+    }
+
+    fn fingerprint(&self) -> &str {
+        match self {
+            Self::Material(inputs) => &inputs.fingerprint,
+            Self::Legacy(inputs) => &inputs.fingerprint,
+        }
+    }
+
+    fn renderer(&self) -> &'static str {
+        match self {
+            Self::Material(_) => "rust-material",
+            Self::Legacy(_) => "workbench-video-adapter",
+        }
+    }
+
+    fn verify(&self, stopping: &impl Fn() -> bool) -> Result<(), Box<dyn Error>> {
+        match self {
+            Self::Material(inputs) => inputs.verify(),
+            Self::Legacy(inputs) => inputs.verify(stopping),
+        }
+    }
 }
 
 fn cancel(backend: &Backend, project: &str, id: &str, expected: u64) -> Result<Value, Failure> {
@@ -86,12 +124,20 @@ fn cancel(backend: &Backend, project: &str, id: &str, expected: u64) -> Result<V
     let root = owner.join("video").join(id);
     let _lock = locking::acquire(&root)?;
     let saved = document(&root, project, id)?;
-    if saved["revision"] != expected { return Err(REVISION); }
+    if saved["revision"] != expected {
+        return Err(REVISION);
+    }
     let active = backend.video_tasks.lock().map_err(|_| BUSY)?;
     let task = active.get(&(project.into(), id.into())).ok_or((
-        StatusCode::CONFLICT, "当前任务不在本执行端运行，请核对原执行端状态",
+        StatusCode::CONFLICT,
+        "当前任务不在本执行端运行，请核对原执行端状态",
     ))?;
-    if !saved["jobs"].as_array().ok_or(INVALID)?.iter().any(|job| job["state"] == "running") {
+    if !saved["jobs"]
+        .as_array()
+        .ok_or(INVALID)?
+        .iter()
+        .any(|job| job["state"] == "running")
+    {
         return Err((StatusCode::CONFLICT, "视频任务已经结束"));
     }
     task.store(true, Ordering::Release);
@@ -117,17 +163,15 @@ fn prepare(
     if final_export && started["approval"]["revision"] != revision {
         return Err(NEED_APPROVAL);
     }
-    if !material::supports(&started)
-        || !started["shots"].as_array().is_some_and(|shots| {
-            shots.iter().all(|shot| {
+    if !started["shots"].as_array().is_some_and(|shots| {
+        !shots.is_empty()
+            && shots.iter().all(|shot| {
                 shot["seconds"]
                     .as_f64()
                     .is_some_and(|seconds| seconds > 0.0)
-                    && shot["imageAssetId"].is_string()
             })
-        })
-    {
-        return Err(UNSUPPORTED);
+    }) {
+        return Err((StatusCode::BAD_REQUEST, "请先按实际旁白对齐每个镜头的时长"));
     }
     if started["audioAssetId"].as_str().is_none()
         || !started["captions"]
@@ -138,12 +182,12 @@ fn prepare(
     }
     ensure_idle(&started)?;
     let resources = backend.engine.runtime.resources();
-    let loaded = material::Inputs::load(resources, &root, &started);
+    let loaded = Inputs::load(resources, &root, &started);
     let inputs = if final_export {
         match loaded {
             Ok(inputs)
-                if started["approval"]["fingerprint"] == inputs.fingerprint
-                    && verify_preview(&root, &started, revision, &inputs.fingerprint).is_ok() =>
+                if started["approval"]["fingerprint"] == inputs.fingerprint()
+                    && verify_preview(&root, &started, revision, &inputs).is_ok() =>
             {
                 inputs
             }
@@ -169,6 +213,7 @@ fn prepare(
     started.as_object_mut().ok_or(INVALID)?.remove("error");
     started["jobs"].as_array_mut().ok_or(INVALID)?.push(json!({
         "id":job,"kind":"render","state":"running","revision":revision,"startedAt":now,
+        "fingerprint":inputs.fingerprint(),"renderer":inputs.renderer(),
         "outputKind": if final_export { "final" } else { "preview" }
     }));
     verify_project(backend, project, &owner, &owner_identity)?;
@@ -224,11 +269,11 @@ fn approve(backend: &Backend, project: &str, id: &str, revision: u64) -> Result<
         .rev()
         .find(|entry| entry["kind"] == "preview" && entry["revision"] == revision)
         .ok_or(NEED_APPROVAL)?;
-    let valid = material::Inputs::load(backend.engine.runtime.resources(), &root, &saved)
+    let valid = Inputs::load(backend.engine.runtime.resources(), &root, &saved)
         .ok()
         .filter(|input| {
-            preview["fingerprint"] == input.fingerprint
-                && verify_preview(&root, &saved, revision, &input.fingerprint).is_ok()
+            preview["fingerprint"] == input.fingerprint()
+                && verify_preview(&root, &saved, revision, input).is_ok()
         });
     verify_project(backend, project, &owner, &identity)?;
     if !same_directory(&root, &root_identity)? {
@@ -240,7 +285,7 @@ fn approve(backend: &Backend, project: &str, id: &str, revision: u64) -> Result<
     };
     let now = crate::workspace::timestamp().map_err(|_| WRITE_FAILED)?;
     saved["approval"] =
-        json!({"revision":revision,"fingerprint":inputs.fingerprint,"approvedAt":now});
+        json!({"revision":revision,"fingerprint":inputs.fingerprint(),"approvedAt":now});
     saved["updatedAt"] = json!(now);
     saved["status"] = json!("approved");
     saved.as_object_mut().ok_or(INVALID)?.remove("error");
@@ -260,7 +305,7 @@ fn verify_preview(
     root: &Path,
     record: &Value,
     revision: u64,
-    fingerprint: &str,
+    inputs: &Inputs,
 ) -> Result<(), Failure> {
     let output = record["outputs"]
         .as_array()
@@ -270,9 +315,13 @@ fn verify_preview(
         .find(|entry| {
             entry["kind"] == "preview"
                 && entry["revision"] == revision
-                && entry["fingerprint"] == fingerprint
+                && entry["fingerprint"] == inputs.fingerprint()
         })
         .ok_or(NEED_APPROVAL)?;
+    verify_output(root, output, inputs)
+}
+
+fn verify_output(root: &Path, output: &Value, inputs: &Inputs) -> Result<(), Failure> {
     let report_path = output["report"]
         .as_str()
         .filter(|path| path.starts_with("render/") && path.ends_with("/report.json"))
@@ -281,9 +330,9 @@ fn verify_preview(
     let file = open_file(root, report_path)?;
     let report: Value =
         serde_json::from_reader(io::BufReader::new(file.take(256 * 1024))).map_err(|_| CHANGED)?;
-    if report["fingerprint"] != fingerprint
+    if report["fingerprint"] != inputs.fingerprint()
         || report["fullDecode"] != "pass"
-        || report["renderer"] != "rust-material"
+        || report["renderer"] != inputs.renderer()
     {
         return Err(CHANGED);
     }
@@ -306,10 +355,84 @@ fn verify_preview(
     Ok(())
 }
 
+pub(super) fn recover_render(
+    backend: &Backend,
+    root: &Path,
+    saved: &mut Value,
+    job: &str,
+) -> Result<bool, Failure> {
+    let jobs = saved["jobs"].as_array().ok_or(INVALID)?;
+    let index = jobs
+        .iter()
+        .position(|entry| entry["id"] == job)
+        .ok_or(INVALID)?;
+    let entry = &jobs[index];
+    let kind = match entry["outputKind"].as_str() {
+        Some("preview") => "preview",
+        Some("final") => "final",
+        _ => return Ok(false),
+    };
+    let Some(fingerprint) = entry["fingerprint"].as_str() else {
+        return Ok(false);
+    };
+    let relative = format!("render/{job}");
+    if matches!(
+        open_file(root, &format!("{relative}/report.json")),
+        Err(MISSING)
+    ) {
+        return Ok(false);
+    }
+    let inputs =
+        Inputs::load(backend.engine.runtime.resources(), root, saved).map_err(|_| CHANGED)?;
+    if inputs.fingerprint() != fingerprint
+        || entry["renderer"] != inputs.renderer()
+        || kind == "final" && saved["approval"]["fingerprint"] != fingerprint
+    {
+        return Err(CHANGED);
+    }
+    let now = crate::workspace::timestamp().map_err(|_| WRITE_FAILED)?;
+    let recovered = output_for(
+        job,
+        kind,
+        saved["revision"].as_u64().ok_or(INVALID)?,
+        fingerprint,
+        &now,
+    );
+    verify_output(root, &recovered, &inputs)?;
+    let outputs = saved["outputs"].as_array_mut().ok_or(INVALID)?;
+    if !outputs
+        .iter()
+        .any(|output| output["report"] == recovered["report"])
+    {
+        outputs.push(recovered);
+    }
+    saved["jobs"][index]["state"] = json!("complete");
+    saved["jobs"][index]["finishedAt"] = json!(now);
+    saved["updatedAt"] = json!(now);
+    saved["status"] = json!(if kind == "final" {
+        "complete"
+    } else {
+        "preview_ready"
+    });
+    saved.as_object_mut().ok_or(INVALID)?.remove("error");
+    Ok(true)
+}
+
+fn output_for(job: &str, kind: &str, revision: u64, fingerprint: &str, created_at: &str) -> Value {
+    let relative = format!("render/{job}");
+    json!({"kind":kind,"revision":revision,"fingerprint":fingerprint,
+        "video":format!("{relative}/film.mp4"),"cover":format!("{relative}/cover.png"),
+        "subtitles":format!("{relative}/captions.srt"),"report":format!("{relative}/report.json"),
+        "createdAt":created_at
+    })
+}
+
 impl Task {
     fn run(self, backend: &Backend) {
         let result = self.render(backend);
-        let changed = self.inputs.verify().is_err();
+        let stopping =
+            || backend.closing.load(Ordering::Acquire) || self.cancelled.load(Ordering::Acquire);
+        let changed = !stopping() && self.inputs.verify(&stopping).is_err();
         if let Err(error) = self.finish(backend, &result, changed) {
             eprintln!("视频任务无法写入终态：{}", error.1);
         }
@@ -320,7 +443,8 @@ impl Task {
 
     fn render(&self, backend: &Backend) -> Result<Value, Box<dyn Error>> {
         let _queue = RENDER.lock().map_err(|_| "视频资源队列不可用")?;
-        let stopping = || backend.closing.load(Ordering::Acquire) || self.cancelled.load(Ordering::Acquire);
+        let stopping =
+            || backend.closing.load(Ordering::Acquire) || self.cancelled.load(Ordering::Acquire);
         if stopping() {
             return Err("视频任务已停止".into());
         }
@@ -332,24 +456,33 @@ impl Task {
             Err(error) => return Err(error.into()),
         }
         open_directory(&parent).map_err(|(_, message)| message)?;
-        self.inputs.verify()?;
-        material::render(
-            &self.inputs,
-            &self.root,
-            &self.started,
-            &parent.join(&self.job),
-            self.final_export,
-            &stopping,
-        )?;
-        let relative = format!("render/{}", self.job);
-        Ok(
-            json!({"kind":if self.final_export { "final" } else { "preview" },
-                "revision":self.revision,"fingerprint":self.inputs.fingerprint,
-                "video":format!("{relative}/film.mp4"),"cover":format!("{relative}/cover.png"),
-                "subtitles":format!("{relative}/captions.srt"),"report":format!("{relative}/report.json"),
-                "createdAt":crate::workspace::timestamp()?
-            }),
-        )
+        match &self.inputs {
+            Inputs::Material(inputs) => {
+                inputs.verify()?;
+                material::render(
+                    inputs,
+                    &self.root,
+                    &self.started,
+                    &parent.join(&self.job),
+                    self.final_export,
+                    &stopping,
+                )?;
+            }
+            Inputs::Legacy(inputs) => inputs.render(&self.job, self.final_export, &stopping)?,
+        }
+        let output = output_for(
+            &self.job,
+            if self.final_export {
+                "final"
+            } else {
+                "preview"
+            },
+            self.revision,
+            self.inputs.fingerprint(),
+            &crate::workspace::timestamp()?,
+        );
+        verify_output(&self.root, &output, &self.inputs).map_err(|(_, message)| message)?;
+        Ok(output)
     }
 
     fn verify(&self, backend: &Backend) -> Result<(), Failure> {
@@ -407,10 +540,17 @@ impl Task {
                 "captions",
                 "shots",
                 "assets",
+                "drawingActions",
+                "drawingLabels",
+                "drawingOverlays",
+                "drawingStyle",
+                "drawingTool",
+                "sfx",
             ]
             .iter()
             .any(|key| saved[*key] != self.started[*key]);
-        let cancelled = backend.closing.load(Ordering::Acquire) || self.cancelled.load(Ordering::Acquire);
+        let cancelled =
+            backend.closing.load(Ordering::Acquire) || self.cancelled.load(Ordering::Acquire);
         match result {
             Ok(output) if !changed && !cancelled => {
                 saved["jobs"][index]["state"] = json!("complete");

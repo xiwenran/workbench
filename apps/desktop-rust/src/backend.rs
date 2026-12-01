@@ -33,6 +33,8 @@ mod research_media;
 mod research_youtube;
 mod research_topics;
 mod knowledge;
+pub(crate) mod knowledge_sync;
+pub(crate) mod collaboration;
 pub(crate) mod knowledge_initialize;
 pub(crate) mod browser_automation;
 pub(crate) mod knowledge_ingest;
@@ -409,6 +411,32 @@ impl Server {
         self.backend.knowledge_initialization.lock().map_err(|_| "新知识库目录选择暂不可用")?.select(path)
     }
 
+    pub(crate) fn connect_knowledge_sync_source(&self, path: PathBuf) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || {
+            let _guard = backend.native_mutation.lock().map_err(|_| "工作台设置操作暂不可用")?;
+            knowledge_sync::connect_source(&backend.engine.app_data, path)
+        }
+    }
+
+    pub(crate) fn collaboration_preview_for_window(&self, thread: String, request: Value) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || collaboration::native_preview(&backend.engine, &thread, &request).map_err(|error| error.message)
+    }
+
+    pub(crate) fn confirm_collaboration_from_window(&self, thread: String, request: Value, shown: Value) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || {
+            match collaboration::native_confirm(&backend, &thread, &request, &shown) {
+                Ok(result) => Ok(result),
+                Err(error) if matches!(error.status, 400 | 403 | 404 | 409) => {
+                    Ok(json!({"rejected":true,"error":error.message}))
+                }
+                Err(error) => Err(error.message)
+            }
+        }
+    }
+
     pub(crate) fn wechat_receiver_action(&self, enabled: bool) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
         let backend = Arc::clone(&self.backend);
         move || {
@@ -782,6 +810,11 @@ async fn route(
         }).await
     } else if method == Method::POST && matches!(path, "/api/knowledge/initialize/plan" | "/api/knowledge/initialize/create") {
         knowledge_initialize::handle(backend.clone(), request).await
+    } else if let Some((thread, action)) = collaboration_route(path) {
+        let route = (thread.to_owned(), action.to_owned());
+        collaboration_request(Arc::clone(&backend), route, request).await
+    } else if path.starts_with("/api/knowledge/sync/") {
+        knowledge_sync::handle(backend.clone(), request).await
     } else if path.starts_with("/api/knowledge/intake/") {
         knowledge_intake::handle(backend.clone(), request).await
     } else if matches!(path, "/api/knowledge/save/sections" | "/api/knowledge/save/preview" | "/api/knowledge/save/confirm"
@@ -1979,6 +2012,34 @@ async fn settings_operation(
         Ok(Ok(value)) => json_response(StatusCode::OK, value),
         Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "工作台操作未完成"),
+    }
+}
+
+fn collaboration_route(path: &str) -> Option<(&str, &str)> {
+    let (thread, tail) = path.strip_prefix("/api/conversations/")?.split_once('/')?;
+    if !crate::conversations::is_thread_id(thread) { return None; }
+    let action = if tail == "collaboration" { "" } else { tail.strip_prefix("collaboration/")? };
+    Some((thread, action))
+}
+
+async fn collaboration_request(backend: Arc<Backend>, (thread, action): (String, String), request: Request<Incoming>) -> Response<Body> {
+    let read = action.is_empty() || action == "outcomes" || action.starts_with("previews/");
+    if request.uri().query().is_some() || (read && request.method() != Method::GET) || (!read && request.method() != Method::POST) {
+        return error(StatusCode::BAD_REQUEST, "协作操作的请求方式或参数无效");
+    }
+    let input = if read { json!({}) } else {
+        let Ok(body) = Limited::new(request.into_body(), 128 * 1024).collect().await else {
+            return error(StatusCode::PAYLOAD_TOO_LARGE, "协作参数过大");
+        };
+        match serde_json::from_slice::<Value>(&body.to_bytes()) {
+            Ok(input) if input.is_object() => input,
+            _ => return error(StatusCode::BAD_REQUEST, "协作操作需要 JSON 对象"),
+        }
+    };
+    match tokio::task::spawn_blocking(move || collaboration::dispatch(&backend, &thread, &action, input)).await {
+        Ok(Ok(value)) => json_response(StatusCode::OK, value),
+        Ok(Err(e)) => error(StatusCode::from_u16(e.status).unwrap_or(StatusCode::CONFLICT), &e.message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "协作操作未完成"),
     }
 }
 

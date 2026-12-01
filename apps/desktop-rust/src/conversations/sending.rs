@@ -407,6 +407,15 @@ fn send_turn(
         .transpose()?;
     let links = index::links(engine)?;
     let text_reply = !steer && attachments.is_empty() && after.is_none() && legacy.is_none();
+    let continuation = links.get(id).is_some_and(|link| link["controllerContinuation"]["state"] == "active"
+        && link["collaborationExecution"].is_object());
+    if continuation && (!attachments.is_empty() || (execution.as_ref().is_some_and(|choice|
+        links.get(id).is_some_and(|link| choice["model"] != link["collaborationExecution"]["model"]
+            || choice["effort"] != link["collaborationExecution"]["effort"])))
+        || after.is_some() || legacy.is_some() || workflow.is_some() || workspace.is_none())
+    {
+        return Err("接续主控沿用已核实的模型和权限，当前只接收直接文本消息".into());
+    }
     let legacy_wechat = links.get(id)
         .filter(|link| text_reply && link["chatAnalysis"].is_object() && !super::wechat::restricted(link))
         .and_then(|link| super::wechat::legacy_proof(&engine.app_data, link, id).ok());
@@ -420,8 +429,10 @@ fn send_turn(
     let ingest = text_reply && workspace.is_some() && links.get(id).is_some_and(knowledge_ingest::restricted);
     let link = links
         .get(id)
+        .filter(|link| link["collaboration"].is_null()
+            && (link["controllerContinuation"].is_null() || continuation))
         .filter(|link| (legacy.is_some() && link["chatAnalysis"].is_null() && !knowledge_ingest::restricted(link))
-            || plain_managed(link) || chat_analysis || ingest || legacy_steer(link))
+            || plain_managed(link) || chat_analysis || ingest || legacy_steer(link) || continuation)
         .ok_or("此会话的规则及权限尚未迁移，无法继续发送")?;
     let writable = if legacy.is_none() { writable_directory(link)? } else { None };
     let access = stored_access(link, writable.is_some())?;
@@ -504,6 +515,10 @@ fn send_turn(
         if !owned.can_steer {
             return Err("当前回合仅用于核对进度".into());
         }
+        if continuation {
+            super::collab_executor::verify_controller_steer(engine, workspace.ok_or("接续主控项目不可用")?,
+                &server, id, link, expected)?;
+        }
         server
     } else {
         let pinned = after.map(|(server,_,_)| server).or_else(|| workflow.map(|(server,_)|server));
@@ -539,7 +554,10 @@ fn send_turn(
                 return Err("原生回合已变化，待发送消息未自动执行".into());
             }
         }
-        if let Some(legacy) = legacy {
+        if continuation {
+            legacy_turn_params = Some(super::collab_executor::prepare_controller_followup(
+                engine, workspace.ok_or("接续主控项目不可用")?, &server, id, link)?);
+        } else if let Some(legacy) = legacy {
             let policy = legacy_send::policy(legacy.workspace, link).map_err(|_| LEGACY_POLICY_CHANGED)?;
             if legacy_key != Some(policy.key()) {
                 return Err(LEGACY_POLICY_CHANGED.into());
@@ -569,7 +587,7 @@ fn send_turn(
             .as_ref()
             .and_then(|e| e["model"].as_str())
             .is_some_and(crate::backend::ai_providers::is_deepseek_model);
-    let choice = if expected.is_none() && legacy.is_none() {
+    let choice = if expected.is_none() && legacy.is_none() && !continuation {
         if is_deepseek_turn {
             Some(crate::backend::ai_providers::resolve_deepseek_execution(
                 &engine.app_data,
@@ -603,6 +621,11 @@ fn send_turn(
     if let Some(path) = &receipt {
         write_json(path, &json!({"digest":digest})).map_err(|error| error.to_string())?;
     }
+    let suggestion = if expected.is_none() && after.is_none() && workflow.is_none() && !chat_analysis && !ingest
+        && legacy_product.is_none() && link["hostTask"].is_null() && link["preparation"].is_null()
+        && submission.is_some() && input["composerText"].as_str() == Some(text) {
+        crate::backend::collaboration::direct_intent(text, server.connection_nonce())
+    } else { None };
     let turn = if let Some(expected) = expected {
         let mut params = json!({"threadId":id,"input":native_input,"expectedTurnId":expected});
         if let Some(submission) = submission {
@@ -632,6 +655,7 @@ fn send_turn(
                 echo_rules::attach_turn_context(&mut params, &rules);
             }
         }
+        if let Some(intent) = &suggestion { intent.attach(&mut params); }
         if let Some(choice) = choice {
             params["model"] = choice["model"].clone();
             params["effort"] = choice["effort"].clone();
@@ -666,7 +690,7 @@ fn send_turn(
             }
         }
         let browser_bound = match (bind_browser, &legacy_product) {
-            (Some(bind), None) => bind(&server, legacy.is_some())?,
+            (Some(bind), None) if !continuation && suggestion.is_none() => bind(&server, legacy.is_some())?,
             _ => false,
         };
         let response = server.request("turn/start", params).map_err(|error| {
@@ -705,7 +729,13 @@ fn send_turn(
             }
         })?;
     }
-    Ok(json!({"turnId":turn}))
+    let mut outcome = json!({"turnId":turn});
+    if let (Some(submission), Some(intent)) = (submission, suggestion) {
+        if let Err(error) = crate::backend::collaboration::record_direct_source(engine, id, &turn, submission, text, &intent) {
+            outcome["collaborationSourceError"] = error.into();
+        }
+    }
+    Ok(outcome)
 }
 
 pub(crate) fn verify_legacy_policy(
@@ -738,11 +768,13 @@ pub fn compact(engine: &Engine, workspace: &Workspace, id: &str, input: &Value) 
     let links = index::links(engine)?;
     let link = links
         .get(id)
+        .filter(|link| link["collaboration"].is_null()
+            && (link["controllerContinuation"].is_null() || link["controllerContinuation"]["state"] == "active"))
         .filter(|link| {
             if expected_policy.is_some() {
                 link["rustReadOnly"] != true && link["rustWorkspaceWrite"].is_null() && link["chatAnalysis"].is_null()
             } else {
-                plain_managed(link)
+                plain_managed(link) || link["controllerContinuation"]["state"] == "active"
             }
         })
         .ok_or("此会话的规则及权限尚未迁移，无法发起压缩")?;
@@ -762,6 +794,8 @@ pub fn compact(engine: &Engine, workspace: &Workspace, id: &str, input: &Value) 
         }
         policy.prepare(engine, &server, &thread, link)?;
         verify_legacy_policy(engine, workspace, id, expected)?;
+    } else if link["controllerContinuation"]["state"] == "active" {
+        super::collab_executor::prepare_controller_followup(engine, workspace, &server, id, link)?;
     } else {
         let writable = writable_directory(link)?.is_some();
         let access = stored_access(link, writable)?;
@@ -893,7 +927,8 @@ pub fn queue_target(engine: &Engine, id: &str, previous: &str) -> Result<Arc<App
     let links = index::links(engine)?;
     let link = links
         .get(id)
-        .filter(|link| link["rustReadOnly"] == true || link["rustWorkspaceWrite"].is_object())
+        .filter(|link| link["collaboration"].is_null() && link["controllerContinuation"].is_null()
+            && (link["rustReadOnly"] == true || link["rustWorkspaceWrite"].is_object()))
         .ok_or("当前会话尚未接入排队")?;
     let (server, owned) = current_turn(engine, id, previous, link)?;
     if !owned.can_steer {
@@ -944,7 +979,9 @@ pub fn interrupt(engine: &Engine, id: &str, input: &Value) -> Result<Value, Stri
     require_fields(input, &["expectedTurnId"])?;
     let expected = expected_turn(input)?;
     let links = index::links(engine)?;
-    let link = links.get(id).ok_or("此会话不属于工作台")?;
+    let link = links.get(id).filter(|link| link["collaboration"].is_null()
+        && (link["controllerContinuation"].is_null() || link["controllerContinuation"]["state"] == "active"))
+        .ok_or("此会话由专用协作入口管理")?;
     let (server, _) = current_turn(engine, id, expected, link)?;
     server.request("turn/interrupt", json!({"threadId":id,"turnId":expected}))?;
     if super::recovery::mark_stopped(engine, id, expected).is_err() {

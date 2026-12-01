@@ -10,7 +10,7 @@ import { KnowledgeCurrentReader } from "./knowledge-current-reader.js";
 import { KnowledgeSaveService, KnowledgeSaveError, type KnowledgeSavePreview, type KnowledgeSaveConfirmInput, type KnowledgeBoundSaveOwner } from "./knowledge-save-service.js";
 
 export interface EchoSyncRoute extends EchoKnowledgeRoute { routeId: string }
-export interface EchoSyncRoutes { routes: EchoSyncRoute[]; reason: string; unauthorized: number }
+export interface EchoSyncRoutes { routes: EchoSyncRoute[]; reason: string; unauthorized: number; sourceConfigured?: boolean }
 export interface EchoSyncPreview extends KnowledgeSavePreview { route: EchoSyncRoute; sourceContent: string; sourceFileSha256: string; draftContent: string; draftProjectId: string; draftContentId: string }
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const id = (route: EchoKnowledgeRoute) => hash(JSON.stringify([route.sourceFile, route.section, route.article, route.zone]));

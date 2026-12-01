@@ -28,6 +28,8 @@ pub(crate) fn policy(workspace: &Workspace, link: &Value) -> Result<Policy, Stri
         || !link["rustWorkspaceWrite"].is_null()
         || !link["chatAnalysis"].is_null()
         || !link["hostTask"].is_null()
+        || !link["collaboration"].is_null()
+        || !link["controllerContinuation"].is_null()
         || recovery::has_unresolved_operations(link)
     {
         return Err("该旧会话的规则或业务记录需要先处理，暂不能发送".into());

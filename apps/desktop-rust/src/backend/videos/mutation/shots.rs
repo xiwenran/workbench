@@ -92,19 +92,232 @@ pub(super) fn replace(saved: &mut Value, input: &Value) -> Result<(), Failure> {
             }
         }
     }
-    let total = output
-        .iter()
-        .filter_map(|row| row["seconds"].as_f64())
-        .sum();
+    verify_timeline(saved, &output)?;
+    saved["shots"] = Value::Array(output);
+    Ok(())
+}
+
+pub(super) fn verify_timeline(saved: &Value, shots: &[Value]) -> Result<(), Failure> {
+    let total = shots.iter().filter_map(|row| row["seconds"].as_f64()).sum();
     if uploads::verify_timing(saved, total).is_err() {
         return Err((
             StatusCode::BAD_REQUEST,
             "分镜总时长未覆盖已保存的手绘场景或标注",
         ));
     }
-    verify_pen_timing(saved, &output)?;
-    saved["shots"] = Value::Array(output);
+    verify_pen_timing(saved, shots)
+}
+
+pub(super) fn update_notebook(saved: &mut Value, input: &Value) -> Result<bool, Failure> {
+    let mut changed = false;
+    for (field, validate) in [
+        (
+            "drawingActions",
+            drawing_actions as fn(&Value, &Value) -> Result<Value, Failure>,
+        ),
+        ("drawingOverlays", drawing_overlays),
+    ] {
+        if let Some(value) = input.get(field) {
+            if saved["template"] != "handdraw" {
+                return Err(BAD_LAYOUT);
+            }
+            saved[field] = validate(value, &saved["assets"])?;
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
+fn registered_asset(assets: &Value, id: &Value, kind: &str) -> bool {
+    id.as_str().is_some_and(|id| {
+        assets
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|asset| asset["id"] == id && asset["kind"] == kind)
+    })
+}
+
+fn drawing_actions(input: &Value, assets: &Value) -> Result<Value, Failure> {
+    let entries = input
+        .as_array()
+        .filter(|rows| rows.len() <= 100)
+        .ok_or(BAD_LAYOUT)?;
+    let mut previous_end = 0.0;
+    let mut ids = HashSet::new();
+    let mut rows = Vec::with_capacity(entries.len());
+    for action in entries {
+        let id = checked_text(&action["id"], 200, false)?;
+        if !ids.insert(id) || !registered_asset(assets, &action["assetId"], "image") {
+            return Err(BAD_LAYOUT);
+        }
+        let [Some(start), Some(end), Some(scene_end)] =
+            ["start", "end", "sceneEnd"].map(|name| action[name].as_f64())
+        else {
+            return Err(BAD_LAYOUT);
+        };
+        if start < previous_end || end <= start || scene_end < end {
+            return Err(BAD_LAYOUT);
+        }
+        previous_end = end;
+        let mut row = json!({"id":id,"assetId":action["assetId"],"start":start,"end":end,"sceneEnd":scene_end});
+        // The existing shot validator owns the drawing frame, crop, outline and polygons.
+        let geometry = Value::Object(
+            action
+                .as_object()
+                .ok_or(BAD_LAYOUT)?
+                .iter()
+                .filter(|(name, _)| {
+                    matches!(
+                        name.as_str(),
+                        "drawingFrame"
+                            | "drawingParts"
+                            | "drawingSourceRect"
+                            | "drawingSourcePolygon"
+                    )
+                })
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+        );
+        visual_fields(&geometry, &mut row, |_| false)?;
+        if !row["drawingFrame"].is_object() || !row["drawingParts"].is_array() {
+            return Err(BAD_LAYOUT);
+        }
+        if let Some(title) = action.get("title") {
+            row["title"] = json!(checked_text(title, 20, true)?);
+        }
+        if let Some(asset) = action.get("outlineAssetId") {
+            if !registered_asset(assets, asset, "image") {
+                return Err(BAD_LAYOUT);
+            }
+            row["outlineAssetId"] = asset.clone();
+        }
+        for (field, min, max) in [
+            ("drawingSpeed", 0.25, 4.0),
+            ("drawingPlaybackRate", 1.0, 8.0),
+        ] {
+            if let Some(value) = action.get(field) {
+                if !in_range(value, min, max) {
+                    return Err(BAD_LAYOUT);
+                }
+                row[field] = value.clone();
+            }
+        }
+        if action.get("settleFrame").is_some() || action.get("settleEnd").is_some() {
+            notebook_frame(&action["settleFrame"], 0.82)?;
+            if !action["settleEnd"]
+                .as_f64()
+                .is_some_and(|time| time > end && time <= scene_end)
+            {
+                return Err(BAD_LAYOUT);
+            }
+            row["settleFrame"] = action["settleFrame"].clone();
+            row["settleEnd"] = action["settleEnd"].clone();
+        }
+        rows.push(row);
+    }
+    Ok(json!(rows))
+}
+
+fn notebook_frame(frame: &Value, bottom: f64) -> Result<(), Failure> {
+    check_rect(frame, bottom)?;
+    if !in_range(&frame["w"], 0.001, 1.0)
+        || !in_range(&frame["h"], 0.001, bottom)
+        || frame["x"].as_f64().ok_or(BAD_LAYOUT)? + frame["w"].as_f64().ok_or(BAD_LAYOUT)? > 1.0
+    {
+        return Err(BAD_LAYOUT);
+    }
     Ok(())
+}
+
+fn drawing_overlays(input: &Value, assets: &Value) -> Result<Value, Failure> {
+    let entries = input
+        .as_array()
+        .filter(|rows| rows.len() <= 100)
+        .ok_or(BAD_LAYOUT)?;
+    let mut ids = HashSet::new();
+    let mut rows = Vec::with_capacity(entries.len());
+    for layer in entries {
+        let id = layer["id"]
+            .as_str()
+            .filter(|id| {
+                (1..=80).contains(&id.len())
+                    && id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                    && ids.insert(*id)
+            })
+            .ok_or(BAD_LAYOUT)?;
+        let [Some(start), Some(draw_end), Some(end)] =
+            ["start", "drawEnd", "end"].map(|name| layer[name].as_f64())
+        else {
+            return Err(BAD_LAYOUT);
+        };
+        if start < 0.0 || draw_end < start + 0.01 || end < draw_end {
+            return Err(BAD_LAYOUT);
+        }
+        notebook_frame(&layer["frame"], 0.82)?;
+        let kind = layer["kind"].as_str().ok_or(BAD_LAYOUT)?;
+        let mut row = json!({"id":id,"kind":kind,"start":start,"drawEnd":draw_end,"end":end,"frame":layer["frame"]});
+        if let Some(color) = layer.get("color") {
+            if !color
+                .as_str()
+                .and_then(|text| text.strip_prefix('#'))
+                .is_some_and(|hex| {
+                    hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+            {
+                return Err(BAD_LAYOUT);
+            }
+            row["color"] = color.clone();
+        }
+        match kind {
+            "handwriting" => {
+                let text = layer["text"]
+                    .as_str()
+                    .filter(|text| {
+                        !text.trim().is_empty()
+                            && text.encode_utf16().count() <= 40
+                            && !text.bytes().any(|byte| byte < 32)
+                    })
+                    .ok_or(BAD_LAYOUT)?;
+                let size = layer
+                    .get("size")
+                    .map_or(Some(38.0), Value::as_f64)
+                    .ok_or(BAD_LAYOUT)?;
+                if !(18.0..=80.0).contains(&size) {
+                    return Err(BAD_LAYOUT);
+                }
+                row["text"] = json!(text);
+                row["size"] = json!(size);
+            }
+            "image" | "waveform" => {
+                let asset_kind = if kind == "image" { "image" } else { "audio" };
+                if !registered_asset(assets, &layer["assetId"], asset_kind) {
+                    return Err(BAD_LAYOUT);
+                }
+                row["assetId"] = layer["assetId"].clone();
+                if let Some(crop) = layer.get("crop").filter(|_| kind == "image") {
+                    notebook_frame(crop, 1.0)?;
+                    row["crop"] = crop.clone();
+                }
+            }
+            "stroke" => {
+                let width = layer
+                    .get("lineWidth")
+                    .map_or(Some(3.0), Value::as_f64)
+                    .ok_or(BAD_LAYOUT)?;
+                if !(1.0..=12.0).contains(&width) || !points(&layer["points"], 2, 200, 0.0, 1.0) {
+                    return Err(BAD_LAYOUT);
+                }
+                row["points"] = layer["points"].clone();
+                row["lineWidth"] = json!(width);
+            }
+            _ => return Err(BAD_LAYOUT),
+        }
+        rows.push(row);
+    }
+    Ok(json!(rows))
 }
 
 fn checked_text(value: &Value, limit: usize, empty: bool) -> Result<&str, Failure> {
@@ -281,7 +494,7 @@ fn character_layer(
         return Err(BAD_LAYOUT);
     }
     match value["type"].as_str() {
-        Some("image") if registered(&value["assetId"]) => {
+        Some("image") if value["assetId"] == "shot" || registered(&value["assetId"]) => {
             if let Some(crop) = value.get("crop") {
                 check_rect(crop, 1.000001)?;
             }

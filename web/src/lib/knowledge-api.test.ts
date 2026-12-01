@@ -7,8 +7,10 @@ test("同步API只发送固定route与保存稿引用，确认不携带正文或
   globalThis.fetch = async (url, init) => { calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined }); return new Response("{}"); };
   try {
     const input = { projectId: "p", contentId: "c", routeId: "route" }, confirmation = { previewId: "preview", expectedPreviewHash: "hash", confirmed: true as const };
-    await knowledgeApi.syncRoutes(); await knowledgeApi.syncPreview(input); await knowledgeApi.syncConfirm(confirmation);
-    assert.deepEqual(calls, [{ url: "/api/knowledge/sync/routes", body: undefined }, { url: "/api/knowledge/sync/preview", body: input }, { url: "/api/knowledge/sync/confirm", body: confirmation }]);
+    const preparation = { projectId: input.projectId, routeId: input.routeId };
+    const draft = { projectId: input.projectId, runId: "run", threadId: "thread", turnId: "turn", itemId: "item", expectedTextSha256: "sha", confirmed: true as const };
+    await knowledgeApi.syncRoutes(); await knowledgeApi.startSyncDraft(preparation); await knowledgeApi.saveSyncDraft(draft); await knowledgeApi.syncPreview(input); await knowledgeApi.syncConfirm(confirmation);
+    assert.deepEqual(calls, [{ url: "/api/knowledge/sync/routes", body: undefined }, { url: "/api/knowledge/sync/start", body: preparation }, { url: "/api/knowledge/sync/draft", body: draft }, { url: "/api/knowledge/sync/preview", body: input }, { url: "/api/knowledge/sync/confirm", body: confirmation }]);
   } finally { globalThis.fetch = original; }
 });
 

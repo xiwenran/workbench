@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { VideoDocument, VideoShot, VideoStatus } from '@core/video-types.js';
 import { videoShotHasPicture } from '@core/video-types.js';
-import { videoApi, type VideoWorkspace,type VideoUsage,type VideoTopics } from '../../lib/video-api.js';
+import { videoApi, type VideoWorkspace,type VideoUsage,type VideoTopics,type VideoImageQuote } from '../../lib/video-api.js';
 import { knowledgeApi, type KnowledgeSearch } from '../../lib/knowledge-api.js';
 import { WorkbenchSelect } from '../WorkbenchSelect.js';
 import { WorkbenchModal } from '../WorkbenchModal.js';
@@ -59,6 +59,7 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
   const [searching, setSearching] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [voiceEmotion,setVoiceEmotion]=useState<VideoVoiceEmotion>('auto');
   const [voiceQuote,setVoiceQuote]=useState<{videoId:string;revision:number;quote:VideoVoiceQuote}|null>(null);
+  const [imageQuote, setImageQuote] = useState<{ videoId: string; shotId?: string; quote: VideoImageQuote } | null>(null);
   const lock = useRef(false), mutationEpoch = useRef(0), alive = useRef(true), loadSequence = useRef(0), searchSequence = useRef(0);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
@@ -67,9 +68,10 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
   const pendingReferences = referenceDrafts[referenceKey] ?? [];
   const templates = (workspace?.templates ?? []).filter(template => template.id !== 'characters' || video?.template === 'characters');
   const unsaved = !!dirty[selected], working = running(video), disabled = busy || working || !!(video?.jobs ?? []).some(job=>job.state==='unknown');
-  const currentVoiceContext=useRef({id:selected,revision:video?.revision,active});
-  currentVoiceContext.current={id:selected,revision:video?.revision,active};
+  const currentVoiceContext=useRef({id:selected,revision:video?.revision,active,emotion:voiceEmotion});
+  currentVoiceContext.current={id:selected,revision:video?.revision,active,emotion:voiceEmotion};
   useEffect(()=>{setVoiceQuote(null);},[selected,video?.revision,active,voiceEmotion]);
+  useEffect(() => { setImageQuote(null); }, [selected, video?.revision, active]);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
   function accept(document: VideoDocument) {
@@ -140,7 +142,35 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
   }
   function action(kind: 'plan' | 'images' | 'preview' | 'approve' | 'render' | 'cancel' | 'recover' | 'voice', shotId?: string) {
     if(kind==='voice'){void requestVoice();return;}
+    if (kind === 'images') { void requestImages(shotId); return; }
     if (video) void mutate(() => videoApi.action(projectId, video.id, video.revision, kind, shotId));
+  }
+  async function requestImages(shotId?: string) {
+    if (!video || !active || disabled || unsaved || lock.current) return;
+    const { id, revision } = video;
+    lock.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const quote = await videoApi.imageQuote(projectId, id, revision, shotId);
+      const current = currentVoiceContext.current;
+      if (alive.current && current.active && current.id === id && current.revision === revision && !dirtyRef.current[id]) {
+        if (!quote.shots.length) { setError('当前分镜画面已就绪'); return; }
+        setImageQuote({ videoId: id, shotId, quote });
+      }
+    } catch (failure) {
+      if (alive.current) setError(message(failure));
+    } finally {
+      lock.current = false;
+      if (alive.current) setBusy(false);
+    }
+  }
+  function confirmImages() {
+    if (!imageQuote || !video || disabled || unsaved || imageQuote.videoId !== video.id
+      || imageQuote.quote.revision !== video.revision) return;
+    const { videoId, shotId, quote } = imageQuote;
+    setImageQuote(null);
+    void mutate(() => videoApi.images(projectId, videoId, quote.revision, quote.id, shotId));
   }
   async function requestVoice(){
     if(!video||disabled||unsaved||lock.current)return;
@@ -149,12 +179,12 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
     try{
       const quote=await videoApi.voiceQuote(projectId,id,revision,voiceEmotion);
       const current=currentVoiceContext.current;
-      if(alive.current&&current.active&&current.id===id&&current.revision===revision&&!dirtyRef.current[id])setVoiceQuote({videoId:id,revision,quote});
+      if(alive.current&&current.active&&current.id===id&&current.revision===revision&&current.emotion===quote.emotion&&!dirtyRef.current[id])setVoiceQuote({videoId:id,revision,quote});
     }catch(failure){if(alive.current)setError(message(failure));}
     finally{lock.current=false;if(alive.current)setBusy(false);}
   }
   function confirmVoice(){
-    const selectedQuote=voiceQuote;if(!selectedQuote||!video||video.id!==selectedQuote.videoId||video.revision!==selectedQuote.revision||unsaved)return;
+    const selectedQuote=voiceQuote;if(!selectedQuote||!active||disabled||selectedQuote.quote.unavailableReason||!video||video.id!==selectedQuote.videoId||video.revision!==selectedQuote.revision||voiceEmotion!==selectedQuote.quote.emotion||unsaved)return;
     setVoiceQuote(null);
     void mutate(()=>videoApi.voice(projectId,selectedQuote.videoId,selectedQuote.revision,{quoteId:selectedQuote.quote.id,approvedMaxRmb:selectedQuote.quote.maxRmb,emotion:selectedQuote.quote.emotion}));
   }
@@ -273,13 +303,29 @@ function VideoWorkspaceView({ projectId, active,conversationContext }: { project
     {active && sample && <WorkbenchModal label={`${sample.name} · 样片`} onClose={() => setSample(null)}>
       <video className="video-template-player" controls autoPlay playsInline preload="metadata" poster={`/workflow-previews/video-${sample.id}.jpg`} src={`/workflow-previews/video-${sample.id}.mp4`} aria-label={`${sample.name}样片`} />
     </WorkbenchModal>}
+    {active && imageQuote && <WorkbenchModal label="确认本次画面制作" compact onClose={() => setImageQuote(null)}>
+      <div className="video-notebook-form">
+        <p>{imageQuote.quote.ratio} · {imageQuote.quote.shots.length} 个分镜 · {imageQuote.quote.referenceHashes.length} 张参考图</p>
+        <p>本次生成 {imageQuote.quote.shots.filter(shot => shot.generate).length} 张新图。使用工作台内置 Codex，额度以当前 ChatGPT 账户为准。</p>
+        {imageQuote.quote.fallbackReference && <p>公开参考图「{imageQuote.quote.fallbackReference.title}」</p>}
+        {imageQuote.quote.shots.map(shot => <details key={shot.id}>
+          <summary tabIndex={0}>第 {shot.number} 段 · {shot.generate ? '生成画面' : '校准现有画面'}</summary>
+          <p>{shot.prompt}</p>
+        </details>)}
+        <footer><span/><button onClick={() => setImageQuote(null)}>暂不制作</button>
+          <button className="video-primary" disabled={disabled || unsaved} onClick={confirmImages}>确认并制作</button>
+        </footer>
+      </div>
+    </WorkbenchModal>}
     {active&&voiceQuote&&<WorkbenchModal label="确认本次配音" compact onClose={()=>setVoiceQuote(null)}>
       <div className="video-notebook-form">
-      <p>本人音色 · Turbo · {voiceQuote.quote.emotion==='calm'?'中性语气（待试听）':'自然语气'}</p>
+      <p>{voiceQuote.quote.label} · {voiceQuote.quote.emotion==='calm'?'中性语气（待试听）':'自然语气'}</p>
       <p>{voiceQuote.quote.uncachedPhrases?`本次需生成 ${voiceQuote.quote.uncachedPhrases} 条语句，文字费用预计 ${voiceQuote.quote.textFeeRmb.toFixed(4)} 元。`:'本次全部复用已校验的音频，不调用云端。'}</p>
-      {voiceQuote.quote.firstUseFeeRmb>0&&<p>首次正式使用此音色可能产生 9.90 元音色费。已在其他入口启用的音色，以平台实际计费为准。</p>}
-      <p>本次预计最高 {voiceQuote.quote.maxRmb.toFixed(2)} 元。确认后才开始生成；超时或结果未知时不会自动重发。</p>
-      <footer><span/><button onClick={()=>setVoiceQuote(null)}>暂不生成</button><button className="video-primary" disabled={disabled||unsaved} onClick={confirmVoice}>{voiceQuote.quote.maxRmb?'确认费用并生成':'复用已有配音'}</button></footer>
+      {voiceQuote.quote.firstUseFeeRmb>0&&<p>首次正式使用此音色可能产生 {voiceQuote.quote.firstUseFeeRmb.toFixed(2)} 元音色费。已在其他入口启用的音色，以平台实际计费为准。</p>}
+      {voiceQuote.quote.uncachedPhrases>0&&<p>按 <a href="https://platform.minimax.cn/docs/pricing/overview" target="_blank" rel="noreferrer">MiniMax 中国站公开价</a>估算，本次约 {voiceQuote.quote.maxRmb.toFixed(2)} 元。费率核对于 {voiceQuote.quote.priceChecked}，请核对账户当前资费，实际扣费以平台账单为准。</p>}
+      <p>确认后开始生成。结果待核对时保留原任务。</p>
+      {voiceQuote.quote.unavailableReason&&<p role="status">{voiceQuote.quote.unavailableReason}</p>}
+      <footer><span/><button onClick={()=>setVoiceQuote(null)}>暂不生成</button><button className="video-primary" disabled={disabled||unsaved||!!voiceQuote.quote.unavailableReason} onClick={confirmVoice}>{voiceQuote.quote.maxRmb?'确认费用并生成':'复用已有配音'}</button></footer>
       </div>
     </WorkbenchModal>}
     <aside className="video-sidebar">

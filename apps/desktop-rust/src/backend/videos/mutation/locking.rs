@@ -117,3 +117,35 @@ fn hostname() -> Result<String, Failure> {
     }
     Ok(host.to_owned())
 }
+
+pub(super) fn assert_legacy_render_settled(root: &Path) -> Result<(), Failure> {
+    let path = root.join("renders");
+    match open_directory(&path) {
+        Err(MISSING) => return Ok(()),
+        result => result?,
+    }
+    let host = hostname()?;
+    for file in fs::read_dir(&path).map_err(file_error)? {
+        let file = file.map_err(file_error)?;
+        let Some(name) = file
+            .file_name()
+            .into_string()
+            .ok()
+            .filter(|name| name.starts_with("active-") && name.ends_with(".json"))
+        else {
+            continue;
+        };
+        let data: Value =
+            serde_json::from_reader(open_file(&path, &name)?.take(8192)).map_err(|_| OCCUPIED)?;
+        let pid = data["pid"]
+            .as_u64()
+            .filter(|pid| (1..=i32::MAX as u64).contains(pid))
+            .ok_or(OCCUPIED)? as u32;
+        if data["host"].as_str() != Some(host.as_str())
+            || !crate::conversations::recovery::process_exited(pid)
+        {
+            return Err(OCCUPIED);
+        }
+    }
+    Ok(())
+}

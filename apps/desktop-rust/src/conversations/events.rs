@@ -14,6 +14,7 @@ pub struct Journal {
     events: VecDeque<Value>,
     text_filters: HashMap<(String, String, String), ProtocolFilter>,
     replay_turns: HashMap<String, ReplayOrder>,
+    resolved_answers: VecDeque<(String, String, String)>,
 }
 
 #[derive(Default)]
@@ -38,6 +39,18 @@ impl Journal {
     pub fn completed(&self, thread: &str, turn: &str) -> bool {
         self.events.iter().rev().any(|event| event["method"] == "turn/completed"
             && event["params"]["threadId"] == thread && event["params"]["turn"]["id"] == turn)
+    }
+
+    pub fn record_answer(&mut self, thread: &Value, turn: &str, request: &str) {
+        let Some(thread) = thread.as_str() else { return };
+        if self.resolved_answers.len() == LIMIT {
+            self.resolved_answers.pop_front();
+        }
+        self.resolved_answers.push_back((thread.to_owned(), turn.to_owned(), request.to_owned()));
+    }
+
+    pub fn answered(&self, thread: &str, turn: &str, request: &str) -> bool {
+        self.resolved_answers.iter().any(|(owner, active, id)| owner == thread && active == turn && id == request)
     }
 
     pub fn record(&mut self, event: &mut Value, epoch: &str) {
@@ -209,6 +222,16 @@ impl Journal {
             app_data,
         }
     }
+}
+
+#[test]
+fn resolved_answers_require_the_original_request_turn_and_thread() {
+    let mut log = Journal::default();
+    log.record_answer(&json!("thread-a"), "turn-a", "request-a");
+    assert!(log.answered("thread-a", "turn-a", "request-a"));
+    assert!(!log.answered("thread-b", "turn-a", "request-a"));
+    assert!(!log.answered("thread-a", "turn-b", "request-a"));
+    assert!(!log.answered("thread-a", "turn-a", "request-b"));
 }
 
 #[test]

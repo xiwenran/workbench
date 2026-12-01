@@ -14,7 +14,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex},
 };
 
-mod current;
+pub(super) mod current;
 
 const TTL_MS: i64 = 600_000;
 const MAX_PAGE: usize = 1024 * 1024;
@@ -119,7 +119,7 @@ fn dispatch(backend: &Backend, path: &str, input: &Value) -> Result<Value, Strin
         "/api/knowledge/pipeline/constraint" => {
             exact(input, &["projectId", "contentId"])?;
             let store = Store::open(&backend.workspace, string(input, "projectId")?)?;
-            draft(backend, &store, string(input, "contentId")?)?;
+            read_draft(app, &store, string(input, "contentId")?, true)?;
             Ok(Value::Null)
         }
         "/api/knowledge/save/sections" => {
@@ -139,16 +139,21 @@ fn dispatch(backend: &Backend, path: &str, input: &Value) -> Result<Value, Strin
     }
 }
 
-fn draft(backend: &Backend, store: &Store, id: &str) -> Result<(Value, String, Value), String> {
+pub(super) fn read_draft(
+    app: &Path,
+    store: &Store,
+    id: &str,
+    allow_sync: bool,
+) -> Result<(Value, String, Value), String> {
     let (item, body, stamp) = store.draft_snapshot(id)?;
     if item["knowledgeIngest"].is_object() || item["knowledgeIntake"].is_object() {
         return Err("请选择项目内保存的会话文字草稿".into());
     }
-    if !item["source"]["hostSyncContext"].is_null() {
+    if !allow_sync && !item["source"]["hostSyncContext"].is_null() {
         return Err("此草稿绑定同步关系，请在原同步入口审阅".into());
     }
     // Pipeline drafts carry a host-only destination binding in a separate record.
-    let pipeline = backend.engine.app_data.join("echo-pipeline-review");
+    let pipeline = app.join("echo-pipeline-review");
     match pipeline.symlink_metadata() {
         Err(error) if error.kind() == io::ErrorKind::NotFound => (),
         Ok(metadata) if metadata.is_dir() && !metadata.is_symlink() => {
@@ -190,7 +195,7 @@ fn draft_preview(backend: &Backend, input: &Value) -> Result<Value, String> {
     let project = string(input, "projectId")?;
     let id = string(input, "contentId")?;
     let store = Store::open(&backend.workspace, project)?;
-    let (item, draft_text, stamp) = draft(backend, &store, id)?;
+    let (item, draft_text, stamp) = read_draft(app, &store, id, false)?;
     let library = Library::active(app)?;
     let target = library.capture(path, operation == "create_only")?;
     let added;
@@ -376,7 +381,7 @@ fn confirm(backend: &Backend, input: &Value, moc: bool) -> Result<Value, String>
         match &preview.source {
             Source::Draft { project, id, stamp } => {
                 let store = Store::open(&backend.workspace, project)?;
-                if draft(backend, &store, id)?.2 != *stamp {
+                if read_draft(app, &store, id, false)?.2 != *stamp {
                     return Err("源草稿已变化，请重新预览".into());
                 }
                 Ok(())

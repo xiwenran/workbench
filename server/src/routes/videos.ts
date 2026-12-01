@@ -129,12 +129,24 @@ export function createVideosRouter(service: VideoWorkspaceService, options: Loca
     if(data.emotion!==undefined&&!['auto','calm'].includes(data.emotion))throw new VideoWorkspaceError('配音语气无效。');
     return c.json(await service.voiceQuote(required(data.projectId,'项目'),identifier(c.req.param('id'),'视频'),revision(data.revision),data.emotion??'auto'));
   });
+  app.post('/videos/:id/images/quote', async c => {
+    const data = object(await c.req.json());
+    if (data.shotId !== undefined && (typeof data.shotId !== 'string' || !idPattern.test(data.shotId))) {
+      throw new VideoWorkspaceError('分镜编号无效。');
+    }
+    const project = required(data.projectId, '项目');
+    return c.json(await service.imageQuote(project, identifier(c.req.param('id'), '视频'), revision(data.revision), data.shotId));
+  });
   for (const action of ['plan', 'images', 'preview', 'approve', 'render', 'cancel', 'recover', 'voice'] as const) app.post(`/videos/:id/${action}`, async c => {
     const data = object(await c.req.json()), projectId = required(data.projectId, '项目'), id = identifier(c.req.param('id'), '视频'), version = revision(data.revision);
     if (action === 'plan') return c.json(await service.plan(projectId, id, version));
     if (action === 'images') {
       if (data.shotId !== undefined && (typeof data.shotId !== 'string' || !idPattern.test(data.shotId))) throw new VideoWorkspaceError('分镜编号无效。');
-      return c.json(await service.images(projectId, id, version, data.shotId));
+      const confirmation: unknown = data.confirmation?.id;
+      if (typeof confirmation !== 'string' || !/^[a-f0-9]{64}$/.test(confirmation)) {
+        throw new VideoWorkspaceError('请先核对并确认当前版本的画面生成内容。', 409);
+      }
+      return c.json(await service.images(projectId, id, version, data.shotId, confirmation));
     }
     if (action === 'approve') return c.json(await service.approve(projectId, id, version));
     if (action === 'recover') return c.json(await service.recover(projectId, id, version));

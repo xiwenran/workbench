@@ -1,6 +1,9 @@
 use super::{index, is_thread_id, latest_turn, public_value, read_linked_thread, verify_policy};
 use crate::{
-    backend::{ai_providers, knowledge_ingest as ingest, knowledge_intake as intake, Engine},
+    backend::{
+        ai_providers, knowledge_ingest as ingest, knowledge_intake as intake,
+        knowledge_sync as sync, Engine,
+    },
     codex::AppServer,
     workspace::{knowledge::ingest::Library, write_json, Workspace},
 };
@@ -14,6 +17,7 @@ const BOUNDARY: &str = "无法确认知识准备会话的原项目、只读权�
 pub(crate) enum PreparationKind {
     Ingest,
     Intake,
+    Sync,
 }
 
 impl PreparationKind {
@@ -21,6 +25,7 @@ impl PreparationKind {
         match self {
             Self::Ingest => "ingest",
             Self::Intake => "intake",
+            Self::Sync => "sync",
         }
     }
 
@@ -28,14 +33,28 @@ impl PreparationKind {
         match self {
             Self::Ingest => "obsidian-wiki",
             Self::Intake => "obsidian-intake",
+            Self::Sync => "obsidian-sync",
         }
     }
 
     fn from_link(link: &Value) -> Option<Self> {
         let preparation = &link["preparation"];
         match preparation["workflowId"].as_str()? {
-            "obsidian-wiki" if preparation["intake"].is_null() => Some(Self::Ingest),
-            "obsidian-intake" if preparation["ingest"].is_null() => Some(Self::Intake),
+            "obsidian-wiki" if preparation["intake"].is_null() && preparation["sync"].is_null() => {
+                Some(Self::Ingest)
+            }
+            "obsidian-intake"
+                if preparation["ingest"].is_null() && preparation["sync"].is_null() =>
+            {
+                Some(Self::Intake)
+            }
+            "obsidian-sync"
+                if preparation["ingest"].is_null()
+                    && preparation["intake"].is_null()
+                    && link["rustKnowledgePreparation"] == true =>
+            {
+                Some(Self::Sync)
+            }
             _ => None,
         }
     }
@@ -211,6 +230,7 @@ pub(super) fn prepare_followup(
     let material = match kind {
         PreparationKind::Ingest => ingest::prompt(workspace, &engine.app_data, link)?,
         PreparationKind::Intake => intake::prompt(workspace, &engine.app_data, link)?,
+        PreparationKind::Sync => sync::prompt(workspace, engine, link)?,
     };
     let provider = link["provider"].as_str().ok_or(BOUNDARY)?;
     if link["rustConnection"] == server.connection_nonce() {
@@ -220,6 +240,7 @@ pub(super) fn prepare_followup(
         let instructions = match kind {
             PreparationKind::Ingest => ingest::instructions(),
             PreparationKind::Intake => intake::instructions(),
+            PreparationKind::Sync => sync::instructions(),
         };
         let mut params = settings(engine, server, cwd, &instructions, provider)?;
         params["threadId"] = id.into();
