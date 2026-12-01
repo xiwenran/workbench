@@ -6,7 +6,8 @@ use hyper::service::service_fn;
 use hyper::{Method, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use std::convert::Infallible;
-use std::net::{Ipv4Addr, TcpListener};
+use std::io::{BufRead, BufReader, Read};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::atomic::AtomicUsize;
 use tokio::sync::oneshot;
 
@@ -19,14 +20,28 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
     let runtime = Runtime::load(&resource).unwrap();
     let root = tempfile::tempdir().unwrap();
     let home = root.path().canonicalize().unwrap();
-    let codex = crate::profile::safe_subdir(&home, "codex").unwrap();
+    let app_data = crate::profile::safe_subdir(&home, "appData").unwrap();
+    let codex = crate::profile::safe_subdir(&app_data, "codex").unwrap();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let address = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
     let (shutdown, stop) = oneshot::channel::<()>();
     let provided = Arc::new(AtomicUsize::new(0));
+    let mention_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let review_tool_count = Arc::new(AtomicUsize::new(usize::MAX));
+    let continuation_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fixed_rules_received = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hold_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let count = Arc::clone(&provided);
-    let provider = thread::spawn(move || serve_fixture(listener, stop, count));
+    let seen = Arc::clone(&mention_seen);
+    let tools = review_tool_count.clone();
+    let holding = hold_seen.clone();
+    let continuing = continuation_seen.clone();
+    let rules = fixed_rules_received.clone();
+    let provider = thread::spawn(move || serve_fixture(listener, stop, count, seen, tools, holding, continuing, rules));
+    let config_path = codex.join("config.toml");
+    let fixture_config = format!("[mcp_servers.recovery_fixture]\nurl = \"http://{address}/mcp\"\nenabled = true\n");
+    fs::write(&config_path, &fixture_config).unwrap();
     let mut command = runtime.command(&codex, &home).unwrap();
     let mut flags = vec![
         "model_provider=\"fixture\"".to_owned(),
@@ -42,7 +57,7 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
         command.arg("-c").arg(flag);
     }
     command.args(["app-server", "--listen", "stdio://"]);
-    let server = AppServer::start(command).unwrap();
+    let server = Arc::new(AppServer::start(command).unwrap());
     let events = server.subscribe();
     let test_runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -62,20 +77,101 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
     assert_eq!(approval["params"]["turnId"], turn_id);
     let request_id = approval["requestId"].as_str().unwrap();
     let nonce = approval["connectionNonce"].as_str().unwrap();
-    assert!(server
-        .respond_approval(
-            thread_id,
-            request_id,
-            "expired",
-            json!({"decision":"accept"})
-        )
-        .is_err());
-    server
-        .respond_approval(thread_id, request_id, nonce, json!({"decision":"decline"}))
+    use crate::backend::{Engine, Server};
+    let renderer = crate::profile::safe_subdir(&home, "renderer").unwrap();
+    fs::write(renderer.join("index.html"), "<!doctype html>").unwrap();
+    fs::write(renderer.join("workbench.wasm"), []).unwrap();
+    let links_path = app_data.join("codex-managed-conversation-links.json");
+    let http = Server::start(
+        renderer,
+        Engine {
+            runtime,
+            app_data,
+            codex_home: codex,
+            home: home.clone(),
+            connection: Mutex::new(Some(server.clone())),
+        },
+    )
+    .unwrap();
+    let origin = http.origin();
+    let exchange = post(
+        &origin,
+        "/_desktop/session",
+        &format!("x-tuyan-launch: {}\r\n", http.launch_code),
+        "",
+    );
+    assert!(exchange.starts_with("HTTP/1.1 200"));
+    let cookie = exchange
+        .lines()
+        .find_map(|line| line.strip_prefix("set-cookie: "))
+        .unwrap()
+        .split(';')
+        .next()
         .unwrap();
-    assert!(server
-        .respond_approval(thread_id, request_id, nonce, json!({"decision":"accept"}))
-        .is_err());
+    let session = format!("Cookie: {cookie}\r\n");
+    let events_route = format!("/api/conversations/{thread_id}/events");
+    let mut stream = open_events(&origin, &events_route, &session, "old:0");
+    let gap = next_sse(&mut stream);
+    assert_eq!(gap["method"], "conversation/eventsGap");
+    let snapshot = next_sse(&mut stream);
+    assert_eq!(snapshot["method"], "conversation/approvalSnapshot");
+    assert_eq!(snapshot["params"]["requests"][0]["requestId"], request_id);
+    assert_eq!(snapshot["params"]["requests"][0]["connectionNonce"], nonce);
+    let mut replay = open_events(&origin, &events_route, &session, &format!("{nonce}:0"));
+    let first = next_sse(&mut replay);
+    assert_eq!(first["params"]["threadId"], thread_id);
+    assert_eq!(first["epoch"], nonce);
+    assert!(first["requestId"].is_null());
+    drop(replay);
+    let route = format!("/api/conversations/{thread_id}/approvals/{request_id}");
+    let decline = json!({"connectionNonce":nonce,"decision":"decline"}).to_string();
+    assert!(post(&origin, &route, "", &decline).starts_with("HTTP/1.1 401"));
+    let other_thread =
+        format!("/api/conversations/00000000-0000-4000-8000-000000000001/approvals/{request_id}");
+    assert!(post(&origin, &other_thread, &session, &decline).starts_with("HTTP/1.1 400"));
+    assert!(post(
+        &origin,
+        &route,
+        &session,
+        r#"{"connectionNonce":"expired","decision":"accept"}"#
+    )
+    .starts_with("HTTP/1.1 400"));
+    fs::write(
+        &links_path,
+        json!([{"threadId":thread_id,"hostTask":{}}]).to_string(),
+    )
+    .unwrap();
+    let rejected = post(&origin, &route, &session, &decline);
+    assert!(rejected.starts_with("HTTP/1.1 400") && rejected.contains("只接受文本答案"));
+    fs::write(&links_path, "[]").unwrap();
+    let reply = post(&origin, &route, &session, &decline);
+    assert!(
+        reply.starts_with("HTTP/1.1 200"),
+        "choices: {}\n{reply}",
+        approval["params"]["availableDecisions"]
+    );
+    assert!(post(&origin, &route, &session, &decline).starts_with("HTTP/1.1 400"));
+    let resolved = (0..64)
+        .map(|_| next_sse(&mut stream))
+        .find(|event| event["method"] == "serverRequest/resolved")
+        .unwrap();
+    assert_eq!(
+        request_key(&resolved["params"]["requestId"]).as_deref(),
+        Some(request_id)
+    );
+    let mut reconnect = open_events(
+        &origin,
+        &events_route,
+        &session,
+        resolved["eventId"].as_str().unwrap(),
+    );
+    let snapshot = (0..64)
+        .map(|_| next_sse(&mut reconnect))
+        .find(|event| event["method"] == "conversation/approvalSnapshot")
+        .unwrap();
+    assert_eq!(snapshot["params"]["requests"], json!([]));
+    drop(reconnect);
+    drop(stream);
     let resolution = wait_event(&test_runtime, events, "serverRequest/resolved");
     events = resolution.0;
     assert_eq!(
@@ -107,9 +203,740 @@ fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {
                 .as_str()
                 .is_some_and(|text| text.contains("离线审查样本"))));
     assert!(provided.load(Ordering::SeqCst) >= 3);
+    let directory = json!({"cwd":home}).to_string();
+    assert!(post(
+        &origin,
+        "/api/conversations/directories",
+        &session,
+        &directory
+    )
+    .starts_with("HTTP/1.1 201"));
+    let created = post(&origin, "/api/conversations", &session, &directory);
+    assert!(created.starts_with("HTTP/1.1 201"), "{created}");
+    let created: Value = serde_json::from_str(created.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let new_thread = created["thread"]["id"].as_str().unwrap();
+    let turns = format!("/api/conversations/{new_thread}/turns");
+    let original = format!("/api/conversations/{thread_id}/turns");
+    assert!(post(
+        &origin,
+        &original,
+        &session,
+        r#"{"text":"既有会话不得绕过规则"}"#
+    )
+    .starts_with("HTTP/1.1 400"));
+    let events = server.subscribe();
+    let before_submit = provided.load(Ordering::SeqCst);
+    let input =
+        json!({"text":"请回覆隔离测试","submissionId":"00000000-0000-4000-8000-000000000003",
+             "execution":{"model":"gpt-6-sol","effort":"medium"}});
+    let sent = post(&origin, &turns, &session, &input.to_string());
+    assert!(sent.starts_with("HTTP/1.1 201"), "{sent}");
+    let sent: Value = serde_json::from_str(sent.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let turn = sent["turnId"].as_str().unwrap();
+    let duplicate = post(&origin, &turns, &session, &input.to_string());
+    assert!(duplicate.starts_with("HTTP/1.1 201"), "{duplicate}");
+    let duplicate: Value =
+        serde_json::from_str(duplicate.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(duplicate, sent);
+    let mut changed_model = input.clone();
+    changed_model["execution"]["effort"] = "high".into();
+    assert!(post(&origin, &turns, &session, &changed_model.to_string()).starts_with("HTTP/1.1 400"));
+    assert!(post(
+        &origin,
+        &turns,
+        &session,
+        &json!({"text":"different","submissionId":input["submissionId"]}).to_string()
+    )
+    .starts_with("HTTP/1.1 400"));
+    let terminal = wait_turn(&test_runtime, events, turn);
+    assert_eq!(terminal["params"]["threadId"], new_thread);
+    assert_eq!(terminal["params"]["turn"]["status"], "completed");
+    assert_eq!(provided.load(Ordering::SeqCst), before_submit + 1);
+    let native = server.request("thread/read", json!({"threadId":new_thread})).unwrap();
+    let rollout = native["thread"]["path"].as_str().unwrap();
+    let context = fs::read_to_string(rollout).unwrap().lines().filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|event| event["type"] == "turn_context" && event["payload"]["turn_id"] == turn).unwrap();
+    assert_eq!(context["payload"]["model"], "gpt-6-sol");
+    assert_eq!(context["payload"]["effort"], "medium");
+    println!("原生会话模型与思考强度回读通过");
+    let picture = home.join("附件.png");
+    image::RgbImage::from_pixel(2, 2, image::Rgb([31, 82, 151]))
+        .save(&picture)
+        .unwrap();
+    let attachments = json!([
+        {"path":picture,"name":"附件.png","type":"localImage"},
+        {"path":home.join("renderer"),"name":"界面资料","type":"mention"}
+    ]);
+    assert!(post(&origin, &turns, &session, &json!({"text":input["text"],"submissionId":input["submissionId"],"attachments":attachments}).to_string()).starts_with("HTTP/1.1 400"));
+    let malformed = json!({"text":"", "attachments":[{"path":home.join(".git"),"name":"受保护目录","type":"mention"}]});
+    assert!(post(&origin, &turns, &session, &malformed.to_string()).starts_with("HTTP/1.1 400"));
+    let events = server.subscribe();
+    let accepted = post(
+        &origin,
+        &turns,
+        &session,
+        &json!({"text":"","attachments":attachments}).to_string(),
+    );
+    assert!(accepted.starts_with("HTTP/1.1 201"), "{accepted}");
+    let accepted: Value = serde_json::from_str(accepted.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let attachment_turn = accepted["turnId"].as_str().unwrap();
+    let completed = wait_turn(&test_runtime, events, attachment_turn);
+    assert_eq!(completed["params"]["turn"]["status"], "completed");
+    let attachment_history = server
+        .request(
+            "thread/read",
+            json!({"threadId":new_thread,"includeTurns":true}),
+        )
+        .unwrap();
+    let persisted = attachment_history["thread"]["turns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|turn| turn["id"] == attachment_turn)
+        .unwrap();
+    let message = persisted["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["type"] == "userMessage")
+        .unwrap();
+    let content = message["content"].as_array().unwrap();
+    assert!(content
+        .iter()
+        .any(|item| item["type"] == "localImage" && item["path"].as_str() == picture.to_str()));
+    assert!(
+        mention_seen.load(Ordering::SeqCst),
+        "原生引擎未在模型请求中传递文件引用；历史类型：{:?}",
+        content
+            .iter()
+            .filter_map(|item| item["type"].as_str())
+            .collect::<Vec<_>>()
+    );
+    let active_events = server.subscribe();
+    let held = post(&origin, &turns, &session, r#"{"text":"fixture-hold-active","submissionId":"00000000-0000-4000-8000-000000000020"}"#);
+    assert!(held.starts_with("HTTP/1.1 201"), "{held}");
+    let held: Value = serde_json::from_str(held.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let active_turn = held["turnId"].as_str().unwrap();
+    wait_for_hold(&hold_seen);
+    let steer_route = format!("/api/conversations/{new_thread}/steer");
+    let stop_route = format!("/api/conversations/{new_thread}/interrupt");
+    let queue_route = format!("/api/conversations/{new_thread}/queue");
+    let compact_route = format!("/api/conversations/{new_thread}/compact");
+    assert!(post(&origin, &compact_route, &session, "{}").starts_with("HTTP/1.1 400"));
+    let queue_id = "00000000-0000-4000-8000-000000000044";
+    let queued = json!({"expectedTurnId":active_turn,"input":{"text":"取消的排队正文","submissionId":queue_id}}).to_string();
+    let accepted = post(&origin, &queue_route, &session, &queued);
+    assert!(accepted.starts_with("HTTP/1.1 200"), "{accepted}");
+    let queue_file = links_path.with_file_name("conversation-queued-drafts.json");
+    let pending: Value = serde_json::from_slice(&fs::read(&queue_file).unwrap()).unwrap();
+    assert_eq!(pending[new_thread]["pending"]["input"]["text"], "取消的排队正文");
+    let retry = post(&origin, &queue_route, &session, &queued);
+    assert_eq!(retry.split_once("\r\n\r\n").unwrap().1, accepted.split_once("\r\n\r\n").unwrap().1);
+    let unrelated = json!({"expectedTurnId":active_turn,"input":{"text":"另一条"}}).to_string();
+    assert!(post(&origin, &queue_route, &session, &unrelated).starts_with("HTTP/1.1 400"));
+    let wrong = format!("{queue_route}?id=00000000-0000-4000-8000-000000000045");
+    assert!(delete(&origin, &wrong, &session).starts_with("HTTP/1.1 409"));
+    let cancel = format!("{queue_route}?id={queue_id}");
+    let cancelled = delete(&origin, &cancel, &session);
+    assert!(cancelled.starts_with("HTTP/1.1 200") && cancelled.contains("取消的排队正文"), "{cancelled}");
+    assert_eq!(delete(&origin, &cancel, &session).split_once("\r\n\r\n").unwrap().1,
+        cancelled.split_once("\r\n\r\n").unwrap().1);
+    let persisted_cancel: Value = serde_json::from_slice(&fs::read(&queue_file).unwrap()).unwrap();
+    assert!(persisted_cancel[new_thread]["pending"].is_null());
+    assert_eq!(persisted_cancel[new_thread]["cancelled"]["input"]["text"], "取消的排队正文");
+    assert_eq!(persisted_cancel[new_thread]["cancelled"]["restorePending"], true);
+    let taken = delete(&origin, &format!("{cancel}&restored=1"), &session);
+    assert!(taken.starts_with("HTTP/1.1 200") && taken.contains("\"restored\":true"), "{taken}");
+    let taken_on_disk: Value = serde_json::from_slice(&fs::read(&queue_file).unwrap()).unwrap();
+    assert_eq!(taken_on_disk[new_thread]["cancelled"]["restorePending"], false);
+    let stale = json!({"expectedTurnId":attachment_turn}).to_string();
+    assert!(post(&origin, &stop_route, &session, &stale).starts_with("HTTP/1.1 400"));
+    let steering = json!({"expectedTurnId":active_turn,"text":"隔离追加正文","submissionId":"00000000-0000-4000-8000-000000000021"}).to_string();
+    let steered = post(&origin, &steer_route, &session, &steering);
+    assert!(steered.starts_with("HTTP/1.1 200"), "{steered}");
+    assert_eq!(post(&origin, &steer_route, &session, &steering).split_once("\r\n\r\n").unwrap().1,
+        steered.split_once("\r\n\r\n").unwrap().1);
+    hold_seen.store(false, Ordering::SeqCst);
+    let terminal = wait_turn(&test_runtime, active_events, active_turn);
+    assert_eq!(terminal["params"]["turn"]["status"], "completed");
+    let continued = server.request("thread/turns/list", json!({"threadId":new_thread,"limit":1,"sortDirection":"desc","itemsView":"full"})).unwrap();
+    assert_eq!(continued["data"][0]["id"], active_turn);
+    let appended: Vec<_> = continued["data"][0]["items"].as_array().unwrap().iter()
+        .flat_map(|item| item["content"].as_array().into_iter().flatten())
+        .filter(|part| part["text"] == "隔离追加正文").collect();
+    assert_eq!(appended.len(), 1, "{continued}");
+    assert!(!continued.to_string().contains("取消的排队正文"));
+
+    let controlled = server.subscribe();
+    let held = post(&origin, &turns, &session, r#"{"text":"fixture-hold-active","submissionId":"00000000-0000-4000-8000-000000000022"}"#);
+    assert!(held.starts_with("HTTP/1.1 201"), "{held}");
+    let held: Value = serde_json::from_str(held.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let stopped_turn = held["turnId"].as_str().unwrap();
+    wait_for_hold(&hold_seen);
+    let after_stop = json!({"expectedTurnId":stopped_turn,"input":{"text":"停止后的排队正文",
+        "submissionId":"00000000-0000-4000-8000-000000000046"}}).to_string();
+    let queued = post(&origin, &queue_route, &session, &after_stop);
+    assert!(queued.starts_with("HTTP/1.1 200"), "{queued}");
+    let wrong_turn = json!({"expectedTurnId":active_turn,"text":"晚到追加"}).to_string();
+    assert!(post(&origin, &steer_route, &session, &wrong_turn).starts_with("HTTP/1.1 400"));
+    let stopping = json!({"expectedTurnId":stopped_turn}).to_string();
+    let queued_events = server.subscribe();
+    let stopped = post(&origin, &stop_route, &session, &stopping);
+    assert!(stopped.starts_with("HTTP/1.1 200"), "{stopped}");
+    let terminal = wait_turn(&test_runtime, controlled, stopped_turn);
+    hold_seen.store(false, Ordering::SeqCst);
+    assert_eq!(terminal["params"]["turn"]["status"], "interrupted");
+    let (queued_events, next) = wait_event(&test_runtime, queued_events, "conversation/queueStarted");
+    assert_eq!(next["params"]["threadId"], new_thread);
+    let queued_turn = next["params"]["turnId"].as_str().unwrap();
+    assert_ne!(queued_turn, stopped_turn);
+    let status = wait_turn(&test_runtime, queued_events, queued_turn);
+    assert_eq!(status["params"]["turn"]["status"], "completed");
+    let history = server.request("thread/turns/list", json!({"threadId":new_thread,"limit":2,"sortDirection":"desc","itemsView":"full"})).unwrap();
+    assert_eq!(history["data"][0]["id"], queued_turn);
+    assert!(history.to_string().contains("停止后的排队正文"));
+    assert!(!history.to_string().contains("取消的排队正文"));
+    let compact_events = server.subscribe();
+    let before_compact = provided.load(Ordering::SeqCst);
+    let compacted = post(&origin, &compact_route, &session, "");
+    assert!(compacted.starts_with("HTTP/1.1 200"), "{compacted}");
+    let (compact_events, started) = wait_event(&test_runtime, compact_events, "turn/started");
+    assert_eq!(started["params"]["threadId"], new_thread);
+    let compact_id = started["params"]["turn"]["id"].as_str().unwrap();
+    assert_ne!(compact_id, queued_turn);
+    let terminal = wait_turn(&test_runtime, compact_events, compact_id);
+    assert_eq!(terminal["params"]["turn"]["status"], "completed", "{terminal}");
+    assert!(provided.load(Ordering::SeqCst) > before_compact);
+    assert!(!server.compacting(new_thread));
+    let after_compact = server.request("thread/read", json!({"threadId":new_thread,"includeTurns":true})).unwrap();
+    assert!(after_compact["thread"]["turns"].as_array().unwrap().iter().any(|turn| turn["id"] == queued_turn));
+    assert!(after_compact["thread"]["turns"].as_array().unwrap().iter()
+        .flat_map(|turn| turn["items"].as_array().into_iter().flatten()).any(|item| item["type"] == "contextCompaction"));
+    let log = fs::read_to_string(after_compact["thread"]["path"].as_str().unwrap()).unwrap();
+    assert!(log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).any(|row| row["type"] == "compacted"));
+    let continues = server.subscribe();
+    let continued = post(&origin, &turns, &session, r#"{"text":"压缩后在同一个会话继续。","submissionId":"00000000-0000-4000-8000-000000000047"}"#);
+    assert!(continued.starts_with("HTTP/1.1 201"), "{continued}");
+    let continued: Value = serde_json::from_str(continued.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let terminal = wait_turn(&test_runtime, continues, continued["turnId"].as_str().unwrap());
+    assert_eq!(terminal["params"]["threadId"], new_thread);
+    assert_eq!(terminal["params"]["turn"]["status"], "completed");
+    let events = server.subscribe();
+    let original = server.request("thread/start", json!({"cwd":home,"modelProvider":"fixture","model":"gpt-6-sol","historyMode":"legacy"})).unwrap();
+    let recovery_thread = original["thread"]["id"].as_str().unwrap();
+    let baseline_tools = server.request("mcpServerStatus/list", json!({"threadId":recovery_thread,"detail":"full"})).unwrap();
+    assert!(baseline_tools["data"].as_array().unwrap().iter().any(|server|
+        server["tools"].as_object().is_some_and(|tools| tools.contains_key("fixture_history_probe"))), "{baseline_tools}");
+    let interrupted = server.request("turn/start", json!({"threadId":recovery_thread,
+        "input":[{"type":"text","text":"fixture-hold-for-interrupt","text_elements":[]}]})).unwrap();
+    let interrupted_id = interrupted["turn"]["id"].as_str().unwrap();
+    wait_for_hold(&hold_seen);
+    server.request("turn/interrupt", json!({"threadId":recovery_thread,"turnId":interrupted_id})).unwrap();
+    let interrupted = wait_turn(&test_runtime, events, interrupted_id);
+    hold_seen.store(false, Ordering::SeqCst);
+    assert_eq!(interrupted["params"]["turn"]["status"], "interrupted");
+    let mut links: Vec<Value> = serde_json::from_slice(&fs::read(&links_path).unwrap()).unwrap();
+    links.push(json!({"threadId":recovery_thread,"cwd":home,"provider":"fixture"}));
+    fs::write(&links_path, json!(links).to_string()).unwrap();
+    let recovery_path = links_path.with_file_name("conversation-recovery.json");
+    fs::write(&recovery_path, json!([{"id":"interrupted-fixture","epoch":"old-epoch","threadId":recovery_thread,
+        "cwd":home,"turnId":interrupted_id,"review":true,"startedAt":"2026-11-18T00:00:00Z"}]).to_string()).unwrap();
+    let endpoint = "/api/conversations/recovery/interrupted-fixture";
+    assert!(post(&origin, endpoint, &session, "{}").starts_with("HTTP/1.1 400"));
+    let blocked = post(&origin, endpoint, &session, r#"{"confirmed":true,"mode":"continue"}"#);
+    assert!(blocked.starts_with("HTTP/1.1 409") && blocked.contains("需要先核对"), "{blocked}");
+    let last = links.last_mut().unwrap();
+    last["echoHooks"] = json!({"version":"registered-fixture"});
+    fs::write(&links_path, json!(links).to_string()).unwrap();
+    let bound = post(&origin, endpoint, &session, r#"{"confirmed":true}"#);
+    assert!(bound.starts_with("HTTP/1.1 409"), "{bound}");
+    assert!(bound.contains("Echo 执行检查包"));
+    links.last_mut().unwrap().as_object_mut().unwrap().remove("echoHooks");
+    fs::write(&links_path, json!(links).to_string()).unwrap();
+    let recovery_rows: Value = serde_json::from_slice(&fs::read(&recovery_path).unwrap()).unwrap();
+    let mut pending_rows = recovery_rows.clone();
+    pending_rows[0]["rustReviewPending"] = true.into();
+    fs::write(&recovery_path, pending_rows.to_string()).unwrap();
+    let pending = post(&origin, endpoint, &session, r#"{"confirmed":true}"#);
+    assert!(pending.starts_with("HTTP/1.1 409"), "{pending}");
+    assert!(pending.contains("上次提交状态未确认"));
+    fs::write(&recovery_path, recovery_rows.to_string()).unwrap();
+    let native = server.request("thread/read", json!({"threadId":recovery_thread,"includeTurns":false})).unwrap();
+    let rollout = PathBuf::from(native["thread"]["path"].as_str().unwrap());
+    let history_bytes = fs::read(&rollout).unwrap();
+    let newline = history_bytes.iter().position(|byte| *byte == b'\n').unwrap();
+    let mut session_meta: Value = serde_json::from_slice(&history_bytes[..newline]).unwrap();
+    session_meta["payload"]["dynamic_tools"] = json!([{"type":"function","name":"fixture_dynamic_probe",
+        "description":"Isolated tool fixture","inputSchema":{"type":"object"}}]);
+    let mut registered = session_meta.to_string().into_bytes();
+    registered.extend_from_slice(&history_bytes[newline..]);
+    fs::write(&rollout, registered).unwrap();
+    let dynamic = post(&origin, endpoint, &session, r#"{"confirmed":true}"#);
+    assert!(dynamic.starts_with("HTTP/1.1 409"), "{dynamic}");
+    assert!(dynamic.contains("原会话注册了宿主工具"));
+    fs::write(&rollout, history_bytes).unwrap();
+    let review_events = server.subscribe();
+    let accepted = post(&origin, endpoint, &session, r#"{"confirmed":true}"#);
+    assert!(accepted.starts_with("HTTP/1.1 201"), "{accepted}");
+    let resumed: Value = serde_json::from_str(accepted.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(resumed["threadId"], recovery_thread);
+    assert_ne!(resumed["turnId"], interrupted_id);
+    let finished = wait_turn(&test_runtime, review_events, resumed["turnId"].as_str().unwrap());
+    assert_eq!(finished["params"]["turn"]["status"], "completed");
+    assert_eq!(review_tool_count.load(Ordering::SeqCst), 0);
+    assert_eq!(fs::read_to_string(&config_path).unwrap(), fixture_config);
+    let review_history = server.request("thread/turns/list", json!({"threadId":recovery_thread,"limit":1,"sortDirection":"desc","itemsView":"full"})).unwrap();
+    assert!(review_history["data"][0]["items"].as_array().unwrap().iter().any(|item| item["type"] == "agentMessage"));
+    assert!(post(&origin, endpoint, &session, r#"{"confirmed":true}"#).starts_with("HTTP/1.1 409"));
+    let events = server.subscribe();
+    let continuing = server.request("turn/start", json!({"threadId":recovery_thread,
+        "input":[{"type":"text","text":"fixture-hold-for-interrupt-ready","text_elements":[]}]})).unwrap();
+    let previous = continuing["turn"]["id"].as_str().unwrap();
+    wait_for_hold(&hold_seen);
+    server.request("turn/interrupt", json!({"threadId":recovery_thread,"turnId":previous})).unwrap();
+    let interrupted = wait_turn(&test_runtime, events, previous);
+    hold_seen.store(false, Ordering::SeqCst);
+    assert_eq!(interrupted["params"]["turn"]["status"], "interrupted");
+    #[cfg(unix)]
+    let mut original_engine = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+    #[cfg(windows)]
+    let mut original_engine = std::process::Command::new("cmd.exe").args(["/d", "/c", "exit", "0"]).spawn().unwrap();
+    let exited_pid = original_engine.id();
+    assert!(original_engine.wait().unwrap().success());
+    let entry = json!({"id":"ready-fixture","epoch":"exited-epoch","threadId":recovery_thread,
+        "cwd":home,"turnId":previous,"processId":exited_pid,"startedAt":"2026-11-18T00:01:00Z"});
+    fs::write(&recovery_path, json!([entry]).to_string()).unwrap();
+    let events = server.subscribe();
+    let ready = "/api/conversations/recovery/ready-fixture";
+    links.last_mut().unwrap()["researchUnresolvedOperations"] = json!({"operationHash":"malformed-fixture"});
+    fs::write(&links_path, json!(links).to_string()).unwrap();
+    let malformed = post(&origin, ready, &session, r#"{"confirmed":true,"mode":"continue"}"#);
+    assert!(malformed.starts_with("HTTP/1.1 409") && malformed.contains("需要先核对"), "{malformed}");
+    links.last_mut().unwrap().as_object_mut().unwrap().remove("researchUnresolvedOperations");
+    fs::write(&links_path, json!(links).to_string()).unwrap();
+    let accepted = post(&origin, ready, &session, r#"{"confirmed":true,"mode":"continue"}"#);
+    assert!(accepted.starts_with("HTTP/1.1 201"), "{accepted}");
+    let accepted: Value = serde_json::from_str(accepted.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(accepted["threadId"], recovery_thread);
+    let turn_id = accepted["turnId"].as_str().unwrap();
+    assert_ne!(turn_id, previous);
+    let finished = wait_turn(&test_runtime, events, turn_id);
+    assert_eq!(finished["params"]["turn"]["status"], "completed");
+    let restored_tools = server.request("mcpServerStatus/list", json!({"threadId":recovery_thread,"detail":"full"})).unwrap();
+    assert!(restored_tools["data"].as_array().unwrap().iter().any(|server|
+        server["tools"].as_object().is_some_and(|tools| tools.contains_key("fixture_history_probe"))), "{restored_tools}");
+    assert!(continuation_seen.load(Ordering::SeqCst));
+    let context = fs::read_to_string(&rollout).unwrap().lines().filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|row| row["type"] == "turn_context" && row["payload"]["turn_id"] == turn_id).unwrap();
+    assert_eq!(context["payload"]["approval_policy"], "on-request");
+    assert_eq!(context["payload"]["sandbox_policy"]["type"], "read-only");
+    assert_ne!(context["payload"]["sandbox_policy"]["network_access"], true);
+    assert_eq!(fs::read_to_string(&config_path).unwrap(), fixture_config);
+    assert!(post(&origin, ready, &session, r#"{"confirmed":true,"mode":"continue"}"#).starts_with("HTTP/1.1 409"));
+    let draft_file = links_path.with_file_name("codex-managed-conversation-client-state.json");
+    let mut drafts = json!({recovery_thread:{"draft":"","controls":{"model":"gpt-6-sol","effort":"medium",
+        "mode":"default","approvalMode":"request","permissions":":workspace"}}});
+    fs::write(&draft_file, drafts.to_string()).unwrap();
+    let history_path = format!("/api/conversations/{recovery_thread}");
+    let original_rollout = fs::read(&rollout).unwrap();
+    let newline = original_rollout.iter().position(|byte| *byte == b'\n').unwrap();
+    let mut meta: Value = serde_json::from_slice(&original_rollout[..newline]).unwrap();
+    meta["payload"]["dynamic_tools"] = json!([{"type":"function","name":"fixture_only","description":"offline fixture","inputSchema":{"type":"object"}}]);
+    let mut bound = meta.to_string().into_bytes();
+    bound.extend_from_slice(&original_rollout[newline..]);
+    fs::write(&rollout, bound).unwrap();
+    let unavailable = empty_request("GET", &origin, &history_path, &session);
+    assert!(unavailable.contains("原会话注册了宿主工具") && !unavailable.contains("legacySendPolicy"));
+    fs::write(&rollout, original_rollout).unwrap();
+    let legacy = empty_request("GET", &origin, &history_path, &session);
+    assert!(legacy.starts_with("HTTP/1.1 200"), "{legacy}");
+    let history: Value = serde_json::from_str(legacy.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(history["legacySendPolicy"]["permissions"], ":workspace");
+    let stamp = history["legacySendPolicy"]["key"].as_str().unwrap();
+    let text = json!({"text":"旧会话确认权限后手动发送","legacyPolicy":stamp,"submissionId":"00000000-0000-4000-8000-000000000048"}).to_string();
+    let route = format!("{history_path}/turns");
+    drafts[recovery_thread]["controls"]["approvalMode"] = "auto".into();
+    fs::write(&draft_file, drafts.to_string()).unwrap();
+    let unsupported = post(&origin, &route, &session, &text);
+    assert!(unsupported.starts_with("HTTP/1.1 409") && unsupported.contains("legacyPolicyChanged"), "{unsupported}");
+    drafts[recovery_thread]["controls"]["approvalMode"] = "request".into();
+    drafts[recovery_thread]["controls"]["permissions"] = ":read-only".into();
+    fs::write(&draft_file, drafts.to_string()).unwrap();
+    let stale = post(&origin, &route, &session, &text);
+    assert!(stale.starts_with("HTTP/1.1 409") && stale.contains("legacyPolicyChanged"), "{stale}");
+    drafts[recovery_thread]["controls"]["permissions"] = ":workspace".into();
+    fs::write(&draft_file, drafts.to_string()).unwrap();
+    let events = server.subscribe();
+    let response = post(&origin, &route, &session, &text);
+    assert!(response.starts_with("HTTP/1.1 201"), "{response}");
+    let body = response.split_once("\r\n\r\n").unwrap().1;
+    let reply: Value = serde_json::from_str(body).unwrap();
+    let turn = reply["turnId"].as_str().unwrap();
+    let (events, approval) = wait_event(&test_runtime, events, "item/commandExecution/requestApproval");
+    assert_eq!(approval["params"]["threadId"], recovery_thread);
+    assert_eq!(approval["params"]["turnId"], turn);
+    let approval_route = format!("{history_path}/approvals/{}", approval["requestId"].as_str().unwrap());
+    let decline = json!({"connectionNonce":approval["connectionNonce"],"decision":"decline"}).to_string();
+    assert!(post(&origin, &approval_route, &session, &decline).starts_with("HTTP/1.1 200"));
+    let completed = wait_turn(&test_runtime, events, turn);
+    assert_eq!(completed["params"]["threadId"], recovery_thread);
+    assert_eq!(completed["params"]["turn"]["status"], "completed");
+    drafts[recovery_thread]["controls"]["permissions"] = ":read-only".into();
+    fs::write(&draft_file, drafts.to_string()).unwrap();
+    assert_eq!(post(&origin, &route, &session, &text).split_once("\r\n\r\n").unwrap().1, body);
+    let context = fs::read_to_string(&rollout).unwrap().lines().filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|row| row["type"] == "turn_context" && row["payload"]["turn_id"] == turn).unwrap();
+    assert_eq!(context["payload"]["approval_policy"], "on-request");
+    assert_eq!(context["payload"]["sandbox_policy"]["type"], "workspace-write");
+    assert_eq!(context["payload"]["model"], "gpt-6-sol");
+    assert_eq!(context["payload"]["effort"], "medium");
+    assert_eq!(fs::read_to_string(&config_path).unwrap(), fixture_config);
+    let controls = drafts[recovery_thread]["controls"].as_object_mut().unwrap();
+    controls.remove("model");
+    controls.remove("effort");
+    let catalogue = server.request("model/list", json!({"limit":50,"includeHidden":false})).unwrap();
+    let default = catalogue["data"].as_array().unwrap().iter().find(|model| model["isDefault"] == true).unwrap();
+    let effort = if default["supportedReasoningEfforts"].as_array().unwrap().iter().any(|value| value["reasoningEffort"] == "high") {
+        "high"
+    } else { default["defaultReasoningEffort"].as_str().unwrap() };
+    if let Some(tier) = default["serviceTiers"].as_array().and_then(|tiers| tiers.first()).and_then(|tier| tier["id"].as_str()) {
+        controls.insert("serviceTier".into(), tier.into());
+    }
+    fs::write(&draft_file, drafts.to_string()).unwrap();
+    let current = empty_request("GET", &origin, &history_path, &session);
+    let current: Value = serde_json::from_str(current.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let text = json!({"text":"沿用旧版默认模型","legacyPolicy":current["legacySendPolicy"]["key"],
+        "submissionId":"00000000-0000-4000-8000-000000000050"}).to_string();
+    let events = server.subscribe();
+    let fallback = post(&origin, &route, &session, &text);
+    assert!(fallback.starts_with("HTTP/1.1 201"), "{fallback}");
+    let body: Value = serde_json::from_str(fallback.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let turn = body["turnId"].as_str().unwrap();
+    assert_eq!(wait_turn(&test_runtime, events, turn)["params"]["turn"]["status"], "completed");
+    let context = fs::read_to_string(&rollout).unwrap().lines().filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|row| row["type"] == "turn_context" && row["payload"]["turn_id"] == turn).unwrap();
+    assert_eq!(context["payload"]["model"], default["model"]);
+    assert_eq!(context["payload"]["effort"], effort);
+    let controls = drafts[recovery_thread]["controls"].as_object_mut().unwrap();
+    controls.remove("serviceTier");
+    let sol = catalogue["data"].as_array().unwrap().iter().find(|model| model["model"] == "gpt-6-sol").unwrap();
+    if let Some(tier) = sol["serviceTiers"].as_array().and_then(|tiers| tiers.first()).and_then(|tier| tier["id"].as_str()) {
+        controls.insert("serviceTier".into(), tier.into());
+    }
+    fs::write(&draft_file, drafts.to_string()).unwrap();
+    fs::write(links_path.with_file_name("codex-managed-model-preference.json"), r#"{"model":"gpt-6-sol","effort":"high"}"#).unwrap();
+    let legacy = empty_request("GET", &origin, &history_path, &session);
+    let history: Value = serde_json::from_str(legacy.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(history["legacySendPolicy"]["permissions"], ":read-only");
+    let text = json!({"text":"沿用账号模型偏好","legacyPolicy":history["legacySendPolicy"]["key"],
+        "submissionId":"00000000-0000-4000-8000-000000000049"}).to_string();
+    let events = server.subscribe();
+    let fallback = post(&origin, &route, &session, &text);
+    assert!(fallback.starts_with("HTTP/1.1 201"), "{fallback}");
+    let body: Value = serde_json::from_str(fallback.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let turn = body["turnId"].as_str().unwrap();
+    assert_eq!(wait_turn(&test_runtime, events, turn)["params"]["turn"]["status"], "completed");
+    let context = fs::read_to_string(&rollout).unwrap().lines().filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|row| row["type"] == "turn_context" && row["payload"]["turn_id"] == turn).unwrap();
+    assert_eq!(context["payload"]["sandbox_policy"]["type"], "read-only");
+    assert_eq!(context["payload"]["model"], "gpt-6-sol");
+    assert_eq!(context["payload"]["effort"], "high");
+    let packages = draft_file.parent().unwrap().join("echo-rule-packages");
+    fs::create_dir_all(&packages).unwrap();
+    let (_, recovery_package) = write_echo_fixture(&packages, "RECOVERY");
+    #[cfg(unix)]
+    let hook_probe = register_test_hook(&server, &test_runtime, &home, &config_path, &fixture_config, &links_path);
+    links.last_mut().unwrap()["echo"] = json!({"sha256":recovery_package["sha256"],"adapterVersion":3,"scope":"codex-rules"});
+    fs::write(&links_path, json!(links).to_string()).unwrap();
+    let history = empty_request("GET", &origin, &history_path, &session);
+    assert!(!history.contains("ECHO_FIXTURE_MECHANISM"));
+    fixed_rules_received.store(false, Ordering::SeqCst);
+    let events = server.subscribe();
+    let interrupted = server.request("turn/start", json!({"threadId":recovery_thread,
+        "input":[{"type":"text","text":"fixture-hold-for-interrupt-echo","text_elements":[]}]})).unwrap();
+    let previous = interrupted["turn"]["id"].as_str().unwrap();
+    wait_for_hold(&hold_seen);
+    server.request("turn/interrupt", json!({"threadId":recovery_thread,"turnId":previous})).unwrap();
+    assert_eq!(wait_turn(&test_runtime, events, previous)["params"]["turn"]["status"], "interrupted");
+    hold_seen.store(false, Ordering::SeqCst);
+    fs::write(&recovery_path, json!([{"id":"echo-ready-fixture","epoch":"exited-epoch","threadId":recovery_thread,
+        "cwd":home,"turnId":previous,"processId":exited_pid,"startedAt":"2026-11-18T00:02:00Z"}]).to_string()).unwrap();
+    let events = server.subscribe();
+    let response = post(&origin, "/api/conversations/recovery/echo-ready-fixture", &session, r#"{"confirmed":true,"mode":"continue"}"#);
+    assert!(response.starts_with("HTTP/1.1 201"), "{response}");
+    let reply: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let completed = wait_turn(&test_runtime, events, reply["turnId"].as_str().unwrap());
+    assert_eq!(completed["params"]["threadId"], recovery_thread);
+    assert_eq!(completed["params"]["turn"]["status"], "completed");
+    assert!(fixed_rules_received.load(Ordering::SeqCst));
+    #[cfg(unix)]
+    assert_eq!(fs::read_to_string(&hook_probe).unwrap(), "trusted fixture ran\n");
+    let (package_path, package) = write_echo_fixture(&packages, "SEND");
+    links.last_mut().unwrap()["echo"]["sha256"] = package["sha256"].clone();
+    fs::write(&links_path, json!(links).to_string()).unwrap();
+    let history = empty_request("GET", &origin, &history_path, &session);
+    let history: Value = serde_json::from_str(history.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(history["legacySendPolicy"]["permissions"], ":read-only");
+    let request = json!({"text":"验证固定 Echo 规则发送","legacyPolicy":history["legacySendPolicy"]["key"],
+        "submissionId":"00000000-0000-4000-8000-000000000051"}).to_string();
+    let mut tampered = package.clone();
+    tampered["content"] = "另一份规则".into();
+    fs::write(&package_path, tampered.to_string()).unwrap();
+    let before = provided.load(Ordering::SeqCst);
+    let denied = post(&origin, &route, &session, &request);
+    assert!(denied.starts_with("HTTP/1.1 400") && denied.contains("版本包"), "{denied}");
+    assert_eq!(provided.load(Ordering::SeqCst), before);
+    fs::write(&package_path, package.to_string()).unwrap();
+    fixed_rules_received.store(false, Ordering::SeqCst);
+    let events = server.subscribe();
+    let response = post(&origin, &route, &session, &request);
+    assert!(response.starts_with("HTTP/1.1 201"), "{response}");
+    let reply: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let completed = wait_turn(&test_runtime, events, reply["turnId"].as_str().unwrap());
+    assert_eq!(completed["params"]["threadId"], recovery_thread);
+    assert_eq!(completed["params"]["turn"]["status"], "completed");
+    assert!(fixed_rules_received.load(Ordering::SeqCst));
+    #[cfg(unix)]
+    assert_eq!(fs::read_to_string(&hook_probe).unwrap(), "trusted fixture ran\n");
+    let history = empty_request("GET", &origin, &history_path, &session);
+    assert!(!history.contains("ECHO_FIXTURE_MECHANISM"));
+    #[cfg(unix)]
+    if let Some(source) = std::env::var_os("WORKBENCH_TEST_ECHO_HOOK_PACKAGE") {
+        let (binding, settings_file, settings) = stage_bound_hook_fixture(Path::new(&source), config_path.parent().unwrap(), draft_file.parent().unwrap());
+        links.last_mut().unwrap()["echoHooks"] = binding.clone();
+        fs::write(&links_path, json!(links).to_string()).unwrap();
+        let mut missing = settings.clone();
+        missing["owned"].as_array_mut().unwrap().pop();
+        fs::write(&settings_file, missing.to_string()).unwrap();
+        let unavailable = empty_request("GET", &origin, &history_path, &session);
+        assert!(unavailable.contains("Echo 检查登记无法核对") && !unavailable.contains("legacySendPolicy"), "{unavailable}");
+        fs::write(settings_file, settings.to_string()).unwrap();
+        let extra = draft_file.parent().unwrap().join("echo-hook-packages").join(binding["sha256"].as_str().unwrap()).join("bin/unregistered-fixture");
+        fs::write(&extra, "未登记文件").unwrap();
+        let unavailable = empty_request("GET", &origin, &history_path, &session);
+        assert!(unavailable.contains("Echo 执行检查包") && !unavailable.contains("legacySendPolicy"));
+        fs::rename(extra, draft_file.with_file_name("unregistered-fixture")).unwrap();
+        let history = empty_request("GET", &origin, &history_path, &session);
+        let history: Value = serde_json::from_str(history.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert!(history["legacySendPolicy"]["key"].is_string(), "{}", history["legacySendUnavailable"]);
+        let request = json!({"text":"原生 Echo 执行检查夹具","legacyPolicy":history["legacySendPolicy"]["key"],
+            "submissionId":"00000000-0000-4000-8000-000000000053"}).to_string();
+        let events = server.subscribe();
+        let response = post(&origin, &route, &session, &request);
+        assert!(response.starts_with("HTTP/1.1 201"), "{response}");
+        let reply: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let (events, hook) = wait_event(&test_runtime, events, "hook/completed");
+        assert_eq!(hook["params"]["threadId"], recovery_thread);
+        assert_eq!(hook["params"]["run"]["eventName"], "userPromptSubmit");
+        assert_eq!(hook["params"]["run"]["status"], "completed", "{hook}");
+        assert_eq!(wait_turn(&test_runtime, events, reply["turnId"].as_str().unwrap())["params"]["turn"]["status"], "completed");
+        let audit = draft_file.parent().unwrap().join("echo-hook-state").join(binding["sha256"].as_str().unwrap())
+            .join(recovery_thread).join("audit/closeout.jsonl");
+        let audit = fs::read_to_string(audit).unwrap();
+        let last: Value = serde_json::from_str(audit.lines().last().unwrap()).unwrap();
+        assert_eq!(last["check"], "closeout");
+        assert!(last["exitCode"].is_number());
+        assert_eq!(fs::read_to_string(&hook_probe).unwrap(), "trusted fixture ran\n");
+    }
+    drop(http);
     drop(server);
     shutdown.send(()).unwrap();
     provider.join().unwrap();
+}
+
+#[cfg(unix)]
+fn stage_bound_hook_fixture(source: &Path, codex: &Path, app_data: &Path) -> (Value, PathBuf, Value) {
+    let source = dunce::canonicalize(source).unwrap();
+    let sha = source.file_name().unwrap().to_str().unwrap();
+    let old_data = source.parent().unwrap().parent().unwrap();
+    let root = app_data.join("echo-hook-packages").join(sha);
+    fs::create_dir_all(&root).unwrap();
+    let manifest = fs::read(source.join("manifest.json")).unwrap();
+    fs::write(root.join("manifest.json"), &manifest).unwrap();
+    let manifest: Value = serde_json::from_slice(&manifest).unwrap();
+    for relative in manifest["files"].as_object().unwrap().keys() {
+        let target = root.join(relative);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::copy(source.join(relative), target).unwrap();
+    }
+    let old_settings: Value = serde_json::from_slice(&fs::read(old_data.join("echo-hook-settings.json")).unwrap()).unwrap();
+    let previous: Value = serde_json::from_slice(&fs::read(old_data.join("codex/hooks.json")).unwrap()).unwrap();
+    let hooks_file = codex.join("hooks.json");
+    let mut hooks: Value = serde_json::from_slice(&fs::read(&hooks_file).unwrap()).unwrap();
+    let settings_file = app_data.join("echo-hook-settings.json");
+    let mut settings: Value = serde_json::from_slice(&fs::read(&settings_file).unwrap()).unwrap();
+    for row in old_settings["owned"].as_array().unwrap().iter().filter(|row| row["sha256"] == sha) {
+        let event = row["event"].as_str().unwrap();
+        let mut group = previous["hooks"][event][row["index"].as_u64().unwrap() as usize].clone();
+        let old = group["hooks"][0]["command"].as_str().unwrap();
+        let command = old.replace(source.to_str().unwrap(), root.to_str().unwrap());
+        assert_ne!(command, old);
+        group["hooks"][0]["command"] = command.as_str().into();
+        let matcher = group["matcher"].as_str().map(|value| format!("\"matcher\":{},", serde_json::to_string(value).unwrap())).unwrap_or_default();
+        let raw = format!(r#"{{{matcher}"hooks":[{{"type":"command","command":{},"timeout":30}}]}}"#, serde_json::to_string(&command).unwrap());
+        if hooks["hooks"][event].is_null() { hooks["hooks"][event] = json!([]); }
+        let groups = hooks["hooks"][event].as_array_mut().unwrap();
+        let index = groups.len();
+        groups.push(group);
+        settings["owned"].as_array_mut().unwrap().push(json!({"sha256":sha,"event":event,"index":index,
+            "definitionSha256":format!("{:x}",Sha256::digest(raw.as_bytes())),"command":command}));
+    }
+    fs::write(hooks_file, hooks.to_string()).unwrap();
+    fs::write(&settings_file, settings.to_string()).unwrap();
+    (json!({"sha256":sha,"engineVersion":manifest["engineVersion"],"adapterVersion":manifest["adapterVersion"]}), settings_file, settings)
+}
+
+fn echo_fixture_rules(label: &str) -> String {
+    let padding = "offline fixture rule ".repeat(700);
+    format!("固定规则目录\n# 一、通用核（双端共用）\nECHO_FIXTURE_KERNEL_{label}\n{padding}\nECHO_FIXTURE_MIDDLE_{label}\n{padding}\n# 二、Codex 端机制层\nECHO_FIXTURE_MECHANISM_{label}\n")
+}
+
+fn write_echo_fixture(packages: &Path, label: &str) -> (PathBuf, Value) {
+    let rules = echo_fixture_rules(label);
+    let kernel = rules.find("# 一、").unwrap();
+    let mechanism = rules.find("# 二、").unwrap();
+    let hash = format!("{:x}", Sha256::digest(rules.as_bytes()));
+    let package = json!({"adapterVersion":1,"scope":"common-kernel","sha256":hash,"bytes":rules.len(),"readAt":"2026-11-18T00:00:00Z",
+        "sourcePath":"echo-workflow:portable-v1/config/AGENTS.md","content":rules,"commonKernel":&rules[kernel..mechanism],
+        "sections":{"commonKernel":{"startByte":kernel,"endByte":mechanism},"desktopMechanism":{"startByte":mechanism,"endByte":rules.len()}}});
+    let path = packages.join(format!("{hash}.json"));
+    fs::write(&path, package.to_string()).unwrap();
+    (path, package)
+}
+
+fn echo_fixture_delivered(payload: &Value, label: &str) -> bool {
+    let mut fragments = Vec::new();
+    let mut ordered = false;
+    for item in payload["input"].as_array().into_iter().flatten() {
+        for text in item["content"].as_array().into_iter().flatten().filter_map(|item| item["text"].as_str()) {
+            if item["role"] == "user" && text.contains("ECHO_FIXTURE_MIDDLE_") { return false; }
+            if item["role"] != "developer" { continue; }
+            let Some((key, body)) = text.strip_prefix('<').and_then(|text| text.split_once('>')) else { continue; };
+            let Some(index) = key.strip_prefix("tuyan.echo.").and_then(|value| value.parse::<usize>().ok()) else { continue; };
+            if index == 0 {
+                fragments.clear();
+                ordered = true;
+            }
+            let Some(value) = body.strip_suffix(&format!("</{key}>")) else { ordered = false; continue; };
+            ordered &= index == fragments.len();
+            fragments.push(value);
+        }
+    }
+    let source = include_str!("../../../../packages/core/src/echo-rule-package.ts");
+    let read_literal = |name: &str| -> String {
+        let (_, rest) = source.split_once(name).unwrap();
+        serde_json::from_str(rest.lines().next().unwrap().trim_end_matches(';')).unwrap()
+    };
+    let environment = source.split_once("const CODEX_RULES_ENVIRONMENT = `").unwrap().1.split_once("`;").unwrap().0.replace("\\n", "\n");
+    let expected = format!("{}{}{environment}{}", read_literal("const CODEX_RULES_PREFIX = "), echo_fixture_rules(label), read_literal("const CODEX_RULES_LANGUAGE = "));
+    ordered && fragments.concat() == expected
+}
+
+#[cfg(unix)]
+fn register_test_hook(server: &AppServer, runtime: &tokio::runtime::Runtime, home: &Path, config: &Path, original_config: &str, links: &Path) -> PathBuf {
+    let marker = home.join("trusted-hook-fixture.log");
+    let command = format!("printf 'trusted fixture ran\\n' >> '{}'; printf '%s\\n' '{{\"continue\":true}}'", marker.display());
+    let hook_path = config.with_file_name("hooks.json");
+    // Retain the original registration key order when computing its definition identity.
+    let definition = format!(r#"{{"hooks":[{{"type":"command","command":{},"timeout":30}}]}}"#, serde_json::to_string(&command).unwrap());
+    fs::write(&hook_path, format!(r#"{{"hooks":{{"UserPromptSubmit":[{definition}]}}}}"#)).unwrap();
+    let listing = server.request("hooks/list", json!({"cwds":[home]})).unwrap();
+    let hook = listing["data"][0]["hooks"].as_array().unwrap().iter().find(|hook| hook["command"] == command).unwrap();
+    let key = hook["key"].as_str().unwrap();
+    let hash = hook["currentHash"].as_str().unwrap();
+    let settings = json!({"enabled":true,"owned":[{"sha256":"f".repeat(64),"event":"UserPromptSubmit","index":0,
+        "definitionSha256":format!("{:x}",Sha256::digest(definition.as_bytes())),"command":command}]});
+    fs::write(links.with_file_name("echo-hook-settings.json"), settings.to_string()).unwrap();
+    fs::write(config, format!("{original_config}\n[features]\nhooks = true\n[hooks.state.{}]\nenabled = true\ntrusted_hash = {}\n",
+        serde_json::to_string(key).unwrap(), serde_json::to_string(hash).unwrap())).unwrap();
+    let events = server.subscribe();
+    let thread = server.request("thread/start", json!({"cwd":home,"modelProvider":"fixture","model":"gpt-6-sol","historyMode":"legacy",
+        "config":{"features.hooks":true,"hooks.state":{key:{"enabled":true,"trusted_hash":hash}}}})).unwrap();
+    let turn = server.request("turn/start", json!({"threadId":thread["thread"]["id"],
+        "input":[{"type":"text","text":"隔离 Hook 正向夹具","text_elements":[]}]})).unwrap();
+    assert_eq!(wait_turn(runtime, events, turn["turn"]["id"].as_str().unwrap())["params"]["turn"]["status"], "completed");
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "trusted fixture ran\n");
+    marker
+}
+
+fn wait_for_hold(hold: &std::sync::atomic::AtomicBool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !hold.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(hold.load(Ordering::SeqCst), "隔离模型还未收到待控制回合");
+}
+
+fn post(origin: &str, path: &str, headers: &str, body: &str) -> String {
+    let host = origin.strip_prefix("http://").unwrap();
+    let mut stream = TcpStream::connect(host).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(stream, "POST {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{headers}\r\n{body}", body.len()).unwrap();
+    read_fixture_response(stream)
+}
+
+fn delete(origin: &str, path: &str, headers: &str) -> String {
+    empty_request("DELETE", origin, path, headers)
+}
+
+fn empty_request(method: &str, origin: &str, path: &str, headers: &str) -> String {
+    let host = origin.strip_prefix("http://").unwrap();
+    let mut stream = TcpStream::connect(host).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    write!(stream, "{method} {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nConnection: close\r\n{headers}\r\n").unwrap();
+    read_fixture_response(stream)
+}
+
+fn read_fixture_response(stream: TcpStream) -> String {
+    let mut reader = BufReader::new(stream);
+    let mut head = String::new();
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        assert_ne!(reader.read_line(&mut line).unwrap(), 0, "incomplete HTTP headers");
+        if let Some((name, value)) = line.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                length = Some(value.trim().parse::<usize>().unwrap());
+            }
+        }
+        head.push_str(&line);
+        if line == "\r\n" { break; }
+    }
+    let mut body = vec![0; length.expect("fixture response must declare its size")];
+    reader.read_exact(&mut body).unwrap();
+    head.push_str(std::str::from_utf8(&body).unwrap());
+    head
+}
+
+fn open_events(origin: &str, path: &str, headers: &str, cursor: &str) -> BufReader<TcpStream> {
+    let host = origin.strip_prefix("http://").unwrap();
+    let mut socket = TcpStream::connect(host).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(socket, "GET {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nLast-Event-ID: {cursor}\r\n{headers}\r\n").unwrap();
+    let mut reader = BufReader::new(socket);
+    let mut status = String::new();
+    reader.read_line(&mut status).unwrap();
+    assert!(status.starts_with("HTTP/1.1 200"), "{status}");
+    reader
+}
+
+fn next_sse(reader: &mut BufReader<TcpStream>) -> Value {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        assert_ne!(
+            reader.read_line(&mut line).unwrap(),
+            0,
+            "event stream ended"
+        );
+        if let Some(data) = line.strip_prefix("data: ") {
+            return serde_json::from_str(data).unwrap();
+        }
+    }
 }
 
 fn wait_event(
@@ -146,7 +973,16 @@ fn wait_turn(
     }
 }
 
-fn serve_fixture(listener: TcpListener, mut stop: oneshot::Receiver<()>, count: Arc<AtomicUsize>) {
+fn serve_fixture(
+    listener: TcpListener,
+    mut stop: oneshot::Receiver<()>,
+    count: Arc<AtomicUsize>,
+    mention_seen: Arc<std::sync::atomic::AtomicBool>,
+    review_tool_count: Arc<AtomicUsize>,
+    hold_seen: Arc<std::sync::atomic::AtomicBool>,
+    continuation_seen: Arc<std::sync::atomic::AtomicBool>,
+    fixed_rules_received: Arc<std::sync::atomic::AtomicBool>,
+) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -158,23 +994,76 @@ fn serve_fixture(listener: TcpListener, mut stop: oneshot::Receiver<()>, count: 
                 tokio::select! { _ = &mut stop => break, accepted = listener.accept() => accepted };
             let (socket, _) = accepted.unwrap();
             let count = count.clone();
+            let mention_seen = mention_seen.clone();
+            let review_tool_count = review_tool_count.clone();
+            let hold_seen = hold_seen.clone();
+            let continuation_seen = continuation_seen.clone();
+            let fixed_rules_received = fixed_rules_received.clone();
             tokio::spawn(async move {
                 let _ = hyper::server::conn::http1::Builder::new()
                     .serve_connection(
                         TokioIo::new(socket),
                         service_fn(move |request| {
                             let count = count.clone();
+                            let mention_seen = mention_seen.clone();
+                            let review_tool_count = review_tool_count.clone();
+                            let hold_seen = hold_seen.clone();
+                            let continuation_seen = continuation_seen.clone();
+                            let fixed_rules_received = fixed_rules_received.clone();
                             async move {
+                                if request.method() == Method::POST && request.uri().path() == "/mcp" {
+                                    let body = Limited::new(request.into_body(), 64 * 1024).collect().await.unwrap().to_bytes();
+                                    let message: Value = serde_json::from_slice(&body).unwrap();
+                                    return Ok::<_, Infallible>(fixture_mcp_response(&message));
+                                }
                                 let valid = request.method() == Method::POST
                                     && request.uri().path() == "/v1/responses";
-                                let mut result = if valid
-                                    && Limited::new(request.into_body(), 4 * 1024 * 1024)
+                                let body = if valid {
+                                    Limited::new(request.into_body(), 4 * 1024 * 1024)
                                         .collect()
                                         .await
-                                        .is_ok()
-                                {
+                                        .ok()
+                                } else {
+                                    None
+                                };
+                                let mut result = if let Some(body) = body {
+                                    let bytes = body.to_bytes();
+                                    let payload: Value = serde_json::from_slice(&bytes).unwrap();
+                                    let text = std::str::from_utf8(&bytes).unwrap();
+                                    let latest = payload["input"].as_array()
+                                        .and_then(|items| items.iter().rfind(|item| item["role"] == "user"))
+                                        .map(Value::to_string).unwrap_or_default();
+                                    let reviewing = latest.contains("请只依据本会话已保存的消息核对上次进度");
+                                    if latest.contains("验证固定 Echo 规则发送") {
+                                        fixed_rules_received.store(echo_fixture_delivered(&payload, "SEND"), Ordering::SeqCst);
+                                    } else if latest.contains("请从本会话已保存的进度继续这次中断的任务") && text.contains("fixture-hold-for-interrupt-echo") {
+                                        fixed_rules_received.store(echo_fixture_delivered(&payload, "RECOVERY"), Ordering::SeqCst);
+                                    }
+                                    if latest.contains("请从本会话已保存的进度继续这次中断的任务")
+                                        && text.contains("fixture-hold-for-interrupt-ready") {
+                                        continuation_seen.store(true, Ordering::SeqCst);
+                                    }
+                                    if latest.contains("fixture-hold-active") {
+                                        assert!(payload["tools"].is_null() || payload["tools"].as_array().is_some_and(|tools|
+                                            tools.iter().all(|tool| !matches!(tool["name"].as_str(), Some("create_goal" | "get_goal" | "update_goal")))), "普通回合仍可启动原生目标");
+                                    }
+                                    if !reviewing && (latest.contains("fixture-hold-for-interrupt") || latest.contains("fixture-hold-active")) {
+                                        hold_seen.store(true, Ordering::SeqCst);
+                                        let _ = tokio::time::timeout(Duration::from_secs(30), async {
+                                            while hold_seen.load(Ordering::SeqCst) {
+                                                tokio::time::sleep(Duration::from_millis(20)).await;
+                                            }
+                                        }).await;
+                                    }
+                                    if reviewing && text.contains("fixture-hold-for-interrupt") {
+                                        review_tool_count.store(payload["tools"].as_array().map_or(0, Vec::len), Ordering::SeqCst);
+                                    }
+                                    if std::str::from_utf8(&bytes).is_ok_and(|text| text.contains("界面资料")) {
+                                        mention_seen.store(true, Ordering::SeqCst);
+                                    }
                                     let number = count.fetch_add(1, Ordering::SeqCst);
-                                    Response::new(Full::new(Bytes::from(provider_response(number))))
+                                    let approval = latest.contains("旧会话确认权限后手动发送") && !text.contains("legacy-approval-fixture");
+                                    Response::new(Full::new(Bytes::from(provider_response(number, approval))))
                                 } else {
                                     let mut result = Response::new(Full::new(Bytes::new()));
                                     *result.status_mut() = StatusCode::NOT_FOUND;
@@ -194,11 +1083,26 @@ fn serve_fixture(listener: TcpListener, mut stop: oneshot::Receiver<()>, count: 
     });
 }
 
-fn provider_response(number: usize) -> String {
+fn fixture_mcp_response(message: &Value) -> Response<Full<Bytes>> {
+    if message["id"].is_null() {
+        return Response::builder().status(StatusCode::ACCEPTED).body(Full::new(Bytes::new())).unwrap();
+    }
+    let result = match message["method"].as_str() {
+        Some("initialize") => json!({"protocolVersion":message["params"]["protocolVersion"],
+            "capabilities":{"tools":{}},"serverInfo":{"name":"Recovery fixture","version":"1.0.0"}}),
+        Some("tools/list") => json!({"tools":[{"name":"fixture_history_probe","description":"Isolated fixture", "inputSchema":{"type":"object","properties":{}}}]}),
+        _ => return Response::builder().header(CONTENT_TYPE, "application/json")
+            .body(Full::new(Bytes::from(json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32601,"message":"Method not found"}}).to_string()))).unwrap(),
+    };
+    Response::builder().header(CONTENT_TYPE, "application/json")
+        .body(Full::new(Bytes::from(json!({"jsonrpc":"2.0","id":message["id"],"result":result}).to_string()))).unwrap()
+}
+
+fn provider_response(number: usize, legacy_approval: bool) -> String {
     let id = format!("fixture-response-{number}");
-    let item = if number == 0 {
+    let item = if number == 0 || legacy_approval {
         let args = json!({"cmd":"echo isolated-fixture","sandbox_permissions":"require_escalated","justification":"Isolated approval test"});
-        json!({"type":"function_call","call_id":"approval-fixture","name":"exec_command","arguments":args.to_string()})
+        json!({"type":"function_call","call_id":if legacy_approval { "legacy-approval-fixture" } else { "approval-fixture" },"name":"exec_command","arguments":args.to_string()})
     } else {
         let text = if number == 1 {
             "收到拒绝决定。".to_owned()

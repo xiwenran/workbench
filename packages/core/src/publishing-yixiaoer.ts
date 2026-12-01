@@ -9,6 +9,14 @@ export interface PublishingYixiaoerOptions {
   credentials(): Promise<{ apiKey: string | null; teamId: string; clientId: string }>;
   fetch?: typeof fetch;
 }
+type PublishingConnection = Awaited<ReturnType<PublishingYixiaoerOptions['credentials']>>;
+export interface YixiaoerProductQuery {
+  accountName: string;
+  keyword?: string;
+  cursor?: string;
+  productId?: string;
+}
+export class YixiaoerProductError extends Error {}
 const endpoint = 'https://www.yixiaoer.cn/api';
 const identifier = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 /** 只读文件头取得上传元数据，避免发布依赖视频组件的原生 Canvas。 */
@@ -48,13 +56,15 @@ export class YixiaoerPublishingAdapter {
   private fetcher: typeof fetch;
   constructor(private options: PublishingYixiaoerOptions) { this.fetcher = options.fetch || fetch; }
   close() {}
-  private async call(route: string, body?: unknown) {
-    const credentials = await this.options.credentials();
+  private async call(route: string, body?: unknown, connection?: PublishingConnection) {
+    const credentials = connection ?? await this.options.credentials();
     if (!credentials.apiKey?.trim() || !identifier(credentials.teamId)) throw new Error('请先在设置中连接蚁小二并配置团队');
     let response: Response;
     try {
       response = await this.fetcher(endpoint + route, { method: body === undefined ? 'GET' : 'POST', headers: { Authorization: credentials.apiKey, 'Content-Type': 'application/json', 'x-client': 'openclaw' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), redirect: 'error', signal: AbortSignal.timeout(90_000) });
-    } catch { throw new Error('蚁小二请求超时或连接中断，提交结果须核验，禁止自动重发'); }
+    } catch {
+      throw new Error(body === undefined ? '蚁小二查询超时或连接中断' : '蚁小二请求超时或连接中断，提交结果须核验，禁止自动重发');
+    }
     if (!response.ok) { await response.body?.cancel(); throw new Error('蚁小二未成功响应，请检查授权和服务状态'); }
     if (!response.body) throw new Error('蚁小二响应为空');
     const reader = response.body.getReader(), chunks: Uint8Array[] = []; let bytes = 0;
@@ -66,31 +76,95 @@ export class YixiaoerPublishingAdapter {
     if (!data || typeof data !== 'object' || (typeof data.statusCode === 'number' && data.statusCode !== 0)) throw new Error('蚁小二业务请求未成功');
     return data.data === undefined ? data : data.data;
   }
-  async account(connectionId: string) {
-    if (!identifier(connectionId)) throw new Error('蚁小二账号编号无效');
-    const { teamId } = await this.options.credentials();
-    const teams = await this.call('/teams');
-    if (!Array.isArray(teams) || !teams.some(team => team.id === teamId)) throw new Error('蚁小二当前授权未包含指定团队');
+  private async connectedAccount(selection: { id: string } | { name: string }, connection: PublishingConnection) {
+    const teamPage = await this.call('/teams', undefined, connection);
+    const teams = Array.isArray(teamPage) ? teamPage : teamPage?.data;
+    if (!Array.isArray(teams) || !teams.some(team => team?.id === connection.teamId)) throw new Error('蚁小二当前授权未包含指定团队');
     const ids = new Set<string>();
-    let found: Record<string, any> | undefined;
+    const matches: Record<string, any>[] = [];
     for (let page = 1; page <= 20; page++) {
-      const result = await this.call(`/v2/platform/accounts?page=${page}&size=100&platform=${encodeURIComponent('小红书')}`);
+      const result = await this.call(`/v2/platform/accounts?page=${page}&size=100&platform=${encodeURIComponent('小红书')}`, undefined, connection);
       const rows = Array.isArray(result) ? result : result?.data;
       if (!Array.isArray(rows)) throw new Error('蚁小二账号清单结构未知');
       for (const row of rows) {
         if (!row || !identifier(row.id) || ids.has(row.id)) throw new Error('蚁小二账号清单重复或不完整');
         ids.add(row.id);
-        if (row.id === connectionId) found = row;
+        if ('id' in selection ? row.id === selection.id : row.platformName === '小红书' && row.platformAccountName === selection.name) matches.push(row);
       }
-      if (rows.length < 100 || (Number.isSafeInteger(result.totalSize) && ids.size === result.totalSize)) {
-        if (!found || found.platformName !== '小红书' || !identifier(found.platformAuthorId)) throw new PublishingSafetyStop('identity');
+      const total = result.totalSize;
+      if (Number.isSafeInteger(total) && (ids.size > total || !rows.length && ids.size < total)) throw new Error('蚁小二账号清单未返回完整数据');
+      if (Number.isSafeInteger(total) ? ids.size === total : rows.length < 100) {
+        const found = matches[0];
+        if (matches.length !== 1 || !found || found.platformName !== '小红书') {
+          if ('name' in selection) throw new YixiaoerProductError('请填写唯一匹配的已连接小红书账号昵称');
+          throw new PublishingSafetyStop('identity');
+        }
         const status = found.status ?? found.loginStatus;
         if (status !== 1 || found.isFreeze === true || found.frozen === true || found.isOperate === false || found.operable === false || found.authenticated === false) throw new PublishingSafetyStop('restricted');
-        if (found.teamId !== undefined && found.teamId !== teamId) throw new PublishingSafetyStop('identity');
-        return { id: found.platformAuthorId as string, name: String(found.platformAccountName || '') };
+        if (found.teamId !== undefined && found.teamId !== connection.teamId) throw new PublishingSafetyStop('identity');
+        return found;
       }
     }
     throw new Error('蚁小二账号清单达到读取上限，未视为完整清单');
+  }
+  async account(connectionId: string) {
+    if (!identifier(connectionId)) throw new Error('蚁小二账号编号无效');
+    const account = await this.connectedAccount({ id: connectionId }, await this.options.credentials());
+    if (!identifier(account.platformAuthorId)) throw new PublishingSafetyStop('identity');
+    return { id: account.platformAuthorId, name: String(account.platformAccountName || '') };
+  }
+  async productOptions({ accountName, keyword = '', cursor = '', productId }: YixiaoerProductQuery) {
+    if (typeof accountName !== 'string' || !accountName.trim() || accountName.length > 200 || /[\x00-\x1f]/.test(accountName)) {
+      throw new YixiaoerProductError('小红书发布账号无效');
+    }
+    if (typeof keyword !== 'string' || keyword.length > 200 || /[\x00-\x1f]/.test(keyword) ||
+        typeof cursor !== 'string' || cursor.length > 2000 || /[\x00-\x1f]/.test(cursor) ||
+        (productId !== undefined && !identifier(productId))) {
+      throw new YixiaoerProductError('商品搜索参数无效');
+    }
+    const connection = await this.options.credentials();
+    const account = await this.connectedAccount({ name: accountName }, connection);
+    const accountId = account.id as string;
+    const base = `/platform-accounts/${accountId}`;
+    const query = new URLSearchParams();
+    if (keyword.trim()) query.set('keyWord', keyword.trim());
+    if (cursor) query.set('nextPage', cursor);
+    const [permission, goods] = await Promise.allSettled([
+      this.call(`${base}/entitlements`, undefined, connection),
+      this.call(`${base}/goods${query.size ? '?' + query : ''}`, undefined, connection),
+    ]);
+    const canAttach = permission.status === 'fulfilled' && typeof permission.value?.shopping_cart === 'boolean'
+      ? permission.value.shopping_cart as boolean : null;
+    const page = goods.status === 'fulfilled' ? goods.value : null;
+    const list = Array.isArray(page) ? page : page?.list;
+    const items = Array.isArray(list) && list.every(item => identifier(item?.yixiaoerId) &&
+      typeof item?.yixiaoerName === 'string' && item.yixiaoerName.trim() && item.yixiaoerName.length <= 500) &&
+      new Set(list.map(item => item.yixiaoerId)).size === list.length ? list : null;
+    const view = (item: { yixiaoerId: string; yixiaoerName: string }) => ({ id: item.yixiaoerId, name: item.yixiaoerName });
+    const target = { id: accountId, name: String(account.platformAccountName || '') };
+    if (productId !== undefined) {
+      if (canAttach !== true) throw new YixiaoerProductError(canAttach === false ? '该小红书账号未开通商品挂载权限' : '未能核实该账号的商品挂载权限');
+      if (!items) throw new YixiaoerProductError('蚁小二商品列表读取失败，无法预览商品卡');
+      const item = items.find(entry => entry.yixiaoerId === productId);
+      if (!item) throw new YixiaoerProductError('所选商品不在该账号当前的商品查询结果中，请重新选择');
+      // 按实际图文发布参数构造预览，只向调用方返回核对所需字段。
+      const contentPublishForm = { shopping_cart: [item] };
+      return {
+        account: target,
+        canAttach,
+        preview: {
+          platform: '小红书',
+          publishType: 'imageText',
+          accountForms: [{ platformAccountId: accountId, contentPublishForm: { shopping_cart: contentPublishForm.shopping_cart.map(view) } }],
+        },
+      };
+    }
+    return {
+      account: target,
+      canAttach,
+      goods: items?.map(view) ?? null,
+      nextPage: typeof page?.nextPage === 'string' && page.nextPage.length <= 2000 ? page.nextPage : '',
+    };
   }
   private async requireAccount(task: PublishingTask) { if ((await this.account(task.profileId)).id !== task.accountId) throw new PublishingSafetyStop('identity'); }
   async prepare(task: PublishingTask): Promise<PublishingPreview> {

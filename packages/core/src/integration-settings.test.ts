@@ -148,6 +148,14 @@ test("secret interface writes only allowlisted slots and returns configured flag
   await assert.rejects(service.setSecret("zhifa", { name: "feishuAppToken", value: "sample", remember: "yes" }));
 });
 
+test('官方本地上传授权只在宿主内使用，目录写入不开放到通用MCP工具', async () => {
+  const f = productFixture(); f.secrets.set('productMcpToken', 'synthetic-private-mcp');
+  const adapter = createProductSettingsAdapter(f.store, f.vault);
+  assert.equal(await adapter.readOfficialUploadToken(), 'synthetic-private-mcp');
+  assert.doesNotMatch(JSON.stringify(await adapter.read()), /synthetic-private/);
+  await assert.rejects(adapter.directoryUploadCall('file_del', {}));
+  await assert.rejects(adapter.mcpCall('make_dir', {}));
+});
 function productFixture() {
   let saved: Record<string, unknown> = {};
   let queue: Promise<unknown> = Promise.resolve();

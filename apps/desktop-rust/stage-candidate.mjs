@@ -1,0 +1,164 @@
+import { execFileSync } from 'node:child_process';
+import { constants } from 'node:fs';
+import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const desktop = path.join(root, 'apps/desktop-rust');
+const config = JSON.parse(await readFile(path.join(desktop, 'tauri.conf.json'), 'utf8'));
+const manifests = await Promise.all([
+  readFile(path.join(desktop, 'codex-manifest.json'), 'utf8').then(JSON.parse),
+  readFile(path.join(root, 'vendor/codex/manifest.json'), 'utf8').then(JSON.parse),
+]);
+const [target, executable, wasm, source, output, media, ...extra] = process.argv.slice(2);
+if (!['darwin-arm64', 'win32-x64'].includes(target) || !executable || !wasm || !source || !output || extra.length) {
+  throw new Error('用法：node apps/desktop-rust/stage-candidate.mjs <darwin-arm64|win32-x64> <Rust 可执行文件> <WASM> <引擎资源目录> <新候选目录> [媒体资源目录]');
+}
+
+const mac = target === 'darwin-arm64';
+const sourceRoot = await realpath(source);
+const mediaRoot = media ? await realpath(media) : sourceRoot;
+const destination = path.resolve(output);
+if (mac && (process.platform !== 'darwin' || !destination.endsWith('.app'))) {
+  throw new Error('请在 macOS 组装 .app 候选');
+}
+const sourceCommit = execFileSync('git', ['rev-parse', '--short=8', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+const sourceModified = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal', '--',
+  'apps/desktop-rust', 'vendor/codex/manifest.json', 'web/public/branding'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
+const version = `v${config.version} (${sourceCommit})`;
+const engine = JSON.parse(await readFile(await bundledFile(`vendor/codex/${target}/codex-package.json`), 'utf8'));
+const codex = manifests.find(manifest => manifest.version === engine.version);
+if (!codex) throw new Error('候选引擎版本不在固定清单内');
+const files = codex.targets[target].files;
+const videoMarker = path.join(mediaRoot, 'video/runtime-manifest.json');
+const video = await readFile(videoMarker, 'utf8').then(JSON.parse, error => {
+  if (error.code === 'ENOENT') return null;
+  throw error;
+});
+const availableVideo = video?.available === true && video.target === target;
+const binary = name => `bin/${name}${mac ? '' : '.exe'}`;
+const videoFiles = [
+  binary('ffmpeg'), binary('ffprobe'), 'vendor/video/fonts/NotoSansSC-Regular.ttf',
+  ...['ip-hand', 'ip-anchor', 'identity', 'style'].map(name => `tools/handdraw-production/assets/${name}.png`),
+];
+const candidate = { version, target, sourceModified, codex: codex.version, video: availableVideo, signing: mac ? 'ad-hoc' : 'unsigned' };
+
+function safeRelative(relative) {
+  return typeof relative === 'string' && relative.split('/').every(part => part && part !== '.' && part !== '..' && !/[\\:\0]/.test(part));
+}
+
+async function bundledFile(relative, resourceRoot = sourceRoot) {
+  if (!safeRelative(relative)) throw new Error('随包资源路径无效');
+  const file = path.join(resourceRoot, relative);
+  if (await realpath(file) !== file) throw new Error(`随包资源路径指向其他位置：${relative}`);
+  return file;
+}
+
+async function header(file, length, offset = 0) {
+  const handle = await open(file, 'r');
+  try {
+    const data = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(data, 0, length, offset);
+    if (bytesRead !== length) throw new Error('候选输入文件不完整');
+    return data;
+  } finally {
+    await handle.close();
+  }
+}
+
+const machine = await header(executable, mac ? 8 : 64);
+if (mac) {
+  if (machine.readUInt32LE(0) !== 0xfeedfacf || machine.readUInt32LE(4) !== 0x0100000c) {
+    throw new Error('需要 Apple 芯片版 Rust 可执行文件');
+  }
+} else {
+  if (machine.toString('ascii', 0, 2) !== 'MZ') throw new Error('需要 Windows x64 Rust 可执行文件');
+  const pe = await header(executable, 6, machine.readUInt32LE(60));
+  if (pe.readUInt32LE(0) !== 0x4550 || pe.readUInt16LE(4) !== 0x8664) {
+    throw new Error('需要 Windows x64 Rust 可执行文件');
+  }
+}
+if (!(await header(wasm, 8)).equals(Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]))) {
+  throw new Error('Rust/WASM 界面文件无效');
+}
+if (await lstat(destination).then(() => true, error => {
+  if (error.code === 'ENOENT') return false;
+  throw error;
+})) throw new Error('候选输出目录已存在，请选择新目录');
+
+const stage = await mkdtemp(path.join(path.dirname(destination), '.workbench-stage-'));
+const bundle = mac ? path.join(stage, '工作台候选.app') : stage;
+async function copy(from, to) {
+  const stat = await lstat(from);
+  if (!stat.isFile()) throw new Error(`候选输入必须为普通文件：${path.basename(from)}`);
+  await mkdir(path.dirname(to), { recursive: true });
+  await copyFile(from, to, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+  if (process.platform !== 'win32') await chmod(to, stat.mode & 0o777);
+}
+
+async function logicalSize(directory) {
+  let bytes = 0;
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const file = path.join(directory, entry.name);
+    bytes += entry.isDirectory() ? await logicalSize(file) : (await lstat(file)).size;
+  }
+  return bytes;
+}
+
+try {
+  const resources = mac ? path.join(bundle, 'Contents/Resources') : path.join(bundle, 'resources');
+  const exe = mac ? path.join(bundle, 'Contents/MacOS/workbench-desktop') : path.join(bundle, 'workbench-desktop.exe');
+  await copy(executable, exe);
+  for (const name of ['index.html', 'loader.js', 'workbench.css']) {
+    await copy(path.join(desktop, 'renderer', name), path.join(resources, 'renderer', name));
+  }
+  await copy(wasm, path.join(resources, 'renderer/workbench.wasm'));
+  const previews = path.join(resources, 'renderer/workflow-previews');
+  execFileSync(path.resolve(executable), ['--prepare-visual-previews', path.join(root, 'web/public/workflow-previews'), previews]);
+  candidate.previewCount = (await readdir(previews)).length;
+  candidate.previewBytes = await logicalSize(previews);
+  for (const name of Object.keys(files)) {
+    const relative = `vendor/codex/${target}/${name}`;
+    await copy(await bundledFile(relative), path.join(resources, relative));
+  }
+  for (const name of ['LICENSE', 'NOTICE']) {
+    await copy(path.join(root, 'vendor/codex', name), path.join(resources, 'vendor/codex', name));
+  }
+  if (availableVideo) {
+    const included = {};
+    for (const name of videoFiles) {
+      if (!/^[a-f0-9]{64}$/.test(video.files?.[name] ?? '')) throw new Error(`视频资源清单缺项：${name}`);
+      await copy(await bundledFile(name, mediaRoot), path.join(resources, name));
+      included[name] = video.files[name];
+    }
+    await copy(await bundledFile(`${videoFiles[2]}.OFL.txt`, mediaRoot), path.join(resources, `${videoFiles[2]}.OFL.txt`));
+    await mkdir(path.join(resources, 'video'));
+    const marker = JSON.stringify({ ...video, files: included }, null, 2);
+    await writeFile(path.join(resources, 'video/runtime-manifest.json'), marker, { flag: 'wx' });
+  }
+  const info = JSON.stringify(candidate, null, 2);
+  await writeFile(path.join(resources, 'candidate.json'), info, { flag: 'wx' });
+  if (mac) {
+    const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>${config.productName}</string>
+<key>CFBundleIdentifier</key><string>${config.identifier}</string>
+<key>CFBundleShortVersionString</key><string>${config.version}</string>
+<key>CFBundleVersion</key><string>${config.version}</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleExecutable</key><string>workbench-desktop</string>
+<key>CFBundleIconFile</key><string>app-icon.icns</string>
+<key>NSAppleEventsUsageDescription</key><string>将你选中的 PowerPoint 或 Word 资料导出为页图。</string>
+</dict></plist>`;
+    await writeFile(path.join(bundle, 'Contents/Info.plist'), plist, { flag: 'wx' });
+    await copy(path.join(root, 'web/public/branding/app-icon.icns'), path.join(resources, 'app-icon.icns'));
+    execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--timestamp=none', bundle], { stdio: 'inherit' });
+  }
+  const logicalBytes = await logicalSize(bundle);
+  await rename(bundle, destination);
+  console.log(JSON.stringify({ ...candidate, candidatePath: destination, logicalBytes }));
+} finally {
+  await rm(stage, { recursive: true, force: true });
+}

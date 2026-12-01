@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import type { BaiduNetdiskUploadService } from "./baidu-netdisk-upload.js";
+import type { NetdiskDirectoryUpload } from './baidu-netdisk-stdio-upload.js';
 
 export class ProductWorkspaceError extends Error {
   constructor(message: string, readonly code?: "EXTERNAL_RESULT_UNKNOWN") { super(message); }
@@ -40,6 +41,7 @@ export interface ProductWorkspaceOptions {
   getProjectRoot(projectId: string): Promise<string>;
   settings: ProductSettingsHooks;
   upload?: BaiduNetdiskUploadService;
+  directoryUpload?: NetdiskDirectoryUpload;
 }
 const builtins = [["blue-orange", "蓝白＋亮橙"], ["purple-yellow", "紫白＋亮黄"], ["teal-coral", "青绿＋珊瑚橙"],
   ["college", "蓝黄学院 · 大字卡片"], ["college-panel", "蓝黄学院 · 信息面板"], ["college-note", "蓝黄学院 · 便签拼贴"], ["editorial", "黑白杂志"]] as const;
@@ -173,6 +175,10 @@ export class XiaohongshuProductWorkspaceService {
     return this.options.settings.check(target);
   }
   upload(input: unknown) {
+    if (requestObject(input).mode === 'directory') {
+      if (!this.options.directoryUpload) throw new ProductWorkspaceError('整目录上传服务尚未接入。');
+      return this.options.directoryUpload.execute(input);
+    }
     if (!this.options.upload) throw new ProductWorkspaceError("本地文件上传尚未配置。");
     return this.options.upload.upload(input);
   }

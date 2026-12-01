@@ -1,6 +1,7 @@
 import type { ResearchAccount, ResearchEnvironment, ResearchInput, ResearchJob } from '@core/social-research/workspace.js';
 import type { NativePlatform } from '@core/social-research/native.js';
 import type { AssistantResult, AssistantResultKind } from '@core/personal-assistant-preview.js';
+import type { CommentCursor, CommentPage, CommentPlatform, TopicsView } from '@core/social-research/yizhuan-topics.js';
 export type { AssistantResult, AssistantResultKind };
 export type ResearchJobSummary = Omit<ResearchJob, 'items'> & { itemCount: number };
 export interface ResearchSetup { root: string; supported: boolean; reason: string; platform: string; arch: string; freeBytes: number; minimumFreeBytes: number; configured: boolean; termsUrl: string; windowsNotice: string;
@@ -17,6 +18,10 @@ async function request<T>(url: string, body?: unknown, signal?: AbortSignal): Pr
 const project = (id: string) => `projects/${encodeURIComponent(id)}/jobs`;
 const assistantResults = (id: string) => `projects/${encodeURIComponent(id)}/assistant-results`;
 export const socialResearchApi = {
+  topics: (signal?: AbortSignal) => request<TopicsView>('topics', undefined, signal),
+  refreshTopics: () => request<TopicsView>('topics/refresh', {}),
+  topicComments: (platform: CommentPlatform, input: string, cursor?: CommentCursor) =>
+    request<CommentPage>('topics/comments', { platform, input, cursor }),
   assistantAvailable: (id: string, signal?: AbortSignal) => request<{ available: boolean }>(assistantResults(id), undefined, signal),
   assistantResult: (id: string, kind: AssistantResultKind, key: string, signal?: AbortSignal) =>
     request<AssistantResult>(`${assistantResults(id)}/${encodeURIComponent(kind)}/${encodeURIComponent(key)}`, undefined, signal),

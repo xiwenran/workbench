@@ -7,8 +7,9 @@ import { socialResearchApi, type AssistantResult, type AssistantResultKind, type
 import { WorkbenchSelect } from '../WorkbenchSelect.js';
 import { ConversationModule } from './ConversationModule.js';
 import { OperationsFeedbackPanel } from '../OperationsFeedbackPanel.js';
+import { ResearchTopicsPanel } from '../ResearchTopicsPanel.js';
 
-const pages = [{ id: 'link', label: '账号库' }, { id: 'account', label: '动态监控' }, { id: 'history', label: '作品分析' }, { id: 'downloads', label: '采集与下载' }, { id: 'feedback', label: '后台分析' }] as const;
+const pages = [{ id: 'link', label: '账号库' }, { id: 'account', label: '动态监控' }, { id: 'history', label: '作品分析' }, { id: 'downloads', label: '采集与下载' }, { id: 'feedback', label: '后台分析' }, { id: 'topics', label: '热点与选题' }] as const;
 const statusLabels: Record<ResearchJob['status'], string> = {
   running: '采集中', complete: '已保存', partial: '已保存部分内容', blocked: '本次未取得内容', failed: '未完成', unknown: '状态待确认', cancelled: '已停止'
 };
@@ -283,7 +284,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
       <div className="research-nav__items">{pages.map(item => <button key={item.id} type="button"
         className={page === item.id ? 'is-active' : ''} aria-current={page === item.id ? 'page' : undefined}
         onClick={() => { setPage(item.id); setError(''); setNotice(''); }}>{item.label}</button>)}</div>
-      <p className="research-nav__note">通过作品分享链接采集、下载和分析资料。评论区与主页采集暂未实现。</p>
+      <p className="research-nav__note">查看热点与选题，或通过作品分享链接采集、下载和分析资料。</p>
     </nav>
     <main className={`research-main${addingAccount ? ' research-main--accounts' : ''}`} style={{ '--research-composer-height': `${composerHeight}px` } as CSSProperties}>
       <header className="research-header"><h2>{pages.find(item => item.id === page)?.label}</h2>
@@ -295,8 +296,8 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
       {error && <p className="research-error" role="alert">{error}</p>}
       {notice && <p className="research-notice" role="status">{notice}</p>}
       {page === 'history' && projectId && <AssistantResults key={projectId} projectId={projectId} />}
-      {!(page === 'feedback' ? feedbackProjectId : projectId) && <p className="research-notice">{page === 'feedback' ? '运营数据' : '内容雷达'}资料空间正在准备，请稍后重试。</p>}
-      {page === 'feedback' ? feedbackProjectId && <OperationsFeedbackPanel key={feedbackProjectId} projectId={feedbackProjectId}/> : <div className={`research-workspace ${page === 'history' ? 'research-workspace--history' : addingAccount ? 'research-workspace--accounts' : ''}`}>
+      {page !== 'topics' && !(page === 'feedback' ? feedbackProjectId : projectId) && <p className="research-notice">{page === 'feedback' ? '运营数据' : '内容雷达'}资料空间正在准备，请稍后重试。</p>}
+      {page === 'topics' ? <ResearchTopicsPanel active={active} /> : page === 'feedback' ? feedbackProjectId && <OperationsFeedbackPanel key={feedbackProjectId} projectId={feedbackProjectId}/> : <div className={`research-workspace ${page === 'history' ? 'research-workspace--history' : addingAccount ? 'research-workspace--accounts' : ''}`}>
         {page === 'history' ? <div className="research-history" aria-label="最近采集记录">
           <p className="research-muted">选择采集记录，查看已保存作品与历史资料</p>
           {!jobs.length && <p className="research-empty-list">还没有采集记录。</p>}

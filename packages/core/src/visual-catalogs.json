@@ -1,0 +1,1020 @@
+[
+  {
+    "skillName": "tuyan-cards",
+    "displayName": "小红书卡片",
+    "kind": "visual",
+    "multiImage": true,
+    "multiImageSpec": {
+      "minCount": 1,
+      "maxCount": 10,
+      "countKey": "count"
+    },
+    "aspectRatios": [
+      {
+        "value": "3:4",
+        "label": "竖版 3:4",
+        "default": true
+      },
+      {
+        "value": "1:1",
+        "label": "方图 1:1"
+      },
+      {
+        "value": "16:9",
+        "label": "横版 16:9"
+      },
+      {
+        "value": "4:5",
+        "label": "竖版 4:5"
+      }
+    ],
+    "inlineBasePrompt": "你正在为工作台制作小红书卡片。将主题拆为有连续阅读价值的卡片，封面用少量文字突出主题与收获；内容页标题降级，正文有实际信息量与分组层级，按材料安排解释、例子或步骤，装饰服从阅读，不把各页全做大字封面；收尾页简短总结或提出行动。以用户提供的事实和文字为依据，先确定阅读顺序，再组织画面。中文文字清晰，标题、正文与图形有明确层级；多张作品保持人物、配色和视觉语言一致。参考样张仅借鉴配色、构图与视觉语言，人物、数字与示例内容均以本轮材料为准；数量由本轮消息指定。生成可直接使用的完整图片。",
+    "dimensions": [
+      {
+        "key": "style",
+        "label": "风格",
+        "required": true,
+        "default": "cards-journal",
+        "options": [
+          {
+            "value": "cards-journal",
+            "label": "纸感手记",
+            "description": "采用纸白底、细腻纸张肌理、森林绿与杏色，手写标题、植物与笔记本拼贴辅助说明；封面、内容页与收尾页沿用统一页眉与留白节奏，内页展开具体信息。",
+            "previewUrl": "/workflow-previews/cards-journal.png",
+            "previewPages": [
+              {
+                "url": "/workflow-previews/cards-journal.png",
+                "label": "封面"
+              },
+              {
+                "url": "/workflow-previews/cards-journal-structure.png",
+                "label": "内容 1"
+              },
+              {
+                "url": "/workflow-previews/cards-journal-example.png",
+                "label": "内容 2"
+              },
+              {
+                "url": "/workflow-previews/cards-journal-ending.png",
+                "label": "收尾"
+              }
+            ]
+          },
+          {
+            "value": "cards-bold",
+            "label": "醒目大字",
+            "description": "以番茄红、淡黄与黑色组织撕纸感大字、强对比色块和清晰分区，正文分组对齐，重点数字突出；封面抓住主题，内容页用清单、步骤或实例展开，收尾归纳行动。",
+            "previewUrl": "/workflow-previews/cards-bold.png",
+            "previewPages": [
+              {
+                "url": "/workflow-previews/cards-bold.png",
+                "label": "封面"
+              },
+              {
+                "url": "/workflow-previews/cards-bold-plan.png",
+                "label": "内容 1"
+              },
+              {
+                "url": "/workflow-previews/cards-bold-example.png",
+                "label": "内容 2"
+              },
+              {
+                "url": "/workflow-previews/cards-bold-ending.png",
+                "label": "收尾"
+              }
+            ]
+          },
+          {
+            "value": "cards-memo",
+            "label": "清爽备忘",
+            "description": "用干净白纸、浅蓝与黄色小标、简洁系统无衬线字组织日常记录，封面以简短主题与留白建立焦点；内容页以有信息量的正文、清单与小注释为主，标题降级，整套保持清晰行距和轻巧标记。",
+            "previewUrl": "/workflow-previews/cards-memo.png",
+            "previewPages": [
+              {
+                "url": "/workflow-previews/cards-memo.png",
+                "label": "封面"
+              },
+              {
+                "url": "/workflow-previews/cards-memo-structure.png",
+                "label": "内容 1"
+              },
+              {
+                "url": "/workflow-previews/cards-memo-example.png",
+                "label": "内容 2"
+              },
+              {
+                "url": "/workflow-previews/cards-memo-ending.png",
+                "label": "收尾"
+              }
+            ]
+          },
+          {
+            "value": "cards-felt-playground",
+            "label": "毛毡童话互动笔记",
+            "description": "毛毡玩偶、蓝紫云朵与奶油纸卡，少量橙色强调词；封面用大字说明主题，内容页围绕真实资料分步讲玩法或方法，末页说明使用或编辑步骤。人物和场景随主题变化，既可制作英语互动课件笔记，也可适配其他教师资料及儿童学习内容。 根据本轮真实材料制作整套图文。采用软糯羊毛毡玩偶与精致绘本质感，蓝紫粉和奶油白为主，重点词少量珊瑚橙，文字深蓝紫、正常字形、清楚对齐。封面标题显著，配贴合本篇内容的角色与场景；内页标题降级，按真实操作或讲法分组展开，说明文字足够大，图示辅助理解；末页给出真实使用步骤。人物、道具和场景随题材变化，不固定为某一个游戏。用户提供的真实截图保留原有功能含义；需要展示软件界面时引用真实截图或明确标示玩法示意。图上仅使用本轮给定文字，游戏数量、录音、评分、离线等功能均按材料核实，默认主题插画不是软件界面。多页人物造型与配色统一，标题和说明不遮挡主要图示。",
+            "previewUrl": "/workflow-previews/cards-felt-playground.png",
+            "previewPages": [
+              {
+                "url": "/workflow-previews/cards-felt-playground.png",
+                "label": "封面"
+              },
+              {
+                "url": "/workflow-previews/cards-felt-playground-structure.png",
+                "label": "内容 1"
+              },
+              {
+                "url": "/workflow-previews/cards-felt-playground-example.png",
+                "label": "内容 2"
+              },
+              {
+                "url": "/workflow-previews/cards-felt-playground-ending.png",
+                "label": "收尾"
+              }
+            ]
+          },
+          {
+            "value": "cards-editorial",
+            "label": "简约杂志",
+            "description": "采用纸白、黑与砖红色，克制衬线大题搭配无衬线正文、细线网格与少量原创静物摄影拼贴；封面突出主题，内页缩小标题、丰富解释与实例，收尾简短归纳，形成连续的杂志阅读节奏。",
+            "previewUrl": "/workflow-previews/cards-editorial.png",
+            "previewPages": [
+              {
+                "url": "/workflow-previews/cards-editorial.png",
+                "label": "封面"
+              },
+              {
+                "url": "/workflow-previews/cards-editorial-structure.png",
+                "label": "内容 1"
+              },
+              {
+                "url": "/workflow-previews/cards-editorial-example.png",
+                "label": "内容 2"
+              },
+              {
+                "url": "/workflow-previews/cards-editorial-ending.png",
+                "label": "收尾"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "key": "density",
+        "label": "内容密度",
+        "required": true,
+        "default": "balanced",
+        "options": [
+          {
+            "value": "airy",
+            "label": "疏朗",
+            "description": "聚焦材料中的关键观点，精简每页要点并增加分组留白，让主要内容一眼可读。"
+          },
+          {
+            "value": "balanced",
+            "label": "均衡",
+            "description": "清楚展示主要信息，以适量说明、清晰分组和留白保持阅读节奏。"
+          },
+          {
+            "value": "rich",
+            "label": "充实",
+            "description": "在文字可读、分组清楚的前提下，充分使用实际材料展开解释、例子或步骤，必要时拆页；不补造事实、数据或例子。"
+          }
+        ]
+      },
+      {
+        "key": "count",
+        "label": "数量",
+        "required": true,
+        "default": "4",
+        "options": [
+          {
+            "value": "1",
+            "label": "1 张",
+            "description": "生成 1 张完整图片。"
+          },
+          {
+            "value": "2",
+            "label": "2 张",
+            "description": "生成 2 张完整图片。"
+          },
+          {
+            "value": "3",
+            "label": "3 张",
+            "description": "生成 3 张完整图片。"
+          },
+          {
+            "value": "4",
+            "label": "4 张",
+            "description": "生成 4 张完整图片。"
+          },
+          {
+            "value": "5",
+            "label": "5 张",
+            "description": "生成 5 张完整图片。"
+          },
+          {
+            "value": "6",
+            "label": "6 张",
+            "description": "生成 6 张完整图片。"
+          },
+          {
+            "value": "7",
+            "label": "7 张",
+            "description": "生成 7 张完整图片。"
+          },
+          {
+            "value": "8",
+            "label": "8 张",
+            "description": "生成 8 张完整图片。"
+          },
+          {
+            "value": "9",
+            "label": "9 张",
+            "description": "生成 9 张完整图片。"
+          },
+          {
+            "value": "10",
+            "label": "10 张",
+            "description": "生成 10 张完整图片。"
+          }
+        ]
+      }
+    ],
+    "quickPresets": [
+      {
+        "id": "cards-journal",
+        "label": "纸感手记",
+        "description": "采用纸白底、细腻纸张肌理、森林绿与杏色，手写标题、植物与笔记本拼贴辅助说明；封面、内容页与收尾页沿用统一页眉与留白节奏，内页展开具体信息。",
+        "dimensions": {
+          "style": "cards-journal",
+          "density": "balanced",
+          "count": "4"
+        }
+      },
+      {
+        "id": "cards-bold",
+        "label": "醒目大字",
+        "description": "以番茄红、淡黄与黑色组织撕纸感大字、强对比色块和清晰分区，正文分组对齐，重点数字突出；封面抓住主题，内容页用清单、步骤或实例展开，收尾归纳行动。",
+        "dimensions": {
+          "style": "cards-bold",
+          "density": "balanced",
+          "count": "4"
+        }
+      },
+      {
+        "id": "cards-memo",
+        "label": "清爽备忘",
+        "description": "用干净白纸、浅蓝与黄色小标、简洁系统无衬线字组织日常记录，封面以简短主题与留白建立焦点；内容页以有信息量的正文、清单与小注释为主，标题降级，整套保持清晰行距和轻巧标记。",
+        "dimensions": {
+          "style": "cards-memo",
+          "density": "balanced",
+          "count": "4"
+        }
+      },
+      {
+        "id": "cards-felt-playground",
+        "label": "毛毡童话互动笔记",
+        "description": "毛毡玩偶、蓝紫云朵与奶油纸卡，少量橙色强调词；封面用大字说明主题，内容页围绕真实资料分步讲玩法或方法，末页说明使用或编辑步骤。人物和场景随主题变化，既可制作英语互动课件笔记，也可适配其他教师资料及儿童学习内容。 根据本轮真实材料制作整套图文。采用软糯羊毛毡玩偶与精致绘本质感，蓝紫粉和奶油白为主，重点词少量珊瑚橙，文字深蓝紫、正常字形、清楚对齐。封面标题显著，配贴合本篇内容的角色与场景；内页标题降级，按真实操作或讲法分组展开，说明文字足够大，图示辅助理解；末页给出真实使用步骤。人物、道具和场景随题材变化，不固定为某一个游戏。用户提供的真实截图保留原有功能含义；需要展示软件界面时引用真实截图或明确标示玩法示意。图上仅使用本轮给定文字，游戏数量、录音、评分、离线等功能均按材料核实，默认主题插画不是软件界面。多页人物造型与配色统一，标题和说明不遮挡主要图示。",
+        "dimensions": {
+          "style": "cards-felt-playground",
+          "density": "balanced",
+          "count": "4"
+        }
+      },
+      {
+        "id": "cards-editorial",
+        "label": "简约杂志",
+        "description": "采用纸白、黑与砖红色，克制衬线大题搭配无衬线正文、细线网格与少量原创静物摄影拼贴；封面突出主题，内页缩小标题、丰富解释与实例，收尾简短归纳，形成连续的杂志阅读节奏。",
+        "dimensions": {
+          "style": "cards-editorial",
+          "density": "balanced",
+          "count": "4"
+        }
+      }
+    ]
+  },
+  {
+    "skillName": "tuyan-infographic",
+    "displayName": "信息图",
+    "kind": "visual",
+    "multiImage": false,
+    "aspectRatios": [
+      {
+        "value": "3:4",
+        "label": "竖版 3:4",
+        "default": true
+      },
+      {
+        "value": "1:1",
+        "label": "方图 1:1"
+      },
+      {
+        "value": "16:9",
+        "label": "横版 16:9"
+      },
+      {
+        "value": "4:5",
+        "label": "竖版 4:5"
+      }
+    ],
+    "inlineBasePrompt": "你正在为工作台制作信息图。把信息关系转成一张可读图解，数值保留单位与来源，不补造数据。以用户提供的事实和文字为依据，先确定阅读顺序，再组织画面。中文文字清晰，标题、正文与图形有明确层级；多张作品保持人物、配色和视觉语言一致。参考样张仅借鉴配色、构图与视觉语言，人物、数字与示例内容均以本轮材料为准；数量由本轮消息指定。生成可直接使用的完整图片。",
+    "dimensions": [
+      {
+        "key": "style",
+        "label": "风格",
+        "required": true,
+        "default": "info-diagram",
+        "options": [
+          {
+            "value": "info-diagram",
+            "label": "清晰图解",
+            "description": "浅薄荷底与森林绿组织立体纸艺小场景、连贯路径与短标签表达实际关系，按流程、比较或层级组织完整图解，分组留白清楚，颜色只标示类别与重点。",
+            "previewUrl": "/workflow-previews/info-diagram.png"
+          },
+          {
+            "value": "info-dashboard",
+            "label": "数据看板",
+            "description": "用深海军蓝底、钴蓝、青色与珊瑚橙，结合整齐网格、指标卡与条形图建立完整信息看板，重点数值醒目，图表带清晰标签、单位与图例；按材料选择合适图表，保持阅读顺序。",
+            "previewUrl": "/workflow-previews/info-dashboard.png"
+          },
+          {
+            "value": "info-compare",
+            "label": "左右对照",
+            "description": "用冷白浅蓝与暖橙区分比较双方，左右列采用一致维度与对齐网格，差异用标签、图示和重点色标清楚呈现；底部归纳有材料依据的结论，数值与事实来自用户材料。",
+            "previewUrl": "/workflow-previews/info-compare.png"
+          },
+          {
+            "value": "info-sketch",
+            "label": "手绘笔记",
+            "description": "在奶油纸底上用蓝墨水与珊瑚红组织手写感注解、手画箭头和轻巧图示，形成清楚的流程、关系或层级笔记；留白分组明确，正文与标注完整可读，装饰服务信息理解。",
+            "previewUrl": "/workflow-previews/info-sketch.png"
+          }
+        ]
+      },
+      {
+        "key": "density",
+        "label": "内容密度",
+        "required": true,
+        "default": "balanced",
+        "options": [
+          {
+            "value": "airy",
+            "label": "疏朗",
+            "description": "聚焦材料中的关键观点，精简每页要点并增加分组留白，让主要内容一眼可读。"
+          },
+          {
+            "value": "balanced",
+            "label": "均衡",
+            "description": "清楚展示主要信息，以适量说明、清晰分组和留白保持阅读节奏。"
+          },
+          {
+            "value": "rich",
+            "label": "充实",
+            "description": "在文字可读、分组清楚的前提下，充分使用实际材料展开解释、例子或步骤，必要时拆页；不补造事实、数据或例子。"
+          }
+        ]
+      }
+    ],
+    "quickPresets": [
+      {
+        "id": "info-diagram",
+        "label": "清晰图解",
+        "description": "浅薄荷底与森林绿组织立体纸艺小场景、连贯路径与短标签表达实际关系，按流程、比较或层级组织完整图解，分组留白清楚，颜色只标示类别与重点。",
+        "dimensions": {
+          "style": "info-diagram",
+          "density": "balanced"
+        }
+      },
+      {
+        "id": "info-dashboard",
+        "label": "数据看板",
+        "description": "用深海军蓝底、钴蓝、青色与珊瑚橙，结合整齐网格、指标卡与条形图建立完整信息看板，重点数值醒目，图表带清晰标签、单位与图例；按材料选择合适图表，保持阅读顺序。",
+        "dimensions": {
+          "style": "info-dashboard",
+          "density": "balanced"
+        }
+      },
+      {
+        "id": "info-compare",
+        "label": "左右对照",
+        "description": "用冷白浅蓝与暖橙区分比较双方，左右列采用一致维度与对齐网格，差异用标签、图示和重点色标清楚呈现；底部归纳有材料依据的结论，数值与事实来自用户材料。",
+        "dimensions": {
+          "style": "info-compare",
+          "density": "balanced"
+        }
+      },
+      {
+        "id": "info-sketch",
+        "label": "手绘笔记",
+        "description": "在奶油纸底上用蓝墨水与珊瑚红组织手写感注解、手画箭头和轻巧图示，形成清楚的流程、关系或层级笔记；留白分组明确，正文与标注完整可读，装饰服务信息理解。",
+        "dimensions": {
+          "style": "info-sketch",
+          "density": "balanced"
+        }
+      }
+    ]
+  },
+  {
+    "skillName": "tuyan-cover",
+    "displayName": "封面图",
+    "kind": "visual",
+    "multiImage": false,
+    "aspectRatios": [
+      {
+        "value": "3:4",
+        "label": "竖版 3:4",
+        "default": true
+      },
+      {
+        "value": "1:1",
+        "label": "方图 1:1"
+      },
+      {
+        "value": "16:9",
+        "label": "横版 16:9"
+      },
+      {
+        "value": "3:2",
+        "label": "横版 3:2"
+      },
+      {
+        "value": "4:3",
+        "label": "横版 4:3"
+      },
+      {
+        "value": "2.35:1",
+        "label": "电影宽 2.35:1"
+      }
+    ],
+    "inlineBasePrompt": "你正在为工作台制作封面图。围绕一个核心主题建立视觉焦点，保留标题安全边距。以用户提供的事实和文字为依据，先确定阅读顺序，再组织画面。中文文字清晰，标题、正文与图形有明确层级；多张作品保持人物、配色和视觉语言一致。参考样张仅借鉴配色、构图与视觉语言，人物、数字与示例内容均以本轮材料为准；数量由本轮消息指定。生成可直接使用的完整图片。",
+    "dimensions": [
+      {
+        "key": "style",
+        "label": "风格",
+        "required": true,
+        "default": "cover-editorial",
+        "options": [
+          {
+            "value": "cover-editorial",
+            "label": "杂志留白",
+            "description": "以纸白、深绿与暖橙的克制杂志排版组织大标题、短副题与静物斜向光影，宽松留白与精确对齐形成层次，色彩简洁，标题在缩略图中仍清楚。",
+            "previewUrl": "/workflow-previews/cover-editorial.png"
+          },
+          {
+            "value": "cover-scene",
+            "label": "场景光影",
+            "description": "用深蓝青色与暖琥珀的写实绘画夜景或主题物件建立焦点，以自然光影、前后景和材质表现氛围；标题置于稳定留白区，与主体保持清楚的明暗对比。",
+            "previewUrl": "/workflow-previews/cover-scene.png"
+          },
+          {
+            "value": "cover-type",
+            "label": "文字海报",
+            "description": "以钴蓝、纸白与亮黄色建立醒目的文字海报，字本身构成画面主体，以字号、字重、对齐和疏密形成阅读顺序；只使用与主题有关的少量辅助图形，保留边距和标题完整性。",
+            "previewUrl": "/workflow-previews/cover-type.png"
+          },
+          {
+            "value": "cover-collage",
+            "label": "拼贴趣味",
+            "description": "用珊瑚红、薄荷绿与浅黄色的原创物件、几何形状和撕纸边缘形成丰富主题拼贴，主体与标题保持明确层级；物件关系呼应主题，细节丰富而阅读焦点清楚。",
+            "previewUrl": "/workflow-previews/cover-collage.png"
+          }
+        ]
+      },
+      {
+        "key": "density",
+        "label": "内容密度",
+        "required": true,
+        "default": "balanced",
+        "options": [
+          {
+            "value": "airy",
+            "label": "疏朗",
+            "description": "聚焦材料中的关键观点，精简每页要点并增加分组留白，让主要内容一眼可读。"
+          },
+          {
+            "value": "balanced",
+            "label": "均衡",
+            "description": "清楚展示主要信息，以适量说明、清晰分组和留白保持阅读节奏。"
+          },
+          {
+            "value": "rich",
+            "label": "充实",
+            "description": "在文字可读、分组清楚的前提下，充分使用实际材料展开解释、例子或步骤，必要时拆页；不补造事实、数据或例子。"
+          }
+        ]
+      }
+    ],
+    "quickPresets": [
+      {
+        "id": "cover-editorial",
+        "label": "杂志留白",
+        "description": "以纸白、深绿与暖橙的克制杂志排版组织大标题、短副题与静物斜向光影，宽松留白与精确对齐形成层次，色彩简洁，标题在缩略图中仍清楚。",
+        "dimensions": {
+          "style": "cover-editorial",
+          "density": "balanced"
+        }
+      },
+      {
+        "id": "cover-scene",
+        "label": "场景光影",
+        "description": "用深蓝青色与暖琥珀的写实绘画夜景或主题物件建立焦点，以自然光影、前后景和材质表现氛围；标题置于稳定留白区，与主体保持清楚的明暗对比。",
+        "dimensions": {
+          "style": "cover-scene",
+          "density": "balanced"
+        }
+      },
+      {
+        "id": "cover-type",
+        "label": "文字海报",
+        "description": "以钴蓝、纸白与亮黄色建立醒目的文字海报，字本身构成画面主体，以字号、字重、对齐和疏密形成阅读顺序；只使用与主题有关的少量辅助图形，保留边距和标题完整性。",
+        "dimensions": {
+          "style": "cover-type",
+          "density": "balanced"
+        }
+      },
+      {
+        "id": "cover-collage",
+        "label": "拼贴趣味",
+        "description": "用珊瑚红、薄荷绿与浅黄色的原创物件、几何形状和撕纸边缘形成丰富主题拼贴，主体与标题保持明确层级；物件关系呼应主题，细节丰富而阅读焦点清楚。",
+        "dimensions": {
+          "style": "cover-collage",
+          "density": "balanced"
+        }
+      }
+    ]
+  },
+  {
+    "skillName": "tuyan-comic",
+    "displayName": "知识漫画",
+    "kind": "visual",
+    "multiImage": true,
+    "multiImageSpec": {
+      "minCount": 1,
+      "maxCount": 8,
+      "countKey": "count"
+    },
+    "aspectRatios": [
+      {
+        "value": "3:4",
+        "label": "竖版 3:4",
+        "default": true
+      },
+      {
+        "value": "1:1",
+        "label": "方图 1:1"
+      },
+      {
+        "value": "16:9",
+        "label": "横版 16:9"
+      },
+      {
+        "value": "4:5",
+        "label": "竖版 4:5"
+      }
+    ],
+    "inlineBasePrompt": "你正在为工作台制作知识漫画。用角色行动和对话解释知识，先交代问题，再呈现尝试与理解，角色形象跨页一致。以用户提供的事实和文字为依据，先确定阅读顺序，再组织画面。中文文字清晰，标题、正文与图形有明确层级；多张作品保持人物、配色和视觉语言一致。参考样张仅借鉴配色、构图与视觉语言，人物、数字与示例内容均以本轮材料为准；数量由本轮消息指定。生成可直接使用的完整图片。",
+    "dimensions": [
+      {
+        "key": "style",
+        "label": "风格",
+        "required": true,
+        "default": "comic-gentle",
+        "options": [
+          {
+            "value": "comic-gentle",
+            "label": "轻松四格",
+            "description": "使用圆润人物、蓝绿奶油色与暖橙色、手绘线稿，每页四格依次呈现问题、行动、发现与结果；对话气泡简短可读，表情与动作解释知识。",
+            "previewUrl": "/workflow-previews/comic-gentle.png"
+          },
+          {
+            "value": "comic-cinematic",
+            "label": "叙事分镜",
+            "description": "以墨蓝与暖橙色、大小有变化的分格、远近景切换与有方向的光影推动情节，关键动作占据主要画格，人物造型和场景连续，对话与因果顺序清楚。",
+            "previewUrl": "/workflow-previews/comic-cinematic.png"
+          },
+          {
+            "value": "comic-flat",
+            "label": "扁平角色",
+            "description": "用紫蓝与橘粉色、简洁几何卡通人物和干净色块构成清晰四格，人物轮廓与表情保持一致，按问题、行动、发现和结果推进；短气泡对话清楚可读，画格之间因果连贯。",
+            "previewUrl": "/workflow-previews/comic-flat.png"
+          },
+          {
+            "value": "comic-ink",
+            "label": "水墨小剧场",
+            "description": "采用留白水墨山水、现代原创人物与少量朱红色点，清楚分镜呈现人物行动和知识发现；保留墨色浓淡与空间呼吸，人物跨格一致，短气泡字迹清晰且知识结论对应材料。",
+            "previewUrl": "/workflow-previews/comic-ink.png"
+          }
+        ]
+      },
+      {
+        "key": "density",
+        "label": "内容密度",
+        "required": true,
+        "default": "balanced",
+        "options": [
+          {
+            "value": "airy",
+            "label": "疏朗",
+            "description": "聚焦材料中的关键观点，精简每页要点并增加分组留白，让主要内容一眼可读。"
+          },
+          {
+            "value": "balanced",
+            "label": "均衡",
+            "description": "清楚展示主要信息，以适量说明、清晰分组和留白保持阅读节奏。"
+          },
+          {
+            "value": "rich",
+            "label": "充实",
+            "description": "在文字可读、分组清楚的前提下，充分使用实际材料展开解释、例子或步骤，必要时拆页；不补造事实、数据或例子。"
+          }
+        ]
+      },
+      {
+        "key": "count",
+        "label": "数量",
+        "required": true,
+        "default": "4",
+        "options": [
+          {
+            "value": "1",
+            "label": "1 张",
+            "description": "生成 1 张完整图片。"
+          },
+          {
+            "value": "2",
+            "label": "2 张",
+            "description": "生成 2 张完整图片。"
+          },
+          {
+            "value": "3",
+            "label": "3 张",
+            "description": "生成 3 张完整图片。"
+          },
+          {
+            "value": "4",
+            "label": "4 张",
+            "description": "生成 4 张完整图片。"
+          },
+          {
+            "value": "5",
+            "label": "5 张",
+            "description": "生成 5 张完整图片。"
+          },
+          {
+            "value": "6",
+            "label": "6 张",
+            "description": "生成 6 张完整图片。"
+          },
+          {
+            "value": "7",
+            "label": "7 张",
+            "description": "生成 7 张完整图片。"
+          },
+          {
+            "value": "8",
+            "label": "8 张",
+            "description": "生成 8 张完整图片。"
+          }
+        ]
+      }
+    ],
+    "quickPresets": [
+      {
+        "id": "comic-gentle",
+        "label": "轻松四格",
+        "description": "使用圆润人物、蓝绿奶油色与暖橙色、手绘线稿，每页四格依次呈现问题、行动、发现与结果；对话气泡简短可读，表情与动作解释知识。",
+        "dimensions": {
+          "style": "comic-gentle",
+          "density": "balanced",
+          "count": "4"
+        }
+      },
+      {
+        "id": "comic-cinematic",
+        "label": "叙事分镜",
+        "description": "以墨蓝与暖橙色、大小有变化的分格、远近景切换与有方向的光影推动情节，关键动作占据主要画格，人物造型和场景连续，对话与因果顺序清楚。",
+        "dimensions": {
+          "style": "comic-cinematic",
+          "density": "balanced",
+          "count": "4"
+        }
+      },
+      {
+        "id": "comic-flat",
+        "label": "扁平角色",
+        "description": "用紫蓝与橘粉色、简洁几何卡通人物和干净色块构成清晰四格，人物轮廓与表情保持一致，按问题、行动、发现和结果推进；短气泡对话清楚可读，画格之间因果连贯。",
+        "dimensions": {
+          "style": "comic-flat",
+          "density": "balanced",
+          "count": "4"
+        }
+      },
+      {
+        "id": "comic-ink",
+        "label": "水墨小剧场",
+        "description": "采用留白水墨山水、现代原创人物与少量朱红色点，清楚分镜呈现人物行动和知识发现；保留墨色浓淡与空间呼吸，人物跨格一致，短气泡字迹清晰且知识结论对应材料。",
+        "dimensions": {
+          "style": "comic-ink",
+          "density": "balanced",
+          "count": "4"
+        }
+      }
+    ]
+  },
+  {
+    "skillName": "tuyan-illustration",
+    "displayName": "文章配图",
+    "kind": "visual",
+    "multiImage": true,
+    "multiImageSpec": {
+      "minCount": 1,
+      "maxCount": 6,
+      "countKey": "count"
+    },
+    "aspectRatios": [
+      {
+        "value": "16:9",
+        "label": "横版 16:9",
+        "default": true
+      },
+      {
+        "value": "4:3",
+        "label": "横版 4:3"
+      },
+      {
+        "value": "3:2",
+        "label": "横版 3:2"
+      },
+      {
+        "value": "1:1",
+        "label": "方图 1:1"
+      }
+    ],
+    "inlineBasePrompt": "你正在为工作台制作文章配图。从文章关键段落提取一个值得视觉表达的观点，每张配图对应明确段落，补充正文理解。以用户提供的事实和文字为依据，先确定阅读顺序，再组织画面。中文文字清晰，标题、正文与图形有明确层级；多张作品保持人物、配色和视觉语言一致。参考样张仅借鉴配色、构图与视觉语言，人物、数字与示例内容均以本轮材料为准；数量由本轮消息指定。生成可直接使用的完整图片。",
+    "dimensions": [
+      {
+        "key": "style",
+        "label": "风格",
+        "required": true,
+        "default": "article-flat",
+        "options": [
+          {
+            "value": "article-flat",
+            "label": "平面隐喻",
+            "description": "用蓝、珊瑚、黄与薄荷色的几何剪纸形体、整洁色块构成编辑插画，将段落观点转成易懂的物件或人物关系，画面聚焦一个隐喻并保留呼吸空间。",
+            "previewUrl": "/workflow-previews/article-flat.png"
+          },
+          {
+            "value": "article-painted",
+            "label": "柔和手绘",
+            "description": "采用水粉笔触、纸张质感与鼠尾草绿、暖珊瑚和奶油色，以人物动作和环境细节表达段落中的情绪或观点，主体明确，多张保持笔触与色调一致。",
+            "previewUrl": "/workflow-previews/article-painted.png"
+          },
+          {
+            "value": "article-isometric",
+            "label": "等距场景",
+            "description": "以精致三维等距视角呈现微缩工作桌或生活空间，用蓝绿与橙色、细腻材质和丰富物件构成编辑插画；围绕对应段落设置一个清楚的行动或物件关系，主体明确且细节服务观点。",
+            "previewUrl": "/workflow-previews/article-isometric.png"
+          },
+          {
+            "value": "article-pencil",
+            "label": "铅笔速写",
+            "description": "在米白纸上以细腻石墨线条与淡蓝铅笔构成编辑速写，轻微水彩点色突出主题；保留手绘线条节奏与充足留白，用人物、物件或情境表达对应段落，整体柔和而主体清楚。",
+            "previewUrl": "/workflow-previews/article-pencil.png"
+          }
+        ]
+      },
+      {
+        "key": "density",
+        "label": "内容密度",
+        "required": true,
+        "default": "balanced",
+        "options": [
+          {
+            "value": "airy",
+            "label": "疏朗",
+            "description": "聚焦材料中的关键观点，精简每页要点并增加分组留白，让主要内容一眼可读。"
+          },
+          {
+            "value": "balanced",
+            "label": "均衡",
+            "description": "清楚展示主要信息，以适量说明、清晰分组和留白保持阅读节奏。"
+          },
+          {
+            "value": "rich",
+            "label": "充实",
+            "description": "在文字可读、分组清楚的前提下，充分使用实际材料展开解释、例子或步骤，必要时拆页；不补造事实、数据或例子。"
+          }
+        ]
+      },
+      {
+        "key": "count",
+        "label": "数量",
+        "required": true,
+        "default": "3",
+        "options": [
+          {
+            "value": "1",
+            "label": "1 张",
+            "description": "生成 1 张完整图片。"
+          },
+          {
+            "value": "2",
+            "label": "2 张",
+            "description": "生成 2 张完整图片。"
+          },
+          {
+            "value": "3",
+            "label": "3 张",
+            "description": "生成 3 张完整图片。"
+          },
+          {
+            "value": "4",
+            "label": "4 张",
+            "description": "生成 4 张完整图片。"
+          },
+          {
+            "value": "5",
+            "label": "5 张",
+            "description": "生成 5 张完整图片。"
+          },
+          {
+            "value": "6",
+            "label": "6 张",
+            "description": "生成 6 张完整图片。"
+          }
+        ]
+      }
+    ],
+    "quickPresets": [
+      {
+        "id": "article-flat",
+        "label": "平面隐喻",
+        "description": "用蓝、珊瑚、黄与薄荷色的几何剪纸形体、整洁色块构成编辑插画，将段落观点转成易懂的物件或人物关系，画面聚焦一个隐喻并保留呼吸空间。",
+        "dimensions": {
+          "style": "article-flat",
+          "density": "balanced",
+          "count": "3"
+        }
+      },
+      {
+        "id": "article-painted",
+        "label": "柔和手绘",
+        "description": "采用水粉笔触、纸张质感与鼠尾草绿、暖珊瑚和奶油色，以人物动作和环境细节表达段落中的情绪或观点，主体明确，多张保持笔触与色调一致。",
+        "dimensions": {
+          "style": "article-painted",
+          "density": "balanced",
+          "count": "3"
+        }
+      },
+      {
+        "id": "article-isometric",
+        "label": "等距场景",
+        "description": "以精致三维等距视角呈现微缩工作桌或生活空间，用蓝绿与橙色、细腻材质和丰富物件构成编辑插画；围绕对应段落设置一个清楚的行动或物件关系，主体明确且细节服务观点。",
+        "dimensions": {
+          "style": "article-isometric",
+          "density": "balanced",
+          "count": "3"
+        }
+      },
+      {
+        "id": "article-pencil",
+        "label": "铅笔速写",
+        "description": "在米白纸上以细腻石墨线条与淡蓝铅笔构成编辑速写，轻微水彩点色突出主题；保留手绘线条节奏与充足留白，用人物、物件或情境表达对应段落，整体柔和而主体清楚。",
+        "dimensions": {
+          "style": "article-pencil",
+          "density": "balanced",
+          "count": "3"
+        }
+      }
+    ]
+  },
+  {
+    "skillName": "tuyan-slides",
+    "displayName": "PPT 幻灯片",
+    "kind": "visual",
+    "multiImage": true,
+    "multiImageSpec": {
+      "minCount": 3,
+      "maxCount": 8,
+      "countKey": "slides"
+    },
+    "aspectRatios": [
+      {
+        "value": "16:9",
+        "label": "横版 16:9",
+        "default": true
+      },
+      {
+        "value": "4:3",
+        "label": "横版 4:3"
+      }
+    ],
+    "inlineBasePrompt": "你正在为工作台制作PPT 幻灯片。按演示顺序设计图片型幻灯片，一页一个主要结论，图表与讲解层级清楚。图片内文字属于图片，不宣称可编辑。以用户提供的事实和文字为依据，先确定阅读顺序，再组织画面。中文文字清晰，标题、正文与图形有明确层级；多张作品保持人物、配色和视觉语言一致。参考样张仅借鉴配色、构图与视觉语言，人物、数字与示例内容均以本轮材料为准；数量由本轮消息指定。生成可直接使用的完整图片。",
+    "dimensions": [
+      {
+        "key": "style",
+        "label": "风格",
+        "required": true,
+        "default": "slides-teaching",
+        "options": [
+          {
+            "value": "slides-teaching",
+            "label": "清晰讲解",
+            "description": "用清楚的结论标题、核心示意图与短解释组成一页，纸白底、深绿与珊瑚强调，按内容使用三列图解，充足留白适合投屏阅读；前后页按概念、示例和应用递进。",
+            "previewUrl": "/workflow-previews/slides-teaching.png"
+          },
+          {
+            "value": "slides-reporting",
+            "label": "简洁汇报",
+            "description": "采用冷浅灰底、深蓝与钴蓝，统一网格与明确对齐，状态和行动分区清楚，围绕目标、证据和行动安排页面，突出重点数据与判断，图表标签和结论层级适合投屏。",
+            "previewUrl": "/workflow-previews/slides-reporting.png"
+          }
+        ]
+      },
+      {
+        "key": "density",
+        "label": "内容密度",
+        "required": true,
+        "default": "balanced",
+        "options": [
+          {
+            "value": "airy",
+            "label": "疏朗",
+            "description": "聚焦材料中的关键观点，精简每页要点并增加分组留白，让主要内容一眼可读。"
+          },
+          {
+            "value": "balanced",
+            "label": "均衡",
+            "description": "清楚展示主要信息，以适量说明、清晰分组和留白保持阅读节奏。"
+          },
+          {
+            "value": "rich",
+            "label": "充实",
+            "description": "在文字可读、分组清楚的前提下，充分使用实际材料展开解释、例子或步骤，必要时拆页；不补造事实、数据或例子。"
+          }
+        ]
+      },
+      {
+        "key": "slides",
+        "label": "数量",
+        "required": true,
+        "default": "5",
+        "options": [
+          {
+            "value": "3",
+            "label": "3 张",
+            "description": "生成 3 张完整图片。"
+          },
+          {
+            "value": "4",
+            "label": "4 张",
+            "description": "生成 4 张完整图片。"
+          },
+          {
+            "value": "5",
+            "label": "5 张",
+            "description": "生成 5 张完整图片。"
+          },
+          {
+            "value": "6",
+            "label": "6 张",
+            "description": "生成 6 张完整图片。"
+          },
+          {
+            "value": "7",
+            "label": "7 张",
+            "description": "生成 7 张完整图片。"
+          },
+          {
+            "value": "8",
+            "label": "8 张",
+            "description": "生成 8 张完整图片。"
+          }
+        ]
+      }
+    ],
+    "quickPresets": [
+      {
+        "id": "slides-teaching",
+        "label": "清晰讲解",
+        "description": "用清楚的结论标题、核心示意图与短解释组成一页，纸白底、深绿与珊瑚强调，按内容使用三列图解，充足留白适合投屏阅读；前后页按概念、示例和应用递进。",
+        "dimensions": {
+          "style": "slides-teaching",
+          "density": "balanced",
+          "slides": "5"
+        }
+      },
+      {
+        "id": "slides-reporting",
+        "label": "简洁汇报",
+        "description": "采用冷浅灰底、深蓝与钴蓝，统一网格与明确对齐，状态和行动分区清楚，围绕目标、证据和行动安排页面，突出重点数据与判断，图表标签和结论层级适合投屏。",
+        "dimensions": {
+          "style": "slides-reporting",
+          "density": "balanced",
+          "slides": "5"
+        }
+      }
+    ]
+  }
+]

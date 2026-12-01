@@ -1,0 +1,152 @@
+use super::{request_key, ChildStdin, ConnectionState};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    io::Write,
+    sync::{mpsc, Arc, Mutex, Weak},
+};
+
+pub(crate) const PUBLISHING: &str = "workbench_publishing";
+pub(crate) type Handler =
+    Arc<dyn Fn(&Value, &dyn Fn() -> bool) -> Result<Value, String> + Send + Sync>;
+
+#[derive(Default)]
+pub(super) struct Registry {
+    bindings: HashMap<String, Bound>,
+}
+
+struct Bound {
+    handler: Handler,
+    turn: Option<String>,
+}
+
+impl Registry {
+    pub(super) fn bind(&mut self, thread: &str, handler: Handler) {
+        let turn = self.bindings.remove(thread).and_then(|prior| prior.turn);
+        self.bindings
+            .insert(thread.to_owned(), Bound { handler, turn });
+    }
+
+    pub(super) fn started(&mut self, thread: &str, turn: &str) {
+        if crate::conversations::is_thread_id(turn) {
+            if let Some(bound) = self.bindings.get_mut(thread) {
+                bound.turn = Some(turn.into());
+            }
+        }
+    }
+
+    pub(super) fn completed(&mut self, thread: &str, turn: &str) {
+        if let Some(bound) = self.bindings.get_mut(thread) {
+            if bound.turn.as_deref() == Some(turn) {
+                bound.turn = None;
+            }
+        }
+    }
+
+    fn handler(&self, thread: &str, turn: &str) -> Option<Handler> {
+        self.bindings
+            .get(thread)
+            .filter(|bound| bound.turn.as_deref() == Some(turn))
+            .map(|bound| Arc::clone(&bound.handler))
+    }
+}
+
+pub(super) struct Dispatch {
+    work: mpsc::SyncSender<Job>,
+    writer: Weak<Mutex<ChildStdin>>,
+}
+
+struct Job {
+    rpc_id: Value,
+    thread: String,
+    turn: String,
+    arguments: Value,
+}
+
+impl Dispatch {
+    pub(super) fn start(
+        connection: Arc<Mutex<ConnectionState>>,
+        writer: Weak<Mutex<ChildStdin>>,
+    ) -> std::io::Result<Self> {
+        let (work, queued) = mpsc::sync_channel::<Job>(4);
+        let sink = writer.clone();
+        std::thread::Builder::new()
+            .name("workbench-publishing-tool".into())
+            .spawn(move || {
+                while let Ok(work) = queued.recv() {
+                    let handler = connection.lock().ok().and_then(|state| {
+                        (!state.closed)
+                            .then(|| state.host_tools.handler(&work.thread, &work.turn))
+                            .flatten()
+                    });
+                    let current = || {
+                        connection.lock().is_ok_and(|state| {
+                            !state.closed
+                                && state.host_tools.handler(&work.thread, &work.turn).is_some()
+                        })
+                    };
+                    let result = match handler {
+                        Some(handler) => handler(&work.arguments, &current),
+                        None => Err("发布查询与当前回合不匹配".into()),
+                    };
+                    let result = if current() {
+                        result
+                    } else {
+                        Err("原会话已结束".into())
+                    };
+                    reply(&sink, work.rpc_id, result);
+                }
+            })?;
+        Ok(Self { work, writer })
+    }
+
+    pub(super) fn deliver(&self, state: &ConnectionState, id: Value, params: Value) {
+        if request_key(&id).is_none() {
+            return;
+        }
+        let thread = params["threadId"].as_str().unwrap_or_default();
+        let turn = params["turnId"].as_str().unwrap_or_default();
+        if !params["namespace"].is_null() || state.host_tools.handler(thread, turn).is_none() {
+            reply(
+                &self.writer,
+                id,
+                Err("发布查询仅可用于当前已绑定的发布会话".into()),
+            );
+            return;
+        }
+        let job = Job {
+            rpc_id: id,
+            thread: thread.into(),
+            turn: turn.into(),
+            arguments: params["arguments"].clone(),
+        };
+        if let Err(error) = self.work.try_send(job) {
+            let pending = match error {
+                mpsc::TrySendError::Full(job) | mpsc::TrySendError::Disconnected(job) => job,
+            };
+            reply(
+                &self.writer,
+                pending.rpc_id,
+                Err("发布查询暂忙，请稍后重试".into()),
+            );
+        }
+    }
+}
+
+fn reply(writer: &Weak<Mutex<ChildStdin>>, id: Value, result: Result<Value, String>) {
+    let Some(writer) = writer.upgrade() else {
+        return;
+    };
+    let Ok(mut pipe) = writer.lock() else { return };
+    let (mut success, mut text) = match result {
+        Ok(data) => (true, data.to_string()),
+        Err(message) => (false, message),
+    };
+    if text.len() > 96 * 1024 {
+        success = false;
+        text = "发布查询结果过大，请限定到一个平台后再查。".into();
+    }
+    let response = json!({"id":id,"result":{"success":success,
+        "contentItems":[{"type":"inputText","text":text}]}});
+    let _ = writeln!(pipe, "{response}");
+}

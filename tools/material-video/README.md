@@ -10,12 +10,11 @@
 node <Skill目录>/scripts/video.mjs doctor
 node <Skill目录>/scripts/video.mjs init --out <新项目目录>
 node <Skill目录>/scripts/video.mjs reproduce --out <新的样例目录>
-node <Skill目录>/scripts/video.mjs init --profile keynote --out <旧五镜样例的新目录>
 node <Skill目录>/scripts/video.mjs render-web <项目>/project.json --html <项目>/compositions.html --out <项目>/scenes
 node <Skill目录>/scripts/video.mjs prepare-clips <项目>/project.json --out <项目>/compatible --plan <项目>/project-render.json
 ```
 
-`init` 默认复制已认可的 71 秒、18 镜叙事工程供编辑，`reproduce` 校验正式基线并一键重新导出，包含兼容片段准备。`--profile keynote` 保留旧 16 秒五镜样例，`--profile narrative` 显式选择默认样例。`prepare-clips` 保留源片段，生成 High／全范围／短 GOP 副本和新的渲染清单，用于后续 `validate` 与 `render`。制作新选题时按素材卡重新编排内容、分镜和图片。基线媒体保留在本机 Skill 资源目录，Git 保存源码与摘要；缺少媒体时明确停止，不用旧临时目录代替。完整步骤见 [复用说明](../../skills/ip-material-video/references/reuse.md)。
+`init-content` 建立本次内容工程，`init` 和 `reproduce` 用于打开或复现登记样例。`prepare-clips` 保留实际源片段，生成兼容副本及新渲染清单。日常制作从[视频 Skill 首页](../../skills/ip-material-video/SKILL.md)进入，按视觉基准、版式和动画选参考。
 
 在任意工作目录均可使用工具的完整路径：
 
@@ -30,6 +29,23 @@ node /项目根/tools/material-video/cli.mjs serve /当前视频/正式输出
 `--out` 必须是新目录，避免覆盖。工具需要 Node、Chrome、FFmpeg 与 FFprobe；`doctor` 检测后报告缺项，不修改系统。Chrome 不在常见位置时用 `MATERIAL_VIDEO_CHROME` 指定。当前输出 1920×1080、30fps，非整帧时长按编码帧粒度处理。
 
 `render` 会复制授权素材、截取并编码原音轨为 AAC，生成音量响应数据，启动独立浏览器配置目录进行本地渲染，再导出 MP4。视频与预览使用同一份截取音轨。它不重新合成声音，也不读取日常浏览器登录资料。浏览器配置目录路径记录在回执中，流程不自动删除历史或共享文件。
+
+## 统一时间轴命令
+
+从工作台源码根目录运行，可将入口替换为 Skill 的完整路径。用本次实际定稿、完整原音轨、词级时间和素材填写 `timeline.json`。
+
+```bash
+sh skills/ip-material-video/scripts/video.sh init-content --out <新内容工程>
+sh skills/ip-material-video/scripts/video.sh compile-timeline <工程>/timeline.json --out <新编译目录>
+sh skills/ip-material-video/scripts/video.sh template-shot opening --out <新镜头.json>
+sh skills/ip-material-video/scripts/video.sh sample-timeline <工程>/timeline.json --from <起镜ID> --to <止镜ID> --out <新样段工程>
+sh skills/ip-material-video/scripts/video.sh build-timeline <工程>/timeline.json --out <新完整工程>
+sh skills/ip-material-video/scripts/video.sh review-timeline <完整输出工程> --out <新对照目录>
+```
+
+`template-shot` 可选 `opening` 或 `appfan`。`sample-timeline` 取连续完整镜头，保留实际声音和内部转场。续制从认可样段的可编辑工程接回完整定稿、原音、词时与素材。局部返修时 `build-timeline` 可以加 `--reuse <上次 generated/scenes 目录>`，镜头输入和实际摘要匹配时复用旧片段。恢复审阅用 `review-timeline` 从既有码流和回执生成新对照。
+
+完整工程的 `output/video.mp4` 是实际编码成片，`review/index.html` 显示代表帧和连续接点，根目录 `receipt.json` 记录各阶段。自定义 HTML 使用时间轴的 `compositionPath`，可选的视觉对照参考和字体登记见[统一时间轴字段](../../skills/ip-material-video/references/production.md#统一时间轴字段)。
 
 ## 清单
 
@@ -93,6 +109,16 @@ node --test tools/material-video/manifest.test.mjs tools/material-video/render-w
 同一套工具应至少用不同文案、分镜与实际时长各生成一次，检查实际编码视频与镜头重点；再从干净工作目录、仅凭工具与输入重新运行。该验证证明技术入口不依赖旧聊天，不能冒充新的 AI 会话已理解任务或每个主题都已获用户认可。
 
 ## MiniMax 本人音色试听
+
+独立会话已有合规音轨和词时，可直接进入视频制作。使用已连接的本人音色生成新配音时，先由工作台从当前稿获取报价，或从源码根目录使用下列入口。金额获用户明确批准后才执行生成。缓存命中核验摘要，结果未知时保留回执并先查平台记录。
+
+```bash
+node --import tsx skills/ip-material-video/scripts/narration.mjs status
+node --import tsx skills/ip-material-video/scripts/narration.mjs quote --text <纯稿.txt> --tempo <本篇语速>
+node --import tsx skills/ip-material-video/scripts/narration.mjs generate --text <纯稿.txt> --out <新声音目录> --quote-hash <本次报价摘要> --approved-max-rmb <已批准金额> --tempo <本篇语速>
+```
+
+正式输出包含实际的 `narration.wav`、`words.json` 和摘要回执。平台连接使用既有钥匙串，平台真实词时与正文一起核对。
 
 工作台正式制作使用 `packages/core/src/video-minimax-speech.ts`，从视频配音按钮先取得与当前文稿、语气绑定的费用预览，再经用户确认生成。新内容复用同一音色，关闭末尾节奏提示音；按实际 PCM 样本数安排短句字幕和镜头时间，缓存按音色、语气与文案隔离。结果未知时保留任务记录并停止重发。该流程已通过无真实扣费的服务、接口和组件检查；平台实际付费合成与中性语气效果尚未试听。
 

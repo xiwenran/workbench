@@ -1,0 +1,402 @@
+use super::*;
+use crate::file_identity::Identity;
+use http_body_util::Limited;
+use sha2::{Digest, Sha256};
+use std::io::Write;
+use uuid::Uuid;
+
+mod jobs;
+mod locking;
+mod shots;
+mod subtitles;
+mod uploads;
+pub(super) use jobs::render;
+pub(super) use uploads::upload;
+
+const BAD_INPUT: Failure = (StatusCode::BAD_REQUEST, "视频项目信息无效");
+const REVISION: Failure = (StatusCode::CONFLICT, "内容已更新，请刷新后再操作");
+const BUSY: Failure = (StatusCode::CONFLICT, "视频仍有执行中或待核对的任务");
+const WRITE_FAILED: Failure = (StatusCode::INTERNAL_SERVER_ERROR, "视频项目保存失败");
+const NOT_WRITABLE: Failure = (StatusCode::FORBIDDEN, "请在候选工作台的项目副本中保存视频");
+const PRESET_UNAVAILABLE: Failure = (StatusCode::SERVICE_UNAVAILABLE, "手绘预设资源暂不可用");
+const FIELDS: &[&str] = &[
+    "title",
+    "brief",
+    "audience",
+    "template",
+    "ratio",
+    "targetSeconds",
+];
+
+pub(super) async fn handle(
+    backend: Arc<Backend>,
+    action: Action,
+    body: Incoming,
+) -> Response<Body> {
+    let limit = match &action {
+        Action::Captions(_) => 1024 * 1024,
+        Action::Update(_) => MAX_DOCUMENT as usize,
+        _ => 256 * 1024,
+    };
+    let Ok(body) = Limited::new(body, limit).collect().await else {
+        return error(StatusCode::PAYLOAD_TOO_LARGE, "视频项目设置超过大小限制");
+    };
+    let Ok(data) = serde_json::from_slice::<Value>(&body.to_bytes()) else {
+        return error(BAD_INPUT.0, BAD_INPUT.1);
+    };
+    let Some(project) = data["projectId"].as_str().filter(|id| is_thread_id(id)) else {
+        return error(BAD_INPUT.0, BAD_INPUT.1);
+    };
+    let project = project.to_owned();
+    match tokio::task::spawn_blocking(move || match action {
+        Action::Create => {
+            create(&backend, &project, &data).map(|value| (StatusCode::CREATED, value))
+        }
+        Action::Update(id) => {
+            update(&backend, &project, &id, &data).map(|value| (StatusCode::OK, value))
+        }
+        Action::Captions(id) => {
+            subtitles::import(&backend, &project, &id, &data).map(|value| (StatusCode::OK, value))
+        }
+        _ => unreachable!("read action dispatched as a mutation"),
+    })
+    .await
+    {
+        Ok(Ok((status, value))) => json_response(status, value),
+        Ok(Err((status, message))) => error(status, message),
+        Err(_) => error(WRITE_FAILED.0, WRITE_FAILED.1),
+    }
+}
+
+fn validate_fields(data: &Value, additional: &[&str]) -> Result<(), Failure> {
+    let fields = data.as_object().ok_or(BAD_INPUT)?;
+    if fields.keys().any(|key| {
+        key != "projectId" && !FIELDS.contains(&key.as_str()) && !additional.contains(&key.as_str())
+    }) {
+        return Err((StatusCode::BAD_REQUEST, "此入口只接受视频项目设置"));
+    }
+    Ok(())
+}
+
+fn settings(document: &mut Value, input: &Value) -> Result<(), Failure> {
+    for (key, max) in [("title", 200), ("brief", 20000), ("audience", 500)] {
+        if let Some(value) = input.get(key) {
+            let text = value
+                .as_str()
+                .filter(|text| text.encode_utf16().count() <= max)
+                .map(str::trim)
+                .filter(|text| key == "brief" || !text.is_empty())
+                .ok_or(BAD_INPUT)?;
+            document[key] = json!(text);
+        }
+    }
+    for key in ["template", "ratio", "targetSeconds", "drawingTool"] {
+        if let Some(value) = input.get(key) {
+            document[key] = value.clone();
+        }
+    }
+    if let Some(template) = input["template"]
+        .as_str()
+        .filter(|template| *template != "handdraw")
+    {
+        let object = document.as_object_mut().ok_or(INVALID)?;
+        for key in [
+            "drawingActions",
+            "drawingLabels",
+            "drawingStyle",
+            "drawingOverlays",
+            "drawingTool",
+        ] {
+            object.remove(key);
+        }
+        if template == "characters" {
+            object.remove("music");
+        }
+    }
+    if !matches!(
+        document["template"].as_str(),
+        Some("handdraw" | "material" | "characters")
+    ) || !matches!(document["ratio"].as_str(), Some("16:9" | "9:16"))
+        || (document["template"] == "material" && document["ratio"] != "16:9")
+        || !document["targetSeconds"]
+            .as_f64()
+            .is_some_and(|value| (10.0..=1800.0).contains(&value))
+        || document
+            .get("drawingTool")
+            .is_some_and(|value| !matches!(value.as_str(), Some("hand" | "none")))
+    {
+        return Err((StatusCode::BAD_REQUEST, "模板、画幅、时长或画笔选项无效"));
+    }
+    Ok(())
+}
+
+fn create(backend: &Backend, project: &str, input: &Value) -> Result<Value, Failure> {
+    validate_fields(input, &["handdrawPreset", "submissionId"])?;
+    if input.get("title").is_none() {
+        return Err(BAD_INPUT);
+    }
+    let id = match input.get("submissionId") {
+        Some(value) => value
+            .as_str()
+            .filter(|id| is_thread_id(id))
+            .ok_or(BAD_INPUT)?
+            .to_owned(),
+        None => Uuid::new_v4().to_string(),
+    };
+    let now = crate::workspace::timestamp().map_err(|_| WRITE_FAILED)?;
+    let mut record = json!({
+        "version":1,"id":id,"projectId":project,"title":"","brief":"",
+        "audience":"关注 AI 实践的普通读者","template":"characters","ratio":"16:9","targetSeconds":60,
+        "revision":1,"status":"draft","createdAt":now,"updatedAt":now,
+        "sources":[],"shots":[],"assets":[],"referenceAssetIds":[],"captions":[],"jobs":[],"outputs":[]
+    });
+    settings(&mut record, input)?;
+    let preset = if let Some(name) = input.get("handdrawPreset") {
+        if name != "xili-notes-v1" || record["template"] != "handdraw" || record["ratio"] != "16:9"
+        {
+            return Err((StatusCode::BAD_REQUEST, "本人手绘预设需要横版手绘模板"));
+        }
+        true
+    } else {
+        false
+    };
+    let (owner, identity) = writable_project(backend, project)?;
+    let root = owner.join("video");
+    match fs::create_dir(&root) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(_) => return Err(WRITE_FAILED),
+    }
+    let root_identity = directory_identity(&root)?;
+    let destination = root.join(&id);
+    match fs::symlink_metadata(&destination) {
+        Ok(_) => return existing_created(&destination, project, &id, &record, preset),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return Err(WRITE_FAILED),
+    }
+    let staging = tempfile::Builder::new()
+        .prefix(".creating-")
+        .tempdir_in(&root)
+        .map_err(|_| WRITE_FAILED)?;
+    if preset {
+        install_preset(
+            backend.engine.runtime.resources(),
+            staging.path(),
+            &mut record,
+        )?;
+    }
+    crate::workspace::write_json(&staging.path().join("project.json"), &record)
+        .map_err(|_| WRITE_FAILED)?;
+    verify_project(backend, project, &owner, &identity)?;
+    if !same_directory(&root, &root_identity)? {
+        return Err(NOT_WRITABLE);
+    }
+    match fs::rename(staging.path(), &destination) {
+        Ok(()) => Ok(record),
+        Err(_) if fs::symlink_metadata(&destination).is_ok() => {
+            existing_created(&destination, project, &id, &record, preset)
+        }
+        Err(_) => Err(WRITE_FAILED),
+    }
+}
+
+fn existing_created(
+    destination: &Path,
+    project: &str,
+    id: &str,
+    record: &Value,
+    preset: bool,
+) -> Result<Value, Failure> {
+    let saved = document(destination, project, id).map_err(|_| REVISION)?;
+    if saved["revision"] == 1
+        && FIELDS.iter().all(|field| saved[*field] == record[*field])
+        && (saved["drawingStyle"]["preset"] == "xili-notes-v1") == preset
+    {
+        Ok(saved)
+    } else {
+        Err(REVISION)
+    }
+}
+
+fn update(backend: &Backend, project: &str, id: &str, input: &Value) -> Result<Value, Failure> {
+    validate_fields(input, &["revision", "drawingTool", "shots"])?;
+    mutate(
+        backend,
+        project,
+        id,
+        revision(input["revision"].as_u64())?,
+        |saved, _| {
+            settings(saved, input)?;
+            if saved["drawingStyle"]["preset"] == "xili-notes-v1"
+                && (saved["template"] != "handdraw" || saved["ratio"] != "16:9")
+            {
+                return Err((StatusCode::BAD_REQUEST, "本人手绘预设需要横版手绘模板"));
+            }
+            if let Some(shots) = input.get("shots") {
+                shots::replace(saved, shots)?;
+            }
+            Ok(None)
+        },
+    )
+}
+
+fn revision(value: Option<u64>) -> Result<u64, Failure> {
+    value
+        .filter(|value| (1..9_007_199_254_740_991).contains(value))
+        .ok_or(BAD_INPUT)
+}
+
+fn mutate(
+    backend: &Backend,
+    project: &str,
+    id: &str,
+    revision: u64,
+    apply: impl FnOnce(&mut Value, &Path) -> Result<Option<uploads::Staged>, Failure>,
+) -> Result<Value, Failure> {
+    let (owner, identity) = writable_project(backend, project)?;
+    let root = owner.join("video").join(id);
+    let video_identity = directory_identity(&root)?;
+    let _lock = locking::acquire(&root)?;
+    let mut saved = document(&root, project, id)?;
+    if saved["revision"] != revision {
+        return Err(REVISION);
+    }
+    if saved["jobs"]
+        .as_array()
+        .ok_or(INVALID)?
+        .iter()
+        .any(|job| matches!(job["state"].as_str(), Some("running" | "unknown")))
+    {
+        return Err(BUSY);
+    }
+    let pending = apply(&mut saved, &root)?;
+    saved["updatedAt"] = json!(crate::workspace::timestamp().map_err(|_| WRITE_FAILED)?);
+    saved["revision"] = json!(revision + 1);
+    saved["status"] = json!(if saved["shots"]
+        .as_array()
+        .is_some_and(|shots| !shots.is_empty())
+    {
+        "planned"
+    } else {
+        "draft"
+    });
+    let object = saved.as_object_mut().ok_or(INVALID)?;
+    object.remove("approval");
+    object.remove("error");
+    verify_project(backend, project, &owner, &identity)?;
+    if !same_directory(&root, &video_identity)? {
+        return Err(NOT_WRITABLE);
+    }
+    let published = pending.map(uploads::Staged::publish).transpose()?;
+    if crate::workspace::write_json(&root.join("project.json"), &saved).is_err() {
+        if let Some(published) = published {
+            published.rollback();
+        }
+        return Err(WRITE_FAILED);
+    }
+    Ok(saved)
+}
+
+fn writable_project(backend: &Backend, id: &str) -> Result<(PathBuf, Identity), Failure> {
+    let path = project_root(backend, id)?;
+    let projects = backend
+        .engine
+        .app_data
+        .parent()
+        .ok_or(NOT_WRITABLE)?
+        .join("projects");
+    let fixed = path == projects.join("业务资料/视频制作")
+        && backend
+            .workspace
+            .registered_business("video", id)
+            .map_err(|_| UNAVAILABLE)?
+            .is_some_and(|value| {
+                value["path"]
+                    .as_str()
+                    .is_some_and(|saved| Path::new(saved) == path)
+            });
+    if !fixed && path.parent() != Some(projects.as_path()) {
+        return Err(NOT_WRITABLE);
+    }
+    directory_identity(&path).map(|identity| (path, identity))
+}
+
+fn directory_identity(path: &Path) -> Result<Identity, Failure> {
+    open_directory(path)?;
+    let file = open_read_only(path).map_err(file_error)?;
+    if !file.metadata().map_err(file_error)?.is_dir() {
+        return Err(UNSAFE);
+    }
+    identify(&file).map_err(file_error)
+}
+
+fn same_directory(path: &Path, expected: &Identity) -> Result<bool, Failure> {
+    let current = directory_identity(path)?;
+    Ok(current.device == expected.device && current.inode == expected.inode)
+}
+
+fn verify_project(
+    backend: &Backend,
+    project: &str,
+    owner: &Path,
+    expected: &Identity,
+) -> Result<(), Failure> {
+    if project_root(backend, project)? != owner || !same_directory(owner, expected)? {
+        return Err(NOT_WRITABLE);
+    }
+    Ok(())
+}
+
+fn install_preset(resources: &Path, root: &Path, record: &mut Value) -> Result<(), Failure> {
+    let manifest =
+        open_file(resources, "video/runtime-manifest.json").map_err(|_| PRESET_UNAVAILABLE)?;
+    let manifest: Value =
+        serde_json::from_reader(io::BufReader::new(manifest.take(4 * 1024 * 1024)))
+            .map_err(|_| PRESET_UNAVAILABLE)?;
+    let target = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "darwin-arm64",
+        ("windows", "x86_64") => "win32-x64",
+        _ => return Err(PRESET_UNAVAILABLE),
+    };
+    if manifest["version"] != 1 || manifest["available"] != true || manifest["target"] != target {
+        return Err(PRESET_UNAVAILABLE);
+    }
+    fs::create_dir(root.join("assets")).map_err(|_| WRITE_FAILED)?;
+    let mut assets = Vec::new();
+    let mut references = Vec::new();
+    for name in ["ip-hand", "ip-anchor", "identity", "style"] {
+        let source = format!("tools/handdraw-production/assets/{name}.png");
+        let file = open_file(resources, &source).map_err(|_| PRESET_UNAVAILABLE)?;
+        let mut bytes = Vec::new();
+        file.take(20 * 1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| PRESET_UNAVAILABLE)?;
+        let sha256 = format!("{:x}", Sha256::digest(&bytes));
+        if bytes.is_empty()
+            || bytes.len() > 20 * 1024 * 1024
+            || manifest["files"][&source] != sha256
+        {
+            return Err(PRESET_UNAVAILABLE);
+        }
+        let id = Uuid::new_v4().to_string();
+        let path = format!("assets/{id}.png");
+        File::create_new(root.join(&path))
+            .and_then(|mut file| {
+                file.write_all(&bytes)?;
+                file.sync_all()
+            })
+            .map_err(|_| WRITE_FAILED)?;
+        assets.push(json!({"id":id,"kind":"image","path":path,"sha256":sha256,
+            "bytes":bytes.len(),"createdAt":record["createdAt"]}));
+        if name == "ip-hand" {
+            record["drawingStyle"] = json!({"preset":"xili-notes-v1","hand":{
+                "assetId":id,"nib":[136,98],"wrist":[465,520],"scale":0.28,"forearmToEdge":true
+            }});
+        } else {
+            references.push(id);
+        }
+    }
+    record["assets"] = json!(assets);
+    record["referenceAssetIds"] = json!(references);
+    Ok(())
+}

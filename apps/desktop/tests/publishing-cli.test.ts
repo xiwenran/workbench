@@ -9,7 +9,8 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { publishingCliPath, startPublishingCli } from '../src/publishing-cli.js';
 import { createZhifaIntegrationRouter } from '../../../server/src/routes/zhifa-integration.js';
-import type { ZhifaIntegrationService } from '../../../packages/core/src/zhifa-integration.js';
+import { ZhifaIntegrationService } from '../../../packages/core/src/zhifa-integration.js';
+import { YixiaoerPublishingAdapter } from '../../../packages/core/src/publishing-yixiaoer.js';
 import { createPublishingWorkspaceRouter } from '../../../server/src/routes/publishing-workspace.js';
 import type { PublishingWorkspaceService } from '../../../packages/core/src/publishing-workspace.js';
 
@@ -179,6 +180,77 @@ test('CLI经真实桌面socket和HTTP路由透传预览审批及确认指纹', u
     assert.deepEqual(calls, [['project-id', []], ['project-id', preview.previewId, fingerprint]]);
     const invalid = await publish.sendPublishingRequest(f.socketPath, { command: 'preview', projectId: 'project-id', input: { records: [], approvalFingerprint: fingerprint } });
     assert.equal(invalid.ok, false); assert.match(invalid.error, /未支持的参数/); assert.equal(calls.length, 2);
+  } finally { await bridge.close(); await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+test('商品卡从已连接的小红书账号读取，经受控桌面入口预览且不发出写请求', unix, async () => {
+  const f = await fixture();
+  let entitled = true, duplicate = false;
+  const calls: string[] = [];
+  const product = { yixiaoerId: 'product-1', yixiaoerName: '课件商品', raw: { providerPrivateField: 'fixture-only' } };
+  const service = new ZhifaIntegrationService({
+    dataRoot: f.dir,
+    getProjectRoot: async id => { assert.equal(id, 'publish-project'); return f.dir; },
+    getRuntimeConfig: async () => { throw new Error('商品预览不会初始化发布运行时'); },
+    yixiaoerProducts: new YixiaoerPublishingAdapter({
+      credentials: async () => ({ apiKey: 'fixture-key', teamId: 'team-a', clientId: '' }),
+      fetch: async (input, init) => {
+        const url = new URL(String(input));
+        assert.equal(init?.method, 'GET');
+        assert.equal(init?.body, undefined);
+        calls.push(url.pathname);
+        let data: unknown;
+        if (url.pathname === '/api/teams') data = { data: [{ id: 'team-a' }] };
+        else if (url.pathname === '/api/v2/platform/accounts') {
+          const account = { id: 'yx-account', platformName: '小红书', platformAccountName: '测试老师', status: 1 };
+          const accounts = duplicate ? [account, { ...account, id: 'other-yx-account' }] : [account];
+          data = { data: accounts, totalSize: accounts.length };
+        } else if (url.pathname === '/api/platform-accounts/yx-account/entitlements') data = { shopping_cart: entitled };
+        else if (url.pathname === '/api/platform-accounts/yx-account/goods') {
+          assert.equal(url.searchParams.get('keyWord'), '课件');
+          assert.equal(url.searchParams.get('nextPage'), 'provider-cursor');
+          data = { list: [product], nextPage: 'next-cursor' };
+        } else throw new Error('意外的上游请求');
+        return Response.json({ statusCode: 0, data });
+      },
+    }),
+  });
+  let router: ReturnType<typeof createZhifaIntegrationRouter>;
+  const localMethods: string[] = [];
+  const server = http.createServer(async (req, res) => {
+    localMethods.push(req.method!);
+    const response = await router.request(`http://127.0.0.1:${port}${req.url!.replace(/^\/api/, '')}`, { method: req.method, headers: req.headers as Record<string, string> });
+    res.writeHead(response.status, Object.fromEntries(response.headers)); res.end(await response.text());
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  router = createZhifaIntegrationRouter(service, { port, sessionToken: 'fixture-session' });
+  const bridge = await startPublishingCli({ socketPath: f.socketPath, session: () => ({ origin: `http://127.0.0.1:${port}`, token: 'fixture-session' }) });
+  const query = { accountName: '测试老师', keyword: '课件', cursor: 'provider-cursor' };
+  const send = (input: Record<string, unknown>) => publish.sendPublishingRequest(f.socketPath, { command: 'product-cards', projectId: 'publish-project', input });
+  try {
+    const unauthorized = await router.request(`http://127.0.0.1:${port}/zhifa/yixiaoer/product-cards`,
+      { headers: { host: `127.0.0.1:${port}` } });
+    assert.equal(unauthorized.status, 401);
+    assert.equal(calls.length, 0);
+    const inputPath = path.join(f.dir, 'product-cards.json');
+    await fs.writeFile(inputPath, JSON.stringify(query));
+    const result = await publish.runPublishingCli(['product-cards', '--project', 'publish-project', '--input', inputPath], { socketPath: f.socketPath });
+    assert.deepEqual(result.result, { account: { id: 'yx-account', name: '测试老师' }, canAttach: true, goods: [{ id: 'product-1', name: '课件商品' }], nextPage: 'next-cursor' });
+    const preview = await send({ ...query, productId: 'product-1' });
+    assert.equal(preview.ok, true);
+    assert.deepEqual(preview.value.preview.accountForms, [{
+      platformAccountId: 'yx-account', contentPublishForm: { shopping_cart: [{ id: 'product-1', name: '课件商品' }] },
+    }]);
+    assert.doesNotMatch(JSON.stringify(preview), /providerPrivateField|fixture-key|previewId|jobId/);
+    assert.match((await send({ ...query, productId: 'other-store-product' })).error, /不在该账号/);
+    entitled = false;
+    assert.match((await send({ ...query, productId: 'product-1' })).error, /未开通/);
+    duplicate = true;
+    const previousGoodsQueries = calls.filter(call => call.endsWith('/goods')).length;
+    assert.match((await send(query)).error, /唯一匹配/);
+    assert.equal(calls.filter(call => call.endsWith('/goods')).length, previousGoodsQueries);
+    assert.ok(localMethods.every(method => method === 'GET'));
   } finally { await bridge.close(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 

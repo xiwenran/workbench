@@ -6,6 +6,28 @@ import { createSocialResearchRouter } from './social-research.js';
 import type { SocialResearchWorkspace } from '../../../packages/core/src/social-research/workspace.js';
 import type { ResearchEnvironmentManager } from '../../../packages/core/src/social-research/environment.js';
 
+test('热点读取和评论沿用本机鉴权，只接受固定操作', async () => {
+  let refreshes = 0, comments = 0;
+  const view = { boards: {}, refreshing: false } as unknown as Awaited<ReturnType<import('../../../packages/core/src/social-research/yizhuan-topics.js').YizhuanTopics['view']>>;
+  const topics = { view: async () => view, refresh: async () => { refreshes++; return view; },
+    comments: async () => { comments++; return { items: [], nextCursor: null, continuationUnknown: false }; } };
+  const app = new Hono().route('/api', createSocialResearchRouter({} as SocialResearchWorkspace,
+    { port: 1234, sessionToken: 'synthetic-session' }, undefined, undefined, topics));
+  withLocalHttp(app, 1234);
+  const base = 'http://127.0.0.1:1234/api/research/topics';
+  const headers = { host: '127.0.0.1:1234', 'x-tuyan-session': 'synthetic-session', 'content-type': 'application/json' };
+  const post = (url: string, data: unknown) => app.request(base + url, { method: 'POST', headers, body: JSON.stringify(data) });
+  assert.equal((await app.request(base)).status, 401);
+  assert.equal((await app.request(base, { headers })).status, 200);
+  assert.equal((await post('/refresh', { args: ['other'] })).status, 400);
+  assert.equal((await post('/comments', { platform: 'weibo', input: 'x' })).status, 400);
+  assert.equal(refreshes + comments, 0);
+  assert.equal((await post('/refresh', {})).status, 200);
+  assert.equal((await post('/comments', { platform: 'xiaohongshu', input: '0123456789abcdef01234567' })).status, 200);
+  assert.equal(refreshes, 1);
+  assert.equal(comments, 1);
+});
+
 test('任务停止与重试沿用本机会话保护，不接受额外参数', async () => {
   let cancels = 0, retries = 0;
   const service = { cancel: async () => { cancels++; return { status: 'cancelled' }; }, retry: async () => { retries++; return { status: 'running' }; } } as unknown as SocialResearchWorkspace;

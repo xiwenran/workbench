@@ -1,0 +1,444 @@
+use super::{Reply, FEISHU};
+use serde_json::Value;
+use std::{
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+use tauri::Url;
+
+const MAX_RESPONSE: u64 = 16 * 1024 * 1024;
+
+pub(super) fn post(url: &Url, token: Option<&str>, body: &Value) -> Result<Reply, String> {
+    let config = request_config(url, token, body)?;
+    send("POST", &config)
+}
+
+pub(super) fn put_status(url: &Url, token: &str, body: &Value) -> Result<Reply, String> {
+    let parts = url
+        .path_segments()
+        .ok_or("飞书回写地址无效")?
+        .collect::<Vec<_>>();
+    match parts.as_slice() {
+        ["open-apis", "bitable", "v1", "apps", base, "tables", table, "records", record]
+            if [base, table, record]
+                .into_iter()
+                .all(|id| super::valid_id(id))
+                && url.query().is_none()
+                && url.fragment().is_none() =>
+        {
+            ()
+        }
+        _ => return Err("飞书回写地址无效".into()),
+    }
+    let fields = body["fields"].as_object().ok_or("飞书回写字段无效")?;
+    if body.as_object().is_none_or(|body| body.len() != 1)
+        || fields.len() != 1
+        || !fields.iter().all(|(key, value)| {
+            matches!(key.as_str(), "小红书发布状态" | "抖音发布状态")
+                && matches!(value.as_str(), Some("已发布" | "发布失败"))
+        })
+    {
+        return Err("飞书回写字段无效".into());
+    }
+    send("PUT", &request_config(url, Some(token), body)?)
+}
+
+pub(in crate::backend::publishing) fn get_yixiaoer(
+    url: &Url,
+    api_key: &str,
+) -> Result<Reply, String> {
+    yixiaoer("GET", url, api_key, None)
+}
+
+pub(in crate::backend::publishing) fn submit_yixiaoer(
+    url: &Url,
+    api_key: &str,
+    body: &Value,
+) -> Result<Reply, String> {
+    yixiaoer("POST", url, api_key, Some(body))
+}
+
+fn yixiaoer(method: &str, url: &Url, api_key: &str, body: Option<&Value>) -> Result<Reply, String> {
+    let origin = Url::parse("https://www.yixiaoer.cn").map_err(|_| "蚁小二连接地址无效")?;
+    let allowed = match (method, url.path(), body) {
+        ("POST", "/api/taskSets/v2", Some(body)) => body.is_object() && url.query().is_none(),
+        (
+            "GET",
+            "/api/teams"
+            | "/api/v2/platform/accounts"
+            | "/api/platform-accounts"
+            | "/api/storages/cloud-publish/upload-url"
+            | "/api/v2/taskSets"
+            | "/api/taskSets",
+            None,
+        ) => true,
+        ("GET", _, None) => {
+            let parts = url.path_segments().map(|items| items.collect::<Vec<_>>());
+            let mut query = url.query_pairs();
+            matches!(parts.as_deref(), Some(["api", "platform-accounts", account, "music"])
+                if super::valid_id(account))
+                && query
+                    .next()
+                    .is_some_and(|(key, value)| key == "keyWord" && super::valid_text(&value, 2000))
+                && query.next().is_none()
+        }
+        _ => false,
+    };
+    if url.origin() != origin.origin()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || !allowed
+        || api_key.trim().is_empty()
+        || !super::valid_text(api_key, 8192)
+    {
+        return Err("蚁小二请求参数无效".into());
+    }
+    let auth = serde_json::to_string(&format!("Authorization: {api_key}"))
+        .map_err(|_| "无法准备蚁小二查询")?;
+    let address = serde_json::to_string(url.as_str()).map_err(|_| "无法准备蚁小二查询")?;
+    let mut config = format!("url = {address}\nheader = {auth}\nheader = \"x-client: openclaw\"\nheader = \"Content-Type: application/json\"\n");
+    if let Some(body) = body {
+        let payload = serde_json::to_string(&body.to_string()).map_err(|_| "无法准备蚁小二请求")?;
+        config.push_str(&format!("data-binary = {payload}\n"));
+    }
+    send(method, &config)
+}
+
+pub(in crate::backend::publishing) fn upload_yixiaoer_asset(
+    app_data: &Path,
+    url: &Url,
+    bytes: &[u8],
+    mime: &str,
+) -> Result<(), String> {
+    if !valid_yixiaoer_upload(url)
+        || bytes.is_empty()
+        || !matches!(mime, "image/png" | "image/jpeg" | "image/webp")
+    {
+        return Err("蚁小二图片上传地址或格式无效".into());
+    }
+    let address = serde_json::to_string(url.as_str()).map_err(|_| "无法准备图片上传")?;
+    let size = bytes.len();
+    let config = format!(
+        "url = {address}\nheader = \"Content-Type: {mime}\"\nheader = \"Content-Length: {size}\"\n"
+    );
+    let mut temporary = tempfile::Builder::new()
+        .prefix(".publishing-upload-")
+        .make_in(app_data, super::connection::private_new_file)
+        .map_err(|_| "无法准备私有签名上传配置")?;
+    temporary
+        .write_all(config.as_bytes())
+        .and_then(|_| temporary.flush())
+        .map_err(|_| "无法保存私有签名上传配置")?;
+    let config = temporary.into_temp_path();
+    let mut command = system_command_with_config("PUT", "120", config.as_ref())?;
+    let sink = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    command.args([
+        "--fail",
+        "--globoff",
+        "--output",
+        sink,
+        "--write-out",
+        "%{http_code}",
+        "--upload-file",
+        "-",
+    ]);
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "图片上传客户端无法启动")?;
+    let wrote = child
+        .stdin
+        .take()
+        .ok_or("图片上传请求无法准备")
+        .and_then(|mut stdin| stdin.write_all(bytes).map_err(|_| "图片上传未完成"));
+    if wrote.is_err() {
+        let _ = child.kill();
+    }
+    let returned = child.wait_with_output().map_err(|_| "图片上传未取得结果")?;
+    wrote?;
+    if returned.status.success()
+        && std::str::from_utf8(&returned.stdout)
+            .ok()
+            .and_then(|value| value.trim().parse::<u16>().ok())
+            .is_some_and(|status| (200..300).contains(&status))
+    {
+        Ok(())
+    } else {
+        Err("蚁小二图片上传未完成".into())
+    }
+}
+
+pub(in crate::backend::publishing) fn valid_yixiaoer_upload(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.fragment().is_none()
+        && url.host_str().is_some_and(|host| {
+            ["aliyuncs.com", "myqcloud.com"].into_iter().any(|allowed| {
+                host == allowed
+                    || host
+                        .strip_suffix(allowed)
+                        .is_some_and(|head| head.ends_with('.'))
+            })
+        })
+}
+
+fn send(method: &str, config: &str) -> Result<Reply, String> {
+    let mut command = system_command(method, "15")?;
+    command.args(["--write-out", "\n%{http_code}"]);
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "系统 HTTPS 客户端无法启动")?;
+    let output = (|| -> Result<Vec<u8>, String> {
+        child
+            .stdin
+            .take()
+            .ok_or("无法准备连接请求")?
+            .write_all(config.as_bytes())
+            .map_err(|_| "无法准备连接请求")?;
+        let mut bytes = Vec::new();
+        child
+            .stdout
+            .take()
+            .ok_or("连接响应无法读取")?
+            .take(MAX_RESPONSE + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "连接响应无法读取")?;
+        if bytes.len() as u64 > MAX_RESPONSE {
+            return Err("响应超出单页读取范围".into());
+        }
+        Ok(bytes)
+    })();
+    if output.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|_| "HTTPS 连接进程未完成")?;
+    let bytes = output?;
+    if !status.success() {
+        return Err("无法建立 HTTPS 连接，请检查网络".into());
+    }
+    parse_output(&bytes)
+}
+
+fn system_command(method: &str, timeout: &str) -> Result<Command, String> {
+    system_command_with_config(method, timeout, Path::new("-"))
+}
+
+fn system_command_with_config(
+    method: &str,
+    timeout: &str,
+    config: &Path,
+) -> Result<Command, String> {
+    let executable = system_curl()?;
+    let system_directory = executable.parent().ok_or("系统 HTTPS 客户端路径无效")?;
+    let mut command = Command::new(&executable);
+    command.env_clear().current_dir(system_directory);
+    command
+        .args(["--disable", "--silent", "--config"])
+        .arg(config);
+    command.args([
+        "--proto",
+        "=https",
+        "--noproxy",
+        "*",
+        "--request",
+        method,
+        "--connect-timeout",
+        "8",
+        "--max-time",
+        timeout,
+    ]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let system_root = system_directory
+            .parent()
+            .ok_or("Windows 系统目录无法读取")?;
+        command
+            .env("SystemRoot", system_root)
+            .creation_flags(0x0800_0000);
+    }
+    Ok(command)
+}
+
+pub(super) enum MediaError {
+    Unauthorized,
+    Failed(String),
+}
+
+pub(super) fn download_media(
+    url: &Url,
+    token: &str,
+    size: u64,
+    output: &mut impl Write,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<(u64, String), MediaError> {
+    use sha2::{Digest, Sha256};
+    let mut run = || -> Result<_, String> {
+        let origin = Url::parse(FEISHU).map_err(|_| "飞书连接地址无效")?;
+        let id = url
+            .path()
+            .strip_prefix("/open-apis/drive/v1/medias/")
+            .and_then(|path| path.strip_suffix("/download"));
+        if url.origin() != origin.origin()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || id.is_none_or(|id| !super::valid_id(id))
+            || !super::valid_id(token)
+        {
+            return Err("飞书附件下载地址无效".into());
+        }
+        let url = serde_json::to_string(url.as_str()).map_err(|_| "无法准备飞书附件下载")?;
+        let header = serde_json::to_string(&format!("Authorization: Bearer {token}"))
+            .map_err(|_| "无法准备飞书附件下载")?;
+        let config = format!("url = {url}\nheader = {header}\n");
+        guard()?;
+        let mut command = system_command("GET", "360")?;
+        command.args([
+            "--fail",
+            "--max-filesize",
+            &size.to_string(),
+            "--write-out",
+            "%{stderr}%{http_code}",
+        ]);
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|_| "系统 HTTPS 客户端无法启动")?;
+        let data = (|| -> Result<_, String> {
+            child
+                .stdin
+                .take()
+                .ok_or("无法准备飞书附件下载")?
+                .write_all(config.as_bytes())
+                .map_err(|_| "无法准备飞书附件下载")?;
+            let mut source = child.stdout.take().ok_or("飞书附件数据无法读取")?;
+            let mut hash = Sha256::new();
+            let mut length = 0u64;
+            let mut buffer = vec![0; 128 * 1024];
+            loop {
+                let read = source.read(&mut buffer).map_err(|_| "飞书附件下载中断")?;
+                if read == 0 {
+                    break;
+                }
+                guard()?;
+                length += read as u64;
+                if length > size {
+                    return Err("飞书附件大小与记录不一致".into());
+                }
+                output
+                    .write_all(&buffer[..read])
+                    .map_err(|_| "无法保存飞书附件")?;
+                hash.update(&buffer[..read]);
+            }
+            Ok((length, format!("{:x}", hash.finalize())))
+        })();
+        if data.is_err() {
+            let _ = child.kill();
+        }
+        let status = child.wait().map_err(|_| "飞书附件下载未完成")?;
+        let (length, digest) = data?;
+        let mut code = String::new();
+        child
+            .stderr
+            .take()
+            .ok_or("飞书附件未返回下载状态")?
+            .take(16)
+            .read_to_string(&mut code)
+            .map_err(|_| "飞书附件未返回下载状态")?;
+        if code.trim() == "401" {
+            return Ok(None);
+        }
+        if !status.success() || code.trim() != "200" {
+            return Err("飞书附件下载未成功".into());
+        }
+        if length != size {
+            return Err("飞书附件大小与记录不一致".into());
+        }
+        Ok(Some((length, digest)))
+    };
+    match run() {
+        Ok(Some(receipt)) => Ok(receipt),
+        Ok(None) => Err(MediaError::Unauthorized),
+        Err(error) => Err(MediaError::Failed(error)),
+    }
+}
+
+// Keep the request URL, authorization header and body off process arguments.
+// Curl reads this fixed-shape configuration from an anonymous stdin pipe.
+fn request_config(url: &Url, token: Option<&str>, body: &Value) -> Result<String, String> {
+    let origin = Url::parse(FEISHU).map_err(|_| "飞书连接地址无效")?;
+    if url.origin() != origin.origin() || !url.username().is_empty() || url.password().is_some() {
+        return Err("飞书连接地址无效".into());
+    }
+    if !body.is_object() || token.is_some_and(|token| !super::valid_id(token)) {
+        return Err("飞书请求格式无效".into());
+    }
+    let quoted = |value: &str| serde_json::to_string(value).map_err(|_| "无法准备飞书请求");
+    let mut config = format!(
+        "url = {}\nheader = \"Content-Type: application/json\"\ndata-binary = {}\n",
+        quoted(url.as_str())?,
+        quoted(&body.to_string())?
+    );
+    if let Some(token) = token {
+        config.push_str(&format!(
+            "header = {}\n",
+            quoted(&format!("Authorization: Bearer {token}"))?
+        ));
+    }
+    Ok(config)
+}
+
+fn parse_output(bytes: &[u8]) -> Result<Reply, String> {
+    let end = bytes
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .ok_or("HTTPS 连接未返回状态")?;
+    let status = std::str::from_utf8(&bytes[end + 1..])
+        .ok()
+        .and_then(|text| text.trim().parse::<u16>().ok())
+        .filter(|status| (100..600).contains(status))
+        .ok_or("HTTPS 连接状态无效")?;
+    let data = match serde_json::from_slice(&bytes[..end]) {
+        Ok(value) => value,
+        Err(_) if !(200..300).contains(&status) => Value::Null,
+        Err(_) => return Err("服务返回了无法读取的响应".into()),
+    };
+    Ok(Reply { status, data })
+}
+
+#[cfg(target_os = "macos")]
+fn system_curl() -> Result<PathBuf, String> {
+    Ok(PathBuf::from("/usr/bin/curl"))
+}
+
+#[cfg(windows)]
+fn system_curl() -> Result<PathBuf, String> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buffer = [0u16; 32_768];
+    let size = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if size == 0 || size >= buffer.len() {
+        return Err("Windows 系统目录无法读取".into());
+    }
+    Ok(PathBuf::from(OsString::from_wide(&buffer[..size])).join("curl.exe"))
+}
+
+#[cfg(test)]
+pub(super) fn contract_probe(
+    url: &Url,
+    token: Option<&str>,
+    body: &Value,
+) -> Result<String, String> {
+    request_config(url, token, body)
+}

@@ -1,0 +1,464 @@
+{
+  "home": [
+    {
+      "id": "light",
+      "file": "light.png",
+      "source": "https://www.apple.com.cn/",
+      "viewport": [
+        1440,
+        900
+      ],
+      "geometry": {
+        "x": 0,
+        "y": 748,
+        "width": 1440,
+        "height": 692
+      },
+      "roles": {
+        "title": {
+          "text": "iPhone Duo",
+          "className": "tile-headline typography-tile-headline",
+          "size": "56px",
+          "weight": "600",
+          "lineHeight": "60px",
+          "letterSpacing": "normal",
+          "color": "rgb(29, 29, 31)",
+          "family": "\"SF Pro SC\", \"SF Pro Display\", \"SF Pro Icons\", \"PingFang SC\", \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "x": 576,
+          "y": 56,
+          "w": 289,
+          "h": 60,
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "subtitle": {
+          "text": "Hello，hello\n。\nHello，\nHello。\nhello\n。",
+          "className": "tile-subhead typography-tile-subhead",
+          "size": "28px",
+          "weight": "400",
+          "lineHeight": "35px",
+          "letterSpacing": "0.196px",
+          "color": "rgb(29, 29, 31)",
+          "family": "\"SF Pro SC\", \"SF Pro Display\", \"SF Pro Icons\", \"PingFang SC\", \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "x": 576,
+          "y": 122,
+          "w": 289,
+          "h": 35,
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "cta": {
+          "text": "进一步了解",
+          "className": "button",
+          "size": "17px",
+          "weight": "400",
+          "lineHeight": "20.0002px",
+          "letterSpacing": "normal",
+          "color": "rgb(255, 255, 255)",
+          "family": "\"SF Pro SC\", \"SF Pro Text\", \"SF Pro Icons\", \"PingFang SC\", \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "x": 615,
+          "y": 174,
+          "w": 119,
+          "h": 44,
+          "background": "rgb(0, 113, 227)"
+        }
+      },
+      "backgroundCandidates": [
+        [
+          "tile-wrapper",
+          "rgb(245, 245, 247)"
+        ]
+      ],
+      "fonts": {}
+    },
+    {
+      "id": "dark",
+      "file": "dark.png",
+      "source": "https://www.apple.com.cn/",
+      "viewport": [
+        1440,
+        900
+      ],
+      "geometry": {
+        "x": 0,
+        "y": 1452,
+        "width": 1440,
+        "height": 692
+      },
+      "roles": {
+        "title": {
+          "text": "iPhone 18 Pro",
+          "className": "tile-headline typography-tile-headline",
+          "size": "56px",
+          "weight": "600",
+          "lineHeight": "60px",
+          "letterSpacing": "normal",
+          "color": "rgb(245, 245, 247)",
+          "family": "\"SF Pro SC\", \"SF Pro Display\", \"SF Pro Icons\", \"PingFang SC\", \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "x": 546,
+          "y": 56,
+          "w": 349,
+          "h": 60,
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "subtitle": {
+          "text": "Pro 再超前",
+          "className": "tile-subhead typography-tile-subhead",
+          "size": "28px",
+          "weight": "400",
+          "lineHeight": "35px",
+          "letterSpacing": "0.196px",
+          "color": "rgb(245, 245, 247)",
+          "family": "\"SF Pro SC\", \"SF Pro Display\", \"SF Pro Icons\", \"PingFang SC\", \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "x": 546,
+          "y": 122,
+          "w": 349,
+          "h": 35,
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "cta": {
+          "text": "进一步了解",
+          "className": "button",
+          "size": "17px",
+          "weight": "400",
+          "lineHeight": "20.0002px",
+          "letterSpacing": "normal",
+          "color": "rgb(255, 255, 255)",
+          "family": "\"SF Pro SC\", \"SF Pro Text\", \"SF Pro Icons\", \"PingFang SC\", \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "x": 615,
+          "y": 174,
+          "w": 119,
+          "h": 44,
+          "background": "rgb(0, 113, 227)"
+        }
+      },
+      "backgroundCandidates": [
+        [
+          "tile-wrapper theme-dark",
+          "rgb(0, 0, 0)"
+        ]
+      ],
+      "fonts": {}
+    }
+  ],
+  "products": [
+    {
+      "page": "MacBook Pro · PROLED XDR",
+      "url": "https://www.apple.com.cn/macbook-pro/proled-xdr-display/",
+      "viewport": {
+        "width": 1440,
+        "height": 810
+      },
+      "found": [
+        {
+          "phrase": "美幕成真",
+          "text": "美幕成真",
+          "fontSize": "80px",
+          "fontWeight": "600",
+          "lineHeight": "87px",
+          "letterSpacing": "normal",
+          "box": [
+            427,
+            124,
+            586,
+            95
+          ],
+          "color": "rgb(245, 245, 247)",
+          "backgroundImage": null,
+          "fontFamily": "\"SF Pro SC\", \"SF Pro Display\", \"SF Pro Icons\", \"PingFang SC\", \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "classes": "marquee-headline typography-media-hero-headline-elevated",
+          "surfaces": [
+            [
+              "page-overview page-overview-macbook-pro-proled-xdr-display globalheader-dark",
+              "rgb(0, 0, 0)",
+              null
+            ]
+          ]
+        },
+        {
+          "phrase": "配备 PROLED XDR 显示屏的 MacBook Pro",
+          "text": "配备 PROLED XDR 显示屏的 MacBook Pro",
+          "fontSize": "32px",
+          "fontWeight": "600",
+          "lineHeight": "39px",
+          "letterSpacing": "0.128px",
+          "box": [
+            427,
+            85,
+            586,
+            39
+          ],
+          "color": "rgb(245, 245, 247)",
+          "backgroundImage": null,
+          "fontFamily": "\"SF Pro SC\", \"SF Pro Display\", \"SF Pro Icons\", \"PingFang SC\", \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "classes": "marquee-eyebrow typography-eyebrow-super",
+          "surfaces": [
+            [
+              "page-overview page-overview-macbook-pro-proled-xdr-display globalheader-dark",
+              "rgb(0, 0, 0)",
+              null
+            ]
+          ]
+        },
+        {
+          "phrase": "实力，数据是明证",
+          "text": "实力，数据是明证\n。",
+          "fontSize": "48px",
+          "fontWeight": "600",
+          "lineHeight": "57.6px",
+          "letterSpacing": "normal",
+          "box": [
+            20,
+            4484,
+            1400,
+            58
+          ],
+          "color": "rgb(245, 245, 247)",
+          "backgroundImage": null,
+          "fontFamily": "\"SF Pro SC\", \"SF Pro Display\", \"SF Pro Icons\", \"PingFang SC\", \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "classes": "headline stat-value text-large-center large-centered",
+          "surfaces": [
+            [
+              "section section-display theme-dark section-product-stories",
+              "rgb(0, 0, 0)",
+              null
+            ],
+            [
+              "page-overview page-overview-macbook-pro-proled-xdr-display globalheader-dark",
+              "rgb(0, 0, 0)",
+              null
+            ]
+          ]
+        },
+        {
+          "phrase": "1000 尼特",
+          "text": "1000 尼特",
+          "fontSize": "48px",
+          "fontWeight": "600",
+          "lineHeight": "57.6px",
+          "letterSpacing": "normal",
+          "box": [
+            155,
+            4644,
+            366,
+            58
+          ],
+          "color": "rgb(245, 245, 247)",
+          "backgroundImage": null,
+          "fontFamily": "\"SF Pro SC\", \"SF Pro Display\", \"SF Pro Icons\", \"PingFang SC\", \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "classes": "stat-value",
+          "surfaces": [
+            [
+              "section section-display theme-dark section-product-stories",
+              "rgb(0, 0, 0)",
+              null
+            ],
+            [
+              "page-overview page-overview-macbook-pro-proled-xdr-display globalheader-dark",
+              "rgb(0, 0, 0)",
+              null
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "page": "MacBook Air",
+      "url": "https://www.apple.com.cn/macbook-air/",
+      "viewport": {
+        "width": 1440,
+        "height": 810
+      },
+      "found": [
+        {
+          "phrase": "MacBook Air",
+          "text": "MacBook Air",
+          "fontSize": "28px",
+          "fontWeight": "600",
+          "lineHeight": "35px",
+          "letterSpacing": "0.196px",
+          "box": [
+            90,
+            696,
+            227,
+            35
+          ],
+          "color": "rgb(29, 29, 31)",
+          "backgroundImage": null,
+          "fontFamily": "\"SF Pro SC\", \"SF Pro Display\", \"SF Pro Icons\", \"PingFang SC\", \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "classes": "header-eyebrow typography-hero-eyebrow",
+          "surfaces": [
+            [
+              "page-overview page-overview-macbook-air",
+              "rgb(255, 255, 255)",
+              null
+            ]
+          ]
+        },
+        {
+          "phrase": "实力高飞",
+          "text": "实力高飞",
+          "fontSize": "64px",
+          "fontWeight": "600",
+          "lineHeight": "70px",
+          "letterSpacing": "normal",
+          "box": [
+            90,
+            739,
+            227,
+            70
+          ],
+          "color": "rgb(29, 29, 31)",
+          "backgroundImage": "linear-gradient(90deg, rgb(2, 38, 64), rgb(87, 134, 171))",
+          "fontFamily": "\"SF Pro SC\", \"SF Pro Display\", \"SF Pro Icons\", \"PingFang SC\", \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "classes": "header-headline typography-hero-headline gradient-text-blue",
+          "surfaces": [
+            [
+              "header-headline typography-hero-headline gradient-text-blue",
+              "rgba(0, 0, 0, 0)",
+              "linear-gradient(90deg, rgb(2, 38, 64), rgb(87, 134, 171))"
+            ],
+            [
+              "page-overview page-overview-macbook-air",
+              "rgb(255, 255, 255)",
+              null
+            ]
+          ]
+        },
+        {
+          "phrase": "先刷重点",
+          "text": "先刷重点",
+          "fontSize": "56px",
+          "fontWeight": "600",
+          "lineHeight": "60px",
+          "letterSpacing": "normal",
+          "box": [
+            90,
+            1026,
+            199,
+            65
+          ],
+          "color": "rgb(29, 29, 31)",
+          "backgroundImage": "linear-gradient(90deg, rgb(2, 38, 64), rgb(87, 134, 171))",
+          "fontFamily": "\"SF Pro SC\", \"SF Pro Display\", \"SF Pro Icons\", \"PingFang SC\", \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "classes": "typography-gallery-section-header gradient-text-blue",
+          "surfaces": [
+            [
+              "typography-gallery-section-header gradient-text-blue",
+              "rgba(0, 0, 0, 0)",
+              "linear-gradient(90deg, rgb(2, 38, 64), rgb(87, 134, 171))"
+            ],
+            [
+              "section section-highlights",
+              "rgb(245, 245, 247)",
+              null
+            ],
+            [
+              "page-overview page-overview-macbook-air",
+              "rgb(255, 255, 255)",
+              null
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "page": "iPad Pro",
+      "url": "https://www.apple.com.cn/ipad-pro/",
+      "viewport": {
+        "width": 1440,
+        "height": 810
+      },
+      "found": [
+        {
+          "phrase": "iPad Pro",
+          "text": "iPad Pro",
+          "fontSize": "64px",
+          "fontWeight": "600",
+          "lineHeight": "64px",
+          "letterSpacing": "normal",
+          "box": [
+            319,
+            143,
+            802,
+            52
+          ],
+          "color": "rgb(245, 245, 247)",
+          "backgroundImage": null,
+          "fontFamily": "\"SF Pro SC\", \"SF Pro Display\", \"SF Pro Icons\", \"PingFang SC\", \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "classes": "typography-hero-eyebrow welcome-text-content welcome-text-content-headline welcome__lockup-headline",
+          "surfaces": [
+            [
+              "section section-welcome",
+              "rgb(0, 0, 0)",
+              null
+            ],
+            [
+              "page-overview theme-dark ac-theme-dark",
+              "rgb(0, 0, 0)",
+              null
+            ]
+          ]
+        },
+        {
+          "phrase": "高能猛进",
+          "text": "高能猛进",
+          "fontSize": "64px",
+          "fontWeight": "600",
+          "lineHeight": "64px",
+          "letterSpacing": "normal",
+          "box": [
+            627,
+            194,
+            186,
+            52
+          ],
+          "color": "rgb(245, 245, 247)",
+          "backgroundImage": null,
+          "fontFamily": "\"SF Pro SC\", \"SF Pro Display\", \"SF Pro Icons\", \"PingFang SC\", \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "classes": "typography-hero-headline gradient-text welcome-text-content welcome-text-content-headline welcome__lockup-grad-text",
+          "surfaces": [
+            [
+              "section section-welcome",
+              "rgb(0, 0, 0)",
+              null
+            ],
+            [
+              "page-overview theme-dark ac-theme-dark",
+              "rgb(0, 0, 0)",
+              null
+            ]
+          ]
+        },
+        {
+          "phrase": "先刷重点",
+          "text": "先刷重点",
+          "fontSize": "56px",
+          "fontWeight": "600",
+          "lineHeight": "60px",
+          "letterSpacing": "normal",
+          "box": [
+            90,
+            963,
+            199,
+            60
+          ],
+          "color": "rgb(134, 134, 139)",
+          "backgroundImage": null,
+          "fontFamily": "\"SF Pro SC\", \"SF Pro Display\", \"SF Pro Icons\", \"PingFang SC\", \"Helvetica Neue\", Helvetica, Arial, sans-serif",
+          "classes": "section-header-headline typography-site-headline",
+          "surfaces": [
+            [
+              "section section-highlights background-alt",
+              "rgb(22, 22, 23)",
+              null
+            ],
+            [
+              "page-overview theme-dark ac-theme-dark",
+              "rgb(0, 0, 0)",
+              null
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}
