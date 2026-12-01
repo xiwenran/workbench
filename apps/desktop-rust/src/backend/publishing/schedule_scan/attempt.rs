@@ -1,0 +1,869 @@
+use super::{child, optional_json, Facts, ScanSource};
+use crate::{
+    backend::{
+        publishing::{feishu::PublicationScope, read_anchored_json, read_json},
+        rongjing::export_directory_is_current,
+    },
+    file_identity::identify,
+};
+use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, OpenOptions};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, value::RawValue, Value};
+use sha2::{Digest, Sha256};
+use std::{io::ErrorKind, path::Path};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+const BUSY: &str = "发布事实正在写入或等待恢复，请核对原尝试";
+const WRITE: &str = "发布事实无法安全保存，请核对原尝试";
+const INVALID: &str = "原发布事实格式无效，请核对原尝试";
+const ATTEMPTS: &str = "publish-attempts";
+const LOCK: &str = "mutation.lock";
+
+mod outcome;
+pub(super) use outcome::{FinalOutcome, SyncBasis};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Snapshot<'a> {
+    pub(super) status: &'a str,
+    pub(super) publish_time_ms: i64,
+    pub(super) account_id: &'a str,
+    pub(super) account_name: &'a str,
+    pub(super) content_hash: &'a str,
+    pub(super) observed_version: Option<i64>,
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum State {
+    Submitting,
+    Accepted,
+    Unknown,
+    FailedConfirmed,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Receipt {
+    attempt_id: String,
+    state: State,
+    task_id: Option<String>,
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) struct SavedReceipt {
+    pub(super) attempt_id: String,
+    pub(super) state: String,
+    pub(super) task_id: Option<String>,
+    pub(super) created_at: Option<i64>,
+    pub(super) browser_origin: Option<BrowserOrigin>,
+    revision: String,
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct BrowserOrigin {
+    pub(super) preparation_id: String,
+    pub(super) binding_id: String,
+    pub(super) profile_id: String,
+}
+
+impl BrowserOrigin {
+    pub(super) fn for_binding(preparation: &str, binding: &Value) -> Result<Self, String> {
+        Ok(Self {
+            preparation_id: preparation.into(),
+            binding_id: binding["id"].as_str().ok_or("原比特绑定编号缺失")?.into(),
+            profile_id: binding["profileId"]
+                .as_str()
+                .ok_or("原比特窗口编号缺失")?
+                .into(),
+        })
+    }
+}
+
+impl Facts {
+    pub(super) fn saved_receipt(
+        &self,
+        scope_hash: &str,
+        platform: &str,
+        record_id: &str,
+        account_id: &str,
+        account: &str,
+    ) -> Result<Option<SavedReceipt>, String> {
+        if !hash_name(scope_hash) {
+            return Err(INVALID.into());
+        }
+        let Some(root) = &self.attempts else {
+            return Ok(None);
+        };
+        if super::exists(root, LOCK)? {
+            return Err(BUSY.into());
+        }
+        let Some(dir) = child(root, scope_hash)? else {
+            return Ok(None);
+        };
+        let raw: Box<RawValue> = read_json(Some(&dir), "state.json")?.ok_or(INVALID)?;
+        let state: Value = serde_json::from_str(raw.get()).map_err(|_| INVALID)?;
+        let scope: PublicationScope =
+            serde_json::from_value(state["scope"].clone()).map_err(|_| INVALID)?;
+        if state["schema"] != 1
+            || scope.digest()? != scope_hash
+            || scope.platform != platform
+            || state["scope"]["recordId"] != record_id
+        {
+            return Err(INVALID.into());
+        }
+        let attempts = validated_attempts(&state)?;
+        let Some(current) = state["currentPermitId"].as_str() else {
+            return Ok(None);
+        };
+        let Some(attempt_id) = state["permits"][current]["attemptId"].as_str() else {
+            return Ok(None);
+        };
+        let attempt = attempts.get(attempt_id).ok_or(INVALID)?;
+        if attempt["permitId"] != current
+            || attempt["snapshot"]["accountId"] != account_id
+            || attempt["snapshot"]["accountName"] != account
+        {
+            return Err("原发布回执与所选账号不一致".into());
+        }
+        let task_id = match &attempt["taskId"] {
+            Value::Null => None,
+            Value::String(id) if !id.is_empty() => Some(id.clone()),
+            _ => return Err(INVALID.into()),
+        };
+        if super::exists(root, LOCK)? {
+            return Err(BUSY.into());
+        }
+        Ok(Some(SavedReceipt {
+            attempt_id: attempt_id.to_owned(),
+            state: attempt["state"].as_str().ok_or(INVALID)?.to_owned(),
+            task_id,
+            created_at: attempt["createdAt"].as_i64(),
+            browser_origin: attempt
+                .get("browserOrigin")
+                .map(|value| serde_json::from_value(value.clone()).map_err(|_| INVALID.to_owned()))
+                .transpose()?,
+            revision: digest(raw.get().as_bytes()),
+        }))
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PermitId<'a> {
+    scope: &'a PublicationScope,
+    source: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InitialPermit<'a> {
+    permit_id: &'a str,
+    round: u8,
+    source: &'static str,
+    issued_at: i64,
+    attempt_id: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Attempt<'a> {
+    #[serde(flatten)]
+    receipt: &'a Receipt,
+    permit_id: &'a str,
+    snapshot: &'a Snapshot<'a>,
+    created_at: i64,
+    events: &'a [Value],
+    sync: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    browser_origin: Option<&'a BrowserOrigin>,
+}
+
+// Keep the JSON member order of the Electron store, including the nested scope.
+// Its lock recovery compares SHA-256 of JSON.stringify(parsedState).
+fn encode(
+    scope: &PublicationScope,
+    permit_id: &str,
+    snapshot: &Snapshot<'_>,
+    receipt: &Receipt,
+    created_at: i64,
+    events: &[Value],
+    browser_origin: Option<&BrowserOrigin>,
+) -> Result<Vec<u8>, String> {
+    use std::collections::BTreeMap;
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Document<'a> {
+        schema: u8,
+        scope: &'a PublicationScope,
+        current_permit_id: &'a str,
+        permits: BTreeMap<&'a str, InitialPermit<'a>>,
+        attempts: BTreeMap<&'a str, Attempt<'a>>,
+    }
+    let attempt_id = &receipt.attempt_id;
+    serde_json::to_vec(&Document {
+        schema: 1,
+        scope,
+        current_permit_id: permit_id,
+        permits: BTreeMap::from([(
+            permit_id,
+            InitialPermit {
+                permit_id,
+                round: 1,
+                source: "initial",
+                issued_at: created_at,
+                attempt_id,
+            },
+        )]),
+        attempts: BTreeMap::from([(
+            attempt_id.as_str(),
+            Attempt {
+                receipt,
+                permit_id,
+                snapshot,
+                created_at,
+                events,
+                sync: json!({"state":"pending"}),
+                browser_origin,
+            },
+        )]),
+    })
+    .map_err(|_| WRITE.into())
+}
+
+/// The caller supplies fresh project, account and source checks and a bounded,
+/// single-request POST. The shared lock spans the durable claim and receipt.
+pub(super) fn submit_once(
+    app_data: &Path,
+    project: &Dir,
+    project_id: &str,
+    source: &ScanSource,
+    record_id: &str,
+    snapshot: Snapshot<'_>,
+    preflight: impl Fn() -> Result<(), String>,
+    before_wire: impl FnOnce() -> Result<(), String>,
+    post: impl FnOnce() -> Option<String>,
+) -> Result<Receipt, String> {
+    submit_observed(
+        app_data,
+        project,
+        project_id,
+        source,
+        record_id,
+        snapshot,
+        None,
+        preflight,
+        before_wire,
+        || Ok(post()),
+    )
+}
+
+pub(super) fn submit_observed(
+    app_data: &Path,
+    project: &Dir,
+    project_id: &str,
+    source: &ScanSource,
+    record_id: &str,
+    snapshot: Snapshot<'_>,
+    browser_origin: Option<&BrowserOrigin>,
+    preflight: impl Fn() -> Result<(), String>,
+    before_wire: impl FnOnce() -> Result<(), String>,
+    post: impl FnOnce() -> Result<Option<String>, String>,
+) -> Result<Receipt, String> {
+    let now = now_ms();
+    if snapshot.status != "待发布"
+        || !(1..=now).contains(&snapshot.publish_time_ms)
+        || snapshot.account_id.trim().is_empty()
+        || snapshot.account_name.trim().is_empty()
+        || !hash_name(snapshot.content_hash)
+    {
+        return Err("发布快照未到期或不可核对".into());
+    }
+    let scope = source.publication_scope(record_id);
+    let key = scope.digest()?;
+    let root = root(app_data)?;
+    let retired = directory(&root, "retired-locks")?;
+    let permit_id = digest(
+        &serde_json::to_vec(&PermitId {
+            scope: &scope,
+            source: "initial",
+        })
+        .map_err(|_| WRITE)?,
+    );
+    let mut receipt = Receipt {
+        attempt_id: Uuid::new_v4().to_string(),
+        state: State::Submitting,
+        task_id: None,
+    };
+    let mut events = vec![json!({"state": receipt.state, "at": now})];
+    let initial = encode(
+        &scope,
+        &permit_id,
+        &snapshot,
+        &receipt,
+        now,
+        &events,
+        browser_origin,
+    )?;
+
+    let lock = acquire(&root, &retired, &scope)?;
+    let available = (|| {
+        let facts = Facts::open(app_data, project, project_id)?;
+        if child(&root, &key)?.is_some()
+            || facts.prior_record(source, record_id)?.is_some()
+            || existing_attempt(&root, |other, attempt| {
+                other.platform == scope.platform
+                    && attempt["state"] != "failed_confirmed"
+                    && attempt["snapshot"]["contentHash"] == snapshot.content_hash
+            })?
+        {
+            return Err("已有发布许可、尝试或相同内容，请核对原记录".into());
+        }
+        preflight()
+    })();
+    if let Err(error) = available {
+        release(&root, &retired, &lock)?;
+        return Err(error);
+    }
+    save(&root, &retired, &key, &scope, &lock, None, &initial)?;
+    if !root_is_current(app_data, &root)? {
+        return Err(WRITE.into());
+    }
+    let outcome = before_wire().and_then(|_| preflight()).and_then(|_| post());
+    let task_id = outcome
+        .as_ref()
+        .ok()
+        .and_then(|id| id.clone())
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 512
+                && !id.chars().any(char::is_whitespace)
+                && !id.chars().any(char::is_control)
+        });
+    if let Some(id) = &task_id {
+        if !existing_attempt(&root, |_, attempt| attempt["taskId"] == *id)? {
+            receipt.task_id = task_id;
+        }
+    }
+    receipt.state = if outcome.is_err() {
+        State::FailedConfirmed
+    } else if receipt.task_id.is_some() {
+        State::Accepted
+    } else {
+        State::Unknown
+    };
+    events.push(json!({"state": receipt.state, "at": now_ms(), "taskId": receipt.task_id}));
+    let updated = encode(
+        &scope,
+        &permit_id,
+        &snapshot,
+        &receipt,
+        now,
+        &events,
+        browser_origin,
+    )?;
+    save(
+        &root,
+        &retired,
+        &key,
+        &scope,
+        &lock,
+        Some(digest(&initial)),
+        &updated,
+    )?;
+    release(&root, &retired, &lock)?;
+    outcome.map(|_| receipt)
+}
+
+fn now_ms() -> i64 {
+    (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
+}
+
+fn hash_name(name: &str) -> bool {
+    name.len() == 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn root(path: &Path) -> Result<Dir, String> {
+    let current = Dir::open_ambient_dir(path, cap_std::ambient_authority()).map_err(|_| WRITE)?;
+    let handle = current.try_clone().map_err(|_| WRITE)?.into_std_file();
+    let identity = identify(&handle).map_err(|_| WRITE)?;
+    if !export_directory_is_current(path, &identity) {
+        return Err(WRITE.into());
+    }
+    let storage = directory(&directory(&current, "zhifa")?, "publish-facts")?;
+    let attempts = directory(&storage, ATTEMPTS)?;
+    if !root_is_current(path, &attempts)? {
+        return Err(WRITE.into());
+    }
+    Ok(attempts)
+}
+
+fn root_is_current(path: &Path, attempts: &Dir) -> Result<bool, String> {
+    let handle = attempts.try_clone().map_err(|_| WRITE)?.into_std_file();
+    let attempts_identity = identify(&handle).map_err(|_| WRITE)?;
+    Ok(export_directory_is_current(
+        &path.join("zhifa").join("publish-facts").join(ATTEMPTS),
+        &attempts_identity,
+    ))
+}
+
+fn directory(parent: &Dir, name: &str) -> Result<Dir, String> {
+    match parent.create_dir(name) {
+        Ok(()) => sync_dir(parent)?,
+        Err(err) if err.kind() == ErrorKind::AlreadyExists => (),
+        Err(_) => return Err(WRITE.into()),
+    }
+    child(parent, name)?.ok_or_else(|| WRITE.into())
+}
+
+fn sync_dir(dir: &Dir) -> Result<(), String> {
+    #[cfg(unix)]
+    dir.try_clone()
+        .and_then(|dir| dir.into_std_file().sync_all())
+        .map_err(|_| WRITE)?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+
+fn stage(dir: &Dir, name: &str, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut options = OpenOptions::new();
+    options
+        .write(true)
+        .create_new(true)
+        .follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = dir.open_with(name, &options).map_err(|_| WRITE)?;
+    file.write_all(bytes)
+        .and_then(|_| file.sync_all())
+        .map_err(|_| WRITE.into())
+}
+
+fn acquire(root: &Dir, retired: &Dir, scope: &PublicationScope) -> Result<String, String> {
+    let owner = Uuid::new_v4().to_string();
+    match root.symlink_metadata(LOCK) {
+        Ok(_) => return Err(BUSY.into()),
+        Err(error) if error.kind() == ErrorKind::NotFound => (),
+        Err(_) => return Err(WRITE.into()),
+    }
+    // The Electron writer retains the hard link in retired-locks after creating the origin.
+    let read_origin = || read_anchored_json::<Value>(Some(root), "lock-origin.json", 2);
+    if read_origin()?.is_none() {
+        let staged = format!("{owner}.origin.tmp");
+        stage(
+            retired,
+            &staged,
+            &serde_json::to_vec(&json!({"id": Uuid::new_v4().to_string()})).map_err(|_| WRITE)?,
+        )?;
+        let result = retired.hard_link(&staged, root, "lock-origin.json");
+        retired.remove_file(staged).map_err(|_| WRITE)?;
+        match result {
+            Ok(()) => sync_dir(root)?,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => (),
+            Err(_) => return Err(WRITE.into()),
+        }
+    }
+    let origin = read_origin()?.ok_or(INVALID)?;
+    let origin = origin["id"]
+        .as_str()
+        .filter(|id| Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == *id))
+        .ok_or(INVALID)?;
+    let staged = format!("{owner}.lock");
+    #[derive(Serialize)]
+    struct Lock<'a> {
+        schema: u8,
+        origin: &'a str,
+        owner: &'a str,
+        pid: u32,
+        at: i64,
+        scope: &'a PublicationScope,
+    }
+    let lock = Lock {
+        schema: 2,
+        origin,
+        owner: &owner,
+        pid: std::process::id(),
+        at: now_ms(),
+        scope,
+    };
+    stage(
+        retired,
+        &staged,
+        &serde_json::to_vec(&lock).map_err(|_| WRITE)?,
+    )?;
+    let result = retired.hard_link(&staged, root, LOCK);
+    retired.remove_file(staged).map_err(|_| WRITE)?;
+    match result {
+        Ok(()) => sync_dir(root)?,
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => return Err(BUSY.into()),
+        Err(_) => return Err(WRITE.into()),
+    }
+    Ok(owner)
+}
+
+fn release(root: &Dir, retired: &Dir, owner: &str) -> Result<(), String> {
+    if optional_json(Some(root), LOCK)?.is_none_or(|value| value["owner"] != owner) {
+        return Err(BUSY.into());
+    }
+    root.rename(LOCK, retired, format!("{owner}.json"))
+        .map_err(|_| WRITE)?;
+    sync_dir(retired)?;
+    sync_dir(root)
+}
+
+fn save(
+    root: &Dir,
+    retired: &Dir,
+    key: &str,
+    scope: &PublicationScope,
+    owner: &str,
+    before_hash: Option<String>,
+    data: &[u8],
+) -> Result<(), String> {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Journal<'a> {
+        owner: &'a str,
+        scope: &'a PublicationScope,
+        before_hash: Option<String>,
+        after_hash: String,
+    }
+    let journal = Journal {
+        owner,
+        scope,
+        before_hash,
+        after_hash: digest(data),
+    };
+    let staged_journal = format!("{owner}.transaction.tmp");
+    stage(
+        retired,
+        &staged_journal,
+        &serde_json::to_vec(&journal).map_err(|_| WRITE)?,
+    )?;
+    retired
+        .rename(staged_journal, retired, format!("{owner}.transaction.json"))
+        .map_err(|_| WRITE)?;
+    sync_dir(retired)?;
+    let staged_state = format!("{owner}.state.tmp");
+    stage(retired, &staged_state, data)?;
+    let dir = directory(root, key)?;
+    retired
+        .rename(staged_state, &dir, "state.json")
+        .map_err(|_| WRITE)?;
+    sync_dir(&dir)?;
+    sync_dir(retired)
+}
+
+fn existing_attempt(
+    root: &Dir,
+    matches: impl Fn(&PublicationScope, &Value) -> bool,
+) -> Result<bool, String> {
+    for entry in root.entries().map_err(|_| INVALID)? {
+        let entry = entry.map_err(|_| INVALID)?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str().filter(|name| hash_name(name)) else {
+            continue;
+        };
+        let dir = child(root, name)?.ok_or(INVALID)?;
+        let state = optional_json(Some(&dir), "state.json")?.ok_or(INVALID)?;
+        let scope: PublicationScope =
+            serde_json::from_value(state["scope"].clone()).map_err(|_| INVALID)?;
+        if state["schema"] != 1 || scope.digest()? != name {
+            return Err(INVALID.into());
+        }
+        if validated_attempts(&state)?
+            .values()
+            .any(|attempt| matches(&scope, attempt))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(super) fn validated_attempts(state: &Value) -> Result<&serde_json::Map<String, Value>, String> {
+    let permits = state["permits"].as_object().ok_or(INVALID)?;
+    let attempts = state["attempts"].as_object().ok_or(INVALID)?;
+    match state.get("currentPermitId") {
+        Some(Value::Null) => (),
+        Some(Value::String(id)) if permits.contains_key(id) => (),
+        _ => return Err(INVALID.into()),
+    }
+    for (id, permit) in permits {
+        if permit["permitId"] != *id
+            || !matches!(
+                permit["source"].as_str(),
+                Some("initial" | "baseline" | "manual")
+            )
+            || (!permit["attemptId"].is_null()
+                && permit["attemptId"]
+                    .as_str()
+                    .is_none_or(|id| !attempts.contains_key(id)))
+        {
+            return Err(INVALID.into());
+        }
+    }
+    for (id, attempt) in attempts {
+        if attempt["attemptId"] != *id
+            || attempt["permitId"]
+                .as_str()
+                .is_none_or(|id| !permits.contains_key(id))
+            || !matches!(
+                attempt["state"].as_str(),
+                Some(
+                    "claimed"
+                        | "submitting"
+                        | "accepted"
+                        | "unknown"
+                        | "published"
+                        | "failed_confirmed"
+                )
+            )
+        {
+            return Err(INVALID.into());
+        }
+    }
+    Ok(attempts)
+}
+
+#[cfg(test)]
+#[test]
+fn publish_once_records_attempt_before_post_and_freezes_ambiguous_result() {
+    use super::Gate;
+    use std::{cell::Cell, fs};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let path = dunce::canonicalize(fixture.path()).unwrap();
+    let data = path.join("data");
+    let project_path = path.join("project");
+    fs::create_dir(&data).unwrap();
+    fs::create_dir(&project_path).unwrap();
+    let project = Dir::open_ambient_dir(&project_path, cap_std::ambient_authority()).unwrap();
+    let source = ScanSource::fixture();
+    let attempts = data.join("zhifa/publish-facts/publish-attempts");
+    let content = digest(b"first sample");
+    let other_content = digest(b"second sample");
+    let calls = Cell::new(0);
+    let submit = |id: &str, hash: &str, reply: Option<&str>| {
+        submit_once(
+            &data,
+            &project,
+            "fixture-project",
+            &source,
+            id,
+            Snapshot {
+                status: "待发布",
+                publish_time_ms: now_ms() - 60_000,
+                account_id: "sample-account",
+                account_name: "示例号",
+                content_hash: hash,
+                observed_version: Some(100),
+            },
+            || Ok(()),
+            || Ok(()),
+            || {
+                calls.set(calls.get() + 1);
+                assert!(attempts.join(LOCK).is_file());
+                let key = source.scope_hash(id).unwrap();
+                let saved = fs::read(attempts.join(key).join("state.json")).unwrap();
+                let state: Value = serde_json::from_slice(&saved).unwrap();
+                let attempt = state["attempts"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .next()
+                    .unwrap();
+                assert_eq!(attempt["state"], "submitting");
+                assert_eq!(attempt["snapshot"]["contentHash"], hash);
+                assert_eq!(attempt["taskId"], Value::Null);
+                assert_eq!(state["currentPermitId"], attempt["permitId"]);
+                assert!(String::from_utf8(saved).unwrap().contains(
+                    "\"scope\":{\"baseToken\":\"fixture-base\",\"tableId\":\"fixture-table\"",
+                ));
+                reply.map(str::to_owned)
+            },
+        )
+    };
+
+    let accepted = submit("first", &content, Some("provider-1")).unwrap();
+    assert!(accepted.state == State::Accepted);
+    assert_eq!(accepted.task_id.as_deref(), Some("provider-1"));
+    assert!(submit("first", &content, Some("unexpected")).is_err());
+    assert!(submit("different-record", &content, Some("unexpected")).is_err());
+    let unknown = submit("other-content", &other_content, Some("provider-1")).unwrap();
+    assert!(unknown.state == State::Unknown);
+    assert_eq!(unknown.task_id, None);
+    assert!(submit("other-content", &other_content, Some("unexpected")).is_err());
+    assert_eq!(calls.get(), 2);
+    assert!(!attempts.join(LOCK).exists());
+    let facts = Facts::open(&data, &project, "fixture-project").unwrap();
+    let first_scope = source.scope_hash("first").unwrap();
+    let saved = facts
+        .saved_receipt(
+            &first_scope,
+            "xiaohongshu",
+            "first",
+            "sample-account",
+            "示例号",
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.attempt_id, accepted.attempt_id);
+    assert_eq!(saved.task_id.as_deref(), Some("provider-1"));
+    assert!(facts
+        .saved_receipt(&first_scope, "xiaohongshu", "first", "different", "示例号")
+        .is_err());
+    assert!(facts
+        .saved_receipt(
+            &first_scope,
+            "xiaohongshu",
+            "other",
+            "sample-account",
+            "示例号"
+        )
+        .is_err());
+    for id in ["first", "other-content"] {
+        assert_eq!(
+            facts.record(&source, id).unwrap(),
+            Some(Gate::PendingReceipt)
+        );
+        let key = source.scope_hash(id).unwrap();
+        let saved = fs::read(attempts.join(key).join("state.json")).unwrap();
+        let after = digest(&saved);
+        let state: Value = serde_json::from_slice(&saved).unwrap();
+        let attempt = state["attempts"]
+            .as_object()
+            .unwrap()
+            .values()
+            .next()
+            .unwrap();
+        assert_eq!(attempt["events"].as_array().unwrap().len(), 2);
+        assert!(fs::read_dir(attempts.join("retired-locks"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".transaction.json")
+                    && serde_json::from_slice::<Value>(&fs::read(entry.path()).unwrap()).unwrap()
+                        ["afterHash"]
+                        == after
+            }));
+    }
+    let state_path = attempts.join(&first_scope).join("state.json");
+    fs::hard_link(
+        attempts.join("lock-origin.json"),
+        attempts.join("retired-locks/legacy.origin.tmp"),
+    )
+    .unwrap();
+    let before = fs::read(&state_path).unwrap();
+    let formatted =
+        String::from_utf8(before.clone())
+            .unwrap()
+            .replacen("\"schema\":1", "\"schema\" : 1", 1);
+    fs::write(&state_path, &formatted).unwrap();
+    let saved = facts
+        .saved_receipt(
+            &first_scope,
+            "xiaohongshu",
+            "first",
+            "sample-account",
+            "示例号",
+        )
+        .unwrap()
+        .unwrap();
+    assert!(facts
+        .record_final_outcome(&data, &first_scope, &saved, FinalOutcome::Published, || {
+            Err("authorization changed".into())
+        })
+        .is_err());
+    assert_eq!(fs::read_to_string(&state_path).unwrap(), formatted);
+    assert!(!attempts.join(LOCK).exists());
+    facts
+        .record_final_outcome(&data, &first_scope, &saved, FinalOutcome::Published, || {
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        facts.record(&source, "first").unwrap(),
+        Some(Gate::Released)
+    );
+    let after = fs::read(&state_path).unwrap();
+    assert!(facts
+        .record_final_outcome(&data, &first_scope, &saved, FinalOutcome::Failed, || Ok(()))
+        .is_err());
+    assert_eq!(fs::read(&state_path).unwrap(), after);
+    let state: Value = serde_json::from_slice(&after).unwrap();
+    let attempt = &state["attempts"][&accepted.attempt_id];
+    assert_eq!(attempt["events"].as_array().unwrap().len(), 3);
+    assert_eq!(attempt["events"][2]["taskId"], "provider-1");
+    assert_eq!(attempt["sync"]["state"], "pending");
+    let after_hash = digest(&after);
+    assert!(fs::read_dir(attempts.join("retired-locks"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".transaction.json"))
+        .any(|entry| {
+            let journal: Value = serde_json::from_slice(&fs::read(entry.path()).unwrap()).unwrap();
+            journal["beforeHash"] == digest(&before) && journal["afterHash"] == after_hash
+        }));
+    let read_receipt = || {
+        facts
+            .saved_receipt(
+                &first_scope,
+                "xiaohongshu",
+                "first",
+                "sample-account",
+                "示例号",
+            )
+            .unwrap()
+            .unwrap()
+    };
+    let terminal = read_receipt();
+    let failed = facts.sync_final_outcome(&data, &first_scope, &terminal, |basis, mark| {
+        assert_eq!(
+            (basis.target, basis.version, basis.write_pending),
+            ("已发布", 100, false)
+        );
+        mark()?;
+        Err("response lost".into())
+    });
+    assert!(failed.is_err());
+    assert!(!attempts.join(LOCK).exists());
+    let pending = read_receipt();
+    assert_ne!(pending.revision, terminal.revision);
+    facts
+        .sync_final_outcome(&data, &first_scope, &pending, |basis, _| {
+            assert!(basis.write_pending);
+            Ok(101)
+        })
+        .unwrap();
+    let state: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+    assert_eq!(state["baseline"]["version"], 101);
+    assert_eq!(state["baseline"]["attemptId"], accepted.attempt_id);
+    assert_eq!(state["baseline"]["permitId"], state["currentPermitId"]);
+    let sync = &state["attempts"][&accepted.attempt_id]["sync"];
+    assert_eq!(sync["state"], "synced");
+    assert_eq!(sync["expectedStatus"], "已发布");
+    assert_eq!(sync["expectedVersion"], 101);
+    assert!(sync["feishuWrite"].is_null());
+}

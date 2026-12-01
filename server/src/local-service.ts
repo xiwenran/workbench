@@ -13,6 +13,7 @@ import { WorkBuddyService } from "../../packages/core/src/workbuddy-service.js";
 import { bodyLimit } from "hono/body-limit";
 import { XiaohongshuProductWorkspaceService, ProductWorkspaceError } from "../../packages/core/src/xiaohongshu-product-workspace.js";
 import { BaiduNetdiskUploadService } from "../../packages/core/src/baidu-netdisk-upload.js";
+import { NetdiskDirectoryUpload, OfficialNetdiskStdio, mcpDirectoryTransport, officialSource } from '../../packages/core/src/baidu-netdisk-stdio-upload.js';
 import { createXiaohongshuProductsRouter } from "./routes/xiaohongshu-products.js";
 import { MobileDouyinWorkspaceService, MobileDouyinError } from '../../packages/core/src/mobile-douyin-workspace.js';
 import { createMobileDouyinRouter } from './routes/mobile-douyin.js';
@@ -113,6 +114,7 @@ import { ResearchEnvironmentManager } from "../../packages/core/src/social-resea
 import {observeMobilePublication} from '../../packages/core/src/publishing-mobile-verification.js';
 import { AssistantPreview, AssistantPreviewError, type AssistantPreviewOptions } from "../../packages/core/src/personal-assistant-preview.js";
 import { createSocialResearchRouter } from "./routes/social-research.js";
+import { localYizhuan, YizhuanTopics } from "../../packages/core/src/social-research/yizhuan-topics.js";
 import { OperationsFeedbackService } from "../../packages/core/src/operations-feedback.js";
 import { YixiaoerFeedbackClient } from "../../packages/core/src/operations-feedback-yixiaoer.js";
 import { createOperationsFeedbackRouter } from "./routes/operations-feedback.js";
@@ -400,12 +402,25 @@ export async function startLocalService(options: LocalServiceOptions) {
     projectRoot:async id=>(await svc.getProject(id)).path,
     production:svc.rongjingWorkspace
   });
+  const officialNetdiskRoot = path.join(options.appDataDir, 'product-workspace', 'official-netdisk-stdio', officialSource.revision);
+  const officialNetdisk = new OfficialNetdiskStdio({
+    sourceRoot: officialNetdiskRoot,
+    python: path.join(officialNetdiskRoot, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
+    accessToken: productSettings.readOfficialUploadToken,
+  });
   const productWorkspace = new XiaohongshuProductWorkspaceService({
     appDataDir: options.appDataDir,
     managedCodexHome: options.managedCodex?.codexHome ?? path.join(options.appDataDir, "codex"),
     resourcesDir: productRoot,
     getProjectRoot: async id => (await svc.getProject(id)).path,
     settings: productSettings,
+    directoryUpload: new NetdiskDirectoryUpload({
+      appDataDir: options.appDataDir,
+      getProjectRoot: async id => (await svc.getProject(id)).path,
+      transport: mcpDirectoryTransport(productSettings.directoryUploadCall,
+        (local, remoteDirectory) => officialNetdisk.upload(local, remoteDirectory), () => officialNetdisk.preflight(),
+        (directory, page) => officialNetdisk.list(directory, page)),
+    }),
     upload: new BaiduNetdiskUploadService({
       appDataDir: options.appDataDir,
       getProjectRoot: async id => (await svc.getProject(id)).path,
@@ -437,6 +452,7 @@ export async function startLocalService(options: LocalServiceOptions) {
   });
   const zhifaIntegration = new ZhifaIntegrationService({
     accountCadence,
+    yixiaoerProducts: new YixiaoerPublishingAdapter({ credentials: () => credentials.zhifaYixiaoer() }),
     bitbrowser: {
       start: projectId=>feishuPublishingBridge.start(projectId),
       stop: projectId=>feishuPublishingBridge.stop(projectId),
@@ -479,6 +495,9 @@ export async function startLocalService(options: LocalServiceOptions) {
       const args = raw as Record<string, unknown>;
       if (operation === 'publication_status') {
         return publishingWorkspace.publicationSummary((await svc.getBusinessWorkspaces()).publishing.id);
+      }
+      if (operation === 'yixiaoer_product_cards') {
+        return zhifaIntegration.yixiaoerProductOptions((await svc.getBusinessWorkspaces()).publishing.id, args);
       }
       if (operation === 'retry_preparation') return publishingWorkspace.retryPreparation((await svc.getBusinessWorkspaces()).publishing.id, args.revision as number, args.taskId as string, args.digest as string);
       if (operation === 'context') return publishingAssistance.context(projectId);
@@ -696,7 +715,10 @@ export async function startLocalService(options: LocalServiceOptions) {
   });
   api.route('/', createPublishingWorkspaceRouter(publishingWorkspace, authorization));
   api.route('/', createPublishingAssistanceRouter(publishingAssistance, authorization));
-  api.route("/", createSocialResearchRouter(research, authorization, researchEnvironment, assistantResults));
+  const topics = new YizhuanTopics(path.join(options.appDataDir, "content-radar-topics.json"),
+    localYizhuan(process.env.CONTENT_WORKBENCH_NODE_PATH ?? process.execPath));
+  api.route("/", createSocialResearchRouter(research, authorization, researchEnvironment, assistantResults, topics));
+  topics.startScheduler();
   const operationsFeedback = new OperationsFeedbackService({
     projectPath: async id => (await svc.getProject(id)).path,
     projectIds: async () => [(await svc.getBusinessWorkspaces()).feedback.id],
@@ -799,6 +821,7 @@ export async function startLocalService(options: LocalServiceOptions) {
     auxWorkers.dispose();
     knowledgeRadar.dispose();
     operationsFeedback.dispose();
+    topics.dispose();
     research.dispose(); researchEnvironment.dispose();
     wechat.dispose();
     wechatChatImport.dispose();
@@ -842,6 +865,7 @@ export async function startLocalService(options: LocalServiceOptions) {
         auxWorkers.dispose();
         knowledgeRadar.dispose();
     operationsFeedback.dispose();
+        topics.dispose();
         research.dispose(); researchEnvironment.dispose();
         wechat.dispose();
         wechatChatImport.dispose();

@@ -1,0 +1,226 @@
+use super::{feishu::ProjectAnchor, schedule_scan, Backend};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+mod approval;
+pub(in crate::backend) use approval::{handle as handle_approval, route as approval_route, Board};
+
+pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(), String> {
+    let Some((project, cwd)) =
+        crate::conversations::sending::publishing_tool_project(&backend.engine, thread)?
+    else {
+        return Ok(());
+    };
+    let anchor = ProjectAnchor::open(backend, &project).map_err(|(_, error)| error)?;
+    if anchor.path() != cwd || !anchor.current(backend, &project) {
+        return Err("发布会话与当前发布工作区不匹配".into());
+    }
+    let app = Arc::downgrade(backend);
+    let thread_id = thread.to_owned();
+    backend.engine.server()?.bind_publishing_tool(
+        thread,
+        Arc::new(move |arguments, active| {
+            let backend = app.upgrade().ok_or("原工作台已关闭")?;
+            let alive = || {
+                if !active()
+                    || backend.closing.load(std::sync::atomic::Ordering::Acquire)
+                    || !anchor.current(&backend, &project)
+                {
+                    return Err("原发布会话或工作区已变化".into());
+                }
+                Ok(())
+            };
+            run(&backend, &thread_id, &project, arguments, &alive)
+        }),
+    )
+}
+
+pub(crate) fn spec() -> Value {
+    json!({"type":"function","name":crate::codex::PUBLISHING_TOOL,
+        "description":"查询当前发布项目、准备资料或生成确认卡。比特图文用 browserPreview 打开预览，预览就绪且到期后用 browserSubmit 生成发布确认，实际发布必须由用户点击确认卡。其他图文用 previewSchedule 生成排期确认。",
+        "inputSchema":{"type":"object","additionalProperties":false,
+            "properties":{"action":{"type":"string","enum":["scan","preparations","jobs","prepare","download","previewSchedule","browserPreview","browserSubmit"]},
+            "platform":{"type":"string","enum":["xiaohongshu","douyin","all"]},
+            "records":{"type":"array","items":{"type":"object","additionalProperties":false,
+                "properties":{"recordId":{"type":"string"},"platform":{"type":"string","enum":["xiaohongshu","douyin"]}},
+                "required":["recordId","platform"]}},
+            "preparationId":{"type":"string"},"recordId":{"type":"string"}},"required":["action"]}})
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum Action {
+    Scan {
+        platform: Option<String>,
+    },
+    Preparations,
+    Jobs,
+    Prepare {
+        records: Value,
+    },
+    Download {
+        preparation_id: String,
+    },
+    PreviewSchedule {
+        preparation_id: String,
+        record_id: String,
+        platform: Option<String>,
+    },
+    BrowserPreview {
+        preparation_id: String,
+        record_id: String,
+    },
+    BrowserSubmit {
+        preparation_id: String,
+        record_id: String,
+    },
+}
+
+fn run(
+    backend: &Backend,
+    thread: &str,
+    project: &str,
+    arguments: &Value,
+    alive: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    alive()?;
+    let input: Action =
+        serde_json::from_value(arguments.clone()).map_err(|_| "发布会话操作参数无效")?;
+    let result = match input {
+        Action::Scan { platform } => {
+            let platforms = match platform.as_deref().unwrap_or("all") {
+                "xiaohongshu" => vec!["xiaohongshu".to_owned()],
+                "douyin" => vec!["douyin".to_owned()],
+                "all" => vec!["xiaohongshu".to_owned(), "douyin".to_owned()],
+                _ => return Err("请选择小红书或抖音".into()),
+            };
+            let mut report = schedule_scan::scan_project(backend, project, platforms)?;
+            if let Some(fields) = report.as_object_mut() {
+                fields.remove("scanId");
+            }
+            if let Some(rows) = report["rows"].as_array_mut() {
+                report_rows(rows);
+            }
+            cap_rows(&mut report, "rows");
+            report
+        }
+        Action::Preparations => {
+            let mut data = schedule_scan::list_preparation_views(backend, project)?;
+            cap_rows(&mut data, "preparations");
+            if let Some(plans) = data["preparations"].as_array_mut() {
+                for plan in plans {
+                    cap_rows(plan, "rows");
+                }
+            }
+            data
+        }
+        Action::Jobs => {
+            let mut data = schedule_scan::list_scheduled_jobs(backend, project)?;
+            cap_rows(&mut data, "jobs");
+            data
+        }
+        Action::Prepare { records } => {
+            schedule_scan::conversation_prepare(backend, project, &records, alive)?
+        }
+        Action::Download { preparation_id } => {
+            schedule_scan::conversation_download(backend, project, &preparation_id, alive)?
+        }
+        Action::PreviewSchedule {
+            preparation_id,
+            record_id,
+            platform,
+        } => {
+            let scope = ProjectAnchor::open(backend, project).map_err(|(_, message)| message)?;
+            let (preview, approval) = schedule_scan::conversation_preview(
+                backend,
+                project,
+                &preparation_id,
+                &record_id,
+                platform.as_deref().unwrap_or("xiaohongshu"),
+                alive,
+            )?;
+            alive()?;
+            backend.publishing_approvals.offer(
+                thread,
+                project,
+                scope,
+                approval::ApprovedInput::Schedule(approval),
+                preview.clone(),
+            )?;
+            json!({"status":"needs_confirmation","preview":preview})
+        }
+        Action::BrowserPreview {
+            preparation_id,
+            record_id,
+        } => {
+            let scope = ProjectAnchor::open(backend, project).map_err(|(_, error)| error)?;
+            let (preview, approval) = schedule_scan::browser_preview_offer(
+                backend,
+                project,
+                &preparation_id,
+                &record_id,
+                alive,
+            )?;
+            alive()?;
+            backend.publishing_approvals.offer(
+                thread,
+                project,
+                scope,
+                approval::ApprovedInput::Browser(approval),
+                preview.clone(),
+            )?;
+            json!({"status":"needs_confirmation","preview":preview})
+        }
+        Action::BrowserSubmit {
+            preparation_id,
+            record_id,
+        } => {
+            let scope = ProjectAnchor::open(backend, project).map_err(|(_, message)| message)?;
+            let (preview, approval) = schedule_scan::browser_submit_offer(
+                backend,
+                project,
+                &preparation_id,
+                &record_id,
+                alive,
+            )?;
+            alive()?;
+            backend.publishing_approvals.offer(
+                thread,
+                project,
+                scope,
+                approval::ApprovedInput::BrowserSubmit(approval),
+                preview.clone(),
+            )?;
+            json!({"status":"needs_confirmation","preview":preview})
+        }
+    };
+    alive()?;
+    Ok(result)
+}
+
+fn report_rows(rows: &mut [Value]) {
+    for row in rows {
+        if let Some(fields) = row.as_object_mut() {
+            fields.remove("scopeHash");
+            fields.remove("recordFingerprint");
+        }
+    }
+}
+
+fn cap_rows(value: &mut Value, key: &str) {
+    let Some(rows) = value[key].as_array_mut() else {
+        return;
+    };
+    const LIMIT: usize = 30;
+    if rows.len() > LIMIT {
+        let total = rows.len();
+        rows.truncate(LIMIT);
+        value[format!("{key}Total")] = json!(total);
+    }
+}

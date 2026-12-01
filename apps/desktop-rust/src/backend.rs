@@ -1,7 +1,7 @@
 use crate::codex::{AppServer, Runtime};
-use crate::workspace::Workspace;
-use http_body_util::{BodyExt, Full, Limited};
-use hyper::body::{Bytes, Incoming};
+use crate::workspace::{DirectoryInput, DirectoryUpdateError, Workspace};
+use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, Limited, StreamBody};
+use hyper::body::{Bytes, Frame, Incoming};
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -12,12 +12,22 @@ use std::convert::Infallible;
 use std::error::Error;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
 use tokio::sync::oneshot;
+
+mod turn_queue;
+mod history;
+mod knowledge;
+pub(crate) mod document_export;
+mod publishing;
+pub(crate) use publishing::{BitBrowserSettingsAction, FeishuSettingsAction, YixiaoerSettingsAction};
+pub(crate) use publishing::conversation_tool_spec;
+mod rongjing;
+mod videos;
 
 const LAUNCH_TTL: Duration = Duration::from_secs(30);
 const CHECK_BOOTSTRAP: u8 = 1;
@@ -99,7 +109,7 @@ impl Engine {
         self.server()?.request(method, params)
     }
 
-    fn server(&self) -> Result<Arc<AppServer>, String> {
+    pub(crate) fn server(&self) -> Result<Arc<AppServer>, String> {
         let mut connection = self.connection.lock().map_err(|_| "内置引擎连接状态无效")?;
         if connection.as_ref().is_none_or(|server| !server.connected()) {
             *connection = Some(Arc::new(
@@ -118,12 +128,27 @@ struct Backend {
     engine: Engine,
     workspace: Workspace,
     confirmed_requests: Arc<AtomicU8>,
+    native_mutation: Mutex<()>,
+    selected_images: crate::conversations::preview::SelectedImages,
+    queues: turn_queue::Queues,
+    visual_pending: Mutex<std::collections::HashSet<(String, String)>>,
+    knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
+    publishing_feishu: Mutex<publishing::FeishuConnection>,
+    publishing_bitbrowser: publishing::BitBrowserSettings,
+    publishing_scan: publishing::ScheduleScanState,
+    publishing_approvals: publishing::PublishingApprovals,
+    rongjing: rongjing::State,
+    login: crate::account::LoginState,
+    closing: Arc<AtomicBool>,
 }
 
 pub struct Server {
     port: u16,
     pub launch_code: String,
+    pub selected_images: crate::conversations::preview::SelectedImages,
     confirmed_requests: Arc<AtomicU8>,
+    backend: Arc<Backend>,
+    closing: Arc<AtomicBool>,
     stop: Option<oneshot::Sender<()>>,
     worker: Option<JoinHandle<()>>,
 }
@@ -138,6 +163,9 @@ impl Server {
         let port = socket.local_addr()?.port();
         let launch_code = random_token()?;
         let confirmed_requests = Arc::new(AtomicU8::new(0));
+        let selected_images = crate::conversations::preview::SelectedImages::open(&engine.app_data);
+        let queues = turn_queue::open(&engine.app_data)?;
+        let closing = Arc::new(AtomicBool::new(false));
         let backend = Arc::new(Backend {
             credentials: Credentials {
                 port,
@@ -153,6 +181,18 @@ impl Server {
                 )?,
             ),
             confirmed_requests: Arc::clone(&confirmed_requests),
+            native_mutation: Mutex::new(()),
+            selected_images: selected_images.clone(),
+            queues,
+            visual_pending: Mutex::new(Default::default()),
+            knowledge_editor: Mutex::new(Default::default()),
+            publishing_feishu: Mutex::new(Default::default()),
+            publishing_bitbrowser: Default::default(),
+            publishing_scan: Default::default(),
+            publishing_approvals: Default::default(),
+            rongjing: Default::default(),
+            login: Default::default(),
+            closing: Arc::clone(&closing),
             engine,
         });
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -163,6 +203,8 @@ impl Server {
             tokio::net::TcpListener::from_std(socket)?
         };
         let (stop, mut stopped) = oneshot::channel();
+        publishing::start_schedule(&backend)?;
+        let state = Arc::clone(&backend);
         let worker = thread::spawn(move || {
             runtime.block_on(async {
                 loop {
@@ -171,7 +213,7 @@ impl Server {
                         connection = listener.accept() => connection,
                     };
                     let Ok((socket, _)) = connection else { break };
-                    let state = backend.clone();
+                    let state = Arc::clone(&state);
                     tokio::spawn(async move {
                         let _ = http1::Builder::new()
                             .timer(hyper_util::rt::TokioTimer::new())
@@ -188,7 +230,10 @@ impl Server {
         Ok(Self {
             port,
             launch_code,
+            selected_images,
             confirmed_requests,
+            backend,
+            closing,
             stop: Some(stop),
             worker: Some(worker),
         })
@@ -198,16 +243,71 @@ impl Server {
         format!("http://127.0.0.1:{}", self.port)
     }
 
+    pub(crate) fn rongjing_exporter(
+        &self,
+    ) -> impl FnOnce(&str, &str, &std::path::Path) -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move |project, job, directory| rongjing::export(&backend, project, job, directory)
+    }
+
+    pub(crate) fn codex_login_action(
+        &self, cancel: bool,
+    ) -> impl FnOnce() -> Result<(), String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || {
+            if cancel {
+                return backend.login.cancel();
+            }
+            let server = backend.engine.server().map_err(|_| "内置 Codex 引擎不可用")?;
+            backend.login.start(
+                server, &backend.closing, crate::account::open_in_browser,
+            )
+        }
+    }
+
     pub fn window_check(&self, with_attachment: bool) -> impl Fn() -> bool + Send + 'static {
         let requests = Arc::clone(&self.confirmed_requests);
         let expected =
             CHECK_BOOTSTRAP | CHECK_ACCOUNT | if with_attachment { CHECK_ATTACHMENT } else { 0 };
         move || requests.load(Ordering::Acquire) & expected == expected
     }
+
+    pub(crate) fn knowledge_registrar(&self) -> impl FnOnce(crate::workspace::knowledge::SelectedRoot, Vec<PathBuf>) -> Result<(), String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move |root, folders| {
+            let _guard = backend.native_mutation.lock().map_err(|_| "当前无法保存知识库登记")?;
+            if backend.closing.load(Ordering::Acquire) {
+                return Err("工作台正在关闭，未保存知识库登记".into());
+            }
+            crate::workspace::knowledge::register(&backend.engine.app_data, &root, &folders).map(|_| ())
+        }
+    }
+
+    pub(crate) fn feishu_settings_action(
+        &self, project: String, action: publishing::FeishuSettingsAction,
+    ) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || publishing::update_feishu_settings(&backend, &project, action)
+    }
+
+    pub(crate) fn yixiaoer_settings_action(
+        &self, project: String, action: YixiaoerSettingsAction,
+    ) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || publishing::update_yixiaoer_settings(&backend, &project, action)
+    }
+
+    pub(crate) fn bitbrowser_settings_action(
+        &self, project: String, action: BitBrowserSettingsAction,
+    ) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || publishing::update_bitbrowser_settings(&backend, &project, action)
+    }
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
+        self.closing.store(true, Ordering::Release);
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -223,7 +323,7 @@ fn random_token() -> Result<String, Box<dyn Error>> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-type Body = Full<Bytes>;
+type Body = UnsyncBoxBody<Bytes, Infallible>;
 
 async fn route(
     request: Request<Incoming>,
@@ -248,8 +348,112 @@ async fn route(
     } else if (path == "/api" || path.starts_with("/api/")) && !credentials.verify_session(headers)
     {
         error(StatusCode::UNAUTHORIZED, "工作台会话未授权")
+    } else if let Some(thread) = publishing::approval_route(method, path) {
+        publishing::handle_conversation_approval(backend.clone(), thread.to_owned(), method.clone(), request.into_body()).await
+    } else if let Some(action) = rongjing::route(method, path) {
+        rongjing::handle(backend.clone(), action, request).await
+    } else if let Some(action) = videos::route(method, path) {
+        videos::handle(backend.clone(), action, request).await
+    } else if let Some(project) = publishing::route(method, path) {
+        publishing::handle(backend.clone(), project).await
+    } else if let Some(action) = publishing::local_route(method, request.uri()) {
+        publishing::local_handle(backend.clone(), action, request.into_body()).await
+    } else if method == Method::GET && path == "/api/zhifa/records" {
+        publishing::feishu_records(backend.clone(), request.uri()).await
+    } else if method == Method::GET && path == "/api/zhifa/accounts" {
+        publishing::yixiaoer_accounts(backend.clone(), request.uri()).await
+    } else if method == Method::POST && path == "/api/zhifa/accounts/authorize" {
+        publishing::authorize_yixiaoer_accounts(backend.clone(), request.into_body()).await
+    } else if method == Method::POST && path == "/api/publishing/schedule/scan" {
+        publishing::scan_schedule(backend.clone(), request.into_body()).await
+    } else if method == Method::POST && matches!(path, "/api/publishing/schedule/queue" | "/api/publishing/schedule/jobs" | "/api/publishing/schedule/cancel") {
+        let action = match path {
+            "/api/publishing/schedule/queue" => publishing::ScheduleAction::Queue,
+            "/api/publishing/schedule/cancel" => publishing::ScheduleAction::Cancel,
+            _ => publishing::ScheduleAction::List,
+        };
+        publishing::manage_schedule(backend.clone(), request.into_body(), action).await
+    } else if method == Method::POST && path == "/api/publishing/preparations" {
+        publishing::create_preparation(backend.clone(),request.into_body()).await
+    } else if method == Method::POST && path == "/api/publishing/preparations/cancel" {
+        publishing::cancel_preparation(backend.clone(),request.into_body()).await
+    } else if method == Method::POST && path == "/api/publishing/preparations/materials" {
+        publishing::download_materials(backend.clone(),request.into_body()).await
+    } else if method == Method::POST && matches!(path, "/api/publishing/preparations/receipt" | "/api/publishing/preparations/reconcile" | "/api/publishing/preparations/sync") {
+        let action = match path {
+            "/api/publishing/preparations/sync" => publishing::ReceiptAction::SyncFeishu,
+            "/api/publishing/preparations/reconcile" => publishing::ReceiptAction::Reconcile,
+            _ => publishing::ReceiptAction::Lookup,
+        };
+        publishing::check_receipt(backend.clone(), request.into_body(), action).await
+    } else if method == Method::POST && matches!(path, "/api/publishing/preparations/submit" | "/api/publishing/preparations/dispatch-preview") {
+        let send = path == "/api/publishing/preparations/submit";
+        publishing::submit_preparation(backend.clone(), request.into_body(), send).await
+    } else if let Some(project) = (method == Method::GET).then(|| publishing::preparation_route(path)).flatten() {
+        publishing::list_preparations(backend.clone(),project).await
+    } else if let Some(project) = (method == Method::GET).then(|| publishing::schedule_scan_route(path)).flatten() {
+        publishing::schedule_scan_latest(backend.clone(), project).await
+    } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/search" | "/api/knowledge/resolve" | "/api/knowledge/asset") {
+        knowledge::handle(backend.clone(), request.uri()).await
+    } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference" | "/api/knowledge/editor/preview" | "/api/knowledge/editor/confirm") {
+        let operation = match path {
+            "/api/knowledge/libraries/activate" => knowledge::Update::Activate,
+            "/api/knowledge/libraries/remove" => knowledge::Update::Revoke,
+            "/api/knowledge/reference" => knowledge::Update::Reference,
+            "/api/knowledge/editor/preview" => knowledge::Update::EditPreview,
+            "/api/knowledge/editor/confirm" => knowledge::Update::EditConfirm,
+            _ => knowledge::Update::Sort,
+        };
+        if request.uri().query().is_some() {
+            error(StatusCode::BAD_REQUEST, "知识库设置不接受额外参数")
+        } else {
+            knowledge::update(backend.clone(), operation, request.into_body()).await
+        }
+    } else if method == Method::GET && matches!(path, "/api/history" | "/api/history/detail" | "/api/history/file" | "/api/visual/history") {
+        history::handle(backend.clone(), request.uri()).await
+    } else if method == Method::POST && matches!(path, "/api/history/save-reply" | "/api/history/confirm" | "/api/history/continue" | "/api/visual/start") {
+        let action = match path {
+            "/api/history/save-reply" => history::Change::SaveReply,
+            "/api/history/continue" => history::Change::Continue,
+            "/api/visual/start" => history::Change::VisualStart,
+            _ => history::Change::Confirm,
+        };
+        history::change(backend.clone(), action, request.into_body()).await
     } else if let Some(action) = project_action(method, path) {
         project_request(backend.clone(), action, request.into_body()).await
+    } else if let Some(thread) = turn_queue::thread(method, path) {
+        let thread = thread.to_owned();
+        turn_queue::request(backend.clone(), thread, request).await
+    } else if let Some(action) = sending_path(method, path) {
+        sending_request(backend.clone(), action, request.into_body()).await
+    } else if let Some((thread, request_id)) = approval_path(method, path) {
+        approval_request(
+            backend.clone(),
+            thread.to_owned(),
+            request_id,
+            request.into_body(),
+        )
+        .await
+    } else if let Some(id) = events_thread(method, path) {
+        let cursor = read_header(headers, "last-event-id")
+            .map(str::to_owned)
+            .or_else(|| {
+                let url =
+                    tauri::Url::parse(&format!("http://127.0.0.1/?{}", request.uri().query()?))
+                        .ok()?;
+                url.query_pairs()
+                    .find(|(name, _)| name == "after")
+                    .map(|(_, value)| value.into_owned())
+            });
+        conversation_event_stream(backend.clone(), id.to_owned(), cursor).await
+    } else if let Some((id, action)) = native_action_path(method, path) {
+        native_action_request(
+            backend.clone(),
+            id.to_owned(),
+            action.to_owned(),
+            request.into_body(),
+        )
+        .await
     } else {
         match (method, path) {
             (&Method::GET, "/health") => json_response(
@@ -297,11 +501,114 @@ async fn route(
                 }
             }
             (&Method::GET, "/api/codex/account/status") => account_status(backend.clone()).await,
+            (&Method::GET, "/api/codex/account/rate-limits") => {
+                native_state(backend.clone(), crate::account::rate_limits).await
+            }
+            (&Method::GET, "/api/codex/account/preferences") => {
+                state_json(backend.clone(), |state| state.workspace.model_preference()).await
+            }
+            (&Method::PUT, "/api/codex/account/preferences") => {
+                model_preference_request(backend.clone(), request.into_body()).await
+            }
+            (&Method::GET, "/api/codex/account/models") => {
+                native_state(backend.clone(), crate::account::models).await
+            }
             (&Method::GET, "/api/conversations/directories") => {
-                state_json(backend.clone(), |backend| {
-                    crate::conversations::directories(&backend.engine).map_err(Into::into)
+                state_json(backend.clone(), |backend| backend.workspace.directories()).await
+            }
+            (&Method::GET, "/api/conversations/skills") => {
+                let thread = request.uri().query()
+                    .and_then(|query| tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
+                    .and_then(|url| url.query_pairs().find(|(key, _)| key == "threadId")
+                        .map(|(_, value)| value.into_owned()));
+                state_json(backend.clone(), move |backend| {
+                    crate::conversations::skills::catalogue(&backend.engine, &backend.workspace, thread.as_deref()).map_err(Into::into)
+                }).await
+            }
+            (&Method::POST, "/api/conversations/skills/config") => {
+                skill_config_request(backend.clone(), request.into_body()).await
+            }
+            (&Method::POST, "/api/conversations/directories")
+            | (&Method::DELETE, "/api/conversations/directories") => {
+                let add = method == Method::POST;
+                directories_request(backend.clone(), request.into_body(), add).await
+            }
+            (&Method::GET, "/api/conversations/preferences") => {
+                state_json(backend.clone(), |state| state.workspace.preferences()).await
+            }
+            (&Method::GET, "/api/conversations/recovery") => {
+                recovery_state(backend.clone(), StatusCode::OK, StatusCode::SERVICE_UNAVAILABLE, crate::conversations::recovery::list).await
+            }
+            (&Method::POST, "/api/conversations/recovery/dismiss") => {
+                update_recovery(backend.clone(), None, request.into_body()).await
+            }
+            (&Method::POST, path) if path.strip_prefix("/api/conversations/recovery/").is_some_and(crate::conversations::recovery_id) => {
+                let id = path.trim_start_matches("/api/conversations/recovery/").to_owned();
+                update_recovery(backend.clone(), Some(id), request.into_body()).await
+            }
+            (&Method::GET, "/api/conversations/native-capabilities") => json_response(
+                StatusCode::OK,
+                crate::conversations::actions::capabilities(),
+            ),
+            (&Method::GET, "/api/conversations/approval-requirements") => {
+                native_state(
+                    backend.clone(),
+                    crate::conversations::actions::approval_requirements,
+                )
+                .await
+            }
+            (&Method::GET, "/api/conversations/modes") => {
+                native_state(backend.clone(), |engine| {
+                    engine.request("collaborationMode/list", json!({}))
                 })
                 .await
+            }
+            (&Method::GET, "/api/conversations/client-state") => {
+                state_json(backend.clone(), |state| state.workspace.drafts()).await
+            }
+            (&Method::PATCH, "/api/conversations/client-state") => {
+                patch_draft_request(backend.clone(), request.into_body()).await
+            }
+            (&Method::PUT, "/api/conversations/client-state") => {
+                match Limited::new(request.into_body(), 2 * 1024 * 1024)
+                    .collect()
+                    .await
+                {
+                    Ok(body) => match serde_json::from_slice::<Value>(&body.to_bytes()) {
+                        Ok(input) => match crate::workspace::draft_input(input) {
+                            Ok((key, value)) => {
+                                state_json(backend.clone(), move |state| {
+                                    let _guard = state.native_mutation.lock().map_err(|_| "会话操作暂不可用")?;
+                                    state.workspace.save_draft(key, value)
+                                })
+                                .await
+                            }
+                            Err(message) => error(StatusCode::BAD_REQUEST, message),
+                        },
+                        Err(_) => error(StatusCode::BAD_REQUEST, "会话草稿或选择无效"),
+                    },
+                    Err(_) => error(StatusCode::PAYLOAD_TOO_LARGE, "会话草稿请求过大"),
+                }
+            }
+            (&Method::PUT, "/api/conversations/preferences") => {
+                match Limited::new(request.into_body(), 2 * 1024 * 1024)
+                    .collect()
+                    .await
+                {
+                    Ok(body) => match serde_json::from_slice::<Value>(&body.to_bytes()) {
+                        Ok(value) => match crate::workspace::normalize_preferences(&value) {
+                            Ok(preferences) => {
+                                state_json(backend.clone(), move |state| {
+                                    state.workspace.save_preferences(preferences)
+                                })
+                                .await
+                            }
+                            Err(message) => error(StatusCode::BAD_REQUEST, &message),
+                        },
+                        Err(_) => error(StatusCode::BAD_REQUEST, "会话偏好必须是有效 JSON"),
+                    },
+                    Err(_) => error(StatusCode::PAYLOAD_TOO_LARGE, "会话偏好请求过大"),
+                }
             }
             (&Method::GET, "/api/conversations") => {
                 let query = request
@@ -335,10 +642,32 @@ async fn route(
                             .map(|(_, value)| value.into_owned())
                     })
                     .unwrap_or_default();
+                let token = request
+                    .uri()
+                    .query()
+                    .and_then(|query| tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
+                    .and_then(|url| {
+                        url.query_pairs()
+                            .find(|(name, _)| name == "selected")
+                            .map(|(_, value)| value.into_owned())
+                    });
                 let backend = backend.clone();
                 match tokio::task::spawn_blocking(move || {
-                    crate::conversations::preview::get(&backend.engine, &id, &input)
-                        .map_err(|error| error.to_string())
+                    let preview = match token {
+                        Some(token) => crate::conversations::preview::get_selected(
+                            &backend.engine,
+                            &backend.selected_images,
+                            &id,
+                            &token,
+                        ),
+                        None => crate::conversations::preview::get_with_selection(
+                            &backend.engine,
+                            &backend.selected_images,
+                            &id,
+                            &input,
+                        ),
+                    };
+                    preview.map_err(|error| error.to_string())
                 })
                 .await
                 {
@@ -368,7 +697,15 @@ async fn route(
                 let id = path.trim_start_matches("/api/conversations/").to_owned();
                 let backend = backend.clone();
                 match tokio::task::spawn_blocking(move || {
-                    crate::conversations::read(&backend.engine, &id)
+                    let mut history = crate::conversations::read(&backend.engine, &backend.workspace, &id)?;
+                    history["turnQueue"] = turn_queue::snapshot(&backend, &id)?;
+                    if history["link"].is_object() && history["link"]["rustReadOnly"] != true {
+                        match crate::conversations::legacy_send::offer(&backend.engine, &backend.workspace, &history["thread"], &history["link"]) {
+                            Ok(policy) => history["legacySendPolicy"] = policy.summary(),
+                            Err(message) => history["legacySendUnavailable"] = message.into(),
+                        }
+                    }
+                    Ok::<Value, String>(history)
                 })
                 .await
                 {
@@ -386,6 +723,9 @@ async fn route(
             }
             (&Method::GET, "/workbench.css") => {
                 asset(&backend, "workbench.css", "text/css; charset=utf-8")
+            }
+            (&Method::GET, path) if crate::visual_catalog::preview_file(path).is_some() => {
+                visual_preview(&backend, &path[1..])
             }
             _ => error(StatusCode::NOT_FOUND, "请求的功能不可用"),
         }
@@ -421,6 +761,348 @@ async fn route(
         HeaderValue::from_static("no-referrer"),
     );
     Ok(result)
+}
+
+async fn patch_draft_request(backend: Arc<Backend>, body: Incoming) -> Response<Body> {
+    let body = match Limited::new(body, 4 * 1024 * 1024).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "草稿请求过大"),
+    };
+    let Ok(input) = serde_json::from_slice::<Value>(&body) else {
+        return error(StatusCode::BAD_REQUEST, "草稿请求格式无效");
+    };
+    let text = |key: &str| {
+        input[key]
+            .as_str()
+            .filter(|text| text.encode_utf16().count() <= 250_000)
+    };
+    let (Some(key), Some(previous), Some(draft)) = (
+        input["key"]
+            .as_str()
+            .filter(|key| crate::conversations::is_thread_id(key)),
+        text("previous"),
+        text("draft"),
+    ) else {
+        return error(StatusCode::BAD_REQUEST, "草稿请求格式无效");
+    };
+    let attachment_update = match input.get("attachmentChange") {
+        None => None,
+        Some(change) => {
+            let (Some(previous), Some(next)) =
+                (change["previous"].as_array(), change["next"].as_array())
+            else {
+                return error(StatusCode::BAD_REQUEST, "草稿附件格式无效");
+            };
+            if next.len() > crate::conversations::attachments::LIMIT
+                || !next.iter().all(|item| {
+                    if item["type"] == "knowledgeReference" {
+                        return crate::workspace::knowledge::reference_item(item).is_ok();
+                    }
+                    item["path"].as_str().is_some_and(|path| {
+                        std::path::Path::new(path).is_absolute() && !path.contains('\0')
+                    }) && item["name"]
+                        .as_str()
+                        .is_some_and(|name| !name.trim().is_empty())
+                        && matches!(item["type"].as_str(), Some("localImage" | "mention" | "skill"))
+                })
+            {
+                return error(StatusCode::BAD_REQUEST, "草稿附件格式无效");
+            }
+            Some((previous.clone(), next.clone()))
+        }
+    };
+    let (key, previous, draft) = (key.to_owned(), previous.to_owned(), draft.to_owned());
+    let execution = match input.get("executionChange") {
+        None => None,
+        Some(change) => {
+            let Some(next) = crate::model_choice::pair(&change["next"]) else {
+                return error(StatusCode::BAD_REQUEST, "会话模型选择无效");
+            };
+            Some((change["previous"].clone(), next))
+        }
+    };
+    match tokio::task::spawn_blocking(move || {
+        backend
+            .workspace
+            .patch_draft_text(
+                &key,
+                &previous,
+                &draft,
+                attachment_update
+                    .as_ref()
+                    .map(|(before, after)| (before.as_slice(), after.as_slice())),
+                execution.as_ref().map(|(before, after)| (before, after)),
+            )
+            .map_err(|error| error.to_string())
+    })
+    .await
+    {
+        Ok(Ok(value)) if value["saved"] == true => json_response(StatusCode::OK, value),
+        Ok(Ok(value)) => json_response(StatusCode::CONFLICT, value),
+        _ => error(StatusCode::INTERNAL_SERVER_ERROR, "会话草稿暂不可保存"),
+    }
+}
+
+enum SendingAction {
+    Create,
+    Start(String),
+    Steer(String),
+    Interrupt(String),
+    Compact(String),
+}
+
+fn sending_path(method: &Method, path: &str) -> Option<SendingAction> {
+    if method != Method::POST {
+        return None;
+    }
+    if path == "/api/conversations" {
+        return Some(SendingAction::Create);
+    }
+    let (thread, action) = path.strip_prefix("/api/conversations/")?.split_once('/')?;
+    if !crate::conversations::is_thread_id(thread) { return None; }
+    match action {
+        "turns" => Some(SendingAction::Start(thread.into())),
+        "steer" => Some(SendingAction::Steer(thread.into())),
+        "interrupt" => Some(SendingAction::Interrupt(thread.into())),
+        "compact" => Some(SendingAction::Compact(thread.into())),
+        _ => None,
+    }
+}
+
+async fn sending_request(
+    backend: Arc<Backend>,
+    action: SendingAction,
+    body: Incoming,
+) -> Response<Body> {
+    let body = match Limited::new(body, 2 * 1024 * 1024).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "会话请求过大"),
+    };
+    let input = match serde_json::from_slice(&body) {
+        Ok(input) => input,
+        Err(_) if body.is_empty() && matches!(action, SendingAction::Compact(_)) => json!({}),
+        Err(_) => return error(StatusCode::BAD_REQUEST, "会话请求格式无效"),
+    };
+    let status = match action {
+        SendingAction::Create | SendingAction::Start(_) => StatusCode::CREATED,
+        _ => StatusCode::OK,
+    };
+    match tokio::task::spawn_blocking(move || {
+        let _guard = backend
+            .native_mutation
+            .lock()
+            .map_err(|_| "会话操作暂不可用")?;
+        match action {
+            SendingAction::Start(thread) => {
+                let mut response = if input.get("legacyPolicy").is_some() {
+                    crate::conversations::sending::legacy_turn(&backend.engine, &backend.workspace, &thread, &input, &backend.closing)?
+                } else {
+                    publishing::bind_conversation_tool(&backend, &thread)?;
+                    crate::conversations::sending::turn(&backend.engine, &thread, &input, false)?
+                };
+                if input["submissionId"].as_str().is_some_and(|id| backend.queues.confirm_submission(&thread, id).is_err()) {
+                    response["warning"] = "消息已发送，排队回执未能更新".into();
+                }
+                history::watch_visual_turn(&backend, &thread, &response["turnId"]);
+                Ok(response)
+            }
+            SendingAction::Steer(thread) => crate::conversations::sending::turn(&backend.engine, &thread, &input, true),
+            SendingAction::Interrupt(thread) => crate::conversations::sending::interrupt(&backend.engine, &thread, &input),
+            SendingAction::Compact(thread) => {
+                if turn_queue::waiting(&backend, &thread)? { return Err("请先处理待发送消息".into()); }
+                crate::conversations::sending::compact(&backend.engine, &thread, &input)
+            }
+            SendingAction::Create => {
+                crate::conversations::sending::create(&backend.engine, &backend.workspace, &input)
+            }
+        }
+    })
+    .await
+    {
+        Ok(Ok(value)) => json_response(status, value),
+        Ok(Err(message)) if message == crate::conversations::sending::LEGACY_POLICY_CHANGED =>
+            json_response(StatusCode::CONFLICT, json!({"error":message,"code":"legacyPolicyChanged"})),
+        Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "会话提交失败"),
+    }
+}
+
+fn events_thread<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
+    if method != Method::GET {
+        return None;
+    }
+    path.strip_prefix("/api/conversations/")?
+        .strip_suffix("/events")
+        .filter(|id| crate::conversations::is_thread_id(id))
+}
+
+async fn conversation_event_stream(
+    backend: Arc<Backend>,
+    thread: String,
+    cursor: Option<String>,
+) -> Response<Body> {
+    let subscription = tokio::task::spawn_blocking(move || {
+        backend.engine.server()?.conversation_events(
+            &backend.engine.app_data,
+            &thread,
+            cursor.as_deref(),
+        )
+    })
+    .await;
+    let subscription = match subscription {
+        Ok(Ok(subscription)) => subscription,
+        Ok(Err(message)) => return error(StatusCode::SERVICE_UNAVAILABLE, &message),
+        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "会话事件暂不可用"),
+    };
+    let events = futures_util::stream::unfold(subscription, |mut subscription| async move {
+        let text = subscription.next().await?;
+        Some((Ok(Frame::data(Bytes::from(text))), subscription))
+    });
+    let mut response = Response::new(StreamBody::new(events).boxed_unsync());
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream; charset=utf-8"),
+    );
+    response
+}
+
+fn approval_path<'a>(method: &Method, path: &'a str) -> Option<(&'a str, String)> {
+    if method != Method::POST {
+        return None;
+    }
+    let (thread, request) = path
+        .strip_prefix("/api/conversations/")?
+        .split_once("/approvals/")?;
+    if !crate::conversations::is_thread_id(thread) || request.is_empty() || request.contains('/') {
+        return None;
+    }
+    let request = percent_encoding::percent_decode_str(request)
+        .decode_utf8()
+        .ok()?
+        .into_owned();
+    Some((thread, request))
+}
+
+async fn approval_request(
+    backend: Arc<Backend>,
+    thread: String,
+    request: String,
+    body: Incoming,
+) -> Response<Body> {
+    let body = match Limited::new(body, 2 * 1024 * 1024).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "审批请求过大"),
+    };
+    let input = match serde_json::from_slice(&body) {
+        Ok(input) => input,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "审批请求格式无效"),
+    };
+    match tokio::task::spawn_blocking(move || {
+        crate::conversations::approvals::respond(&backend.engine, &thread, &request, input)
+    })
+    .await
+    {
+        Ok(Ok(())) => json_response(StatusCode::OK, json!({"ok":true})),
+        Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "审批提交失败"),
+    }
+}
+
+fn native_action_path<'a>(method: &Method, path: &'a str) -> Option<(&'a str, &'a str)> {
+    if method != Method::POST {
+        return None;
+    }
+    let (id, action) = path
+        .strip_prefix("/api/conversations/")?
+        .split_once("/native/")?;
+    (crate::conversations::is_thread_id(id) && matches!(action, "rename" | "archive" | "restore"))
+        .then_some((id, action))
+}
+
+async fn update_recovery(backend: Arc<Backend>, id: Option<String>, body: Incoming) -> Response<Body> {
+    let Ok(body) = Limited::new(body, 2 * 1024 * 1024).collect().await else {
+        return error(StatusCode::PAYLOAD_TOO_LARGE, "恢复提醒请求过大");
+    };
+    let input = match serde_json::from_slice::<Value>(&body.to_bytes()) {
+        Ok(input) if input["confirmed"] == true => input,
+        _ => return error(StatusCode::BAD_REQUEST, "请先确认要处理的会话恢复提醒"),
+    };
+    let status = if id.is_some() { StatusCode::CREATED } else { StatusCode::OK };
+    let closing = Arc::clone(&backend.closing);
+    recovery_state(backend, status, StatusCode::CONFLICT, move |engine| match id {
+        Some(id) => crate::conversations::recovery::resume(engine, &id, &input["mode"], &closing),
+        None => crate::conversations::recovery::dismiss(engine, &input["ids"]),
+    }).await
+}
+
+async fn recovery_state(backend: Arc<Backend>, success: StatusCode, failure: StatusCode, operation: impl FnOnce(&Engine) -> Result<Value, String> + Send + 'static) -> Response<Body> {
+    match tokio::task::spawn_blocking(move || {
+        let _guard = backend.native_mutation.lock().map_err(|_| "会话操作暂不可用")?;
+        operation(&backend.engine)
+    }).await {
+        Ok(Ok(value)) => json_response(success, value),
+        Ok(Err(message)) => error(failure, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "会话恢复记录不可用"),
+    }
+}
+
+async fn native_state(
+    backend: Arc<Backend>,
+    read: impl FnOnce(&Engine) -> Result<Value, String> + Send + 'static,
+) -> Response<Body> {
+    match tokio::task::spawn_blocking(move || read(&backend.engine)).await {
+        Ok(Ok(value)) => json_response(StatusCode::OK, value),
+        Ok(Err(message)) => error(StatusCode::SERVICE_UNAVAILABLE, &message),
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE, "内置引擎状态不可读取"),
+    }
+}
+
+async fn skill_config_request(backend: Arc<Backend>, body: Incoming) -> Response<Body> {
+    let bytes = match Limited::new(body, 64 * 1024).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "技能启停请求过大"),
+    };
+    let input = match serde_json::from_slice(&bytes) {
+        Ok(input) => input,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "技能启停请求必须是有效 JSON"),
+    };
+    match tokio::task::spawn_blocking(move || {
+        let _guard = backend.native_mutation.lock().map_err(|_| "工作台设置操作暂不可用")?;
+        crate::conversations::skills::configure(&backend.engine, &backend.workspace, &input)
+    }).await {
+        Ok(Ok(value)) => json_response(StatusCode::OK, value),
+        Ok(Err(message)) => error(StatusCode::CONFLICT, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "技能启停操作失败"),
+    }
+}
+
+async fn native_action_request(
+    backend: Arc<Backend>,
+    id: String,
+    action: String,
+    body: Incoming,
+) -> Response<Body> {
+    let body = match Limited::new(body, 2 * 1024 * 1024).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "会话操作请求过大"),
+    };
+    let input = match serde_json::from_slice(&body) {
+        Ok(input) => input,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "会话操作参数无效"),
+    };
+    match tokio::task::spawn_blocking(move || {
+        let _guard = backend
+            .native_mutation
+            .lock()
+            .map_err(|_| "会话操作暂不可用")?;
+        crate::conversations::actions::manage(&backend.engine, &id, &action, input)
+    })
+    .await
+    {
+        Ok(Ok(value)) => json_response(StatusCode::OK, value),
+        Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "会话操作失败"),
+    }
 }
 
 enum ProjectAction {
@@ -488,7 +1170,7 @@ async fn project_request(
         };
         let result = match action {
             CreateProject => workspace.create_project(&data),
-            RemoveProject(id) => workspace.remove_project(&id),
+            RemoveProject(id) => return rongjing::remove_project(&backend, &id),
             CreateGroup => workspace.create_group(name()?),
             RenameGroup(id) => workspace.rename_group(&id, name()?),
             DeleteGroup(id) => workspace.delete_group(&id),
@@ -532,14 +1214,55 @@ async fn state_json(
     }
 }
 
+async fn directories_request(backend: Arc<Backend>, body: Incoming, add: bool) -> Response<Body> {
+    let body = match Limited::new(body, 2 * 1024 * 1024).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "目录登记请求过大"),
+    };
+    let value = match serde_json::from_slice(&body) {
+        Ok(value) => value,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "目录登记必须是有效 JSON"),
+    };
+    let input = match DirectoryInput::parse(&value, add) {
+        Ok(input) => input,
+        Err(message) => return error(StatusCode::BAD_REQUEST, message),
+    };
+    let result = tokio::task::spawn_blocking(move || -> Result<Value, (StatusCode, String)> {
+        backend
+            .workspace
+            .update_directory(input, add)
+            .map_err(|error| match error {
+                DirectoryUpdateError::Invalid(message) => (StatusCode::BAD_REQUEST, message),
+                DirectoryUpdateError::Unavailable(error) => {
+                    (StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+                }
+            })
+    })
+    .await;
+    match result {
+        Ok(Ok(value)) => json_response(
+            if add {
+                StatusCode::CREATED
+            } else {
+                StatusCode::OK
+            },
+            value,
+        ),
+        Ok(Err((status, message))) => error(status, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "目录登记保存失败"),
+    }
+}
+
 async fn account_status(backend: Arc<Backend>) -> Response<Body> {
     let result = tokio::task::spawn_blocking(move || {
         let platform = if cfg!(target_os = "macos") { "darwin" } else { "win32" };
         let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+        let (login_pending, login_error) = backend.login.status();
         let account = backend.engine.request("account/read", json!({"refreshToken":false}))?;
         let details = &account["account"];
         let kind = details["type"].as_str();
         let state = match kind {
+            None if login_pending => "logging-in",
             None => "signed-out",
             Some("chatgpt" | "apiKey") => "ready",
             Some(_) => "unsupported-account",
@@ -547,11 +1270,23 @@ async fn account_status(backend: Arc<Backend>) -> Response<Body> {
         let details = if let Some(kind) = kind {
             json!({"type":kind,"email":details["email"].as_str(),"planType":details["planType"].as_str()})
         } else { Value::Null };
-        Ok::<_, String>(json!({
+        let preference = backend.workspace.model_preference().map_err(|error| error.to_string())?;
+        let models = if state == "ready" { crate::account::models(&backend.engine)? } else { json!([]) };
+        let (rate_limits, quota_error) = if kind == Some("chatgpt") {
+            match crate::account::rate_limits(&backend.engine) {
+                Ok(limits) => (limits, None),
+                Err(_) => (json!([]), Some("额度暂时无法读取，可继续使用已读取的模型配置。")),
+            }
+        } else { (json!([]), None) };
+        let mut status = json!({
             "engine":{"managed":true,"available":true,"source":"bundled","runtimeVersion":backend.engine.runtime.version(),"platform":platform,"arch":arch},
             "state":state,"account":details,"requiresOpenaiAuth":account["requiresOpenaiAuth"].as_bool(),
-            "models":[],"preference":null,"rateLimits":[],"retainedLogins":[],"imageGeneration":"unverified",
-        }))
+            "models":models,"preference":preference,"rateLimits":rate_limits,"retainedLogins":[],"imageGeneration":"unverified",
+        });
+        if let Some(message) = quota_error.or(login_error.filter(|_| kind.is_none())) {
+            status["error"] = message.into();
+        }
+        Ok::<_, String>(status)
     }).await;
     match result {
         Ok(Ok(status)) => json_response(StatusCode::OK, status),
@@ -559,10 +1294,48 @@ async fn account_status(backend: Arc<Backend>) -> Response<Body> {
     }
 }
 
+async fn model_preference_request(backend: Arc<Backend>, body: Incoming) -> Response<Body> {
+    let body = match Limited::new(body, 2 * 1024 * 1024).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "模型偏好请求过大"),
+    };
+    let input = match serde_json::from_slice(&body) {
+        Ok(input) => input,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "模型偏好必须是有效 JSON"),
+    };
+    let Some(preference) = crate::workspace::model_preference(&input) else {
+        return error(StatusCode::BAD_REQUEST, "模型和思考强度必须是文字");
+    };
+    let result = tokio::task::spawn_blocking(move || -> Result<Value, (StatusCode, String)> {
+        let _guard = backend.native_mutation.lock().map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "会话操作暂不可用".into()))?;
+        crate::account::validate_preference(&backend.engine, &preference)
+            .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+        backend
+            .workspace
+            .save_model_preference(preference)
+            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
+    })
+    .await;
+    match result {
+        Ok(Ok(preference)) => json_response(StatusCode::OK, preference),
+        Ok(Err((status, message))) => error(status, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "模型偏好保存失败"),
+    }
+}
+
 fn asset(backend: &Backend, file: &str, content_type: &'static str) -> Response<Body> {
     match std::fs::read(backend.renderer.join(file)) {
         Ok(bytes) => response(StatusCode::OK, content_type, bytes),
         Err(_) => error(StatusCode::NOT_FOUND, "界面资源不可用"),
+    }
+}
+
+fn visual_preview(backend: &Backend, file: &str) -> Response<Body> {
+    let webp = backend.renderer.join(file).with_extension("webp");
+    match std::fs::read(webp) {
+        Ok(bytes) => response(StatusCode::OK, "image/webp", bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => asset(backend, file, "image/png"),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "模板参考图无法读取"),
     }
 }
 
@@ -579,7 +1352,7 @@ fn response(
     content_type: &'static str,
     value: impl Into<Bytes>,
 ) -> Response<Body> {
-    let mut result = Response::new(Full::new(value.into()));
+    let mut result = Response::new(Full::new(value.into()).boxed_unsync());
     *result.status_mut() = status;
     result
         .headers_mut()
@@ -625,11 +1398,21 @@ mod tests {
             std::env::var_os("WORKBENCH_TEST_CODEX_RESOURCES").expect("pinned resources required"),
         );
         let profile = tempfile::tempdir().unwrap();
-        let root = profile.path().canonicalize().unwrap();
+        let root = dunce::canonicalize(profile.path()).unwrap();
         let app_data = crate::profile::safe_subdir(&root, "appData").unwrap();
         let renderer = crate::profile::safe_subdir(&root, "renderer").unwrap();
         std::fs::write(renderer.join("index.html"), "<!doctype html>").unwrap();
         std::fs::write(renderer.join("workbench.wasm"), []).unwrap();
+        let browser_wasm = std::env::var_os("WORKBENCH_TEST_RONGJING_BROWSER_WASM");
+        let video_wasm = std::env::var_os("WORKBENCH_TEST_VIDEO_WASM");
+        let dom_only = std::env::var_os("WORKBENCH_TEST_RONGJING_DOM").is_some();
+        if let Some(wasm) = browser_wasm.as_ref().or(video_wasm.as_ref()) {
+            let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("renderer");
+            for name in ["index.html", "loader.js", "workbench.css"] {
+                std::fs::copy(assets.join(name),renderer.join(name)).unwrap();
+            }
+            std::fs::copy(wasm,renderer.join("workbench.wasm")).unwrap();
+        }
         let engine = Engine {
             runtime: Runtime::load(&resources).unwrap(),
             codex_home: crate::profile::safe_subdir(&app_data, "codex").unwrap(),
@@ -688,6 +1471,14 @@ mod tests {
             .next()
             .unwrap();
         let headers = format!("Cookie: {cookie}\r\nOrigin: {origin}\r\n");
+        for api in [
+            "/api/codex/account/models",
+            "/api/conversations/approval-requirements",
+            "/api/conversations/modes",
+        ] {
+            let response = call("GET", api, &headers, "");
+            assert!(response.starts_with("HTTP/1.1 200"), "{api}: {response}");
+        }
         let created = call("POST", "/api/projects", &headers, payload);
         assert!(created.starts_with("HTTP/1.1 201"));
         let created: Value =
@@ -700,6 +1491,405 @@ mod tests {
         assert!(PathBuf::from(created["project"]["path"].as_str().unwrap())
             .join("project.json")
             .is_file());
+        if let Some(fixture) = std::env::var_os("WORKBENCH_TEST_VIDEO_FIXTURE") {
+            videos::tests::check_workspace(
+                &call_bytes,
+                &headers,
+                &fetched["businessWorkspaces"]["video"],
+                created["project"]["id"].as_str().unwrap(),
+                PathBuf::from(fixture),
+            );
+            if video_wasm.is_some() {
+                let driver = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("renderer/tests/video-dom.mjs");
+                let output = std::process::Command::new("node")
+                    .arg(driver).arg(&origin).arg(cookie)
+                    .arg(fetched["businessWorkspaces"]["video"]["id"].as_str().unwrap())
+                    .output().unwrap();
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                print!("{}", String::from_utf8_lossy(&output.stdout));
+            }
+        }
+        if let Some(fixture) = std::env::var_os("WORKBENCH_TEST_RONGJING_EXPORT") {
+            let project = created["project"]["id"].as_str().unwrap();
+            let project_root = PathBuf::from(created["project"]["path"].as_str().unwrap());
+            let source = "visuals/课件/屏幕/1.png";
+            std::fs::create_dir_all(project_root.join("visuals/课件/屏幕")).unwrap();
+            let original = std::fs::read(fixture).unwrap();
+            std::fs::write(project_root.join(source), &original).unwrap();
+            let output = root.join("selected-output");
+            std::fs::create_dir(&output).unwrap();
+            let history = project_root.join(".rongjing/job-history");
+            std::fs::create_dir_all(&history).unwrap();
+            let id = "bc39688e-4028-427f-aecc-b3c412ebd3b4";
+            let path = history.join(format!("{id}.json"));
+            let mut record = json!({"id":id,"projectId":project,"status":"completed","total":1,
+                "completed":1,"results":[{"kind":"image","imagePath":source}]});
+            std::fs::write(&path, record.to_string()).unwrap();
+            let first = server.rongjing_exporter()(project, id, &output).unwrap();
+            let second = server.rongjing_exporter()(project, id, &output).unwrap();
+            assert_eq!(first["count"], 1);
+            assert_ne!(first["directory"], second["directory"]);
+            for exported in [first, second] {
+                let path = PathBuf::from(exported["directory"].as_str().unwrap()).join("课件/屏幕/1.png");
+                assert_eq!(std::fs::read(path).unwrap(), original);
+            }
+            std::fs::write(project_root.join("visuals/课件/屏幕/2.png"), b"bad image").unwrap();
+            record["results"].as_array_mut().unwrap().push(json!({"kind":"image","imagePath":"visuals/课件/屏幕/2.png"}));
+            std::fs::write(path, record.to_string()).unwrap();
+            assert!(server.rongjing_exporter()(project, id, &output).is_err());
+            assert_eq!(std::fs::read_dir(output).unwrap().count(), 2);
+            assert_eq!(std::fs::read(project_root.join(source)).unwrap(), original);
+            println!("融景历史导出回验通过：目录层级与字节一致、重复保存使用新目录、失败回收本轮目录");
+        }
+        if let Some(fixture) = std::env::var_os("WORKBENCH_TEST_RONGJING_CREATE") {
+            use base64::Engine as _;
+            let fixture = PathBuf::from(fixture);
+            let data_dir = root.join("appData/rongjing");
+            let background = std::fs::read(fixture.join("背景.png")).unwrap();
+            let legacy: Value = serde_json::from_slice(&std::fs::read(fixture.join("baseline-template.json")).unwrap()).unwrap();
+            let legacy = &legacy["data"]["template"];
+            let decode = |http: &str| -> Value {
+                serde_json::from_str(http.split_once("\r\n\r\n").unwrap().1).unwrap()
+            };
+            let upload = json!({"data":format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&background))});
+            let uploaded = call("POST", "/api/rongjing/backgrounds", &headers, &upload.to_string());
+            assert!(uploaded.starts_with("HTTP/1.1 201"), "{uploaded}");
+            let response = decode(&uploaded);
+            let input = json!({"name":"候选本地模板","category":"隔离测试","templateType":"screen",
+                "backgroundId":response["backgroundId"],"points":legacy["screen_points"],"outputWidth":0,"outputHeight":0,
+                "submissionId":"7235ae5f-a6b1-41b2-85e8-7862d2979d43"});
+            let saved = call("POST", "/api/rongjing/templates", &headers, &input.to_string());
+            assert!(saved.starts_with("HTTP/1.1 201"), "{saved}");
+            let saved = decode(&saved);
+            let repeated = call("POST", "/api/rongjing/templates", &headers, &input.to_string());
+            assert_eq!(decode(&repeated), saved);
+            let preview = saved["template"]["backgroundUrl"].as_str().unwrap();
+            let image = call_bytes("GET", preview, &headers, "");
+            let boundary = image.windows(4).position(|bytes| bytes == b"\r\n\r\n").unwrap();
+            assert_eq!(&image[boundary + 4..], background.as_slice());
+
+            let legacy_file = legacy["background_path"].as_str().unwrap().rsplit(['/', '\\']).next().unwrap();
+            let local = data_dir.join("backgrounds").join(legacy_file);
+            std::fs::write(&local, &background).unwrap();
+            let prior = data_dir.join("templates/迁入旧模板.json");
+            std::fs::write(&prior, legacy.to_string()).unwrap();
+            let listed = decode(&call("GET", "/api/rongjing/templates", &headers, ""));
+            assert_eq!(listed["templates"].as_array().unwrap().len(), 2);
+            assert!(listed["templates"].as_array().unwrap().iter().any(|value| value["key"] == "迁入旧模板"));
+            assert_eq!(std::fs::read_to_string(&prior).unwrap(), legacy.to_string());
+            std::fs::write(&local, b"wrong background").unwrap();
+            let listed = decode(&call("GET", "/api/rongjing/templates", &headers, ""));
+            assert_eq!(listed["unreadableKeys"], json!(["迁入旧模板"]));
+            std::fs::write(&local, &background).unwrap();
+            let path = "/api/rongjing/templates/%E8%BF%81%E5%85%A5%E6%97%A7%E6%A8%A1%E6%9D%BF";
+            let read = decode(&call("GET", path, &headers, ""));
+            let version = read["template"]["revision"].clone();
+            let mut edit = json!({"name":"已编辑的旧模板","category":"课件","templateType":"screen",
+                "points":read["template"]["points"],"outputWidth":960,"outputHeight":720,
+                "expectedRevision":version});
+            let changed = call("PUT", path, &headers, &edit.to_string());
+            assert!(changed.starts_with("HTTP/1.1 200"), "{changed}");
+            let changed = decode(&changed);
+            assert_eq!(changed["template"]["key"], "迁入旧模板");
+            assert_eq!(changed["template"]["name"], "已编辑的旧模板");
+            assert_eq!(changed["template"]["outputWidth"], 960);
+            assert_ne!(changed["template"]["revision"], version);
+            let written: Value = serde_json::from_slice(&std::fs::read(&prior).unwrap()).unwrap();
+            assert_eq!(written["render_preset"], legacy["render_preset"]);
+            assert_eq!(written["background"]["sha256"], legacy["background"]["sha256"]);
+            assert_eq!(std::fs::read(&local).unwrap(), background);
+            edit["name"] = json!("过期的编辑");
+            assert!(call("PUT", path, &headers, &edit.to_string()).contains("模板已更新"));
+            assert_eq!(decode(&call("GET", path, &headers, "")), changed);
+            println!("融景旧模板编辑回验通过：同编号、原图与旧参数保留、过期版本拒绝");
+            println!("融景候选无旧程序模板回验通过：新建、重试、模板背景读回与搬移校验");
+        }
+        if let Some(fixture) = std::env::var_os("WORKBENCH_TEST_RONGJING_FIXTURE") {
+            use base64::Engine as _;
+            let fixture = PathBuf::from(fixture);
+            let media_root = root.join("appData/rongjing");
+            let templates = media_root.join("templates");
+            let backgrounds = media_root.join("backgrounds");
+            std::fs::create_dir_all(&templates).unwrap();
+            std::fs::create_dir_all(&backgrounds).unwrap();
+            let original: Value = serde_json::from_slice(&std::fs::read(fixture.join("baseline-template.json")).unwrap()).unwrap();
+            let original = &original["data"]["template"];
+            let background = backgrounds.join("fixture.png");
+            std::fs::copy(fixture.join("背景.png"), &background).unwrap();
+            let mut template = original.clone();
+            template["background_path"] = json!(background);
+            std::fs::write(templates.join("课堂测试样本.json"), template.to_string()).unwrap();
+            assert!(call("GET", "/api/rongjing/templates", "", "").starts_with("HTTP/1.1 401"));
+            let index = call("GET", "/api/rongjing/templates", &headers, "");
+            assert!(index.starts_with("HTTP/1.1 200"), "{index}");
+            let index: Value = serde_json::from_str(index.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(index["templates"][0]["key"], "课堂测试样本");
+            let project = created["project"]["id"].as_str().unwrap();
+            let api = format!("/api/projects/{project}/rongjing");
+            let image = std::fs::read(fixture.join("课件.png")).unwrap();
+            let data = json!({"name":"课件.png","data":format!("data:image/png;base64,{}",base64::engine::general_purpose::STANDARD.encode(image))});
+            let imported = call("POST", &format!("{api}/sources"), &headers, &data.to_string());
+            assert!(imported.starts_with("HTTP/1.1 201"), "{imported}");
+            let imported: Value = serde_json::from_str(imported.split_once("\r\n\r\n").unwrap().1).unwrap();
+            let input = json!({"submissionId":uuid::Uuid::new_v4(),"groups":[{"id":"fixture","name":"课件","sources":[{"sourceId":imported["sourceId"]}],"templateKeys":["课堂测试样本"]}],
+                "format":"PNG","fit":"cover","maxWidth":0,"realismEnabled":false,"realismStrength":0});
+            let launched = call("POST", &format!("{api}/jobs"), &headers, &input.to_string());
+            assert!(launched.starts_with("HTTP/1.1 201"), "{launched}");
+            let launched: Value = serde_json::from_str(launched.split_once("\r\n\r\n").unwrap().1).unwrap();
+            let id = launched["id"].as_str().unwrap();
+            assert_eq!(launched["id"],input["submissionId"]);
+            let end = Instant::now() + Duration::from_secs(15);
+            let result = loop {
+                let result = call("GET", &format!("{api}/jobs/{id}"), &headers, "");
+                let result: Value = serde_json::from_str(result.split_once("\r\n\r\n").unwrap().1).unwrap();
+                if result["status"] != "running" || Instant::now() >= end { break result; }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            assert_eq!(result["status"], "completed", "{result}");
+            let replay = call("POST", &format!("{api}/jobs"), &headers, &input.to_string());
+            let replay: Value = serde_json::from_str(replay.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(replay["results"],result["results"]);
+            let mut changed = input.clone();
+            changed["fit"] = "contain".into();
+            assert!(call("POST", &format!("{api}/jobs"), &headers, &changed.to_string()).contains("提交编号已用于不同"));
+            let rendered = call_bytes("GET", result["results"][0]["previewUrl"].as_str().unwrap(), &headers, "");
+            let split = rendered.windows(4).position(|bytes| bytes == b"\r\n\r\n").unwrap();
+            let rendered = &rendered[split + 4..];
+            let comparison: Value = serde_json::from_slice(&std::fs::read(fixture.join("composition-compare.json")).unwrap()).unwrap();
+            let baseline = image::open(fixture.join(comparison["baseline"].as_str().unwrap())).unwrap().into_rgb8();
+            let candidate = image::load_from_memory(rendered).unwrap().into_rgb8();
+            assert_eq!(candidate.dimensions(), baseline.dimensions());
+            let mean = candidate.iter().zip(baseline.iter()).map(|(a,b)| a.abs_diff(*b) as u64).sum::<u64>() as f64 / candidate.len() as f64;
+            assert!(mean < 0.25, "旧版平均像素误差 {mean}");
+            println!("融景旧模板回验 {:?}，平均通道误差 {mean:.4}", candidate.dimensions());
+            let path = PathBuf::from(created["project"]["path"].as_str().unwrap()).join(result["results"][0]["imagePath"].as_str().unwrap());
+            assert_eq!(std::fs::read(path).unwrap(), rendered);
+            if let Some(realism_fixture) = std::env::var_os("WORKBENCH_TEST_REALISM_FIXTURE") {
+                let fixture = PathBuf::from(realism_fixture);
+                let mut enhanced = input.clone();
+                enhanced["submissionId"] = json!(uuid::Uuid::new_v4());
+                enhanced["realismEnabled"] = true.into();
+                enhanced["realismStrength"] = 70.into();
+                let launch = call("POST", &format!("{api}/jobs"), &headers, &enhanced.to_string());
+                assert!(launch.starts_with("HTTP/1.1 201"), "{launch}");
+                let id = enhanced["submissionId"].as_str().unwrap();
+                let deadline = Instant::now() + Duration::from_secs(15);
+                let result = loop {
+                    let response = call("GET", &format!("{api}/jobs/{id}"), &headers, "");
+                    let row: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+                    if row["status"] != "running" || Instant::now() >= deadline { break row; }
+                    std::thread::sleep(Duration::from_millis(20));
+                };
+                assert_eq!(result["status"], "completed", "{result}");
+                let path = PathBuf::from(created["project"]["path"].as_str().unwrap()).join(result["results"][0]["imagePath"].as_str().unwrap());
+                let enhanced = image::open(path).unwrap().into_rgb8();
+                let legacy: Value = serde_json::from_slice(&std::fs::read(fixture.join("legacy-flat.json")).unwrap()).unwrap();
+                let legacy = image::open(legacy["data"]["artifacts"][0]["path"].as_str().unwrap()).unwrap().into_rgb8();
+                assert_eq!(enhanced.dimensions(), legacy.dimensions());
+                assert_eq!(enhanced[(0,0)], candidate[(0,0)]);
+                assert_ne!(enhanced.as_raw(), candidate.as_raw());
+                let mean = enhanced.iter().zip(legacy.iter()).map(|(a,b)| a.abs_diff(*b) as u64).sum::<u64>() as f64 / enhanced.len() as f64;
+                assert!(mean < 2.0, "实拍增强全图像素平均绝对误差 {mean}");
+                println!("实拍增强经 HTTP 完成（强度 70，全图通道误差 {mean:.4}）");
+            }
+            if let Some(paper_fixture) = std::env::var_os("WORKBENCH_TEST_PAPER_FIXTURE") {
+                let fixture = PathBuf::from(paper_fixture);
+                let paper_background = backgrounds.join("paper.png");
+                std::fs::copy(fixture.join("state/backgrounds/paper.png"), &paper_background).unwrap();
+                let mut paper: Value = serde_json::from_slice(&std::fs::read(fixture.join("state/templates/paper.json")).unwrap()).unwrap();
+                paper["background_path"] = json!(paper_background);
+                std::fs::write(templates.join("paper.json"), paper.to_string()).unwrap();
+                let mut batch = input.clone();
+                batch["submissionId"] = json!(uuid::Uuid::new_v4());
+                batch["groups"][0]["templateKeys"] = json!(["paper"]);
+                let launch = call("POST", &format!("{api}/jobs"), &headers, &batch.to_string());
+                assert!(launch.starts_with("HTTP/1.1 201"), "{launch}");
+                let id = batch["submissionId"].as_str().unwrap();
+                let deadline = Instant::now() + Duration::from_secs(15);
+                let completed = loop {
+                    let response = call("GET", &format!("{api}/jobs/{id}"), &headers, "");
+                    let row: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+                    if row["status"] != "running" || Instant::now() >= deadline { break row; }
+                    std::thread::sleep(Duration::from_millis(20));
+                };
+                assert_eq!(completed["status"], "completed", "{completed}");
+                let reported: Value = serde_json::from_slice(&std::fs::read(fixture.join("legacy-paper.json")).unwrap()).unwrap();
+                let legacy = image::open(reported["data"]["artifacts"][0]["path"].as_str().unwrap()).unwrap().into_rgb8();
+                let path = PathBuf::from(created["project"]["path"].as_str().unwrap()).join(completed["results"][0]["imagePath"].as_str().unwrap());
+                let actual = image::open(&path).unwrap().into_rgb8();
+                assert_eq!(actual.dimensions(), (960,750));
+                let mean = actual.iter().zip(legacy.iter()).map(|(a,b)| a.abs_diff(*b) as u64).sum::<u64>() as f64 / actual.len() as f64;
+                assert!(mean < 1.5, "纸张全图通道误差 {mean}");
+                if let Some(destination) = std::env::var_os("WORKBENCH_TEST_PAPER_RESULT") {
+                    let mut target = std::fs::OpenOptions::new().create_new(true).write(true).open(destination).unwrap();
+                    std::io::copy(&mut std::fs::File::open(path).unwrap(), &mut target).unwrap();
+                }
+                println!("纸张模板经 HTTP 完成（960×750，全图通道误差 {mean:.4}）");
+            }
+            let list = call("GET", &format!("{api}/jobs"), &headers, "");
+            assert!(list.contains(id));
+            let project_path = PathBuf::from(created["project"]["path"].as_str().unwrap());
+            let sources = project_path.join(".rongjing/sources");
+            std::fs::create_dir_all(&sources).unwrap();
+            let broken = "00000000-0000-4000-8000-000000000060.png";
+            let mut truncated = std::fs::read(fixture.join("课件.png")).unwrap();
+            truncated.truncate(256);
+            let reader = || image::ImageReader::with_format(std::io::Cursor::new(&truncated), image::ImageFormat::Png);
+            assert!(reader().into_dimensions().is_ok() && reader().decode().is_err());
+            std::fs::write(sources.join(broken), truncated).unwrap();
+            let mut bad_batch = input.clone();
+            bad_batch["submissionId"] = json!(uuid::Uuid::new_v4());
+            bad_batch["groups"][0]["sources"].as_array_mut().unwrap().push(json!({"sourceId":broken}));
+            let visuals = project_path.join("visuals");
+            let before = std::fs::read_dir(&visuals).unwrap().count();
+            let denied = call("POST", &format!("{api}/jobs"), &headers, &bad_batch.to_string());
+            assert!(denied.starts_with("HTTP/1.1 400") && denied.contains("无法解码"), "{denied}");
+            assert_eq!(std::fs::read_dir(&visuals).unwrap().count(), before);
+            let history_root = project_path.join(".rongjing/job-history");
+            let malformed = "00000000-0000-4000-8000-000000000061";
+            let old_video = "00000000-0000-4000-8000-000000000062";
+            std::fs::write(history_root.join(format!("{malformed}.json")),json!({"id":malformed,"projectId":project,
+                "status":"completed","outputDirectory":root,"results":[true]}).to_string()).unwrap();
+            std::fs::write(project_path.join("visuals/legacy-fixture.mp4"), b"legacy media reference").unwrap();
+            std::fs::write(history_root.join(format!("{old_video}.json")),json!({"id":old_video,"projectId":project,
+                "status":"completed","results":[{"imagePath":"visuals/legacy-fixture.mp4","kind":"video"}]}).to_string()).unwrap();
+            let list = call("GET", &format!("{api}/jobs"), &headers, "");
+            let list: Value = serde_json::from_str(list.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(list["unreadableIds"], json!([malformed]));
+            let video = list["jobs"].as_array().unwrap().iter().find(|job| job["id"] == old_video).unwrap();
+            assert_eq!(video["results"][0]["previewUrl"], "");
+            let external = root.join("original-project-fixture");
+            std::fs::create_dir(&external).unwrap();
+            let connection = rusqlite::Connection::open(root.join("appData/state/content-workbench.sqlite")).unwrap();
+            connection.execute("UPDATE projects SET path=?1 WHERE id=?2", [external.to_str().unwrap(), project]).unwrap();
+            let denied = call("POST", &format!("{api}/jobs"), &headers, &input.to_string());
+            assert!(denied.starts_with("HTTP/1.1 400") && denied.contains("项目副本"));
+            assert_eq!(std::fs::read_dir(external).unwrap().count(), 0);
+            connection.execute("UPDATE projects SET path=?1 WHERE id=?2", [project_path.to_str().unwrap(), project]).unwrap();
+            let other = "00000000-0000-4000-8000-000000000001";
+            assert!(call("GET", &format!("/api/projects/{other}/rongjing/jobs/{id}/results/0"), &headers, "").starts_with("HTTP/1.1 400"));
+            if browser_wasm.is_some() {
+                let business = &fetched["businessWorkspaces"]["rongjing"];
+                let business_id = business["id"].as_str().unwrap();
+                connection.execute("UPDATE projects SET id=?1 WHERE id=?2", [business_id, project]).unwrap();
+                let rejected = call("GET", &format!("/api/projects/{business_id}/rongjing/jobs"), &headers, "");
+                assert!(rejected.starts_with("HTTP/1.1 400") && rejected.contains("工作区冲突"));
+                connection.execute("UPDATE projects SET id=?1 WHERE id=?2", [project, business_id]).unwrap();
+                let (runner, name) = if dom_only { ("node", "rongjing-dom.mjs") } else { ("python3", "rongjing-browser.py") };
+                let driver = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("renderer/tests").join(name);
+                let output = std::process::Command::new(runner).arg(driver).arg(&origin).arg(cookie)
+                    .arg(fixture.join("课件.png")).arg(business["id"].as_str().unwrap()).output().unwrap();
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                print!("{}",String::from_utf8_lossy(&output.stdout));
+                assert!(PathBuf::from(business["path"].as_str().unwrap()).join("visuals/课件/课堂测试样本/1.png").is_file());
+                let visuals = PathBuf::from(business["path"].as_str().unwrap()).join("visuals");
+                let paper = dom_only && std::env::var_os("WORKBENCH_TEST_PAPER_FIXTURE").is_some();
+                assert_eq!(std::fs::read_dir(&visuals).unwrap().count(), if paper { 2 } else { 1 });
+                if paper { assert!(visuals.join("课件_2/纸张回验/1.png").is_file()); }
+            }
+        }
+        let prefs = json!({"pinnedThreads":[{"id":"fixture-thread","title":"课堂测试","cwd":created["project"]["path"]}],
+            "collapsedCwds":[created["project"]["path"],created["project"]["path"]]});
+        let saved = call(
+            "PUT",
+            "/api/conversations/preferences",
+            &headers,
+            &prefs.to_string(),
+        );
+        assert!(saved.starts_with("HTTP/1.1 200"));
+        let reply = call("GET", "/api/conversations/preferences", &headers, "");
+        let persisted: Value =
+            serde_json::from_str(reply.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(persisted["pinnedThreads"], prefs["pinnedThreads"]);
+        assert_eq!(
+            persisted["collapsedCwds"],
+            json!([created["project"]["path"]])
+        );
+        let source = json!({"cwd":created["project"]["path"],"name":"课堂工程目录"});
+        let added = call(
+            "POST",
+            "/api/conversations/directories",
+            &headers,
+            &source.to_string(),
+        );
+        assert!(added.starts_with("HTTP/1.1 201"));
+        let indexed = call("GET", "/api/conversations/directories", &headers, "");
+        let indexed: Value =
+            serde_json::from_str(indexed.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(indexed["directories"][0]["name"], source["name"]);
+        assert_eq!(indexed["directories"][0]["status"], "available");
+        let detached = call(
+            "DELETE",
+            "/api/conversations/directories",
+            &headers,
+            &json!({"cwd":source["cwd"]}).to_string(),
+        );
+        assert!(detached.ends_with("{\"directories\":[]}"));
+        let draft = json!({"key":"课堂回归","value":{"draft":"旧格式草稿🙂","controls":{"provider":"openai"}}});
+        let saved_draft = call(
+            "PUT",
+            "/api/conversations/client-state",
+            &headers,
+            &draft.to_string(),
+        );
+        assert!(saved_draft.starts_with("HTTP/1.1 200"));
+        let invalid = json!({"key":"课堂回归","value":{"draft":"错误写入","controls":{"provider":"unknown"}}});
+        assert!(call(
+            "PUT",
+            "/api/conversations/client-state",
+            &headers,
+            &invalid.to_string()
+        )
+        .starts_with("HTTP/1.1 400"));
+        let drafts = call("GET", "/api/conversations/client-state", &headers, "");
+        let drafts: Value = serde_json::from_str(drafts.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(drafts["课堂回归"], draft["value"]);
+        let draft_id = "00000000-0000-4000-8000-000000000014";
+        let old_value = json!({"key":draft_id,"value":{"draft":"旧文字","controls":{"provider":"openai","model":"fixture"},
+            "attachments":[{"path":"fixture.png","name":"fixture.png","type":"localImage"}]}});
+        let endpoint = "/api/conversations/client-state";
+        assert!(call("PUT", endpoint, &headers, &old_value.to_string()).starts_with("HTTP/1.1 200"));
+        let edit = json!({"key":draft_id,"previous":"旧文字","draft":"新文字"});
+        assert!(call("PATCH", endpoint, &headers, &edit.to_string()).starts_with("HTTP/1.1 200"));
+        assert!(call("PATCH", endpoint, &headers, &edit.to_string()).starts_with("HTTP/1.1 200"));
+        let stale = json!({"key":draft_id,"previous":"旧文字","draft":"晚到的旧写入"});
+        assert!(call("PATCH", endpoint, &headers, &stale.to_string()).starts_with("HTTP/1.1 409"));
+        let final_state = call("GET", endpoint, &headers, "");
+        let final_state: Value =
+            serde_json::from_str(final_state.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(final_state[draft_id]["draft"], "新文字");
+        let attachment_change = json!({"key":draft_id,"previous":"新文字","draft":"新文字",
+            "attachmentChange":{"previous":old_value["value"]["attachments"],"next":[]}});
+        assert!(
+            call("PATCH", endpoint, &headers, &attachment_change.to_string())
+                .starts_with("HTTP/1.1 200")
+        );
+        assert!(
+            call("PATCH", endpoint, &headers, &attachment_change.to_string())
+                .starts_with("HTTP/1.1 200")
+        );
+        let stale_attachment_change = json!({"key":draft_id,"previous":"新文字","draft":"不应写入",
+            "attachmentChange":{"previous":old_value["value"]["attachments"],"next":[]}});
+        assert!(call(
+            "PATCH",
+            endpoint,
+            &headers,
+            &stale_attachment_change.to_string()
+        )
+        .starts_with("HTTP/1.1 409"));
+        let after = call("GET", endpoint, &headers, "");
+        let after: Value = serde_json::from_str(after.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(after[draft_id]["draft"], "新文字");
+        assert_eq!(after[draft_id]["attachments"], json!([]));
+        assert_eq!(after[draft_id]["controls"], old_value["value"]["controls"]);
+        assert_eq!(
+            final_state[draft_id]["controls"],
+            old_value["value"]["controls"]
+        );
+        assert_eq!(
+            final_state[draft_id]["attachments"],
+            old_value["value"]["attachments"]
+        );
         if let Some((id, path, bytes)) = history {
             let listed = call("GET", "/api/conversations?scan=1", &headers, "");
             assert!(listed.starts_with("HTTP/1.1 200"));
@@ -709,6 +1899,41 @@ mod tests {
             let read = call("GET", &format!("/api/conversations/{id}"), &headers, "");
             assert!(read.starts_with("HTTP/1.1 200"));
             let read: Value = serde_json::from_str(read.split_once("\r\n\r\n").unwrap().1).unwrap();
+            let recovery_endpoint = "/api/conversations/recovery";
+            let recovery_file = root.join("appData/conversation-recovery.json");
+            let initial_recovery = call("GET", recovery_endpoint, &headers, "");
+            assert!(initial_recovery.starts_with("HTTP/1.1 200"), "{initial_recovery}");
+            assert_eq!(initial_recovery.split_once("\r\n\r\n").unwrap().1, "[]");
+            assert_eq!(std::fs::read_to_string(&recovery_file).unwrap(), "[]");
+            let recovery_record = json!({
+                "id":"legacy-review", "threadId":id, "cwd":read["thread"]["cwd"],
+                "epoch":"legacy", "startedAt":"2026-11-18T00:00:00.000Z", "review":true,
+                "turnId":"different-turn"
+            });
+            std::fs::write(&recovery_file, json!([recovery_record]).to_string()).unwrap();
+            let response = call("GET", recovery_endpoint, &headers, "");
+            assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+            let candidates: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(candidates[0]["id"], "legacy-review");
+            assert_eq!(candidates[0]["state"], "review");
+            assert!(candidates[0].get("epoch").is_none());
+            let mut foreign = recovery_record.clone();
+            foreign["id"] = "foreign".into();
+            foreign["cwd"] = "/wrong-location".into();
+            std::fs::write(&recovery_file, json!([recovery_record, foreign]).to_string()).unwrap();
+            let dismiss_endpoint = "/api/conversations/recovery/dismiss";
+            let dismiss = json!({"ids":["foreign","legacy-review"],"confirmed":true}).to_string();
+            assert!(call("POST", dismiss_endpoint, "", &dismiss).starts_with("HTTP/1.1 401"));
+            assert!(call("POST", dismiss_endpoint, &headers, r#"{"ids":["legacy-review"]}"#).starts_with("HTTP/1.1 400"));
+            let dismissed = call("POST", dismiss_endpoint, &headers, &dismiss);
+            assert!(dismissed.starts_with("HTTP/1.1 200"), "{dismissed}");
+            assert_eq!(serde_json::from_str::<Value>(dismissed.split_once("\r\n\r\n").unwrap().1).unwrap(), json!({"dismissed":["legacy-review"]}));
+            let persisted: Value = serde_json::from_slice(&std::fs::read(&recovery_file).unwrap()).unwrap();
+            assert_eq!(persisted, json!([foreign]));
+            let recovered = call("GET", recovery_endpoint, &headers, "");
+            assert_eq!(recovered.split_once("\r\n\r\n").unwrap().1, "[]");
+            assert_eq!(call("POST", dismiss_endpoint, &headers, &dismiss).split_once("\r\n\r\n").unwrap().1, r#"{"dismissed":[]}"#);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
             let input = read["turns"][0]["items"][0]["content"].as_array().unwrap();
             assert!(input.iter().any(|part| part["type"] == "text"));
             let attachment = input
@@ -743,7 +1968,101 @@ mod tests {
             url.query_pairs_mut().append_pair("path", &escape);
             let request = format!("{}?{}", url.path(), url.query().unwrap());
             assert!(call("GET", &request, &headers, "").starts_with("HTTP/1.1 400"));
-            assert_eq!(std::fs::read(path).unwrap(), bytes);
+            let selected = root.join("outside-project.png");
+            image::RgbImage::from_pixel(2, 2, image::Rgb([10, 20, 30]))
+                .save(&selected)
+                .unwrap();
+            url.set_query(None);
+            url.query_pairs_mut()
+                .append_pair("path", selected.to_str().unwrap());
+            let path_url = format!("{}?{}", url.path(), url.query().unwrap());
+            assert!(call("GET", &path_url, &headers, "").starts_with("HTTP/1.1 400"));
+            let token = server.selected_images.issue(&id, &selected).unwrap();
+            let selected_url = format!("/api/conversations/{id}/file-preview?selected={token}");
+            assert!(call("GET", &selected_url, "", "").starts_with("HTTP/1.1 401"));
+            let result = call_bytes("GET", &selected_url, &headers, "");
+            assert!(result.starts_with(b"HTTP/1.1 200"));
+            let split = result
+                .windows(4)
+                .position(|part| part == b"\r\n\r\n")
+                .unwrap();
+            assert_eq!(&result[split + 4..], std::fs::read(&selected).unwrap());
+            let reopened =
+                crate::conversations::preview::SelectedImages::open(&root.join("appData"));
+            let preview = reopened
+                .read_path(&id, selected.to_str().unwrap())
+                .unwrap()
+                .unwrap();
+            assert!(
+                matches!(preview, crate::conversations::preview::Preview::Image { bytes, .. }
+                if bytes == std::fs::read(&selected).unwrap())
+            );
+            assert!(call_bytes("GET", &path_url, &headers, "").starts_with(b"HTTP/1.1 200"));
+            assert!(server
+                .selected_images
+                .read("00000000-0000-4000-8000-000000000001", &token.to_string())
+                .is_err());
+            image::RgbImage::from_pixel(2, 2, image::Rgb([12, 21, 32]))
+                .save(&selected)
+                .unwrap();
+            assert!(call("GET", &selected_url, &headers, "").starts_with("HTTP/1.1 400"));
+            assert!(reopened.read_path(&id, selected.to_str().unwrap()).is_err());
+            assert!(call("GET", &path_url, &headers, "").starts_with("HTTP/1.1 400"));
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            let action = |name| format!("/api/conversations/{id}/native/{name}");
+            let denied = call("POST", &action("archive"), &headers, "{}");
+            assert!(denied.starts_with("HTTP/1.1 400"));
+            let renamed = call(
+                "POST",
+                &action("rename"),
+                &headers,
+                r#"{"name":"旧会话回归"}"#,
+            );
+            assert!(renamed.starts_with("HTTP/1.1 200"), "{renamed}");
+            let archived = call(
+                "POST",
+                &action("archive"),
+                &headers,
+                r#"{"confirmed":true}"#,
+            );
+            assert!(archived.starts_with("HTTP/1.1 200"), "{archived}");
+            let listed = call("GET", "/api/conversations?archived=1&scan=1", &headers, "");
+            let listed: Value =
+                serde_json::from_str(listed.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(listed["threads"][0]["id"], id);
+            let restored = call("POST", &action("restore"), &headers, "{}");
+            assert!(restored.starts_with("HTTP/1.1 200"), "{restored}");
+            let reread = call("GET", &format!("/api/conversations/{id}"), &headers, "");
+            let reread: Value =
+                serde_json::from_str(reread.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(reread["thread"]["name"], "旧会话回归");
+            let end = bytes.strip_suffix(b"\n").unwrap();
+            let last_line = end.iter().rposition(|byte| *byte == b'\n').unwrap() + 1;
+            let terminal: Value = serde_json::from_slice(&end[last_line..]).unwrap();
+            assert_eq!(terminal["payload"]["type"], "task_complete");
+            // Load the unfinished copy on a fresh engine so cached or archived thread state
+            // from the completed-record checks cannot affect the migration probe.
+            let legacy = crate::profile::safe_subdir(&root, "legacy").unwrap();
+            let codex_home = crate::profile::safe_subdir(&legacy, "codex").unwrap();
+            let relative = path.strip_prefix(root.join("appData/codex")).unwrap();
+            let unfinished = codex_home.join(relative);
+            std::fs::create_dir_all(unfinished.parent().unwrap()).unwrap();
+            std::fs::write(&unfinished, &bytes[..last_line]).unwrap();
+            std::fs::copy(root.join("appData/codex-managed-conversation-links.json"), legacy.join("codex-managed-conversation-links.json")).unwrap();
+            let legacy_engine = Engine {
+                runtime: Runtime::load(&resources).unwrap(),
+                codex_home,
+                home: crate::profile::safe_subdir(&legacy, "home").unwrap(),
+                app_data: legacy,
+                connection: Mutex::new(None),
+            };
+            let candidates = crate::conversations::recovery::list(&legacy_engine).unwrap();
+            assert_eq!(candidates[0]["threadId"], id, "{candidates}");
+            assert_eq!(candidates[0]["state"], "review");
+            let ids = json!([candidates[0]["id"]]);
+            assert_eq!(crate::conversations::recovery::dismiss(&legacy_engine, &ids).unwrap(), json!({"dismissed":ids}));
+            assert_eq!(crate::conversations::recovery::list(&legacy_engine).unwrap(), json!([]));
+            assert_eq!(std::fs::read(&unfinished).unwrap(), &bytes[..last_line]);
         }
     }
 }

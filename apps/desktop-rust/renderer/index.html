@@ -11,18 +11,330 @@
   <div class="app-shell-v2">
     <aside class="module-rail" aria-label="模块导航">
       <span class="workspace-brand" id="workspace-title">工作台</span>
-      <nav><a class="nav-current" href="/" aria-current="page">AI 对话</a></nav>
+      <nav><button class="nav-current module-button" id="conversation-nav" type="button" aria-current="page">AI 对话</button><button class="module-button" id="visual-nav" type="button">图片创作</button><button class="module-button" id="rongjing-nav" type="button">融景</button><button class="module-button" id="video-nav" type="button">视频制作</button><button class="module-button" id="publishing-nav" type="button">发布管理</button><button class="module-button" id="knowledge-nav" type="button">知识库</button><button class="module-button" id="history-nav" type="button">创作记录</button><button class="module-button" id="skills-nav" type="button">扩展技能</button></nav>
     </aside>
     <div class="conversation-layout">
       <aside class="sessions" aria-label="会话列表">
-        <h2>创作会话</h2>
+        <div class="sessions__heading"><h2>创作会话</h2><button id="register-directory" class="directory-action" type="button" title="添加目录" aria-label="添加目录">+</button></div>
+        <div id="directory-list"></div>
+        <p id="directory-notice" class="directory-notice" role="status"></p>
         <div id="thread-list"></div>
+        <details id="archives"><summary>归档会话</summary><div id="archive-list"></div></details>
+        <p id="thread-notice" class="directory-notice" role="status"></p>
       </aside>
       <main class="main-stage">
-        <header class="main-stage__header"><h1 id="thread-title">AI 对话</h1><div id="account-notice" role="status"></div></header>
-        <div class="transcript" id="transcript" aria-live="polite"></div>
+        <header class="main-stage__header"><h1 id="thread-title">AI 对话</h1><button id="stop-turn" type="button" hidden>停止</button><div class="account-area"><span id="account-notice" role="status"></span><span id="account-actions"></span></div></header>
+        <div id="account-action-error" class="directory-notice" role="status"></div>
+        <div id="conversation-save-notice" class="directory-notice" role="status"></div>
+        <div id="recovery-notice"></div>
+        <div class="transcript" aria-live="polite"><div id="transcript"></div><div id="live-transcript"></div><div id="publishing-confirmation" hidden></div></div>
+        <div class="approval-panel" id="approval-panel" aria-live="polite"></div>
+        <p id="legacy-send-policy" class="directory-notice" role="status" hidden></p>
+        <form id="composer" class="composer" hidden>
+          <label for="composer-draft">消息</label>
+          <textarea id="composer-draft" rows="3" maxlength="250000"></textarea>
+          <div id="composer-attachments" class="composer-attachments"></div>
+          <fieldset id="attachment-tools" class="attachment-tools">
+            <button type="button" data-pick-attachment="image">图片</button>
+            <button type="button" data-pick-attachment="file">文件</button>
+            <button type="button" data-pick-attachment="folder">目录</button>
+            <button type="button" id="pick-skill">技能</button>
+          </fieldset>
+          <fieldset id="execution-fields" class="execution-fields" hidden>
+            <label>模型 <select id="composer-model"></select></label>
+            <label>思考强度 <select id="composer-effort"></select></label>
+          </fieldset>
+          <p id="composer-error" class="directory-notice" role="status"></p>
+          <div id="turn-queue" hidden><span id="turn-queue-text"></span> <button id="cancel-queued-turn" type="button">取消并编辑</button></div>
+          <button id="queue-turn" type="button" hidden>下一轮发送</button>
+          <button id="compact-thread" type="button" hidden>压缩会话</button>
+          <button id="composer-send" type="submit">发送</button>
+        </form>
       </main>
     </div>
+    <main id="visual-page" class="rongjing-page" hidden>
+      <header class="rongjing-header"><h1>图片创作</h1><button type="button" id="visual-reset">新建</button></header>
+      <p id="visual-notice" class="directory-notice" role="status"></p>
+      <div id="visual-form" class="visual-form"></div>
+    </main>
+    <main id="knowledge-page" class="rongjing-page" hidden>
+      <header class="rongjing-header"><h1>知识库</h1><div class="knowledge-header-actions"><button id="knowledge-register" type="button">登记目录</button><button id="knowledge-refresh" type="button">刷新</button></div></header>
+      <p id="knowledge-status" class="directory-notice" role="status"></p>
+      <div class="knowledge-panes">
+        <aside class="knowledge-sidebar" aria-label="知识库目录">
+          <label>知识库<select id="knowledge-libraries"></select></label>
+          <label>许可目录<select id="knowledge-roots"></select></label>
+          <label>排序<select id="knowledge-order"><option value="name">名称</option><option value="modified">最近修改</option></select></label>
+          <form id="knowledge-search"><input name="query" type="search" maxlength="200" placeholder="搜索知识页" aria-label="搜索知识页"><button type="submit">搜索</button></form>
+          <details class="knowledge-connection-list"><summary>连接管理</summary><div id="knowledge-connections"></div></details>
+          <div id="knowledge-directory"></div>
+        </aside>
+        <article id="knowledge-document" aria-label="知识页正文"></article>
+        <aside class="knowledge-contents" aria-label="本页目录"><h2>本页目录</h2><ul id="knowledge-contents"></ul></aside>
+      </div>
+    </main>
+    <main id="history-page" class="rongjing-page" hidden>
+      <header class="rongjing-header"><h1>创作记录</h1>
+        <div class="history-filters">
+          <select id="history-range" aria-label="按时间筛选">
+            <option value="all">全部时间</option><option value="today">今天</option><option value="week">本周</option>
+          </select>
+          <select id="history-tools" aria-label="按工具筛选"><option value="">全部工具</option></select>
+        </div>
+      </header>
+      <div class="history-panes">
+        <section id="history-list" aria-label="创作记录列表" aria-live="polite"></section>
+        <section id="history-detail" aria-label="成品预览" aria-live="polite"></section>
+      </div>
+    </main>
+    <main id="publishing-page" class="rongjing-page" hidden>
+      <header class="rongjing-header"><h1>发布排期</h1><button id="publishing-refresh" type="button">刷新</button></header>
+      <div id="publishing-content" class="publishing-layout"></div>
+    </main>
+    <main id="skills-page" class="rongjing-page" hidden>
+      <header class="rongjing-header"><h1>扩展技能</h1></header>
+      <section class="skills-list" id="skills-list" aria-label="技能清单" aria-live="polite"></section>
+    </main>
+    <main id="rongjing-page" class="rongjing-page" hidden>
+      <header class="rongjing-header"><h1>融景</h1><button id="rongjing-new-template" type="button">新建模板</button></header>
+      <details class="rongjing-controls" id="rongjing-document-export">
+        <summary>资料导出</summary>
+        <form class="rongjing-options">
+          <label>资料类型<select name="format"><option value="ppt">PowerPoint</option><option value="word">Word</option><option value="pdf">PDF</option></select></label>
+          <label>每份最多页数<input type="number" name="maxPages" min="1" max="500" value="17" required></label>
+          <button type="submit" name="source" value="files">选择资料</button>
+          <button type="submit" name="source" value="folder">选择资料文件夹</button>
+        </form>
+        <div id="rongjing-document-notice" role="status"></div>
+      </details>
+      <div class="rongjing-work">
+        <form id="rongjing-form" class="rongjing-controls">
+          <div class="rongjing-source-controls">
+            <label class="rongjing-file-choice">选择图片<input id="rongjing-files" type="file" multiple accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff"></label>
+            <label class="rongjing-file-choice">选择文件夹<input id="rongjing-folder" type="file" webkitdirectory multiple></label>
+          </div>
+          <div id="rongjing-sources" aria-live="polite"></div>
+          <fieldset><legend>模板</legend><div id="rongjing-templates" class="rongjing-templates"></div></fieldset>
+          <div class="rongjing-options">
+            <label>适配<select name="fit"><option value="cover">居中裁切</option><option value="contain">完整页面</option><option value="stretch">拉伸</option></select></label>
+            <label>格式<select name="format"><option value="PNG">PNG</option><option value="JPEG">JPEG</option></select></label>
+            <label>宽度<select name="maxWidth"><option value="0">模板尺寸</option><option value="1920">1920</option><option value="2560">2560</option><option value="3840">3840</option></select></label>
+          </div>
+          <div class="rongjing-options">
+            <label><span><input type="checkbox" name="realismEnabled" value="on" checked> 实拍增强</span></label>
+            <label>强度<input type="range" name="realismStrength" min="0" max="100" value="70" aria-label="实拍增强强度"></label>
+          </div>
+          <div id="rongjing-actions"></div>
+        </form>
+        <section class="rongjing-results" aria-label="合成结果">
+          <div id="rongjing-output"></div>
+          <details id="rongjing-history-panel"><summary>合成历史</summary><div id="rongjing-history"></div></details>
+        </section>
+      </div>
+    </main>
+    <section id="video-page" class="conversation-layout" hidden>
+      <aside class="sessions" aria-label="视频列表">
+        <div class="sessions__heading">
+          <h2>视频制作</h2>
+          <button id="video-create" class="directory-action" type="button" title="新建视频" aria-label="新建视频">+</button>
+        </div>
+        <div id="video-list"></div>
+        <p id="video-notice" class="directory-notice" role="status"></p>
+      </aside>
+      <main class="main-stage">
+        <header class="main-stage__header"><h1 id="video-title">视频制作</h1></header>
+        <div class="transcript" id="video-detail"></div>
+      </main>
+    </section>
   </div>
+  <dialog id="thread-action-dialog">
+    <form method="dialog">
+      <h2 id="thread-action-title"></h2>
+      <p id="thread-action-description" hidden>归档当前会话及其原生子线程，之后可从归档记录恢复。</p>
+      <label id="thread-name-field" hidden>会话名称 <input id="thread-name" maxlength="100000"></label>
+      <div class="dialog-actions"><button value="cancel" formnovalidate>取消</button><button value="confirm">确认</button></div>
+    </form>
+  </dialog>
+  <dialog id="yixiaoer-settings-dialog" aria-labelledby="yixiaoer-settings-title">
+    <h2 id="yixiaoer-settings-title">蚁小二连接</h2>
+    <p id="yixiaoer-settings-notice" class="directory-notice" role="status"></p>
+    <form id="yixiaoer-settings-fields">
+      <fieldset>
+        <label>团队编号<input name="teamId" maxlength="160" autocomplete="off"></label>
+        <label>客户端编号<input name="clientId" maxlength="160" autocomplete="off"></label>
+        <button type="submit">保存编号</button>
+      </fieldset>
+    </form>
+    <form id="yixiaoer-settings-entry">
+      <fieldset>
+        <label>API Key<input type="password" name="input" maxlength="8192" autocomplete="off"></label>
+        <div class="feishu-setting-entry">
+          <label><input type="checkbox" name="remember" checked>记住</label>
+          <button type="submit">保存连接凭据</button><span id="yixiaoer-key-status" role="status"></span>
+          <button type="button" id="yixiaoer-settings-restore" hidden>恢复已保存</button>
+        </div>
+      </fieldset>
+    </form>
+    <div class="dialog-actions">
+      <button type="button" id="yixiaoer-check-connection">检查连接</button>
+      <button type="button" id="yixiaoer-settings-retry" hidden>重试读取</button>
+      <button type="button" id="yixiaoer-settings-close">关闭</button>
+    </div>
+  </dialog>
+  <dialog id="bitbrowser-settings-dialog" aria-labelledby="bitbrowser-settings-title">
+    <h2 id="bitbrowser-settings-title">比特浏览器</h2>
+    <p id="bitbrowser-settings-notice" class="directory-notice" role="status"></p>
+    <form id="bitbrowser-settings-form">
+      <fieldset disabled>
+        <label>本地接口地址<input name="address" maxlength="200" autocomplete="off" required></label>
+        <label>API Key<input name="apiKey" type="password" maxlength="2000" autocomplete="off"></label>
+        <div class="feishu-setting-entry">
+          <button type="submit">应用于本次运行</button>
+          <button id="bitbrowser-settings-clear" type="button">清除密钥</button>
+          <span id="bitbrowser-key-status" role="status"></span>
+        </div>
+      </fieldset>
+    </form>
+    <div class="feishu-setting-entry">
+      <label>原发布绑定<select id="bitbrowser-selected-binding" aria-label="原发布绑定"></select></label>
+      <button type="button" id="bitbrowser-check-window">检查绑定窗口</button>
+      <button type="button" id="bitbrowser-verify-account" title="必要时启动原绑定窗口">核验登录账号</button>
+    </div>
+    <details id="bitbrowser-window-list" hidden><summary id="bitbrowser-window-count">窗口列表</summary><ul class="publishing-rows"></ul></details>
+    <div class="dialog-actions">
+      <button type="button" id="bitbrowser-list-windows">读取窗口</button>
+      <button type="button" id="bitbrowser-settings-reload">重新读取设置</button>
+      <button type="button" id="bitbrowser-settings-close">关闭</button>
+    </div>
+  </dialog>
+  <dialog id="publishing-schedule-dialog" aria-labelledby="publishing-schedule-title">
+    <h2 id="publishing-schedule-title">发布设置</h2>
+    <p id="publishing-schedule-notice" class="directory-notice" role="status"></p>
+    <form id="publishing-schedule-form">
+      <fieldset disabled>
+        <label><input type="checkbox" role="switch" name="isMasterPublisher">此设备作为发布主机</label>
+        <p>启用后，本机在所设时段执行已经确认的排期。跨午夜的时段请分两段设置。</p>
+        <div id="publishing-schedule-periods"></div>
+        <div class="dialog-actions">
+          <button type="button" id="publishing-schedule-add">添加时段</button>
+          <button type="submit">保存发布设置</button>
+        </div>
+      </fieldset>
+    </form>
+    <div class="dialog-actions">
+      <button type="button" id="publishing-schedule-reload">重新读取</button>
+      <button type="button" id="publishing-schedule-close">关闭</button>
+    </div>
+  </dialog>
+  <template id="publishing-schedule-period">
+    <div class="publishing-schedule-period">
+      <label>开始<input name="startTime" type="time" required></label>
+      <label>结束<input name="endTime" type="time" required></label>
+      <label>检查间隔（分钟）<input name="intervalMinutes" type="number" min="1" max="1440" step="1" required></label>
+      <button type="button" data-remove-publishing-period>移除此时段</button>
+    </div>
+  </template>
+  <dialog id="feishu-settings-dialog" aria-labelledby="feishu-settings-title">
+    <h2 id="feishu-settings-title">飞书发布表格</h2>
+    <p id="feishu-settings-notice" class="directory-notice" role="status"></p>
+    <form id="feishu-settings-metadata">
+      <fieldset>
+        <label>应用 App ID<input name="appId" maxlength="160" autocomplete="off"></label>
+        <label>默认 Table ID<input name="tableId" maxlength="160" autocomplete="off"></label>
+        <label>飞书文档链接<input type="url" name="wikiUrl" maxlength="2048"></label>
+        <label>小红书 Table ID<input name="xiaohongshuTableId" maxlength="160" autocomplete="off"></label>
+        <label>抖音 Table ID<input name="douyinTableId" maxlength="160" autocomplete="off"></label>
+        <button type="submit">保存编号和链接</button>
+      </fieldset>
+    </form>
+    <fieldset id="feishu-settings-entries"><legend>连接凭据</legend></fieldset>
+    <div class="dialog-actions">
+      <label>检查平台<select id="feishu-check-platform"><option value="xiaohongshu">小红书</option><option value="douyin">抖音</option></select></label>
+      <button type="button" id="feishu-check-connection">检查连接</button>
+      <button type="button" id="feishu-settings-retry" hidden>重试读取</button>
+      <button type="button" id="feishu-settings-close">关闭</button>
+    </div>
+  </dialog>
+  <dialog id="publishing-local-dialog" aria-labelledby="publishing-local-title">
+    <h2 id="publishing-local-title">整理本地草稿</h2>
+    <p id="publishing-local-notice" class="directory-notice" role="status"></p>
+    <form id="publishing-local-draft">
+      <fieldset>
+        <label>已保存草稿<select name="savedDraft"></select></label>
+        <ol id="publishing-local-images" aria-label="草稿图片顺序"></ol>
+        <label>封面<select name="coverIndex"></select></label>
+        <label>标题<input name="title"></label>
+        <label>正文<textarea name="body" rows="5"></textarea></label>
+        <div class="dialog-actions"><button type="submit" id="publishing-draft-save">保存本地草稿</button><button type="button" id="publishing-plan-open">制作本地排期计划</button></div>
+      </fieldset>
+    </form>
+    <form id="publishing-local-plan" hidden>
+      <fieldset>
+        <button id="publishing-plan-back" type="button">返回草稿</button>
+        <label>已保存计划<select name="savedPlan"></select></label>
+        <label>计划草稿<select name="draftId"></select></label>
+        <label>目标平台<select name="platform"><option value="xiaohongshu">小红书</option><option value="douyin">抖音</option></select></label>
+        <label>目标账号<input name="account" maxlength="100"></label>
+        <label>店铺分组<input name="storeGroup" maxlength="100"></label>
+        <label>北京时间<input name="schedule" type="datetime-local" step="60"></label>
+        <button id="publishing-plan-add" type="button">添加排期</button>
+        <label>导入计划<input type="file" name="planFile" accept=".json,application/json"></label>
+        <ol id="publishing-local-entries" aria-label="本地排期"></ol>
+        <div id="publishing-local-validation" aria-live="polite"></div>
+        <div class="dialog-actions"><button type="submit" id="publishing-plan-preview">校验本地计划</button><button type="button" id="publishing-plan-save">保存本地计划</button></div>
+      </fieldset>
+    </form>
+    <div class="dialog-actions"><button id="publishing-local-close" type="button">关闭</button></div>
+  </dialog>
+  <dialog id="rongjing-template-dialog" aria-labelledby="rongjing-template-title">
+    <form id="rongjing-template-form">
+      <h2 id="rongjing-template-title">新建融景模板</h2>
+      <div class="rongjing-template-fields">
+        <label>模板名称<input name="name" maxlength="180" required></label>
+        <label>分组<input name="category" maxlength="80"></label>
+        <label>类型<select name="templateType"><option value="screen">屏幕</option><option value="document_paper">纸张</option></select></label>
+        <label>背景图<input name="background" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" required></label>
+        <label>试样图<input name="previewSource" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff"></label>
+      </div>
+      <div class="rongjing-options" id="rongjing-template-views">
+        <button id="rongjing-view-corners" type="button" aria-pressed="true">标记四角</button>
+        <button id="rongjing-view-preview" type="button" aria-pressed="false" disabled>合成预览</button>
+      </div>
+      <div id="rongjing-template-picture" hidden>
+        <img id="rongjing-template-image" alt="点击背景图片标记四角">
+        <div id="rongjing-template-markers" aria-hidden="true"></div>
+      </div>
+      <div id="rongjing-template-preview" hidden>
+        <p class="directory-notice" id="rongjing-preview-notice" role="status"></p>
+        <img id="rongjing-preview-image" alt="使用当前四角生成的试样合成图" hidden>
+      </div>
+      <fieldset id="rongjing-template-points" disabled>
+        <legend>点击标记四角，或输入像素坐标</legend>
+        <button id="rongjing-detect-template" type="button">自动识别</button>
+        <div class="rongjing-template-fields">
+          <label>角 1 X<input name="x1" type="number" min="0" step="any" required></label><label>角 1 Y<input name="y1" type="number" min="0" step="any" required></label>
+          <label>角 2 X<input name="x2" type="number" min="0" step="any" required></label><label>角 2 Y<input name="y2" type="number" min="0" step="any" required></label>
+          <label>角 3 X<input name="x3" type="number" min="0" step="any" required></label><label>角 3 Y<input name="y3" type="number" min="0" step="any" required></label>
+          <label>角 4 X<input name="x4" type="number" min="0" step="any" required></label><label>角 4 Y<input name="y4" type="number" min="0" step="any" required></label>
+          <label>输出宽度<input name="outputWidth" type="number" min="0" max="10000" step="1"></label>
+          <label>输出高度<input name="outputHeight" type="number" min="0" max="10000" step="1"></label>
+        </div>
+      </fieldset>
+      <p class="directory-notice" id="rongjing-template-notice" role="status"></p>
+      <div class="dialog-actions"><button id="rongjing-close-template" type="button">取消</button><button type="submit">保存模板</button></div>
+    </form>
+  </dialog>
+  <dialog id="knowledge-editor-dialog" aria-label="知识页编辑">
+    <div id="knowledge-editor-body"></div>
+  </dialog>
+  <dialog id="visual-preview-dialog" aria-label="模板参考图">
+    <div id="visual-preview-content"></div>
+    <form method="dialog" class="dialog-actions"><button type="submit">关闭</button></form>
+  </dialog>
+  <dialog id="skill-picker" aria-labelledby="skill-picker-title">
+    <h2 id="skill-picker-title">选择技能</h2>
+    <div id="skill-options" class="skills-list" aria-live="polite"></div>
+    <form method="dialog" class="dialog-actions"><button type="submit">关闭</button></form>
+  </dialog>
 </body>
 </html>

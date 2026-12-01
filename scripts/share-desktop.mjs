@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { extractFile, listPackage } from '@electron/asar';
 import { archiveDirectory } from './package-desktop.mjs';
+import { checkEchoShareEntry } from './verify-echo-share.mjs';
 
 const privateName = name => /^(?:\.env.*|(?:auth|sessions?|tokens?|cookies?|credentials|secrets|accounts)(?:[-_.].*)?\.(?:json|jsonl|sqlite|sqlite3|db)|(?:sessions?|projects|userData|appData)|\.git|device\.json|runtime-env\.json)$/i.test(name);
 
@@ -14,13 +15,18 @@ export async function shareInfo(app, platform) {
   const resources = path.join(app, platform === 'darwin' ? 'Contents/Resources' : 'resources');
   const archive = path.join(resources, 'app.asar');
   let info;
-  try {
-    await fs.access(archive);
-    const files = listPackage(archive);
-    if (files.some(f => f.split('/').some(privateName))) throw new Error('应用包包含本机数据，拒绝分享');
+  const exists = await fs.access(archive).then(() => true, e => {
+    if (e.code === 'ENOENT') return false;
+    throw e;
+  });
+  if (exists) {
+    for (const file of listPackage(archive)) {
+      const entry = file.replaceAll('\\', '/').replace(/^\/+/, '');
+      if (entry.split('/').some(privateName)) throw new Error('应用包包含本机数据，拒绝分享');
+      await checkEchoShareEntry(entry, () => extractFile(archive, entry));
+    }
     info = JSON.parse(extractFile(archive, 'build-info.json').toString());
-  } catch (e) {
-    if (e.code !== 'ENOENT') throw e;
+  } else {
     info = JSON.parse(await fs.readFile(path.join(resources, 'app/build-info.json'), 'utf8'));
   }
   if (!/^\d+\.\d+\.\d+/.test(info.version) || !/^[a-f0-9]{7,40}$/.test(info.commit) || !['darwin-arm64', 'darwin-x64', 'win32-x64'].includes(info.codexTarget) || !info.codexTarget.startsWith(platform + '-')) throw new Error('应用构建身份与目标平台不一致');
@@ -36,11 +42,15 @@ export async function createShare(app, output, platform = process.platform) {
   async function inspect(dir) {
     for (const item of await fs.readdir(dir, { withFileTypes: true })) {
       if (privateName(item.name)) throw new Error('分享源含个人运行数据：' + item.name);
-      if (item.isDirectory()) await inspect(path.join(dir, item.name));
-      else if (item.isSymbolicLink()) {
-        const resolved = await fs.realpath(path.join(dir, item.name));
+      const full = path.join(dir, item.name);
+      let isFile = item.isFile();
+      if (item.isSymbolicLink()) {
+        const resolved = await fs.realpath(full);
         if (!resolved.startsWith(app + path.sep)) throw new Error('分享源含应用目录外链接');
+        isFile = (await fs.stat(resolved)).isFile();
       }
+      await checkEchoShareEntry(path.relative(app, full), isFile ? () => fs.readFile(full) : undefined);
+      if (item.isDirectory()) await inspect(full);
     }
   }
   await inspect(app);
