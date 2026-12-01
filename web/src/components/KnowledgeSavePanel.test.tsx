@@ -54,7 +54,7 @@ test("同步组件来源稿件diff完整审阅、关系确认门与取消清空�
     await select("知识页保存方式", "sync"); await ready(() => !button("刷新项目草稿与目录").disabled);
     await select("入库项目草稿", "draft"); await select("固定同步关系", "fixed");
     await act(async () => button("预览固定同步区").click()); await ready(() => !!host.querySelector('[aria-label="规则来源正文"]'));
-    for (const [label, content] of [["规则来源正文", "来源规则"], ["同步稿件完整正文", "完整稿"], ["更新前完整原文", "原文"], ["保存后完整正文", "最终文"], ["当前状态区更新差异", "原CLI差异"]]) assert.equal(host.querySelector(`[aria-label="${label}"]`)!.textContent, content);
+    for (const [label, content] of [["规则来源正文", "来源规则"], ["同步稿件完整正文", "完整稿"], ["更新前完整原文", "原文"], ["保存后完整正文", "最终文"], ["固定同步区差异", "原CLI差异"]]) assert.equal(host.querySelector(`[aria-label="${label}"]`)!.textContent, content);
     assert.equal(button("确认只写入这个固定同步区").disabled, true); assert.match(host.textContent!, /thread/);
     const checkbox = host.querySelector('input[type="checkbox"]') as HTMLInputElement; await act(async () => { checkbox.checked = true; checkbox.dispatchEvent(new window.Event("click", { bubbles: true })); });
     await act(async () => { button("确认只写入这个固定同步区").click(); button("确认只写入这个固定同步区").click(); }); await ready(() => confirmations === 1);

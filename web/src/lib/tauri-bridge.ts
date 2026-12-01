@@ -79,6 +79,9 @@ export function installTauriBridge(): void {
   }
   const bridge: TuyanDesktopBridge = {
     platform,
+    confirmCollaboration(threadId, input) {
+      return tauriInvoke("workbench_confirm_collaboration", { threadId, input });
+    },
     async copyText(text: string): Promise<void> {
       if (activeThreadId) {
         try {

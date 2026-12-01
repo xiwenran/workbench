@@ -60,7 +60,7 @@ async function fixture() {
 
 async function prepared(f:Awaited<ReturnType<typeof fixture>>,template:'characters'|'handdraw'='characters'){
   let d=await f.service.create('p',{title:'模板验证',template});
-  d=await f.service.addAsset('p',d.id,{revision:d.revision,kind:'image',filename:'image.png',bytes:png});
+  d=await f.service.addAsset('p',d.id,{revision:d.revision,kind:'image',filename:'image.png',bytes:png,reference:true});
   d=await f.service.addAsset('p',d.id,{revision:d.revision,kind:'audio',filename:'voice.wav',bytes:wav()});
   return f.service.update('p',d.id,{revision:d.revision,captions:[{start:0,end:.8,text:'测试'}],shots:[{id:randomUUID(),narration:'测试',imagePrompt:'简明示意',seconds:1,imageAssetId:d.assets.find(a=>a.kind==='image')!.id,drawingParts:[{id:'object',polygon:[[0,0],[1,0],[1,1],[0,1]]}]}]});
 }
@@ -301,7 +301,11 @@ test('plan和images使用真实service任务状态，模型仅使用注入测试
   assert.equal((await json('POST', `/${d.id}/plan`, { projectId: 'p', revision: d.revision })).status, 200);
   await service.idle(); d = await service.get('p', d.id); assert.equal(d.shots.length, 1);
   assert.equal((await json('POST', `/${d.id}/images`, { projectId: 'p', revision: d.revision, shotId: 'bad' })).status, 400);
-  assert.equal((await json('POST', `/${d.id}/images`, { projectId: 'p', revision: d.revision })).status, 200);
+  assert.equal((await json('POST', `/${d.id}/images`, { projectId: 'p', revision: d.revision })).status, 409);
+  const quote = await (await json('POST', `/${d.id}/images/quote`, { projectId: 'p', revision: d.revision })).json();
+  assert.equal(quote.shots.length, 1);
+  assert.equal(modelCalls(), 1);
+  assert.equal((await json('POST', `/${d.id}/images`, { projectId: 'p', revision: d.revision, confirmation: { id: quote.id } })).status, 200);
   await service.idle(); d = await service.get('p', d.id); assert.equal(d.assets.length, 2); assert.ok(d.shots[0]!.imageAssetId);
   assert.equal(modelCalls(), 3);
   assert.equal((await json('POST', `/${d.id}/cancel`, { projectId: 'p', revision: d.revision })).status, 409);

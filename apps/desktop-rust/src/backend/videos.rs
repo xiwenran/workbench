@@ -37,10 +37,22 @@ pub(super) enum Action {
     Workspace,
     Topics,
     AddTopic(String),
+    Source(String),
+    Model(String, ModelAction),
+    Voice(String, bool),
     Usage(String),
     Document(String),
     Asset(String, String),
     Output(String, usize, &'static str),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ModelAction {
+    Plan,
+    Chat,
+    Images,
+    ImageQuote,
+    Recover,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -66,6 +78,19 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
             Some(Action::Captions((*id).into()))
         }
         (&Method::POST, [id, "topic"]) if is_thread_id(id) => Some(Action::AddTopic((*id).into())),
+        (&Method::POST, [id, "source"]) if is_thread_id(id) => Some(Action::Source((*id).into())),
+        (&Method::POST, [id, "voice", "quote"]) if is_thread_id(id) => Some(Action::Voice((*id).into(), true)),
+        (&Method::POST, [id, "voice"]) if is_thread_id(id) => Some(Action::Voice((*id).into(), false)),
+        (&Method::POST, [id, "images", "quote"]) if is_thread_id(id) => Some(Action::Model((*id).into(), ModelAction::ImageQuote)),
+        (&Method::POST, [id, action @ ("plan" | "chat" | "images" | "recover")]) if is_thread_id(id) => {
+            let action = match *action {
+                "plan" => ModelAction::Plan,
+                "chat" => ModelAction::Chat,
+                "images" => ModelAction::Images,
+                _ => ModelAction::Recover,
+            };
+            Some(Action::Model((*id).into(), action))
+        }
         (&Method::POST, [id, "assets"]) if is_thread_id(id) => Some(Action::Upload((*id).into())),
         (&Method::POST, [id, action @ ("preview" | "approve" | "render" | "cancel")]) if is_thread_id(id) => {
             let action = match *action {
@@ -110,9 +135,15 @@ pub(super) async fn handle(
     if let Action::Render(id, action) = action {
         return mutation::render(backend, id, action, request.into_body()).await;
     }
+    if let Action::Model(id, action) = action {
+        return mutation::model(backend, id, action, request.into_body()).await;
+    }
+    if let Action::Voice(id, quote) = action {
+        return mutation::voice(backend, id, quote, request.into_body()).await;
+    }
     if matches!(
         action,
-        Action::Create | Action::Update(_) | Action::Captions(_) | Action::AddTopic(_)
+        Action::Create | Action::Update(_) | Action::Captions(_) | Action::AddTopic(_) | Action::Source(_)
     ) {
         return mutation::handle(backend, action, request.into_body()).await;
     }
@@ -162,7 +193,9 @@ fn prepare(
     let root = owner.join("video");
     match (open_directory(&root), &action) {
         (Err(MISSING), Action::Workspace) => {
-            return Ok(Reply::Json(workspace(vec![], vec![], Map::new())))
+            let mut result = workspace(vec![], vec![], Map::new());
+            result["modelAvailable"] = json!(mutation::model_available(backend));
+            return Ok(Reply::Json(result))
         }
         (result, _) => result?,
     }
@@ -171,12 +204,19 @@ fn prepare(
         | Action::Update(_)
         | Action::Captions(_)
         | Action::AddTopic(_)
+        | Action::Source(_)
+        | Action::Model(_, _)
+        | Action::Voice(_, _)
         | Action::Topics
         | Action::Upload(_)
         | Action::Render(_, _) => {
             unreachable!("mutations have their own handler")
         }
-        Action::Workspace => return list(&root, project).map(Reply::Json),
+        Action::Workspace => {
+            let mut result = list(&root, project)?;
+            result["modelAvailable"] = json!(mutation::model_available(backend));
+            return Ok(Reply::Json(result));
+        }
         Action::Document(id) => return document(&root.join(&id), project, &id).map(Reply::Json),
         Action::Usage(id) => {
             let folder = root.join(&id);
@@ -756,7 +796,24 @@ pub(super) mod tests {
         assert!(
             call("POST", create_path, headers, &posting.to_string()).starts_with(b"HTTP/1.1 409")
         );
+        let source = json!({"projectId":other,"revision":2,"title":"离线资料","text":"只供本轮分镜参考"});
+        let saved = json_body(call("POST", &format!("{request}/source"), headers, &source.to_string()));
+        assert_eq!(saved["revision"], 3);
+        assert_eq!(saved["sources"][0]["text"], "只供本轮分镜参考");
+        let shot = "5b6e4f9f-69e4-4d14-b804-38672035b184";
+        let edited = json!({"projectId":other,"revision":3,"shots":[{"id":shot,"narration":"测试内容","imagePrompt":"展示真实页面"}]});
+        let saved = json_body(call("PATCH", &request, headers, &edited.to_string()));
+        assert_eq!(saved["revision"], 4);
+        let target = json!({"projectId":other,"revision":4,"shotId":shot}).to_string();
+        let quote = json_body(call("POST", &format!("{request}/images/quote"), headers, &target));
+        assert_eq!(quote["shots"][0]["id"], shot);
+        assert_eq!(quote["shots"][0]["generate"], true);
+        assert!(quote["shots"][0]["prompt"].as_str().unwrap().contains("展示真实页面"));
+        assert!(call("POST", &format!("{request}/images"), headers, &target).starts_with(b"HTTP/1.1 409"));
+        let after = json_body(call("GET", &format!("{request}?projectId={other}"), headers, ""));
+        assert_eq!(after, saved, "报价和未确认的画面请求不能写入任务");
         println!("视频旧版写锁兼容、创建去重与并发修订回验通过");
         println!("视频旧项目、真实 MP4 范围播放、HEAD、旁白及路径隔离回验通过");
+        mutation::check_voice_routes(call, headers, business);
     }
 }

@@ -7,11 +7,18 @@ use uuid::Uuid;
 
 mod jobs;
 mod locking;
+mod model;
 mod shots;
+mod sources;
 mod subtitles;
 mod uploads;
+mod voice;
 pub(super) use jobs::render;
+pub(super) use model::{handle as model, model_available};
 pub(super) use uploads::upload;
+#[cfg(test)]
+pub(super) use voice::check_routes as check_voice_routes;
+pub(super) use voice::handle as voice;
 
 const BAD_INPUT: Failure = (StatusCode::BAD_REQUEST, "视频项目信息无效");
 const REVISION: Failure = (StatusCode::CONFLICT, "内容已更新，请刷新后再操作");
@@ -58,8 +65,12 @@ pub(super) async fn handle(
         Action::Captions(id) => {
             subtitles::import(&backend, &project, &id, &data).map(|value| (StatusCode::OK, value))
         }
-        Action::AddTopic(id) => add_topic(&backend, &project, &id, &data)
-            .map(|value| (StatusCode::OK, value)),
+        Action::AddTopic(id) => {
+            add_topic(&backend, &project, &id, &data).map(|value| (StatusCode::OK, value))
+        }
+        Action::Source(id) => {
+            sources::add(&backend, &project, &id, &data).map(|value| (StatusCode::OK, value))
+        }
         _ => unreachable!("read action dispatched as a mutation"),
     })
     .await
@@ -221,25 +232,91 @@ fn existing_created(
 }
 
 fn update(backend: &Backend, project: &str, id: &str, input: &Value) -> Result<Value, Failure> {
-    validate_fields(input, &["revision", "drawingTool", "shots"])?;
+    validate_fields(
+        input,
+        &[
+            "revision",
+            "drawingTool",
+            "shots",
+            "drawingActions",
+            "drawingOverlays",
+            "music",
+        ],
+    )?;
     mutate(
         backend,
         project,
         id,
         revision(input["revision"].as_u64())?,
-        |saved, _| {
-            settings(saved, input)?;
-            if saved["drawingStyle"]["preset"] == "xili-notes-v1"
-                && (saved["template"] != "handdraw" || saved["ratio"] != "16:9")
-            {
-                return Err((StatusCode::BAD_REQUEST, "本人手绘预设需要横版手绘模板"));
-            }
-            if let Some(shots) = input.get("shots") {
-                shots::replace(saved, shots)?;
-            }
-            Ok(None)
-        },
+        |saved, _| apply_update(saved, input).map(|()| None),
     )
+}
+
+fn apply_update(saved: &mut Value, input: &Value) -> Result<(), Failure> {
+    settings(saved, input)?;
+    if saved["drawingStyle"]["preset"] == "xili-notes-v1"
+        && (saved["template"] != "handdraw" || saved["ratio"] != "16:9")
+    {
+        return Err((StatusCode::BAD_REQUEST, "本人手绘预设需要横版手绘模板"));
+    }
+    if let Some(music) = input.get("music") {
+        if !music.is_null() {
+            return Err(BAD_INPUT);
+        }
+        saved.as_object_mut().ok_or(INVALID)?.remove("music");
+    }
+    let notebook_changed = shots::update_notebook(saved, input)?;
+    if let Some(shots) = input.get("shots") {
+        shots::replace(saved, shots)?;
+    } else if notebook_changed {
+        shots::verify_timeline(saved, saved["shots"].as_array().ok_or(INVALID)?)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn handdraw_editor_saves_visual_updates_and_removes_only_music_binding() {
+    let picture = "30d63d27-6691-4344-8e4a-ca01eab91af0";
+    let shot = "70ada7c5-4062-4a68-a45c-08a530a8285f";
+    let frame = json!({"x":0.1,"y":0.1,"w":0.4,"h":0.4});
+    let mut record = json!({
+        "title":"手绘视频","template":"handdraw","ratio":"16:9","targetSeconds":30,
+        "assets":[{"id":picture,"kind":"image"},{"id":"audio","kind":"audio"},{"id":"music","kind":"audio"}],
+        "audioAssetId":"audio","music":{"assetId":"music","gain":0.16},
+        "shots":[{"id":shot,"narration":"原旁白","imagePrompt":"原画面","seconds":8}]
+    });
+    let actions = json!([{"id":"subject","assetId":picture,"start":0,"end":3,"sceneEnd":8,
+        "drawingFrame":frame,"drawingParts":[{"id":"主体","polygon":[[0,0],[1,0],[0,1]]}],
+        "settleFrame":frame,"settleEnd":4,"drawingSpeed":1.5}]);
+    let overlays = json!([{"id":"note","kind":"handwriting","start":4,"drawEnd":5,"end":7,
+        "text":"实际改动","color":"#123456","frame":frame}]);
+    let mut shots = record["shots"].clone();
+    shots[0]["imagePrompt"] = json!("同时保存的新画面描述");
+    apply_update(
+        &mut record,
+        &json!({"shots":shots,"drawingActions":actions,"drawingOverlays":overlays}),
+    )
+    .unwrap();
+    assert_eq!(record["drawingActions"][0]["settleEnd"].as_f64(), Some(4.0));
+    assert_eq!(record["drawingOverlays"][0]["size"].as_f64(), Some(38.0));
+    assert_eq!(record["shots"][0]["imagePrompt"], "同时保存的新画面描述");
+    apply_update(&mut record, &json!({"music":null})).unwrap();
+    assert!(record.get("music").is_none());
+    assert_eq!(record["assets"].as_array().unwrap().len(), 3);
+    assert_eq!(record["audioAssetId"], "audio");
+    assert_eq!(record["drawingOverlays"][0]["text"], "实际改动");
+    let base = record.clone();
+
+    let overlapping = json!([{"id":"line","kind":"stroke","start":2,"drawEnd":3,"end":4,
+        "frame":frame,"points":[[0,0],[1,1]]}]);
+    assert!(apply_update(&mut record, &json!({"drawingOverlays":overlapping})).is_err());
+    let mut other = base.clone();
+    let foreign = json!([{"id":"image","kind":"image","start":4,"drawEnd":5,"end":7,
+        "frame":frame,"assetId":"foreign"}]);
+    assert!(apply_update(&mut other, &json!({"drawingOverlays":foreign})).is_err());
+    let mut other = base;
+    assert!(apply_update(&mut other, &json!({"music":{"assetId":"music","gain":0.1}})).is_err());
 }
 
 fn revision(value: Option<u64>) -> Result<u64, Failure> {
@@ -320,16 +397,33 @@ fn writable_project(backend: &Backend, id: &str) -> Result<(PathBuf, Identity), 
 
 fn add_topic(backend: &Backend, project: &str, id: &str, input: &Value) -> Result<Value, Failure> {
     use crate::workspace::research::{read_active, Read};
-    let job_id = input["jobId"].as_str().filter(|id| is_thread_id(id)).ok_or(BAD_INPUT)?;
-    let index = input["index"].as_u64().and_then(|value| usize::try_from(value).ok()).ok_or(BAD_INPUT)?;
+    let job_id = input["jobId"]
+        .as_str()
+        .filter(|id| is_thread_id(id))
+        .ok_or(BAD_INPUT)?;
+    let index = input["index"]
+        .as_u64()
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or(BAD_INPUT)?;
     let revision = revision(input["revision"].as_u64())?;
     let radar = research_project(backend)?;
-    let job = read_active(&backend.workspace, &radar, Read::Job(job_id), None).map_err(|_| MISSING)?;
-    let item = job["items"].as_array().and_then(|items| items.get(index)).ok_or(MISSING)?;
-    let text = item["text"].as_str().filter(|text| !text.trim().is_empty())
-        .ok_or((StatusCode::BAD_REQUEST, "该采集记录尚未取得正文，请补充原文后使用"))?;
-    let title = item["title"].as_str().filter(|title| !title.trim().is_empty()
-        && title.encode_utf16().count() <= 300).ok_or(BAD_INPUT)?;
+    let job =
+        read_active(&backend.workspace, &radar, Read::Job(job_id), None).map_err(|_| MISSING)?;
+    let item = job["items"]
+        .as_array()
+        .and_then(|items| items.get(index))
+        .ok_or(MISSING)?;
+    let text = item["text"]
+        .as_str()
+        .filter(|text| !text.trim().is_empty())
+        .ok_or((
+            StatusCode::BAD_REQUEST,
+            "该采集记录尚未取得正文，请补充原文后使用",
+        ))?;
+    let title = item["title"]
+        .as_str()
+        .filter(|title| !title.trim().is_empty() && title.encode_utf16().count() <= 300)
+        .ok_or(BAD_INPUT)?;
     let author = item["author"].as_str().unwrap_or("未取得");
     let observed = job["createdAt"].as_str().ok_or(INVALID)?;
     let text = format!("来源作者：{author}\n采集时间：{observed}\n\n{text}");
@@ -339,22 +433,18 @@ fn add_topic(backend: &Backend, project: &str, id: &str, input: &Value) -> Resul
     let mut source = json!({"id":Uuid::new_v4().to_string(),"kind":"text","title":title,
         "text":text,"sha256":format!("{:x}", Sha256::digest(text.as_bytes()))});
     if let Some(raw) = item["url"].as_str().filter(|raw| !raw.is_empty()) {
-        let parsed = tauri::Url::parse(raw).ok().filter(|url| {
-            matches!(url.scheme(), "http" | "https") && url.username().is_empty() && url.password().is_none()
-        }).ok_or(BAD_INPUT)?;
+        let parsed = tauri::Url::parse(raw)
+            .ok()
+            .filter(|url| {
+                matches!(url.scheme(), "http" | "https")
+                    && url.username().is_empty()
+                    && url.password().is_none()
+            })
+            .ok_or(BAD_INPUT)?;
         source["kind"] = json!("link");
         source["url"] = json!(parsed.as_str());
     }
-    mutate(backend, project, id, revision, |saved, _| {
-        let sources = saved["sources"].as_array_mut().ok_or(INVALID)?;
-        if sources.len() >= 50 || sources.iter().filter_map(|item| item["text"].as_str())
-            .map(|text| text.encode_utf16().count()).sum::<usize>() + text.encode_utf16().count() > 300_000
-        {
-            return Err((StatusCode::BAD_REQUEST, "本条资料量过大，请先选择相关段落"));
-        }
-        sources.push(source);
-        Ok(None)
-    })
+    sources::insert(backend, project, id, revision, source)
 }
 
 fn directory_identity(path: &Path) -> Result<Identity, Failure> {

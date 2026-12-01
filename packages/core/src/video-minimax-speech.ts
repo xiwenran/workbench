@@ -116,7 +116,7 @@ export class MiniMaxVideoSpeech {
     const quote: VideoVoiceQuote = { id: randomUUID(), label: '本人音色 · Turbo', model: 'speech-2.8-turbo', emotion,
       maxRmb: Math.ceil((firstUseFeeRmb+textFeeRmb)*100)/100, firstUseFeeRmb, textFeeRmb,
       uncachedPhrases: missing.length, totalPhrases: shots.flat().length,
-      expiresAt: new Date(Date.now()+10*60*1000).toISOString(), priceChecked: '2026-11-01' };
+      expiresAt: new Date(Date.now()+10*60*1000).toISOString(), priceChecked: '2026-12-01' };
     for (const [id,p] of this.#quotes) if (Date.parse(p.quote.expiresAt)<Date.now()) this.#quotes.delete(id);
     if (this.#quotes.size>=100) this.#quotes.delete(this.#quotes.keys().next().value!);
     this.#quotes.set(quote.id, { inputHash: this.#hash(input), root, shots, quote });

@@ -11,6 +11,206 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::atomic::AtomicUsize;
 use tokio::sync::oneshot;
 
+#[cfg(unix)]
+#[test]
+fn collaboration_answer_is_scoped_and_confirms_only_a_sent_native_reply() {
+    let mut fixture = Command::new("/bin/sh");
+    fixture.args(["-c", r#"
+        IFS= read -r initialize || exit 1
+        printf '%s\n' '{"id":1,"result":{}}'
+        IFS= read -r initialized || exit 1
+        printf '%s\n' '{"id":"cancelled","method":"item/tool/requestUserInput","params":{"threadId":"owner","turnId":"active","questions":[{"id":"prompt","options":[{"label":"是"}]}]}}'
+        printf '%s\n' '{"method":"serverRequest/resolved","params":{"threadId":"owner","requestId":"cancelled"}}'
+        printf '%s\n' '{"id":"question","method":"item/tool/requestUserInput","params":{"threadId":"owner","turnId":"active","questions":[{"id":"prompt","options":[{"label":"是"}]}]}}'
+        IFS= read -r reply || exit 1
+        case "$reply" in
+            *'"id":"question"'*'"answers"'*) ;;
+            *) exit 1 ;;
+        esac
+        printf '%s\n' '{"method":"serverRequest/resolved","params":{"threadId":"wrong-owner","requestId":"question"}}'
+        printf '%s\n' '{"method":"serverRequest/resolved","params":{"threadId":"owner","requestId":"question"}}'
+        IFS= read -r finish
+    "#]);
+    let server = AppServer::start(fixture).unwrap();
+    let wait = |ready: &dyn Fn() -> bool| {
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while !ready() {
+            assert!(std::time::Instant::now() < until, "native fixture did not respond");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait(&|| server.collaboration_questions("owner", "active").is_ok_and(|requests|
+        requests.iter().any(|request| request["requestId"] == "question")));
+    assert!(server.collaboration_questions("owner", "old").unwrap().is_empty());
+    assert!(server.collaboration_questions("wrong-owner", "active").unwrap().is_empty());
+    let root = tempfile::tempdir().unwrap();
+    let answers = json!({"answers":{"prompt":{"answers":["是"]}}});
+    assert!(server.respond_scoped_approval(root.path(), "owner", "question", "wrong-nonce",
+        answers.clone(), Some("active")).is_err());
+    assert!(server.respond_scoped_approval(root.path(), "owner", "question", server.connection_nonce(),
+        answers.clone(), Some("old")).is_err());
+    assert!(server.respond_scoped_approval(root.path(), "wrong-owner", "question", server.connection_nonce(),
+        answers.clone(), Some("active")).is_err());
+    server.respond_scoped_approval(root.path(), "owner", "question", server.connection_nonce(),
+        answers, Some("active")).unwrap();
+    wait(&|| server.collaboration_answer_resolved("owner", "active", "question"));
+    assert!(!server.collaboration_answer_resolved("wrong-owner", "active", "question"));
+    assert!(!server.collaboration_answer_resolved("owner", "old", "question"));
+    assert!(!server.collaboration_answer_resolved("owner", "active", "cancelled"));
+}
+
+#[test]
+#[ignore = "requires the pinned Codex resources"]
+fn collaboration_runs_handoffs_and_recovers_with_an_isolated_provider() {
+    use crate::backend::Engine;
+    use crate::conversations::{collab_executor as native, sending};
+    use crate::workspace::{write_json, Workspace};
+
+    let resource = PathBuf::from(std::env::var_os("WORKBENCH_TEST_CODEX_RESOURCES").unwrap());
+    let runtime = Runtime::load(&resource).unwrap();
+    assert_eq!(runtime.version(), "0.169.1");
+    let root = tempfile::tempdir().unwrap();
+    let home = dunce::canonicalize(root.path()).unwrap();
+    let data = crate::profile::safe_subdir(&home, "appData").unwrap();
+    let codex = crate::profile::safe_subdir(&data, "codex").unwrap();
+    let project = crate::profile::safe_subdir(&home, "project").unwrap();
+    let state = crate::profile::safe_subdir(&data, "state").unwrap();
+    let db = rusqlite::Connection::open(state.join("content-workbench.sqlite")).unwrap();
+    db.execute_batch("CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT, path TEXT, status TEXT,
+        primary_language TEXT, created_at TEXT, updated_at TEXT, last_opened_at TEXT);").unwrap();
+    db.execute("INSERT INTO projects VALUES ('fixture', '协作样本', ?, 'draft', 'zh', '0', '0', '0')",
+        [project.to_str().unwrap()]).unwrap();
+    drop(db);
+    let workspace = Workspace::new(data.clone(), home.join("projects"));
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let (shutdown, stop) = oneshot::channel::<()>();
+    let count = Arc::new(AtomicUsize::new(2));
+    let served = count.clone();
+    let provider = thread::spawn(move || serve_fixture(listener, stop, served, Default::default(),
+        Default::default(), Default::default(), Default::default(), Default::default()));
+    let fixture = |runtime: &Runtime| {
+        let mut command = runtime.command(&codex, &home).unwrap();
+        for config in [
+            "model_provider=\"fixture\"".into(),
+            "model_providers.fixture.name=\"Offline fixture\"".into(),
+            format!("model_providers.fixture.base_url=\"http://{address}/v1\""),
+            "model_providers.fixture.wire_api=\"responses\"".into(),
+            "model_providers.fixture.requires_openai_auth=false".into(),
+            "model_providers.fixture.supports_websockets=false".into(),
+            "features.remote_plugin=false".into(),
+            "web_search=\"disabled\"".into(),
+        ] {
+            command.arg("-c").arg(config);
+        }
+        command.args(["app-server", "--listen", "stdio://"]);
+        Arc::new(AppServer::start(command).unwrap())
+    };
+    let server = fixture(&runtime);
+    let engine = Engine { runtime, app_data:data.clone(), codex_home:codex.clone(), home:home.clone(),
+        connection:Mutex::new(Some(server.clone())) };
+    let events = server.subscribe();
+    let time = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+    let environments = json!([{"environmentId":"local","cwd":project,"runtimeWorkspaceRoots":[project]}]);
+    let parent_policy = "fixture-parent";
+    let parent = server.request("thread/start", json!({"cwd":project,"modelProvider":"fixture","model":"gpt-6.2-sol",
+        "approvalPolicy":"never","approvalsReviewer":"user","environments":environments,
+        "permissions":parent_policy,"dynamicTools":[],"historyMode":"legacy","config":{"model_reasoning_effort":"medium",
+        "default_permissions":parent_policy,"permissions":{(parent_policy):{"extends":":read-only",
+        "filesystem":{(project.to_str().unwrap()):"write"},"network":{"enabled":false}}}}})).unwrap();
+    let owner = parent["thread"]["id"].as_str().unwrap();
+    write_json(&data.join("codex-managed-conversation-links.json"), &json!([
+        {"threadId":owner,"cwd":project,"provider":"fixture","projectId":"fixture"}
+    ])).unwrap();
+    let turn = server.request("turn/start", json!({"threadId":owner,"permissions":parent_policy,
+        "environments":environments,"model":"gpt-6.2-sol","effort":"medium","approvalPolicy":"never","approvalsReviewer":"user",
+        "input":[{"type":"text","text":"确认项目现场","text_elements":[]}]})).unwrap();
+    assert_eq!(wait_turn(&time, events, turn["turn"]["id"].as_str().unwrap())["params"]["turn"]["status"], "completed");
+
+    let document = project.join("draft.md");
+    let task = json!({"taskId":uuid::Uuid::new_v4().to_string(),"controllerThreadId":owner,
+        "projectId":"fixture","cwd":project,"generation":1,"contract":{"name":"隔离执行","goal":"形成离线结果","writableFiles":[document]}});
+    let start_worker = |mut task: Value, continuation: Option<&str>| {
+        let mut receipt = None;
+        let events = server.subscribe();
+        let turn = native::start(&engine, &workspace, owner, &task, continuation, |thread, execution| {
+            receipt = Some((thread.to_owned(), execution.clone()));
+            Ok(())
+        }).unwrap();
+        let (id, execution) = receipt.unwrap();
+        task["executorThreadId"] = id.into();
+        task["execution"] = execution;
+        task["currentTurnId"] = json!(turn);
+        assert_eq!(wait_turn(&time, events, &turn)["params"]["turn"]["status"], "completed");
+        assert_eq!(native::read(&engine, &workspace, &task, true).unwrap()["id"], turn);
+        task
+    };
+    let mut task = start_worker(task, None);
+    let worker = task["executorThreadId"].as_str().unwrap().to_owned();
+    assert!(sending::turn(&engine, &workspace, &worker, &json!({"text":"请求另开回合"}), false).is_err());
+    let mut wrong = task.clone();
+    wrong["projectId"] = "another".into();
+    assert!(native::read(&engine, &workspace, &wrong, false).is_err());
+    let mut wrong = task.clone();
+    wrong["contract"]["writableFiles"] = json!([project]);
+    assert!(native::read(&engine, &workspace, &wrong, false).is_err());
+    let delivery_events = server.subscribe();
+    let delivery = native::send(&engine, &workspace, &task, "仅向原执行者补充").unwrap();
+    assert!(delivery.new_turn);
+    assert_eq!(delivery.previous_turn["id"], task["currentTurnId"]);
+    task["currentTurnId"] = json!(delivery.turn_id);
+    assert_eq!(wait_turn(&time, delivery_events, &delivery.turn_id)["params"]["turn"]["status"], "completed");
+
+    let mut next_worker = task.clone();
+    next_worker["generation"] = 2.into();
+    next_worker["executorThreadId"] = Value::Null;
+    next_worker["currentTurnId"] = Value::Null;
+    let next_worker = start_worker(next_worker, Some("按原合同接续"));
+    assert_ne!(next_worker["executorThreadId"], task["executorThreadId"]);
+    assert_eq!(native::read(&engine, &workspace, &task, false).unwrap()["id"], task["currentTurnId"]);
+
+    let evidence = native::controller_evidence(&engine, &workspace, owner).unwrap();
+    let abandoned_preview = uuid::Uuid::new_v4().to_string();
+    let failed = native::start_controller(&engine, &workspace, owner, &abandoned_preview, &evidence,
+        "这条消息不应送出", |_, _| Err("隔离样本阻断回执".into()));
+    assert_eq!(failed.unwrap_err(), "隔离样本阻断回执");
+    assert_eq!(native::controller_evidence(&engine, &workspace, owner).unwrap(), evidence);
+    let preview = uuid::Uuid::new_v4().to_string();
+    let replacement_events = server.subscribe();
+    let mut candidate = None;
+    let new_turn = native::start_controller(&engine, &workspace, owner, &preview, &evidence, "接续同一项目的已有任务", |id, link| {
+        assert_eq!(link["controllerContinuation"]["state"], "candidate");
+        candidate = Some(id.to_owned());
+        Ok(())
+    }).unwrap();
+    let candidate = candidate.unwrap();
+    assert!(sending::turn(&engine, &workspace, owner, &json!({"text":"绕过移交"}), false).is_err());
+    assert!(sending::turn(&engine, &workspace, &candidate, &json!({"text":"提前接管"}), false).is_err());
+    assert_eq!(wait_turn(&time, replacement_events, &new_turn)["params"]["turn"]["status"], "completed");
+    native::verify_controller_candidate(&engine, &workspace, &candidate, &new_turn).unwrap();
+    assert_eq!(native::controller_source_evidence(&engine, &workspace, owner, &preview).unwrap(), evidence);
+    assert!(native::controller_source_evidence(&engine, &workspace, owner, &uuid::Uuid::new_v4().to_string()).is_err());
+    native::finish_controller(&engine, owner, &candidate, &preview).unwrap();
+    native::finish_controller(&engine, owner, &candidate, &preview).unwrap();
+    assert!(native::controller(&engine, &workspace, owner).is_err());
+    assert!(native::controller(&engine, &workspace, &candidate).is_ok());
+
+    // Lose the app-server's loaded session state; the rollout is the native recovery evidence.
+    drop(engine.connection.lock().unwrap().take());
+    drop(server);
+    let restarted = fixture(&engine.runtime);
+    *engine.connection.lock().unwrap() = Some(restarted.clone());
+    assert_eq!(native::read(&engine, &workspace, &next_worker, false).unwrap()["status"], "completed");
+    let continued_events = restarted.subscribe();
+    let next = sending::turn(&engine, &workspace, &candidate, &json!({"text":"移交后继续原项目"}), false).unwrap();
+    assert_eq!(wait_turn(&time, continued_events, next["turnId"].as_str().unwrap())["params"]["turn"]["status"], "completed");
+    assert!(!document.exists());
+    assert_eq!(count.load(Ordering::SeqCst), 8);
+    shutdown.send(()).unwrap();
+    provider.join().unwrap();
+}
+
 #[test]
 #[ignore = "requires the pinned Codex resources"]
 fn native_engine_preserves_approval_and_review_against_an_isolated_provider() {

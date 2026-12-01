@@ -12,6 +12,7 @@ type RustHistoryItem = {
   projectName?: string;
   timestamp: number;
   status: "confirmed" | "draft";
+  source?: ProjectContentItem["source"];
   files?: Array<{ name?: string; image?: boolean }>;
 };
 
@@ -32,6 +33,7 @@ function mapRustHistoryItem(raw: RustHistoryItem): ProjectContentItem & { projec
     timestamp: Number(raw.timestamp) || 0,
     path: raw.projectName ? `${raw.projectName}/${firstFile || raw.id}` : (firstFile || raw.id),
     preview,
+    source: raw.source,
   } as ProjectContentItem & { projectId: string };
 }
 

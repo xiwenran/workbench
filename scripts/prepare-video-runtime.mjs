@@ -10,7 +10,7 @@ const repository=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..')
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const filtered=source=>!['__pycache__','.DS_Store'].includes(path.basename(source))&&!/\.(?:pyc|pyo)$/.test(source);
 export const videoSourceFiles=Object.entries({
-  'scripts/video':['production-output.mjs','render-autopilot.mjs','render-common.mjs','render-handdraw.py','handdraw_notebook.py','render-native.mjs','render-material.mjs'],
+  'scripts/video':['controlled-render.ts','production-output.mjs','render-autopilot.mjs','render-common.mjs','render-handdraw.py','handdraw_notebook.py','render-native.mjs','render-material.mjs'],
   'tools/handdraw-production/assets':['ip-hand.png','ip-anchor.png','identity.png','style.png'],
   'skills/ip-handdraw-video':['SKILL.md','references/common-production.md','references/handdraw-notebook.md'],
   'vendor/video':['README.md','character-references.json','runtime-lock.json','upstream-lock.json'],
@@ -38,7 +38,7 @@ export async function verifyVideoSources(root){
 }
 
 /** Build only the local video resources; never install global dependencies. */
-export async function prepareVideoRuntime({sourceRoot=repository,dependencyRoot=repository,resourceRoot,platform=process.platform,arch=process.arch,pythonExecutable,pythonForExtraction='python3',cacheRoot=path.join(repository,'.tmp/video-runtime-downloads')}){
+export async function prepareVideoRuntime({sourceRoot=repository,dependencyRoot=repository,resourceRoot,platform=process.platform,arch=process.arch,pythonExecutable,pythonForExtraction='python3',cacheRoot=path.join(repository,'.tmp/video-runtime-downloads'),reuseTools=false}){
   if(!path.isAbsolute(resourceRoot)||path.resolve(resourceRoot)===path.resolve(sourceRoot))throw new Error('视频运行资源须使用独立绝对目录');
   await verifyVideoSources(sourceRoot);
   const lock=JSON.parse(await fs.readFile(path.join(sourceRoot,'vendor/video/runtime-lock.json'),'utf8'));
@@ -66,10 +66,14 @@ export async function prepareVideoRuntime({sourceRoot=repository,dependencyRoot=
     if(sha(bytes)!==expected)throw new Error('视频资源缓存摘要不一致');return file;
   }
   for(const [name,tool] of Object.entries(configuration.tools)){
-    const archive=await download(`${name}-${tool.archiveSha256}.zip`,tool.url,tool.archiveSha256);
     const output=path.join(resourceRoot,'bin',name);
-    const script="import sys,zipfile,pathlib; z=zipfile.ZipFile(sys.argv[1]); i=z.getinfo(sys.argv[2]); assert i.file_size<200*1024*1024; pathlib.Path(sys.argv[3]).write_bytes(z.read(i))";
-    await execute(python,['-I','-B','-c',script,archive,tool.entry,output],{timeout:30000});
+    if (!reuseTools) {
+      const archive=await download(`${name}-${tool.archiveSha256}.zip`,tool.url,tool.archiveSha256);
+      const script="import sys,zipfile,pathlib; z=zipfile.ZipFile(sys.argv[1]); i=z.getinfo(sys.argv[2]); assert i.file_size<200*1024*1024; pathlib.Path(sys.argv[3]).write_bytes(z.read(i))";
+      await execute(python,['-I','-B','-c',script,archive,tool.entry,output],{timeout:30000});
+    } else if (await fs.realpath(output) !== output) {
+      throw new Error('已有视频程序指向随包目录外');
+    }
     if(sha(await fs.readFile(output))!==tool.binarySha256)throw new Error('视频程序解包摘要不一致');await fs.chmod(output,0o755);
     const {stdout}=await execute(output,['-L'],{timeout:10000,maxBuffer:65536});await fs.writeFile(path.join(resourceRoot,'video',`${name}-LICENSE.txt`),stdout);
   }
@@ -91,7 +95,10 @@ export async function prepareVideoRuntime({sourceRoot=repository,dependencyRoot=
   async function inventory(relative){for(const entry of (await fs.readdir(path.join(resourceRoot,relative),{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name))){const rel=`${relative}/${entry.name}`;if(!filtered(rel))continue;if(entry.isSymbolicLink())throw new Error('视频资源含符号链接');if(entry.isDirectory())await inventory(rel);else if(entry.isFile())files[rel]=sha(await fs.readFile(path.join(resourceRoot,rel)));}}
   for(const directory of ['scripts/video','vendor/video','tools/handdraw-production/assets','skills/ip-handdraw-video','node_modules/@napi-rs','video/python-packages','bin'])await inventory(directory);
   for(const name of ['ffmpeg','ffprobe']){const relative=`video/${name}-LICENSE.txt`;files[relative]=sha(await fs.readFile(path.join(resourceRoot,relative)));}
-  await fs.writeFile(marker,JSON.stringify({version:1,target,available:true,python:configuration.pythonSource,lockSha256:sha(JSON.stringify(lock)),files},null,2)+'\n',{flag:'wx'});
+  const bundledPython = path.relative(resourceRoot, python);
+  const pythonInManifest = !path.isAbsolute(bundledPython) && !bundledPython.split(path.sep).includes('..')
+    ? bundledPython.split(path.sep).join('/') : configuration.pythonSource;
+  await fs.writeFile(marker,JSON.stringify({version:1,target,available:true,python:pythonInManifest,lockSha256:sha(JSON.stringify(lock)),files},null,2)+'\n',{flag:'wx'});
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   await prepareVideoRuntime({resourceRoot:path.resolve(process.argv[2]),pythonExecutable:process.argv[3]});

@@ -14,6 +14,7 @@ pub(crate) mod browser_automation;
 pub(crate) mod echo_hooks;
 pub(crate) mod echo_hook_bundle;
 pub mod events;
+pub(crate) mod collab_executor;
 pub(crate) mod legacy_send;
 mod index;
 pub mod preview;
@@ -52,6 +53,13 @@ fn read_message_text(engine: &Engine, thread: &str, turn: &str, item: &str, befo
     }
     let link = index::links(engine)?.remove(thread);
     if mode == MessageText::SavedReply && link.is_none() { return Err("此会话尚未登记到工作台".into()); }
+    if mode == MessageText::SavedReply && link.as_ref().is_some_and(|link| {
+        let legacy = &link["syncContext"];
+        link["preparation"]["sync"].is_object()
+            || legacy["threadId"] == thread && legacy["turnId"] == turn && legacy["itemId"] == item
+    }) {
+        return Err("同步稿件请从原会话使用同步草稿保存入口".into());
+    }
     let server = engine.server()?;
     let data = server.request("thread/read", json!({"threadId":thread, "includeTurns":false}))?;
     if data["thread"]["id"] != thread || link.as_ref().is_some_and(|link| data["thread"]["cwd"] != link["cwd"]) {
@@ -123,6 +131,46 @@ fn visible_item_text(item: &Value, mode: MessageText) -> Option<String> {
         }
         _ => None,
     }
+}
+
+pub(crate) fn collaboration_link(engine: &Engine, thread: &str) -> Result<Option<Value>, String> {
+    let mut matched = index::records(engine)?.into_iter().filter(|link| link["threadId"] == thread);
+    let link = matched.next();
+    if matched.next().is_some() { return Err("协作会话登记存在重复身份".into()); }
+    Ok(link)
+}
+
+pub(crate) fn collaboration_has_host_children(engine: &Engine, thread: &str) -> Result<bool, String> {
+    Ok(index::records(engine)?.iter().any(|link| {
+        let task = &link["hostTask"];
+        task["parentThreadId"] == thread && (!task["turnId"].is_string()
+            || !matches!(task["status"].as_str(), Some("completed" | "errored" | "interrupted")))
+    }))
+}
+
+pub(crate) fn collaboration_host_children(engine: &Engine, thread: &str, inherited: &[Value]) -> Result<Vec<Value>, String> {
+    let links = index::records(engine)?;
+    let mut children = Vec::new();
+    for link in &links {
+        let child = &link["hostTask"];
+        if !child["id"].is_string() || !child["turnId"].is_string() || !link["threadId"].is_string() {
+            continue;
+        }
+        if child["parentThreadId"] != thread && !inherited.iter().any(|reference| {
+            reference["taskId"] == child["id"] && reference["childThreadId"] == link["threadId"]
+                && reference["parentThreadId"] == child["parentThreadId"] && reference["turnId"] == child["turnId"] && reference["cwd"] == child["cwd"]
+        }) { continue; }
+        let mut row = json!({"taskId":child["id"],"childThreadId":link["threadId"]});
+        for key in ["parentThreadId","parentTurnId","requestId","turnId","cwd","provider","model","effort","writableFiles","name","status"] {
+            if let Some(value) = child.get(key) { row[key] = value.clone(); }
+        }
+        if let Some(project) = link.get("projectId").or_else(|| links.iter().find(|parent| parent["threadId"] == child["parentThreadId"] && parent["cwd"] == child["cwd"]).and_then(|parent| parent.get("projectId"))) {
+            row["projectId"] = project.clone();
+        }
+        children.push(row);
+    }
+    children.sort_by(|a, b| a["taskId"].as_str().cmp(&b["taskId"].as_str()));
+    Ok(children)
 }
 
 pub fn is_thread_id(id: &str) -> bool {

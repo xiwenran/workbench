@@ -47,7 +47,7 @@ pub(super) struct Page<'a> {
 
 impl Editor {
     pub(crate) fn preview(&mut self, app_data: &Path, input: &Value) -> Result<Value, String> {
-        self.preview_contents(app_data, input, true, false)
+        self.preview_contents(app_data, input, true, None)
     }
 
     pub(super) fn preview_exact(
@@ -55,15 +55,16 @@ impl Editor {
         app_data: &Path,
         input: &Value,
     ) -> Result<Value, String> {
-        self.preview_contents(app_data, input, false, false)
+        self.preview_contents(app_data, input, false, None)
     }
 
-    pub(super) fn preview_current(
+    pub(super) fn preview_zone(
         &mut self,
         app_data: &Path,
         input: &Value,
+        zone: &str,
     ) -> Result<Value, String> {
-        self.preview_contents(app_data, input, false, true)
+        self.preview_contents(app_data, input, false, Some(zone))
     }
 
     fn preview_contents(
@@ -71,7 +72,7 @@ impl Editor {
         app_data: &Path,
         input: &Value,
         normalize: bool,
-        current_only: bool,
+        zone: Option<&str>,
     ) -> Result<Value, String> {
         if !input.as_object().is_some_and(|fields| fields.len() == 5) {
             return Err("正文编辑参数无效".into());
@@ -99,9 +100,13 @@ impl Editor {
         if contents.len() as u64 > MAX_TEXT {
             return Err("正文超过 1 MiB".into());
         }
-        if current_only {
-            if current_context(&page.text)? != current_context(&contents)? {
-                return Err("当前状态区更新必须保留区块标记和区外原文".into());
+        if let Some(zone) = zone {
+            let before = zone_bounds(&page.text, zone)?;
+            let after = zone_bounds(&contents, zone)?;
+            if page.text[..before.start] != contents[..after.start]
+                || page.text[before.end..] != contents[after.end..]
+            {
+                return Err("同步区更新必须保留区块标记和区外原文".into());
             }
         } else if blocks(&page.text)? != blocks(&contents)? {
             return Err("同步生成区须通过区块更新，正文编辑只保存区外内容".into());
@@ -513,12 +518,12 @@ fn blocks(content: &str) -> Result<Vec<&str>, String> {
         .collect())
 }
 
-fn current_context(content: &str) -> Result<(&str, &str), String> {
+pub(super) fn zone_bounds(content: &str, zone: &str) -> Result<Range<usize>, String> {
     let range = block_ranges(content)?
         .into_iter()
-        .find(|(name, _)| *name == "current")
+        .find(|(name, _)| *name == zone)
         .map(|(_, range)| range)
-        .ok_or("当前状态区不存在")?;
+        .ok_or("指定同步区不存在")?;
     let block = &content[range.clone()];
     let start = block.find(['\r', '\n']).ok_or("当前状态区标记无效")?;
     let first_end = start
@@ -532,10 +537,7 @@ fn current_context(content: &str) -> Result<(&str, &str), String> {
         .rfind(['\r', '\n'])
         .ok_or("当前状态区标记无效")?
         + 1;
-    Ok((
-        &content[..range.start + first_end],
-        &content[range.start + last_start..],
-    ))
+    Ok(range.start + first_end..range.start + last_start)
 }
 
 fn block_ranges(content: &str) -> Result<Vec<(&str, Range<usize>)>, String> {
@@ -624,6 +626,11 @@ fn block_ranges(content: &str) -> Result<Vec<(&str, Range<usize>)>, String> {
 mod tests {
     use super::*;
     use crate::workspace::knowledge::{register, SelectedRoot};
+
+    fn current_context(content: &str) -> Result<(&str, &str), String> {
+        let range = zone_bounds(content, "current")?;
+        Ok((&content[..range.start], &content[range.end..]))
+    }
 
     #[test]
     fn current_preview_requires_identical_markers_and_outside_bytes() {

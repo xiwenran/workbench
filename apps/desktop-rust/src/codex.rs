@@ -433,6 +433,30 @@ impl AppServer {
         nonce: &str,
         result: Value,
     ) -> Result<(), String> {
+        self.respond_scoped_approval(app_data, thread_id, request_id, nonce, result, None)
+    }
+
+    pub(crate) fn collaboration_questions(&self, thread: &str, turn: &str) -> Result<Vec<Value>, String> {
+        let state = self.state.lock().map_err(|_| "内置引擎连接状态无效")?;
+        if state.closed {
+            return Err("审批连接已失效，请重新查看请求".into());
+        }
+        Ok(state.approvals.iter().filter_map(|(id, request)| {
+            (!request.answered && request.method == "item/tool/requestUserInput"
+                && request.params["threadId"] == thread && request.params["turnId"] == turn)
+                .then(|| json!({"requestId":id,"connectionNonce":self.connection_nonce,"method":request.method,
+                    "params":{"threadId":thread,"turnId":turn,"questions":request.params["questions"]}}))
+        }).collect())
+    }
+
+    pub(crate) fn collaboration_answer_resolved(&self, thread: &str, turn: &str, request: &str) -> bool {
+        self.state.lock().is_ok_and(|state| state.journal.answered(thread, turn, request))
+    }
+
+    pub(crate) fn respond_scoped_approval(
+        &self, app_data: &Path, thread_id: &str, request_id: &str,
+        nonce: &str, result: Value, collaboration_turn: Option<&str>,
+    ) -> Result<(), String> {
         let mut state = self.state.lock().map_err(|_| "内置引擎连接状态无效")?;
         if state.closed || self.connection_nonce != nonce {
             return Err("审批连接已失效，请重新查看请求".into());
@@ -443,6 +467,8 @@ impl AppServer {
             .filter(|request| {
                 !request.answered && !request.opening_verification
                     && request.params["threadId"].as_str() == Some(thread_id)
+                    && collaboration_turn.is_none_or(|turn| request.method == "item/tool/requestUserInput"
+                        && request.params["turnId"] == turn)
             })
             .ok_or("审批请求不存在或不属于此会话")?;
         approval::validate(&request.method, &request.params, &result)?;
@@ -455,8 +481,9 @@ impl AppServer {
             )?;
         }
         let native_id = request.id.clone();
+        self.write(json!({ "id": native_id, "result": result }))?;
         request.answered = true;
-        self.write(json!({ "id": native_id, "result": result }))
+        Ok(())
     }
 
     pub fn request(&self, method: &str, params: Value) -> PendingResult {
@@ -564,10 +591,22 @@ fn receive(
                 event["requestId"] = Value::String(key);
             } else if method == "serverRequest/resolved" {
                 if let Some(key) = request_key(&params["requestId"]) {
-                    if let Some(original) = state.approvals.remove(&key) {
+                    let matches = state.approvals.get(&key).is_some_and(|original|
+                        original.id == params["requestId"]
+                            && (params["threadId"].is_null() || original.params["threadId"] == params["threadId"])
+                            && (params["turnId"].is_null() || original.params["turnId"].is_null()
+                                || original.params["turnId"] == params["turnId"]));
+                    if let Some(original) = matches.then(|| state.approvals.remove(&key)).flatten() {
                         if event["params"]["threadId"].is_null() {
                             if let Some(thread) = original.params["threadId"].as_str() {
                                 event["params"]["threadId"] = thread.into();
+                            }
+                        }
+                        if original.method == "item/tool/requestUserInput" && original.answered {
+                            if let Some(turn) = original.params["turnId"].as_str()
+                                .filter(|turn| params["turnId"].is_null() || params["turnId"] == *turn)
+                            {
+                                state.journal.record_answer(&original.params["threadId"], turn, &key);
                             }
                         }
                     }

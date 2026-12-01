@@ -22,6 +22,8 @@ pub const COMMANDS: &[&str] = &[
     "workbench_product_settings",
     "workbench_register_knowledge",
     "workbench_pick_knowledge_initialization_parent",
+    "workbench_pick_knowledge_sync_source",
+    "workbench_confirm_collaboration",
     "workbench_confirm_github_backup",
     "workbench_configure_wechat_receiver",
     "workbench_workspace_git_action",

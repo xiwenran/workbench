@@ -41,7 +41,7 @@ export interface KnowledgeSearch {
 export interface KnowledgeDocument { path: string; name: string; content: string; size: number; modifiedAt: string }
 
 export class KnowledgeApiError extends Error {
-  constructor(message: string, public readonly code?: string, public readonly partialCreatedPaths: string[] = [], public readonly target?: string, public readonly stage?: KnowledgeSaveError["stage"]) { super(message); }
+  constructor(message: string, public readonly code?: string, public readonly partialCreatedPaths: string[] = [], public readonly target?: string, public readonly stage?: KnowledgeSaveError["stage"], public readonly backupPath?: string, public readonly receiptPath?: string, public readonly status?: number) { super(message); }
 }
 async function request<T>(method: string, action: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const readSignal = method === "GET" ? AbortSignal.any([AbortSignal.timeout(15000), ...(signal ? [signal] : [])]) : undefined;
@@ -53,8 +53,8 @@ async function request<T>(method: string, action: string, body?: unknown, signal
       ...(body === undefined ? {} : { body: JSON.stringify(body) })
     });
     if (!response.ok) {
-      const result = await response.json().catch(() => null) as { error?: string; code?: string; partialCreatedPaths?: string[]; target?: string; stage?: KnowledgeSaveError["stage"] } | null;
-      throw new KnowledgeApiError(result?.error || "知识库读取失败，请重试。", result?.code, result?.partialCreatedPaths, result?.target, result?.stage);
+      const result = await response.json().catch(() => null) as { error?: string; code?: string; partialCreatedPaths?: string[]; target?: string; stage?: KnowledgeSaveError["stage"]; backupPath?: string; receiptPath?: string } | null;
+      throw new KnowledgeApiError(result?.error || "知识库读取失败，请重试。", result?.code, result?.partialCreatedPaths, result?.target, result?.stage, result?.backupPath, result?.receiptPath, response.status);
     }
     return await response.json() as T;
   } catch (error) {
@@ -208,8 +208,11 @@ export const knowledgeApi = {
   editPreview: (input: { path: string; expectedSourceSha256: string; expectedDocumentId: string; expectedLibraryId: string }) => request<import('@core/knowledge-page-editor.js').KnowledgeEditPreview>('POST', 'editor/preview', input),
   editConfirm: (input: { previewId: string; expectedPreviewHash: string; confirmed: true }) => request<{ status: 'saved'; path: string; sha256: string; recoveryId: string; warning?: string }>('POST', 'editor/confirm', input),
   syncRoutes: () => request<EchoSyncRoutes>("GET", "sync/routes"),
+  pickSyncSource: () => tauriInvoke<{ root: string } | null>("workbench_pick_knowledge_sync_source"),
+  startSyncDraft: (input: { projectId: string; routeId: string }) => request<KnowledgePreparationHandoff>("POST", "sync/start", input),
+  saveSyncDraft: (input: { projectId: string; runId: string; threadId: string; turnId: string; itemId: string; expectedTextSha256: string; confirmed: true }) => request<import("../components/KnowledgeSavePanel.js").KnowledgeSaveHandoff>("POST", "sync/draft", input),
   syncPreview: (input: { projectId: string; contentId: string; routeId: string }) => request<EchoSyncPreview>("POST", "sync/preview", input),
-  syncConfirm: (input: KnowledgeSaveConfirmInput) => request<KnowledgeSaveResult>("POST", "sync/confirm", input),
+  syncConfirm: (input: KnowledgeSaveConfirmInput) => request<KnowledgeSaveResult & { backupPath?: string; receiptPath?: string }>("POST", "sync/confirm", input),
   sortPreference: async () => {
     if (useRustKnowledgeEndpoints()) {
       const data = await fetchNormalizedLibraries();
@@ -301,12 +304,14 @@ export const knowledgeApi = {
           health: active ? { ok: true } : { ok: false, error: "当前尚未启用知识库，请点击下方连接或选择知识库。" }
         };
       } catch (err) {
+        if (signal?.aborted || (err instanceof KnowledgeApiError && err.code === "KNOWLEDGE_READ_TIMEOUT")) throw err;
         return { configured: false, connection: null, health: { ok: false, error: err instanceof Error ? err.message : "知识库状态读取失败" } };
       }
     }
     try {
       return await request<KnowledgeStatus>("GET", "status", undefined, signal);
-    } catch {
+    } catch (err) {
+      if (!(err instanceof KnowledgeApiError && err.status === 404)) throw err;
       const data = await fetchNormalizedLibraries(signal);
       const list = data.libraries;
       const active = list.find(item => item.id === data.activeId) ?? list.find(item => item.enabled) ?? list[0] ?? null;

@@ -805,6 +805,111 @@ pub async fn workbench_pick_knowledge_initialization_parent(
 }
 
 #[tauri::command]
+pub async fn workbench_pick_knowledge_sync_source(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+) -> Result<Option<Value>, String> {
+    verify_origin(&window, &origin)?;
+    let Some(folder) = rfd::AsyncFileDialog::new()
+        .set_title("选择固定同步的规则来源项目")
+        .set_parent(&window)
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    verify_origin(&window, &origin)?;
+    let connect = host.lock().map_err(|_| "工作台服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?
+        .connect_knowledge_sync_source(folder.path().to_owned());
+    tauri::async_runtime::spawn_blocking(connect).await
+        .map_err(|_| "规则来源登记未完成")?
+        .map(Some)
+}
+
+#[tauri::command]
+pub(crate) async fn workbench_confirm_collaboration(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    current: State<'_, WindowConversation>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    thread_id: String,
+    input: Value,
+) -> Result<Option<Value>, String> {
+    verify_origin(&window, &origin)?;
+    current.require(&thread_id)?;
+    let read = host.lock().map_err(|_| "工作台服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?
+        .collaboration_preview_for_window(thread_id.clone(), input.clone());
+    let shown = match tauri::async_runtime::spawn_blocking(read).await.map_err(|_| "协作范围不可读取")? {
+        Ok(preview) => preview,
+        Err(message) => return Ok(Some(json!({"rejected":true,"error":message}))),
+    };
+    verify_origin(&window, &origin)?;
+    current.require(&thread_id)?;
+    let (title, detail) = collaboration_description(&shown)?;
+    let mut dialog = rfd::AsyncMessageDialog::new().set_parent(&window)
+        .set_title(title).set_description(detail);
+    #[cfg(target_os = "macos")]
+    {
+        dialog = dialog.set_buttons(rfd::MessageButtons::OkCancelCustom("取消".into(), title.into()));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        dialog = dialog.set_buttons(rfd::MessageButtons::YesNo);
+    }
+    let decision = dialog.show().await;
+    #[cfg(target_os = "macos")]
+    let approved = matches!(decision, rfd::MessageDialogResult::Custom(ref label) if label == title);
+    #[cfg(not(target_os = "macos"))]
+    let approved = decision == rfd::MessageDialogResult::Yes;
+    if !approved { return Ok(None); }
+    verify_origin(&window, &origin)?;
+    current.require(&thread_id)?;
+    let apply = host.lock().map_err(|_| "工作台服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?
+        .confirm_collaboration_from_window(thread_id.clone(), input, shown);
+    let selected = current.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        selected.require(&thread_id)?;
+        apply()
+    }).await.map_err(|_| "协作确认结果待核对，请查看本次操作")?.map(Some)
+}
+
+fn collaboration_description(preview: &Value) -> Result<(&'static str, String), String> {
+    let contract = &preview["contract"];
+    let text = |field: &str| contract[field].as_str().ok_or("任务合同不完整");
+    let list = |field: &str| -> Result<String, String> {
+        let items = contract[field].as_array().ok_or("任务合同不完整")?.iter()
+            .map(|item| item.as_str().ok_or("任务合同不完整"))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(items.join("\n"))
+    };
+    let files = list("writableFiles")?;
+    let mut detail = format!("{}\n\n目标：{}\n执行目录：{}\n\n材料\n{}\n\n可写文件\n{}\n\n完成条件\n{}\n\n结果位置\n{}",
+        text("name")?, text("goal")?, preview["cwd"].as_str().ok_or("原项目目录无效")?,
+        list("references")?, if files.is_empty() { "只读" } else { &files },
+        list("completionCriteria")?, list("resultLocations")?);
+    let title = match preview["action"].as_str() {
+        Some("controller-handoff") => "确认移交主控",
+        Some("executor-handoff") => "确认交给新会话继续",
+        None | Some("create") => "确认创建并派发",
+        _ => return Err("无法核对此协作操作".into()),
+    };
+    if let Some(handoff) = preview["handoff"].as_object() {
+        let summary = handoff.get("summary").and_then(Value::as_str).ok_or("接续说明不完整")?;
+        let next = handoff.get("nextStep").and_then(Value::as_str).ok_or("接续说明不完整")?;
+        let thread = handoff.get("sourceThreadId").and_then(Value::as_str).ok_or("原接续会话不可核对")?;
+        let turn = handoff.get("sourceTurnId").and_then(Value::as_str).ok_or("原接续回合不可核对")?;
+        let pending = handoff.get("unresolvedOperations").and_then(Value::as_array).ok_or("接续说明不完整")?
+            .iter().map(|item| item.as_str().ok_or("接续说明不完整")).collect::<Result<Vec<_>, _>>()?;
+        detail.push_str(&format!("\n\n原会话 {thread}\n原回合 {turn}\n\n接续现场\n{summary}\n\n下一步\n{next}\n\n待核对的原操作\n{}", pending.join("\n")));
+    }
+    Ok((title, detail))
+}
+
+#[tauri::command]
 pub async fn workbench_register_knowledge(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,

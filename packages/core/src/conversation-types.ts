@@ -228,12 +228,13 @@ export interface KnowledgePreparationBinding {
   contractVersion: 1;
   engineVersion: import("./codex-engine-version.js").CodexEngineVersion;
   requestId: string;
-  workflowId: "obsidian-capture" | "obsidian-intake" | "obsidian-wiki";
+  workflowId: "obsidian-capture" | "obsidian-intake" | "obsidian-wiki" | "obsidian-sync";
   connection: import("./knowledge-library.js").KnowledgeConnection;
   rule: { name: string; path: string; sha256: string };
   companion: { id: "writing-methodology"; path: string; sha256: string; bytes: number };
   ingest?: import("./knowledge-ingest-types.js").KnowledgeIngestBinding;
   intake?: import("./knowledge-intake-types.js").KnowledgeIntakeBinding;
+  sync?: { runId: string; projectId: string };
 }
 
 export interface CaptureRecordSuggestion {

@@ -30,13 +30,13 @@ const inside = (root: string, target: string) => target.startsWith(root + path.s
 const hash = (value: Buffer | string) => createHash('sha256').update(value).digest('hex');
 
 /** Only declarative Autopilot data and project-owned local assets reach the renderer. */
-export async function validateVideoRenderInput(input: VideoRenderInput): Promise<string> {
+export async function validateVideoRenderInput(input: VideoRenderInput, manifestData?: unknown): Promise<string> {
   const root = await fs.realpath(input.projectRoot);
   const manifest = await fs.realpath(input.manifestPath);
   if (!inside(root, manifest)) throw new Error('视频清单必须位于本视频项目内');
   if (input.runId && !/^[a-zA-Z0-9_-]{1,80}$/.test(input.runId)) throw new Error('无效渲染批次');
   if (input.previewSeconds !== undefined && (!Number.isFinite(input.previewSeconds) || input.previewSeconds <= 0 || input.previewSeconds > 600)) throw new Error('预览时长必须在 0 到 600 秒之间');
-  const data = JSON.parse(await fs.readFile(manifest, 'utf8'));
+  const data = manifestData ?? JSON.parse(await fs.readFile(manifest, 'utf8'));
   const resource = input.runtimeRoot ?? repository;
   let materialRoot = resource;
   const style = { autopilot: 'B1', handdraw: 'HANDDRAW', material: 'MATERIAL' }[input.renderer ?? 'autopilot'];
@@ -71,9 +71,11 @@ export async function validateVideoRenderInput(input: VideoRenderInput): Promise
       if (!inside(path.join(resource, 'vendor/video/stickman/assets/b1'), bundled)) throw new Error('内置素材路径越界');
       fingerprints.push(hash(await fs.readFile(bundled))); continue;
     }
-    const resolved = await fs.realpath(path.resolve(path.dirname(manifest), file));
-    if (!inside(root, resolved)) throw new Error('素材路径越过本视频项目');
-    if (!(await fs.stat(resolved)).isFile()) throw new Error('素材必须为文件');
+    const candidate = path.resolve(path.dirname(manifest), file);
+    const resolved = await fs.realpath(candidate);
+    if (!inside(root, resolved) || resolved !== candidate) throw new Error('素材路径越过本视频项目或指向链接');
+    const entry = await fs.stat(resolved);
+    if (!entry.isFile() || entry.nlink !== 1) throw new Error('素材必须为归属本视频的普通文件');
     fingerprints.push(hash(await fs.readFile(resolved)));
   }
   for (const owned of ['renders']) {

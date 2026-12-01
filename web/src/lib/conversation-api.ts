@@ -137,7 +137,6 @@ export const conversationApi = {
   collectAuxWorker: (id: string, runId: string) => request<AuxJob>(`${base}/${encodeURIComponent(id)}/aux-workers/${encodeURIComponent(runId)}/collect`, "POST", {}),
   stopAuxWorker: (id: string, runId: string) => request<AuxJob>(`${base}/${encodeURIComponent(id)}/aux-workers/${encodeURIComponent(runId)}/stop`, "POST", {}),
   listCollaborationOutcomes(id: string) {
-    if (isTauriRuntime()) return Promise.resolve({ outcomes: [] } as unknown as Awaited<ReturnType<ConversationService["listCollaborationOutcomes"]>>);
     return request<Awaited<ReturnType<ConversationService["listCollaborationOutcomes"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/outcomes`, "GET");
   },
   prepareCollaborationOutcome(id: string, taskId: string, input: Parameters<ConversationService["prepareCollaborationOutcome"]>[2]) {
@@ -164,7 +163,6 @@ export const conversationApi = {
     return request<{cancelled:true}>(`${base}/${encodeURIComponent(id)}/collaboration/cancel-preview`, "POST", {previewId});
   },
   readCollaboration(id: string, signal?: AbortSignal) {
-    if (isTauriRuntime()) return Promise.resolve({ tasks: [], questions: [], outcomes: [], pendingPreviews: [] } as unknown as Awaited<ReturnType<ConversationService["readCollaboration"]>>);
     return request<Awaited<ReturnType<ConversationService["readCollaboration"]>>>(`${base}/${encodeURIComponent(id)}/collaboration`, "GET", undefined, signal);
   },
   sendCollaboration(id: string, taskId: string, input: Parameters<ConversationService["sendCollaboration"]>[2]) {

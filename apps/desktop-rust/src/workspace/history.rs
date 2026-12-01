@@ -56,6 +56,7 @@ struct Item {
     confirmed: bool,
     timestamp: u64,
     files: Vec<PathBuf>,
+    origin: Option<Value>,
 }
 
 pub(crate) fn list(workspace: &Workspace) -> Result<Value, Box<dyn Error>> {
@@ -340,9 +341,29 @@ fn summary(source: &Source, item: &Item) -> Value {
     let files: Vec<_> = item.files.iter().map(|path| {
         json!({"name":path.file_name().and_then(|name| name.to_str()), "image":image_mime(path).is_some()})
     }).collect();
-    json!({"id":item.id, "title":item.title, "kind":item.kind, "tool":item.tool,
+    let mut value = json!({"id":item.id, "title":item.title, "kind":item.kind, "tool":item.tool,
         "projectId":source.id, "projectName":source.name, "timestamp":item.timestamp,
-        "status": if item.confirmed { "confirmed" } else { "draft" }, "files":files})
+        "status": if item.confirmed { "confirmed" } else { "draft" }, "files":files});
+    if let Some(origin) = &item.origin { value["source"] = origin.clone(); }
+    value
+}
+
+fn reply_origin(meta: &Value) -> Option<Value> {
+    let source = &meta["source"];
+    let mut origin = serde_json::Map::new();
+    for key in ["threadId", "turnId", "itemId"] {
+        let id = source[key].as_str().filter(|id| !id.is_empty() && id.chars().count() <= 500)?;
+        origin.insert(key.into(), id.into());
+    }
+    let mut context = serde_json::Map::new();
+    for key in ["routeId", "sourceFileSha256", "mapFingerprint", "targetZoneSha256"] {
+        if let Some(hash) = source["hostSyncContext"][key].as_str().filter(|hash| hash.len() == 64
+            && hash.bytes().all(|byte| byte.is_ascii_hexdigit())) {
+            context.insert(key.into(), hash.into());
+        }
+    }
+    if context.len() == 4 { origin.insert("hostSyncContext".into(), Value::Object(context)); }
+    Some(Value::Object(origin))
 }
 
 fn sources(workspace: &Workspace) -> Result<(Vec<Source>, Vec<String>), Box<dyn Error>> {
@@ -434,6 +455,7 @@ fn read_source(source: &Source) -> Result<(Dir, Vec<Item>), Box<dyn Error>> {
             confirmed: false,
             timestamp,
             files: vec![normalized],
+            origin: None,
         });
     }
     let saved = Path::new("content/items");
@@ -466,6 +488,7 @@ fn read_source(source: &Source) -> Result<(Dir, Vec<Item>), Box<dyn Error>> {
                 confirmed: meta["status"] == "confirmed",
                 timestamp,
                 files: vec![text],
+                origin: reply_origin(&meta),
             });
         }
     }
@@ -513,6 +536,7 @@ fn read_source(source: &Source) -> Result<(Dir, Vec<Item>), Box<dyn Error>> {
             confirmed: false,
             timestamp,
             files: files.images,
+            origin: None,
         });
     }
     let tools = Path::new("text-tools");
@@ -547,6 +571,7 @@ fn read_source(source: &Source) -> Result<(Dir, Vec<Item>), Box<dyn Error>> {
                 confirmed: false,
                 timestamp,
                 files: vec![path],
+                origin: None,
             });
         }
     }

@@ -8,6 +8,7 @@ import { stageWechatRuntime } from './stage-wechat-runtime.mjs';
 import { stageBrowserAutomation } from './stage-browser-automation.mjs';
 import { stageYouTubeRuntime } from './stage-youtube-runtime.mjs';
 import { stageLegacyEcho } from './stage-legacy-echo.mjs';
+import { stageControlledVideo } from './stage-controlled-video.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const desktop = path.join(root, 'apps/desktop-rust');
@@ -46,6 +47,8 @@ const sourceModified = execFileSync('git', ['status', '--porcelain', '--untracke
   'packages/core/src/browser-automation-service.ts', 'packages/core/src/browser-automation-runtime.ts',
   'packages/core/src/browser-automation-transport.ts', 'packages/core/src/browser-automation-types.ts',
   'resources/echo-hook-sources', 'packages/core/src/echo-hook-package.ts', 'packages/core/src/echo-hook-runner.py',
+  'scripts/video', 'vendor/video', 'tools/material-video', 'scripts/prepare-video-runtime.mjs',
+  'packages/core/src/video-*.ts',
   'scripts/prepare-wechat-chat-share.mjs',
   'packages/core/src/social-research/youtube-runtime-pins.json'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
 const version = `v${config.version} (${sourceCommit})`;
@@ -210,7 +213,9 @@ try {
       });
     }
   }
-  if (availableVideo) {
+  if (availableVideo && mac && production) {
+    candidate.videoRenderer = await stageControlledVideo(root, resources, mediaRoot);
+  } else if (availableVideo) {
     const included = {};
     for (const name of videoFiles) {
       if (!/^[a-f0-9]{64}$/.test(video.files?.[name] ?? '')) throw new Error(`视频资源清单缺项：${name}`);

@@ -13,7 +13,7 @@ export type VideoVoiceEmotion = 'auto' | 'calm';
 export interface VideoVoiceQuote {
   id: string; label: string; model: 'speech-2.8-turbo'; emotion: VideoVoiceEmotion;
   maxRmb: number; firstUseFeeRmb: number; textFeeRmb: number; uncachedPhrases: number;
-  totalPhrases: number; expiresAt: string; priceChecked: string;
+  totalPhrases: number; expiresAt: string; priceChecked: string; unavailableReason?: string;
 }
 export interface VideoDrawingPart { id: string; polygon: number[][] }
 export interface VideoSourceRect { x: number; y: number; w: number; h: number }
@@ -33,7 +33,7 @@ export function videoShotHasPicture(template: VideoTemplate, shot: VideoShot): b
 export interface VideoSource { id: string; kind: 'text' | 'link' | 'knowledge'; title: string; text: string; url?: string; knowledgePath?: string; knowledgeSection?: string; knowledgeExcerpt?: string; sourceSha256?: string; sha256: string }
 export interface VideoAsset { id: string; kind: 'image' | 'audio'; path: string; sha256: string; bytes: number; createdAt: string; threadId?: string; turnId?: string;sourceUrl?:string }
 export interface VideoCaption { start: number; end: number; text: string }
-export interface VideoJob { id: string; kind: 'plan' | 'chat' | 'image' | 'voice' | 'render'; state: 'running' | 'complete' | 'failed' | 'unknown' | 'cancelled'; revision: number;recoveryRevision?:number; shotId?: string; shotIds?: string[]; completedShotIds?: string[]; stage?:'drawing-parts'|'character-layers'; threadId?: string; turnId?: string; submitted?: boolean;modelCompleted?:boolean; startedAt: string; finishedAt?: string; error?: string;diagnosticPath?:string }
+export interface VideoJob { id: string; kind: 'plan' | 'chat' | 'image' | 'voice' | 'render'; state: 'running' | 'complete' | 'failed' | 'unknown' | 'cancelled'; revision: number;recoveryRevision?:number; shotId?: string; shotIds?: string[]; completedShotIds?: string[]; stage?:'drawing-parts'|'character-layers'; threadId?: string; turnId?: string; submitted?: boolean;modelCompleted?:boolean; startedAt: string; finishedAt?: string; error?: string;diagnosticPath?:string; outputKind?: 'preview' | 'final'; fingerprint?: string }
 export interface VideoOutput { kind: 'preview' | 'final'; revision: number; video: string; cover: string; subtitles: string; report: string; fingerprint: string; createdAt: string }
 export interface VideoDocument {
   version: 1; id: string; projectId: string; title: string; brief: string; audience: string;

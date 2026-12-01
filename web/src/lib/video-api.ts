@@ -10,6 +10,14 @@ export interface VideoWorkspace {
 }
 export interface VideoUsage {threads:Array<{threadId:string;purpose:'creation'|'image';model:string;effort:string;requests:number;usage:import('@core/conversation-usage.js').ConversationTokenUsage|null;reason?:string}>;reason?:string}
 export interface VideoTopics {items:Array<{jobId:string;index:number;title:string;author:string|null;url:string|null;observedAt:string;hasText:boolean}>;reason?:string}
+export interface VideoImageQuote {
+  id: string;
+  revision: number;
+  ratio: VideoDocument['ratio'];
+  shots: Array<{ id: string; number: number; generate: boolean; prompt: string }>;
+  referenceHashes: string[];
+  fallbackReference?: { title: string; url: string; sha256: string };
+}
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const multipart = body instanceof FormData;
   const response = await fetch(`/api/videos${path}`, {
@@ -28,6 +36,10 @@ const path = (id: string) => `/${encodeURIComponent(id)}`;
 export const videoApi = {
   voiceQuote:(projectId:string,id:string,revision:number,emotion:VideoVoiceEmotion)=>request<VideoVoiceQuote>('POST',`${path(id)}/voice/quote`,{projectId,revision,emotion}),
   voice:(projectId:string,id:string,revision:number,confirmation:{quoteId:string;approvedMaxRmb:number;emotion:VideoVoiceEmotion})=>request<VideoDocument>('POST',`${path(id)}/voice`,{projectId,revision,confirmation}),
+  imageQuote: (projectId: string, id: string, revision: number, shotId?: string) =>
+    request<VideoImageQuote>('POST', `${path(id)}/images/quote`, { projectId, revision, shotId }),
+  images: (projectId: string, id: string, revision: number, quoteId: string, shotId?: string) =>
+    request<VideoDocument>('POST', `${path(id)}/images`, { projectId, revision, shotId, confirmation: { id: quoteId } }),
   workspace: (projectId: string) => request<VideoWorkspace>('GET', `/workspace${scope(projectId)}`),
   topics:(projectId:string)=>request<VideoTopics>('GET',`/topics${scope(projectId)}`),
   topic:(projectId:string,id:string,revision:number,jobId:string,index:number)=>request<VideoDocument>('POST',`${path(id)}/topic`,{projectId,revision,jobId,index}),
