@@ -27,7 +27,8 @@ const currentChecks = [
 const currentSources = {
   ...Object.fromEntries(Object.entries(ECHO_WORKFLOW_HOOK_SOURCES).filter(([name]) =>
     currentChecks.some(check => check.script === name)
-    || ['scripts/pre-push-sanitize.sh', 'scripts/shared/lib-resolve-target-repo.sh', 'scripts/shared/lib-resolve-target-repo.py'].includes(name))),
+    || ['scripts/shared/pretool-git-push-sanitize.sh', 'scripts/pre-push-sanitize.sh',
+      'scripts/shared/lib-resolve-target-repo.sh', 'scripts/shared/lib-resolve-target-repo.py'].includes(name))),
   [sensitivePaths]: '54f70af1dec4d68f4821d7d514928ac5e2ac306fac83999a104d67fe8a18bba6',
 };
 

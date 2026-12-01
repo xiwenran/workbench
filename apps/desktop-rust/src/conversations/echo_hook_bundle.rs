@@ -153,7 +153,7 @@ fn known_sources(version: u64, manifest: &[u8], sources: &Value) -> bool {
         .filter(|byte| !byte.is_ascii_whitespace())
         .collect::<Vec<_>>();
     let known: &[&str] = if version == 3 {
-        &["f17b1e4040c3465145687e14e7bf95d0a964725eae1db3b24f5dae280f424da7"]
+        &["ff99484d5b096555fc12d8031202a56513cf7acefac91517625f40ba26216ad8"]
     } else if version == 1 {
         &[
             "47dc9617a0a6250a7f50163bc643e7d9a350ae421a048a9879f7fb0282c1df43",

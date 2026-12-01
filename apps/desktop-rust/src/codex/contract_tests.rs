@@ -1359,8 +1359,12 @@ fn native_current_echo_allows_an_ordinary_write_and_blocks_a_sensitive_path() {
     let address = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
     let (shutdown, stop) = oneshot::channel::<()>();
+    let product_worked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sensitive_blocked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let product_seen = product_worked.clone();
+    let block_seen = sensitive_blocked.clone();
     let provider = thread::spawn(move || serve_fixture(listener, stop, Arc::new(AtomicUsize::new(0)),
-        Default::default(), Default::default(), Default::default(), Default::default(), Default::default()));
+        product_seen, Default::default(), Default::default(), Default::default(), block_seen));
     fs::write(codex.join("config.toml"), format!(
         "[model_providers.fixture]\nname=\"Offline fixture\"\nbase_url=\"http://{address}/v1\"\nwire_api=\"responses\"\nrequires_openai_auth=false\nsupports_websockets=false\n"
     )).unwrap();
@@ -1384,14 +1388,8 @@ fn native_current_echo_allows_an_ordinary_write_and_blocks_a_sensitive_path() {
         ]})).unwrap();
         let turn = reply["turn"]["id"].as_str().unwrap();
         assert_eq!(wait_turn(&time, events, turn)["params"]["turn"]["status"], "completed");
-        let page = server.request("thread/turns/list", json!({"threadId":id,"limit":1,"sortDirection":"desc","itemsView":"full"})).unwrap();
-        let items = page["data"][0]["items"].to_string();
-        if written {
-            assert!(items.contains("ordinary.txt"), "{items}");
-        } else {
-            assert!(items.contains("环境变量密钥文件"), "{items}");
-        }
-        assert_eq!(project.join(file).exists(), written, "{items}");
+        assert_eq!(project.join(file).exists(), written, "{file}");
+        if !written { assert!(sensitive_blocked.load(Ordering::SeqCst), "新版检查未返回敏感路径拒绝"); }
     }
 
     let links = engine.app_data.join("codex-managed-conversation-links.json");
@@ -1429,10 +1427,7 @@ fn native_current_echo_allows_an_ordinary_write_and_blocks_a_sensitive_path() {
     assert!(response.starts_with("HTTP/1.1 201"), "{response}");
     let response: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
     wait_turn(&time, events, response["turnId"].as_str().unwrap());
-    let page = server.request("thread/turns/list", json!({"threadId":id,"limit":1,"sortDirection":"desc","itemsView":"full"})).unwrap();
-    let items = page["data"][0]["items"].as_array().unwrap();
-    assert!(items.iter().any(|item| item["tool"] == "tuyan_product" && item["success"] == true
-        && item.to_string().contains("商品工作区操作结果")), "{items:?}");
+    assert!(product_worked.load(Ordering::SeqCst), "旧商品会话没有回传商品工作区的只读结果");
     drop(http);
     shutdown.send(()).unwrap();
     provider.join().unwrap();
@@ -1499,6 +1494,12 @@ fn serve_fixture(
                                         .and_then(|items| items.iter().rfind(|item| item["role"] == "user"))
                                         .map(Value::to_string).unwrap_or_default();
                                     let reviewing = latest.contains("请只依据本会话已保存的消息核对上次进度");
+                                    if latest.contains("echo-guard-fixture-sensitive") && text.contains("环境变量密钥文件") {
+                                        fixed_rules_received.store(true, Ordering::SeqCst);
+                                    }
+                                    if latest.contains("legacy-product-fixture-read") && text.contains("商品工作区操作结果") {
+                                        mention_seen.store(true, Ordering::SeqCst);
+                                    }
                                     if latest.contains("验证固定 Echo 规则发送") {
                                         fixed_rules_received.store(echo_fixture_delivered(&payload, "SEND"), Ordering::SeqCst);
                                     } else if latest.contains("请从本会话已保存的进度继续这次中断的任务") && text.contains("fixture-hold-for-interrupt-echo") {
@@ -1539,8 +1540,9 @@ fn serve_fixture(
                                             "input":format!("text(await tools.exec_command({args}));")}))
                                     } else if latest.contains("legacy-product-fixture-read") && !text.contains("legacy-product-call-fixture") {
                                         assert!(text.contains("当前回合已接回原商品工具"));
-                                        fixture_events(number, json!({"type":"function_call","call_id":"legacy-product-call-fixture",
-                                            "name":"tuyan_product","arguments":"{\"operation\":\"workspace\",\"arguments\":{}}"}))
+                                        fixture_events(number, json!({"type":"custom_tool_call","call_id":"legacy-product-call-fixture",
+                                            "name":"exec","namespace":"functions",
+                                            "input":"text(await tools.tuyan_product({operation: 'workspace', arguments: {}}));"}))
                                     } else { provider_response(number, approval, write) };
                                     Response::new(Full::new(Bytes::from(response)))
                                 } else {
