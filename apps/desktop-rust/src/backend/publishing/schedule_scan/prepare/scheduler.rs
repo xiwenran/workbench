@@ -554,18 +554,19 @@ fn tick(backend: &Backend) -> Result<(), String> {
     }
     let _worker = lock(&dir, ".publishing-schedule-worker.lock")?;
     let (_, queue) = read_queue(app_data)?;
-    let job = next_job(&queue, now, policy::window(backend)?);
+    let job = next_job(&queue, now, policy::window(backend)?.0);
     let Some(job) = job else { return Ok(()) };
+    execute_job(backend, &dir, job, now, &|| Ok(()))?;
     // Long batches should still save the results of tasks already accepted by the channel.
-    if job.phase == Phase::RetryQueued {
+    if matches!(job.phase, Phase::Queued | Phase::RetryQueued) {
         if let Some(pending) = queue.jobs.values()
-            .filter(|row| row.phase == Phase::Following && row.waiting(now))
+            .filter(|row| row.phase == Phase::Following && row.waiting(now_ms()))
             .min_by_key(|row| row.next_at)
         {
             follow(backend, pending, &|| Ok(()))?;
         }
     }
-    execute_job(backend, &dir, job, now, &|| Ok(()))
+    Ok(())
 }
 
 fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, String> {
@@ -921,20 +922,13 @@ fn handle_receipt(backend: &Backend, job: &Job, receipt: &Value, guard: &impl Fn
     }
 }
 
-fn next_job(queue: &Queue, now: i64, (window_open, periodic_check): (bool, bool)) -> Option<&Job> {
+fn next_job(queue: &Queue, now: i64, window_open: bool) -> Option<&Job> {
     queue
         .jobs
         .values()
         .filter(|job| job.waiting(now))
-        .filter(|job| {
-            // Start on time while the app is running. Recover overdue jobs at a configured check.
-            match job.phase {
-                Phase::Queued => window_open && (periodic_check || now.saturating_sub(job.next_at) < 60_000),
-                Phase::RetryQueued => window_open,
-                _ => true,
-            }
-        })
-        .min_by_key(|job| (job.next_at, job.due_at))
+        .filter(|job| window_open || !matches!(job.phase, Phase::Queued | Phase::RetryQueued))
+        .min_by_key(|job| (job.phase != Phase::Queued, job.next_at, job.due_at))
 }
 
 fn follow(
@@ -1187,7 +1181,7 @@ fn zhifa_dispatch_selects_only_the_project_record_and_platform() {
         .collect(),
     };
     let select = |target, window_open| zhifa_job(&queue, &this_project, target, now, window_open);
-    assert_eq!(next_job(&queue, now, (true, true)).unwrap().approval.record_id, "foreign");
+    assert_eq!(next_job(&queue, now, true).unwrap().approval.record_id, "foreign");
     let general = select(None, true).unwrap().unwrap();
     assert_eq!(general.approval.record_id, "same");
     assert_eq!(general.approval.platform, "xiaohongshu");
@@ -1215,6 +1209,7 @@ fn zhifa_dispatch_selects_only_the_project_record_and_platform() {
     let recovered: Vec<_> = queue.jobs.values().filter(|job| job.phase == Phase::RetryQueued)
         .map(|job| job.approval.record_id.as_str()).collect();
     assert!(recovered.contains(&"same") && recovered.contains(&"failed"));
+    assert_eq!(next_job(&queue, now + 80_000, true).unwrap().phase, Phase::Queued);
 }
 
 #[cfg(test)]
@@ -1253,21 +1248,20 @@ fn scheduled_queue_reopens_without_resubmitting_a_running_job() {
     })
     .unwrap();
     let (_, queued) = read_queue(&path).unwrap();
-    assert!(next_job(&queued, now - 1, (true, true)).is_none());
-    assert!(next_job(&queued, now, (false, false)).is_none());
+    assert!(next_job(&queued, now - 1, true).is_none());
+    assert!(next_job(&queued, now, false).is_none());
     assert_eq!(
-        next_job(&queued, now, (true, false)).unwrap().phase,
+        next_job(&queued, now, true).unwrap().phase,
         Phase::Queued
     );
-    assert!(next_job(&queued, now + 60_000, (true, false)).is_none());
     assert_eq!(
-        next_job(&queued, now + 60_000, (true, true)).unwrap().phase,
+        next_job(&queued, now + 80_000, true).unwrap().phase,
         Phase::Queued
     );
     transition(&path, &job, Phase::Running, now, "running").unwrap();
     assert!(transition(&path, &job, Phase::Queued, now, "stale").is_err());
     let (_, reopened) = read_queue(&path).unwrap();
-    let recovering = next_job(&reopened, now, (false, false)).unwrap();
+    let recovering = next_job(&reopened, now, false).unwrap();
     assert_eq!(recovering.phase, Phase::Running);
     transition(
         &path,
@@ -1278,9 +1272,9 @@ fn scheduled_queue_reopens_without_resubmitting_a_running_job() {
     )
     .unwrap();
     let (_, following) = read_queue(&path).unwrap();
-    assert!(next_job(&following, now, (true, false)).is_none());
+    assert!(next_job(&following, now, true).is_none());
     assert_eq!(
-        next_job(&following, now + FOLLOWUP_MS, (true, false))
+        next_job(&following, now + FOLLOWUP_MS, true)
             .unwrap()
             .phase,
         Phase::Following
@@ -1323,8 +1317,8 @@ fn feishu_reschedule_replaces_only_the_unsubmitted_original_and_persists_logs() 
     edit_queue(&path, |queue| store_job(queue, replacement.clone(), Some(changed()))).unwrap();
     let (_, reopened) = read_queue(&path).unwrap();
     assert_eq!(reopened.jobs.len(), 1);
-    assert!(next_job(&reopened, due, (true, true)).is_none());
-    let current = next_job(&reopened, replacement.due_at, (true, true)).unwrap();
+    assert!(next_job(&reopened, due, true).is_none());
+    let current = next_job(&reopened, replacement.due_at, true).unwrap();
     assert_eq!(current.id, original.id);
     assert!(current.approval == replacement.approval);
     assert!(reopened.logs.last().unwrap().message.contains("飞书改期"));
