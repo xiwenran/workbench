@@ -56,11 +56,11 @@ fn sync_remote<T>(
 ) -> Result<i64, String> {
     let (_, status, version, note_present) = load()?;
     if ready_to_write(&status, version, note_present, basis)? {
-        mark_write()?;
         let (current, fresh_status, fresh_version, _) = load()?;
         if fresh_status != status || fresh_version != version {
             return Err("飞书原状态在回写前已变化，本机回执仍保留".into());
         }
+        mark_write()?;
         // Even a lost write response is resolved only by reading the original record.
         let sent = write_once(&current);
         let (_, readback, observed, note_present) = load()?;
