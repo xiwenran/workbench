@@ -1,18 +1,77 @@
 use super::{address, body, connection, get_yixiaoer, id, read_account_rows, Connection, Reply};
 use crate::{
-    backend::{error, json_response, Backend, Body},
+    backend::{
+        error, json_response,
+        publishing::{child, feishu::ScanSource, read_json},
+        rongjing::export_directory_is_current,
+        Backend, Body,
+    },
     conversations::is_thread_id,
+    file_identity::identify,
 };
 use hyper::{Response, StatusCode, Uri};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::{
     collections::HashSet,
+    path::Path,
     sync::{atomic::Ordering, Arc},
 };
 use tauri::Url;
 
 use super::ProjectAnchor;
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::backend::publishing) struct ApprovedCard {
+    account_id: String,
+    sku_id: String,
+    name: String,
+}
+
+pub(in crate::backend::publishing) fn approved_card(
+    app_data: &Path,
+    source: &ScanSource,
+    record: &str,
+    sku: &str,
+    account_id: &str,
+) -> Result<ApprovedCard, String> {
+    use cap_std::{ambient_authority, fs::Dir};
+    if !card_id(sku) || !card_id(account_id) {
+        return Err("飞书原商品规格或对应账号无效".into());
+    }
+    let filename = source.approved_card_filename(record)?;
+    let root = Dir::open_ambient_dir(app_data, ambient_authority())
+        .map_err(|_| "商品卡确认目录无法读取")?;
+    let file = root
+        .try_clone()
+        .map_err(|_| "商品卡确认目录无法核对")?
+        .into_std_file();
+    let identity = identify(&file).map_err(|_| "商品卡确认目录无法核对")?;
+    if !export_directory_is_current(app_data, &identity) {
+        return Err("商品卡确认目录已变化".into());
+    }
+    let zhifa = child(&root, "zhifa")?.ok_or("缺少原记录的商品卡确认记录")?;
+    let facts = child(&zhifa, "publish-facts")?.ok_or("缺少原记录的商品卡确认记录")?;
+    let approved: ApprovedCard =
+        read_json(Some(&facts), &filename)?.ok_or("缺少原记录的商品卡确认记录")?;
+    let directory = facts
+        .try_clone()
+        .map_err(|_| "商品卡确认目录无法核对")?
+        .into_std_file();
+    let identity = identify(&directory).map_err(|_| "商品卡确认目录无法核对")?;
+    if !export_directory_is_current(&app_data.join("zhifa/publish-facts"), &identity) {
+        return Err("商品卡确认目录已变化".into());
+    }
+    if approved.sku_id != sku
+        || approved.account_id != account_id
+        || approved.name.trim().is_empty()
+        || approved.name.encode_utf16().count() > 500
+    {
+        return Err("商品卡与已确认的账号或规格不一致，请核对原预览".into());
+    }
+    Ok(approved)
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -204,19 +263,159 @@ fn lookup(
 }
 
 fn product_rows(value: &Value) -> Option<Vec<Value>> {
+    Some(
+        product_items(value)?
+            .iter()
+            .map(|item| {
+                json!({
+                    "id": item["yixiaoerId"], "name":item["yixiaoerName"],
+                })
+            })
+            .collect(),
+    )
+}
+
+fn product_items(value: &Value) -> Option<&[Value]> {
     let rows = value.as_array().or_else(|| value["list"].as_array())?;
     let mut seen = HashSet::new();
     rows.iter()
-        .map(|item| {
-            let id = item["yixiaoerId"]
+        .all(|item| {
+            item["yixiaoerId"]
                 .as_str()
-                .filter(|id| card_id(id) && seen.insert(*id))?;
-            let name = item["yixiaoerName"]
-                .as_str()
-                .filter(|name| name.encode_utf16().count() <= 500 && !name.trim().is_empty())?;
-            Some(json!({"id":id,"name":name}))
+                .is_some_and(|id| card_id(id) && seen.insert(id))
+                && item["yixiaoerName"].as_str().is_some_and(|name| {
+                    name.encode_utf16().count() <= 500 && !name.trim().is_empty()
+                })
         })
-        .collect()
+        .then_some(rows.as_slice())
+}
+
+pub(super) fn resolve_for_submission(
+    selected: &Connection,
+    account: &str,
+    approved: &ApprovedCard,
+    get: impl Fn(&Url, &str) -> Result<Reply, String>,
+) -> Result<Value, String> {
+    let id = checked_account_id(selected, account, &get)?;
+    if id != approved.account_id {
+        return Err("商品卡对应的发布账号已变化".into());
+    }
+    let base = format!("/api/platform-accounts/{id}");
+    let entitlements = address(&format!("{base}/entitlements"))?;
+    match body(get(&entitlements, &selected.key)?)?["shopping_cart"].as_bool() {
+        Some(true) => (),
+        Some(false) => return Err("该小红书账号未开通商品挂载权限".into()),
+        None => return Err("无法核实该账号的商品挂载权限".into()),
+    }
+    let goods = address(&format!("{base}/goods"))?;
+    let mut cursor = String::new();
+    let mut seen_cursors = HashSet::new();
+    let mut seen_items = HashSet::new();
+    for _ in 0..30 {
+        let mut url = goods.clone();
+        if !cursor.is_empty() {
+            url.query_pairs_mut().append_pair("nextPage", &cursor);
+        }
+        let page = body(get(&url, &selected.key)?)?;
+        let items = product_items(&page).ok_or("蚁小二可挂商品列表格式无效")?;
+        for item in items {
+            let sku = item["yixiaoerId"].as_str().ok_or("商品规格编号无效")?;
+            if !seen_items.insert(sku.to_owned()) {
+                return Err("蚁小二商品列表分页重复，请重新核对".into());
+            }
+        }
+        let next = match &page["nextPage"] {
+            Value::Null => "",
+            Value::String(next) if valid_text(next, 2000) => next,
+            _ => return Err("蚁小二商品分页信息无效".into()),
+        };
+        if !next.is_empty() && !seen_cursors.insert(next.to_owned()) {
+            return Err("蚁小二商品列表分页未推进，请重新核对".into());
+        }
+        if let Some(item) = items
+            .iter()
+            .find(|item| item["yixiaoerId"] == approved.sku_id)
+        {
+            if item["yixiaoerName"] != approved.name {
+                return Err("商品卡名称已变化，请重新核对商品".into());
+            }
+            return Ok(item.clone());
+        }
+        if next.is_empty() {
+            return Err("该账号的可挂商品中找不到指定商品".into());
+        }
+        cursor = next.to_owned();
+    }
+    Err("蚁小二商品列表达到读取上限，请重新核对".into())
+}
+
+#[cfg(test)]
+#[test]
+fn submission_uses_only_the_approved_specification_and_original_account() {
+    use std::cell::Cell;
+    let profile = Connection {
+        team: "team-a".into(),
+        key: "fixture-key".into(),
+        generation: 1,
+    };
+    let approved = ApprovedCard {
+        account_id: "author-a".into(),
+        sku_id: "sku-2".into(),
+        name: "样例商品".into(),
+    };
+    let permission = Cell::new(true);
+    let names_changed = Cell::new(false);
+    let repeats = Cell::new(false);
+    let pages = Cell::new(0);
+    let get = |url: &Url, _: &str| {
+        let data = match url.path() {
+            "/api/teams" => json!([{"id":"team-a"}]),
+            "/api/v2/platform/accounts" => {
+                json!({"totalSize":1,"data":[{"id":"author-a","teamId":"team-a","platformName":"小红书","platformAccountName":"Fixture","status":1}]})
+            }
+            "/api/platform-accounts/author-a/entitlements" => {
+                json!({"shopping_cart":permission.get()})
+            }
+            "/api/platform-accounts/author-a/goods" => {
+                pages.set(pages.get() + 1);
+                match url.query() {
+                    None => {
+                        json!({"list":[{"yixiaoerId":"sku-1","yixiaoerName":"其他商品"}],"nextPage":"page+2"})
+                    }
+                    Some("nextPage=page%2B2") if repeats.get() => {
+                        json!({"list":[],"nextPage":"page+2"})
+                    }
+                    Some("nextPage=page%2B2") => {
+                        json!({"list":[{"yixiaoerId":"sku-2","yixiaoerName":if names_changed.get() {"改名"} else {"样例商品"},"providerOnly":"preserved"}],"nextPage":""})
+                    }
+                    other => panic!("商品查询参数异常：{other:?}"),
+                }
+            }
+            other => panic!("查到意外接口：{other}"),
+        };
+        Ok(Reply {
+            status: 200,
+            data: json!({"statusCode":0,"data":data}),
+        })
+    };
+    let raw = resolve_for_submission(&profile, "Fixture", &approved, get).unwrap();
+    assert_eq!(raw["providerOnly"], "preserved");
+    assert_eq!(raw["yixiaoerId"], approved.sku_id);
+    assert_eq!(pages.get(), 2);
+    names_changed.set(true);
+    assert!(resolve_for_submission(&profile, "Fixture", &approved, get).is_err());
+    repeats.set(true);
+    assert!(resolve_for_submission(&profile, "Fixture", &approved, get).is_err());
+    let pages_before = pages.get();
+    permission.set(false);
+    assert!(resolve_for_submission(&profile, "Fixture", &approved, get).is_err());
+    assert_eq!(pages.get(), pages_before);
+    let wrong = ApprovedCard {
+        account_id: "author-b".into(),
+        ..approved
+    };
+    assert!(resolve_for_submission(&profile, "Fixture", &wrong, get).is_err());
+    assert_eq!(pages.get(), pages_before);
 }
 
 #[cfg(test)]

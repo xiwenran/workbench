@@ -192,6 +192,16 @@ impl ScanSource {
         self.publication_scope(record).digest()
     }
 
+    pub(super) fn approved_card_filename(&self, record: &str) -> Result<String, String> {
+        use sha2::{Digest, Sha256};
+        if self.platform != Platform::Xiaohongshu || !valid_id(record) {
+            return Err("商品卡对应的飞书原记录无效".into());
+        }
+        let scope = serde_json::to_vec(&[self.base.as_str(), self.table.as_str(), record])
+            .map_err(|_| "商品卡对应的飞书原记录无法核对")?;
+        Ok(format!("approved-card-{:x}.json", Sha256::digest(scope)))
+    }
+
     pub(super) fn matches_scope(&self, scope: &Value, record: &str) -> bool {
         scope["baseToken"] == self.base
             && scope["tableId"] == self.table
@@ -928,7 +938,7 @@ fn authorized_post(
     if access.is_none() {
         *access = Some(tenant_token(profile, transport)?);
     }
-    match transport(url, access.as_deref(), body) {
+    let reply = match transport(url, access.as_deref(), body) {
         Ok(reply) if reply.status == 401 => {
             *access = Some(tenant_token(profile, transport)?);
             transport(url, access.as_deref(), body)
@@ -938,7 +948,15 @@ fn authorized_post(
             transport(url, access.as_deref(), body)
         }
         other => other,
+    }?;
+    // Feishu can momentarily return DataNotReady after updating a record.
+    let mut reply = reply;
+    for seconds in [2, 5] {
+        if reply.data["code"] != 1254607 { break; }
+        std::thread::sleep(Duration::from_secs(seconds));
+        reply = transport(url, access.as_deref(), body)?;
     }
+    Ok(reply)
 }
 
 fn tenant_token(
@@ -1056,16 +1074,55 @@ fn record(value: &Value, platform: Platform) -> Result<Value, String> {
     .into_iter()
     .map(|key| &output[key])
     .collect::<Vec<_>>();
-    let material = json!([
-        semantic_fields,
-        attachments("素材"),
-        attachments("视频封面")
-    ]);
+    let mut material = vec![
+        json!(semantic_fields),
+        json!(attachments("素材")),
+        json!(attachments("视频封面")),
+    ];
+    if platform == Platform::Xiaohongshu {
+        if let Some(sku) = product_sku(field("小红书挂车规格ID"))? {
+            material.push(json!(sku));
+            output["xiaohongshuCartSkuId"] = json!(sku);
+        }
+    }
+    let material = Value::Array(material);
     output["recordFingerprint"] = json!(format!(
         "{:x}",
         Sha256::digest(material.to_string().as_bytes())
     ));
     Ok(output)
+}
+
+fn product_sku(raw: &Value) -> Result<Option<String>, String> {
+    const INVALID: &str = "飞书「小红书挂车规格ID」格式无效，请核对原记录";
+    if raw.get("value").is_some() && raw.get("text").is_some() {
+        return Err(INVALID.into());
+    }
+    let raw = raw.get("value").unwrap_or(raw);
+    let part = |value: &Value| {
+        value
+            .as_str()
+            .or_else(|| value["text"].as_str())
+            .map(str::to_owned)
+    };
+    let sku = match raw {
+        Value::Null => return Ok(None),
+        Value::Array(parts) => parts
+            .iter()
+            .map(part)
+            .collect::<Option<String>>()
+            .ok_or(INVALID)?,
+        Value::Number(id) if id.is_u64() => id.to_string(),
+        _ => part(raw).ok_or(INVALID)?,
+    };
+    let sku = sku.trim();
+    if sku.is_empty() {
+        return Ok(None);
+    }
+    if sku.len() > 128 || !valid_id(sku) {
+        return Err(INVALID.into());
+    }
+    Ok(Some(sku.to_owned()))
 }
 
 #[cfg(test)]
@@ -1100,6 +1157,26 @@ fn publishing_preparation_batches_only_requested_records_with_stable_materials()
     .unwrap();
     assert_eq!(same["recordFingerprint"], twice["recordFingerprint"]);
     assert_ne!(same["recordFingerprint"], changed["recordFingerprint"]);
+    let mut with_card = fixture("rec-one", "asset-a", "url-first");
+    with_card["fields"]["小红书挂车规格ID"] = json!("");
+    let empty = record(&with_card, Platform::Xiaohongshu).unwrap();
+    assert_eq!(same, empty);
+    with_card["fields"]["小红书挂车规格ID"] = json!([{"text":"sku-1"}]);
+    let card = record(&with_card, Platform::Xiaohongshu).unwrap();
+    assert_eq!(card["xiaohongshuCartSkuId"], "sku-1");
+    assert_ne!(card["recordFingerprint"], same["recordFingerprint"]);
+    assert!(record(&with_card, Platform::Douyin).unwrap()["xiaohongshuCartSkuId"].is_null());
+    for invalid in [
+        json!({"name":"规格值"}),
+        json!({"value":null,"text":"sku-1"}),
+        json!([{"text":"sku-1"},{"name":"异常"}]),
+        json!("sku 1"),
+    ] {
+        with_card["fields"]["小红书挂车规格ID"] = invalid;
+        assert!(record(&with_card, Platform::Xiaohongshu)
+            .unwrap_err()
+            .contains("小红书挂车规格ID"));
+    }
     let ids = vec!["rec-one".into()];
     let loaded = fetch_selected(&profile,Platform::Xiaohongshu,&ids,&|url,token,body| {
         if url.path().ends_with("/internal") {

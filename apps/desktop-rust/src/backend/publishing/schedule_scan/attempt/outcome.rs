@@ -16,6 +16,7 @@ use serde_json::{
 };
 use std::{fmt, path::Path};
 
+pub(in crate::backend::publishing::schedule_scan) mod recovery;
 mod sync;
 pub(in crate::backend::publishing::schedule_scan) use sync::SyncBasis;
 
@@ -48,8 +49,14 @@ impl Facts {
             .as_deref()
             .filter(|id| !id.is_empty())
             .ok_or(INVALID)?;
-        if !matches!(expected.state.as_str(), "accepted" | "unknown") {
+        if !matches!(
+            expected.state.as_str(),
+            "accepted" | "unknown" | "submitting"
+        ) {
             return Err("当前发布尝试不能保存渠道终态".into());
+        }
+        if !expected.sync["feishuWrite"].is_null() {
+            return Err("飞书原发布中回写结果待核对，请先恢复原回写".into());
         }
         self.edit_current_receipt(app_data, scope_hash, expected, |raw, _checkpoint| {
             let bytes = append_outcome(raw, &expected.attempt_id, task_id, outcome)?;
@@ -176,9 +183,11 @@ fn append_outcome(
     let mut attempt: OrderedObject = attempts.read(attempt_id)?;
     let mut events: Vec<Box<RawValue>> = attempt.read("events")?;
     let state = outcome.state();
-    events.push(
-        to_raw_value(&json!({"state":state,"at":now_ms(),"taskId":task_id})).map_err(|_| WRITE)?,
-    );
+    let mut event = json!({"state":state,"at":now_ms(),"taskId":task_id});
+    if matches!(outcome, FinalOutcome::Failed) {
+        event["reason"] = json!(super::FAILED_TASK);
+    }
+    events.push(to_raw_value(&event).map_err(|_| WRITE)?);
     attempt.replace("state", state)?;
     attempt.replace("events", &events)?;
     attempts.replace(attempt_id, &attempt)?;

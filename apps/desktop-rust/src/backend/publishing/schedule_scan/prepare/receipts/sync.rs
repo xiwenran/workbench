@@ -23,32 +23,48 @@ pub(super) fn synchronize(
         let description = remote["description"].as_str().ok_or("飞书原正文不可核对")?;
         let content_hash = batch.legacy_content_hash(id, title, description)?;
         let (status, version) = versioned_status(remote, platform, &content_hash, basis)?;
+        let note = remote["note"].as_str().ok_or("飞书原备注不可核对")?;
+        let note_present = basis
+            .failure_note
+            .as_ref()
+            .is_none_or(|required| note.contains(required));
+        let note = basis.failure_note.as_ref().map(|line| {
+            if note_present {
+                note.to_owned()
+            } else if note.is_empty() {
+                line.clone()
+            } else {
+                format!("{note}\n{line}")
+            }
+        });
         guard()?;
-        Ok((batch, status, version))
+        Ok(((batch, note), status, version, note_present))
     };
     sync_remote(basis, load, mark_write, |current| {
         guard()?;
-        current.write_status_once(id, basis.target)
+        current
+            .0
+            .write_status_once_with_note(id, basis.target, current.1.as_deref())
     })
 }
 
 fn sync_remote<T>(
     basis: &SyncBasis,
-    load: impl Fn() -> Result<(T, String, i64), String>,
+    load: impl Fn() -> Result<(T, String, i64, bool), String>,
     mark_write: &mut dyn FnMut() -> Result<(), String>,
     write_once: impl FnOnce(&T) -> Result<(), String>,
 ) -> Result<i64, String> {
-    let (_, status, version) = load()?;
-    if ready_to_write(&status, version, basis)? {
+    let (_, status, version, note_present) = load()?;
+    if ready_to_write(&status, version, note_present, basis)? {
         mark_write()?;
-        let (current, fresh_status, fresh_version) = load()?;
+        let (current, fresh_status, fresh_version, _) = load()?;
         if fresh_status != status || fresh_version != version {
             return Err("飞书原状态在回写前已变化，本机回执仍保留".into());
         }
         // Even a lost write response is resolved only by reading the original record.
         let sent = write_once(&current);
-        let (_, readback, observed) = load()?;
-        if readback != basis.target || observed <= version {
+        let (_, readback, observed, note_present) = load()?;
+        if readback != basis.target || observed <= version || !note_present {
             let context = if sent.is_err() {
                 "飞书回写结果待核对"
             } else {
@@ -91,17 +107,25 @@ fn versioned_status(
     Ok((status.to_owned(), version))
 }
 
-fn ready_to_write(status: &str, version: i64, basis: &SyncBasis) -> Result<bool, String> {
+fn ready_to_write(
+    status: &str,
+    version: i64,
+    note_present: bool,
+    basis: &SyncBasis,
+) -> Result<bool, String> {
     if status == basis.target
+        && note_present
         && ((basis.write_pending && version > basis.version)
-            || (basis.status == basis.target && version >= basis.version))
+            || (basis.status == basis.target && version == basis.version))
     {
         return Ok(false);
     }
     if basis.write_pending {
         return Err("飞书回写结果待核对，保留原尝试".into());
     }
-    if status == basis.status && version == basis.version && matches!(status, "待发布" | "发布中")
+    if status == basis.status
+        && version == basis.version
+        && matches!(status, "待发布" | "发布中" | "发布失败")
     {
         return Ok(true);
     }
@@ -119,12 +143,13 @@ fn synchronization_accepts_exact_version_or_verified_readback() {
         content_hash: "legacy-content".into(),
         publish_time_ms: 1_700_000_000_000,
         write_pending: false,
+        failure_note: None,
     };
-    assert_eq!(ready_to_write("待发布", 100, &basis), Ok(true));
-    assert!(ready_to_write("待发布", 101, &basis).is_err());
-    assert!(ready_to_write("发布失败", 100, &basis).is_err());
-    assert!(ready_to_write("已发布", 100, &basis).is_err());
-    assert!(ready_to_write("已发布", 101, &basis).is_err());
+    assert_eq!(ready_to_write("待发布", 100, true, &basis), Ok(true));
+    assert!(ready_to_write("待发布", 101, true, &basis).is_err());
+    assert!(ready_to_write("发布失败", 100, true, &basis).is_err());
+    assert!(ready_to_write("已发布", 100, true, &basis).is_err());
+    assert!(ready_to_write("已发布", 101, true, &basis).is_err());
     let mut source = serde_json::json!({"xiaohongshuAccount":"原账号","xiaohongshuStatus":"待发布",
         "publishTime":"2023-11-14T22:13:20Z","serverModifiedTime":100});
     assert_eq!(
@@ -148,7 +173,7 @@ fn synchronization_accepts_exact_version_or_verified_readback() {
                 } else {
                     (readback, version)
                 };
-                Ok(((), status.to_owned(), observed))
+                Ok(((), status.to_owned(), observed, true))
             },
             &mut || Ok(()),
             |_| {
@@ -162,13 +187,31 @@ fn synchronization_accepts_exact_version_or_verified_readback() {
     assert!(simulate("待发布", 100).is_err());
     assert_eq!((reads.get(), writes.get()), (3, 1));
     basis.write_pending = true;
-    assert!(ready_to_write("待发布", 100, &basis).is_err());
+    assert!(ready_to_write("待发布", 100, true, &basis).is_err());
     assert_eq!(
         sync_remote(
             &basis,
-            || Ok(((), "已发布".into(), 101)),
+            || Ok(((), "已发布".into(), 101, true)),
             &mut || { panic!("write was already recorded") },
             |_| { panic!("readback already confirms the target") }
+        ),
+        Ok(101)
+    );
+    basis.target = "发布失败";
+    basis.failure_note = Some("【原账号发布失败】蚁小二确认原任务发布失败".into());
+    assert!(sync_remote(
+        &basis,
+        || Ok(((), "发布失败".into(), 101, false)),
+        &mut || panic!("原回写已登记"),
+        |_| panic!("缺少失败备注只能继续核对"),
+    )
+    .is_err());
+    assert_eq!(
+        sync_remote(
+            &basis,
+            || Ok(((), "发布失败".into(), 101, true)),
+            &mut || panic!("失败备注和版本已确认"),
+            |_| panic!("已经读回无需重复回写"),
         ),
         Ok(101)
     );

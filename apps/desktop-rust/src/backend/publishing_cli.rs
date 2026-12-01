@@ -320,6 +320,7 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
     let allowed: &[&str] = match command {
         "context" | "notes:context" | "status" | "workspace" | "accounts" => &[],
         "records" => &["platform", "cursor", "limit", "status"],
+        "recover-records" => &["recordIds"],
         "product-cards" => &["accountName", "keyword", "cursor", "productId"],
         "save-workspace" => &["expectedRevision", "state"],
         "preview" => &["records"],
@@ -339,7 +340,7 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
         _ => notes::allowed_fields(command, &payload).ok_or("当前工作台命令入口尚未支持该操作")?,
     };
     let shared_write = notes::requires_confirmation(command);
-    if (command == "confirm" || shared_write) != (request.confirmed == Some(true)) {
+    if (command == "confirm" || command == "recover-records" || shared_write) != (request.confirmed == Some(true)) {
         return Err(if shared_write {
             "保存共享制作设置须显式 --confirm"
         } else {
@@ -367,6 +368,13 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
         return notes::run(backend, actual, command, payload).await;
     }
     match command {
+        "recover-records" => {
+            let project = actual.to_owned();
+            let ids: Vec<String> = serde_json::from_value(payload.get("recordIds").cloned().unwrap_or_default())
+                .map_err(|_| "请选择原飞书记录编号")?;
+            tokio::task::spawn_blocking(move || publishing::recover_records(&backend, &project, &ids))
+                .await.map_err(|_| "原记录核对未完成")?
+        }
         "save-workspace" => {
             let project = actual.to_owned();
             tokio::task::spawn_blocking(move || {

@@ -11,6 +11,8 @@ const help = `工作台笔记上传命令（复用正在运行的工作台授权
 本地素材：register-source、upload-start、upload-file、upload-complete、scan
 排期与建档：save-workspace、validate、preview、confirm
 原任务：retry-preparation、approve-publication、start-publication（均须 --confirm）
+补发核对：recover-records --input <含 recordIds 数组的 JSON 文件> --confirm
+按所选小红书原排期查蚁小二。已发布的回写飞书，发布中的继续跟踪，确认未发的按原账号补发。
 
 通用选项：--input <JSON文件>  --project <项目编号>  --channel production|candidate|development
 默认使用正式工作台的「发布管理」工作区，无需在界面选择项目。
@@ -36,7 +38,7 @@ retry-preparation 用于显式恢复准备失败的原任务，会执行准备�
 product-cards：{"accountName":"小红书发布账号昵称"}，可选 keyword 或 cursor。传入该页返回的 productId 可预览商品卡。
 preview 可在小红书图文 records 的单条记录加入 productCard。用 {"skuId":"已核对的规格ID"} 精确匹配，或用 {"keyword":"商品名"} 搜索；用户明确要求挂对应商品时，{} 使用笔记主题。无挂卡要求时省略。
 预览中的 productCard.name 和账号一起展示给本人。整批确认后使用原 previewId 和返回的 approvalFingerprint（--approve-topics）；确认会自动写入飞书挂车规格ID。
-start-publication 返回成功表示排期已启动，发布结果以原任务回执为准；本命令不提供立即发布，不修改或删除已有飞书记录。
+start-publication 返回成功表示排期已启动，发布结果以原任务回执为准。
 当前本机连接支持 macOS/Linux。工作台未运行或版本缺少此入口时会明确失败。`;
 
 export async function socketPathForChannel(channel = 'production') {
@@ -74,7 +76,7 @@ export async function runPublishingCli(args, options = {}) {
     if (!permitted.has(name) || flags[name] !== undefined || !rest[i + 1] || rest[i + 1].startsWith('--')) throw new Error(`命令选项无效：${rest[i]}`);
     flags[name] = rest[++i];
   }
-  const publicationWrites = new Set(['retry-preparation', 'approve-publication', 'start-publication']);
+  const publicationWrites = new Set(['retry-preparation', 'approve-publication', 'start-publication', 'recover-records']);
   const allowed = new Set(['context', 'status', 'accounts', 'product-cards', 'workspace', 'save-workspace', 'records', 'job', 'register-source', 'upload-start', 'upload-file', 'upload-complete', 'scan', 'validate', 'preview', 'confirm', 'publication-status', ...publicationWrites]);
   if (!allowed.has(command)) throw new Error('不支持此发布命令，请运行 --help');
   if (flags.confirm && command !== 'confirm' && !publicationWrites.has(command)) throw new Error('--confirm 只用于确认已审预览或原任务操作');

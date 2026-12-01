@@ -4,8 +4,16 @@ use super::{
 };
 use crate::backend::{
     publishing::{
-        schedule_scan::attempt::{submit_once, Snapshot},
-        yixiaoer::submission::{selected_tags, MusicChoice, Sender},
+        schedule_scan::attempt::{
+            check_retry_basis, submit_receipted, FinalOutcome, RetryEvidence, RetryRound, Snapshot,
+            State, WireReceipt,
+        },
+        yixiaoer::{
+            receipts::{lookup_recovery, Recovery},
+            submission::{
+                approved_card, selected_tags, ApprovedCard, MusicChoice, Sender, SubmissionReceipt,
+            },
+        },
     },
     Backend, Body,
 };
@@ -13,7 +21,7 @@ use hyper::{body::Incoming, Response};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
+use std::{cell::RefCell, sync::Arc};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 #[derive(Clone, Deserialize, serde::Serialize, PartialEq, Eq)]
@@ -104,8 +112,11 @@ fn fingerprint(
     row: &PlanRow,
     owner: (&str, &str, Option<&str>),
     music: Option<&MusicChoice>,
+    product: Option<&ApprovedCard>,
 ) -> Result<String, String> {
-    let bytes = if let Some(music) = music {
+    let bytes = if let Some(product) = product {
+        serde_json::to_vec(&(plan, &row.key, owner, product))
+    } else if let Some(music) = music {
         serde_json::to_vec(&(plan, &row.key, owner, music))
     } else {
         serde_json::to_vec(&(plan, &row.key, owner))
@@ -119,6 +130,34 @@ pub(super) fn submit(
     request: Submit,
     send: bool,
     schedule_is_current: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    submit_inner(backend, request, send, schedule_is_current, None)
+}
+
+pub(super) fn retry_original(
+    backend: &Backend,
+    request: Submit,
+    schedule_is_current: &impl Fn() -> Result<(), String>,
+    before_new_post: impl FnOnce() -> Result<(), String>,
+) -> Result<Value, String> {
+    if request.platform != "xiaohongshu" {
+        return Err("原任务补发目前支持小红书蚁小二图文".into());
+    }
+    submit_inner(
+        backend,
+        request,
+        true,
+        schedule_is_current,
+        Some(Box::new(before_new_post)),
+    )
+}
+
+fn submit_inner(
+    backend: &Backend,
+    request: Submit,
+    send: bool,
+    schedule_is_current: &impl Fn() -> Result<(), String>,
+    mut before_new_post: Option<Box<dyn FnOnce() -> Result<(), String> + '_>>,
 ) -> Result<Value, String> {
     let approved = request.dispatch_fingerprint.as_deref();
     let confirmed = if send {
@@ -193,17 +232,37 @@ pub(super) fn submit(
 
     current()?;
     let batch = feishu::MediaBatch::open(backend, platform, std::slice::from_ref(&key.record_id))?;
-    let original = ready_record(&batch, row)?.clone();
     let facts = || Facts::open(&backend.engine.app_data, &project, &request.project_id);
-    if facts()?.record(&batch.source, &key.record_id)?.is_some() {
+    let recovering = before_new_post.is_some();
+    let saved = |facts: &Facts| {
+        facts.saved_receipt(
+            &row.scope_hash,
+            &key.platform,
+            &key.record_id,
+            &row.account_id,
+            &row.account,
+        )
+    };
+    let mut previous = if recovering { saved(&facts()?)? } else { None };
+    if previous
+        .as_ref()
+        .is_some_and(|item| item.browser_origin.is_some())
+    {
+        return Err("原回执属于其他发布渠道，请核对原尝试".into());
+    }
+    if !recovering && facts()?.record(&batch.source, &key.record_id)?.is_some() {
         return Err("已有发布尝试或其他发布事实，请查询原回执".into());
     }
+    let original = if previous.is_some() {
+        original_record(&batch, row)?
+    } else {
+        ready_record(&batch, row)?
+    };
     let source_title = original["title"]
         .as_str()
         .filter(|title| !title.trim().is_empty())
         .ok_or("发布标题为空")?;
-    let title_limit = (platform == Platform::Douyin).then(|| douyin_title(source_title));
-    let title = title_limit.as_deref().unwrap_or(source_title);
+    let title = limited_title(source_title);
     let description = original["description"].as_str().ok_or("发布正文无效")?;
     let tags = original["tags"]
         .as_array()
@@ -216,7 +275,197 @@ pub(super) fn submit(
     if send && time > OffsetDateTime::now_utc() {
         return Err("所选任务尚未到发布时间".into());
     }
+    let digest = batch.legacy_content_hash(&key.record_id, source_title, description)?;
+    let publish_time_ms = (time.unix_timestamp_nanos() / 1_000_000) as i64;
+    let status_key = match platform {
+        Platform::Xiaohongshu => "xiaohongshuStatus",
+        Platform::Douyin => "douyinStatus",
+    };
+    let snapshot = Snapshot {
+        status: original[status_key]
+            .as_str()
+            .ok_or("飞书原发布状态不可核对")?,
+        publish_time_ms,
+        account_id: &row.account_id,
+        account_name: &row.account,
+        content_hash: &digest,
+        observed_version: original["serverModifiedTime"].as_i64(),
+    };
+    let response = |receipt: Value| {
+        json!({"projectId":request.project_id,"id":request.id,"recordId":key.record_id,
+            "platform":key.platform,"receipt":receipt})
+    };
+    let mut recovered_without_attempt = None;
+    let mut evidence = None;
+    if recovering {
+        if let Some(previous) = &previous {
+            if previous.snapshot["contentHash"] != digest
+                || previous.snapshot["publishTimeMs"] != publish_time_ms
+            {
+                return Err("飞书原发布内容或排期已变化，请重新核对".into());
+            }
+            if previous.state == "published" {
+                return Ok(response(previous.view()));
+            }
+            if previous.state == "accepted" && !previous.sync["feishuWrite"].is_null() {
+                return Ok(response(previous.view()));
+            }
+        }
+        {
+            let observed = lookup_recovery(
+                backend,
+                previous.as_ref().and_then(|item| item.task_id.as_deref()),
+                &row.account_id,
+                &row.account,
+                source_title,
+                previous
+                    .as_ref()
+                    .map_or(Some(publish_time_ms), |item| item.created_at),
+                &current,
+            )?;
+            match observed {
+                Recovery::Absent {
+                    task_list_hash,
+                    checked_at,
+                } => {
+                    evidence = Some(
+                        if previous
+                            .as_ref()
+                            .is_some_and(|item| item.state == "failed_confirmed")
+                        {
+                            RetryEvidence::ConfirmedFailure
+                        } else {
+                            RetryEvidence::Absent {
+                                task_list_hash,
+                                checked_at,
+                            }
+                        },
+                    );
+                }
+                Recovery::Failed(id)
+                    if previous
+                        .as_ref()
+                        .is_some_and(|item| item.task_id.as_deref() == Some(id.as_str())) =>
+                {
+                    let original = previous.as_ref().ok_or("原发布回执无法读取")?;
+                    if original.state != "failed_confirmed" {
+                        let _prevent_cancel = store.lock()?;
+                        facts()?.record_final_outcome(
+                            &backend.engine.app_data,
+                            &row.scope_hash,
+                            original,
+                            FinalOutcome::Failed,
+                            &current,
+                        )?;
+                        previous = Some(saved(&facts()?)?.ok_or("原发布回执无法读取")?);
+                    }
+                    evidence = Some(RetryEvidence::ConfirmedFailure);
+                }
+                Recovery::Unknown => return Err("尚未核实蚁小二原任务，保留原尝试".into()),
+                found => {
+                    let (task, state) = match found {
+                        Recovery::Published(id) => (id, State::Published),
+                        Recovery::Pending(id) => (id, State::Accepted),
+                        Recovery::Failed(id) => (id, State::FailedConfirmed),
+                        _ => unreachable!(),
+                    };
+                    if let Some(previous) = &previous {
+                        if previous.state == "failed_confirmed" {
+                            return Err(format!(
+                                "蚁小二已有同账号同标题任务 {task}，请核对原任务后再补发"
+                            ));
+                        }
+                        let _prevent_cancel = store.lock()?;
+                        if previous.task_id.is_none()
+                            || (state == State::Accepted
+                                && previous.task_id.as_deref() == Some(task.as_str())
+                                && previous.state != "accepted")
+                        {
+                            facts()?.recover_task(
+                                &backend.engine.app_data,
+                                &row.scope_hash,
+                                previous,
+                                &task,
+                                state,
+                                &current,
+                            )?;
+                        } else if previous.task_id.as_deref() != Some(task.as_str()) {
+                            return Err("蚁小二回查结果与原任务编号不一致".into());
+                        } else if state != State::Accepted {
+                            let outcome = if state == State::Published {
+                                FinalOutcome::Published
+                            } else {
+                                FinalOutcome::Failed
+                            };
+                            facts()?.record_final_outcome(
+                                &backend.engine.app_data,
+                                &row.scope_hash,
+                                previous,
+                                outcome,
+                                &current,
+                            )?;
+                        }
+                        let recovered = saved(&facts()?)?.ok_or("原发布回执无法读取")?;
+                        return Ok(response(recovered.view()));
+                    }
+                    recovered_without_attempt = Some(WireReceipt::Found {
+                        task_id: task,
+                        state,
+                    });
+                }
+            }
+        }
+    }
+    let verify_remote = || {
+        let latest =
+            feishu::MediaBatch::open(backend, platform, std::slice::from_ref(&key.record_id))?;
+        let record = original_record(&latest, row)?;
+        if record["serverModifiedTime"] != original["serverModifiedTime"]
+            || record["recordFingerprint"] != original["recordFingerprint"]
+        {
+            return Err("飞书原图文或版本已变化，请重新核对".into());
+        }
+        Ok(())
+    };
+    if let Some(found) = recovered_without_attempt {
+        let _prevent_cancel = store.lock()?;
+        let receipt = submit_receipted(
+            &backend.engine.app_data,
+            &project,
+            &request.project_id,
+            &batch.source,
+            &key.record_id,
+            snapshot,
+            None,
+            &current,
+            &verify_remote,
+            || Ok(()),
+            || Ok(found),
+        )?;
+        return Ok(response(
+            serde_json::to_value(receipt).map_err(|_| "发布回执无法读取")?,
+        ));
+    }
+    if let (Some(previous), Some(evidence)) = (&previous, &evidence) {
+        check_retry_basis(previous, &snapshot, evidence)?;
+    } else if recovering && facts()?.record(&batch.source, &key.record_id)?.is_some() {
+        return Err("已有其他发布事实，请核对原回执后再补发".into());
+    }
     let sender = Sender::authorize(backend, platform, &row.account_id, &row.account, &current)?;
+    let sku = original["xiaohongshuCartSkuId"].as_str();
+    let read_product = || {
+        sku.map(|sku| {
+            approved_card(
+                &backend.engine.app_data,
+                &batch.source,
+                &key.record_id,
+                sku,
+                &row.account_id,
+            )
+        })
+        .transpose()
+    };
+    let approved_product = read_product()?;
     let music = sender.music(backend, request.approved_music.as_ref(), &current)?;
     let music_choice = (platform == Platform::Douyin).then(|| {
         music
@@ -228,17 +477,23 @@ pub(super) fn submit(
         row,
         sender.approval_identity(),
         music_choice.as_ref(),
+        approved_product.as_ref(),
     )?;
     if !send {
         images.check_files(&store, &plan, false)?;
+        if let Some(product) = &approved_product {
+            sender.resolve_product_card(backend, &row.account, product, &current)?;
+        }
         current()?;
-        return Ok(
-            json!({"projectId":request.project_id,"id":request.id,"recordId":key.record_id,
+        let mut preview = json!({"projectId":request.project_id,"id":request.id,"recordId":key.record_id,
             "platform":key.platform,"account":row.account,"title":title,"publishTime":row.publish_time,
             "dispatchFingerprint":approval,"description":description,"tags":tags,
             "musicName":music.as_ref().map(|track| &track.text),"approvedMusic":music_choice,
-            "imageCount":image_count}),
-        );
+            "imageCount":image_count});
+        if let Some(product) = approved_product {
+            preview["productCard"] = serde_json::to_value(product).map_err(|_| "商品卡无法预览")?;
+        }
+        return Ok(preview);
     }
     if approved != Some(approval.as_str()) {
         return Err("发布账号、配乐或准备清单已变化，请重新确认".into());
@@ -255,12 +510,15 @@ pub(super) fn submit(
     } else {
         None
     };
-    let digest = batch.legacy_content_hash(&key.record_id, source_title, description)?;
+    if let Some(before_new_post) = before_new_post.take() {
+        before_new_post()?;
+    }
     let uploaded =
         images.visit_images(&store, &plan, platform, &key.record_id, |mime, bytes| {
             sender.upload(backend, mime, bytes, &current)
         })?;
-    let payload = sender.payload(title, description, &tags, &uploaded, music.as_ref())?;
+    let payload =
+        RefCell::new(sender.payload(&title, description, &tags, &uploaded, music.as_ref())?);
 
     let through_commit = || {
         current()?;
@@ -270,50 +528,95 @@ pub(super) fn submit(
         sender.current(backend)
     };
     let _prevent_cancel = store.lock()?;
-    let receipt = submit_once(
-        &backend.engine.app_data,
-        &project,
-        &request.project_id,
-        &batch.source,
-        &key.record_id,
-        Snapshot {
-            status: "待发布",
-            publish_time_ms: (time.unix_timestamp_nanos() / 1_000_000) as i64,
-            account_id: &row.account_id,
-            account_name: &row.account,
-            content_hash: &digest,
-            observed_version: original["serverModifiedTime"].as_i64(),
+    let verify_before_claim = || {
+        sender.verify_account(backend, &row.account, &current)?;
+        if let Some(approved) = &approved_product {
+            let product = sender.resolve_product_card(backend, &row.account, approved, &current)?;
+            if read_product()?.as_ref() != Some(approved) {
+                return Err("商品卡确认记录已变化，请重新核对原预览".into());
+            }
+            sender.attach_product_card(&mut payload.borrow_mut(), product)?;
+        }
+        verify_remote()?;
+        through_commit()
+    };
+    let post = || match sender.post_once(&payload.borrow()) {
+        SubmissionReceipt::Accepted(id) => WireReceipt::Accepted(id),
+        SubmissionReceipt::Rejected {
+            http_status,
+            code,
+            reason,
+        } => WireReceipt::Rejected {
+            http_status,
+            code,
+            reason,
         },
-        through_commit,
-        || {
-            sender.verify_account(backend, &row.account, &current)?;
-            let latest =
-                feishu::MediaBatch::open(backend, platform, std::slice::from_ref(&key.record_id))?;
-            ready_record(&latest, row)?;
-            Ok(())
-        },
-        || sender.post_once(&payload),
-    )?;
-    Ok(
-        json!({"projectId":request.project_id,"id":request.id,"recordId":key.record_id,
-        "platform":key.platform,"receipt":receipt}),
-    )
+        SubmissionReceipt::Unknown(reason) => WireReceipt::UnknownWithReason(reason),
+    };
+    let receipt = if let Some(previous) = &previous {
+        let evidence = evidence.ok_or("缺少原发布尝试的补发依据")?;
+        facts()?.submit_retry(
+            &backend.engine.app_data,
+            &row.scope_hash,
+            RetryRound {
+                expected: previous,
+                evidence,
+                snapshot,
+            },
+            verify_before_claim,
+            &through_commit,
+            post,
+        )?
+    } else {
+        submit_receipted(
+            &backend.engine.app_data,
+            &project,
+            &request.project_id,
+            &batch.source,
+            &key.record_id,
+            snapshot,
+            None,
+            &through_commit,
+            verify_before_claim,
+            &through_commit,
+            || Ok(post()),
+        )?
+    };
+    Ok(response(
+        serde_json::to_value(receipt).map_err(|_| "发布回执无法读取")?,
+    ))
 }
 
 pub(super) fn ready_record<'a>(
     batch: &'a feishu::MediaBatch,
     prepared: &PlanRow,
 ) -> Result<&'a Value, String> {
-    let id = &prepared.key.record_id;
-    let remote = batch.source.records.first().ok_or("飞书原记录已不存在")?;
+    let remote = original_record(batch, prepared)?;
     let status = match batch.source.platform {
         Platform::Xiaohongshu => "xiaohongshuStatus",
         Platform::Douyin => "douyinStatus",
     };
+    if remote["recordFingerprint"] != prepared.fingerprint || remote[status] != "待发布" {
+        return Err("飞书原图文、渠道或发布状态已变化，请重新核对".into());
+    }
+    Ok(remote)
+}
+
+fn original_record<'a>(
+    batch: &'a feishu::MediaBatch,
+    prepared: &PlanRow,
+) -> Result<&'a Value, String> {
+    let id = &prepared.key.record_id;
+    let remote = batch.source.records.first().ok_or("飞书原记录已不存在")?;
+    let account = match batch.source.platform {
+        Platform::Xiaohongshu => "xiaohongshuAccount",
+        Platform::Douyin => "douyinAccount",
+    };
     if remote["recordId"] != *id
         || batch.source.scope_hash(id)? != prepared.scope_hash
-        || remote["recordFingerprint"] != prepared.fingerprint
-        || remote[status] != "待发布"
+        || remote[account] != prepared.account
+        || remote["publishTime"] != prepared.publish_time
+        || remote["title"] != prepared.title
         || remote["published"] == true
         || (batch.source.platform == Platform::Xiaohongshu
             && remote["xiaohongshuPublishChannel"] != prepared.channel)
@@ -324,7 +627,7 @@ pub(super) fn ready_record<'a>(
     Ok(remote)
 }
 
-fn douyin_title(source: &str) -> String {
+fn limited_title(source: &str) -> String {
     let mut units = 0;
     source
         .trim()
@@ -364,13 +667,53 @@ fn preview_confirmation_is_bound_to_the_original_platform_account() {
         rows: vec![row],
     };
     let row = &plan.rows[0];
-    let original = fingerprint(&plan, row, ("author-a", "team-a", Some("client-a")), None).unwrap();
+    let original = fingerprint(
+        &plan,
+        row,
+        ("author-a", "team-a", Some("client-a")),
+        None,
+        None,
+    )
+    .unwrap();
+    let legacy =
+        serde_json::to_vec(&(&plan, &row.key, ("author-a", "team-a", Some("client-a")))).unwrap();
+    assert_eq!(original, format!("{:x}", Sha256::digest(legacy)));
+    let item: ApprovedCard = serde_json::from_value(
+        json!({"accountId":"same-provider-id","skuId":"sku-1","name":"样例商品"}),
+    )
+    .unwrap();
     assert_ne!(
         original,
-        fingerprint(&plan, row, ("author-b", "team-a", Some("client-a")), None).unwrap()
+        fingerprint(
+            &plan,
+            row,
+            ("author-a", "team-a", Some("client-a")),
+            None,
+            Some(&item)
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        limited_title("  123456789012345678😀多余  "),
+        "123456789012345678😀"
+    );
+    assert_eq!(
+        limited_title("1234567890123456789😀"),
+        "1234567890123456789"
     );
     assert_ne!(
         original,
-        fingerprint(&plan, row, ("author-a", "team-a", None), None).unwrap()
+        fingerprint(
+            &plan,
+            row,
+            ("author-b", "team-a", Some("client-a")),
+            None,
+            None
+        )
+        .unwrap()
+    );
+    assert_ne!(
+        original,
+        fingerprint(&plan, row, ("author-a", "team-a", None), None, None).unwrap()
     );
 }

@@ -2971,7 +2971,6 @@ mod tests {
             }
             let queue = data.join("publishing-scheduled-approvals.json");
             crate::workspace::write_json(&queue, &json!({"version": 1, "jobs": jobs})).unwrap();
-            let original_queue = std::fs::read(&queue).unwrap();
             let publish = |input: Value| call("POST", "/api/zhifa/publish", &headers, &input.to_string());
             for (record, expected) in [
                 ("future-record", "尚未到发布时间"),
@@ -2988,20 +2987,22 @@ mod tests {
             let legacy_recovery = publish(json!({"projectId":project,"recordId":"original-receipt","recovery":{"token":"test"}}));
             assert!(legacy_recovery.starts_with("HTTP/1.1 409") && legacy_recovery.contains("旧版恢复确认"), "{legacy_recovery}");
             for (input, stage) in [
-                (json!({"projectId":project,"recordId":"original-receipt","platform":"xiaohongshu"}), "review"),
-                (json!({"projectId":project}), "idle"),
+                (json!({"projectId":project,"recordId":"original-receipt","platform":"xiaohongshu"}), "checking"),
             ] {
                 let response = publish(input);
                 assert!(response.starts_with("HTTP/1.1 200"), "{response}");
                 let body: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
                 assert!(body["running"].is_boolean());
-                assert_eq!(body["scheduledCount"], 1);
-                assert_eq!(body["scheduledTasks"][0]["recordId"], "future-record");
+                assert_eq!(body["scheduledCount"], 2);
                 assert_eq!(body["currentProgress"]["stage"], stage);
             }
             let legacy_stop = decode(call("POST", "/api/publishing/schedule/stop", &headers, "{}"));
             assert_eq!(legacy_stop["schedulerRunning"], false);
-            assert_eq!(std::fs::read(&queue).unwrap(), original_queue);
+            let saved: Value = serde_json::from_slice(&std::fs::read(&queue).unwrap()).unwrap();
+            for job in saved["jobs"].as_object().unwrap().values() {
+                let expected = if job["approval"]["recordId"] == "original-receipt" { "retry_queued" } else { "queued" };
+                assert_eq!(job["phase"], expected);
+            }
             assert!(!data.join("zhifa/publish-facts/publish-attempts").exists());
         }
         if let Some(fixture) = std::env::var_os("WORKBENCH_TEST_VIDEO_FIXTURE") {

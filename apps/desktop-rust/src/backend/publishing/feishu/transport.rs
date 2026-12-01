@@ -17,12 +17,12 @@ pub(super) fn post(url: &Url, token: Option<&str>, body: &Value) -> Result<Reply
 pub(super) fn put_status(url: &Url, token: &str, body: &Value) -> Result<Reply, String> {
     record_update_url(url)?;
     let fields = body["fields"].as_object().ok_or("飞书回写字段无效")?;
+    let note = fields.get("备注");
+    let statuses: Vec<_> = fields.iter().filter(|(key, _)| matches!(key.as_str(), "小红书发布状态" | "抖音发布状态")).collect();
     if body.as_object().is_none_or(|body| body.len() != 1)
-        || fields.len() != 1
-        || !fields.iter().all(|(key, value)| {
-            matches!(key.as_str(), "小红书发布状态" | "抖音发布状态")
-                && matches!(value.as_str(), Some("已发布" | "发布失败"))
-        })
+        || statuses.len() != 1 || fields.len() != 1 + usize::from(note.is_some())
+        || !matches!(statuses[0].1.as_str(), Some("发布中" | "已发布" | "发布失败"))
+        || note.is_some_and(|value| statuses[0].1 != "发布失败" || !value.is_string())
     {
         return Err("飞书回写字段无效".into());
     }
@@ -283,15 +283,16 @@ pub(in crate::backend::publishing) fn upload_yixiaoer_asset(
     }
     let returned = child.wait_with_output().map_err(|_| "图片上传未取得结果")?;
     wrote?;
-    if returned.status.success()
-        && std::str::from_utf8(&returned.stdout)
+    let status = std::str::from_utf8(&returned.stdout)
             .ok()
-            .and_then(|value| value.trim().parse::<u16>().ok())
-            .is_some_and(|status| (200..300).contains(&status))
-    {
+            .and_then(|value| value.trim().parse::<u16>().ok());
+    if returned.status.success() && status.is_some_and(|code| (200..300).contains(&code)) {
         Ok(())
+    } else if let Some(code) = status.filter(|code| *code > 0) {
+        Err(format!("蚁小二图片上传失败（HTTP {code}），尚未提交发布任务"))
     } else {
-        Err("蚁小二图片上传未完成".into())
+        Err(format!("蚁小二图片上传中断（连接错误 {}），尚未提交发布任务",
+            returned.status.code().unwrap_or(-1)))
     }
 }
 

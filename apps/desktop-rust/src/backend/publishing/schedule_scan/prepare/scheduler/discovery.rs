@@ -70,7 +70,7 @@ fn discover(backend: &Backend) -> Result<(), String> {
     for platform in AUTOMATIC_PLATFORMS {
         policy::enabled(backend)?;
         let result = scan_for_preparation(backend, &project, vec![platform.into()])
-            .and_then(|scan| prepare_future(backend, &scan));
+            .and_then(|scan| prepare_schedules(backend, &scan, None));
         if let Err(error) = result {
             errors.push(format!("{platform}：{error}"));
         }
@@ -94,7 +94,12 @@ fn discover(backend: &Backend) -> Result<(), String> {
     }
 }
 
-fn prepare_future(backend: &Backend, scan: &Stored) -> Result<(), String> {
+pub(super) fn discover_overdue(backend: &Backend, project: &str, record: Option<&str>) -> Result<(), String> {
+    let scan = scan_for_preparation(backend, project, vec!["xiaohongshu".into()])?;
+    prepare_schedules(backend, &scan, Some(record))
+}
+
+fn prepare_schedules(backend: &Backend, scan: &Stored, overdue: Option<Option<&str>>) -> Result<(), String> {
     let project = &scan.project;
     let scan_id = scan.snapshot["scanId"]
         .as_str()
@@ -124,6 +129,11 @@ fn prepare_future(backend: &Backend, scan: &Stored) -> Result<(), String> {
         let Some((record, due)) = candidate(row, now_ms()) else {
             continue;
         };
+        if let Some(selected) = overdue {
+            if row["status"] != "due" || selected.is_some_and(|id| id != record.record_id) {
+                continue;
+            }
+        }
         let matching = queue
             .jobs
             .values()
@@ -144,7 +154,7 @@ fn prepare_future(backend: &Backend, scan: &Stored) -> Result<(), String> {
             );
             let mut previous_account = None;
             let replaces = match matching.as_slice() {
-                [] if row["status"] == "waiting" => None,
+                [] if row["status"] == "waiting" || overdue.is_some() => None,
                 [job] if job.phase == Phase::Queued && job.due_at != due => {
                     let store = Store::open(&directory, false)?.ok_or("原准备目录不存在")?;
                     let old = plan_file(&store.dir, project, &job.approval.id)?
