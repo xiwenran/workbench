@@ -51,6 +51,7 @@ pub(super) use local::{handle as local_handle, route as local_route};
 mod feishu;
 mod schedule_scan;
 mod yixiaoer;
+pub(super) mod settings_routes;
 mod conversation;
 mod bitbrowser;
 pub(super) use bitbrowser::{feedback_contents as bit_feedback_contents,

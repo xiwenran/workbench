@@ -35,6 +35,9 @@ pub(super) enum Action {
     Upload(String),
     Render(String, RenderAction),
     Workspace,
+    Topics,
+    AddTopic(String),
+    Usage(String),
     Document(String),
     Asset(String, String),
     Output(String, usize, &'static str),
@@ -45,6 +48,7 @@ pub(super) enum RenderAction {
     Preview,
     Approve,
     Final,
+    Cancel,
 }
 
 pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
@@ -54,16 +58,20 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
     let route: Vec<_> = path.strip_prefix("/api/videos/")?.split('/').collect();
     match (method, route.as_slice()) {
         (&Method::GET, ["workspace"]) => Some(Action::Workspace),
+        (&Method::GET, ["topics"]) => Some(Action::Topics),
+        (&Method::GET, [id, "usage"]) if is_thread_id(id) => Some(Action::Usage((*id).into())),
         (&Method::GET, [id]) if is_thread_id(id) => Some(Action::Document((*id).into())),
         (&Method::PATCH, [id]) if is_thread_id(id) => Some(Action::Update((*id).into())),
         (&Method::POST, [id, "captions"]) if is_thread_id(id) => {
             Some(Action::Captions((*id).into()))
         }
+        (&Method::POST, [id, "topic"]) if is_thread_id(id) => Some(Action::AddTopic((*id).into())),
         (&Method::POST, [id, "assets"]) if is_thread_id(id) => Some(Action::Upload((*id).into())),
-        (&Method::POST, [id, action @ ("preview" | "approve" | "render")]) if is_thread_id(id) => {
+        (&Method::POST, [id, action @ ("preview" | "approve" | "render" | "cancel")]) if is_thread_id(id) => {
             let action = match *action {
                 "approve" => RenderAction::Approve,
                 "render" => RenderAction::Final,
+                "cancel" => RenderAction::Cancel,
                 _ => RenderAction::Preview,
             };
             Some(Action::Render((*id).into(), action))
@@ -104,7 +112,7 @@ pub(super) async fn handle(
     }
     if matches!(
         action,
-        Action::Create | Action::Update(_) | Action::Captions(_)
+        Action::Create | Action::Update(_) | Action::Captions(_) | Action::AddTopic(_)
     ) {
         return mutation::handle(backend, action, request.into_body()).await;
     }
@@ -147,7 +155,11 @@ fn prepare(
     action: Action,
     range: Option<&str>,
 ) -> Result<Reply, Failure> {
-    let root = project_root(backend, project)?.join("video");
+    let owner = project_root(backend, project)?;
+    if matches!(action, Action::Topics) {
+        return topics(backend).map(Reply::Json);
+    }
+    let root = owner.join("video");
     match (open_directory(&root), &action) {
         (Err(MISSING), Action::Workspace) => {
             return Ok(Reply::Json(workspace(vec![], vec![], Map::new())))
@@ -158,12 +170,19 @@ fn prepare(
         Action::Create
         | Action::Update(_)
         | Action::Captions(_)
+        | Action::AddTopic(_)
+        | Action::Topics
         | Action::Upload(_)
         | Action::Render(_, _) => {
             unreachable!("mutations have their own handler")
         }
         Action::Workspace => return list(&root, project).map(Reply::Json),
         Action::Document(id) => return document(&root.join(&id), project, &id).map(Reply::Json),
+        Action::Usage(id) => {
+            let folder = root.join(&id);
+            document(&folder, project, &id)?;
+            return video_usage(backend, project, &id, &folder).map(Reply::Json);
+        }
         Action::Asset(id, asset) => (id, Selection::Asset(asset)),
         Action::Output(id, index, kind) => (id, Selection::Output(index, kind)),
     };
@@ -195,6 +214,70 @@ fn prepare(
     let mime = content_type(kind, relative).ok_or(UNSAFE)?;
     let file = open_file(&root, relative)?;
     Media::prepare(file, mime, range).map(Reply::Media)
+}
+
+fn video_usage(backend: &Backend, project: &str, id: &str, folder: &Path) -> Result<Value, Failure> {
+    use sha2::{Digest, Sha256};
+    let directory = backend.engine.app_data.join("video-model-sessions");
+    if !directory.exists() {
+        return Ok(json!({"threads":[],"reason":"尚未取得可核对的模型线程记录。"}));
+    }
+    open_directory(&directory)?;
+    let scope = format!("{project}:{id}");
+    let mut threads = Vec::new();
+    for purpose in ["creation", "image"] {
+        let identity = format!("{:x}", Sha256::digest(json!([scope,purpose]).to_string()));
+        let file = match open_file(&directory, &format!("{identity}.json")) {
+            Err(MISSING) => continue,
+            result => result?,
+        };
+        let value: Value = serde_json::from_reader(io::BufReader::new(file.take(MAX_DOCUMENT))).map_err(|_| INVALID)?;
+        if value["version"] != 1 || value["executor"] != "workbench-codex" || value["projectId"] != scope
+            || value["purpose"] != purpose || value["cwd"] != json!(folder)
+        {
+            return Err((StatusCode::CONFLICT, "视频模型登记归属不符"));
+        }
+        let Some(thread) = value["threadId"].as_str().filter(|thread| is_thread_id(thread)) else { continue };
+        let mut entry = json!({"threadId":thread,"purpose":purpose,"model":value["model"],
+            "effort":value["effort"],"requests":value["requests"].as_array().ok_or(INVALID)?.len(),"usage":null});
+        match crate::conversations::video_thread_usage(&backend.engine, thread, folder) {
+            Ok(Some(usage)) => entry["usage"] = usage,
+            Ok(None) => entry["reason"] = json!("尚无原生用量记录"),
+            Err(_) => entry["reason"] = json!("原生用量记录暂无法核对，请刷新"),
+        }
+        threads.push(entry);
+    }
+    Ok(if threads.is_empty() {
+        json!({"threads":[],"reason":"尚未取得可核对的模型线程记录。"})
+    } else { json!({"threads":threads}) })
+}
+
+fn research_project(backend: &Backend) -> Result<String, Failure> {
+    backend.workspace.registered_business_id("research")
+        .map_err(|_| UNAVAILABLE)?.ok_or((StatusCode::SERVICE_UNAVAILABLE, "内容雷达尚未登记"))
+}
+
+fn topics(backend: &Backend) -> Result<Value, Failure> {
+    use crate::workspace::research::{read_active, Read};
+    let project = research_project(backend)?;
+    let jobs = read_active(&backend.workspace, &project, Read::Jobs, None).map_err(|_| UNAVAILABLE)?;
+    let mut items = Vec::new();
+    for summary in jobs.as_array().ok_or(INVALID)? {
+        if summary["itemCount"].as_u64() == Some(0) {
+            continue;
+        }
+        let job_id = summary["id"].as_str().ok_or(INVALID)?;
+        let job = read_active(&backend.workspace, &project, Read::Job(job_id), None).map_err(|_| UNAVAILABLE)?;
+        for (index, item) in job["items"].as_array().ok_or(INVALID)?.iter().enumerate() {
+            items.push(json!({"jobId":job_id,"index":index,"title":item["title"],
+                "author":item["author"],"url":item["url"],"observedAt":job["createdAt"],
+                "hasText":item["text"].as_str().is_some_and(|body| !body.trim().is_empty())}));
+            if items.len() == 200 {
+                return Ok(json!({"items":items}));
+            }
+        }
+    }
+    Ok(json!({"items":items}))
 }
 
 enum Selection {

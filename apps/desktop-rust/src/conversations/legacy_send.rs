@@ -138,7 +138,10 @@ pub(crate) fn offer(
     policy.verify_reviewer(engine)?;
     policy.verify_tools(engine, thread, link)?;
     let _ = echo_rules::instructions(engine, link);
-    let _ = echo_hooks::verify_binding(engine, &link["cwd"], &link["echoHooks"]);
+    let hook_binding = &link["echoHooks"];
+    if hook_binding["engineVersion"] == engine.runtime.version() {
+        echo_hooks::verify_binding(engine, &link["cwd"], hook_binding)?;
+    }
     Ok(policy)
 }
 
@@ -191,7 +194,11 @@ impl Policy {
         self.apply_execution(engine, &mut turn)?;
         let config = server.request("config/read", json!({"cwd":cwd,"includeLayers":true}))?;
         let mut config = recovery::recovery_config(server, &config["config"], false)?;
-        let _ = echo_hooks::configure(engine, server, cwd, &mut config, &link["echoHooks"]);
+        let hook_binding = &link["echoHooks"];
+        let hook_config = echo_hooks::configure(engine, server, cwd, &mut config, hook_binding);
+        if hook_binding.is_null() || hook_binding["engineVersion"] == engine.runtime.version() {
+            hook_config?;
+        }
         let current = server.request("thread/read", json!({"threadId":id,"includeTurns":false}))?;
         if !recovery::matches_thread(&current["thread"], link)
             || !recovery::idle(&current["thread"])

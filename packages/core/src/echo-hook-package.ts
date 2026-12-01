@@ -38,7 +38,7 @@ export class EchoHookPackageError extends Error {
   readonly status = 409;
 }
 type Owned = { sha256: string; event: string; index: number; definitionSha256: string; command: string };
-type Settings = { enabled: boolean; selectedSha256?: string; owned: Owned[] };
+type Settings = { enabled: boolean; selectedSha256?: string; owned: Owned[]; workdirAdapters?: Record<string, string> };
 type Check = { id: string; event: string; script: string; matcher?: string };
 type Manifest = { adapterVersion: 1 | 2; engineVersion: CodexEngineVersion; pythonPath: string; bashPath?: string; sources: Record<string, string>; files: Record<string, string>; checks: Check[]; derivedFrom?: string };
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
@@ -411,6 +411,20 @@ def confirm_patch_write(patch_text, targets, messages):
 
 
 `;
+
+const workdirCheck = "adapted/scripts/shared/pretool-cross-project-check.sh";
+const projectRootLine = "project_root = get_project_root(cwd) if cwd is not None else None";
+const wikiWriteLine = "        if is_relative_to(_wt, PERSONALWIKI_ROOT):";
+const relativeWriteLine = '        elif not raw.startswith("/"):\n            continue';
+function adaptWorkdirCheck(input: string): string {
+  if ([projectRootLine, wikiWriteLine, relativeWriteLine].some(line => input.split(line).length !== 2)) {
+    throw new Error("无法确认跨项目检查的会话目录适配位置");
+  }
+  return input
+    .replace(projectRootLine, 'session_cwd = Path(os.environ["ECHO_CONVERSATION_CWD"]) if "ECHO_CONVERSATION_CWD" in os.environ else cwd\nproject_root = get_project_root(session_cwd) if session_cwd is not None else None')
+    .replace(wikiWriteLine, wikiWriteLine + '\n            if "ECHO_CONVERSATION_CWD" in os.environ:\n                block("切换工作目录时须通过受控入口写入 PersonalWiki。")')
+    .replace(relativeWriteLine, '        elif not raw.startswith("/") and "ECHO_CONVERSATION_CWD" not in os.environ:\n            continue');
+}
 
 function adapt(relative: string, input: string): string {
   const replace = (before: string, after: string) => {
@@ -1064,7 +1078,7 @@ def recent_user_messages(transcript_path: str, limit: int = 40) -> list[str]:
     replace('        if text:\n            texts.append(text)', '        if text:\n            skill_path = loaded_native_skill(text)\n            if skill_path:\n                read_paths.append(skill_path)\n                continue\n            texts.append(text)');
   }
   if (relative.endsWith("precheck-capture-route.sh")) replace('log_path = root / ".echo" / "hook-violations.log"', 'log_path = Path(os.environ["ECHO_AUDIT_ROOT"]) / "hook-violations.log"');
-  return input;
+  return `adapted/${relative}` === workdirCheck ? adaptWorkdirCheck(input) : input;
 }
 async function safePath(target: string, missing = false): Promise<void> {
   if (!path.isAbsolute(target) || path.normalize(target) !== target) throw new Error("必须使用规范绝对路径");
@@ -1348,7 +1362,7 @@ export class EchoHookPackageManager {
   }
   /** Derivation preserves frozen sources, selected checks and logical bindings;
    * application-owned execution adapters refresh in a new immutable package. */
-  async #deriveAdapter(selected: string, original: Manifest, settings: Settings, updateApplication: boolean | "runner" = false): Promise<EchoHookBinding> {
+  async #deriveAdapter(selected: string, original: Manifest, settings: Settings, updateApplication: boolean | "runner" | "workdir" = false): Promise<EchoHookBinding> {
     const dependencyError = await this.#dependencies(); if (dependencyError) throw new EchoHookPackageError(dependencyError);
     const pythonPath = this.options.pythonPath === undefined ? original.pythonPath : this.options.pythonPath ? await fs.realpath(this.options.pythonPath) : null;
     if (!pythonPath) throw new EchoHookPackageError('随包 Python 运行资源不可用，请更新工作台');
@@ -1362,11 +1376,12 @@ export class EchoHookPackageManager {
     const bytes: Record<string, Buffer> = {};
     const applicationChecks = [
       ...(updateApplication === true ? ['scripts/shared/precheck-self-claim.sh'] : []),
-      ...(updateApplication ? ['scripts/shared/pretool-cross-project-check.sh', 'scripts/shared/pretool-skill-entry-check.sh'] : [])
+      ...(updateApplication && updateApplication !== "workdir" ? ['scripts/shared/pretool-cross-project-check.sh', 'scripts/shared/pretool-skill-entry-check.sh'] : [])
     ];
     for (const relative of Object.keys(original.files)) {
       bytes[relative] = refreshRunner && relative === 'runner.py' ? applicationRunner
         : runtimeMoved && relative === 'bin/python3' ? Buffer.from(`#!/bin/sh\nexec ${quote((this.options.platform ?? process.platform) === 'win32' ? bashPath(pythonPath) : pythonPath)} -I -S -B${(this.options.platform ?? process.platform) === 'win32' ? ' -X utf8' : ''} "$@"\n`)
+        : updateApplication === "workdir" && relative === workdirCheck ? Buffer.from(adaptWorkdirCheck((await read(path.join(this.root, selected, relative))).toString()))
         : applicationChecks.some(name => relative === `adapted/${name}` && original.files[`source/${name}`]) ? Buffer.from(adapt(relative.slice('adapted/'.length), (await read(path.join(this.root, selected, 'source', relative.slice('adapted/'.length)))).toString()))
         : await read(path.join(this.root, selected, relative));
     }
@@ -1390,10 +1405,28 @@ export class EchoHookPackageManager {
         }
         await fs.writeFile(path.join(directory, 'manifest.json'), raw, { flag: 'wx', mode: 0o400 });
       }
-      await this.#package(sha); await this.#register(sha, settings); await this.#save(settings);
+      await this.#package(sha); await this.#register(sha, settings);
+      if (updateApplication === "workdir") settings.workdirAdapters = { ...settings.workdirAdapters, [selected]: sha };
+      await this.#save(settings);
     }
     else await this.#package(sha);
     return { sha256: sha, adapterVersion: original.adapterVersion, engineVersion: original.engineVersion };
+  }
+  prepareConversationWorkdirAdapter(binding: EchoHookBinding): Promise<EchoHookBinding> {
+    return this.#serial(async () => {
+      const settings = await this.#settings();
+      const original = await this.#package(binding.sha256, false);
+      if (binding.adapterVersion !== 2 || binding.engineVersion !== "0.169.1" ||
+          original.adapterVersion !== binding.adapterVersion || original.engineVersion !== binding.engineVersion ||
+          settings.owned.filter(row => row.sha256 === binding.sha256).length !== original.checks.length) {
+        throw new Error("仅能适配已完整登记的 0.169.1 会话检查包");
+      }
+      const python = this.options.pythonPath ?? original.pythonPath;
+      if (await fs.realpath(python) !== original.pythonPath) {
+        throw new Error("会话检查包的解释器位置有变化，须先完成原运行资源迁移");
+      }
+      return this.#deriveAdapter(binding.sha256, original, settings, "workdir");
+    });
   }
   /** Startup-only adapter: preserve the selected rules and all prior bindings. */
   prepareProviderAdapter(): Promise<void> { return this.#serial(async () => {

@@ -30,7 +30,7 @@ import { ConversationApproval, ConversationQuestion, type ApprovalRequest } from
 import { ConversationPublishingPreview } from "../ConversationPublishingPreview.js";
 import { ConversationControlBar } from "../ConversationControlBar.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
-import { emptyRuntime, runtimeEvent, type ConversationControls } from "../../lib/conversation-controls.js";
+import { emptyRuntime, runtimeEvent, runtimeTerminalTurn, type ConversationControls } from "../../lib/conversation-controls.js";
 import { aiProviderApi } from "../../lib/ai-provider-client.js";
 import type { AiProviderId } from "@core/ai-provider-types.js";
 import { getNativeBridge } from "../../lib/native-bridge.js";
@@ -312,6 +312,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const productMaterials = useRef<{ threadId: string; files: ProductAttachment[] } | null>(null);
   const productHistoryRequest = useRef(0);
   useEffect(() => { if (active && productConversation) setActiveTauriThread(threadId); }, [active, productConversation?.task, threadId]);
+  useEffect(() => { if (active && !threadId && !productConversation) setActiveTauriThread(""); }, [active, threadId, productConversation]);
   function persistDraft(key: string, value: Parameters<typeof conversationApi.saveClientState>[1]) {
     const native = productMaterials.current;
     if (native?.threadId !== key) return conversationApi.saveClientState(key, value);
@@ -821,7 +822,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       eventEpochRef.current = result.eventEpoch;
       eventAfterRef.current = `${result.eventEpoch}:${result.eventCursor}`;
       if (replace) setLiveTimeline((current) => current.epoch === result.eventEpoch && current.lastSequence > result.eventCursor
-        ? current : retainLiveChecks(current, result.eventEpoch, result.eventCursor));
+        ? current : retainLiveChecks(current, result.eventEpoch, isTauriRuntime() ? -1 : result.eventCursor));
       setLinkedProjectId(result.link?.projectId ?? null);
       setThreadLink(result.link ?? null);
       setThreads((current) => {
@@ -843,7 +844,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       }).catch((cause) => {
         if (seq === readSeq.current && usageSequence === usageEventSeq.current && !controller.signal.aborted) setRuntime((state) => state.threadId === id ? { ...state, usageError: conversationError(cause) } : state);
       });
-      if (result.turns.at(-1) && turnIsTerminal(result.turns.at(-1)!)) setRuntime((state) => state.turnId === result.turns.at(-1)!.id ? { ...state, busy: false } : state);
+      const latestTurn = result.turns.at(-1);
+      if (latestTurn && turnIsTerminal(latestTurn)) setRuntime((state) => runtimeTerminalTurn(state, latestTurn));
       setControlsByThread(current => ({ ...current, [id]: { ...(current[id] ?? (typeof result.thread.model === "string" && typeof result.thread.reasoningEffort === "string" ? { model: result.thread.model, effort: result.thread.reasoningEffort } : {})), provider: result.thread.modelProvider === "deepseek" ? "deepseek" : "openai" } }));
       taskTurnRef.current = currentTaskTurnId(session.ref.current.activeTurn, result.turns.at(-1)?.id ?? "");
       if (!session.ref.current.activeTurn && result.turns.some(turnIsTerminal)) freshThreadIds.current.delete(id);
@@ -983,7 +985,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     void (async () => {
       if (!freshThreadIds.current.has(threadId)) await refresh(threadId, true);
       if (disposed) return;
-      close = conversationApi.events(threadId, onEvent, () => { if (!disposed) session.dispatch({ type: "disconnected", threadId }); }, eventAfterRef.current || undefined);
+      close = conversationApi.events(threadId, onEvent, () => { if (!disposed) session.dispatch({ type: "disconnected", threadId }); },
+        isTauriRuntime() ? undefined : eventAfterRef.current || undefined);
     })();
     return () => { disposed = true; close(); setLarkMessages([]); setResearchAuthorizationMessage(""); setResearchAuthorizationPending(false); ++readSeq.current; readAbort.current?.abort(); olderAbort.current?.abort(); setApprovals([]); };
   }, [threadId]);
@@ -1358,25 +1361,40 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     return true;
   }
   function removeAttachment(filePath: string) {
+    const removed = attachmentsRef.current.find(file => file.path === filePath);
     const next = attachmentsRef.current.filter((file) => file.path !== filePath);
     attachmentsRef.current = next;
     setAttachments(next);
+    if (removed?.previewGrant) {
+      const url = draftPreviewUrl(removed.previewGrant);
+      void fetch(url, { method: "DELETE" }).catch(() => {});
+    }
   }
-  function attachmentUrl(path: string) {
+  function draftPreviewUrl(grant: { owner: string; token: string }) {
+    return `/api/conversations/draft/file-preview?owner=${encodeURIComponent(grant.owner)}&selected=${encodeURIComponent(grant.token)}`;
+  }
+  function attachmentUrl({ path, previewGrant }: Pick<NonNullable<ConversationTurnInput["attachments"]>[number], "path" | "previewGrant">) {
     if (!isTauriRuntime()) return toFileUrl(path);
     const clipboard = path.match(/(?:^|[\\/])conversation-clipboard[\\/]([\da-f-]{36}\.(?:png|jpe?g|webp|gif))$/i);
     if (clipboard) return `/api/conversations/clipboard-preview?name=${encodeURIComponent(clipboard[1])}`;
+    if (previewGrant) return draftPreviewUrl(previewGrant);
     return threadId ? `/api/conversations/${encodeURIComponent(threadId)}/file-preview?path=${encodeURIComponent(path)}` : toFileUrl(path);
   }
   async function chooseAttachments(kind: "files" | "folders" = "files") {
     if (chatAnalysis) { setError("微信聊天分析仅接受文字补充。"); return; }
-    const epoch = threadEpoch.current;
+    const epoch = threadEpoch.current, owner = currentDraftKey.current;
     try {
       const bridge = getNativeBridge();
       if (!bridge?.selectConversationFiles) throw new Error("当前入口没有本机文件选择能力，可在消息中明确引用文件路径。");
-      const files = await bridge.selectConversationFiles(kind);
-      if (epoch !== threadEpoch.current) return;
-      addAttachments(files.map((file) => ({ path: file, name: file.split(/[\\/]/).at(-1) || file, type: kind === "files" && /\.(png|jpe?g|webp|gif)$/i.test(file) ? "localImage" as const : "mention" as const })));
+      const files = !threadId && bridge.selectDraftAttachments
+        ? await bridge.selectDraftAttachments(kind, owner)
+        : (await bridge.selectConversationFiles(kind)).map(path => ({ path, previewToken: undefined }));
+      if (epoch !== threadEpoch.current || owner !== currentDraftKey.current) return;
+      addAttachments(files.map(({ path, previewToken }) => ({
+        path, name: path.split(/[\\/]/).at(-1) || path,
+        type: kind === "files" && /\.(png|jpe?g|webp|gif)$/i.test(path) ? "localImage" as const : "mention" as const,
+        ...(previewToken ? { previewGrant: { owner, token: previewToken } } : {}),
+      })));
     } catch (cause) { setError(conversationError(cause)); }
   }
   async function attachPastedFiles(event: ClipboardEvent<HTMLTextAreaElement>) {
@@ -1405,12 +1423,19 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (pasteBusyRef.current) { setError("请等待上一批粘贴附件完成。"); return; }
     if (attachmentsRef.current.length + files.length > attachmentLimit) { setError(`一条消息最多可附加 ${attachmentLimit} 个文件。`); return; }
     const bridge = getNativeBridge();
-    if (!bridge?.clipboardFilePath || !bridge.saveClipboardFile) { setError("当前入口无法粘贴文件或图片，请使用桌面版的「文件和图片」入口。"); return; }
+    if (!bridge?.importClipboardAttachment && (!bridge?.clipboardFilePath || !bridge.saveClipboardFile)) { setError("当前入口无法粘贴文件或图片，请使用桌面版的「文件和图片」入口。"); return; }
     const epoch = threadEpoch.current, owner = currentDraftKey.current;
     const added: NonNullable<ConversationTurnInput["attachments"]> = [];
     pasteBusyRef.current = true; setPasteBusy(true); setError("");
     try {
-      for (const file of files) added.push(await pastedAttachment(file, { clipboardFilePath: bridge.clipboardFilePath, saveClipboardFile: bridge.saveClipboardFile }));
+      for (const file of files) {
+        if (epoch !== threadEpoch.current || owner !== currentDraftKey.current) break;
+        const attachment = bridge.importClipboardAttachment
+          ? await bridge.importClipboardAttachment(file, threadId)
+          : await pastedAttachment(file, { clipboardFilePath: bridge.clipboardFilePath!, saveClipboardFile: bridge.saveClipboardFile! });
+        if (epoch !== threadEpoch.current || owner !== currentDraftKey.current) break;
+        added.push(attachment);
+      }
     } catch (cause) {
       if (epoch === threadEpoch.current) setError(`${added.length ? `已附加 ${added.length} 个文件，其余文件未附加。` : "未附加文件。"}${conversationError(cause)}`);
     }
@@ -1423,18 +1448,23 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
   async function attachVisual(dataUrl: string, kind: "sketch" | "snapshot", isActive: () => boolean) {
     if (chatAnalysis) throw new Error("微信聊天分析仅接受文字补充。");
-    const epoch = threadEpoch.current;
+    const epoch = threadEpoch.current, owner = currentDraftKey.current;
     if (preparation) throw new Error("只读准备会话保持原资料入口。");
     const bridge = getNativeBridge(); if (!bridge?.saveConversationImage) throw new Error("当前入口无法保存草图或快照，请使用桌面版。");
-    const file = await bridge.saveConversationImage(dataUrl, kind);
+    if (epoch !== threadEpoch.current || owner !== currentDraftKey.current) return false;
+    const draft = !threadId && bridge.saveDraftConversationImage
+      ? await bridge.saveDraftConversationImage(dataUrl, kind, owner)
+      : undefined;
+    const file = draft !== undefined ? draft?.path : await bridge.saveConversationImage(dataUrl, kind);
     if (!file) return false;
-    if (epoch !== threadEpoch.current || !isActive()) { setNotice("图片已保存，操作已取消或会话已切换，未自动附加。可在对应会话中选择该图片。"); return false; }
-    return addAttachments([{ path: file, name: file.split(/[\\/]/).at(-1) || file, type: "localImage" }]);
+    if (epoch !== threadEpoch.current || owner !== currentDraftKey.current || !isActive()) { setNotice("图片已保存，操作已取消或会话已切换，未自动附加。可在对应会话中选择该图片。"); return false; }
+    return addAttachments([{ path: file, name: file.split(/[\\/]/).at(-1) || file, type: "localImage",
+      ...(draft?.previewToken ? { previewGrant: { owner, token: draft.previewToken } } : {}) }]);
   }
   async function compactContext() {
     if (!threadId || running || working) return;
     const id = threadId, epoch = threadEpoch.current;
-    setRuntime((state) => ({ ...state, compaction: "requested", busy: true }));
+    setRuntime((state) => ({ ...state, compaction: "requested", compactionTurnId: "", busy: true }));
     try { await conversationApi.compact(id); }
     catch (cause) { if (epoch === threadEpoch.current) { setRuntime((state) => ({ ...state, compaction: "failed", busy: false })); setError(conversationError(cause)); } }
   }
@@ -1479,7 +1509,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
 
   const displayedUserTurns = new Set<string>();
-  const items = sessionMessages(threadId, turns, liveTimeline, activeTurn, Number(eventAfterRef.current.split(":").at(-1) ?? -1)).map(entry => {
+  const [historyEpoch, historyCursor] = eventAfterRef.current.split(":");
+  const items = sessionMessages(threadId, turns, liveTimeline, activeTurn, Number(historyCursor ?? -1), historyEpoch).map(entry => {
     const intent = (collaboration.snapshot.display ?? collaboration.snapshot.intents)?.find(value => value.turnId === entry.turnId);
     if (intent && entry.item.type === "userMessage") {
       const first = !displayedUserTurns.has(entry.turnId);
@@ -1722,7 +1753,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           taskSummary={taskTurnId ? <ConversationTaskSummary entries={items} turnId={taskTurnId} livePlan={taskPlanView(liveTaskPlan, taskTurnId, eventAfterRef.current)} pendingConfirmations={approvals.length} getArtifactPaths={artifactPaths}
             onInspect={(entry) => setTaskDetailFocus((current) => ({ key: entry.key, request: current.request + 1 }))}
             onArtifact={showArtifact} /> : null}
-          running={timelineRunning} runningStatus={status} sessionKey={threadId} localImageUrl={attachmentUrl}
+          running={timelineRunning} runningStatus={status} sessionKey={threadId} localImageUrl={path => attachmentUrl({ path })}
           onArtifact={showArtifact} onFileLink={threadId ? path=>void showFile(path) : undefined} onLoadDetail={({ turnId, item }, offset) => {
           if (!item.id || !threadId) throw new Error("这条记录没有可读取的详情标识。");
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
@@ -1767,7 +1798,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         </div>
         {lastExecution && <small className="conversation__execution-config">本轮已发送：{lastExecution.model} · {lastExecution.effort}{lastExecution.approvalMode && ` · ${{ request: "请求批准", auto: "帮我批准", full: "完全访问权限" }[lastExecution.approvalMode]}`}{lastExecution.permissions && ` · ${({ ":workspace": "当前项目", ":read-only": "只读", ":danger-full-access": "完全访问" } as Record<string, string>)[lastExecution.permissions] ?? lastExecution.permissions}`}</small>}
         {pasteBusy && <p role="status">正在附加剪贴板文件…</p>}
-        {composerAttachments.length > 0 && <div className="conversation__skill-chips">{composerAttachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.type === "localImage" ? <button type="button" className="conversation__attachment-preview" aria-label={`预览附件${file.name}`} onClick={() => { const images = composerAttachments.filter(value => value.type === "localImage").map(value => ({ src: attachmentUrl(value.path), name: value.name })); setAttachmentPreview({ images, index: images.findIndex(value => value.src === attachmentUrl(file.path)) }); }}><img src={attachmentUrl(file.path)} alt="" />{file.name}</button> : file.name}<button aria-label={`移除附件${file.name}`} onClick={() => removeAttachment(file.path)}>×</button></span>)}</div>}
+        {composerAttachments.length > 0 && <div className="conversation__skill-chips">{composerAttachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.type === "localImage" ? <button type="button" className="conversation__attachment-preview" aria-label={`预览附件${file.name}`} onClick={() => { const images = composerAttachments.filter(value => value.type === "localImage").map(value => ({ src: attachmentUrl(value), name: value.name })); setAttachmentPreview({ images, index: images.findIndex(value => value.src === attachmentUrl(file)) }); }}><img src={attachmentUrl(file)} alt="" />{file.name}</button> : file.name}<button aria-label={`移除附件${file.name}`} onClick={() => removeAttachment(file.path)}>×</button></span>)}</div>}
         {queuedMessage && <div className="conversation__queued"><span>待发送：{queuedMessage.text.slice(0, 120)}</span><button type="button" className="ghost-button" onClick={() => { void conversationApi.cancelQueue(threadId).then(() => { setDraft(queuedMessage.text); setAttachments(queuedMessage.attachments ?? []); setQueuedMessage(null); }).catch((cause) => setError(conversationError(cause))); }}>取消并编辑</button></div>}
         {skillSelectionNotice && <p role="status">{skillSelectionNotice}</p>}
         {selectedSkills.length > 0 && <div className="conversation__skill-chips">{selectedSkills.map((selected) => <span className="conversation__skill-chip" key={`${selected.name}:${selected.path}`} title={selected.path}>{selected.name}<small> · {selected.path}</small><button aria-label={`移除技能${selected.name}`} title="移除技能" onClick={() => setSelectedSkills((current) => current.filter((item) => item.name !== selected.name || item.path !== selected.path))}>×</button></span>)}</div>}

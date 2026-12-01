@@ -257,6 +257,7 @@ pub(super) fn submit_once(
         None,
         preflight,
         before_wire,
+        || Ok(()),
         || Ok(post()),
     )
 }
@@ -270,6 +271,7 @@ pub(super) fn submit_observed(
     snapshot: Snapshot<'_>,
     browser_origin: Option<&BrowserOrigin>,
     preflight: impl Fn() -> Result<(), String>,
+    before_claim: impl FnOnce() -> Result<(), String>,
     before_wire: impl FnOnce() -> Result<(), String>,
     post: impl FnOnce() -> Result<Option<String>, String>,
 ) -> Result<Receipt, String> {
@@ -322,7 +324,10 @@ pub(super) fn submit_observed(
         {
             return Err("已有发布许可、尝试或相同内容，请核对原记录".into());
         }
-        preflight()
+        preflight()?;
+        // Confirm the remote Feishu version before claiming the attempt for Yixiaoer.
+        // The durable attempt is still saved before the provider call.
+        before_claim()
     })();
     if let Err(error) = available {
         release(&root, &retired, &lock)?;
@@ -710,6 +715,22 @@ fn publish_once_records_attempt_before_post_and_freezes_ambiguous_result() {
     assert_eq!(unknown.task_id, None);
     assert!(submit("other-content", &other_content, Some("unexpected")).is_err());
     assert_eq!(calls.get(), 2);
+    let moved = "time-changed-before-wire";
+    let new_content = digest(b"rescheduled sample");
+    assert!(submit_once(
+        &data, &project, "fixture-project", &source, moved,
+        Snapshot {
+            status: "待发布", publish_time_ms: now_ms() - 1,
+            account_id: "sample-account", account_name: "示例号",
+            content_hash: &new_content, observed_version: Some(100),
+        },
+        || Ok(()),
+        || Err("飞书发布时间变化".into()),
+        || panic!("改期后不能调用原提交"),
+    ).is_err());
+    let scope = source.scope_hash(moved).unwrap();
+    assert!(!attempts.join(scope).join("state.json").exists());
+    assert!(submit(moved, &new_content, Some("provider-2")).is_ok());
     assert!(!attempts.join(LOCK).exists());
     let facts = Facts::open(&data, &project, "fixture-project").unwrap();
     let first_scope = source.scope_hash("first").unwrap();

@@ -143,14 +143,7 @@ fn yixiaoer(method: &str, url: &Url, api_key: &str, body: Option<&Value>) -> Res
             }
         }
         ("GET", _, None) => {
-            let parts = url.path_segments().map(|items| items.collect::<Vec<_>>());
-            let mut query = url.query_pairs();
-            product_read || (matches!(parts.as_deref(), Some(["api", "platform-accounts", account, "music"])
-                if super::valid_id(account))
-                && query
-                    .next()
-                    .is_some_and(|(key, value)| key == "keyWord" && super::valid_text(&value, 2000))
-                && query.next().is_none())
+            product_read || yixiaoer_music_read(url)
         }
         _ => false,
     };
@@ -182,6 +175,31 @@ fn yixiaoer(method: &str, url: &Url, api_key: &str, body: Option<&Value>) -> Res
     } else {
         send(method, &config)
     }
+}
+
+fn yixiaoer_music_read(url: &Url) -> bool {
+    let parts = url.path_segments().map(|items| items.collect::<Vec<_>>());
+    if matches!(parts.as_deref(), Some(["api", "platform-accounts", account, "music","category"])
+        if super::valid_id(account))
+    {
+        return url.query().is_none();
+    }
+    if !matches!(parts.as_deref(), Some(["api", "platform-accounts", account, "music"])
+        if super::valid_id(account))
+    {
+        return false;
+    }
+    let mut query = url.query_pairs();
+    let search = match query.next() {
+        Some((key, value)) if key == "keyWord" => super::valid_text(&value, 2000),
+        Some((key, value)) if key == "categoryId" => !value.is_empty()
+            && super::valid_text(&value, 2000)
+            && query.next().is_some_and(|(key, name)| key == "categoryName"
+                && !name.is_empty() && super::valid_text(&name, 2000)),
+        _ => false,
+    };
+    search && query.next().is_none_or(|(key, next)| key == "nextPage"
+        && !next.is_empty() && super::valid_text(&next, 2000) && query.next().is_none())
 }
 
 fn yixiaoer_product_read(url: &Url) -> bool {

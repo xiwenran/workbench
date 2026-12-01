@@ -30,17 +30,22 @@ pub(super) fn configure(
     config: &mut Value,
     binding: &Value,
 ) -> Result<(), String> {
-    let bundle = echo_hook_bundle::load(engine, binding)?;
     let bytes = match read_scoped(
         &engine.app_data,
         Path::new("echo-hook-settings.json"),
         2 * 1024 * 1024,
     ) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound && bundle.is_none() => return Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return match echo_hook_bundle::load(engine, binding, &Value::Null)? {
+                None => Ok(()),
+                Some(_) => Err(INVALID.into()),
+            };
+        }
         Err(_) => return Err(INVALID.into()),
     };
     let settings: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+    let bundle = echo_hook_bundle::load(engine, binding, &settings["workdirAdapters"])?;
     let owned = settings["owned"]
         .as_array()
         .filter(|_| settings["enabled"].is_boolean())
@@ -217,6 +222,52 @@ fn definition_digest(group: &Value, command: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires pinned Codex resources and an isolated copy of a workdir migration"]
+    fn native_discovery_selects_only_the_verified_workdir_adapter() {
+        let resources = std::env::var_os("WORKBENCH_TEST_CODEX_RESOURCES").expect("pinned resources");
+        let app_data = std::path::PathBuf::from(
+            std::env::var_os("WORKBENCH_TEST_WORKDIR_ADAPTER_PROFILE").expect("isolated fixture profile"),
+        );
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().canonicalize().unwrap();
+        let codex_home = app_data.join("codex");
+        let settings: Value = serde_json::from_slice(
+            &std::fs::read(app_data.join("echo-hook-settings.json")).unwrap(),
+        ).unwrap();
+        let (original, derived) = settings["workdirAdapters"].as_object().unwrap().iter().next().unwrap();
+        let engine = Engine {
+            runtime: crate::codex::Runtime::load(Path::new(&resources)).unwrap(),
+            app_data, codex_home: codex_home.clone(), home: home.clone(),
+            connection: std::sync::Mutex::new(None),
+        };
+        let binding = json!({"sha256": original, "adapterVersion": 2, "engineVersion": "0.169.1"});
+        let mut config = json!({});
+        let server = engine.server().unwrap();
+        configure(&engine, &server, home.to_str().unwrap(), &mut config, &binding).unwrap();
+        let states = config["hooks.state"].as_object().unwrap();
+        let mut enabled = 0;
+        for owned in settings["owned"].as_array().unwrap() {
+            let event = match owned["event"].as_str().unwrap() {
+                "PreToolUse" => "pre_tool_use",
+                "UserPromptSubmit" => "user_prompt_submit",
+                "Stop" => "stop",
+                _ => panic!("unknown event"),
+            };
+            let key = format!("{}:{event}:{}:0", codex_home.join("hooks.json").display(), owned["index"]);
+            let selected = &owned["sha256"] == derived;
+            assert_eq!(states[&key]["enabled"], selected, "{key}");
+            if selected {
+                assert!(states[&key]["trusted_hash"].as_str().unwrap().starts_with("sha256:"));
+                enabled += 1;
+            }
+        }
+        assert_eq!(enabled, 11);
+        let mut unbound = json!({});
+        configure(&engine, &server, home.to_str().unwrap(), &mut unbound, &Value::Null).unwrap();
+        assert!(unbound["hooks.state"].as_object().unwrap().values().all(|state| state["enabled"] == false));
+    }
 
     #[test]
     fn unbound_state_disables_only_owned_hooks_at_verified_positions() {

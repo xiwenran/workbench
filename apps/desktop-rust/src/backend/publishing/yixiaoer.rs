@@ -16,6 +16,7 @@ mod feedback;
 #[path = "yixiaoer/trend.rs"]
 mod trend;
 mod products;
+pub(super) mod music_library;
 pub(in crate::backend) use products::handle as product_cards;
 pub(in crate::backend) use trend::trend as feedback_trend;
 pub(in crate::backend) use feedback::{contents as feedback_contents, current_binding as feedback_connection_binding, FeedbackBatch};
@@ -273,8 +274,15 @@ fn read_account_rows(
     profile: &Connection,
     request: impl Fn(&Url, &str) -> Result<Reply, String>,
 ) -> Result<Vec<Value>, String> {
+    read_account_rows_from(profile, "/api/v2/platform/accounts", request)
+}
+
+fn read_account_rows_from(
+    profile: &Connection,
+    mut route: &str,
+    request: impl Fn(&Url, &str) -> Result<Reply, String>,
+) -> Result<Vec<Value>, String> {
     let _one_team = verify_team(profile, &request)?;
-    let mut route = "/api/v2/platform/accounts";
     let mut found = Vec::new();
     let mut ids = HashSet::new();
     let mut page = 1usize;
@@ -287,7 +295,7 @@ fn read_account_rows(
             request(&url, &profile.key)
         };
         let mut response = fetch(route)?;
-        if page == 1 && response.status == 404 {
+        if page == 1 && response.status == 404 && route == "/api/v2/platform/accounts" {
             route = "/api/platform-accounts";
             response = fetch(route)?;
         }

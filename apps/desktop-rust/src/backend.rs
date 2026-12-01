@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::convert::Infallible;
 use std::error::Error;
 use std::net::{Ipv4Addr, TcpListener};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
@@ -33,6 +33,8 @@ mod research_media;
 mod research_youtube;
 mod research_topics;
 mod knowledge;
+mod knowledge_lint;
+mod project_initialization;
 mod github;
 mod products;
 pub(crate) mod mobile_douyin;
@@ -176,6 +178,7 @@ struct Backend {
     selected_images: crate::conversations::preview::SelectedImages,
     queues: turn_queue::Queues,
     visual_pending: Mutex<std::collections::HashSet<(String, String)>>,
+    video_tasks: Mutex<std::collections::HashMap<(String, String), Arc<AtomicBool>>>,
     research_pending: Mutex<Option<ActiveResearch>>,
     feedback_previews: Mutex<research_feedback::Pending>,
     feedback_remote: Mutex<research_feedback::RemotePending>,
@@ -184,6 +187,7 @@ struct Backend {
     yixiaoer_connection_gate: Mutex<()>,
     topics_refresh: Mutex<()>,
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
+    project_initializations: Mutex<project_initialization::Previews>,
     knowledge_attachment_previews: Mutex<crate::workspace::knowledge::attachments::Previews>,
     github: Mutex<github::State>,
     workspace_git_mutation: Mutex<()>,
@@ -336,7 +340,12 @@ impl Server {
     pub(crate) fn open_workspace_directory(&self, cwd: String, target: String)
     -> impl FnOnce() -> Result<(), String> + Send + 'static {
         let backend = Arc::clone(&self.backend);
-        move || workspace_environment::open_directory(&backend.workspace, &cwd, &target)
+        move || {
+            if target == "reveal" {
+                return workspace_environment::reveal_path(&backend.workspace, &cwd);
+            }
+            workspace_environment::open_directory(&backend.workspace, &cwd, &target)
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -453,6 +462,7 @@ impl Server {
             production,
             confirmed_requests: Arc::clone(&confirmed_requests),
             native_mutation: Mutex::new(()),
+            video_tasks: Default::default(),
             product_settings: Mutex::new(()),
             mobile_notes: Mutex::new(()),
             mobile_run: Mutex::new(None),
@@ -471,6 +481,7 @@ impl Server {
             yixiaoer_connection_gate: Mutex::new(()),
             topics_refresh: Mutex::new(()),
             knowledge_editor: Mutex::new(Default::default()),
+            project_initializations: Default::default(),
             knowledge_attachment_previews: Mutex::new(Default::default()),
             github: Mutex::new(Default::default()),
             workspace_git_mutation: Mutex::new(()),
@@ -743,11 +754,29 @@ async fn route(
         publishing::handle_conversation_approval(backend.clone(), thread.to_owned(), method.clone(), request.into_body()).await
     } else if ai_providers::route(method, path) {
         ai_providers::handle(backend.clone(), method.clone(), path.to_owned(), request.into_body()).await
+    } else if let (&Method::GET, Some(hash)) = (method, path.strip_prefix("/api/echo/package/")) {
+        let hash = hash.to_owned();
+        native_state(backend.clone(), move |engine| crate::conversations::echo_rules::read_package(engine, &hash)).await
+    } else if method == Method::POST && path == "/api/echo/check-source" && request.uri().query().is_none() {
+        let empty = match Limited::new(request.into_body(), 4096).collect().await {
+            Ok(body) => serde_json::from_slice::<Value>(&body.to_bytes()).is_ok_and(|body| body == json!({})),
+            Err(_) => false,
+        };
+        if empty {
+            native_state(backend.clone(), crate::conversations::echo_rules::check_source).await
+        } else {
+            error(StatusCode::BAD_REQUEST, "规则核对只接受空请求对象")
+        }
     } else if publishing::zhifa_backup_route(method, path) {
         let query = request.uri().query().map(str::to_owned);
         publishing::handle_zhifa_backup(backend.clone(), method.clone(), path.to_owned(), query, request.into_body()).await
     } else if method == Method::GET && path == "/api/lark/status" {
         lark_status::handle_status().await
+    } else if let (&Method::GET, Some(thread)) = (method, path.strip_prefix("/api/lark/documents/")) {
+        let thread = thread.to_owned();
+        state_json(backend.clone(), move |backend| {
+            Ok(lark_status::document_messages(&backend.engine.app_data, &thread)?)
+        }).await
     } else if path == "/api/lark/targets" && matches!(method, &Method::GET | &Method::PUT | &Method::DELETE) {
         lark_status::handle_targets(backend.clone(), method.clone(), request.into_body()).await
     } else if method == Method::GET
@@ -765,6 +794,8 @@ async fn route(
         .await
     } else if let Some(action) = github::route(method, path) {
         github::handle(backend.clone(), action, request).await
+    } else if let Some((project, action)) = project_initialization::route(method, path) {
+        project_initialization::handle(backend.clone(), project.to_owned(), action, request.into_body()).await
     } else if workspace_environment::route(method, path) {
         workspace_environment::handle(backend.clone(), request.uri()).await
     } else if method == Method::GET && path == "/api/wechat-chat-import/status" && request.uri().query().is_none() {
@@ -842,6 +873,8 @@ async fn route(
         publishing::handle_sources(backend.clone(), action, request.into_body()).await
     } else if method == Method::GET && path == "/api/zhifa/accounts" {
         publishing::yixiaoer_accounts(backend.clone(), request.uri()).await
+    } else if let Some(action) = publishing::settings_routes::route(method, path) {
+        publishing::settings_routes::handle(backend.clone(), action, request).await
     } else if method == Method::GET && path == "/api/zhifa/yixiaoer/product-cards" {
         publishing::yixiaoer_product_cards(backend.clone(), request.uri()).await
     } else if method == Method::POST && path == "/api/zhifa/accounts/authorize" {
@@ -890,8 +923,12 @@ async fn route(
         products::handle(backend.clone(), action, request).await
     } else if let Some(action) = mobile_douyin::route(method,request.uri()) {
         mobile_douyin::handle(backend.clone(),action,request).await
-    } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/search" | "/api/knowledge/resolve" | "/api/knowledge/asset" | "/api/knowledge/editor/draft" | "/api/knowledge/attachments/download") {
+    } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/usage-rules" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/search" | "/api/knowledge/resolve" | "/api/knowledge/asset" | "/api/knowledge/editor/draft" | "/api/knowledge/attachments/download") {
         knowledge::handle(backend.clone(), request.uri()).await
+    } else if method == Method::PUT && path == "/api/knowledge/usage-rules" {
+        knowledge::update(backend.clone(), knowledge::Update::UsageRules, request.into_body()).await
+    } else if method == Method::POST && path == "/api/knowledge/lint" && request.uri().query().is_none() {
+        knowledge_lint::handle(backend.clone(), request.into_body()).await
     } else if method == Method::POST && matches!(path, "/api/knowledge/libraries/activate" | "/api/knowledge/libraries/remove" | "/api/knowledge/sort-preference" | "/api/knowledge/reference" | "/api/knowledge/editor/preview" | "/api/knowledge/editor/confirm" | "/api/knowledge/editor/draft" | "/api/knowledge/annotations" | "/api/knowledge/reading-state" | "/api/knowledge/attachments/browse" | "/api/knowledge/attachments/preview" | "/api/knowledge/attachments/confirm" | "/api/knowledge/attachments/reconcile") {
         let operation = match path {
             "/api/knowledge/libraries/activate" => knowledge::Update::Activate,
@@ -1047,7 +1084,11 @@ async fn route(
                 }
             }
             (&Method::GET, "/api/echo/status") => {
-                json_response(StatusCode::OK, json!({"enabled":true,"state":"ready","sourceAvailable":false,"packages":[],"activeSha256":null}))
+                let backend = backend.clone();
+                match tokio::task::spawn_blocking(move || crate::conversations::echo_rules::status(&backend.engine)).await {
+                    Ok(status) => json_response(StatusCode::OK, status),
+                    Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "任务规则状态无法读取"),
+                }
             }
             (&Method::GET, "/api/echo/hooks/status") => {
                 json_response(StatusCode::OK, json!({"enabled":true,"state":"ready","workflows":[]}))
@@ -1239,6 +1280,32 @@ async fn route(
                         .map_err(Into::into)
                 })
                 .await
+            }
+            (&Method::GET | &Method::DELETE, "/api/conversations/draft/file-preview") => {
+                let query = request.uri().query().and_then(|query| tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok());
+                let params = query.as_ref().map(|url| url.query_pairs().into_owned().collect::<Vec<_>>()).unwrap_or_default();
+                match params.as_slice() {
+                    [(key, owner), (name, token)] if key == "owner" && name == "selected" => {
+                        let (owner, token) = (owner.clone(), token.clone());
+                        let images = backend.selected_images.clone();
+                        if method == Method::DELETE {
+                            match tokio::task::spawn_blocking(move || images.discard_draft(&owner, &token).map_err(|error| error.to_string())).await {
+                                Ok(Ok(())) => json_response(StatusCode::OK, json!({"ok":true})),
+                                _ => error(StatusCode::BAD_REQUEST, "草稿照片选择未能撤销"),
+                            }
+                        } else {
+                            match tokio::task::spawn_blocking(move || images.read_draft(&owner, &token).map_err(|error| error.to_string())).await {
+                                Ok(Ok(crate::conversations::preview::Preview::Image { mime, bytes })) => {
+                                    let mut result = response(StatusCode::OK, mime, bytes);
+                                    result.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; sandbox"));
+                                    result
+                                }
+                                _ => error(StatusCode::NOT_FOUND, "草稿图片暂不可预览"),
+                            }
+                        }
+                    }
+                    _ => error(StatusCode::BAD_REQUEST, "草稿图片选择无效"),
+                }
             }
             (&Method::GET, "/api/conversations/clipboard-preview") => {
                 let name = request.uri().query()
@@ -1630,6 +1697,15 @@ async fn sending_request(
                 };
                 if input["submissionId"].as_str().is_some_and(|id| backend.queues.confirm_submission(&thread, id).is_err()) {
                     response["warning"] = "消息已发送，排队回执未能更新".into();
+                }
+                for attachment in input["attachments"].as_array().into_iter().flatten()
+                    .filter(|attachment| attachment["type"] == "localImage") {
+                    if let (Some(path), Some(owner), Some(token)) = (attachment["path"].as_str(),
+                        attachment["previewGrant"]["owner"].as_str(), attachment["previewGrant"]["token"].as_str()) {
+                        if backend.selected_images.adopt_sent_draft_image(&thread, owner, token, Path::new(path)).is_err() {
+                            response["warning"] = "消息已发送，所选图片的预览未能保留".into();
+                        }
+                    }
                 }
                 history::watch_visual_turn(&backend, &thread, &response["turnId"]);
                 Ok(response)
@@ -2587,7 +2663,7 @@ mod tests {
         let resources = PathBuf::from(
             std::env::var_os("WORKBENCH_TEST_CODEX_RESOURCES").expect("pinned resources required"),
         );
-        let profile = tempfile::tempdir().unwrap();
+        let profile = tempfile::Builder::new().prefix("workbench-fixture-").tempdir().unwrap();
         let root = dunce::canonicalize(profile.path()).unwrap();
         let app_data = crate::profile::safe_subdir(&root, "appData").unwrap();
         let renderer = crate::profile::safe_subdir(&root, "renderer").unwrap();
@@ -2694,7 +2770,132 @@ mod tests {
                 assert!(response.starts_with("HTTP/1.1 200"), "{response}");
                 serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap()
             };
+            let rule_status = || decode(call("GET", "/api/echo/status", &headers, ""));
+            assert_eq!(rule_status()["enabled"], false);
+            let rule_hash = crate::conversations::echo_rules::stage_status_fixture(&server.backend.engine);
+            let applied_rules = rule_status();
+            assert_eq!(applied_rules["enabled"], true);
+            assert_eq!(applied_rules["scope"], "codex-rules");
+            assert_eq!(applied_rules["snapshot"]["sha256"], rule_hash);
+            assert!(applied_rules["snapshot"].get("content").is_none());
+            let rule_source = decode(call("POST", "/api/echo/check-source", &headers, "{}"));
+            assert_eq!(rule_source["changed"], false);
+            assert_eq!(rule_source["sha256"], rule_hash);
+            let configured_source = std::fs::create_dir(root.join("echo-source-fixture"))
+                .map(|()| root.join("echo-source-fixture")).unwrap();
+            std::fs::create_dir(configured_source.join("config")).unwrap();
+            std::fs::create_dir(configured_source.join("docs")).unwrap();
+            std::fs::create_dir(data.join("echo-maintenance")).unwrap();
+            std::fs::write(configured_source.join("config/AGENTS.md"), "隔离规则新版本").unwrap();
+            std::fs::write(configured_source.join("config/CLAUDE.md"), "旧来源").unwrap();
+            std::fs::write(configured_source.join("docs/obsidian-sync-map.yml"), "{}").unwrap();
+            let source_connection = data.join("echo-maintenance/connection.json");
+            crate::workspace::write_json(&source_connection, &json!({"root":configured_source})).unwrap();
+            let changed_rules = decode(call("POST", "/api/echo/check-source", &headers, "{}"));
+            assert_eq!(changed_rules["changed"], true);
+            assert_eq!(changed_rules["snapshotSha256"], rule_hash);
+            assert_eq!(changed_rules["sourcePath"], json!(configured_source.join("config/AGENTS.md")));
+            crate::workspace::write_json(&source_connection, &Value::Null).unwrap();
+            let rule_package = format!("/api/echo/package/{rule_hash}");
+            assert_eq!(decode(call("GET", &rule_package, &headers, ""))["sha256"], rule_hash);
+            assert!(call("GET", &rule_package, "", "").starts_with("HTTP/1.1 401"));
+            assert!(call("POST", "/api/echo/check-source", &headers, r#"{"path":"/tmp"}"#).starts_with("HTTP/1.1 400"));
+            std::fs::write(data.join("echo-rule-packages").join(format!("{rule_hash}.json")), "{}").unwrap();
+            let damaged_rules = rule_status();
+            assert!(damaged_rules["snapshot"].is_null());
+            assert!(damaged_rules["error"].is_string());
+            let initialization = format!("/api/projects/{foreign_project}/initialization");
+            assert_eq!(decode(call("GET", &format!("{initialization}/receipt"), &headers, "")), Value::Null);
+            let project_files = PathBuf::from(created["project"]["path"].as_str().unwrap());
+            std::fs::write(project_files.join("CLAUDE.md"), "已有项目规范").unwrap();
+            let preview = decode(call("POST", &format!("{initialization}/preview"), &headers, "{}"));
+            assert_eq!(preview["files"][0]["action"], "preserve");
+            assert_eq!(preview["files"][1]["action"], "create");
+            assert!(!project_files.join("AGENTS.md").exists());
+            let input = json!({"previewId":preview["id"],"confirm":true}).to_string();
+            let receipt = decode(call("POST", &format!("{initialization}/confirm"), &headers, &input));
+            assert_eq!(receipt["status"], "completed");
+            assert_eq!(std::fs::read_to_string(project_files.join("CLAUDE.md")).unwrap(), "已有项目规范");
+            assert_eq!(decode(call("GET", &format!("{initialization}/receipt"), &headers, ""))["verified"], true);
+            assert!(call("POST", &format!("{initialization}/confirm"), &headers, &input).starts_with("HTTP/1.1 409"));
             let status = || decode(call("GET", &status_path, &headers, ""))["scheduler"].clone();
+            // Older queues lacked a journal. The original Recent activity panel still requests
+            // the same status route and receives saved events for its own project.
+            crate::workspace::write_json(&data.join("publishing-scheduled-approvals.json"), &json!({
+                "version":1,"jobs":{}, "logs":[
+                    {"project":project,"time":"2026-11-29T01:00:00Z","level":"info","message":"飞书改期，已更新原队列"},
+                    {"project":foreign_project,"time":"2026-11-29T01:01:00Z","level":"info","message":"另一个项目"}
+                ]
+            })).unwrap();
+            assert_eq!(status()["recentLogs"].as_array().unwrap().len(), 1);
+            assert_eq!(status()["recentLogs"][0]["message"], "飞书改期，已更新原队列");
+            let lark_path = format!("/api/lark/documents/{project}");
+            assert_eq!(decode(call("GET", &lark_path, &headers, "")), json!([]));
+            use sha2::{Digest, Sha256};
+            let body = "历史飞书参考正文";
+            let digest = format!("{:x}", Sha256::digest(body.as_bytes()));
+            let sources = json!({
+                (project): {"kind":"feishu_document","originalUrl":"https://sample.feishu.cn/docx/doc",
+                    "documentId":"doc","trust":"external_reference","body":body,"sha256":digest}
+            });
+            crate::workspace::write_json(&data.join("lark-document-sources.json"), &sources).unwrap();
+            assert_eq!(decode(call("GET", &lark_path, &headers, ""))[0]["source"]["body"], body);
+            assert_eq!(decode(call("GET", &format!("/api/lark/documents/{foreign_project}"), &headers, "")), json!([]));
+            let radar = &fetched["businessWorkspaces"]["research"];
+            let video = &fetched["businessWorkspaces"]["video"];
+            let video_project = video["id"].as_str().unwrap();
+            let radar_job = uuid::Uuid::new_v4().to_string();
+            let collection = PathBuf::from(radar["path"].as_str().unwrap())
+                .join("research/collections").join(&radar_job);
+            std::fs::create_dir_all(&collection).unwrap();
+            crate::workspace::write_json(&collection.join("job.json"), &json!({
+                "id":radar_job,"projectId":radar["id"],"source":"link","target":"https://www.douyin.com/video/123",
+                "title":"离线选题","createdAt":"2026-11-29T01:00:00Z","status":"complete","message":"测试资料",
+                "warnings":[],"items":[{"title":"可用选题","text":"隔离样本正文","author":"样本作者","comments":[]}]
+            })).unwrap();
+            let topics = decode(call("GET", &format!("/api/videos/topics?projectId={video_project}"), &headers, ""));
+            assert_eq!(topics["items"][0]["title"], "可用选题", "{topics}");
+            assert_eq!(topics["items"][0]["hasText"], true);
+            let response = call("POST", "/api/videos", &headers, &json!({"projectId":video_project,"title":"离线视频"}).to_string());
+            assert!(response.starts_with("HTTP/1.1 201"), "{response}");
+            let draft: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+            let add_source = format!("/api/videos/{}/topic", draft["id"].as_str().unwrap());
+            let input = json!({"projectId":video_project,"revision":draft["revision"],"jobId":radar_job,"index":0}).to_string();
+            let updated = decode(call("POST", &add_source, &headers, &input));
+            assert!(updated["sources"][0]["text"].as_str().unwrap().ends_with("隔离样本正文"));
+            assert!(call("POST", &add_source, &headers, &input).starts_with("HTTP/1.1 409"));
+            let usage_rules = "/api/knowledge/usage-rules?source=obsidian";
+            assert_eq!(decode(call("GET", usage_rules, &headers, ""))["rules"], "");
+            let rule = json!({"source":"obsidian","rules":"隔离样本知识库使用说明"});
+            assert_eq!(decode(call("PUT", "/api/knowledge/usage-rules", &headers, &rule.to_string()))["rules"], rule["rules"]);
+            assert_eq!(decode(call("GET", usage_rules, &headers, ""))["rules"], rule["rules"]);
+            assert_eq!(decode(call("GET", "/api/knowledge/usage-rules?source=feishu", &headers, ""))["rules"], "");
+            let vault = root.join("fixture-knowledge");
+            std::fs::create_dir_all(vault.join("已授权")).unwrap();
+            std::fs::create_dir_all(vault.join("其他")).unwrap();
+            std::fs::write(vault.join("已授权/甲.md"), "# 甲\n[[乙]]").unwrap();
+            std::fs::write(vault.join("已授权/乙.md"), "# 乙").unwrap();
+            std::fs::write(vault.join("其他/越界.md"), "独立文档").unwrap();
+            let identity = crate::file_identity::identify(&crate::file_identity::open_read_only(&vault).unwrap()).unwrap();
+            #[allow(unused_mut)]
+            let mut binding = json!({"dev":identity.device,"ino":identity.inode});
+            #[cfg(windows)]
+            { binding["win32"] = json!([identity.device.to_string(),identity.inode.to_string()]); }
+            crate::workspace::write_json(&data.join("knowledge-library.json"), &json!({
+                "version":2,"activeId":"lint-fixture","activationNonce":"fixture",
+                "libraries":[{"id":"lint-fixture","root":vault,"enabled":true,"readonly":true,
+                    "allowedDirectories":["已授权"],"rootIdentity":binding,"authorizationRevision":"fixture"}]
+            })).unwrap();
+            assert!(call("POST", "/api/knowledge/lint", &headers, r#"{"path":"其他"}"#).starts_with("HTTP/1.1 400"));
+            if std::env::var_os("WORKBENCH_TEST_PACKAGED_ECHO").is_some() {
+                let lint = decode(call("POST", "/api/knowledge/lint", &headers, "{}"));
+                assert_eq!(lint["scope"], json!(["已授权"]));
+                assert_eq!(lint["documentsRead"], 2);
+                assert_eq!(lint["summary"]["link_count"], 1);
+                assert!(!lint.to_string().contains("越界"));
+            }
+            let usage_path = format!("/api/videos/{}/usage?projectId={video_project}", draft["id"].as_str().unwrap());
+            assert_eq!(decode(call("GET", &usage_path, &headers, ""))["threads"], json!([]));
             let control = |action, input: Value| call(
                 "POST", &format!("/api/zhifa/scheduler/{action}"), &headers, &input.to_string(),
             );

@@ -257,7 +257,7 @@ export interface ConversationTurnInput {
   permissions?: string;
   approvalMode?: import("./conversation-permissions.js").ApprovalMode;
   summary?: "auto" | "concise" | "detailed" | "none";
-  attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }>;
+  attachments?: Array<{ path: string; name: string; type: "localImage" | "mention"; previewGrant?: { owner: string; token: string } }>;
 }
 
 export interface ConversationTurnResult {

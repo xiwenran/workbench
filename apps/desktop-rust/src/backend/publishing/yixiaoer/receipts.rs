@@ -156,9 +156,11 @@ fn task_status(task: &Value, account_id: &str, team: &str) -> Result<Status, Str
         if forms.len() != 1 {
             return Ok(Status::Unknown);
         }
-    } else if account.is_null() {
+    } else if account.is_null() && number(&task["accountTotal"]) != Some(1) {
         return Ok(Status::Unknown);
     }
+    // The v2 summary can omit the account ID. Match only a single-account task
+    // by the original task ID captured in our accepted submission receipt.
     Ok(match task["taskSetStatus"].as_str() {
         Some("allsuccessful") => Status::Published,
         Some("allfailed") => Status::Failed,
@@ -203,6 +205,22 @@ fn task_status_matches_exact_id_and_checks_provider_ownership() {
     assert_eq!(
         task_status(
             &json!({"id":"original","taskSetStatus":"allsuccessful"}),
+            "selected",
+            "team"
+        ),
+        Ok(Status::Unknown)
+    );
+    assert_eq!(
+        task_status(
+            &json!({"id":"original","accountTotal":1,"taskSetStatus":"allsuccessful"}),
+            "selected",
+            "team"
+        ),
+        Ok(Status::Published)
+    );
+    assert_eq!(
+        task_status(
+            &json!({"id":"original","accountTotal":2,"taskSetStatus":"allsuccessful"}),
             "selected",
             "team"
         ),

@@ -3,7 +3,7 @@ use http_body_util::{BodyExt, Limited};
 use hyper::{body::Incoming, Method, Response, StatusCode};
 use serde_json::{json, Value};
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -76,7 +76,7 @@ fn parse_auth_status(output: &str) -> Value {
             Vec::new()
         };
         return json!({
-            "userAuthState": if logged_in { "authorized" } else { "unauthorized" },
+            "userAuthState": if logged_in { "ready" } else { "needsAuthorization" },
             "identity": identity,
             "scopes": scopes,
         });
@@ -103,7 +103,7 @@ fn parse_auth_status(output: &str) -> Value {
         None
     });
     json!({
-        "userAuthState": if authorized { "authorized" } else { "unauthorized" },
+        "userAuthState": if authorized { "ready" } else { "needsAuthorization" },
         "identity": identity,
         "scopes": [],
         "rawSummary": trimmed.lines().take(4).collect::<Vec<_>>().join(" · "),
@@ -115,7 +115,7 @@ pub(crate) fn probe_lark_status() -> Value {
         return json!({
             "toolAvailable": false,
             "version": null,
-            "userAuthState": "unavailable",
+            "userAuthState": "unknown",
             "identity": null,
             "scopes": [],
             "error": "未检测到本机飞书命令行工具（lark-cli），可继续使用下方「飞书发布表格」连接。"
@@ -150,7 +150,7 @@ pub(crate) fn probe_lark_status() -> Value {
             let mut parsed = parse_auth_status(&combined);
             parsed["toolAvailable"] = json!(true);
             parsed["version"] = json!(version);
-            if !out.status.success() && parsed["userAuthState"] != "authorized" {
+            if !out.status.success() && parsed["userAuthState"] != "ready" {
                 parsed["error"] = json!("尚未完成飞书个人授权，可在终端运行 lark-cli auth login 后点刷新。");
             }
             parsed
@@ -314,6 +314,93 @@ pub(crate) fn list_targets(app_data: &Path) -> Result<Value, String> {
     Ok(json!({"targets": read_targets_file(app_data)?}))
 }
 
+fn read_document_store(root: &cap_std::fs::Dir, name: &str) -> Result<Option<Value>, String> {
+    use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+    const MAX: u64 = 16 * 1024 * 1024;
+    let mut options = cap_std::fs::OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = match root.open_with(name, &options) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("飞书会话记录无法读取".into()),
+    };
+    let metadata = file.metadata().map_err(|_| "飞书会话记录无法读取")?;
+    if !metadata.is_file() || metadata.len() > MAX {
+        return Err("飞书会话记录格式或大小异常".into());
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(MAX + 1).read_to_end(&mut bytes).map_err(|_| "飞书会话记录无法读取")?;
+    if bytes.len() as u64 > MAX {
+        return Err("飞书会话记录超过读取限制".into());
+    }
+    serde_json::from_slice(&bytes).map(Some).map_err(|_| "飞书会话记录格式无效".into())
+}
+
+pub(super) fn document_messages(app_data: &Path, thread: &str) -> Result<Value, String> {
+    use cap_fs_ext::DirExt;
+    use sha2::{Digest, Sha256};
+    if !crate::conversations::is_thread_id(thread) {
+        return Err("飞书会话编号无效".into());
+    }
+    let sha = |text: &str| format!("{:x}", Sha256::digest(text.as_bytes()));
+    let root = cap_std::fs::Dir::open_ambient_dir(app_data, cap_std::ambient_authority())
+        .map_err(|_| "飞书会话记录目录无法读取")?;
+    let mut messages = Vec::new();
+    if let Some(sources) = read_document_store(&root, "lark-document-sources.json")? {
+        let map = sources.as_object().ok_or("飞书资料记录格式无效")?;
+        if let Some(source) = map.get(thread) {
+            if source["kind"] != "feishu_document" || source["trust"] != "external_reference"
+                || !source["body"].as_str().is_some_and(|body| source["sha256"] == sha(body))
+            {
+                return Err("飞书资料记录损坏".into());
+            }
+            messages.push(json!({"kind":"source","message":"已取得的飞书参考资料。","source":source}));
+        }
+    }
+    if let Some(requests) = read_document_store(&root, "lark-document-requests.json")? {
+        let entries = requests.as_array().ok_or("飞书操作记录格式无效")?;
+        for entry in entries.iter().filter(|entry| entry["threadId"] == thread) {
+            let source = entry["markdown"].as_str().ok_or("飞书文稿内容无法读取")?;
+            let identity = serde_json::to_string(&[
+                &entry["cwd"], &entry["projectId"], &entry["accountId"], &entry["operation"],
+                &entry["targetUrl"], &entry["sourcePath"], &entry["sourceSha256"],
+            ]).map_err(|_| "飞书操作记录格式无效")?;
+            if entry["sourceSha256"] != sha(source) || entry["fingerprint"] != sha(&identity)
+                || !entry["id"].as_str().is_some_and(crate::conversations::is_thread_id)
+                || !matches!(entry["state"].as_str(), Some("preview" | "inflight" | "unknown" | "verified" | "readback_matched" | "superseded"))
+            {
+                return Err("飞书操作记录损坏".into());
+            }
+            let mut request = entry.clone();
+            if request["state"] == "preview" {
+                let claims = root.open_dir_nofollow("lark-document-claims");
+                if let Ok(claims) = claims {
+                    let claim = format!("{}.json", sha(&identity));
+                    match claims.symlink_metadata(claim) {
+                        Ok(_) => request["state"] = json!("unknown"),
+                        Err(error) if error.kind() == ErrorKind::NotFound => {}
+                        Err(_) => return Err("飞书操作领取状态无法读取".into()),
+                    }
+                } else if claims.is_err_and(|error| error.kind() != ErrorKind::NotFound) {
+                    return Err("飞书操作领取目录无法读取".into());
+                }
+            }
+            let (kind, message) = if request["state"] == "preview" {
+                ("preview", "阅读正文后，在此条消息确认本次云端操作。")
+            } else {
+                ("result", "请核对本次云端结果。")
+            };
+            messages.push(json!({"kind":kind,"message":message,"request":request}));
+        }
+    }
+    Ok(json!(messages))
+}
+
 pub(crate) fn upsert_target(app_data: &Path, input: &Value) -> Result<Value, String> {
     let (id, name, url, kind) = normalize_target(input)?;
     let _guard = targets_guard().lock().map_err(|_| "常用目标锁不可用")?;
@@ -425,12 +512,12 @@ mod tests {
         let parsed = parse_auth_status(
             r#"{"loggedIn":true,"user":{"name":"西里"},"scopes":["docx:read"]}"#,
         );
-        assert_eq!(parsed["userAuthState"], "authorized");
+        assert_eq!(parsed["userAuthState"], "ready");
         assert_eq!(parsed["identity"], "西里");
         assert_eq!(parsed["scopes"][0], "docx:read");
 
         let text = parse_auth_status("Status: not logged in");
-        assert_eq!(text["userAuthState"], "unauthorized");
+        assert_eq!(text["userAuthState"], "needsAuthorization");
     }
 
     #[test]

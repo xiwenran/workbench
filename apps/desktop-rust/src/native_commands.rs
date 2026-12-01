@@ -17,7 +17,23 @@ pub struct TrustedOrigin(pub Url);
 pub(crate) struct WindowConversation(Arc<Mutex<Option<String>>>);
 
 #[derive(Clone, Default)]
-pub(crate) struct WindowSnapshot(Arc<Mutex<Option<SnapshotChoice>>>);
+pub(crate) struct WindowSnapshot(Arc<Mutex<Option<SnapshotChoice>>>, Arc<Mutex<SnapshotListing>>);
+
+#[derive(Default)]
+struct SnapshotListing {
+    revision: u64,
+    #[cfg(target_os = "macos")]
+    windows: HashMap<String, (std::time::Instant, crate::conversations::snapshot::SnapshotWindow)>,
+}
+
+impl SnapshotListing {
+    fn clear(&mut self) -> u64 {
+        self.revision = self.revision.wrapping_add(1);
+        #[cfg(target_os = "macos")]
+        self.windows.clear();
+        self.revision
+    }
+}
 
 struct SnapshotChoice {
     thread: String,
@@ -36,6 +52,12 @@ impl WindowConversation {
     }
 
     pub(crate) fn require(&self, thread: &str) -> Result<(), String> { self.guard(thread).map(drop) }
+
+    fn guard_composer(&self, thread: &str) -> Result<std::sync::MutexGuard<'_, Option<String>>, String> {
+        let current = self.0.lock().map_err(|_| "窗口会话状态不可用")?;
+        if current.as_deref() == (!thread.is_empty()).then_some(thread) { Ok(current) }
+        else { Err("窗口当前会话已变化，请重新选择".into()) }
+    }
 }
 
 #[test]
@@ -60,17 +82,18 @@ pub(crate) async fn workbench_select_conversation(
     thread_id: String,
 ) -> Result<(), String> {
     verify_origin(&window, &origin)?;
-    if !crate::conversations::is_thread_id(&thread_id) {
+    if !thread_id.is_empty() && !crate::conversations::is_thread_id(&thread_id) {
         return Err("会话编号无效".into());
     }
     let current = current.inner().clone();
     let snapshots = snapshots.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut selected = current.0.lock().map_err(|_| "窗口会话状态不可用")?;
-        if selected.as_deref() != Some(thread_id.as_str()) {
+        if selected.as_deref() != (!thread_id.is_empty()).then_some(thread_id.as_str()) {
             snapshots.0.lock().map_err(|_| "快照状态不可用")?.take();
+            snapshots.1.lock().map_err(|_| "快照状态不可用")?.clear();
         }
-        *selected = Some(thread_id);
+        *selected = (!thread_id.is_empty()).then_some(thread_id);
         Ok(())
     }).await.map_err(|_| "窗口会话状态不可用")?
 }
@@ -84,17 +107,43 @@ pub(crate) async fn workbench_open_conversation_link(
     href: String,
 ) -> Result<(), String> {
     verify_origin(&window, &origin)?;
-    if href.len() > 8192 || href.chars().any(|ch| ch.is_control() || ch == '\\') {
-        return Err("链接地址无效".into());
-    }
-    let url = Url::parse(&href).ok().filter(|url| matches!(url.scheme(), "http" | "https") &&
-        url.has_host() && url.username().is_empty() && url.password().is_none())
-        .ok_or("链接须为有效的 HTTP 或 HTTPS 地址")?;
+    let url = external_http_url(&href)?;
     let current = current.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _selected = current.guard(&thread_id)?;
         crate::account::open_in_browser(&url)
     }).await.map_err(|_| "浏览器未能打开链接")?
+}
+
+#[tauri::command]
+pub(crate) async fn workbench_open_external_link(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    href: String,
+) -> Result<(), String> {
+    verify_origin(&window, &origin)?;
+    let url = external_http_url(&href)?;
+    tauri::async_runtime::spawn_blocking(move || crate::account::open_in_browser(&url))
+        .await.map_err(|_| "浏览器未能打开链接")?
+}
+
+fn external_http_url(href: &str) -> Result<Url, String> {
+    if href.len() > 8192 || href.chars().any(|ch| ch.is_control() || ch == '\\') {
+        return Err("链接地址无效".into());
+    }
+    Url::parse(href).ok().filter(|url| matches!(url.scheme(), "http" | "https") &&
+        url.has_host() && url.username().is_empty() && url.password().is_none())
+        .ok_or_else(|| "链接须为有效的 HTTP 或 HTTPS 地址".into())
+}
+
+#[cfg(test)]
+#[test]
+fn desktop_links_keep_native_http_scheme_and_credential_checks() {
+    assert!(external_http_url("https://example.com/old-entry").is_ok());
+    assert!(external_http_url("http://127.0.0.1:12345/preview").is_ok());
+    for target in ["file:///tmp/example", "https://user@example.com/", "javascript:alert(1)"] {
+        assert!(external_http_url(target).is_err());
+    }
 }
 
 #[tauri::command]
@@ -797,21 +846,21 @@ pub(crate) async fn workbench_save_sketch(
     #[cfg(target_os = "macos")]
     {
         let thread = request.headers().get("x-workbench-thread").and_then(|value| value.to_str().ok())
-            .filter(|thread| crate::conversations::is_thread_id(thread)).ok_or("附件会话编号无效")?.to_owned();
-        current.require(&thread)?;
-        let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("草图格式无效".into()); };
-        if bytes.len() > crate::conversations::clipboard_file::MAX_BYTES ||
-            crate::conversations::preview::image_mime(bytes) != Some("image/png") {
+            .filter(|thread| thread.is_empty() || crate::conversations::is_thread_id(thread)).ok_or("附件会话编号无效")?.to_owned();
+        drop(current.guard_composer(&thread)?);
+        let draft_owner = request.headers().get("x-workbench-draft-owner").and_then(|value| value.to_str().ok())
+            .and_then(|value| percent_encoding::percent_decode_str(value).decode_utf8().ok()).map(|value| value.into_owned());
+        let bytes = clipboard_attachment_bytes(request.body())?;
+        if crate::conversations::preview::image_mime(&bytes) != Some("image/png") {
             return Err("请选择有效的 PNG 草图".into());
         }
         let Some(path) = choose_conversation_image_path(&window, "草图.png").await else { return Ok(None); };
         verify_origin(&window, &origin)?;
         let current = current.inner().clone();
         let images = images.inner().clone();
-        let bytes = bytes.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let _selected = current.guard(&thread)?;
-            crate::conversations::snapshot::save(&path, &bytes, &thread, &images)
+            let _selected = current.guard_composer(&thread)?;
+            crate::conversations::snapshot::save(&path, &bytes, &thread, draft_owner.as_deref(), &images)
                 .map(Some).map_err(|error| error.to_string())
         }).await.map_err(|_| "草图未保存")?
     }
@@ -831,24 +880,110 @@ async fn choose_conversation_image_path(window: &WebviewWindow, name: &str) -> O
 }
 
 #[tauri::command]
+pub(crate) async fn workbench_list_snapshot_windows(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    current: State<'_, WindowConversation>,
+    snapshots: State<'_, WindowSnapshot>,
+    thread: String,
+) -> Result<Vec<Value>, String> {
+    verify_origin(&window, &origin)?;
+    #[cfg(target_os = "macos")]
+    {
+        let revision = {
+            let _selected = current.guard_composer(&thread)?;
+            snapshots.0.lock().map_err(|_| "快照状态不可用")?.take();
+            snapshots.1.lock().map_err(|_| "快照状态不可用")?.clear()
+        };
+        let choice = rfd::AsyncMessageDialog::new().set_parent(&window)
+            .set_title("附加应用窗口快照")
+            .set_description("允许工作台读取应用窗口列表和窗口预览，以选择一张快照？\n仅保存你选择的窗口图片，不持续录屏。图片在你发送消息后才提供给 AI。系统可能要求屏幕录制权限。")
+            .set_buttons(rfd::MessageButtons::OkCancelCustom("允许本次选择".into(), "取消".into()))
+            .show().await;
+        if !matches!(choice, rfd::MessageDialogResult::Custom(ref label) if label == "允许本次选择") {
+            return Ok(Vec::new());
+        }
+        verify_origin(&window, &origin)?;
+        {
+            let _selected = current.guard_composer(&thread)?;
+            if snapshots.1.lock().map_err(|_| "快照状态不可用")?.revision != revision {
+                return Ok(Vec::new());
+            }
+        }
+        let windows = tauri::async_runtime::spawn_blocking(|| {
+            crate::conversations::snapshot::windows().map_err(|error| error.to_string())
+        }).await.map_err(|_| "无法读取应用窗口列表")??;
+        verify_origin(&window, &origin)?;
+        let _selected = current.guard_composer(&thread)?;
+        let mut listing = snapshots.1.lock().map_err(|_| "快照状态不可用")?;
+        if listing.revision != revision { return Ok(Vec::new()); }
+        let expires = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        Ok(windows.into_iter().map(|window| {
+            let token = Uuid::new_v4().to_string();
+            let item = json!({"token":token,"name":window.name});
+            listing.windows.insert(token, (expires, window));
+            item
+        }).collect())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (current, snapshots, thread);
+        Err("当前平台的应用快照暂不可用".into())
+    }
+}
+
+#[tauri::command]
+pub(crate) fn workbench_cancel_snapshot_selection(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    current: State<'_, WindowConversation>,
+    snapshots: State<'_, WindowSnapshot>,
+    thread: String,
+) -> Result<(), String> {
+    verify_origin(&window, &origin)?;
+    let _selected = current.guard_composer(&thread)?;
+    snapshots.0.lock().map_err(|_| "快照状态不可用")?.take();
+    snapshots.1.lock().map_err(|_| "快照状态不可用")?.clear();
+    Ok(())
+}
+
+#[tauri::command]
 pub(crate) async fn workbench_capture_snapshot(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,
     current: State<'_, WindowConversation>,
     snapshots: State<'_, WindowSnapshot>,
     thread: String,
+    token: Option<String>,
 ) -> Result<Option<Value>, String> {
     verify_origin(&window, &origin)?;
-    current.require(&thread)?;
     #[cfg(target_os = "macos")]
     {
         use base64::{engine::general_purpose::STANDARD, Engine};
-        let bytes = tauri::async_runtime::spawn_blocking(|| {
-            crate::conversations::snapshot::capture().map_err(|error| error.to_string())
+        let (revision, choice) = {
+            let _selected = current.guard_composer(&thread)?;
+            let mut listing = snapshots.1.lock().map_err(|_| "快照状态不可用")?;
+            let choice = if let Some(token) = token {
+                let (_, window) = listing.windows.remove(&token)
+                    .filter(|(expires, _)| *expires > std::time::Instant::now())
+                    .ok_or("窗口选择已过期，请重新选择")?;
+                Some(window)
+            } else if !thread.is_empty() {
+                None // The Rust/WASM window still uses the macOS native window picker.
+            } else {
+                return Err("请选择要读取的应用窗口".into());
+            };
+            (listing.clear(), choice)
+        };
+        let bytes = tauri::async_runtime::spawn_blocking(move || {
+            crate::conversations::snapshot::capture(choice).map_err(|error| error.to_string())
         }).await.map_err(|_| "应用快照未完成")??;
         let Some(bytes) = bytes else { return Ok(None); };
         verify_origin(&window, &origin)?;
-        let _selected = current.guard(&thread)?;
+        let _selected = current.guard_composer(&thread)?;
+        if snapshots.1.lock().map_err(|_| "快照状态不可用")?.revision != revision {
+            return Err("快照选择已取消，请重新选择".into());
+        }
         let id = Uuid::new_v4().to_string();
         let preview = json!({"id": id, "png": STANDARD.encode(&bytes)});
         *snapshots.0.lock().map_err(|_| "快照状态不可用")? = Some(SnapshotChoice { thread, id, bytes });
@@ -856,7 +991,7 @@ pub(crate) async fn workbench_capture_snapshot(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = snapshots;
+        let _ = (current, snapshots, thread, token);
         Err("当前平台的应用快照暂不可用".into())
     }
 }
@@ -871,12 +1006,13 @@ pub(crate) async fn workbench_save_snapshot(
     thread: String,
     id: String,
     discard: bool,
+    draft_owner: Option<String>,
 ) -> Result<Option<Value>, String> {
     verify_origin(&window, &origin)?;
     #[cfg(target_os = "macos")]
     {
         {
-            let _selected = current.guard(&thread)?;
+            let _selected = current.guard_composer(&thread)?;
             let mut pending = snapshots.0.lock().map_err(|_| "快照状态不可用")?;
             if pending.as_ref().is_none_or(|choice| choice.id != id || choice.thread != thread) {
                 return Err("应用快照已失效，请重新选择窗口".into());
@@ -892,11 +1028,11 @@ pub(crate) async fn workbench_save_snapshot(
         let snapshots = snapshots.inner().clone();
         let images = images.inner().clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let _selected = current.guard(&thread)?;
+            let _selected = current.guard_composer(&thread)?;
             let mut pending = snapshots.0.lock().map_err(|_| "快照状态不可用")?;
             let choice = pending.as_ref().filter(|choice| choice.id == id && choice.thread == thread)
                 .ok_or("应用快照已失效，请重新选择窗口")?;
-            let attachment = crate::conversations::snapshot::save(&path, &choice.bytes, &thread, &images)
+            let attachment = crate::conversations::snapshot::save(&path, &choice.bytes, &thread, draft_owner.as_deref(), &images)
                 .map_err(|error| error.to_string())?;
             pending.take();
             Ok(Some(attachment))
@@ -904,7 +1040,7 @@ pub(crate) async fn workbench_save_snapshot(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (images, current, snapshots, thread, id, discard);
+        let _ = (images, current, snapshots, thread, id, discard, draft_owner);
         Err("当前平台的应用快照暂不可用".into())
     }
 }
@@ -919,26 +1055,51 @@ pub async fn workbench_import_clipboard_attachment(
 ) -> Result<Value, String> {
     verify_origin(&window, &origin)?;
     let header = |key| request.headers().get(key).and_then(|value| value.to_str().ok());
-    let thread = header("x-workbench-thread").filter(|thread| crate::conversations::is_thread_id(thread))
+    let thread = header("x-workbench-thread").filter(|thread| thread.is_empty() || crate::conversations::is_thread_id(thread))
         .ok_or("附件会话编号无效")?.to_owned();
-    current.require(&thread)?;
     let name = header("x-workbench-attachment-name").filter(|name| name.len() <= 2160)
         .ok_or("附件文件名无效")?;
     let name = percent_encoding::percent_decode_str(name).decode_utf8().map_err(|_| "附件文件名无效")?.into_owned();
     let mime = header("x-workbench-attachment-type").unwrap_or_default().to_owned();
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("剪贴板附件格式无效".into());
-    };
-    if bytes.is_empty() || bytes.len() > crate::conversations::clipboard_file::MAX_BYTES {
-        return Err("剪贴板文件为空或超过 25 MiB".into());
-    }
+    let bytes = clipboard_attachment_bytes(request.body())?;
     let prepare = host.lock().map_err(|_| "工作台服务暂不可用")?.as_ref().ok_or("工作台服务已停止")?
-        .prepare_clipboard_attachment(thread.clone(), name, mime, bytes.clone());
+        .prepare_clipboard_attachment(thread.clone(), name, mime, bytes);
     let current = current.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let _selected = current.guard(&thread)?;
+        let selected = current.0.lock().map_err(|_| "窗口会话状态不可用")?;
+        if selected.as_deref() != (!thread.is_empty()).then_some(thread.as_str()) {
+            return Err("窗口当前会话已变化，请重新粘贴".into());
+        }
         prepare()
     }).await.map_err(|_| "剪贴板附件未保存")?
+}
+
+fn clipboard_attachment_bytes(body: &tauri::ipc::InvokeBody) -> Result<Vec<u8>, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use tauri::ipc::InvokeBody;
+    let maximum = crate::conversations::clipboard_file::MAX_BYTES;
+    let too_large = "剪贴板文件为空或超过 25 MiB";
+    let bytes = match body {
+        InvokeBody::Raw(bytes) if (1..=maximum).contains(&bytes.len()) => bytes.clone(),
+        InvokeBody::Raw(_) => return Err(too_large.into()),
+        InvokeBody::Json(input) => {
+            let encoded = input.as_object().filter(|object| object.len() == 1)
+                .and_then(|object| object.get("base64")).and_then(Value::as_str)
+                .ok_or("剪贴板附件格式无效")?;
+            if !(1..=maximum.div_ceil(3) * 4).contains(&encoded.len()) { return Err(too_large.into()); }
+            STANDARD.decode(encoded).map_err(|_| "剪贴板附件格式无效")?
+        }
+    };
+    if (1..=maximum).contains(&bytes.len()) { Ok(bytes) } else { Err(too_large.into()) }
+}
+
+#[test]
+fn clipboard_accepts_raw_and_bounded_webkit_ipc_data() {
+    use tauri::ipc::InvokeBody;
+    assert_eq!(clipboard_attachment_bytes(&InvokeBody::Raw(vec![1, 2, 3])).unwrap(), [1, 2, 3]);
+    assert_eq!(clipboard_attachment_bytes(&InvokeBody::Json(json!({"base64":"AQID"}))).unwrap(), [1, 2, 3]);
+    assert!(clipboard_attachment_bytes(&InvokeBody::Json(json!({"base64":"AQ!D"}))).is_err());
+    assert!(clipboard_attachment_bytes(&InvokeBody::Json(json!({"base64":"AQID","path":"/tmp"}))).is_err());
 }
 
 #[tauri::command]
@@ -947,12 +1108,11 @@ pub async fn workbench_pick_attachments(
     origin: State<'_, TrustedOrigin>,
     kind: String,
     thread: String,
+    draft_owner: Option<String>,
     images: State<'_, crate::conversations::preview::SelectedImages>,
 ) -> Result<Vec<Value>, String> {
     verify_origin(&window, &origin)?;
-    // A folder is a path reference. A new draft can pick it before its thread exists.
-    let draft_folder = thread.is_empty() && kind == "folder";
-    if !draft_folder && !crate::conversations::is_thread_id(&thread) {
+    if !thread.is_empty() && !crate::conversations::is_thread_id(&thread) {
         return Err("附件会话编号无效".into());
     }
     let dialog = rfd::AsyncFileDialog::new().set_parent(&window);
@@ -982,12 +1142,17 @@ pub async fn workbench_pick_attachments(
     for (attachment, resolved) in attachments.iter_mut().zip(canonical) {
         attachment["path"] = resolved["path"].clone();
     }
-    if kind == "image" {
+    if kind == "image" || kind == "file" {
         let images = images.inner().clone();
         attachments = tauri::async_runtime::spawn_blocking(move || {
             for attachment in &mut attachments {
                 if let Some(path) = attachment["path"].as_str() {
-                    if let Ok(token) = images.issue(&thread, std::path::Path::new(path)) {
+                    let path = std::path::Path::new(path);
+                    let is_image = path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| {
+                        matches!(extension.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif")
+                    });
+                    if !is_image { continue; }
+                    if let Ok(token) = images.issue_for_composer(&thread, draft_owner.as_deref(), path) {
                         attachment["previewToken"] = token.to_string().into();
                     }
                 }

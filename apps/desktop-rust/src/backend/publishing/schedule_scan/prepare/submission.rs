@@ -37,6 +37,18 @@ pub(in crate::backend::publishing) fn conversation_preview(
     platform: &str,
     alive: &impl Fn() -> Result<(), String>,
 ) -> Result<(Value, Submit), String> {
+    schedule_preview(backend, project, preparation, record, platform, true, alive)
+}
+
+pub(super) fn schedule_preview(
+    backend: &Backend,
+    project: &str,
+    preparation: &str,
+    record: &str,
+    platform: &str,
+    future_only: bool,
+    alive: &impl Fn() -> Result<(), String>,
+) -> Result<(Value, Submit), String> {
     let mut input = Submit {
         project_id: project.into(),
         id: preparation.into(),
@@ -51,7 +63,7 @@ pub(in crate::backend::publishing) fn conversation_preview(
         .as_str()
         .and_then(|raw| OffsetDateTime::parse(raw, &Rfc3339).ok())
         .ok_or("原任务缺少有效发布时间")?;
-    if time <= OffsetDateTime::now_utc() {
+    if future_only && time <= OffsetDateTime::now_utc() {
         return Err("排期确认须使用未来的原发布时间".into());
     }
     let digest = view

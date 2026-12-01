@@ -252,6 +252,30 @@ fn clipboard_preview_reopens_saved_image() {
 }
 
 #[test]
+fn imported_draft_image_can_be_previewed_again_without_access_to_other_files() {
+    let fixture = tempfile::tempdir().unwrap();
+    let directory = dunce::canonicalize(fixture.path()).unwrap();
+    let images = SelectedImages::open(&directory);
+    let mut png = Cursor::new(Vec::new());
+    image::RgbaImage::new(1, 1).write_to(&mut png, ImageFormat::Png).unwrap();
+    let png = png.into_inner();
+    let root = Root::open(&directory).unwrap();
+    let imported = save(&root, &images, "", "草稿.png", "image/png", png.clone()).unwrap();
+    assert!(imported.get("previewToken").is_none());
+    let filename = Path::new(imported["path"].as_str().unwrap()).file_name().unwrap().to_str().unwrap();
+    let reopened = Root::open(&directory).unwrap();
+    assert!(matches!(reopened.preview(filename).unwrap(), super::preview::Preview::Image { bytes, .. } if bytes == png));
+    assert!(reopened.preview("../草稿.png").is_err());
+    assert!(reopened.preview("ordinary.png").is_err());
+    #[cfg(unix)]
+    {
+        let link = format!("{}.png", uuid::Uuid::new_v4());
+        std::os::unix::fs::symlink(imported["path"].as_str().unwrap(), directory.join("conversation-clipboard").join(&link)).unwrap();
+        assert!(reopened.preview(&link).is_err());
+    }
+}
+
+#[test]
 fn saved_clipboard_file_can_be_read_back_without_replacing_an_earlier_import() {
     let fixture = tempfile::tempdir().unwrap();
     let fixture = dunce::canonicalize(fixture.path()).unwrap();

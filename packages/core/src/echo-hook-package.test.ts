@@ -598,6 +598,45 @@ test('工作台普通会话按真实身份执行，伪造身份不改变提醒�
   await save([{...link,preparation:{mode:'knowledgePreparation'}}]); assert.match((await run('计算')).stderr,/分工提醒/);
   await save([link]); const outside=await run('请计算合成输入。','','cross-project','*** Begin Patch\n*** Add File: /outside-tuyan-scope-proof.txt\n+synthetic\n*** End Patch','apply_patch'); assert.match(outside.stdout+outside.stderr,/跨项目[\s\S]*outside-tuyan-scope-proof/);
 });
+test("0.169 旧会话切换 Bash 工作目录后仍按原项目检查写入", frozen, async () => {
+  const f = await fixture();
+  const original = (await f.manager.importWorkflowBundle()).selectedSha256!;
+  const binding = { sha256: original, adapterVersion: 2, engineVersion: CODEX_ENGINE_VERSION } as const;
+  const sessions = path.join(f.appData, "codex/sessions");
+  const sessionId = "legacy-workdir";
+  const turnId = "same-native-turn";
+  const transcript = path.join(sessions, `rollout-${sessionId}.jsonl`);
+  const externalRoot = path.resolve(".tmp/echo-workdir-contract");
+  await fs.mkdir(externalRoot, { recursive: true });
+  const external = await fs.mkdtemp(path.join(externalRoot, "other-"));
+  await fs.mkdir(sessions);
+  await fs.writeFile(transcript, [
+    { type: "session_meta", payload: { id: sessionId, model_provider: "openai", cwd: f.cwd } },
+    { type: "turn_context", payload: { turn_id: turnId, cwd: f.cwd } },
+  ].map(row => JSON.stringify(row)).join("\n") + "\n");
+  const links = path.join(f.appData, "codex-managed-conversation-links.json");
+  await fs.writeFile(links, JSON.stringify([{ threadId: sessionId, cwd: f.cwd, echoHooks: binding }]));
+  const savedLinks = await fs.readFile(links);
+  const oldRoot = path.join(f.manager.root, original);
+  const execute = (checkId: string, command: string, currentTurn = turnId) => new Promise<{code: number; output: string}>(resolve => {
+    const child = execFile("python3", ["-I", "-S", "-B", path.join(oldRoot, "runner.py"), oldRoot, original, checkId],
+      { timeout: 30_000 }, (error, stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, output: stdout + stderr }));
+    child.stdin!.end(JSON.stringify({ hook_event_name: "PreToolUse", session_id: sessionId, turn_id: currentTurn,
+      cwd: external, transcript_path: transcript, tool_name: "Bash", tool_input: { command } }));
+  });
+  for (const checkId of ["cross-project", "skill-entry", "self-claim"]) {
+    const read = await execute(checkId, "ls -la");
+    assert.equal(read.code, 0, read.output);
+    assert.doesNotMatch(read.output, /"block"/);
+  }
+  const unrelated = await execute("self-claim", "ls -la", "wrong-turn");
+  assert.equal(unrelated.code, 2);
+  assert.match(unrelated.output, /conversation native identity mismatch/);
+  const write = await execute("cross-project", "printf fixture > unauthorized.txt");
+  assert.match(write.output, /跨项目[\s\S]*unauthorized\.txt/);
+  await assert.rejects(fs.access(path.join(external, "unauthorized.txt")), { code: "ENOENT" });
+  assert.deepEqual(await fs.readFile(links), savedLinks);
+});
 test("随包固定来源与显式解释器为新隔离用户登记完整22源和11检查", frozen, async () => {
   const f = await fixture(), explicitPython = '/usr/bin/python3';
   const manager = new EchoHookPackageManager({appDataDir:f.appData,adapterSourcePath,sourceRoot,pythonPath:explicitPython,getClient:()=>f.client});
