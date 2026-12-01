@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CodexThread } from "@core/conversation-types.js";
 import { conversationApi } from "../lib/conversation-api.js";
 import { sessionTitle, sortSessionThreads } from "../lib/conversation-session-state.js";
+import { isTauriRuntime } from "../lib/tauri-bridge.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
 
 export function ModuleConversationHistory({ cwd, projectId, threadId, active, onSelect, onNew }: {
@@ -21,13 +22,14 @@ export function ModuleConversationHistory({ cwd, projectId, threadId, active, on
     if (!next) { setThreads([]); setCursor(null); }
     try {
       const [result, preferences] = await Promise.all([
-        conversationApi.list(cwd, next, false, { archived: false, projectId }),
-        next ? undefined : conversationApi.preferences().catch(() => undefined),
+        conversationApi.list(cwd, next, false, { archived: false, projectId, includePinned: !next }),
+        next || isTauriRuntime() ? undefined : conversationApi.preferences().catch(() => undefined),
       ]);
       if (request !== epoch.current) return;
       const scoped = result.threads.filter(thread => projectId || thread.cwd === cwd);
-      if (!next) setPinned(preferences?.pinnedThreads.map(thread => thread.id) ?? []);
-      setThreads(previous => next ? [...previous, ...scoped.filter(thread => !previous.some(old => old.id === thread.id))] : scoped);
+      if (!next) setPinned((result.pinnedThreads ?? preferences?.pinnedThreads ?? []).map(thread => thread.id));
+      setThreads(previous => [...new Map((next ? [...previous, ...scoped] : [...scoped, ...(result.pinnedThreads ?? [])])
+        .map(thread => [thread.id, thread])).values()]);
       setCursor(result.nextCursor);
     } catch (reason) {
       if (request === epoch.current) setError(reason instanceof Error ? reason.message : String(reason));

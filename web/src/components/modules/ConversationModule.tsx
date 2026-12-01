@@ -597,7 +597,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   useEffect(() => {
     setRuntime(emptyRuntime(threadId)); setLastExecution(null); setQueuedMessage(null); setVisualInput(null);
     let active = true;
-    if (threadId) void conversationApi.queued(threadId).then((result) => { if (active) setQueuedMessage(result.queued?.input ?? null); }).catch((cause) => { if (active) setError(`待发送消息读取失败：${conversationError(cause)}`); });
+    if (threadId) void conversationApi.queued(threadId).then((result) => {
+      if (!active) return;
+      setQueuedMessage(result.queued?.input ?? result.failed?.input ?? null);
+      if (result.error) setError(`待发送消息未执行：${result.error}`);
+    }).catch((cause) => { if (active) setError(`待发送消息读取失败：${conversationError(cause)}`); });
     return () => { active = false; };
   }, [threadId]);
 
@@ -1748,6 +1752,25 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
   const businessHistoryId = isTauriRuntime() && businessDirectory(cwd)?.id === selectedProjectId
     ? selectedProjectId : undefined;
+  const productWorkspace = bootstrap?.businessWorkspaces?.products;
+  const canContinueProduct = isTauriRuntime() && !embedded && !!threadId && threadLink?.threadId === threadId
+    && !!productWorkspace && threadLink.projectId === productWorkspace.id && threadLink.cwd !== productWorkspace.path;
+  async function continueProduct() {
+    if (!canContinueProduct || !productWorkspace || sendLock.current) return;
+    const epoch = threadEpoch.current;
+    const key = `handoff:${threadId}`;
+    if (productLaunch.current?.key !== key) productLaunch.current = { key, requestId: crypto.randomUUID() };
+    sendLock.current = true;
+    setWorking(true);
+    setError("");
+    try {
+      const result = await xiaohongshuProductApi.startConversation(productWorkspace.id, "upload", productWorkspace.path, productLaunch.current.requestId, [], threadId);
+      if (epoch === threadEpoch.current) {
+        window.dispatchEvent(new CustomEvent(OPEN_LINKED_CONVERSATION, { detail: { threadId: result.thread.id, cwd: result.thread.cwd } }));
+      }
+    } catch (cause) { if (epoch === threadEpoch.current) setError(conversationError(cause)); }
+    finally { sendLock.current = false; setWorking(false); }
+  }
   async function openModuleHistory(thread: CodexThread) {
     const request = ++productHistoryRequest.current;
     if (thread.cwd === cwd) { await chooseThread(thread.id); return; }
@@ -1777,6 +1800,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       }} />}
       {(error || session.state.failure) && <div className="conversation__error" role="alert">{error || session.state.failure}<button onClick={() => { setError(""); session.dispatch({ type: "dismissFailure", threadId }); }}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
+      {canContinueProduct && <div className="conversation__notice"><span>用商品工具接续时，新会话会带入原会话近期对话。</span><button onClick={() => void continueProduct()} disabled={working || running || !!activeTurn}>接续商品会话</button></div>}
       {syncAudit?.threadId === threadId && syncAudit.turnId === lastTurn?.id && !activeTurn && syncAudit.checks.some(check => check.id === "write-closeout" && check.state !== "passed") && <div className="conversation__notice" role="status" aria-label="保存结果核对">本次保存记录需要核对，请查看任务结果。<button onClick={() => setSyncAudit(null)}>关闭</button></div>}
       {preparation && <div className="conversation__notice" aria-label="只读准备"><span>此会话仅做只读准备。</span></div>}
       {preparation?.ingest && !preparation.intake && onReviewKnowledgeIngest && <div className="conversation__notice">{preparation.ingest.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目审阅沉淀建议。</span> : <button className="ghost-button" disabled={running || !!activeTurn || threadLoading || !lastTurn || lastTurn.status !== "completed"} onClick={() => onReviewKnowledgeIngest({ ...preparation.ingest!, threadId })}>审阅沉淀建议</button>}</div>}

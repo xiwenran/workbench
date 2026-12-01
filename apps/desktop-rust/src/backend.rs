@@ -1356,6 +1356,11 @@ async fn route(
                             return Err("业务工作区归属无法核对".into());
                         }
                     }
+                    if query.get("includePinned").is_some_and(|flag| flag == "1") && query.contains_key("cwd")
+                        && !query.contains_key("cursor") && !query.contains_key("search")
+                        && query.get("archived").is_some_and(|flag| flag == "0") {
+                        return crate::conversations::list_with_pins(&backend.engine, &query, &backend.workspace.preferences()?).map_err(Into::into);
+                    }
                     crate::conversations::list(&backend.engine, &query).map_err(Into::into)
                 })
                 .await

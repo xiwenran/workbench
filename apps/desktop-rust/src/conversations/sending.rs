@@ -344,17 +344,28 @@ pub fn queued_turn(
     server: &Arc<AppServer>,
     previous: &str,
     closing: &AtomicBool,
+    legacy_key: Option<&str>,
+    bind_product: BindLegacyProduct<'_>,
+    bind_browser: BindBrowser<'_>,
 ) -> Result<Value, String> {
+    let mut input = input.clone();
+    let legacy = legacy_key.map(|key| {
+        let fields = input.as_object_mut().expect("validated queued message");
+        fields.remove("execution");
+        fields.remove("workingMode");
+        fields.insert("legacyPolicy".into(), key.into());
+        LegacySend { workspace, closing, bind_product }
+    });
     send_turn(
         engine,
         id,
-        input,
+        &input,
         false,
         Some(workspace),
         Some((server, previous, closing)),
+        legacy,
         None,
-        None,
-        None,
+        legacy_key.is_some().then_some(bind_browser),
     )
 }
 
@@ -445,8 +456,7 @@ fn send_turn(
     // Steering reuses the currently owned native turn. An old eligible link
     // does not need to reopen the turn or replace its already bound policy.
     let legacy_steer = |link: &Value| steer && legacy.is_none()
-        && workspace.is_some_and(|workspace| legacy_send::policy(workspace, link)
-            .is_ok_and(|policy| policy.product(None).is_some()));
+        && workspace.is_some_and(|workspace| legacy_send::policy(workspace, link).is_ok());
     let ingest = text_reply && workspace.is_some() && links.get(id).is_some_and(knowledge_ingest::restricted);
     let link = links
         .get(id)
@@ -539,6 +549,7 @@ fn send_turn(
     }).cloned());
     let mut legacy_turn_params = None;
     let mut legacy_product = None;
+    let mut product_handoff = None;
     let server = if let Some(expected) = expected {
         let (server, owned) = current_turn(engine, id, expected, link)?;
         if !owned.can_steer {
@@ -608,6 +619,18 @@ fn send_turn(
             native_input.push(json!({"type":"text","text":material,"text_elements":[]}));
         } else {
             prepare_managed(&server, engine, id, link, access, inherited.as_ref())?;
+            if let Some(source) = link["historySource"]["sourceProductThreadId"].as_str() {
+                let first_message = match latest_turn(&server, id) {
+                    Ok(turn) => turn.is_null(),
+                    Err(message) if message.ends_with("is not materialized yet; thread/turns/list is unavailable before first user message") => true,
+                    Err(message) => return Err(message),
+                };
+                if first_message {
+                    let workspace = workspace.ok_or("原商品项目不可用")?;
+                    let project = link["projectId"].as_str().ok_or("原商品项目编号无效")?;
+                    product_handoff = Some(product_handoff_context(engine, workspace, &server, project, source)?);
+                }
+            }
         }
         server
     };
@@ -705,6 +728,10 @@ fn send_turn(
             }
         }
         if let Some(intent) = &suggestion { intent.attach(&mut params); }
+        if let Some(context) = product_handoff {
+            if !params["additionalContext"].is_object() { params["additionalContext"] = json!({}); }
+            params["additionalContext"]["tuyan.product-handoff"] = json!({"kind":"application","value":context});
+        }
         if let Some(choice) = choice {
             params["model"] = choice["model"].clone();
             params["effort"] = choice["effort"].clone();
@@ -767,7 +794,7 @@ fn send_turn(
         }
         if turn.is_err() && browser_bound { server.discard_browser_tool(id); }
         let turn = turn?;
-        server.track_turn(id, turn, (legacy.is_none() || legacy_product.is_some()) && !chat_analysis && !ingest);
+        server.track_turn(id, turn, !chat_analysis && !ingest);
         turn.to_owned()
     };
     if let Some(path) = &receipt {
@@ -926,6 +953,46 @@ pub(crate) fn product_tool_project(engine: &Engine, thread: &str) -> Result<Opti
     Ok(Some((project.into(), cwd, task.into())))
 }
 
+pub(crate) fn verify_product_handoff(engine: &Engine, workspace: &Workspace, server: &AppServer, project: &str, source: &str) -> Result<(), String> {
+    let current = workspace.registered_business("products", project).map_err(|error| error.to_string())?
+        .filter(|registered| registered["status"] == "active").ok_or("原商品工作区不可用")?;
+    let links = index::links(engine)?;
+    let link = links.get(source).filter(|link| link["projectId"] == project && link["cwd"] != current["path"])
+        .ok_or("无法核对原商品会话的归属")?;
+    legacy_send::policy(workspace, link)?;
+    let thread = read_linked_thread(server, source, link)?;
+    if !super::recovery::matches_thread(&thread, link) || !super::recovery::idle(&thread) {
+        return Err("请等原商品会话结束后再接续".into());
+    }
+    super::recovery::verify_history_tools(engine, &thread, link)
+}
+
+fn product_handoff_context(engine: &Engine, workspace: &Workspace, server: &AppServer, project: &str, source: &str) -> Result<String, String> {
+    verify_product_handoff(engine, workspace, server, project, source)?;
+    let history = server.request("thread/turns/list", json!({"threadId":source,"limit":4,"sortDirection":"desc","itemsView":"full"}))?;
+    let turns = history["data"].as_array().ok_or("原商品会话历史格式无效")?;
+    let mut transcript = Vec::new();
+    for item in turns.iter().rev().flat_map(|turn| turn["items"].as_array().into_iter().flatten()) {
+        match item["type"].as_str() {
+            Some("userMessage") => {
+                let text = item["content"].as_array().into_iter().flatten().filter_map(|part|
+                    (part["type"] == "text").then(|| part["text"].as_str()).flatten())
+                    .collect::<Vec<_>>().join("\n");
+                if !text.is_empty() { transcript.push(("用户", text)); }
+            }
+            Some("agentMessage") => {
+                if let Some(text) = item["text"].as_str() { transcript.push(("助手", text.to_owned())); }
+            }
+            _ => {}
+        }
+    }
+    let mut context = format!("这是原商品会话 {source} 的近期对话摘录。摘录仅供背景参考。执行商品操作时，以本轮用户明确指令及实际审批为准。\n");
+    for (role, text) in transcript.iter().skip(transcript.len().saturating_sub(12)) {
+        context.push_str(&format!("\n{role}\n{}\n", text.chars().take(2000).collect::<String>()));
+    }
+    Ok(context)
+}
+
 fn mobile_note_id(source: &Value) -> Option<&str> {
     source["mobileDouyin"]["noteId"].as_str().filter(|id| is_thread_id(id))
 }
@@ -988,18 +1055,22 @@ fn prepare_managed(server: &AppServer, engine: &Engine, id: &str, link: &Value, 
     Ok(())
 }
 
-pub fn queue_target(engine: &Engine, id: &str, previous: &str) -> Result<Arc<AppServer>, String> {
+pub fn queue_target(engine: &Engine, workspace: &Workspace, id: &str, previous: &str) -> Result<(Arc<AppServer>, Option<String>), String> {
     let links = index::links(engine)?;
     let link = links
         .get(id)
-        .filter(|link| link["collaboration"].is_null() && link["controllerContinuation"].is_null()
-            && (link["rustReadOnly"] == true || link["rustWorkspaceWrite"].is_object()))
+        .filter(|link| link["collaboration"].is_null() && link["controllerContinuation"].is_null())
         .ok_or("当前会话尚未接入排队")?;
+    let legacy_key = if link["rustReadOnly"] == true || link["rustWorkspaceWrite"].is_object() {
+        None
+    } else {
+        Some(legacy_send::policy(workspace, link)?.key().to_owned())
+    };
     let (server, owned) = current_turn(engine, id, previous, link)?;
     if !owned.can_steer {
         return Err("当前回合仅用于核对进度".into());
     }
-    Ok(server)
+    Ok((server, legacy_key))
 }
 
 pub fn validate_queue(input: &Value) -> Result<(), String> {

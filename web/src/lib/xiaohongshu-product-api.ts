@@ -127,8 +127,8 @@ export const xiaohongshuProductApi = {
     activeProductProjectId = projectId;
     return readWorkspace(await request<unknown>("GET", `workspace?projectId=${encodeURIComponent(projectId)}`, undefined, signal), projectId);
   },
-  async startConversation(projectId: string, task: ProductEntry, cwd: string, requestId: string, templateIds: string[]) {
-    const reply = await request<ProductConversation>("POST", "conversations", { projectId, task, requestId, templateIds });
+  async startConversation(projectId: string, task: ProductEntry, cwd: string, requestId: string, templateIds: string[], sourceThreadId?: string) {
+    const reply = await request<ProductConversation>("POST", "conversations", { projectId, task, requestId, templateIds, sourceThreadId });
     if (!reply.thread?.id || reply.thread.cwd !== cwd || !ownsProductConversation(reply.link, projectId, task) || !Array.isArray(reply.draftState?.attachments)) {
       throw new Error("商品会话归属或参考资料无法核对，请重试原请求。");
     }

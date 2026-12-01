@@ -40,6 +40,8 @@ pub(super) struct Start {
     task: Task,
     #[serde(default)]
     template_ids: Vec<String>,
+    #[serde(default)]
+    source_thread_id: Option<String>,
 }
 
 pub(super) fn list(
@@ -95,7 +97,7 @@ pub(super) fn start(backend: &Backend, input: Start) -> Result<Value, String> {
     if let Some(skill) = &skill {
         materials.push(skill.clone());
     }
-    let source = json!({
+    let mut source = json!({
         "productWorkspace": {"task":input.task.name(),"templateImages":references,
             "skill":skill.as_ref().and_then(|value|value["name"].as_str())},
     });
@@ -111,6 +113,14 @@ pub(super) fn start(backend: &Backend, input: Start) -> Result<Value, String> {
         .lock()
         .map_err(|_| "工作台会话暂不可用")?;
     product_scope(backend, &input.project_id, &cwd, &root)?;
+    if let Some(id) = &input.source_thread_id {
+        if !matches!(input.task, Task::Upload) || !is_thread_id(id) {
+            return Err("原商品会话接续参数无效".into());
+        }
+        let server = engine.server()?;
+        conversations::sending::verify_product_handoff(engine, &backend.workspace, &server, &input.project_id, id)?;
+        source["sourceProductThreadId"] = id.as_str().into();
+    }
     let mut reply = open_project_draft(
         engine,
         &backend.workspace,
@@ -254,6 +264,7 @@ fn products_conversation_opens_one_native_draft_on_retry() {
         request_id: uuid::Uuid::new_v4().to_string(),
         task: Task::Drive,
         template_ids: Vec::new(),
+        source_thread_id: None,
     };
     let first = start(backend, request).unwrap();
     assert_eq!(first["link"]["cwd"], product["path"]);
@@ -273,6 +284,7 @@ fn products_conversation_opens_one_native_draft_on_retry() {
                 .into(),
             task: Task::Drive,
             template_ids: Vec::new(),
+            source_thread_id: None,
         },
     )
     .unwrap();

@@ -1361,10 +1361,14 @@ fn native_old_product_continues_with_bound_echo_and_product_tools() {
     let (shutdown, stop) = oneshot::channel::<()>();
     let product_worked = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let product_seen = product_worked.clone();
+    let hold = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hold_seen = hold.clone();
+    let handoff_worked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let handoff_seen = handoff_worked.clone();
     let provider = thread::spawn(move || serve_fixture(listener, stop, Arc::new(AtomicUsize::new(2)),
-        product_seen, Default::default(), Default::default(), Default::default(), Default::default()));
+        product_seen, Default::default(), hold_seen, handoff_seen, Default::default()));
     fs::write(codex.join("config.toml"), format!(
-        "[model_providers.fixture]\nname=\"Offline fixture\"\nbase_url=\"http://{address}/v1\"\nwire_api=\"responses\"\nrequires_openai_auth=false\nsupports_websockets=false\n"
+        "model_provider=\"fixture\"\n[model_providers.fixture]\nname=\"Offline fixture\"\nbase_url=\"http://{address}/v1\"\nwire_api=\"responses\"\nrequires_openai_auth=false\nsupports_websockets=false\n"
     )).unwrap();
     let engine = Engine { runtime, app_data, codex_home: codex, home, connection: Mutex::new(None) };
     let status = echo_rules::import_source(&engine).unwrap();
@@ -1414,6 +1418,59 @@ fn native_old_product_continues_with_bound_echo_and_product_tools() {
     let response: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
     wait_turn(&time, events, response["turnId"].as_str().unwrap());
     assert!(product_worked.load(Ordering::SeqCst), "旧商品会话没有回传商品工作区的只读结果");
+
+    let events = server.subscribe();
+    let active = post(&origin, &format!("{path}/turns"), &session, &json!({"text":"fixture-hold-active",
+        "legacyPolicy":history["legacySendPolicy"]["key"]}).to_string());
+    assert!(active.starts_with("HTTP/1.1 201"), "{active}");
+    let active: Value = serde_json::from_str(active.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(6);
+    while !hold.load(Ordering::SeqCst) && std::time::Instant::now() < deadline { thread::sleep(Duration::from_millis(20)); }
+    assert!(hold.load(Ordering::SeqCst));
+    let queued = post(&origin, &format!("{path}/queue"), &session, &json!({"expectedTurnId":active["turnId"],
+        "input":{"text":"legacy-product-queued-message","workingMode":"default"}}).to_string());
+    hold.store(false, Ordering::SeqCst);
+    assert!(queued.starts_with("HTTP/1.1 200"), "{queued}");
+    let (events, started) = wait_event(&time, events, "conversation/queueStarted");
+    wait_turn(&time, events, started["params"]["turnId"].as_str().unwrap());
+    let latest = server.request("thread/turns/list", json!({"threadId":id,"limit":1,"sortDirection":"desc","itemsView":"full"})).unwrap();
+    assert!(latest.to_string().contains("legacy-product-queued-message"));
+
+    let historical = server.request("thread/start", json!({"cwd":project,"modelProvider":"fixture","model":"gpt-6-sol",
+        "approvalPolicy":"on-request","sandbox":"read-only","historyMode":"legacy"})).unwrap();
+    let historical_id = historical["thread"]["id"].as_str().unwrap();
+    let events = server.subscribe();
+    let seed = server.request("turn/start", json!({"threadId":historical_id,"input":[{"type":"text","text":"原目录商品摘录样本","text_elements":[]}]})).unwrap();
+    wait_turn(&time, events, seed["turn"]["id"].as_str().unwrap());
+    let mut registered: Vec<Value> = serde_json::from_slice(&fs::read(&links).unwrap()).unwrap();
+    registered.push(json!({"threadId":historical_id,"cwd":project,"projectId":product["id"],"provider":"fixture"}));
+    fs::write(&links, serde_json::to_vec(&registered).unwrap()).unwrap();
+    fs::write(links.with_file_name("codex-managed-conversation-preferences.json"), json!({"pinnedThreads":[
+        {"id":historical_id,"title":"旧商品置顶","cwd":project}],"collapsedCwds":[],"hiddenCwds":[]}).to_string()).unwrap();
+    let mut page = tauri::Url::parse(&format!("{origin}/api/conversations")).unwrap();
+    page.query_pairs_mut().append_pair("cwd", product["path"].as_str().unwrap()).append_pair("projectId", product["id"].as_str().unwrap())
+        .append_pair("archived", "0").append_pair("includePinned", "1");
+    let result = empty_request("GET", &origin, &format!("{}?{}", page.path(), page.query().unwrap()), &session);
+    assert!(result.starts_with("HTTP/1.1 200"), "{result}");
+    let page: Value = serde_json::from_str(result.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(page["pinnedThreads"][0]["id"], historical_id);
+    assert!(page["threads"].as_array().unwrap().iter().all(|row| row["id"] != historical_id));
+
+    let request = json!({"projectId":product["id"],"requestId":uuid::Uuid::new_v4(),"task":"upload","sourceThreadId":historical_id});
+    let endpoint = "/api/xiaohongshu-products/conversations";
+    let opened = post(&origin, endpoint, &session, &request.to_string());
+    assert!(opened.starts_with("HTTP/1.1 201") || opened.starts_with("HTTP/1.1 200"), "{opened}");
+    let opened: Value = serde_json::from_str(opened.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let new_id = opened["thread"]["id"].as_str().unwrap();
+    assert_ne!(new_id, historical_id);
+    assert_eq!(opened["link"]["historySource"]["sourceProductThreadId"], historical_id);
+    let events = server.subscribe();
+    let sent = post(&origin, &format!("/api/conversations/{new_id}/turns"), &session,
+        &json!({"text":"product-handoff-fixture-read","execution":{"model":"gpt-6-sol","effort":"medium"}}).to_string());
+    assert!(sent.starts_with("HTTP/1.1 201"), "{sent}");
+    let sent: Value = serde_json::from_str(sent.split_once("\r\n\r\n").unwrap().1).unwrap();
+    wait_turn(&time, events, sent["turnId"].as_str().unwrap());
+    assert!(handoff_worked.load(Ordering::SeqCst), "未收到带原会话摘录及商品工具的新回合");
     drop(http);
     shutdown.send(()).unwrap();
     provider.join().unwrap();
@@ -1482,6 +1539,10 @@ fn serve_fixture(
                                     let reviewing = latest.contains("请只依据本会话已保存的消息核对上次进度");
                                     if latest.contains("legacy-product-fixture-read") && text.contains("商品工作区操作结果") {
                                         mention_seen.store(true, Ordering::SeqCst);
+                                    }
+                                    if latest.contains("product-handoff-fixture-read") {
+                                        continuation_seen.store(text.contains("原目录商品摘录样本") && payload["tools"].as_array().is_some_and(|tools|
+                                            tools.iter().any(|tool| tool["name"] == "tuyan_product")), Ordering::SeqCst);
                                     }
                                     if latest.contains("验证固定 Echo 规则发送") {
                                         fixed_rules_received.store(echo_fixture_delivered(&payload, "SEND"), Ordering::SeqCst);

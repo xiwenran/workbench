@@ -27,6 +27,7 @@ pub(crate) mod wechat;
 pub(crate) mod wechat_binding;
 pub(crate) mod skills;
 pub use index::list;
+pub(crate) use index::list_with_pins;
 
 pub(crate) fn saved_reply(
     engine: &Engine,

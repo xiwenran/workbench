@@ -197,6 +197,7 @@ pub(super) async fn request(
 struct Job {
     id: String,
     previous: String,
+    legacy_key: Option<String>,
     server: Arc<AppServer>,
     events: broadcast::Receiver<Value>,
     cancelled: oneshot::Receiver<()>,
@@ -252,7 +253,7 @@ fn schedule(
     if backend.closing.load(Ordering::Acquire) {
         return Err("工作台正在关闭".into());
     }
-    let server = sending::queue_target(&backend.engine, thread, &previous)?;
+    let (server, legacy_key) = sending::queue_target(&backend.engine, &backend.workspace, thread, &previous)?;
     let events = server.subscribe();
     let mut rows = backend.queues.rows.lock().map_err(|_| "排队状态不可用")?;
     let (cancel, cancelled) = oneshot::channel();
@@ -273,6 +274,7 @@ fn schedule(
         Some(Job {
             id,
             previous,
+            legacy_key,
             server,
             events,
             cancelled,
@@ -348,14 +350,15 @@ async fn observe(backend: Weak<Backend>, thread: String, mut job: Job) {
         let Some(backend) = backend.upgrade() else {
             return;
         };
-        let (worker_thread, id, previous, server) = (
+        let (worker_thread, id, previous, server, legacy_key) = (
             thread.clone(),
             job.id.clone(),
             job.previous.clone(),
             job.server.clone(),
+            job.legacy_key.clone(),
         );
         match tokio::task::spawn_blocking(move || {
-            drain(&backend, &worker_thread, &id, &previous, &server)
+            drain(&backend, &worker_thread, &id, &previous, &server, legacy_key.as_deref())
         })
         .await
         {
@@ -392,6 +395,7 @@ fn drain(
     id: &str,
     previous: &str,
     server: &Arc<AppServer>,
+    legacy_key: Option<&str>,
 ) -> bool {
     let Ok(_guard) = backend.native_mutation.lock() else {
         return true;
@@ -417,7 +421,9 @@ fn drain(
                 if backend.closing.load(Ordering::Acquire) {
                     return Err("工作台正在关闭，待发送消息未自动执行".into());
                 }
-                super::products::bind_conversation_tool(backend, thread, input["workingMode"] == "plan")?;
+                if legacy_key.is_none() {
+                    super::products::bind_conversation_tool(backend, thread, input["workingMode"] == "plan")?;
+                }
                 sending::queued_turn(
                     &backend.engine,
                     &backend.workspace,
@@ -426,6 +432,9 @@ fn drain(
                     server,
                     previous,
                     &backend.closing,
+                    legacy_key,
+                    &|server, id, project, key, writable| super::products::bind_legacy_conversation_tool(backend, server, id, project, key, writable),
+                    &|server, legacy| super::browser_automation::bind(backend, server, thread, legacy),
                 )
             }),
             Err(message) => Err(message),
@@ -460,7 +469,7 @@ fn drain(
             let _ = backend.queues.save(&rows);
             server.publish_conversation_event(
                 "conversation/queueFailed",
-                json!({"threadId":thread,"message":message}),
+                json!({"threadId":thread,"message":message,"input":input}),
             );
         }
     }

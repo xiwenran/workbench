@@ -86,6 +86,37 @@ pub fn list(engine: &Engine, query: &HashMap<String, String>) -> Result<Value, S
     Ok(json!({"threads":threads,"nextCursor":cursor}))
 }
 
+pub(crate) fn list_with_pins(engine: &Engine, query: &HashMap<String, String>, preferences: &Value) -> Result<Value, String> {
+    let mut result = list(engine, query)?;
+    let links = links(engine)?;
+    let mut pinned = Vec::new();
+    let threads = result["threads"].as_array().ok_or("工作台会话列表格式无效")?;
+    for pin in preferences["pinnedThreads"].as_array().into_iter().flatten() {
+        let Some(id) = pin["id"].as_str().filter(|id| super::is_thread_id(id)) else { continue; };
+        let Some(link) = links.get(id).filter(|link| link["hostTask"].is_null() && link["cwd"] == pin["cwd"]) else { continue; };
+        let same_directory = link["cwd"].as_str() == query.get("cwd").map(String::as_str);
+        let in_scope = match query.get("projectId") {
+            Some(project) => link["projectId"] == project.as_str() || (link["projectId"].is_null() && same_directory),
+            None => same_directory,
+        };
+        if !in_scope { continue; }
+        if let Some(thread) = threads.iter().find(|thread| thread["id"] == id) {
+            pinned.push(thread.clone());
+            continue;
+        }
+        let server = engine.server()?;
+        let Ok(thread) = super::sending::read_linked_thread(&server, id, link) else { continue; };
+        if !thread["path"].as_str().is_some_and(|file| Path::new(file).starts_with(engine.codex_home.join("sessions"))) {
+            continue;
+        }
+        let mut thread = public_value(&thread, 0);
+        if let Some(project) = link["projectId"].as_str() { thread["workbenchProjectId"] = project.into(); }
+        pinned.push(thread);
+    }
+    result["pinnedThreads"] = pinned.into();
+    Ok(result)
+}
+
 pub(super) fn links(engine: &Engine) -> Result<HashMap<String, Value>, String> {
     records(engine)?
         .into_iter()

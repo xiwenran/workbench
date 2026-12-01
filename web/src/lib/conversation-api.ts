@@ -213,15 +213,16 @@ export const conversationApi = {
   preferences() { return request<ConversationPreferences>(`${base}/preferences`); },
   approvalRequirements() { return request<import("@core/conversation-permissions.js").ApprovalRequirements>(`${base}/approval-requirements`); },
   savePreferences(input: ConversationPreferences) { return request<ConversationPreferences>(`${base}/preferences`, "PUT", input); },
-  list(cwd?: string, cursor?: string, scan = false, filter: { searchTerm?: string; archived?: boolean; projectId?: string } = {}) {
+  list(cwd?: string, cursor?: string, scan = false, filter: { searchTerm?: string; archived?: boolean; projectId?: string; includePinned?: boolean } = {}) {
     const query = new URLSearchParams();
     if (cwd) query.set("cwd", cwd);
     if (filter.projectId && isTauriRuntime()) query.set("projectId", filter.projectId);
+    if (filter.includePinned && isTauriRuntime()) query.set("includePinned", "1");
     if (cursor) query.set("cursor", cursor);
     if (scan) query.set("scan", "1");
     if (filter.searchTerm) query.set("search", filter.searchTerm);
     if (filter.archived !== undefined) query.set("archived", filter.archived ? "1" : "0");
-    return request<ConversationListResult>(query.size ? `${base}?${query}` : base);
+    return request<ConversationListResult & { pinnedThreads?: CodexThread[] }>(query.size ? `${base}?${query}` : base);
   },
   async start(input: DesktopStartInput) {
     const payload = isTauriRuntime() ? toTauriStartInput(input) : input;
@@ -342,7 +343,7 @@ export const conversationApi = {
     const payload = isTauriRuntime() ? toTauriTurnInput(input) : input;
     return request(`${base}/${encodeURIComponent(id)}/queue`, "POST", { expectedTurnId, input: payload });
   },
-  queued(id: string) { return request<{ queued: { expectedTurnId: string; input: ConversationTurnInput } | null }>(`${base}/${encodeURIComponent(id)}/queue`); },
+  queued(id: string) { return request<{ queued: { expectedTurnId: string; input: ConversationTurnInput } | null; failed?: { input: ConversationTurnInput }; error?: string }>(`${base}/${encodeURIComponent(id)}/queue`); },
   cancelQueue(id: string) { return request(`${base}/${encodeURIComponent(id)}/queue`, "DELETE"); },
   review(id: string, target: Record<string, unknown>) { return request<{ turn: { id: string }; reviewThreadId: string }>(`${base}/${encodeURIComponent(id)}/review`, "POST", target); },
   async interrupt(id: string, expectedTurnId?: string) {
