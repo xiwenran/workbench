@@ -21,5 +21,13 @@ export function ImagePreview({ images, initialIndex = 0, onClose, renderActions 
 
 export function ImageThumbnails({ images }: { images: PreviewImage[] }) {
   const [index, setIndex] = useState<number | null>(null);
-  return <><div className="image-thumbnails">{images.map((image, i) => <button type="button" key={`${image.src}:${i}`} aria-label={`预览图片 ${image.name}`} onClick={() => setIndex(i)}><img src={image.src} alt={image.name} loading="lazy" /></button>)}</div>{index !== null && <ImagePreview images={images} initialIndex={index} onClose={() => setIndex(null)} />}</>;
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
+  return <>
+    <div className="image-thumbnails">{images.map((image, i) => <button type="button" key={`${image.src}:${i}`} aria-label={`预览图片 ${image.name}`} onClick={() => setIndex(i)}>
+      {failed.has(image.src)
+        ? <span className="image-thumbnails__unavailable">图片暂不可预览</span>
+        : <img src={image.src} alt={image.name} loading="lazy" onError={() => setFailed(current => new Set(current).add(image.src))} />}
+    </button>)}</div>
+    {index !== null && <ImagePreview images={images} initialIndex={index} onClose={() => setIndex(null)} />}
+  </>;
 }

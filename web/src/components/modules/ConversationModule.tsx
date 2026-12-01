@@ -1361,6 +1361,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     attachmentsRef.current = next;
     setAttachments(next);
   }
+  function attachmentUrl(path: string) {
+    if (!isTauriRuntime()) return toFileUrl(path);
+    const clipboard = path.match(/(?:^|[\\/])conversation-clipboard[\\/]([\da-f-]{36}\.(?:png|jpe?g|webp|gif))$/i);
+    if (clipboard) return `/api/conversations/clipboard-preview?name=${encodeURIComponent(clipboard[1])}`;
+    return threadId ? `/api/conversations/${encodeURIComponent(threadId)}/file-preview?path=${encodeURIComponent(path)}` : toFileUrl(path);
+  }
   async function chooseAttachments(kind: "files" | "folders" = "files") {
     if (chatAnalysis) { setError("微信聊天分析仅接受文字补充。"); return; }
     const epoch = threadEpoch.current;
@@ -1716,7 +1722,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           taskSummary={taskTurnId ? <ConversationTaskSummary entries={items} turnId={taskTurnId} livePlan={taskPlanView(liveTaskPlan, taskTurnId, eventAfterRef.current)} pendingConfirmations={approvals.length} getArtifactPaths={artifactPaths}
             onInspect={(entry) => setTaskDetailFocus((current) => ({ key: entry.key, request: current.request + 1 }))}
             onArtifact={showArtifact} /> : null}
-          running={timelineRunning} runningStatus={status} sessionKey={threadId}
+          running={timelineRunning} runningStatus={status} sessionKey={threadId} localImageUrl={attachmentUrl}
           onArtifact={showArtifact} onFileLink={threadId ? path=>void showFile(path) : undefined} onLoadDetail={({ turnId, item }, offset) => {
           if (!item.id || !threadId) throw new Error("这条记录没有可读取的详情标识。");
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
@@ -1761,7 +1767,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         </div>
         {lastExecution && <small className="conversation__execution-config">本轮已发送：{lastExecution.model} · {lastExecution.effort}{lastExecution.approvalMode && ` · ${{ request: "请求批准", auto: "帮我批准", full: "完全访问权限" }[lastExecution.approvalMode]}`}{lastExecution.permissions && ` · ${({ ":workspace": "当前项目", ":read-only": "只读", ":danger-full-access": "完全访问" } as Record<string, string>)[lastExecution.permissions] ?? lastExecution.permissions}`}</small>}
         {pasteBusy && <p role="status">正在附加剪贴板文件…</p>}
-        {composerAttachments.length > 0 && <div className="conversation__skill-chips">{composerAttachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.type === "localImage" ? <button type="button" className="conversation__attachment-preview" aria-label={`预览附件${file.name}`} onClick={() => { const images = composerAttachments.filter(value => value.type === "localImage").map(value => ({ src: toFileUrl(value.path), name: value.name })); setAttachmentPreview({ images, index: images.findIndex(value => value.src === toFileUrl(file.path)) }); }}><img src={toFileUrl(file.path)} alt="" />{file.name}</button> : file.name}<button aria-label={`移除附件${file.name}`} onClick={() => removeAttachment(file.path)}>×</button></span>)}</div>}
+        {composerAttachments.length > 0 && <div className="conversation__skill-chips">{composerAttachments.map((file) => <span className="conversation__skill-chip" key={file.path}>{file.type === "localImage" ? <button type="button" className="conversation__attachment-preview" aria-label={`预览附件${file.name}`} onClick={() => { const images = composerAttachments.filter(value => value.type === "localImage").map(value => ({ src: attachmentUrl(value.path), name: value.name })); setAttachmentPreview({ images, index: images.findIndex(value => value.src === attachmentUrl(file.path)) }); }}><img src={attachmentUrl(file.path)} alt="" />{file.name}</button> : file.name}<button aria-label={`移除附件${file.name}`} onClick={() => removeAttachment(file.path)}>×</button></span>)}</div>}
         {queuedMessage && <div className="conversation__queued"><span>待发送：{queuedMessage.text.slice(0, 120)}</span><button type="button" className="ghost-button" onClick={() => { void conversationApi.cancelQueue(threadId).then(() => { setDraft(queuedMessage.text); setAttachments(queuedMessage.attachments ?? []); setQueuedMessage(null); }).catch((cause) => setError(conversationError(cause))); }}>取消并编辑</button></div>}
         {skillSelectionNotice && <p role="status">{skillSelectionNotice}</p>}
         {selectedSkills.length > 0 && <div className="conversation__skill-chips">{selectedSkills.map((selected) => <span className="conversation__skill-chip" key={`${selected.name}:${selected.path}`} title={selected.path}>{selected.name}<small> · {selected.path}</small><button aria-label={`移除技能${selected.name}`} title="移除技能" onClick={() => setSelectedSkills((current) => current.filter((item) => item.name !== selected.name || item.path !== selected.path))}>×</button></span>)}</div>}

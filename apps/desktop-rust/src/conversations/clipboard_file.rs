@@ -39,6 +39,39 @@ impl Root {
         }
         Ok(())
     }
+
+    pub(crate) fn preview(&self, filename: &str) -> Result<super::preview::Preview, Box<dyn Error>> {
+        let (id, extension) = filename.split_once('.').ok_or("剪贴板图片编号无效")?;
+        if uuid::Uuid::parse_str(id).ok().map(|id| id.to_string()).as_deref() != Some(id)
+            || !matches!(extension, "png" | "jpg" | "jpeg" | "webp" | "gif")
+        {
+            return Err("剪贴板图片编号无效".into());
+        }
+        self.check()?;
+        let folder = self.path.join("conversation-clipboard");
+        let directory = self.dir.open_dir_nofollow("conversation-clipboard")?;
+        let folder_identity = identify(&directory.try_clone()?.into_std_file())?;
+        if !matches_directory(&folder, &folder_identity) {
+            return Err("会话剪贴板目录已变化".into());
+        }
+        let mut options = OpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+        let file = directory.open_with(filename, &options)?.into_std();
+        if !file.metadata()?.is_file() {
+            return Err("剪贴板图片暂不可预览".into());
+        }
+        let preview = super::preview::read_selected_image(&folder.join(filename), &identify(&file)?)?;
+        self.check()?;
+        if !matches_directory(&folder, &folder_identity) {
+            return Err("会话剪贴板目录已变化".into());
+        }
+        Ok(preview)
+    }
 }
 
 pub(crate) fn save(

@@ -158,7 +158,7 @@ function TruncatedText({ value, output = false, partial = false, prose = false, 
   </div>;
 }
 
-function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail, focused = false, focusRequest = 0, readOnly = false, mediaThreadId = "", subtasks, onSubtask }: {
+function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail, focused = false, focusRequest = 0, readOnly = false, mediaThreadId = "", localImageUrl, subtasks, onSubtask }: {
   entry: TimelineEntry;
   onArtifact: (path: string) => void;
   onFileLink?: (path: string) => void;
@@ -168,6 +168,7 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
   focusRequest?: number;
   readOnly?: boolean;
   mediaThreadId?: string;
+  localImageUrl: (path: string) => string;
   subtasks?: Map<string, ConversationSubtask>;
   onSubtask?: (id: string) => void;
 }) {
@@ -215,7 +216,7 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
     if (/^\/api\/conversations\/[^/]+\/media\/[^/?#]+$/.test(media) && (!readOnly || media.startsWith(`/api/conversations/${encodeURIComponent(mediaThreadId)}/media/`))) return [{ src: media, name: "消息图片" }];
     return !readOnly && value.type === "localImage" && localFilePath(file) && /\.(png|jpe?g|webp|gif)$/i.test(file) &&
       !/(?:^|[\\/])(?:\.env[^\\/]*|\.ssh|\.git|[^\\/]*(?:credentials|secrets)[^\\/]*)(?:[\\/]|$)|\.(?:key|pem)$/i.test(file)
-      ? [{ src: toFileUrl(file), name: text(value.name) || file.split(/[\\/]/).at(-1) || "附件图片" }] : [];
+      ? [{ src: localImageUrl(file), name: text(value.name) || file.split(/[\\/]/).at(-1) || "附件图片" }] : [];
   }) : [];
   const mediaUrl = text(item.mediaUrl);
   const safeMediaUrl = /^\/api\/conversations\/[^/]+\/media\/[^/?#]+(?:\?[^#]*)?$/.test(mediaUrl) &&
@@ -335,16 +336,15 @@ function plainPreview(value: string): string {
   return line.slice(0, 160);
 }
 
-/** 连续思考合并为一行：进行中展开，结束后收成一行灰色预览，点击可看全部摘要。 */
+/** 同组的公开思考摘要随本轮过程一起展开，可单独收起。 */
 function ThinkingRow({ entries, live, focusedEntryKey, focusRequest, onFileLink }: { entries: TimelineEntry[]; live: boolean; focusedEntryKey: string; focusRequest: number; onFileLink?: (path: string) => void }) {
-  const [open, setOpen] = useState<boolean | null>(null);
+  const [expanded, setExpanded] = useState(true);
   const focused = entries.some((entry) => entry.key === focusedEntryKey);
-  useEffect(() => { if (focused && focusRequest > 0) setOpen(true); }, [focused, focusRequest]);
+  useEffect(() => { if (focused && focusRequest > 0) setExpanded(true); }, [focused, focusRequest]);
   const bodies = entries.map((entry) => ({ entry, body: timelineItemText(entry.item) })).filter(({ body }) => body.trim());
   const preview = plainPreview(bodies[bodies.length - 1]?.body ?? "");
-  const expanded = open ?? live;
   return <div className="conversation__thinking">
-    <button type="button" className="conversation__thinking-toggle" aria-expanded={expanded} onClick={() => setOpen(!expanded)}>
+    <button type="button" className="conversation__thinking-toggle" aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
       <WorkbenchMark size={14} mood={live ? "busy" : "still"} />
       <span className="conversation__thinking-label">{live ? "思考中" : "思考"}</span>
       <span className="conversation__thinking-preview" hidden={expanded}>{preview}</span>
@@ -470,7 +470,7 @@ function TurnView({ entries, running, waiting, runningStatus, sessionKey, focuse
   </>;
 }
 
-export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAgent, onLoadDetail, initialCount = 80, taskTurnId = "", taskSummary, focusedEntryKey: requestedEntryKey = "", focusRequest: requestedFocusRequest = 0, onSubtask, readOnly = false, mediaThreadId = "", afterTurn, running = false, runningStatus = "", sessionKey = "" }: {
+export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAgent, onLoadDetail, initialCount = 80, taskTurnId = "", taskSummary, focusedEntryKey: requestedEntryKey = "", focusRequest: requestedFocusRequest = 0, onSubtask, readOnly = false, mediaThreadId = "", localImageUrl = toFileUrl, afterTurn, running = false, runningStatus = "", sessionKey = "" }: {
   entries: TimelineEntry[];
   onArtifact: (path: string) => void;
   onFileLink?: (path: string) => void;
@@ -484,6 +484,7 @@ export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAg
   onSubtask?: (id: string) => void;
   readOnly?: boolean;
   mediaThreadId?: string;
+  localImageUrl?: (path: string) => string;
   afterTurn?: (turnId: string) => ReactNode;
   /** 当前会话仍有回合在执行；未结束的末尾回合展开过程并在卡片标题显示状态。 */
   running?: boolean;
@@ -528,7 +529,7 @@ export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAg
     }
     return segments;
   });
-  const row = (entry: TimelineEntry) => <TimelineRow key={entry.key} entry={entry} focused={entry.key === focusedEntryKey} focusRequest={entry.key === focusedEntryKey ? focusRequest : 0} onArtifact={onArtifact} onFileLink={onFileLink} onSaveAgent={onSaveAgent} onLoadDetail={onLoadDetail} subtasks={subtasks} onSubtask={onSubtask} readOnly={readOnly} mediaThreadId={mediaThreadId} />;
+  const row = (entry: TimelineEntry) => <TimelineRow key={entry.key} entry={entry} focused={entry.key === focusedEntryKey} focusRequest={entry.key === focusedEntryKey ? focusRequest : 0} onArtifact={onArtifact} onFileLink={onFileLink} onSaveAgent={onSaveAgent} onLoadDetail={onLoadDetail} subtasks={subtasks} onSubtask={onSubtask} readOnly={readOnly} mediaThreadId={mediaThreadId} localImageUrl={localImageUrl} />;
   const summaryIndex = groups.findIndex((group) => taskTurnId && group.some((entry) => entry.turnId === taskTurnId));
   const lastInTurn = (index: number) => !groups.slice(index + 1).some(later => later[0].turnId === groups[index][0].turnId);
   const groupRunning = (group: TimelineEntry[], index: number) => running && !group.some((entry) => terminalTurn.has(text(entry.turnStatus))) &&

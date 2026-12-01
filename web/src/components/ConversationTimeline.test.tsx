@@ -122,6 +122,17 @@ test("消息图片显示预览入口，保留本地路径及只读媒体归属�
   assert.equal(render(entries, { readOnly: true, mediaThreadId: "other" }).querySelectorAll(".image-thumbnails img").length, 0);
 });
 
+test("消息内的本机图片使用会话预览地址，只读视图不请求本机附件", () => {
+  const path = "/fixture/conversation-clipboard/00000000-0000-4000-8000-000000000001.png";
+  const entries = [entry("picture", "userMessage", { content: [{ type: "localImage", path }] })];
+  const paths: string[] = [];
+  const url = "/api/conversations/clipboard-preview?name=00000000-0000-4000-8000-000000000001.png";
+  const localImageUrl = (file: string) => { paths.push(file); return url; };
+  assert.equal(render(entries, { localImageUrl }).querySelector(".image-thumbnails img")?.getAttribute("src"), url);
+  assert.equal(render(entries, { localImageUrl, readOnly: true }).querySelector(".image-thumbnails img"), null);
+  assert.deepEqual(paths, [path]);
+});
+
 test("用户气泡隐藏随消息传入的技能路径，保留用户自己输入的路径", () => {
   const skillPath = "/synthetic/workbench/codex/skills/mobile-douyin/SKILL.md";
   const doc = render([
@@ -229,6 +240,20 @@ test("运行中正文与失败提示在同卡，且独立于折叠的执行过�
   assert.equal(attention.querySelector("summary [role='status']")!.textContent, "有 1 项操作需要留意");
   assert.doesNotMatch(attention.querySelector("summary")!.textContent!, /run|退出码/);
   assert.match(attention.textContent!, /退出码 2/);
+});
+
+test("公开思考摘要与进度同一顺序显示，当前摘要结束后仍展开", () => {
+  const doc = render([
+    entry("ask", "userMessage", { text: "检查附件" }),
+    entry("update", "agentMessage", { text: "先核对随消息保存的图片" }),
+    entry("think", "reasoning", { status: "completed", summary: ["定位图片路径", "核对预览入口"], content: ["内部正文"] }),
+    entry("tool", "commandExecution", { command: "读取图片元数据", status: "inProgress" }),
+  ], { running: true });
+  const process = doc.querySelector(".conversation__process-body")!;
+  const summary = process.querySelector(".conversation__thinking-body")!;
+  assert.equal(summary.closest("[hidden]"), null);
+  assert.match(process.textContent ?? "", /先核对随消息保存的图片.*定位图片路径.*核对预览入口.*运行了 1 个命令/s);
+  assert.doesNotMatch(process.textContent ?? "", /内部正文/);
 });
 
 test("多条失败只在摘要显示数量，完整原因和定位入口保留在展开列表", () => {
