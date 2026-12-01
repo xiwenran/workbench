@@ -47,15 +47,6 @@ pub(super) fn require_auto_review(engine: &Engine) -> Result<(), String> {
 
 pub fn manage(engine: &Engine, id: &str, action: &str, input: Value) -> Result<Value, String> {
     if id == "global" {
-        if action == "permissions" {
-            let cwd = input["cwd"].as_str().filter(|cwd| Path::new(cwd).is_absolute() && Path::new(cwd).is_dir())
-                .ok_or("请选择可用的工作目录")?;
-            let response = engine.request("permissionProfile/list", json!({"cwd":cwd}))?;
-            let data = response["data"].as_array().ok_or("原生权限目录不可用")?.iter()
-                .filter(|item| matches!(item["id"].as_str(), Some(":read-only" | ":workspace")))
-                .cloned().collect::<Vec<_>>();
-            return Ok(json!({"data":data}));
-        }
         return plugins::manage(engine, action, &input);
     }
     let fields = input.as_object().ok_or("会话操作参数无效")?;

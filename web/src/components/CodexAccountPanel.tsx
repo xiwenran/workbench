@@ -180,10 +180,9 @@ function UiFeedbackCard() {
 
 function DefaultApprovalRow() {
   const [value, setValue] = useState<DefaultApproval>(() => readDefaultApproval());
-  const options = [{ value: "request", label: "请求批准" }, { value: "auto", label: "帮我批准" }];
-  const desktop = isTauriRuntime();
+  if (isTauriRuntime()) return <SettingsRow label="会话权限"><span>跟随 Echo</span></SettingsRow>;
+  const options = [{ value: "request", label: "请求批准" }, { value: "auto", label: "帮我批准" }, { value: "full", label: "完全访问权限" }];
   return <SettingsRow label="审批方式"><WorkbenchSelect label="默认审批方式" value={value}
-    displayLabel={desktop && value === "full" ? "只读（原设置不可用）" : undefined}
-    options={desktop ? options : [...options, { value: "full", label: "完全访问权限" }]}
+    options={options}
     onChange={(next) => { setValue(next as DefaultApproval); writeDefaultApproval(next as DefaultApproval); }} /></SettingsRow>;
 }

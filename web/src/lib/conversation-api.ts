@@ -122,9 +122,6 @@ function toTauriTurnInput(
     ...(options.expectedTurnId ? { expectedTurnId: options.expectedTurnId } : {}),
     ...(!options.steering && input.model && input.effort ? { execution: { model: input.model, effort: input.effort } } : {}),
     ...(!options.steering && input.mode ? { workingMode: input.mode } : {}),
-    ...(!options.steering && input.permissions === ":read-only" ? { turnAccess: "read-only" } : {}),
-    ...(!options.steering && input.permissions !== ":read-only" && (input.approvalMode === "auto" || input.approvalMode === "request")
-      ? { turnApproval: input.approvalMode } : {}),
     ...(attachments.length ? { attachments } : {})
   };
 }

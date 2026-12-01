@@ -1,4 +1,4 @@
-use super::{echo_hooks, echo_rules, index, is_thread_id, legacy_send, public_value};
+use super::{echo_hooks, echo_permissions, echo_rules, index, is_thread_id, legacy_send, public_value};
 use crate::{
     backend::Engine,
     codex::{AppServer, OwnedTurn},
@@ -56,7 +56,8 @@ pub(crate) fn requested_access(input: &Value) -> Result<Access, String> {
 
 pub fn create(engine: &Engine, workspace: &Workspace, input: &Value, selected: Option<&Identity>) -> Result<Value, String> {
     require_fields(input, &["cwd", "projectId", "access", "approvalMode", "provider"])?;
-    let access = requested_access(input)?;
+    let inherited = echo_permissions::native_config(&engine.home)?.is_some();
+    let access = if inherited { Access::ReadOnly } else { requested_access(input)? };
     let cwd = input["cwd"]
         .as_str()
         .filter(|path| Path::new(path).is_absolute())
@@ -162,7 +163,7 @@ pub(crate) fn open_project_workflow(
     let existing = index::records(engine)?.into_iter()
         .find(|record| record["historySource"]["submissionId"] == submission);
     if let Some(link) = existing {
-        if link["historySource"] != origin || link["cwd"] != json!(cwd) || link["rustReadOnly"] != true {
+        if link["historySource"] != origin || link["cwd"] != json!(cwd) || !plain_managed(&link) {
             return Err("继续编辑请求已用于另一份成品".into());
         }
         let thread = link["threadId"].as_str().filter(|id| is_thread_id(id)).ok_or("编辑会话编号无效")?;
@@ -174,8 +175,14 @@ pub(crate) fn open_project_workflow(
 }
 
 fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>, publishing: bool, access: Access, selected: Option<&Identity>, provider: Option<&str>) -> Result<Value, String> {
-    let write = access != Access::ReadOnly;
-    access.verify_available(engine)?;
+    let mobile_tool = history_source.as_ref().and_then(mobile_note_id).is_some();
+    let inherited = if mobile_tool { None } else { echo_permissions::native_config(&engine.home)? };
+    let write = if let Some(policy) = &inherited {
+        echo_permissions::allows_workspace_write(policy)
+    } else {
+        access.verify_available(engine)?;
+        access != Access::ReadOnly
+    };
     let identity = match selected {
         Some(identity) => Some(identity.clone()),
         None if write => {
@@ -215,7 +222,6 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     };
     let product_tool = history_source.as_ref().is_some_and(|source|
         matches!(source["productWorkspace"]["task"].as_str(),Some("drive"|"upload")));
-    let mobile_tool = history_source.as_ref().and_then(mobile_note_id).is_some();
     if publishing {
         input["dynamicTools"] = json!([crate::backend::conversation_tool_spec()]);
     } else if product_tool {
@@ -231,9 +237,10 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     if let Some(instructions) = managed_instructions(engine, &binding)? {
         input["developerInstructions"] = instructions.into();
     }
+    if let Some(policy) = &inherited { echo_permissions::apply_to_thread(&mut input, policy); }
     verify_directory()?;
     let response = server.request("thread/start", input)?;
-    verify_thread_policy(&response, access)?;
+    if inherited.is_none() { verify_thread_policy(&response, access)?; }
     let thread = &response["thread"];
     let id = thread["id"]
         .as_str()
@@ -258,7 +265,8 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
         link["rustReadOnly"] = false.into();
         link["rustWorkspaceWrite"] = json!(identity);
     }
-    if access == Access::Auto {
+    if (inherited.is_some() && super::actions::reviewer_is_auto(&response["approvalsReviewer"]) && write)
+        || (inherited.is_none() && access == Access::Auto) {
         link["rustApprovalMode"] = "auto".into();
     }
     if let Some(project) = project {
@@ -380,7 +388,7 @@ fn send_turn(
                 "legacyPolicy",
             ]
         } else {
-            &["text", "composerText", "submissionId", "attachments", "execution", "workingMode", "turnAccess", "turnApproval"]
+            &["text", "composerText", "submissionId", "attachments", "execution", "workingMode"]
         },
     )?;
     let expected = steer.then(|| expected_turn(input)).transpose()?;
@@ -438,7 +446,7 @@ fn send_turn(
     // does not need to reopen the turn or replace its already bound policy.
     let legacy_steer = |link: &Value| steer && legacy.is_none()
         && workspace.is_some_and(|workspace| legacy_send::policy(workspace, link)
-            .is_ok_and(|policy| policy.product().is_some()));
+            .is_ok_and(|policy| policy.product(None).is_some()));
     let ingest = text_reply && workspace.is_some() && links.get(id).is_some_and(knowledge_ingest::restricted);
     let link = links
         .get(id)
@@ -447,17 +455,14 @@ fn send_turn(
         .filter(|link| (legacy.is_some() && link["chatAnalysis"].is_null() && !knowledge_ingest::restricted(link))
             || plain_managed(link) || chat_analysis || ingest || legacy_steer(link) || continuation)
         .ok_or("此会话的规则及权限尚未迁移，无法继续发送")?;
+    let inherited = if link["rustMobileTool"] != true && (plain_managed(link) || legacy.is_some()) {
+        echo_permissions::native_config(&engine.home)?
+    } else { None };
     let writable = if legacy.is_none() { writable_directory(link)? } else { None };
-    let bound_access = stored_access(link, writable.is_some())?;
-    let access = if plain_managed(link) {
-        turn_access(input, bound_access)?
-    } else if input.get("turnAccess").is_some() || input.get("turnApproval").is_some() || mode.is_some() {
-        return Err("此会话使用原有工作模式和权限".into());
-    } else {
-        bound_access
-    };
+    if mode.is_some() && !plain_managed(link) { return Err("此会话使用原有工作模式".into()); }
+    let access = stored_access(link, writable.is_some())?;
     let writable = writable.filter(|_| access != Access::ReadOnly && mode != Some("plan"));
-    access.verify_available(engine)?;
+    if inherited.is_none() { access.verify_available(engine)?; }
     let mut digest = if attachments.is_empty() {
         format!("{:x}", Sha256::digest(text.as_bytes()))
     } else {
@@ -471,8 +476,8 @@ fn send_turn(
         let key = Sha256::digest(selection.to_string().as_bytes());
         digest = format!("execution-v1:{key:x}:{digest}");
     }
-    if mode.is_some() || input.get("turnAccess").is_some() || input.get("turnApproval").is_some() {
-        digest = format!("controls-v1:{:x}:{digest}", Sha256::digest(json!([mode, input["turnAccess"], input["turnApproval"]]).to_string()));
+    if let Some(mode) = mode {
+        digest = format!("mode-v1:{mode}:{digest}");
     }
     let legacy_key = if legacy.is_some() {
         let key = legacy_policy_key(&input["legacyPolicy"])?;
@@ -586,8 +591,9 @@ fn send_turn(
             if legacy_key != Some(policy.key()) {
                 return Err(LEGACY_POLICY_CHANGED.into());
             }
-            legacy_turn_params = Some(policy.prepare(engine, &server, &thread, link)?);
-            legacy_product = policy.product().map(|(project, writable)| (project.to_owned(), writable));
+            legacy_turn_params = Some(policy.prepare(engine, &server, &thread, link, inherited.as_ref())?);
+            let writable = inherited.as_ref().map(echo_permissions::allows_workspace_write);
+            legacy_product = policy.product(writable).map(|(project, writable)| (project.to_owned(), writable));
             verify_legacy_policy(engine, legacy.workspace, id, policy.key())?;
         } else if chat_analysis {
             super::wechat::prepare_followup(&server, id, link, &thread, legacy_wechat.as_ref())?;
@@ -601,7 +607,7 @@ fn send_turn(
             let material = knowledge_ingest::prepare_followup(engine, workspace, &server, id, link, &thread)?;
             native_input.push(json!({"type":"text","text":material,"text_elements":[]}));
         } else {
-            prepare_managed(&server, engine, id, link, bound_access)?;
+            prepare_managed(&server, engine, id, link, access, inherited.as_ref())?;
         }
         server
     };
@@ -682,10 +688,19 @@ fn send_turn(
             params["sandboxPolicy"] = json!({"type":"workspaceWrite","writableRoots":[cwd],
                 "networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true});
         }
+        if inherited.is_some() {
+            let fields = params.as_object_mut().expect("native turn parameters");
+            for key in ["sandboxPolicy", "approvalPolicy", "approvalsReviewer", "environments", "permissions"] {
+                fields.remove(key);
+            }
+        }
         params["threadId"] = id.into();
         params["input"] = native_input.into();
         if link["rustBoundEcho"] == true {
-            if let Some(rules) = echo_rules::instructions(engine, link)? {
+            let rules_link = if inherited.is_some() {
+                json!({"echo":echo_rules::binding_for_new(engine)?})
+            } else { link.clone() };
+            if let Some(rules) = echo_rules::instructions(engine, &rules_link)? {
                 echo_rules::attach_turn_context(&mut params, &rules);
             }
         }
@@ -827,15 +842,17 @@ pub fn compact(engine: &Engine, workspace: &Workspace, id: &str, input: &Value) 
         if policy.key() != expected {
             return Err(LEGACY_POLICY_CHANGED.into());
         }
-        policy.prepare(engine, &server, &thread, link)?;
+        let inherited = echo_permissions::native_config(&engine.home)?;
+        policy.prepare(engine, &server, &thread, link, inherited.as_ref())?;
         verify_legacy_policy(engine, workspace, id, expected)?;
     } else if link["controllerContinuation"]["state"] == "active" {
         super::collab_executor::prepare_controller_followup(engine, workspace, &server, id, link)?;
     } else {
         let writable = writable_directory(link)?.is_some();
         let access = stored_access(link, writable)?;
-        access.verify_available(engine)?;
-        prepare_managed(&server, engine, id, link, access)?;
+        let inherited = if link["rustMobileTool"] == true { None } else { echo_permissions::native_config(&engine.home)? };
+        if inherited.is_none() { access.verify_available(engine)?; }
+        prepare_managed(&server, engine, id, link, access, inherited.as_ref())?;
     }
     server.compact(id)?;
     Ok(json!({"ok":true}))
@@ -853,16 +870,6 @@ fn stored_access(link: &Value, writable: bool) -> Result<Access, String> {
 fn working_mode(input: &Value) -> Result<Option<&str>, String> {
     input.get("workingMode").map(|value| value.as_str().filter(|mode| matches!(*mode, "default" | "plan"))
         .ok_or_else(|| "会话工作模式无效".into())).transpose()
-}
-
-fn turn_access(input: &Value, bound: Access) -> Result<Access, String> {
-    match (input.get("turnAccess"), input.get("turnApproval")) {
-        (None, None) => Ok(bound),
-        (Some(value), None) if value == "read-only" => Ok(Access::ReadOnly),
-        (None, Some(value)) if bound != Access::ReadOnly && value == "request" => Ok(Access::Request),
-        (None, Some(value)) if bound != Access::ReadOnly && value == "auto" => Ok(Access::Auto),
-        _ => Err("下一轮审批与会话已登记的权限不匹配".into()),
-    }
 }
 
 fn plain_managed(link: &Value) -> bool {
@@ -897,7 +904,7 @@ fn writable_directory(link: &Value) -> Result<Option<PathBuf>, String> {
 
 pub(crate) fn publishing_tool_project(engine: &Engine, thread: &str) -> Result<Option<(String, PathBuf)>, String> {
     let links = index::links(engine)?;
-    let Some(link) = links.get(thread).filter(|link| plain_read_only(link) && link["rustPublishingTool"] == true) else {
+    let Some(link) = links.get(thread).filter(|link| plain_managed(link) && link["rustPublishingTool"] == true) else {
         return Ok(None);
     };
     let project = link["projectId"].as_str().filter(|id| is_thread_id(id)).ok_or("发布会话的项目编号无效")?;
@@ -907,7 +914,7 @@ pub(crate) fn publishing_tool_project(engine: &Engine, thread: &str) -> Result<O
 
 pub(crate) fn product_tool_project(engine: &Engine, thread: &str) -> Result<Option<(String, PathBuf, String)>, String> {
     let links = index::links(engine)?;
-    let Some(link) = links.get(thread).filter(|link| plain_read_only(link)
+    let Some(link) = links.get(thread).filter(|link| plain_managed(link)
         && link["rustProductTool"] == true
         && matches!(link["historySource"]["productWorkspace"]["task"].as_str(),Some("drive"|"upload"))) else {
         return Ok(None);
@@ -949,7 +956,7 @@ fn managed_instructions(engine: &Engine, link: &Value) -> Result<Option<String>,
     Ok((!text.is_empty()).then_some(text))
 }
 
-fn prepare_managed(server: &AppServer, engine: &Engine, id: &str, link: &Value, access: Access) -> Result<(), String> {
+fn prepare_managed(server: &AppServer, engine: &Engine, id: &str, link: &Value, access: Access, inherited: Option<&Value>) -> Result<(), String> {
     if link["rustConnection"] != server.connection_nonce() {
         let mut params = json!({"threadId":id,"excludeTurns":true,"sandbox":"read-only","approvalPolicy":access.approval(),"approvalsReviewer":access.reviewer(),"deferGoalContinuation":true,
             "config":{"features.goals":false}});
@@ -959,13 +966,21 @@ fn prepare_managed(server: &AppServer, engine: &Engine, id: &str, link: &Value, 
             params["config"] = cfg;
         }
         if link["rustBoundEcho"] == true {
-            echo_hooks::configure(engine, server, link["cwd"].as_str().ok_or("会话目录无效")?, &mut params["config"], &link["echoHooks"])?;
-            if let Some(text) = managed_instructions(engine, link)? {
+            let cwd = link["cwd"].as_str().ok_or("会话目录无效")?;
+            let rules_link = if inherited.is_some() {
+                echo_hooks::configure_new(engine, server, cwd, &mut params["config"])?;
+                json!({"echo":echo_rules::binding_for_new(engine)?})
+            } else {
+                echo_hooks::configure(engine, server, cwd, &mut params["config"], &link["echoHooks"])?;
+                link.clone()
+            };
+            if let Some(text) = managed_instructions(engine, &rules_link)? {
                 params["developerInstructions"] = text.into();
             }
         }
+        if let Some(policy) = inherited { echo_permissions::apply_to_thread(&mut params, policy); }
         let resumed = server.request("thread/resume", params)?;
-        verify_thread_policy(&resumed, access)?;
+        if inherited.is_none() { verify_thread_policy(&resumed, access)?; }
         if resumed["thread"]["id"] != id || resumed["thread"]["cwd"] != link["cwd"] {
             return Err("恢复的原生会话归属不符".into());
         }
@@ -990,10 +1005,9 @@ pub fn queue_target(engine: &Engine, id: &str, previous: &str) -> Result<Arc<App
 pub fn validate_queue(input: &Value) -> Result<(), String> {
     require_fields(
         input,
-        &["text", "composerText", "submissionId", "attachments", "execution", "workingMode", "turnAccess", "turnApproval"],
+        &["text", "composerText", "submissionId", "attachments", "execution", "workingMode"],
     )?;
     working_mode(input)?;
-    turn_access(input, Access::Request)?;
     let text = input["text"]
         .as_str()
         .filter(|text| !text.trim().is_empty() && text.encode_utf16().count() <= 250_000)

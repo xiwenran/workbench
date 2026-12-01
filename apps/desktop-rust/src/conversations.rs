@@ -10,6 +10,7 @@ pub(crate) mod clipboard_file;
 #[cfg(target_os = "macos")]
 pub(crate) mod snapshot;
 pub(crate) mod echo_rules;
+pub(crate) mod echo_permissions;
 pub(crate) mod browser_automation;
 pub(crate) mod echo_hooks;
 pub(crate) mod echo_hook_bundle;

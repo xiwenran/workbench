@@ -1,4 +1,4 @@
-use super::{echo_hooks, echo_rules, recovery};
+use super::{echo_hooks, echo_permissions, echo_rules, recovery};
 use crate::{backend::Engine, codex::AppServer, workspace::Workspace};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -138,11 +138,12 @@ pub(crate) fn offer(
         return Err("旧会话与原生引擎的归属无法确认".into());
     }
     let policy = policy(workspace, link)?;
-    policy.verify_reviewer(engine)?;
+    let inherited = echo_permissions::native_config(&engine.home)?.is_some();
+    if !inherited { policy.verify_reviewer(engine)?; }
     policy.verify_tools(engine, thread, link)?;
     let _ = echo_rules::instructions(engine, link);
     let hook_binding = &link["echoHooks"];
-    if hook_binding["engineVersion"] == engine.runtime.version() {
+    if !inherited && hook_binding["engineVersion"] == engine.runtime.version() {
         echo_hooks::verify_binding(engine, &link["cwd"], hook_binding)?;
     }
     Ok(policy)
@@ -158,8 +159,9 @@ impl Policy {
         &self.key
     }
 
-    pub(super) fn product(&self) -> Option<(&str, bool)> {
-        self.product.as_deref().map(|project| (project, self.permissions == ":workspace" && self.controls["mode"] != "plan"))
+    pub(super) fn product(&self, inherited_write: Option<bool>) -> Option<(&str, bool)> {
+        let writable = inherited_write.unwrap_or(self.permissions == ":workspace");
+        self.product.as_deref().map(|project| (project, writable && self.controls["mode"] != "plan"))
     }
 
     fn verify_tools(&self, engine: &Engine, thread: &Value, link: &Value) -> Result<(), String> {
@@ -177,30 +179,36 @@ impl Policy {
         server: &AppServer,
         thread: &Value,
         link: &Value,
+        inherited: Option<&Value>,
     ) -> Result<Value, String> {
         if !recovery::supports_runtime(engine) || !recovery::matches_thread(thread, link) {
             return Err("旧会话与原生引擎的归属无法确认".into());
         }
-        self.verify_reviewer(engine)?;
+        if inherited.is_none() { self.verify_reviewer(engine)?; }
         let id = thread["id"].as_str().ok_or("原会话编号无效")?;
         let cwd = thread["cwd"].as_str().ok_or("原会话工作目录无效")?;
-        let instructions = echo_rules::instructions(engine, link).ok().flatten();
+        let instructions = if inherited.is_some() {
+            echo_rules::instructions(engine, &json!({"echo":echo_rules::binding_for_new(engine)?}))?
+        } else {
+            echo_rules::instructions(engine, link).ok().flatten()
+        };
         self.verify_tools(engine, thread, link)?;
-        let profiles = server.request("permissionProfile/list", json!({"cwd":cwd}))?;
-        if !profiles["data"].as_array().is_some_and(|data| {
-            data.iter()
-                .any(|profile| profile["id"] == self.permissions && profile["allowed"] == true)
-        }) {
-            return Err("当前原生引擎不允许旧会话使用原访问权限".into());
+        if inherited.is_none() {
+            let profiles = server.request("permissionProfile/list", json!({"cwd":cwd}))?;
+            if !profiles["data"].as_array().is_some_and(|data| {
+                data.iter().any(|profile| profile["id"] == self.permissions && profile["allowed"] == true)
+            }) { return Err("当前原生引擎不允许旧会话使用原访问权限".into()); }
         }
         let mut turn = json!({"permissions":self.permissions,"approvalPolicy":"on-request","approvalsReviewer":self.reviewer});
         self.apply_execution(engine, &mut turn)?;
         let config = server.request("config/read", json!({"cwd":cwd,"includeLayers":true}))?;
         let mut config = recovery::recovery_config(server, &config["config"], false)?;
         let hook_binding = &link["echoHooks"];
-        let hook_config = echo_hooks::configure(engine, server, cwd, &mut config, hook_binding);
-        if hook_binding.is_null() || hook_binding["engineVersion"] == engine.runtime.version() {
-            hook_config?;
+        if inherited.is_some() {
+            echo_hooks::configure_new(engine, server, cwd, &mut config)?;
+        } else {
+            let hook_config = echo_hooks::configure(engine, server, cwd, &mut config, hook_binding);
+            if hook_binding.is_null() || hook_binding["engineVersion"] == engine.runtime.version() { hook_config?; }
         }
         let current = server.request("thread/read", json!({"threadId":id,"includeTurns":false}))?;
         if !recovery::matches_thread(&current["thread"], link)
@@ -224,15 +232,16 @@ impl Policy {
         if let Some(instructions) = &instructions {
             params["developerInstructions"] = instructions.as_str().into();
         }
+        if let Some(policy) = inherited { echo_permissions::apply_to_thread(&mut params, policy); }
         let resumed = server.request("thread/resume", params)?;
         if !recovery::matches_thread(&resumed["thread"], link)
             || !recovery::idle(&resumed["thread"])
-            || resumed["sandbox"]["type"] != "readOnly"
+            || (inherited.is_none() && (resumed["sandbox"]["type"] != "readOnly"
             || resumed["sandbox"]["networkAccess"] != false
             || resumed["approvalPolicy"] != "on-request"
             || !(resumed["approvalsReviewer"] == self.reviewer
                 || self.reviewer == "auto_review"
-                    && super::actions::reviewer_is_auto(&resumed["approvalsReviewer"]))
+                    && super::actions::reviewer_is_auto(&resumed["approvalsReviewer"]))))
         {
             return Err("原生引擎未确认旧会话的加载权限".into());
         }

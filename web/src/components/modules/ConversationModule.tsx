@@ -342,14 +342,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     return () => { active = false; };
   }, []);
   const savedControls = controlsByThread[draftKey];
-  const defaultApproval = readDefaultApproval();
+  const defaultApproval = isTauriRuntime() ? undefined : readDefaultApproval();
   const controls: ConversationControls = { ...(savedControls ?? EMPTY_CONTROLS), provider: savedControls ? savedControls.provider ?? "openai" : threadId ? "openai" : defaultProvider,
     ...(savedControls?.approvalMode || preparation ? {} : { approvalMode: defaultApproval, ...(defaultApproval === "full" && !savedControls?.permissions ? { permissions: ":danger-full-access" } : {}) }) };
-  const nativeReadOnly = isTauriRuntime() && ((!threadId && productConversation !== undefined)
-    || (!threadId && bootstrap?.businessWorkspaces?.publishing?.path === cwd)
-    || (threadLink?.threadId === threadId && "rustReadOnly" in threadLink && threadLink.rustReadOnly === true));
-  const unsupportedFull = isTauriRuntime() && (controls.approvalMode === "full" || controls.permissions === ":danger-full-access");
-  const turnControls = nativeReadOnly || unsupportedFull ? { ...controls, permissions: ":read-only" } : controls;
   function matchesProductWorkspace(link: ConversationLink | null | undefined, directory: string) {
     return link?.cwd === directory && (!link.projectId || link.projectId === productConversation?.projectId);
   }
@@ -1234,10 +1229,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           if (opened.notice) setNotice(opened.notice);
           result = opened;
         } else {
-          const access = turnControls.permissions === ":read-only" ? "read-only" : "workspace";
           result = await conversationApi.start({ cwd, provider: controls.provider, ...(controls.model && controls.effort ? {model:controls.model,effort:controls.effort}:{}),
-            ...(associatedProject ? { projectId: associatedProject.id } : {}),
-            ...(isTauriRuntime() ? { access, ...(access === "workspace" ? { approvalMode: controls.approvalMode === "request" ? "request" : "auto" } : {}) } : {}) });
+            ...(associatedProject ? { projectId: associatedProject.id } : {}) });
           if (epoch === threadEpoch.current) setThreadLink(result.link ?? null);
         }
         if (epoch !== threadEpoch.current) return;
@@ -1254,7 +1247,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       }
       const sourceHint = selectedSource && !preparation && !chatAnalysis ? `\n\n参考本地文件：${selectedSource}。请按需要读取，不修改原文。` : "";
       const input: ConversationTurnInput = {
-        ...(preparation && isTauriRuntime() ? { model: controls.model, effort: controls.effort } : turnControls),
+        ...(preparation && isTauriRuntime() ? { model: controls.model, effort: controls.effort } : controls),
         ...workflowInput(text + sourceHint),
         ...override,
         ...(!override && draft.trim() && !preparation && !controlledWorkflow ? {composerSource: composerSource(editComposerDraft(sentSource,text,false))} : {}),
@@ -1337,7 +1330,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
     }
     const epoch = threadEpoch.current, referenceSnapshot = messageReference;
-    const input: ConversationTurnInput = { ...turnControls, ...(draft.trim() && !preparation ? {composerSource:composerSource(editComposerDraft(draftSource.current,text,false))} : {}), ...workflowInput(text + (selectedSource && !preparation && !chatAnalysis ? `\n\n参考本地文件：${selectedSource}` : "")), ...(productTemplate ? { productTemplateIds: productTemplates.map(template => template.id) } : {}), skillPaths: effectiveSkills };
+    const input: ConversationTurnInput = { ...controls, ...(draft.trim() && !preparation ? {composerSource:composerSource(editComposerDraft(draftSource.current,text,false))} : {}), ...workflowInput(text + (selectedSource && !preparation && !chatAnalysis ? `\n\n参考本地文件：${selectedSource}` : "")), ...(productTemplate ? { productTemplateIds: productTemplates.map(template => template.id) } : {}), skillPaths: effectiveSkills };
     const action = runningInputAction;
     sendLock.current = true;
     setWorking(true); setError("");
@@ -1895,7 +1888,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         }} placeholder={chatAnalysis ? "确认聊天中的本人身份，或继续补充分析要求…" : composerPlaceholder ?? (preparation ? "继续补充资料或确认整理方向…" : workflow?.kind === "visual" ? `添加内容或文件，描述${workflow.title}的主题和制作要求…` : workflow?.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕…" : workflow?.kind === "text" ? "添加内容，描述处理要求…" : "输入消息，或输入 / 选择操作与技能…")} rows={2} />
 {visualInput && <ConversationVisualInput key={`${draftKey}:${visualInput}`} kind={visualInput} onClose={() => setVisualInput(null)} onAttach={attachVisual} />}
 <div className="conversation__composer-footer conversation__composer-footer--sample">
-<ConversationControlBar value={turnControls} cwd={cwd} boundReadOnly={nativeReadOnly} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation || !!chatAnalysis || !!controllerContinuation||!!controlledWorkflow} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={controlledWorkflow?.attachFiles ? <button type="button" disabled={controlledWorkflow.disabled} onClick={() => controlledFilePicker.current?.click()}><ComposerMenuIcon kind="file"/><span>截图或录屏</span><small>录屏提取一帧作为参考</small></button> : controlledWorkflow||chatAnalysis?null:<>
+<ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation || !!chatAnalysis || !!controllerContinuation||!!controlledWorkflow} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={controlledWorkflow?.attachFiles ? <button type="button" disabled={controlledWorkflow.disabled} onClick={() => controlledFilePicker.current?.click()}><ComposerMenuIcon kind="file"/><span>截图或录屏</span><small>录屏提取一帧作为参考</small></button> : controlledWorkflow||chatAnalysis?null:<>
   <button aria-label="文件和图片" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("files")}><ComposerMenuIcon kind="file"/><span>文件和图片</span><small>添加参考资料</small></button>
   <button aria-label="参考文件夹" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("folders")}><ComposerMenuIcon kind="folder"/><span>参考文件夹</span><small>引用文件夹中的资料</small></button>
   {!embedded && onPrepareKnowledge && <><button aria-label="整理资料" disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("intake"); }}><ComposerMenuIcon kind="draft"/><span>整理资料</span></button><button aria-label="处理收件箱" disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("ingest"); }}><ComposerMenuIcon kind="inbox"/><span>处理收件箱</span></button></>}

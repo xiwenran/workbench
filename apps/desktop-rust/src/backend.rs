@@ -1961,7 +1961,7 @@ fn native_action_path<'a>(method: &Method, path: &'a str) -> Option<(&'a str, &'
         .strip_prefix("/api/conversations/")?
         .split_once("/native/")?;
     ((crate::conversations::is_thread_id(id) && matches!(action, "rename" | "archive" | "restore"))
-        || (id == "global" && matches!(action, "permissions" | "plugins" | "plugins-refresh" | "plugins-installed"
+        || (id == "global" && matches!(action, "plugins" | "plugins-refresh" | "plugins-installed"
             | "plugin-read" | "plugin-install" | "plugin-uninstall")))
         .then_some((id, action))
 }
