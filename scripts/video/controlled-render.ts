@@ -20,13 +20,13 @@ async function digest(file: string) {
 
 async function main() {
   const [mode, resourcesArg, rootArg, project, video, version, jobId, approvedFingerprint] = process.argv.slice(2);
+  const revision = Number(version);
   if (!(mode === 'describe' || mode === 'preview' || mode === 'final') || !resourcesArg
     || !rootArg || !project || !video || !guid.test(project) || !guid.test(video)
-    || !version || !/^[1-9]d{0,15}$/.test(version)
+    || !version || !/^[1-9][0-9]*$/.test(version) || !Number.isSafeInteger(revision)
     || (mode !== 'describe' && (!jobId || !guid.test(jobId) || !approvedFingerprint || !/^[0-9a-f]{64}$/.test(approvedFingerprint)))) {
     throw new Error('视频渲染申请无效');
   }
-  const revision = Number(version);
   const resources = await fs.realpath(resourcesArg);
   const root = await fs.realpath(rootArg);
   if (resources !== resourcesArg || root !== rootArg || path.basename(root) !== video
