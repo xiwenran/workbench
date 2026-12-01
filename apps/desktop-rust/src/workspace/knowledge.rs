@@ -23,6 +23,8 @@ pub(crate) mod notes;
 pub(crate) mod reading;
 #[path = "knowledge_attachments.rs"]
 pub(crate) mod attachments;
+#[path = "knowledge_ingest.rs"]
+pub(crate) mod ingest;
 
 const MAX_TEXT: u64 = 1 << 20;
 const MAX_IMAGE: u64 = 10 << 20;
@@ -36,6 +38,7 @@ struct Library {
     allowed: Vec<String>,
     enabled: bool,
     scope: String,
+    activation_nonce: String,
     reference_scope: String,
     identity: Option<(u64, u64)>,
     revision: String,
@@ -203,7 +206,7 @@ impl Library {
         };
         let scope = format!("{:x}", Sha256::digest(json!([id,nonce,value]).to_string().as_bytes()));
         let reference_scope = format!("{:x}", Sha256::digest(json!([id,root,allowed,enabled,revision,identity]).to_string().as_bytes()));
-        Ok(Self { id:id.to_owned(), root, allowed, enabled, scope, reference_scope, identity, revision:revision.to_owned() })
+        Ok(Self { id:id.to_owned(), root, allowed, enabled, scope, activation_nonce:nonce.to_owned(), reference_scope, identity, revision:revision.to_owned() })
     }
 
     fn allows(&self, path: &str) -> bool {

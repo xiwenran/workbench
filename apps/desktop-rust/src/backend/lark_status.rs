@@ -18,7 +18,7 @@ fn targets_guard() -> &'static Mutex<()> {
     TARGETS_LOCK.get_or_init(|| Mutex::new(()))
 }
 
-fn find_lark_cli() -> Option<String> {
+pub(super) fn find_lark_cli() -> Option<String> {
     for candidate in [
         "/opt/homebrew/bin/lark-cli",
         "/usr/local/bin/lark-cli",
@@ -185,7 +185,7 @@ fn targets_path(app_data: &Path) -> PathBuf {
     app_data.join(TARGETS_FILE)
 }
 
-fn valid_lark_host(host: &str) -> bool {
+pub(super) fn valid_lark_host(host: &str) -> bool {
     let lower = host.to_ascii_lowercase();
     if lower != "feishu.cn"
         && lower != "larksuite.com"

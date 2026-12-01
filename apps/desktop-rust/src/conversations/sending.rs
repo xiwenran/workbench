@@ -1,4 +1,4 @@
-use super::{index, is_thread_id, legacy_send, public_value};
+use super::{echo_hooks, echo_rules, index, is_thread_id, legacy_send, public_value};
 use crate::{
     backend::Engine,
     codex::{AppServer, OwnedTurn},
@@ -19,6 +19,10 @@ use std::{
 
 pub const QUEUE_UNCONFIRMED: &str = "待发送消息的提交状态未确认，请核对原会话";
 pub const LEGACY_POLICY_CHANGED: &str = "旧会话权限选择已变化，请刷新会话后确认再发送";
+
+#[path = "../backend/knowledge_ingest/conversation.rs"]
+mod knowledge_ingest;
+pub(crate) use knowledge_ingest::{open_knowledge_preparation, read_knowledge_preparation, PreparationKind};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Access {
@@ -206,8 +210,13 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
         input["dynamicTools"] = json!([crate::backend::product_tool_spec()]);
     } else if mobile_tool {
         input["dynamicTools"] = json!([crate::backend::mobile_tool_spec()]);
+    } else if history_source.is_none() {
+        input["dynamicTools"] = json!([crate::backend::browser_automation::tool_spec()]);
     }
-    if let Some(instructions) = crate::workspace::knowledge::active_usage_instructions(&engine.app_data)? {
+    let rules = echo_rules::binding_for_new(engine)?;
+    let hooks = echo_hooks::configure_new(engine, &server, cwd.to_str().ok_or("工作目录不可用")?, &mut input["config"])?;
+    let binding = json!({"echo":rules,"echoHooks":hooks});
+    if let Some(instructions) = managed_instructions(engine, &binding)? {
         input["developerInstructions"] = instructions.into();
     }
     verify_directory()?;
@@ -229,6 +238,9 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     let provider = if use_deepseek.is_some() { "deepseek" } else { "openai" };
     let mut link = json!({"threadId":id,"cwd":cwd,"provider":provider,"createdAt":created,"rustReadOnly":true,
         "rustConnection":server.connection_nonce()});
+    link["rustBoundEcho"] = true.into();
+    if !binding["echo"].is_null() { link["echo"] = binding["echo"].clone(); }
+    if !binding["echoHooks"].is_null() { link["echoHooks"] = binding["echoHooks"].clone(); }
     verify_directory()?;
     if write {
         link["rustReadOnly"] = false.into();
@@ -246,6 +258,8 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
         link["rustProductTool"] = Value::Bool(true);
     } else if mobile_tool {
         link["rustMobileTool"] = Value::Bool(true);
+    } else if history_source.is_none() {
+        link["rustBrowserTool"] = true.into();
     }
     if let Some(source) = history_source {
         link["historySource"] = source;
@@ -262,17 +276,26 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
 }
 
 pub fn turn(engine: &Engine, workspace: &Workspace, id: &str, input: &Value, steer: bool) -> Result<Value, String> {
-    send_turn(engine, id, input, steer, Some(workspace), None, None, None)
+    send_turn(engine, id, input, steer, Some(workspace), None, None, None, None)
 }
 
 pub(crate) fn workflow_turn(
     engine:&Engine,id:&str,input:&Value,server:&Arc<AppServer>,closing:&AtomicBool,
 ) -> Result<Value,String> {
-    send_turn(engine,id,input,false,None,None,None,Some((server,closing)))
+    send_turn(engine,id,input,false,None,None,None,Some((server,closing)),None)
 }
 
 type BindLegacyProduct<'a> =
     &'a dyn Fn(&AppServer, &str, &str, &str, bool) -> Result<(), String>;
+type BindBrowser<'a> = &'a dyn Fn(&Arc<AppServer>, bool) -> Result<bool, String>;
+
+pub(crate) fn desktop_turn(
+    engine: &Engine, workspace: &Workspace, thread: &str, input: &Value, closing: &AtomicBool,
+    bind_product: BindLegacyProduct<'_>, bind_browser: BindBrowser<'_>,
+) -> Result<Value, String> {
+    let legacy = input.get("legacyPolicy").map(|_| LegacySend { workspace, closing, bind_product });
+    send_turn(engine, thread, input, false, Some(workspace), None, legacy, None, Some(bind_browser))
+}
 
 #[derive(Clone, Copy)]
 struct LegacySend<'a> {
@@ -290,7 +313,7 @@ pub fn legacy_turn(
     bind_product: BindLegacyProduct<'_>,
 ) -> Result<Value, String> {
     let legacy = LegacySend { workspace, closing, bind_product };
-    send_turn(engine, id, input, false, Some(workspace), None, Some(legacy), None)
+    send_turn(engine, id, input, false, Some(workspace), None, Some(legacy), None, None)
 }
 
 pub fn queued_turn(
@@ -311,6 +334,7 @@ pub fn queued_turn(
         Some((server, previous, closing)),
         None,
         None,
+        None,
     )
 }
 
@@ -323,6 +347,7 @@ fn send_turn(
     after: Option<(&Arc<AppServer>, &str, &AtomicBool)>,
     legacy: Option<LegacySend<'_>>,
     workflow: Option<(&Arc<AppServer>, &AtomicBool)>,
+    bind_browser: Option<BindBrowser<'_>>,
 ) -> Result<Value, String> {
     require_fields(
         input,
@@ -392,9 +417,11 @@ fn send_turn(
     let legacy_steer = |link: &Value| steer && legacy.is_none()
         && workspace.is_some_and(|workspace| legacy_send::policy(workspace, link)
             .is_ok_and(|policy| policy.product().is_some()));
+    let ingest = text_reply && workspace.is_some() && links.get(id).is_some_and(knowledge_ingest::restricted);
     let link = links
         .get(id)
-        .filter(|link| (legacy.is_some() && link["chatAnalysis"].is_null()) || plain_managed(link) || chat_analysis || legacy_steer(link))
+        .filter(|link| (legacy.is_some() && link["chatAnalysis"].is_null() && !knowledge_ingest::restricted(link))
+            || plain_managed(link) || chat_analysis || ingest || legacy_steer(link))
         .ok_or("此会话的规则及权限尚未迁移，无法继续发送")?;
     let writable = if legacy.is_none() { writable_directory(link)? } else { None };
     let access = stored_access(link, writable.is_some())?;
@@ -522,8 +549,17 @@ fn send_turn(
             verify_legacy_policy(engine, legacy.workspace, id, policy.key())?;
         } else if chat_analysis {
             super::wechat::prepare_followup(&server, id, link, &thread, legacy_wechat.as_ref())?;
+        } else if ingest {
+            if execution.as_ref().and_then(|choice| choice["model"].as_str()).is_some_and(|model| {
+                crate::backend::ai_providers::is_deepseek_model(model) != (link["provider"] == "deepseek")
+            }) {
+                return Err("知识准备会话沿用原模型服务。请选择该服务下的模型。".into());
+            }
+            let workspace = workspace.ok_or("原沉淀项目不可用")?;
+            let material = knowledge_ingest::prepare_followup(engine, workspace, &server, id, link, &thread)?;
+            native_input.push(json!({"type":"text","text":material,"text_elements":[]}));
         } else {
-            prepare_managed(&server, &engine.app_data, id, link, access)?;
+            prepare_managed(&server, engine, id, link, access)?;
         }
         server
     };
@@ -591,6 +627,11 @@ fn send_turn(
         }
         params["threadId"] = id.into();
         params["input"] = native_input.into();
+        if link["rustBoundEcho"] == true {
+            if let Some(rules) = echo_rules::instructions(engine, link)? {
+                echo_rules::attach_turn_context(&mut params, &rules);
+            }
+        }
         if let Some(choice) = choice {
             params["model"] = choice["model"].clone();
             params["effort"] = choice["effort"].clone();
@@ -624,7 +665,12 @@ fn send_turn(
                 return Err(message);
             }
         }
+        let browser_bound = match (bind_browser, &legacy_product) {
+            (Some(bind), None) => bind(&server, legacy.is_some())?,
+            _ => false,
+        };
         let response = server.request("turn/start", params).map_err(|error| {
+            if browser_bound { server.discard_browser_tool(id); }
             if legacy_product.is_some() {
                 server.discard_legacy_product(id);
             }
@@ -645,8 +691,9 @@ fn send_turn(
         if turn.is_err() && legacy_product.is_some() {
             server.discard_legacy_product(id);
         }
+        if turn.is_err() && browser_bound { server.discard_browser_tool(id); }
         let turn = turn?;
-        server.track_turn(id, turn, (legacy.is_none() || legacy_product.is_some()) && !chat_analysis);
+        server.track_turn(id, turn, (legacy.is_none() || legacy_product.is_some()) && !chat_analysis && !ingest);
         turn.to_owned()
     };
     if let Some(path) = &receipt {
@@ -719,7 +766,7 @@ pub fn compact(engine: &Engine, workspace: &Workspace, id: &str, input: &Value) 
         let writable = writable_directory(link)?.is_some();
         let access = stored_access(link, writable)?;
         access.verify_available(engine)?;
-        prepare_managed(&server, &engine.app_data, id, link, access)?;
+        prepare_managed(&server, engine, id, link, access)?;
     }
     server.compact(id)?;
     Ok(json!({"ok":true}))
@@ -736,14 +783,13 @@ fn stored_access(link: &Value, writable: bool) -> Result<Access, String> {
 
 fn plain_managed(link: &Value) -> bool {
     (link["rustReadOnly"] == true || link["rustWorkspaceWrite"].is_object())
+        && (link["rustBoundEcho"] == true || (link["echo"].is_null() && link["echoHooks"].is_null()))
         && [
             "controllerContinuation",
             "hostTask",
             "collaboration",
             "chatAnalysis",
             "preparation",
-            "echo",
-            "echoHooks",
         ]
         .iter()
         .all(|field| link[*field].is_null())
@@ -812,14 +858,27 @@ pub(crate) fn mobile_tool_project(engine: &Engine, thread: &str) -> Result<Optio
     Ok(Some((project.into(), cwd, note.into(), run)))
 }
 
-fn prepare_managed(server: &AppServer, app_data: &Path, id: &str, link: &Value, access: Access) -> Result<(), String> {
+fn managed_instructions(engine: &Engine, link: &Value) -> Result<Option<String>, String> {
+    let rules = echo_rules::instructions(engine, link)?;
+    let knowledge = crate::workspace::knowledge::active_usage_instructions(&engine.app_data)?;
+    let text = rules.into_iter().chain(knowledge).collect::<Vec<_>>().join("\n\n");
+    Ok((!text.is_empty()).then_some(text))
+}
+
+fn prepare_managed(server: &AppServer, engine: &Engine, id: &str, link: &Value, access: Access) -> Result<(), String> {
     if link["rustConnection"] != server.connection_nonce() {
         let mut params = json!({"threadId":id,"excludeTurns":true,"sandbox":"read-only","approvalPolicy":access.approval(),"approvalsReviewer":access.reviewer(),"deferGoalContinuation":true,
             "config":{"features.goals":false}});
         if link["provider"].as_str() == Some("deepseek") {
-            let cfg = crate::backend::ai_providers::deepseek_thread_config(app_data)?;
+            let cfg = crate::backend::ai_providers::deepseek_thread_config(&engine.app_data)?;
             params["modelProvider"] = json!("deepseek");
             params["config"] = cfg;
+        }
+        if link["rustBoundEcho"] == true {
+            echo_hooks::configure(engine, server, link["cwd"].as_str().ok_or("会话目录无效")?, &mut params["config"], &link["echoHooks"])?;
+            if let Some(text) = managed_instructions(engine, link)? {
+                params["developerInstructions"] = text.into();
+            }
         }
         let resumed = server.request("thread/resume", params)?;
         verify_thread_policy(&resumed, access)?;

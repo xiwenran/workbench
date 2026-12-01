@@ -20,6 +20,10 @@ use time::{
 };
 
 mod account_safety;
+pub(super) use conversation::{import_route, handle_import as handle_conversation_import};
+mod legacy_tasks;
+#[cfg(target_os = "macos")]
+pub(super) use legacy_tasks::status as legacy_publication_status;
 pub(super) mod backup;
 pub(super) use backup::{handle as handle_zhifa_backup, route as zhifa_backup_route, ZhifaBackupPreviews};
 mod local;
@@ -209,26 +213,16 @@ fn snapshot(root: &Path, project: &str) -> Result<Value, String> {
     }
     let publications = child(&directory, ".publishing")?;
     let planning = child(&directory, ".zhifa")?;
-    let store = optional_json(publications.as_ref(), "workspace.json")?;
+    let store = legacy_tasks::read(publications.as_ref(), root, project)?;
     let (revision, mut accounts, tasks) = if let Some(store) = store {
-        let root_matches = store["projectRoot"].as_str().map(Path::new) == Some(root);
-        let revision = store["revision"]
-            .as_u64()
-            .filter(|value| *value <= 9_007_199_254_740_991)
-            .ok_or("发布记录版本无效")?;
-        if store["version"] != 1 || store["projectId"] != project || !root_matches {
-            return Err("发布记录版本或项目归属不符".into());
-        }
-        let bindings = store["bindings"].as_array().ok_or("发布账号记录格式无效")?;
-        let tasks = store["tasks"].as_array().ok_or("发布任务记录格式无效")?;
-        let names: HashMap<_, _> = bindings
+        let names: HashMap<_, _> = store.bindings
             .iter()
             .filter_map(|item| Some((item["id"].as_str()?, item["name"].as_str()?)))
             .collect();
         (
-            revision,
-            bindings.iter().map(binding_view).collect(),
-            tasks
+            store.revision,
+            store.bindings.iter().map(binding_view).collect(),
+            store.tasks
                 .iter()
                 .map(|task| task_view(task, &names))
                 .collect::<Result<Vec<_>, _>>()?,

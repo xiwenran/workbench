@@ -46,18 +46,7 @@ impl AccountLease {
     }
 
     pub(super) fn take(home: &Path, platform: &str, account: &str) -> Result<Self, String> {
-        if !matches!(platform, "xiaohongshu" | "x")
-            || !(1..=128).contains(&account.len())
-            || !account
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        {
-            return Err("原发布账本账号无效".into());
-        }
-        let key = format!(
-            "{:x}",
-            Sha256::digest(format!("{platform}:{account}").as_bytes())
-        );
+        let key = ledger_key(platform, account)?;
         let root = ledger_root(home).map_err(|_| "原发布账本目录无法读取")?;
         let path = home.join(".local/share/content-workbench/publishing");
         let held = LegacyLease::take(root, path, &key)?;
@@ -91,6 +80,105 @@ impl AccountLease {
         self.verify()?;
         Ok(paused)
     }
+}
+
+fn ledger_key(platform: &str, account: &str) -> Result<String, String> {
+    if !matches!(platform, "xiaohongshu" | "x")
+        || !(1..=128).contains(&account.len())
+        || !account
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    {
+        return Err("原发布账本账号无效".into());
+    }
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(format!("{platform}:{account}"))
+    ))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn legacy_account_statuses(
+    backend: &crate::backend::Backend,
+    bindings: &[Value],
+) -> Result<Vec<Value>, String> {
+    if bindings.is_empty() {
+        return Ok(Vec::new());
+    }
+    let home = if cfg!(test) {
+        backend.engine.home.clone()
+    } else {
+        current_user_home()?
+    };
+    legacy_statuses(&home, bindings)
+}
+
+#[cfg(target_os = "macos")]
+fn legacy_statuses(home: &Path, bindings: &[Value]) -> Result<Vec<Value>, String> {
+    let home =
+        Dir::open_ambient_dir(home, ambient_authority()).map_err(|_| "原发布账本目录无法读取")?;
+    let mut directory = Some(home);
+    for part in [".local", "share", "content-workbench", "publishing"] {
+        directory = directory
+            .as_ref()
+            .map(|dir| super::child(dir, part))
+            .transpose()?
+            .flatten();
+    }
+    bindings
+        .iter()
+        .map(|binding| {
+            let binding_id = binding["id"].as_str().ok_or("原发布账号绑定缺少编号")?;
+            let platform = binding["platform"]
+                .as_str()
+                .ok_or("原发布账号绑定缺少平台")?;
+            let account = binding["accountId"]
+                .as_str()
+                .ok_or("原发布账号绑定缺少账号编号")?;
+            let key = ledger_key(platform, account)?;
+            let mut state = super::optional_json(directory.as_ref(), &format!("{key}.json"))?
+                .unwrap_or_else(|| {
+                    json!({"version":1,"platform":platform,"accountId":account,
+                "attempts":[],"acknowledgements":[]})
+                });
+            validate(&state, platform, account)?;
+            let locked = match directory
+                .as_ref()
+                .map(|dir| file(dir, &format!("{key}.lock")))
+            {
+                Some(Ok(_)) => true,
+                None => false,
+                Some(Err(error)) if error.kind() == io::ErrorKind::NotFound => false,
+                Some(Err(_)) => return Err("原发布账号占用无法核对".into()),
+            };
+            state["bindingId"] = json!(binding_id);
+            state["locked"] = json!(locked);
+            Ok(state)
+        })
+        .collect()
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn legacy_publication_account_status_is_read_only() {
+    let directory = tempfile::tempdir().unwrap();
+    let home = dunce::canonicalize(directory.path()).unwrap();
+    let bindings = [json!({"id":"fixture", "platform":"xiaohongshu", "accountId":"original"})];
+    let initial = legacy_statuses(&home, &bindings).unwrap();
+    assert_eq!(initial[0]["locked"], false);
+    assert!(!home.join(".local").exists());
+
+    let account = AccountLease::take(&home, "xiaohongshu", "original").unwrap();
+    account.pause("原账号暂停原因").unwrap();
+    let native_file = account.held.root.read_to_string(&account.file).unwrap();
+    let status = legacy_statuses(&home, &bindings).unwrap();
+    assert_eq!(status[0]["bindingId"], "fixture");
+    assert_eq!(status[0]["locked"], true);
+    assert_eq!(status[0]["stop"]["reason"], "原账号暂停原因");
+    assert_eq!(
+        account.held.root.read_to_string(&account.file).unwrap(),
+        native_file
+    );
 }
 
 impl LegacyLease {

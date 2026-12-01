@@ -118,6 +118,7 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
             crate::native_commands::workbench_yixiaoer_settings,
             crate::native_commands::workbench_bitbrowser_settings,
             crate::native_commands::workbench_product_settings,
+            crate::native_commands::workbench_pick_knowledge_initialization_parent,
             crate::native_commands::workbench_register_knowledge
         ])
         .setup(move |app| {

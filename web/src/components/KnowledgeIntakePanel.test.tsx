@@ -114,24 +114,24 @@ test("正文与链接冻结后只交接准备会话，审阅中文报告后明�
     await act(async () => ui.button("准备这份资料").click()); assert.ok(ui.button("进入资料准备会话"), ui.host.textContent!); await act(async () => ui.button("进入资料准备会话").click());
     assert.equal(preparedHandoff?.thread.id, "intake-thread"); assert.equal(reviews, 0); assert.equal(saves, 0);
     await act(async () => ui.root.render(<Flow review />)); assert.equal(reviews, 1); assert.equal(saves, 0);
-    assert.match(ui.host.querySelector('[aria-label="中文资料分流报告"]')!.textContent!, /网页资料.*本地知识库.*判断依据.*未检查重复/s); assert.equal(ui.host.querySelector('[aria-label="资料分流完整草稿"]')!.textContent, reviewed.result!.draftMarkdown); assert.match(ui.host.textContent!, /正文由用户提供，未自动访问网页/); await capture("report.html");
+    assert.match(ui.host.querySelector('[aria-label="中文资料分流报告"]')!.textContent!, /网页资料.*本地知识库.*判断依据.*未检查重复/s); assert.equal(ui.host.querySelector('[aria-label="资料分流完整草稿"]')!.textContent, reviewed.result!.draftMarkdown); assert.match(ui.host.textContent!, /正文由用户提供，本次未自动访问网页/); await capture("report.html");
     await act(async () => { ui.button("确认保存为项目草稿").click(); ui.button("确认保存为项目草稿").click(); });
     assert.equal(saves, 1); assert.match(ui.host.querySelector('[aria-label="资料分流草稿保存结果"]')!.textContent!, /已保存为项目草稿，知识库未写入/); assert.equal(received, null); await capture("saved-result.html");
-    await act(async () => ui.button("继续保存到知识库").click()); assert.equal(received!.contentId, draft.id); assert.equal(received!.projectId, "project"); assert.equal((ui.host.querySelector('[aria-label="入库项目草稿"]') as HTMLSelectElement).value, draft.id); assert.equal(knowledgeWrites, 0);
+    await act(async () => ui.button("继续保存到知识库").click()); assert.equal(received!.contentId, draft.id); assert.equal(received!.projectId, "project"); assert.equal(ui.host.querySelector('[aria-label="入库项目草稿"]')?.getAttribute("value"), draft.id); assert.equal(knowledgeWrites, 0);
     const reopen = [...ui.host.querySelectorAll("button")].find((button) => button.textContent?.includes(`${draft.title} · 项目草稿已保存`))!;
     await act(async () => reopen.click()); assert.ok(calls.includes("reopen")); assert.equal(ui.button("确认保存为项目草稿"), undefined); assert.equal(saves, 1);
   } finally { await act(async () => ui.root.unmount()); Object.assign(knowledgeApi, original); Object.assign(projectContentApi, contentOriginal); }
 });
 
-test("只有链接不准备、不调用模型，飞书选项默认关闭且正文措辞不改变开关", async () => {
+test("点击准备可单独提交资料链接，模型与飞书收录须另选", async () => {
   const original = { ...knowledgeApi }; const ui = await mount(); let snapshots = 0; let starts = 0; let folders = 0;
   knowledgeApi.status = async () => ({ configured: true, connection, health: { ok: true } }); knowledgeApi.intakeList = async () => [];
   knowledgeApi.intakeSnapshot = async (input) => { snapshots++; assert.equal(input.requestFeishuSuggestion, false); return { ...prepared, ...input }; };
   knowledgeApi.intakeStart = async () => { starts++; return handoff; }; knowledgeApi.list = async () => { folders++; return { scanned: 0, truncated: false, entries: [] }; };
   try {
     await act(async () => ui.root.render(<KnowledgeIntakePanel projectId="project" cwd="/fixture" />)); assert.equal(folders, 0);
-    await ui.input("资料来源链接", "https://example.com/only-url"); await act(async () => ui.button("准备这份资料").click()); assert.match(ui.host.textContent!, /请提供资料正文.*不会自动访问网页/); assert.equal(snapshots + starts, 0);
-    await ui.input("资料正文", "请把这段正文发飞书"); await act(async () => ui.button("准备这份资料").click()); assert.equal(snapshots, 1); assert.equal(starts, 0);
+    await ui.input("资料来源链接", "https://example.com/only-url"); await act(async () => ui.button("准备这份资料").click()); assert.equal(snapshots, 1); assert.equal(starts, 0);
+    await ui.input("资料正文", "请把这段正文发飞书"); await act(async () => ui.button("准备这份资料").click()); assert.equal(snapshots, 2); assert.equal(starts, 0);
   } finally { await act(async () => ui.root.unmount()); Object.assign(knowledgeApi, original); }
 });
 

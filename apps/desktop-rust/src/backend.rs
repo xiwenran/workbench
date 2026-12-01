@@ -33,6 +33,11 @@ mod research_media;
 mod research_youtube;
 mod research_topics;
 mod knowledge;
+pub(crate) mod knowledge_initialize;
+pub(crate) mod browser_automation;
+pub(crate) mod knowledge_ingest;
+pub(crate) mod knowledge_intake;
+mod knowledge_save;
 mod knowledge_lint;
 mod project_initialization;
 mod github;
@@ -53,6 +58,7 @@ pub(crate) use publishing::conversation_tool_spec;
 mod rongjing;
 mod videos;
 mod wechat_chat_import;
+mod wechat_binding;
 mod workspace_environment;
 
 const LAUNCH_TTL: Duration = Duration::from_secs(30);
@@ -166,6 +172,7 @@ struct Backend {
     clipboard_root: Result<crate::conversations::clipboard_file::Root, String>,
     workspace: Workspace,
     production: bool,
+    browser_automation: Arc<browser_automation::BrowserAutomation>,
     confirmed_requests: Arc<AtomicU8>,
     native_mutation: Mutex<()>,
     product_settings: Mutex<()>,
@@ -187,11 +194,13 @@ struct Backend {
     yixiaoer_connection_gate: Mutex<()>,
     topics_refresh: Mutex<()>,
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
+    knowledge_initialization: Mutex<knowledge_initialize::Selections>,
     project_initializations: Mutex<project_initialization::Previews>,
     knowledge_attachment_previews: Mutex<crate::workspace::knowledge::attachments::Previews>,
     github: Mutex<github::State>,
     workspace_git_mutation: Mutex<()>,
     wechat_scan: Mutex<()>,
+    wechat_binding: wechat_binding::WechatBinding,
     wechat_scan_error: Mutex<Option<String>>,
     publishing_feishu: Mutex<publishing::FeishuConnection>,
     publishing_bitbrowser: publishing::BitBrowserSettings,
@@ -396,6 +405,10 @@ impl Server {
         }
     }
 
+    pub(crate) fn select_knowledge_initialization_parent(&self, path: PathBuf) -> Result<Value, String> {
+        self.backend.knowledge_initialization.lock().map_err(|_| "新知识库目录选择暂不可用")?.select(path)
+    }
+
     pub(crate) fn wechat_receiver_action(&self, enabled: bool) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
         let backend = Arc::clone(&self.backend);
         move || {
@@ -460,6 +473,7 @@ impl Server {
             clipboard_root: crate::conversations::clipboard_file::Root::open(&engine.app_data)
                 .map_err(|error| format!("剪贴板附件目录暂不可用：{error}")),
             production,
+            browser_automation: Arc::new(browser_automation::BrowserAutomation::new(engine.runtime.resources(), &engine.app_data, production)),
             confirmed_requests: Arc::clone(&confirmed_requests),
             native_mutation: Mutex::new(()),
             video_tasks: Default::default(),
@@ -481,11 +495,13 @@ impl Server {
             yixiaoer_connection_gate: Mutex::new(()),
             topics_refresh: Mutex::new(()),
             knowledge_editor: Mutex::new(Default::default()),
+            knowledge_initialization: Mutex::new(Default::default()),
             project_initializations: Default::default(),
             knowledge_attachment_previews: Mutex::new(Default::default()),
             github: Mutex::new(Default::default()),
             workspace_git_mutation: Mutex::new(()),
             wechat_scan: Mutex::new(()),
+            wechat_binding: wechat_binding::WechatBinding::new(),
             wechat_scan_error: Mutex::new(None),
             publishing_feishu: Mutex::new(Default::default()),
             publishing_bitbrowser: Default::default(),
@@ -511,6 +527,10 @@ impl Server {
             tokio::net::TcpListener::from_std(socket)?
         };
         let (stop, mut stopped) = oneshot::channel();
+        if production {
+            let app = Arc::clone(&backend);
+            runtime.spawn_blocking(move || wechat_binding::restore(&app));
+        }
         let scheduler = publishing::start_schedule(&backend)?;
         backend.publishing_scheduler.set(scheduler)
             .map_err(|_| std::io::Error::other("发布调度已启动"))?;
@@ -705,6 +725,7 @@ fn check_workspace_git_session(engine: &Engine, id: &str, cwd: &std::path::Path)
 impl Drop for Server {
     fn drop(&mut self) {
         self.closing.store(true, Ordering::Release);
+        self.backend.wechat_binding.shutdown();
         if let Ok(active) = self.backend.research_pending.lock() {
             if let Some(active) = active.as_ref() {
                 let _ = active.control.stop();
@@ -750,6 +771,31 @@ async fn route(
     } else if (path == "/api" || path.starts_with("/api/")) && !credentials.verify_session(headers)
     {
         error(StatusCode::UNAUTHORIZED, "工作台会话未授权")
+    } else if request.uri().query().is_none() && ((method == Method::PUT && path == "/api/browser-automation/config")
+        || (method == Method::POST && path == "/api/browser-automation/control")) {
+        let config = method == Method::PUT;
+        let browser = Arc::clone(&backend.browser_automation);
+        settings_operation(request.into_body(), move |input| {
+            if config && browser_automation::valid_config(&input) { browser.configure(&input) }
+            else if !config && browser_automation::valid_control(&input) { browser.control(&input) }
+            else { Err("浏览器操作参数无效".into()) }
+        }).await
+    } else if method == Method::POST && matches!(path, "/api/knowledge/initialize/plan" | "/api/knowledge/initialize/create") {
+        knowledge_initialize::handle(backend.clone(), request).await
+    } else if path.starts_with("/api/knowledge/intake/") {
+        knowledge_intake::handle(backend.clone(), request).await
+    } else if matches!(path, "/api/knowledge/save/sections" | "/api/knowledge/save/preview" | "/api/knowledge/save/confirm"
+        | "/api/knowledge/moc/preview" | "/api/knowledge/moc/confirm" | "/api/knowledge/pipeline/constraint") {
+        knowledge_save::handle(backend.clone(), request).await
+    } else if path.starts_with("/api/knowledge/ingest/") {
+        knowledge_ingest::handle(backend.clone(), request).await
+    } else if method == Method::POST && matches!(path, "/api/wechat/refresh" | "/api/wechat/login" | "/api/wechat/login-poll"
+        | "/api/wechat/disconnect" | "/api/wechat/connect" | "/api/wechat/cancel-pending") && request.uri().query().is_none() {
+        let action = path.trim_start_matches("/api/wechat/").to_owned();
+        let app = Arc::clone(&backend);
+        settings_operation(request.into_body(), move |input| wechat_binding::action(&app, &action, &input)).await
+    } else if let Some(thread) = publishing::import_route(method, path) {
+        publishing::handle_conversation_import(backend.clone(), thread.to_owned(), method.clone(), request.into_body()).await
     } else if let Some(thread) = publishing::approval_route(method, path) {
         publishing::handle_conversation_approval(backend.clone(), thread.to_owned(), method.clone(), request.into_body()).await
     } else if ai_providers::route(method, path) {
@@ -767,6 +813,28 @@ async fn route(
         } else {
             error(StatusCode::BAD_REQUEST, "规则核对只接受空请求对象")
         }
+    } else if request.uri().query().is_none() && (
+        method == Method::POST && matches!(path, "/api/echo/read-source" | "/api/echo/hooks/check-source" | "/api/echo/hooks/import" | "/api/echo/hooks/import-workflows")
+        || method == Method::PUT && matches!(path, "/api/echo/enabled" | "/api/echo/hooks/enabled")) {
+        let action = path.to_owned();
+        let app = Arc::clone(&backend);
+        settings_operation(request.into_body(), move |input| {
+            use crate::conversations::{echo_hooks, echo_rules};
+            let _guard = app.native_mutation.lock().map_err(|_| "工作台设置操作暂不可用")?;
+            if matches!(action.as_str(), "/api/echo/enabled" | "/api/echo/hooks/enabled") {
+                let enabled = input["enabled"].as_bool().filter(|_| input.as_object().is_some_and(|fields| fields.len() == 1))
+                    .ok_or("启用参数必须仅包含 enabled 布尔值")?;
+                return if action == "/api/echo/enabled" { echo_rules::set_enabled(&app.engine, enabled) }
+                    else { echo_hooks::set_enabled(&app.engine, enabled) };
+            }
+            if input != json!({}) { return Err("此设置操作只接受空请求对象".into()); }
+            match action.as_str() {
+                "/api/echo/read-source" => echo_rules::import_source(&app.engine),
+                "/api/echo/hooks/check-source" => echo_hooks::check_source(&app.engine),
+                "/api/echo/hooks/import" => echo_hooks::import_bundle(&app.engine, 1),
+                _ => echo_hooks::import_bundle(&app.engine, 2),
+            }
+        }).await
     } else if publishing::zhifa_backup_route(method, path) {
         let query = request.uri().query().map(str::to_owned);
         publishing::handle_zhifa_backup(backend.clone(), method.clone(), path.to_owned(), query, request.into_body()).await
@@ -783,13 +851,15 @@ async fn route(
         && path.starts_with("/api/conversations/")
         && (path.ends_with("/context-usage") || path.ends_with("/usage"))
     {
+        let snapshot = path.ends_with("/usage");
         let thread = path
             .trim_start_matches("/api/conversations/")
             .trim_end_matches("/context-usage")
             .trim_end_matches("/usage")
             .to_owned();
         native_state(backend.clone(), move |engine| {
-            crate::conversations::latest_context_usage(engine, &thread)
+            if snapshot { crate::conversations::usage_snapshot(engine, &thread) }
+            else { crate::conversations::latest_context_usage(engine, &thread) }
         })
         .await
     } else if let Some(action) = github::route(method, path) {
@@ -1091,13 +1161,17 @@ async fn route(
                 }
             }
             (&Method::GET, "/api/echo/hooks/status") => {
-                json_response(StatusCode::OK, json!({"enabled":true,"state":"ready","workflows":[]}))
+                native_state(backend.clone(), crate::conversations::echo_hooks::status).await
             }
             (&Method::GET, "/api/browser-automation/status") => {
-                json_response(StatusCode::OK, json!({"enabled":false,"connected":false,"running":false,"message":"浏览器操作按需启用"}))
+                let browser = Arc::clone(&backend.browser_automation);
+                native_state(backend.clone(), move |_| browser.status()).await
             }
             (&Method::GET, "/api/wechat/status") => {
-                json_response(StatusCode::OK, json!({"connected":false,"state":"disconnected","qrCode":null}))
+                match backend.wechat_binding.status(&backend.engine, backend.production) {
+                    Ok(status) => json_response(StatusCode::OK, status),
+                    Err(message) => error(StatusCode::SERVICE_UNAVAILABLE, &message),
+                }
             }
             (&Method::PATCH, "/api/settings/sidebar-navigation") => {
                 match Limited::new(request.into_body(), 1024).collect().await {
@@ -1684,17 +1758,15 @@ async fn sending_request(
                 if backend.closing.load(Ordering::Acquire) {
                     return Err("工作台正在关闭，消息尚未发送".into());
                 }
-                let mut response = if input.get("legacyPolicy").is_some() {
-                    let bind = |server: &crate::codex::AppServer, id: &str, project: &str, key: &str, writable| {
-                        products::bind_legacy_conversation_tool(&backend, server, id, project, key, writable)
-                    };
-                    crate::conversations::sending::legacy_turn(&backend.engine, &backend.workspace, &thread, &input, &backend.closing, &bind)?
-                } else {
+                if input.get("legacyPolicy").is_none() {
                     publishing::bind_conversation_tool(&backend, &thread)?;
                     products::bind_conversation_tool(&backend, &thread)?;
                     mobile_douyin::conversation::bind(&backend, &thread)?;
-                    crate::conversations::sending::turn(&backend.engine, &backend.workspace, &thread, &input, false)?
-                };
+                }
+                let mut response = crate::conversations::sending::desktop_turn(&backend.engine, &backend.workspace,
+                    &thread, &input, &backend.closing,
+                    &|server, id, project, key, writable| products::bind_legacy_conversation_tool(&backend, server, id, project, key, writable),
+                    &|server, legacy| browser_automation::bind(&backend, server, &thread, legacy))?;
                 if input["submissionId"].as_str().is_some_and(|id| backend.queues.confirm_submission(&thread, id).is_err()) {
                     response["warning"] = "消息已发送，排队回执未能更新".into();
                 }
@@ -1890,6 +1962,23 @@ async fn native_state(
         Ok(Ok(value)) => json_response(StatusCode::OK, value),
         Ok(Err(message)) => error(StatusCode::SERVICE_UNAVAILABLE, &message),
         Err(_) => error(StatusCode::SERVICE_UNAVAILABLE, "内置引擎状态不可读取"),
+    }
+}
+
+async fn settings_operation(
+    body: Incoming,
+    operation: impl FnOnce(Value) -> Result<Value, String> + Send + 'static,
+) -> Response<Body> {
+    let Ok(body) = Limited::new(body, 4096).collect().await else {
+        return error(StatusCode::PAYLOAD_TOO_LARGE, "操作参数过大");
+    };
+    let Ok(input) = serde_json::from_slice::<Value>(&body.to_bytes()) else {
+        return error(StatusCode::BAD_REQUEST, "操作参数必须是 JSON 对象");
+    };
+    match tokio::task::spawn_blocking(move || operation(input)).await {
+        Ok(Ok(value)) => json_response(StatusCode::OK, value),
+        Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "工作台操作未完成"),
     }
 }
 
@@ -2585,6 +2674,35 @@ mod tests {
         assert!(!credentials.verify_origin(&headers));
         headers.insert("x-tuyan-session", HeaderValue::from_static("test-code"));
         assert!(!credentials.verify_session(&headers));
+    }
+
+    #[test]
+    #[ignore = "requires packaged resources, the React build and a local test browser"]
+    fn installed_flow_entrypoints_work_in_an_isolated_workspace() {
+        let resources = PathBuf::from(std::env::var_os("WORKBENCH_TEST_CODEX_RESOURCES").expect("packaged resources"));
+        let root = tempfile::Builder::new().prefix("workbench-flows-").tempdir().unwrap();
+        let root_path = dunce::canonicalize(root.path()).unwrap();
+        let app_data = crate::profile::safe_subdir(&root_path, "appData").unwrap();
+        let vault = crate::profile::safe_subdir(&root_path, "fixture-vault").unwrap();
+        let inbox = crate::profile::safe_subdir(&vault, "收件箱").unwrap();
+        std::fs::write(inbox.join("示例.md"), "- [x] 验证草稿\n隔离样本\n").unwrap();
+        crate::workspace::knowledge::register(&app_data,
+            &crate::workspace::knowledge::SelectedRoot::new(vault).unwrap(), &[inbox]).unwrap();
+        let engine = Engine {
+            runtime: Runtime::load(&resources).unwrap(),
+            codex_home: crate::profile::safe_subdir(&app_data, "codex").unwrap(),
+            home: crate::profile::safe_subdir(&root_path, "home").unwrap(),
+            app_data, connection: Mutex::new(None),
+        };
+        let server = Server::start(resources.join("renderer"), engine).unwrap();
+        let created = server.backend.workspace.create_project(&json!({"name":"验收项目","primaryLanguage":"zh"})).unwrap();
+        let input = json!({"origin":server.origin(),"launch":server.launch_code,
+            "project":created["project"]["id"],"root":root_path});
+        let driver = Path::new(env!("CARGO_MANIFEST_DIR")).join("renderer/tests/flow-entrypoints.mjs");
+        let mut child = std::process::Command::new("node").arg(driver)
+            .stdin(std::process::Stdio::piped()).spawn().unwrap();
+        serde_json::to_writer(child.stdin.take().unwrap(), &input).unwrap();
+        assert!(child.wait().unwrap().success());
     }
 
     fn check_native_rongjing_batch_output(server: &Server, root: &std::path::Path, project: &str,

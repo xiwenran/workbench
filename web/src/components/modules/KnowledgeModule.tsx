@@ -93,7 +93,7 @@ export function KnowledgeModule({ onOpenSettings, cwd = "", projectId = "", onPr
         {rules?.map((rule) => <article className="native-skills-panel__card" key={rule.id}>
           <h4>{rule.name}</h4><p>{rule.purpose}</p>
           <p className="native-skills-panel__path">来源：{rule.sourcePath}</p>
-          <p className="muted">{rule.readable ? `原规则可读取 · 版本摘要 ${rule.sha256?.slice(0, 12)} · ${rule.bytes} 字节` : `原规则不可读取：${rule.error}`} · {rule.id === "obsidian-lint" ? "基础只读巡检已接入，可在搜索与阅读中运行" : rule.id === "obsidian-wiki" ? "收件箱可进入只读准备会话，审阅建议后逐条确认" : rule.id === "obsidian-intake" ? "本地正文可准备分流报告；网页抓取尚未接入" : rule.id === "obsidian-capture" ? "只读准备，原流程尚未完整接入" : "流程执行待接入"}</p>
+          <p className="muted">{rule.readable ? `原规则可读取 · 版本摘要 ${rule.sha256?.slice(0, 12)} · ${rule.bytes} 字节` : `原规则不可读取：${rule.error}`} · {rule.id === "obsidian-lint" ? "基础只读巡检已接入，可在搜索与阅读中运行" : rule.id === "obsidian-wiki" ? "收件箱可进入只读准备会话，审阅建议后逐条确认" : rule.id === "obsidian-intake" ? "可用粘贴的正文、公开网页或已授权的飞书文档准备分流报告" : rule.id === "obsidian-capture" ? "只读准备，原流程尚未完整接入" : "流程执行待接入"}</p>
           <button className="ghost-button" disabled={busy || !rule.readable} onClick={() => void load(() => read(rule.id))} aria-label={`查看原规则 ${rule.name}`}>查看原规则</button>
           {onPreparation && ["obsidian-capture", "obsidian-intake", "obsidian-wiki"].includes(rule.id) && <div>
             <textarea aria-label={`整理意图 ${rule.name}`} rows={3} value={intents[rule.id] ?? ""} placeholder="描述要整理的内容或需要确认的去向…" disabled={busy} onChange={(event) => { requests.current[rule.id] = undefined; setIntents((current) => ({ ...current, [rule.id]: event.target.value })); }} />

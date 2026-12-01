@@ -26,7 +26,7 @@ export interface EchoHookPackageOptions {
 export interface EchoHookPackageStatus {
   enabled: boolean; selectedSha256?: string; available: boolean; registeredChecks: number;
   engineVersion: CodexEngineVersion; limitation: string;
-  unavailableReason?: string;
+  unavailableReason?: string; upgradePending?: boolean;
   checks: { id: string; label: string; state: "current" | "pending" | "closed"; reason?: string }[];
 }
 export interface EchoHookSourceCheck {
@@ -121,7 +121,7 @@ export const isKnownEchoHookSourceSet = (version: 1 | 2, sources: Record<string,
   (version === 2 && hash(JSON.stringify(sources)) === "e458a93b8c9addbb2ce71a0b9d4dd61ef3bd91ae15cfe03efeb063f210486e6a") ||
   hash(JSON.stringify(sources)) === preBoardRetirementSourceSets[version] ||
   hash(JSON.stringify(sources)) === prePermissionSourceSets[version];
-const checksFor = (version: 1 | 2) => version === 2 ? workflowChecks : checks;
+export const checksFor = (version: 1 | 2) => version === 2 ? workflowChecks : checks;
 /** Exact frozen-source edits: business roles, HOME and skill roots remain native. */
 const nativeSkillParser = `def loaded_native_skill(text):
     match = re.fullmatch(r"<skill>\\n<name>([^<>\\n]+)</name>\\n<path>([^<>\\n]+)</path>\\n([\\s\\S]*)\\n</skill>", text)
@@ -426,7 +426,7 @@ function adaptWorkdirCheck(input: string): string {
     .replace(relativeWriteLine, '        elif not raw.startswith("/") and "ECHO_CONVERSATION_CWD" not in os.environ:\n            continue');
 }
 
-function adapt(relative: string, input: string): string {
+export function adapt(relative: string, input: string): string {
   const replace = (before: string, after: string) => {
     if (!input.includes(before)) throw new Error(`生产适配定位失败：${relative}`);
     input = input.replace(before, after);

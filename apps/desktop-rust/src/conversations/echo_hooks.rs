@@ -4,9 +4,14 @@ use crate::{backend::Engine, codex::AppServer};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{io::ErrorKind, path::Path};
+use std::{io::ErrorKind, path::Path, sync::Mutex};
+
+#[path = "echo_hook_settings.rs"]
+mod settings;
+pub(crate) use settings::{check_source, import_bundle, set_enabled, status};
 
 const INVALID: &str = "旧工作台的 Echo 检查登记无法核对";
+static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
 
 pub(super) fn verify_binding(engine: &Engine, cwd: &Value, binding: &Value) -> Result<(), String> {
     if binding.is_null() {
@@ -23,7 +28,30 @@ pub(super) fn verify_binding(engine: &Engine, cwd: &Value, binding: &Value) -> R
 }
 
 // A thread without a package binding must not inherit hooks owned by another package.
-pub(super) fn configure(
+pub(crate) fn configure(
+    engine: &Engine,
+    server: &AppServer,
+    cwd: &str,
+    config: &mut Value,
+    binding: &Value,
+) -> Result<(), String> {
+    let _guard = SETTINGS_LOCK.lock().map_err(|_| INVALID)?;
+    configure_inner(engine, server, cwd, config, binding)
+}
+
+pub(crate) fn configure_new(
+    engine: &Engine,
+    server: &AppServer,
+    cwd: &str,
+    config: &mut Value,
+) -> Result<Value, String> {
+    let _guard = SETTINGS_LOCK.lock().map_err(|_| INVALID)?;
+    let (settings, binding, bundle) = settings::new_binding(engine)?;
+    configure_owned(engine, server, cwd, config, &settings, bundle.as_ref())?;
+    Ok(binding)
+}
+
+fn configure_inner(
     engine: &Engine,
     server: &AppServer,
     cwd: &str,
@@ -46,6 +74,17 @@ pub(super) fn configure(
     };
     let settings: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
     let bundle = echo_hook_bundle::load(engine, binding, &settings["workdirAdapters"])?;
+    configure_owned(engine, server, cwd, config, &settings, bundle.as_ref())
+}
+
+fn configure_owned(
+    engine: &Engine,
+    server: &AppServer,
+    cwd: &str,
+    config: &mut Value,
+    settings: &Value,
+    bundle: Option<&Bundle>,
+) -> Result<(), String> {
     let owned = settings["owned"]
         .as_array()
         .filter(|_| settings["enabled"].is_boolean())
@@ -77,7 +116,7 @@ pub(super) fn configure(
         &native,
         cwd,
         target.to_str().ok_or(INVALID)?,
-        bundle.as_ref(),
+        bundle,
     )?;
     if bundle.is_some() {
         config
@@ -185,6 +224,11 @@ fn hook_states(
 }
 
 fn definition_digest(group: &Value, command: &str) -> Result<String, String> {
+    let bytes = ordered_definition(group, command)?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+fn ordered_definition(group: &Value, command: &str) -> Result<Vec<u8>, String> {
     // Echo checks the ordered JSON.stringify output of precisely this registration shape.
     #[derive(Serialize)]
     struct Registration<'a> {
@@ -215,8 +259,7 @@ fn definition_digest(group: &Value, command: &str) -> Result<String, String> {
     if serde_json::to_value(&registration).map_err(|_| INVALID)? != *group {
         return Err(INVALID.into());
     }
-    let bytes = serde_json::to_vec(&registration).map_err(|_| INVALID)?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
+    serde_json::to_vec(&registration).map_err(|_| INVALID.into())
 }
 
 #[cfg(test)]

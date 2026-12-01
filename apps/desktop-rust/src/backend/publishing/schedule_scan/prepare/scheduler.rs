@@ -2,7 +2,7 @@ use super::{
     body_json,
     receipts::{scheduled_receipt, ReceiptAction},
     respond,
-    submission::{retry_original, submit, Submit},
+    submission::{retry_original, submit, submit_scheduled, Submit},
     ProjectAnchor,
 };
 use crate::{
@@ -836,7 +836,7 @@ fn execute_job(
             }
             Ok(())
         };
-    let result = submit(backend, job.approval.clone(), true, &current);
+    let result = submit_scheduled(backend, job.approval.clone(), &current);
     // Feishu may change after the initial read, including while preparing the upload.
     // Do not put a submitted or uncertain attempt back into the dispatch queue.
     let verified_change = result.is_err() && discovery::changed(backend, &running) == Ok(true);

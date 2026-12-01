@@ -115,12 +115,11 @@ fn optional_profile_json(engine: &Engine, relative: &str) -> Result<Value, Strin
     }
 }
 
-pub(crate) fn check_source(engine: &Engine) -> Result<Value, String> {
+fn source_bytes(engine: &Engine) -> Result<(String, Vec<u8>), String> {
     let connection = optional_profile_json(engine, SOURCE_CONNECTION)?;
-    let (source, hash, bytes) = if connection.is_null() {
-        let hash = digest(BUNDLED_RULE_BYTES);
-        verify_bundled_source(&hash)?;
-        (BUNDLED.to_owned(), hash, BUNDLED_RULE_BYTES.len())
+    if connection.is_null() {
+        verify_bundled_source(&digest(BUNDLED_RULE_BYTES))?;
+        Ok((BUNDLED.to_owned(), BUNDLED_RULE_BYTES.to_vec()))
     } else {
         let invalid = "Echo 来源目录或文件不可读取";
         let root = connection.as_object().filter(|data| data.len() == 1)
@@ -132,17 +131,20 @@ pub(crate) fn check_source(engine: &Engine) -> Result<Value, String> {
         }
         let relative = Path::new("config/AGENTS.md");
         let bytes = read_scoped(root, relative, MAX_RULES).map_err(|_| invalid)?;
-        for relative in ["config/CLAUDE.md", "docs/obsidian-sync-map.yml"] {
-            read_scoped(root, Path::new(relative), 1024 * 1024).map_err(|_| invalid)?;
-        }
         if !matches_directory(root, &identity)
             || optional_profile_json(engine, SOURCE_CONNECTION)? != connection
         {
             return Err("Echo 来源连接在核对时变化，请重试".into());
         }
         let source = root.join(relative);
-        (source.to_str().ok_or(invalid)?.to_owned(), digest(&bytes), bytes.len())
-    };
+        Ok((source.to_str().ok_or(invalid)?.to_owned(), bytes))
+    }
+}
+
+pub(crate) fn check_source(engine: &Engine) -> Result<Value, String> {
+    let (source, content) = source_bytes(engine)?;
+    let hash = digest(&content);
+    let bytes = content.len();
     let settings = optional_profile_json(engine, RULE_SETTINGS)?;
     if !settings.is_null() && !settings["enabled"].is_boolean() {
         return Err("Echo 配置损坏，无法确认已选版本".into());
@@ -155,6 +157,72 @@ pub(crate) fn check_source(engine: &Engine) -> Result<Value, String> {
     };
     Ok(json!({"sourcePath":source,"sha256":hash,"bytes":bytes,
         "changed":saved != Some(&hash),"snapshotSha256":saved}))
+}
+
+pub(crate) fn import_source(engine: &Engine) -> Result<Value, String> {
+    let (source, bytes) = source_bytes(engine)?;
+    let content = std::str::from_utf8(&bytes).map_err(|_| "Echo 规则必须是 UTF-8 文本")?;
+    let hash = digest(&bytes);
+    let (kernel, mechanism) = sections(content)?;
+    let prior = optional_profile_json(engine, RULE_SETTINGS)?;
+    let enabled = if prior.is_null() { false } else {
+        prior["enabled"].as_bool().ok_or("Echo 启用状态无效")?
+    };
+    if source != BUNDLED {
+        const HISTORY: &str = "echo-rule-source-history.json";
+        let history = optional_profile_json(engine, HISTORY)?;
+        let mut paths: Vec<String> = if history.is_null() { vec![] } else {
+            serde_json::from_value(history).map_err(|_| INVALID)?
+        };
+        if paths.iter().any(|path| !registered_path(Path::new(path))) { return Err(INVALID.into()); }
+        if !paths.contains(&source) {
+            paths.push(source.clone());
+            crate::workspace::write_json(&engine.app_data.join(HISTORY), &json!(paths)).map_err(|e| e.to_string())?;
+        }
+    }
+    let root = crate::profile::safe_subdir(&engine.app_data, "echo-rule-packages").map_err(|e| e.to_string())?;
+    let path = root.join(format!("{hash}.json"));
+    if !path.try_exists().map_err(|e| e.to_string())? {
+        let now = time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).map_err(|e| e.to_string())?;
+        let pack = json!({"adapterVersion":1,"scope":"common-kernel","sourcePath":source,"sha256":hash,"bytes":bytes.len(),
+            "readAt":now,"content":content,"commonKernel":&content[kernel..mechanism],
+            "sections":{"commonKernel":{"startByte":kernel,"endByte":mechanism},"desktopMechanism":{"startByte":mechanism,"endByte":bytes.len()}}});
+        crate::workspace::write_json(&path, &pack).map_err(|e| e.to_string())?;
+    }
+    verified_package(engine, &hash)?;
+    if source_bytes(engine)? != (source, bytes) { return Err("Echo 来源在读取时已变化，请重新读取".into()); }
+    crate::workspace::write_json(&engine.app_data.join(RULE_SETTINGS),
+        &json!({"enabled":enabled,"snapshotSha256":hash,"ruleScope":"codex-rules"})).map_err(|e| e.to_string())?;
+    Ok(status(engine))
+}
+
+pub(crate) fn set_enabled(engine: &Engine, enabled: bool) -> Result<Value, String> {
+    let mut state = optional_profile_json(engine, RULE_SETTINGS)?;
+    if state.is_null() { state = json!({"enabled":false,"snapshotSha256":null}); }
+    if !state["enabled"].is_boolean() { return Err(INVALID.into()); }
+    if enabled {
+        verified_package(engine, state["snapshotSha256"].as_str().ok_or("请先读取 Echo 规则")?)?;
+    }
+    state["enabled"] = enabled.into();
+    crate::workspace::write_json(&engine.app_data.join(RULE_SETTINGS), &state).map_err(|e| e.to_string())?;
+    Ok(status(engine))
+}
+
+pub(super) fn binding_for_new(engine: &Engine) -> Result<Value, String> {
+    let mut settings = optional_profile_json(engine, RULE_SETTINGS)?;
+    if settings.is_null() {
+        import_source(engine)?;
+        set_enabled(engine, true)?;
+        settings = optional_profile_json(engine, RULE_SETTINGS)?;
+    }
+    if !settings["enabled"].as_bool().ok_or(INVALID)? { return Ok(Value::Null); }
+    let hash = settings["snapshotSha256"].as_str().filter(|id| valid_hash(id)).ok_or(INVALID)?;
+    let (scope, adapter) = match settings.get("ruleScope") {
+        None => ("common-kernel", 1),
+        Some(value) if value == "codex-rules" => ("codex-rules", 3),
+        _ => return Err(INVALID.into()),
+    };
+    Ok(json!({"scope":scope,"adapterVersion":adapter,"sha256":hash}))
 }
 
 fn valid_source_root(root: &Path) -> bool {
@@ -265,7 +333,7 @@ fn sections(content: &str) -> Result<(usize, usize), String> {
             .or_else(|| line.strip_suffix('\n'))
             .unwrap_or(line);
         let boundary = match heading {
-            KERNEL => Some(&mut kernel),
+            KERNEL | "# 一、通用核（Codex 权威）" => Some(&mut kernel),
             MECHANISM => Some(&mut mechanism),
             _ => None,
         };

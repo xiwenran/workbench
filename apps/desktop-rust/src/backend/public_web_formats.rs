@@ -61,6 +61,50 @@ pub(super) fn html_body(html: &str, base: &Url) -> Result<String, String> {
     })
 }
 
+pub(super) fn intake_html(html: &str, base: &Url) -> Result<(Option<String>, String), String> {
+    let document = kuchikiki::parse_html().one(html).document_node;
+    let content = ["article", "main", "#js_content", "body"]
+        .iter()
+        .find_map(|selector| document.select_first(selector).ok());
+    let plain = content
+        .as_ref()
+        .map(|node| node.text_contents())
+        .unwrap_or_default();
+    let locked = plain.to_ascii_lowercase();
+    if document.select_first("input[type=password]").is_ok()
+        || [
+            "登录后查看",
+            "登录后阅读",
+            "请先登录",
+            "sign in to continue",
+            "sign in to read",
+            "log in to continue",
+            "log in to read",
+        ]
+        .iter()
+        .any(|phrase| locked.contains(phrase))
+    {
+        return Err("来源需要登录或验证，请提供可公开访问的正文".into());
+    }
+    let title = ["title", "h1"].iter().find_map(|selector| {
+        document
+            .select_first(selector)
+            .ok()
+            .map(|node| clean(&node.text_contents()))
+            .filter(|title| !title.is_empty())
+    });
+    let mut text = String::new();
+    if let Some(content) = content {
+        let discard = content.as_node().select("script,style,noscript,template,nav,footer,aside,iframe,header,form,[hidden],[aria-hidden=true]")
+            .map_err(|_| "网页正文结构无效")?;
+        for node in discard.collect::<Vec<_>>() {
+            node.as_node().detach();
+        }
+        render(content.as_node(), base, &mut text, 0);
+    }
+    Ok((title, text.trim().to_owned()))
+}
+
 fn render(node: &NodeRef, base: &Url, output: &mut String, depth: usize) {
     if depth > 96 || output.len() > MAX_BODY {
         return;

@@ -53,6 +53,14 @@ pub(crate) fn spec() -> Value {
 }
 
 pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(), String> {
+    bind_from(backend, thread, true)
+}
+
+pub(in crate::backend) fn bind_wechat(backend: &Arc<Backend>, thread: &str) -> Result<(), String> {
+    bind_from(backend, thread, false)
+}
+
+fn bind_from(backend: &Arc<Backend>, thread: &str, desktop: bool) -> Result<(), String> {
     let Some((project, cwd, task)) =
         crate::conversations::sending::product_tool_project(&backend.engine, thread)?
     else {
@@ -83,6 +91,7 @@ pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(
                 &cwd,
                 &task,
                 input,
+                desktop,
                 &current,
             )
         }),
@@ -96,6 +105,20 @@ pub(in crate::backend) fn bind_legacy(
     project: &str,
     key: &str,
     writable: bool,
+) -> Result<(), String> {
+    bind_legacy_from(backend, server, thread, project, key, writable, true)
+}
+
+pub(in crate::backend) fn bind_legacy_wechat(
+    backend: &Arc<Backend>, server: &crate::codex::AppServer, thread: &str, project: &str,
+    key: &str, writable: bool,
+) -> Result<(), String> {
+    bind_legacy_from(backend, server, thread, project, key, writable, false)
+}
+
+fn bind_legacy_from(
+    backend: &Arc<Backend>, server: &crate::codex::AppServer, thread: &str, project: &str,
+    key: &str, writable: bool, desktop: bool,
 ) -> Result<(), String> {
     use crate::conversations::sending::verify_legacy_policy;
     let (cwd, root) = project_directory(backend, project)?;
@@ -121,7 +144,7 @@ pub(in crate::backend) fn bind_legacy(
                 let templates = super::catalog(backend.engine.runtime.resources(), &backend.engine.app_data)?;
                 json!({"projectId":project,"outputDirectory":cwd.join("商品"),"templates":templates})
             }
-            Some("create_batch") if writable => {
+            Some("create_batch") if writable && desktop => {
                 let request: LegacyBatch = serde_json::from_value(input["arguments"].clone()).map_err(|_| "商品批次参数无效")?;
                 super::create_batch(&cwd, &root, &request.product_name, current)?
             }
@@ -131,7 +154,7 @@ pub(in crate::backend) fn bind_legacy(
                 return Err("原会话是只读权限，请在商品管理中准备分享。".into());
             }
             Some("mcp_call" | "check_connection" | "netdisk_upload") => run(
-                &backend, &original_thread, &project, &cwd, "drive", input, &current,
+                &backend, &original_thread, &project, &cwd, "drive", input, desktop, &current,
             )?,
             _ => return Err("此旧商品工具操作尚未迁移，请通过商品管理操作。".into()),
         };
@@ -308,11 +331,15 @@ fn run(
     cwd: &Path,
     task: &str,
     input: &Value,
+    desktop: bool,
     guard: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
     if input["operation"] == "netdisk_upload" {
         let arguments = &input["arguments"];
         let explicit = arguments["mode"] == "chat";
+        if !desktop && (explicit || arguments["expectedAccountId"].is_string()) {
+            return Err("网盘直接上传请在工作台确认，或在本会话中准备待确认的上传计划。".into());
+        }
         if explicit || arguments["expectedAccountId"].is_string() {
             let upload = serde_json::from_value::<ChatUpload>(arguments.clone())
                 .map_err(|_| "请提供本轮指定的源文件、目标目录和网盘账号")?;
@@ -320,6 +347,9 @@ fn run(
                 guard()?;
                 let server = backend.engine.server()?;
                 if let Some(turn) = server.owned_turn(thread) {
+                    if !backend.wechat_binding.desktop_turn(thread, &turn.id) {
+                        return Err("网盘直接上传请在工作台确认，或在本会话中准备待确认的上传计划。".into());
+                    }
                     if current_chat_upload_matches(&server, thread, &turn.id, &upload)? {
                         let current = || {
                             guard()?;

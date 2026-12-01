@@ -18,6 +18,14 @@ impl SelectedRoot {
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
+
+    pub(crate) fn reopen(&self) -> Result<cap_std::fs::Dir, String> {
+        let (directory, current) = open_root(&self.path)?;
+        if (current.device, current.inode) != (self.identity.device, self.identity.inode) {
+            return Err("已选择的知识库目录发生变化，请重新选择".into());
+        }
+        Ok(directory)
+    }
 }
 
 pub(crate) fn register(

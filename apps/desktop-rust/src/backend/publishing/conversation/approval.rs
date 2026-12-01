@@ -23,7 +23,10 @@ use uuid::Uuid;
 const LIFE: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Default)]
-pub(in crate::backend) struct Board(Mutex<HashMap<String, Ticket>>);
+pub(in crate::backend) struct Board {
+    schedules: Mutex<HashMap<String, Ticket>>,
+    pub(super) imports: super::import::Tickets,
+}
 
 struct Ticket {
     id: String,
@@ -91,7 +94,7 @@ impl Board {
         input: ApprovedInput,
         preview: Value,
     ) -> Result<Value, String> {
-        let mut tickets = self.0.lock().map_err(|_| "排期确认暂不可用")?;
+        let mut tickets = self.schedules.lock().map_err(|_| "排期确认暂不可用")?;
         tickets.retain(|_, ticket| {
             ticket.expires > Instant::now() || matches!(ticket.phase, Phase::Saving)
         });
@@ -124,7 +127,7 @@ impl Board {
         project: &str,
         cwd: &Path,
     ) -> Result<Value, String> {
-        let tickets = self.0.lock().map_err(|_| "排期确认暂不可用")?;
+        let tickets = self.schedules.lock().map_err(|_| "排期确认暂不可用")?;
         Ok(tickets
             .get(thread)
             .filter(|ticket| {
@@ -152,7 +155,7 @@ impl Board {
             return Err("排期确认编号无效".into());
         }
         let (anchor, input) = {
-            let mut tickets = self.0.lock().map_err(|_| "排期确认暂不可用")?;
+            let mut tickets = self.schedules.lock().map_err(|_| "排期确认暂不可用")?;
             let ticket = tickets
                 .get_mut(thread)
                 .filter(|ticket| {
@@ -200,7 +203,10 @@ impl Board {
             (Arc::clone(&ticket.anchor), ticket.input.clone())
         };
         let result = enqueue(anchor, input, decision.declaration, decision.review);
-        let mut tickets = self.0.lock().map_err(|_| "排期已处理，请查询原任务")?;
+        let mut tickets = self
+            .schedules
+            .lock()
+            .map_err(|_| "排期已处理，请查询原任务")?;
         let ticket = tickets
             .get_mut(thread)
             .filter(|ticket| ticket.id == decision.approval_id)
@@ -368,7 +374,7 @@ fn original_conversation_can_confirm_an_approval_once() {
         first
     );
     board
-        .0
+        .schedules
         .lock()
         .unwrap()
         .get_mut("original-thread")

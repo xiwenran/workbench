@@ -103,11 +103,28 @@ test('上传只接受任务目录内普通文件，拒绝秘密、目录和符�
   await writeFile(path.join(s.root, 'outside.txt'), 'outside');
   await symlink(path.join(s.root, 'outside.txt'), path.join(s.cwd, 'link.txt'));
   await s.service.execute(s.owner, 'snapshot', {});
-  for (const name of ['.env', 'link.txt', '.', '../outside.txt']) {
+  for (const name of ['.env', 'Login Data', 'Cookies', 'link.txt', '.', '../outside.txt']) {
     await assert.rejects(s.service.execute(s.owner, 'upload', { paths: [name] }), /文件/);
   }
   await s.service.execute(s.owner, 'upload', { paths: ['normal.txt'] });
   assert.equal(s.calls.length, 2);
+  await s.service.dispose();
+});
+
+test('回合停止撤销网页操作和占用，其他会话需要重新核对页面', async () => {
+  const s = await setup();
+  let pendingCall!: (value: unknown) => void;
+  s.setHandler(() => new Promise(resolve => { pendingCall = resolve; }));
+  const call = new AbortController();
+  const rejected = assert.rejects(s.service.execute(s.owner, 'snapshot', {}, call.signal), /撤销/);
+  while (!pendingCall) await new Promise(resolve => setImmediate(resolve));
+  call.abort();
+  assert.equal((await s.service.status()).occupied, true);
+  pendingCall({});
+  await rejected;
+  while ((await s.service.status()).occupied) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(s.closed(), 1);
+  assert.equal((await s.service.status()).state, 'waiting_page');
   await s.service.dispose();
 });
 

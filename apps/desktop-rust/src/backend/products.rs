@@ -29,6 +29,7 @@ mod tool;
 mod upload;
 pub(super) use tool::bind as bind_conversation_tool;
 pub(super) use tool::bind_legacy as bind_legacy_conversation_tool;
+pub(super) use tool::{bind_legacy_wechat, bind_wechat};
 pub(crate) use tool::spec as conversation_tool_spec;
 pub(super) use upload::Board as ProductUploadDrafts;
 pub(super) mod settings;

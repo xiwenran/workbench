@@ -10,7 +10,8 @@ pub(crate) mod clipboard_file;
 #[cfg(target_os = "macos")]
 pub(crate) mod snapshot;
 pub(crate) mod echo_rules;
-mod echo_hooks;
+pub(crate) mod browser_automation;
+pub(crate) mod echo_hooks;
 pub(crate) mod echo_hook_bundle;
 pub mod events;
 pub(crate) mod legacy_send;
@@ -21,6 +22,7 @@ pub(crate) mod process;
 pub(crate) use recovery::recovery_id;
 pub mod sending;
 pub(crate) mod wechat;
+pub(crate) mod wechat_binding;
 pub(crate) mod skills;
 pub use index::list;
 
@@ -326,6 +328,15 @@ pub(crate) fn latest_context_usage(engine: &Engine, id: &str) -> Result<Value, S
         }
     }
     Ok(json!({"tokenUsage": null}))
+}
+
+pub(crate) fn usage_snapshot(engine: &Engine, id: &str) -> Result<Value, String> {
+    let links = index::links(engine)?;
+    let cwd = links.get(id).and_then(|link| link["cwd"].as_str()).ok_or("会话未登记到工作台")?;
+    let usage = video_thread_usage(engine, id, std::path::Path::new(cwd))?;
+    let mut snapshot = json!({"threadId":id,"source":"codex-session","usage":usage});
+    if usage.is_none() { snapshot["reason"] = "尚无原生用量记录".into(); }
+    Ok(snapshot)
 }
 
 pub(crate) fn video_thread_usage(engine: &Engine, id: &str, cwd: &std::path::Path) -> Result<Option<Value>, String> {

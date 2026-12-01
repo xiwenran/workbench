@@ -1,4 +1,6 @@
-import { mkdir, mkdtemp, readFile, writeFile, realpath, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, mkdtemp, open, rename, unlink, writeFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { BROWSER_AUTOMATION_TOOLS, BROWSER_AUTOMATION_VERSION, type BrowserAutomationConfig, type BrowserAutomationContent, type BrowserAutomationControl, type BrowserAutomationOwner, type BrowserAutomationResult, type BrowserAutomationStatus, type BrowserAutomationTool } from './browser-automation-types.js';
 import { createBrowserAutomationTransport, type BrowserAutomationLaunch, type BrowserAutomationTransport, type BrowserAutomationTransportFactory } from './browser-automation-transport.js';
@@ -15,6 +17,10 @@ const fields: Record<BrowserAutomationTool, Record<string, Field>> = {
 };
 const required: Partial<Record<BrowserAutomationTool, string[]>> = { navigate: ['url'], click: ['target'], type: ['target', 'text'], select_option: ['target', 'values'], press_key: ['key'], tabs: ['action'] };
 const secret = /^(?:\.env.*|\.ssh|\.aws|\.git|\.codex|\.claude|\.npmrc|\.netrc|\.pypirc|auth\.json|id_(?:rsa|ed25519|ecdsa|dsa).*|.*credentials.*|.*secrets.*|.*tokens?.*|.*\.(?:key|pem))$/i;
+const browserSecrets = /^(?:login data(?: for account)?(?:-journal)?|cookies(?:-journal|\.sqlite(?:-wal|-shm)?)?|web data(?:-journal)?|local state|logins\.json|key[34]\.db|keychains|.*\.keychain(?:-db)?)$/i;
+function protectedUploadPath(file: string) {
+  return file.split(path.sep).some(segment => secret.test(segment) || browserSecrets.test(segment));
+}
 function inside(root: string, file: string) { const relative = path.relative(root, file); return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative); }
 function validate(tool: BrowserAutomationTool, input: unknown): Record<string, unknown> {
   if (!BROWSER_AUTOMATION_TOOLS.includes(tool)) throw new Error('不支持的网页工具。');
@@ -62,6 +68,7 @@ export class BrowserAutomationService {
   private verified = false;
   private disposed = false;
   private configError = false;
+  private configRevision = 0;
   private configWrites: Promise<void> = Promise.resolve();
   private inflight?: Promise<void>;
   private draining?: Promise<void>;
@@ -72,7 +79,19 @@ export class BrowserAutomationService {
     this.ready = this.load();
   }
   private async load() {
-    try { const saved: unknown = JSON.parse(await readFile(path.join(this.options.appDataDir, 'browser-automation.json'), 'utf8')); this.config = this.validateConfig(saved); }
+    try {
+      const configPath = path.join(this.options.appDataDir, 'browser-automation.json');
+      if (!(await lstat(configPath)).isFile()) throw new Error('浏览器配置须为普通文件。');
+      const file = await open(configPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      try {
+        const info = await file.stat();
+        if (!info.isFile() || info.size > 4096) throw new Error('浏览器配置文件无效。');
+        const bytes = Buffer.alloc(4097);
+        const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
+        if (bytesRead > 4096) throw new Error('浏览器配置文件过大。');
+        this.config = this.validateConfig(JSON.parse(bytes.subarray(0, bytesRead).toString('utf8')));
+      } finally { await file.close(); }
+    }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { this.configError = true; this.state = 'error'; return; } }
     this.state = this.config.enabled ? 'waiting_page' : 'off';
   }
@@ -114,33 +133,49 @@ export class BrowserAutomationService {
     catch { this.pendingClose = transport; this.closureUnconfirmed = true; }
   }
   async configure(input: BrowserAutomationConfig) {
+    return this.saveConfig(input);
+  }
+  private async saveConfig(input: BrowserAutomationConfig, hold = false) {
     await this.ready;
     const config = this.validateConfig(input);
-    const closing = this.revoke(config.enabled ? 'waiting_page' : 'off');
-    const generation = this.generation;
+    const revision = ++this.configRevision;
+    const closing = this.revoke(hold ? 'paused' : config.enabled ? 'waiting_page' : 'off');
     this.config = config;
     await closing;
     const write = this.configWrites.catch(() => undefined).then(async () => {
-      if (generation !== this.generation) return;
+      if (revision !== this.configRevision) return;
       await mkdir(this.options.appDataDir, { recursive: true });
-      await writeFile(path.join(this.options.appDataDir, 'browser-automation.json'), JSON.stringify(config), { mode: 0o600 });
+      const configPath = path.join(this.options.appDataDir, 'browser-automation.json');
+      const temporary = configPath + '.' + randomUUID() + '.tmp';
+      await writeFile(temporary, JSON.stringify(config), { mode: 0o600, flag: 'wx' });
+      try { await rename(temporary, configPath); }
+      catch (error) { await unlink(temporary).catch(() => undefined); throw error; }
     });
     this.configWrites = write;
-    await write;
-    if (generation === this.generation) this.configError = false;
+    try { await write; }
+    catch (error) {
+      if (revision === this.configRevision) {
+        this.config = { ...config, enabled: false };
+        this.configError = true;
+        await this.revoke('error');
+      }
+      throw error;
+    }
+    if (revision === this.configRevision) this.configError = false;
     return this.status();
   }
   async control(action: BrowserAutomationControl) {
     await this.ready;
     if (!['connect', 'pause', 'resume', 'disconnect'].includes(action)) throw new Error('不支持的网页连接操作。');
     if (action === 'disconnect') return this.configure({ ...this.config, enabled: false });
-    if (action === 'pause') { await this.configure({ ...this.config, enabled: false }); if (!this.config.enabled) this.state = 'paused'; return this.status(); }
+    if (action === 'pause') return this.saveConfig({ ...this.config, enabled: false }, true);
     if (!this.config.enabled) return this.configure({ ...this.config, enabled: true });
     await this.revoke('waiting_page');
     return this.status();
   }
-  async execute(owner: BrowserAutomationOwner, tool: BrowserAutomationTool, input: unknown): Promise<BrowserAutomationResult> {
+  async execute(owner: BrowserAutomationOwner, tool: BrowserAutomationTool, input: unknown, signal?: AbortSignal): Promise<BrowserAutomationResult> {
     await this.ready;
+    if (signal?.aborted) throw new Error('网页任务已撤销，请重新核对页面。');
     const args = validate(tool, input);
     if (this.draining || this.closureUnconfirmed) throw new Error('此前网页连接仍在撤销或未确认关闭，继续保留会话占用。');
     if (this.transport?.isConnected?.() === false) { await this.revoke('error'); throw new Error('网页连接已断开，请重新核对当前页面。'); }
@@ -155,6 +190,8 @@ export class BrowserAutomationService {
     const inflight = new Promise<void>(resolve => { settled = resolve; });
     this.inflight = inflight;
     this.busy = true; this.owner = { ...owner }; this.state = this.transport ? 'running' : 'connecting';
+    const cancel = () => { void this.revoke(this.config.enabled ? 'waiting_page' : 'off'); };
+    signal?.addEventListener('abort', cancel, { once: true });
     const current = () => { if (generation !== this.generation) throw new Error('网页任务已撤销，请重新核对页面。'); };
     try {
       const cwd = await realpath(owner.cwd); current();
@@ -163,9 +200,9 @@ export class BrowserAutomationService {
         const files: string[] = [];
         for (const entry of args.paths as string[]) {
           const candidate = path.resolve(cwd, entry);
-          if (!inside(cwd, candidate) || candidate.split(path.sep).some(segment => secret.test(segment))) throw new Error('上传文件越界或属于秘密文件。');
+          if (!inside(cwd, candidate) || protectedUploadPath(candidate)) throw new Error('上传文件越界或属于秘密文件。');
           const resolved = await realpath(candidate);
-          if (!inside(cwd, resolved) || resolved.split(path.sep).some(segment => secret.test(segment)) || !(await stat(resolved)).isFile()) throw new Error('上传文件必须是工作目录内的普通文件。');
+          if (!inside(cwd, resolved) || protectedUploadPath(resolved) || !(await stat(resolved)).isFile()) throw new Error('上传文件必须是工作目录内的普通文件。');
           files.push(resolved);
         }
         args.paths = files;
@@ -192,7 +229,7 @@ export class BrowserAutomationService {
       // Do not forward SDK errors: they can contain process output or credentials.
       if (error instanceof Error && /^(上传文件|网页输出目录|网页任务工作目录)/.test(error.message)) { this.verified = previouslyVerified; this.state = previouslyVerified ? 'connected' : 'waiting_page'; throw error; }
       throw new Error('网页操作失败，结果可能未知，请先核对当前页面；不会自动重试。');
-    } finally { settled(); if (this.inflight === inflight) this.inflight = undefined; if (generation === this.generation) this.busy = false; }
+    } finally { signal?.removeEventListener('abort', cancel); settled(); if (this.inflight === inflight) this.inflight = undefined; if (generation === this.generation) this.busy = false; }
   }
   async dispose() { await this.ready; this.disposed = true; await this.revoke('unavailable'); }
 }

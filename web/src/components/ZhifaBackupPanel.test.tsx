@@ -6,7 +6,7 @@ import { parseHTML } from "linkedom";
 import { ZhifaBackupPanel } from "./ZhifaBackupPanel.js";
 import { workbenchApi } from "../lib/workbench-api.js";
 
-test("Rust 桌面版说明迁移备份状态，没有指向不兼容接口的操作", async () => {
+test("Rust 桌面版提供项目排期备份导出及导入选择", async () => {
   const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
   Object.assign(window, { __TAURI_INTERNALS__: { invoke: async () => { throw new Error("未使用原生命令"); } } });
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
@@ -16,8 +16,8 @@ test("Rust 桌面版说明迁移备份状态，没有指向不兼容接口的操
       <ZhifaBackupPanel slot="export" projectId="p" onRestored={async () => {}} />
       <ZhifaBackupPanel slot="import" projectId="p" onRestored={async () => {}} />
     </>));
-    assert.match(document.body.textContent ?? "", /暂不支持排期迁移备份/);
-    assert.equal(document.querySelectorAll("button, input").length, 0);
+    assert.equal([...document.querySelectorAll("button")].some(button => button.textContent === "导出" && !button.disabled), true);
+    assert.ok(document.querySelector('input[type="file"]'));
   } finally {
     await act(async () => root.unmount());
     delete window.__TAURI_INTERNALS__;

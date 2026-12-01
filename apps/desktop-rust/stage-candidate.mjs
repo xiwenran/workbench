@@ -4,6 +4,8 @@ import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpa
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stageWechatShare } from './stage-wechat-share.mjs';
+import { stageWechatRuntime } from './stage-wechat-runtime.mjs';
+import { stageBrowserAutomation } from './stage-browser-automation.mjs';
 import { stageYouTubeRuntime } from './stage-youtube-runtime.mjs';
 import { stageLegacyEcho } from './stage-legacy-echo.mjs';
 
@@ -40,6 +42,10 @@ const sourceModified = execFileSync('git', ['status', '--porcelain', '--untracke
   'apps/desktop-rust', 'web/src', 'web/index.html', 'web/vite.config.ts', 'vendor/codex/manifest.json', 'web/public/branding',
   'resources/product-workspace/skills/xiaohongshu-product-upload/assets/product-marketing',
   'resources/mobile-douyin', 'apps/wechat-share',
+  'packages/core/src/vendor/wechat', 'scripts/prepare-browser-automation-runtime.mjs',
+  'packages/core/src/browser-automation-service.ts', 'packages/core/src/browser-automation-runtime.ts',
+  'packages/core/src/browser-automation-transport.ts', 'packages/core/src/browser-automation-types.ts',
+  'resources/echo-hook-sources', 'packages/core/src/echo-hook-package.ts', 'packages/core/src/echo-hook-runner.py',
   'scripts/prepare-wechat-chat-share.mjs',
   'packages/core/src/social-research/youtube-runtime-pins.json'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
 const version = `v${config.version} (${sourceCommit})`;
@@ -191,6 +197,9 @@ try {
   for (const name of ['LICENSE', 'NOTICE']) {
     await copy(path.join(root, 'vendor/codex', name), path.join(resources, 'vendor/codex', name));
   }
+  candidate.wechatRuntime = await stageWechatRuntime(resources, target);
+  candidate.browserAutomation = await stageBrowserAutomation(root, resources);
+  await copyTree(path.join(root, 'resources/echo-hook-sources'), path.join(resources, 'echo/hook-sources'));
   if (mac) {
     candidate.mobileDouyin = true;
     if (production) {

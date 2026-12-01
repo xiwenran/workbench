@@ -448,6 +448,14 @@ pub(super) fn registered_source_ids(owner: &ProjectAnchor) -> Result<HashSet<Str
     Ok(read_registry(runtime.as_ref())?.all().map(|source| source.source_id.clone()).collect())
 }
 
+pub(super) fn registered_source_labels(owner: &ProjectAnchor) -> Result<Vec<Value>, String> {
+    let runtime = registry(owner, false)?;
+    Ok(read_registry(runtime.as_ref())?
+        .all()
+        .map(|source| json!({"sourceId":source.source_id,"label":source.label}))
+        .collect())
+}
+
 fn read_registry_file(
     dir: Option<&Dir>,
     name: &str,

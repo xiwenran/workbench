@@ -10,7 +10,7 @@ use std::{
 
 const INVALID: &str = "旧会话的 Echo 执行检查包缺失、已变化或与当前引擎不兼容";
 const DEPENDENCIES: &str = "原 Echo 执行检查的随包依赖已移动或校验失败，须迁移后再运行";
-const WORKDIR_RUNNER: &str = include_str!("../../../../packages/core/src/echo-hook-runner.py");
+pub(super) const WORKDIR_RUNNER: &str = include_str!("../../../../packages/core/src/echo-hook-runner.py");
 const CROSS_PROJECT_CHECK: &str = "adapted/scripts/shared/pretool-cross-project-check.sh";
 
 pub(super) struct Bundle {
@@ -92,7 +92,7 @@ fn verify_workdir_adapter(root: &Path, original: &str, parent: &Value, adapter: 
     Ok(())
 }
 
-fn load_manifest(root: &Path, hash: &str, version: u64, engine: &str) -> Result<Value, String> {
+pub(super) fn load_manifest(root: &Path, hash: &str, version: u64, engine: &str) -> Result<Value, String> {
     let bytes = read_scoped(root, Path::new("manifest.json"), 256 * 1024).map_err(|_| INVALID)?;
     if digest(&bytes) != hash {
         return Err(INVALID.into());
@@ -171,7 +171,7 @@ fn known_sources(version: u64, manifest: &[u8], sources: &Value) -> bool {
     known.contains(&digest(&compact).as_str())
 }
 
-fn checks(version: u64) -> Value {
+pub(super) fn checks(version: u64) -> Value {
     let mut checks = vec![
         json!({"id":"push","event":"PreToolUse","script":"scripts/codex/pretool-git-push-sanitize.sh"}),
         json!({"id":"roadmap","event":"PreToolUse","script":"scripts/shared/pretool-roadmap-done-evidence.sh"}),
@@ -201,7 +201,7 @@ fn checks(version: u64) -> Value {
     json!(checks)
 }
 
-pub(crate) fn bundled_python(engine: &Engine) -> Result<(PathBuf, PathBuf), String> {
+fn bundled_python_layout(engine: &Engine) -> Result<(PathBuf, PathBuf, Option<PathBuf>), String> {
     let resources = engine.runtime.resources();
     let (root, path, bash) = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => {
@@ -218,6 +218,17 @@ pub(crate) fn bundled_python(engine: &Engine) -> Result<(PathBuf, PathBuf), Stri
         }
         _ => return Err(DEPENDENCIES.into()),
     };
+    Ok((root, path, bash))
+}
+
+pub(super) fn has_bundled_python(engine: &Engine) -> bool {
+    bundled_python_layout(engine).is_ok_and(|(root, _, _)| {
+        root.join("manifest.json").symlink_metadata().is_ok()
+    })
+}
+
+pub(crate) fn bundled_python(engine: &Engine) -> Result<(PathBuf, PathBuf), String> {
+    let (root, path, bash) = bundled_python_layout(engine)?;
     let checked = verify_runtime(engine, &json!({"pythonPath":path,"bashPath":bash}))?;
     Ok((root, checked))
 }
@@ -350,7 +361,7 @@ fn verify_runtime_files(
     Ok(())
 }
 
-fn registrations(
+pub(super) fn registrations(
     manifest: &Value,
     root: &Path,
     hash: &str,
@@ -390,6 +401,6 @@ fn registrations(
     }).collect()
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub(super) fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
