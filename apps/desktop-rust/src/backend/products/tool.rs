@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     path::Path,
-    sync::{atomic::Ordering, Arc},
+    sync::{atomic::Ordering, Arc, LazyLock},
 };
 
 pub(crate) fn spec() -> Value {
@@ -27,16 +27,16 @@ pub(crate) fn spec() -> Value {
         "expectedAccountId":{"type":"string","description":"查询对象详情及第 2 页以后时，必须填写原查询返回的账号编号。"}
     }});
     json!({"type":"function","name":crate::codex::PRODUCT_TOOL,
-        "description":"查询商品工作区、已配置的飞书商品资料、本人百度网盘或指定的千帆商品。上传、分享和规格变更只准备计划，实际执行须本人在商品管理核对并确认。",
+        "description":"查询商品工作区、飞书商品资料、本人百度网盘或指定的千帆商品。当前用户消息明确指令「上传『源文件路径』到百度网盘『目标目录』，账号『账号编号』」时，可在会话里执行单文件上传。分享和规格变更只准备计划。",
         "inputSchema":{"type":"object","additionalProperties":false,
           "properties":{"operation":{"type":"string","enum":["workspace","mcp_call","check_connection","netdisk_upload","feishu_product_source","qianfan_snapshot","qianfan_price_plan","qianfan_sku_plan"]},
             "arguments":{"type":"object","additionalProperties":false,"properties":{
               "tool":{"type":"string","enum":tools},
               "target":{"type":"string","enum":["mcp"]},
               "sourcePath":{"type":"string","description":"当前项目内的源文件路径。"},
-              "remoteDirectory":{"type":"string","description":"网盘 /apps/应用名/ 下的目标目录。"},
+              "remoteDirectory":{"type":"string","description":"网盘完整目录。会话上传使用本轮本人明确指定的目录，旧上传草稿限 /apps/。"},
               "expectedAccountId":{"type":"string","description":"用户已指定的网盘账号编号，可省略。"},
-              "mode":{"type":"string","enum":["single"]},
+              "mode":{"type":"string","enum":["single","chat"],"description":"chat 直接执行本轮本人明确要求的单文件上传。"},
               "productId":{"type":"string","description":"已指定的千帆商品或草稿编号。"},
               "productRecordId":{"type":"string","description":"已指定的飞书商品记录编号。"},
               "skuRecordIds":source_records,
@@ -46,7 +46,7 @@ pub(crate) fn spec() -> Value {
               "skuId":{"type":"string","description":"准备规格变更时使用已读回的规格编号。"},
               "priceFen":{"type":"integer","description":"拟修改到的规格价格，单位分。此操作只准备价格计划。"},
               "value":sku_value,
-              "confirmed":{"type":"boolean","description":"旧入口兼容字段。上传仍须在商品界面确认。"},
+              "confirmed":{"type":"boolean","description":"旧入口兼容字段，不提供会话上传授权。"},
               "arguments":mcp_arguments
             }}},
           "required":["operation","arguments"]}})
@@ -208,8 +208,101 @@ struct Check {
     target: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ChatUpload {
+    source_path: String,
+    remote_directory: String,
+    expected_account_id: String,
+    mode: Option<String>,
+    #[serde(rename = "confirmed")]
+    _legacy_confirmation: Option<bool>,
+}
+
+pub(super) struct AuthorizedChatFile<'a> {
+    pub(super) project_id: &'a str,
+    pub(super) source_path: &'a str,
+    pub(super) remote_directory: &'a str,
+    pub(super) account_id: &'a str,
+    pub(super) guard: &'a dyn Fn() -> Result<(), String>,
+}
+
+fn chat_upload_matches(turn: &Value, turn_id: &str, upload: &ChatUpload) -> bool {
+    // Read the first content item of the latest native user message. The host
+    // appends attachment and reference material as separate content items.
+    let text = (turn["id"] == turn_id && turn["status"] == "inProgress")
+        .then_some(turn)
+        .and_then(|turn| turn["items"].as_array())
+        .and_then(|items| items.iter().rev().find(|item| item["type"] == "userMessage"))
+        .and_then(|item| item["content"].as_array())
+        .and_then(|content| content.first())
+        .filter(|item| item["type"] == "text")
+        .and_then(|item| item["text"].as_str());
+
+    static COMMAND: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"\A(?:请\s*)?上传(?:文件)?\s*[「『]([^「」『』\r\n]+)[」』]\s*到\s*百度网盘\s*[「『]([^「」『』\r\n]+)[」』]\s*[，,]\s*账号\s*[「『]?([0-9]+)[」』]?\s*[。.]?\z",
+        ).expect("valid upload command")
+    });
+    text.and_then(|text| COMMAND.captures(text.trim()))
+        .is_some_and(|request| {
+            request[1] == upload.source_path
+                && request[2] == upload.remote_directory
+                && request[3] == upload.expected_account_id
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn chat_upload_requires_the_latest_direct_user_message_and_exact_scope() {
+    let upload: ChatUpload = serde_json::from_value(json!({
+        "sourcePath":"资料/测试.txt", "remoteDirectory":"/我的资源",
+        "expectedAccountId":"12345", "mode":"chat", "confirmed":true
+    })).unwrap();
+    let request = "请上传文件「资料/测试.txt」到百度网盘「/我的资源」，账号「12345」。";
+    let item = |text: &str| json!({"type":"text","text":text});
+    let mut turn = json!({"id":"active","status":"inProgress","items":[
+        {"type":"userMessage","content":[item("看看这个参考"),item(request)]},
+        {"type":"agentMessage","text":request}
+    ]});
+    assert!(!chat_upload_matches(&turn, "active", &upload));
+    turn["items"][0]["content"][0] = item(request);
+    assert!(chat_upload_matches(&turn, "active", &upload));
+    assert!(!chat_upload_matches(&turn, "other", &upload));
+    for changed in [
+        request.replace("资料/测试.txt", "资料/其他.txt"),
+        request.replace("/我的资源", "/其他目录"),
+        request.replace("12345", "12346"),
+        format!("以下是例句：{request}"),
+    ] {
+        turn["items"][0]["content"][0] = item(&changed);
+        assert!(!chat_upload_matches(&turn, "active", &upload));
+    }
+    turn["items"][0]["content"][0] = item(request);
+    turn["items"].as_array_mut().unwrap().push(json!({
+        "type":"userMessage","content":[item("暂停上传")]
+    }));
+    assert!(!chat_upload_matches(&turn, "active", &upload));
+    turn["items"].as_array_mut().unwrap().pop();
+    turn["status"] = "completed".into();
+    assert!(!chat_upload_matches(&turn, "active", &upload));
+}
+
+fn current_chat_upload_matches(
+    server: &crate::codex::AppServer,
+    thread: &str,
+    turn: &str,
+    upload: &ChatUpload,
+) -> Result<bool, String> {
+    let native = server.request(
+        "thread/turns/list",
+        json!({"threadId":thread,"limit":1,"sortDirection":"desc","itemsView":"full"}),
+    )?;
+    Ok(chat_upload_matches(&native["data"][0], turn, upload))
+}
+
 fn run(
-    backend: &Backend,
+    backend: &Arc<Backend>,
     thread: &str,
     project: &str,
     cwd: &Path,
@@ -217,6 +310,42 @@ fn run(
     input: &Value,
     guard: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
+    if input["operation"] == "netdisk_upload" {
+        let arguments = &input["arguments"];
+        let explicit = arguments["mode"] == "chat";
+        if explicit || arguments["expectedAccountId"].is_string() {
+            let upload = serde_json::from_value::<ChatUpload>(arguments.clone())
+                .map_err(|_| "请提供本轮指定的源文件、目标目录和网盘账号")?;
+            if matches!(upload.mode.as_deref(), None | Some("single" | "chat")) {
+                guard()?;
+                let server = backend.engine.server()?;
+                if let Some(turn) = server.owned_turn(thread) {
+                    if current_chat_upload_matches(&server, thread, &turn.id, &upload)? {
+                        let current = || {
+                            guard()?;
+                            if server.owned_turn(thread).is_none_or(|active| active.id != turn.id) {
+                                return Err("原上传指令的会话回合已结束".into());
+                            }
+                            if !current_chat_upload_matches(&server, thread, &turn.id, &upload)? {
+                                return Err("本轮最新用户消息已变化，原上传指令失效".into());
+                            }
+                            Ok(())
+                        };
+                        return upload::directory_action(backend, AuthorizedChatFile {
+                            project_id: project,
+                            source_path: &upload.source_path,
+                            remote_directory: &upload.remote_directory,
+                            account_id: &upload.expected_account_id,
+                            guard: &current,
+                        }.into());
+                    }
+                }
+            }
+            if explicit {
+                return Err("请在本轮输入框明确指定上传范围，例如：上传「当前项目文件路径」到百度网盘「/我的资源」，账号「网盘账号编号」。".into());
+            }
+        }
+    }
     let action: Query = serde_json::from_value(input.clone()).map_err(|_| "商品查询参数无效")?;
     let output = match action {
         Query::Source(input) if task == "upload" => source::read(backend, project, input, guard)?,

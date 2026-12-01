@@ -4,6 +4,7 @@ use super::{
     read_settings_root, transfer, valid_id, valid_name, wire, Backend, Drive, Payload, Source,
     Status as UploadStatus, Store as SingleStore, FILE_API,
 };
+use crate::backend::products::tool::AuthorizedChatFile;
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
 use serde::{Deserialize, Serialize};
@@ -29,7 +30,7 @@ const MAX_DEPTH: usize = 64;
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-pub(in crate::backend::products) enum Input {
+pub(in crate::backend::products) enum Input<'a> {
     Plan {
         project_id: String,
         source_path: String,
@@ -53,6 +54,23 @@ pub(in crate::backend::products) enum Input {
         batch_id: String,
         manifest_sha256: String,
     },
+    #[serde(skip_deserializing)]
+    ChatFile(AuthorizedChatFile<'a>),
+}
+
+impl<'a> From<AuthorizedChatFile<'a>> for Input<'a> {
+    fn from(upload: AuthorizedChatFile<'a>) -> Self {
+        Self::ChatFile(upload)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn directory_ui_cannot_submit_a_chat_upload() {
+    assert!(serde_json::from_value::<Input<'_>>(json!({
+        "phase":"chatFile","projectId":"project","sourcePath":"测试.txt",
+        "remoteDirectory":"/我的资源","accountId":"12345","confirmed":true
+    })).is_err());
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -270,19 +288,19 @@ impl Journal {
         Ok(())
     }
 
-    fn check_overlaps(&self, batch: &Batch) -> Result<(), String> {
+    fn check_overlaps(&self, remote: &str, account: &str, exclude: Option<&str>) -> Result<(), String> {
         for item in self.folder.entries().map_err(|_| "目录上传回执不可读取")? {
             let entry = item.map_err(|_| "目录上传回执不可读取")?.file_name();
             let Some(key) = entry
                 .to_str()
                 .and_then(|name| name.strip_suffix(".json"))
-                .filter(|key| hash(key, 32) && *key != batch.id)
+                .filter(|key| hash(key, 32) && Some(*key) != exclude)
             else {
                 continue;
             };
             let old = self.load(key)?;
-            if old.account_id == batch.account_id
-                && paths_overlap(&old.remote, &batch.remote)
+            if old.account_id == account
+                && paths_overlap(&old.remote, remote)
                 && matches!(
                     old.status,
                     BatchStatus::Running | BatchStatus::NeedsReconcile
@@ -471,7 +489,7 @@ pub(in crate::backend::products) fn read_account(
 
 pub(in crate::backend::products) fn action(
     backend: &Arc<Backend>,
-    input: Input,
+    input: Input<'_>,
 ) -> Result<Value, String> {
     match input {
         Input::Plan {
@@ -550,7 +568,46 @@ pub(in crate::backend::products) fn action(
             batch_id,
             manifest_sha256,
         } => run(backend, &project_id, &batch_id, &manifest_sha256, true),
+        Input::ChatFile(upload) => upload_chat_file(backend, upload),
     }
+}
+
+fn upload_chat_file(backend: &Backend, upload: AuthorizedChatFile<'_>) -> Result<Value, String> {
+    let (cwd, root) = project_directory(backend, upload.project_id)?;
+    let requested = cwd.join(upload.source_path);
+    let file_name = requested.file_name()
+        .and_then(|name| name.to_str().filter(|name| protected_name(name)))
+        .ok_or("源文件名无效或受保护")?;
+    let parent = requested.parent().and_then(Path::to_str).ok_or("源文件路径无效")?;
+    let directory = remote_path(upload.remote_directory)?;
+    if !valid_id(upload.account_id) {
+        return Err("请指定有效的网盘账号".into());
+    }
+    let target = format!("{}/{file_name}", directory.trim_end_matches('/'));
+    let _lease = claim_named(backend, &target, None)?;
+    let app = &backend.engine.app_data;
+    let journal = Journal::open(app)?;
+    journal.check_overlaps(&target, upload.account_id, None)?;
+    let credential = token(app)?;
+    let (source_path, source_directory) = source_dir(&cwd, parent, None)?;
+    let source = Source::open(source_directory, file_name.into(), source_path.join(file_name))?;
+    let store = SingleStore::open(app, &target)?;
+    let drive = Drive {
+        token: &credential,
+        wire: |url: &Url, body: Payload<'_>| wire::send(app, url, body),
+        current: || {
+            (upload.guard)()?;
+            still_current(backend, &cwd, &root, upload.project_id, &credential)?;
+            journal.current()?;
+            store.current()?;
+            source.check()
+        },
+    };
+    if drive.account()? != upload.account_id {
+        return Err("网盘账号已变化，原上传指令失效".into());
+    }
+    let receipt = transfer(&drive, &store, &source, upload.project_id, &target, upload.account_id)?;
+    serde_json::to_value(receipt).map_err(|_| "上传回执无法显示".into())
 }
 
 fn load_checked(journal: &Journal, project: &str, cwd: &Path, key: &str) -> Result<Batch, String> {
@@ -588,7 +645,7 @@ fn run(
     if !read_only && batch.status != BatchStatus::Planned {
         return Err("已有执行断点，请先只读回查".into());
     }
-    journal.check_overlaps(&batch)?;
+    journal.check_overlaps(&batch.remote, &batch.account_id, Some(&batch.id))?;
     let token = token(app)?;
     let guard = || {
         still_current(backend, &cwd, &root, project, &token)?;
