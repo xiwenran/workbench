@@ -96,6 +96,28 @@ fn find_skill<'a>(catalogue: &'a Value, path: &str) -> Option<&'a Value> {
         .find(|skill| skill["path"] == path)
 }
 
+pub(super) fn project_skill(
+    engine: &Engine,
+    workspace: Option<&Workspace>,
+    link: &Value,
+    input: &[Value],
+) -> Result<Option<Value>, String> {
+    let (Some(workspace), Some(project), Some(cwd)) =
+        (workspace, link["projectId"].as_str(), link["cwd"].as_str())
+    else { return Ok(None); };
+    let name = if workspace.registered_business_id("products").map_err(|error| error.to_string())?.as_deref() == Some(project) {
+        if link["historySource"]["productWorkspace"]["task"] == "drive" { "baidu-netdisk" } else { "xiaohongshu-product-upload" }
+    } else if workspace.registered_business_id("research").map_err(|error| error.to_string())?.as_deref() == Some(project) {
+        "social-research"
+    } else {
+        return Ok(None);
+    };
+    if input.iter().any(|item| item["type"] == "skill" && item["name"] == name) {
+        return Ok(None);
+    }
+    managed_skill(engine, Path::new(cwd), name)
+}
+
 pub(crate) fn managed_skill(
     engine: &Engine,
     cwd: &Path,

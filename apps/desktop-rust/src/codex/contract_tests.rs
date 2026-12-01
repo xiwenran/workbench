@@ -1485,6 +1485,36 @@ fn native_old_product_continues_with_bound_echo_and_product_tools() {
     let sent: Value = serde_json::from_str(sent.split_once("\r\n\r\n").unwrap().1).unwrap();
     wait_turn(&time, events, sent["turnId"].as_str().unwrap());
     assert!(handoff_worked.load(Ordering::SeqCst), "未收到带原会话摘录及商品工具的新回合");
+
+    let research = &bootstrap["businessWorkspaces"]["research"];
+    let ordinary = post(&origin, "/api/conversations", &session,
+        &json!({"projectId":research["id"],"cwd":research["path"]}).to_string());
+    assert!(ordinary.starts_with("HTTP/1.1 201"), "{ordinary}");
+    let ordinary: Value = serde_json::from_str(ordinary.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let ordinary_id = ordinary["thread"]["id"].as_str().unwrap();
+    let ordinary_turn = format!("/api/conversations/{ordinary_id}/turns");
+    let business_manifest = links.with_file_name("business-workspaces.json");
+    let skill_path = links.parent().unwrap().join("codex/skills/social-research/SKILL.md");
+    let send_plain = |text, warning: bool| {
+        let events = server.subscribe();
+        let sent = post(&origin, &ordinary_turn, &session, &json!({"text":text,
+            "workingMode":"default","execution":{"model":"gpt-6-sol","effort":"medium"}}).to_string());
+        assert!(sent.starts_with("HTTP/1.1 201"), "{sent}");
+        let sent: Value = serde_json::from_str(sent.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(sent["warning"].is_string(), warning);
+        wait_turn(&time, events, sent["turnId"].as_str().unwrap());
+    };
+    send_plain("没有项目技能也可普通聊天", false);
+    fs::create_dir_all(skill_path.parent().unwrap()).unwrap();
+    fs::write(&skill_path, "---\nname: social-research\ndescription: Isolated workbench project skill fixture.\n---\n\nFixture only.\n").unwrap();
+    server.request("skills/config/write", json!({"path":skill_path,"enabled":false})).unwrap();
+    send_plain("项目技能停用后也可普通聊天", false);
+    let selected = post(&origin, &ordinary_turn, &session, &json!({"text":"显式选择已停用技能",
+        "attachments":[{"type":"skill","name":"social-research","path":skill_path}]}).to_string());
+    assert!(selected.starts_with("HTTP/1.1 400") && selected.contains("所选技能已停用"), "{selected}");
+    fs::write(&business_manifest, "{").unwrap();
+    send_plain("项目技能登记读取失败后也可普通聊天", true);
+
     drop(http);
     shutdown.send(()).unwrap();
     provider.join().unwrap();

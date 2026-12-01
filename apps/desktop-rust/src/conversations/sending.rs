@@ -635,19 +635,17 @@ fn send_turn(
         }
         server
     };
-    if expected.is_none() && (plain_managed(link) || legacy.is_some()) && link["rustMobileTool"] != true {
-        if let (Some(workspace), Some(project), Some(cwd)) = (workspace, link["projectId"].as_str(), link["cwd"].as_str()) {
-            let name = if workspace.registered_business_id("products").map_err(|e| e.to_string())?.as_deref() == Some(project) {
-                Some(if link["historySource"]["productWorkspace"]["task"] == "drive" { "baidu-netdisk" } else { "xiaohongshu-product-upload" })
-            } else if workspace.registered_business_id("research").map_err(|e| e.to_string())?.as_deref() == Some(project) {
-                Some("social-research")
-            } else { None };
-            if let Some(name) = name.filter(|name| !native_input.iter().any(|item| item["type"] == "skill" && item["name"] == *name)) {
-                if let Some(skill) = super::skills::managed_skill(engine, Path::new(cwd), name)? { native_input.push(skill); }
+    super::skills::verify_selected(&server, link, &native_input)?;
+    let skill_warning = if expected.is_none() && (plain_managed(link) || legacy.is_some()) && link["rustMobileTool"] != true {
+        match super::skills::project_skill(engine, workspace, link, &native_input) {
+            Ok(Some(skill)) => { native_input.push(skill); None }
+            Ok(None) => None,
+            Err(error) => {
+                eprintln!("项目技能未自动载入：{error}");
+                Some("消息已发送，项目技能清单暂不可读取，本轮未自动附加项目技能。")
             }
         }
-    }
-    super::skills::verify_selected(&server, link, &native_input)?;
+    } else { None };
     let is_deepseek_turn = link["provider"].as_str() == Some("deepseek")
         || execution
             .as_ref()
@@ -820,6 +818,7 @@ fn send_turn(
         })?;
     }
     let mut outcome = json!({"turnId":turn});
+    if let Some(warning) = skill_warning { outcome["warning"] = warning.into(); }
     if let (Some(submission), Some(intent)) = (submission, suggestion) {
         if let Err(error) = crate::backend::collaboration::record_direct_source(engine, id, &turn, submission, text, &intent) {
             outcome["collaborationSourceError"] = error.into();

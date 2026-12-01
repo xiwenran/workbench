@@ -823,8 +823,8 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .xhs-product__sidebar { flex-direction: row; align-items: center; padding: 12px 24px; border: 0; background: transparent; }
 :root .xhs-product__sidebar > h2 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); padding: 0; border: 0; min-height: 0; }
 :root .xhs-product__sidebar nav { display: flex; gap: 0; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
-:root .xhs-product__sidebar nav button { height: 28px; min-width: 84px; padding: 0 12px; border-radius: 8px; font-size: 12px; text-align: center; color: var(--l2); background: transparent; box-shadow: none; }
-:root .xhs-product__sidebar nav button[aria-current="page"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(0,0,0,.22); font-weight: 400; }
+:root .xhs-product__sidebar nav button { height: 28px; min-width: 84px; padding: 0 12px; border: 0; border-radius: 8px; font-size: var(--t-font-12); text-align: center; white-space: nowrap; color: var(--l2); background: transparent; box-shadow: none; }
+:root .xhs-product__sidebar nav button[aria-current="page"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: var(--sh1); font-weight: 500; }
 :root .xhs-product__header { position: absolute; top: 14px; right: 24px; min-height: 0; padding: 0; border: 0; }
 :root .xhs-product__header h2 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); }
 :root .xhs-product__main:has(.xhs-product__templates) { display: grid; grid-template-columns: var(--t-workbench-middle-width) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -841,14 +841,15 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .xhs-product__template[aria-pressed="true"] { background: var(--t-bg-raised); box-shadow: var(--sh3); border: 0; }
 
 /* 模块会话沿用公共按钮与选择弹窗，页内原地切换记录。 */
-:root .module-conversation-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-shrink: 0; }
+:root .module-conversation-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; max-width: 100%; gap: 8px; }
 :root .module-conversation-actions > :is(button, .workbench-select) { width: auto; min-height: 30px; height: 30px; font-size: 13px; padding: 0 12px; }
+:root .conversation__workspace:has(.module-conversation-actions) { flex-wrap: wrap; gap: 6px; }
+:root .conversation__workspace-label { max-width: 100%; padding: 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--l2); font-size: var(--t-font-12); }
 :root .conversation__workspace > .module-conversation-actions { margin-left: auto; }
 :root .conversation--embedded:has(.module-conversation-actions) .conversation__header { display: none; }
 :root .research-module { grid-template-rows: auto minmax(0, 1fr); }
 @media (max-width: 760px) {
   :root .research-nav__items { max-width: 100%; overflow-x: auto; }
-  :root .conversation__workspace:has(.module-conversation-actions) { flex-wrap: wrap; gap: 6px; }
 }
 
 /* 抖音草稿：音乐条选中去掉旧的绿色描边，改纯白加 --sh3；勾选图标改强调色 */

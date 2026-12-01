@@ -62,8 +62,9 @@ function recordLegacyPolicy(id: string, payload: unknown): void {
   }
 }
 
-function trackClientStateSave<T>(key: string, promise: Promise<T>): Promise<T> {
-  const tracked = promise.finally(() => {
+function trackClientStateSave<T>(key: string, save: () => Promise<T>): Promise<T> {
+  const previous = pendingClientStateSaves.get(key);
+  const tracked = (previous ? previous.catch(() => undefined).then(save) : save()).finally(() => {
     if (pendingClientStateSaves.get(key) === tracked) pendingClientStateSaves.delete(key);
   });
   pendingClientStateSaves.set(key, tracked);
@@ -130,11 +131,11 @@ function toTauriTurnInput(
 async function sendTurn(id: string, buildPayload: (legacyPolicy?: string) => object) {
   const tauri = isTauriRuntime();
   const dispatch = (legacyPolicy?: string) =>
-    request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", buildPayload(legacyPolicy));
+    request<{ turnId: string; execution?: { model: string; effort: string }; warning?: string }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", buildPayload(legacyPolicy));
   let legacyPolicy = tauri && legacyPolicyByThread.has(id)
     ? await refreshLegacyPolicy(id).catch(() => legacyPolicyByThread.get(id))
     : undefined;
-  let result: { turnId: string; execution?: { model: string; effort: string } };
+  let result: Awaited<ReturnType<typeof dispatch>>;
   try {
     result = await dispatch(legacyPolicy);
   } catch (cause) {
@@ -339,8 +340,8 @@ export const conversationApi = {
   modes() { return request<{ data: Array<{ name: string; mode?: "default" | "plan" | null }> }>(`${base}/modes`); },
   nativeCapabilities() { return request<{ actions: import("@core/conversation-native-actions.js").NativeAction[] }>(`${base}/native-capabilities`); },
   clientState() { return request<Record<string, { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }> }>>(`${base}/client-state`); },
-  saveClientState(key: string, value: { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }> }) { return trackClientStateSave(key, request(`${base}/client-state`, "PUT", { key, value })); },
-  saveProductDraft(key: string, value: { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments: ProductAttachment[] }) { return trackClientStateSave(key, request(`${base}/client-state`, "PUT", { key, value })); },
+  saveClientState(key: string, value: { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments?: Array<{ path: string; name: string; type: "localImage" | "mention" }> }) { return trackClientStateSave(key, () => request(`${base}/client-state`, "PUT", { key, value })); },
+  saveProductDraft(key: string, value: { draft: string; controls?: import("./conversation-controls.js").ConversationControls; attachments: ProductAttachment[] }) { return trackClientStateSave(key, () => request(`${base}/client-state`, "PUT", { key, value })); },
   queue(id: string, expectedTurnId: string, input: ConversationTurnInput) {
     const payload = isTauriRuntime() ? toTauriTurnInput(input) : input;
     return request(`${base}/${encodeURIComponent(id)}/queue`, "POST", { expectedTurnId, input: payload });

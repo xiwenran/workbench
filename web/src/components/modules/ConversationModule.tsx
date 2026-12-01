@@ -5,8 +5,8 @@ import { knowledgeChatRequest, type KnowledgeChatRequest } from '../../lib/knowl
 import { LarkDocumentMessage } from "../LarkDocumentMessage.js";
 import { KnowledgePipelineReviewPanel } from "../KnowledgePipelineReviewPanel.js";
 import { AuxWorkerTaskPanel } from "../AuxWorkerConnectionPanel.js";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type MouseEvent, type KeyboardEvent, type ClipboardEvent, type CSSProperties, type ReactNode } from "react";
-import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink, ConversationTurnInput, NativeSkill } from "@core/conversation-types.js";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type KeyboardEvent, type ClipboardEvent, type CSSProperties, type ReactNode } from "react";
+import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink, ConversationTurnInput, ConversationTurnResult, NativeSkill } from "@core/conversation-types.js";
 import type { OpenedHistoryDraft } from "../../lib/project-content-api.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { conversationApi, onConversationContinued, OPEN_LINKED_CONVERSATION, type ConversationPreferences, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
@@ -140,6 +140,22 @@ export function composerSource(source:ComposerDraftSource): import("@core/conver
   const userRanges:Array<{start:number;end:number}>=[];
   for(let n=0;n<source.text.length;){if(source.mask[n]!=="1"){n++;continue;}const start=n;while(source.mask[n]==="1")n++;userRanges.push({start,end:n});}
   return {text:source.text,userRanges};
+}
+
+type ConversationDraft = Parameters<typeof conversationApi.saveClientState>[1];
+type SharedDraft = ConversationDraft & { source?: ComposerDraftSource };
+const desktopDrafts = new Map<string, SharedDraft>();
+const desktopDraftListeners = new Set<() => void>();
+const desktopDraftTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function subscribeDesktopDrafts(listener: () => void) {
+  desktopDraftListeners.add(listener);
+  return () => { desktopDraftListeners.delete(listener); };
+}
+
+function sameDraft(left: ConversationDraft, right: ConversationDraft) {
+  return left.draft === right.draft && JSON.stringify(left.controls) === JSON.stringify(right.controls)
+    && JSON.stringify(left.attachments ?? []) === JSON.stringify(right.attachments ?? []);
 }
 
 export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onCaptureOutcome, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, onReviewPipelineTopic, onKnowledgeRequest, embedded = false, reopenUnfinishedOnEntry = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, emptyTitle, emptyMessage, productTemplates = [], onClearProductTemplate, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope, controlledWorkflow, productConversation }: {
@@ -318,6 +334,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const draftCache = useRef<Record<string, { draft: string; controls?: ConversationControls; attachments?: NonNullable<ConversationTurnInput["attachments"]> }>>({});
   const productDraftScope = productConversation ? `product:${productConversation.task}:` : "";
   const draftKey = threadId || `new:${productDraftScope}${workflow ? workflow.kind + ":" + workflow.tool + ":" : draftScope ? draftScope + ':' : ""}${cwd}`;
+  const sharedDraftKey = isTauriRuntime() ? threadId : "";
+  const sharedDraft = useSyncExternalStore(subscribeDesktopDrafts, () => desktopDrafts.get(sharedDraftKey));
+  const observedDraft = useRef<{ key: string; shared: SharedDraft | undefined; local: ConversationDraft; sending: boolean } | null>(null);
   const productLaunch = useRef<{ key: string; requestId: string } | null>(null);
   const productSubmission = useRef<{ key: string; submissionId: string } | null>(null);
   const productMaterials = useRef<{ threadId: string; files: ProductAttachment[] } | null>(null);
@@ -330,6 +349,16 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (native?.threadId !== key) return conversationApi.saveClientState(key, value);
     const { attachments } = nativeProductTurn({ text: value.draft, attachments: value.attachments }, native.files);
     return conversationApi.saveProductDraft(key, { ...value, attachments });
+  }
+  function shareDesktopDraft(key: string, value: SharedDraft) {
+    desktopDrafts.set(key, value);
+    for (const listener of desktopDraftListeners) listener();
+    clearTimeout(desktopDraftTimers.get(key));
+    const { source: _source, ...stored } = value;
+    desktopDraftTimers.set(key, setTimeout(() => {
+      desktopDraftTimers.delete(key);
+      void persistDraft(key, stored).catch(cause => setError(`草稿未保存：${conversationError(cause)}`));
+    }, 400));
   }
   const newChatCwd=useRef(cwd);
   useEffect(()=>{if(!threadId)newChatCwd.current=cwd;},[threadId,cwd]);
@@ -580,17 +609,65 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     return () => { active = false; };
   }, []);
   useEffect(() => {
-    if (!clientStateLoaded || draftOwner !== draftKey || working) return;
+    if (!clientStateLoaded || draftOwner !== draftKey || working || sharedDraftKey) return;
     const value = { draft, controls, attachments };
     if(draftSource.current.text===draft)sourceCache.current.set(draftKey,draftSource.current);
     draftCache.current[draftKey] = value;
     const timer = setTimeout(() => { void persistDraft(draftKey, value).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`)); }, 400);
     return () => clearTimeout(timer);
-  }, [draftKey, draftOwner, draft, controls, attachments, clientStateLoaded, working]);
+  }, [draftKey, draftOwner, draft, controls, attachments, clientStateLoaded, working, sharedDraftKey]);
+  useLayoutEffect(() => {
+    if (!sharedDraftKey || !clientStateLoaded || draftOwner !== sharedDraftKey) {
+      observedDraft.current = null;
+      return;
+    }
+    const prior = observedDraft.current?.key === sharedDraftKey ? observedDraft.current : null;
+    // While a send is pending, keep the last intact draft available to the other entry.
+    if (working) {
+      if (prior) prior.sending = true;
+      return;
+    }
+    const local = { draft, controls, attachments };
+    if (sharedDraft && sharedDraft !== prior?.shared) {
+      let value = sharedDraft;
+      if (prior?.sending) {
+        const draftWasEdited = sharedDraft.draft !== prior.local.draft;
+        const attachmentsWereEdited = JSON.stringify(sharedDraft.attachments) !== JSON.stringify(prior.local.attachments);
+        value = {
+          draft: draftWasEdited ? sharedDraft.draft : draft,
+          source: draftWasEdited ? sharedDraft.source : draftSource.current,
+          attachments: attachmentsWereEdited ? sharedDraft.attachments : attachments,
+          controls: controls.mode !== prior.local.controls?.mode
+            ? { ...sharedDraft.controls, mode: controls.mode }
+            : sharedDraft.controls
+        };
+        if (!sameDraft(value, sharedDraft)) shareDesktopDraft(sharedDraftKey, value);
+        else value = sharedDraft;
+      }
+      draftCache.current[sharedDraftKey] = value;
+      if (value.source) sourceCache.current.set(sharedDraftKey, value.source);
+      else sourceCache.current.delete(sharedDraftKey);
+      restoreDraft(value.draft, sharedDraftKey);
+      if (!sameDraft(value, local)) {
+        setAttachments(value.attachments ?? []);
+        setControlsByThread(old => ({ ...old, [sharedDraftKey]: value.controls ?? EMPTY_CONTROLS }));
+      }
+      observedDraft.current = { key: sharedDraftKey, shared: value, local: value, sending: false };
+      return;
+    }
+    const finishedSending = prior?.sending;
+    if (prior) prior.sending = false;
+    if ((!active && !finishedSending) || (prior && sameDraft(local, prior.local))) return;
+    const value: SharedDraft = { ...local, source: draftSource.current.text === draft ? draftSource.current : undefined };
+    draftCache.current[sharedDraftKey] = value;
+    if (value.source) sourceCache.current.set(sharedDraftKey, value.source);
+    observedDraft.current = { key: sharedDraftKey, shared: value, local, sending: false };
+    shareDesktopDraft(sharedDraftKey, value);
+  });
   useEffect(() => {
     if (!clientStateLoaded || draftOwner === draftKey) return;
     const previous = draftCache.current[draftOwner];
-    if (previous) void persistDraft(draftOwner, previous).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`));
+    if (previous && !(isTauriRuntime() && !draftOwner.startsWith("new:"))) void persistDraft(draftOwner, previous).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`));
     restoreDraft(draftCache.current[draftKey]?.draft ?? "",draftKey);
     setAttachments(draftCache.current[draftKey]?.attachments ?? []);
     setSelectedSkills([]);
@@ -1052,7 +1129,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       if (draftOwner === draftKey) {
         const value = { draft, controls, attachments };
         draftCache.current[draftOwner] = value;
-        if(clientStateLoaded)void persistDraft(draftOwner, value).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`));
+        if (clientStateLoaded && !(isTauriRuntime() && threadId)) void persistDraft(draftOwner, value).catch((cause) => setError(`草稿未保存：${conversationError(cause)}`));
       }
       restoreDraft(draftCache.current[targetKey]?.draft ?? "",targetKey); setAttachments(draftCache.current[targetKey]?.attachments ?? []);
       setDraftOwner(targetKey);
@@ -1161,11 +1238,14 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           return draftSource.current.text;
         });
       } else {
-        const value = draftCache.current[owner];
-        const restored = restore(value?.draft ?? "", sourceCache.current.get(owner));
+        const shared = isTauriRuntime() ? desktopDrafts.get(owner) : undefined;
+        const value = shared ?? draftCache.current[owner];
+        if (shared?.draft === sent.text) return;
+        const restored = restore(value?.draft ?? "", shared?.source ?? sourceCache.current.get(owner));
         sourceCache.current.set(owner, restored);
         draftCache.current[owner] = { ...value, draft: restored.text };
-        void persistDraft(owner, draftCache.current[owner]).catch(cause => setError(`草稿未保存：${conversationError(cause)}`));
+        if (shared) shareDesktopDraft(owner, { ...value, draft: restored.text, source: restored });
+        else void persistDraft(owner, draftCache.current[owner]).catch(cause => setError(`草稿未保存：${conversationError(cause)}`));
       }
     };
   }
@@ -1265,9 +1345,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       const sentThreadId = id;
       const sentPending = pending;
       const productInput = productConversation ? nativeProductTurn(input, productFiles(id)) : undefined;
-      let submissionId = controlledWorkflow ? undefined : globalThis.crypto?.randomUUID?.();
+      let submissionId: string | undefined = controlledWorkflow ? undefined : globalThis.crypto?.randomUUID?.();
       if (productInput && submissionId) {
-        const key = JSON.stringify([id, productInput.text, productInput.attachments, productInput.execution]);
+        const key = JSON.stringify([id, productInput.text, productInput.attachments, productInput.execution, productInput.workingMode]);
         if (productSubmission.current?.key !== key) productSubmission.current = { key, submissionId };
         submissionId = productSubmission.current.submissionId;
       }
@@ -1295,11 +1375,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         onClearProductTemplate?.();
       };
       if (submissionId) pendingSubmission.current = { id: submissionId, threadId: id, accept };
-      const started = controlledWorkflow ? await controlledWorkflow.send(input.text)
+      const started: ConversationTurnResult & { warning?: string } = controlledWorkflow ? await controlledWorkflow.send(input.text)
         : productInput ? await conversationApi.sendProduct(id, productInput, submissionId)
         : await conversationApi.send(id, controllerContinuation || chatAnalysis ? { text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : input, submissionId);
       accept(started.turnId);
       if (epoch !== threadEpoch.current) return;
+      if (started.warning) setNotice(started.warning);
       if (started.execution) setLastExecution(started.execution);
 
     } catch (cause) {
@@ -1875,7 +1956,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         active={active} approval={pendingQuestion} onRespond={input => respond(pendingQuestion, input)} />}
       {!independentExecutor && !controllerUnavailable && <div className="conversation__composer">
         <div className="conversation__workspace" ref={directoryAnchor}>
-          <button type="button" className="conversation__cwd-trigger" title={cwd} aria-haspopup="menu" aria-expanded={directoryMenuOpen} disabled={embedded || !!preparation || !!chatAnalysis} onClick={() => { mainRef.current?.querySelectorAll(".conversation__composer details[open]").forEach(node => node.removeAttribute("open")); setDirectoryMenuOpen(!directoryMenuOpen); setSkillMenuOpen(false); setConversationMenu(null); }}><span aria-hidden="true">▱</span><span>{directoryLabel(cwd) || "选择项目"}</span><span aria-hidden="true">⌄</span></button>
+          {embedded ? <span className="conversation__workspace-label" title={cwd}>{directoryLabel(cwd)}</span>
+            : <button type="button" className="conversation__cwd-trigger" title={cwd} aria-haspopup="menu" aria-expanded={directoryMenuOpen} disabled={!!preparation || !!chatAnalysis} onClick={() => { mainRef.current?.querySelectorAll(".conversation__composer details[open]").forEach(node => node.removeAttribute("open")); setDirectoryMenuOpen(!directoryMenuOpen); setSkillMenuOpen(false); setConversationMenu(null); }}><span aria-hidden="true">▱</span><span>{directoryLabel(cwd) || "选择项目"}</span><span aria-hidden="true">⌄</span></button>}
           {!embedded && <small className="conversation__cwd-status">{threadId ? "当前会话目录" : "新聊天保存到此项目"}</small>}
           {moduleActions}
         {directoryMenuOpen && !chatAnalysis && !embedded && <div className="conversation__cwd-menu" role="group" aria-label="切换工作目录" onKeyDown={(event) => { if (event.key === "Escape") setDirectoryMenuOpen(false); }}>
