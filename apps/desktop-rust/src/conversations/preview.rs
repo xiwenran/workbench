@@ -73,6 +73,22 @@ impl SelectedImages {
         if !super::is_thread_id(thread) {
             return Err("附件会话编号无效".into());
         }
+        self.issue_selection(thread, path)
+    }
+
+    pub(crate) fn issue_for_composer(&self, thread: &str, draft_owner: Option<&str>, path: &Path) -> Result<uuid::Uuid, Box<dyn Error>> {
+        if thread.is_empty() { self.issue_selection(&Self::draft_scope(draft_owner.unwrap_or_default())?, path) }
+        else { self.issue(thread, path) }
+    }
+
+    fn draft_scope(owner: &str) -> Result<String, Box<dyn Error>> {
+        if !owner.starts_with("new:") || owner.len() > 4096 || owner.chars().any(char::is_control) {
+            return Err("草稿归属无效".into());
+        }
+        Ok(format!("draft:{:x}", Sha256::digest(owner.as_bytes())))
+    }
+
+    fn issue_selection(&self, thread: &str, path: &Path) -> Result<uuid::Uuid, Box<dyn Error>> {
         if !path.is_absolute()
             || path.to_str().is_none_or(denied)
             || dunce::canonicalize(path)? != path
@@ -92,17 +108,67 @@ impl SelectedImages {
             identity,
             digest: Sha256::digest(bytes).into(),
         };
+        Ok(uuid::Uuid::parse_str(&self.save_grant(grant, None)?)?)
+    }
+
+    fn save_grant(&self, mut grant: SelectedImage, moved: Option<(&str, &str)>) -> Result<String, Box<dyn Error>> {
         let mut slot = self.grants.lock().map_err(|_| "附件预览状态不可用")?;
         self.load(&mut slot)?;
         let mut next = slot.as_ref().expect("loaded image selections").clone();
-        next.retain(|old| old.thread != thread || old.path != path);
+        if let Some((scope, token)) = moved {
+            if !next.iter().any(|old| old.thread == scope && old.token == token && old.path == grant.path) {
+                return Err("草稿图片选择已经撤销".into());
+            }
+        }
+        if grant.thread.starts_with("draft:") {
+            if let Some(previous) = next.iter().find(|old| old.thread == grant.thread && old.path == grant.path) {
+                grant.token = previous.token.clone();
+            }
+        }
+        next.retain(|old| (old.thread != grant.thread || old.path != grant.path)
+            && !moved.is_some_and(|(scope, token)| old.thread == scope && old.token == token));
         if next.len() >= MAX_SELECTIONS {
             next.pop_front();
         }
+        let token = grant.token.clone();
         next.push_back(grant);
         crate::workspace::write_json(&self.path, &json!(next))?;
         *slot = Some(next);
         Ok(token)
+    }
+
+    pub(crate) fn adopt_sent_draft_image(&self, thread: &str, owner: &str, token: &str, path: &Path) -> Result<(), Box<dyn Error>> {
+        if !super::is_thread_id(thread) { return Err("附件会话编号无效".into()); }
+        let scope = Self::draft_scope(owner)?;
+        let token = uuid::Uuid::parse_str(token)?.to_string();
+        if let Some(mut selected) = self.find(&scope, |grant| grant.path == path && grant.token == token)? {
+            Self::read_grant(&selected)?;
+            selected.thread = thread.to_owned();
+            selected.token = uuid::Uuid::new_v4().to_string();
+            self.save_grant(selected, Some((&scope, &token)))?;
+        } else {
+            return Err("未找到本次选择的草稿图片".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn read_draft(&self, owner: &str, token: &str) -> Result<Preview, Box<dyn Error>> {
+        self.read(&Self::draft_scope(owner)?, token)
+    }
+
+    pub(crate) fn discard_draft(&self, owner: &str, token: &str) -> Result<(), Box<dyn Error>> {
+        let scope = Self::draft_scope(owner)?;
+        let token = uuid::Uuid::parse_str(token)?.to_string();
+        let mut slot = self.grants.lock().map_err(|_| "附件预览状态不可用")?;
+        self.load(&mut slot)?;
+        let mut next = slot.as_ref().expect("loaded image selections").clone();
+        let count = next.len();
+        next.retain(|grant| grant.thread != scope || grant.token != token);
+        if count != next.len() {
+            crate::workspace::write_json(&self.path, &json!(next))?;
+            *slot = Some(next);
+        }
+        Ok(())
     }
 
     pub fn read(&self, thread: &str, token: &str) -> Result<Preview, Box<dyn Error>> {

@@ -46,8 +46,8 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 crc32fast = "=1.5.0"
 objc2 = "=0.6.4"
-objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "objc2", "CFCGTypes"] }
-objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "objc2", "CGColorSpace"] }
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "objc2", "CFCGTypes", "CFArray", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "objc2", "CGColorSpace", "CGWindow"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSData", "NSError", "NSFileManager", "NSString", "NSURL"] }
 
 [target.'cfg(windows)'.dependencies]

@@ -58,6 +58,8 @@ pub(super) async fn handle(
         Action::Captions(id) => {
             subtitles::import(&backend, &project, &id, &data).map(|value| (StatusCode::OK, value))
         }
+        Action::AddTopic(id) => add_topic(&backend, &project, &id, &data)
+            .map(|value| (StatusCode::OK, value)),
         _ => unreachable!("read action dispatched as a mutation"),
     })
     .await
@@ -299,12 +301,7 @@ fn mutate(
 
 fn writable_project(backend: &Backend, id: &str) -> Result<(PathBuf, Identity), Failure> {
     let path = project_root(backend, id)?;
-    let projects = backend
-        .engine
-        .app_data
-        .parent()
-        .ok_or(NOT_WRITABLE)?
-        .join("projects");
+    let projects = backend.workspace.project_storage_root();
     let fixed = path == projects.join("业务资料/视频制作")
         && backend
             .workspace
@@ -315,10 +312,49 @@ fn writable_project(backend: &Backend, id: &str) -> Result<(PathBuf, Identity), 
                     .as_str()
                     .is_some_and(|saved| Path::new(saved) == path)
             });
-    if !fixed && path.parent() != Some(projects.as_path()) {
+    if !fixed && path.parent() != Some(projects) {
         return Err(NOT_WRITABLE);
     }
     directory_identity(&path).map(|identity| (path, identity))
+}
+
+fn add_topic(backend: &Backend, project: &str, id: &str, input: &Value) -> Result<Value, Failure> {
+    use crate::workspace::research::{read_active, Read};
+    let job_id = input["jobId"].as_str().filter(|id| is_thread_id(id)).ok_or(BAD_INPUT)?;
+    let index = input["index"].as_u64().and_then(|value| usize::try_from(value).ok()).ok_or(BAD_INPUT)?;
+    let revision = revision(input["revision"].as_u64())?;
+    let radar = research_project(backend)?;
+    let job = read_active(&backend.workspace, &radar, Read::Job(job_id), None).map_err(|_| MISSING)?;
+    let item = job["items"].as_array().and_then(|items| items.get(index)).ok_or(MISSING)?;
+    let text = item["text"].as_str().filter(|text| !text.trim().is_empty())
+        .ok_or((StatusCode::BAD_REQUEST, "该采集记录尚未取得正文，请补充原文后使用"))?;
+    let title = item["title"].as_str().filter(|title| !title.trim().is_empty()
+        && title.encode_utf16().count() <= 300).ok_or(BAD_INPUT)?;
+    let author = item["author"].as_str().unwrap_or("未取得");
+    let observed = job["createdAt"].as_str().ok_or(INVALID)?;
+    let text = format!("来源作者：{author}\n采集时间：{observed}\n\n{text}");
+    if text.encode_utf16().count() > 100_000 {
+        return Err((StatusCode::BAD_REQUEST, "资料正文过长，请先选择相关段落"));
+    }
+    let mut source = json!({"id":Uuid::new_v4().to_string(),"kind":"text","title":title,
+        "text":text,"sha256":format!("{:x}", Sha256::digest(text.as_bytes()))});
+    if let Some(raw) = item["url"].as_str().filter(|raw| !raw.is_empty()) {
+        let parsed = tauri::Url::parse(raw).ok().filter(|url| {
+            matches!(url.scheme(), "http" | "https") && url.username().is_empty() && url.password().is_none()
+        }).ok_or(BAD_INPUT)?;
+        source["kind"] = json!("link");
+        source["url"] = json!(parsed.as_str());
+    }
+    mutate(backend, project, id, revision, |saved, _| {
+        let sources = saved["sources"].as_array_mut().ok_or(INVALID)?;
+        if sources.len() >= 50 || sources.iter().filter_map(|item| item["text"].as_str())
+            .map(|text| text.encode_utf16().count()).sum::<usize>() + text.encode_utf16().count() > 300_000
+        {
+            return Err((StatusCode::BAD_REQUEST, "本条资料量过大，请先选择相关段落"));
+        }
+        sources.push(source);
+        Ok(None)
+    })
 }
 
 fn directory_identity(path: &Path) -> Result<Identity, Failure> {

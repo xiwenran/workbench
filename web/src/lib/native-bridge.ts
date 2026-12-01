@@ -14,9 +14,12 @@ export interface TuyanDesktopBridge {
   rongjingExportDirectory?(scope: "batch-output" | "office-output"): Promise<string | null>;
   selectInput?(options: { mode: "files" | "directory"; title?: string; defaultPath?: string; accept?: string; multiple?: boolean; maxBytes?: number; rongjingScope?: "batch-input" | "office-input" }): Promise<{ directory: string | null; files: { name: string; relativePath: string; data: Uint8Array }[] } | null>;
   selectConversationFiles?(kind?: "files" | "folders"): Promise<string[]>;
+  selectDraftAttachments?(kind: "files" | "folders", owner: string): Promise<Array<{ path: string; previewToken?: string }>>;
   clipboardFilePath?(file: File): string;
   saveClipboardFile?(name: string, mime: string, data: Uint8Array): Promise<string>;
+  importClipboardAttachment?(file: File, threadId: string): Promise<{ path: string; name: string; type: "localImage" | "mention" }>;
   saveConversationImage?(dataUrl: string, kind: "sketch" | "snapshot"): Promise<string | null>;
+  saveDraftConversationImage?(dataUrl: string, kind: "sketch" | "snapshot", owner: string): Promise<{ path: string; previewToken?: string } | null>;
   listSnapshotWindows?(): Promise<Array<{ token: string; name: string }>>;
   captureSnapshotWindow?(token: string): Promise<string>;
   cancelSnapshotSelection?(): Promise<void>;

@@ -24,7 +24,46 @@ extern "C" {
     fn CGRequestScreenCaptureAccess() -> bool;
 }
 
-pub(crate) fn capture() -> Result<Option<Vec<u8>>, Box<dyn Error>> {
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct SnapshotWindow {
+    pub id: u32,
+    pub pid: u32,
+    pub name: String,
+}
+
+pub(crate) fn windows() -> Result<Vec<SnapshotWindow>, Box<dyn Error>> {
+    use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
+    use objc2_core_graphics::*;
+    if !unsafe { CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() } {
+        return Err("请允许工作台使用系统屏幕录制权限，再选择应用窗口".into());
+    }
+    let entries = CGWindowListCopyWindowInfo(
+        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements, 0
+    ).ok_or("未取得应用窗口列表")?;
+    // This API returns an array of CoreFoundation dictionaries with string keys.
+    let entries = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(entries) };
+    Ok(entries.iter().filter_map(|value| {
+        let row = value.downcast::<CFDictionary>().ok()?;
+        let row = unsafe { CFRetained::cast_unchecked::<CFDictionary<CFString, CFType>>(row) };
+        let get = |key: &CFString| row.get(key);
+        let number = |key| get(key)?.downcast::<CFNumber>().ok()?.as_i64();
+        let string = |key| get(key)?.downcast::<CFString>().ok().map(|text| text.to_string());
+        let (id, pid, layer, owner, title) = unsafe { (
+            u32::try_from(number(kCGWindowNumber)?).ok()?,
+            u32::try_from(number(kCGWindowOwnerPID)?).ok()?,
+            number(kCGWindowLayer)?,
+            string(kCGWindowOwnerName)?,
+            string(kCGWindowName).filter(|name| !name.trim().is_empty()),
+        ) };
+        if layer != 0 || !matches!(id, 1..) || pid == std::process::id() || owner.trim().is_empty() {
+            return None;
+        }
+        let name = title.map_or(owner.clone(), |title| format!("{owner} — {title}"));
+        Some(SnapshotWindow { id, pid, name: name.chars().filter(|ch| !ch.is_control()).take(180).collect() })
+    }).take(120).collect())
+}
+
+pub(crate) fn capture(choice: Option<SnapshotWindow>) -> Result<Option<Vec<u8>>, Box<dyn Error>> {
     struct Selection;
     impl Drop for Selection {
         fn drop(&mut self) {
@@ -42,8 +81,16 @@ pub(crate) fn capture() -> Result<Option<Vec<u8>>, Box<dyn Error>> {
         .prefix("workbench-snapshot-")
         .tempdir()?;
     let path = temp.path().join("snapshot.png");
-    let mut picker = Command::new("/usr/sbin/screencapture")
-        .args(["-i", "-w", "-o", "-x", "-t", "png"])
+    let mut command = Command::new("/usr/sbin/screencapture");
+    if let Some(choice) = &choice {
+        if !windows()?.iter().any(|window| window.id == choice.id && window.pid == choice.pid) {
+            return Err("窗口已关闭或已变化，请重新选择".into());
+        }
+        command.args(["-l", &choice.id.to_string()]);
+    } else {
+        command.args(["-i", "-w"]);
+    }
+    let mut picker = command.args(["-o", "-x", "-t", "png"])
         .arg(&path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -61,6 +108,11 @@ pub(crate) fn capture() -> Result<Option<Vec<u8>>, Box<dyn Error>> {
         }
         std::thread::sleep(Duration::from_millis(40));
     };
+    if let Some(choice) = &choice {
+        if !windows()?.iter().any(|window| window.id == choice.id && window.pid == choice.pid) {
+            return Err("窗口在读取快照时关闭或变化，请重新选择".into());
+        }
+    }
     let input = match open_read_only(&path) {
         Ok(input) if input.metadata()?.is_file() && status.success() => input,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -93,6 +145,7 @@ pub(crate) fn save(
     path: &Path,
     bytes: &[u8],
     thread: &str,
+    draft_owner: Option<&str>,
     images: &SelectedImages,
 ) -> Result<Value, Box<dyn Error>> {
     if bytes.len() > MAX_BYTES || image_mime(bytes) != Some("image/png") {
@@ -135,7 +188,7 @@ pub(crate) fn save(
         return Err("图片保存目录已变化，图片未加入草稿".into());
     }
     let token = images
-        .issue(thread, &target)
+        .issue_for_composer(thread, draft_owner, &target)
         .ok()
         .map(|token| token.to_string());
     Ok(json!({"type":"localImage","path":target,"name":name,"previewToken":token}))
@@ -155,8 +208,27 @@ fn snapshot_keeps_the_selected_png_and_never_replaces_an_existing_file() {
     let images = SelectedImages::open(&root);
     let output = root.join("窗口截图.png");
     let thread = "00000000-0000-4000-8000-000000000001";
-    let attachment = save(&output, &png, thread, &images).unwrap();
+    let attachment = save(&output, &png, thread, None, &images).unwrap();
     assert_eq!(attachment["type"], "localImage");
-    assert!(save(&output, &png, thread, &images).is_err());
+    assert!(save(&output, &png, thread, None, &images).is_err());
     assert_eq!(std::fs::read(output).unwrap(), png);
+    let draft_path = root.join("草稿.png");
+    let owner = "new:/fixture";
+    let draft = save(&draft_path, &png, "", Some(owner), &images).unwrap();
+    let token = draft["previewToken"].as_str().unwrap();
+    let restarted = SelectedImages::open(&root);
+    assert!(restarted.read_draft(owner, token).is_ok());
+    assert_eq!(images.issue_for_composer("", Some(owner), &draft_path).unwrap().to_string(), token);
+    assert!(images.read_draft(owner, token).is_ok());
+    assert!(restarted.read_draft("new:other", token).is_err());
+    assert!(images.read(thread, token).is_err());
+    assert!(images.read_path(thread, draft_path.to_str().unwrap()).unwrap().is_none());
+    assert!(images.adopt_sent_draft_image(thread, "new:other", token, &draft_path).is_err());
+    images.adopt_sent_draft_image(thread, owner, token, &draft_path).unwrap();
+    assert!(images.read_path(thread, draft_path.to_str().unwrap()).unwrap().is_some());
+    assert!(images.read_draft(owner, token).is_err());
+    let canceled = images.issue_for_composer("", Some(owner), &draft_path).unwrap().to_string();
+    images.discard_draft(owner, &canceled).unwrap();
+    assert!(images.adopt_sent_draft_image(thread, owner, &canceled, &draft_path).is_err());
+    assert!(images.read_path(thread, draft_path.to_str().unwrap()).unwrap().is_some());
 }

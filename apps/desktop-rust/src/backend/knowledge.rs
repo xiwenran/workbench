@@ -6,13 +6,14 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, sync::Arc};
 
-pub(super) enum Update { Activate, Revoke, Sort, Reference, EditPreview, EditConfirm, SaveDraft, Annotate, Reading, BrowseAttachments, PreviewAttachment, ConfirmAttachment, ReconcileAttachment }
+pub(super) enum Update { Activate, Revoke, Sort, UsageRules, Reference, EditPreview, EditConfirm, SaveDraft, Annotate, Reading, BrowseAttachments, PreviewAttachment, ConfirmAttachment, ReconcileAttachment }
 
 pub(super) async fn update(backend: Arc<Backend>, operation: Update, body: Incoming) -> Response<Body> {
     let limit = match &operation {
         Update::EditPreview | Update::SaveDraft => 8 * 1024 * 1024,
         Update::Reference | Update::Annotate => 256 * 1024,
         Update::PreviewAttachment => 64 * 1024,
+        Update::UsageRules => 128 * 1024,
         _ => 8 * 1024,
     };
     let body = match Limited::new(body, limit).collect().await {
@@ -29,6 +30,7 @@ pub(super) async fn update(backend: Arc<Backend>, operation: Update, body: Incom
         let fields = value.as_object().ok_or("知识库设置必须是对象")?;
         match operation {
             Update::SaveDraft => knowledge::drafts::save(app_data, &value),
+            Update::UsageRules => knowledge::save_usage_rules(app_data, &value),
             Update::Annotate => knowledge::notes::update(app_data, &value),
             Update::Reading => knowledge::reading::update(app_data, &value),
             Update::BrowseAttachments => knowledge::attachments::browse(&backend.workspace, app_data, &value),
@@ -82,6 +84,13 @@ pub(super) async fn handle(backend: Arc<Backend>, uri: &Uri) -> Response<Body> {
         let app_data = &backend.engine.app_data;
         if path == "/api/knowledge/libraries" {
             return knowledge::libraries(app_data).map(|rows| json_response(StatusCode::OK, rows));
+        }
+        if path == "/api/knowledge/usage-rules" {
+            if fields.keys().any(|name| name != "source") {
+                return Err("知识库规则参数无效".into());
+            }
+            return knowledge::usage_rules(app_data, fields.get("source").map_or("obsidian", String::as_str))
+                .map(|rules| json_response(StatusCode::OK, serde_json::json!({"rules":rules})));
         }
         let read = |name: &str| fields.get(name).map(String::as_str).filter(|value| !value.is_empty()).ok_or("知识库参数不完整");
         let (id, scope) = (read("libraryId")?, read("scope")?);

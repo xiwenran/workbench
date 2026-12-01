@@ -171,7 +171,7 @@ pub(in crate::backend) async fn create(backend: Arc<Backend>, body: Incoming) ->
         Err(reply) => return reply,
     };
     respond("准备清单保存未完成", move || {
-        prepare(&backend, request, None, &|| Ok(()))
+        prepare(&backend, request, None, false, &|| Ok(()))
     })
     .await
 }
@@ -247,10 +247,10 @@ pub(in crate::backend::publishing) fn conversation_prepare(
     let scan = super::scan_for_preparation(backend, project, platforms)?;
     let id = scan.snapshot["scanId"].as_str().ok_or("飞书排期缺少扫描编号")?.to_owned();
     prepare(backend, Create { project_id: project.into(), request_id: Uuid::new_v4().to_string(),
-        scan_id: id, records }, Some(scan), alive)
+        scan_id: id, records }, Some(scan), false, alive)
 }
 
-fn prepare(backend: &Backend, mut input: Create, independent: Option<super::Stored>,
+fn prepare(backend: &Backend, mut input: Create, independent: Option<super::Stored>, automatic: bool,
     alive: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
     alive()?;
@@ -381,7 +381,13 @@ fn prepare(backend: &Backend, mut input: Create, independent: Option<super::Stor
     if let Some(existing) = plan_file(&store.dir, &input.project_id, &input.request_id)? {
         return existing.replay(&input.scan_id, &input.records);
     }
-    reject_overlap(&read_files(&store.dir, &input.project_id)?, &plan)?;
+    let mut plans = read_files(&store.dir, &input.project_id)?;
+    if automatic {
+        // Older automatic revisions are retained for receipts. Explicit preparations still reserve
+        // their original records and cannot be replaced by discovery.
+        plans.retain(|older| !scheduler::discovery::is_automatic(older));
+    }
+    reject_overlap(&plans, &plan)?;
     store.write(&plan, false, verify)?;
     Ok(plan.view())
 }

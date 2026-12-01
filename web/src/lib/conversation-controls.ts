@@ -17,14 +17,29 @@ export function runtimeEvent(state: RuntimeState, event: ConversationEvent): Run
   if (event.method === "model/rerouted" && typeof p.toModel === "string" && (!state.turnId || state.turnId === id)) return {
     ...state, rerouted: { from: String(p.fromModel ?? ""), to: p.toModel, reason: String(p.reason ?? "") }
   };
-  if (event.method === "turn/started") return { ...state, turnId: id, busy: true, rerouted: null };
-  if (item?.type === "contextCompaction" && event.method === "item/started") return { ...state, compaction: "running", compactionTurnId: id, busy: true };
-  if (item?.type === "contextCompaction" && event.method === "item/completed") return { ...state, compaction: "running", compactionTurnId: id };
+  if (event.method === "turn/started") return { ...state, turnId: id, busy: true, rerouted: null,
+    compactionTurnId: state.compaction === "requested" ? id : state.compactionTurnId };
+  if (item?.type === "contextCompaction" && event.method === "item/started" && (!state.turnId || state.turnId === id)) {
+    return { ...state, compaction: "running", compactionTurnId: id, busy: true };
+  }
+  if (item?.type === "contextCompaction" && event.method === "item/completed" && (!state.turnId || state.turnId === id)) {
+    return { ...state, compaction: "completed", compactionTurnId: id };
+  }
   if (event.method === "turn/completed" && (!state.turnId || state.turnId === id)) return {
-    ...state, busy: false, compaction: state.compactionTurnId === id || state.compaction === "requested"
-      ? turn?.status === "completed" ? "completed" : "failed" : state.compaction
+    ...state, busy: false, compaction: runtimeCompactionResult(state, id, turn?.status)
   };
   return state;
+}
+
+function runtimeCompactionResult(state: RuntimeState, id: string, status?: string): RuntimeState["compaction"] {
+  return id && state.compactionTurnId === id && ["requested", "running"].includes(state.compaction)
+    ? status === "completed" ? "completed" : "failed" : state.compaction;
+}
+
+export function runtimeTerminalTurn(state: RuntimeState, turn: { id: string; status: string }): RuntimeState {
+  if (state.turnId !== turn.id && state.compactionTurnId !== turn.id) return state;
+  return { ...state, busy: state.turnId && state.turnId !== turn.id ? state.busy : false,
+    compaction: runtimeCompactionResult(state, turn.id, turn.status) };
 }
 export function contextLabel(usage: Usage | null): string {
   if (!usage) return "上下文：尚未取得用量";

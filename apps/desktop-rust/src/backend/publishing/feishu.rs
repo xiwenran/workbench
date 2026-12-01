@@ -958,6 +958,16 @@ fn tenant_token(
     id_field(&reply.data["tenant_access_token"]).ok_or_else(|| "飞书未返回有效访问令牌".into())
 }
 
+pub(super) fn verify_connection(backend: &Backend) -> Result<(), String> {
+    let (profile, generation) = connection::resolve(backend, Platform::Xiaohongshu)
+        .or_else(|_| connection::resolve(backend, Platform::Douyin))?;
+    tenant_token(&profile, &transport::post)?;
+    if !connection::unchanged(backend, generation) {
+        return Err("飞书连接已变化，请重新检查".into());
+    }
+    Ok(())
+}
+
 fn ensure_success(reply: &Reply, message: &str) -> Result<(), String> {
     if (200..300).contains(&reply.status) && reply.data["code"] == 0 {
         return Ok(());

@@ -84,12 +84,33 @@ impl Sender {
         alias: &str,
         guard: &impl Fn() -> Result<(), String>,
     ) -> Result<String, String> {
-        let rows = read_account_rows(&self.profile, |url, key| {
+        let request = |url: &Url, key: &str| {
             guard()?;
             self.current(backend)?;
             get_yixiaoer(url, key)
-        })?;
-        let author = validate_account(&rows, self.platform, &self.account_id, alias)?;
+        };
+        let rows = read_account_rows(&self.profile, request)?;
+        let account = validate_account(&rows, self.platform, &self.account_id, alias)?;
+        let author = if let Some(author) = super::json_id(&account["platformAuthorId"]) {
+            author
+        } else {
+            // The v2 listing can omit the platform UID. Recheck the same account on the older listing.
+            let legacy = super::read_account_rows_from(
+                &self.profile,
+                "/api/platform-accounts",
+                |url, key| {
+                    let mut url = url.clone();
+                    if url.path() == "/api/platform-accounts" {
+                        url.query_pairs_mut()
+                            .append_pair("platform", self.platform.name())
+                            .append_pair("loginStatus", "1");
+                    }
+                    request(&url, key)
+                },
+            )?;
+            let account = validate_account(&legacy, self.platform, &self.account_id, alias)?;
+            super::json_id(&account["platformAuthorId"]).ok_or("蚁小二缺少原平台账号身份")?
+        };
         guard()?;
         self.current(backend)?;
         Ok(author)
@@ -173,12 +194,12 @@ fn master_client(app_data: &Path) -> Result<Option<String>, String> {
     }
 }
 
-fn validate_account(
-    rows: &[Value],
+fn validate_account<'a>(
+    rows: &'a [Value],
     platform: Platform,
     account_id: &str,
     alias: &str,
-) -> Result<String, String> {
+) -> Result<&'a Value, String> {
     let original = rows
         .iter()
         .find(|row| super::json_id(&row["id"]).as_deref() == Some(account_id))
@@ -205,8 +226,7 @@ fn validate_account(
     {
         return Err("蚁小二原账号未登录或不可发布".into());
     }
-    super::json_id(&original["platformAuthorId"])
-        .ok_or_else(|| "蚁小二缺少原平台账号身份".into())
+    Ok(original)
 }
 
 fn response(reply: Reply) -> Result<Value, String> {

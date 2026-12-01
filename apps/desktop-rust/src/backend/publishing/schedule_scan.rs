@@ -374,6 +374,8 @@ fn project_row(
     };
     json!({"recordId":row["recordId"],"title":row["title"],"platform":key,
         "account":account,"publishTime":row["publishTime"],"publishTimeDisplay":row["publishTimeDisplay"],
+        "contentType":row["contentType"],
+        "channel":if key == "xiaohongshu" { row["xiaohongshuPublishChannel"].clone() } else { json!("蚁小二") },
         "recordFingerprint":row["recordFingerprint"],"status":classification,"reason":reason})
 }
 

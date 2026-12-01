@@ -240,3 +240,8 @@ test("MCP public result and collaboration states are readable; reasoning stays s
   assert.equal(timelineItemText({ type: "reasoning", text: "隐藏原始思考" }), "");
   assert.match(timelineItemText({ type: "imageGeneration", failure: { message: "生成失败" } }), /生成失败/);
 });
+test("原生回放的压缩记录保留已完成状态，即使后续会话中断", () => {
+  const turns = [{ id: "old", status: "interrupted", items: [{ id: "item-84", type: "contextCompaction" }] }];
+  const [saved] = timelineEntries(turns, emptyLiveTimeline());
+  assert.equal(saved?.item.status, "completed");
+});
