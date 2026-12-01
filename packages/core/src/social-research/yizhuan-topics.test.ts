@@ -9,12 +9,13 @@ test('手动合并、北京时间两档、重启去重与单平台失败保留�
   const folder = await mkdtemp(path.join(tmpdir(), 'workbench-topics-test-'));
   context.after(() => rm(folder, { recursive: true, force: true }));
   const file = path.join(folder, 'topics.json');
-  let now = Date.parse('2026-11-09T23:59:00+08:00');
+  let now = Date.parse('2026-11-10T07:59:00+08:00');
   let failXhs = false;
   const calls: { platform: string; trigger: string }[] = [];
   const make = () => new YizhuanTopics(file, async (args, trigger) => {
     const request = JSON.parse(args[2]!);
     assert.equal(request.intent, 'hot_topics');
+    assert.equal(request.forceRefresh, trigger === 'user_initiated' ? true : undefined);
     calls.push({ platform: request.platform, trigger });
     if (failXhs && request.platform === 'xiaohongshu') return { status: 'unsupported' };
     return { status: 'ok', data: { items: [{ title: '榜首', rank: 1, hot: 5 }, { title: '第二', rank: 2, hot: 100 }] } };
@@ -44,8 +45,32 @@ test('手动合并、北京时间两档、重启去重与单平台失败保留�
   assert.equal(calls.length, 12);
   assert.ok(calls.slice(4).every(call => call.trigger === 'automated'));
   now = Date.parse('2026-11-11T08:10:00+08:00');
-  assert.equal(source.runDue(), undefined);
+  await make().runDue();
+  assert.equal(calls.length, 16);
+  await source.runDue();
+  assert.equal(calls.length, 16);
   source.dispose();
+});
+
+test('定时刷新被工作台关闭打断后，同一档可在下次启动继续', async context => {
+  const folder = await mkdtemp(path.join(tmpdir(), 'workbench-topics-resume-'));
+  context.after(() => rm(folder, { recursive: true, force: true }));
+  const file = path.join(folder, 'topics.json');
+  const now = () => Date.parse('2026-11-11T20:30:00+08:00');
+  const source = new YizhuanTopics(file, async () => {
+    source.dispose();
+    return { status: 'empty' };
+  }, now);
+  await assert.rejects(source.runDue()!, { name: 'AbortError' });
+  let completed = 0;
+  const reopened = new YizhuanTopics(file, async () => {
+    completed++;
+    return { status: 'empty' };
+  }, now);
+  await reopened.runDue();
+  assert.equal(completed, 4);
+  assert.equal(reopened.runDue(), undefined);
+  reopened.dispose();
 });
 
 test('抖音和小红书评论绑定作品编号，续页保留原游标并说明上游不支持', async () => {
@@ -68,4 +93,14 @@ test('抖音和小红书评论绑定作品编号，续页保留原游标并说�
     { mode: 'comments', platform: 'xiaohongshu', workId: id, count: 20 },
     { mode: 'comments', platform: 'xiaohongshu', workId: id, count: 20, cursor: 'next' },
   ]);
+});
+
+test('评论请求断开后向易撰传递取消，并拒绝迟到的结果', async () => {
+  const request = new AbortController();
+  const source = new YizhuanTopics('/unused', async (_args, _trigger, signal) => {
+    request.abort();
+    assert.equal(signal.aborted, true);
+    return { status: 'empty' };
+  });
+  await assert.rejects(source.comments('douyin', '1234567890', undefined, request.signal), { name: 'AbortError' });
 });

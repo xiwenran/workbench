@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React, { act } from 'react';
 import { parseHTML } from 'linkedom';
-import { operationsFeedbackApi as api } from '../lib/operations-feedback-api.js';
+import { operationsFeedbackApi as api, FeedbackWriteUnconfirmedError, type FeedbackCollectionPlan } from '../lib/operations-feedback-api.js';
 import { operationsFeedbackViewCache } from '../lib/operations-feedback-cache.js';
 import type { FeedbackView, FeedbackPreview } from '../../../packages/core/src/operations-feedback.js';
 import type { Metrics } from '../../../packages/core/src/operations-feedback-import.js';
@@ -18,6 +18,7 @@ async function mount(projectId = 'owned') {
   operationsFeedbackViewCache.clear();
   const { window } = parseHTML('<html><body></body></html>');
   window.document.oninput = null;
+  Object.defineProperties(window, { innerWidth: { configurable:true,value:1280 }, innerHeight: { configurable:true,value:800 } });
   Object.defineProperty(window, 'location', { configurable: true, value: { protocol: 'http:' } });
   Object.assign(globalThis, { React, window, document: window.document, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLSelectElement: window.HTMLSelectElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: window.navigator });
@@ -80,7 +81,7 @@ test('切回项目即显本地缓存，后台读取慢或失败时保留旧数�
     await ui.render('other'); slow = true; await ui.render('owned');
     assert.match(await accountNames(ui), /本人测试号/); assert.match(ui.host.textContent!, /先显示上次本地数据/); assert.equal(platformReads, 0);
     await act(async () => reject(new Error('本地繁忙')));
-    assert.match(ui.host.textContent!, /仍显示上次本地数据：本地繁忙/); assert.match(await accountNames(ui), /本人测试号/); assert.equal(ui.button('刷新').disabled, false);
+    assert.match(ui.host.textContent!, /仍显示上次本地数据：本地繁忙/); assert.match(await accountNames(ui), /本人测试号/); assert.equal(ui.button('刷新本地记录').disabled, false);
   } finally { await act(async () => ui.root.unmount()); }
 });
 
@@ -91,8 +92,8 @@ test('首次无缓存读取超时结束loading并可重试，不永久停留在�
   try {
     assert.match(ui.host.textContent!, /正在读取运营数据/);
     await act(async () => context.mock.timers.tick(10_001));
-    assert.doesNotMatch(ui.host.textContent!, /正在读取运营数据/); assert.match(ui.host.textContent!, /超时/); assert.equal(ui.button('刷新').disabled, false);
-    await act(async () => ui.button('刷新').click()); assert.match(await accountNames(ui), /本人测试号/);
+    assert.doesNotMatch(ui.host.textContent!, /正在读取运营数据/); assert.match(ui.host.textContent!, /超时/); assert.equal(ui.button('刷新本地记录').disabled, false);
+    await act(async () => ui.button('刷新本地记录').click()); assert.match(await accountNames(ui), /本人测试号/);
   } finally { await act(async () => ui.root.unmount()); context.mock.timers.reset(); }
 });
 
@@ -114,7 +115,7 @@ test('本地view请求8秒后主动取消并返回可重试的明确超时', asy
 
 function analyticsFixture(): FeedbackView {
   const accounts = [account,{...account,id:'douyin',platform:'douyin' as const,name:'抖音测试号'},{...account,id:'x',platform:'x' as const,name:'X测试号'}];
-  const snap = (id: string, publicationId: string, views: number|null, likes: number, observedAt: string, exact=true, basis: 'lifetime'|'period'='lifetime') => ({ id,publicationId,observedAt,importedAt:observedAt,basis,periodStart:basis==='period'?'2026-10-01T00:00:00Z':null,periodEnd:basis==='period'?'2026-10-02T00:00:00Z':null,metrics:{...metrics,views:{value:views,raw:views===null?null:String(views),exact,status:views===null?'not_provided' as const:'available' as const},likes:{value:likes,raw:String(likes),exact:true,status:'available' as const}},source:{kind:'file' as const,fileName:'已确认反馈.csv',digest:id} });
+  const snap = (id: string, publicationId: string, views: number|null, likes: number, observedAt: string, exact=true, basis: 'lifetime'|'period'='lifetime') => ({ id,publicationId,observedAt,importedAt:observedAt,basis,periodStart:basis==='period'?'2026-10-01T00:00:00Z':null,periodEnd:basis==='period'?'2026-10-02T00:00:00Z':null,metrics:{...metrics,views:{value:views,raw:views===null?null:String(views),exact,status:views===null?'not_provided' as const:'available' as const},likes:{value:likes,raw:String(likes),exact:true,status:'available' as const}},source:{kind:'file' as const,fileName:'已确认反馈.csv',digest:id,metricColumns:{views:'浏览量',likes:'点赞数'}} });
   const before=snap('a-before','a',100,2,'2026-10-22T00:00:00Z'),current=snap('a-now','a',200,10,'2026-10-23T00:00:00Z'),period=snap('a-period','a',20,1,'2026-10-23T01:00:00Z',true,'period');
   const make = (id: string, title: string, accountId: string, topic: string, publishedAt: string|null, latest: ReturnType<typeof snap>, history=[latest]) => ({id,accountId,platformPostId:id,title,url:null,publishedAt,topic,createdAt:'2026-10-20T00:00:00Z',latest,history});
   return {...empty(),accounts,publications:[
@@ -128,9 +129,18 @@ function analyticsFixture(): FeedbackView {
 async function accountNames(ui: Awaited<ReturnType<typeof mount>>) {
   const trigger=ui.host.querySelector<HTMLButtonElement>('button[aria-label="统计账号"]'); if(!trigger)return '';
   await act(async()=>trigger.click());
-  const names=[...document.querySelectorAll('[role="dialog"][aria-label="选择统计账号"] [role="option"]')].map(node=>node.textContent).join('|');
-  await act(async()=>document.querySelector<HTMLButtonElement>('[role="dialog"][aria-label="选择统计账号"] [role="option"][data-value=""]')?.click());
+  const names=[...document.querySelectorAll('[role="dialog"][aria-label="选择统计账号"] .ops-feedback__account-options label')].map(node=>node.textContent).join('|');
+  await act(async()=>document.querySelector<HTMLButtonElement>('[role="dialog"][aria-label="选择统计账号"] [aria-label="关闭弹窗"]')?.click());
   return names;
+}
+async function selectAccounts(ui: Awaited<ReturnType<typeof mount>>, labels: string[]) {
+  await act(async()=>ui.host.querySelector<HTMLButtonElement>('button[aria-label="统计账号"]')!.click());
+  const dialog = document.querySelector('[role="dialog"][aria-label="选择统计账号"]')!;
+  for (const name of labels) {
+    const input = [...dialog.querySelectorAll('label')].find(label=>label.textContent?.includes(name))!.querySelector<HTMLInputElement>('input')!;
+    await act(async()=>{ input.checked=true; input.click(); });
+  }
+  await act(async()=>[...dialog.querySelectorAll('button')].find(button=>button.textContent==='应用筛选')!.click());
 }
 async function selectAnalytics(ui: Awaited<ReturnType<typeof mount>>, label: string, value: string) {
   await act(async()=>ui.host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
@@ -139,6 +149,188 @@ async function selectAnalytics(ui: Awaited<ReturnType<typeof mount>>, label: str
   await act(async()=>option.click());
 }
 const analyticsTitles = (host: HTMLElement) => [...host.querySelectorAll('[aria-label="单篇统计列表"] tbody tr td:first-child button')].map(node=>node.textContent);
+
+test('账号可多选、全选和清空；各平台趋势只读取选中的本平台账号，分享不回退成浏览量', async context => {
+  const requests: Parameters<typeof api.platformTrend>[1][] = [];
+  context.mock.method(api,'view',async()=>analyticsFixture());
+  context.mock.method(api,'platformTrend',async(_project,input)=>{
+    requests.push(input);
+    return {startDate:input.startDate,endDate:input.endDate,observedAt:'2026-10-26T00:00:00Z',accounts:[],points:[{date:input.startDate,views:8,likes:0,saves:0,comments:0,followers:0,publications:0}]};
+  });
+  const ui=await mount();
+  try {
+    await selectAccounts(ui,['本人测试号','抖音测试号']);
+    const trigger=ui.host.querySelector<HTMLButtonElement>('button[aria-label="统计账号"]')!;
+    assert.equal(trigger.textContent,'已选 2 个账号');
+    assert.deepEqual(analyticsTitles(ui.host),['AI检索案例','AI抖音案例','手写工作流','未补充时间作品']);
+    for (const platform of ['小红书','抖音']) await act(async()=>ui.host.querySelector<HTMLButtonElement>(`[aria-label="读取${platform}平台历史"]`)!.click());
+    assert.deepEqual(requests.map(({platform,accountIds})=>[platform,accountIds]),[['xhs',['account']],['douyin',['douyin']]]);
+    assert.ok(ui.host.querySelector('[aria-label="浏览量平台日趋势"]'));
+    await selectAnalytics(ui,'统计指标','shares');
+    assert.equal(ui.host.querySelectorAll('[aria-label="平台账号趋势"] button').length,0);
+    assert.equal(ui.host.querySelector('[aria-label="浏览量平台日趋势"]'),null);
+    assert.match(ui.host.querySelector('[aria-label="平台账号趋势"]')!.textContent!,/平台未提供分享日趋势/);
+    assert.equal(requests.length,2);
+    for (const action of ['全选','清空选择']) {
+      await act(async()=>trigger.click());
+      const dialog = document.querySelector('[aria-label="选择统计账号"]')!;
+      const choose = (name: string) => [...dialog.querySelectorAll('button')].find(button=>button.textContent===name)!;
+      await act(async()=>choose(action).click());
+      await act(async()=>choose('应用筛选').click());
+      assert.equal(trigger.textContent, action==='全选'?'已选 3 个账号':'全部账号');
+      assert.equal(analyticsTitles(ui.host).length,5);
+    }
+  } finally { await act(async()=>ui.root.unmount()); }
+});
+
+const planFor = (id: string): FeedbackCollectionPlan => ({
+  accountId:id, source:'yixiaoer', enabled:false, intervalHours:24, mapping:{postId:'id'}, nextRunAt:null,
+  lastAttemptAt:null, lastSuccessAt:'2026-10-23T00:00:00Z', state:'idle', message:'可以更新。'
+});
+
+test('数据更新串行调用账号，超时回读运行状态，已有作品保留且不会重试或继续提交', async context => {
+  const plans = [planFor('account'),planFor('douyin')];
+  let running = false, reads = 0;
+  const calls: string[]=[];
+  context.mock.method(api,'view',async()=>{ reads++; return {...analyticsFixture(),collectionPlans:plans.map(plan=>plan.accountId==='account'&&running?{...plan,state:'running' as const}:plan)}; });
+  context.mock.method(api,'collect',async(_project,id)=>{
+    calls.push(id); running = true; throw new FeedbackWriteUnconfirmedError();
+  });
+  const ui=await mount();
+  try {
+    const section=ui.host.querySelector<HTMLDetailsElement>('.ops-feedback__collection')!;
+    assert.equal(section.hasAttribute('open'),false);
+    assert.match(ui.host.textContent!,/最新采集：2026\/10\/23.*2／2 个计划已关闭/);
+    assert.match(section.textContent!,/来源：蚁小二/);
+    await act(async()=>{ section.open=true;ui.button('更新所选账号（2）').click(); });
+    assert.deepEqual(calls,['account']);
+    assert.ok(reads>=2);
+    assert.match(section.textContent!,/工作台仍在更新此账号/);
+    assert.match(section.textContent!,/更新中/);
+    assert.ok(analyticsTitles(ui.host).includes('AI检索案例'));
+  } finally { await act(async()=>ui.root.unmount()); }
+});
+
+test('自动更新保存间隔和开关，批量更新等上一个账号完成再读取下一个', async context => {
+  let plans = [planFor('account'),planFor('douyin')];
+  const schedules: Parameters<typeof api.schedule>[1][] = [];
+  const calls: string[]=[];
+  let finish!: (result: Awaited<ReturnType<typeof api.collect>>) => void;
+  context.mock.method(api,'view',async()=>({...analyticsFixture(),collectionPlans:plans}));
+  context.mock.method(api,'schedule',async(_project,input)=>{
+    schedules.push(input);
+    plans=plans.map(plan=>plan.accountId===input.accountId?{...plan,...input}:plan);
+    return plans.find(plan=>plan.accountId===input.accountId)!;
+  });
+  context.mock.method(api,'collect',async(_project,id)=>{
+    calls.push(id);
+    if(id==='account') return new Promise(resolve=>{finish=resolve;});
+    throw new Error('来源暂不可用');
+  });
+  const ui=await mount();
+  try {
+    const section=ui.host.querySelector<HTMLDetailsElement>('.ops-feedback__collection')!;
+    await act(async()=>{section.open=true;});
+    await selectAnalytics(ui,'本人测试号更新间隔','6');
+    const toggle=section.querySelector<HTMLInputElement>('[aria-label="本人测试号自动更新"]')!;
+    await act(async()=>{toggle.checked=true;toggle.click();});
+    assert.deepEqual(schedules,[{accountId:'account',enabled:false,intervalHours:6},{accountId:'account',enabled:true,intervalHours:6}]);
+    assert.match(section.textContent!,/每 6 小时自动更新/);
+    await act(async()=>ui.button('更新所选账号（2）').click());
+    assert.deepEqual(calls,['account']);
+    await act(async()=>finish({duplicate:false,imported:1}));
+    assert.deepEqual(calls,['account','douyin']);
+    assert.match(section.textContent!,/本人测试号：已保存 1 条反馈/);
+    assert.match(section.textContent!,/抖音测试号：来源暂不可用。? 已有记录仍可查看/);
+  } finally { await act(async()=>ui.root.unmount()); }
+});
+
+test('更换来源先显示作品和覆盖范围，取消不保存；确认后保存一次并回读', async context => {
+  const calls: unknown[]=[];
+  let plan = planFor('account');
+  context.mock.method(api,'view',async()=>({...owned(),collectionPlans:[plan]}));
+  context.mock.method(api,'fetchBitbrowser',async(_project,id)=>{calls.push(['fetch',id]);return {source:'bitbrowser',token:'fetched',columns:['id'],suggestedMapping:{postId:'id'},rowCount:1,sampleRows:[],coverage:'覆盖最近 30 天。',observedAt:'2026-10-23T12:00:00Z'};});
+  context.mock.method(api,'previewBitbrowser',async(_project,token,mapping)=>{calls.push(['preview',token,mapping]);return {...preview(),source:'bitbrowser'};});
+  context.mock.method(api,'confirm',async(_project,token)=>{calls.push(['confirm',token]);plan={...plan,source:'bitbrowser'};return {duplicate:false,imported:1};});
+  const ui=await mount();
+  try {
+    const read=()=>selectAnalytics(ui,'本人测试号数据来源','bitbrowser');
+    const dialog=()=>document.querySelector('[aria-label="核对数据来源"]')!;
+    const click=async(name:string)=>act(async()=>[...dialog().querySelectorAll('button')].find(button=>button.textContent===name)!.click());
+    await read();
+    assert.match(dialog().textContent!,/比特浏览器.*预览 1 篇作品。覆盖最近 30 天/);
+    assert.match(dialog().textContent!,/已发布作品/);
+    await click('取消');
+    assert.deepEqual(calls,[['fetch','account'],['preview','fetched',{postId:'id'}]]);
+    await read(); await click('确认来源并保存');
+    assert.deepEqual(calls.at(-1),['confirm','preview-owned']);
+    assert.equal(calls.filter(call=>Array.isArray(call)&&call[0]==='confirm').length,1);
+    assert.match(ui.host.querySelector('.ops-feedback__collection')!.textContent!,/来源：比特浏览器/);
+  } finally { await act(async()=>ui.root.unmount()); }
+});
+
+test('AI 进入看板自动启动，失败后保留已保存选题并只在用户操作后重试', async context => {
+  const retries: boolean[]=[];
+  let classification={state:'idle' as 'idle'|'running'|'failed'|'success',pendingCount:1,message:'',updatedAt:null as string|null};
+  context.mock.method(api,'view',async()=>({...analyticsFixture(),topicClassification:classification}));
+  context.mock.method(api,'classifyTopics',async(_project,retry)=>{
+    retries.push(retry);
+    classification=retry?{state:'success',pendingCount:0,message:'已归类 1 篇。',updatedAt:'2026-10-26T00:00:00Z'}:{...classification,state:'failed',message:'AI 暂时无法连接。'};
+    return classification;
+  });
+  const ui=await mount();
+  try {
+    assert.deepEqual(retries,[false]);
+    assert.match(ui.host.textContent!,/AI 选题归类未完成：AI 暂时无法连接/);
+    assert.match(ui.host.querySelector('[aria-label="选题运营"]')!.textContent!,/AI实操/);
+    await act(async()=>ui.button('刷新本地记录').click());
+    assert.deepEqual(retries,[false]);
+    await act(async()=>ui.button('重试 AI 归类').click());
+    assert.deepEqual(retries,[false,true]);
+    assert.match(ui.host.textContent!,/已归类 1 篇/);
+  } finally { await act(async()=>ui.root.unmount()); }
+});
+
+test('AI 运行时轮询读取分类结果，保留用户正在填写的选题', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  let state:'running'|'success'='running';
+  context.mock.method(api,'view',async()=>{
+    const view=analyticsFixture();
+    const topic=state==='running'?'':'系统建议';
+    return {...view,publications:view.publications.map(post=>post.id==='a'?{...post,topic}:post),topicClassification:{state,pendingCount:state==='running'?1:0,message:state==='success'?'已归类 1 篇。':'',updatedAt:null}};
+  });
+  const ui=await mount();
+  try {
+    assert.match(ui.host.textContent!,/AI 正在归类选题/);
+    await act(async()=>ui.button('AI检索案例').click());
+    await ui.input('编辑作品选题','本人选题');
+    state='success';
+    await act(async()=>context.mock.timers.tick(2_500));
+    assert.equal(ui.host.querySelector<HTMLInputElement>('[aria-label="编辑作品选题"]')!.value,'本人选题');
+    assert.match(ui.host.textContent!,/已归类 1 篇/);
+    assert.match(ui.host.querySelector('[aria-label="单篇统计列表"]')!.textContent!,/系统建议/);
+  } finally { await act(async()=>ui.root.unmount());context.mock.timers.reset(); }
+});
+
+test('AI 停止中显示后端提示，停止未确认时不提供重试', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  let stopped = false;
+  context.mock.method(api,'view',async()=>({
+    ...analyticsFixture(),
+    topicClassification: stopped
+      ? {state:'failed',pendingCount:1,message:'尚未确认 AI 已停止。',updatedAt:null,retryBlocked:true}
+      : {state:'running',pendingCount:1,message:'正在停止 AI 归类',updatedAt:null}
+  }));
+  const ui=await mount();
+  try {
+    assert.match(ui.host.textContent!,/正在停止 AI 归类/);
+    assert.doesNotMatch(ui.host.textContent!,/AI 正在归类选题/);
+    stopped = true;
+    await act(async()=>context.mock.timers.tick(2_500));
+    assert.match(ui.host.textContent!,/尚未确认 AI 已停止/);
+    assert.equal(ui.button('重试 AI 归类'),undefined);
+  } finally { await act(async()=>ui.root.unmount());context.mock.timers.reset(); }
+});
 
 test('全局日期变化后账号趋势保留同一区块，已读曲线清空待重新读取',async context=>{
   context.mock.method(api,'view',async()=>analyticsFixture());let reads=0;
@@ -160,7 +352,7 @@ test('看板按平台展示图表，账号筛选同步概况、排名与作品�
   const ui=await mount();
   try {
     assert.equal(ui.host.querySelectorAll('[aria-label="运营看板"] [data-platform]').length, 3);
-    await selectAnalytics(ui,'统计账号','douyin');
+    await selectAccounts(ui,['抖音测试号']);
     const dashboard=ui.host.querySelector('[aria-label="运营看板"]')!;
     assert.equal(dashboard.querySelectorAll('[data-platform]').length,1);
     assert.match(dashboard.textContent!,/AI抖音案例/);
@@ -197,7 +389,7 @@ test('统计默认按单篇浏览量倒序，指标切换、账号选题与标�
     assert.deepEqual(analyticsTitles(ui.host),['手写工作流']);
     await ui.input('统计标题关键字','');
     await selectAnalytics(ui,'统计平台','all');
-    await selectAnalytics(ui,'统计账号','douyin');
+    await selectAccounts(ui,['抖音测试号']);
     assert.deepEqual(analyticsTitles(ui.host),['AI抖音案例']);
   } finally {await act(async()=>ui.root.unmount());}
 });

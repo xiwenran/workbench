@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { inspectPublishingTask, type PublishingTask, type PublishingPreview, type PublicationEvidence, type PublishingSubmissionReceipt } from './browser-publishing.js';
 import { PublishingSafetyStop } from './publishing-safety.js';
+import type { ZhifaProductCard } from './zhifa-integration-types.js';
 
 export interface PublishingYixiaoerOptions {
   credentials(): Promise<{ apiKey: string | null; teamId: string; clientId: string }>;
@@ -17,6 +18,7 @@ export interface YixiaoerProductQuery {
   productId?: string;
 }
 export class YixiaoerProductError extends Error {}
+type ProductItem = { yixiaoerId: string; yixiaoerName: string; [key: string]: unknown };
 const endpoint = 'https://www.yixiaoer.cn/api';
 const identifier = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 /** 只读文件头取得上传元数据，避免发布依赖视频组件的原生 Canvas。 */
@@ -113,6 +115,58 @@ export class YixiaoerPublishingAdapter {
     if (!identifier(account.platformAuthorId)) throw new PublishingSafetyStop('identity');
     return { id: account.platformAuthorId, name: String(account.platformAccountName || '') };
   }
+  private async productPage(accountId: string, keyword: string, cursor: string, connection: PublishingConnection) {
+    const query = new URLSearchParams();
+    if (keyword.trim()) query.set('keyWord', keyword.trim());
+    if (cursor) query.set('nextPage', cursor);
+    const page = await this.call(`/platform-accounts/${accountId}/goods${query.size ? '?' + query : ''}`, undefined, connection);
+    const list = Array.isArray(page) ? page : page?.list;
+    if (!Array.isArray(list) || !list.every(item => identifier(item?.yixiaoerId) &&
+      typeof item?.yixiaoerName === 'string' && item.yixiaoerName.trim() && item.yixiaoerName.length <= 500) ||
+      new Set(list.map(item => item.yixiaoerId)).size !== list.length) throw new YixiaoerProductError('蚁小二商品列表格式无效');
+    const nextPage = page?.nextPage ?? '';
+    if (typeof nextPage !== 'string' || nextPage.length > 2000 || /[\x00-\x1f]/.test(nextPage)) throw new YixiaoerProductError('蚁小二商品分页信息无效');
+    return { items: list as ProductItem[], nextPage };
+  }
+  private async productEntitlement(accountId: string, connection: PublishingConnection) {
+    const data = await this.call(`/platform-accounts/${accountId}/entitlements`, undefined, connection);
+    return typeof data?.shopping_cart === 'boolean' ? data.shopping_cart as boolean : null;
+  }
+  async resolveProductCard({ accountName, skuId, keyword = '', expectedAccountId }: { accountName: string; skuId?: string; keyword?: string; expectedAccountId?: string }): Promise<{ card: ZhifaProductCard; item: ProductItem }> {
+    if (skuId !== undefined ? !identifier(skuId) : typeof keyword !== 'string' || !keyword.trim() || keyword.length > 200 || /[\x00-\x1f]/.test(keyword)) {
+      throw new YixiaoerProductError('请提供有效的商品规格 ID 或商品名称');
+    }
+    const connection = await this.options.credentials();
+    const account = await this.connectedAccount({ name: accountName }, connection);
+    const accountId = account.id as string;
+    if (expectedAccountId && expectedAccountId !== accountId) throw new YixiaoerProductError('商品卡对应的发布账号已变化');
+    const canAttach = await this.productEntitlement(accountId, connection);
+    if (canAttach !== true) throw new YixiaoerProductError(canAttach === false ? '该小红书账号未开通商品挂载权限' : '无法核实该账号的商品挂载权限');
+    const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+    const name = skuId === undefined ? normalize(keyword) : '';
+    if (skuId === undefined && !name) throw new YixiaoerProductError('请提供有效的商品名称');
+    const matches: ProductItem[] = [];
+    const seen = new Set<string>();
+    let cursor = '';
+    for (let i = 0; i < 30; i++) {
+      const page = await this.productPage(accountId, skuId !== undefined ? '' : keyword, cursor, connection);
+      for (const item of page.items) {
+        if (seen.has(item.yixiaoerId)) throw new YixiaoerProductError('商品列表分页重复，请稍后重新预览');
+        seen.add(item.yixiaoerId);
+        if (skuId !== undefined ? item.yixiaoerId === skuId : normalize(item.yixiaoerName).includes(name)) matches.push(item);
+      }
+      if (skuId !== undefined && matches.length || !page.nextPage) {
+        const exact = skuId === undefined ? matches.filter(item => normalize(item.yixiaoerName) === name) : matches;
+        const candidates = exact.length ? exact : matches;
+        if (candidates.length !== 1) throw new YixiaoerProductError(candidates.length ? '找到多个同名或相近商品，请确认要挂的商品' : '该账号的可挂商品中找不到指定商品');
+        const item = candidates[0]!;
+        return { card: { accountId, skuId: item.yixiaoerId, name: item.yixiaoerName }, item };
+      }
+      if (page.nextPage === cursor) throw new YixiaoerProductError('商品列表分页未推进，请稍后重新预览');
+      cursor = page.nextPage;
+    }
+    throw new YixiaoerProductError('未读完商品列表，请缩小商品搜索范围');
+  }
   async productOptions({ accountName, keyword = '', cursor = '', productId }: YixiaoerProductQuery) {
     if (typeof accountName !== 'string' || !accountName.trim() || accountName.length > 200 || /[\x00-\x1f]/.test(accountName)) {
       throw new YixiaoerProductError('小红书发布账号无效');
@@ -125,21 +179,13 @@ export class YixiaoerPublishingAdapter {
     const connection = await this.options.credentials();
     const account = await this.connectedAccount({ name: accountName }, connection);
     const accountId = account.id as string;
-    const base = `/platform-accounts/${accountId}`;
-    const query = new URLSearchParams();
-    if (keyword.trim()) query.set('keyWord', keyword.trim());
-    if (cursor) query.set('nextPage', cursor);
     const [permission, goods] = await Promise.allSettled([
-      this.call(`${base}/entitlements`, undefined, connection),
-      this.call(`${base}/goods${query.size ? '?' + query : ''}`, undefined, connection),
+      this.productEntitlement(accountId, connection),
+      this.productPage(accountId, keyword, cursor, connection),
     ]);
-    const canAttach = permission.status === 'fulfilled' && typeof permission.value?.shopping_cart === 'boolean'
-      ? permission.value.shopping_cart as boolean : null;
+    const canAttach = permission.status === 'fulfilled' ? permission.value : null;
     const page = goods.status === 'fulfilled' ? goods.value : null;
-    const list = Array.isArray(page) ? page : page?.list;
-    const items = Array.isArray(list) && list.every(item => identifier(item?.yixiaoerId) &&
-      typeof item?.yixiaoerName === 'string' && item.yixiaoerName.trim() && item.yixiaoerName.length <= 500) &&
-      new Set(list.map(item => item.yixiaoerId)).size === list.length ? list : null;
+    const items = page?.items;
     const view = (item: { yixiaoerId: string; yixiaoerName: string }) => ({ id: item.yixiaoerId, name: item.yixiaoerName });
     const target = { id: accountId, name: String(account.platformAccountName || '') };
     if (productId !== undefined) {
@@ -163,7 +209,7 @@ export class YixiaoerPublishingAdapter {
       account: target,
       canAttach,
       goods: items?.map(view) ?? null,
-      nextPage: typeof page?.nextPage === 'string' && page.nextPage.length <= 2000 ? page.nextPage : '',
+      nextPage: page?.nextPage ?? '',
     };
   }
   private async requireAccount(task: PublishingTask) { if ((await this.account(task.profileId)).id !== task.accountId) throw new PublishingSafetyStop('identity'); }

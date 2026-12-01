@@ -5,22 +5,7 @@ pub fn validate(method: &str, request: &Value, answer: &Value) -> Result<(), &'s
     match method {
         "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
             only_fields(result, &["decision"])?;
-            decision(result, &["accept", "acceptForSession", "decline", "cancel"])?;
-            // Keep the existing refusal path when the engine only advertises cancel.
-            if matches!(
-                result["decision"].as_str(),
-                Some("accept" | "acceptForSession")
-            ) && request["availableDecisions"]
-                .as_array()
-                .is_some_and(|choices| {
-                    !choices
-                        .iter()
-                        .any(|choice| Some(choice) == result.get("decision"))
-                })
-            {
-                return Err("审批决定不在此请求允许的范围内");
-            }
-            Ok(())
+            decision(result, &["accept", "acceptForSession", "decline", "cancel"])
         }
         "applyPatchApproval" | "execCommandApproval" => {
             only_fields(result, &["decision"])?;
@@ -133,12 +118,22 @@ fn validate_mcp(request: &Value, result: &Map<String, Value>) -> Result<(), &'st
         Some("accept") => return Err("此 MCP 请求类型暂不支持确认"),
         _ => return Err("MCP 确认决定无效"),
     }
-    let fields = validate_mcp_schema(request)?;
+    let fields = request["requestedSchema"]["properties"]
+        .as_object()
+        .ok_or("MCP 表单结构无效")?;
+    let schema = request["requestedSchema"]
+        .as_object()
+        .expect("properties required");
+    only_fields(schema, &["type", "properties", "required", "$schema"])?;
+    if schema.get("type").and_then(Value::as_str) != Some("object") {
+        return Err("MCP 表单结构无效");
+    }
     let content = result
         .get("content")
         .and_then(Value::as_object)
         .ok_or("MCP 回答格式无效")?;
-    if let Some(required) = request["requestedSchema"]["required"].as_array() {
+    if let Some(required) = schema.get("required") {
+        let required = required.as_array().ok_or("MCP 表单结构无效")?;
         if required.iter().any(|key| {
             !key.as_str()
                 .is_some_and(|key| fields.contains_key(key) && content.contains_key(key))
@@ -153,35 +148,6 @@ fn validate_mcp(request: &Value, result: &Map<String, Value>) -> Result<(), &'st
         return Err("MCP 回答字段与请求不符");
     }
     Ok(())
-}
-
-pub fn validate_mcp_schema(request: &Value) -> Result<&Map<String, Value>, &'static str> {
-    if request["mode"] != "form" {
-        return Err("此 MCP 请求类型暂不支持确认");
-    }
-    let schema = request["requestedSchema"]
-        .as_object()
-        .ok_or("MCP 表单结构无效")?;
-    only_fields(schema, &["type", "properties", "required", "$schema"])?;
-    if schema.get("type").and_then(Value::as_str) != Some("object") {
-        return Err("MCP 表单结构无效");
-    }
-    let fields = schema
-        .get("properties")
-        .and_then(Value::as_object)
-        .ok_or("MCP 表单结构无效")?;
-    if let Some(required) = schema.get("required") {
-        if !required.as_array().is_some_and(|keys| {
-            keys.iter()
-                .all(|key| key.as_str().is_some_and(|key| fields.contains_key(key)))
-        }) {
-            return Err("MCP 表单结构无效");
-        }
-    }
-    for field in fields.values() {
-        validate_field(field, None)?;
-    }
-    Ok(fields)
 }
 
 fn validate_field(definition: &Value, answer: Option<&Value>) -> Result<(), &'static str> {

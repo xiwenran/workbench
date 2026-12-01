@@ -2,7 +2,7 @@
 
 ## 当前：手绘样段确认，扩完整教程（2026-11-14）
 
-本人认可个人 AI 助理教程 25.5 秒手绘样段的暖米白纸底、原图白色握笔手、分镜及动画节奏。Skill 补齐纸面和字体、手与笔尖的配合、保持截图原色和沿用实际工程的方法。现行制作要求见[暖纸底与原握笔手](../skills/ip-material-video/references/production.md#暖纸底与原握笔手)。本轮认可的是上述 25.5 秒视觉样段。完整教程按相同做法扩展，声画仍以本篇实际旁白验证。
+本人认可个人 AI 助理教程 25.5 秒手绘样段的暖米白纸底、原图白色握笔手、分镜及动画节奏。Skill 补齐纸面和字体、手与笔尖的配合、保持截图原色和沿用实际工程的方法。样段、可编辑实现及认可范围见 `skills/ip-material-video/references/reuse.md`「手绘认可样段」。完整教程按相同做法扩展，声画仍以本篇实际旁白验证。
 
 ## 共用版式与两种风格的初版样片（2026-11-14）
 
@@ -279,7 +279,7 @@ node --import tsx --test packages/core/src/video-model-sessions.test.ts packages
 
 局部网页导出提供 `--reuse`，按镜头、素材、画面代码与片段摘要核验后复用。整篇配音入口提供状态、报价、经批准生成与缓存，未知请求停止重发。无收费模拟检查不等于平台真实生成或扣费验证
 
-实际命令、字段、构图库与技术例子分别见 [工具命令](../tools/material-video/README.md#统一时间轴命令)、Skill 的 `references/production.md`、`references/layout-catalog.md` 和 `templates/timeline.example.json`。本轮技术工程为 `.tmp/video-timeline-20261107-01a1b0bf/`，检查回执随该工程保留。具体结果以 Roadmap 本项及最终回执为准
+实际命令、字段、构图库与技术例子分别见 Skill 的 `references/reuse.md`、`references/production.md`、`references/layout-catalog.md` 和 `templates/timeline.example.json`。本轮技术工程为 `.tmp/video-timeline-20261107-01a1b0bf/`，检查回执随该工程保留。具体结果以 Roadmap 本项及最终回执为准
 
 两条不同选题的独立完整片、完整听看与质量裁定仍是后续验收，本轮不以旧内容技术片替代。工作台界面、正式安装和公开发布维持后置
 

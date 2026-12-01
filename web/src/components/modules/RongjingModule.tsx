@@ -105,7 +105,12 @@ export function RongjingModule({ projectId, onOpenSettings, active = true }: { a
       setProgress({ done, total });
       for (const group of selected.groups) {
         const sources: Group["sources"] = [];
-        sources.push(...await mapConcurrent(group.files, imageImportConcurrency, async file => { const source = await getWorkbenchApi().uploadRongjingSource(targetProject, await fileData(file), file.name); setProgress({ done: ++done, total }); return { ...source, name: file.name }; }));
+        sources.push(...await mapConcurrent(group.files, imageImportConcurrency, async file => {
+          if (file.size > 20 * 1024 * 1024) throw new Error("请选择 20 MB 以内的图片");
+          const source = await getWorkbenchApi().uploadRongjingSource(targetProject, file, file.name);
+          setProgress({ done: ++done, total });
+          return { ...source, name: file.name };
+        }));
         imported.push({ id: crypto.randomUUID(), name: group.name, sources, templateKeys: [] });
       }
       if (previousProject.current !== targetProject) return;

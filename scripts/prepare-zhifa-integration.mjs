@@ -151,6 +151,37 @@ export function patchZhifaTaskPagination(code) {
   code = code.slice(0, start) + metadata.replace('totalSize: result?.totalSize || 0', 'totalSize: result?.totalSize ?? null') + code.slice(end);
   return code.replace(before, after);
 }
+export function patchZhifaProductCards(code) {
+  const replace = (before, after) => {
+    if (code.split(before).length !== 2) throw new Error('商品卡的冻结发布入口不匹配');
+    code = code.replace(before, after);
+  };
+  replace('          recordId: record.record_id,\n          title: getText(', '          recordId: record.record_id,\n          xiaohongshuCartSkuId: getText(f["小红书挂车规格ID"]),\n          title: getText(');
+  replace('      recovery.installSchedulerRecovery(scheduler, publisher, storage);', '      recovery.installSchedulerRecovery(scheduler, publisher, storage);\n      scheduler.resolveProductCard = options.resolveProductCard;');
+  replace('publishContext: { preparePermit: (id, key) => this.prepareRecordPermit(id, key),', 'publishContext: { resolveProductCard: this.resolveProductCard, preparePermit: (id, key) => this.prepareRecordPermit(id, key),');
+  replace('            if (mapped !== accountId || computeContentHash(fresh) !== contentHash)', '            if (mapped !== accountId || computeContentHash(fresh) !== contentHash || (key === "xiaohongshu" && fresh.xiaohongshuCartSkuId !== record.xiaohongshuCartSkuId))');
+  replace(`          const beforeSubmit = async () => {
+            const snapshot = await latestSnapshot();
+            attempt = context.store.claim(scope, permitId, snapshot);
+            context.store.beginSubmission(scope, attempt.attemptId, snapshot);
+          };`, `          const beforeSubmit = async () => {
+            let snapshot = await latestSnapshot();
+            let product = null;
+            if (key === "xiaohongshu") {
+              const skuId = record.xiaohongshuCartSkuId || "";
+              if (skuId && (record.contentType !== "图文" || typeof context.resolveProductCard !== "function")) throw new Error("当前发布入口无法核实商品卡");
+              if (context.resolveProductCard) product = await context.resolveProductCard({ recordId: record.recordId, accountName, accountId, skuId });
+              if (skuId && product?.yixiaoerId !== skuId) throw new Error("待提交商品卡与已确认规格不符");
+              if (product) snapshot = await latestSnapshot();
+            }
+            attempt = context.store.claim(scope, permitId, snapshot);
+            context.store.beginSubmission(scope, attempt.attemptId, snapshot);
+            return product;
+          };`);
+  replace('        await params._permitGate.beforeSubmit();\n        data = await publishTaskApi(yixiaoerConfig, payload);',
+    '        const product = await params._permitGate.beforeSubmit();\n        if (product) contentPublishForm.shopping_cart = [product];\n        data = await publishTaskApi(yixiaoerConfig, payload);');
+  return code;
+}
 export async function prepareZhifaIntegration(sourceRoot, outputRoot, options = {}) {
   const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const sources = {};
@@ -188,7 +219,7 @@ export async function prepareZhifaIntegration(sourceRoot, outputRoot, options = 
     dependencyVersions[name] = pkg.version;
   }
   // 所有模块初始化都位于工厂内部，每项目独享provider登录与账本状态。
-  let code = patchZhifaTaskPagination(result.outputFiles[0].text);
+  let code = patchZhifaProductCards(patchZhifaTaskPagination(result.outputFiles[0].text));
   for (const name of Object.keys(result.metafile.inputs)) {
     if (name.includes('node_modules/')) code = code.replaceAll(name, 'zhifa-dependencies/' + name.slice(name.lastIndexOf('node_modules/') + 13));
   }

@@ -11,8 +11,11 @@ export interface ZhifaMedia { name: string; size: number; imageIndex: number; ur
 export interface ZhifaScanNote { sourceId: string; noteKey: string; folderName: string; topic: string; images: ZhifaMedia[]; videos: ZhifaMedia[]; imageCount: number; videoCount: number; hasVideo: boolean; warnings: string[] }
 export interface ZhifaScanTopic { sourceId: string; topic: string; notes: ZhifaScanNote[] }
 export interface ZhifaScanResult { sources: ZhifaSource[]; topics: ZhifaScanTopic[] }
-export interface ZhifaImportInput { channel?: "yixiaoer" | "bitbrowser"; bitbrowser?: { bindingId: string; review: NonNullable<import("./browser-publishing.js").PublishingTask["review"]> }; sourceId: string; noteKey: string; imageIndexes?: number[]; platform: ZhifaPlatform; accountName: string; scheduledAt: string; title: string; body: string; tags?: string[]; topic?: string }
-export interface ZhifaImportResult { feishuTaskId?: string; noteKey: string; status: "preview" | "created" | "skipped" | "failed" | "unknown"; recordId?: string; error?: string; title?: string; description?: string; tags?: string[]; fingerprint?: string }
+export const XHS_PRODUCT_CARD_FIELD = "小红书挂车规格ID";
+export type ZhifaProductCardSelection = { skuId?: string; keyword?: string };
+export type ZhifaProductCard = { skuId: string; name: string; accountId: string };
+export interface ZhifaImportInput { channel?: "yixiaoer" | "bitbrowser"; productCard?: ZhifaProductCardSelection; bitbrowser?: { bindingId: string; review: NonNullable<import("./browser-publishing.js").PublishingTask["review"]> }; sourceId: string; noteKey: string; imageIndexes?: number[]; platform: ZhifaPlatform; accountName: string; scheduledAt: string; title: string; body: string; tags?: string[]; topic?: string }
+export interface ZhifaImportResult { feishuTaskId?: string; noteKey: string; status: "preview" | "created" | "skipped" | "failed" | "unknown"; recordId?: string; error?: string; title?: string; description?: string; tags?: string[]; fingerprint?: string; productCard?: ZhifaProductCard; accountName?: string; scheduledAt?: string }
 export interface ZhifaImportPreview { previewId: string; approvals?: ZhifaScheduleValidation["approvals"]; approvalFingerprint?: string; records: ZhifaImportResult[]; summary: { total: number; ready: number; skipped: number; failed: number } }
 export interface ZhifaImportJob { id: string; state: "running" | "completed" | "failed"; progress: { done: number; total: number; imageDone: number; imageTotal: number }; results: ZhifaImportResult[]; materialSnapshot?: { previewId: string; root: string; state: "retained" | "released"; cleanupError?: string }; uploadCopyCleanup?: ZhifaUploadCopyCleanup }
 // 建档全部成功后，只释放工作台上传会话（zhifa-imports）里的笔记副本；引用的原目录与项目内登记目录从不删除。

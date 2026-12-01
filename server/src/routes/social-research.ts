@@ -7,10 +7,13 @@ import type { ResearchEnvironmentManager } from '../../../packages/core/src/soci
 import { AssistantPreviewError, type AssistantResult } from "../../../packages/core/src/personal-assistant-preview.js";
 import { Readable } from 'node:stream';
 import type { YizhuanTopics } from '../../../packages/core/src/social-research/yizhuan-topics.js';
+import { analyzeAuthorTopics } from '../../../packages/core/src/social-research/author-works.js';
+import type { FeedbackTopicClassifier } from '../../../packages/core/src/operations-feedback-topics.js';
 
 export function createSocialResearchRouter(service: SocialResearchWorkspace, options: LocalSessionOptions, environment?: ResearchEnvironmentManager,
   assistant?: { available(projectId: string): boolean; read(projectId: string, kind: string, id: string): Promise<AssistantResult> },
-  topics?: Pick<YizhuanTopics, 'view' | 'refresh' | 'comments'>) {
+  topics?: Pick<YizhuanTopics, 'view' | 'refresh' | 'comments'> & Partial<Pick<YizhuanTopics, 'cachedAuthorWorks' | 'refreshAuthorWorks'>>,
+  classifyAuthor?: FeedbackTopicClassifier) {
   const app = new Hono();
   app.use('/research/*', localSessionGuard(options));
   app.use('/research/*', bodyLimit({ maxSize: 64 * 1024 }));
@@ -30,7 +33,7 @@ export function createSocialResearchRouter(service: SocialResearchWorkspace, opt
         Object.keys(body).some(key => !['platform', 'input', 'cursor'].includes(key)) ||
         !['douyin', 'xiaohongshu'].includes(body.platform) || typeof body.input !== 'string')
         return c.json({ error: '评论查询参数无效。' }, 400);
-      return c.json(await topics.comments(body.platform, body.input, body.cursor));
+      return c.json(await topics.comments(body.platform, body.input, body.cursor, c.req.raw.signal));
     });
   }
   if (environment) {
@@ -83,6 +86,38 @@ export function createSocialResearchRouter(service: SocialResearchWorkspace, opt
     return c.json(jobs.map(({ items, ...job }) => ({ ...job, itemCount: items.length })));
   });
   app.get('/research/projects/:projectId/accounts', async c => c.json(await service.accounts(c.req.param('projectId'))));
+  const accountRoute = '/research/projects/:projectId/accounts/:accountId';
+  const getAccount = async (projectId: string, accountId: string) => (await service.accounts(projectId)).find(item => item.id === accountId);
+  app.get(accountRoute + '/works', async c => {
+    const { projectId, accountId } = c.req.param();
+    const account = await getAccount(projectId, accountId);
+    if (!account) return c.json({ error: '找不到该关注账号。' }, 404);
+    if (!topics?.cachedAuthorWorks) return c.json({ error: '当前工作台未启用作品缓存。' }, 503);
+    return c.json(await topics.cachedAuthorWorks(account));
+  });
+  app.post(accountRoute + '/works/refresh', async c => {
+    const body = await c.req.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length)
+      return c.json({ error: '刷新作品不接收额外参数。' }, 400);
+    const { projectId, accountId } = c.req.param();
+    const account = await getAccount(projectId, accountId);
+    if (!account) return c.json({ error: '找不到该关注账号。' }, 404);
+    if (!topics?.refreshAuthorWorks) return c.json({ error: '当前工作台未连接易撰作品查询。' }, 503);
+    return c.json(await topics.refreshAuthorWorks(account));
+  });
+  app.post(accountRoute + '/topics', async c => {
+    const { projectId, accountId } = c.req.param();
+    const body = await c.req.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 1 ||
+      typeof body.sampleId !== 'string') return c.json({ error: '选题分析参数无效。' }, 400);
+    const account = await getAccount(projectId, accountId);
+    const result = account && await topics?.cachedAuthorWorks?.(account);
+    if (!result || result.sampleId !== body.sampleId)
+      return c.json({ error: '作品列表已变化，请刷新该账号后再分析。' }, 409);
+    if (!classifyAuthor) return c.json({ error: '请先连接工作台 AI，再分析选题。' }, 503);
+    const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(90_000)]);
+    return c.json(await analyzeAuthorTopics(result, classifyAuthor, signal));
+  });
   app.post('/research/projects/:projectId/accounts', async c => {
     const body = await c.req.json();
     if (!body || typeof body !== 'object' || Array.isArray(body) ||

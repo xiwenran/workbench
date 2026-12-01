@@ -3,7 +3,6 @@ use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
 use serde_json::{json, Value};
 use std::error::Error;
 use std::fs;
-#[cfg(test)]
 use std::path::Path;
 use std::time::Duration;
 
@@ -179,7 +178,7 @@ impl Workspace {
     }
 }
 
-pub(crate) fn now() -> Result<String, time::error::Format> {
+pub(super) fn now() -> Result<String, time::error::Format> {
     time::OffsetDateTime::now_utc().format(time::macros::format_description!(
         "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
     ))

@@ -17,26 +17,34 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : '读取失败，请重试。';
 }
 
-function WorkComments({ platform }: { platform: CommentPlatform }) {
+function WorkComments({ platform, active }: { platform: CommentPlatform; active: boolean }) {
   const [input, setInput] = useState('');
   const [target, setTarget] = useState('');
   const [page, setPage] = useState<CommentPage>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const pending = useRef<AbortController | undefined>(undefined);
   const name = platform === 'douyin' ? '抖音' : '小红书';
+  useEffect(() => {
+    if (active) return () => pending.current?.abort();
+  }, [active]);
   async function read(more = false) {
     const work = more ? target : input.trim();
     const cursor = more ? page?.nextCursor : undefined;
-    if (!work || busy || more && cursor == null) return;
+    if (!active || !work || pending.current || more && cursor == null) return;
+    const controller = new AbortController();
+    pending.current = controller;
     setBusy(true);
     setError('');
-    if (!more) { setPage(undefined); setTarget(work); }
     try {
-      const result = await socialResearchApi.topicComments(platform, work, cursor ?? undefined);
+      const result = await socialResearchApi.topicComments(platform, work, cursor ?? undefined, controller.signal);
+      if (controller.signal.aborted) return;
+      setTarget(work);
       setPage(previous => more && previous ? { ...result, items: [...previous.items, ...result.items] } : result);
     } catch (error) {
-      setError(errorText(error));
+      if (!controller.signal.aborted) setError(errorText(error));
     } finally {
+      pending.current = undefined;
       setBusy(false);
     }
   }
@@ -51,7 +59,7 @@ function WorkComments({ platform }: { platform: CommentPlatform }) {
     </form>
     {error && <p className="research-error" role="alert">{error}</p>}
     {page && <>
-      <p className="research-muted">评论样本 · 已读取 {page.items.length} 条</p>
+      <p className="research-muted">已读取 {page.items.length} 条评论样本{input.trim() !== target && '，来自 ' + target}</p>
       {page.items.length > 0 ? <ol>{page.items.map((item, index) => <li key={index}>
         {item.author && <strong>{item.author}</strong>}<p>{item.text}</p>
         {item.likeCount !== null && <small>点赞 {item.likeCount} </small>}
@@ -117,8 +125,8 @@ export function ResearchTopicsPanel({ active }: { active: boolean }) {
       <button type="button" className="primary-button" disabled={refreshing} onClick={() => void refresh()}>
         {refreshing ? '正在更新…' : '立即更新'}
       </button>
-      <p className="research-muted">工作台运行时，每天 08:00 和 20:00（北京时间）更新四个平台。</p>
-      {error && <p className="research-error" role="alert">{error}</p>}
+      <p className="research-muted">数据来自易撰。每天 08:00 和 20:00（北京时间）自动更新，错过后当天打开工作台会补上最近一档。</p>
+      {(error || view?.refreshProblem) && <p className="research-error" role="alert">{error || view?.refreshProblem}</p>}
     </div>
     <div className="research-result-pane">
       <section className="research-analysis" aria-label="热点榜单">
@@ -134,7 +142,7 @@ export function ResearchTopicsPanel({ active }: { active: boolean }) {
           </tr>)}</tbody>
         </table></div> : board?.updatedAt ? <p>上次成功更新时，榜单没有返回条目。</p> : null}
       </section>
-      {(platform === 'douyin' || platform === 'xiaohongshu') && <WorkComments key={platform} platform={platform} />}
+      {(platform === 'douyin' || platform === 'xiaohongshu') && <WorkComments key={platform} platform={platform} active={active} />}
     </div>
   </div>;
 }

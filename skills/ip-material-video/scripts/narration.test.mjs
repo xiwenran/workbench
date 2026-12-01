@@ -32,13 +32,3 @@ test('整篇结果先保存，成功缓存经摘要复用时不再请求平台',
  await s.generate({text:'你好',tempo:1.25,output:path.join(state,'two'),quoteHash:cached.quoteHash,approvedMaxRmb:0});assert.equal(calls,1);assert.equal(keys,1);
  assert.equal((await fs.readFile(path.join(state,'one/receipt.json'),'utf8')).includes('test-voice'),false);
 });
-
-test('音频落盘但字幕拉取失败时自动降级本地词级对齐且不落 unknown',async()=>{
- const state=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'narration-fallback-')));
- const fbSub={source:'local-mlx-whisper',subtitles:[{timestamped_words:[{word:'泥好',time_begin:100,time_end:800}]}]};
- const s=new Narration({stateRoot:state,voiceId:'test-voice',readKey:async()=>'test',request:async()=>({audio:Buffer.from('audio-ok'),subtitleUrl:'https://bad.example/sub.json',traceId:'tr-fb'}),downloadSubtitle:async()=>{throw Error('subtitle timeout');},fallbackSubtitle:async()=>fbSub,mediaTools:async()=>({duration:async p=>p.endsWith('.wav')?.8:1,convert:async(a,b)=>fs.copyFile(a,b)})});
- const q=await s.quote('你好',1.25);
- const r=await s.generate({text:'你好',tempo:1.25,output:path.join(state,'out'),quoteHash:q.quoteHash,approvedMaxRmb:q.maxRmb});
- assert.equal(r.words.source,'local-mlx-whisper');
- assert.equal((await s.status()).ready,true);
-});

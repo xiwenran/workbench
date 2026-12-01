@@ -1,55 +1,158 @@
 {
-  "id": "S01",
-  "style": "apple",
-  "mode": "ai_fullbleed | screenshot_ocr",
-  "timeRange": {
-    "startSec": 0.0,
-    "endSec": 6.5,
-    "voiceText": "当前定稿里的完整口播意群（无截图模式建议每镜 5–8 秒）"
-  },
-  "visualGoal": {
-    "meaning": "本句口播要让观众秒懂的一句话核心意思",
-    "depiction": "画面用什么具体场景、关系对照或真实界面来直译这句话（遮住所有字也能看懂）"
-  },
-  "visualAssets": [
+  "id": "object-change-result",
+  "startFrame": null,
+  "endFrame": null,
+  "voiceText": "当前定稿里的完整意群",
+  "purpose": "让观众先认出具体对象，再看到与其对应的变化或结果",
+  "referenceIds": [
+    "对应参考窗或构图卡编号"
+  ],
+  "implementation": "input",
+  "layers": [
     {
-      "role": "primary",
-      "kind": "generated_image | real_screenshot | real_recording",
-      "path": "具体素材路径（无截图模式为 16:9 满画幅同画风生图）",
-      "ocrTarget": {
-        "enabled": false,
-        "queryText": "仅 screenshot_ocr 模式填写需要 Vision OCR 定位的目标句",
-        "bboxPx": [0, 0, 0, 0]
+      "id": "headline",
+      "role": "title",
+      "text": "对象与结果",
+      "fontFamily": "PingFang SC",
+      "fontWeight": 600,
+      "fontPx": 58,
+      "rect": {
+        "x": 0.07,
+        "y": 0.06,
+        "w": 0.86,
+        "h": 0.12
+      }
+    },
+    {
+      "id": "subject",
+      "role": "hero",
+      "assetId": "current_subject",
+      "fit": "contain",
+      "rect": {
+        "x": 0.08,
+        "y": 0.26,
+        "w": 0.35,
+        "h": 0.46
+      }
+    },
+    {
+      "id": "result",
+      "role": "side",
+      "assetId": "current_result",
+      "fit": "contain",
+      "rect": {
+        "x": 0.55,
+        "y": 0.24,
+        "w": 0.35,
+        "h": 0.5
+      }
+    },
+    {
+      "id": "result-label",
+      "role": "item",
+      "text": "对应的实际结果",
+      "fontFamily": "PingFang SC",
+      "fontWeight": 600,
+      "fontPx": 58,
+      "color": "accent",
+      "rect": {
+        "x": 0.53,
+        "y": 0.77,
+        "w": 0.39,
+        "h": 0.09
       }
     }
   ],
-  "firstFrame": {
-    "layout": "主角满幅构图与重心区（不堆顶部重复大标题、眉标小字与左侧步骤卡，底部留出短字幕呼吸带）",
-    "minimalAccentText": "可选：仅 2–5 字极简点题词，不与底部字幕重复；无则留空"
+  "events": [
+    {
+      "id": "enter-headline",
+      "kind": "enter",
+      "target": "headline",
+      "startFrame": null,
+      "endFrame": null
+    },
+    {
+      "id": "enter-subject",
+      "kind": "enter",
+      "target": "subject",
+      "startFrame": null,
+      "endFrame": null
+    },
+    {
+      "id": "focus-subject",
+      "kind": "focus",
+      "target": "subject",
+      "startFrame": null,
+      "endFrame": null
+    },
+    {
+      "id": "reveal-result",
+      "kind": "reveal",
+      "target": "result",
+      "startFrame": null,
+      "endFrame": null
+    },
+    {
+      "id": "enter-result-label",
+      "kind": "enter",
+      "target": "result-label",
+      "startFrame": null,
+      "endFrame": null
+    }
+  ],
+  "animations": [
+    {
+      "target": "subject",
+      "property": "scale",
+      "easing": "ease-in-out",
+      "keyframes": [
+        {
+          "frame": null,
+          "value": 1
+        },
+        {
+          "frame": null,
+          "value": 1.12
+        },
+        {
+          "frame": null,
+          "value": 1.12
+        }
+      ]
+    }
+  ],
+  "transitionOut": {
+    "type": "cut",
+    "durationFrames": 0
   },
-  "motionEffectIds": ["027", "016", "022"],
-  "inShotMotion": [
+  "design": {
+    "sourceIdentity": "current_subject 与 current_result 在时间轴 assets 登记实际路径、来源类型和摘要；按本镜任务换成场景、物件、页面或结果",
+    "startComposition": "先给出可识别的主体，让观众知道正在看什么",
+    "endComposition": "相关局部已被指向，对应状态或产物在侧边落稳，保留阅读与下一镜承接空间",
+    "voiceAnchor": "按当前实际词时序填写：主体提及时进入，讲到局部时聚焦，讲到变化或结果时显示对应素材；空帧需填写为全片绝对帧",
+    "captionRole": "caption 或 primary，在时间轴 captions 登记；按主画面实际承担的原句确定",
+    "reviewFrames": [],
+    "nextConnection": "前后镜共同对象、景别或语义关系；连续样段核对接点"
+  },
+  "verification": {
+    "output": "",
+    "viewedFrames": [],
+    "listenedRange": null,
+    "limitations": []
+  },
+  "referenceBinding": {
+    "templateId": "先按信息任务选择已绑定母版",
+    "implementationSha256": "由 template-shot 命令填写",
+    "sourceSha256": "由 template-shot 命令填写",
+    "adaptationStatus": "awaiting_sample_review"
+  },
+  "reviewStates": [
     {
-      "triggerSec": 0.0,
-      "triggerPhrase": "触发动作的具体口播词",
-      "effectId": "027",
-      "action": "每 2–3 秒清晰可见的视觉变化（如大跨度推近、视差分层、高光扫过或 OCR 划蓝）"
+      "id": "settled",
+      "label": "口播对应的落稳阅读状态",
+      "frame": null,
+      "referenceId": "对应参考编号",
+      "referenceSeconds": null
     }
-  ],
-  "sfxCues": [
-    {
-      "atSec": 0.0,
-      "type": "soft_whoosh | glass_tick | chime | subtle_thud",
-      "gainDb": -16
-    }
-  ],
-  "shortSubtitles": [
-    { "startSec": 0.0, "endSec": 2.4, "text": "6–12字语义短句" }
-  ],
-  "transitionToNext": {
-    "prevEndFocus": "本镜收尾时的视觉焦点",
-    "nextInherit": "下一镜如何接续（景别、明暗或构图重心变化）",
-    "effectId": "020",
-    "type": "zoom_through | whip_pan | wipe | iris | push | dissolve"
-  }
+  ]
 }

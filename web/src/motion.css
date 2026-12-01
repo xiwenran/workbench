@@ -54,18 +54,18 @@
 :root .has-wb-slider > :is(button, a, [role="tab"]) { transition: color 150ms; }
 
 /* 列表进场：逐项淡入上浮 420ms，每项错开 45ms（前 12 项） */
-:root :is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button) {
+:root :is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button) {
   animation: wb-rise 420ms var(--m-out) both;
 }
 @keyframes wb-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
-:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button):nth-child(2) { animation-delay: 45ms; }
-:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button):nth-child(3) { animation-delay: 90ms; }
-:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button):nth-child(4) { animation-delay: 135ms; }
-:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button):nth-child(5) { animation-delay: 180ms; }
-:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button):nth-child(6) { animation-delay: 225ms; }
-:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button):nth-child(7) { animation-delay: 270ms; }
-:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button):nth-child(8) { animation-delay: 315ms; }
-:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button):nth-child(n+9) { animation-delay: 360ms; }
+:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button):nth-child(2) { animation-delay: 45ms; }
+:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button):nth-child(3) { animation-delay: 90ms; }
+:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button):nth-child(4) { animation-delay: 135ms; }
+:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button):nth-child(5) { animation-delay: 180ms; }
+:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button):nth-child(6) { animation-delay: 225ms; }
+:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button):nth-child(7) { animation-delay: 270ms; }
+:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button):nth-child(8) { animation-delay: 315ms; }
+:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button):nth-child(n+9) { animation-delay: 360ms; }
 
 /* 文字链接：下划线从左展开 260ms */
 :root :is(.xhs-product__link, .skill-row__link, .third-party-skills__link, .settings-link) {
@@ -76,7 +76,7 @@
 /* 减少动态效果：关闭全部新增动效 */
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
-  .wb-ripple, .workbench-modal, :root :is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .research-account-list > article, .zf-nav-list > button) { animation: none; }
+  .wb-ripple, .workbench-modal, :root :is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button) { animation: none; }
   .wb-slider { transition: none; }
 }
 :root.reduce-motion .wb-slider { transition: none; }

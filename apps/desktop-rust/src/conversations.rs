@@ -1,55 +1,9 @@
 use crate::backend::Engine;
 use serde_json::{json, Value};
 
-pub mod actions;
-pub(crate) mod approval_preview;
-pub mod approvals;
-pub(crate) mod attachments;
-mod echo_rules;
-mod echo_hooks;
-mod echo_hook_bundle;
-pub mod events;
-pub(crate) mod legacy_send;
 mod index;
 pub mod preview;
-pub mod recovery;
-pub(crate) use recovery::recovery_id;
-pub mod sending;
-pub(crate) mod skills;
-pub use index::list;
-
-pub(crate) fn saved_reply(
-    engine: &Engine,
-    thread: &str,
-    turn: &str,
-    item: &str,
-) -> Result<(String, Option<String>), String> {
-    if !is_thread_id(thread)
-        || [turn, item].into_iter().any(|id| id.is_empty() || id.len() > 512 || id.contains('\0'))
-    {
-        return Err("会话正文编号无效".into());
-    }
-    let link = index::links(engine)?.remove(thread).ok_or("此会话尚未登记到工作台")?;
-    let server = engine.server()?;
-    let data = server.request("thread/read", json!({"threadId":thread, "includeTurns":true}))?;
-    if data["thread"]["id"] != thread || data["thread"]["cwd"] != link["cwd"] {
-        return Err("原生会话归属不符".into());
-    }
-    let text = data["thread"]["turns"].as_array().into_iter().flatten()
-        .find(|row| {
-            row["id"] == turn
-                && matches!(row["status"].as_str(), Some("completed" | "interrupted" | "failed" | "cancelled"))
-        })
-        .and_then(|row| row["items"].as_array())
-        .and_then(|rows| rows.iter().find(|row| row["id"] == item && row["type"] == "agentMessage"))
-        .and_then(|row| row["text"].as_str()).ok_or("回复尚未结束或无法读取正文")?;
-    let visible = crate::conversation_text::ProtocolFilter::default().push(text);
-    let visible = public_text_with_limit(&visible, usize::MAX);
-    if visible.trim().is_empty() {
-        return Err("回复没有可保存的正文".into());
-    }
-    Ok((visible, link["projectId"].as_str().map(str::to_owned)))
-}
+pub use index::{directories, list};
 
 pub fn is_thread_id(id: &str) -> bool {
     id.len() == 36
@@ -62,39 +16,23 @@ pub fn is_thread_id(id: &str) -> bool {
         })
 }
 
-pub(crate) fn visual_link(engine: &Engine, id: &str) -> Result<Option<Value>, String> {
-    Ok(index::links(engine)?.remove(id).filter(|link| link["historySource"]["visual"].is_object()))
-}
-
-pub fn read(engine: &Engine, workspace: &crate::workspace::Workspace, id: &str) -> Result<Value, String> {
-    let server = engine.server()?;
-    let mut response = server.request("thread/read", json!({"threadId":id,"includeTurns":true}))?;
+pub fn read(engine: &Engine, id: &str) -> Result<Value, String> {
+    let response = engine.request("thread/read", json!({"threadId":id,"includeTurns":true}))?;
     if response["thread"]["id"].as_str() != Some(id) {
         return Err("会话身份不匹配".into());
     }
-    let Value::Object(mut thread) = response["thread"].take() else {
-        return Err("会话元数据格式无效".into());
-    };
+    let mut thread = response["thread"]
+        .as_object()
+        .cloned()
+        .ok_or("会话元数据格式无效")?;
     let native_turns = thread.remove("turns").unwrap_or_else(|| json!([]));
     let native_turns = native_turns.as_array().ok_or("会话回合格式无效")?;
-    let cwd = thread.get("cwd").cloned().unwrap_or_default();
-    let live = sending::is_active(&Value::Object(thread.clone()));
-    let link = index::links(engine)?.remove(id);
     let turns: Vec<_> = native_turns
         .iter()
-        .map(|turn| {
-            let mut display = public_value(turn, 0);
-            if let Some(link) = &link {
-                match crate::visual_output::adopt_turn(engine, workspace, link, &cwd, turn) {
-                    Ok(Some(group)) => display["visualGroup"] = group,
-                    Ok(None) => (),
-                    Err(error) => display["visualImportError"] = public_text(&error).into(),
-                }
-            }
-            display
-        })
+        .map(|turn| public_value(turn, 0))
         .collect();
     let mut thread = public_value(&Value::Object(thread), 0);
+    let link = index::links(engine)?.remove(id);
     if let Some(link) = &link {
         if link.get("chatAnalysis").is_some()
             && thread["name"]
@@ -110,20 +48,12 @@ pub fn read(engine: &Engine, workspace: &crate::workspace::Workspace, id: &str) 
     thread["turns"] = json!(turns);
     let mut result = json!({"thread":thread,"turns":turns});
     if let Some(link) = link {
-        if link["cwd"] == cwd {
-            result["compacting"] = server.compacting(id).into();
-        }
-        if live && link["cwd"] == cwd {
-            if let Some(turn) = server.owned_turn(id) {
-                result["ownedTurn"] = json!({"id":turn.id,"canSteer":turn.can_steer});
-            }
-        }
         result["link"] = link;
     }
     Ok(result)
 }
 
-pub(crate) fn public_value(value: &Value, depth: u8) -> Value {
+fn public_value(value: &Value, depth: u8) -> Value {
     if let Some(text) = value.as_str() {
         return public_text(text).into();
     }
@@ -146,9 +76,6 @@ pub(crate) fn public_value(value: &Value, depth: u8) -> Value {
                 }
             }
             public
-        }
-        Value::Object(_) if matches!(value["type"].as_str(), Some("imageGeneration" | "imageView")) => {
-            json!({"type":value["type"],"id":value["id"],"status":value["status"],"mediaStatus":"unavailable"})
         }
         Value::Object(items) => Value::Object(
             items
@@ -187,10 +114,6 @@ fn private_field(key: &str) -> bool {
 }
 
 fn public_text(text: &str) -> String {
-    public_text_with_limit(text, 16_384)
-}
-
-fn public_text_with_limit(text: &str, limit: usize) -> String {
     let mut text = text.to_owned();
     while let Some((start, open)) = ["<workbench-lark>", "<workbench-lark-context>"]
         .iter()
@@ -233,7 +156,7 @@ fn public_text_with_limit(text: &str, limit: usize) -> String {
     let mut units = 0;
     for (index, char) in text.char_indices() {
         units += char.len_utf16();
-        if units > limit {
+        if units > 16_384 {
             text.truncate(index);
             text.push('…');
             break;
@@ -245,106 +168,6 @@ fn public_text_with_limit(text: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    #[ignore = "requires the bundled runtime and an isolated legacy reply fixture"]
-    fn saves_the_full_native_reply_and_confirms_the_legacy_record() {
-        use crate::{codex::Runtime, profile::safe_subdir, workspace::{history, Workspace}};
-        use std::{fs, path::PathBuf, sync::Mutex};
-        let resources = PathBuf::from(std::env::var_os("WORKBENCH_TEST_CODEX_RESOURCES").unwrap());
-        let original = PathBuf::from(std::env::var_os("WORKBENCH_TEST_HISTORY_REPLY_TRANSCRIPT").unwrap());
-        let raw = fs::read(&original).unwrap();
-        let meta: Value = serde_json::from_slice(raw.split(|byte| *byte == b'\n').next().unwrap()).unwrap();
-        let thread = meta["payload"]["id"].as_str().unwrap();
-        let date = meta["payload"]["timestamp"].as_str().unwrap().get(..10).unwrap().replace('-', "/");
-        let temporary = tempfile::tempdir().unwrap();
-        let root = dunce::canonicalize(temporary.path()).unwrap();
-        let app_data = safe_subdir(&root, "appData").unwrap();
-        let codex_home = safe_subdir(&app_data, "codex").unwrap();
-        let sessions = codex_home.join("sessions").join(date);
-        fs::create_dir_all(&sessions).unwrap();
-        fs::write(sessions.join(original.file_name().unwrap()), raw).unwrap();
-        let links = json!([{"threadId":thread,"cwd":meta["payload"]["cwd"],"provider":"openai"}]);
-        fs::write(app_data.join("codex-managed-conversation-links.json"), links.to_string()).unwrap();
-        let workspace = Workspace::new(app_data.clone(), safe_subdir(&root, "projects").unwrap());
-        let engine = Engine { runtime:Runtime::load(&resources).unwrap(), app_data, codex_home,
-            home:safe_subdir(&root, "home").unwrap(), connection:Mutex::new(None) };
-        let raw = engine.request("thread/read", json!({"threadId":thread,"includeTurns":true})).unwrap();
-        let (turn, message, expected) = raw["thread"]["turns"].as_array().unwrap().iter().find_map(|turn| {
-            turn["items"].as_array()?.iter().find(|item| item["type"] == "agentMessage")
-                .map(|item| (turn["id"].as_str().unwrap(), item["id"].as_str().unwrap(), item["text"].as_str().unwrap()))
-        }).expect("native reply in the fixture");
-        let (text, project) = saved_reply(&engine, thread, turn, message).unwrap();
-        assert_eq!(text, expected);
-        let saved = history::save_reply(&workspace, project.as_deref(), thread, turn, message, &text).unwrap();
-        let project_id = saved["item"]["projectId"].as_str().unwrap();
-        let item = saved["item"]["id"].as_str().unwrap();
-        let confirmed = history::confirm(&workspace, project_id, item).unwrap();
-        assert_eq!(confirmed["item"]["status"], "confirmed");
-        assert_eq!(confirmed["text"], text);
-        let (cwd, attachment) = history::continuation(&workspace, project_id, item).unwrap();
-        let request = "00000000-0000-4000-8000-000000000062";
-        let opened = sending::continue_from_history(&engine, &workspace, &cwd, project_id, item, request, attachment.clone()).unwrap();
-        assert_ne!(opened["thread"]["id"], thread);
-        assert_eq!(opened["link"]["projectId"], project_id);
-        assert_eq!(opened["draftState"]["attachments"], json!([attachment.clone()]));
-        let reopened = sending::continue_from_history(&engine, &workspace, &cwd, project_id, item, request, attachment).unwrap();
-        assert_eq!(reopened["thread"]["id"], opened["thread"]["id"]);
-        assert_eq!(history::detail(&workspace, project_id, item).unwrap()["text"], text);
-        let visual_root = cwd.join("visuals");
-        fs::create_dir(&visual_root).unwrap();
-        let previous_image = visual_root.join("tuyan-cover-1700000000000-0.png");
-        image::RgbImage::new(1, 1).save(&previous_image).unwrap();
-        let settings = json!({"skillName":"tuyan-cover","dimensions":{"style":"cover-scene","density":"rich"},
-            "aspectRatio":"3:2","sourceMode":"project","sourceText":"历史原文","extraRequirements":"保持原有配色"});
-        let mut edit = settings.clone();
-        edit["schemaVersion"] = 1.into();
-        edit["projectId"] = project_id.into();
-        fs::write(visual_root.join("edit-tuyan-cover-1700000000000.json"), edit.to_string()).unwrap();
-        let old_visual = "visual:tuyan-cover::1700000000000";
-        let restored = crate::visual::restore(&workspace, project_id, old_visual).unwrap();
-        assert_eq!(restored["settings"], settings);
-        let work = crate::visual::start(&engine, &workspace, &json!({"requestId":"00000000-0000-4000-8000-000000000063",
-            "settings":settings,"origin":{"projectId":project_id,"id":old_visual}})).unwrap();
-        let draft = work["draftState"]["draft"].as_str().unwrap();
-        assert!(draft.contains("场景光影") && draft.contains("历史原文") && draft.contains("保持原有配色"));
-        assert_eq!(work["draftState"]["attachments"][0]["path"], json!(previous_image));
-        assert_eq!(work["link"]["historySource"]["visual"]["aspectRatio"], "3:2");
-        edit["dimensions"]["style"] = "older-style".into();
-        fs::write(visual_root.join("edit-tuyan-cover-1700000000000.json"), edit.to_string()).unwrap();
-        let legacy = crate::visual::restore(&workspace, project_id, old_visual).unwrap();
-        assert!(legacy["settings"].is_null() && legacy["notice"].is_string());
-        assert_eq!(legacy["item"]["files"][0]["name"], "tuyan-cover-1700000000000-0.png");
-
-        use base64::{engine::general_purpose::STANDARD, Engine as _};
-        let image = fs::read(&previous_image).unwrap();
-        let visual_thread = work["thread"]["id"].as_str().unwrap();
-        let generated = engine.codex_home.join("generated_images").join(visual_thread);
-        fs::create_dir_all(&generated).unwrap();
-        let image_path = generated.join("saved.png");
-        fs::write(&image_path, &image).unwrap();
-        let import = json!({"id":"visual-result-fixture","status":"completed","items":[
-            {"id":"inline","type":"imageGeneration","status":"completed","result":STANDARD.encode(&image)},
-            {"id":"saved","type":"imageGeneration","status":"completed","savedPath":image_path}
-        ]});
-        let group = crate::visual_output::adopt_turn(&engine, &workspace, &work["link"], &work["thread"]["cwd"], &import)
-            .unwrap().unwrap();
-        let group_id = group["id"].as_str().unwrap();
-        assert_eq!(group["files"].as_array().unwrap().len(), 2);
-        for file in group["files"].as_array().unwrap() {
-            let (mut source, _) = history::file(&workspace, project_id, group_id, file["name"].as_str().unwrap()).unwrap();
-            let mut bytes = Vec::new();
-            std::io::Read::read_to_end(&mut source, &mut bytes).unwrap();
-            assert_eq!(bytes, image);
-        }
-        assert_eq!(crate::visual_output::adopt_turn(&engine, &workspace, &work["link"], &work["thread"]["cwd"], &import)
-            .unwrap().unwrap(), group);
-        let restored = crate::visual::restore(&workspace, project_id, group_id).unwrap();
-        assert_eq!(restored["settings"]["sourceText"], "历史原文");
-        assert_eq!(restored["settings"]["dimensions"]["style"], "cover-scene");
-        assert!(crate::visual_output::load_image(&engine.codex_home, visual_thread,
-            &json!({"id":"saved","savedPath":previous_image})).is_err());
-    }
 
     #[test]
     fn public_history_preserves_image_paths_and_excludes_sensitive_fields() {

@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { ZhifaBackupService, type ZhifaBackupSettings } from "./zhifa-backup.js";
 import type { ZhifaScheduleValidation, ZhifaUploadSession, ZhifaMusicLibrary, ZhifaMusicValidation, ZhifaMusicItem, ZhifaRecoveryConfirmation } from "./zhifa-integration-types.js";
 import type { ZhifaUploadCopyCleanup } from "./zhifa-integration-types.js";
+import { XHS_PRODUCT_CARD_FIELD, type ZhifaProductCard } from "./zhifa-integration-types.js";
 import type { ZhifaRuntimeConfig, ZhifaPlatform, ZhifaSource, ZhifaScanNote, ZhifaScanResult, ZhifaImportInput, ZhifaImportPreview, ZhifaImportResult, ZhifaImportJob, ZhifaAccounts, ZhifaAccount, ZhifaRecord, ZhifaRecordPage, ZhifaSchedulerStatus, ZhifaIntegrationStatus, ZhifaWorkspaceState, ZhifaWorkspaceSnapshot } from "./zhifa-integration-types.js";
 export * from "./zhifa-integration-types.js";
 
@@ -50,7 +51,7 @@ export interface ZhifaRuntime {
 }
 export interface ZhifaIntegrationOptions {
   bitbrowser?: FeishuPublishingImportHandler;
-  yixiaoerProducts?: Pick<YixiaoerPublishingAdapter, 'productOptions'>;
+  yixiaoerProducts?: Pick<YixiaoerPublishingAdapter, 'productOptions' | 'resolveProductCard'>;
   accountCadence?: PublishingAccountCadence;
   publishingWorkspaceManaged?: boolean;
   /** 建档全部成功后自动删除上传会话复制进项目的笔记副本，默认开启；传 false 保留副本。 */
@@ -60,11 +61,11 @@ export interface ZhifaIntegrationOptions {
   getProjectRoot(projectId: string): Promise<string>;
   getRuntimeConfig(): Promise<ZhifaRuntimeConfig>;
   runtimeModulePath?: string;
-  runtimeFactory?: (options: { root: string; publishFactsRoot: string; config: JsonObject }) => ZhifaRuntime;
+  runtimeFactory?: (options: { root: string; publishFactsRoot: string; config: JsonObject; resolveProductCard?: (value: { recordId: string; accountName: string; accountId: string; skuId: string }) => Promise<unknown> }) => ZhifaRuntime;
 }
 interface Context { root: string; dir: string; signature: string; config: ZhifaRuntimeConfig; runtime: ZhifaRuntime; notes: Map<string, ScannedNote>; sources: ZhifaSource[] }
 type ScannedNote = RawNote & { sourceId: string; topic: string; sourceRoot: string };
-interface FrozenEntry { recoverRecordId?: string; referenceSourceId?: string; input: ZhifaImportInput & { topic: string }; images: (RawImage & { hash: string })[]; videos: (RawImage & { hash: string })[]; fingerprint: string; fields: JsonObject }
+interface FrozenEntry { recoverRecordId?: string; referenceSourceId?: string; input: ZhifaImportInput & { topic: string }; images: (RawImage & { hash: string })[]; videos: (RawImage & { hash: string })[]; fingerprint: string; fields: JsonObject; productCard?: ZhifaProductCard }
 interface ImportJournal { state: "creating" | "created" | "unknown"; recordId?: string; noteKey?: string; platform?: ZhifaPlatform; topic?: string }
 interface Preview { projectId: string; signature: string; workspaceRevision: number; entries: FrozenEntry[]; view: ZhifaImportPreview; createdAt: number; jobId?: string }
 interface Upload { projectId: string; uploadId: string; sourceId: string; label: string; relativePath: string; files: string[]; bytes: number; complete: boolean; failed?: boolean }
@@ -205,6 +206,27 @@ export class ZhifaIntegrationService {
     await directory(facts);
     return facts;
   }
+  #productBindingPath(root: string, config: ZhifaRuntimeConfig, recordId: string) {
+    const { appToken, tableId } = config.feishu;
+    const scoped = config.feishu.tables.xiaohongshu;
+    const table = scoped.appToken && scoped.tableId ? scoped : { appToken, tableId };
+    return path.join(root, `approved-card-${sha(JSON.stringify([table.appToken, table.tableId, recordId]))}.json`);
+  }
+  async #approvedProductCard(root: string, config: ZhifaRuntimeConfig, recordId: string): Promise<ZhifaProductCard | null> {
+    const file = this.#productBindingPath(root, config, recordId);
+    let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
+    try {
+      handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size > 4096) fail('商品卡确认记录格式无效', 409);
+      const value = JSON.parse(await handle.readFile('utf8'));
+      if (!value || !/^[A-Za-z0-9_-]{1,128}$/.test(value.skuId) || !/^[A-Za-z0-9_-]{1,128}$/.test(value.accountId) || typeof value.name !== 'string') fail('商品卡确认记录格式无效', 409);
+      return value;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      return fail('商品卡确认记录无法读取，已停止提交', 409);
+    } finally { await handle?.close(); }
+  }
   async #createRuntime(dir: string, config: ZhifaRuntimeConfig) {
     const saved = await json<JsonObject>(path.join(dir, "account-mappings.json"), {});
     const cache = saved.yixiaoerAccountCache ?? {};
@@ -216,7 +238,24 @@ export class ZhifaIntegrationService {
       accountCache[selected] = entries ?? {};
     }
     saved.yixiaoerAccountCache = accountCache;
-    const runtimeOptions = { root: dir, publishFactsRoot: await this.#factsRoot(), config: { ...saved, feishu: config.feishu, yixiaoer: config.yixiaoer, schedule: { periods: config.schedule.periods }, isMasterPublisher: config.schedule.isMasterPublisher, defaultMusic: config.defaultMusic } };
+    const publishFactsRoot = await this.#factsRoot();
+    const runtimeOptions: Parameters<NonNullable<ZhifaIntegrationOptions["runtimeFactory"]>>[0] = {
+      root: dir, publishFactsRoot,
+      config: { ...saved, feishu: config.feishu, yixiaoer: config.yixiaoer, schedule: { periods: config.schedule.periods }, isMasterPublisher: config.schedule.isMasterPublisher, defaultMusic: config.defaultMusic },
+      resolveProductCard: async ({ recordId, accountName, accountId, skuId }) => {
+        const approved = await this.#approvedProductCard(publishFactsRoot, config, recordId);
+        if (!approved && !skuId) return null;
+        if (!approved || approved.skuId !== skuId || approved.accountId !== accountId) fail('商品卡与已确认的账号或规格不一致，请核对原预览', 409);
+        const adapter = this.options.yixiaoerProducts;
+        if (!adapter) fail('工作台缺少蚁小二商品卡连接', 409);
+        try {
+          const current = await adapter.resolveProductCard({ accountName, skuId, expectedAccountId: accountId });
+          if (current.card.name !== approved.name) fail('商品卡名称已变化，请重新核对商品', 409);
+          return current.item;
+        }
+        catch (error) { fail(error instanceof YixiaoerProductError || error instanceof ZhifaIntegrationError ? error.message : '无法重新核实当前可挂商品', 409); }
+      },
+    };
     let factory = this.options.runtimeFactory;
     if (!factory) {
       const module = this.options.runtimeModulePath ? await import(pathToFileURL(this.options.runtimeModulePath).href) : await import("tuyan:zhifa-integration");
@@ -591,7 +630,7 @@ export class ZhifaIntegrationService {
       inside(root, real);
     }
   }
-  async #freeze(c: Context, input: ZhifaImportInput): Promise<FrozenEntry> {
+  async #freeze(c: Context, input: ZhifaImportInput, cards: Map<string, Promise<ZhifaProductCard>>): Promise<FrozenEntry> {
     platform(input.platform); text(input.accountName, "目标账号", 200);
     if (typeof input.title !== "string" || !input.title.trim() || typeof input.body !== "string" || !input.body.trim()) fail("文案缺少标题或正文，请回工作台会话按 Skill 规范补齐后再导入");
     text(input.title, "标题", 200); text(input.body, "正文", 30000);
@@ -628,9 +667,30 @@ export class ZhifaIntegrationService {
     text(topic, "笔记主题", 500);
     if (input.channel !== undefined && !["yixiaoer", "bitbrowser"].includes(input.channel)) fail("发布渠道无效");
     if (input.channel === "bitbrowser") {
-      if (!this.options.bitbrowser || input.platform !== "xiaohongshu" || videos.length) fail("比特渠道目前只支持已绑定账号的小红书图文");
+      if (!this.options.bitbrowser) fail("比特浏览器发布已停用，请使用蚁小二");
+      if (input.platform !== "xiaohongshu" || videos.length) fail("比特渠道目前只支持已绑定账号的小红书图文");
       await this.options.bitbrowser.validateImport(this.#projectId(c), input, images.map(i=>i.path));
     } else if (input.bitbrowser) fail("比特绑定与发布渠道不符");
+    let productCard: ZhifaProductCard | undefined;
+    if (input.productCard !== undefined) {
+      const selection = input.productCard;
+      if (!selection || typeof selection !== 'object' || Array.isArray(selection) || Object.keys(selection).some(key => key !== 'skuId' && key !== 'keyword') ||
+        (selection.skuId !== undefined && selection.keyword !== undefined)) fail('商品卡只能指定一种匹配方式');
+      if (input.platform !== 'xiaohongshu' || input.channel === 'bitbrowser' || videos.length) fail('商品卡仅支持蚁小二渠道的小红书图文笔记');
+      const adapter = this.options.yixiaoerProducts;
+      if (!adapter) fail('工作台缺少蚁小二商品卡连接');
+      const request = selection.skuId !== undefined
+        ? { accountName: input.accountName, skuId: text(selection.skuId, '商品规格 ID', 128) }
+        : { accountName: input.accountName, keyword: text(selection.keyword ?? topic, '商品名称或笔记主题', 200) };
+      const key = JSON.stringify(request);
+      let match = cards.get(key);
+      if (!match) {
+        match = adapter.resolveProductCard(request).then(result => result.card);
+        cards.set(key, match);
+      }
+      try { productCard = await match; }
+      catch (error) { fail(error instanceof YixiaoerProductError ? error.message : '蚁小二商品核对失败，请检查连接和账号'); }
+    }
     const all = [...images, ...videos];
     // 导入身份沿用既有算法；工作区主题映射只影响最终主题与审批。
     const fingerprint = sha([input.topic || note.topic, note.folderName, input.platform, input.accountName, all.map(i => i.name).sort().join(","), all.slice().sort((a, b) => a.name.localeCompare(b.name)).map(i => i.size).join(",")].join("|"));
@@ -641,11 +701,12 @@ export class ZhifaIntegrationService {
         ? { "小红书账号": input.accountName, "小红书发布渠道": input.channel === "bitbrowser" ? "比特浏览器" : "蚁小二", "小红书发布状态": "待处理" }
         : { "抖音账号": input.accountName, "笔记主题": topic }),
     };
+    if (productCard) fields[XHS_PRODUCT_CARD_FIELD] = productCard.skuId;
     const referenceSourceId = c.sources.find(source => source.sourceId === input.sourceId && source.absolutePath)?.sourceId;
-    return { input: structuredClone({ ...input, topic }), images, videos, fingerprint, fields, referenceSourceId };
+    return { input: structuredClone({ ...input, topic, ...(productCard ? { productCard: { skuId: productCard.skuId } } : {}) }), images, videos, fingerprint, fields, referenceSourceId, productCard };
   }
   #topicApprovalFingerprint(previewId: string, entries: FrozenEntry[], approvals: unknown[]) {
-    return sha(JSON.stringify({ previewId, entries: entries.map(entry => ({ input: entry.input, fingerprint: entry.fingerprint, images: entry.images.map(image => image.hash), videos: entry.videos.map(video => video.hash) })), approvals }));
+    return sha(JSON.stringify({ previewId, entries: entries.map(entry => ({ input: entry.input, productCard: entry.productCard, fingerprint: entry.fingerprint, images: entry.images.map(image => image.hash), videos: entry.videos.map(video => video.hash) })), approvals }));
   }
   async #snapshotEntries(c: Context, previewId: string, entries: FrozenEntry[]) {
     const runId = randomUUID();
@@ -681,21 +742,27 @@ export class ZhifaIntegrationService {
     const entries: FrozenEntry[] = []; const results: ZhifaImportResult[] = [];
     const previewId = randomUUID(); let approvals: ZhifaScheduleValidation["approvals"] = [];
     const fields = new Map<ZhifaPlatform, string[]>();
+    const cards = new Map<string, Promise<ZhifaProductCard>>();
     for (const input of records) {
       try {
         this.#require(c, "feishu", platform(input.platform));
         if (!c.notes.has(input.noteKey)) await this.scan(projectId, [...new Set(records.map(r => r.sourceId))]);
-        const entry = await this.#freeze(c, input);
+        const entry = await this.#freeze(c, input, cards);
         if (!fields.has(input.platform)) fields.set(input.platform, await c.runtime.feishu.getTableFields(input.platform));
+        if (entry.productCard && !fields.get(input.platform)!.includes(XHS_PRODUCT_CARD_FIELD)) fail(`飞书表缺少「${XHS_PRODUCT_CARD_FIELD}」文本字段`);
         if(input.channel === "bitbrowser" && !fields.get(input.platform)!.includes("小红书发布渠道")) fail("飞书表缺少小红书发布渠道字段");
         if (!fields.get(input.platform)!.includes("导入指纹")) fail("飞书表缺少「导入指纹」字段，请先在飞书创建文本字段");
         const existing = await c.runtime.feishu.findRecordByFingerprint(entry.fingerprint, input.platform);
+        if (existing && entry.productCard) {
+          const approved = await this.#approvedProductCard(await this.#factsRoot(), c.config, existing);
+          if (approved?.skuId !== entry.productCard.skuId || approved.accountId !== entry.productCard.accountId) fail('同一篇笔记已有记录，但商品卡与原记录不一致，请核对原笔记');
+        }
         if (!existing && input.platform === "xiaohongshu" && !fields.get(input.platform)!.includes("小红书发布状态")) {
           fail("飞书表缺少「小红书发布状态」字段，无法建档为待处理");
         }
         if (existing && input.channel === "bitbrowser") { entry.recoverRecordId=existing; entries.push(entry); results.push({noteKey:input.noteKey,status:"preview",recordId:existing,fingerprint:entry.fingerprint,title:input.title,description:input.body,tags:input.tags||[]}); }
-        else if (existing) results.push({ noteKey: input.noteKey, status: "skipped", recordId: existing, fingerprint: entry.fingerprint });
-        else { entries.push(entry); results.push({ noteKey: input.noteKey, status: "preview", title: input.title, description: input.body, tags: input.tags || [], fingerprint: entry.fingerprint }); }
+        else if (existing) results.push({ noteKey: input.noteKey, status: "skipped", recordId: existing, fingerprint: entry.fingerprint, ...(entry.productCard ? { productCard: entry.productCard } : {}) });
+        else { entries.push(entry); results.push({ noteKey: input.noteKey, status: "preview", title: input.title, description: input.body, tags: input.tags || [], fingerprint: entry.fingerprint, accountName: input.accountName, scheduledAt: input.scheduledAt, ...(entry.productCard ? { productCard: entry.productCard } : {}) }); }
       } catch (error) { results.push({ noteKey: input?.noteKey || "", status: "failed", error: error instanceof ZhifaIntegrationError ? error.message : "笔记预检失败，请检查素材和飞书连接" }); }
     }
     // 同批和远端/本地占用使用同一原始规则，不相信客户端提供的reservation。
@@ -703,7 +770,7 @@ export class ZhifaIntegrationService {
       try { const validation = await this.validateSchedule(projectId, { schedule: entries.map(e => ({ noteKey: e.input.noteKey, platform: e.input.platform, account: e.input.accountName, publishTime: `${e.input.scheduledAt.slice(0, 16)}+08:00` })), allowPartialSchedule: true }, entries); approvals = validation.approvals; }
       catch (error) { const message = error instanceof Error ? error.message : "排期校验失败"; for (const item of results) if (item.status === "preview") { item.status = "failed"; item.error = message; } entries.length = 0; }
     }
-    const view: ZhifaImportPreview = { previewId, ...(approvals.length && entries.length ? { approvals, approvalFingerprint: this.#topicApprovalFingerprint(previewId, entries, approvals) } : {}), records: results, summary: { total: results.length, ready: entries.length, skipped: results.filter(r => r.status === "skipped").length, failed: results.filter(r => r.status === "failed").length } };
+    const view: ZhifaImportPreview = { previewId, ...(approvals.length && entries.length ? { approvals } : {}), ...(entries.length && (approvals.length || entries.some(entry => entry.productCard)) ? { approvalFingerprint: this.#topicApprovalFingerprint(previewId, entries, approvals) } : {}), records: results, summary: { total: results.length, ready: entries.length, skipped: results.filter(r => r.status === "skipped").length, failed: results.filter(r => r.status === "failed").length } };
     this.#previews.set(view.previewId, { projectId, signature: c.signature, workspaceRevision: (await this.getWorkspaceState(projectId)).revision, entries, view, createdAt: Date.now() });
     return structuredClone(view);
   }
@@ -717,12 +784,16 @@ export class ZhifaIntegrationService {
       const validation = await this.validateSchedule(projectId, { schedule: preview.entries.map(e => ({ noteKey: e.input.noteKey, platform: e.input.platform, account: e.input.accountName, publishTime: `${e.input.scheduledAt.slice(0, 16)}+08:00` })), allowPartialSchedule: true }, preview.entries);
       if (validation.approvals.length || preview.view.approvalFingerprint) {
         const expected = this.#topicApprovalFingerprint(previewId, preview.entries, validation.approvals);
-        if (!preview.view.approvalFingerprint || expected !== preview.view.approvalFingerprint) fail("同主题审批内容已变化，请重新预览并确认", 409);
-        if (typeof approvalFingerprint !== "string" || approvalFingerprint !== expected) fail("同店铺同主题跨账号排期需要明确确认，请核对预览后提供 approvalFingerprint");
+        const hasCard = preview.entries.some(entry => entry.productCard);
+        if (!preview.view.approvalFingerprint || expected !== preview.view.approvalFingerprint) fail(hasCard ? "商品卡预览审批内容已变化，请重新预览并确认" : "同主题审批内容已变化，请重新预览并确认", 409);
+        if (typeof approvalFingerprint !== "string" || approvalFingerprint !== expected) fail(hasCard ? "含商品卡的笔记需要明确确认原发布预览" : "同店铺同主题跨账号排期需要明确确认，请核对预览后提供 approvalFingerprint");
       }
+      const cards = new Map<string, Promise<ZhifaProductCard>>();
+      if (preview.entries.some(entry => entry.productCard) && !(await c.runtime.feishu.getTableFields('xiaohongshu')).includes(XHS_PRODUCT_CARD_FIELD)) fail(`飞书表缺少「${XHS_PRODUCT_CARD_FIELD}」文本字段`);
       // 整批素材先核对，再创建任务，避免后一条失效时前面的记录已写入。
       for (const entry of preview.entries) {
-        const current = await this.#freeze(c, entry.input);
+        const current = await this.#freeze(c, entry.input, cards);
+        if (JSON.stringify(current.productCard) !== JSON.stringify(entry.productCard)) fail("商品卡或账号已变化，请重新预览", 409);
         if (JSON.stringify(current.images.map(i => i.hash)) !== JSON.stringify(entry.images.map(i => i.hash)) || JSON.stringify(current.videos.map(i => i.hash)) !== JSON.stringify(entry.videos.map(i => i.hash))) fail("预览后素材发生变化，请重新预览", 409);
       }
       const copiedEntries = preview.entries.filter(entry => !entry.referenceSourceId);
@@ -803,6 +874,10 @@ export class ZhifaIntegrationService {
         const existing = await c.runtime.feishu.findRecordByFingerprint(entry.fingerprint, entry.input.platform);
         if (entry.recoverRecordId && existing !== entry.recoverRecordId) fail("预览中的原飞书记录已变化，未重新上传或关联其他记录", 409);
         if (existing) {
+          if (entry.productCard) {
+            const approved = await this.#approvedProductCard(await this.#factsRoot(), c.config, existing);
+            if (approved?.skuId !== entry.productCard.skuId || approved.accountId !== entry.productCard.accountId) fail('同一篇笔记已有记录，但商品卡与原记录不一致，请核对原笔记');
+          }
           result.status = "skipped"; result.recordId = existing;
           if(entry.input.channel === "bitbrowser") {
             const saved=await json<{ fields?: JsonObject; imageHashes?: string[] } | null>(journal,null);
@@ -823,6 +898,7 @@ export class ZhifaIntegrationService {
           await atomic(journal, { ...importIdentity, ...linkEvidence, state: "creating" }); creating = true;
           const created = await c.runtime.createRecordOnce(fields, entry.input.platform);
           result.status = "created"; result.recordId = created.recordId;
+          if (entry.productCard) await atomic(this.#productBindingPath(await this.#factsRoot(), c.config, created.recordId), entry.productCard);
           await atomic(journal, { ...importIdentity, ...linkEvidence, state: "created", recordId: created.recordId });
         }
         if(entry.input.channel === "bitbrowser") {

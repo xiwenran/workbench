@@ -31,11 +31,6 @@ async function setup(failCreate = false, maliciousHost = false, onPrecreate?: ()
     }) as typeof fetch });
   return { service, root, project, sourcePath, calls, token, reconcile: () => { reconciled = true; }, input: { projectId: "project", sourcePath, remoteDirectory: "/apps/测试应用/资料", confirmed: true } };
 }
-test('整目录请求不会被旧单文件入口误执行', async () => {
-  const f = await setup();
-  await assert.rejects(f.service.upload({ ...f.input, mode: 'directory' }), /目录上传服务/);
-  assert.equal(f.calls.length, 0);
-});
 test("official upload performs precreate, dynamic locate, verified 4MB parts, then create with identical manifest", async () => {
   const f = await setup(); const result = await f.service.upload(f.input);
   assert.equal(result.status, "uploaded"); assert.equal(result.fsId, "123");

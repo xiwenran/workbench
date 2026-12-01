@@ -5,41 +5,27 @@ edition = "2021"
 publish = false
 
 [dependencies]
-base64 = "0.22"
-cap-fs-ext = "=4.0.3"
-cap-std = "=4.0.3"
 dunce = "1.0"
-futures-util = { version = "0.3", default-features = false }
 getrandom = "0.3"
 http-body-util = "0.1"
-hyper = { version = "1.9", features = ["client", "http1", "server"] }
+hyper = { version = "1.9", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "jpeg", "png", "tiff", "webp"] }
-multer = { version = "=3.1.0", default-features = false }
-rfd = { version = "0.15.4", default-features = false }
-percent-encoding = "2.3"
 rusqlite = { version = "0.38", features = ["bundled"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0", features = ["raw_value"] }
+serde_json = "1.0"
 sha2 = "0.10"
 subtle = "2.6"
 tauri = "=2.10.3"
 tempfile = "3.21"
 time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
-tokio = { version = "1.51", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
+tokio = { version = "1.51", features = ["macros", "net", "rt", "sync", "time"] }
 uuid = { version = "1.23", features = ["v4"] }
-icu_normalizer = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-quick-xml = "0.38"
-zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
-
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security_Authorization", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
 
 [build-dependencies]
 tauri-build = "=2.5.6"

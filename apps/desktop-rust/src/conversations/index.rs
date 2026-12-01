@@ -65,8 +65,45 @@ pub fn list(engine: &Engine, query: &HashMap<String, String>) -> Result<Value, S
     Ok(json!({"threads":threads,"nextCursor":cursor}))
 }
 
+pub fn directories(engine: &Engine) -> Result<Value, String> {
+    let file = engine
+        .app_data
+        .join("codex-managed-workspace-directories.json");
+    let entries = json_array(&file, "目录登记文件")?;
+    let result = entries
+        .iter()
+        .map(|entry| {
+            let cwd = entry["cwd"]
+                .as_str()
+                .filter(|path| Path::new(path).is_absolute())
+                .ok_or("目录登记路径无效")?;
+            let name = entry["name"].as_str().ok_or("目录登记名称无效")?;
+            let mut directory = json!({"cwd":cwd,"name":name,"status":"available"});
+            match fs::metadata(cwd) {
+                Ok(value) if value.is_dir() => (),
+                Ok(_) => {
+                    directory["status"] = "unavailable".into();
+                    directory["error"] = "路径已不是目录".into();
+                }
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    directory["status"] = "missing".into();
+                }
+                Err(error) => {
+                    directory["status"] = "unavailable".into();
+                    directory["error"] = error.to_string().into();
+                }
+            }
+            Ok::<_, String>(directory)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(json!({"directories":result}))
+}
+
 pub(super) fn links(engine: &Engine) -> Result<HashMap<String, Value>, String> {
-    records(engine)?
+    let index = engine
+        .app_data
+        .join("codex-managed-conversation-links.json");
+    json_array(&index, "会话关联索引")?
         .into_iter()
         .map(|link| {
             let id = link["threadId"]
@@ -78,16 +115,7 @@ pub(super) fn links(engine: &Engine) -> Result<HashMap<String, Value>, String> {
         .collect()
 }
 
-pub(super) fn records(engine: &Engine) -> Result<Vec<Value>, String> {
-    json_array(
-        &engine
-            .app_data
-            .join("codex-managed-conversation-links.json"),
-        "会话关联索引",
-    )
-}
-
-pub(super) fn json_array(path: &Path, label: &str) -> Result<Vec<Value>, String> {
+fn json_array(path: &Path, label: &str) -> Result<Vec<Value>, String> {
     match fs::symlink_metadata(path) {
         Ok(info)
             if info.is_file()

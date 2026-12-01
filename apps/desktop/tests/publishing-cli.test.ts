@@ -154,7 +154,8 @@ test('审批选项仅用于confirm且仍需显式--confirm，参数重复拒绝'
 test('CLI经真实桌面socket和HTTP路由透传预览审批及确认指纹', unix, async () => {
   const f = await fixture(); const calls: unknown[][] = [];
   const fingerprint = 'a'.repeat(64);
-  const preview = { previewId: 'preview-id', approvals: [{ rule: 'topic_spacing_approval', accounts: ['甲', '乙'] }], approvalFingerprint: fingerprint };
+  const records = [{ productCard: { skuId: 'fixture-sku' } }];
+  const preview = { previewId: 'preview-id', records: [{ productCard: { skuId: 'fixture-sku', name: '模拟商品' } }], approvals: [{ rule: 'topic_spacing_approval', accounts: ['甲', '乙'] }], approvalFingerprint: fingerprint };
   const service = {
     async previewImport(...args: unknown[]) { calls.push(args); return preview; },
     async confirmImport(...args: unknown[]) { calls.push(args); return { jobId: 'unique-job' }; },
@@ -170,14 +171,14 @@ test('CLI经真实桌面socket和HTTP路由透传预览审批及确认指纹', u
   router = createZhifaIntegrationRouter(service, { port, sessionToken: 'fixture-session' });
   const bridge = await startPublishingCli({ socketPath: f.socketPath, session: () => ({ origin: `http://127.0.0.1:${port}`, token: 'fixture-session' }) });
   try {
-    const inputPath = path.join(f.dir, 'preview.json'); await fs.writeFile(inputPath, JSON.stringify({ records: [] }));
+    const inputPath = path.join(f.dir, 'preview.json'); await fs.writeFile(inputPath, JSON.stringify({ records }));
     const result = await publish.runPublishingCli(['preview', '--project', 'project-id', '--input', inputPath], { socketPath: f.socketPath });
     assert.deepEqual(result.result, preview);
     const denied = await publish.sendPublishingRequest(f.socketPath, { command: 'confirm', projectId: 'project-id', input: { previewId: preview.previewId, approvalFingerprint: fingerprint } });
     assert.equal(denied.ok, false); assert.match(denied.error, /--confirm/); assert.equal(calls.length, 1);
     const confirmed = await publish.runPublishingCli(['confirm', '--project', 'project-id', '--preview-id', preview.previewId, '--confirm', '--approve-topics', fingerprint], { socketPath: f.socketPath });
     assert.deepEqual(confirmed.result, { jobId: 'unique-job' });
-    assert.deepEqual(calls, [['project-id', []], ['project-id', preview.previewId, fingerprint]]);
+    assert.deepEqual(calls, [['project-id', records], ['project-id', preview.previewId, fingerprint]]);
     const invalid = await publish.sendPublishingRequest(f.socketPath, { command: 'preview', projectId: 'project-id', input: { records: [], approvalFingerprint: fingerprint } });
     assert.equal(invalid.ok, false); assert.match(invalid.error, /未支持的参数/); assert.equal(calls.length, 2);
   } finally { await bridge.close(); await new Promise<void>(resolve => server.close(() => resolve())); }

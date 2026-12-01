@@ -1,5 +1,4 @@
 use crate::backend::{Engine, Server};
-use crate::native_commands::TrustedOrigin;
 use crate::{codex, profile};
 use std::error::Error;
 use std::ffi::OsString;
@@ -33,42 +32,14 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool) -> Result<(), 
     };
     let server = Server::start(PathBuf::from(renderer).canonicalize()?, engine)?;
     let verified_requests = server.window_check(with_attachment);
-    let selected_images = server.selected_images.clone();
     let mut launch = Url::parse(&server.origin())?;
-    let origin_url = launch.clone();
     launch.set_fragment(Some(&format!("workbench-launch={}", server.launch_code)));
     let origin = launch.origin();
     let visible_origin = origin.clone();
     let app = tauri::Builder::default()
         .manage(Mutex::new(Some(server)))
-        .manage(selected_images)
         .manage(profile_lock)
-        .manage(TrustedOrigin(origin_url.clone()))
-        .invoke_handler(tauri::generate_handler![
-            crate::native_commands::workbench_pick_directory,
-            crate::native_commands::workbench_pick_attachments,
-            crate::native_commands::workbench_export_rongjing,
-            crate::native_commands::workbench_export_document_pages,
-            crate::native_commands::workbench_codex_login,
-            crate::native_commands::workbench_feishu_settings,
-            crate::native_commands::workbench_yixiaoer_settings,
-            crate::native_commands::workbench_bitbrowser_settings,
-            crate::native_commands::workbench_register_knowledge
-        ])
         .setup(move |app| {
-            let capability = tauri::ipc::CapabilityBuilder::new("workbench-files")
-                .window("workbench")
-                .remote(format!("{}/*", origin_url.origin().ascii_serialization()))
-                .permission("allow-workbench-pick-directory")
-                .permission("allow-workbench-pick-attachments")
-                .permission("allow-workbench-export-rongjing")
-                .permission("allow-workbench-export-document-pages")
-                .permission("allow-workbench-codex-login")
-                .permission("allow-workbench-feishu-settings")
-                .permission("allow-workbench-yixiaoer-settings")
-                .permission("allow-workbench-bitbrowser-settings")
-                .permission("allow-workbench-register-knowledge");
-            app.add_capability(capability)?;
             WebviewWindowBuilder::new(app, "workbench", WebviewUrl::External(launch))
                 .title("工作台")
                 .inner_size(1360.0, 900.0)

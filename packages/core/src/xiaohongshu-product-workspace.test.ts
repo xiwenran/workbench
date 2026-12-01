@@ -16,10 +16,6 @@ export async function fixture(settings?: ProductSettingsHooks) {
   const service = new XiaohongshuProductWorkspaceService({ appDataDir: path.join(root, "app"), managedCodexHome: path.join(root, "codex"), resourcesDir: resources, getProjectRoot: async id => { assert.equal(id, "project"); return project; }, settings: settings ?? { read: async () => ({ mcp: { url: "", tokenConfigured: false }, upload: { clientId: "", accessTokenConfigured: false }, qianfan: { bitBrowserUrl: "", windowId: "", shopName: "" }, feishu: { appId: "", appToken: "", productTableId: "", skuTableId: "" }, capabilities: { secretStorage: false } }), update: async () => { throw new Error("unused"); }, setSecret: async () => {}, check: async () => ({ status: "unconfigured", message: "未配置" }) } });
   return { service, root, project, source };
 }
-test('目录上传只走专用服务，不能回退为原单文件上传', async () => {
-  const f = await fixture();
-  await assert.rejects(f.service.execute('project', 'netdisk_upload', { mode: 'directory', phase: 'plan' }), /整目录上传服务尚未接入/);
-});
 test("registered templates preview actual bytes and custom templates persist independently of source", async () => {
   const { service, source, root } = await fixture();
   const workspace = await service.workspace("project");

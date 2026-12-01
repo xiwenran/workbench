@@ -236,41 +236,8 @@ function productConfig(patch: unknown, current = productDefaults): ProductConfig
 
 const productSlots = { mcpToken: "productMcpToken", baiduAccessToken: "productBaiduAccessToken", feishuAppSecret: "productFeishuAppSecret" } as const;
 const productTools = ["user_info", "get_quota", "file_list", "file_meta", "file_keyword_search", "file_sharelink_set"] as const;
-const productDiagnosticStages = ["settings", "credentials", "sse", "initialize", "initialized", "tools_list", "schema", "tool_call", "payload", "privacy", "account"] as const;
-type ProductDiagnosticStage = typeof productDiagnosticStages[number];
-type ProductDiagnostic = { stage: ProductDiagnosticStage; httpStatus?: number; apiCode?: number; networkCode?: string };
-function productDiagnostic(error: unknown, fallback: ProductDiagnosticStage): ProductDiagnostic {
-  const candidate = error && typeof error === "object" ? (error as { productDiagnostic?: unknown }).productDiagnostic : undefined;
-  const raw = candidate && typeof candidate === "object" ? candidate as Record<string, unknown> : {};
-  const stage = productDiagnosticStages.includes(raw.stage as ProductDiagnosticStage) ? raw.stage as ProductDiagnosticStage : fallback;
-  const result: ProductDiagnostic = { stage };
-  if (typeof raw.httpStatus === "number" && Number.isInteger(raw.httpStatus) && raw.httpStatus >= 100 && raw.httpStatus <= 599) result.httpStatus = raw.httpStatus;
-  if (typeof raw.apiCode === "number" && Number.isSafeInteger(raw.apiCode)) result.apiCode = raw.apiCode;
-  const cause = error && typeof error === "object" ? (error as { cause?: { code?: unknown } }).cause : undefined;
-  const code = raw.networkCode ?? cause?.code;
-  if (["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "CERT_HAS_EXPIRED", "UNABLE_TO_VERIFY_LEAF_SIGNATURE"].includes(String(code))) result.networkCode = String(code);
-  return result;
-}
-function productFailure(unknownWrite = false, diagnostic?: ProductDiagnostic) {
-  return Object.assign(new IntegrationSettingsError(unknownWrite ? "分享结果尚未确认，请先核对，勿重复创建。" : "连接或响应未通过核验，请检查已保存的设置与授权。"), Object.assign(unknownWrite ? { metadata: { status: "unknown", retryable: false } } : {}, diagnostic ? { productDiagnostic: diagnostic } : {}));
-}
-async function productHttpFailure(response: Response, stage: ProductDiagnosticStage) {
-  const diagnostic: ProductDiagnostic = { stage, httpStatus: response.status };
-  const reader = response.body?.getReader();
-  if (reader) {
-    try {
-      let length = 0; const chunks: Uint8Array[] = [];
-      for (;;) { const part = await reader.read(); if (part.done) break; length += part.value.byteLength; if (length > 65536) break; chunks.push(part.value); }
-      if (length <= 65536) {
-        const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-        if (payload && typeof payload === "object" && !Array.isArray(payload)) {
-          const code = [payload.errno, payload.error_code, payload.code].find(value => typeof value === "number" && Number.isSafeInteger(value) && value !== 0);
-          if (typeof code === "number") diagnostic.apiCode = code;
-        }
-      }
-    } catch {} finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
-  }
-  return productFailure(false, diagnostic);
+function productFailure(unknownWrite = false) {
+  return Object.assign(new IntegrationSettingsError(unknownWrite ? "分享结果尚未确认，请先核对，勿重复创建。" : "连接或响应未通过核验，请检查已保存的设置与授权。"), unknownWrite ? { metadata: { status: "unknown", retryable: false } } : {});
 }
 async function boundedJson(response: Response): Promise<Record<string, unknown>> {
   if (!response.ok || !response.body) throw productFailure();
@@ -315,20 +282,17 @@ async function productSseCall(endpoint: string, token: string, tool: string, arg
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 20000);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let messageUrl: URL | undefined, nextId = 0, stopped = false;
-  let stage: ProductDiagnosticStage = "sse", httpStatus: number | undefined;
   let endpointResolve!: () => void, endpointReject!: (reason: unknown) => void;
   const ready = new Promise<void>((resolve, reject) => { endpointResolve = resolve; endpointReject = reject; });
   void ready.catch(() => {});
   const pending = new Map<number, { resolve: (value: Record<string, unknown>) => void; reject: (reason: unknown) => void }>();
-  const fail = () => { const error = productFailure(false, { stage, httpStatus }); endpointReject(error); for (const value of pending.values()) value.reject(error); pending.clear(); };
+  const fail = () => { const error = productFailure(); endpointReject(error); for (const value of pending.values()) value.reject(error); pending.clear(); };
   controller.signal.addEventListener("abort", fail, { once: true });
   let pump: Promise<void> | undefined;
   try {
     const url = new URL(endpoint); url.searchParams.set("access_token", token);
     const response = await send(url, { method: "GET", headers: { Accept: "text/event-stream" }, redirect: "error", signal: controller.signal });
-    httpStatus = response.status;
-    if (!response.ok) throw await productHttpFailure(response, stage);
-    if (!response.headers.get("content-type")?.includes("text/event-stream") || !response.body) throw productFailure(false, { stage, httpStatus });
+    if (!response.ok || !response.headers.get("content-type")?.includes("text/event-stream") || !response.body) throw productFailure();
     reader = response.body.getReader();
     pump = (async () => {
       const decoder = new TextDecoder(); let buffer = "", bytes = 0;
@@ -353,10 +317,7 @@ async function productSseCall(endpoint: string, token: string, tool: string, arg
               if (message.id === undefined && typeof message.method === "string") continue;
               if (typeof message.id !== "number" || !pending.has(message.id)) throw productFailure();
               const call = pending.get(message.id)!; pending.delete(message.id);
-              if (message.error || !message.result || typeof message.result !== "object") {
-                const apiCode = message.error && typeof message.error === "object" ? (message.error as { code?: unknown }).code : undefined;
-                call.reject(productFailure(false, { stage, httpStatus, ...(typeof apiCode === "number" && Number.isSafeInteger(apiCode) ? { apiCode } : {}) }));
-              } else call.resolve(object(message.result));
+              if (message.error || !message.result || typeof message.result !== "object") call.reject(productFailure()); else call.resolve(object(message.result));
             }
           }
           if (buffer.length > 1024 * 1024) throw productFailure();
@@ -366,13 +327,11 @@ async function productSseCall(endpoint: string, token: string, tool: string, arg
     })();
     await ready;
     async function rpc(method: string, params: unknown, notification = false) {
-      stage = method === "initialize" ? "initialize" : method === "notifications/initialized" ? "initialized" : method === "tools/list" ? "tools_list" : "tool_call";
       const id = ++nextId;
       let waiting: Promise<Record<string, unknown>> | undefined;
       if (!notification) { waiting = new Promise((resolve, reject) => pending.set(id, { resolve, reject })); void waiting.catch(() => {}); }
       const posted = await send(messageUrl!, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", ...(notification ? {} : { id }), method, params }), redirect: "error", signal: controller.signal });
-      httpStatus = posted.status;
-      if (!posted.ok) throw await productHttpFailure(posted, stage);
+      if (!posted.ok) throw productFailure();
       await posted.body?.cancel();
       return waiting ? await waiting : {};
     }
@@ -386,21 +345,9 @@ async function productSseCall(endpoint: string, token: string, tool: string, arg
       for (const item of listed.tools) { const definition = object(item); if (typeof definition.name !== "string" || names.has(definition.name)) throw productFailure(); names.add(definition.name); if (definition.name === tool) schema = definition.inputSchema; }
       cursor = listed.nextCursor; if (!cursor) break; if (typeof cursor !== "string" || page === 19) throw productFailure();
     }
-    if (!schema) throw productFailure(false, { stage: "tools_list", httpStatus });
-    stage = "schema"; productSchema(schema, args);
+    if (!schema) throw productFailure(); productSchema(schema, args);
     const result = await rpc("tools/call", { name: tool, arguments: args });
-    if (result.isError === true) {
-      let detail = result.structuredContent;
-      if (!detail && Array.isArray(result.content)) {
-        const texts = result.content.filter(item => item && typeof item === "object" && item.type === "text" && typeof item.text === "string");
-        if (texts.length === 1 && texts[0].text.length <= 65536) { try { detail = JSON.parse(texts[0].text); } catch {} }
-      }
-      const fields = detail && typeof detail === "object" && !Array.isArray(detail) ? detail as Record<string, unknown> : {};
-      const codes = [fields.errno, fields.error_code, fields.code];
-      const apiCode = codes.find(code => typeof code === "number" && Number.isSafeInteger(code) && code !== 0);
-      throw productFailure(false, { stage, httpStatus, ...(typeof apiCode === "number" ? { apiCode } : {}) });
-    }
-    stage = "payload";
+    if (result.isError === true) throw productFailure();
     let payload = result.structuredContent;
     if (!payload) {
       if (!Array.isArray(result.content)) throw productFailure();
@@ -408,13 +355,8 @@ async function productSseCall(endpoint: string, token: string, tool: string, arg
       if (texts.length !== 1) throw productFailure(); payload = JSON.parse(texts[0].text);
     }
     const value = object(payload);
-    if (value.success === false || ["errno", "error_code"].some(key => Object.hasOwn(value, key) && value[key] !== 0)) {
-      const apiCode = [value.errno, value.error_code].find(code => typeof code === "number" && Number.isSafeInteger(code) && code !== 0);
-      throw productFailure(false, { stage, httpStatus, ...(typeof apiCode === "number" ? { apiCode } : {}) });
-    }
+    if (value.success === false || ["errno", "error_code"].some(key => Object.hasOwn(value, key) && value[key] !== 0)) throw productFailure();
     return value;
-  } catch (error) {
-    throw productFailure(false, { httpStatus, ...productDiagnostic(error, stage) });
   } finally { stopped = true; clearTimeout(timer); controller.abort(); await reader?.cancel().catch(() => {}); await pump; reader?.releaseLock(); }
 }
 
@@ -451,45 +393,26 @@ export function createProductSettingsAdapter(store: SettingsStore, vault?: Integ
       } catch { throw new IntegrationSettingsError("凭据未保存，请检查格式与本机安全存储。"); }
     },
     async readAccessToken(): Promise<string | null> { return (await runtime()).baiduAccessToken; },
-    /** Host only: a directory batch uses the same official account as its readback. */
-    async readOfficialUploadToken(): Promise<string | null> { return (await runtime()).mcpToken; },
-    async directoryUploadCall(tool: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-      if (!['user_info', 'file_list', 'make_dir'].includes(tool)) throw productFailure();
-      try {
-        const token = (await runtime()).mcpToken;
-        if (!token || JSON.stringify(args).length > 65536) throw productFailure();
-        const value = await productSseCall((await config()).mcp.url, token, tool, args, send);
-        const privateValues = Object.values(await runtime()).filter((item): item is string => !!item);
-        if (privateValues.some(secret => JSON.stringify(value).includes(secret))) throw productFailure();
-        return value;
-      } catch { throw productFailure(tool === 'make_dir'); }
-    },
     async mcpCall(tool: string, args: unknown): Promise<Record<string, unknown>> {
       const share = tool === "file_sharelink_set";
-      let stage: ProductDiagnosticStage = "settings";
       try {
         if (!productTools.some(name => name === tool)) invalid();
         const argumentsObject = object(args);
         if (JSON.stringify(argumentsObject).length > 65536) invalid();
-        stage = "credentials";
         const token = (await runtime()).mcpToken; if (!token) throw productFailure();
         const value = await productSseCall((await config()).mcp.url, token, tool, argumentsObject, send);
-        stage = "privacy";
         const privateValues = Object.values(await runtime()).filter((item): item is string => !!item);
         if (privateValues.some(secret => JSON.stringify(value).includes(secret))) throw productFailure();
         return value;
-      } catch (error) { throw productFailure(share, productDiagnostic(error, stage)); }
+      } catch { throw productFailure(share); }
     },
     async check(target: unknown): Promise<IntegrationConnectionResult> {
-      let stage: ProductDiagnosticStage = "settings";
       if (!["mcp", "upload", "qianfan"].includes(String(target))) throw new IntegrationSettingsError("连接检查目标无效。");
       try {
         const value = await config();
         if (target === "mcp") {
-          stage = "credentials";
           if (!(await runtime()).mcpToken) return { status: "unconfigured", message: "请先保存百度网盘资料连接凭据。" };
           const user = await adapter.mcpCall("user_info", {}), data = user.data && typeof user.data === "object" ? object(user.data) : user;
-          stage = "account";
           if (![data.uk, data.baidu_name, data.netdisk_name].some(item => typeof item === "string" && item.length > 0 || typeof item === "number" && Number.isFinite(item))) throw productFailure();
           return { status: "connected", message: "资料连接与账号查询通过。" };
         }
@@ -505,10 +428,7 @@ export function createProductSettingsAdapter(store: SettingsStore, vault?: Integ
         const response = await boundedJson(await send(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", redirect: "error", signal: AbortSignal.timeout(10000) }));
         if (response.success !== true) throw productFailure();
         return { status: "connected", message: "仅验证本机浏览器服务连接，尚未核对窗口、店铺身份或登录状态。" };
-      } catch (error) {
-        if (target === "mcp") return { status: "error", message: "网盘连接检查未通过；诊断：" + JSON.stringify(productDiagnostic(error, stage)) };
-        return { status: "error", message: "连接检查未通过，请检查已保存的设置、授权与服务状态。" };
-      }
+      } catch { return { status: "error", message: "连接检查未通过，请检查已保存的设置、授权与服务状态。" }; }
     }
   };
   return adapter;

@@ -48,6 +48,55 @@ async function prepared(f: Awaited<ReturnType<typeof fixture>>) {
   view = await f.service.createTask('p1', view.revision, f.input);
   return f.service.prepare('p1', view.revision, view.tasks[0]!.id);
 }
+test('停用比特发布后保留历史和取数绑定，旧排期不会准备或提交', async () => {
+  const f = await fixture();
+  const oldBinding = await f.service.addBinding('p2', 0, { name: '取数账号', channel: 'bitbrowser', accountId: '0123456789abcdef01234567', connectionId: 'window2' });
+  let view = await prepared(f);
+  const task = view.tasks[0]!;
+  view = await f.service.approve('p1', view.revision, task.id, task.digest);
+  const service = new PublishingWorkspaceService({ ...f.options, bitbrowserPublishing: false });
+  try {
+    const disabled = /比特浏览器发布已停用/;
+    await assert.rejects(service.createTask('p1', view.revision, f.input), disabled);
+    await assert.rejects(service.run('p1', view.revision, task.id), disabled);
+    await service.start('p1');
+    await service.tick('p1');
+    assert.equal(f.prepares(), 1);
+    assert.equal(f.submits(), 0);
+    const saved = await service.view('p1');
+    assert.deepEqual(saved.tasks, view.tasks);
+    assert.equal((await service.publicationSummary('p1')).accounts[0]?.available, false);
+    assert.equal((await service.feedbackBinding('p2', oldBinding.bindings[0]!.accountId)).profileId, 'window2');
+  } finally { await service.dispose(); await f.service.dispose(); }
+});
+test('停用比特后旧准备任务不挡蚁小二，提交未明仍阻塞同账号', async () => {
+  for (const legacyStatus of ['preparing', 'submitting'] as const) {
+    const f = await fixture();
+    let view = await prepared(f);
+    const oldBitbrowser = view.tasks[0]!;
+    view = await f.service.addBinding('p1', view.revision, { name: '账号A', channel: 'yixiaoer', accountId: 'authorA', connectionId: 'window2' });
+    const yixiaoer = view.bindings.find(binding => binding.channel === 'yixiaoer')!;
+    view = await f.service.verifyBinding('p1', view.revision, yixiaoer.id);
+    view = await f.service.createTask('p1', view.revision, { ...f.input, bindingId: yixiaoer.id, title: '另一篇待发布作品' });
+    const newTask = view.tasks.find(task => task.bindingId === yixiaoer.id)!;
+    view = await f.service.prepare('p1', view.revision, newTask.id);
+    view = await f.service.approve('p1', view.revision, newTask.id, newTask.digest);
+    await f.service.dispose();
+
+    const file = path.join(f.root, 'p1', '.publishing', 'workspace.json');
+    const state = JSON.parse(await readFile(file, 'utf8')) as typeof view;
+    state.tasks.find(task => task.id === oldBitbrowser.id)!.status = legacyStatus;
+    await writeFile(file, JSON.stringify(state));
+
+    const service = new PublishingWorkspaceService({ ...f.options, bitbrowserPublishing: false });
+    try {
+      await service.start('p1');
+      await service.tick('p1');
+      assert.equal(f.submits(), legacyStatus === 'preparing' ? 1 : 0, legacyStatus);
+      assert.equal((await service.view('p1')).tasks.find(task => task.id === oldBitbrowser.id)?.status, legacyStatus);
+    } finally { await service.dispose(); }
+  }
+});
 test('飞书关联任务引用登记的原目录，改图或移走目录会在准备前拦住',async()=>{
  const f=await fixture();
  const original=path.join(f.root,'original.png');
@@ -341,11 +390,11 @@ test('运营取数只读复用明确比特绑定，停用与连接变化立即�
  const f=await fixture(),uid='a'.repeat(24);let view=await f.service.view('p1');
  view=await f.service.addBinding('p1',view.revision,{name:'数据账号',channel:'bitbrowser',accountId:uid,connectionId:'feedback-window'});
  const bound=await f.service.feedbackBinding('p1',uid);assert.equal(bound.profileId,'feedback-window');assert.match(bound.bindingKey,/^[a-f0-9]{64}$/);
- await assert.rejects(f.service.feedbackBinding('p2',uid),/设置/);
+ await assert.rejects(f.service.feedbackBinding('p2',uid),/没有可用的既有比特取数绑定/);
  view=await f.service.setConnection('p1',view.revision,{address:'http://127.0.0.1:54346',apiKey:null});
  assert.notEqual((await f.service.feedbackBinding('p1',uid)).bindingKey,bound.bindingKey);
  await f.service.setBindingEnabled('p1',view.revision,view.bindings.find(b=>b.accountId===uid)!.id,false);
- await assert.rejects(f.service.feedbackBinding('p1',uid),/设置/);assert.equal(f.prepares(),0);assert.equal(f.submits(),0);await f.service.dispose();
+ await assert.rejects(f.service.feedbackBinding('p1',uid),/没有可用的既有比特取数绑定/);assert.equal(f.prepares(),0);assert.equal(f.submits(),0);await f.service.dispose();
 });
 test('比特已受理后调度器不反复打开网页，显式核验也不再提交',async()=>{
  const f=await fixture();let submits=0,verifies=0;

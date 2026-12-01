@@ -10,33 +10,10 @@
   // Geometry belongs to the layout. Presets contain paint and type choices only.
   const presets = {
     apple: {fontFamily:'Video PingFang',weight:500,bodyWeight:400,sourceWeight:400,lineHeight:1.3,
-      palette:{white:'#f5f5f7',ink:'#1d1d1f',blue:'#327cf4',purple:'#7566dc',pink:'#a48bdf',grey:'#6e6e73'},paper:'#ffffff',radius:22,
-      gradientStops:[[0,'#327cf4'],[1,'#7566dc']],
-      emphasis:{text:'#327cf4',image:'underline',stroke:'#327cf4',width:2},
-      steps:{idle:{color:'#6e6e73',weight:400},active:{color:'#1d1d1f',weight:500,marker:'#327cf4',fill:null}},
-      surface:{fill:'#ffffff',radius:12,shadow:{color:'rgba(29,29,31,.10)',blur:16,y:4}},
-      modes:{light:{},dark:{paper:'#202023',palette:{white:'#f5f5f7',ink:'#f5f5f7',grey:'#b5b5bd'},
-        gradientStops:[[0,'#a8c7ff'],[1,'#c6adff']],
-        emphasis:{text:'#a8c7ff',image:'underline',stroke:'#a8c7ff',width:2},
-        steps:{idle:{color:'#b5b5bd',weight:400},active:{color:'#f5f5f7',weight:500,marker:'#a8c7ff',fill:null}},
-        surface:{fill:'#202023',radius:12,shadow:null}}}},
+      palette:{white:'#f5f5f7',ink:'#1d1d1f',blue:'#327cf4',purple:'#7566dc',pink:'#a48bdf',grey:'#6e6e73'},paper:'#ffffff',radius:22},
     handdraw: {fontFamily:'Video WenKai',weight:400,bodyWeight:400,sourceWeight:400,lineHeight:1.32,
-      palette:{white:'#fcfaf5',ink:'#283849',blue:'#3f708e',purple:'#ae6951',pink:'#c7926a',grey:'#74756d'},paper:'#fffefb',radius:3,sketch:true,
-      gradientStops:null,
-      emphasis:{text:'#3f708e',image:'outline',stroke:'#3f708e',width:2},
-      steps:{idle:{color:'#74756d',weight:400},active:{color:'#283849',weight:400,marker:'#3f708e',fill:null}},
-      surface:{fill:null,radius:0,shadow:null},
-      modes:{light:{}}}
+      palette:{white:'#fcfaf5',ink:'#283849',blue:'#3f708e',purple:'#ae6951',pink:'#c7926a',grey:'#74756d'},paper:'#fffefb',radius:3,sketch:true}
   };
-  // Resolve appearance independently of layout geometry and timeline events.
-  // Custom compositions use this same API rather than copying preset values.
-  function resolveStyle(name, theme='light') {
-    if(!Object.hasOwn(presets,name))throw Error('未知视觉风格：'+name);
-    const base=presets[name];
-    if(!Object.hasOwn(base.modes,theme))throw Error('该风格未定义明暗配置：'+name+'/'+theme);
-    const mode=base.modes[theme];
-    return {...base,...mode,theme,palette:{...registry.palette,...base.palette,...mode.palette}};
-  }
   const sharedLayouts = ['difference','journey','input'];
   function layoutSlots(shot) {
     if(!sharedLayouts.includes(shot.implementation))throw Error('该版式尚未适配可切换风格：'+shot.implementation);
@@ -100,23 +77,18 @@
   function render(ctx, shot, absoluteFrame, assets = {}, fps = 30) {
     if (!implementations.includes(shot.implementation)) throw Error('unknown implementation: ' + shot.implementation);
     if (!(fps > 0) || !Number.isFinite(absoluteFrame)) throw Error('invalid render frame/fps');
-    const preset=shot.stylePreset?resolveStyle(shot.stylePreset,shot.theme??'light'):null;
+    const preset=shot.stylePreset?presets[shot.stylePreset]:null;
     if(shot.stylePreset&&!preset)throw Error('未知视觉风格：'+shot.stylePreset);
     const style={...registry.style,...preset},palette={...registry.palette,...preset?.palette};
     const slots=preset?layoutSlots(shot):null;
     const layers = shot.layers || [], events = shot.events || [], animations = shot.animations || [];
-    const dark = preset ? preset.theme === 'dark' : shot.theme !== 'light' && (shot.theme === 'dark' || ['opening', 'difference', 'typography', 'exploded', 'desktop'].includes(shot.implementation));
+    const dark = !preset && shot.theme !== 'light' && (shot.theme === 'dark' || ['opening', 'difference', 'typography', 'exploded', 'desktop'].includes(shot.implementation));
     const fg = dark ? palette.white : palette.ink, bg = dark ? palette.black : palette.white;
     const used = new Set();
     const fail = (layer, issue) => { throw Error(`shot ${shot.id || '?'} layer ${layer.id}: ${issue}`); };
     const matching = (kind, target) => {const scoped=events.filter(e=>e.kind===kind&&target!=null&&e.target===target);return scoped.length?scoped:events.filter(e=>e.kind===kind&&e.target==null);};
     const phase = (kind, target) => { const es = matching(kind, target); return es.length ? Math.max(...es.map(e => ease(progress(e, absoluteFrame)))) : null; };
-    const g = (x = 0, w = W) => {
-      if(preset && !preset.gradientStops)return preset.emphasis.text;
-      const a = ctx.createLinearGradient(x, 0, x + w, 0);
-      for(const [at,color] of preset?.gradientStops??[[0,palette.blue],[.58,palette.purple],[1,palette.pink]])a.addColorStop(at,color);
-      return a;
-    };
+    const g = (x = 0, w = W) => { const a = ctx.createLinearGradient(x, 0, x + w, 0); a.addColorStop(0, palette.blue); a.addColorStop(.58, palette.purple); a.addColorStop(1, palette.pink); return a; };
     function box(x, y, w, h, fill, radius = 24, stroke) { ctx.beginPath(); ctx.roundRect(x, y, w, h, preset?.radius??radius); if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); } }
     function line(points, color = palette.purple, width = 3, amount=1) {
       if(!preset){ctx.beginPath();points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();return;}
@@ -155,29 +127,8 @@
         if (![crop.x,crop.y,crop.w,crop.h].every(Number.isFinite) || crop.w<=0 || crop.h<=0 || crop.x<0 || crop.y<0 || crop.x+crop.w>1.000001 || crop.y+crop.h>1.000001) fail(layer, 'crop outside asset');
         const sw=iw*crop.w, sh=ih*crop.h, ratio = layer.fit === 'cover' ? Math.max(w/sw,h/sh) : Math.min(w/sw,h/sh);
         const dw=sw*ratio, dh=sh*ratio;
-        if(preset){
-          const surface=preset.surface,ix=(w-dw)/2,iy=(h-dh)/2;
-          ctx.save();
-          // Paint follows the actual visible image, not the empty layout slot.
-          ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip();
-          if(surface.fill){
-            ctx.save();
-            if(surface.shadow){ctx.shadowColor=surface.shadow.color;ctx.shadowBlur=surface.shadow.blur;ctx.shadowOffsetY=surface.shadow.y;}
-            ctx.beginPath();ctx.roundRect(ix,iy,dw,dh,surface.radius);ctx.fillStyle=surface.fill;ctx.fill();ctx.restore();
-          }
-          ctx.beginPath();ctx.roundRect(ix,iy,dw,dh,surface.radius);ctx.clip();
-          ctx.drawImage(im,iw*crop.x,ih*crop.y,sw,sh,ix,iy,dw,dh);ctx.restore();
-          if(high>0){
-            ctx.save();ctx.globalAlpha*=high;
-            const e=preset.emphasis;
-            if(e.image==='underline')line([[Math.max(0,ix),Math.min(h,iy+dh)],[Math.min(w,ix+dw),Math.min(h,iy+dh)]],e.stroke,e.width);
-            else if(e.image==='outline')line([[ix,iy],[ix+dw,iy],[ix+dw,iy+dh],[ix,iy+dh],[ix,iy]],e.stroke,e.width);
-            ctx.restore();
-          }
-        }else{
-          ctx.save();if(opts.paper){ctx.shadowColor='rgba(35,40,65,.14)';ctx.shadowBlur=45;ctx.shadowOffsetY=22;box(0,0,w,h,'#fff',38);ctx.shadowColor='transparent';}ctx.beginPath();if(opts.paper)ctx.roundRect(0,0,w,h,38);else ctx.rect(0,0,w,h);ctx.clip();ctx.drawImage(im,iw*crop.x,ih*crop.y,sw,sh,(w-dw)/2,(h-dh)/2,dw,dh);ctx.restore();
-          if(high>0){ctx.save();ctx.globalAlpha*=high;box((w-dw)/2,(h-dh)/2,dw,dh,null,10,palette.blue);ctx.restore();}
-        }
+        ctx.save();if(opts.paper){ctx.shadowColor='rgba(35,40,65,.14)';ctx.shadowBlur=45;ctx.shadowOffsetY=22;box(0,0,w,h,'#fff',38);ctx.shadowColor='transparent';}ctx.beginPath();if(opts.paper)ctx.roundRect(0,0,w,h,38);else ctx.rect(0,0,w,h);ctx.clip();ctx.drawImage(im,iw*crop.x,ih*crop.y,sw,sh,(w-dw)/2,(h-dh)/2,dw,dh);ctx.restore();
+        if(high>0){ctx.save();ctx.globalAlpha*=high;box((w-dw)/2,(h-dh)/2,dw,dh,null,10,palette.blue);ctx.restore();}
       }
       if (layer.text != null && layer.text !== '') {
         let size = layer.fontPx ?? opts.font ?? style.body, rows = String(layer.text).split('\n'), gap=size*style.lineHeight;
@@ -197,8 +148,8 @@
         ctx.textAlign=layer.align || opts.align || 'center';
         const color=layer.color??opts.color;
         if(typeof color==='string'&&color.startsWith('linear-gradient'))fail(layer,'Canvas text uses color: accent for the shared gradient');
-        const accent=color==='accent'||(!color&&opts.gradient)||(!preset&&high>0);
-        ctx.fillStyle=accent?g(pad,layer.gradientWidth??available):(preset&&high>0?preset.emphasis.text:(color??fg));
+        const accent=color==='accent'||(!color&&opts.gradient)||high>0;
+        ctx.fillStyle=accent?(preset?.sketch?palette.blue:g(pad,layer.gradientWidth??available)):(color??fg);
         const tx=ctx.textAlign==='left'?pad:ctx.textAlign==='right'?w-pad:w/2;
         rows.forEach((row,i)=>ctx.fillText(row,tx,(h-(rows.length-1)*gap)/2+i*gap));
       }
@@ -208,8 +159,7 @@
     const titles=group('title'), subs=group('subtitle'), items=group('item','body'), pics=group('hero','side','detail'), labels=group('label'), results=group('result');
     function heading() { titles.forEach((l,i)=>draw(l,[140,95+i*95,1640,90],{font:58,align:'left'})); subs.forEach((l,i)=>draw(l,[140,885+i*40,1640,42],{font:22,weight:style.sourceWeight,color:palette.grey,align:'right',enterY:0})); }
     function footer() { results.forEach((l,i)=>draw(l,[300,810+i*80,1320,90],{font:58,gradient:true})); }
-    const backgroundPhase = phase('advance') ?? phase('enter') ?? 0;
-    function beam(){ctx.save();for(let j=0;j<7;j++){ctx.globalAlpha=.08+j*.035;ctx.strokeStyle=g();ctx.lineWidth=2;ctx.beginPath();for(let x=0;x<=W;x+=12){const y=850+Math.sin(x*.004+backgroundPhase*1.3+j*.22)*20*(1+Math.sin(x/W*Math.PI));x?ctx.lineTo(x,y):ctx.moveTo(x,y);}ctx.stroke();}ctx.restore();}
+    function beam(){ctx.save();for(let j=0;j<7;j++){ctx.globalAlpha=.08+j*.035;ctx.strokeStyle=g();ctx.lineWidth=2;ctx.beginPath();for(let x=0;x<=W;x+=12){const y=850+Math.sin(x*.004+(absoluteFrame-shot.startFrame)/fps*1.3+j*.22)*20*(1+Math.sin(x/W*Math.PI));x?ctx.lineTo(x,y):ctx.moveTo(x,y);}ctx.stroke();}ctx.restore();}
     ctx.save();
     try {
       ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);if(!preset){if(shot.referenceTemplate==='opening')glow(1390,560,650,.24);else glow(1370,450,650,dark?.18:.07);}
@@ -246,11 +196,11 @@
         for(const slot of slots.filter(s=>s.layer.role==='result')){const p=phase('highlight',slot.layer.id)??0;if(p>0)line([[slot.rect[0],slot.rect[1]+slot.rect[3]],[slot.rect[0]+Math.min(slot.rect[2],620),slot.rect[1]+slot.rect[3]+(sketch?3:0)]],palette.purple,sketch?4:3,p);}
       } else switch(shot.implementation) {
         case 'opening': {
-          const t=backgroundPhase;
+          const t=(absoluteFrame-shot.startFrame)/fps;
           ctx.save(); ctx.translate(1320,570);ctx.rotate(-.12+.11*Math.sin(t*.7));
           for(let j=0;j<40;j++){const v=j/39;ctx.beginPath();for(let i=0;i<=160;i++){const a=i/160*Math.PI*2,rad=1+.065*Math.sin(j*.23+t*2),x=(535+90*v)*Math.cos(a)*rad,y=(180+110*v)*Math.sin(a*2+t*.7)+80*Math.sin(a+t)*(v-.5);i?ctx.lineTo(x,y):ctx.moveTo(x,y);}ctx.strokeStyle=g(-620,1240);ctx.globalAlpha=.2+.6*Math.sin(Math.PI*v);ctx.lineWidth=j%7?1.5:3;ctx.stroke();}ctx.restore();
           const mask=ctx.createLinearGradient(0,0,shot.referenceTemplate==='opening'?1150:1300,0);mask.addColorStop(0,bg);mask.addColorStop(1,'#06070b00');ctx.fillStyle=mask;ctx.fillRect(0,0,W,H);
-          [...titles,...items].forEach((l,i)=>draw(l,[150,260+i*178,1500,180],{font:146,align:'left',gradient:i>0}));if(shot.referenceTemplate==='opening'){ctx.save();ctx.globalAlpha*=phase('highlight')??1;box(150,665,280,3,g(150,850),1);ctx.restore();}subs.forEach((l,i)=>draw(l,[155,760+i*60,1450,65],{font:35,weight:500,align:'left'}));pics.forEach(l=>draw(l,[1260,340,490,540]));footer();break;
+          [...titles,...items].forEach((l,i)=>draw(l,[150,260+i*178,1500,180],{font:146,align:'left',gradient:i>0}));if(shot.referenceTemplate==='opening'){ctx.save();ctx.globalAlpha*=ease(clamp((t-.9)/.2));box(150,665,280,3,g(150,850),1);ctx.restore();}subs.forEach((l,i)=>draw(l,[155,760+i*60,1450,65],{font:35,weight:500,align:'left'}));pics.forEach(l=>draw(l,[1260,340,490,540]));footer();break;
         }
         case 'appfan': {
           heading();
@@ -308,7 +258,7 @@
           const object=group('hero')[0]||(!labels.length?results[0]:items[0]);if(object){draw(object,[160+position*cell,610,Math.min(500,cell+180),210],{font:48,panel:'#ffffff15'});}pics.filter(l=>l!==object).forEach((l,i)=>draw(l,[1260,650+i*130,500,130]));footer();break;
         }
         case 'closing': {
-          heading();if(dark)beam();const returnProgress=pics.length?Math.max(...pics.map(l=>phase('reveal',l.id)??(items.length?0:1))):0;
+          heading();if(dark)beam();const returnProgress=pics.length?(phase('reveal')??(items.length?0:1)):0;
           const n=items.length,step=1420/Math.max(1,n);ctx.save();ctx.globalAlpha*=1-returnProgress;items.forEach((l,i)=>{const x=140+i*step,y=700-i*150;if(i<n-1)line([[x+step-40,y+30],[x+step+20,y-100]],dark?'#8470ff80':'#c6bfdc',2);draw(l,[x,y-35,step-35,140],{font:52,gradient:i===n-1,panel:dark?'#ffffff12':'#ffffff'});});ctx.restore();
           ctx.save();ctx.globalAlpha*=returnProgress;pics.forEach((l,i)=>draw(l,pics.length===1?[695,100,530,850]:[170+i*550,160,480,780]));ctx.restore();footer();break;
         }
@@ -324,5 +274,5 @@
     if(id==='appfan')return {...base,theme:'light',referenceIds:['R03'],layers:[{id:'left',role:'side',assetId:'current_left'},{id:'right',role:'detail',assetId:'current_right'},{id:'main',role:'hero',assetId:'current_main'}],events:[{id:'pages-enter',kind:'enter',startFrame:0,endFrame:20}]};
     throw Error('没有已绑定的可编辑母版：'+id);
   }
-  root.IPSceneLibrary = { render, registry, referenceShot, layoutSlots, loadFonts, resolveStyle };
+  root.IPSceneLibrary = { render, registry, referenceShot, layoutSlots, loadFonts };
 })(typeof window !== 'undefined' ? window : globalThis);

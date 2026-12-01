@@ -502,19 +502,12 @@ export class SocialResearchWorkspace {
       });
     }
     job.warnings = job.warnings.map(warning => text(warning, 1000));
-    job.items = job.items.map(item => {
-      if (!item || typeof item !== 'object') throw new Error('采集内容格式无效');
-      const legacyDownload = job.source === 'downloads' && item.comments === undefined &&
-        'platform' in item && item.platform === 'youtube' &&
-        'noteId' in item && typeof item.noteId === 'string' && youtubeIdPattern.test(item.noteId);
-      const storedComments = legacyDownload ? [] : item.comments;
-      if (!Array.isArray(storedComments)) throw new Error('采集内容格式无效');
-      return { title: text(item.title, 400), text: text(item.text),
-        url: cleanUrl(item.url), imageCount: Number.isSafeInteger(item.imageCount) && item.imageCount >= 0 ? item.imageCount : 0,
-        author: text(item.author, 120), likesRaw: raw(item.likesRaw), savesRaw: raw(item.savesRaw), commentsRaw: raw(item.commentsRaw),
-        ...(item.commentCoverage !== undefined ? { commentCoverage: commentCoverage(item.commentCoverage, storedComments, true) } : {}),
-        publishedLabel: raw(item.publishedLabel), comments: comments(storedComments.map(row => ({ ...row, publishedLabel: row.time }))) };
-    });
+    if (job.items.some(item => !item || !Array.isArray(item.comments))) throw new Error('采集内容格式无效');
+    job.items = job.items.map(item => ({ title: text(item.title, 400), text: text(item.text),
+      url: cleanUrl(item.url), imageCount: Number.isSafeInteger(item.imageCount) && item.imageCount >= 0 ? item.imageCount : 0,
+      author: text(item.author, 120), likesRaw: raw(item.likesRaw), savesRaw: raw(item.savesRaw), commentsRaw: raw(item.commentsRaw),
+      ...(item.commentCoverage !== undefined ? { commentCoverage: commentCoverage(item.commentCoverage, item.comments, true) } : {}),
+      publishedLabel: raw(item.publishedLabel), comments: comments(item.comments.map(row => ({ ...row, publishedLabel: row.time }))) }));
     if (job.status === 'running' && !this.active.has(job.id))
       return { ...job, status: 'unknown' as const, message: '上次采集状态未确认，请检查设备和已保存的证据，勿直接重复运行。' };
     return job;

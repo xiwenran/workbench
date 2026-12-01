@@ -45,6 +45,8 @@ function continued(threadId: string, turnId: unknown) {
   if (typeof turnId === "string" && turnId) for (const listener of continuedListeners) listener(threadId);
 }
 export const conversationApi = {
+  publishingImportPreview: (id: string, signal?: AbortSignal) => request<import('@core/zhifa-integration-types.js').ZhifaImportPreview | null>(`${base}/${encodeURIComponent(id)}/publishing-preview`, 'GET', undefined, signal),
+  confirmPublishingImport: (id: string, previewId: string) => request<{ jobId: string }>(`${base}/${encodeURIComponent(id)}/publishing-preview/confirm`, 'POST', { previewId, confirmed: true }),
   recoveryCandidates: (signal?: AbortSignal) => request<RecoveryCandidate[]>(`${base}/recovery`, "GET", undefined, signal),
   resumeRecovery: (id: string) => request<{ turnId: string }>(`${base}/recovery/${encodeURIComponent(id)}`, "POST", { confirmed: true }),
   dismissRecovery: (ids: string[]) => request<{ dismissed: string[] }>(`${base}/recovery/dismiss`, "POST", { ids, confirmed: true }),

@@ -1,38 +1,19 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-mod account;
 mod backend;
-mod candidate;
 mod codex;
-mod conversation_text;
 mod conversations;
 mod file_identity;
 mod media;
-mod model_choice;
-mod native_commands;
 mod native_window;
 mod profile;
 mod workspace;
-mod visual;
-mod visual_catalog;
-mod visual_output;
-mod visual_previews;
 
 use std::error::Error;
 use std::path::PathBuf;
 
 fn run() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1).peekable();
-    if args.peek().is_none() {
-        return candidate::launch(None);
-    }
-    if args.next_if(|arg| arg == "--check-bundle").is_some() {
-        let profile = args.next().map(PathBuf::from).ok_or("用法：--check-bundle <独立试验配置目录>")?;
-        if args.next().is_some() {
-            return Err("启动参数数量无效".into());
-        }
-        return candidate::launch(Some(profile));
-    }
     if args.next_if(|arg| arg == "--check-codex").is_some() {
         return check_codex(args);
     }
@@ -45,17 +26,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     if args.next_if(|arg| arg == "--compose-screen").is_some() {
         return media::compose_screen_command(args);
     }
-    if args.next_if(|arg| arg == "--prepare-visual-previews").is_some() {
-        return visual_previews::command(args);
-    }
     if args.next_if(|arg| arg == "--assemble-video").is_some() {
         return media::video::assemble_command(args);
     }
-    if args.next_if(|arg| arg == "--render-handdraw").is_some() {
-        return media::video::handdraw::render_command(args);
-    }
     Err(
-        "请选择 --native、--check-window、--check-codex、--compose-screen、--prepare-visual-previews、--assemble-video 或 --render-handdraw".into(),
+        "请选择 --native、--check-window、--check-codex、--compose-screen 或 --assemble-video"
+            .into(),
     )
 }
 
@@ -65,11 +41,10 @@ fn app_context() -> tauri::Context<tauri::Wry> {
 
 fn check_codex(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<(), Box<dyn Error>> {
     let (Some(resources), Some(profile)) = (args.next(), args.next()) else {
-        return Err("用法：--check-codex <资源目录> <独立试验配置目录> [旧会话 UUID|--models]".into());
+        return Err("用法：--check-codex <资源目录> <独立试验配置目录> [旧会话 UUID]".into());
     };
-    let option = args.next();
-    let models = option.as_ref().is_some_and(|option| option == "--models");
-    let thread = option.filter(|_| !models)
+    let thread = args
+        .next()
         .map(|value| value.into_string())
         .transpose()
         .map_err(|_| "会话 ID 无效")?;
@@ -88,9 +63,6 @@ fn check_codex(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<(),
         "accountPresent": account["account"].is_object(),
         "requiresOpenaiAuth": account["requiresOpenaiAuth"],
     });
-    if models {
-        evidence["models"] = account::models_from_server(&app_server)?;
-    }
     if let Some(thread) = thread {
         let data = app_server.request(
             "thread/read",

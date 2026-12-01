@@ -122,7 +122,7 @@ test('AI填写工具只准备候选，不能应用设置或越过会话目录', 
     const tools = fake.calls.find(call => call.method === 'thread/start')!.params.dynamicTools as Array<{name:string;inputSchema:any}>;
     const tool = tools.find(tool => tool.name === 'tuyan_publishing'); assert.ok(tool);
     assert.match(JSON.stringify(tool),/扫描不算发送.*null次数写未记录/);
-    assert.deepEqual(tool.inputSchema.properties.operation.enum,['context','suggest_task','suggest_account','suggest_settings','publication_status','retry_preparation']);
+    assert.deepEqual(tool.inputSchema.properties.operation.enum,['context','suggest_task','suggest_account','suggest_settings','publication_status','retry_preparation','yixiaoer_product_cards','import_scan','import_preview','import_job']);
     await service.runTool('thread-1','tuyan_publishing',{operation:'suggest_account',arguments:{value:{name:'发布账号'}}});
     assert.equal(calls.length,1);assert.equal(calls[0]!.cwd,root);
     await service.runTool('thread-1','tuyan_publishing',{operation:'publication_status',arguments:{}});
@@ -134,6 +134,40 @@ test('AI填写工具只准备候选，不能应用设置或越过会话目录', 
     fake.cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'publishing-other-')));
     await assert.rejects(service.runTool('thread-1','tuyan_publishing',{operation:'context',arguments:{}}),/目录不一致/);
     assert.equal(calls.length,3);
+  } finally { await service.dispose(); }
+});
+
+test('工作台会话只由界面核对并确认原发布预览，模型或过期预览不能建档', async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'publishing-card-conversation-')));
+  const fake = new FakeClient(); fake.cwd = root;
+  let previews = 0;
+  const confirms: unknown[] = [];
+  const service = new ConversationService(path.join(root, 'appData'), fake as unknown as CodexConversationClient, undefined, {
+    namespace: 'codex-managed', publishingAssistance: { execute: async (_cwd, operation, args) => {
+      if (operation === 'import_preview') {
+        previews++;
+        return { previewId: `preview-${previews}`, approvalFingerprint: `approval-${previews}`,
+          summary: { total: 1, ready: 1, skipped: 0, failed: 0 }, records: [{ productCard: { name: `商品 ${previews}` } }] };
+      }
+      assert.equal(operation, 'import_confirm');
+      confirms.push(args);
+      return { jobId: 'mock-import' };
+    } },
+  });
+  try {
+    await service.start({ cwd: root });
+    const { turnId } = await service.startTurn('thread-1', { text: '把这批笔记用测试账号发，挂对应商品' });
+    for (let i = 0; i < 2; i++) await service.runTool('thread-1', 'tuyan_publishing', { operation: 'import_preview', arguments: { records: [] } }, turnId);
+    assert.equal(service.getPublishingImportPreview('thread-1'), null);
+    await assert.rejects(service.runTool('thread-1', 'tuyan_publishing', { operation: 'import_confirm', arguments: { previewId: 'preview-2' } }, turnId), /允许范围/);
+    fake.emit('event', { method: 'turn/completed', connectionNonce: fake.connectionNonce, params: { threadId: 'thread-1', turn: { id: turnId, status: 'completed' } } });
+    const visible = service.getPublishingImportPreview('thread-1');
+    assert.equal(visible?.records[0]?.productCard?.name, '商品 2');
+    await assert.rejects(service.confirmPublishingImport('thread-1', 'preview-1'), /预览已变化/);
+    await assert.rejects(service.confirmPublishingImport('another-thread', 'preview-2'), /预览已变化/);
+    assert.equal(confirms.length, 0);
+    assert.deepEqual(await service.confirmPublishingImport('thread-1', visible?.previewId), { jobId: 'mock-import' });
+    assert.deepEqual(confirms, [{ previewId: 'preview-2', approvalFingerprint: 'approval-2' }]);
   } finally { await service.dispose(); }
 });
 
@@ -149,7 +183,12 @@ test("内容雷达只在本机创作会话暴露，操作绑定原生工作目�
   try {
     await service.start({ cwd: root });
     const specs = fake.calls.find(call => call.method === "thread/start")!.params.dynamicTools as Array<{ name: string }>;
-    assert.ok(specs.some(tool => tool.name === "tuyan_research"));
+    const researchSpec = specs.find(tool => tool.name === "tuyan_research");
+    assert.ok(researchSpec);
+    assert.doesNotMatch(JSON.stringify(researchSpec), /downloads|批量保存/);
+    await assert.rejects(service.runTool("thread-1", "tuyan_research", {
+      operation: "start_collection", arguments: { source: "downloads", input: "https://www.douyin.com/video/1" }
+    }), /媒体下载已暂停/);
     const result = await service.runTool("thread-1", "tuyan_research", { operation: "list_accounts", arguments: {} });
     assert.deepEqual(result.result, [{ id: "account" }]);
     assert.deepEqual(calls, [{ cwd: root, operation: "list_accounts", args: {} }]);
@@ -184,6 +223,29 @@ test("内容雷达只在本机创作会话暴露，操作绑定原生工作目�
     assert.equal(calls.length, 3);
   } finally { await service.dispose(); }
 });
+test("临时线程的通知不会进入创作会话的实时事件或重放缓存", async () => {
+  const appData = await fs.mkdtemp(path.join(os.tmpdir(), "ephemeral-conversation-"));
+  const fake = new FakeClient();
+  const service = new ConversationService(appData, fake as unknown as CodexConversationClient);
+  try {
+    const live: string[] = [];
+    const unsubscribe = service.onEvent("temporary", event => live.push(event.method));
+    fake.emit("event", { method: "thread/started", params: { thread: { id: "temporary", ephemeral: true } } });
+    fake.emit("event", { method: "item/completed", params: { threadId: "temporary", item: { type: "agentMessage", text: "后台输出" } } });
+    fake.emit("event", { method: "turn/completed", params: { threadId: "temporary", turn: { id: "turn-bg", status: "completed" } } });
+    fake.emit("event", { method: "thread/closed", params: { threadId: "temporary" } });
+    unsubscribe();
+    assert.deepEqual(live, ["conversation/approvalSnapshot"]);
+    const replayed: string[] = [];
+    service.onEvent("temporary", event => replayed.push(event.method))();
+    assert.deepEqual(replayed, ["conversation/approvalSnapshot"]);
+    fake.emit("event", { method: "thread/started", params: { thread: { id: "normal", ephemeral: false } } });
+    const regular: string[] = [];
+    service.onEvent("normal", event => regular.push(event.method))();
+    assert.deepEqual(regular, ["thread/started", "conversation/approvalSnapshot"]);
+  } finally { await service.dispose(); }
+});
+
 test("雷达未知副作用记录跨服务重开阻止重放，已知失败解除且只读仍可用", async () => {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "research-reopen-")));
   const appData = path.join(root, "appData"), calls: string[] = [];

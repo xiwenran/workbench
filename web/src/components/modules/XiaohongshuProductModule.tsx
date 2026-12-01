@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { xiaohongshuProductApi, type ProductEntry, type ProductWorkspace, type ProductTemplate } from "../../lib/xiaohongshu-product-api.js";
 import { ConversationModule } from "./ConversationModule.js";
@@ -12,131 +12,6 @@ const entries: Array<{ id: ProductEntry; label: string; placeholder: string }> =
 ];
 export function createTemplateDraft(outputDirectory: string): string {
   return `我要创建一个可复用的商品图片模板。我会通过附件添加参考图，并补充风格和版式要求。请结合参考确认模板需求，在会话中展示真实图片结果，支持继续修改。确认后将模板保存在商品模板库并登记，商品图片默认保存到${outputDirectory}/商品名/批次/，按主图、详情图、规格图分类。`;
-}
-
-const driveUploadPath = "/api/xiaohongshu-products/drive/upload";
-const directoryBatchStatus = { planned: "待确认", running: "上传中", needs_reconcile: "待回查", complete: "已核对" };
-interface DirectoryBatch {
-  projectId: string;
-  batchId: string;
-  accountId: string;
-  manifestSha256: string;
-  status: keyof typeof directoryBatchStatus;
-  sourcePath: string;
-  remoteDirectory: string;
-  fileCount: number;
-  directoryCount: number;
-  active?: boolean;
-  error?: { message: string } | null;
-}
-type DirectoryAction =
-  | { phase: "plan"; sourcePath: string; remoteDirectory: string; accountId: string; approvedSourceRoot?: string; confirmed?: boolean }
-  | { phase: "status"; batchId: string }
-  | { phase: "recover"; batchId: string; manifestSha256: string }
-  | { phase: "run"; batchId: string; manifestSha256: string; confirmed: true };
-
-async function driveRequest<T>(url: string, body?: DirectoryAction & { mode: "directory"; projectId: string }): Promise<T> {
-  const response = await fetch(url, {
-    credentials: "same-origin", cache: "no-store", redirect: "error",
-    ...(body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-  });
-  const result = await response.json().catch(() => null);
-  if (!response.ok || !result || typeof result !== "object") throw new Error(result?.error ?? "未取得网盘上传回执，请核对原批次。");
-  return result as T;
-}
-
-function DirectoryUpload({ projectId }: { projectId: string }) {
-  const [account, setAccount] = useState("");
-  const [batch, setBatch] = useState<DirectoryBatch | null>(null);
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [confirmed, setConfirmed] = useState(false);
-  const [runUnconfirmed, setRunUnconfirmed] = useState(false);
-  const batchIdInput = useRef<HTMLInputElement>(null);
-  const pending = useRef(false);
-
-  async function perform(action: () => Promise<void>, failureHint = "") {
-    if (pending.current) return;
-    pending.current = true;
-    setBusy(true);
-    setMessage("");
-    try { await action(); }
-    catch (error) { setMessage([error instanceof Error ? error.message : String(error), failureHint].filter(Boolean).join(" ")); }
-    finally { pending.current = false; setBusy(false); }
-  }
-
-  function readAccount() {
-    void perform(async () => {
-      setAccount("");
-      setConfirmed(false);
-      const result = await driveRequest<{ projectId: string; accountId: string }>(`${driveUploadPath}/directory-account?projectId=${encodeURIComponent(projectId)}`);
-      if (result.projectId !== projectId || !/^[0-9]{1,25}$/.test(result.accountId)) throw new Error("无法核对当前项目的网盘账号。");
-      setAccount(result.accountId);
-    });
-  }
-
-  function request(action: DirectoryAction) {
-    void perform(async () => {
-      setConfirmed(false);
-      if (action.phase === "run") setRunUnconfirmed(true);
-      const result = await driveRequest<DirectoryBatch>(driveUploadPath, { ...action, mode: "directory", projectId });
-      if (result.projectId !== projectId || !/^[0-9a-f]{32}$/.test(result.batchId) ||
-          !/^[0-9a-f]{64}$/.test(result.manifestSha256) || !Object.hasOwn(directoryBatchStatus, result.status) ||
-          ("batchId" in action && result.batchId !== action.batchId) ||
-          (action.phase === "plan" && result.accountId !== action.accountId)) throw new Error("网盘回执与本次请求不一致。");
-      setBatch(result);
-      if (batchIdInput.current) batchIdInput.current.value = result.batchId;
-      if (action.phase === "run" || (action.phase === "status" && (result.batchId === batch?.batchId || !runUnconfirmed))) setRunUnconfirmed(false);
-    }, action.phase === "run" ? "请读取原批次进度后再处理。" : "");
-  }
-
-  const matchingAccount = Boolean(account && batch?.accountId === account);
-  const canRun = matchingAccount && batch?.status === "planned" && !batch.active && !runUnconfirmed;
-  const canRecover = matchingAccount && batch?.status === "needs_reconcile" && !batch.active;
-  return <details className="xhs-product__notice">
-    <summary>上传整目录</summary>
-    <button type="button" disabled={busy} onClick={readAccount}>{account ? "重新核对资料授权账号" : "核对资料授权账号"}</button>
-    {account && <p>资料授权账号 {account}</p>}
-    <form onSubmit={event => {
-      event.preventDefault();
-      if (!account || busy || batch?.active || runUnconfirmed) return;
-      const sourcePath = event.currentTarget.querySelector<HTMLInputElement>('[name="sourcePath"]')!.value.trim();
-      const remoteDirectory = event.currentTarget.querySelector<HTMLInputElement>('[name="remoteDirectory"]')!.value.trim();
-      const external = event.currentTarget.querySelector<HTMLInputElement>('[name="approveExternal"]')!.checked;
-      if (!sourcePath || !remoteDirectory) return;
-      request({ phase: "plan", sourcePath, remoteDirectory, accountId: account,
-        ...(external && { approvedSourceRoot: sourcePath, confirmed: true }) });
-    }}>
-      <fieldset disabled={busy || !account || Boolean(batch?.active) || runUnconfirmed}>
-        <label>本地源目录 <input name="sourcePath" required /></label>
-        <label>网盘目标目录 <input name="remoteDirectory" placeholder="/我的资源" required /></label>
-        <label><input name="approveExternal" type="checkbox" />我确认使用上面填写的项目外目录</label>
-        <button type="submit">生成上传清单</button>
-      </fieldset>
-    </form>
-    <form onSubmit={event => {
-      event.preventDefault();
-      const batchId = batchIdInput.current?.value.trim() ?? "";
-      if (/^[0-9a-f]{32}$/.test(batchId) && (!runUnconfirmed || batchId === batch?.batchId)) request({ phase: "status", batchId });
-    }}>
-      <label>批次编号 <input ref={batchIdInput} name="batchId" pattern="[0-9a-f]{32}" required /></label>
-      <button type="submit" disabled={busy}>读取批次进度</button>
-    </form>
-    {batch && <section aria-label="目录上传清单">
-      <p role="status">{batch.active && batch.status !== "running" ? "正在回查" : directoryBatchStatus[batch.status]} · {batch.fileCount} 个文件，{batch.directoryCount} 个目录</p>
-      <p>账号 {batch.accountId} · {batch.sourcePath} → {batch.remoteDirectory}</p>
-      {batch.error && <p role="alert">{batch.error.message}</p>}
-      {canRun && <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.currentTarget.checked)} />确认此批次的账号、源目录和网盘目标</label>}
-      <button type="button" disabled={busy || !canRun || !confirmed} onClick={() => {
-        if (canRun && confirmed) request({ phase: "run", batchId: batch.batchId, manifestSha256: batch.manifestSha256, confirmed: true });
-      }}>确认执行上传</button>
-      <button type="button" disabled={busy || !canRecover} onClick={() => {
-        if (canRecover) request({ phase: "recover", batchId: batch.batchId, manifestSha256: batch.manifestSha256 });
-      }}>只读回查</button>
-    </section>}
-    {busy && <p role="status">正在处理网盘请求…</p>}
-    {message && <p role="alert">{message}</p>}
-  </details>;
 }
 
 export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, selectedProjectId, skillConfigurationRevision, active = true, onSelectProject, onAddWorkspaceDirectory }: {
@@ -183,7 +58,6 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
       {!project && <p className="xhs-product__notice">商品保存位置尚未准备，请刷新工作台。</p>}
       {error && <p className="xhs-product__notice" role="alert">{error} <button type="button" onClick={() => setRevision(value => value + 1)}>重试</button></p>}
       {project && !data && !error && <p className="xhs-product__notice">正在读取商品工作区…</p>}
-      {project && entry === "drive" && <DirectoryUpload key={project.id} projectId={project.id} />}
       {data && entry === "templates" && <section className="xhs-product__templates" aria-label="商品模板">
         <div className="xhs-product__template-heading"><h3>商品模板</h3><div><button type="button" className="xhs-product__link" onClick={() => { setSelected([]); addDraft(createTemplateDraft(data.outputDirectory)); }}>＋ 创建</button></div></div>
         <div className="xhs-product__template-list">{data.templates.map(template => <div key={template.id} className="xhs-product__template-item">

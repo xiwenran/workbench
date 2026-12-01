@@ -729,7 +729,7 @@ node skills/ip-material-video/scripts/video.mjs render <渲染清单> --out <新
 | --- | --- |
 | skills/ip-material-video/SKILL.md | 入口指向完整 SOP、时间轴及新会话检查，保持短入口 |
 | skills/ip-material-video/references/production.md | 固定上述阶段与每步输出 |
-| skills/ip-material-video/SKILL.md、tools/material-video/README.md | 制作入口与统一时间轴命令 |
+| skills/ip-material-video/references/reuse.md | 更新最终参考片入口、区分复现与新内容、补实际新命令 |
 | skills/ip-material-video/references/motion-recipes.md | 连接实际构图预览、参数与实现，保持按内容任务选择 |
 | skills/ip-material-video/references/layout-catalog.md | 新增首批已验证构图卡与实际预览入口 |
 | skills/ip-material-video/templates/production-brief.md | 简报与本次参考选择 |
@@ -785,7 +785,7 @@ node skills/ip-material-video/scripts/video.mjs render <渲染清单> --out <新
 
 - [视频制作 Skill](../../skills/ip-material-video/SKILL.md)
 - [现有制作流程](../../skills/ip-material-video/references/production.md)
-- [视频 Skill 首页](../../skills/ip-material-video/SKILL.md)
+- [现有复用入口](../../skills/ip-material-video/references/reuse.md)
 - [动画与构图选择](../../skills/ip-material-video/references/motion-recipes.md)
 - [已认可叙事样例](../../skills/ip-material-video/references/approved-narrative.md)
 - [样例实际画面源文件](../../skills/ip-material-video/assets/narrative-reference/compositions.html)

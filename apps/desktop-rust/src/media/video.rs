@@ -3,13 +3,9 @@ use sha2::{Digest, Sha256};
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
-
-pub mod handdraw;
-pub(crate) mod material;
 
 const CLOSING_MARKS: &str = "，。；：、！？…）》」』】〕〉”’％．.,;:!?)]}";
 
@@ -95,122 +91,6 @@ struct Probe {
     duration: f64,
     video: bool,
     audio: bool,
-}
-
-pub(crate) struct PublicationVideoProbe(Tools);
-
-impl PublicationVideoProbe {
-    pub(crate) fn load(resources: &Path) -> Result<Self, &'static str> {
-        Tools::load(resources)
-            .map(Self)
-            .map_err(|_| "候选包的视频解析资源不可用")
-    }
-
-    pub(crate) fn check(&self, input: &Path) -> Result<(), &'static str> {
-        let mut command = self.0.command(&self.0.ffprobe);
-        command
-            .args([
-                "-f",
-                "mov",
-                "-enable_drefs",
-                "0",
-                "-use_absolute_path",
-                "0",
-                "-show_entries",
-                "format=duration:stream=codec_type",
-                "-of",
-                "json",
-            ])
-            .arg(input);
-        let data: Value = serde_json::from_slice(&run(command).map_err(|_| "视频附件无法解析")?)
-            .map_err(|_| "视频附件无法解析")?;
-        let video = data["streams"]
-            .as_array()
-            .is_some_and(|streams| streams.iter().any(|stream| stream["codec_type"] == "video"));
-        let duration = data["format"]["duration"]
-            .as_str()
-            .and_then(|value| value.parse::<f64>().ok())
-            .is_some_and(|value| value.is_finite() && value > 0.0);
-        if video && duration {
-            Ok(())
-        } else {
-            Err("视频附件缺少有效视频轨道或时长")
-        }
-    }
-}
-
-pub(crate) enum AudioAssetError {
-    Runtime,
-    Content,
-}
-
-pub(crate) fn validate_audio_asset(
-    resources: &Path,
-    input: &Path,
-    format: &str,
-) -> Result<f64, AudioAssetError> {
-    let tools = Tools::load(resources).map_err(|_| AudioAssetError::Runtime)?;
-    let duration = || -> Result<f64, Box<dyn Error>> {
-        let mut output = tempfile::tempfile()?;
-        let mut probe = tools.command(&tools.ffprobe);
-        probe
-            .args([
-                "-f",
-                format,
-                "-select_streams",
-                "a:0",
-                "-show_entries",
-                "format=duration:stream=codec_type",
-                "-of",
-                "json",
-            ])
-            .arg(input)
-            .stdout(output.try_clone()?);
-        wait_media(probe, 20)?;
-        output.seek(SeekFrom::Start(0))?;
-        let value: Value = serde_json::from_reader(output.take(1024 * 1024))?;
-        if !value["streams"]
-            .as_array()
-            .is_some_and(|streams| streams.iter().any(|stream| stream["codec_type"] == "audio"))
-        {
-            return Err("音频文件缺少旁白流".into());
-        }
-        let duration = value["format"]["duration"]
-            .as_str()
-            .ok_or("音频没有时长")?
-            .parse::<f64>()?;
-        if !duration.is_finite() || duration <= 0.0 || duration > 3600.0 {
-            return Err("音频时长超出范围".into());
-        }
-        let mut decode = tools.command(&tools.ffmpeg);
-        decode
-            .args(["-xerror", "-f", format, "-i"])
-            .arg(input)
-            .args(["-map", "0:a:0", "-f", "null", "-"])
-            .stdout(Stdio::null());
-        wait_media(decode, 30)?;
-        Ok(duration)
-    };
-    duration().map_err(|_| AudioAssetError::Content)
-}
-
-fn wait_media(mut command: Command, timeout_seconds: u64) -> io::Result<()> {
-    let mut child = command.stderr(Stdio::null()).spawn()?;
-    let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(_)) => return Err(io::Error::other("媒体检查未通过")),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(15)),
-            outcome => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(outcome
-                    .err()
-                    .unwrap_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "媒体检查超时")));
-            }
-        }
-    }
 }
 
 struct Caption {
@@ -383,15 +263,10 @@ fn assemble(
         .collect::<Vec<_>>()
         .join("\n");
     fs::write(&subtitle, srt)?;
-    let renderer = if plan["style"] == "MATERIAL" {
-        "rust-material"
-    } else {
-        "rust-assembly"
-    };
     let report = json!({"fingerprint":fingerprint,
         "result":{"videoPath":destination.join("film.mp4"),"coverPath":destination.join("cover.png"),"subtitlePath":destination.join("captions.srt"),"duration":result.duration,"cacheHit":false},
         "hashes":{"film.mp4":digest(&video)?,"cover.png":digest(&cover)?,"captions.srt":digest(&subtitle)?},
-        "frames":frame_count,"fullDecode":"pass","narrationSpeed":"unchanged","audioMix":audio_mix,"humanReview":"required","renderer":renderer});
+        "frames":frame_count,"fullDecode":"pass","narrationSpeed":"unchanged","audioMix":audio_mix,"humanReview":"required","renderer":"rust-assembly"});
     fs::write(
         staging.path().join("report.json"),
         serde_json::to_vec_pretty(&report)?,
@@ -406,9 +281,8 @@ fn local_media(base: &Path, value: &Value) -> Result<PathBuf, Box<dyn Error>> {
         .filter(|value| !value.is_empty())
         .ok_or("缺少视频素材路径")?;
     let relative = Path::new(value);
-    let base = dunce::canonicalize(base)?;
-    let file = dunce::canonicalize(base.join(relative))?;
-    if !file.starts_with(&base) || !file.is_file() {
+    let file = base.join(relative).canonicalize()?;
+    if !file.starts_with(base) || !file.is_file() {
         return Err("视频素材不属于当前项目目录".into());
     }
     Ok(file)

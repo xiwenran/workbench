@@ -1,34 +1,37 @@
 import {useEffect,useRef,useState} from 'react';
 import type {PlatformTrend,PlatformTrendPoint} from '@core/operations-feedback-platform-trend.js';
-import {feedbackDateRange} from '@core/operations-feedback-dashboard.js';
+import type {FeedbackPlatform} from '@core/operations-feedback.js';
 import {operationsFeedbackApi as api} from '../lib/operations-feedback-api.js';
-import type {OperationsFeedbackView} from '../lib/operations-feedback-api.js';
-import {WorkbenchSelect} from './WorkbenchSelect.js';
 
-export function PlatformAccountTrend({projectId,view,accountId,platform,dateRange,metric:sharedMetric}:{projectId:string;view:OperationsFeedbackView;accountId:string;platform:string;dateRange?:{publishedFrom:string;publishedTo:string};metric?:string}) {
-  const account=view.accounts.find(a=>a.id===accountId);
-  const resolved=account?.platform??(platform==='all'?(view.accounts[0]?.platform??'xhs'):platform);
-  const [ownRange,setRange]=useState(()=>feedbackDateRange('7d',new Date(Date.now()-86400_000)));
-  const [ownMetric,setMetric]=useState<Exclude<keyof PlatformTrendPoint,'date'>>('views');
-  const shared=dateRange!==undefined;
-  const range=shared&&dateRange.publishedFrom&&dateRange.publishedTo?dateRange:ownRange;
-  const metric:Exclude<keyof PlatformTrendPoint,'date'>=shared?(['views','likes','saves','comments','followers','publications'].includes(sharedMetric??'')?sharedMetric as Exclude<keyof PlatformTrendPoint,'date'>:'views'):ownMetric;
+type TrendMetric = Extract<keyof PlatformTrendPoint, 'views'|'likes'|'saves'|'comments'>;
+const labels = { xhs:'小红书', douyin:'抖音', x:'X' };
+export function PlatformAccountTrend({projectId,accountIds,accountLabel,platform,dateRange:range,metric}:{projectId:string;accountIds:string[];accountLabel:string;platform:FeedbackPlatform;dateRange:{publishedFrom:string;publishedTo:string};metric:TrendMetric|'shares'}) {
   const [result,setResult]=useState<PlatformTrend|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const sequence=useRef(0),[hover,setHover]=useState<number|null>(null);
-  useEffect(()=>{sequence.current++;setResult(null);setError('');setBusy(false);return()=>{sequence.current++;};},[projectId,accountId,resolved,range.publishedFrom,range.publishedTo]);
-  const names={views:resolved==='douyin'?'播放量':'浏览量',likes:'点赞',saves:'收藏',comments:'评论',followers:'涨粉',publications:'发布数'};
-  async function read(){const request=++sequence.current;setBusy(true);setError('');setResult(null);try{const data=await api.platformTrend(projectId,{accountId,platform:resolved as 'xhs'|'douyin',startDate:range.publishedFrom,endDate:range.publishedTo});if(sequence.current===request)setResult(data);}catch(e){if(sequence.current===request)setError(e instanceof Error?e.message:'平台历史读取失败');}finally{if(sequence.current===request)setBusy(false);}}
+  const accountKey=JSON.stringify(accountIds);
+  useEffect(()=>{sequence.current++;setResult(null);setError('');setBusy(false);setHover(null);return()=>{sequence.current++;};},[projectId,accountKey,platform,range.publishedFrom,range.publishedTo]);
+  const names={views:platform==='douyin'?'播放量':'浏览量',likes:'点赞',saves:'收藏',comments:'评论'};
+  const rangeReady=!!range.publishedFrom&&!!range.publishedTo&&range.publishedFrom<=range.publishedTo;
+  async function read(){
+    if(platform==='x'||metric==='shares'||!rangeReady)return;
+    const request=++sequence.current;setBusy(true);setError('');
+    try{const data=await api.platformTrend(projectId,{accountIds,platform,startDate:range.publishedFrom,endDate:range.publishedTo});if(sequence.current===request){setResult(data);setHover(null);}}
+    catch(e){if(sequence.current===request)setError(e instanceof Error?e.message:'平台历史读取失败');}
+    finally{if(sequence.current===request)setBusy(false);}
+  }
+  const title=<h3>{labels[platform]}账号日趋势</h3>;
+  if(metric==='shares'||platform==='x')return <section className="feedback-dashboard__chart" aria-label="平台账号趋势">
+    <div className="feedback-dashboard__heading">{title}<span>{accountLabel}</span></div>
+    <p className="research-muted">{metric==='shares'?'平台未提供分享日趋势':'暂未接入 X 的账号日趋势。'}</p>
+  </section>;
   const values=result?.points.map(p=>p[metric]).filter((v):v is number=>v!==null)??[];
   const low=Math.min(0,...values),high=Math.max(1,...values),span=high-low;
   const points=result?.points??[],first=Date.parse(points[0]?.date??''),last=Date.parse(points[points.length-1]?.date??'');
   let path='',connected=false,previous=0;
   const plotted=points.map(point=>{const value=point[metric],time=Date.parse(point.date);if(value===null){connected=false;return null;}const x=64+(time-first)/Math.max(86400_000,last-first)*660,y=192-(value-low)/span*150;path+=`${connected&&time-previous===86400_000?'L':'M'}${x},${y} `;previous=time;connected=true;return {...point,value,x,y};});
   return <section className="feedback-dashboard__chart" aria-label="平台账号趋势">
-    <div className="feedback-dashboard__heading"><h3>账号最近变化</h3><span>{account?.name??(resolved==='douyin'?'抖音账号':'小红书账号')} · 每天的{names[metric]}</span></div>
-    {shared?<div className="ops-feedback__form ops-feedback__form--shared"><span className="research-muted">{range.publishedFrom} 至 {range.publishedTo} · {names[metric]}</span><button className="primary-button" disabled={busy||!['xhs','douyin'].includes(resolved)} onClick={()=>void read()}>{busy?'正在读取…':'读取平台历史'}</button></div>:<div className="ops-feedback__form"><label>统计开始<input type="date" aria-label="平台趋势开始" value={range.publishedFrom} onChange={e=>setRange({...range,publishedFrom:e.target.value})}/></label><label>统计结束<input type="date" aria-label="平台趋势结束" value={range.publishedTo} onChange={e=>setRange({...range,publishedTo:e.target.value})}/></label>
-      <WorkbenchSelect label="平台趋势指标" value={metric} options={Object.entries(names).map(([value,label])=>({value,label}))} onChange={value=>setMetric(value as typeof metric)}/>
-      <button className="primary-button" disabled={busy||!['xhs','douyin'].includes(resolved)} onClick={()=>void read()}>{busy?'正在读取…':'读取平台历史'}</button>
-    </div>}
+    <div className="feedback-dashboard__heading">{title}<span>{accountLabel} · 每天的{names[metric]}</span></div>
+    <div className="ops-feedback__form ops-feedback__form--shared"><span className="research-muted">{rangeReady?`${range.publishedFrom} 至 ${range.publishedTo}`:'请填写有效的起止日期。'}</span><button type="button" className="primary-button" aria-label={`读取${labels[platform]}平台历史`} disabled={busy||!rangeReady} onClick={()=>void read()}>{busy?'正在读取…':'读取平台历史'}</button></div>
     {error&&<p role="alert">{error}</p>}
     
     {result&&(values.length?<><svg key={`${metric}:${points.length}:${points[0]?.date}`} viewBox="0 0 780 230" className="feedback-dashboard__plot feedback-dashboard__plot--scrub" role="img" aria-label={`${names[metric]}平台日趋势`} onMouseLeave={()=>setHover(null)} onMouseMove={event=>{const box=event.currentTarget.getBoundingClientRect(),x=(event.clientX-box.left)/box.width*780;let best=-1,distance=Infinity;plotted.forEach((p,i)=>{if(p&&Math.abs(p.x-x)<distance){distance=Math.abs(p.x-x);best=i;}});setHover(best<0?null:best);}}>
