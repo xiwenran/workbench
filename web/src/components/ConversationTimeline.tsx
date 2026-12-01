@@ -132,7 +132,7 @@ export async function copyConversationText(value: string) {
   } else await navigator.clipboard.writeText(value);
 }
 
-function TruncatedText({ value, output = false, partial = false, prose = false, onFileLink, outputLabel = '结果' }: { value: string; output?: boolean; partial?: boolean; prose?: boolean; onFileLink?: (path: string) => void; outputLabel?: string }) {
+export function TruncatedText({ value, output = false, partial = false, prose = false, onFileLink, outputLabel = '结果' }: { value: string; output?: boolean; partial?: boolean; prose?: boolean; onFileLink?: (path: string) => void; outputLabel?: string }) {
   const [expanded, setExpanded] = useState(false);
   const [copyState, setCopyState] = useState("");
   const limit = output ? OUTPUT_PREVIEW : TEXT_PREVIEW;

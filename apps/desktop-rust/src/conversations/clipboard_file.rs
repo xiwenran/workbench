@@ -235,6 +235,23 @@ fn clipboard_import_uses_safe_file_names_and_uses_the_real_image_signature() {
 }
 
 #[test]
+fn clipboard_preview_reopens_saved_image() {
+    let profile = tempfile::tempdir().unwrap();
+    let path = dunce::canonicalize(profile.path()).unwrap();
+    let root = Root::open(&path).unwrap();
+    let images = SelectedImages::open(&path);
+    let png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let saved = save(&root, &images, "", "截图.png", "image/png", png.clone()).unwrap();
+    let filename = Path::new(saved["path"].as_str().unwrap()).file_name().unwrap().to_str().unwrap();
+    let super::preview::Preview::Image { mime, bytes } = root.preview(filename).unwrap() else {
+        panic!("已保存的截图应返回图片预览");
+    };
+    assert_eq!(mime, "image/png");
+    assert_eq!(bytes, png);
+    assert!(root.preview("不存在.png").is_err());
+}
+
+#[test]
 fn saved_clipboard_file_can_be_read_back_without_replacing_an_earlier_import() {
     let fixture = tempfile::tempdir().unwrap();
     let fixture = dunce::canonicalize(fixture.path()).unwrap();

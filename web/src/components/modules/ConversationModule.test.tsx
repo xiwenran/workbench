@@ -62,6 +62,65 @@ test("结果列表切换本地图片时读取所点文件并清除旧预览", as
   }
 });
 
+test("会话结果预览渲染 Markdown，并展示文件夹中的真实项目", async context => {
+  const thread = { id: "preview-thread", cwd: "/work", name: "文件与目录预览" };
+  const notes = "/work/核对说明.md";
+  const folder = "/work/复习课件";
+  const requests: string[] = [];
+  context.mock.method(conversationApi, "preferences", async () => ({ pinnedThreads: [], collapsedCwds: [] }));
+  context.mock.method(conversationApi, "skills", async (cwd: string) => ({ cwd, skills: [], errors: [] }));
+  context.mock.method(conversationApi, "clientState", async () => ({}));
+  context.mock.method(conversationApi, "list", async () => ({ threads: [thread], nextCursor: null }));
+  context.mock.method(conversationApi, "events", () => () => {});
+  context.mock.method(conversationApi, "readPage", async () => ({ thread,
+    turns: [{ id: "turn", status: "completed", items: [{ id: "result", type: "commandExecution", paths: [notes, folder] }] }],
+    nextCursor: null, eventCursor: 0, eventEpoch: "test", historyMode: "native" }));
+  context.mock.method(globalThis, "fetch", async (input) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname !== "/api/conversations/preview-thread/file-preview") return Response.json({}, { status: 404 });
+    const path = url.searchParams.get("path")!;
+    requests.push(path);
+    if (path === folder) return Response.json({ path, entries: [
+      { name: "子目录", kind: "directory" },
+      { name: "索引.md", kind: "file" },
+      { name: "样例.pptx", kind: "file" }
+    ], entryTotal: 3, images: [], total: 0 });
+    if (path === notes) return Response.json({ path, content: "# 核对说明\n\n| 类别 | 结果 |\n| --- | --- |\n| 课件 | **已核对** |\n\n<img src=\"https://fixture.example/image.png\">", truncated: false });
+    if (path === `${folder}/索引.md`) return Response.json({ path, content: "# 子目录索引" });
+    return Response.json({}, { status: 404 });
+  });
+  const { window } = parseHTML("<html><body></body></html>");
+  window.document.oninput = null;
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } });
+  Object.defineProperty(window, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => {} } });
+  Object.assign(globalThis, { React, window, document: window.document, HTMLElement: window.HTMLElement,
+    HTMLTextAreaElement: window.HTMLTextAreaElement, HTMLInputElement: window.HTMLInputElement,
+    Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const host = document.createElement("div"); document.body.append(host);
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(host);
+  const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>(".conversation__preview button")].find(node => node.textContent === name)!;
+  try {
+    await act(async () => root.render(<ConversationModule bootstrap={{ settings: { projectRoot: "/work" }, projects: [] } as unknown as BootstrapState} selectedProjectId="" />));
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="文件与目录预览"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="打开检查器"]')!.click());
+    await act(async () => button("核对说明.md").click());
+    assert.equal(host.querySelector(".conversation__preview h1")?.textContent, "核对说明");
+    assert.equal(host.querySelector(".conversation__preview table strong")?.textContent, "已核对");
+    assert.equal(host.querySelector(".conversation__preview img"), null);
+    await act(async () => button("复习课件").click());
+    const directory = host.querySelector('[aria-label="文件夹预览"]');
+    assert.match(directory?.textContent ?? "", /文件夹 · 3 项.*子目录.*索引.md.*样例.pptx/);
+    assert.equal(button("样例.pptx"), undefined, "二进制文件只展示名称");
+    await act(async () => button("索引.md").click());
+    assert.equal(host.querySelector(".conversation__preview h1")?.textContent, "子目录索引");
+    assert.deepEqual(requests, [notes, folder, `${folder}/索引.md`]);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 test("历史向上滚动续读，保留阅读位置并拒绝重复请求", async context => {
   const thread = { id: "history", cwd: "/work", name: "长会话样本" };
   const calls: string[] = [];
