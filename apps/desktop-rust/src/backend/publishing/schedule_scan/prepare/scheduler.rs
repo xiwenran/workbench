@@ -556,6 +556,15 @@ fn tick(backend: &Backend) -> Result<(), String> {
     let (_, queue) = read_queue(app_data)?;
     let job = next_job(&queue, now, policy::window(backend)?);
     let Some(job) = job else { return Ok(()) };
+    // Long batches should still save the results of tasks already accepted by the channel.
+    if job.phase == Phase::RetryQueued {
+        if let Some(pending) = queue.jobs.values()
+            .filter(|row| row.phase == Phase::Following && row.waiting(now))
+            .min_by_key(|row| row.next_at)
+        {
+            follow(backend, pending, &|| Ok(()))?;
+        }
+    }
     execute_job(backend, &dir, job, now, &|| Ok(()))
 }
 

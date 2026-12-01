@@ -949,10 +949,9 @@ fn authorized_post(
         }
         other => other,
     }?;
-    // Feishu can momentarily return DataNotReady after updating a record.
     let mut reply = reply;
     for seconds in [2, 5] {
-        if reply.data["code"] != 1254607 { break; }
+        if !matches!(reply.data["code"].as_i64(), Some(1254607 | 1254290)) { break; }
         std::thread::sleep(Duration::from_secs(seconds));
         reply = transport(url, access.as_deref(), body)?;
     }
