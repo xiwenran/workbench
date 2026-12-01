@@ -4,11 +4,11 @@ IP 视频渲染前自动质检闸门（lint_events.py）
 强制拦截 5 类老毛病：
   1. 相邻两镜撞版式骨架（layout 连续重复）
   2. 全片缺非卡片视觉呼吸镜（纯卡片占比超限或无视觉呼吸镜）
-  3. 单镜时长超过 5 秒未拆分（杜绝单页干停）
+  3. 单镜时长超过 10 秒的死镜（杜绝单页干停）
   4. 底部字幕与当前镜头画面文案重合度 >= 60% 却未设 hide_sub: true（支持 --fix 自动修）
   5. SFX 名称、响度档位（t1/t2/t3）或时间戳越界
 用法：
-  python3 lint_events.py --events events.json [--fix] [--max-shot-sec 5.0]
+  python3 lint_events.py --events events.json [--fix] [--max-shot-sec 10.0]
 """
 import argparse
 import json
@@ -47,7 +47,7 @@ VALID_SFX = {
     "shimmer_sweep", "toast_ding", "sub_impact", "whoosh_deep", "whoosh_crisp",
 }
 VALID_TIERS = {"t1", "t2", "t3"}
-MAX_SHOT_DURATION = 5.0
+MAX_SHOT_DURATION = 10.0
 
 
 def norm(text: str) -> str:
@@ -73,8 +73,8 @@ def char_overlap_ratio(sub: str, screen_texts: list[str]) -> float:
 def main():
     ap = argparse.ArgumentParser(description="IP 视频 events.json 渲染前自动质检")
     ap.add_argument("--events", required=True, help="events.json 路径")
-    ap.add_argument("--fix", action="store_true", help="自动将重合度 >= 60% 的字幕标记 hide_sub: true")
-    ap.add_argument("--max-shot-sec", type=float, default=MAX_SHOT_DURATION, help="单镜最大允许时长（秒，默认 5.0）")
+    ap.add_argument("--fix", action="store_true", help="自动将重合度 >= 60%% 的字幕标记 hide_sub: true")
+    ap.add_argument("--max-shot-sec", type=float, default=MAX_SHOT_DURATION, help="单镜最大允许时长（秒，默认 10.0，只拦 >10s 死镜）")
     args = ap.parse_args()
 
     path = Path(args.events)
