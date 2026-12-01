@@ -18,6 +18,7 @@ const PARTS = { feishu: ["feishu"], schedule: ["schedule", "import", "music"], a
 export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: string | null; onOpenSkills?: () => void; part?: "yixiaoer" | "draftExport" | "draftImport" | keyof typeof PARTS } = {}) {
   const api = getWorkbenchApi();
   const tauri = isTauriRuntime();
+  const draftOnly = part === "draftExport" || part === "draftImport";
   const [settings, setSettings] = useState<Awaited<ReturnType<typeof api.getZhifaSettings>>>();
   const [readRevision, setReadRevision] = useState(0);
   const [hostConfirmation, setHostConfirmation] = useState<{ enabled: boolean; revision: string }>();
@@ -52,11 +53,12 @@ export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: s
   const latestProject = useRef(projectId); latestProject.current = projectId;
   const [restorePreview, setRestorePreview] = useState<{ projectId: string; expectedRevision: number; before: ZhifaWorkspaceState | null; state: ZhifaWorkspaceState }>();
   useEffect(() => {
+    if (draftOnly) return;
     let active = true;
     if (tauri) { setSettings(undefined); setError(""); setHostConfirmation(undefined); }
     void api.getZhifaSettings(tauri ? projectId ?? undefined : undefined).then((value) => { if (active) setSettings(value); }).catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : String(cause)); });
     return () => { active = false; };
-  }, [api, tauri, tauri ? projectId : null, readRevision]);
+  }, [api, draftOnly, tauri, tauri ? projectId : null, readRevision]);
   useEffect(() => {
     resetMusic(); setMusicPicker(false); setMusicAccountId("");
     return () => { musicRequest.current.controller?.abort(); musicRequest.current.generation++; };

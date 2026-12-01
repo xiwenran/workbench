@@ -39,6 +39,39 @@ impl Root {
         }
         Ok(())
     }
+
+    pub(crate) fn preview(&self, filename: &str) -> Result<super::preview::Preview, Box<dyn Error>> {
+        let (id, extension) = filename.split_once('.').ok_or("剪贴板图片编号无效")?;
+        if uuid::Uuid::parse_str(id).ok().map(|id| id.to_string()).as_deref() != Some(id)
+            || !matches!(extension, "png" | "jpg" | "jpeg" | "webp" | "gif")
+        {
+            return Err("剪贴板图片编号无效".into());
+        }
+        self.check()?;
+        let folder = self.path.join("conversation-clipboard");
+        let directory = self.dir.open_dir_nofollow("conversation-clipboard")?;
+        let folder_identity = identify(&directory.try_clone()?.into_std_file())?;
+        if !matches_directory(&folder, &folder_identity) {
+            return Err("会话剪贴板目录已变化".into());
+        }
+        let mut options = OpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+        let file = directory.open_with(filename, &options)?.into_std();
+        if !file.metadata()?.is_file() {
+            return Err("剪贴板图片暂不可预览".into());
+        }
+        let preview = super::preview::read_selected_image(&folder.join(filename), &identify(&file)?)?;
+        self.check()?;
+        if !matches_directory(&folder, &folder_identity) {
+            return Err("会话剪贴板目录已变化".into());
+        }
+        Ok(preview)
+    }
 }
 
 pub(crate) fn save(
@@ -199,6 +232,23 @@ fn clipboard_import_uses_safe_file_names_and_uses_the_real_image_signature() {
     );
     let (extension, image, _) = content("截图", "", b"\x89PNG\r\n\x1a\n").unwrap();
     assert_eq!((extension.as_str(), image), ("png", true));
+}
+
+#[test]
+fn clipboard_preview_reopens_saved_image() {
+    let profile = tempfile::tempdir().unwrap();
+    let path = dunce::canonicalize(profile.path()).unwrap();
+    let root = Root::open(&path).unwrap();
+    let images = SelectedImages::open(&path);
+    let png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let saved = save(&root, &images, "", "截图.png", "image/png", png.clone()).unwrap();
+    let filename = Path::new(saved["path"].as_str().unwrap()).file_name().unwrap().to_str().unwrap();
+    let super::preview::Preview::Image { mime, bytes } = root.preview(filename).unwrap() else {
+        panic!("已保存的截图应返回图片预览");
+    };
+    assert_eq!(mime, "image/png");
+    assert_eq!(bytes, png);
+    assert!(root.preview("不存在.png").is_err());
 }
 
 #[test]

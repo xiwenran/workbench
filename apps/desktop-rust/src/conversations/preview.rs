@@ -16,6 +16,7 @@ use std::{
 
 const MAX_SELECTIONS: usize = 512;
 const MAX_GALLERY_IMAGES: usize = 100;
+const MAX_DIRECTORY_ITEMS: usize = 100;
 const MAX_GALLERY_ENTRIES: usize = 2048;
 
 #[derive(Clone)]
@@ -175,7 +176,7 @@ pub fn get_with_selection(
     images.read_path(thread, path)?.ok_or(scoped_error)
 }
 
-fn read_selected_image(
+pub(super) fn read_selected_image(
     path: &Path,
     expected: &crate::file_identity::Identity,
 ) -> Result<Preview, Box<dyn Error>> {
@@ -306,6 +307,7 @@ fn read_preview(cwd: &str, input: &str, allow_gallery: bool) -> Result<Preview, 
 
 fn gallery(directory: &Dir, actual: &Path, input: &str) -> Result<Value, Box<dyn Error>> {
     let mut images = Vec::new();
+    let mut items = Vec::new();
     let mut options = OpenOptions::new();
     options.read(true).follow(FollowSymlinks::No);
     #[cfg(unix)]
@@ -315,25 +317,30 @@ fn gallery(directory: &Dir, actual: &Path, input: &str) -> Result<Value, Box<dyn
     }
     for (index, entry) in directory.entries()?.enumerate() {
         if index >= MAX_GALLERY_ENTRIES {
-            return Err("文件夹里的文件太多，请选择更小的图片文件夹。".into());
+            return Err("文件夹项目过多，暂无法预览。".into());
         }
         let entry = entry?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        if name.starts_with('.') || name.chars().any(char::is_control) || denied(name)
-            || !entry.file_type()?.is_file()
-            || !matches!(
-                Path::new(name).extension().and_then(|value| value.to_str())
-                    .map(str::to_ascii_lowercase).as_deref(),
-                Some("png" | "jpg" | "jpeg" | "webp" | "gif")
-            )
-        {
+        if name.starts_with('.') || name.chars().any(char::is_control) || denied(name) {
+            continue;
+        }
+        let kind = entry.file_type()?;
+        if kind.is_symlink() || !(kind.is_dir() || kind.is_file()) {
             continue;
         }
         let path = actual.join(name);
         if path.to_str().is_none_or(|value| value.encode_utf16().count() > 8192)
             || dunce::canonicalize(&path).ok().as_deref() != Some(path.as_path())
         {
+            continue;
+        }
+        items.push((!kind.is_dir(), name.to_owned()));
+        if !kind.is_file() || !matches!(
+                Path::new(name).extension().and_then(|value| value.to_str())
+                    .map(str::to_ascii_lowercase).as_deref(),
+                Some("png" | "jpg" | "jpeg" | "webp" | "gif")
+            ) {
             continue;
         }
         let Ok(file) = directory.open_with(name, &options).map(cap_std::fs::File::into_std) else { continue };
@@ -353,7 +360,34 @@ fn gallery(directory: &Dir, actual: &Path, input: &str) -> Result<Value, Box<dyn
     let total = images.len();
     let images: Vec<_> = images.into_iter().take(MAX_GALLERY_IMAGES)
         .map(|(name, path)| json!({"name":name,"path":path})).collect();
-    Ok(json!({"path":input,"images":images,"total":total}))
+    items.sort_unstable();
+    let item_total = items.len();
+    let entries: Vec<_> = items.into_iter().take(MAX_DIRECTORY_ITEMS)
+        .map(|(file, name)| json!({"name":name,"kind":if file {"file"} else {"directory"}})).collect();
+    Ok(json!({"path":input,"images":images,"total":total,"entries":entries,"entryTotal":item_total}))
+}
+
+#[test]
+fn directory_preview_lists_visible_folders_and_files_without_following_links() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(workspace.path()).unwrap();
+    let folder = root.join("资料");
+    std::fs::create_dir_all(folder.join("课件")).unwrap();
+    std::fs::write(folder.join("核对说明.md"), "# 原始标题").unwrap();
+    std::fs::write(folder.join("示例.pptx"), "教学资料样本").unwrap();
+    std::fs::write(folder.join(".env.example"), "fixture").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&root, folder.join("目录快捷方式")).unwrap();
+    let Preview::Gallery(data) = read_preview(root.to_str().unwrap(), folder.to_str().unwrap(), true).unwrap() else {
+        panic!("文件夹应返回目录预览");
+    };
+    assert_eq!(data["entries"], json!([
+        {"name":"课件","kind":"directory"},
+        {"name":"核对说明.md","kind":"file"},
+        {"name":"示例.pptx","kind":"file"}
+    ]));
+    assert_eq!(data["entryTotal"], 3);
+    assert_eq!(data["images"], json!([]));
 }
 
 pub(super) fn denied(path: &str) -> bool {

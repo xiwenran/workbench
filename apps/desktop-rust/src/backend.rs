@@ -1240,6 +1240,25 @@ async fn route(
                 })
                 .await
             }
+            (&Method::GET, "/api/conversations/clipboard-preview") => {
+                let name = request.uri().query()
+                    .and_then(|query| query.strip_prefix("name="))
+                    .filter(|name| name.len() <= 41)
+                    .unwrap_or_default().to_owned();
+                let backend = backend.clone();
+                match tokio::task::spawn_blocking(move || {
+                    let root = backend.clipboard_root.as_ref().map_err(Clone::clone)?;
+                    root.preview(&name).map_err(|error| error.to_string())
+                }).await {
+                    Ok(Ok(crate::conversations::preview::Preview::Image { mime, bytes })) => {
+                        let mut result = response(StatusCode::OK, mime, bytes);
+                        result.headers_mut().insert(header::CONTENT_SECURITY_POLICY,
+                            HeaderValue::from_static("default-src 'none'; sandbox"));
+                        result
+                    }
+                    _ => error(StatusCode::NOT_FOUND, "剪贴板图片暂不可预览"),
+                }
+            }
             (&Method::GET, _)
                 if path
                     .strip_prefix("/api/conversations/")

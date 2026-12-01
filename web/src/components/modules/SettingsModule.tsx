@@ -127,6 +127,7 @@ export function SettingsModule(props: {
   const [conversationDirectories, setConversationDirectories] = useState<string[]>([]);
   const [hiddenDirectories, setHiddenDirectories] = useState<string[]>([]);
   const [directoryError, setDirectoryError] = useState("");
+  const [rongjingCacheRevision, setRongjingCacheRevision] = useState(0);
   useEffect(() => {
     if (navSection !== "project") return;
     let active = true;
@@ -237,8 +238,8 @@ section === "project" ? (
             <div className="settings-page-stack">
               <ConversationDataSettings bootstrap={props.bootstrap} directories={props.workspaceDirectories} onImported={(threadId, cwd) => props.onImportedConversation?.(threadId, cwd)} />
               <SettingsCard title="导出备份"><RongjingSettings slot="export" /><ZhifaBackupPanel slot="export" projectId={integrationProjectId || null} onRestored={async () => {}} /><ZhifaSettings projectId={integrationProjectId || null} part="draftExport" /></SettingsCard>
-              <SettingsCard title="清理数据"><RongjingSettings slot="cleanup" /></SettingsCard>
-              <SettingsCard title="导入备份"><RongjingSettings slot="import" /><ZhifaBackupPanel slot="import" projectId={integrationProjectId || null} onRestored={async () => {}} /><ZhifaSettings projectId={integrationProjectId || null} part="draftImport" /></SettingsCard>
+              <SettingsCard title="清理数据"><RongjingSettings key={rongjingCacheRevision} slot="cleanup" /></SettingsCard>
+              <SettingsCard title="导入备份"><RongjingSettings slot="import" onRestored={() => setRongjingCacheRevision(revision => revision + 1)} /><ZhifaBackupPanel slot="import" projectId={integrationProjectId || null} onRestored={async () => {}} /><ZhifaSettings projectId={integrationProjectId || null} part="draftImport" /></SettingsCard>
             </div>
           ) : section === "connections" ? (
             <div className="settings-page-stack">

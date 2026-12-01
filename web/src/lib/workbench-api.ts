@@ -290,6 +290,8 @@ export const workbenchApi = {
   stopZhifaScheduler: (projectId: string, expectedRevision?: string) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/stop", { projectId, expectedRevision }),
   publishZhifaRecord: (projectId: string, recordId?: string, recovery?: import("@core/zhifa-integration-types.js").ZhifaRecoveryConfirmation, platform?: ZhifaPlatform) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/publish", { projectId, recordId, recovery, platform }),
   createRongjingBackup: () => api<RongjingBackupResult>("POST", "/api/rongjing/backups"),
+  getRongjingCachePreferences: (signal?: AbortSignal) => api<RongjingSettings["cache"]>("GET", "/api/rongjing/cache/preferences", undefined, signal),
+  saveRongjingCachePreferences: (cache: RongjingSettings["cache"]) => api<RongjingSettings["cache"]>("POST", "/api/rongjing/cache/preferences", cache),
   uploadRongjingRestoreArchive: (file: Blob, signal?: AbortSignal) => api<{ archiveId: string; bytes: number; sha256: string }>("POST", "/api/rongjing/restore-uploads", file, signal, "application/zip"),
   previewRongjingRestore: (input: { archiveId: string; mode: "merge" | "replace" }, signal?: AbortSignal) => api<RongjingRestorePlan>("POST", "/api/rongjing/restores/preview", input, signal),
   commitRongjingRestore: (input: RongjingRestoreCommitInput & { confirm: true; otherInstancesClosed: true }) => api<RongjingRestoreResult>("POST", "/api/rongjing/restores/commit", input),
@@ -336,7 +338,7 @@ export const workbenchApi = {
     }
     return api<K extends "rongjing" ? RongjingSettings : ZhifaSettings>("POST", `/api/settings/integrations/${kind}/secret`, { name, value, ...(remember === undefined ? {} : { remember }) });
   },
-  getRongjingSettings: () => api<RongjingSettings>("GET", "/api/settings/integrations/rongjing"),
+  getRongjingSettings: (signal?: AbortSignal) => api<RongjingSettings>("GET", "/api/settings/integrations/rongjing", undefined, signal),
   updateRongjingSettings: (patch: RongjingSettingsPatch) => api<RongjingSettings>("PATCH", "/api/settings/integrations/rongjing", patch),
   getZhifaSettings: async (projectId?: string): Promise<ZhifaSettingsView> => {
     if (isTauriRuntime()) return readTauriZhifaSettings(projectId);
@@ -409,7 +411,7 @@ export const workbenchApi = {
   },
 
   async saveSettings(input: AppSettings): Promise<AppSettings> {
-    return api<AppSettings>("POST", "/api/settings", input);
+    return api<AppSettings>(isTauriRuntime() ? "PUT" : "POST", "/api/settings", input);
   },
   setSidebarVisibility(module: SidebarModule, visible: boolean) {
     return api<{ hiddenSidebarModules: SidebarModule[] }>("PATCH", "/api/settings/sidebar-navigation", { module, visible });
