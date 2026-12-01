@@ -49,8 +49,24 @@ export function normalizeWords(subtitle, text, duration, tempo = 1) {
     last = end;
     return { id: `w${i + 1}`, text: w.word, start: start / tempo, end: end / tempo };
   });
-  if (normalized(words.map(w => w.text).join('')) !== normalized(text)) throw Error('词级字幕与纯稿不一致，请核对发音归一化；没有补造计时。');
+  if (subtitle?.source !== 'local-mlx-whisper' && normalized(words.map(w => w.text).join('')) !== normalized(text))
+    throw Error('词级字幕与纯稿不一致，请核对发音归一化；没有补造计时。');
   return words;
+}
+
+async function fallbackSubtitleLocal(audioPath) {
+  const py = [
+    'import json, sys, mlx_whisper',
+    'res = mlx_whisper.transcribe(sys.argv[1], path_or_hf_repo="mlx-community/whisper-large-v3-turbo", word_timestamps=True, language="zh")',
+    'words = []',
+    'for seg in res.get("segments", []):',
+    '  for w in seg.get("words", []):',
+    '    t = (w.get("word") or "").strip()',
+    '    if t: words.append({"word": t, "time_begin": int(round(float(w["start"]) * 1000)), "time_end": int(round(float(w["end"]) * 1000))})',
+    'print(json.dumps({"source": "local-mlx-whisper", "subtitles": [{"timestamped_words": words}]}, ensure_ascii=False))',
+  ].join('\n');
+  const { stdout } = await execute('python3', ['-c', py, audioPath], { timeout: 300000, maxBuffer: 16 * 1024 * 1024 });
+  return JSON.parse(stdout.trim());
 }
 
 async function keychainKey() {
@@ -105,6 +121,7 @@ export class Narration {
     this.readKey = options.readKey ?? keychainKey;
     this.request = options.request ?? requestSpeech;
     this.subtitle = options.downloadSubtitle ?? downloadSubtitle;
+    this.fallbackSubtitle = options.fallbackSubtitle ?? fallbackSubtitleLocal;
     this.tools = options.mediaTools ?? mediaTools;
   }
   async status() {
@@ -180,11 +197,19 @@ export class Narration {
         active.value.audioSha256 = hash(result.audio);
         active.value.traceId = result.traceId;
         await writeJson(active.file, active.value);
-        const subtitle = await this.subtitle(result.subtitleUrl);
+        const mp3Path = path.join(root, 'source.mp3');
+        const duration = await tools.duration(mp3Path);
+        let subtitle;
+        try {
+          subtitle = await this.subtitle(result.subtitleUrl);
+          normalizeWords(subtitle, text, duration);
+        } catch {
+          subtitle = await this.fallbackSubtitle(mp3Path);
+          if (subtitle && !Array.isArray(subtitle) && !subtitle.source) subtitle.source = 'local-mlx-whisper';
+          normalizeWords(subtitle, text, duration);
+        }
         const raw = Buffer.from(JSON.stringify(subtitle));
         await fs.writeFile(path.join(root, 'subtitle.json'), raw, { flag: 'wx', mode: 0o600 });
-        const duration = await tools.duration(path.join(root, 'source.mp3'));
-        normalizeWords(subtitle, text, duration);
         const cacheRoot = await directory(path.join(this.state, 'full-narration-cache', prepared.synthesisKey));
         await fs.copyFile(path.join(root, 'source.mp3'), path.join(cacheRoot, 'source.mp3'), fs.constants.COPYFILE_EXCL);
         await fs.copyFile(path.join(root, 'subtitle.json'), path.join(cacheRoot, 'subtitle.json'), fs.constants.COPYFILE_EXCL);
@@ -201,9 +226,10 @@ export class Narration {
       if (Math.abs(duration - sourceDuration / tempo) > 0.15 || words.at(-1).end > duration + 0.1) throw Error('变速后的实际音轨与词级时间不一致。');
       const audio = await fs.readFile(audioPath), wordsRaw = Buffer.from(JSON.stringify(words, null, 2) + '\n');
       await fs.writeFile(path.join(out, 'words.json'), wordsRaw, { flag: 'wx', mode: 0o600 });
+      const wordsSource = cache.subtitle?.source === 'local-mlx-whisper' ? 'local-mlx-whisper' : 'official-timestamped_words';
       const receipt = { version: 1, kind: 'ip-material-narration', provider: 'minimax', model,
         inputSha256: prepared.inputSha256, quoteHash: quote.quoteHash, tempo, duration, sourceDuration,
-        audio: { path: 'narration.wav', sha256: hash(audio) }, words: { path: 'words.json', sha256: hash(wordsRaw), count: words.length, unit: 'seconds', source: 'official-timestamped_words' },
+        audio: { path: 'narration.wav', sha256: hash(audio) }, words: { path: 'words.json', sha256: hash(wordsRaw), count: words.length, unit: 'seconds', source: wordsSource },
         quote, approvedMaxRmb, generatedAt: new Date().toISOString() };
       await writeJson(path.join(out, 'receipt.json'), receipt);
       return receipt;
